@@ -385,7 +385,9 @@ Decisions and constraints:
   native `getrandom` backend, so `--cfg getrandom_backend="wasm_js"` must not be
   set there.
 - **Feature surface matches the browser package**, and for the same reasons:
-  no sockets (`http_client`, `ssh`) and no host FS (`realfs`).
+  no sockets (`ssh`) and no host FS (`realfs`). `http_client` builds in
+  transport-only mode and needs an embedder `HttpTransport`; see
+  [HTTP Transport](../security/http-transport.md).
   `sqlite` additionally fails to build on WASI (tokio feature selection), so it
   stays out until that is resolved.
 - **Single-threaded**, same inline-execution consequences as the browser build.
