@@ -430,6 +430,7 @@
 // instead of at the first TLS handshake.
 #[cfg(all(
     feature = "http_client",
+    not(target_family = "wasm"),
     not(any(feature = "ring", feature = "aws-lc-rs"))
 ))]
 compile_error!(
@@ -553,6 +554,7 @@ pub use limits::{
 #[cfg(feature = "http_client")]
 pub use network::HttpLimits;
 pub use network::NetworkAllowlist;
+pub use network::is_private_ip;
 pub use profile::{
     ExecutionProfile, ExecutionProfileBuilder, ExecutionProfileError, ExecutionProfileName,
     ProfileNetworkPolicy,

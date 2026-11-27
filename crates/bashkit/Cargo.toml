@@ -43,13 +43,7 @@ chrono-tz = { workspace = true, optional = true }
 encoding_rs = { workspace = true, optional = true }
 vt100 = { workspace = true, optional = true }
 
-# HTTP client (for curl/wget) - optional, enabled with http_client feature
-reqwest = { workspace = true, optional = true }
-# Direct rustls dep so we can install the crypto provider ourselves at runtime
-# (paired with reqwest's `rustls-no-provider` feature). Optional, gated under
-# http_client. The backend is chosen by the `ring` (default) / `aws-lc-rs`
-# features, not pinned here.
-rustls = { workspace = true, optional = true }
+# reqwest and rustls (HTTP client) are native-only: see the non-wasm section below.
 
 # SSH client (for ssh/scp/sftp) - optional, enabled with ssh feature
 russh = { workspace = true, optional = true }
@@ -235,6 +229,7 @@ jq = [
 ]
 # HTTP client (curl/wget) over rustls. Does NOT imply a crypto backend: pick
 # `ring` (on by default) or `aws-lc-rs`. Enabling neither is a compile error.
+# On wasm (no sockets) reqwest/rustls are not built: requests need `http_transport`.
 http_client = ["reqwest", "rustls"]
 # Crypto backend for the rustls-based HTTP client. Exactly one is used at
 # runtime; `ring` wins when both are on, which keeps Cargo's additive feature
@@ -457,6 +452,13 @@ required-features = ["markkit", "fetchkit"]
 # Additional tokio features needed only on native (not WASM)
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "fs"] }
+# HTTP client (for curl/wget) - optional, enabled with http_client feature
+reqwest = { workspace = true, optional = true }
+# Direct rustls dep so we can install the crypto provider ourselves at runtime
+# (paired with reqwest's `rustls-no-provider` feature). Optional, gated under
+# http_client. The backend is chosen by the `ring` (default) / `aws-lc-rs`
+# features, not pinned here.
+rustls = { workspace = true, optional = true }
 # Grows the native stack on demand while polling nested interpreter
 # futures, so deep (but limit-bounded) nesting cannot abort the process
 # (TM-DOS-142, interpreter/grow_stack.rs). Already in the tree via Monty.
