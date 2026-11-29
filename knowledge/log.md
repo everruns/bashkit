@@ -2,7 +2,9 @@
 
 ## 2026-11-29
 
-* **Python host preludes preserve module boundaries**: initialization and user code now compile separately in shared globals, retaining future-import semantics and original source locations. The Monty fork's named-module entry point avoids interactive filenames and inherited future directives. One allocator meter, output buffer and invocation deadline cover both stages. See [Python Builtin](runtimes/python-builtin.md#external-functions) and `python_prelude_tests`.
+* **Security dependency refresh**: locked `curve25519-dalek` to 5.1.0 for the AVX-512 IFMA limb-underflow fix (RUSTSEC-2026-0620), with a reviewed source delta in `supply-chain/audits.toml`. Existing advisory policy is unchanged.
+
+* **Python host preludes preserve module boundaries**: initialization and user code now compile separately in shared globals, retaining future-import semantics and original source locations. The Monty fork's named-module entry point avoids interactive filenames and inherited future directives. The initialization source label changes when a user script has the same filename, preserving both traceback sources. One allocator meter, output buffer and invocation deadline cover both stages. See [Python Builtin](runtimes/python-builtin.md#external-functions) and `python_prelude_tests`.
 
 ## 2026-11-27
 
