@@ -78,7 +78,8 @@ compiled separately in shared globals, so each may begin with `from __future__`
 imports. Future directives apply to their own module.
 
 Tracebacks retain the script's original filename and line numbers; initialization
-frames are named `<bashkit prelude>`. Both stages share the invocation's memory,
+frames are named `<bashkit prelude>` (or `<bashkit prelude: initialization>` if
+the script itself uses that filename). Both stages share the invocation's memory,
 print-output and time limits. Globals are fresh for each Python command.
 
 ### Inline Code

@@ -462,9 +462,16 @@ async fn run_python(
     let prelude = external_fns
         .and_then(|external| external.prelude.as_deref())
         .map(module_source);
+    // Monty's source map is keyed by filename. Keep both modules' text when a
+    // VFS script happens to use the usual initialization label as its path.
+    let prelude_filename = if filename == "<bashkit prelude>" {
+        "<bashkit prelude: initialization>"
+    } else {
+        "<bashkit prelude>"
+    };
     let mut modules = prelude
         .as_deref()
-        .map(|source| (source, "<bashkit prelude>"))
+        .map(|source| (source, prelude_filename))
         .into_iter()
         .chain(std::iter::once((code.as_str(), filename)));
     // Per-VM memory meter + shared-budget checkpoints (vm_meter.rs).

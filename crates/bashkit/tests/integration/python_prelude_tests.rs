@@ -76,6 +76,23 @@ async fn script_and_prelude_tracebacks_keep_their_source_locations() {
 }
 
 #[tokio::test]
+async fn a_script_named_like_the_prelude_keeps_both_sources() {
+    let result = with_prelude("def boom():\n    raise ValueError('inside')")
+        .exec("cat > '<bashkit prelude>' <<'PY'\nx = 1\nboom()\nPY\npython3 '<bashkit prelude>'")
+        .await
+        .unwrap();
+    assert_eq!(result.exit_code, 1);
+    for expected in [
+        "File \"<bashkit prelude>\", line 2",
+        "File \"<bashkit prelude: initialization>\", line 2",
+        "raise ValueError('inside')",
+        "boom()",
+    ] {
+        assert!(result.stderr.contains(expected), "{}", result.stderr);
+    }
+}
+
+#[tokio::test]
 async fn a_future_import_after_user_statements_is_still_invalid() {
     let result = with_prelude("x = 1")
         .exec("python3 -c 'print(1)\nfrom __future__ import annotations'")
