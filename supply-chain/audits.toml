@@ -166,6 +166,12 @@ delta = "0.4.5 -> 0.4.8"
 importable = false
 notes = "Reviewed the packaged source and manifest delta. Word-sized subtraction normalizes borrow masks and reuses the checked-width arithmetic. The comparison changes gate input barriers and wider narrow-integer comparisons by architecture, with added boundary tests. Unsafe code remains forbidden and no I/O or build script was added. The cmov floor advances to the already locked 0.5.4."
 
+[[audits.curve25519-dalek]]
+who = "Mykhailo Chalyi <mike@chaliy.name>"
+criteria = "safe-to-deploy"
+delta = "5.0.0 -> 5.1.0"
+notes = "Reviewed runtime delta: IFMA negate_lazy bias increases from 16p to 32p to prevent limb underflow (RUSTSEC-2026-0620); NAF helper preserves signed table selection inside existing target-feature dispatch. HalfWidthScalar constructors preserve 128-bit bounds, triple multiplication walks bounded 256-entry NAF arrays, canonical decoding roundtrips before subgroup checks. Serial field square extracted without changing arithmetic. No new runtime dependencies, build-script changes or ambient access. Source safety review, not a cryptographic proof."
+
 [[audits.der]]
 who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"

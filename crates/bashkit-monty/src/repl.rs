@@ -254,6 +254,40 @@ impl MontyRepl {
         inputs: impl Into<NamedValues>,
         print: PrintWriter<'_>,
     ) -> Result<ReplProgress, Box<ReplStartError>> {
+        // bashkit fork: named module execution shares the incremental VM engine.
+        self.feed_start_checked_inner(code, inputs, print, None)
+    }
+
+    /// bashkit fork: executes a separately compiled module in this session's globals.
+    ///
+    /// Unlike an interactive feed, this preserves `filename` in diagnostics and
+    /// does not inherit `__future__` directives from earlier modules. The host
+    /// must choose distinct filenames while earlier source can still be referenced.
+    ///
+    /// # Errors
+    /// As [`feed_start`](Self::feed_start); nesting errors also use `filename`.
+    pub fn feed_start_module(
+        mut self,
+        code: &str,
+        filename: &str,
+        inputs: impl Into<NamedValues>,
+        print: PrintWriter<'_>,
+    ) -> Result<ReplProgress, Box<ReplStartError>> {
+        if let Err(error) = source_nesting_exception(code, filename, self.options.source_scan_threshold) {
+            return Err(Box::new(ReplStartError { repl: self, error }));
+        }
+        self.future_annotations = false;
+        self.feed_start_checked_inner(CheckedSource(code), inputs, print, Some(filename))
+    }
+
+    // bashkit fork: `filename` is supplied for modules, generated for interactive feeds.
+    fn feed_start_checked_inner(
+        self,
+        code: CheckedSource<'_>,
+        inputs: impl Into<NamedValues>,
+        print: PrintWriter<'_>,
+        filename: Option<&str>,
+    ) -> Result<ReplProgress, Box<ReplStartError>> {
         let code = code.0;
         let mut this = self;
         if code.is_empty() {
@@ -266,7 +300,8 @@ impl MontyRepl {
         let (input_values, names) = unstable::into_named_values_parts(inputs.into());
         let (input_names, input_ids): (Vec<_>, Vec<_>) = names.into_iter().unzip();
 
-        let input_script_name = this.next_input_script_name();
+        // bashkit fork: keep module source identities distinct from REPL/exec snippets.
+        let input_script_name = filename.map(str::to_owned).unwrap_or_else(|| this.next_input_script_name());
         // Preserve this snippet's source (see `feed_run` for rationale).
         let code: Arc<str> = Arc::from(code);
         this.sources.insert(input_script_name.clone(), Arc::clone(&code));

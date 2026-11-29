@@ -69,6 +69,19 @@ Schema validation, policy, deadlines, sanitized errors, callbacks, and tracing
 are shared with shell and TypeScript calls. Python execution still requires the
 normal `BASHKIT_ALLOW_INPROCESS_PYTHON=1` operator opt-in.
 
+### Host Initialization
+
+Rust embedders can register a `Python` builtin with
+`with_external_handler_and_prelude(names, handler, source)` to define a `tools`
+object or other helpers before user code. The initialization and user script are
+compiled separately in shared globals, so each may begin with `from __future__`
+imports. Future directives apply to their own module.
+
+Tracebacks retain the script's original filename and line numbers; initialization
+frames are named `<bashkit prelude>` (or `<bashkit prelude: initialization>` if
+the script itself uses that filename). Both stages share the invocation's memory,
+print-output and time limits. Globals are fresh for each Python command.
+
 ### Inline Code
 
 ```bash

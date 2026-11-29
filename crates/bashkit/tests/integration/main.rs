@@ -152,6 +152,7 @@ pub mod prompt_resource_tests;
 #[cfg(unix)]
 pub mod proptest_differential;
 pub mod python_integration_tests;
+pub mod python_prelude_tests;
 pub mod python_security_tests;
 pub mod python_tenant_isolation_tests;
 pub mod python_tenant_stress_tests;

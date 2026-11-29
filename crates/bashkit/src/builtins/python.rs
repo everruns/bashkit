@@ -21,7 +21,7 @@
 use crate::time_compat::Instant;
 use async_trait::async_trait;
 use chrono::{Datelike, Timelike};
-use monty::{MontyRun, RunProgress};
+use monty::{MontyRepl, ReplProgress, ReplStartError};
 use monty_types::{
     CompileOptions, ExcType, ExtFunctionResult, FileMode, MontyDate, MontyDateTime, MontyException,
     MontyFileHandle, MontyObject, NameLookupResult, OsFunctionCall, PrintWriter, ResourceLimits,
@@ -32,7 +32,6 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use super::{Builtin, Context, ExecutionDeadline, RuntimeLimits, resolve_path};
@@ -244,6 +243,11 @@ impl Python {
     /// before user code (e.g. classes that route `tools.get_user(...)` to an
     /// external function). Lets embedders expose namespaced host APIs
     /// without core knowing their shape.
+    ///
+    /// The prelude and user code compile separately in shared globals. Each may
+    /// start with `from __future__` imports and retains its own line numbers;
+    /// prelude frames are named `<bashkit prelude>`. Both stages share one
+    /// memory/output budget and wall-clock deadline. Each invocation is fresh.
     pub fn with_external_handler_and_prelude(
         mut self,
         names: Vec<String>,
@@ -409,15 +413,6 @@ impl Builtin for Python {
         // Monty's own memory ceiling is per run; heap growth is charged to the
         // shared work budget as it happens (`BudgetTracker::charge_memory_peak`).
 
-        let code = if let Some(prelude) = self
-            .external_fns
-            .as_ref()
-            .and_then(|external| external.prelude.as_ref())
-        {
-            format!("{prelude}\n{code}")
-        } else {
-            code
-        };
         let policy = PythonExecutionPolicy {
             limits: &limits,
             external_fns: self.external_fns.as_ref(),
@@ -461,74 +456,54 @@ async fn run_python(
         external_fns,
         execution_budget,
     } = policy;
-    // Strip shebang if present
-    let code = if code.starts_with("#!") {
-        match code.find('\n') {
-            Some(pos) => &code[pos + 1..],
-            None => "",
-        }
+    // Compile initialization and user code as separate modules in one fresh
+    // namespace. Text concatenation breaks future imports and source locations.
+    let code = module_source(code);
+    let prelude = external_fns
+        .and_then(|external| external.prelude.as_deref())
+        .map(module_source);
+    // Monty's source map is keyed by filename. Keep both modules' text when a
+    // VFS script happens to use the usual initialization label as its path.
+    let prelude_filename = if filename == "<bashkit prelude>" {
+        "<bashkit prelude: initialization>"
     } else {
-        code
+        "<bashkit prelude>"
     };
-
-    // Important security decision: end every program with a `None` statement so
-    // Monty's result is always `None`. Monty converts the module's final value
-    // to a host `MontyObject` outside its memory/time limits; a shared list
-    // graph (`x = [x, x]` thirty times) expands to 2^30 leaves there. CPython
-    // never echoes the final expression for `-c`, files or stdin, so nothing
-    // user-visible is lost. A trailing backslash would join `None` onto the last
-    // line, so leave that (already invalid) code alone.
-    let code = if code.trim_end().ends_with('\\') {
-        code.to_owned()
-    } else {
-        format!("{code}\nNone\n")
-    };
+    let mut modules = prelude
+        .as_deref()
+        .map(|source| (source, prelude_filename))
+        .into_iter()
+        .chain(std::iter::once((code.as_str(), filename)));
     // Per-VM memory meter + shared-budget checkpoints (vm_meter.rs).
     if let Err(msg) = crate::vm_meter::ensure_metering() {
         return Ok(ExecResult::err(format!("{msg}\n"), 1));
     }
     let meter = crate::vm_meter::VmMeter::new(execution_budget.clone());
-    let mut vm_time = Duration::ZERO;
     // Runs one synchronous Monty call inside this VM's metering window.
     macro_rules! in_vm {
         ($e:expr) => {{
             let _window = crate::vm_meter::VmWindow::enter(&meter);
-            let started = Instant::now();
-            let r = $e;
-            vm_time += started.elapsed();
-            r
+            $e
         }};
     }
-    let runner = match in_vm!(MontyRun::new(
-        code,
-        filename,
-        vec![],
-        CompileOptions::default()
-    )) {
-        Ok(r) => {
-            // Security decision: no host clock, no real sleeps (a blocking
-            // sleep would also stall the async executor thread).
-            let mut r = r.with_os_policy(monty_types::OsPolicy {
-                datetime: monty_types::DateTimeSource::Fixed {
-                    unix_seconds: VIRTUAL_NOW_UNIX_SECS,
-                    microsecond: VIRTUAL_NOW_NANOS / 1000,
-                },
-                sleep: monty_types::SleepMode::Zero,
-                ..monty_types::OsPolicy::default()
-            });
-            r.set_cwd(&cwd.to_string_lossy());
-            r
-        }
-        Err(e) => return Ok(format_exception(e)),
-    };
-
     let limits = ResourceLimits::default()
         .max_feed_duration(py_limits.common.max_duration)
         .max_memory(py_limits.common.max_memory)
         .max_recursion_depth(py_limits.common.max_call_depth);
 
-    let time_limit_hit = Arc::new(AtomicBool::new(false));
     let tracker = ResourceTracker::new(limits);
+    // Security decision: no host clock, no real sleeps (a blocking sleep
+    // would also stall the async executor thread).
+    let mut runner = in_vm!(MontyRepl::new(filename, tracker, CompileOptions::default()))
+        .with_os_policy(monty_types::OsPolicy {
+            datetime: monty_types::DateTimeSource::Fixed {
+                unix_seconds: VIRTUAL_NOW_UNIX_SECS,
+                microsecond: VIRTUAL_NOW_NANOS / 1000,
+            },
+            sleep: monty_types::SleepMode::Zero,
+            ..monty_types::OsPolicy::default()
+        });
+    runner.set_cwd(&cwd.to_string_lossy());
     // Important security decision: cap collected print output at the same
     // memory budget as the VM heap. Monty 0.0.19 added a byte cap on
     // `PrintWriter::CollectString` because a `while True: print(...)` loop
@@ -544,23 +519,18 @@ async fn run_python(
 
     // Run the synchronous start() phase, then extract collected output.
     // PrintWriter::CollectString is not Send, so we scope it to avoid holding across .await.
+    let (source, source_name) = modules.next().expect("a user module is always present");
     let (mut progress, mut buf) = {
         let mut buf = String::new();
-        match in_vm!(runner.start(
-            vec![],
-            tracker,
+        match in_vm!(runner.feed_start_module(
+            source,
+            source_name,
+            monty_types::NamedValues::new(),
             PrintWriter::CollectString(&mut buf, print_cap),
         )) {
             Ok(p) => (p, buf),
             Err(e) => {
-                if e.exc_type() == ExcType::TimeoutError && vm_time >= time_limit {
-                    time_limit_hit.store(true, Ordering::Relaxed);
-                }
-                return Ok(format_exception_with_output(
-                    e,
-                    &buf,
-                    timed_out(&time_limit_hit, time_limit),
-                ));
+                return Ok(format_repl_exception(e, &buf, time_limit));
             }
         }
     };
@@ -575,7 +545,7 @@ async fn run_python(
         // clock at every host call too, and yield to the executor there: the VM
         // never yields on its own, so without this a caller-side timeout cannot
         // cancel the call and co-tenants on the same worker thread starve.
-        if !matches!(progress, RunProgress::Complete(_)) {
+        if !matches!(progress, ReplProgress::Complete { .. }) {
             if python_deadline.is_some_and(|deadline| Instant::now() >= deadline) {
                 return Ok(format_exception_with_output(
                     MontyException::new(ExcType::TimeoutError, None),
@@ -586,7 +556,7 @@ async fn run_python(
             tokio::task::yield_now().await;
         }
         match progress {
-            RunProgress::OsCall(os_call) => {
+            ReplProgress::OsCall(os_call) => {
                 let function_call = os_call.function_call.clone();
                 let read = super::vfs_read::VfsRead::new(
                     py_limits.common.max_memory.saturating_sub(meter.live()),
@@ -603,18 +573,11 @@ async fn run_python(
                         progress = next;
                     }
                     Err(e) => {
-                        if e.exc_type() == ExcType::TimeoutError && vm_time >= time_limit {
-                            time_limit_hit.store(true, Ordering::Relaxed);
-                        }
-                        return Ok(format_exception_with_output(
-                            e,
-                            &buf,
-                            timed_out(&time_limit_hit, time_limit),
-                        ));
+                        return Ok(format_repl_exception(e, &buf, time_limit));
                     }
                 }
             }
-            RunProgress::FunctionCall(call) => {
+            ReplProgress::FunctionCall(call) => {
                 if let Some(budget) = &execution_budget {
                     budget.consume_work(100)?;
                 }
@@ -645,18 +608,11 @@ async fn run_python(
                         progress = next;
                     }
                     Err(e) => {
-                        if e.exc_type() == ExcType::TimeoutError && vm_time >= time_limit {
-                            time_limit_hit.store(true, Ordering::Relaxed);
-                        }
-                        return Ok(format_exception_with_output(
-                            e,
-                            &buf,
-                            timed_out(&time_limit_hit, time_limit),
-                        ));
+                        return Ok(format_repl_exception(e, &buf, time_limit));
                     }
                 }
             }
-            RunProgress::NameLookup(lookup) => {
+            ReplProgress::NameLookup(lookup) => {
                 // External functions are now auto-detected via NameLookup.
                 // If the name matches one of our registered external function names,
                 // resolve it as a callable; otherwise let Python raise NameError.
@@ -677,33 +633,58 @@ async fn run_python(
                         progress = next;
                     }
                     Err(e) => {
-                        if e.exc_type() == ExcType::TimeoutError && vm_time >= time_limit {
-                            time_limit_hit.store(true, Ordering::Relaxed);
-                        }
-                        return Ok(format_exception_with_output(
-                            e,
-                            &buf,
-                            timed_out(&time_limit_hit, time_limit),
-                        ));
+                        return Ok(format_repl_exception(e, &buf, time_limit));
                     }
                 }
             }
-            RunProgress::ResolveFutures(_) => {
+            ReplProgress::ResolveFutures(_) => {
                 // Async futures not supported in virtual mode
                 let err = MontyException::new(
                     ExcType::RuntimeError,
                     Some("async operations not supported in virtual mode".into()),
                 );
-                return Ok(format_exception_with_output(
-                    err,
-                    &buf,
-                    timed_out(&time_limit_hit, time_limit),
-                ));
+                return Ok(format_exception_with_output(err, &buf, None));
             }
-            RunProgress::Complete(_) => {
-                return Ok(ExecResult::ok(buf));
+            ReplProgress::Complete { mut repl, .. } => {
+                let Some((source, source_name)) = modules.next() else {
+                    return Ok(ExecResult::ok(buf));
+                };
+                // A new feed resets Monty's VM clock. Give it only the wall
+                // time left from initialization, never a fresh invocation budget.
+                if let Some(deadline) = python_deadline {
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        return Ok(format_exception_with_output(
+                            MontyException::new(ExcType::TimeoutError, None),
+                            &buf,
+                            Some(time_limit),
+                        ));
+                    }
+                    repl.tracker_mut().set_max_feed_duration(remaining);
+                }
+                progress = match in_vm!(repl.feed_start_module(
+                    source,
+                    source_name,
+                    monty_types::NamedValues::new(),
+                    PrintWriter::CollectString(&mut buf, print_cap),
+                )) {
+                    Ok(next) => next,
+                    Err(e) => return Ok(format_repl_exception(e, &buf, time_limit)),
+                };
             }
         }
+    }
+}
+
+/// End each module with `None`: conversion of a final shared graph into a host
+/// value can expand it outside VM limits (TM-PY). This also suppresses REPL
+/// expression echo. Keep comments/shebangs in place for accurate line numbers;
+/// do not append to an invalid trailing continuation.
+fn module_source(source: &str) -> String {
+    if source.trim_end().ends_with('\\') {
+        source.to_owned()
+    } else {
+        format!("{source}\nNone\n")
     }
 }
 
@@ -1154,14 +1135,14 @@ fn virtual_now_utc() -> chrono::DateTime<chrono::Utc> {
 // Error formatting
 // ---------------------------------------------------------------------------
 
-/// Format a MontyException into an ExecResult with exit code 1.
-fn format_exception(e: MontyException) -> ExecResult {
-    ExecResult::err(format!("{e}\n"), 1)
-}
-
-/// The limit to report when Monty's own time limit fired, else `None`.
-fn timed_out(hit: &AtomicBool, limit: Duration) -> Option<Duration> {
-    hit.load(Ordering::Relaxed).then_some(limit)
+/// Inspect the VM's consumed budget, not exception text: a script can raise
+/// `TimeoutError` itself. REPL errors retain the tracker even after failure.
+fn format_repl_exception(error: Box<ReplStartError>, printed: &str, limit: Duration) -> ExecResult {
+    let tracker = error.repl.tracker();
+    let expired = tracker
+        .max_feed_duration()
+        .is_some_and(|maximum| tracker.feed_elapsed() >= maximum);
+    format_exception_with_output(error.error, printed, expired.then_some(limit))
 }
 
 /// Format exception, preserving any output produced before the error.

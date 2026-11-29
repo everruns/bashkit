@@ -55,7 +55,7 @@ For security, execution is runtime-gated on `BASHKIT_ALLOW_INPROCESS_PYTHON=1`
 
 `python3 -c "code"`, `python3 script.py`
 (from VFS), stdin (`echo "code" | python3`, `python3 - <<< ...`),
-`--version`/`-V`. Shebang lines are stripped automatically.
+`--version`/`-V`. Shebang lines are accepted as comments and retained for diagnostics.
 
 The value of the last expression is not echoed, matching CPython. Bashkit
 appends a `None` statement to every program so Monty's final value is always
@@ -142,7 +142,7 @@ fork adds two process-wide hooks in `monty_types::resource`:
 Per-VM memory metering (`src/vm_meter.rs`): `bashkit::MeteredAllocator`
 wraps `System` and charges each allocation to the `VmMeter` of the Monty VM
 currently running on that thread (a const thread-local pointer, set by an RAII
-`VmWindow` around `MontyRun::new`, `start` and every `resume`). Those calls are
+`VmWindow` around `MontyRepl::new`, module feeds and every `resume`). Those calls are
 synchronous, so a window is exact: no other task runs on the thread while it is
 open. The probe returns that meter's live bytes; the checkpoint hook runs the
 request's `ExecutionBudget` check (cancellation, deadline, work units). The
@@ -261,7 +261,7 @@ let bash = Bash::builder()
 - Returns `ExtFunctionResult::Return(MontyObject)` (value to Python) or `ExtFunctionResult::Error(MontyException)` (raises).
 - **Dispatch:** one handler receives all registered names; dispatch on `function_name` inside it.
 - **Request context:** inside the handler, `RuntimeCallContext::current()` exposes the calling `exec*` request: typed `ExecOptions` extensions, the aggregate `ExecutionBudget`, an execution lease (`execution_capability`), and the remaining wall-clock deadline. Outside a Python run every accessor returns `None`. Decision: handler signatures stay unchanged; the builtin wraps each run in a task-local scope instead.
-- **Prelude:** `Python::with_external_handler_and_prelude(names, handler, prelude)` (public) evaluates host-provided Python before user code, e.g. classes that route `tools.orders.list(...)` to one external function.
+- **Prelude:** `Python::with_external_handler_and_prelude(names, handler, prelude)` (public) evaluates host-provided Python before user code, e.g. classes that route `tools.orders.list(...)` to one external function. The prelude and user script compile as separate modules in one fresh `MontyRepl` namespace; the fork's `feed_start_module` preserves source filenames and starts each module with independent future directives. A leading `from __future__ import annotations` keeps its semantics. Tracebacks use `<bashkit prelude>` for initialization (or `<bashkit prelude: initialization>` if the user filename collides) and the original `<stdin>`, `<string>` or VFS filename for user code, with no line shifts or text rewriting. Both modules use one allocator meter and print buffer; the user module receives only the time remaining on the invocation's original deadline. Each Python command gets a fresh namespace. `python_prelude_tests` covers entry forms, directives, source locations, failure propagation and shared resource limits.
 - **Timeouts:** Each awaited handler call is wrapped in the remaining `PythonLimits::max_duration` wall-clock budget for the current Python invocation. If the budget expires while a handler is pending, Bashkit resumes Python with a `RuntimeError` instead of waiting for the handler indefinitely.
 - **Trust model:** same as `BashBuilder::builtin()` and `ScriptedTool` callbacks, host registers trusted Rust code, untrusted scripts invoke by name. Handlers are trusted host code and should still enforce independent limits for outbound I/O, remote services, and other resources they consume.
 - **Values:** `MontyObject` is an opaque graph. Build with constructors (`MontyObject::int`, `string`, `list`, `dict`, `tuple`, `none`, ...); read through `obj.as_ref()` (`ObjectRef::as_int`, `as_str`, `items`, `pairs`, `type_name`). `bashkit::monty_unstable` re-exports Monty's node-level API for full walks.

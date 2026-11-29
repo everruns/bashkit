@@ -24,6 +24,10 @@ use bashkit::{Bash, SessionLimits};
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use tokio::runtime::Runtime;
 
+// Benchmark successful Monty execution with its required per-VM memory meter.
+#[global_allocator]
+static ALLOC: bashkit::MeteredAllocator = bashkit::MeteredAllocator;
+
 const RUNTIMES: &[&str] = &["monty", "cpython"];
 const PARALLEL: &[usize] = &[1, 16, 64];
 

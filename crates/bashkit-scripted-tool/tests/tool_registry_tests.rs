@@ -92,7 +92,8 @@ async fn one_registry_dispatches_shell_python_and_typescript_with_shared_policy_
         .unwrap();
     let python = bash
         .exec_with_options(
-            r#"python -c 'print(tools.orders.list({"customer": "python"})["customer"])'"#,
+            r#"python -c 'from __future__ import annotations
+print(tools.orders.list({"customer": "python"})["customer"])'"#,
             request("tenant-a", &registry),
         )
         .await
