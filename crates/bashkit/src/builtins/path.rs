@@ -181,7 +181,10 @@ impl Builtin for Dirname {
 /// Symlinks are followed through the same bounded walk as `readlink -f`;
 /// `-s` keeps lexical `.`/`..` cleanup only. `..` resolves lexically
 /// (L-FS-001 in `knowledge/operations/limitations.md`), so `-L`/`-P` are
-/// the same. `-E` and `-m` both skip the existence check; `-e` requires it.
+/// the same. They are not inert next to `-s` though: both override it, so a
+/// trailing `-L`/`-P` clears `-s` and restores symlink resolution, matching
+/// GNU (see `test_realpath_strip_logical_physical_override_order`).
+/// `-E` and `-m` both skip the existence check; `-e` requires it.
 pub struct Realpath;
 
 // Cached `realpath` arg surface: pre-built once, cloned per invocation.
@@ -948,6 +951,40 @@ mod tests {
         let fs = symlinked_dir_fs().await;
         let result = run_realpath_with_fs(&["-s", "/l/./c"], fs).await;
         assert_eq!(result.stdout, "/l/c\n");
+    }
+
+    #[tokio::test]
+    async fn test_realpath_strip_logical_physical_override_order() {
+        // `-L` declares `overrides_with(strip)` and `-P`
+        // `overrides_with_all([strip, logical])`, but `-s` declares no
+        // override of its own, so the pair is order-dependent: a later
+        // `-L`/`-P` clears `-s`, while a later `-s` survives them. Only
+        // `strip` reaches the resolver (`-L`/`-P` are equivalent here per
+        // L-FS-001), so this pins the one user-visible consequence and keeps
+        // a future `coreutils-args-drift` regen from silently flipping it.
+        //
+        // Expected values from GNU coreutils 9.4 `realpath` on the same
+        // layout (`/l` -> `/a/b`).
+        let cases: &[(&[&str], &str)] = &[
+            (&["-s", "/l/./c"], "/l/c\n"),
+            (&["-s", "-L", "/l/./c"], "/a/b/c\n"),
+            (&["-L", "-s", "/l/./c"], "/l/c\n"),
+            (&["-s", "-P", "/l/./c"], "/a/b/c\n"),
+            (&["-P", "-s", "/l/./c"], "/l/c\n"),
+            (&["-L", "/l/./c"], "/a/b/c\n"),
+            (&["-P", "/l/./c"], "/a/b/c\n"),
+        ];
+
+        for (args, expected) in cases {
+            // Join into a Display label rather than Debug-formatting the
+            // slice: Debug formatting is barred from builtin source by
+            // `no_debug_fmt_in_builtin_source` (TM-INF-022).
+            let label = args.join(" ");
+            let fs = symlinked_dir_fs().await;
+            let result = run_realpath_with_fs(args, fs).await;
+            assert_eq!(result.exit_code, 0, "realpath {label} failed");
+            assert_eq!(result.stdout, *expected, "realpath {label}");
+        }
     }
 
     #[tokio::test]
