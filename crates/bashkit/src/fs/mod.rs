@@ -91,6 +91,7 @@
 //! | [`MountableFs`] | Multiple filesystems at mount points | Complex multi-source setups |
 //! | [`NamespaceFs`] | Static tree of rebased filesystem mounts | Build sandboxes, CI, plugin hosts |
 //! | [`ReadOnlyFs`] | Mutation-denying wrapper around another filesystem | Inspection-only sessions |
+//! | [`LazyFs`] | Read-only tree loaded on demand from a [`LazyProvider`] | Remote repositories, object stores |
 //! | [`RealFs`] | Host directory access (`realfs` feature) | Expose host files to scripts |
 //!
 //! All implementations are thread-safe (`Send + Sync`) and fully async.
@@ -402,6 +403,7 @@
 
 mod backend;
 mod follow;
+mod lazy;
 mod limits;
 mod memory;
 mod mountable;
@@ -420,6 +422,7 @@ mod traits;
 pub use backend::FsBackend;
 #[allow(unused_imports)]
 pub(crate) use follow::{FollowFs, MAX_SYMLINK_HOPS};
+pub use lazy::{LazyDirEntry, LazyEntryKind, LazyFileContent, LazyFs, LazyProvider};
 pub use limits::{FsLimitExceeded, FsLimits, FsUsage};
 pub use memory::{InMemoryFs, LazyLoader, VfsEntry, VfsEntryKind, VfsSnapshot};
 pub use mountable::MountableFs;
