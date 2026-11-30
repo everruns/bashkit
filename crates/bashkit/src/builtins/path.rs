@@ -976,10 +976,14 @@ mod tests {
         ];
 
         for (args, expected) in cases {
+            // Join into a Display label rather than Debug-formatting the
+            // slice: Debug formatting is barred from builtin source by
+            // `no_debug_fmt_in_builtin_source` (TM-INF-022).
+            let label = args.join(" ");
             let fs = symlinked_dir_fs().await;
             let result = run_realpath_with_fs(args, fs).await;
-            assert_eq!(result.exit_code, 0, "realpath {args:?} failed");
-            assert_eq!(result.stdout, *expected, "realpath {args:?}");
+            assert_eq!(result.exit_code, 0, "realpath {label} failed");
+            assert_eq!(result.stdout, *expected, "realpath {label}");
         }
     }
 
