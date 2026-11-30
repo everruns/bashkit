@@ -85,11 +85,25 @@ delta = "4.6.7 -> 4.6.9"
 importable = false
 notes = "Reviewed the complete published package diff: documentation only. Every source change is Rustdoc text in src/lib.rs, src/_tutorial.rs, src/_derive/_tutorial.rs and src/_faq.rs, collapsing intra-doc links of the form [`Command`][crate::Command] to [`Command`] and moving github.com URLs from the master branch to main. No executable code, no new dependency names (the manifest only raises floors on crates already present), no build script, unsafe unchanged at 1 occurrence, and no new filesystem, network or process access. CLI parsing is untouched."
 
+[[audits.clap]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "4.6.9 -> 4.6.10"
+importable = false
+notes = "Reviewed the complete published package diff: src/lib.rs only, a single Rustdoc line moving the CHANGELOG link from the v4.6.9 tag to v4.6.10. The manifest raises the pinned clap_builder requirement from =4.6.7 to =4.6.10 alongside the crate version; no new dependency names, no build script, unsafe code stays forbidden by #![forbid(unsafe_code)], and there is no filesystem, network or process access. CLI parsing is untouched."
+
 [[audits.clap_builder]]
 who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"
 delta = "4.6.6 -> 4.6.7"
 notes = "Reviewed defer builder support (Arg::defer, Command::defer) plus docs; argument parsing remains in-memory with no new unsafe, IO, or ambient access."
+
+[[audits.clap_builder]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "4.6.7 -> 4.6.10"
+importable = false
+notes = """Reviewed the complete published package diff: three source files. src/lib.rs moves the Rustdoc logo URL from the master branch to main. src/builder/command.rs rewrites get_subcommands_containing to iterate self.subcommands directly instead of indexing the vector by position, keeping the same recursion and the same push order. src/parser/parser.rs removes an unreachable!("`parse_help_subcommand` always errors") statement that followed ok!(self.parse_help_subcommand(...)) -- the ok! macro already diverges, so the statement was dead -- and reworks remove_overrides' transitive-override collection to walk the command's arguments, keeping those that are present in the matcher and that override the current argument, in place of walking the matcher's argument ids and looking each up in the command; for arguments the command knows about both forms collect the same overriders, and the new form takes the command's argument list as the source of truth. Unsafe is unchanged (the crate keeps #![forbid(unsafe_code)]) and the manifest only raises floors on crates already present (unicase 2.9.0 -> 2.10.0, unicode-width 0.2.2 -> 0.2.3) and the snapbox dev-dependency. There is no build script and no filesystem, network or process access."""
 
 [[audits.clap_derive]]
 who = "Mykhailo Chalyi <mykhailo.chalyi-contractor@procore.com>"
@@ -462,6 +476,18 @@ The thenable path compiles one wrapper per env with napi_run_script from the fix
 
 Observable cost on thenable-mode envs: one extra microtask per task, one more async_hooks before/after pair while the promise is pending, and about 2 microseconds more main-thread CPU."""
 
+[[audits.napi]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "3.16.2 -> 3.16.3"
+importable = false
+notes = """
+Reviewed the complete published delta: 25 changed files under src/ plus build.rs, about 3400 changed lines. Unsafe grows from 1926 to 1996 occurrences; the extra sites are the NativeBorrowBarrier constructors the release adds at class, iterator, promise and env entry points (a per-call borrow-scope guard that the 3.16.2 review already covered for its existing call sites), not new FFI surfaces: libc stays at 17 occurrences and the dlsym-style lookups at 13, and process access is unchanged at 8.
+
+Fixed this release, per the crate's changelog: dotted namespaces nest at runtime (#3735); JS values and names stored in Property are retained (#3726); whole numbers outside the i64 range deserialize as f64 instead of failing (#3705); the type-def cache keying, locking, rollback and emission are hardened (#3725); non-ASCII strings are transcoded before being created (#3732); the global locks are dropped from class method calls (#3730); the borrow scope allocation is skipped on calls that do not borrow (#3731); property keys are reused when reading maps (#3733); the unused JS callback is omitted in custom-GC TSFN and env registrations are reverse-scanned (#3728); the future is erased before the future-to-Promise bridge (#3717); and the JsStringUtf8 conversion path drops its extra copies, unchecked conversions and zero-initializing buffers (#3706-#3711).
+
+build.rs is where the ambient change is, and it is build-time only: it adds `extern crate napi_build as _;` so Cargo still unifies the wasi-heap-sync feature without an unused_dependencies warning, and on windows-gnu it inlines the libnode lookup (LIBNODE_PATH, then LIBPATH, then PATH, each joined with libnode.dll) instead of calling napi_build::setup(), so napi no longer emits typedef rerun-if-env-changed directives. The environment reads that drive it are the standard Cargo TARGET/CARGO_CFG_* values plus those three search-path variables; no new filesystem writes, no network, and no subprocess execution. Verified cargo build -p bashkit-js against this version."""
+
 [[audits.napi-build]]
 who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"
@@ -479,6 +505,13 @@ who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"
 delta = "2.5.0 -> 2.6.0"
 notes = "Reviewed target-gated linker wrapping and feature/rustflag detection. Bundled wasm object disassembled: two forwarding malloc/free exports matching included C source. No new build-time subprocess or network access."
+
+[[audits.napi-build]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "2.6.0 -> 2.7.0"
+importable = false
+notes = "Reviewed the complete published delta: src/lib.rs and src/wasi.rs only, no build script (this crate is the build-script helper). src/lib.rs adds a public SetupOptions struct (new(), wasi_stack_size(u32)) and setup_with(SetupOptions), which validates the requested size before target dispatch: zero and non-16-multiples panic with a message naming SetupOptions::wasi_stack_size. src/wasi.rs adds DEFAULT_WASI_STACK_SIZE = 64_000_000 and WASI_STACK_ALIGNMENT = 16, resolves the stack size as NAPI_WASI_STACK_SIZE env > SetupOptions::wasi_stack_size > default (empty env treated as unset), validates the env value is a u32 multiple of 16, and emits cargo:rustc-link-arg=-zstack-size=<n>; the new tests cover the default, empty-env fallback, precedence, accepted boundaries and the rejection cases. Unsafe stays at 0 occurrences, the crate only prints cargo directives, and its filesystem and Command::new counts are unchanged."
 
 [[audits.napi-derive]]
 who = "Mykhailo Chalyi <mykhailo.chalyi-contractor@procore.com>"
@@ -524,6 +557,16 @@ criteria = "safe-to-deploy"
 delta = "3.7.0 -> 3.7.1"
 notes = "No source change: src/ is byte-identical. The release only moves the napi-derive-backend requirement from 7.0.0 to 7.0.1 in Cargo.toml. Unsafe stays at 9 occurrences, no build script, ambient reference set identical."
 
+[[audits.napi-derive]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "3.7.1 -> 3.7.2"
+importable = false
+notes = """
+Reviewed the complete published delta: five source files plus the manifest, unsafe unchanged at 9 occurrences, no build script. The manifest drops the ctor dependency (keeping ctor as a no-op feature), adds unicode-ident, and moves napi-derive-backend from 7.0.1 to 8.0.0.
+
+src/expand/napi.rs removes the crate-global AtomicBool BUILT_FLAG that gated one-time typedef setup and calls typedef::prepare_type_def_file() directly, now propagating its Result with `?`; it also records the namespace identifier's span so a later diagnostic points at the right token, and matches a napi attribute by the last path segment (is_napi_attr) rather than requiring a bare `napi` ident, so a qualified path attribute is still recognised. src/parser/attrs.rs adds unicode-ident XID_Start/XID_Continue checks when validating generated identifiers (allowing `$`, `_` and the zero-width joiner/non-joiner continuation) and returns BindgenResult instead of panicking. src/expand/typedef/type_def.rs reworks type-def file resolution into resolve_type_def_file: bin targets (CARGO_BIN_NAME set) get no file, an empty NAPI_TYPE_DEF_TMP_FOLDER is treated as unset, the legacy TYPE_DEF_TMP_PATH is still honoured, and the folder is held as a PathBuf behind a OnceLock; the surrounding emission uses the same fs::OpenOptions write path as before. The extra fs, env and process::id references the counters show are all inside #[cfg(test)] modules. No new ambient access in the compiled macro."""
+
 [[audits.napi-derive-backend]]
 who = "Mykhailo Chalyi <mykhailo.chalyi-contractor@procore.com>"
 criteria = "safe-to-deploy"
@@ -563,6 +606,13 @@ who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"
 delta = "7.0.0 -> 7.0.1"
 notes = "Codegen only, two files. Generated async functions stop emitting a `NapiRefContainer` with hand-written napi_create_reference/napi_reference_unref/napi_delete_reference and `unsafe impl Send/Sync`, and root their arguments in the borrow scope instead (`_napi_native_borrow_scope.root_value`); that also removes the generated assert_eq!s that could unwind across the FFI boundary. Generated unsafe falls from 67 to 61 occurrences. `&self`/`&mut self` receivers no longer root `cb.this()` a second time, because `register_native_borrow_with_value` already roots it in a new_async scope or returns Err. Class constructor lookups become env-scoped (`get_class_constructor_in_env(env, ...)`), matching napi 3.16.2, so a constructor reference belonging to another env of the same thread can no longer be used. No new dependency, no build script, and no std::fs/std::net/std::process/std::env reference in either version."
+
+[[audits.napi-derive-backend]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "7.0.1 -> 8.0.0"
+importable = false
+notes = "Reviewed the complete published delta: nine source files, unsafe unchanged at 61 occurrences, no filesystem, network, process or environment access, no build script. The major bump reflects the public AST change: NapiType gains type_params: Vec<String>, the alias's type-parameter names. src/typegen.rs adds TypeRefs { root, unresolved, ts_override_names } on TypeDef and thread-local TYPE_REFS/TYPE_PARAMS, with with_type_params (a type parameter in scope is not recorded as a napi type reference), ts_type_or_infer and record_ts_override (hand-written TS text is recorded as names the CLI must leave alone), collect_type_refs/with_type_refs/replay_type_refs, and is_type_param; src/lib.rs wraps the generated ToTypeDef match in collect_type_refs so every definition carries its references. src/codegen/struct.rs emits `let _napi_native_borrow_barrier = napi::bindgen_prelude::NativeBorrowBarrier::new();` as the first statement of a generated constructor, pairing with the guard napi 3.16.3 introduced so a native borrow is not held across the callback. All of it is proc-macro output text; nothing in the crate executes at runtime or touches the ambient environment."
 
 [[audits.napi-sys]]
 who = "Mykhailo Chalyi <mike@chaliy.name>"
