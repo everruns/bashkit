@@ -1,5 +1,11 @@
 # Bashkit Knowledge Update Log
 
+## 2026-11-30
+
+* **The rust-dependencies group: 8 crates, 6 delta audits, 2 exemption moves and a trusted refresh**: `anyhow` 1.0.104 -> 1.0.105, `sha2` 0.11.1 -> 0.11.2, `clap` 4.6.9 -> 4.6.10 (with `clap_builder` 4.6.7 -> 4.6.10), `napi` 3.16.2 -> 3.16.3, `napi-derive` 3.7.1 -> 3.7.2 (with `napi-derive-backend` 7.0.1 -> 8.0.0), `napi-build` 2.6.0 -> 2.7.0 and `toml` 1.2.2 -> 1.2.3 (with `toml_parser` 1.1.6 -> 1.1.7). As with #2990, Dependabot cannot write supply-chain entries, so #3034 failed `Audit` alone: `clap`, `clap_builder`, the four napi crates get delta audits, `anyhow` and `sha2` (only ever exemptions) have their exemption moved to the replacement version, and `toml`/`toml_parser` are `[[trusted.*]]` crates whose publisher facts needed a non-locked `cargo vet` refresh. No package entered or left the graph.
+
+* **The `markkit` half of #3034 was declined, not carried**: Dependabot widened `crates/bashkit/Cargo.toml` to `>=0.3.1, <0.3.4` (pinning `markkit 0.3.3` on `mail-parser 1.0.3`), which defeats the `<0.3.2` consumer-floor cap two lines above and turns the required `msrv` job red on Rust 1.96 — the first time this kind of group bump has contained a change that conflicts with a project invariant rather than the routine patch/minor set. The cap is `>=0.3.1, <0.3.2` again in the landing change: markkit 0.3.2+ pulls `mail-parser ^1.0`, every mail-parser 1.x declares `rust-version = 1.98`, and lifting the cap is a deliberate floor raise, not a side effect of a dependency group (see [Testing](operations/testing.md#rust-toolchain-and-consumer-compatibility)).
+
 ## 2026-11-29
 
 * **Security dependency refresh**: locked `curve25519-dalek` to 5.1.0 for the AVX-512 IFMA limb-underflow fix (RUSTSEC-2026-0620), with a reviewed source delta in `supply-chain/audits.toml`. Existing advisory policy is unchanged.
