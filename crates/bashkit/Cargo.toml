@@ -476,7 +476,7 @@ stacker = "0.1.25"
 # markkit's mail-parser dependency supports 1.96 again. See
 # knowledge/operations/testing.md#rust-toolchain-and-consumer-compatibility.
 markkit-cli = { version = ">=0.3.1, <0.3.2", default-features = false, features = ["all_formats"], optional = true }
-markkit = { version = ">=0.3.1, <0.3.2", default-features = false, features = ["all_formats"], optional = true }
+markkit = { version = ">=0.3.1, <0.3.4", default-features = false, features = ["all_formats"], optional = true }
 # fetchkit builtin (native only). No `reqwest-tls`: all traffic goes through
 # bashkit's HttpClient, so fetchkit adds no TLS stack.
 fetchkit-cli = { version = "0.7.2", default-features = false, features = ["docs-pdf", "docs-markkit"], optional = true }
