@@ -301,6 +301,7 @@ jobs:
       # `curl | sh`, which would drop the action's signature verification.
       - name: Install Doppler CLI (retry)
         if: (steps.doppler.outputs.available == 'true') && steps.doppler_cli.outcome == 'failure'
+        continue-on-error: true
         uses: dopplerhq/cli-action@4819d808ab99e5cde19a0637a16536a4038fad73 # v4
 
       # Skipped on Windows + Node 24: libuv hits an assertion failure
@@ -465,6 +466,7 @@ jobs:
       # `curl | sh`, which would drop the action's signature verification.
       - name: Install Doppler CLI (retry)
         if: (steps.doppler.outputs.available == 'true') && steps.doppler_cli.outcome == 'failure'
+        continue-on-error: true
         uses: dopplerhq/cli-action@4819d808ab99e5cde19a0637a16536a4038fad73 # v4
 
       # Resolve only the required key; this token-bearing process exits before

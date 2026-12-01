@@ -424,12 +424,21 @@ Several jobs call third-party LLM APIs: the `Examples` job in `ci.yml`
 `vercel_ai_tool.mjs`, `langchain_agent.mjs`). Their credentials come from
 Doppler, so they only run on pushes to `main` and on releases.
 
-Every such step must set `continue-on-error: true`, and that includes the
-Doppler step that resolves the key. An upstream outage, quota exhaustion,
-billing lapse, or an expired Doppler token is not a bashkit regression, and
-letting it fail the `Check` gate makes main red for a cause no commit can fix.
-The steps stay in CI as smoke signals, read their logs when they fail rather
-than trusting the job conclusion.
+Every such step must set `continue-on-error: true`. That covers all three
+links in the chain: the `dopplerhq/cli-action` install and its retry, the
+Doppler step that resolves the key, and the step that calls the API. An
+upstream outage, quota exhaustion, billing lapse, or an expired Doppler token
+is not a bashkit regression, and letting it fail the `Check` gate makes main
+red for a cause no commit can fix. The steps stay in CI as smoke signals, read
+their logs when they fail rather than trusting the job conclusion.
+
+The retry matters as much as the fetch: it exists because the action downloads
+the CLI under a hard 30s budget and a slow `cli.doppler.com` fails the step,
+so leaving the retry fatal reds the job on the second slow download — the
+outage the retry was added to survive, one attempt later.
+`cli-binaries.yml` installs the same CLI to resolve the Homebrew tap token and
+is deliberately outside the rule: a release that cannot read its token must
+fail.
 
 The consuming step also gates on the fetch step's `outcome`
 (`steps.openai.outcome == 'success'`), because a skipped or failed fetch
@@ -440,9 +449,13 @@ History: this was prose only, and `js.yml` was copied from `ci.yml` without
 the flag. When the Doppler token stopped resolving, all fourteen
 `node`/`bun`/`deno` jobs went red on main at a step that only fetches an
 example credential (`Doppler Error: Invalid Auth token`), and both
-`publish-js.yml` test jobs carried the same gap.
+`publish-js.yml` test jobs carried the same gap. Every retry step was missing
+it too, `ci.yml`'s included, so the one workflow that had the rule right still
+had a fatal link.
 `scripts/tests/test_ci_supply_chain.py::ThirdPartyApiStepTests` now enforces
-the rule.
+the rule. It derives the jobs in scope from the credentials they fetch rather
+than from a list of workflows, which is what keeps `cli-binaries.yml` out
+without naming it.
 
 Corollary: these steps do not protect against a broken model id. Pin only model
 ids that are current, and re-check them when a model is retired, a retired id

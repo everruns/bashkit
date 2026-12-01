@@ -236,6 +236,35 @@ class ThirdPartyApiStepTests(unittest.TestCase):
                     'a third-party API outage or quota lapse would fail this job')
         self.assertGreater(found, 0, 'no third-party LLM API step found; has the pattern moved?')
 
+    def test_doppler_cli_installs_are_non_fatal_in_llm_key_jobs(self):
+        """The CLI download is a third-party fetch too, and it is retried once.
+
+        The retry exists because the action downloads the CLI under a hard 30s
+        budget and a slow `cli.doppler.com` fails the step. Leaving the retry
+        fatal makes the second slow download red the job -- the outage the
+        retry was added to survive, one attempt later. `cli-binaries.yml`
+        installs the same CLI to resolve the Homebrew tap token and is
+        excluded by construction: that job fetches no LLM key, and a release
+        that cannot read its token must fail.
+        """
+        jobs = set()
+        for workflow, job, step in self.fetch_steps():
+            jobs.add((workflow, job))
+        self.assertGreater(len(jobs), 0, 'no LLM key fetch found')
+
+        found = 0
+        for workflow, job, step in self.workflow_steps():
+            if (workflow, job) not in jobs:
+                continue
+            if 'dopplerhq/cli-action' not in (step.get('uses') or ''):
+                continue
+            found += 1
+            with self.subTest(workflow=workflow, job=job, step=step.get('name')):
+                self.assertIs(
+                    step.get('continue-on-error'), True,
+                    'a failed CLI download would fail this job')
+        self.assertGreater(found, 0, 'no Doppler CLI install found in an LLM key job')
+
     def test_llm_api_steps_gate_on_the_fetch_outcome(self):
         """A skipped or failed fetch yields an empty key; do not use it."""
         for workflow, job, step, env in self.consumer_steps():
