@@ -1602,39 +1602,31 @@ struct PipelineStageScope {
 
 // A suspended final stage can be cancelled before exit_pipeline_stage runs.
 // Its subshell snapshot must still roll back, including session-owned leases.
-struct PipelineStageGuard {
-    interpreter: *mut Interpreter,
+// Holding `&mut Interpreter` directly avoids aliasing raw pointers across `.await`.
+struct PipelineStageGuard<'a> {
+    interpreter: &'a mut Interpreter,
     scope: Option<PipelineStageScope>,
 }
 
-// SAFETY: the guard never leaves the future borrowing this interpreter. The
-// interpreter is Send, and its borrowed address stays stable until guard drop.
-unsafe impl Send for PipelineStageGuard {}
-
-impl PipelineStageGuard {
-    fn new(interpreter: &mut Interpreter, scope: PipelineStageScope) -> Self {
+impl<'a> PipelineStageGuard<'a> {
+    fn new(interpreter: &'a mut Interpreter, scope: PipelineStageScope) -> Self {
         Self {
             interpreter,
             scope: Some(scope),
         }
     }
 
-    fn complete(
-        mut self,
-        interpreter: &mut Interpreter,
-        result: Result<ExecResult>,
-    ) -> Result<ExecResult> {
-        debug_assert_eq!(self.interpreter, interpreter as *mut Interpreter);
-        interpreter.exit_pipeline_stage(self.scope.take().expect("active pipeline scope"), result)
+    fn complete(mut self, result: Result<ExecResult>) -> Result<ExecResult> {
+        let scope = self.scope.take().expect("active pipeline scope");
+        self.interpreter.exit_pipeline_stage(scope, result)
     }
 }
 
-impl Drop for PipelineStageGuard {
+impl Drop for PipelineStageGuard<'_> {
     fn drop(&mut self) {
         if let Some(scope) = self.scope.take() {
-            // SAFETY: awaited command futures (which borrow the interpreter)
-            // drop before this guard. No borrow remains during restoration.
-            let _ = unsafe { &mut *self.interpreter }
+            let _ = self
+                .interpreter
                 .exit_pipeline_stage(scope, Ok(ExecResult::default()));
         }
     }
@@ -2829,7 +2821,10 @@ impl Interpreter {
             getopts_char_idx: self.getopts_char_idx,
             last_bg_pid: self.last_bg_pid.clone(),
             output_callback: None,
-            execution_extensions: Arc::clone(&self.execution_extensions),
+            // THREAT[TM-ISO-030]: Snapshot the originating execution's extensions
+            // into a private slot so a forked background job or coproc stays bound
+            // to its own ExecutionScope and cannot read a later exec()'s capabilities.
+            execution_extensions: Arc::new(StdMutex::new(self.current_execution_extensions())),
             output_emit_count: 0,
             output_stream_stdout_bytes: 0,
             output_stream_stderr_bytes: 0,
@@ -3216,6 +3211,10 @@ impl Interpreter {
         self.getopts_char_idx = 0;
         self.pipeline_stdin = None;
         self.clear_pipeline_streams();
+        // THREAT[TM-ISO-030]: Cancelled or timed-out executions must not leave
+        // background jobs or coprocs alive to be polled by a subsequent exec().
+        self.close_coprocs();
+        self.jobs.lock().clear();
         self.regex_cache = RuntimeRegexCache::default();
         self.bash_source_stack.clear();
         self.arrays_mut().remove("BASH_SOURCE");
@@ -3225,6 +3224,8 @@ impl Interpreter {
     pub(crate) fn clear_cancelled_execution_state(&mut self) {
         self.reconcile_cancelled_execution_state(0, 0, 0, None);
         self.clear_pipeline_streams();
+        self.close_coprocs();
+        self.jobs.lock().clear();
     }
 
     fn clear_pipeline_streams(&mut self) {
@@ -4044,7 +4045,14 @@ impl Interpreter {
         // not represent host-level exec() invocations.
 
         let result = {
+            struct ClearJobsOnDrop(SharedJobTable);
+            impl Drop for ClearJobsOnDrop {
+                fn drop(&mut self) {
+                    self.0.lock().clear();
+                }
+            }
             let jobs = Arc::clone(&self.jobs);
+            let _clear_jobs = ClearJobsOnDrop(Arc::clone(&jobs));
             let mut result =
                 jobs::with_jobs(&jobs, self.execute_script_body(script, true, true)).await;
             // Script boundary: background jobs are scoped to a single exec()
@@ -7397,14 +7405,17 @@ impl Interpreter {
                         let guard = PipelineStageGuard::new(self, scope);
                         let result = match command {
                             Command::Simple(simple) => {
-                                self.execute_simple_command(simple, stdin).await
+                                guard
+                                    .interpreter
+                                    .execute_simple_command(simple, stdin)
+                                    .await
                             }
                             _ => {
-                                self.err_trap_skip_stage = count > 1;
-                                self.execute_command(command).await
+                                guard.interpreter.err_trap_skip_stage = count > 1;
+                                guard.interpreter.execute_command(command).await
                             }
                         };
-                        guard.complete(self, result)
+                        guard.complete(result)
                     }
                     Err(e) => Err(e),
                 };
@@ -7754,13 +7765,18 @@ impl Interpreter {
                 let (scope, stdin) = self.enter_pipeline_stage(last, None, !lastpipe)?;
                 let guard = PipelineStageGuard::new(self, scope);
                 let result = match last {
-                    Command::Simple(simple) => self.execute_simple_command(simple, stdin).await,
+                    Command::Simple(simple) => {
+                        guard
+                            .interpreter
+                            .execute_simple_command(simple, stdin)
+                            .await
+                    }
                     _ => {
-                        self.err_trap_skip_stage = true;
-                        self.execute_command(last).await
+                        guard.interpreter.err_trap_skip_stage = true;
+                        guard.interpreter.execute_command(last).await
                     }
                 };
-                guard.complete(self, result)
+                guard.complete(result)
             });
             // Readers first (last stage, then upstream), so each blocks on
             // its pipe before the writer feeding it runs.
@@ -18115,5 +18131,40 @@ cat /tmp/test_fd_exec_public.txt"#,
         interp.restore_shell_state(&clean_state);
 
         assert_eq!(interp.getopts_char_idx, 0);
+    }
+
+    #[test]
+    fn test_fork_for_job_snapshots_execution_extensions() {
+        #[derive(Debug, PartialEq, Eq)]
+        struct Tag(&'static str);
+
+        let interp = Interpreter::new(Arc::new(InMemoryFs::new()));
+        let mut ext1 = crate::ExecutionExtensions::new().with(Tag("call-1"));
+        ext1.bind(crate::execution_capability::ExecutionScope::new());
+        let guard1 = interp.scoped_execution_extensions(ext1);
+        let child = interp.fork_for_job();
+        drop(guard1);
+
+        let mut ext2 = crate::ExecutionExtensions::new().with(Tag("call-2"));
+        ext2.bind(crate::execution_capability::ExecutionScope::new());
+        let _guard2 = interp.scoped_execution_extensions(ext2);
+
+        // Parent sees call-2; forked child stays bound to call-1's revoked scope.
+        let parent_tag = interp
+            .current_execution_extensions()
+            .get::<Tag>()
+            .expect("parent tag")
+            .try_with(|t| t.0);
+        assert_eq!(parent_tag, Ok("call-2"));
+
+        let child_tag = child
+            .current_execution_extensions()
+            .get::<Tag>()
+            .expect("child tag")
+            .try_with(|t| t.0);
+        assert_eq!(
+            child_tag,
+            Err(crate::execution_capability::ExecutionCapabilityError::Revoked)
+        );
     }
 }

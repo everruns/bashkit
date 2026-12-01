@@ -408,6 +408,29 @@ def test_bash_live_mount_preserves_state_and_unmounts(tmp_path):
     assert result.stdout.strip() == "missing"
 
 
+def test_bash_live_mount_enforces_mount_policy(tmp_path):
+    allowed = tmp_path / "allowed"
+    denied = tmp_path / "denied"
+    sensitive = allowed / ".ssh"
+    allowed.mkdir()
+    denied.mkdir()
+    sensitive.mkdir()
+
+    # Standalone FileSystem.real refuses sensitive host directories.
+    with pytest.raises(ValueError, match="sensitive host path"):
+        FileSystem.real(str(sensitive))
+
+    # Mounting a real FileSystem outside Bash's allowed_mount_paths is rejected.
+    bash = Bash(allowed_mount_paths=[str(allowed)])
+    denied_fs = FileSystem.real(str(denied))
+    with pytest.raises(ValueError, match="allowed_mount_paths"):
+        bash.mount("/denied", denied_fs)
+
+    allowed_fs = FileSystem.real(str(allowed))
+    bash.mount("/allowed", allowed_fs)
+    bash.unmount("/allowed")
+
+
 def test_bash_fs_handle_tracks_reset_and_new_live_mounts():
     bash = Bash()
     fs = bash.fs()

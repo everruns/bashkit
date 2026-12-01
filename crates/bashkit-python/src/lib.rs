@@ -2089,10 +2089,48 @@ fn capture_shell_state(
     })
 }
 
+#[cfg(not(target_family = "wasm"))]
+fn check_python_real_mount_policy(
+    host_root: Option<&Path>,
+    allowed_mount_paths: Option<&[String]>,
+) -> PyResult<()> {
+    let Some(canonical_host) = host_root else {
+        return Ok(());
+    };
+    let Some(allowlist) = allowed_mount_paths else {
+        return Ok(());
+    };
+    let canonical_allowlist: Vec<PathBuf> = allowlist
+        .iter()
+        .filter_map(|p| std::fs::canonicalize(p).ok())
+        .collect();
+    let covered = canonical_allowlist
+        .iter()
+        .any(|allowed| canonical_host.starts_with(allowed));
+    if !covered {
+        return Err(PyValueError::new_err(format!(
+            "mount path '{}' is not in allowed_mount_paths",
+            canonical_host.display()
+        )));
+    }
+    let exact = canonical_allowlist
+        .iter()
+        .any(|allowed| allowed.as_path() == canonical_host);
+    if bashkit::is_sensitive_mount_path(canonical_host) && !exact {
+        return Err(PyValueError::new_err(format!(
+            "mount path '{}' is a sensitive host path; name it exactly in allowed_mount_paths to mount it",
+            canonical_host.display()
+        )));
+    }
+    Ok(())
+}
+
 #[pyclass(name = "FileSystem")]
 struct PyFileSystem {
     inner: FileSystemHandle,
     rt: PyRuntime,
+    #[cfg(not(target_family = "wasm"))]
+    host_root: Option<PathBuf>,
 }
 
 impl PyFileSystem {
@@ -2100,6 +2138,17 @@ impl PyFileSystem {
         Self {
             inner: FileSystemHandle::Static(inner),
             rt,
+            #[cfg(not(target_family = "wasm"))]
+            host_root: None,
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn from_real(inner: Arc<dyn FileSystem>, rt: PyRuntime, host_root: PathBuf) -> Self {
+        Self {
+            inner: FileSystemHandle::Static(inner),
+            rt,
+            host_root: Some(host_root),
         }
     }
 
@@ -2114,6 +2163,8 @@ impl PyFileSystem {
                 external_handler_reentry_guard: Some(external_handler_reentry_guard),
             },
             rt,
+            #[cfg(not(target_family = "wasm"))]
+            host_root: None,
         }
     }
 
@@ -2235,15 +2286,24 @@ impl PyFileSystem {
     #[allow(deprecated)] // Python constructors cannot await RealFs::open.
     fn real(host_path: String, writable: bool) -> PyResult<Self> {
         let rt = make_runtime()?;
+        let canonical_host = std::fs::canonicalize(&host_path).map_err(|e| {
+            PyRuntimeError::new_err(format!("invalid host_path '{host_path}': {e}"))
+        })?;
+        // THREAT[TM-FS-013]: Refuse sensitive host paths in standalone FileSystem.real.
+        if bashkit::is_sensitive_mount_path(&canonical_host) {
+            return Err(PyValueError::new_err(format!(
+                "refusing to mount sensitive host path '{host_path}'"
+            )));
+        }
         let mode = if writable {
             RealFsMode::ReadWrite
         } else {
             RealFsMode::ReadOnly
         };
-        let backend =
-            RealFs::new(&host_path, mode).map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
+        let backend = RealFs::new(&canonical_host, mode)
+            .map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
         let fs: Arc<dyn FileSystem> = PosixFs::new(backend).into();
-        Ok(Self::from_static(fs, rt))
+        Ok(Self::from_real(fs, rt, canonical_host))
     }
 
     #[cfg(not(target_family = "wasm"))]
@@ -2253,7 +2313,13 @@ impl PyFileSystem {
             .cast::<PyCapsule>()
             .map_err(|_| PyTypeError::new_err("capsule must be a PyCapsule"))?;
         let ptr = capsule.pointer_checked(Some(FILESYSTEM_CAPSULE_NAME))?;
-        let exported = unsafe { &*ptr.as_ptr().cast::<BashkitFsAbiOwnedHandleV1>() };
+        let raw = ptr.as_ptr().cast::<BashkitFsAbiOwnedHandleV1>();
+        if !raw.is_aligned() {
+            return Err(PyRuntimeError::new_err(
+                "filesystem capsule pointer is not properly aligned",
+            ));
+        }
+        let exported = unsafe { &*raw };
         // SAFETY: capsule was created by export_filesystem; the embedded
         // ABI handle is valid as long as the capsule is alive.
         let fs = unsafe { import_owned_filesystem(exported) }
@@ -6171,6 +6237,11 @@ impl PyBash {
         read_only: bool,
     ) -> PyResult<()> {
         self.reject_external_handler_sync_access()?;
+        #[cfg(not(target_family = "wasm"))]
+        check_python_real_mount_policy(
+            fs.host_root.as_deref(),
+            self.allowed_mount_paths.as_deref(),
+        )?;
         let inner = self.inner.clone();
         let source = fs.inner.clone();
         let runtime_mounts = self.runtime_mounts.clone();
@@ -7378,6 +7449,11 @@ impl BashTool {
         read_only: bool,
     ) -> PyResult<()> {
         self.reject_external_handler_sync_access()?;
+        #[cfg(not(target_family = "wasm"))]
+        check_python_real_mount_policy(
+            fs.host_root.as_deref(),
+            self.allowed_mount_paths.as_deref(),
+        )?;
         let inner = self.inner.clone();
         let source = fs.inner.clone();
         let runtime_mounts = self.runtime_mounts.clone();

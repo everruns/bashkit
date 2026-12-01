@@ -589,6 +589,7 @@ echo $user_input
 | Browser WASM caller context (TM-ISO-029) | Shared wasm-bindgen wakeups deliver a host call in another request's async context | A per-execution promise mailbox launches callbacks in the original caller context; revocable capabilities and AbortSignal end dispatch on cancellation/completion | **MITIGATED** |
 | Stale request authority and retained host-extension handles (TM-ISO-027) | A late runtime/transport/callback result crosses completion, or a builtin/tool keeps VFS or request context past completion/cancellation | Shared request budget plus one revocable capability lease, cancellation-aware awaits, deterministic late-use failure, RAII closure/release, and explicit `insert_trusted` escape hatch | **MITIGATED** |
 | Process substitution shared through the VFS (TM-ISO-028) | Tenants on one filesystem read or clobber each other's `<(cmd)` data at `/dev/fd/63` | `/dev/fd/N` (N >= 3) resolves in each interpreter's own fd namespace; nothing reaches the shared filesystem | **MITIGATED** |
+| Forked job inherits later execution extensions (TM-ISO-030) | Background job or coproc reads per-request extensions installed by a later `exec()` | `fork_for_job()` snapshots the originating execution's `ExecutionExtensions` into an isolated mutex instead of aliasing the parent interpreter's slot | **MITIGATED** |
 
 Each [`Bash`] instance is fully isolated. For multi-tenant environments, create
 separate instances per tenant:
@@ -630,6 +631,7 @@ All unexpected errors are caught and converted to safe, human-readable messages.
 | Invalid UTF-8 line input panics (TM-INT-010) | `read`/`select` apply a lossy-text newline offset to raw pipeline bytes | Line consumers find and split newlines in the authoritative byte buffer | **MITIGATED** |
 | Command resolver panic (TM-INT-011) | Unresolved command name triggers a panic in embedder resolver code | `catch_unwind` wrapper and sanitized shell error | **MITIGATED** |
 | C runtime callback lifetime (TM-INT-012) | A delayed reply targets a later request, or callback reentry blocks a locked handle | Owned calls, copied bounded JSON and one-shot revocable execution leases reject stale replies; callback-enabled handles return BUSY for concurrent blocking access. Hosts must preserve code/user-data lifetime and free calls without racing use | **MITIGATED** |
+| Interop FFI type confusion, pointer/length UB, or C ABI unwind (TM-INT-013) | Untrusted JS `External` passed to `FileSystem.fromExternal()`, oversized/misaligned FFI slices, or Rust panic crossing `extern "C"` | N-API `External` handles require `BASHKIT_FS_ABI_NAPI_TYPE_TAG` via `napi_check_object_type_tag`; interop ABI validates alignment and `<= isize::MAX` lengths and wraps every `extern "C"` callback in `catch_unwind` | **MITIGATED** |
 
 **Panic Recovery:**
 

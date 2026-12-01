@@ -18,7 +18,8 @@ mod streaming;
 mod terminal;
 
 use bashkit::interop::fs::{
-    BashkitFsAbiHandleV1, BashkitFsAbiOwnedHandleV1, export_filesystem, import_filesystem,
+    BASHKIT_FS_ABI_NAPI_TYPE_TAG, BashkitFsAbiHandleV1, BashkitFsAbiOwnedHandleV1,
+    export_filesystem, import_filesystem,
 };
 use bashkit::tool::VERSION;
 use bashkit::{
@@ -293,6 +294,13 @@ fn napi_status_result(status: sys::napi_status, action: &str) -> napi::Result<()
     )))
 }
 
+fn filesystem_external_type_tag() -> sys::napi_type_tag {
+    sys::napi_type_tag {
+        lower: BASHKIT_FS_ABI_NAPI_TYPE_TAG.0,
+        upper: BASHKIT_FS_ABI_NAPI_TYPE_TAG.1,
+    }
+}
+
 fn create_file_system_external(
     env: &Env,
     handle: BashkitFsAbiOwnedHandleV1,
@@ -314,6 +322,9 @@ fn create_file_system_external(
         }
         return Err(err);
     }
+    let tag = filesystem_external_type_tag();
+    let tag_status = unsafe { sys::napi_type_tag_object(env.raw(), raw_external, &tag) };
+    napi_status_result(tag_status, "tag filesystem external")?;
     Ok(unsafe { Unknown::from_raw_unchecked(env.raw(), raw_external) })
 }
 
@@ -324,6 +335,18 @@ fn file_system_external_handle(external: Unknown<'_>) -> napi::Result<BashkitFsA
         ));
     }
     let value = external.value();
+    // THREAT[TM-INT-013]: Verify the N-API 8 type tag before unboxing the raw
+    // pointer so arbitrary native External handles cannot cause type confusion.
+    let tag = filesystem_external_type_tag();
+    let mut matched = false;
+    let tag_status =
+        unsafe { sys::napi_check_object_type_tag(value.env, value.value, &tag, &mut matched) };
+    napi_status_result(tag_status, "verify filesystem external type tag")?;
+    if !matched {
+        return Err(napi::Error::from_reason(
+            "filesystem external must be a tagged Bashkit filesystem External token",
+        ));
+    }
     let mut raw_external = ptr::null_mut();
     let status = unsafe { sys::napi_get_value_external(value.env, value.value, &mut raw_external) };
     napi_status_result(status, "read filesystem external")?;
@@ -345,8 +368,9 @@ fn file_system_external_handle(external: Unknown<'_>) -> napi::Result<BashkitFsA
 
 fn import_external_file_system(external: Unknown<'_>) -> napi::Result<Arc<dyn BashFileSystem>> {
     let handle = file_system_external_handle(external)?;
-    // SAFETY: `external` was created by export_external_file_system; the
-    // ABI handle inside it is valid as long as the external value lives.
+    // SAFETY: `external` passed `napi_check_object_type_tag` for
+    // `BASHKIT_FS_ABI_NAPI_TYPE_TAG`, confirming it holds a live
+    // `BashkitFsAbiOwnedHandleV1`.
     unsafe { import_filesystem(&handle) }.map_err(|e| napi::Error::from_reason(e.to_string()))
 }
 
@@ -364,7 +388,7 @@ impl NativeFileSystemState {
                 host_path
             );
         }
-        enforce_mount_policy(
+        let canonical_host = enforce_mount_policy(
             allowed_mount_paths.as_deref(),
             &host_path,
             "FileSystem.real",
@@ -374,8 +398,8 @@ impl NativeFileSystemState {
         } else {
             RealFsMode::ReadOnly
         };
-        let backend =
-            RealFs::new(&host_path, mode).map_err(|e| napi::Error::from_reason(e.to_string()))?;
+        let backend = RealFs::new(&canonical_host, mode)
+            .map_err(|e| napi::Error::from_reason(e.to_string()))?;
         let fs: Arc<dyn BashFileSystem> = Arc::new(PosixFs::new(backend));
         Ok(Self::from_static(fs))
     }
@@ -1821,7 +1845,7 @@ fn enforce_mount_policy(
     allowlist: Option<&[String]>,
     host_path: &str,
     api_name: &str,
-) -> napi::Result<()> {
+) -> napi::Result<PathBuf> {
     let allowlist = allowlist.ok_or_else(|| {
         napi::Error::from_reason(format!(
             "{api_name} requires allowedMountPaths; refusing unrestricted host filesystem mount"
@@ -1834,15 +1858,24 @@ fn enforce_mount_policy(
     }
     let canonical_host = canonicalize_path(host_path, "host_path")?;
     let canonical_allowlist = canonicalize_allowlist(allowlist)?;
-    if canonical_allowlist
+    let covered = canonical_allowlist
         .iter()
-        .any(|allowed| canonical_host.starts_with(allowed))
-    {
-        return Ok(());
+        .any(|allowed| canonical_host.starts_with(allowed));
+    if !covered {
+        return Err(napi::Error::from_reason(format!(
+            "Mount path '{host_path}' is not in allowedMountPaths"
+        )));
     }
-    Err(napi::Error::from_reason(format!(
-        "Mount path '{host_path}' is not in allowedMountPaths"
-    )))
+    // THREAT[TM-FS-013]: Sensitive host paths (e.g. `/etc`, `.ssh`, `.aws`,
+    // home roots) require an exact allowlist entry rather than a broad parent
+    // prefix so mounting a parent directory cannot silently expose credentials.
+    let exact = canonical_allowlist.contains(&canonical_host);
+    if bashkit::is_sensitive_mount_path(&canonical_host) && !exact {
+        return Err(napi::Error::from_reason(format!(
+            "Mount path '{host_path}' is a sensitive host path; name it exactly in allowedMountPaths to mount it"
+        )));
+    }
+    Ok(canonical_host)
 }
 
 // ============================================================================
@@ -2571,13 +2604,13 @@ impl Bash {
                 host_path
             );
         }
-        enforce_mount_policy(
+        let canonical_host = enforce_mount_policy(
             self.state.allowed_mount_paths.as_deref(),
             &host_path,
             "Bash.mount",
         )?;
         let recorded = RuntimeMount::Real {
-            host_path: host_path.clone(),
+            host_path: canonical_host.to_string_lossy().into_owned(),
             vfs_path: vfs_path.clone(),
             writable: is_writable,
         };
@@ -2588,7 +2621,7 @@ impl Bash {
             } else {
                 RealFsMode::ReadOnly
             };
-            let real_backend = RealFs::open(&host_path, mode)
+            let real_backend = RealFs::open(&canonical_host, mode)
                 .await
                 .map_err(|e| napi::Error::from_reason(e.to_string()))?;
             let fs: Arc<dyn BashFileSystem> = Arc::new(PosixFs::new(real_backend));
@@ -3367,13 +3400,13 @@ impl BashTool {
                 host_path
             );
         }
-        enforce_mount_policy(
+        let canonical_host = enforce_mount_policy(
             self.state.allowed_mount_paths.as_deref(),
             &host_path,
             "BashTool.mount",
         )?;
         let recorded = RuntimeMount::Real {
-            host_path: host_path.clone(),
+            host_path: canonical_host.to_string_lossy().into_owned(),
             vfs_path: vfs_path.clone(),
             writable: is_writable,
         };
@@ -3384,7 +3417,7 @@ impl BashTool {
             } else {
                 RealFsMode::ReadOnly
             };
-            let real_backend = RealFs::open(&host_path, mode)
+            let real_backend = RealFs::open(&canonical_host, mode)
                 .await
                 .map_err(|e| napi::Error::from_reason(e.to_string()))?;
             let fs: Arc<dyn BashFileSystem> = Arc::new(PosixFs::new(real_backend));

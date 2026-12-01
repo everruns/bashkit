@@ -179,7 +179,7 @@ pyo3 = { version = "0.30", features = ["extension-module", "generate-import-lib"
 pyo3-async-runtimes = { version = "0.30", features = ["tokio-runtime"] }
 
 # JavaScript/Node.js bindings (NAPI-RS)
-napi = { version = "3.8.6", default-features = false, features = ["napi6", "compat-mode", "tokio_rt"] }
+napi = { version = "3.8.6", default-features = false, features = ["napi8", "compat-mode", "tokio_rt"] }
 napi-derive = "3.5.5"
 napi-build = "2"
 

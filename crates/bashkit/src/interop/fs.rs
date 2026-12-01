@@ -20,6 +20,14 @@ use tokio::runtime::{Builder, Runtime};
 
 pub const BASHKIT_FS_ABI_VERSION_V1: u32 = 1;
 
+/// 128-bit Node-API type tag identifying a `BashkitFsAbiOwnedHandleV1` External.
+///
+/// Downstream N-API addons exporting a filesystem via `napi_create_external`
+/// must attach this tag with `napi_type_tag_object` so `bashkit-js` can verify
+/// the external's identity via `napi_check_object_type_tag` before reading the
+/// underlying handle pointer.
+pub const BASHKIT_FS_ABI_NAPI_TYPE_TAG: (u64, u64) = (0x424b_4653_4142_4931, 0x9f3a_7c1d_5e82_4b06);
+
 pub type BashkitFsAbiStatus = u32;
 pub const BASHKIT_FS_ABI_STATUS_OK: BashkitFsAbiStatus = 0;
 pub const BASHKIT_FS_ABI_STATUS_ERR: BashkitFsAbiStatus = 1;
@@ -335,6 +343,19 @@ fn validate_vtable(vtable: &BashkitFsAbiVTableV1) -> io::Result<()> {
     Ok(())
 }
 
+fn validate_aligned_non_null_ptr<T>(ptr: *const T, field: &str) -> io::Result<()> {
+    if ptr.is_null() {
+        return Err(missing_abi_field(field));
+    }
+    if !ptr.is_aligned() {
+        return Err(IoError::new(
+            ErrorKind::InvalidData,
+            format!("filesystem ABI field '{field}' must be properly aligned"),
+        ));
+    }
+    Ok(())
+}
+
 fn validate_handle(handle: &BashkitFsAbiHandleV1) -> io::Result<&BashkitFsAbiVTableV1> {
     if handle.abi_version != BASHKIT_FS_ABI_VERSION_V1 {
         return Err(IoError::new(
@@ -350,11 +371,12 @@ fn validate_handle(handle: &BashkitFsAbiHandleV1) -> io::Result<&BashkitFsAbiVTa
     }
     require_abi_fn(handle.retain, "retain")?;
     require_abi_fn(handle.release, "release")?;
-    let vtable = unsafe {
-        handle
-            .vtable
-            .as_ref()
-            .ok_or_else(|| missing_abi_field("vtable"))?
+    validate_aligned_non_null_ptr(handle.vtable, "vtable")?;
+    let Some(vtable) = (unsafe { handle.vtable.as_ref() }) else {
+        return Err(IoError::new(
+            ErrorKind::InvalidData,
+            "filesystem handle vtable must not be null",
+        ));
     };
     validate_vtable(vtable)?;
     Ok(vtable)
@@ -654,7 +676,7 @@ fn str_ref_from_path(path: &Path) -> io::Result<BashkitFsAbiStrRef> {
     })
 }
 
-fn str_ref_to_bytes(bytes: BashkitFsAbiStrRef) -> io::Result<&'static [u8]> {
+fn str_ref_to_bytes(bytes: &BashkitFsAbiStrRef) -> io::Result<&[u8]> {
     if bytes.len == 0 {
         return Ok(&[]);
     }
@@ -662,6 +684,12 @@ fn str_ref_to_bytes(bytes: BashkitFsAbiStrRef) -> io::Result<&'static [u8]> {
         return Err(IoError::new(
             ErrorKind::InvalidInput,
             "byte pointer must not be null when len > 0",
+        ));
+    }
+    if bytes.len > isize::MAX as usize {
+        return Err(IoError::new(
+            ErrorKind::InvalidInput,
+            "byte slice length exceeds isize::MAX",
         ));
     }
     unsafe { Ok(slice::from_raw_parts(bytes.ptr, bytes.len)) }
@@ -677,11 +705,17 @@ fn owned_bytes_to_vec(bytes: BashkitFsAbiOwnedBytes) -> io::Result<Vec<u8>> {
             "owned byte pointer must not be null when len > 0",
         ));
     }
+    if bytes.len > isize::MAX as usize {
+        return Err(IoError::new(
+            ErrorKind::InvalidData,
+            "owned byte slice length exceeds isize::MAX",
+        ));
+    }
     unsafe { Ok(slice::from_raw_parts(bytes.ptr.cast_const(), bytes.len).to_vec()) }
 }
 
 fn path_buf_from_abi(path: BashkitFsAbiStrRef) -> io::Result<PathBuf> {
-    let text = str::from_utf8(str_ref_to_bytes(path)?)
+    let text = str::from_utf8(str_ref_to_bytes(&path)?)
         .map_err(|e| IoError::new(ErrorKind::InvalidInput, e.to_string()))?;
     Ok(PathBuf::from(text))
 }
@@ -801,11 +835,22 @@ unsafe fn free_owned_bytes(bytes: BashkitFsAbiOwnedBytes) {
 }
 
 fn dir_entries_from_vec(entries: Vec<DirEntry>) -> io::Result<BashkitFsAbiOwnedDirEntries> {
-    let mut raw_entries = Vec::with_capacity(entries.len());
+    let mut raw_entries: Vec<BashkitFsAbiDirEntry> = Vec::with_capacity(entries.len());
     for entry in entries {
+        let metadata = match metadata_to_abi(entry.metadata) {
+            Ok(metadata) => metadata,
+            Err(err) => {
+                for prev in raw_entries {
+                    unsafe {
+                        free_owned_bytes(prev.name);
+                    }
+                }
+                return Err(err);
+            }
+        };
         raw_entries.push(BashkitFsAbiDirEntry {
             name: bytes_from_vec(entry.name.into_bytes()),
-            metadata: metadata_to_abi(entry.metadata)?,
+            metadata,
         });
     }
     let boxed = raw_entries.into_boxed_slice();
@@ -835,6 +880,21 @@ fn owned_dir_entries_to_vec(entries: BashkitFsAbiOwnedDirEntries) -> io::Result<
         return Err(IoError::new(
             ErrorKind::InvalidData,
             "directory entries pointer must not be null when len > 0",
+        ));
+    }
+    if !entries.ptr.is_aligned() {
+        return Err(IoError::new(
+            ErrorKind::InvalidData,
+            "directory entries pointer must be properly aligned",
+        ));
+    }
+    let total_bytes = entries
+        .len
+        .checked_mul(std::mem::size_of::<BashkitFsAbiDirEntry>());
+    if total_bytes.is_none_or(|bytes| bytes > isize::MAX as usize) {
+        return Err(IoError::new(
+            ErrorKind::InvalidData,
+            "directory entries slice length exceeds isize::MAX",
         ));
     }
     let slice = unsafe { slice::from_raw_parts(entries.ptr.cast_const(), entries.len) };
@@ -879,7 +939,8 @@ fn abi_kind_to_io(kind: BashkitFsAbiErrorKind) -> ErrorKind {
 }
 
 fn fill_abi_error(dst: *mut BashkitFsAbiError, err: &IoError) {
-    if dst.is_null() {
+    // THREAT[TM-INT-013]: Refuse unaligned foreign error out-pointers before ptr::write.
+    if dst.is_null() || !dst.is_aligned() {
         return;
     }
     let message = err.to_string();
@@ -899,7 +960,10 @@ fn abi_error_to_io(
     instance: *const c_void,
     err: BashkitFsAbiError,
 ) -> IoError {
-    let message = if err.message.len == 0 || err.message.ptr.is_null() {
+    let message = if err.message.len == 0
+        || err.message.ptr.is_null()
+        || err.message.len > isize::MAX as usize
+    {
         String::new()
     } else {
         unsafe { String::from_utf8_lossy(slice::from_raw_parts(err.message.ptr, err.message.len)) }
@@ -928,23 +992,40 @@ fn export_state<'a>(instance: *const c_void) -> io::Result<&'a ExportState> {
             "filesystem ABI instance must not be null",
         ));
     }
-    Ok(unsafe { &*instance.cast::<ExportState>() })
+    let ptr = instance.cast::<ExportState>();
+    if !ptr.is_aligned() {
+        return Err(IoError::new(
+            ErrorKind::InvalidInput,
+            "filesystem ABI instance must be properly aligned",
+        ));
+    }
+    Ok(unsafe { &*ptr })
 }
 
 unsafe extern "C" fn retain_export_state(instance: *const c_void) {
-    if !instance.is_null() {
-        unsafe {
-            Arc::increment_strong_count(instance.cast::<ExportState>());
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if !instance.is_null() {
+            let ptr = instance.cast::<ExportState>();
+            if ptr.is_aligned() {
+                unsafe {
+                    Arc::increment_strong_count(ptr);
+                }
+            }
         }
-    }
+    }));
 }
 
 unsafe extern "C" fn release_export_state(instance: *const c_void) {
-    if !instance.is_null() {
-        unsafe {
-            Arc::decrement_strong_count(instance.cast::<ExportState>());
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if !instance.is_null() {
+            let ptr = instance.cast::<ExportState>();
+            if ptr.is_aligned() {
+                unsafe {
+                    Arc::decrement_strong_count(ptr);
+                }
+            }
         }
-    }
+    }));
 }
 
 fn check_out_ptr<T>(ptr: *mut T) -> io::Result<()> {
@@ -952,6 +1033,12 @@ fn check_out_ptr<T>(ptr: *mut T) -> io::Result<()> {
         return Err(IoError::new(
             ErrorKind::InvalidInput,
             "output pointer must not be null",
+        ));
+    }
+    if !ptr.is_aligned() {
+        return Err(IoError::new(
+            ErrorKind::InvalidInput,
+            "output pointer must be properly aligned",
         ));
     }
     Ok(())
@@ -962,10 +1049,16 @@ fn call0(
     err: *mut BashkitFsAbiError,
     f: impl FnOnce(&ExportState) -> io::Result<()>,
 ) -> BashkitFsAbiStatus {
-    match export_state(instance).and_then(f) {
-        Ok(()) => BASHKIT_FS_ABI_STATUS_OK,
-        Err(io) => {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        export_state(instance).and_then(f)
+    })) {
+        Ok(Ok(())) => BASHKIT_FS_ABI_STATUS_OK,
+        Ok(Err(io)) => {
             fill_abi_error(err, &io);
+            BASHKIT_FS_ABI_STATUS_ERR
+        }
+        Err(_) => {
+            fill_abi_error(err, &IoError::other("internal error"));
             BASHKIT_FS_ABI_STATUS_ERR
         }
     }
@@ -977,13 +1070,19 @@ fn call<T>(
     f: impl FnOnce(&ExportState) -> io::Result<T>,
     out: impl FnOnce(T),
 ) -> BashkitFsAbiStatus {
-    match export_state(instance).and_then(f) {
-        Ok(value) => {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        export_state(instance).and_then(f)
+    })) {
+        Ok(Ok(value)) => {
             out(value);
             BASHKIT_FS_ABI_STATUS_OK
         }
-        Err(io) => {
+        Ok(Err(io)) => {
             fill_abi_error(err, &io);
+            BASHKIT_FS_ABI_STATUS_ERR
+        }
+        Err(_) => {
+            fill_abi_error(err, &IoError::other("internal error"));
             BASHKIT_FS_ABI_STATUS_ERR
         }
     }
@@ -1019,7 +1118,7 @@ unsafe extern "C" fn export_write_file(
 ) -> BashkitFsAbiStatus {
     call0(instance, err, |state| {
         let path = path_buf_from_abi(path)?;
-        let content = str_ref_to_bytes(content)?.to_vec();
+        let content = str_ref_to_bytes(&content)?.to_vec();
         let fs = Arc::clone(&state.fs);
         state.run(async move { fs.write_file(&path, &content).await })
     })
@@ -1033,7 +1132,7 @@ unsafe extern "C" fn export_append_file(
 ) -> BashkitFsAbiStatus {
     call0(instance, err, |state| {
         let path = path_buf_from_abi(path)?;
-        let content = str_ref_to_bytes(content)?.to_vec();
+        let content = str_ref_to_bytes(&content)?.to_vec();
         let fs = Arc::clone(&state.fs);
         state.run(async move { fs.append_file(&path, &content).await })
     })
@@ -1210,18 +1309,18 @@ unsafe extern "C" fn export_chmod(
 }
 
 unsafe extern "C" fn export_free_bytes(_instance: *const c_void, bytes: BashkitFsAbiOwnedBytes) {
-    unsafe {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
         free_owned_bytes(bytes);
-    }
+    }));
 }
 
 unsafe extern "C" fn export_free_dir_entries(
     _instance: *const c_void,
     entries: BashkitFsAbiOwnedDirEntries,
 ) {
-    unsafe {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
         free_owned_dir_entries(entries);
-    }
+    }));
 }
 
 static EXPORT_VTABLE: BashkitFsAbiVTableV1 = BashkitFsAbiVTableV1 {
@@ -1371,5 +1470,70 @@ mod tests {
         unsafe {
             free_owned_bytes(err.message);
         }
+    }
+
+    #[test]
+    fn rejects_oversized_slice_lengths_and_misaligned_pointers() {
+        let dummy: u8 = 0;
+        let bad_str = BashkitFsAbiStrRef {
+            ptr: &dummy,
+            len: (isize::MAX as usize) + 1,
+        };
+        assert_eq!(
+            str_ref_to_bytes(&bad_str).unwrap_err().kind(),
+            ErrorKind::InvalidInput
+        );
+
+        let mut dummy_mut: u8 = 0;
+        let bad_owned = BashkitFsAbiOwnedBytes {
+            ptr: &mut dummy_mut,
+            len: (isize::MAX as usize) + 1,
+        };
+        assert_eq!(
+            owned_bytes_to_vec(bad_owned).unwrap_err().kind(),
+            ErrorKind::InvalidData
+        );
+
+        let mut entry_storage = [std::mem::MaybeUninit::<BashkitFsAbiDirEntry>::uninit(); 2];
+        let unaligned_ptr = unsafe { entry_storage.as_mut_ptr().cast::<u8>().add(1) }
+            .cast::<BashkitFsAbiDirEntry>();
+        assert!(!unaligned_ptr.is_aligned());
+        let bad_entries = BashkitFsAbiOwnedDirEntries {
+            ptr: unaligned_ptr,
+            len: 1,
+        };
+        assert_eq!(
+            owned_dir_entries_to_vec(bad_entries).unwrap_err().kind(),
+            ErrorKind::InvalidData
+        );
+
+        let aligned_entry = BashkitFsAbiDirEntry::default();
+        let overflow_entries = BashkitFsAbiOwnedDirEntries {
+            ptr: (&aligned_entry as *const BashkitFsAbiDirEntry).cast_mut(),
+            len: usize::MAX,
+        };
+        assert_eq!(
+            owned_dir_entries_to_vec(overflow_entries)
+                .unwrap_err()
+                .kind(),
+            ErrorKind::InvalidData
+        );
+
+        let vtable_storage = [std::mem::MaybeUninit::<BashkitFsAbiVTableV1>::uninit(); 2];
+        let unaligned_vtable =
+            unsafe { vtable_storage.as_ptr().cast::<u8>().add(1) }.cast::<BashkitFsAbiVTableV1>();
+        assert!(!unaligned_vtable.is_aligned());
+        assert_eq!(
+            validate_aligned_non_null_ptr(unaligned_vtable, "vtable")
+                .unwrap_err()
+                .kind(),
+            ErrorKind::InvalidData
+        );
+        assert_eq!(
+            validate_aligned_non_null_ptr(ptr::null::<BashkitFsAbiVTableV1>(), "vtable")
+                .unwrap_err()
+                .kind(),
+            ErrorKind::InvalidData
+        );
     }
 }

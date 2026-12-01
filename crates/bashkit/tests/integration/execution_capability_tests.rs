@@ -347,3 +347,83 @@ async fn retained_search_provider_fails_after_completion() {
     // Capabilities carry no answer either once the lease is gone.
     assert!(!provider.capabilities().content_search);
 }
+
+struct ObserveSecret {
+    seen: Arc<Mutex<Vec<String>>>,
+    gate: Arc<tokio::sync::Notify>,
+}
+
+#[bashkit::async_trait]
+impl Builtin for ObserveSecret {
+    async fn execute(&self, ctx: BuiltinContext<'_>) -> bashkit::Result<ExecResult> {
+        if ctx.args.first().is_some_and(|a| a == "--wait") {
+            self.gate.notified().await;
+        }
+        let observed = match ctx.execution_extension::<RequestSecret>() {
+            Some(cap) => match cap.try_with(|s| s.0) {
+                Ok(secret) => secret.to_string(),
+                Err(ExecutionCapabilityError::Revoked) => "revoked".to_string(),
+            },
+            None => "none".to_string(),
+        };
+        self.seen.lock().unwrap().push(observed.clone());
+        Ok(ExecResult::ok(observed))
+    }
+}
+
+#[tokio::test]
+async fn background_job_cannot_inherit_later_execution_extensions() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let mut bash = Bash::builder()
+        .builtin(
+            "observe-secret",
+            Box::new(ObserveSecret {
+                seen: seen.clone(),
+                gate: gate.clone(),
+            }),
+        )
+        .build();
+
+    // Call #1 spawns a background job that blocks past Call #1's deadline.
+    // Before TM-ISO-030, the timed-out job survived in `self.jobs` and aliased
+    // `self.execution_extensions`, observing Call #2's secret when polled.
+    let call1 = bash
+        .exec_with_options(
+            "observe-secret --wait &",
+            ExecOptions::new()
+                .timeout(std::time::Duration::from_millis(40))
+                .extensions(ExecutionExtensions::new().with(RequestSecret("call-1"))),
+        )
+        .await;
+    assert!(
+        call1.is_err(),
+        "expected Call #1 to time out while background job is blocked"
+    );
+
+    // Call #2 runs with a distinct per-request secret while the gate releases.
+    let gate_release = gate.clone();
+    let releaser = tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        gate_release.notify_waiters();
+    });
+
+    let call2 = bash
+        .exec_with_options(
+            "sleep 0.08; observe-secret",
+            ExecOptions::new().extensions(ExecutionExtensions::new().with(RequestSecret("call-2"))),
+        )
+        .await
+        .unwrap();
+    releaser.await.unwrap();
+
+    assert_eq!(call2.stdout, "call-2");
+    let observed = seen.lock().unwrap().clone();
+    // Call #1's timed-out background job must be terminated on Call #1 exit
+    // and must never observe Call #2's secret.
+    assert_eq!(
+        observed,
+        vec!["call-2".to_string()],
+        "Call #1 background job must not survive into Call #2 or see Call #2's secret"
+    );
+}

@@ -217,20 +217,25 @@ unsafe impl GlobalAlloc for MeteredAllocator {
 }
 
 /// RAII guard: while alive, allocations on this thread charge `meter`.
-pub(crate) struct VmWindow {
+#[must_use]
+pub(crate) struct VmWindow<'a> {
     previous: *const VmMeter,
+    _meter: std::marker::PhantomData<&'a VmMeter>,
 }
 
-impl VmWindow {
-    /// Open a window. The guard must drop before `meter` does, and must not
-    /// be held across an `.await` (it is `!Send`, which enforces that).
-    pub(crate) fn enter(meter: &VmMeter) -> Self {
+impl<'a> VmWindow<'a> {
+    /// Open a window. The guard is lifetime-bound to `meter` and `!Send`,
+    /// ensuring it drops before `meter` and cannot be held across `.await`.
+    pub(crate) fn enter(meter: &'a VmMeter) -> Self {
         let previous = CURRENT.with(|c| c.replace(meter as *const VmMeter));
-        Self { previous }
+        Self {
+            previous,
+            _meter: std::marker::PhantomData,
+        }
     }
 }
 
-impl Drop for VmWindow {
+impl Drop for VmWindow<'_> {
     fn drop(&mut self) {
         CURRENT.with(|c| c.set(self.previous));
     }

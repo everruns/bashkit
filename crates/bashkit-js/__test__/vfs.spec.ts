@@ -1,5 +1,5 @@
 import test from "ava";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Bash, FileSystem } from "../wrapper.js";
@@ -170,6 +170,15 @@ test("filesystem external import rejects plain objects", (t) => {
   });
 });
 
+test("filesystem external import rejects untagged native Externals", (t) => {
+  const source = new FileSystem();
+  // `source.native` is a NAPI External<NativeFileSystemState>, not a tagged
+  // BashkitFsAbiOwnedHandleV1 external token.
+  t.throws(() => FileSystem.fromExternal((source as any).native), {
+    message: /tagged Bashkit filesystem External/,
+  });
+});
+
 test("filesystem external export is cached", (t) => {
   const source = new FileSystem();
   t.is(source.toExternal(), source.toExternal());
@@ -178,7 +187,9 @@ test("filesystem external export is cached", (t) => {
 test("real filesystem requires and enforces allowedMountPaths", (t) => {
   const allowed = mkdtempSync(path.join(tmpdir(), "bashkit-allowed-"));
   const denied = mkdtempSync(path.join(tmpdir(), "bashkit-denied-"));
+  const sshDir = path.join(allowed, ".ssh");
   try {
+    mkdirSync(sshDir);
     writeFileSync(path.join(allowed, "hello.txt"), "host\n");
 
     t.throws(() => (FileSystem.real as any)(allowed), {
@@ -187,9 +198,17 @@ test("real filesystem requires and enforces allowedMountPaths", (t) => {
     t.throws(() => FileSystem.real(denied, { allowedMountPaths: [allowed] }), {
       message: /allowedMountPaths/,
     });
+    // Sensitive subdirectories require an exact allowlist entry.
+    t.throws(() => FileSystem.real(sshDir, { allowedMountPaths: [allowed] }), {
+      message: /sensitive host path/,
+    });
 
     const fs = FileSystem.real(allowed, { allowedMountPaths: [allowed] });
     t.is(fs.readFile("/hello.txt"), "host\n");
+
+    // Naming the sensitive path explicitly still permits mounting it.
+    const explicit = FileSystem.real(sshDir, { allowedMountPaths: [sshDir] });
+    t.truthy(explicit);
   } finally {
     removeTempDir(allowed);
     removeTempDir(denied);
