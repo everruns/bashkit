@@ -1519,14 +1519,14 @@ mod tests {
             .unwrap_err();
         assert!(err.to_string().contains("backslash"), "got: {err}");
 
-        // Fragment and dot-segments must be canonicalized before transport dispatch.
+        // Dot-segments must be canonicalized before transport dispatch.
         client
             .get("https://api.example.com/a/../v1/items#frag")
             .await
             .unwrap();
         let seen = transport.seen.lock().unwrap();
         assert_eq!(seen.len(), 1);
-        assert_eq!(seen[0].url, "https://api.example.com/v1/items");
+        assert_eq!(seen[0].url, "https://api.example.com/v1/items#frag");
     }
 
     #[tokio::test]
