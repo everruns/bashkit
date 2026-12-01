@@ -7,3 +7,9 @@ overrides:
   'deepsec>@vercel/sandbox': 2.9.2
   'deepsec>minimatch': 11.0.8
   'zod@>=4.0.0 <4.6.6': 4.6.7
+  # GHSA-ghv9-86vm-4v8m (critical): cross-spawn shell-quotes a Windows `.bat`
+  # or `.cmd` argument incorrectly, so an argument can break out into the
+  # command. Patched in 7.1.0. Four DeepSec dependencies resolve it
+  # transitively, so the fix is a range override rather than a direct
+  # dependency. Drop once every one of them requires >= 7.1.0.
+  'cross-spawn@<7.1.0': 7.1.2
