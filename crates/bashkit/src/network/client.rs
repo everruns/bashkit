@@ -500,7 +500,7 @@ impl HttpClient {
                 "invalid URL: backslash in authority is not allowed".to_string(),
             ));
         }
-        let mut parsed =
+        let parsed =
             url::Url::parse(raw_url).map_err(|e| Error::Network(format!("invalid URL: {e}")))?;
         if !matches!(parsed.scheme(), "http" | "https") {
             return Err(Error::Network(format!(
@@ -508,7 +508,6 @@ impl HttpClient {
                 parsed.scheme()
             )));
         }
-        parsed.set_fragment(None);
         Ok(parsed.to_string())
     }
 
