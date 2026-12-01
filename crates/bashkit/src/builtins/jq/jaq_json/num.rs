@@ -95,7 +95,10 @@ impl Num {
 
     pub(crate) fn length(&self) -> Self {
         match self {
-            Self::Int(i) => Self::Int(i.abs()),
+            Self::Int(i) => i
+                .checked_abs()
+                .map(Self::Int)
+                .unwrap_or_else(|| Self::big_int(BigInt::from(i.unsigned_abs()))),
             Self::BigInt(i) => match i.sign() {
                 Sign::Plus | Sign::NoSign => Self::BigInt(i.clone()),
                 Sign::Minus => Self::BigInt(BigInt::from(i.magnitude().clone()).into()),
@@ -104,6 +107,20 @@ impl Num {
             Self::Float(f) => Self::Float(f.abs()),
         }
     }
+}
+
+/// Maximum bit-length permitted for arbitrary-precision `Num::BigInt` arithmetic
+/// (THREAT[TM-DOS-156]). Prevents exponential squaring (`reduce range(35) ... (.*.)`)
+/// from allocating gigabytes outside the jq value meter.
+const MAX_BIGINT_BITS: u64 = 65_536;
+
+fn check_bigint_bits(bits: u64) -> bool {
+    if bits > MAX_BIGINT_BITS {
+        super::meter::trip();
+        return false;
+    }
+    let bytes = usize::try_from((bits / 8).saturating_add(16)).unwrap_or(usize::MAX);
+    super::meter::check(bytes).is_ok()
 }
 
 #[derive(Copy, Clone)]
@@ -166,13 +183,23 @@ fn biguint_from_str_radix(s: &str, radix: u32) -> Option<BigUint> {
 impl core::ops::Add for Num {
     type Output = Num;
     fn add(self, rhs: Self) -> Self::Output {
-        use num_bigint::BigInt;
         use Num::*;
+        use num_bigint::BigInt;
         match (self, rhs) {
             (Int(x), Int(y)) => int_or_big(x.checked_add(y), [x, y], |[x, y]| x + y),
-            (Int(i), BigInt(b)) | (BigInt(b), Int(i)) => Self::big_int(&BigInt::from(i) + &*b),
+            (Int(i), BigInt(b)) | (BigInt(b), Int(i)) => {
+                if !check_bigint_bits(b.bits().saturating_add(1)) {
+                    return Int(0);
+                }
+                Self::big_int(&BigInt::from(i) + &*b)
+            }
             (Int(i), Float(f)) | (Float(f), Int(i)) => Float(f + i as f64),
-            (BigInt(x), BigInt(y)) => Self::big_int(&*x + &*y),
+            (BigInt(x), BigInt(y)) => {
+                if !check_bigint_bits(x.bits().max(y.bits()).saturating_add(1)) {
+                    return Int(0);
+                }
+                Self::big_int(&*x + &*y)
+            }
             (BigInt(i), Float(f)) | (Float(f), BigInt(i)) => Float(f + i.to_f64().unwrap()),
             (Float(x), Float(y)) => Float(x + y),
             (Dec(n), r) => Self::from_dec_str(&n) + r,
@@ -184,13 +211,28 @@ impl core::ops::Add for Num {
 impl core::ops::Sub for Num {
     type Output = Self;
     fn sub(self, rhs: Self) -> Self::Output {
-        use num_bigint::BigInt;
         use Num::*;
+        use num_bigint::BigInt;
         match (self, rhs) {
             (Int(x), Int(y)) => int_or_big(x.checked_sub(y), [x, y], |[x, y]| x - y),
-            (Int(i), BigInt(b)) => Self::big_int(&BigInt::from(i) - &*b),
-            (BigInt(b), Int(i)) => Self::big_int(&*b - &BigInt::from(i)),
-            (BigInt(x), BigInt(y)) => Self::big_int(&*x - &*y),
+            (Int(i), BigInt(b)) => {
+                if !check_bigint_bits(b.bits().saturating_add(1)) {
+                    return Int(0);
+                }
+                Self::big_int(&BigInt::from(i) - &*b)
+            }
+            (BigInt(b), Int(i)) => {
+                if !check_bigint_bits(b.bits().saturating_add(1)) {
+                    return Int(0);
+                }
+                Self::big_int(&*b - &BigInt::from(i))
+            }
+            (BigInt(x), BigInt(y)) => {
+                if !check_bigint_bits(x.bits().max(y.bits()).saturating_add(1)) {
+                    return Int(0);
+                }
+                Self::big_int(&*x - &*y)
+            }
             (Float(f), Int(i)) => Float(f - i as f64),
             (Int(i), Float(f)) => Float(i as f64 - f),
             (Float(f), BigInt(i)) => Float(f - i.to_f64().unwrap()),
@@ -205,13 +247,23 @@ impl core::ops::Sub for Num {
 impl core::ops::Mul for Num {
     type Output = Self;
     fn mul(self, rhs: Self) -> Self::Output {
-        use num_bigint::BigInt;
         use Num::*;
+        use num_bigint::BigInt;
         match (self, rhs) {
             (Int(x), Int(y)) => int_or_big(x.checked_mul(y), [x, y], |[x, y]| x * y),
 
-            (Int(i), BigInt(b)) | (BigInt(b), Int(i)) => Self::big_int(&BigInt::from(i) * &*b),
-            (BigInt(x), BigInt(y)) => Self::big_int(&*x * &*y),
+            (Int(i), BigInt(b)) | (BigInt(b), Int(i)) => {
+                if !check_bigint_bits(b.bits().saturating_add(64)) {
+                    return Int(0);
+                }
+                Self::big_int(&BigInt::from(i) * &*b)
+            }
+            (BigInt(x), BigInt(y)) => {
+                if !check_bigint_bits(x.bits().saturating_add(y.bits())) {
+                    return Int(0);
+                }
+                Self::big_int(&*x * &*y)
+            }
             (BigInt(i), Float(f)) | (Float(f), BigInt(i)) => Float(f * i.to_f64().unwrap()),
             (Float(f), Int(i)) | (Int(i), Float(f)) => Float(f * i as f64),
             (Float(x), Float(y)) => Float(x * y),

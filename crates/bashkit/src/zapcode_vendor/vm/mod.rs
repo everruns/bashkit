@@ -187,6 +187,10 @@ impl Vm {
     /// Resume execution after a snapshot restore. The return value from
     /// the external function should already be pushed onto the stack.
     pub(crate) fn resume_execution(&mut self) -> Result<VmState> {
+        // bashkit fork: restore stack depth and baseline allocations on snapshot resume.
+        self.tracker.current_stack_depth = self.frames.len();
+        self.tracker.peak_stack_depth = self.frames.len();
+        self.tracker.allocations = self.stack.len().saturating_add(self.frames.len());
         self.tracker.start();
         self.execute()
     }
@@ -239,6 +243,8 @@ impl Vm {
                     locals.push(args.get(i).cloned().unwrap_or(Value::Undefined));
                 }
                 ParamPattern::Rest(_) => {
+                    // bashkit fork: avoid slice panic when fewer args than params precede rest.
+                    if i > args.len() { locals.push(Value::Array(Vec::new())); continue; }
                     let rest: Vec<Value> = args[i..].to_vec();
                     locals.push(Value::Array(rest));
                 }
@@ -948,6 +954,9 @@ impl Vm {
             None => {
                 let func = &self.program.functions[func_idx];
                 self.tracker.push_frame();
+                // bashkit fork: cap nested generator frames and check stack limit.
+                if self.frames.len() >= 64 { self.tracker.pop_frame(); return Err(ZapcodeError::StackOverflow(self.frames.len() + 1)); }
+                if let Err(err) = self.tracker.check_stack(&self.limits) { self.tracker.pop_frame(); return Err(err); }
                 let mut locals = Vec::with_capacity(func.local_count);
                 for param in func.params.iter() {
                     match param {
@@ -987,6 +996,9 @@ impl Vm {
             }
             Some(suspended) => {
                 self.tracker.push_frame();
+                // bashkit fork: cap nested generator frames and check stack limit.
+                if self.frames.len() >= 64 { self.tracker.pop_frame(); return Err(ZapcodeError::StackOverflow(self.frames.len() + 1)); }
+                if let Err(err) = self.tracker.check_stack(&self.limits) { self.tracker.pop_frame(); return Err(err); }
                 let stack_base = self.stack.len();
                 for val in &suspended.stack {
                     self.push(val.clone())?;
@@ -1257,6 +1269,8 @@ impl Vm {
             Instruction::Rem => {
                 let right = self.pop()?;
                 let left = self.pop()?;
+                // bashkit fork: avoid i64::MIN % -1 overflow panic.
+                if matches!((&left, &right), (Value::Int(i64::MIN), Value::Int(-1))) { self.push(Value::Int(0))?; return Ok(None); }
                 let result = match (&left, &right) {
                     (Value::Int(a), Value::Int(b)) if *b != 0 => Value::Int(a % b),
                     _ => Value::Float(left.to_number() % right.to_number()),
@@ -1271,6 +1285,8 @@ impl Vm {
             }
             Instruction::Neg => {
                 let val = self.pop()?;
+                // bashkit fork: avoid -i64::MIN overflow panic.
+                if matches!(val, Value::Int(i64::MIN)) { self.push(Value::Float(-(i64::MIN as f64)))?; return Ok(None); }
                 let result = match val {
                     Value::Int(n) => Value::Int(-n),
                     _ => Value::Float(-val.to_number()),

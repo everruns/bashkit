@@ -330,15 +330,28 @@ impl Builtin for CPython {
         );
 
         // Hold a pooled slot until the store (and its instance) is dropped;
-        // waiting for one counts against the deadline.
+        // waiting for one counts against the deadline. Use a real timer so an
+        // uncontended wake is not required to observe deadline expiration.
         let _slot = match &rt.slots {
-            Some(slots) => match guarded(slots.acquire(), deadline, budget.as_ref()).await {
-                Ok(Ok(permit)) => Some(permit),
-                // The semaphore is never closed.
-                Ok(Err(_)) => None,
-                Err(Stop::Timeout) => return Ok(timed_out(timeout, Vec::new())),
-                Err(Stop::Budget(e)) => return Err(e.into()),
-            },
+            Some(slots) => {
+                let remaining =
+                    deadline.saturating_duration_since(crate::time_compat::Instant::now());
+                match guarded(
+                    tokio::time::timeout(remaining, slots.acquire()),
+                    deadline,
+                    budget.as_ref(),
+                )
+                .await
+                {
+                    Ok(Ok(Ok(permit))) => Some(permit),
+                    // The semaphore is never closed.
+                    Ok(Ok(Err(_))) => None,
+                    Ok(Err(_)) | Err(Stop::Timeout) => {
+                        return Ok(timed_out(timeout, Vec::new()));
+                    }
+                    Err(Stop::Budget(e)) => return Err(e.into()),
+                }
+            }
             None => None,
         };
         let mut store = Store::new(&rt.engine, state);

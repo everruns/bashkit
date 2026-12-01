@@ -51,6 +51,10 @@ enum FrameKind {
 struct Frame {
     kind: FrameKind,
     count: usize,
+    /// Active `if` / `else if` chain depth inside this frame. Survives `,`
+    /// and `;` when followed by `else` so `if(a)1;else if(b)1;...` cannot
+    /// reset the nesting estimate and overflow oxc/ZapCode's recursive parser.
+    if_chain: usize,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -117,11 +121,14 @@ struct Scanner<'a> {
     src: &'a [u8],
     i: usize,
     frames: Vec<Frame>,
-    /// Sum of every frame's `count`, plus the number of frames.
+    /// Sum of every frame's `count + if_chain`, plus the number of frames.
     depth: usize,
     max: usize,
     prev: Tok,
     newline_pending: bool,
+    /// A `;` ended a statement in the current frame; reset `if_chain` on the
+    /// next token unless that token is `else`.
+    semi_pending: bool,
     /// The previous token was `if`/`for`/`while`/`with`.
     prev_paren_keyword: bool,
 }
@@ -134,11 +141,13 @@ pub(crate) fn estimate(src: &str) -> usize {
         frames: vec![Frame {
             kind: FrameKind::Top,
             count: 0,
+            if_chain: 0,
         }],
         depth: 1,
         max: 1,
         prev: Tok::Boundary,
         newline_pending: false,
+        semi_pending: false,
         prev_paren_keyword: false,
     };
     s.run();
@@ -166,19 +175,41 @@ impl Scanner<'_> {
         self.max = self.max.max(self.depth);
     }
 
+    fn add_if_chain(&mut self) {
+        self.top().if_chain += 1;
+        self.depth += 1;
+        self.max = self.max.max(self.depth);
+    }
+
     fn reset(&mut self) {
         let c = std::mem::take(&mut self.top().count);
         self.depth -= c;
     }
 
+    fn reset_if_chain(&mut self) {
+        let c = std::mem::take(&mut self.top().if_chain);
+        self.depth -= c;
+    }
+
     fn push(&mut self, kind: FrameKind) {
-        self.frames.push(Frame { kind, count: 0 });
+        self.frames.push(Frame {
+            kind,
+            count: 0,
+            if_chain: 0,
+        });
         self.depth += 1;
         self.max = self.max.max(self.depth);
     }
 
-    /// Called before each real token; resolves a pending newline boundary.
+    /// Called before each real token; resolves pending statement boundaries.
     fn begin(&mut self, next: Tok, word: &[u8]) {
+        let is_else = matches!(next, Tok::PrefixKeyword) && word == b"else";
+        if self.semi_pending {
+            self.semi_pending = false;
+            if !is_else {
+                self.reset_if_chain();
+            }
+        }
         if !self.newline_pending {
             return;
         }
@@ -196,6 +227,9 @@ impl Scanner<'_> {
         };
         if prev_ends && next_starts {
             self.reset();
+            if !is_else {
+                self.reset_if_chain();
+            }
         }
     }
 
@@ -260,10 +294,19 @@ impl Scanner<'_> {
                     self.i += 1;
                     self.close(c);
                 }
-                b',' | b';' => {
+                b',' => {
                     self.begin(Tok::Boundary, b"");
                     self.i += 1;
                     self.reset();
+                    self.prev = Tok::Boundary;
+                }
+                b';' => {
+                    // THREAT[TM-DOS-155]: Keep `if_chain` across `;` until we see
+                    // whether the next token is `else` (`if(a)1;else if(b)1;...`).
+                    self.newline_pending = false;
+                    self.i += 1;
+                    self.reset();
+                    self.semi_pending = true;
                     self.prev = Tok::Boundary;
                 }
                 c if is_word_byte(c) => self.word(),
@@ -294,6 +337,9 @@ impl Scanner<'_> {
         self.begin(kind, word);
         // A number like `1.5e+3` lexes as several tokens; that only overcounts.
         self.add(1);
+        if !numeric && word == b"if" {
+            self.add_if_chain();
+        }
         self.prev = kind;
         self.prev_paren_keyword = matches!(word, b"if" | b"for" | b"while" | b"with") && !numeric;
     }
@@ -314,7 +360,7 @@ impl Scanner<'_> {
         }
         let frame = self.frames.pop().expect("matched frame exists");
         // Fold the child into the parent (frame slot + its tokens stay counted).
-        self.top().count += frame.count + 1;
+        self.top().count += frame.count + frame.if_chain + 1;
         self.max = self.max.max(self.depth);
         match frame.kind {
             FrameKind::Template => self.template_text(),

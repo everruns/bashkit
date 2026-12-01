@@ -329,7 +329,9 @@ impl RePattern {
         let mut result = String::new();
         let mut last_end = 0;
 
-        for caps in self.compiled.captures_iter(text).take(effective_count) {
+        // bashkit fork: poll time limit during long `re.sub` match loops.
+        for (matches, caps) in self.compiled.captures_iter(text).take(effective_count).enumerate() {
+            heap.tracker.check_time_every(matches + 1)?;
             let caps = caps.map_err(ExcType::re_pattern_error)?;
             let m = caps.get(0).expect("capture group 0 always exists");
             result.push_str(&text[last_end..m.start()]);

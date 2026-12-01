@@ -145,8 +145,8 @@ pub(super) fn strip_leading_noise(sql: &str) -> &str {
             i = 3;
             continue;
         }
-        // ASCII whitespace
-        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+        // ASCII whitespace (including vertical tab 0x0b, which SQLite treats as whitespace)
+        while i < bytes.len() && (bytes[i].is_ascii_whitespace() || bytes[i] == 0x0b) {
             i += 1;
         }
         // Line comment
@@ -194,10 +194,11 @@ pub(super) fn leading_keyword(sql: &str) -> Option<String> {
 /// before any `=`, `(`, or whitespace.
 pub(super) fn pragma_name(sql: &str) -> Option<String> {
     let s = strip_leading_noise(sql);
-    if s.len() < 7 || !s[..6].eq_ignore_ascii_case("pragma") {
+    let bytes = s.as_bytes();
+    let prefix = bytes.get(..6)?;
+    if bytes.len() < 7 || !prefix.eq_ignore_ascii_case(b"pragma") {
         return None;
     }
-    let bytes = s.as_bytes();
     if !starts_sql_separator(bytes, 6) {
         return None;
     }
@@ -219,6 +220,70 @@ pub(super) fn pragma_name(sql: &str) -> Option<String> {
         break;
     }
     Some(last)
+}
+
+/// Return the denied pragma name if `sql` references a `pragma_<name>`
+/// table-valued function outside of string literals and comments
+/// (e.g. `SELECT * FROM pragma_compile_options`).
+pub(super) fn denied_pragma_tvf(sql: &str, denied: &[String]) -> Option<String> {
+    if denied.is_empty() {
+        return None;
+    }
+    let bytes = sql.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\'' => i = skip_quoted(bytes, i, b'\''),
+            b'-' if bytes.get(i + 1) == Some(&b'-') => {
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                i += 2;
+                while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                    i += 1;
+                }
+                i = (i + 2).min(bytes.len());
+            }
+            b'"' | b'`' | b'[' => {
+                let close = if bytes[i] == b'[' { b']' } else { bytes[i] };
+                let start = i + 1;
+                let end = if close == b']' {
+                    let mut j = start;
+                    while j < bytes.len() && bytes[j] != b']' {
+                        j += 1;
+                    }
+                    j
+                } else {
+                    skip_quoted(bytes, i, close).saturating_sub(1)
+                };
+                if let Some(ident) = sql.get(start..end) {
+                    let lower = ident.to_ascii_lowercase();
+                    if let Some(pname) = lower.strip_prefix("pragma_")
+                        && denied.iter().any(|d| d == pname)
+                    {
+                        return Some(pname.to_string());
+                    }
+                }
+                i = (end + 1).min(bytes.len());
+            }
+            b if b.is_ascii_alphabetic() || b == b'_' => {
+                let start = i;
+                while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                    i += 1;
+                }
+                let lower = sql[start..i].to_ascii_lowercase();
+                if let Some(pname) = lower.strip_prefix("pragma_")
+                    && denied.iter().any(|d| d == pname)
+                {
+                    return Some(pname.to_string());
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    None
 }
 
 fn starts_sql_separator(bytes: &[u8], i: usize) -> bool {

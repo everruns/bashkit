@@ -187,7 +187,17 @@ impl SqliteEngine {
     /// so that [`SqliteEngine::snapshot_bytes`] can read the resulting
     /// database pages back. When there are no initial bytes we still seed an
     /// empty file to ensure the path exists.
-    pub(super) fn open_memory(initial_bytes: Option<&[u8]>) -> EngineResult<Self> {
+    fn apply_page_limit(conn: &Arc<Connection>, max_db_bytes: usize) {
+        // THREAT[TM-DOS-157]: Bound SQLite database page growth mid-execution
+        // (including `:memory:` and `MemoryIO` connections) using 4 KiB pages.
+        let max_pages = (max_db_bytes / 4096).max(1);
+        let _ = conn.execute(format!("PRAGMA max_page_count = {max_pages}"));
+    }
+
+    pub(super) fn open_memory(
+        initial_bytes: Option<&[u8]>,
+        max_db_bytes: usize,
+    ) -> EngineResult<Self> {
         let io: Arc<MemoryIO> = Arc::new(MemoryIO::new());
         let path = unique_memory_path();
         if let Some(bytes) = initial_bytes
@@ -198,6 +208,7 @@ impl SqliteEngine {
         let io_dyn: Arc<dyn IO> = io.clone();
         let db = Database::open_file(io_dyn, &path, Arc::new(SqliteDialect)).map_err(turso_msg)?;
         let conn = db.connect().map_err(turso_msg)?;
+        Self::apply_page_limit(&conn, max_db_bytes);
         Ok(Self {
             backend: Backend::Memory(io),
             _db: db,
@@ -208,12 +219,13 @@ impl SqliteEngine {
 
     /// Open a true `:memory:` database (no file backing, no persistence).
     /// Use this when the caller never intends to extract bytes.
-    pub(super) fn open_pure_memory() -> EngineResult<Self> {
+    pub(super) fn open_pure_memory(max_db_bytes: usize) -> EngineResult<Self> {
         let io: Arc<MemoryIO> = Arc::new(MemoryIO::new());
         let io_dyn: Arc<dyn IO> = io.clone();
         let db =
             Database::open_file(io_dyn, ":memory:", Arc::new(SqliteDialect)).map_err(turso_msg)?;
         let conn = db.connect().map_err(turso_msg)?;
+        Self::apply_page_limit(&conn, max_db_bytes);
         Ok(Self {
             backend: Backend::Memory(io),
             _db: db,
@@ -225,11 +237,16 @@ impl SqliteEngine {
     /// Open a database backed by the bashkit VFS via [`BashkitVfsIO`].
     /// `path_in_io` is the path string passed verbatim to turso (and used as
     /// a key in the VFS).
-    pub(super) fn open_vfs(io: Arc<BashkitVfsIO>, path_in_io: &str) -> EngineResult<Self> {
+    pub(super) fn open_vfs(
+        io: Arc<BashkitVfsIO>,
+        path_in_io: &str,
+        max_db_bytes: usize,
+    ) -> EngineResult<Self> {
         let io_dyn: Arc<dyn IO> = io.clone();
         let db =
             Database::open_file(io_dyn, path_in_io, Arc::new(SqliteDialect)).map_err(turso_msg)?;
         let conn = db.connect().map_err(turso_msg)?;
+        Self::apply_page_limit(&conn, max_db_bytes);
         Ok(Self {
             backend: Backend::Vfs(io),
             _db: db,

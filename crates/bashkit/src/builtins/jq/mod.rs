@@ -229,13 +229,12 @@ async fn run_jq(ctx: Context<'_>, parsed: JqArgs<'_>) -> Result<ExecResult> {
     }
 
     // Build shell env object for the custom `env` filter / $ENV.
-    // SECURITY: avoids std::env::set_var() (TM-INF-013).
-    // ctx.env takes precedence over ctx.variables (prefix assignments
-    // shadow exported variables).
+    // SECURITY: avoids std::env::set_var() (TM-INF-013) and exposes only
+    // exported/prefix environment variables (`ctx.env`), not shell-local vars.
     let env_obj = {
         // Sorted by name: deterministic regardless of HashMap order.
         let mut map = std::collections::BTreeMap::new();
-        for (k, v) in ctx.variables.iter().chain(ctx.env.iter()) {
+        for (k, v) in ctx.env.iter() {
             map.insert(k.clone(), JqJson::String(v.clone()));
         }
         JqJson::Object(map.into_iter().collect())
@@ -569,7 +568,16 @@ async fn run_jq(ctx: Context<'_>, parsed: JqArgs<'_>) -> Result<ExecResult> {
                     // The value may have been cut short at the limit.
                     return size_error(&meter).map(Some);
                 }
-                stderr_out.push_str(&messages::take());
+                let msg = messages::take();
+                if !msg.is_empty() {
+                    if stderr_out.len().saturating_add(msg.len()) > max_output_bytes {
+                        return Ok(Some(ExecResult::err(
+                            format!("jq: output limit exceeded ({max_output_bytes} bytes)\n"),
+                            5,
+                        )));
+                    }
+                    stderr_out.push_str(&msg);
+                }
                 // Never `jaq_core::unwrap_valr`: it exits the process on halt.
                 let result = match result {
                     Ok(val) => Ok(val),

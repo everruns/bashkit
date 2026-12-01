@@ -76,7 +76,7 @@ const FSTFLAGS_MTIM: u16 = 1 << 2;
 const FSTFLAGS_MTIM_NOW: u16 = 1 << 3;
 
 const CLOCK_REALTIME: u32 = 0;
-const CLOCK_MONOTONIC: u32 = 1;
+// CLOCK_MONOTONIC (1) and CPU clocks are anchored per invocation via `GuestState::started`.
 
 const EVENTTYPE_CLOCK: u8 = 0;
 const EVENTTYPE_FD_READ: u8 = 1;
@@ -647,8 +647,8 @@ pub(crate) fn add_to_linker(linker: &mut Linker<GuestState>) -> wasmtime::Result
         |mut c: Caller<'_, GuestState>, id: i32, _precision: i64, out: i32| {
             let now = match id as u32 {
                 CLOCK_REALTIME => nanos(SystemTime::now()),
-                CLOCK_MONOTONIC => monotonic_nanos(),
-                // Process/thread CPU clocks: time since this call started.
+                // Anchor CLOCK_MONOTONIC and CPU clocks per invocation so
+                // cross-tenant host uptime cannot be observed across sandboxes.
                 _ => u64::try_from(c.data().started.elapsed().as_nanos()).unwrap_or(u64::MAX),
             };
             ret(write_u64(&mut c, out, now))
@@ -1235,12 +1235,6 @@ pub(crate) fn add_to_linker(linker: &mut Linker<GuestState>) -> wasmtime::Result
     Ok(())
 }
 
-fn monotonic_nanos() -> u64 {
-    static BASE: std::sync::OnceLock<crate::time_compat::Instant> = std::sync::OnceLock::new();
-    let base = BASE.get_or_init(crate::time_compat::Instant::now);
-    u64::try_from(base.elapsed().as_nanos()).unwrap_or(u64::MAX)
-}
-
 fn write_string_table(
     c: &mut Caller<'_, GuestState>,
     items: &[Vec<u8>],
@@ -1623,7 +1617,7 @@ async fn poll_oneoff(
                     let now = if clock == CLOCK_REALTIME {
                         nanos(SystemTime::now())
                     } else {
-                        monotonic_nanos()
+                        u64::try_from(c.data().started.elapsed().as_nanos()).unwrap_or(u64::MAX)
                     };
                     timeout.saturating_sub(now)
                 } else {
@@ -1653,14 +1647,18 @@ async fn poll_oneoff(
         && let Some((wait, userdata)) = sleep
     {
         // Sleep in slices, never past the call deadline; the caller's
-        // timeout/budget wrapper observes every wake-up.
-        let target = crate::time_compat::Instant::now() + wait;
+        // timeout/budget wrapper observes every wake-up. Use checked_add so a
+        // guest passing u64::MAX ns cannot panic on Instant overflow.
+        let now = crate::time_compat::Instant::now();
+        let target = now
+            .checked_add(wait)
+            .map_or(c.data().deadline, |t| t.min(c.data().deadline));
         loop {
             let now = crate::time_compat::Instant::now();
             if now >= target || now >= c.data().deadline {
                 break;
             }
-            let slice = (target - now).min(MAX_SLEEP_SLICE);
+            let slice = target.saturating_duration_since(now).min(MAX_SLEEP_SLICE);
             tokio::time::sleep(slice).await;
         }
         ready.push((userdata, SUCCESS, EVENTTYPE_CLOCK, 0));

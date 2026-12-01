@@ -53,5 +53,65 @@
   "file": "vm/builtins.rs",
   "insert": "            // bashkit fork: spread arguments may share one large string.\n            crate::zapcode_guard::reserve_join(args, \" \")?;\n",
   "count": 1
+ },
+ {
+  "file": "vm/builtins.rs",
+  "insert": "    // bashkit fork: reject short or unclosed array slices before indexing.\n    if s.len() < 2 || !s.ends_with(']') { return Err(ZapcodeError::RuntimeError(format!(\"Invalid JSON: {}\", s))); }\n",
+  "count": 1
+ },
+ {
+  "file": "vm/builtins.rs",
+  "insert": "    // bashkit fork: reject short or unclosed object slices before indexing.\n    if s.len() < 2 || !s.ends_with('}') { return Err(ZapcodeError::RuntimeError(format!(\"Invalid JSON: {}\", s))); }\n",
+  "count": 1
+ },
+ {
+  "file": "vm/builtins.rs",
+  "insert": "            // bashkit fork: single-quote key `\"` would panic on `&key[1..0]`.\n            if key == \"\\\"\" { return Err(ZapcodeError::RuntimeError(format!(\"Invalid JSON: {}\", s))); }\n",
+  "count": 1
+ },
+ {
+  "file": "vm/builtins.rs",
+  "insert": "            // bashkit fork: slice by Unicode char indices to avoid UTF-8 boundary panics.\n            if !s.is_ascii() { let cl = s.chars().count(); let st = normalize_index(arg_int(args, 0), cl as i64); let en = if args.len() > 1 { normalize_index(arg_int(args, 1), cl as i64) } else { cl }; return Ok(Some(Value::String(Arc::from(if st >= en { String::new() } else { s.chars().skip(st).take(en - st).collect() }.as_str())))); }\n",
+  "count": 1
+ },
+ {
+  "file": "vm/builtins.rs",
+  "insert": "            // bashkit fork: substring by Unicode char indices to avoid UTF-8 boundary panics.\n            if !s.is_ascii() { let cl = s.chars().count(); let st = (arg_int(args, 0).max(0) as usize).min(cl); let en = if args.len() > 1 { (arg_int(args, 1).max(0) as usize).min(cl) } else { cl }; let (st, en) = if st > en { (en, st) } else { (st, en) }; return Ok(Some(Value::String(Arc::from(s.chars().skip(st).take(en - st).collect::<String>().as_str())))); }\n",
+  "count": 1
+ },
+ {
+  "file": "vm/builtins.rs",
+  "insert": "                // bashkit fork: cap UTF-8 byte growth, not just char count.\n                if pad.is_empty() { return Ok(Some(Value::String(s.clone()))); }\n                let max_bytes = pad_len.saturating_mul(4).saturating_add(s.len());\n                if max_bytes > 10_000_000 { return Err(ZapcodeError::AllocationLimitExceeded); }\n                crate::zapcode_guard::reserve(max_bytes)?;\n",
+  "count": 2
+ },
+ {
+  "file": "vm/builtins.rs",
+  "insert": "            // bashkit fork: reserve Value slots before cloning arrays or splitting strings.\n            match val { Value::Array(arr) => crate::zapcode_guard::reserve_values(arr.len())?, Value::String(s) => crate::zapcode_guard::reserve_values(s.chars().count())?, _ => {} }\n",
+  "count": 1
+ },
+ {
+  "file": "vm/mod.rs",
+  "insert": "        // bashkit fork: restore stack depth and baseline allocations on snapshot resume.\n        self.tracker.current_stack_depth = self.frames.len();\n        self.tracker.peak_stack_depth = self.frames.len();\n        self.tracker.allocations = self.stack.len().saturating_add(self.frames.len());\n",
+  "count": 1
+ },
+ {
+  "file": "vm/mod.rs",
+  "insert": "                    // bashkit fork: avoid slice panic when fewer args than params precede rest.\n                    if i > args.len() { locals.push(Value::Array(Vec::new())); continue; }\n",
+  "count": 1
+ },
+ {
+  "file": "vm/mod.rs",
+  "insert": "                // bashkit fork: cap nested generator frames and check stack limit.\n                if self.frames.len() >= 64 { self.tracker.pop_frame(); return Err(ZapcodeError::StackOverflow(self.frames.len() + 1)); }\n                if let Err(err) = self.tracker.check_stack(&self.limits) { self.tracker.pop_frame(); return Err(err); }\n",
+  "count": 2
+ },
+ {
+  "file": "vm/mod.rs",
+  "insert": "                // bashkit fork: avoid i64::MIN % -1 overflow panic.\n                if matches!((&left, &right), (Value::Int(i64::MIN), Value::Int(-1))) { self.push(Value::Int(0))?; return Ok(None); }\n",
+  "count": 1
+ },
+ {
+  "file": "vm/mod.rs",
+  "insert": "                // bashkit fork: avoid -i64::MIN overflow panic.\n                if matches!(val, Value::Int(i64::MIN)) { self.push(Value::Float(-(i64::MIN as f64)))?; return Ok(None); }\n",
+  "count": 1
  }
 ]

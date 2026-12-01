@@ -318,6 +318,8 @@ fn json_to_value_depth(s: &str, depth: usize) -> Result<Value> {
 }
 
 fn parse_json_array(s: &str, depth: usize) -> Result<Value> {
+    // bashkit fork: reject short or unclosed array slices before indexing.
+    if s.len() < 2 || !s.ends_with(']') { return Err(ZapcodeError::RuntimeError(format!("Invalid JSON: {}", s))); }
     let inner = &s[1..s.len() - 1].trim();
     if inner.is_empty() {
         return Ok(Value::Array(Vec::new()));
@@ -330,6 +332,8 @@ fn parse_json_array(s: &str, depth: usize) -> Result<Value> {
 }
 
 fn parse_json_object(s: &str, depth: usize) -> Result<Value> {
+    // bashkit fork: reject short or unclosed object slices before indexing.
+    if s.len() < 2 || !s.ends_with('}') { return Err(ZapcodeError::RuntimeError(format!("Invalid JSON: {}", s))); }
     let inner = &s[1..s.len() - 1].trim();
     if inner.is_empty() {
         return Ok(Value::Object(IndexMap::new()));
@@ -340,6 +344,8 @@ fn parse_json_object(s: &str, depth: usize) -> Result<Value> {
         if let Some(colon_pos) = find_json_colon(part) {
             let key = part[..colon_pos].trim();
             let val = part[colon_pos + 1..].trim();
+            // bashkit fork: single-quote key `"` would panic on `&key[1..0]`.
+            if key == "\"" { return Err(ZapcodeError::RuntimeError(format!("Invalid JSON: {}", s))); }
             let key = if key.starts_with('"') && key.ends_with('"') {
                 &key[1..key.len() - 1]
             } else {
@@ -458,6 +464,8 @@ fn call_string_method(s: &Arc<str>, method: &str, args: &[Value]) -> Result<Opti
             Value::Bool(s.ends_with(&*search))
         }
         "slice" => {
+            // bashkit fork: slice by Unicode char indices to avoid UTF-8 boundary panics.
+            if !s.is_ascii() { let cl = s.chars().count(); let st = normalize_index(arg_int(args, 0), cl as i64); let en = if args.len() > 1 { normalize_index(arg_int(args, 1), cl as i64) } else { cl }; return Ok(Some(Value::String(Arc::from(if st >= en { String::new() } else { s.chars().skip(st).take(en - st).collect() }.as_str())))); }
             let len = s.len() as i64;
             let start = normalize_index(arg_int(args, 0), len);
             let end = if args.len() > 1 {
@@ -472,6 +480,8 @@ fn call_string_method(s: &Arc<str>, method: &str, args: &[Value]) -> Result<Opti
             }
         }
         "substring" => {
+            // bashkit fork: substring by Unicode char indices to avoid UTF-8 boundary panics.
+            if !s.is_ascii() { let cl = s.chars().count(); let st = (arg_int(args, 0).max(0) as usize).min(cl); let en = if args.len() > 1 { (arg_int(args, 1).max(0) as usize).min(cl) } else { cl }; let (st, en) = if st > en { (en, st) } else { (st, en) }; return Ok(Some(Value::String(Arc::from(s.chars().skip(st).take(en - st).collect::<String>().as_str())))); }
             let len = s.len();
             let start = (arg_int(args, 0).max(0) as usize).min(len);
             let end = if args.len() > 1 {
@@ -513,6 +523,11 @@ fn call_string_method(s: &Arc<str>, method: &str, args: &[Value]) -> Result<Opti
                 Value::String(s.clone())
             } else {
                 let pad_len = target_len - current_len;
+                // bashkit fork: cap UTF-8 byte growth, not just char count.
+                if pad.is_empty() { return Ok(Some(Value::String(s.clone()))); }
+                let max_bytes = pad_len.saturating_mul(4).saturating_add(s.len());
+                if max_bytes > 10_000_000 { return Err(ZapcodeError::AllocationLimitExceeded); }
+                crate::zapcode_guard::reserve(max_bytes)?;
                 // bashkit fork: cap like `repeat`; unbounded take() aborted the host.
                 if target_len > 10_000_000 { return Err(ZapcodeError::AllocationLimitExceeded); }
                 crate::zapcode_guard::reserve(target_len)?;
@@ -532,6 +547,11 @@ fn call_string_method(s: &Arc<str>, method: &str, args: &[Value]) -> Result<Opti
                 Value::String(s.clone())
             } else {
                 let pad_len = target_len - current_len;
+                // bashkit fork: cap UTF-8 byte growth, not just char count.
+                if pad.is_empty() { return Ok(Some(Value::String(s.clone()))); }
+                let max_bytes = pad_len.saturating_mul(4).saturating_add(s.len());
+                if max_bytes > 10_000_000 { return Err(ZapcodeError::AllocationLimitExceeded); }
+                crate::zapcode_guard::reserve(max_bytes)?;
                 // bashkit fork: cap like `repeat`; unbounded take() aborted the host.
                 if target_len > 10_000_000 { return Err(ZapcodeError::AllocationLimitExceeded); }
                 crate::zapcode_guard::reserve(target_len)?;
@@ -796,6 +816,8 @@ fn call_array_static_method(method: &str, args: &[Value]) -> Result<Option<Value
         }
         "from" => {
             let val = args.first().unwrap_or(&Value::Undefined);
+            // bashkit fork: reserve Value slots before cloning arrays or splitting strings.
+            match val { Value::Array(arr) => crate::zapcode_guard::reserve_values(arr.len())?, Value::String(s) => crate::zapcode_guard::reserve_values(s.chars().count())?, _ => {} }
             match val {
                 Value::Array(arr) => Ok(Some(Value::Array(arr.clone()))),
                 Value::String(s) => {
