@@ -93,6 +93,13 @@ Deliberately not covered, and why:
   The committed lockfile pins the exact scanner and dependencies used by the
   pass. Refresh it immediately before scanning so the pass uses the latest
   scanner, including releases younger than the npm cooldown.
+  Being out of Dependabot's reach does not put it out of the advisory scan's:
+  `scripts/audit-lockfiles.sh` discovers every lockfile, so an advisory against
+  `.deepsec/pnpm-lock.yaml` turns the required `Audit` job red on every branch
+  until it is resolved. Resolve it when it lands rather than at the next pass —
+  a `pnpm-workspace.yaml` override when the vulnerable package is transitive
+  (as `cross-spawn` was for GHSA-ghv9-86vm-4v8m), a scanner bump when it is
+  not.
 - Python: `crates/bashkit-python/pyproject.toml` declares only optional extras
   with open lower bounds (`>=`) and ships no lockfile, so a pip entry would
   have nothing to pin.
