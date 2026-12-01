@@ -246,11 +246,21 @@ fn commit_staged(
 
 /// THREAT[TM-FS-014]: Replacement writes are staged beside the target and
 /// renamed only after a complete flush.
+/// THREAT[TM-ESC-010]: Preserves only rwx bits (`& 0o777`), never setuid/setgid/sticky.
 fn write_atomically(dir: &Dir, rel: &Path, content: &[u8]) -> std::io::Result<()> {
     if rel.as_os_str().is_empty() {
         return Err(IoError::new(ErrorKind::IsADirectory, "is a directory"));
     }
-    let existing_permissions = dir.metadata(rel).ok().map(|m| m.permissions());
+    let existing_permissions = dir.metadata(rel).ok().map(|m| {
+        #[allow(unused_mut)]
+        let mut perms = m.permissions();
+        #[cfg(unix)]
+        {
+            use cap_std::fs::PermissionsExt;
+            perms.set_mode(perms.mode() & 0o777);
+        }
+        perms
+    });
     let (temporary, mut file) = temporary_sibling(dir, rel)?;
     commit_staged(dir, &temporary, rel, || {
         file.write_all(content)?;
@@ -266,17 +276,41 @@ fn write_atomically(dir: &Dir, rel: &Path, content: &[u8]) -> std::io::Result<()
 
 /// THREAT[TM-DOS-105]: Stream the existing file into sibling staging so
 /// atomic append uses bounded memory even when the host file is large.
+/// THREAT[TM-ESC-010]: Preserves only rwx bits (`& 0o777`), never setuid/setgid/sticky.
 fn append_atomically(dir: &Dir, rel: &Path, content: &[u8]) -> std::io::Result<()> {
     if rel.as_os_str().is_empty() {
         return Err(IoError::new(ErrorKind::IsADirectory, "is a directory"));
     }
-    let existing = match dir.open(rel) {
-        Ok(file) => Some(file.into_std()),
+    let existing = match dir.symlink_metadata(rel) {
+        Ok(meta) => {
+            if meta.is_symlink() {
+                return Err(IoError::new(ErrorKind::NotFound, "file not found"));
+            }
+            if meta.is_dir() {
+                return Err(IoError::new(ErrorKind::IsADirectory, "is a directory"));
+            }
+            if !meta.is_file() {
+                return Err(IoError::new(
+                    ErrorKind::InvalidInput,
+                    "cannot append to non-regular host file",
+                ));
+            }
+            Some(dir.open(rel)?.into_std())
+        }
         Err(error) if error.kind() == ErrorKind::NotFound => None,
         Err(error) => return Err(error),
     };
     let existing_permissions = match &existing {
-        Some(file) => Some(file.metadata()?.permissions()),
+        Some(file) => {
+            #[allow(unused_mut)]
+            let mut perms = file.metadata()?.permissions();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                perms.set_mode(perms.mode() & 0o777);
+            }
+            Some(perms)
+        }
         None => None,
     };
     let (temporary, mut staged) = temporary_sibling(dir, rel)?;
@@ -297,6 +331,19 @@ fn append_atomically(dir: &Dir, rel: &Path, content: &[u8]) -> std::io::Result<(
 fn copy_atomically(dir: &Dir, from: &Path, to: &Path) -> std::io::Result<()> {
     if to.as_os_str().is_empty() {
         return Err(IoError::new(ErrorKind::IsADirectory, "is a directory"));
+    }
+    let from_meta = symlink_metadata(dir, from)?;
+    if from_meta.is_symlink() {
+        return Err(IoError::new(ErrorKind::NotFound, "file not found"));
+    }
+    if from_meta.is_dir() {
+        return Err(IoError::new(ErrorKind::IsADirectory, "is a directory"));
+    }
+    if !from_meta.is_file() {
+        return Err(IoError::new(
+            ErrorKind::InvalidInput,
+            "cannot copy non-regular host file",
+        ));
     }
     let mut source = dir.open(at(from))?.into_std();
     let source_meta = source.metadata()?;
@@ -552,6 +599,12 @@ impl FsBackend for RealFs {
                 }
                 if metadata.is_dir() {
                     return Err(IoError::new(ErrorKind::IsADirectory, "is a directory"));
+                }
+                if !metadata.is_file() {
+                    return Err(IoError::new(
+                        ErrorKind::InvalidInput,
+                        "cannot read non-regular host file",
+                    ));
                 }
                 let file = dir.open(at(&rel))?.into_std();
                 if file.metadata()?.is_dir() {
@@ -1637,5 +1690,62 @@ mod tests {
             outside.path().join("victim.txt").exists(),
             "removing a symlink must never delete the target tree (#1578)"
         );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn write_and_append_strip_special_mode_bits() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("target.txt");
+        std::fs::write(&path, b"initial").unwrap();
+        // Set sticky bit (0o1644) — works without root privileges on Linux/macOS.
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o1644)).unwrap();
+        let before = std::fs::metadata(&path).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(before, 0o1644);
+
+        let fs = RealFs::new(root.path(), RealFsMode::ReadWrite).unwrap();
+        fs.write(Path::new("/target.txt"), b"overwritten")
+            .await
+            .unwrap();
+        let after_write = std::fs::metadata(&path).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(after_write, 0o644, "write must strip special mode bits");
+
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o1644)).unwrap();
+        fs.append(Path::new("/target.txt"), b"-more").await.unwrap();
+        let after_append = std::fs::metadata(&path).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(after_append, 0o644, "append must strip special mode bits");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn realfs_rejects_host_fifo_without_blocking() {
+        let root = tempfile::tempdir().unwrap();
+        let fifo_path = root.path().join("pipe.fifo");
+        let status = std::process::Command::new("mkfifo")
+            .arg(&fifo_path)
+            .status()
+            .expect("mkfifo should be available on unix");
+        assert!(status.success(), "mkfifo failed");
+
+        let fs = RealFs::new(root.path(), RealFsMode::ReadWrite).unwrap();
+        let read_err = fs.read(Path::new("/pipe.fifo")).await.unwrap_err();
+        assert!(read_err.to_string().contains("non-regular"), "{read_err}");
+
+        let append_err = fs
+            .append(Path::new("/pipe.fifo"), b"data")
+            .await
+            .unwrap_err();
+        assert!(
+            append_err.to_string().contains("non-regular"),
+            "{append_err}"
+        );
+
+        let copy_err = fs
+            .copy(Path::new("/pipe.fifo"), Path::new("/out.txt"))
+            .await
+            .unwrap_err();
+        assert!(copy_err.to_string().contains("non-regular"), "{copy_err}");
     }
 }

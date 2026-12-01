@@ -63,6 +63,10 @@ impl FileSystem for ReadOnlyFs {
         self.inner.stat(path).await
     }
 
+    async fn lstat(&self, path: &Path) -> Result<Metadata> {
+        self.inner.lstat(path).await
+    }
+
     async fn read_dir(&self, path: &Path) -> Result<Vec<DirEntry>> {
         self.read_dir_bounded(path, None).await
     }

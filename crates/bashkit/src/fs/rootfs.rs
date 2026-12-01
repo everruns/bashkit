@@ -519,6 +519,13 @@ impl FileSystem for RootFs {
         }
     }
 
+    async fn lstat(&self, path: &Path) -> Result<Metadata> {
+        match self.served_by_sys(path).await {
+            Some(p) => self.sys_stat(&p).await,
+            None => self.inner.lstat(path).await,
+        }
+    }
+
     async fn read_dir(&self, path: &Path) -> Result<Vec<DirEntry>> {
         self.read_dir_with_limit(path, None, None).await
     }

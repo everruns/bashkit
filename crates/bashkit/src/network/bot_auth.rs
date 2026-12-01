@@ -113,9 +113,22 @@ impl BotAuthConfig {
             .duration_since(UNIX_EPOCH)
             .map_err(|_| BotAuthError::Clock)?
             .as_secs();
-        let expires = now + self.validity_secs;
+        let expires = now.saturating_add(self.validity_secs);
         let keyid = self.keyid();
         let nonce = generate_nonce();
+
+        // THREAT[TM-NET-035]: Canonicalize @target-uri by stripping any
+        // fragment and userinfo before signing so credentials never enter the
+        // RFC 9421 signature base and fragments cannot break verification.
+        let canonical_uri = match url::Url::parse(target_uri) {
+            Ok(mut parsed) => {
+                parsed.set_fragment(None);
+                let _ = parsed.set_username("");
+                let _ = parsed.set_password(None);
+                std::borrow::Cow::Owned(parsed.to_string())
+            }
+            Err(_) => std::borrow::Cow::Borrowed(target_uri),
+        };
 
         // Build covered components list
         let mut covered = String::from("\"@method\" \"@target-uri\"");
@@ -131,7 +144,7 @@ impl BotAuthConfig {
         );
 
         // Build signature base per RFC 9421 Section 2.5
-        let mut sig_base = format!("\"@method\": {method}\n\"@target-uri\": {target_uri}\n");
+        let mut sig_base = format!("\"@method\": {method}\n\"@target-uri\": {canonical_uri}\n");
         if let Some(ref fqdn) = self.agent_fqdn {
             sig_base.push_str(&format!("\"signature-agent\": {fqdn}\n"));
         }

@@ -446,20 +446,26 @@ impl HttpClient {
     pub(crate) async fn check_private_ip(&self, url: &str) -> Result<Vec<IpAddr>> {
         let parsed = url::Url::parse(url)
             .map_err(|e| Error::Network(format!("invalid URL for SSRF precheck: {e}")))?;
-        let Some(host) = parsed.host_str() else {
+        let Some(host_val) = parsed.host() else {
             return Err(Error::Network(
                 "access denied: URL has no host (SSRF protection)".to_string(),
             ));
         };
-        if let Ok(ip) = host.parse::<IpAddr>() {
+        let literal_ip = match host_val {
+            url::Host::Ipv4(v4) => Some(IpAddr::V4(v4)),
+            url::Host::Ipv6(v6) => Some(IpAddr::V6(v6)),
+            url::Host::Domain(_) => None,
+        };
+        if let Some(ip) = literal_ip {
             if is_private_ip(&ip) {
                 return Err(Error::Network(format!(
                     "access denied: {} is a private IP (SSRF protection)",
-                    host
+                    ip
                 )));
             }
             return Ok(vec![ip]);
         }
+        let host = parsed.host_str().expect("domain host has str");
         let port = parsed
             .port()
             .unwrap_or(if parsed.scheme() == "https" { 443 } else { 80 });
@@ -481,6 +487,28 @@ impl HttpClient {
             validated.push(a.ip());
         }
         Ok(validated)
+    }
+
+    /// Parse and canonicalize a URL for outbound HTTP dispatch.
+    ///
+    /// THREAT[TM-NET-034]: Rejects raw backslashes in the authority and strips
+    /// URL fragments before forwarding to custom `HttpTransport` or `reqwest`,
+    /// closing WHATWG-vs-RFC-3986 parser differentials.
+    fn canonicalize_dispatch_url(raw_url: &str) -> Result<String> {
+        if super::allowlist::has_authority_backslash(raw_url) {
+            return Err(Error::Network(
+                "invalid URL: backslash in authority is not allowed".to_string(),
+            ));
+        }
+        let parsed =
+            url::Url::parse(raw_url).map_err(|e| Error::Network(format!("invalid URL: {e}")))?;
+        if !matches!(parsed.scheme(), "http" | "https") {
+            return Err(Error::Network(format!(
+                "access denied: scheme '{}' is not allowed",
+                parsed.scheme()
+            )));
+        }
+        Ok(parsed.to_string())
     }
 
     /// Make an HTTP request with custom headers.
@@ -608,14 +636,28 @@ impl HttpClient {
     ) -> Result<Response> {
         // Check allowlist + private IP policy BEFORE making any network request.
         self.enforce_url_security(url).await?;
+        let initial_url = Self::canonicalize_dispatch_url(url)?;
 
         // THREAT[TM-NET-031]: drop caller-set Host/framing/proxy headers
         // before hooks run, so injected credentials only ever travel to the
         // allowlisted host the URL names. Hooks (host-trusted) may still add
         // headers.
+        // THREAT[TM-NET-035]: When bot-auth signing is active, also strip
+        // caller-supplied Signature / Signature-Input / Signature-Agent headers
+        // so scripts cannot spoof or collide with RFC 9421 signing headers.
+        #[cfg(feature = "bot-auth")]
+        let strip_bot_auth = self.bot_auth.is_some();
+        #[cfg(not(feature = "bot-auth"))]
+        let strip_bot_auth = false;
         let caller_headers: Vec<(String, String)> = headers
             .iter()
-            .filter(|(name, _)| !super::is_host_owned_header(name))
+            .filter(|(name, _)| {
+                !super::is_host_owned_header(name)
+                    && !(strip_bot_auth
+                        && (name.eq_ignore_ascii_case("signature")
+                            || name.eq_ignore_ascii_case("signature-input")
+                            || name.eq_ignore_ascii_case("signature-agent")))
+            })
             .cloned()
             .collect();
         let headers: &[(String, String)] = &caller_headers;
@@ -629,7 +671,7 @@ impl HttpClient {
         let (url, headers) = if !self.before_http.is_empty() {
             let event = crate::hooks::HttpRequestEvent {
                 method: method.as_str().to_string(),
-                url: url.to_string(),
+                url: initial_url,
                 headers: headers.to_vec(),
             };
             match self.fire_before_http(event) {
@@ -643,15 +685,16 @@ impl HttpClient {
             }
         } else {
             (
-                std::borrow::Cow::Borrowed(url),
+                std::borrow::Cow::Owned(initial_url),
                 std::borrow::Cow::Borrowed(headers),
             )
         };
-        let url: &str = &url;
         let headers: &[(String, String)] = &headers;
-        // Re-check security after hooks in case URL was rewritten. The
-        // resolved addresses are pinned into custom transport requests.
-        let pinned_addrs = self.enforce_url_security(url).await?;
+        // Re-check security and canonicalize after hooks in case URL was rewritten.
+        // The canonical URL is forwarded to signing, custom transports, and reqwest.
+        let pinned_addrs = self.enforce_url_security(&url).await?;
+        let canonical_url = Self::canonicalize_dispatch_url(&url)?;
+        let url: &str = &canonical_url;
 
         // Compute bot-auth signing headers (transparent, non-blocking)
         #[cfg(feature = "bot-auth")]
@@ -1461,6 +1504,97 @@ mod tests {
                 headers.iter().map(|(name, _)| name).collect::<Vec<_>>()
             );
         }
+    }
+
+    #[tokio::test]
+    async fn test_custom_transport_receives_canonical_url_and_rejects_backslash() {
+        let transport = Arc::new(CapturingTransport::default());
+        let mut client = HttpClient::new(NetworkAllowlist::new().allow("https://api.example.com"));
+        client.set_transport(transport.clone());
+
+        // Backslash in authority must be rejected before transport dispatch.
+        let err = client
+            .get(r"https://api.example.com\@evil.com/secret")
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("backslash"), "got: {err}");
+
+        // Dot-segments must be canonicalized before transport dispatch.
+        client
+            .get("https://api.example.com/a/../v1/items#frag")
+            .await
+            .unwrap();
+        let seen = transport.seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].url, "https://api.example.com/v1/items#frag");
+    }
+
+    #[tokio::test]
+    async fn test_check_private_ip_blocks_bracketed_ipv6_literals() {
+        let client = HttpClient::new(NetworkAllowlist::allow_all());
+        for url in [
+            "http://[::1]/secret",
+            "http://[::ffff:169.254.169.254]/latest/meta-data/",
+        ] {
+            let err = client.check_private_ip(url).await.unwrap_err();
+            assert!(
+                err.to_string().contains("private IP"),
+                "expected private IP error for {url}, got: {err}"
+            );
+        }
+    }
+
+    #[cfg(feature = "bot-auth")]
+    #[tokio::test]
+    async fn test_bot_auth_strips_caller_signature_headers() {
+        let transport = Arc::new(CapturingTransport::default());
+        let mut client = HttpClient::new(NetworkAllowlist::allow_all());
+        client.set_transport(transport.clone());
+        client.set_bot_auth(
+            super::super::bot_auth::BotAuthConfig::from_seed([7u8; 32])
+                .with_agent_fqdn("bot.example.com"),
+        );
+
+        let spoofed = vec![
+            ("Signature".to_string(), "sig=:spoofed:".to_string()),
+            (
+                "Signature-Input".to_string(),
+                "sig=(\"spoofed\")".to_string(),
+            ),
+            (
+                "Signature-Agent".to_string(),
+                "evil.example.com".to_string(),
+            ),
+            ("X-Custom".to_string(), "keep".to_string()),
+        ];
+        client
+            .request_with_headers(
+                Method::Get,
+                "http://93.184.216.34/signed#frag",
+                None,
+                &spoofed,
+            )
+            .await
+            .unwrap();
+
+        let seen = transport.seen.lock().unwrap();
+        let headers = &seen[0].headers;
+        assert_eq!(
+            headers
+                .iter()
+                .filter(|(k, _)| k.eq_ignore_ascii_case("signature"))
+                .count(),
+            1
+        );
+        assert_eq!(
+            headers
+                .iter()
+                .filter(|(k, _)| k.eq_ignore_ascii_case("signature-agent"))
+                .map(|(_, v)| v.as_str())
+                .collect::<Vec<_>>(),
+            vec!["bot.example.com"]
+        );
+        assert!(headers.iter().any(|(k, v)| k == "X-Custom" && v == "keep"));
     }
 
     // Note: Integration tests that actually make network requests

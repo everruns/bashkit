@@ -259,26 +259,30 @@ impl CredentialPolicy {
                             .zip(rule.credential.secret_values())
                             .collect::<Vec<_>>();
                         let placeholder_str: &str = placeholder;
+                        // Count occurrences across ALL matching credential-owned
+                        // headers in the request so duplicate headers cannot
+                        // bypass the single-occurrence guard.
+                        let total_occurrences: usize = event
+                            .headers
+                            .iter()
+                            .filter(|(header_name, _)| {
+                                credential_header_secrets
+                                    .iter()
+                                    .any(|(name, _)| name.eq_ignore_ascii_case(header_name))
+                            })
+                            .map(|(_, header_value)| header_value.matches(placeholder_str).count())
+                            .sum();
+                        if total_occurrences != 1 {
+                            continue;
+                        }
                         for (header_name, header_value) in &mut event.headers {
                             if let Some((_, secret_value)) = credential_header_secrets
                                 .iter()
                                 .find(|(name, _)| name.eq_ignore_ascii_case(header_name))
+                                && header_value.contains(placeholder_str)
                             {
-                                // Substitute only when the placeholder appears
-                                // exactly once. A legitimate value carries one
-                                // placeholder; multiple occurrences are a
-                                // segmentation/fingerprinting attempt (a script
-                                // splitting the value to read the secret back in
-                                // chunks from a header-reflecting endpoint), so
-                                // we refuse and fail closed — the request goes
-                                // out with placeholders, never the real secret.
-                                // (The single-echo risk where an approved host
-                                // reflects the whole header remains a documented
-                                // v1 limitation; see credential-injection.md.)
-                                if header_value.matches(placeholder_str).count() == 1 {
-                                    *header_value =
-                                        header_value.replacen(placeholder_str, secret_value, 1);
-                                }
+                                *header_value =
+                                    header_value.replacen(placeholder_str, secret_value, 1);
                             }
                         }
                     }
@@ -636,6 +640,40 @@ mod tests {
             HookAction::Continue(e) => {
                 assert_eq!(e.headers.len(), 1);
                 assert_eq!(e.headers[0].1, "Bearer real");
+            }
+            HookAction::Cancel(_) => panic!("should not cancel"),
+        }
+    }
+
+    #[test]
+    fn test_placeholder_refused_across_duplicate_headers() {
+        let mut policy = CredentialPolicy::new();
+        let placeholder = policy.add_placeholder(
+            "https://api.example.com",
+            Credential::bearer("super-secret"),
+        );
+
+        let hook = policy.into_hook();
+        let event = HttpRequestEvent {
+            method: "GET".into(),
+            url: "https://api.example.com/data".into(),
+            headers: vec![
+                ("Authorization".into(), format!("Bearer {placeholder}")),
+                ("authorization".into(), format!("Bearer {placeholder}")),
+            ],
+        };
+
+        match hook(event) {
+            HookAction::Continue(e) => {
+                // Request-wide occurrence count is 2 -> fail closed on both headers.
+                assert_eq!(e.headers.len(), 2);
+                for (_, value) in &e.headers {
+                    assert!(
+                        !value.contains("super-secret"),
+                        "secret must not be substituted across duplicate headers: {value}"
+                    );
+                    assert!(value.contains(&placeholder));
+                }
             }
             HookAction::Cancel(_) => panic!("should not cancel"),
         }
