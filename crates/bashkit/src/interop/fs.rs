@@ -372,7 +372,12 @@ fn validate_handle(handle: &BashkitFsAbiHandleV1) -> io::Result<&BashkitFsAbiVTa
     require_abi_fn(handle.retain, "retain")?;
     require_abi_fn(handle.release, "release")?;
     validate_aligned_non_null_ptr(handle.vtable, "vtable")?;
-    let vtable = unsafe { &*handle.vtable };
+    let Some(vtable) = (unsafe { handle.vtable.as_ref() }) else {
+        return Err(IoError::new(
+            ErrorKind::InvalidData,
+            "filesystem handle vtable must not be null",
+        ));
+    };
     validate_vtable(vtable)?;
     Ok(vtable)
 }
