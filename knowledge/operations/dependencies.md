@@ -313,6 +313,36 @@ vendored parser (or re-vendoring a newer ZapCode release) and bumping the
 pinned toolchain in one deliberate change, not inside an aggregated
 `chore(deps)` PR.
 
+## markkit is held at 0.3.1 by the consumer Rust floor
+
+`markkit` 0.3.2 moved from `mail-parser ^0.11` to `^1.0`, and every
+mail-parser 1.x declares `rust-version = 1.98`. A fresh external consumer
+resolved on Rust 1.96 — the required `msrv` job, which deliberately ignores
+this repository's `Cargo.lock` — then stops at `rustc 1.96.0 is not supported
+by mail-parser@1.0.3`. So `crates/bashkit/Cargo.toml` caps both `markkit` and
+`markkit-cli` at `>=0.3.1, <0.3.2`. The cap holds *fresh resolution*; the
+workspace lock already pins 0.3.1, which is why the drift only ever surfaces
+in that one job.
+
+The two move in lockstep because `markkit-cli` 0.3.3 requires
+`markkit ^0.3.3`.
+
+Dependabot reads a cap as staleness and widens the requirement to reach past
+it, which is the one shape of proposal that can defeat an invariant rather
+than merely refresh a version. #3034 and #3036 each rewrote the `markkit` line
+to `>=0.3.1, <0.3.4`, two lines below the comment explaining the cap, and left
+`markkit-cli` at `<0.3.2`. #3034's markkit half was declined by hand and
+#3036 arrived the same week, so both names are now in the `ignore` list of the
+`"/"` entry, by version (`>=0.3.2`) rather than by update-type: 0.3.1 → 0.3.3
+reads as a patch bump, so `version-update:semver-patch` would be the only
+update-type that blocks it, and that would also block a genuine 0.3.1 patch.
+
+Lifting the cap is a deliberate floor raise, not a side effect of a dependency
+group. Lift the `ignore` entries and the manifest cap together, once the floor
+rises to 1.98 or later on purpose or markkit's mail-parser dependency supports
+1.96 again. See
+[Testing](testing.md#rust-toolchain-and-consumer-compatibility).
+
 ## Dependabot rules that keep its jobs runnable
 
 - No prerelease requirement over a stable lock: `turso_core = "0.8.0-pre.1"`
