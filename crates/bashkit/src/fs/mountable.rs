@@ -686,6 +686,12 @@ impl FileSystem for MountableFs {
         fs.stat(&resolved).await
     }
 
+    async fn lstat(&self, path: &Path) -> Result<Metadata> {
+        self.validate_path(path)?;
+        let (fs, resolved) = self.resolve(path);
+        fs.lstat(&resolved).await
+    }
+
     async fn read_dir(&self, path: &Path) -> Result<Vec<DirEntry>> {
         self.read_dir_with_limit(path, None, None).await
     }

@@ -73,18 +73,50 @@ pub fn is_private_ip(ip: &IpAddr) -> bool {
                 let o = v6.octets();
                 return is_private_ipv4(&std::net::Ipv4Addr::new(o[2], o[3], o[4], o[5]));
             }
-            v6.is_loopback()                    // ::1
-                || v6.is_unspecified()          // ::
-                || seg[..4] == [0x100, 0, 0, 0] // 100::/64 (discard-only)
-                || seg[..2] == [0x2001, 0]      // 2001::/32 (Teredo, embeds obfuscated v4)
-                || seg[..2] == [0x2001, 0xdb8]  // 2001:db8::/32 (documentation)
-                || seg[..3] == [0x64, 0xff9b, 1] // 64:ff9b:1::/48 (local-use NAT64)
-                || (seg[0] & 0xfe00) == 0xfc00  // fc00::/7 (unique local)
-                || (seg[0] & 0xffc0) == 0xfe80  // fe80::/10 (link-local)
-                || (seg[0] & 0xffc0) == 0xfec0  // fec0::/10 (deprecated site-local)
+            v6.is_loopback()                                    // ::1
+                || v6.is_unspecified()                          // ::
+                || seg[..7] == [0, 0, 0, 0, 0, 0, 0]            // ::0..::ffff (embedded 0.0.x.y)
+                || seg[..6] == [0, 0, 0, 0, 0xffff, 0]          // ::ffff:0:0:0/96 (SIIT IPv4-translated)
+                || seg[..4] == [0x100, 0, 0, 0]                 // 100::/64 (discard-only)
+                || seg[..2] == [0x2001, 0]                      // 2001::/32 (Teredo, embeds obfuscated v4)
+                || seg[..3] == [0x2001, 2, 0]                   // 2001:2::/48 (RFC 5180 benchmarking)
+                || (seg[0] == 0x2001 && (seg[1] & 0xfff0) == 0x0010) // 2001:10::/28 (deprecated ORCHID)
+                || (seg[0] == 0x2001 && (seg[1] & 0xfff0) == 0x0020) // 2001:20::/28 (ORCHIDv2)
+                || seg[..2] == [0x2001, 0xdb8]                  // 2001:db8::/32 (documentation)
+                || (seg[0] == 0x3fff && (seg[1] & 0xf000) == 0) // 3fff::/20 (RFC 9637 documentation)
+                || seg[0] == 0x5f00                             // 5f00::/16 (RFC 9602 SRv6 SIDs)
+                || seg[..3] == [0x64, 0xff9b, 1]                // 64:ff9b:1::/48 (local-use NAT64)
+                || (seg[0] & 0xfe00) == 0xfc00                  // fc00::/7 (unique local)
+                || (seg[0] & 0xffc0) == 0xfe80                  // fe80::/10 (link-local)
+                || (seg[0] & 0xffc0) == 0xfec0                  // fec0::/10 (deprecated site-local)
                 || (seg[0] & 0xff00) == 0xff00 // ff00::/8 (multicast)
         }
     }
+}
+
+/// Detect raw backslashes in the scheme-separator or authority portion of a URL.
+///
+/// WHATWG `url::Url` normalizes `\` to `/` in special schemes (`http`/`https`),
+/// whereas RFC 3986 parsers (used by many custom `HttpTransport` implementations)
+/// treat `\` as authority data, creating host-confusion differentials such as
+/// `https://allowed.com\@evil.com/`.
+pub(crate) fn has_authority_backslash(raw_url: &str) -> bool {
+    let trimmed = raw_url.trim_start();
+    let Some(colon) = trimmed.find(':') else {
+        return false;
+    };
+    let after_scheme = &trimmed[colon + 1..];
+    let after_slashes = if let Some(rest) = after_scheme.strip_prefix("//") {
+        rest
+    } else if let Some(rest) = after_scheme.strip_prefix('/') {
+        rest
+    } else {
+        after_scheme
+    };
+    let authority_end = after_slashes
+        .find(['/', '?', '#'])
+        .unwrap_or(after_slashes.len());
+    after_slashes[..authority_end].contains('\\')
 }
 
 fn is_private_ipv4(v4: &std::net::Ipv4Addr) -> bool {
@@ -257,15 +289,19 @@ impl NetworkAllowlist {
 
     /// Check if a URL is allowed.
     pub fn check(&self, url: &str) -> UrlMatch {
-        // Allow all if configured
-        if self.allow_all {
-            return UrlMatch::Allowed;
-        }
-
-        // Empty allowlist blocks everything
-        if self.patterns.is_empty() {
+        // Empty non-allow-all allowlist blocks everything
+        if !self.allow_all && self.patterns.is_empty() {
             return UrlMatch::Blocked {
                 reason: "no URLs are allowed (empty allowlist)".to_string(),
+            };
+        }
+
+        // THREAT[TM-NET-034]: Reject raw backslashes in the authority before
+        // WHATWG URL parsing converts them to slashes, closing parser
+        // differentials with RFC 3986 custom transports.
+        if has_authority_backslash(url) {
+            return UrlMatch::Invalid {
+                reason: "invalid URL: backslash in authority is not allowed".to_string(),
             };
         }
 
@@ -279,19 +315,38 @@ impl NetworkAllowlist {
             }
         };
 
-        // THREAT[TM-NET-002]: Block requests to private IPs in the hostname.
-        // If the hostname is a literal IP address, check it immediately.
-        if self.block_private_ips
-            && let Some(host) = parsed.host_str()
-            && let Ok(ip) = host.parse::<IpAddr>()
-            && is_private_ip(&ip)
-        {
-            return UrlMatch::Blocked {
-                reason: format!(
-                    "request to private/reserved IP {} blocked (SSRF protection)",
-                    ip
-                ),
+        // THREAT[TM-NET-002/004]: Block requests to private IPs in the hostname
+        // (including bracketed IPv6 literals via `parsed.host()`, not `host_str()`).
+        // Applies even when `allow_all` is enabled unless `block_private_ips(false)`.
+        if self.block_private_ips {
+            let literal_ip = match parsed.host() {
+                Some(url::Host::Ipv4(v4)) => Some(IpAddr::V4(v4)),
+                Some(url::Host::Ipv6(v6)) => Some(IpAddr::V6(v6)),
+                _ => None,
             };
+            if let Some(ip) = literal_ip
+                && is_private_ip(&ip)
+            {
+                return UrlMatch::Blocked {
+                    reason: format!(
+                        "request to private/reserved IP {} blocked (SSRF protection)",
+                        ip
+                    ),
+                };
+            }
+        }
+
+        // Allow all HTTP/HTTPS URLs if configured (after private-IP and scheme checks).
+        if self.allow_all {
+            if !matches!(parsed.scheme(), "http" | "https") {
+                return UrlMatch::Blocked {
+                    reason: format!(
+                        "scheme '{}' is not allowed (only http and https are permitted)",
+                        parsed.scheme()
+                    ),
+                };
+            }
+            return UrlMatch::Allowed;
         }
 
         // Check against each pattern
@@ -783,5 +838,93 @@ mod tests {
     fn test_block_private_ips_disabled() {
         let al = NetworkAllowlist::new().block_private_ips(false);
         assert!(!al.is_blocking_private_ips());
+    }
+
+    #[test]
+    fn test_ipv6_literals_blocked_in_allowlist_check() {
+        let al = NetworkAllowlist::new()
+            .allow("http://[::1]")
+            .allow("http://[::ffff:169.254.169.254]")
+            .allow("http://[fd00::1]");
+        for url in [
+            "http://[::1]/secret",
+            "http://[::ffff:169.254.169.254]/latest/meta-data/",
+            "http://[fd00::1]/internal",
+        ] {
+            assert!(
+                matches!(al.check(url), UrlMatch::Blocked { .. }),
+                "expected IPv6 private literal {url} to be blocked"
+            );
+        }
+        let permissive = al.block_private_ips(false);
+        assert_eq!(permissive.check("http://[::1]/ok"), UrlMatch::Allowed);
+    }
+
+    #[test]
+    fn test_allow_all_enforces_private_ip_and_http_scheme() {
+        let al = NetworkAllowlist::allow_all();
+        assert!(matches!(
+            al.check("http://127.0.0.1/"),
+            UrlMatch::Blocked { .. }
+        ));
+        assert!(matches!(
+            al.check("http://[::1]/"),
+            UrlMatch::Blocked { .. }
+        ));
+        assert!(matches!(
+            al.check("http://[::ffff:169.254.169.254]/"),
+            UrlMatch::Blocked { .. }
+        ));
+        assert!(matches!(
+            al.check("file:///etc/passwd"),
+            UrlMatch::Blocked { .. }
+        ));
+        assert!(matches!(
+            al.check("gopher://example.com/"),
+            UrlMatch::Blocked { .. }
+        ));
+        assert!(matches!(al.check("not a url"), UrlMatch::Invalid { .. }));
+
+        let permissive = NetworkAllowlist::allow_all().block_private_ips(false);
+        assert_eq!(permissive.check("http://[::1]/"), UrlMatch::Allowed);
+    }
+
+    #[test]
+    fn test_authority_backslash_rejected() {
+        let al = NetworkAllowlist::new().allow("https://allowed.com");
+        for url in [
+            r"https://allowed.com\@evil.com/secret",
+            r"https://evil.com\@allowed.com/secret",
+            r"https:\\allowed.com/path",
+        ] {
+            assert!(
+                matches!(al.check(url), UrlMatch::Invalid { .. }),
+                "expected authority backslash URL {url} to be rejected"
+            );
+        }
+        // Backslashes in path/query remain valid for host-wide rules.
+        assert_eq!(
+            al.check(r"https://allowed.com/path?q=a\b"),
+            UrlMatch::Allowed
+        );
+    }
+
+    #[test]
+    fn test_ipv6_additional_special_purpose_ranges() {
+        for addr in [
+            "::2",
+            "::ffff",
+            "::ffff:0:0:1",
+            "2001:2::1",
+            "2001:10::1",
+            "2001:20::1",
+            "3fff::1",
+            "5f00::1",
+        ] {
+            assert!(
+                is_private_ip(&addr.parse().unwrap()),
+                "expected {addr} to be classified as private/reserved"
+            );
+        }
     }
 }

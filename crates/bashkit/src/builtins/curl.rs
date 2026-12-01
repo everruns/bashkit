@@ -832,6 +832,14 @@ async fn execute_curl_request(
                         let m = rest
                             .strip_prefix("type=")
                             .unwrap_or("application/octet-stream");
+                        if m.bytes()
+                            .any(|b| b == b'\r' || b == b'\n' || b == 0 || b.is_ascii_control())
+                        {
+                            return Ok(ExecResult::err(
+                                "curl: invalid characters in multipart MIME type\n".to_string(),
+                                2,
+                            ));
+                        }
                         (p, m.to_string())
                     } else {
                         (file_path, guess_mime(file_path))
@@ -996,10 +1004,13 @@ async fn execute_curl_request(
                             });
                         }
 
-                        // THREAT[TM-NET]: Convert POST to GET on 301/302/303
-                        // per HTTP spec — drop body (issue #998).
-                        if matches!(response.status, 301..=303)
-                            && matches!(current_method, Method::Post)
+                        // THREAT[TM-NET]: Per RFC 9110 §15.4, convert POST to GET
+                        // on 301/302, and convert any non-GET/HEAD method to GET
+                        // on 303, dropping the request body in both cases.
+                        if (matches!(response.status, 301 | 302)
+                            && matches!(current_method, Method::Post))
+                            || (response.status == 303
+                                && !matches!(current_method, Method::Get | Method::Head))
                         {
                             current_method = Method::Get;
                             current_body = None;
@@ -2194,6 +2205,93 @@ mod tests {
                     .stderr
                     .contains("failed to read upload file /missing.bin")
             );
+        }
+
+        #[tokio::test]
+        async fn test_curl_multipart_type_rejects_crlf_injection() {
+            let mut bash = crate::Bash::builder()
+                .network(crate::NetworkAllowlist::allow_all())
+                .http_transport(Arc::new(OkTransport))
+                .build();
+            bash.fs()
+                .write_file(std::path::Path::new("/up.txt"), b"hello")
+                .await
+                .unwrap();
+
+            let result = bash
+                .exec("curl -s -F $'file=@/up.txt;type=text/plain\\r\\nX-Injected: yes' https://example.com")
+                .await
+                .unwrap();
+            assert_eq!(result.exit_code, 2);
+            assert!(
+                result
+                    .stderr
+                    .contains("invalid characters in multipart MIME type"),
+                "stderr: {}",
+                result.stderr
+            );
+        }
+
+        #[tokio::test]
+        async fn test_curl_303_converts_put_to_get_and_drops_body() {
+            use crate::network::{
+                HttpTransport, HttpTransportError, HttpTransportRequest, Method, Response,
+            };
+            use std::sync::Mutex;
+
+            type SeenRequests = Arc<Mutex<Vec<(Method, Option<Vec<u8>>)>>>;
+
+            struct Redirect303Transport {
+                seen: SeenRequests,
+            }
+
+            #[async_trait::async_trait]
+            impl HttpTransport for Redirect303Transport {
+                async fn execute(
+                    &self,
+                    request: HttpTransportRequest,
+                ) -> std::result::Result<Response, HttpTransportError> {
+                    let mut seen = self.seen.lock().unwrap();
+                    let first = seen.is_empty();
+                    seen.push((request.method, request.body));
+                    if first {
+                        Ok(Response {
+                            status: 303,
+                            headers: vec![(
+                                "Location".to_string(),
+                                "https://example.com/final".to_string(),
+                            )],
+                            body: Vec::new(),
+                        })
+                    } else {
+                        Ok(Response {
+                            status: 200,
+                            headers: Vec::new(),
+                            body: b"done".to_vec(),
+                        })
+                    }
+                }
+            }
+
+            let seen = Arc::new(Mutex::new(Vec::new()));
+            let mut bash = crate::Bash::builder()
+                .network(crate::NetworkAllowlist::allow_all())
+                .http_transport(Arc::new(Redirect303Transport { seen: seen.clone() }))
+                .build();
+
+            let result = bash
+                .exec("curl -s -L -X PUT -d 'secret-body' https://example.com/start")
+                .await
+                .unwrap();
+            assert_eq!(result.exit_code, 0, "stderr: {}", result.stderr);
+            assert_eq!(result.stdout, "done");
+
+            let requests = seen.lock().unwrap();
+            assert_eq!(requests.len(), 2);
+            assert_eq!(requests[0].0, Method::Put);
+            assert_eq!(requests[0].1.as_deref(), Some(&b"secret-body"[..]));
+            assert_eq!(requests[1].0, Method::Get);
+            assert_eq!(requests[1].1, None);
         }
     }
 }

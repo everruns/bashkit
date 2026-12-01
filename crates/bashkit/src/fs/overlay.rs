@@ -852,6 +852,27 @@ impl FileSystem for OverlayFs {
         self.lower.stat(&path).await
     }
 
+    async fn lstat(&self, path: &Path) -> Result<Metadata> {
+        // THREAT[TM-DOS-039]: Validate path before use
+        self.limits
+            .validate_path(path)
+            .map_err(|e| IoError::new(ErrorKind::InvalidInput, e.to_string()))?;
+        let path = Self::normalize_path(path);
+
+        // Check for whiteout
+        if self.is_whiteout(&path) {
+            return Err(IoError::new(ErrorKind::NotFound, "not found").into());
+        }
+
+        // Try upper first (using lstat so dangling symlinks in upper shadow lower)
+        if let Ok(meta) = self.upper.lstat(&path).await {
+            return Ok(meta);
+        }
+
+        // Fall back to lower
+        self.lower.lstat(&path).await
+    }
+
     async fn read_dir(&self, path: &Path) -> Result<Vec<DirEntry>> {
         self.read_dir_with_limit(path, None, None).await
     }

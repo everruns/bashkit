@@ -97,9 +97,32 @@ fn strip_path(path: &str, strip: usize) -> String {
     }
 }
 
-/// Validate that a path does not escape the working directory via `..` components.
-/// Rejects any path containing a literal `..` path segment to prevent directory traversal.
+/// Validate that a diff-header path is strictly relative to the working
+/// directory and does not escape via absolute roots, prefixes, backslashes,
+/// or `..` traversal components.
 fn validate_path(path: &str) -> std::result::Result<(), String> {
+    if path.is_empty() {
+        return Err("patch: rejecting empty target path".to_string());
+    }
+    if path.starts_with('/') || path.starts_with('\\') {
+        return Err(format!(
+            "patch: rejecting path '{}': absolute path not allowed",
+            path
+        ));
+    }
+    if path.contains('\\') {
+        return Err(format!(
+            "patch: rejecting path '{}': contains backslash",
+            path
+        ));
+    }
+    let bytes = path.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return Err(format!(
+            "patch: rejecting path '{}': drive prefix not allowed",
+            path
+        ));
+    }
     for component in path.split('/') {
         if component == ".." {
             return Err(format!(
@@ -264,8 +287,10 @@ fn apply_hunks(
         }
 
         // Verify context/old lines match (with fuzz tolerance)
-        let end_idx = start_idx + old_lines.len();
-        if end_idx > lines.len() {
+        let Some(end_idx) = start_idx.checked_add(old_lines.len()) else {
+            return Err(format!("hunk at line {} overflows line count", start));
+        };
+        if start_idx > lines.len() || end_idx > lines.len() {
             return Err(format!(
                 "hunk at line {} does not match (file too short)",
                 start
@@ -331,8 +356,8 @@ impl Builtin for Patch {
 
         for diff in &file_diffs {
             // Determine target file path
-            let target = if let Some(ref t) = opts.target_file {
-                t.clone()
+            let (target, from_diff_header) = if let Some(ref t) = opts.target_file {
+                (t.clone(), false)
             } else {
                 // Use new_path for forward patches, old_path for reverse
                 let raw_path = if opts.reverse {
@@ -351,10 +376,35 @@ impl Builtin for Patch {
                     had_error = true;
                     continue;
                 }
-                stripped
+                (stripped, true)
             };
 
             let path = resolve_path(ctx.cwd, &target);
+
+            // THREAT[TM-ESC-036]: Refuse diff-header targets that traverse or
+            // land on a symlink under cwd so crafted patches cannot escape the
+            // working tree.
+            if from_diff_header {
+                let mut probe = ctx.cwd.to_path_buf();
+                let mut symlink_blocked = false;
+                for component in target.split('/').filter(|c| !c.is_empty() && *c != ".") {
+                    probe = crate::fs::vfs_join(&probe, std::path::Path::new(component));
+                    if let Ok(meta) = ctx.fs.lstat(&probe).await
+                        && meta.file_type.is_symlink()
+                    {
+                        output.push_str(&format!(
+                            "patch: rejecting path '{}': traverses symbolic link\n",
+                            target
+                        ));
+                        had_error = true;
+                        symlink_blocked = true;
+                        break;
+                    }
+                }
+                if symlink_blocked {
+                    continue;
+                }
+            }
 
             // Read existing file (may not exist for new files)
             let content = if diff.old_path == "/dev/null" && !opts.reverse {
@@ -740,6 +790,98 @@ mod tests {
         assert!(
             !fs_dyn.exists(Path::new("/to_delete.txt")).await.unwrap(),
             "deleted file should not exist in VFS"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_patch_rejects_absolute_and_backslash_paths() {
+        assert!(validate_path("/etc/passwd").is_err());
+        assert!(validate_path("//etc/passwd").is_err());
+        assert!(validate_path(r"a\b.txt").is_err());
+        assert!(validate_path("C:/Windows/win.ini").is_err());
+
+        let diff = "\
+--- //secret.txt
++++ //secret.txt
+@@ -1,1 +1,1 @@
+-old
++pwned
+";
+        let (result, fs) = run_patch(&["-p1"], diff, &[("/secret.txt", b"old\n")]).await;
+        assert_eq!(result.exit_code, 1);
+        assert!(result.stderr.contains("absolute path"));
+        let content = (fs as Arc<dyn FileSystem>)
+            .read_file(Path::new("/secret.txt"))
+            .await
+            .unwrap();
+        assert_eq!(content, b"old\n");
+    }
+
+    #[tokio::test]
+    async fn test_patch_rejects_symlink_traversal() {
+        let fs = Arc::new(InMemoryFs::new());
+        let fs_dyn: Arc<dyn FileSystem> = fs.clone();
+        fs_dyn.mkdir(Path::new("/work"), false).await.unwrap();
+        fs_dyn
+            .write_file(Path::new("/outside.txt"), b"keep\n")
+            .await
+            .unwrap();
+        fs_dyn
+            .symlink(Path::new("/outside.txt"), Path::new("/work/link.txt"))
+            .await
+            .unwrap();
+
+        let diff = "\
+--- a/link.txt
++++ b/link.txt
+@@ -1,1 +1,1 @@
+-keep
++pwned
+";
+        let args = vec!["-p1".to_string()];
+        let env = HashMap::new();
+        let mut variables = HashMap::new();
+        let mut cwd = PathBuf::from("/work");
+        let ctx = Context {
+            args: &args,
+            env: &env,
+            variables: &mut variables,
+            cwd: &mut cwd,
+            fs: fs_dyn.clone(),
+            stdin: Some(crate::builtins::test_stream(diff)),
+            #[cfg(feature = "http_client")]
+            http_client: None,
+            #[cfg(feature = "git")]
+            git_client: None,
+            #[cfg(feature = "ssh")]
+            ssh_client: None,
+            shell: None,
+        };
+        let result = Patch.execute(ctx).await.unwrap();
+        assert_eq!(result.exit_code, 1);
+        assert!(result.stderr.contains("symbolic link"));
+        assert_eq!(
+            fs_dyn.read_file(Path::new("/outside.txt")).await.unwrap(),
+            b"keep\n"
+        );
+    }
+
+    #[test]
+    fn test_apply_hunks_handles_usize_max_start_without_panic() {
+        let hunks = vec![Hunk {
+            old_start: usize::MAX,
+            old_count: 1,
+            new_start: usize::MAX,
+            new_count: 1,
+            lines: vec![
+                HunkLine::Remove("a".to_string()),
+                HunkLine::Add("b".to_string()),
+            ],
+        }];
+        let err = apply_hunks("a\n", &hunks, false).unwrap_err();
+        assert!(
+            err.contains("overflows") || err.contains("too short"),
+            "unexpected error: {err}"
         );
     }
 }

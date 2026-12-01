@@ -240,9 +240,10 @@ Scripts may attempt to break out of the sandbox to access the host system.
 | OverlayFs upper() exposed (TM-ESC-013) | `upper()` returns unlimited FS | Restrict visibility | **MITIGATED** |
 | Custom builtins lost (TM-ESC-014) | `std::mem::take` empties builtins | Arc-cloned builtins | **FIXED** |
 | Symlink overlay rename (TM-ESC-016) | `ln -s /etc/passwd x; mv x y` | Overlay rename/copy preserve symlinks | **FIXED** |
-| Namespace source-root or policy escape (TM-ESC-031) | `..` escapes a rebased or nested mount | Normalize before longest-prefix selection; join only the stripped suffix; enforce both mutation endpoints | MITIGATED |
+| Namespace source-root or policy escape (TM-ESC-031) | `..` or symlinks escape a rebased or nested mount | Normalize before longest-prefix selection; delegate `lstat` across FS wrappers and reject escaping or cross-mount symlinks beneath `source_root` | MITIGATED |
 | Windows host-path namespace escape (TM-ESC-033) | Drive/UNC/device path or reparse point discards the RealFS root | Normalize into the POSIX VFS root; resolve beneath the root directory handle; Windows CI | MITIGATED |
 | Host mount resolver traversal (TM-ESC-034) | `/workspace/../secret` passed to `host_path_for` keeps an unnormalized suffix that escapes the selected host mount when joined | Normalize mount points and lookup paths with the shared POSIX VFS normalizer before longest-prefix selection and host joining | MITIGATED |
+| `patch` path traversal or hunk overflow (TM-ESC-036) | Crafted unified diff targets `//secret.txt`, symlinks, or `usize::MAX` hunk start | Reject absolute/backslash/drive/`..` diff headers and symlink traversal under `cwd`; use checked hunk arithmetic | MITIGATED |
 
 **Process Escape:**
 
@@ -428,6 +429,8 @@ Network access is disabled by default. When enabled, strict controls apply.
 | Host header steers credentials (TM-NET-031) | `curl -H 'Host: other'` to an approved IP | Caller Host/framing/proxy headers are dropped before credential injection | MITIGATED |
 | Ambiguous path encoding escapes path rule (TM-NET-032) | Downstream routing decodes the request path | Path-scoped rules refuse malformed escapes and encoded slashes, backslashes, and percent signs | MITIGATED |
 | Host proxy leakage (TM-NET-033) | `HTTP_PROXY` routes sandbox traffic through host infrastructure | The built-in client uses `.no_proxy()` and ignores host proxy variables | MITIGATED |
+| URL parser-differential & IPv6/`allow_all` bypass (TM-NET-034) | `https://allowed.com\@evil.com/`, `http://[::1]/`, or `file://` under `allow_all()` | Reject authority backslashes, dispatch canonical fragment-free URLs, match `parsed.host()` for IPv4/IPv6, and enforce private-IP and `http`/`https` checks before `allow_all` | MITIGATED |
+| Bot-auth header smuggling & duplicate-header placeholder bypass (TM-NET-035) | Caller `Signature*` headers collide with RFC 9421 signing, or duplicate `Authorization` headers repeat a placeholder | Strip caller `Signature*` headers when bot-auth is active, canonicalize `@target-uri`, and enforce request-wide single-occurrence placeholder counting | MITIGATED |
 
 **Credential Injection (TM-NET-024–027):**
 

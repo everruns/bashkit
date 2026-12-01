@@ -1844,6 +1844,14 @@ impl FileSystem for InMemoryFs {
                     (vfs_join(&to, suffix), path.clone(), entry.clone())
                 })
                 .collect::<Vec<_>>();
+            // THREAT[TM-DOS-012/013]: Validate every moved descendant path
+            // before mutating entries so directory rename cannot bypass
+            // max_path_depth or max_path_length.
+            for (new_path, _, _) in &moved {
+                self.limits
+                    .validate_path(new_path)
+                    .map_err(|e| IoError::new(ErrorKind::InvalidInput, e.to_string()))?;
+            }
             for (_, old_path, _) in &moved {
                 entries.remove(old_path);
             }
@@ -3139,5 +3147,29 @@ mod tests {
         assert!(result.is_err());
         let err = result.unwrap_err().to_string();
         assert!(err.contains("too many files") || err.contains("limit"));
+    }
+
+    #[tokio::test]
+    async fn test_rename_enforces_limits_on_moved_descendants() {
+        let limits = FsLimits::new().max_path_depth(5);
+        let fs = InMemoryFs::with_limits(limits);
+
+        // /a/b/c/d has depth 4; /x/y/z has depth 3. Moving /a under /x/y/z/a
+        // makes /x/y/z/a/b/c/d depth 7 (> 5) and must fail without mutating FS.
+        fs.mkdir(Path::new("/a/b/c/d"), true).await.unwrap();
+        fs.write_file(Path::new("/a/b/c/d/f"), b"hi").await.unwrap();
+        fs.mkdir(Path::new("/x/y/z"), true).await.unwrap();
+
+        let err = fs
+            .rename(Path::new("/a"), Path::new("/x/y/z/a"))
+            .await
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("depth") || err.to_string().contains("limit"),
+            "unexpected error: {err}"
+        );
+        // Original subtree remains intact.
+        assert_eq!(fs.read_file(Path::new("/a/b/c/d/f")).await.unwrap(), b"hi");
+        assert!(!fs.exists(Path::new("/x/y/z/a")).await.unwrap());
     }
 }
