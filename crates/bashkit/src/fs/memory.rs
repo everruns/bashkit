@@ -843,6 +843,9 @@ impl InMemoryFs {
 
         for entry in &snapshot.entries {
             let norm_path = Self::normalize_path(&entry.path);
+            if norm_path != entry.path {
+                continue;
+            }
             match &entry.kind {
                 VfsEntryKind::File { content } => {
                     entries.insert(

@@ -1,5 +1,5 @@
 //! Regression tests for stack-overflow, pre-budget OOM, snapshot, parser,
-//! builtin, and terminal security hardening (TM-DOS-150..153, TM-INJ-023).
+//! builtin, and terminal security hardening (TM-DOS-151..154, TM-INJ-023).
 
 use bashkit::{Bash, CheckoutPolicy, ExecutionLimits, FsLimits, SessionLimits, SnapshotOptions};
 use std::time::{Duration, Instant};

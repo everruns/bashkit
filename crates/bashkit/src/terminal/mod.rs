@@ -109,7 +109,7 @@ impl Default for TerminalSize {
 
 /// Upper bound for terminal dimensions (rows and cols).
 ///
-/// THREAT[TM-DOS-150]: `vt100::Parser` allocates `rows * cols` cells plus
+/// THREAT[TM-DOS-151]: `vt100::Parser` allocates `rows * cols` cells plus
 /// scrollback eagerly outside `ExecutionLimits`; capping each axis prevents
 /// multi-gigabyte OOM allocations from untrusted resize requests.
 pub(crate) const MAX_TERMINAL_DIMENSION: u16 = 512;
