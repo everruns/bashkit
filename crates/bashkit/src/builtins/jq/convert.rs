@@ -182,29 +182,37 @@ impl<'de> serde::de::Visitor<'de> for JqSeed<'_> {
             let mut out = vec![(first_key, first_value)];
             // Same last-wins/first-position rule as the normal path, so a
             // duplicate private token in second position collapses.
-            if let Some(slot) = out.iter_mut().find(|(k, _)| *k == second_key) {
-                slot.1 = second_value;
+            let mut index: std::collections::HashMap<String, usize> =
+                std::collections::HashMap::new();
+            index.insert(out[0].0.clone(), 0);
+            if let Some(&pos) = index.get(&second_key) {
+                out[pos].1 = second_value;
             } else {
+                index.insert(second_key.clone(), out.len());
                 out.push((second_key, second_value));
             }
             while let Some(key) = map.next_key::<String>()? {
                 let value = map.next_value_seed(self.child())?;
                 // Duplicate keys: last value wins in its first position, as in jq.
-                if let Some(slot) = out.iter_mut().find(|(k, _)| *k == key) {
-                    slot.1 = value;
+                if let Some(&pos) = index.get(&key) {
+                    out[pos].1 = value;
                 } else {
+                    index.insert(key.clone(), out.len());
                     out.push((key, value));
                 }
             }
             return Ok(JqJson::Object(out));
         }
+        let mut index: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+        index.insert(first_key.clone(), 0);
         let mut out: Vec<(String, JqJson)> = vec![(first_key, first_value)];
         while let Some(key) = map.next_key::<String>()? {
             let value = map.next_value_seed(self.child())?;
             // Duplicate keys: last value wins in its first position, as in jq.
-            if let Some(slot) = out.iter_mut().find(|(k, _)| *k == key) {
-                slot.1 = value;
+            if let Some(&pos) = index.get(&key) {
+                out[pos].1 = value;
             } else {
+                index.insert(key.clone(), out.len());
                 out.push((key, value));
             }
         }

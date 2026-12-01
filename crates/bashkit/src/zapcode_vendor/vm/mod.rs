@@ -99,6 +99,8 @@ pub struct Vm {
     last_load_source: Option<ReceiverSource>,
     /// Counter for assigning unique generator IDs.
     next_generator_id: u64,
+    /// Native recursion depth inside `generator_next` (bashkit fork).
+    generator_depth: usize,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -135,6 +137,7 @@ impl Vm {
             last_global_name: None,
             last_load_source: None,
             next_generator_id: 0,
+            generator_depth: 0,
         }
     }
 
@@ -165,6 +168,13 @@ impl Vm {
             globals.insert(k, v);
         }
 
+        // bashkit fork: restore stack depth and baseline allocations so
+        // repeated external-call resumes cannot bypass stack/allocation limits.
+        let mut tracker = ResourceTracker::default();
+        tracker.current_stack_depth = frames.len();
+        tracker.peak_stack_depth = frames.len();
+        tracker.allocations = stack.len().saturating_add(frames.len());
+
         Self {
             program,
             stack,
@@ -172,7 +182,7 @@ impl Vm {
             globals,
             stdout,
             limits,
-            tracker: ResourceTracker::default(),
+            tracker,
             external_functions,
             try_stack,
             continuations,
@@ -181,6 +191,7 @@ impl Vm {
             last_global_name: None,
             last_load_source: None,
             next_generator_id: 0,
+            generator_depth: 0,
         }
     }
 
@@ -239,7 +250,7 @@ impl Vm {
                     locals.push(args.get(i).cloned().unwrap_or(Value::Undefined));
                 }
                 ParamPattern::Rest(_) => {
-                    let rest: Vec<Value> = args[i..].to_vec();
+                    let rest: Vec<Value> = args.get(i..).unwrap_or(&[]).to_vec();
                     locals.push(Value::Array(rest));
                 }
                 ParamPattern::DefaultValue { .. } => {
@@ -934,10 +945,23 @@ impl Vm {
         id
     }
 
-    fn generator_next(&mut self, mut gen_obj: GeneratorObject, arg: Value) -> Result<Value> {
+    fn generator_next(&mut self, gen_obj: GeneratorObject, arg: Value) -> Result<Value> {
         if gen_obj.done {
             return Ok(self.make_iterator_result(Value::Undefined, true));
         }
+        // bashkit fork: cap native recursion depth across nested generator `.next()`
+        // calls so recursive generators cannot overflow the Rust worker stack.
+        const MAX_GENERATOR_DEPTH: usize = 64;
+        if self.generator_depth >= MAX_GENERATOR_DEPTH {
+            return Err(ZapcodeError::StackOverflow(self.generator_depth + 1));
+        }
+        self.generator_depth += 1;
+        let res = self.generator_next_inner(gen_obj, arg);
+        self.generator_depth -= 1;
+        res
+    }
+
+    fn generator_next_inner(&mut self, mut gen_obj: GeneratorObject, arg: Value) -> Result<Value> {
         for (name, val) in &gen_obj.captured {
             if !self.globals.contains_key(name) {
                 self.globals.insert(name.clone(), val.clone());
@@ -948,6 +972,10 @@ impl Vm {
             None => {
                 let func = &self.program.functions[func_idx];
                 self.tracker.push_frame();
+                if let Err(err) = self.tracker.check_stack(&self.limits) {
+                    self.tracker.pop_frame();
+                    return Err(err);
+                }
                 let mut locals = Vec::with_capacity(func.local_count);
                 for param in func.params.iter() {
                     match param {
@@ -987,6 +1015,10 @@ impl Vm {
             }
             Some(suspended) => {
                 self.tracker.push_frame();
+                if let Err(err) = self.tracker.check_stack(&self.limits) {
+                    self.tracker.pop_frame();
+                    return Err(err);
+                }
                 let stack_base = self.stack.len();
                 for val in &suspended.stack {
                     self.push(val.clone())?;
@@ -1258,7 +1290,9 @@ impl Vm {
                 let right = self.pop()?;
                 let left = self.pop()?;
                 let result = match (&left, &right) {
-                    (Value::Int(a), Value::Int(b)) if *b != 0 => Value::Int(a % b),
+                    (Value::Int(a), Value::Int(b)) if *b != 0 => {
+                        Value::Int(a.checked_rem(*b).unwrap_or(0))
+                    }
                     _ => Value::Float(left.to_number() % right.to_number()),
                 };
                 self.push(result)?;
@@ -1272,7 +1306,10 @@ impl Vm {
             Instruction::Neg => {
                 let val = self.pop()?;
                 let result = match val {
-                    Value::Int(n) => Value::Int(-n),
+                    Value::Int(n) => match n.checked_neg() {
+                        Some(v) => Value::Int(v),
+                        None => Value::Float(-(n as f64)),
+                    },
                     _ => Value::Float(-val.to_number()),
                 };
                 self.push(result)?;

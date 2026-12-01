@@ -612,7 +612,18 @@ impl Default for TypeScript {
 // while execution is suspended at an external call. Skip quoted/comment text
 // so source data is never changed into executable registry calls.
 fn rewrite_typescript_access(code: &str, rewrites: &[(String, String)]) -> String {
-    if rewrites.is_empty() {
+    rewrite_typescript_access_depth(code, rewrites, 0)
+}
+
+fn rewrite_typescript_access_depth(
+    code: &str,
+    rewrites: &[(String, String)],
+    depth: usize,
+) -> String {
+    // THREAT[TM-DOS-155]: Bound recursion depth on the Tokio worker stack
+    // before `typescript_nesting::estimate` inspects the source.
+    const MAX_REWRITE_DEPTH: usize = 64;
+    if rewrites.is_empty() || depth >= MAX_REWRITE_DEPTH {
         return code.to_string();
     }
     let bytes = code.as_bytes();
@@ -665,7 +676,11 @@ fn rewrite_typescript_access(code: &str, rewrites: &[(String, String)]) -> Strin
             if let Some(close) = matching_call_paren(code, open) {
                 output.push_str(target);
                 output.push_str("(JSON.stringify(");
-                output.push_str(&rewrite_typescript_access(&code[open + 1..close], rewrites));
+                output.push_str(&rewrite_typescript_access_depth(
+                    &code[open + 1..close],
+                    rewrites,
+                    depth + 1,
+                ));
                 output.push_str("))");
                 index = close + 1;
                 continue;
@@ -1361,7 +1376,7 @@ async fn handle_external_call(
     // Try VFS functions first
     match function_name {
         "readFile" => Ok(handle_read_file(&args, fs, cwd, read, meter).await),
-        "writeFile" => Ok(handle_write_file(&args, fs, cwd).await),
+        "writeFile" => Ok(handle_write_file(&args, fs, cwd, meter).await),
         "exists" => Ok(handle_exists(&args, fs, cwd).await),
         "readDir" => Ok(handle_read_dir(&args, fs, cwd, read, meter).await),
         "mkdir" => Ok(handle_mkdir(&args, fs, cwd).await),
@@ -1486,16 +1501,28 @@ async fn handle_read_file(
 }
 
 /// writeFile(path: string, content: string): void
-async fn handle_write_file(args: &[Value], fs: &Arc<dyn FileSystem>, cwd: &Path) -> Value {
+async fn handle_write_file(
+    args: &[Value],
+    fs: &Arc<dyn FileSystem>,
+    cwd: &Path,
+    meter: &crate::vm_meter::VmMeter,
+) -> Value {
     let Some(path) = extract_path(args, cwd) else {
         return Value::String(Arc::from("Error: writeFile requires a path argument"));
     };
     let content = match args.get(1) {
         Some(Value::String(s)) => s.as_ref().as_bytes().to_vec(),
-        Some(Value::Array(a)) if !crate::zapcode_guard::fits_js_string(a) => {
-            return Value::String(Arc::from(
-                "Error: writeFile content exceeds the memory limit",
-            ));
+        Some(Value::Array(a)) => {
+            let fits = {
+                let _window = crate::vm_meter::VmWindow::enter(meter);
+                crate::zapcode_guard::fits_js_string(a)
+            };
+            if !fits {
+                return Value::String(Arc::from(
+                    "Error: writeFile content exceeds the memory limit",
+                ));
+            }
+            Value::Array(a.clone()).to_js_string().into_bytes()
         }
         Some(v) => v.to_js_string().into_bytes(),
         None => {

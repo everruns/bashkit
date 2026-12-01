@@ -203,6 +203,7 @@ class Session:
                     nxt.headers.pop(h, None)
             if not core.same_host(prep.url, new_url):
                 nxt.headers.pop("Authorization", None)
+                extra_cookies = None
             nxt.headers.pop("Cookie", None)
             prep = nxt
 

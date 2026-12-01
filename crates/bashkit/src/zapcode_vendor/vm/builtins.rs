@@ -318,7 +318,10 @@ fn json_to_value_depth(s: &str, depth: usize) -> Result<Value> {
 }
 
 fn parse_json_array(s: &str, depth: usize) -> Result<Value> {
-    let inner = &s[1..s.len() - 1].trim();
+    if s.len() < 2 || !s.ends_with(']') {
+        return Err(ZapcodeError::RuntimeError(format!("Invalid JSON: {}", s)));
+    }
+    let inner = s[1..s.len() - 1].trim();
     if inner.is_empty() {
         return Ok(Value::Array(Vec::new()));
     }
@@ -330,7 +333,10 @@ fn parse_json_array(s: &str, depth: usize) -> Result<Value> {
 }
 
 fn parse_json_object(s: &str, depth: usize) -> Result<Value> {
-    let inner = &s[1..s.len() - 1].trim();
+    if s.len() < 2 || !s.ends_with('}') {
+        return Err(ZapcodeError::RuntimeError(format!("Invalid JSON: {}", s)));
+    }
+    let inner = s[1..s.len() - 1].trim();
     if inner.is_empty() {
         return Ok(Value::Object(IndexMap::new()));
     }
@@ -340,7 +346,7 @@ fn parse_json_object(s: &str, depth: usize) -> Result<Value> {
         if let Some(colon_pos) = find_json_colon(part) {
             let key = part[..colon_pos].trim();
             let val = part[colon_pos + 1..].trim();
-            let key = if key.starts_with('"') && key.ends_with('"') {
+            let key = if key.len() >= 2 && key.starts_with('"') && key.ends_with('"') {
                 &key[1..key.len() - 1]
             } else {
                 key
@@ -458,33 +464,36 @@ fn call_string_method(s: &Arc<str>, method: &str, args: &[Value]) -> Result<Opti
             Value::Bool(s.ends_with(&*search))
         }
         "slice" => {
-            let len = s.len() as i64;
+            let char_len = s.chars().count();
+            let len = char_len as i64;
             let start = normalize_index(arg_int(args, 0), len);
             let end = if args.len() > 1 {
                 normalize_index(arg_int(args, 1), len)
             } else {
-                len as usize
+                char_len
             };
             if start >= end {
                 Value::String(Arc::from(""))
             } else {
-                Value::String(Arc::from(&s[start..end.min(s.len())]))
+                let sliced: String = s.chars().skip(start).take(end - start).collect();
+                Value::String(Arc::from(sliced.as_str()))
             }
         }
         "substring" => {
-            let len = s.len();
-            let start = (arg_int(args, 0).max(0) as usize).min(len);
+            let char_len = s.chars().count();
+            let start = (arg_int(args, 0).max(0) as usize).min(char_len);
             let end = if args.len() > 1 {
-                (arg_int(args, 1).max(0) as usize).min(len)
+                (arg_int(args, 1).max(0) as usize).min(char_len)
             } else {
-                len
+                char_len
             };
             let (start, end) = if start > end {
                 (end, start)
             } else {
                 (start, end)
             };
-            Value::String(Arc::from(&s[start..end]))
+            let sliced: String = s.chars().skip(start).take(end - start).collect();
+            Value::String(Arc::from(sliced.as_str()))
         }
         "toUpperCase" => Value::String(Arc::from(s.to_uppercase().as_str())),
         "toLowerCase" => Value::String(Arc::from(s.to_lowercase().as_str())),
@@ -508,16 +517,23 @@ fn call_string_method(s: &Arc<str>, method: &str, args: &[Value]) -> Result<Opti
             } else {
                 " ".to_string()
             };
-            let current_len = s.len();
-            if current_len >= target_len {
+            let current_len = s.chars().count();
+            if current_len >= target_len || pad.is_empty() {
                 Value::String(s.clone())
             } else {
                 let pad_len = target_len - current_len;
-                // bashkit fork: cap like `repeat`; unbounded take() aborted the host.
-                if target_len > 10_000_000 { return Err(ZapcodeError::AllocationLimitExceeded); }
-                crate::zapcode_guard::reserve(target_len)?;
-                let padding: String = pad.chars().cycle().take(pad_len).collect();
-                Value::String(Arc::from(format!("{}{}", padding, s).as_str()))
+                // bashkit fork: cap UTF-8 byte growth, not just char count.
+                let max_bytes = pad_len.saturating_mul(4).saturating_add(s.len());
+                if max_bytes > 10_000_000 {
+                    return Err(ZapcodeError::AllocationLimitExceeded);
+                }
+                crate::zapcode_guard::reserve(max_bytes)?;
+                let mut out = String::with_capacity(s.len().saturating_add(pad_len));
+                for ch in pad.chars().cycle().take(pad_len) {
+                    out.push(ch);
+                }
+                out.push_str(s);
+                Value::String(Arc::from(out.as_str()))
             }
         }
         "padEnd" => {
@@ -527,16 +543,23 @@ fn call_string_method(s: &Arc<str>, method: &str, args: &[Value]) -> Result<Opti
             } else {
                 " ".to_string()
             };
-            let current_len = s.len();
-            if current_len >= target_len {
+            let current_len = s.chars().count();
+            if current_len >= target_len || pad.is_empty() {
                 Value::String(s.clone())
             } else {
                 let pad_len = target_len - current_len;
-                // bashkit fork: cap like `repeat`; unbounded take() aborted the host.
-                if target_len > 10_000_000 { return Err(ZapcodeError::AllocationLimitExceeded); }
-                crate::zapcode_guard::reserve(target_len)?;
-                let padding: String = pad.chars().cycle().take(pad_len).collect();
-                Value::String(Arc::from(format!("{}{}", s, padding).as_str()))
+                // bashkit fork: cap UTF-8 byte growth, not just char count.
+                let max_bytes = pad_len.saturating_mul(4).saturating_add(s.len());
+                if max_bytes > 10_000_000 {
+                    return Err(ZapcodeError::AllocationLimitExceeded);
+                }
+                crate::zapcode_guard::reserve(max_bytes)?;
+                let mut out = String::with_capacity(s.len().saturating_add(pad_len));
+                out.push_str(s);
+                for ch in pad.chars().cycle().take(pad_len) {
+                    out.push(ch);
+                }
+                Value::String(Arc::from(out.as_str()))
             }
         }
         "split" => {
@@ -797,8 +820,14 @@ fn call_array_static_method(method: &str, args: &[Value]) -> Result<Option<Value
         "from" => {
             let val = args.first().unwrap_or(&Value::Undefined);
             match val {
-                Value::Array(arr) => Ok(Some(Value::Array(arr.clone()))),
+                Value::Array(arr) => {
+                    // bashkit fork: reserve before cloning potentially large array.
+                    crate::zapcode_guard::reserve_values(arr.len())?;
+                    Ok(Some(Value::Array(arr.clone())))
+                }
                 Value::String(s) => {
+                    // bashkit fork: reserve one Value per char before allocation.
+                    crate::zapcode_guard::reserve_values(s.chars().count())?;
                     let chars: Vec<Value> = s
                         .chars()
                         .map(|c| Value::String(Arc::from(c.to_string().as_str())))

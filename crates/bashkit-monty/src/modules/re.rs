@@ -754,7 +754,9 @@ fn call_escape(vm: &mut VM<'_>, args: ArgValues) -> RunResult<Value> {
         )));
     };
 
-    let mut result = String::with_capacity(text.len() * 2);
+    // bashkit fork: preflight 2x allocation against the memory tracker before reserving.
+    crate::resource_checks::check_estimated_size(text.len().saturating_mul(2), &vm.heap.tracker)?;
+    let mut result = String::with_capacity(text.len().saturating_mul(2));
     for c in text.chars() {
         if should_escape(c) {
             result.push('\\');

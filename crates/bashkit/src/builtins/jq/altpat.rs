@@ -192,6 +192,20 @@ fn rewrite_once(src: &str, n: usize) -> Option<String> {
         }
     }
 
+    // THREAT[TM-DOS-156]: Bound `?//` desugaring expansion so repeated
+    // alternatives cannot duplicate `body` quadratically before compilation.
+    const MAX_ALTS_PER_REWRITE: usize = 16;
+    const MAX_REWRITTEN_FILTER_BYTES: usize = 256 * 1024;
+    if patterns.len() > MAX_ALTS_PER_REWRITE {
+        return None;
+    }
+    let est_size = src
+        .len()
+        .saturating_add(patterns.len().saturating_mul(body.len().saturating_add(32)));
+    if est_size > MAX_REWRITTEN_FILTER_BYTES {
+        return None;
+    }
+
     let alt_var = format!("$__bk_alt{n}__");
     let dot_var = format!("$__bk_dot{n}__");
     let mut chain = format!("{alt_var} as {} |{body}", patterns[patterns.len() - 1]);
@@ -199,11 +213,15 @@ fn rewrite_once(src: &str, n: usize) -> Option<String> {
         chain = format!("try ({alt_var} as {p} |{body}) catch ({dot_var} | {chain})");
     }
     let nulls: String = vars.iter().map(|v| format!("null as {v} | ")).collect();
-    Some(format!(
+    let rewritten = format!(
         "{}as {alt_var} | . as {dot_var} | {nulls}({chain}){}",
         &src[..as_pos],
         &src[body_end..]
-    ))
+    );
+    if rewritten.len() > MAX_REWRITTEN_FILTER_BYTES {
+        return None;
+    }
+    Some(rewritten)
 }
 
 /// Rewrite every `as P1 ?// P2 | BODY` in the filter (see module docs).

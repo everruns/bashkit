@@ -393,7 +393,7 @@ mod tests {
     }
 
     fn mk_engine() -> SqliteEngine {
-        SqliteEngine::open_pure_memory().expect("open in-mem")
+        SqliteEngine::open_pure_memory(16 * 1024 * 1024).expect("open in-mem")
     }
 
     fn no_deadline() -> Deadline {

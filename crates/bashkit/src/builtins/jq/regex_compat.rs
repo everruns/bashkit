@@ -120,14 +120,20 @@ impl<'a> ByteCharMap<'a> {
         }
     }
 
-    /// Convert a byte offset to a character index. Byte offsets must arrive
-    /// in monotonically non-decreasing order across calls (which they do for
-    /// regex iteration).
+    /// Convert a byte offset to a character index. Walks forward or backward
+    /// from the nearest known anchor (`0` or `last_byte`) so non-monotonic
+    /// lookbehind captures do not trigger O(N^2) rescans from byte 0.
     fn byte_to_char(&mut self, byte_offset: usize) -> usize {
         if byte_offset < self.last_byte {
-            // Defensive fallback: out-of-order call. Recompute from start.
-            self.last_byte = 0;
-            self.last_char = 0;
+            if byte_offset < self.last_byte - byte_offset {
+                self.last_byte = 0;
+                self.last_char = 0;
+            } else {
+                let back = &self.text[byte_offset..self.last_byte];
+                self.last_char -= back.chars().count();
+                self.last_byte = byte_offset;
+                return self.last_char;
+            }
         }
         let slice = &self.text[self.last_byte..byte_offset];
         self.last_char += slice.chars().count();
@@ -151,6 +157,7 @@ fn run_regex<V: ValT>(
     let mut out: Vec<V> = Vec::new();
 
     for cap_result in re.captures_iter(text) {
+        super::jaq_json::meter::tick();
         let caps = cap_result.map_err(|e| Error::str(format_args!("regex error: {e}")))?;
         let whole = caps
             .get(0)

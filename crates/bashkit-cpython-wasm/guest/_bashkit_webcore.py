@@ -326,5 +326,21 @@ def redirect_target(method, status, url, headers):
     return method, new_url, status in (307, 308)
 
 
+def _effective_port(parts):
+    if parts.port is not None:
+        return parts.port
+    scheme = (parts.scheme or "").lower()
+    if scheme == "https":
+        return 443
+    if scheme == "http":
+        return 80
+    return None
+
+
 def same_host(a, b):
-    return urlsplit(a).hostname == urlsplit(b).hostname
+    pa, pb = urlsplit(a), urlsplit(b)
+    return (
+        (pa.scheme or "").lower() == (pb.scheme or "").lower()
+        and (pa.hostname or "").lower() == (pb.hostname or "").lower()
+        and _effective_port(pa) == _effective_port(pb)
+    )

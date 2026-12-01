@@ -446,10 +446,16 @@ impl Builtin for Sqlite {
                 1,
             ));
         }
-        let deadline = engine::Deadline::new(self.limits.max_duration);
+        let effective_duration = match ctx.remaining_deadline() {
+            Some(rem) => self.limits.max_duration.min(rem),
+            None => self.limits.max_duration,
+        };
+        let deadline = engine::Deadline::new(effective_duration);
         let execution_budget = ctx
             .execution_budget()
             .and_then(|budget| budget.try_with(Clone::clone).ok());
+        let mut remaining_script_bytes = self.limits.max_script_bytes.saturating_sub(script_len);
+        let mut remaining_statements = self.limits.max_statements.saturating_sub(stmts.len());
 
         // For `:memory:`, don't cache — every invocation gets a fresh
         // ephemeral engine. For file-backed targets we lock a per-key
@@ -457,7 +463,7 @@ impl Builtin for Sqlite {
         // (transactions can span shell commands).
         match &db_target {
             DbTarget::Memory => {
-                let engine = match SqliteEngine::open_pure_memory() {
+                let engine = match SqliteEngine::open_pure_memory(self.limits.max_db_bytes) {
                     Ok(e) => e,
                     Err(msg) => {
                         return Ok(ExecResult::err(format!("sqlite: {}\n", sanitize(&msg)), 1));
@@ -473,6 +479,8 @@ impl Builtin for Sqlite {
                     &self.limits,
                     deadline,
                     execution_budget.clone(),
+                    &mut remaining_script_bytes,
+                    &mut remaining_statements,
                     0,
                 )
                 .await;
@@ -541,6 +549,8 @@ impl Builtin for Sqlite {
                     &self.limits,
                     deadline,
                     execution_budget,
+                    &mut remaining_script_bytes,
+                    &mut remaining_statements,
                     0,
                 )
                 .await;
@@ -781,7 +791,7 @@ async fn open_file_engine(
                 }
                 Err(_) => None,
             };
-            SqliteEngine::open_memory(initial.as_deref())
+            SqliteEngine::open_memory(initial.as_deref(), limits.max_db_bytes)
         }
         SqliteBackend::Vfs => {
             static VFS_OPEN_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -800,7 +810,7 @@ async fn open_file_engine(
                 io_path.clone(),
                 path.to_path_buf(),
             );
-            SqliteEngine::open_vfs(io, &io_path)
+            SqliteEngine::open_vfs(io, &io_path, limits.max_db_bytes)
         }
     }
 }
@@ -821,6 +831,8 @@ async fn run_statements(
     limits: &SqliteLimits,
     deadline: engine::Deadline,
     execution_budget: Option<crate::limits::ExecutionBudget>,
+    remaining_script_bytes: &mut usize,
+    remaining_statements: &mut usize,
     depth: usize,
 ) -> std::result::Result<(), String> {
     if depth > MAX_DOT_READ_DEPTH {
@@ -874,14 +886,40 @@ async fn run_statements(
                             .read_file(&abs)
                             .await
                             .map_err(|e| format!("cannot read {}: {e}", abs.display()))?;
+                        // THREAT[TM-DOS-157]: Enforce cumulative max_script_bytes,
+                        // shared max_statements, and work budget across `.read`.
+                        if bytes.len() > *remaining_script_bytes {
+                            return Err(format!(
+                                ".read cumulative script size exceeds limit ({} bytes)",
+                                limits.max_script_bytes
+                            ));
+                        }
+                        *remaining_script_bytes -= bytes.len();
                         if let Some(budget) = &execution_budget {
                             budget
                                 .consume_input(bytes.len())
+                                .map_err(|e| e.to_string())?;
+                            budget
+                                .consume_work(
+                                    u64::try_from(bytes.len().div_ceil(64)).unwrap_or(u64::MAX),
+                                )
                                 .map_err(|e| e.to_string())?;
                         }
                         let nested = String::from_utf8(bytes)
                             .map_err(|_| format!("{} is not valid UTF-8", abs.display()))?;
                         let nested_stmts = parser::split(&nested);
+                        if nested_stmts.len() > *remaining_statements {
+                            return Err(format!(
+                                "too many statements across .read (limit {})",
+                                limits.max_statements
+                            ));
+                        }
+                        *remaining_statements -= nested_stmts.len();
+                        if let Some(budget) = &execution_budget {
+                            budget
+                                .consume_work(u64::try_from(nested_stmts.len()).unwrap_or(u64::MAX))
+                                .map_err(|e| e.to_string())?;
+                        }
                         // Recurse via Box::pin to keep the future Send + size-bounded.
                         Box::pin(run_statements(
                             engine,
@@ -893,6 +931,8 @@ async fn run_statements(
                             limits,
                             deadline,
                             execution_budget.clone(),
+                            remaining_script_bytes,
+                            remaining_statements,
                             depth + 1,
                         ))
                         .await?;
@@ -971,6 +1011,11 @@ fn check_sql_policy(sql: &str, limits: &SqliteLimits) -> std::result::Result<(),
     {
         return Err(format!(
             "PRAGMA {name} is denied by SqliteLimits::pragma_deny"
+        ));
+    }
+    if let Some(name) = parser::denied_pragma_tvf(sql, &limits.pragma_deny) {
+        return Err(format!(
+            "PRAGMA table-valued function pragma_{name} is denied by SqliteLimits::pragma_deny"
         ));
     }
     Ok(())
