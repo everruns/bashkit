@@ -472,9 +472,15 @@ stacker = "0.1.25"
 # the floor -- exactly the drift that job exists to catch. markkit-cli is
 # capped in lockstep because markkit-cli 0.3.3 requires `markkit ^0.3.3`.
 #
-# Lift both together once the floor rises to 1.98 or later on purpose, or once
-# markkit's mail-parser dependency supports 1.96 again. See
-# knowledge/operations/testing.md#rust-toolchain-and-consumer-compatibility.
+# Dependabot read this cap as staleness and widened it twice (#3034, #3036),
+# so both names are in the `ignore` list of the "/" cargo entry in
+# .github/dependabot.yml, and
+# test_dependabot_coverage.py::test_the_markkit_cap_and_its_ignore_entry_cannot_drift
+# reads the bound off these two lines. Lift the cap and those entries together,
+# once the floor rises to 1.98 or later on purpose, or once markkit's
+# mail-parser dependency supports 1.96 again. See
+# knowledge/operations/testing.md#rust-toolchain-and-consumer-compatibility and
+# knowledge/operations/dependencies.md#markkit-is-held-at-031-by-the-consumer-rust-floor.
 markkit-cli = { version = ">=0.3.1, <0.3.2", default-features = false, features = ["all_formats"], optional = true }
 markkit = { version = ">=0.3.1, <0.3.2", default-features = false, features = ["all_formats"], optional = true }
 # fetchkit builtin (native only). No `reqwest-tls`: all traffic goes through
