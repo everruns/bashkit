@@ -343,6 +343,19 @@ fn validate_vtable(vtable: &BashkitFsAbiVTableV1) -> io::Result<()> {
     Ok(())
 }
 
+fn validate_aligned_non_null_ptr<T>(ptr: *const T, field: &str) -> io::Result<()> {
+    if ptr.is_null() {
+        return Err(missing_abi_field(field));
+    }
+    if !ptr.is_aligned() {
+        return Err(IoError::new(
+            ErrorKind::InvalidData,
+            format!("filesystem ABI field '{field}' must be properly aligned"),
+        ));
+    }
+    Ok(())
+}
+
 fn validate_handle(handle: &BashkitFsAbiHandleV1) -> io::Result<&BashkitFsAbiVTableV1> {
     if handle.abi_version != BASHKIT_FS_ABI_VERSION_V1 {
         return Err(IoError::new(
@@ -358,15 +371,7 @@ fn validate_handle(handle: &BashkitFsAbiHandleV1) -> io::Result<&BashkitFsAbiVTa
     }
     require_abi_fn(handle.retain, "retain")?;
     require_abi_fn(handle.release, "release")?;
-    if handle.vtable.is_null() {
-        return Err(missing_abi_field("vtable"));
-    }
-    if !handle.vtable.is_aligned() {
-        return Err(IoError::new(
-            ErrorKind::InvalidData,
-            "filesystem ABI field 'vtable' must be properly aligned",
-        ));
-    }
+    validate_aligned_non_null_ptr(handle.vtable, "vtable")?;
     let vtable = unsafe { &*handle.vtable };
     validate_vtable(vtable)?;
     Ok(vtable)
@@ -1484,8 +1489,10 @@ mod tests {
             ErrorKind::InvalidData
         );
 
-        let mut buf = [0u8; std::mem::size_of::<BashkitFsAbiDirEntry>() * 2];
-        let unaligned_ptr = unsafe { buf.as_mut_ptr().add(1) }.cast::<BashkitFsAbiDirEntry>();
+        let mut entry_storage = [std::mem::MaybeUninit::<BashkitFsAbiDirEntry>::uninit(); 2];
+        let unaligned_ptr = unsafe { entry_storage.as_mut_ptr().cast::<u8>().add(1) }
+            .cast::<BashkitFsAbiDirEntry>();
+        assert!(!unaligned_ptr.is_aligned());
         let bad_entries = BashkitFsAbiOwnedDirEntries {
             ptr: unaligned_ptr,
             len: 1,
@@ -1507,20 +1514,21 @@ mod tests {
             ErrorKind::InvalidData
         );
 
-        let vtable_buf = [0u8; std::mem::size_of::<BashkitFsAbiVTableV1>() * 2];
-        let unaligned_vtable = unsafe { vtable_buf.as_ptr().add(1) }.cast::<BashkitFsAbiVTableV1>();
-        let handle = BashkitFsAbiHandleV1 {
-            abi_version: BASHKIT_FS_ABI_VERSION_V1,
-            _reserved: 0,
-            instance: (&dummy as *const u8).cast::<c_void>(),
-            retain: Some(retain_export_state),
-            release: Some(release_export_state),
-            vtable: unaligned_vtable,
-        };
-        let err = match unsafe { ImportedFileSystem::from_handle(&handle) } {
-            Ok(_) => panic!("expected misaligned vtable to fail"),
-            Err(err) => err,
-        };
-        assert_eq!(err.kind(), ErrorKind::InvalidData);
+        let vtable_storage = [std::mem::MaybeUninit::<BashkitFsAbiVTableV1>::uninit(); 2];
+        let unaligned_vtable =
+            unsafe { vtable_storage.as_ptr().cast::<u8>().add(1) }.cast::<BashkitFsAbiVTableV1>();
+        assert!(!unaligned_vtable.is_aligned());
+        assert_eq!(
+            validate_aligned_non_null_ptr(unaligned_vtable, "vtable")
+                .unwrap_err()
+                .kind(),
+            ErrorKind::InvalidData
+        );
+        assert_eq!(
+            validate_aligned_non_null_ptr(ptr::null::<BashkitFsAbiVTableV1>(), "vtable")
+                .unwrap_err()
+                .kind(),
+            ErrorKind::InvalidData
+        );
     }
 }
