@@ -18,6 +18,7 @@ _NAMES = (
     "test_bash_mounts_readonly_by_default",
     "test_bash_mounts_writable",
     "test_bash_live_mount_preserves_state_and_unmounts",
+    "test_bash_live_mount_enforces_mount_policy",
     "test_bash_fs_handle_tracks_reset_and_new_live_mounts",
     "test_bash_fs_handle_supports_directory_ops_and_links",
     "test_bash_direct_vfs_methods_cover_core_ops",

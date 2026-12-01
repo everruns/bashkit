@@ -215,6 +215,16 @@ fn create_file_system_external(
             "create filesystem external failed with napi status {status}"
         )));
     }
+    let tag = sys::napi_type_tag {
+        lower: bashkit::interop::fs::BASHKIT_FS_ABI_NAPI_TYPE_TAG.0,
+        upper: bashkit::interop::fs::BASHKIT_FS_ABI_NAPI_TYPE_TAG.1,
+    };
+    let tag_status = unsafe { sys::napi_type_tag_object(env.raw(), raw_external, &tag) };
+    if tag_status != sys::Status::napi_ok {
+        return Err(napi::Error::from_reason(format!(
+            "tag filesystem external failed with napi status {tag_status}"
+        )));
+    }
     Ok(unsafe { Unknown::from_raw_unchecked(env.raw(), raw_external) })
 }
 

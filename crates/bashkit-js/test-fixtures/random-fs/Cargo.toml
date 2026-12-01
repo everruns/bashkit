@@ -11,7 +11,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 bashkit = { path = "../../../bashkit", features = ["interop"] }
-napi = { version = "3.0.0", default-features = false, features = ["napi6", "compat-mode"] }
+napi = { version = "3.0.0", default-features = false, features = ["napi8", "compat-mode"] }
 napi-derive = "3.0.0"
 
 [build-dependencies]
