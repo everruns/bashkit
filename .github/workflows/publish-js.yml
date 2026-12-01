@@ -301,6 +301,7 @@ jobs:
       # `curl | sh`, which would drop the action's signature verification.
       - name: Install Doppler CLI (retry)
         if: (steps.doppler.outputs.available == 'true') && steps.doppler_cli.outcome == 'failure'
+        continue-on-error: true
         uses: dopplerhq/cli-action@4819d808ab99e5cde19a0637a16536a4038fad73 # v4
 
       # Skipped on Windows + Node 24: libuv hits an assertion failure
@@ -309,9 +310,12 @@ jobs:
       # same examples pass on every other platform/Node combination.
       # Resolve only the required key; this token-bearing process exits before
       # repository code runs. Mask the output before crossing the step boundary.
+      # Same guard as ci.yml and js.yml: an expired Doppler token or a Doppler
+      # outage must not fail a publish verification run over optional examples.
       - name: Fetch OpenAI example key
         id: openai
         if: steps.doppler.outputs.available == 'true' && !(runner.os == 'Windows' && matrix.node == '24.22.1')
+        continue-on-error: true
         shell: bash
         env:
           DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
@@ -321,7 +325,8 @@ jobs:
           printf 'OPENAI_API_KEY=%s\n' "$key" >> "$GITHUB_OUTPUT"
 
       - name: Run AI examples
-        if: steps.doppler.outputs.available == 'true' && !(runner.os == 'Windows' && matrix.node == '24.22.1')
+        if: steps.doppler.outputs.available == 'true' && steps.openai.outcome == 'success' && !(runner.os == 'Windows' && matrix.node == '24.22.1')
+        continue-on-error: true
         shell: bash
         env:
           OPENAI_API_KEY: ${{ steps.openai.outputs.OPENAI_API_KEY }}
@@ -461,6 +466,7 @@ jobs:
       # `curl | sh`, which would drop the action's signature verification.
       - name: Install Doppler CLI (retry)
         if: (steps.doppler.outputs.available == 'true') && steps.doppler_cli.outcome == 'failure'
+        continue-on-error: true
         uses: dopplerhq/cli-action@4819d808ab99e5cde19a0637a16536a4038fad73 # v4
 
       # Resolve only the required key; this token-bearing process exits before
@@ -468,6 +474,7 @@ jobs:
       - name: Fetch OpenAI example key
         id: openai
         if: steps.doppler.outputs.available == 'true'
+        continue-on-error: true
         shell: bash
         env:
           DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
@@ -477,7 +484,8 @@ jobs:
           printf 'OPENAI_API_KEY=%s\n' "$key" >> "$GITHUB_OUTPUT"
 
       - name: Run AI examples
-        if: steps.doppler.outputs.available == 'true'
+        if: steps.doppler.outputs.available == 'true' && steps.openai.outcome == 'success'
+        continue-on-error: true
         env:
           OPENAI_API_KEY: ${{ steps.openai.outputs.OPENAI_API_KEY }}
         run: >
