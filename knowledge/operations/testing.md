@@ -417,15 +417,32 @@ checkout, since CRLF fixtures broke skill and workflow parsers.
 
 ## Third-Party API Steps in CI
 
-The `Examples` job runs a few steps that call third-party LLM APIs (Anthropic
-via `cargo run --example agent_tool`, OpenAI via `examples/harness-openai-joke.sh`).
-Their credentials come from Doppler, so they only run on pushes to `main`.
+Several jobs call third-party LLM APIs: the `Examples` job in `ci.yml`
+(Anthropic via `cargo run --example agent_tool`, OpenAI via
+`examples/harness-openai-joke.sh`), the `js.yml` runtime matrix, and the
+`publish-js.yml` package-verification jobs (`openai_tool.mjs`,
+`vercel_ai_tool.mjs`, `langchain_agent.mjs`). Their credentials come from
+Doppler, so they only run on pushes to `main` and on releases.
 
-Every such step must set `continue-on-error: true`. An upstream outage, quota
-exhaustion, or billing lapse is not a bashkit regression, and letting it fail
-the `Check` gate makes main red for a cause no commit can fix. The steps stay
-in CI as smoke signals, read their logs when they fail rather than trusting
-the job conclusion.
+Every such step must set `continue-on-error: true`, and that includes the
+Doppler step that resolves the key. An upstream outage, quota exhaustion,
+billing lapse, or an expired Doppler token is not a bashkit regression, and
+letting it fail the `Check` gate makes main red for a cause no commit can fix.
+The steps stay in CI as smoke signals, read their logs when they fail rather
+than trusting the job conclusion.
+
+The consuming step also gates on the fetch step's `outcome`
+(`steps.openai.outcome == 'success'`), because a skipped or failed fetch
+yields an *empty* key rather than no key: without the gate the examples run
+and fail on an authentication error, which reads like a code fault.
+
+History: this was prose only, and `js.yml` was copied from `ci.yml` without
+the flag. When the Doppler token stopped resolving, all fourteen
+`node`/`bun`/`deno` jobs went red on main at a step that only fetches an
+example credential (`Doppler Error: Invalid Auth token`), and both
+`publish-js.yml` test jobs carried the same gap.
+`scripts/tests/test_ci_supply_chain.py::ThirdPartyApiStepTests` now enforces
+the rule.
 
 Corollary: these steps do not protect against a broken model id. Pin only model
 ids that are current, and re-check them when a model is retired, a retired id

@@ -168,6 +168,89 @@ class SecretHandlingTests(unittest.TestCase):
                                         f'${variable} escapes the fetch step before it is masked')
 
 
+class ThirdPartyApiStepTests(unittest.TestCase):
+    """A third-party LLM API must not be able to turn a branch red.
+
+    An expired Doppler token, a quota lapse, or an OpenAI/Anthropic outage is
+    not a bashkit regression, and no commit can fix one. The rule in
+    knowledge/operations/testing.md#third-party-api-steps-in-ci is that every
+    step touching those APIs sets `continue-on-error: true` -- they stay in CI
+    as smoke signals, read on their logs rather than on the job conclusion.
+
+    The rule was prose only, and the JS matrix was copied from `ci.yml`
+    without the flag: when the Doppler token stopped resolving, all fourteen
+    `node`/`bun`/`deno` jobs failed on main (run 46473537311) at a step that
+    only fetches an example credential. This converts the rule into a loud
+    failure, and also requires the consuming step to gate on the fetch
+    `outcome`, so a key that could not be resolved skips the examples instead
+    of running them against an empty one.
+    """
+
+    # The credentials that reach a third-party LLM API. A Doppler fetch of
+    # anything else (the Homebrew tap token, say) is release plumbing that
+    # must still fail hard.
+    LLM_KEYS = ('OPENAI_API_KEY', 'ANTHROPIC_API_KEY')
+
+    @staticmethod
+    def workflow_steps():
+        for path in sorted((ROOT / '.github/workflows').glob('*.yml')):
+            workflow = yaml.safe_load(path.read_text())
+            for job_name, job in (workflow.get('jobs') or {}).items():
+                for step in job.get('steps', []) or []:
+                    yield path.name, job_name, step
+
+    def fetch_steps(self):
+        """Steps resolving an LLM API key out of Doppler, by step `id`."""
+        for workflow, job, step in self.workflow_steps():
+            run = step.get('run') or ''
+            if 'doppler secrets get' not in run:
+                continue
+            if not any(key in run for key in self.LLM_KEYS):
+                continue
+            yield workflow, job, step
+
+    def consumer_steps(self):
+        """Steps that run with an LLM API key in `env`."""
+        for workflow, job, step in self.workflow_steps():
+            env = step.get('env') or {}
+            if any(key in env for key in self.LLM_KEYS):
+                yield workflow, job, step, env
+
+    def test_llm_key_fetches_are_non_fatal(self):
+        found = 0
+        for workflow, job, step in self.fetch_steps():
+            found += 1
+            with self.subTest(workflow=workflow, job=job, step=step.get('name')):
+                self.assertIs(
+                    step.get('continue-on-error'), True,
+                    'a Doppler outage or an expired token would fail this job')
+        self.assertGreater(found, 0, 'no LLM key fetch found; has the pattern moved?')
+
+    def test_llm_api_steps_are_non_fatal(self):
+        found = 0
+        for workflow, job, step, _env in self.consumer_steps():
+            found += 1
+            with self.subTest(workflow=workflow, job=job, step=step.get('name')):
+                self.assertIs(
+                    step.get('continue-on-error'), True,
+                    'a third-party API outage or quota lapse would fail this job')
+        self.assertGreater(found, 0, 'no third-party LLM API step found; has the pattern moved?')
+
+    def test_llm_api_steps_gate_on_the_fetch_outcome(self):
+        """A skipped or failed fetch yields an empty key; do not use it."""
+        for workflow, job, step, env in self.consumer_steps():
+            for key in self.LLM_KEYS:
+                value = env.get(key, '')
+                reference = re.search(r'steps\.([\w-]+)\.outputs\.' + key, value)
+                if reference is None:
+                    continue
+                with self.subTest(workflow=workflow, job=job, step=step.get('name'), key=key):
+                    self.assertIn(
+                        f"steps.{reference.group(1)}.outcome == 'success'",
+                        step.get('if', ''),
+                        f'{step.get("name")} runs even when the {key} fetch did not succeed')
+
+
 class VetFirstPartyPolicyTests(unittest.TestCase):
     """Every crate this repo publishes needs a `policy.*` entry in cargo-vet.
 

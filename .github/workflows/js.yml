@@ -265,9 +265,18 @@ jobs:
 
       # Resolve only the required key; this token-bearing process exits before
       # repository code runs. Mask the output before crossing the step boundary.
+      #
+      # Doppler resolution needs an external service and a long-lived token;
+      # neither says anything about this commit. Without `continue-on-error`
+      # an expired token took the whole JS matrix red on main (run 46473537311:
+      # `Doppler Error: Invalid Auth token`), a failure no commit can fix. The
+      # examples gate on the fetch outcome so a missing key skips them instead
+      # of running them with an empty one. See
+      # knowledge/operations/testing.md#third-party-api-steps-in-ci.
       - name: Fetch OpenAI example key
         id: openai
         if: steps.doppler.outputs.available == 'true'
+        continue-on-error: true
         shell: bash
         env:
           DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
@@ -277,7 +286,8 @@ jobs:
           printf 'OPENAI_API_KEY=%s\n' "$key" >> "$GITHUB_OUTPUT"
 
       - name: Run AI examples
-        if: steps.doppler.outputs.available == 'true'
+        if: steps.doppler.outputs.available == 'true' && steps.openai.outcome == 'success'
+        continue-on-error: true
         working-directory: examples
         env:
           OPENAI_API_KEY: ${{ steps.openai.outputs.OPENAI_API_KEY }}
