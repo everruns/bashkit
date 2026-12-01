@@ -1,7 +1,9 @@
 //! Regression tests for embedded runtime security hardening (TM-DOS-155..158):
 //! ZapCode TypeScript, JQ, SQLite, and Monty.
 
+#[allow(unused_imports)]
 use bashkit::{Bash, ExecutionLimits};
+#[allow(unused_imports)]
 use std::time::{Duration, Instant};
 
 #[cfg(any(feature = "python", feature = "typescript"))]
