@@ -13,3 +13,6 @@ overrides:
   # transitively, so the fix is a range override rather than a direct
   # dependency. Drop once every one of them requires >= 7.1.0.
   'cross-spawn@<7.1.0': 7.1.2
+  # GHSA-25mm-r35j-6hgm (high): node-tar UnpackSync never completes sync-stream
+  # extraction after any failing entry (PEND/UNPEND imbalance). Patched in 8.0.0.
+  'tar@>=7.5.22 <8.0.0': 8.0.2
