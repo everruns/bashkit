@@ -107,12 +107,19 @@ impl Default for TerminalSize {
     }
 }
 
+/// Upper bound for terminal dimensions (rows and cols).
+///
+/// THREAT[TM-DOS-150]: `vt100::Parser` allocates `rows * cols` cells plus
+/// scrollback eagerly outside `ExecutionLimits`; capping each axis prevents
+/// multi-gigabyte OOM allocations from untrusted resize requests.
+pub(crate) const MAX_TERMINAL_DIMENSION: u16 = 512;
+
 impl TerminalSize {
-    /// Build a size, clamping each dimension to at least 2.
+    /// Build a size, clamping each dimension to `2..=512`.
     pub fn new(rows: u16, cols: u16) -> Self {
         Self {
-            rows: rows.max(2),
-            cols: cols.max(2),
+            rows: rows.clamp(2, MAX_TERMINAL_DIMENSION),
+            cols: cols.clamp(2, MAX_TERMINAL_DIMENSION),
         }
     }
 }

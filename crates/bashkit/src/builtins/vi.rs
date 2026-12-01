@@ -651,24 +651,31 @@ impl Editor {
             self.operator(op, key);
             return;
         }
+        const MAX_VI_REPEAT: usize = 10_000;
         if let Key::Char(c @ '1'..='9') = key {
-            self.count = Some(self.count.unwrap_or(0) * 10 + c.to_digit(10).unwrap_or(0) as usize);
+            let next = self
+                .count
+                .unwrap_or(0)
+                .saturating_mul(10)
+                .saturating_add(c.to_digit(10).unwrap_or(0) as usize)
+                .min(MAX_VI_REPEAT);
+            self.count = Some(next);
             return;
         }
         if let (Key::Char('0'), Some(n)) = (key, self.count) {
-            self.count = Some(n.saturating_mul(10));
+            self.count = Some(n.saturating_mul(10).min(MAX_VI_REPEAT));
             return;
         }
         let had_count = self.count.is_some();
-        let n = self.take_count();
+        let n = self.take_count().min(MAX_VI_REPEAT);
         match key {
             Key::Char('h') | Key::Left | Key::Backspace => self.col = self.col.saturating_sub(n),
             Key::Char('l') | Key::Right | Key::Char(' ') => {
-                self.col += n;
+                self.col = self.col.saturating_add(n);
                 self.clamp_normal();
             }
             Key::Char('j') | Key::Down | Key::Ctrl(b'n') => {
-                self.row = (self.row + n).min(self.lines.len() - 1);
+                self.row = self.row.saturating_add(n).min(self.lines.len() - 1);
                 self.clamp_normal();
             }
             Key::Char('k') | Key::Up | Key::Ctrl(b'p') => {
@@ -676,7 +683,7 @@ impl Editor {
                 self.clamp_normal();
             }
             Key::Enter | Key::Char('+') => {
-                self.row = (self.row + n).min(self.lines.len() - 1);
+                self.row = self.row.saturating_add(n).min(self.lines.len() - 1);
                 self.col = self.first_non_blank();
             }
             Key::Char('-') => {

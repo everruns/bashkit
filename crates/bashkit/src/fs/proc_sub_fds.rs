@@ -183,12 +183,27 @@ impl ProcSubFs {
     }
 
     fn write_pipe(&self, path: &Path, content: &[u8]) -> Option<Result<()>> {
+        // THREAT[TM-DOS-005]: Bound `>(cmd)` output-pipe accumulation in memory
+        // so scripts cannot OOM the host via process substitution even on a
+        // ReadOnlyFs or unlimited backing store.
+        const MAX_PROC_SUB_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
         match self.slot(path) {
             Slot::Vfs => None,
             Slot::Open(_, ProcSubData::Output(buf)) => {
-                buf.lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .extend_from_slice(content);
+                let mut guard = buf.lock().unwrap_or_else(|e| e.into_inner());
+                let max_bytes = self
+                    .inner
+                    .limits()
+                    .max_file_size
+                    .min(MAX_PROC_SUB_OUTPUT_BYTES as u64) as usize;
+                if guard.len().saturating_add(content.len()) > max_bytes {
+                    return Some(Err(std::io::Error::new(
+                        std::io::ErrorKind::FileTooLarge,
+                        format!("process substitution buffer exceeded {max_bytes} bytes"),
+                    )
+                    .into()));
+                }
+                guard.extend_from_slice(content);
                 Some(Ok(()))
             }
             Slot::Open(_, ProcSubData::Input(_)) => Some(Err(not_permitted())),

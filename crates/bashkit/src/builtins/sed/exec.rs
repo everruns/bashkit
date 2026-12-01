@@ -913,11 +913,11 @@ impl<'a> Machine<'a> {
 
         let end_line = match end {
             EndAddr::Line(n) => Some(*n),
-            EndAddr::Plus(n) => Some(self.line_no + n),
+            EndAddr::Plus(n) => Some(self.line_no.saturating_add(*n)),
             EndAddr::Multiple(n) => Some(if *n <= 1 {
                 self.line_no
             } else {
-                (self.line_no / n + 1) * n
+                (self.line_no / n).saturating_add(1).saturating_mul(*n)
             }),
             EndAddr::Last | EndAddr::Regex(_) => None,
         };

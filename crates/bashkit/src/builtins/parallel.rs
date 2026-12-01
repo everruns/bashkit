@@ -144,8 +144,8 @@ fn cartesian_product(groups: &[Vec<String>]) -> std::result::Result<Vec<Vec<Stri
     Ok(result)
 }
 
-/// Build a command string by substituting `{}` with the argument.
-/// If no `{}` is present, append the argument to the command.
+/// Build a command string by substituting `{}` or `{1}`, `{2}`, ... in a single
+/// pass so argument values containing `{2}` cannot cause exponential blowup.
 fn build_command(template: &[String], args: &[String]) -> String {
     let template_str = template.join(" ");
     if args.len() == 1 {
@@ -155,24 +155,44 @@ fn build_command(template: &[String], args: &[String]) -> String {
             format!("{} {}", template_str, args[0])
         }
     } else {
-        // Multiple arg groups: replace {1}, {2}, etc. or append all
-        let mut cmd = template_str.clone();
+        // Single-pass scan for `{1}`, `{2}`, ... placeholders in the template
+        // only (never re-scanning substituted argument text).
+        let bytes = template_str.as_bytes();
+        let mut out = String::with_capacity(template_str.len());
         let mut had_placeholder = false;
-        for (idx, arg) in args.iter().enumerate() {
-            let placeholder = format!("{{{}}}", idx + 1);
-            if cmd.contains(&placeholder) {
-                cmd = cmd.replace(&placeholder, arg);
-                had_placeholder = true;
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'{' {
+                let mut j = i + 1;
+                while j < bytes.len() && bytes[j].is_ascii_digit() {
+                    j += 1;
+                }
+                if j > i + 1
+                    && j < bytes.len()
+                    && bytes[j] == b'}'
+                    && let Ok(num) = template_str[i + 1..j].parse::<usize>()
+                    && num >= 1
+                    && num <= args.len()
+                {
+                    out.push_str(&args[num - 1]);
+                    had_placeholder = true;
+                    i = j + 1;
+                    continue;
+                }
             }
+            let Some(ch) = template_str[i..].chars().next() else {
+                break;
+            };
+            out.push(ch);
+            i += ch.len_utf8();
         }
-        if !had_placeholder {
-            if cmd.contains("{}") {
-                cmd = cmd.replace("{}", &args.join(" "));
-            } else {
-                cmd = format!("{} {}", cmd, args.join(" "));
-            }
+        if had_placeholder {
+            out
+        } else if template_str.contains("{}") {
+            template_str.replace("{}", &args.join(" "))
+        } else {
+            format!("{} {}", template_str, args.join(" "))
         }
-        cmd
     }
 }
 

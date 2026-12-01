@@ -206,26 +206,82 @@ impl LogConfig {
 
     /// Redact URL credentials (TM-LOG-001)
     ///
-    /// Removes userinfo (username:password) from URLs before logging.
+    /// Removes userinfo credentials (`user:pass` or secret-like tokens) and
+    /// sensitive query parameter values from URLs before logging, and truncates
+    /// oversized URLs.
     pub fn redact_url<'a>(&self, url: &'a str) -> Cow<'a, str> {
         if !self.redact_sensitive {
             return self.truncate(url);
         }
 
-        // Check for userinfo in URL (scheme://user:pass@host)
+        let mut working: Cow<'a, str> = Cow::Borrowed(url);
+
+        // Step 1: Redact userinfo strictly within the authority component
+        // (between `scheme://` and the first `/`, `?`, or `#`).
         if let Some(scheme_end) = url.find("://") {
-            let rest = &url[scheme_end + 3..];
-            if let Some(at_pos) = rest.find('@') {
-                // Check if there's a colon before @ (indicates password)
-                if rest[..at_pos].contains(':') {
-                    let scheme = &url[..scheme_end + 3];
-                    let host_part = &rest[at_pos + 1..];
-                    return Cow::Owned(format!("{}[REDACTED]@{}", scheme, host_part));
+            let auth_start = scheme_end + 3;
+            let rest = &url[auth_start..];
+            let auth_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+            let authority = &rest[..auth_end];
+            if let Some(at_pos) = authority.rfind('@') {
+                let userinfo = &authority[..at_pos];
+                if userinfo.contains(':') || is_likely_secret(userinfo) {
+                    let scheme = &url[..auth_start];
+                    let host_and_rest = &rest[at_pos + 1..];
+                    working = Cow::Owned(format!("{scheme}[REDACTED]@{host_and_rest}"));
                 }
             }
         }
 
-        self.truncate(url)
+        // Step 2: Redact sensitive query parameter values before `#fragment`.
+        if let Some(q_pos) = working.find('?') {
+            let after_q = &working[q_pos + 1..];
+            let (query, fragment) = match after_q.find('#') {
+                Some(f_pos) => (&after_q[..f_pos], &after_q[f_pos..]),
+                None => (after_q, ""),
+            };
+            let mut changed = false;
+            let mut rebuilt = String::with_capacity(query.len());
+            for (idx, pair) in query.split('&').enumerate() {
+                if idx > 0 {
+                    rebuilt.push('&');
+                }
+                if let Some((k, v)) = pair.split_once('=') {
+                    let k_lower = k.to_ascii_lowercase();
+                    let sensitive_key = k_lower.contains("token")
+                        || k_lower.contains("secret")
+                        || k_lower.contains("password")
+                        || k_lower.contains("passwd")
+                        || k_lower.contains("api_key")
+                        || k_lower.contains("apikey")
+                        || k_lower.contains("auth")
+                        || k_lower.contains("credential")
+                        || k_lower.contains("signature")
+                        || k_lower == "sig";
+                    if !v.is_empty() && (sensitive_key || is_likely_secret(v)) {
+                        rebuilt.push_str(k);
+                        rebuilt.push_str("=[REDACTED]");
+                        changed = true;
+                    } else {
+                        rebuilt.push_str(pair);
+                    }
+                } else {
+                    rebuilt.push_str(pair);
+                }
+            }
+            if changed {
+                let prefix = &working[..=q_pos];
+                working = Cow::Owned(format!("{prefix}{rebuilt}{fragment}"));
+            }
+        }
+
+        match working {
+            Cow::Borrowed(s) => self.truncate(s),
+            Cow::Owned(s) => match self.truncate(&s) {
+                Cow::Borrowed(_) => Cow::Owned(s),
+                Cow::Owned(truncated) => Cow::Owned(truncated),
+            },
+        }
     }
 
     /// Truncate value if it exceeds max length
@@ -435,6 +491,35 @@ mod tests {
             config.redact_url("https://user@example.com/path").as_ref(),
             "https://user@example.com/path"
         );
+
+        // Token-only userinfo secret IS redacted
+        assert_eq!(
+            config
+                .redact_url("https://ghp_1234567890abcdefghij@github.com/org/repo")
+                .as_ref(),
+            "https://[REDACTED]@github.com/org/repo"
+        );
+
+        // Path containing `:` and `@` is NOT misclassified as authority userinfo
+        assert_eq!(
+            config.redact_url("https://example.com/a:b@c/path").as_ref(),
+            "https://example.com/a:b@c/path"
+        );
+
+        // Sensitive query parameters are redacted while keeping fragment
+        assert_eq!(
+            config
+                .redact_url("https://api.example.com/v1?access_token=mysecret&page=2#top")
+                .as_ref(),
+            "https://api.example.com/v1?access_token=[REDACTED]&page=2#top"
+        );
+
+        // Redacted URLs are still truncated to max_value_length
+        let short = LogConfig::new().max_value_length(32);
+        let long_url = format!("https://user:pass@example.com/{}", "x".repeat(100));
+        let long_redacted = short.redact_url(&long_url);
+        assert!(long_redacted.contains("[REDACTED]@"));
+        assert!(long_redacted.contains("[truncated"));
     }
 
     #[test]

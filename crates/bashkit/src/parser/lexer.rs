@@ -75,11 +75,28 @@ struct ContinuationFlags {
 /// fails only that substitution (status 2), unlike `$(...)` which fails the
 /// whole command at parse time. A body that does not parse becomes
 /// `eval 'body'`, which reports the same error when (and only if) it runs.
-fn defer_backtick_syntax_error(buf: &mut String, body_start: usize) {
+///
+/// THREAT[TM-DOS-024]: Skip recursive backtick checks (`skip_nested == true`)
+/// and bound the probe parser's depth/fuel so nested escaped backticks cannot
+/// trigger O(2^k) unbudgeted re-parsing inside the lexer.
+fn defer_backtick_syntax_error(
+    buf: &mut String,
+    body_start: usize,
+    max_depth: usize,
+    skip_nested: bool,
+) {
+    if skip_nested {
+        return;
+    }
     let Some(body) = buf.get(body_start..) else {
         return;
     };
-    if body.trim().is_empty() || super::Parser::new(body).parse().is_ok() {
+    if body.trim().is_empty() {
+        return;
+    }
+    let mut probe = super::Parser::with_limits(body, max_depth, 10_000);
+    probe.set_skip_backtick_defer(true);
+    if probe.parse().is_ok() {
         return;
     }
     let deferred = format!("eval {}", super::raw::single_quote(body));
@@ -137,6 +154,9 @@ pub struct Lexer<'a> {
     /// position walks that line again (spans and `$LINENO` stay on the
     /// source text); this is where the input resumes after the body.
     heredoc_resume: Option<Position>,
+    /// True while lexing inside `defer_backtick_syntax_error`'s probe parser
+    /// so nested backticks do not recursively spawn more probe parsers.
+    in_backtick_check: bool,
 }
 
 impl<'a> Lexer<'a> {
@@ -163,7 +183,16 @@ impl<'a> Lexer<'a> {
             blank_alias_pending: false,
             extglob_bang: true,
             heredoc_resume: None,
+            in_backtick_check: false,
         }
+    }
+
+    pub(super) fn set_skip_backtick_defer(&mut self, skip: bool) {
+        self.in_backtick_check = skip;
+    }
+
+    pub(super) fn skip_backtick_defer(&self) -> bool {
+        self.in_backtick_check
     }
 
     /// Move the line count forward by `by` (for input embedded at a later line).
@@ -880,7 +909,12 @@ impl<'a> Lexer<'a> {
         if !closed {
             return Err("unterminated backtick substitution".to_string());
         }
-        defer_backtick_syntax_error(word, body_start);
+        defer_backtick_syntax_error(
+            word,
+            body_start,
+            self.max_subst_depth,
+            self.in_backtick_check,
+        );
         word.push(')');
         Ok(())
     }
@@ -2380,7 +2414,12 @@ impl<'a> Lexer<'a> {
                 self.advance();
             }
         }
-        defer_backtick_syntax_error(content, body_start);
+        defer_backtick_syntax_error(
+            content,
+            body_start,
+            self.max_subst_depth,
+            self.in_backtick_check,
+        );
         content.push(')');
     }
 

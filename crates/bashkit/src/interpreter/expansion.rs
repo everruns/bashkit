@@ -2255,6 +2255,31 @@ impl Interpreter {
         if operand.is_empty() {
             return String::new();
         }
+        // THREAT[TM-DOS-022]: Cap recursive parameter expansion operand parsing
+        // (`${a:-${b:-...}}`) to prevent native stack overflow and quadratic
+        // re-parsing outside ExecutionBudget.
+        const MAX_OPERAND_EXPAND_DEPTH: usize = 32;
+        let max_depth = self.limits.max_ast_depth.min(MAX_OPERAND_EXPAND_DEPTH);
+        if self.operand_expand_depth >= max_depth {
+            self.record_arith_error(
+                "maximum parameter expansion nesting depth exceeded".to_string(),
+            );
+            return String::new();
+        }
+        if let Err(error) = self
+            .execution_budget
+            .consume_work(u64::try_from(operand.len().max(1)).unwrap_or(u64::MAX))
+        {
+            self.memory_limit_error.get_or_insert(error);
+            return String::new();
+        }
+        self.operand_expand_depth += 1;
+        let expanded = self.expand_operand_inner(operand, tilde, repl);
+        self.operand_expand_depth -= 1;
+        expanded
+    }
+
+    fn expand_operand_inner(&mut self, operand: &str, tilde: bool, repl: bool) -> String {
         // Strip quotes from operand before parsing.
         // For pattern-removal operators, quoted glob chars must stay literal.
         // Track stripped double-quoted spans with a marker that cannot be
@@ -3610,14 +3635,32 @@ impl Interpreter {
                 return Some((out, i + 1));
             }
             if c == '[' && chars.get(i + 1) == Some(&':') {
-                let rest: String = chars[i + 2..].iter().collect();
-                if let Some(end) = rest.find(":]") {
-                    let name = &rest[..end];
-                    if name.chars().all(|ch| ch.is_ascii_lowercase()) && !name.is_empty() {
-                        out.push_str(&format!("[:{name}:]"));
-                        i += 2 + name.chars().count() + 2;
-                        continue;
+                // THREAT[TM-DOS-031]: Scan POSIX class names directly on `chars`
+                // with a bounded window (longest standard class is 6 chars) so
+                // repeated unclosed `[:` sequences cannot cause O(N^3) freezes.
+                let mut end_idx = None;
+                let max_scan = (i + 2 + 16).min(chars.len());
+                let mut k = i + 2;
+                while k + 1 < max_scan {
+                    if chars[k] == ':' && chars[k + 1] == ']' {
+                        end_idx = Some(k);
+                        break;
                     }
+                    if !chars[k].is_ascii_lowercase() {
+                        break;
+                    }
+                    k += 1;
+                }
+                if let Some(end) = end_idx
+                    && end > i + 2
+                {
+                    out.push_str("[:");
+                    for &ch in &chars[i + 2..end] {
+                        out.push(ch);
+                    }
+                    out.push_str(":]");
+                    i = end + 2;
+                    continue;
                 }
             }
             let c = if c == '\\' && i + 1 < chars.len() {

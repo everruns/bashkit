@@ -2032,6 +2032,8 @@ pub struct Interpreter {
     /// The next `expand_operand` call tilde-expands a leading `~`
     /// (consumed by it).
     operand_tilde: bool,
+    /// Recursion depth of `expand_operand` (`${a:-${b:-...}}`).
+    operand_expand_depth: usize,
     /// The `${...}` being expanded is unquoted, so a `${x:-~}` operand
     /// tilde-expands.
     operand_outer_unquoted: bool,
@@ -2651,6 +2653,7 @@ impl Interpreter {
             loop_depth: 0,
             tilde_user: Arc::from(username_val.as_str()),
             operand_tilde: false,
+            operand_expand_depth: 0,
             operand_outer_unquoted: false,
             operand_replacement: false,
             return_depth: 0,
@@ -2790,7 +2793,7 @@ impl Interpreter {
             memory_budget: self.memory_budget.clone(),
             memory_limit_error: None,
             trace: crate::trace::TraceCollector::new(self.trace.mode()),
-            counters: self.counters.clone(),
+            counters: self.counters.fork_shared(),
             execution_budget: self.execution_budget.clone(),
             jobs: self.jobs.fork(),
             current_line: self.current_line,
@@ -2881,6 +2884,7 @@ impl Interpreter {
             loop_depth: self.loop_depth,
             tilde_user: self.tilde_user.clone(),
             operand_tilde: false,
+            operand_expand_depth: 0,
             operand_outer_unquoted: false,
             operand_replacement: false,
             return_depth: self.return_depth,
@@ -3195,6 +3199,9 @@ impl Interpreter {
         self.condition_sequence_depth = 0;
         self.loop_depth = 0;
         self.return_depth = 0;
+        self.reentry_depth = 0;
+        self.source_depth = 0;
+        self.operand_expand_depth = 0;
         self.close_proc_sub_fds();
         self.clear_pending_fd_redirect_state();
         // Top-level timeouts drop the interpreter future at await points, so
@@ -3881,7 +3888,7 @@ impl Interpreter {
 
     /// Merge session-level counters from a snapshot without lowering live usage.
     pub fn restore_session_counters(&mut self, session_commands: u64, session_exec_calls: u64) {
-        self.counters.session_commands = self.counters.session_commands.max(session_commands);
+        self.counters.raise_session_commands(session_commands);
         self.counters.session_exec_calls = self.counters.session_exec_calls.max(session_exec_calls);
     }
 
@@ -4061,6 +4068,7 @@ impl Interpreter {
             // lose the shell's ends, as when a script exits.
             self.close_coprocs();
             jobs.finish_all().await;
+            self.counters.sync_from_shared();
             let emission = async {
                 let (out, err) = jobs.lock().take_finished_output(&self.execution_budget)?;
                 // Jobs can finish after the final command boundary.
@@ -7498,6 +7506,7 @@ impl Interpreter {
                 .execute_streaming_stages(commands, stdin, lastpipe)
                 .await;
             self.counters.pop_subshell();
+            self.counters.sync_from_shared();
             stages
         })
     }

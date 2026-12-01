@@ -473,7 +473,7 @@ impl<'a> Expander<'a> {
                 self.owned(
                     words(&text)
                         .skip(s - 1)
-                        .take((e + 1).saturating_sub(s))
+                        .take(e.saturating_add(1).saturating_sub(s))
                         .collect::<Vec<_>>()
                         .join(" "),
                 )

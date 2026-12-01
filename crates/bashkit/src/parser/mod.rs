@@ -93,8 +93,8 @@ pub struct Parser<'a> {
     max_depth: usize,
     /// Current nesting depth
     current_depth: usize,
-    /// Remaining fuel for parsing operations
-    fuel: usize,
+    /// Remaining fuel for parsing operations (shared with nested `$(...)` parsers).
+    fuel: Cell<usize>,
     /// Maximum fuel (for error reporting)
     max_fuel: usize,
     /// Optional parser timeout enforced via cooperative checks in `tick`.
@@ -184,7 +184,7 @@ impl<'a> Parser<'a> {
             function_depth: 0,
             max_depth: max_depth.min(HARD_MAX_AST_DEPTH),
             current_depth: 0,
-            fuel: max_fuel,
+            fuel: Cell::new(max_fuel),
             max_fuel,
             timeout,
             started_at: Instant::now(),
@@ -430,6 +430,10 @@ impl<'a> Parser<'a> {
         self.input.get(start_offset..end_offset).map(str::to_owned)
     }
 
+    pub(super) fn set_skip_backtick_defer(&mut self, skip: bool) {
+        self.lexer.set_skip_backtick_defer(skip);
+    }
+
     /// Consume one unit of fuel, returning an error if exhausted
     fn tick(&mut self) -> Result<()> {
         if let Some(budget) = &self.execution_budget {
@@ -440,14 +444,15 @@ impl<'a> Parser<'a> {
         {
             return Err(Error::ResourceLimit(LimitExceeded::ParserTimeout(timeout)));
         }
-        if self.fuel == 0 {
+        let remaining = self.fuel.get();
+        if remaining == 0 {
             let used = self.max_fuel;
             return Err(Error::parse(format!(
                 "parser fuel exhausted ({} operations, max {})",
                 used, self.max_fuel
             )));
         }
-        self.fuel -= 1;
+        self.fuel.set(remaining - 1);
         Ok(())
     }
 
@@ -464,14 +469,15 @@ impl<'a> Parser<'a> {
         {
             return Err(Error::ResourceLimit(LimitExceeded::ParserTimeout(timeout)));
         }
-        if self.fuel < units {
+        let remaining = self.fuel.get();
+        if remaining < units {
             let used = self.max_fuel;
             return Err(Error::parse(format!(
                 "parser fuel exhausted ({} operations, max {})",
                 used, self.max_fuel
             )));
         }
-        self.fuel -= units;
+        self.fuel.set(remaining - units);
         Ok(())
     }
 
@@ -3927,22 +3933,23 @@ impl<'a> Parser<'a> {
                     let mut inner_parser = Parser::with_limits_and_timeout(
                         cmd_src,
                         self.max_depth,
-                        self.fuel,
+                        self.fuel.get(),
                         self.timeout,
                     );
                     inner_parser.execution_budget = self.execution_budget.clone();
                     inner_parser.current_depth = self.current_depth + 1;
                     inner_parser.started_at = self.started_at;
+                    inner_parser.set_skip_backtick_defer(self.lexer.skip_backtick_defer());
                     let mut commands = Vec::new();
                     let result = inner_parser
                         .parse_script_into(&mut commands)
                         .map(|()| commands.into_iter().map(|(cmd, _)| cmd).collect::<Vec<_>>());
                     let raw = (self.function_depth > 0)
                         .then(|| format!("{}({cmd_src})", if is_input { '<' } else { '>' }));
-                    (result, inner_parser.fuel, raw)
+                    (result, inner_parser.fuel.get(), raw)
                 };
                 let (parse_result, remaining_fuel, raw) = inner_result;
-                self.fuel = remaining_fuel;
+                self.fuel.set(remaining_fuel);
                 let commands = match parse_result {
                     Ok(commands) => commands,
                     Err(err) if Self::is_parser_budget_error(&err) => return Err(err),
@@ -4032,13 +4039,14 @@ impl<'a> Parser<'a> {
         let mut parser = Box::new(Parser::with_limits_and_timeout(
             src,
             self.max_depth,
-            self.fuel,
+            self.fuel.get(),
             self.timeout,
         ));
         parser.current_depth = self.current_depth + 1;
         parser.started_at = self.started_at;
         parser.execution_budget = self.execution_budget.clone();
         parser.set_options(self.options.clone());
+        parser.set_skip_backtick_defer(self.lexer.skip_backtick_defer());
         // `$( )` spans count from the outer word's line, so `$LINENO` and
         // error line numbers inside it match bash.
         let shift = self.current_span.start.line.saturating_sub(1);
@@ -4847,10 +4855,18 @@ impl<'a> Parser<'a> {
                         // permission gate as a real command name. Keep the part
                         // so the word stays non-literal, and remember the error so
                         // `parse_script` can reject the script like bash does.
-                        match self
-                            .nested_parser(&cmd_str)
-                            .and_then(|mut parser| parser.parse_inner())
-                        {
+                        let nested_result = match self.nested_parser(&cmd_str) {
+                            Ok(mut parser) => {
+                                let res = parser.parse_inner();
+                                // THREAT[TM-DOS-024]: Charge parent parser for
+                                // fuel consumed inside `$(...)` so sibling
+                                // substitutions cannot each get a fresh budget.
+                                self.fuel.set(parser.fuel.get());
+                                res
+                            }
+                            Err(err) => Err(err),
+                        };
+                        match nested_result {
                             Ok(script) => {
                                 push_part!(WordPart::CommandSubstitution(script.commands));
                             }
@@ -4939,6 +4955,21 @@ impl<'a> Parser<'a> {
                 }
             } else if c == '{' {
                 depth += 1;
+                // THREAT[TM-DOS-022]: Enforce AST nesting ceiling inside brace
+                // parameter operands so nested `${a:-${b:-...}}` cannot bypass
+                // `max_ast_depth` and overflow the runtime expansion stack.
+                if self.current_depth.saturating_add(depth) > self.max_depth {
+                    let first = self.deferred_error.take();
+                    self.deferred_error.set(first.or_else(|| {
+                        Some(Error::parse(format!(
+                            "AST nesting too deep ({} levels, max {})",
+                            self.current_depth.saturating_add(depth),
+                            self.max_depth
+                        )))
+                    }));
+                    chars.by_ref().for_each(drop);
+                    break;
+                }
                 operand.push(chars.next().unwrap());
             } else if c == '}' {
                 depth -= 1;

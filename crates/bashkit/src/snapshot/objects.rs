@@ -329,7 +329,16 @@ pub(crate) fn decode_file(payload: &[u8]) -> crate::Result<FileContent> {
             if count > MAX_FILE_CHUNKS {
                 return Err(malformed("file manifest declares too many chunks"));
             }
-            let mut chunks = Vec::with_capacity(count as usize);
+            // THREAT[TM-SNAP-004]: Verify payload actually contains `count`
+            // 32-byte ObjectIds before allocating so a 13-byte payload cannot
+            // trigger a 320 MB Vec::with_capacity pre-allocation.
+            let needed_bytes = (count as usize)
+                .checked_mul(32)
+                .ok_or_else(|| malformed("chunk table length overflow"))?;
+            if needed_bytes > r.data.len().saturating_sub(r.pos) {
+                return Err(malformed("truncated file chunk list"));
+            }
+            let mut chunks = Vec::with_capacity((count as usize).min(4096));
             for _ in 0..count {
                 chunks.push(r.object_id()?);
             }
