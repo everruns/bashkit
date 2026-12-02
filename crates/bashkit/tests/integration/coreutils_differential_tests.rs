@@ -3,7 +3,7 @@
 //! For each fixture, we run the same `<util> <args>` (with the same stdin
 //! and the same input files) through bashkit and through the matching
 //! uutils binary, then assert byte-for-byte stdout parity. This closes
-//! the "body drift" gap that `coreutils-args-drift.yml` cannot detect:
+//! the "body drift" gap that args-mode codegen cannot detect:
 //! the args workflow only sees flag-signature changes; semantic
 //! divergence inside `cat.rs` / `textrev.rs` is invisible to it.
 //!
@@ -27,10 +27,9 @@
 //!    `cargo test --workspace` run leaves the gate off, so a body
 //!    divergence between bashkit and uutils does not break unrelated
 //!    test runs (the harness's *purpose* is to surface divergences;
-//!    they are expected). The drift workflow
-//!    (`coreutils-args-drift.yml`) sets the gate after rebuilding
-//!    uutils from the pinned tree, so divergence surfaces in the same
-//!    auto-PR as flag drift.
+//!    they are expected). `just sync-coreutils` sets the gate after
+//!    rebuilding uutils from the synced tree, so divergence surfaces in
+//!    the same sync as flag drift.
 //! 2. **Binary presence** — when the gate is on, every fixture still
 //!    passes with a notice if neither `uu_<util>` nor a `coreutils`
 //!    multicall binary is on `$PATH`. Same pattern as
@@ -69,7 +68,7 @@ struct DiffFixture {
 ///
 /// Probe order:
 /// 1. `uu_<util>` binary on PATH (preferred — matches the issue's
-///    "uu_<util>" terminology and what the drift workflow builds).
+///    "uu_<util>" terminology and what `just sync-coreutils` builds).
 /// 2. `coreutils` multicall binary — `coreutils <util> <args>`.
 fn resolve_uutils(util: &str) -> Option<(PathBuf, Vec<String>)> {
     let direct = format!("uu_{util}");

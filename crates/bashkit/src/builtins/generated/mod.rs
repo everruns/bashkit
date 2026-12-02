@@ -8,21 +8,21 @@
 
 /// Pinned uutils/coreutils revision used by:
 ///
-/// 1. The `bashkit-coreutils-port` codegen tool (drift workflow checks
-///    out uutils at this rev before regenerating `<util>_args.rs`).
-/// 2. The `coreutils_differential_tests` body-drift harness (drift
-///    workflow builds the `coreutils` multicall from this same rev
+/// 1. The `bashkit-coreutils-port` codegen tool (`just sync-coreutils`
+///    checks out uutils at this rev before regenerating `<util>_args.rs`).
+/// 2. The `coreutils_differential_tests` body-drift harness (`just
+///    sync-coreutils` builds the `coreutils` multicall from this same rev
 ///    before running the harness with `BASHKIT_RUN_COREUTILS_DIFF=1`).
 ///
 /// Single source of truth: when this constant moves, both the args
 /// surfaces and the body-drift gate move with it. Bumping is normally
-/// the work of the auto-PR opened by `coreutils-args-drift.yml`; manual
+/// the work of `just sync-coreutils`; manual
 /// bumps require regenerating every `<util>_args.rs` file at the new
 /// rev so headers stay aligned with this constant. The static test
 /// `builtins::tests::generated_args_headers_match_pinned_uutils_\
 /// revision` enforces that invariant.
 //
-// The constant is read at port time (codegen, drift workflow, justfile)
+// The constant is read at port time (codegen, justfile recipes)
 // and at test time (the invariant assertion). Nothing in the lib's
 // runtime path needs it, hence `allow(dead_code)`.
 #[allow(dead_code)]

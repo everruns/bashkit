@@ -1,0 +1,68 @@
+name: Coreutils Drift
+
+# Weekly check that the uutils/coreutils port still matches upstream HEAD.
+# Runs `scripts/sync-coreutils.sh` (args mode, module mode, pin bump, build,
+# spec tests, differential harness) and fails when the generated sources
+# drift, so a maintainer runs `just sync-coreutils` and commits the result.
+# See knowledge/runtimes/coreutils-args-port.md#drift-sync.
+#
+# Decision: detect only. The previous workflow opened the PR itself, which
+# needed a long-lived PAT from CI secrets because the job token cannot create
+# pull requests. This job builds and runs third-party uutils code
+# (TM-INF-025), so it holds no secrets and only `contents: read`; a failed
+# scheduled run is the notification, same as the other drift workflows.
+
+on:
+  schedule:
+    # Weekly Mondays 05:00 UTC. uutils flag changes are rare; weekly is plenty.
+    - cron: '0 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  drift:
+    name: Sync uutils port to upstream HEAD
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout bashkit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Two Cargo workspaces (bashkit + uutils) plus a release multicall
+      # build share one volume on ubuntu-latest.
+      - name: Free disk space
+        uses: ./.github/actions/free-disk-space
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@9522411a9bce8484da960823fc2f46e52f981f71 # 1.100.0
+        with:
+          components: rustfmt
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Sync to upstream HEAD
+        run: scripts/sync-coreutils.sh "$RUNNER_TEMP/uutils"
+
+      - name: Fail on drift
+        run: |
+          if git diff --quiet -- crates/bashkit/src/builtins/generated; then
+              echo "No uutils drift."
+              exit 0
+          fi
+          {
+              echo "## uutils drift"
+              echo
+              echo "Run \`just sync-coreutils\` in a credential-free sandbox and commit the result."
+              echo
+              echo '```'
+              git diff --stat -- crates/bashkit/src/builtins/generated
+              echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::error::uutils drift detected; run just sync-coreutils and commit the result"
+          exit 1

@@ -20,7 +20,7 @@ maintainer for that specific pull request lifts them.
 
 An external contribution is a pull request whose author is not a maintainer of
 `everruns/bashkit`, including any pull request opened from a fork. Bot pull
-requests (Dependabot, the drift workflows) are not external contributions.
+requests (Dependabot) are not external contributions.
 
 Agents may:
 
