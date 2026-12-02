@@ -1,0 +1,138 @@
+package com.everruns.bashkit;
+
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+class HookTest {
+
+    private static HttpServer server;
+    private static String url;
+
+    @BeforeAll
+    static void start() throws IOException {
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext(
+                "/",
+                ex -> {
+                    byte[] body = (ex.getRequestURI().getPath() + "\n").getBytes(UTF_8);
+                    ex.sendResponseHeaders(200, body.length);
+                    try (var out = ex.getResponseBody()) {
+                        out.write(body);
+                    }
+                });
+        server.start();
+        url = "http://127.0.0.1:" + server.getAddress().getPort();
+    }
+
+    @AfterAll
+    static void stop() {
+        server.stop(0);
+    }
+
+    @Test
+    void beforeHttpRewritesAndCancels() {
+        try (var bash =
+                Bash.builder()
+                        .allow(HttpAccess.full(url + "/allowed").withPrivateIps())
+                        .beforeHttp(
+                                req ->
+                                        req.url().endsWith("/blocked")
+                                                ? Hook.cancel("blocked by a hook")
+                                                : Hook.proceed(
+                                                        req.withUrl(
+                                                                req.url()
+                                                                        .replace("/old", "/allowed")
+                                                                        .replace(
+                                                                                "/allowed/escape",
+                                                                                "/elsewhere"))))
+                        .build()) {
+            var got = bash.exec("curl -s " + url + "/old");
+            assertEquals("/allowed\n", got.stdout(), got::toString);
+            // Granted, but cancelled by the hook before it is sent.
+            got = bash.exec("curl -s " + url + "/allowed/blocked");
+            assertEquals(1, got.exitCode(), got::toString);
+            assertEquals("", got.stdout(), got::toString);
+            // The policy checks the URL the hook produced.
+            got = bash.exec("curl -s " + url + "/allowed/escape");
+            assertEquals(7, got.exitCode(), got::toString);
+            assertTrue(got.stderr().contains("access denied"), got::toString);
+        }
+    }
+
+    @Test
+    void beforeToolBlocksRm() throws IOException {
+        try (var bash =
+                Bash.builder()
+                        .beforeTool(
+                                tool ->
+                                        tool.name().equals("rm")
+                                                ? Hook.cancel("no rm")
+                                                : Hook.proceed(tool))
+                        .build()) {
+            var got = bash.exec("echo x > /tmp/f; rm /tmp/f");
+            assertEquals(1, got.exitCode(), got::toString);
+            assertTrue(Files.exists(bash.root().resolve("tmp/f")));
+        }
+    }
+
+    @Test
+    void afterExecSeesAndChangesOutput() {
+        List<String> seen = new ArrayList<>();
+        try (var bash =
+                Bash.builder()
+                        .afterExec(
+                                out -> {
+                                    seen.add(out.script() + " -> " + out.stdout());
+                                    return Hook.proceed(out.withStdout(out.stdout().toUpperCase()));
+                                })
+                        .build()) {
+            assertEquals("HI\n", bash.exec("echo hi").stdout());
+            assertEquals(List.of("echo hi -> hi\n"), seen);
+        }
+    }
+
+    @Test
+    void hooksCannotCallBack() {
+        var error = new AtomicReference<Exception>();
+        var holder = new AtomicReference<Bash>();
+        try (var bash =
+                Bash.builder()
+                        .beforeExec(
+                                in -> {
+                                    try {
+                                        holder.get().exec("echo nested");
+                                    } catch (IllegalStateException e) {
+                                        error.set(e);
+                                    }
+                                    return Hook.proceed(in);
+                                })
+                        .build()) {
+            holder.set(bash);
+            assertEquals("ok\n", bash.exec("echo ok").stdout());
+            assertTrue(error.get() instanceof IllegalStateException);
+        }
+    }
+
+    @Test
+    void onExitCanBeCancelled() {
+        try (var bash = Bash.builder().onExit(exit -> Hook.cancel("keep going")).build()) {
+            var got = bash.exec("echo before\nexit 3\necho after");
+            assertEquals("before\nafter\n", got.stdout(), got::toString);
+        }
+        try (var bash = Bash.builder().onExit(code -> Hook.proceed(code + 1)).build()) {
+            assertEquals(4, bash.exec("exit 3").exitCode());
+        }
+    }
+}
