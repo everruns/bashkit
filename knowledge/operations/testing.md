@@ -424,6 +424,17 @@ Several jobs call third-party LLM APIs: the `Examples` job in `ci.yml`
 `vercel_ai_tool.mjs`, `langchain_agent.mjs`). Their credentials come from
 Doppler, so they only run on pushes to `main` and on releases.
 
+The OpenAI-API examples run against OpenRouter with
+`meta/muse-spark-1.3-contributor`, not OpenAI: they check SDK tool-call wiring
+(OpenAI Responses, Chat Completions via Vercel AI and LangChain, the harness
+provider), which any capable model exercises, and the model costs about 1/25 to
+1/75 of `gpt-5.4` per token. CI passes the OpenRouter key as `OPENAI_API_KEY`
+with `OPENAI_BASE_URL` / `OPENAI_API_URL` and `OPENAI_MODEL`; unset, the
+examples still default to OpenAI. In `js.yml` they run on one matrix leg (node
+24.22.1, interpreter) because the wiring does not vary by runtime; the other
+13 legs made identical paid calls. `openai_tool.mjs` replays the conversation
+instead of using `previous_response_id`, which stateless endpoints ignore.
+
 Every such step must set `continue-on-error: true`. That covers all three
 links in the chain: the `dopplerhq/cli-action` install and its retry, the
 Doppler step that resolves the key, and the step that calls the API. An

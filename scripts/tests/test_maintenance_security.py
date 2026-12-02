@@ -149,9 +149,13 @@ if name == 'doppler':
     print('scoped-' + sys.argv[3])
 else:
     assert not broad and not parent_broad
-    for key in ('OPENAI_API_KEY', 'ANTHROPIC_API_KEY'):
+    # CI hands the OpenRouter key to the examples as OPENAI_API_KEY, since
+    # OpenRouter speaks the OpenAI APIs.
+    allowed = {'OPENAI_API_KEY': ('scoped-OPENAI_API_KEY', 'scoped-OPENROUTER_API_KEY'),
+               'ANTHROPIC_API_KEY': ('scoped-ANTHROPIC_API_KEY',)}
+    for key, values in allowed.items():
         if key in os.environ:
-            assert os.environ[key] == 'scoped-' + key
+            assert os.environ[key] in values
     if name == 'cargo':
         assert not any(key in os.environ for key in ('OPENAI_API_KEY', 'ANTHROPIC_API_KEY'))
     if name == 'docker':
@@ -192,6 +196,8 @@ else:
                                 env[key] = 'synthetic-broad-token'
                             elif key == 'RELEASE_TAG' and value == '${{ needs.validate-tag.outputs.tag }}':
                                 env[key] = 'v1.2.3'
+                            elif '${{' not in value:
+                                env[key] = value  # a literal, e.g. OPENAI_BASE_URL
                             else:
                                 reference = re.fullmatch(r'\$\{\{ steps\.([\w-]+)\.outputs\.([\w-]+) \}\}', value)
                                 self.assertIsNotNone(reference, value)

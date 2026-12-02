@@ -26,6 +26,7 @@
 # Prerequisites:
 #   - cargo build -p bashkit-cli --features realfs
 #   - OPENAI_API_KEY set in environment
+#   - optional: OPENAI_API_URL (chat-completions endpoint) and OPENAI_MODEL
 #
 # Usage:
 #   bash examples/harness-openai-joke.sh
@@ -69,6 +70,9 @@ chmod +x "${provider_tmp}"
 mv -f -- "${provider_tmp}" "${provider_override}"
 
 : "${OPENAI_API_KEY:?OPENAI_API_KEY must be set}"
+# Any OpenAI-compatible chat-completions endpoint works; CI uses OpenRouter.
+OPENAI_API_URL="${OPENAI_API_URL:-https://api.openai.com/v1/chat/completions}"
+HARNESS_MODEL="${OPENAI_MODEL:-gpt-4o}"
 
 output_file="$(mktemp)"
 trap 'rm -f "${output_file}"' EXIT
@@ -88,9 +92,10 @@ export HOME=/work
 export HARNESS_HOME=/work/.harness
 export HARNESS_ROOT=/harness
 export HARNESS_PROVIDER=openai
-export HARNESS_MODEL=gpt-4o
+export HARNESS_MODEL="'"${HARNESS_MODEL}"'"
 export HARNESS_MAX_TURNS=3
 export OPENAI_API_KEY="'"${OPENAI_API_KEY}"'"
+export OPENAI_API_URL="'"${OPENAI_API_URL}"'"
 hs "tell me a short joke"
 
 # Other commands that work inside bashkit:

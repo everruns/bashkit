@@ -4,7 +4,7 @@
  *
  * Uses the `ai` package with `@ai-sdk/openai` to wire BashTool as a
  * tool that the model can invoke. The AI SDK handles the tool-call loop
- * automatically via `generateText` with `maxSteps`.
+ * automatically via `generateText` with `stopWhen`.
  *
  * Prerequisites:
  *   pnpm add ai @ai-sdk/openai
@@ -14,11 +14,15 @@
  *   node examples/vercel_ai_tool.mjs
  */
 
-import { generateText, tool, jsonSchema } from "ai";
-import { openai } from "@ai-sdk/openai";
+import { generateText, tool, jsonSchema, stepCountIs } from "ai";
+import { createOpenAI } from "@ai-sdk/openai";
 import { BashTool } from "@everruns/bashkit";
 
 // ─── Setup ───────────────────────────────────────────────────────────
+
+// OPENAI_BASE_URL / OPENAI_MODEL point the example at any OpenAI-compatible
+// endpoint (CI uses OpenRouter); unset, it talks to OpenAI.
+const openai = createOpenAI({ baseURL: process.env.OPENAI_BASE_URL });
 
 const bashTool = new BashTool({ username: "agent", hostname: "sandbox" });
 
@@ -53,7 +57,7 @@ async function runAgent(userMessage) {
   console.log(`\nUser: ${userMessage}\n`);
 
   const result = await generateText({
-    model: openai("gpt-5.4"),
+    model: openai(process.env.OPENAI_MODEL ?? "gpt-5.4"),
     system: [
       "You have access to a sandboxed bash interpreter.",
       "Use the bash tool to run commands when needed.",
@@ -61,12 +65,12 @@ async function runAgent(userMessage) {
     ].join("\n"),
     prompt: userMessage,
     tools: { bash: bashkitTool },
-    maxSteps: 10,
+    stopWhen: stepCountIs(10),
     onStepFinish: ({ toolResults }) => {
       for (const tr of toolResults) {
-        console.log(`  [tool] bash: ${tr.args?.commands ?? "(no args)"}`);
-        if (tr.result?.stdout) console.log(`  [out]  ${tr.result.stdout.trim()}`);
-        if (tr.result?.stderr) console.log(`  [err]  ${tr.result.stderr.trim()}`);
+        console.log(`  [tool] bash: ${tr.input?.commands ?? "(no args)"}`);
+        if (tr.output?.stdout) console.log(`  [out]  ${tr.output.stdout.trim()}`);
+        if (tr.output?.stderr) console.log(`  [err]  ${tr.output.stderr.trim()}`);
       }
     },
   });

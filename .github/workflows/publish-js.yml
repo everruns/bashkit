@@ -312,7 +312,7 @@ jobs:
       # repository code runs. Mask the output before crossing the step boundary.
       # Same guard as ci.yml and js.yml: an expired Doppler token or a Doppler
       # outage must not fail a publish verification run over optional examples.
-      - name: Fetch OpenAI example key
+      - name: Fetch OpenRouter example key
         id: openai
         if: steps.doppler.outputs.available == 'true' && !(runner.os == 'Windows' && matrix.node == '24.22.1')
         continue-on-error: true
@@ -320,16 +320,18 @@ jobs:
         env:
           DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
         run: |
-          key=$(doppler secrets get OPENAI_API_KEY --plain)
+          key=$(doppler secrets get OPENROUTER_API_KEY --plain)
           printf '::add-mask::%s\n' "$key"
-          printf 'OPENAI_API_KEY=%s\n' "$key" >> "$GITHUB_OUTPUT"
+          printf 'OPENROUTER_API_KEY=%s\n' "$key" >> "$GITHUB_OUTPUT"
 
       - name: Run AI examples
         if: steps.doppler.outputs.available == 'true' && steps.openai.outcome == 'success' && !(runner.os == 'Windows' && matrix.node == '24.22.1')
         continue-on-error: true
         shell: bash
         env:
-          OPENAI_API_KEY: ${{ steps.openai.outputs.OPENAI_API_KEY }}
+          OPENAI_API_KEY: ${{ steps.openai.outputs.OPENROUTER_API_KEY }}
+          OPENAI_BASE_URL: https://openrouter.ai/api/v1
+          OPENAI_MODEL: meta/muse-spark-1.3-contributor
         run: |
           node examples/openai_tool.mjs
           node examples/vercel_ai_tool.mjs
@@ -471,7 +473,7 @@ jobs:
 
       # Resolve only the required key; this token-bearing process exits before
       # repository code runs. Mask the output before crossing the step boundary.
-      - name: Fetch OpenAI example key
+      - name: Fetch OpenRouter example key
         id: openai
         if: steps.doppler.outputs.available == 'true'
         continue-on-error: true
@@ -479,19 +481,21 @@ jobs:
         env:
           DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
         run: |
-          key=$(doppler secrets get OPENAI_API_KEY --plain)
+          key=$(doppler secrets get OPENROUTER_API_KEY --plain)
           printf '::add-mask::%s\n' "$key"
-          printf 'OPENAI_API_KEY=%s\n' "$key" >> "$GITHUB_OUTPUT"
+          printf 'OPENROUTER_API_KEY=%s\n' "$key" >> "$GITHUB_OUTPUT"
 
       - name: Run AI examples
         if: steps.doppler.outputs.available == 'true' && steps.openai.outcome == 'success'
         continue-on-error: true
         env:
-          OPENAI_API_KEY: ${{ steps.openai.outputs.OPENAI_API_KEY }}
+          OPENAI_API_KEY: ${{ steps.openai.outputs.OPENROUTER_API_KEY }}
+          OPENAI_BASE_URL: https://openrouter.ai/api/v1
+          OPENAI_MODEL: meta/muse-spark-1.3-contributor
         run: >
           docker run --rm -v ${{ github.workspace }}:${{ github.workspace }}
           -w ${{ github.workspace }}
-          -e OPENAI_API_KEY
+          -e OPENAI_API_KEY -e OPENAI_BASE_URL -e OPENAI_MODEL
           --platform ${{ steps.docker.outputs.PLATFORM }}
           ${{ steps.docker.outputs.IMAGE }}
           sh -c "node examples/openai_tool.mjs && node examples/vercel_ai_tool.mjs && node examples/langchain_agent.mjs"

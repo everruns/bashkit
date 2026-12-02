@@ -189,7 +189,7 @@ class ThirdPartyApiStepTests(unittest.TestCase):
     # The credentials that reach a third-party LLM API. A Doppler fetch of
     # anything else (the Homebrew tap token, say) is release plumbing that
     # must still fail hard.
-    LLM_KEYS = ('OPENAI_API_KEY', 'ANTHROPIC_API_KEY')
+    LLM_KEYS = ('OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'OPENROUTER_API_KEY')
 
     @staticmethod
     def workflow_steps():

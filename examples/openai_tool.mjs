@@ -19,7 +19,11 @@ import { BashTool } from "@everruns/bashkit";
 
 // ─── Setup ───────────────────────────────────────────────────────────
 
+// OPENAI_BASE_URL (read by the SDK) and OPENAI_MODEL point the example at
+// any OpenAI-compatible Responses endpoint (CI uses OpenRouter).
 const openai = new OpenAI();
+const DEFAULT_MODEL = "gpt-5.4";
+const MODEL = process.env.OPENAI_MODEL ?? DEFAULT_MODEL;
 const bashTool = new BashTool({ username: "agent", hostname: "sandbox" });
 
 // Define the tool for OpenAI Responses API
@@ -69,21 +73,20 @@ async function runAgent(userMessage) {
     bashTool.systemPrompt(),
   ].join("\n");
 
-  let input = [{ role: "user", content: userMessage }];
-  let previousResponseId = null;
+  // Carry the whole conversation instead of `previous_response_id`, so the
+  // loop also works on stateless OpenAI-compatible endpoints (OpenRouter).
+  const input = [{ role: "user", content: userMessage }];
 
   // Loop until the model produces a final text response
   for (let step = 0; step < 10; step++) {
     const response = await openai.responses.create({
-      model: "gpt-5.4",
-      reasoning: { effort: "none" },
+      model: MODEL,
+      // gpt-5.4 accepts reasoning "none"; other models may require reasoning.
+      ...(MODEL === DEFAULT_MODEL && { reasoning: { effort: "none" } }),
       instructions,
       input,
       tools,
-      ...(previousResponseId && { previous_response_id: previousResponseId }),
     });
-
-    previousResponseId = response.id;
 
     // Collect function calls from output
     const functionCalls = response.output.filter(
@@ -104,8 +107,8 @@ async function runAgent(userMessage) {
       return text;
     }
 
-    // Execute each tool call and build input for next turn
-    input = [];
+    // Echo the model's output, then append each tool result
+    input.push(...response.output);
     for (const call of functionCalls) {
       const args = JSON.parse(call.arguments);
       console.log(`  [tool] ${call.name}: ${args.commands}`);

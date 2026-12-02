@@ -52,8 +52,11 @@ const bashLangChainTool = new DynamicStructuredTool({
 async function runAgent(userMessage) {
   console.log(`\nUser: ${userMessage}\n`);
 
+  // OPENAI_BASE_URL / OPENAI_MODEL point the example at any OpenAI-compatible
+  // endpoint (CI uses OpenRouter); unset, it talks to OpenAI.
   const model = new ChatOpenAI({
-    model: "gpt-5.4",
+    model: process.env.OPENAI_MODEL ?? "gpt-5.4",
+    configuration: { baseURL: process.env.OPENAI_BASE_URL },
   });
 
   const agent = createReactAgent({
