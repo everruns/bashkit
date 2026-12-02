@@ -186,7 +186,10 @@ impl Agent {
             let status = response.status();
             let body = response.text().await?;
             // Gracefully handle billing/auth errors in CI
-            if status.as_u16() == 400 && body.contains("credit balance") {
+            // 402 is OpenRouter's out-of-credits status.
+            if status.as_u16() == 402
+                || (status.as_u16() == 400 && body.to_lowercase().contains("credit balance"))
+            {
                 eprintln!("API key has no credits — skipping example (not a code error)");
                 std::process::exit(0);
             }

@@ -447,26 +447,20 @@ instead of using `previous_response_id`, which stateless endpoints ignore;
 tools on Chat Completions; `agent_tool` keeps thinking blocks, which newer
 Claude models return and require back with tool results.
 
-Every such step must set `continue-on-error: true`. That covers all three
-links in the chain: the `dopplerhq/cli-action` install and its retry, the
-Doppler step that resolves the key, and the step that calls the API. An
-upstream outage, quota exhaustion, billing lapse, or an expired Doppler token
-is not a bashkit regression, and letting it fail the `Check` gate makes main
-red for a cause no commit can fix. The steps stay in CI as smoke signals, read
-their logs when they fail rather than trusting the job conclusion.
+Every such step must set `continue-on-error: true`. An upstream outage, quota
+exhaustion, billing lapse, or a missing or revoked `OPENROUTER_API_KEY` is not a
+bashkit regression, and letting it fail the `Check` gate makes main red for a
+cause no commit can fix. The steps stay in CI as smoke signals: read their logs
+when they fail rather than trusting the job conclusion.
 
-The retry matters as much as the fetch: it exists because the action downloads
-the CLI under a hard 30s budget and a slow `cli.doppler.com` fails the step,
-so leaving the retry fatal reds the job on the second slow download — the
-outage the retry was added to survive, one attempt later.
-`cli-binaries.yml` installs the same CLI to resolve the Homebrew tap token and
-is deliberately outside the rule: a release that cannot read its token must
-fail.
-
-The consuming step also gates on the fetch step's `outcome`
-(`steps.openai.outcome == 'success'`), because a skipped or failed fetch
-yields an *empty* key rather than no key: without the gate the examples run
-and fail on an authentication error, which reads like a code fault.
+The key is read only inside the step that calls the API. A preceding
+`Detect OpenRouter key` step (gated on `push`, or on the release in
+`publish-js.yml`) records whether the secret is set, and the API step gates on
+`steps.openrouter.outputs.available == 'true'`: an unset secret expands to an
+*empty* key rather than none, and running the examples with it fails on an
+authentication error that reads like a code fault. `cli-binaries.yml` still
+resolves the Homebrew tap token through Doppler and is deliberately outside
+the rule: a release that cannot read its token must fail.
 
 History: this was prose only, and `js.yml` was copied from `ci.yml` without
 the flag. When the Doppler token stopped resolving, all fourteen
@@ -476,9 +470,8 @@ example credential (`Doppler Error: Invalid Auth token`), and both
 it too, `ci.yml`'s included, so the one workflow that had the rule right still
 had a fatal link.
 `scripts/tests/test_ci_supply_chain.py::ThirdPartyApiStepTests` now enforces
-the rule. It derives the jobs in scope from the credentials they fetch rather
-than from a list of workflows, which is what keeps `cli-binaries.yml` out
-without naming it.
+the rule on every step that has an LLM key in its `env`, and
+`test_llm_keys_never_come_from_doppler` keeps LLM keys out of Doppler.
 
 Corollary: these steps do not protect against a broken model id. Pin only model
 ids that are current, and re-check them when a model is retired, a retired id
