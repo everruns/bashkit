@@ -397,8 +397,9 @@ impl SnapshotGraph {
                 // One budget for the whole tree: many small files must not add
                 // up to more than a single huge one is allowed to be.
                 let mut budget = CheckoutBudget::new(limits);
+                let mut chunk_cache: HashMap<ObjectId, Vec<u8>> = HashMap::new();
                 Some(objects::tree_to_vfs(&entries, |file_id| {
-                    resolve_file(file_id, source, &mut budget)
+                    resolve_file(file_id, source, &mut budget, &mut chunk_cache)
                 })?)
             }
         };
@@ -439,6 +440,7 @@ fn resolve_file(
     file_id: ObjectId,
     source: &impl ObjectSource,
     budget: &mut CheckoutBudget,
+    chunk_cache: &mut HashMap<ObjectId, Vec<u8>>,
 ) -> crate::Result<Vec<u8>> {
     match objects::decode_file(&load(file_id, KIND_FILE, source)?)? {
         FileContent::Inline(bytes) => {
@@ -446,6 +448,15 @@ fn resolve_file(
             Ok(bytes)
         }
         FileContent::Chunked { size, chunks } => {
+            // THREAT[TM-SNAP-004]: Every valid chunk carries at least 1 byte,
+            // so a manifest cannot declare more chunks than its declared byte
+            // size (closing zero-byte chunk amplification with `size = 0`).
+            if chunks.len() as u64 > size {
+                return Err(crate::Error::Internal(format!(
+                    "snapshot file {file_id} declares {} chunks for {size} bytes",
+                    chunks.len()
+                )));
+            }
             // Charge the *declared* size to the budget before allocating, so a
             // manifest cannot commit us to work the budget would refuse.
             budget.spend_file(size)?;
@@ -453,16 +464,39 @@ fn resolve_file(
                 Vec::with_capacity(usize::try_from(size).unwrap_or_default().min(1 << 24));
 
             for chunk_id in chunks {
-                let chunk = load(chunk_id, KIND_CHUNK, source)?;
-                // Format constant: the chunker never emits a larger chunk, so a
-                // bigger one means a hostile or corrupt manifest.
-                if chunk.len() > chunker::MAX_CHUNK {
-                    return Err(crate::Error::Internal(format!(
-                        "snapshot chunk {chunk_id} is {} bytes, above the {} byte maximum",
-                        chunk.len(),
-                        chunker::MAX_CHUNK
-                    )));
-                }
+                let chunk: &[u8] = if let Some(cached) = chunk_cache.get(&chunk_id) {
+                    cached.as_slice()
+                } else {
+                    let loaded = load(chunk_id, KIND_CHUNK, source)?;
+                    if loaded.is_empty() {
+                        return Err(crate::Error::Internal(format!(
+                            "snapshot chunk {chunk_id} is empty (0 bytes)"
+                        )));
+                    }
+                    // Format constant: the chunker never emits a larger chunk, so a
+                    // bigger one means a hostile or corrupt manifest.
+                    if loaded.len() > chunker::MAX_CHUNK {
+                        return Err(crate::Error::Internal(format!(
+                            "snapshot chunk {chunk_id} is {} bytes, above the {} byte maximum",
+                            loaded.len(),
+                            chunker::MAX_CHUNK
+                        )));
+                    }
+                    // Bound cache memory to 16 MiB so caching deduplicated chunks
+                    // cannot itself become a memory amplifier.
+                    if chunk_cache.len() < 256 {
+                        chunk_cache.entry(chunk_id).or_insert(loaded).as_slice()
+                    } else {
+                        // Overflow check & append directly without caching.
+                        if out.len() as u64 + loaded.len() as u64 > size {
+                            return Err(crate::Error::Internal(format!(
+                                "snapshot file {file_id} has chunks exceeding its declared {size} bytes"
+                            )));
+                        }
+                        out.extend_from_slice(&loaded);
+                        continue;
+                    }
+                };
                 // Stop at the declared size rather than after the fact. A
                 // manifest repeating one chunk id would otherwise grow `out`
                 // without bound before the equality check below could fire.
@@ -471,7 +505,7 @@ fn resolve_file(
                         "snapshot file {file_id} has chunks exceeding its declared {size} bytes"
                     )));
                 }
-                out.extend_from_slice(&chunk);
+                out.extend_from_slice(chunk);
             }
 
             if out.len() as u64 != size {
@@ -734,7 +768,7 @@ mod tests {
         let file_id = chunk_bomb(&mut store, 64, 1024);
 
         let mut budget = CheckoutBudget::new(&FsLimits::unlimited());
-        let err = resolve_file(file_id, &store, &mut budget).unwrap_err();
+        let err = resolve_file(file_id, &store, &mut budget, &mut HashMap::new()).unwrap_err();
         assert!(
             err.to_string().contains("declared"),
             "expected a declared-size rejection, got: {err}"
@@ -750,7 +784,7 @@ mod tests {
         let file_id = chunk_bomb(&mut store, 4, u64::MAX / 2);
 
         let mut budget = CheckoutBudget::new(&FsLimits::unlimited());
-        let err = resolve_file(file_id, &store, &mut budget).unwrap_err();
+        let err = resolve_file(file_id, &store, &mut budget, &mut HashMap::new()).unwrap_err();
         assert!(
             err.to_string().contains("filesystem limit"),
             "expected a budget rejection, got: {err}"
@@ -764,7 +798,7 @@ mod tests {
         let limits = crate::FsLimits::new().max_file_size(chunker::MAX_CHUNK as u64);
 
         let mut budget = CheckoutBudget::new(&limits);
-        let err = resolve_file(file_id, &store, &mut budget).unwrap_err();
+        let err = resolve_file(file_id, &store, &mut budget, &mut HashMap::new()).unwrap_err();
         assert!(
             err.to_string().contains("file size"),
             "expected a configured file-size rejection, got: {err}"
@@ -797,7 +831,7 @@ mod tests {
         let file_id = store_object(&mut store, &manifest);
 
         let mut budget = CheckoutBudget::new(&FsLimits::unlimited());
-        let err = resolve_file(file_id, &store, &mut budget).unwrap_err();
+        let err = resolve_file(file_id, &store, &mut budget, &mut HashMap::new()).unwrap_err();
         assert!(
             err.to_string().contains("maximum"),
             "expected an oversized-chunk rejection, got: {err}"
@@ -819,7 +853,7 @@ mod tests {
         let file_id = store_object(&mut store, &manifest);
 
         let mut budget = CheckoutBudget::new(&FsLimits::unlimited());
-        let out = resolve_file(file_id, &store, &mut budget).unwrap();
+        let out = resolve_file(file_id, &store, &mut budget, &mut HashMap::new()).unwrap();
         assert_eq!(out.len(), 1500);
         assert_eq!(&out[..1000], &vec![b'x'; 1000][..]);
         assert_eq!(&out[1000..], &vec![b'y'; 500][..]);
@@ -850,11 +884,49 @@ mod tests {
 
         let mut budget = CheckoutBudget::new(&FsLimits::unlimited());
         let result = objects::tree_to_vfs(&entries, |file_id| {
-            resolve_file(file_id, &store, &mut budget)
+            resolve_file(file_id, &store, &mut budget, &mut HashMap::new())
         });
         assert!(
             result.is_err(),
             "a tree of oversized files must exhaust the shared budget"
+        );
+    }
+
+    #[test]
+    fn zero_byte_chunk_bomb_is_rejected() {
+        let mut store = HashMap::new();
+        let empty = Encoded::new(KIND_CHUNK, Vec::new());
+        let empty_id = store_object(&mut store, &empty);
+        let manifest = encode_file(&FileContent::Chunked {
+            size: 16,
+            chunks: vec![empty_id; 4],
+        });
+        let file_id = store_object(&mut store, &manifest);
+
+        let mut budget = CheckoutBudget::new(&FsLimits::unlimited());
+        let err = resolve_file(file_id, &store, &mut budget, &mut HashMap::new()).unwrap_err();
+        assert!(
+            err.to_string().contains("empty"),
+            "expected empty-chunk rejection, got: {err}"
+        );
+    }
+
+    #[test]
+    fn manifest_with_more_chunks_than_bytes_is_rejected() {
+        let mut store = HashMap::new();
+        let one_byte = Encoded::new(KIND_CHUNK, vec![b'a']);
+        let chunk_id = store_object(&mut store, &one_byte);
+        let manifest = encode_file(&FileContent::Chunked {
+            size: 2,
+            chunks: vec![chunk_id; 10],
+        });
+        let file_id = store_object(&mut store, &manifest);
+
+        let mut budget = CheckoutBudget::new(&FsLimits::unlimited());
+        let err = resolve_file(file_id, &store, &mut budget, &mut HashMap::new()).unwrap_err();
+        assert!(
+            err.to_string().contains("chunk"),
+            "expected chunk-count rejection, got: {err}"
         );
     }
 }

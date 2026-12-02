@@ -28,11 +28,12 @@ pub(crate) const SCROLLBACK_LINES: usize = 1000;
 
 /// vt100 0.18 takes screen dimensions as `NonZero<u16>`; [`TerminalSize`] keeps
 /// plain `u16` because its fields are public API. `TerminalSize::new` already
-/// clamps to 2, but the struct can also be built literally, so a zero can still
-/// reach here. Clamp it to 1 rather than panic: a degenerate size is the
-/// caller's to notice, and it is not worth aborting a session over.
+/// clamps to `2..=MAX_TERMINAL_DIMENSION`, but the struct can also be built
+/// literally, so a zero or `u16::MAX` can still reach here. Clamp to
+/// `1..=MAX_TERMINAL_DIMENSION` rather than panic or OOM inside `vt100::Parser`.
 fn nz(v: u16) -> NonZero<u16> {
-    NonZero::new(v).unwrap_or(NonZero::<u16>::MIN)
+    let clamped = v.clamp(1, super::MAX_TERMINAL_DIMENSION);
+    NonZero::new(clamped).unwrap_or(NonZero::<u16>::MIN)
 }
 
 /// What a blocking terminal read returned.

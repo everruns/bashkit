@@ -1088,8 +1088,14 @@ impl Interpreter {
                     // TM-DOS-095 truncation below drops a deterministic tail.
                     matched.sort();
                     for name in matched {
+                        if next.len() >= max_candidates {
+                            break;
+                        }
                         let output = Self::glob_join_output(out, &name, is_absolute);
                         next.push((vfs_join(dir, &name), output));
+                    }
+                    if next.len() >= max_candidates {
+                        break;
                     }
                 }
             } else {
@@ -1097,6 +1103,9 @@ impl Interpreter {
                 // that must not reach the filesystem or the expanded word.
                 let literal = Self::glob_path_unescape(component);
                 for (dir, out) in &candidates {
+                    if next.len() >= max_candidates {
+                        break;
+                    }
                     let path = crate::fs::normalize_path(&vfs_join(dir, &literal));
                     // Intermediate literals are validated implicitly by the next
                     // `read_dir`; only the final component needs an existence check.

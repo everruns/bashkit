@@ -1451,11 +1451,15 @@ impl RgOptions {
             .collect::<Vec<_>>()
             .join("|");
         if self.pcre2 {
+            // THREAT[TM-DOS-025]: Bound compiled regex/DFA sizes and
+            // backtracking steps on PCRE2 (`rg -P`) patterns.
             return FancyRegexBuilder::new(&combined)
                 .case_insensitive(self.effective_ignore_case())
                 .unicode_mode(self.unicode)
                 .dot_matches_new_line(self.multiline && self.multiline_dotall)
-                .backtrack_limit(super::search_common::REGEX_DFA_SIZE_LIMIT)
+                .delegate_size_limit(super::search_common::REGEX_SIZE_LIMIT)
+                .delegate_dfa_size_limit(super::search_common::REGEX_DFA_SIZE_LIMIT)
+                .backtrack_limit(1_000_000)
                 .build()
                 .map(RgMatcher::Fancy)
                 .map_err(|e| Error::Execution(format!("rg: invalid pattern: {}", e)));

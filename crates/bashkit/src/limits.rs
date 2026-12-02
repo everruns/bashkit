@@ -463,8 +463,21 @@ impl SessionLimits {
     }
 }
 
+/// Shared atomic counters so forked background jobs, coprocs, and streaming
+/// pipeline stages count against the parent execution and session budgets.
+///
+/// THREAT[TM-DOS-018, TM-DOS-059]: Prevents bypassing `max_commands`,
+/// `max_total_loop_iterations`, and `SessionLimits::max_total_commands` by
+/// spawning `&` jobs, coprocs, or streaming pipelines.
+#[derive(Debug, Default)]
+struct SharedCounters {
+    commands: std::sync::atomic::AtomicUsize,
+    total_loop_iterations: std::sync::atomic::AtomicUsize,
+    session_commands: AtomicU64,
+}
+
 /// Execution counters for tracking resource usage
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Default)]
 pub struct ExecutionCounters {
     /// Number of commands executed
     pub commands: usize,
@@ -496,6 +509,39 @@ pub struct ExecutionCounters {
 
     /// Number of exec() invocations in this session.
     pub session_exec_calls: u64,
+
+    /// Shared atomic counters for forked child interpreters.
+    shared: Arc<SharedCounters>,
+}
+
+impl Clone for ExecutionCounters {
+    fn clone(&self) -> Self {
+        let commands = self
+            .commands
+            .max(self.shared.commands.load(Ordering::Relaxed));
+        let total_loop_iterations = self
+            .total_loop_iterations
+            .max(self.shared.total_loop_iterations.load(Ordering::Relaxed));
+        let session_commands = self
+            .session_commands
+            .max(self.shared.session_commands.load(Ordering::Relaxed));
+        Self {
+            commands,
+            function_depth: self.function_depth,
+            loop_iterations: self.loop_iterations.clone(),
+            total_loop_iterations,
+            subst_depth: self.subst_depth,
+            subshell_depth: self.subshell_depth,
+            prompt_depth: self.prompt_depth,
+            session_commands,
+            session_exec_calls: self.session_exec_calls,
+            shared: Arc::new(SharedCounters {
+                commands: std::sync::atomic::AtomicUsize::new(commands),
+                total_loop_iterations: std::sync::atomic::AtomicUsize::new(total_loop_iterations),
+                session_commands: AtomicU64::new(session_commands),
+            }),
+        }
+    }
 }
 
 impl ExecutionCounters {
@@ -504,13 +550,65 @@ impl ExecutionCounters {
         Self::default()
     }
 
+    /// Fork counters for a background job, coproc, or streaming pipeline stage
+    /// that shares cumulative command, total-loop, and session budgets with the
+    /// parent interpreter.
+    pub(crate) fn fork_shared(&self) -> Self {
+        Self {
+            commands: self
+                .commands
+                .max(self.shared.commands.load(Ordering::Relaxed)),
+            function_depth: self.function_depth,
+            loop_iterations: self.loop_iterations.clone(),
+            total_loop_iterations: self
+                .total_loop_iterations
+                .max(self.shared.total_loop_iterations.load(Ordering::Relaxed)),
+            subst_depth: self.subst_depth,
+            subshell_depth: self.subshell_depth,
+            prompt_depth: self.prompt_depth,
+            session_commands: self
+                .session_commands
+                .max(self.shared.session_commands.load(Ordering::Relaxed)),
+            session_exec_calls: self.session_exec_calls,
+            shared: Arc::clone(&self.shared),
+        }
+    }
+
+    /// Pull latest shared atomic counts into the local fields.
+    pub(crate) fn sync_from_shared(&mut self) {
+        self.commands = self
+            .commands
+            .max(self.shared.commands.load(Ordering::Relaxed));
+        self.total_loop_iterations = self
+            .total_loop_iterations
+            .max(self.shared.total_loop_iterations.load(Ordering::Relaxed));
+        self.session_commands = self
+            .session_commands
+            .max(self.shared.session_commands.load(Ordering::Relaxed));
+    }
+
+    /// Raise both local and shared session command counters to at least `count`.
+    pub(crate) fn raise_session_commands(&mut self, count: u64) {
+        self.session_commands = self.session_commands.max(count);
+        self.shared
+            .session_commands
+            .fetch_max(self.session_commands, Ordering::Relaxed);
+    }
+
     /// Reset counters for a new exec() invocation.
     /// Each exec() is a separate script and gets its own budget.
     /// This prevents a prior exec() from permanently poisoning the session.
     pub fn reset_for_execution(&mut self) {
+        self.session_commands = self
+            .session_commands
+            .max(self.shared.session_commands.load(Ordering::Relaxed));
         self.commands = 0;
+        self.shared.commands.store(0, Ordering::Relaxed);
         self.loop_iterations.clear();
         self.total_loop_iterations = 0;
+        self.shared
+            .total_loop_iterations
+            .store(0, Ordering::Relaxed);
         // Recursion depths should already be 0 between
         // exec() calls, but reset defensively to avoid stuck state.
         self.function_depth = 0;
@@ -532,19 +630,36 @@ impl ExecutionCounters {
                 Some("force_overflow") => {
                     // Simulate counter overflow
                     self.commands = usize::MAX;
+                    self.shared.commands.store(usize::MAX, Ordering::Relaxed);
                     return Err(LimitExceeded::MaxCommands(limits.max_commands));
                 }
                 Some("corrupt_high") => {
                     // Simulate counter corruption to a high value
                     self.commands = limits.max_commands + 1;
+                    self.shared
+                        .commands
+                        .store(limits.max_commands + 1, Ordering::Relaxed);
                 }
                 _ => {}
             }
             Ok(())
         });
 
-        self.commands = self.commands.saturating_add(1);
-        self.session_commands = self.session_commands.saturating_add(1);
+        let shared_commands = self
+            .shared
+            .commands
+            .fetch_add(1, Ordering::Relaxed)
+            .saturating_add(1);
+        let shared_session_commands = self
+            .shared
+            .session_commands
+            .fetch_add(1, Ordering::Relaxed)
+            .saturating_add(1);
+        self.commands = self.commands.saturating_add(1).max(shared_commands);
+        self.session_commands = self
+            .session_commands
+            .saturating_add(1)
+            .max(shared_session_commands);
         if self.commands > limits.max_commands {
             return Err(LimitExceeded::MaxCommands(limits.max_commands));
         }
@@ -561,7 +676,10 @@ impl ExecutionCounters {
                 session_limits.max_exec_calls,
             ));
         }
-        if self.session_commands > session_limits.max_total_commands {
+        let session_commands = self
+            .session_commands
+            .max(self.shared.session_commands.load(Ordering::Relaxed));
+        if session_commands > session_limits.max_total_commands {
             return Err(LimitExceeded::SessionMaxCommands(
                 session_limits.max_total_commands,
             ));
@@ -608,7 +726,15 @@ impl ExecutionCounters {
             .last_mut()
             .expect("loop stack initialized above");
         *current += 1;
-        self.total_loop_iterations += 1;
+        let shared_total = self
+            .shared
+            .total_loop_iterations
+            .fetch_add(1, Ordering::Relaxed)
+            .saturating_add(1);
+        self.total_loop_iterations = self
+            .total_loop_iterations
+            .saturating_add(1)
+            .max(shared_total);
         if *current > limits.max_loop_iterations {
             return Err(LimitExceeded::MaxLoopIterations(limits.max_loop_iterations));
         }

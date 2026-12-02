@@ -454,7 +454,21 @@ impl crate::Bash {
     ) -> crate::Result<()> {
         match caps {
             Some(caps) => self.apply_checked(snap, caps, policy),
-            None => self.restore_snapshot_inner(snap),
+            None => {
+                // THREAT[TM-SNAP-004]: Legacy v1 snapshots carry no capability
+                // fingerprint — refuse them under Strict policy, and still
+                // inspect VFS state evidence before restoring.
+                if matches!(policy, CheckoutPolicy::Strict) {
+                    return Err(crate::Error::Internal(
+                        "legacy v1 snapshot has no capability fingerprint and cannot be restored under CheckoutPolicy::Strict"
+                            .to_string(),
+                    ));
+                }
+                if let Some(vfs) = &snap.vfs {
+                    capabilities::check_state_evidence(vfs)?;
+                }
+                self.restore_snapshot_inner(snap)
+            }
         }
     }
 

@@ -318,6 +318,17 @@ impl Interpreter {
             } else {
                 0
             };
+            // THREAT[TM-DOS-058]: Refuse huge zero-padded widths or combined
+            // output bytes before formatting to prevent pre-budget OOMs.
+            const MAX_BRACE_ZERO_PAD_WIDTH: usize = 1024;
+            const MAX_BRACE_RANGE_BYTES: u128 = 16 * 1024 * 1024;
+            if width > MAX_BRACE_ZERO_PAD_WIDTH {
+                return None;
+            }
+            let est_item_bytes = width.max(20) as u128;
+            if range_size.saturating_mul(est_item_bytes) > MAX_BRACE_RANGE_BYTES {
+                return None;
+            }
             let mut i = start_num as i128;
             let end = end_num as i128;
             if effective_step > 0 {

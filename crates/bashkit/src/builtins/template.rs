@@ -140,6 +140,9 @@ fn is_truthy(
     false
 }
 
+/// Maximum cumulative output size for a single template render (16 MiB).
+const MAX_TEMPLATE_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
+
 /// Render a template string with the given data sources.
 fn render_template(
     template: &str,
@@ -149,9 +152,42 @@ fn render_template(
     escape: bool,
     strict: bool,
 ) -> std::result::Result<String, String> {
-    render_template_inner(template, json_data, variables, env, escape, strict, 0)
+    let mut output = String::new();
+    render_template_inner(
+        template,
+        json_data,
+        variables,
+        env,
+        escape,
+        strict,
+        0,
+        None,
+        &mut output,
+    )?;
+    Ok(output)
 }
 
+fn push_template_str(output: &mut String, s: &str) -> std::result::Result<(), String> {
+    if output.len().saturating_add(s.len()) > MAX_TEMPLATE_OUTPUT_BYTES {
+        return Err(format!(
+            "template: output exceeds maximum size ({MAX_TEMPLATE_OUTPUT_BYTES} bytes)"
+        ));
+    }
+    output.push_str(s);
+    Ok(())
+}
+
+fn push_template_char(output: &mut String, ch: char) -> std::result::Result<(), String> {
+    if output.len().saturating_add(ch.len_utf8()) > MAX_TEMPLATE_OUTPUT_BYTES {
+        return Err(format!(
+            "template: output exceeds maximum size ({MAX_TEMPLATE_OUTPUT_BYTES} bytes)"
+        ));
+    }
+    output.push(ch);
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
 fn render_template_inner(
     template: &str,
     json_data: &serde_json::Value,
@@ -160,7 +196,9 @@ fn render_template_inner(
     escape: bool,
     strict: bool,
     depth: usize,
-) -> std::result::Result<String, String> {
+    current_item: Option<&str>,
+    output: &mut String,
+) -> std::result::Result<(), String> {
     // THREAT[TM-DOS-052]: Prevent stack overflow from deeply nested templates
     if depth > MAX_TEMPLATE_DEPTH {
         return Err(format!(
@@ -168,7 +206,6 @@ fn render_template_inner(
             MAX_TEMPLATE_DEPTH
         ));
     }
-    let mut output = String::new();
     let chars: Vec<char> = template.chars().collect();
     let len = chars.len();
     let mut i = 0;
@@ -197,10 +234,10 @@ fn render_template_inner(
                     .find(end_tag)
                     .ok_or_else(|| format!("template: missing {{{{/if}}}} for '{block_var}'"))?;
                 let block_body = &rest[..end_pos];
-                i += end_pos + end_tag.len();
+                i += block_body.chars().count() + end_tag.chars().count();
 
                 if is_truthy(block_var, json_data, variables, env) {
-                    let rendered = render_template_inner(
+                    render_template_inner(
                         block_body,
                         json_data,
                         variables,
@@ -208,8 +245,9 @@ fn render_template_inner(
                         escape,
                         strict,
                         depth + 1,
+                        current_item,
+                        output,
                     )?;
-                    output.push_str(&rendered);
                 }
             } else if let Some(block_var) = tag.strip_prefix("#each ") {
                 let block_var = block_var.trim();
@@ -220,29 +258,26 @@ fn render_template_inner(
                     .find(end_tag)
                     .ok_or_else(|| format!("template: missing {{{{/each}}}} for '{block_var}'"))?;
                 let block_body = &rest[..end_pos];
-                i += end_pos + end_tag.len();
+                i += block_body.chars().count() + end_tag.chars().count();
 
                 if let Some(serde_json::Value::Array(items)) = json_data.get(block_var) {
-                    // THREAT[TM-INJ-023]: Escape template markers in data values
-                    // to prevent injection. Data containing `{{VAR}}` must not be
-                    // re-evaluated as template directives.
-                    const SENTINEL: &str = "\x00BK_LBRACE\x00";
+                    // THREAT[TM-INJ-023]: Pass the current loop item via context
+                    // instead of string-splicing `{{.}}` into template source so
+                    // untrusted data (including boundary `{` characters) can never
+                    // form template directives.
                     for item in items {
                         let item_str = json_value_to_string(item);
-                        // Escape {{ in data values so they survive render_template_inner
-                        let safe_item = item_str.replace("{{", SENTINEL);
-                        let rendered_body = block_body.replace("{{.}}", &safe_item);
-                        let rendered = render_template_inner(
-                            &rendered_body,
+                        render_template_inner(
+                            block_body,
                             json_data,
                             variables,
                             env,
                             escape,
                             strict,
                             depth + 1,
+                            Some(&item_str),
+                            output,
                         )?;
-                        // Restore escaped braces after rendering
-                        output.push_str(&rendered.replace(SENTINEL, "{{"));
                     }
                 } else if strict {
                     return Err(format!(
@@ -252,14 +287,24 @@ fn render_template_inner(
             } else if tag.starts_with('/') {
                 // Stray closing tag - error
                 return Err(format!("template: unexpected closing tag '{{{tag}}}'"));
+            } else if tag == "." {
+                if let Some(val) = current_item {
+                    if escape {
+                        push_template_str(output, &escape_html_entities(val))?;
+                    } else {
+                        push_template_str(output, val)?;
+                    }
+                } else if strict {
+                    return Err("template: undefined variable '.'".to_string());
+                }
             } else {
                 // Simple variable substitution
                 match lookup_var(tag, json_data, variables, env) {
                     Some(val) => {
                         if escape {
-                            output.push_str(&escape_html_entities(&val));
+                            push_template_str(output, &escape_html_entities(&val))?;
                         } else {
-                            output.push_str(&val);
+                            push_template_str(output, &val)?;
                         }
                     }
                     None => {
@@ -271,12 +316,12 @@ fn render_template_inner(
                 }
             }
         } else {
-            output.push(chars[i]);
+            push_template_char(output, chars[i])?;
             i += 1;
         }
     }
 
-    Ok(output)
+    Ok(())
 }
 
 #[async_trait]

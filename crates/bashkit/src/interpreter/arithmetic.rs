@@ -372,19 +372,26 @@ impl<'a, 'b> ArithEval<'a, 'b> {
                 "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "<<=" | ">>=" | "&=" | "^=" | "|="
             )
         {
+            // THREAT[TM-DOS-026]: Bound right-recursive assignment chains (`a=b=c=...=1`)
+            // against MAX_ARITHMETIC_DEPTH so chained assignments cannot overflow the stack.
+            self.enter()?;
             p.next();
             p.next();
-            let lv = self.lvalue(&name, sub.as_deref())?;
-            let rhs_at = p.toks[p.pos].1;
-            let rhs = self.assign(p)?;
-            let value = if op == "=" {
-                rhs
-            } else {
-                let cur = self.read_lvalue_int(&lv)?;
-                self.binop(&op[..op.len() - 1], cur, rhs, rhs_at, p)?
-            };
-            self.store(&lv, value);
-            return Ok(value);
+            let result = (|| {
+                let lv = self.lvalue(&name, sub.as_deref())?;
+                let rhs_at = p.toks[p.pos].1;
+                let rhs = self.assign(p)?;
+                let value = if op == "=" {
+                    rhs
+                } else {
+                    let cur = self.read_lvalue_int(&lv)?;
+                    self.binop(&op[..op.len() - 1], cur, rhs, rhs_at, p)?
+                };
+                self.store(&lv, value);
+                Ok(value)
+            })();
+            self.leave();
+            return result;
         }
         let v = self.cond(p)?;
         if let Tok::Op(op) = p.peek()
@@ -403,28 +410,35 @@ impl<'a, 'b> ArithEval<'a, 'b> {
         if !p.is_op("?") {
             return Ok(c);
         }
+        // THREAT[TM-DOS-026]: Bound nested/chained ternary expressions (`1?1:1?1:...`)
+        // against MAX_ARITHMETIC_DEPTH to prevent native stack overflow.
+        self.enter()?;
         p.next();
-        if c == 0 {
-            self.noeval += 1;
-        }
-        let t = self.comma(p);
-        if c == 0 {
-            self.noeval -= 1;
-        }
-        let t = t?;
-        if !p.is_op(":") {
-            return Err(p.err("`:' expected for conditional expression"));
-        }
-        p.next();
-        if c != 0 {
-            self.noeval += 1;
-        }
-        let f = self.cond(p);
-        if c != 0 {
-            self.noeval -= 1;
-        }
-        let f = f?;
-        Ok(if c != 0 { t } else { f })
+        let result = (|| {
+            if c == 0 {
+                self.noeval += 1;
+            }
+            let t = self.comma(p);
+            if c == 0 {
+                self.noeval -= 1;
+            }
+            let t = t?;
+            if !p.is_op(":") {
+                return Err(p.err("`:' expected for conditional expression"));
+            }
+            p.next();
+            if c != 0 {
+                self.noeval += 1;
+            }
+            let f = self.cond(p);
+            if c != 0 {
+                self.noeval -= 1;
+            }
+            let f = f?;
+            Ok(if c != 0 { t } else { f })
+        })();
+        self.leave();
+        result
     }
 
     fn lor(&mut self, p: &mut ArithParser) -> ArithResult<i64> {

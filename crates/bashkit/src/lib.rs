@@ -1238,9 +1238,14 @@ impl Bash {
         // runtime can pre-empt a runaway parser.
         #[cfg(not(target_family = "wasm"))]
         let ast = if input_len <= SPAWN_BLOCKING_THRESHOLD {
-            let parser = Parser::with_limits(script, max_ast_depth, max_parser_operations)
-                .with_execution_budget(self.interpreter.execution_budget().clone())
-                .with_options(parse_options.clone());
+            let parser = Parser::with_limits_and_timeout(
+                script,
+                max_ast_depth,
+                max_parser_operations,
+                Some(parser_timeout),
+            )
+            .with_execution_budget(self.interpreter.execution_budget().clone())
+            .with_options(parse_options.clone());
             match recover_partial_parse(parser.parse_recovering(), &syntax_who, script) {
                 Ok(ast) => {
                     #[cfg(feature = "logging")]
@@ -1249,7 +1254,10 @@ impl Bash {
                 }
                 Err(e) => {
                     #[cfg(feature = "logging")]
-                    tracing::warn!(target: "bashkit::parser", error = %e, "Parse error (inline)");
+                    {
+                        let error = logging::format_error_for_log(&e.to_string(), &self.log_config);
+                        tracing::warn!(target: "bashkit::parser", error = %error, "Parse error (inline)");
+                    }
                     return Err(e);
                 }
             }
@@ -1279,7 +1287,13 @@ impl Bash {
                         }
                         Err(_e) => {
                             #[cfg(feature = "logging")]
-                            tracing::warn!(target: "bashkit::parser", error = %_e, "Parse error");
+                            {
+                                let error = logging::format_error_for_log(
+                                    &_e.to_string(),
+                                    &self.log_config,
+                                );
+                                tracing::warn!(target: "bashkit::parser", error = %error, "Parse error");
+                            }
                         }
                     }
                     result?

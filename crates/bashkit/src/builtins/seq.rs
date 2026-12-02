@@ -50,6 +50,11 @@ fn parse_operand(arg: &str) -> Option<Operand> {
     if value.is_nan() {
         return None;
     }
+    // THREAT[TM-DOS-058]: Cap derived decimal precision and width so scientific
+    // notation like `seq 1e-10000000000 1` cannot allocate gigabytes formatting
+    // a single number before the output cap runs.
+    const MAX_SEQ_PRECISION: usize = 64;
+    const MAX_SEQ_WIDTH: usize = 1024;
     let plain = !t.to_ascii_lowercase().contains(['x', 'i', 'n']);
     let precision = plain.then(|| {
         let mantissa_end = t.find(['e', 'E']).unwrap_or(t.len());
@@ -60,16 +65,17 @@ fn parse_operand(arg: &str) -> Option<Operand> {
             .get(mantissa_end + 1..)
             .and_then(|e| e.parse().ok())
             .unwrap_or(0);
-        if exp < 0 {
-            frac + exp.unsigned_abs() as usize
+        let raw_prec = if exp < 0 {
+            frac.saturating_add(usize::try_from(exp.unsigned_abs()).unwrap_or(usize::MAX))
         } else {
-            frac.saturating_sub(exp as usize)
-        }
+            frac.saturating_sub(usize::try_from(exp).unwrap_or(usize::MAX))
+        };
+        raw_prec.min(MAX_SEQ_PRECISION)
     });
     Some(Operand {
         value,
         precision,
-        width: t.len(),
+        width: t.len().min(MAX_SEQ_WIDTH),
     })
 }
 
