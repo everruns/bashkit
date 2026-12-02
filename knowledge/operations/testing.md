@@ -355,9 +355,11 @@ them is scoped proof, not a claim that the unchanged full/coverage suites ran.
 ## Coverage
 
 Rust coverage is collected in both execution-plan modes, with distinct XML
-paths/artifacts merged by the token-isolated upload job. Uploaded to Codecov from three sources: Rust unit/integration coverage via
+paths and artifacts, from three sources: Rust unit/integration coverage via
 `cargo tarpaulin`; Rust coverage exercised through Python and Node binding
-tests via `cargo llvm-cov`.
+tests via `cargo llvm-cov`. Reports stay as `coverage.yml` run artifacts for
+30 days. They are not uploaded to Codecov (removed 2026-12: nothing read it,
+and it needed the `CODECOV_TOKEN` secret).
 
 ## Third-Party Adoption Suite
 
