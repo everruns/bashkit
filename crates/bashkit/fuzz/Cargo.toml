@@ -28,6 +28,9 @@ plan_differential = ["experimental_execution_plan", "bashkit/experimental_plan_b
 # CPython (wasm) python3 target; off by default so `cargo fuzz build` stays
 # light. Run with: cargo +nightly fuzz run cpython_fuzz --features cpython
 cpython = ["bashkit/cpython"]
+# Upstream git (wasm) targets; off by default like cpython. Run with:
+# cargo +nightly fuzz run git_fuzz --features git-wasi
+git-wasi = ["bashkit/git-wasi", "bashkit/http_client"]
 # Monty python3 target (bashkit-monty fork). Run with:
 # cargo +nightly fuzz run python_fuzz --features python
 python = ["bashkit/python"]
@@ -202,6 +205,22 @@ bench = false
 name = "cpython_http_fuzz"
 path = "fuzz_targets/cpython_http_fuzz.rs"
 required-features = ["cpython"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "git_fuzz"
+path = "fuzz_targets/git_fuzz.rs"
+required-features = ["git-wasi"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "git_remote_fuzz"
+path = "fuzz_targets/git_remote_fuzz.rs"
+required-features = ["git-wasi"]
 test = false
 doc = false
 bench = false

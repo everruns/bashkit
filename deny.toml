@@ -30,6 +30,9 @@ exceptions = [
     # snapshot serialization (via bashkit-monty) rather than allowed globally.
     { allow = ["BlueOak-1.0.0"], crate = "minicbor" },
     { allow = ["BlueOak-1.0.0"], crate = "minicbor-serde" },
+    # Upstream git (GPL-2.0-only), embedded as a WebAssembly module behind the
+    # optional `git-wasi` feature. Scoped to that crate; see its README.
+    { allow = ["GPL-2.0-only"], crate = "bashkit-git-wasm" },
 ]
 
 # No license clarifications currently needed. All dependencies have

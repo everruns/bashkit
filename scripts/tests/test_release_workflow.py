@@ -138,6 +138,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         # Cargo stages them together only when every release package is selected.
         for package in (
             "bashkit-cpython-wasm",
+            "bashkit-git-wasm",
             "bashkit-monty-types",
             "bashkit-monty",
             "bashkit",

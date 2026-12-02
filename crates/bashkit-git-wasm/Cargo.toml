@@ -1,0 +1,45 @@
+# Upstream git compiled to WebAssembly (wasm32-wasip1) and compiled ahead of
+# time to Wasmtime's Pulley bytecode. Consumed by bashkit's `git-wasi`
+# feature; see knowledge/runtimes/git-wasm.md.
+#
+# Decisions:
+# - The module is committed (artifacts/git.wasm.xz); `guest/build.sh` rebuilds
+#   it from pinned sources. No network access at build or run time.
+# - build.rs compiles it once per build (Pulley, or native code with the
+#   `native` feature); nothing is compiled at run time.
+# - Set BASHKIT_GIT_WASM=/path/git.wasm to build from a module of your own.
+# - wasmtime is pinned exactly: a `.cwasm` only loads into the same version
+#   with the same compile-affecting configuration (`engine_config`).
+
+[package]
+name = "bashkit-git-wasm"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+repository.workspace = true
+license = "GPL-2.0-only AND MIT AND Zlib"
+description = "Upstream git compiled to WASI, for bashkit's sandboxed git"
+keywords = ["git", "wasm", "sandbox", "bashkit"]
+categories = ["wasm", "development-tools"]
+readme = "README.md"
+include = [
+    "src/**",
+    "build.rs",
+    "artifacts/**",
+    "guest/**",
+    "README.md",
+    "THIRD_PARTY_LICENSES.md",
+]
+
+[dependencies]
+wasmtime = { workspace = true }
+
+[features]
+# Compile git to native machine code for the build target instead of Pulley
+# bytecode: faster, needs executable memory at run time.
+native = []
+
+[build-dependencies]
+wasmtime = { workspace = true, features = ["cranelift", "parallel-compilation"] }
+# Decodes artifacts/git.wasm.xz (pure Rust, build time only).
+lzma-rs = "0.3"

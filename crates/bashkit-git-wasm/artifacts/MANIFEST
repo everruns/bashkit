@@ -1,0 +1,5 @@
+git=2.55.0
+wasi_sdk=25
+zlib=1.3.1
+wasm_opt=126
+b537a8230f103bcb83fe81af1a484b249bcfe71dbede6161db9647921f1f843b  git.wasm.xz

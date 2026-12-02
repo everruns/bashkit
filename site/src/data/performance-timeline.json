@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-26T00:39:39.000Z",
+  "generatedAt": "2026-12-02T20:57:28.000Z",
   "sources": {
     "bench": "crates/bashkit-bench/results/*.json",
     "criterion": "crates/bashkit/benches/results/*.md",
@@ -9,7 +9,7 @@
   },
   "summary": {
     "benchRuns": 18,
-    "criterionRuns": 31,
+    "criterionRuns": 32,
     "evalRuns": 58,
     "latestBench": {
       "id": "bench-1600ca61ae8a-linux-x86_64-1795653548",
@@ -3176,6 +3176,27 @@
       "fastestCase": {
         "name": "single_bash_new",
         "us": 59.56
+      },
+      "bestImprovement": null
+    },
+    {
+      "id": "criterion-git-workstation-linux-x86_64-1796245048",
+      "kind": "criterion",
+      "family": "git",
+      "label": "git (WASI) Benchmark: Pulley vs native code",
+      "date": "2026-12-02",
+      "timestamp": "2026-12-02T20:57:28.000Z",
+      "source": "crates/bashkit/benches/results/criterion-git-workstation-linux-x86_64-1796245048.md",
+      "reportSource": "crates/bashkit/benches/results/criterion-git-workstation-linux-x86_64-1796245048.md",
+      "cases": 14,
+      "medianUs": 26756,
+      "p95Us": 307835,
+      "medianChangePct": null,
+      "meanChangePct": null,
+      "bestChangePct": null,
+      "fastestCase": {
+        "name": "git/native/status",
+        "us": 2242.7
       },
       "bestImprovement": null
     }
@@ -11074,6 +11095,15 @@
       "detail": "single_bash_new at 59.56 us median",
       "metric": 8046.7,
       "source": "crates/bashkit/benches/results/criterion-parallel-1600ca61ae8a-linux-x86_64-1795653579.md"
+    },
+    {
+      "date": "2026-12-02",
+      "timestamp": "2026-12-02T20:57:28.000Z",
+      "kind": "Criterion",
+      "title": "git",
+      "detail": "git/native/status at 2242.7 us median",
+      "metric": 26756,
+      "source": "crates/bashkit/benches/results/criterion-git-workstation-linux-x86_64-1796245048.md"
     }
   ]
 }

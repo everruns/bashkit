@@ -2,7 +2,8 @@
 //!
 //! Tests for git branch, checkout, diff, and reset commands.
 
-#![cfg(feature = "git")]
+// These cover the simulated git; with `git-wasi`, `git` is real git (git_wasi_tests).
+#![cfg(all(feature = "git", not(feature = "git-wasi")))]
 
 use bashkit::{Bash, GitConfig};
 

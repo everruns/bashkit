@@ -28,6 +28,9 @@
 //! git log
 //! ```
 
+// With `git-wasi`, real git replaces this dispatcher; `GitClient` stays public.
+#![cfg_attr(feature = "git-wasi", allow(dead_code))]
+
 use async_trait::async_trait;
 
 use crate::builtins::{Context, resolve_path};
@@ -49,6 +52,10 @@ impl crate::builtins::Builtin for Git {
         #[cfg(feature = "git")]
         {
             if let Some(git_client) = ctx.git_client {
+                // With `git-wasi`, `git` is upstream git run as a WASI guest.
+                #[cfg(feature = "git-wasi")]
+                return crate::builtins::git_wasi::execute(ctx, git_client.config()).await;
+                #[cfg(not(feature = "git-wasi"))]
                 return execute_git(ctx, git_client).await;
             }
         }

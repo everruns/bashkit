@@ -1,0 +1,79 @@
+Run git's child processes on a WASI host that cannot fork.
+
+start_command() takes the spawn path git already has for Windows: the host
+starts the child from a path, argv, environment changes, a directory and
+three fds. start_async() asks the host to copy this process and call one
+function in the copy, which is what fork() does for it on NO_PTHREADS
+platforms. Both host calls live in guest/compat/bashkit_posix.c.
+
+--- a/run-command.c
++++ b/run-command.c
+@@ -745,7 +745,8 @@
+ 	if (cmd->odb_to_close)
+ 		odb_close(cmd->odb_to_close);
+ 
+-#ifndef GIT_WINDOWS_NATIVE
++/* WASI cannot fork; like Windows, the host spawns a child given only its stdio. */
++#if !defined(GIT_WINDOWS_NATIVE) && !defined(__wasi__)
+ {
+ 	int notify_pipe[2];
+ 	int null_fd = -1;
+@@ -1145,6 +1146,27 @@
+ 	exit(code);
+ }
+ 
++#ifdef __wasi__
++struct wasi_async {
++	struct async *async;
++	int proc_in, proc_out, close_in, close_out;
++};
++
++/* The child side of fork() in start_async(), run in the host's copy of this process. */
++static void wasi_async_child(void *data)
++{
++	struct wasi_async *a = data;
++
++	if (a->close_in >= 0)
++		close(a->close_in);
++	if (a->close_out >= 0)
++		close(a->close_out);
++	git_atexit_clear();
++	process_is_async = 1;
++	exit(!!a->async->proc(a->proc_in, a->proc_out, a->async->data));
++}
++#endif
++
+ #endif
+ 
+ void check_pipe(int err)
+@@ -1206,11 +1228,22 @@
+ 	/* Flush stdio before fork() to avoid cloning buffers */
+ 	fflush(NULL);
+ 
++#ifdef __wasi__
++	{
++		struct wasi_async a = {
++			async, proc_in, proc_out,
++			need_in ? fdin[1] : -1, need_out ? fdout[0] : -1,
++		};
++		async->pid = bashkit_fork_call(wasi_async_child, &a);
++	}
++#else
+ 	async->pid = fork();
++#endif
+ 	if (async->pid < 0) {
+ 		error_errno("fork (async) failed");
+ 		goto error;
+ 	}
++#ifndef __wasi__
+ 	if (!async->pid) {
+ 		if (need_in)
+ 			close(fdin[1]);
+@@ -1220,6 +1253,7 @@
+ 		process_is_async = 1;
+ 		exit(!!async->proc(proc_in, proc_out, async->data));
+ 	}
++#endif
+ 
+ 	mark_child_for_cleanup(async->pid, NULL);
+ 
