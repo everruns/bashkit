@@ -554,18 +554,14 @@ pub(super) fn native_context(shell: &Interpreter) -> bool {
     {
         return false;
     }
-    if shell.is_errexit_enabled()
+    !(shell.is_errexit_enabled()
         || shell.is_nounset()
         || shell.is_xtrace_enabled()
         || shell.flags.contains(BashFlags::NOEXEC)
         || !shell.scoped.traps.is_empty()
         || shell.pipe_out.is_some()
         || !shell.subst_stderr.is_empty()
-        || shell.has_arith_unbound()
-    {
-        return false;
-    }
-    true
+        || shell.has_arith_unbound())
 }
 
 pub(super) fn plain_variable(shell: &Interpreter, name: &str) -> bool {
