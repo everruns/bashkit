@@ -602,7 +602,7 @@ regenerated files, so the two never diverge in one change.
 
 ## Drift sync
 
-Drift is pulled in by maintenance, not by a scheduled workflow.
+A weekly workflow detects drift; a maintainer pulls it in.
 `just sync-coreutils` (`scripts/sync-coreutils.sh`) regenerates every
 `pub mod <util>_args;` entry and every `vendored.toml` module against uutils
 upstream HEAD (or a given rev), bumps `UUTILS_REVISION`, verifies bashkit
@@ -613,13 +613,21 @@ review and commits nothing. Module diffs and args diffs land in the same
 change; adding a vendored module is one TOML stanza and the next sync picks
 it up.
 
-Important decision (2026-12): the weekly `coreutils-args-drift.yml` workflow
-was removed. It opened 11 drift PRs between July and November 2026, but its
-PR job needed a long-lived PAT from CI secrets only because the Actions job
-token cannot create pull requests, and keeping it running took 9 fix PRs of
-its own. Cutting CI secrets before opening the repo to outside contributors
-outweighed weekly drift latency; uutils flag changes are rare. See
-[Maintenance](../operations/maintenance.md) § Coreutils Argument-Surface Drift.
+`.github/workflows/coreutils-drift.yml` runs the same script weekly (Mondays
+05:00 UTC) and on `workflow_dispatch`, and fails when `generated/` changes.
+The failed scheduled run is the signal; the step summary lists the changed
+files. It never commits or opens a PR.
+
+Important decision (2026-12): detect only. The previous
+`coreutils-args-drift.yml` opened 11 drift PRs between July and November
+2026, but its PR job needed a long-lived PAT from CI secrets only because the
+Actions job token cannot create pull requests, and keeping it running took 9
+fix PRs of its own. Cutting CI secrets before opening the repo to outside
+contributors outweighed auto-PR convenience. The check job holds no secrets
+and only `contents: read`, so running third-party uutils code there reaches
+no credential; `workflow_security_tests::uutils_workflows_hold_no_secrets`
+pins that. See [Maintenance](../operations/maintenance.md) § Coreutils
+Argument-Surface Drift.
 
 The sync builds and executes third-party uutils code (TM-INF-025). Run it in
 a sandbox that holds no credentials, such as a cloud agent container, and

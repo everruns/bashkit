@@ -209,8 +209,9 @@ these files with it.
 
 See [Coreutils Argument Port](../runtimes/coreutils-args-port.md).
 
-- Run `just sync-coreutils` in a credential-free sandbox (it builds and runs
-  uutils code). It syncs **both** ported argument surfaces (args mode) and
+- Check the weekly `Coreutils Drift` workflow. When it is red, or no run is
+  recent, run `just sync-coreutils` in a credential-free sandbox (it builds
+  and runs uutils code). It syncs **both** ported argument surfaces (args mode) and
   vendored uucore modules (module mode) to uutils upstream HEAD, bumps the
   pin, and runs the build, cat/tac spec tests and differential harness. No
   diff means no drift. Otherwise review and commit it as

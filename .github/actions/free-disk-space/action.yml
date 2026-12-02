@@ -2,7 +2,7 @@ name: Free disk space
 description: >
   Remove preinstalled tooling we never use to give cargo room to breathe.
   `ubuntu-latest` ships with ~14-21 GB free on the data volume; periodic
-  jobs that rebuild
+  jobs that build two Cargo workspaces (coreutils-drift) or rebuild
   std with sanitizer instrumentation (-Z build-std + ASAN) exhaust that.
   This frees roughly 25 GiB by deleting tooling sitting on the same volume
   as $RUNNER_TEMP and the cargo target dir — runs in seconds, no apt-get,

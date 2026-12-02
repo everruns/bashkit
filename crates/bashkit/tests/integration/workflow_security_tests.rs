@@ -41,22 +41,40 @@ fn c_api_release_recovery_can_use_current_main_workflow() {
 }
 
 /// TM-INF-025: syncing the uutils port builds and runs third-party uutils
-/// code. That runs locally via `just sync-coreutils` in a credential-free
-/// sandbox; no workflow may check out uutils, because a workflow job can sit
-/// next to repository secrets or a write-scoped token.
+/// code. A workflow that does it (checks out uutils or runs
+/// `sync-coreutils.sh`) must hold nothing worth stealing: no secrets, no
+/// OIDC token, no write scope. It reports drift by failing; a maintainer
+/// commits the sync.
 #[test]
-fn no_workflow_checks_out_uutils() {
+fn uutils_workflows_hold_no_secrets() {
     let dir = repo_root().join(".github/workflows");
+    let mut found = 0;
     let mut offenders = Vec::new();
     for entry in fs::read_dir(&dir).expect("read workflows dir") {
         let path = entry.expect("dir entry").path();
         let text = fs::read_to_string(&path).expect("read workflow");
-        if text.contains("repository: uutils/coreutils") {
-            offenders.push(path.display().to_string());
+        if !text.contains("uutils/coreutils") && !text.contains("sync-coreutils.sh") {
+            continue;
+        }
+        found += 1;
+        for banned in [
+            "secrets.",
+            ": write",
+            "id-token",
+            "github.token",
+            "GITHUB_TOKEN",
+        ] {
+            if text.contains(banned) {
+                offenders.push(format!("{}: {banned}", path.display()));
+            }
+        }
+        if !text.contains("persist-credentials: false") {
+            offenders.push(format!("{}: checkout persists credentials", path.display()));
         }
     }
+    assert!(found > 0, "the weekly coreutils drift check must exist");
     assert!(
         offenders.is_empty(),
-        "workflows must not check out uutils/coreutils (run `just sync-coreutils` locally): {offenders:?}"
+        "workflows that run uutils code must hold no credentials: {offenders:?}"
     );
 }
