@@ -209,10 +209,12 @@ these files with it.
 
 See [Coreutils Argument Port](../runtimes/coreutils-args-port.md).
 
-- Review any open `chore: sync uutils/coreutils argument surfaces and
-  vendored modules` PR produced by the `coreutils-args-drift` workflow
-  (weekly cron). The PR covers **both** ported argument surfaces (args
-  mode) and vendored uucore modules (module mode):
+- Run `just sync-coreutils` in a credential-free sandbox (it builds and runs
+  uutils code). It syncs **both** ported argument surfaces (args mode) and
+  vendored uucore modules (module mode) to uutils upstream HEAD, bumps the
+  pin, and runs the build, cat/tac spec tests and differential harness. No
+  diff means no drift. Otherwise review and commit it as
+  `chore(builtins): sync uutils/coreutils argument surfaces and vendored modules`:
   - **Args mode review**: confirm new flags are wired into the
     consuming builtin or explicitly rejected with a "not yet
     implemented" error (no silent no-ops).
@@ -225,14 +227,10 @@ See [Coreutils Argument Port](../runtimes/coreutils-args-port.md).
     `vendored.toml` substitutions still cover every internal `use`
     (the port aborts loudly if not, but check that the rationale of
     any `error` actions still reflects intent).
-  - Squash-merge as a human (PR's intermediate commits are bot-authored).
-  - Confirm the `coreutils_differential_tests` step in the auto-PR is
-    green, body drift (semantic divergence vs GNU/uutils) surfaces here
-    even when args parity holds.
-- Run `just regen-coreutils-args` locally if no drift PR exists; commit any
-  diff yourself rather than letting it accumulate. Module-mode regen is
-  driven by the same workflow; trigger `workflow_dispatch` if you need
-  to refresh vendored modules out-of-band.
+  - The differential harness step must be green: body drift (semantic
+    divergence vs GNU/uutils) surfaces there even when args parity holds.
+  - A sync that fails to build is real drift: fix the port tool or the
+    consumer in the same PR rather than skipping the sync.
 - Bump the pinned uutils revision recorded in the generated file headers
   if it has fallen >3 months behind upstream `main`.
 

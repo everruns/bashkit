@@ -961,7 +961,7 @@ mod tests {
         // `-L`/`-P` clears `-s`, while a later `-s` survives them. Only
         // `strip` reaches the resolver (`-L`/`-P` are equivalent here per
         // L-FS-001), so this pins the one user-visible consequence and keeps
-        // a future `coreutils-args-drift` regen from silently flipping it.
+        // a future `just sync-coreutils` regen from silently flipping it.
         //
         // Expected values from GNU coreutils 9.4 `realpath` on the same
         // layout (`/l` -> `/a/b`).

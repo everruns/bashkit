@@ -2,7 +2,7 @@
 //! vendored into bashkit by `bashkit-coreutils-port port-module`, plus
 //! per-import substitution policy.
 //!
-//! Single-source-of-truth: the drift workflow iterates this manifest
+//! Single-source-of-truth: `just sync-coreutils` iterates this manifest
 //! to re-port every entry against uutils HEAD. Adding a new vendored
 //! module is one TOML stanza.
 //!

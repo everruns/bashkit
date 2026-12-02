@@ -2368,7 +2368,7 @@ mod tests {
     }
 
     /// Every `<util>_args.rs` header MUST reference the same uutils
-    /// revision as `generated::UUTILS_REVISION`. The drift workflow
+    /// revision as `generated::UUTILS_REVISION`. `just sync-coreutils`
     /// bumps both atomically; this test catches the case where someone
     /// regenerates a single util at a different rev and forgets to
     /// update the pin (or vice versa).
@@ -2409,7 +2409,7 @@ mod tests {
             mismatches.is_empty(),
             "Generated argument files drift from `generated::UUTILS_REVISION` \
              (`{pin}`). Regenerate every util at the pinned rev or bump the \
-             pin to match. The drift workflow does both atomically; manual \
+             pin to match. `just sync-coreutils` does both atomically; manual \
              bumps must too.\n\n{}",
             mismatches.join("\n")
         );
