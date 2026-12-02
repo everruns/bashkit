@@ -1,0 +1,29 @@
+# Bashkit as a wasm32-wasip1 module, run on the JVM by the Java binding.
+
+[package]
+name = "bashkit-java"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Bashkit as a WASI module for the Java binding"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+# Everything is WASI-only: on other targets the crate is empty, so workspace
+# builds and tests are unaffected.
+[target.'cfg(target_os = "wasi")'.dependencies]
+bashkit = { path = "../bashkit", default-features = false, features = ["git", "http_client", "jq", "python", "typescript", "tzdata"] }
+async-trait = { workspace = true }
+tokio = { workspace = true }
+url = "2"
+
+[features]
+# Opt-in checked jq containers; keep production defaults unchanged.
+experimental_jq = ["bashkit/experimental_jq"]
+
+# Opt-in script compiler; preserves ordinary Bash syntax and AST fallback.
+experimental_execution_plan = ["bashkit/experimental_execution_plan"]

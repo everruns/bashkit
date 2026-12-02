@@ -592,6 +592,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bashkit-java"
+version = "0.22.0"
+dependencies = [
+ "async-trait",
+ "bashkit",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "bashkit-js"
 version = "0.22.0"
 dependencies = [

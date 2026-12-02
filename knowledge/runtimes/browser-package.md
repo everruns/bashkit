@@ -373,10 +373,12 @@ guest), see [Non-JS WebAssembly Embedding](non-js-wasm.md): that route is
 
 Decisions and constraints:
 
-- **Check-only, no entry point.** There is no WASI crate exporting a
+- **Check-only, no general entry point.** There is no WASI crate exporting a
   `exec(script) -> {stdout, stderr, code}` interface (WIT component or `_start`
   binary) yet. The CI job exists to keep the library from regressing off the
-  target, not to ship an artifact.
+  target, not to ship an artifact. The Java binding builds its own
+  `wasm32-wasip1` reactor, whose exports serve that binding only; see
+  [Java Package](java-package.md).
 - **`OsStr` bytes.** `builtins/generated/format_support.rs` uses
   `OsStrExt::as_bytes` on unix and stable `as_encoded_bytes()` on
   `target_os = "wasi"`. `std::os::wasi::ffi::OsStrExt` must not be used: it does
