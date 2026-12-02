@@ -70,11 +70,6 @@ done
 # Module output lives in generated/ subdirectories too.
 cargo fmt -- $(find "$out" -name '*.rs')
 
-if git diff --quiet -- "$out"; then
-    echo "No drift: generated sources already match uutils@$rev."
-    exit 0
-fi
-
 cargo build -p bashkit
 cargo test -p bashkit --test integration -- spec_tests::bash_spec_tests
 
@@ -84,6 +79,13 @@ cargo test -p bashkit --test integration -- spec_tests::bash_spec_tests
 PATH="$uutils/target/release:$PATH" BASHKIT_RUN_COREUTILS_DIFF=1 \
     cargo test -p bashkit --test integration -- coreutils_differential_tests::
 
+# Report only after the build, spec tests and differential harness ran:
+# body drift (same flags, different behavior) leaves generated/ unchanged
+# and only shows up as a harness failure above.
+if git diff --quiet -- "$out"; then
+    echo "No drift: generated sources match uutils@$rev and the harness passed."
+    exit 0
+fi
 echo
 echo "Drift synced to uutils@$rev (was $pinned). Review and commit:"
 git diff --stat -- "$out"

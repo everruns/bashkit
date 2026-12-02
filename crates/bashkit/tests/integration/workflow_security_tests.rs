@@ -53,7 +53,18 @@ fn uutils_workflows_hold_no_secrets() {
     for entry in fs::read_dir(&dir).expect("read workflows dir") {
         let path = entry.expect("dir entry").path();
         let text = fs::read_to_string(&path).expect("read workflow");
-        if !text.contains("uutils/coreutils") && !text.contains("sync-coreutils.sh") {
+        // Any way of fetching or running uutils: checkout action, git clone,
+        // the sync script, the multicall build or the differential gate.
+        let lower = text.to_lowercase();
+        let runs_uutils = [
+            "uutils/coreutils",
+            "sync-coreutils",
+            "--bin coreutils",
+            "bashkit_run_coreutils_diff",
+        ]
+        .iter()
+        .any(|marker| lower.contains(marker));
+        if !runs_uutils {
             continue;
         }
         found += 1;
