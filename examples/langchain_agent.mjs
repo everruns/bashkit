@@ -55,8 +55,11 @@ async function runAgent(userMessage) {
   // OPENAI_BASE_URL / OPENAI_MODEL point the example at any OpenAI-compatible
   // endpoint (CI uses OpenRouter); unset, it talks to OpenAI.
   const model = new ChatOpenAI({
-    model: process.env.OPENAI_MODEL ?? "gpt-5.4",
+    model: process.env.OPENAI_MODEL ?? "gpt-6.2-sol",
     configuration: { baseURL: process.env.OPENAI_BASE_URL },
+    // GPT-6 models reject function tools on Chat Completions with reasoning
+    // on; the Responses API works for them and for OpenRouter.
+    useResponsesApi: true,
   });
 
   const agent = createReactAgent({
@@ -87,7 +90,8 @@ async function runAgent(userMessage) {
     .filter((m) => m._getType() === "ai" && m.content)
     .pop();
   if (lastAi) {
-    console.log(`\nAssistant: ${lastAi.content}\n`);
+    // `.text` joins text blocks; Responses API content is a block array.
+    console.log(`\nAssistant: ${lastAi.text}\n`);
   }
 
   return lastAi?.content;

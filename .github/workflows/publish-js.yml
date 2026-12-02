@@ -285,53 +285,19 @@ jobs:
           node examples/data_pipeline.mjs
           node examples/llm_tool.mjs
 
-      - name: Detect Doppler availability
-        id: doppler
-        run: echo "available=${{ secrets.DOPPLER_TOKEN != '' }}" >> "$GITHUB_OUTPUT"
-
-      - name: Install Doppler CLI
-        id: doppler_cli
-        if: steps.doppler.outputs.available == 'true'
-        continue-on-error: true
-        uses: dopplerhq/cli-action@4819d808ab99e5cde19a0637a16536a4038fad73 # v4
-
-      # The action downloads the CLI under a hard 30s spawnSync budget, so a slow
-      # cli.doppler.com reply fails the step with `spawnSync /bin/sh ETIMEDOUT`
-      # and takes the branch red. Retried once rather than hand-rolling
-      # `curl | sh`, which would drop the action's signature verification.
-      - name: Install Doppler CLI (retry)
-        if: (steps.doppler.outputs.available == 'true') && steps.doppler_cli.outcome == 'failure'
-        continue-on-error: true
-        uses: dopplerhq/cli-action@4819d808ab99e5cde19a0637a16536a4038fad73 # v4
-
-      # Skipped on Windows + Node 24: libuv hits an assertion failure
-      # (`!(handle->flags & UV_HANDLE_CLOSING)` in src/win/async.c) during
-      # process shutdown of the example scripts on that combination; the
-      # same examples pass on every other platform/Node combination.
-      # Resolve only the required key; this token-bearing process exits before
-      # repository code runs. Mask the output before crossing the step boundary.
-      # Same guard as ci.yml and js.yml: an expired Doppler token or a Doppler
-      # outage must not fail a publish verification run over optional examples.
-      - name: Fetch OpenRouter example key
-        id: openai
-        if: steps.doppler.outputs.available == 'true' && !(runner.os == 'Windows' && matrix.node == '24.22.1')
-        continue-on-error: true
-        shell: bash
-        env:
-          DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
-        run: |
-          key=$(doppler secrets get OPENROUTER_API_KEY --plain)
-          printf '::add-mask::%s\n' "$key"
-          printf 'OPENROUTER_API_KEY=%s\n' "$key" >> "$GITHUB_OUTPUT"
+      # Capped, CI-only OpenRouter repository secret.
+      - name: Detect OpenRouter key
+        id: openrouter
+        run: echo "available=${{ secrets.OPENROUTER_API_KEY != '' }}" >> "$GITHUB_OUTPUT"
 
       - name: Run AI examples
-        if: steps.doppler.outputs.available == 'true' && steps.openai.outcome == 'success' && !(runner.os == 'Windows' && matrix.node == '24.22.1')
+        if: steps.openrouter.outputs.available == 'true' && !(runner.os == 'Windows' && matrix.node == '24.22.1')
         continue-on-error: true
         shell: bash
         env:
-          OPENAI_API_KEY: ${{ steps.openai.outputs.OPENROUTER_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           OPENAI_BASE_URL: https://openrouter.ai/api/v1
-          OPENAI_MODEL: meta/muse-spark-1.3-contributor
+          OPENAI_MODEL: openai/gpt-6-luna
         run: |
           node examples/openai_tool.mjs
           node examples/vercel_ai_tool.mjs
@@ -452,46 +418,18 @@ jobs:
           ${{ steps.docker.outputs.IMAGE }}
           sh -c "node examples/bash_basics.mjs && node examples/data_pipeline.mjs && node examples/llm_tool.mjs"
 
-      - name: Detect Doppler availability
-        id: doppler
-        run: echo "available=${{ secrets.DOPPLER_TOKEN != '' }}" >> "$GITHUB_OUTPUT"
-
-      - name: Install Doppler CLI
-        id: doppler_cli
-        if: steps.doppler.outputs.available == 'true'
-        continue-on-error: true
-        uses: dopplerhq/cli-action@4819d808ab99e5cde19a0637a16536a4038fad73 # v4
-
-      # The action downloads the CLI under a hard 30s spawnSync budget, so a slow
-      # cli.doppler.com reply fails the step with `spawnSync /bin/sh ETIMEDOUT`
-      # and takes the branch red. Retried once rather than hand-rolling
-      # `curl | sh`, which would drop the action's signature verification.
-      - name: Install Doppler CLI (retry)
-        if: (steps.doppler.outputs.available == 'true') && steps.doppler_cli.outcome == 'failure'
-        continue-on-error: true
-        uses: dopplerhq/cli-action@4819d808ab99e5cde19a0637a16536a4038fad73 # v4
-
-      # Resolve only the required key; this token-bearing process exits before
-      # repository code runs. Mask the output before crossing the step boundary.
-      - name: Fetch OpenRouter example key
-        id: openai
-        if: steps.doppler.outputs.available == 'true'
-        continue-on-error: true
-        shell: bash
-        env:
-          DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
-        run: |
-          key=$(doppler secrets get OPENROUTER_API_KEY --plain)
-          printf '::add-mask::%s\n' "$key"
-          printf 'OPENROUTER_API_KEY=%s\n' "$key" >> "$GITHUB_OUTPUT"
+      # Capped, CI-only OpenRouter repository secret.
+      - name: Detect OpenRouter key
+        id: openrouter
+        run: echo "available=${{ secrets.OPENROUTER_API_KEY != '' }}" >> "$GITHUB_OUTPUT"
 
       - name: Run AI examples
-        if: steps.doppler.outputs.available == 'true' && steps.openai.outcome == 'success'
+        if: steps.openrouter.outputs.available == 'true'
         continue-on-error: true
         env:
-          OPENAI_API_KEY: ${{ steps.openai.outputs.OPENROUTER_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           OPENAI_BASE_URL: https://openrouter.ai/api/v1
-          OPENAI_MODEL: meta/muse-spark-1.3-contributor
+          OPENAI_MODEL: openai/gpt-6-luna
         run: >
           docker run --rm -v ${{ github.workspace }}:${{ github.workspace }}
           -w ${{ github.workspace }}

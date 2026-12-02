@@ -216,15 +216,14 @@ class ThirdPartyApiStepTests(unittest.TestCase):
             if any(key in env for key in self.LLM_KEYS):
                 yield workflow, job, step, env
 
-    def test_llm_key_fetches_are_non_fatal(self):
-        found = 0
-        for workflow, job, step in self.fetch_steps():
-            found += 1
-            with self.subTest(workflow=workflow, job=job, step=step.get('name')):
-                self.assertIs(
-                    step.get('continue-on-error'), True,
-                    'a Doppler outage or an expired token would fail this job')
-        self.assertGreater(found, 0, 'no LLM key fetch found; has the pattern moved?')
+    def test_llm_keys_never_come_from_doppler(self):
+        """LLM examples use a capped, CI-only OpenRouter repository secret.
+
+        Resolving them through `DOPPLER_TOKEN` put a token that can read a
+        whole Doppler config next to example runs; the Homebrew tap fetch in
+        `cli-binaries.yml` is release plumbing and is not an LLM key.
+        """
+        self.assertEqual(list(self.fetch_steps()), [])
 
     def test_llm_api_steps_are_non_fatal(self):
         found = 0
@@ -235,35 +234,6 @@ class ThirdPartyApiStepTests(unittest.TestCase):
                     step.get('continue-on-error'), True,
                     'a third-party API outage or quota lapse would fail this job')
         self.assertGreater(found, 0, 'no third-party LLM API step found; has the pattern moved?')
-
-    def test_doppler_cli_installs_are_non_fatal_in_llm_key_jobs(self):
-        """The CLI download is a third-party fetch too, and it is retried once.
-
-        The retry exists because the action downloads the CLI under a hard 30s
-        budget and a slow `cli.doppler.com` fails the step. Leaving the retry
-        fatal makes the second slow download red the job -- the outage the
-        retry was added to survive, one attempt later. `cli-binaries.yml`
-        installs the same CLI to resolve the Homebrew tap token and is
-        excluded by construction: that job fetches no LLM key, and a release
-        that cannot read its token must fail.
-        """
-        jobs = set()
-        for workflow, job, step in self.fetch_steps():
-            jobs.add((workflow, job))
-        self.assertGreater(len(jobs), 0, 'no LLM key fetch found')
-
-        found = 0
-        for workflow, job, step in self.workflow_steps():
-            if (workflow, job) not in jobs:
-                continue
-            if 'dopplerhq/cli-action' not in (step.get('uses') or ''):
-                continue
-            found += 1
-            with self.subTest(workflow=workflow, job=job, step=step.get('name')):
-                self.assertIs(
-                    step.get('continue-on-error'), True,
-                    'a failed CLI download would fail this job')
-        self.assertGreater(found, 0, 'no Doppler CLI install found in an LLM key job')
 
     def test_llm_api_steps_gate_on_the_fetch_outcome(self):
         """A skipped or failed fetch yields an empty key; do not use it."""

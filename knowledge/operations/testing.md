@@ -421,19 +421,27 @@ Several jobs call third-party LLM APIs: the `Examples` job in `ci.yml`
 (Anthropic via `cargo run --example agent_tool`, OpenAI via
 `examples/harness-openai-joke.sh`), the `js.yml` runtime matrix, and the
 `publish-js.yml` package-verification jobs (`openai_tool.mjs`,
-`vercel_ai_tool.mjs`, `langchain_agent.mjs`). Their credentials come from
-Doppler, so they only run on pushes to `main` and on releases.
+`vercel_ai_tool.mjs`, `langchain_agent.mjs`). Their credentials are
+repository secrets, so they only run on pushes to `main` and on releases.
 
-The OpenAI-API examples run against OpenRouter with
-`meta/muse-spark-1.3-contributor`, not OpenAI: they check SDK tool-call wiring
-(OpenAI Responses, Chat Completions via Vercel AI and LangChain, the harness
-provider), which any capable model exercises, and the model costs about 1/25 to
-1/75 of `gpt-5.4` per token. CI passes the OpenRouter key as `OPENAI_API_KEY`
-with `OPENAI_BASE_URL` / `OPENAI_API_URL` and `OPENAI_MODEL`; unset, the
-examples still default to OpenAI. In `js.yml` they run on one matrix leg (node
-24.22.1, interpreter) because the wiring does not vary by runtime; the other
-13 legs made identical paid calls. `openai_tool.mjs` replays the conversation
-instead of using `previous_response_id`, which stateless endpoints ignore.
+All LLM examples in CI run against OpenRouter with one capped, CI-only
+`OPENROUTER_API_KEY` repository secret, read directly in the step (no Doppler,
+only on push to `main` and on releases; fork PRs never get secrets). They check
+SDK tool-call wiring (OpenAI Responses, Vercel AI, LangChain, the harness
+provider, the Anthropic Messages API), which a cheap recent model exercises:
+`openai/gpt-6-luna` for the OpenAI-API examples and
+`anthropic/claude-haiku-5.5` for `agent_tool`, both $0.10/$0.50 per million
+tokens. CI passes the key as `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` with
+`OPENAI_BASE_URL` (`OPENAI_API_URL` for the harness) or `ANTHROPIC_BASE_URL`,
+plus `OPENAI_MODEL` / `ANTHROPIC_MODEL`; unset, the examples call OpenAI
+(`gpt-6.2-sol`; the harness stays on `gpt-4o` because pinned harness sends
+`max_tokens`, which GPT-6 rejects) or Anthropic (`claude-sonnet-5-5`). In
+`js.yml` they run on one matrix leg (node 24.22.1, interpreter) because the
+wiring does not vary by runtime. `openai_tool.mjs` replays the conversation
+instead of using `previous_response_id`, which stateless endpoints ignore;
+`langchain_agent.mjs` uses the Responses API because GPT-6 rejects function
+tools on Chat Completions; `agent_tool` keeps thinking blocks, which newer
+Claude models return and require back with tool results.
 
 Every such step must set `continue-on-error: true`. That covers all three
 links in the chain: the `dopplerhq/cli-action` install and its retry, the

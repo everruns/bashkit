@@ -57,7 +57,7 @@ async function runAgent(userMessage) {
   console.log(`\nUser: ${userMessage}\n`);
 
   const result = await generateText({
-    model: openai(process.env.OPENAI_MODEL ?? "gpt-5.4"),
+    model: openai(process.env.OPENAI_MODEL ?? "gpt-6.2-sol"),
     system: [
       "You have access to a sandboxed bash interpreter.",
       "Use the bash tool to run commands when needed.",

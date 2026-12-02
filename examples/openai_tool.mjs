@@ -22,8 +22,7 @@ import { BashTool } from "@everruns/bashkit";
 // OPENAI_BASE_URL (read by the SDK) and OPENAI_MODEL point the example at
 // any OpenAI-compatible Responses endpoint (CI uses OpenRouter).
 const openai = new OpenAI();
-const DEFAULT_MODEL = "gpt-5.4";
-const MODEL = process.env.OPENAI_MODEL ?? DEFAULT_MODEL;
+const MODEL = process.env.OPENAI_MODEL ?? "gpt-6.2-sol";
 const bashTool = new BashTool({ username: "agent", hostname: "sandbox" });
 
 // Define the tool for OpenAI Responses API
@@ -81,8 +80,6 @@ async function runAgent(userMessage) {
   for (let step = 0; step < 10; step++) {
     const response = await openai.responses.create({
       model: MODEL,
-      // gpt-5.4 accepts reasoning "none"; other models may require reasoning.
-      ...(MODEL === DEFAULT_MODEL && { reasoning: { effort: "none" } }),
       instructions,
       input,
       tools,

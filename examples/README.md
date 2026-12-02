@@ -143,14 +143,14 @@ export OPENAI_API_KEY=sk-...
 node examples/langchain_agent.mjs
 ```
 
-All three default to OpenAI `gpt-5.4`. To use another OpenAI-compatible
+All three default to OpenAI `gpt-6.2-sol`. To use another OpenAI-compatible
 endpoint, set `OPENAI_BASE_URL` and `OPENAI_MODEL` (CI does this with
 OpenRouter):
 
 ```bash
 export OPENAI_API_KEY=$OPENROUTER_API_KEY
 export OPENAI_BASE_URL=https://openrouter.ai/api/v1
-export OPENAI_MODEL=meta/muse-spark-1.3-contributor
+export OPENAI_MODEL=openai/gpt-6-luna
 node examples/openai_tool.mjs
 ```
 
