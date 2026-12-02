@@ -434,8 +434,12 @@ provider, the Anthropic Messages API), which a cheap recent model exercises:
 tokens. CI passes the key as `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` with
 `OPENAI_BASE_URL` (`OPENAI_API_URL` for the harness) or `ANTHROPIC_BASE_URL`,
 plus `OPENAI_MODEL` / `ANTHROPIC_MODEL`; unset, the examples call OpenAI
-(`gpt-6.2-sol`; the harness stays on `gpt-4o` because pinned harness sends
-`max_tokens`, which GPT-6 rejects) or Anthropic (`claude-sonnet-5-5`). In
+(`gpt-6.2-sol`) or Anthropic (`claude-sonnet-5-5`). The harness example
+defaults to `gpt-6.1-terra`: upstream harness only speaks Chat Completions and
+sends `max_tokens`, so the example patches its provider to send
+`max_completion_tokens` and `reasoning_effort: "none"` (GPT-6 rejects function
+tools on Chat Completions with reasoning on), and `gpt-6.2-sol` refuses `none`
+there. In
 `js.yml` they run on one matrix leg (node 24.22.1, interpreter) because the
 wiring does not vary by runtime. `openai_tool.mjs` replays the conversation
 instead of using `previous_response_id`, which stateless endpoints ignore;
