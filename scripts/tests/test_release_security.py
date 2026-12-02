@@ -37,6 +37,65 @@ class ReleaseSecurityTests(unittest.TestCase):
                     self.assertNotIn('CARGO_REGISTRY_TOKEN', step.get('env', {}))
         self.assertNotIn('secrets.CARGO_REGISTRY_TOKEN', (ROOT / '.github/workflows/publish.yml').read_text())
 
+    def test_homebrew_tap_token_is_an_environment_secret_of_one_step(self):
+        """The tap PAT is a `homebrew-tap` environment secret, not a Doppler fetch.
+
+        Anyone holding it can push a formula that `brew install` users run, so
+        it must be readable only by a tag-gated deployment of this one job.
+        """
+        workflow = (ROOT / '.github/workflows/cli-binaries.yml').read_text()
+        self.assertNotIn('doppler', workflow.lower())
+        for name, job in jobs('cli-binaries.yml').items():
+            with self.subTest(job=name):
+                holders = [s for s in job['steps'] if 'secrets.HOMEBREW_TAP_GITHUB_TOKEN' in json.dumps(s)]
+                if name != 'update-homebrew':
+                    self.assertEqual(holders, [])
+                    self.assertNotIn('environment', job)
+                    continue
+                self.assertEqual(job['environment'], 'homebrew-tap')
+                self.assertEqual(job['permissions'], {'contents': 'read'})
+                self.assertEqual([s['name'] for s in holders], ['Push formula to homebrew-tap'])
+                self.assertEqual(holders[0]['env']['GH_PAT'], '${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}')
+
+    def test_homebrew_push_passes_token_only_through_askpass(self):
+        step = next(s for s in jobs('cli-binaries.yml')['update-homebrew']['steps']
+                    if s.get('name') == 'Push formula to homebrew-tap')
+        stub_source = f"#!{os.sys.executable}\n" + r'''
+import json, os, pathlib, subprocess, sys
+with open(os.environ['CALL_LOG'], 'a') as log:
+    log.write(json.dumps(sys.argv[1:]) + '\n')
+assert not any('tap-secret' in arg for arg in sys.argv)
+askpass = os.environ['GIT_ASKPASS']
+assert subprocess.check_output([askpass, 'Password:'], text=True).strip() == 'tap-secret'
+assert subprocess.check_output([askpass, 'Username:'], text=True).strip() == 'x-access-token'
+if sys.argv[1] == 'clone':
+    pathlib.Path('tap/Formula').mkdir(parents=True)
+if sys.argv[1] == 'diff':
+    sys.exit(1)
+'''
+        script = step['run']
+        self.assertNotIn('${{', script)
+        for token, expected in (('tap-secret', 0), ('', 1)):
+            with self.subTest(token=bool(token)), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / 'bin').mkdir()
+                (root / 'bin' / 'git').write_text(stub_source)
+                (root / 'bin' / 'git').chmod(0o755)
+                (root / 'bashkit.rb').write_text('fixture formula\n')
+                log = root / 'calls.jsonl'
+                env = {**os.environ, 'PATH': f"{root / 'bin'}{os.pathsep}{os.environ['PATH']}",
+                       'CALL_LOG': str(log), 'GH_PAT': token, 'RELEASE_TAG': 'v1.2.3'}
+                result = subprocess.run(['/bin/bash', '-e', '-o', 'pipefail', '-c', script],
+                                        env=env, cwd=root, capture_output=True, text=True)
+                self.assertEqual(result.returncode, expected, result.stderr + result.stdout)
+                if expected:
+                    self.assertIn('HOMEBREW_TAP_GITHUB_TOKEN is not set', result.stdout)
+                    self.assertFalse(log.exists())
+                    continue
+                calls = [json.loads(line) for line in log.read_text().splitlines()]
+                self.assertIn(['push', 'origin', 'main'], calls)
+                self.assertEqual((root / 'tap/Formula/bashkit.rb').read_text(), 'fixture formula\n')
+
     def test_binary_builds_use_validated_immutable_commit(self):
         for name in ('c-api-binaries.yml', 'cli-binaries.yml', 'publish.yml'):
             with self.subTest(workflow=name):

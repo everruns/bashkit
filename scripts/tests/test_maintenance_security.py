@@ -117,7 +117,7 @@ class MaintenanceSecurityTests(unittest.TestCase):
 
     def test_actual_workflow_scripts_separate_fetch_and_execution(self):
         """Execute checked-in scripts; replace executables, not shell wrappers."""
-        for workflow in ('ci.yml', 'js.yml', 'publish-js.yml', 'cli-binaries.yml'):
+        for workflow in ('ci.yml', 'js.yml', 'publish-js.yml'):
             jobs = yaml.safe_load((ROOT / '.github/workflows' / workflow).read_text())['jobs']
             for name, job in jobs.items():
                 fetches = [step for step in job.get('steps', [])
@@ -213,10 +213,6 @@ else:
                     calls = [json.loads(line) for line in log.read_text().splitlines()]
                     self.assertTrue(any(call['name'] == 'doppler' for call in calls))
                     self.assertTrue(any(call['name'] != 'doppler' for call in calls))
-                    if workflow == 'cli-binaries.yml':
-                        self.assertIn(['push', 'origin', 'main'],
-                                      [call['args'] for call in calls if call['name'] == 'git'])
-                        self.assertEqual((root / 'tap/Formula/bashkit.rb').read_text(), 'fixture formula\n')
                     for call in calls:
                         if call['name'] != 'doppler':
                             self.assertFalse(call['broad'])

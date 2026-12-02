@@ -129,6 +129,10 @@ jobs:
     name: Update Homebrew formula
     needs: [validate-tag, build]
     runs-on: ubuntu-latest
+    # Decision: the tap PAT lives only in the `homebrew-tap` environment, whose
+    # deployment policy admits `v*` tags. A workflow edited on a branch or a PR
+    # cannot read it.
+    environment: homebrew-tap
     permissions:
       contents: read
     steps:
@@ -214,38 +218,15 @@ jobs:
           echo "Generated formula:"
           cat bashkit.rb
 
-      - name: Install Doppler CLI
-        id: doppler_cli
-        continue-on-error: true
-        uses: dopplerhq/cli-action@4819d808ab99e5cde19a0637a16536a4038fad73 # v4
-
-      # The action downloads the CLI under a hard 30s spawnSync budget, so a slow
-      # cli.doppler.com reply fails the step with `spawnSync /bin/sh ETIMEDOUT`
-      # and takes the branch red. Retried once rather than hand-rolling
-      # `curl | sh`, which would drop the action's signature verification.
-      - name: Install Doppler CLI (retry)
-        if: steps.doppler_cli.outcome == 'failure'
-        uses: dopplerhq/cli-action@4819d808ab99e5cde19a0637a16536a4038fad73 # v4
-
-      # Keep the broad Doppler credential out of the git processes.
-      - name: Fetch Homebrew tap token
-        id: tap-token
-        env:
-          DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
-        run: |
-          token=$(doppler secrets get HOMEBREW_TAP_GITHUB_TOKEN --plain)
-          if [[ -z "$token" ]]; then
-            echo "::error::Homebrew tap token is empty"
-            exit 1
-          fi
-          printf '::add-mask::%s\n' "$token"
-          printf 'token=%s\n' "$token" >> "$GITHUB_OUTPUT"
-
       - name: Push formula to homebrew-tap
         env:
-          GH_PAT: ${{ steps.tap-token.outputs.token }}
+          GH_PAT: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
           RELEASE_TAG: ${{ needs.validate-tag.outputs.tag }}
         run: |
+          if [[ -z "${GH_PAT:-}" ]]; then
+            echo "::error::HOMEBREW_TAP_GITHUB_TOKEN is not set in the homebrew-tap environment"
+            exit 1
+          fi
           TAG="$RELEASE_TAG"
           VERSION="${TAG#v}"
 
