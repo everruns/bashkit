@@ -1,9 +1,6 @@
 //! Security regression tests for repository workflows.
 //!
-//! These tests keep high-impact CI credential boundaries explicit. The
-//! coreutils drift workflow intentionally executes code from uutils/coreutils,
-//! so that work must stay in a read-only job with persisted checkout
-//! credentials disabled.
+//! These tests keep high-impact CI credential boundaries explicit.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -43,65 +40,52 @@ fn c_api_release_recovery_can_use_current_main_workflow() {
     );
 }
 
-fn section_between<'a>(text: &'a str, start: &str, end: &str) -> &'a str {
-    let start_idx = text.find(start).expect("section start");
-    let rest = &text[start_idx..];
-    let end_idx = rest.find(end).expect("section end");
-    &rest[..end_idx]
-}
-
+/// TM-INF-025: syncing the uutils port builds and runs third-party uutils
+/// code. A workflow that does it (checks out uutils or runs
+/// `sync-coreutils.sh`) must hold nothing worth stealing: no secrets, no
+/// OIDC token, no write scope. It reports drift by failing; a maintainer
+/// commits the sync.
 #[test]
-fn coreutils_drift_executes_external_code_only_in_read_only_job() {
-    let wf = workflow("coreutils-args-drift.yml");
-    let regenerate = section_between(&wf, "  regenerate:", "  open-pr:");
-
+fn uutils_workflows_hold_no_secrets() {
+    let dir = repo_root().join(".github/workflows");
+    let mut found = 0;
+    let mut offenders = Vec::new();
+    for entry in fs::read_dir(&dir).expect("read workflows dir") {
+        let path = entry.expect("dir entry").path();
+        let text = fs::read_to_string(&path).expect("read workflow");
+        // Any way of fetching or running uutils: checkout action, git clone,
+        // the sync script, the multicall build or the differential gate.
+        let lower = text.to_lowercase();
+        let runs_uutils = [
+            "uutils/coreutils",
+            "sync-coreutils",
+            "--bin coreutils",
+            "bashkit_run_coreutils_diff",
+        ]
+        .iter()
+        .any(|marker| lower.contains(marker));
+        if !runs_uutils {
+            continue;
+        }
+        found += 1;
+        for banned in [
+            "secrets.",
+            ": write",
+            "id-token",
+            "github.token",
+            "GITHUB_TOKEN",
+        ] {
+            if text.contains(banned) {
+                offenders.push(format!("{}: {banned}", path.display()));
+            }
+        }
+        if !text.contains("persist-credentials: false") {
+            offenders.push(format!("{}: checkout persists credentials", path.display()));
+        }
+    }
+    assert!(found > 0, "the weekly coreutils drift check must exist");
     assert!(
-        regenerate.contains("permissions:\n      contents: read"),
-        "uutils checkout/build/test job must not have repository write permissions"
-    );
-    assert!(
-        !regenerate.contains("contents: write") && !regenerate.contains("pull-requests: write"),
-        "external-code job must not request write scopes"
-    );
-    assert!(
-        regenerate.matches("persist-credentials: false").count() >= 2,
-        "both bashkit and uutils checkouts must disable persisted credentials"
-    );
-    assert!(
-        regenerate.contains("cargo build --release --bin coreutils"),
-        "test must cover the job that executes the external uutils build"
-    );
-    assert!(
-        regenerate.contains("BASHKIT_RUN_COREUTILS_DIFF: '1'"),
-        "test must cover the job that executes the external uutils binary"
-    );
-}
-
-#[test]
-fn coreutils_drift_write_job_does_not_execute_uutils_or_third_party_pr_action() {
-    let wf = workflow("coreutils-args-drift.yml");
-    let open_pr = wf
-        .split_once("  open-pr:")
-        .map(|(_, section)| section)
-        .expect("open-pr job");
-
-    assert!(
-        open_pr.contains("permissions:\n      contents: write\n      pull-requests: write"),
-        "PR publication job owns the minimal write scopes"
-    );
-    assert!(
-        !open_pr.contains("repository: uutils/coreutils")
-            && !open_pr.contains("working-directory: uutils")
-            && !open_pr.contains("cargo build")
-            && !open_pr.contains("BASHKIT_RUN_COREUTILS_DIFF"),
-        "write-scoped job must not checkout, build, or execute uutils"
-    );
-    assert!(
-        !wf.contains("peter-evans/create-pull-request"),
-        "write-scoped PR creation must not depend on a third-party action"
-    );
-    assert!(
-        open_pr.contains("gh pr create") || open_pr.contains("gh pr edit"),
-        "write-scoped job should publish with GitHub CLI"
+        offenders.is_empty(),
+        "workflows that run uutils code must hold no credentials: {offenders:?}"
     );
 }

@@ -99,7 +99,7 @@ proxy for the reachability rule. Upstream outgrew it: od extracted its
 `const DEFAULT_MISSING_STRING_LENGTH` / `const DEFAULT_MISSING_WIDTH` and
 used them as `.default_missing_value(...)`. Neither name matches the prefix
 filter, so both were dropped, the generated file failed to compile with
-E0425, and the weekly drift workflow went red with no PR to show for it.
+E0425, and the weekly drift workflow (since removed) went red with no PR to show for it.
 A constant the clap definition references is emitted because it is
 referenced, not because of how it is spelled.
 
@@ -217,7 +217,7 @@ A runtime dep would force Fluent init and locale bundles into bashkit. A
 clean build, both violate bashkit norms (build does not fetch; generated
 artifacts are not in `target/`). Codegen via a binary, with output
 committed, gives reviewability, grep-ability, and predictable build times,
-at the cost of re-running the recipe on every uutils bump (drift CI below).
+at the cost of re-running the recipe on every uutils bump (drift sync below).
 
 ## Verification
 
@@ -263,9 +263,9 @@ Key properties:
 
 CI: `.github/workflows/ci.yml`'s `Test` job pre-installs the uutils
 multicall (cached, `continue-on-error`) but does **not** set the env gate,
-install is purely caching. The drift workflow (below) builds the multicall
+install is purely caching. `just sync-coreutils` (below) builds the multicall
 from the *pinned* clone and runs the harness with the gate set, so body
-drift surfaces in the same auto-PR as flag drift.
+drift surfaces in the same sync as flag drift.
 
 ## Module mode
 
@@ -291,7 +291,7 @@ bashkit's runtime.
 
 Vendored modules are declared in
 `crates/bashkit-coreutils-port/vendored.toml` (the tool owns the manifest,
-the drift workflow reads it). Each `[[modules]]` stanza declares one target:
+`just sync-coreutils` reads it). Each `[[modules]]` stanza declares one target:
 
 ```toml
 [[modules]]
@@ -596,72 +596,45 @@ the pin). A static test
 (`builtins/mod.rs::tests::generated_args_headers_match_pinned_uutils_revision`)
 asserts every `<util>_args.rs` header references the same rev as the
 constant, so partial regenerations that forget or mis-bump the pin fail in
-CI. The drift workflow always resolves upstream HEAD to a concrete commit,
+CI. `just sync-coreutils` always resolves upstream HEAD to a concrete commit,
 checks it out detached, and bumps `UUTILS_REVISION` together with the
-regenerated files in one PR, the two never diverge across an auto-PR
-boundary.
+regenerated files, so the two never diverge in one change.
 
-## CI guard
+## Drift sync
 
-`.github/workflows/coreutils-args-drift.yml` runs weekly (Mondays 05:00 UTC)
-and on `workflow_dispatch`:
+A weekly workflow detects drift; a maintainer pulls it in.
+`just sync-coreutils` (`scripts/sync-coreutils.sh`) regenerates every
+`pub mod <util>_args;` entry and every `vendored.toml` module against uutils
+upstream HEAD (or a given rev), bumps `UUTILS_REVISION`, verifies bashkit
+builds and the cat/tac spec tests pass, builds the uutils multicall from the
+same tree and runs the differential harness with
+`BASHKIT_RUN_COREUTILS_DIFF=1`. It leaves the diff under `generated/` for
+review and commits nothing. Module diffs and args diffs land in the same
+change; adding a vendored module is one TOML stanza and the next sync picks
+it up.
 
-1. Read-only job (checkout credential persistence disabled) checks out
-   bashkit + uutils side-by-side, regenerates every `pub mod <util>_args;`
-   entry and every `vendored.toml` module against resolved upstream HEAD,
-   bumps `UUTILS_REVISION`, verifies bashkit builds and cat/tac spec tests
-   pass, builds the uutils multicall and runs the differential harness with
-   `BASHKIT_RUN_COREUTILS_DIFF=1`, then uploads a binary git patch for
-   `generated/` if non-empty.
-2. A separate write-scoped PR job checks out bashkit without persisted
-   credentials, applies only generated-file changes from that patch, and
-   opens or updates the drift PR with `gh`.
+`.github/workflows/coreutils-drift.yml` runs the same script weekly (Mondays
+05:00 UTC) and on `workflow_dispatch`, and fails when `generated/` changes.
+The failed scheduled run is the signal; the step summary lists the changed
+files. It never commits or opens a PR.
 
-The PR job uses **two tokens**, because the Actions job token can push a
-branch but cannot open a pull request: with "Allow GitHub Actions to create
-and approve pull requests" off — the safer setting, since the same switch also
-governs approvals — `gh pr create` is rejected with "GitHub Actions is not
-permitted to create or approve pull requests". Run 39234801977 regenerated the
-drift, force-pushed it, then died on that call, so the run went red with no PR
-and the drift stayed invisible. The branch is therefore pushed with
-`github.token` (only `contents: write` is needed), and the PR is opened with a
-PAT read from Doppler's `GITHUB_TOKEN` — the same pattern `ci.yml` uses for
-privileged CI credentials, gated on `DOPPLER_TOKEN` being configured and masked
-before it crosses a step boundary. The PAT needs `pull-requests: write` on this
-repository.
+Important decision (2026-12): detect only. The previous
+`coreutils-args-drift.yml` opened 11 drift PRs between July and November
+2026, but its PR job needed a long-lived PAT from CI secrets only because the
+Actions job token cannot create pull requests, and keeping it running took 9
+fix PRs of its own. Cutting CI secrets before opening the repo to outside
+contributors outweighed auto-PR convenience. The check job holds no secrets
+and only `contents: read`, so running third-party uutils code there reaches
+no credential; `workflow_security_tests::uutils_workflows_hold_no_secrets`
+pins that. See [Maintenance](../operations/maintenance.md) § Coreutils
+Argument-Surface Drift.
 
-With no PAT the job **fails loudly** naming the branch, rather than skipping
-the PR: the drift is already pushed at that point, so a green run with no PR is
-exactly the silent-absorption failure mode this design exists to prevent.
-Regression test: `scripts/tests/test_coreutils_drift_pr.py`.
-
-The PAT must stay confined to the PR job. `regenerate` is the job that builds
-and executes third-party uutils code, and it has no Doppler step and no secret
-access; `open-pr` holds the PAT but never checks out, builds or runs uutils.
-That split is what keeps a compromised upstream from reaching a credential, so
-a Doppler step must never be added to `regenerate`. The workflow is
-`schedule` + `workflow_dispatch` only for the same reason — no pull-request
-trigger can reach the secret.
-
-The PR lookup matches **open** PRs only (`gh pr list --head <branch> --state
-open`). `gh pr view <branch>` resolves a PR for the branch in any state, so
-once a drift PR is closed unmerged it keeps matching and every later run edits
-that closed PR instead of opening a new one — the branch is force-pushed, the
-run goes green, and the drift never surfaces. #2161 was closed in July 2026
-and silently absorbed every run after it. Regression test:
-`scripts/tests/test_coreutils_drift_pr.py`.
-
-The read-only job is the only job that builds or executes uutils code. The
-write-scoped job must not checkout, build, or execute uutils code, and must
-not use third-party PR-creation actions. Module diffs and args diffs land in
-the **same** auto-PR (one bot PR per drift run); adding a vendored module is
-one TOML stanza and the next run picks it up.
-
-The PR's intermediate commits are bot-authored (automated drift detection,
-not a code change). Maintainers must **squash-merge as a human** so the
-merge commit is attributed correctly per `AGENTS.md`. Reviewing the auto-PR
-is part of the maintenance checklist, see [Maintenance](../operations/maintenance.md)
-§ Coreutils Argument-Surface Drift.
+The sync builds and executes third-party uutils code (TM-INF-025). Run it in
+a sandbox that holds no credentials, such as a cloud agent container, and
+review the generated diff before committing: it should only touch
+`crates/bashkit/src/builtins/generated/`, plus consumer fixes when an upstream
+rename needs them (see § The drift PR cannot fix its own consumers, which
+still applies to a sync commit that only touches generated files).
 
 ## Alternatives considered
 
