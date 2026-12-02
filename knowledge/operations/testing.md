@@ -523,6 +523,34 @@ Only a test that asserts a timeout sets a short deadline, and it sets it
 explicitly. Before adding a cap test, confirm the cap is the sole limit that can
 stop the script.
 
+Two refinements came from the same class recurring in the multi-tenant stress
+suites (`python_tenant_stress_tests.rs`, `ts_tenant_stress_tests.rs`), which had
+pinned a 10 s budget rather than inheriting the default:
+
+- **Size the budget from a measurement, not from a number that looks roomy.**
+  10 s reads generous until the load is timed. The slowest python tenant
+  (`ManySmall`, 20 tenants on 4 worker threads) costs 455-710 ms natively, so
+  10 s was ~14x headroom against a build documented right here as ~15x slower,
+  and nightly #46806775136 lost that race on the `execution-plan` leg --
+  `python3: execution timed out after 10.0s` where `MemoryError` was expected,
+  required CI green on the same commit. Its TypeScript twin measured 420 ms
+  against the same 10 s, ~1.6x margin once instrumented, and had simply not
+  tripped yet. Both now pin the same 600 s `SLOW_BUILD_TIMEOUT`, ~850x the
+  native cost.
+- **A runtime's own `max_duration` is not the only clock.** Pushing out the
+  python or ts limit alone leaves `ExecutionLimits::default()`'s 30 s shell
+  deadline as the next thing that can preempt a cap, which is the identical
+  race one layer up. A cap test clears *every* deadline above the cap; these
+  files do it in their shared `tenant` helper.
+
+`cap_loads_do_not_race_the_clock` and `ts_cap_loads_do_not_race_the_clock` pin
+the split between the loads that assert a cap and the ones whose assertion *is*
+the clock (the `Spin` load and the host-call-loop tests, which keep short
+explicit deadlines).
+They are plain `#[test]`s over the budget function, so re-tightening a budget
+fails in milliseconds on any build instead of surfacing days later on an
+instrumented nightly leg.
+
 ## Bounded-child launchers cap CPU and stack, never address space
 
 A supervised-child harness bounds its child with `ulimit -t` (CPU) and

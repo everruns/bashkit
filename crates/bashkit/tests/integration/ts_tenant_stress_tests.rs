@@ -11,7 +11,7 @@
 
 #![cfg(feature = "typescript")]
 
-use bashkit::{Bash, SessionLimits, TypeScriptLimits};
+use bashkit::{Bash, ExecutionLimits, SessionLimits, TypeScriptLimits};
 use std::time::Duration;
 
 /// Largest `BASHKIT_STRESS_ROUNDS` accepted; also sizes the session exec()
@@ -43,13 +43,39 @@ fn rounds() -> usize {
         .unwrap_or(3)
 }
 
-fn tenant(limit_mib: usize, max_ms: u64) -> Bash {
+/// Wall-clock budget for the tenants whose asserted outcome is a *cap*
+/// (memory, stack) or exact output -- never the clock.
+///
+/// A load that must end on its own limit may not race the deadline, or the
+/// asserted diagnostic becomes a function of machine speed and instrumented
+/// builds change the answer. See the cap-timeout rule in
+/// `knowledge/operations/testing.md`.
+///
+/// Sized from measurement, like its python twin. The slowest tenant here is
+/// 420 ms natively (debug, 20 tenants on 4 worker threads), so the previous
+/// 10 s budget left only ~24x headroom -- about 1.6x once the ~15x
+/// AddressSanitizer penalty that `testing.md` documents is applied. The python
+/// file lost exactly that race in nightly #46806775136; this one had not
+/// tripped yet. 600 s keeps the cap the only thing that can stop these loads
+/// while still failing an unbounded regression by orders of magnitude.
+const SLOW_BUILD_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// Budget for the `Spin` load, whose assertion *is* the clock (exit 124).
+/// `ts_host_call_loops_stop_at_the_wall_clock_limit` sets its own, for the same
+/// reason.
+const SPIN_TIMEOUT: Duration = Duration::from_millis(300);
+
+fn tenant(limit_mib: usize, max_duration: Duration) -> Bash {
     Bash::builder()
         .typescript_with_limits(
             TypeScriptLimits::default()
                 .max_memory(limit_mib * 1024 * 1024)
-                .max_duration(Duration::from_millis(max_ms)),
+                .max_duration(max_duration),
         )
+        // The shell's own deadline has to clear `max_duration` too. Pushing
+        // only the ts limit out leaves `ExecutionLimits::default()`'s 30 s as
+        // the next thing that can preempt a cap on a slow instrumented build.
+        .limits(ExecutionLimits::new().timeout(SLOW_BUILD_TIMEOUT))
         .session_limits(SessionLimits::default().max_exec_calls(20 * MAX_ROUNDS as u64))
         .build()
 }
@@ -110,16 +136,50 @@ fn script(load: Load) -> &'static str {
     }
 }
 
-async fn run(load: Load) {
-    // The runaway loop ends on one of its own resource limits; the rest must
-    // end on their own limit (memory, stack) or finish, even in a slow debug
-    // build.
-    let max_ms = if matches!(load, Load::Spin) {
-        300
+/// Wall-clock budget for a load.
+///
+/// The runaway loop ends on one of its own resource limits; the rest must end
+/// on their own limit (memory, stack) or finish, even in a slow instrumented
+/// build, so they get [`SLOW_BUILD_TIMEOUT`] rather than a budget the clock
+/// can win. `ts_cap_loads_do_not_race_the_clock` pins this split.
+fn budget(load: Load) -> Duration {
+    if matches!(load, Load::Spin) {
+        SPIN_TIMEOUT
     } else {
-        10_000
-    };
-    let mut bash = tenant(16, max_ms);
+        SLOW_BUILD_TIMEOUT
+    }
+}
+
+/// Companion to `python_tenant_stress_tests::cap_loads_do_not_race_the_clock`.
+/// Re-tightening a cap load's budget reintroduces a race that surfaces only on
+/// an instrumented nightly leg, days after the edit.
+#[test]
+fn ts_cap_loads_do_not_race_the_clock() {
+    for load in LOADS {
+        if matches!(load, Load::Spin) {
+            assert_eq!(
+                budget(load),
+                SPIN_TIMEOUT,
+                "{load:?} asserts the clock and must keep its short deadline"
+            );
+            continue;
+        }
+        assert_eq!(
+            budget(load),
+            SLOW_BUILD_TIMEOUT,
+            "{load:?} asserts a cap or exact output, so the clock must not be \
+             able to preempt it on an instrumented build"
+        );
+    }
+    // ~15x for ASAN over the slowest native tenant (420 ms), with room spare.
+    assert!(
+        SLOW_BUILD_TIMEOUT >= Duration::from_millis(420) * 15,
+        "SLOW_BUILD_TIMEOUT must clear the documented ~15x ASAN penalty"
+    );
+}
+
+async fn run(load: Load) {
+    let mut bash = tenant(16, budget(load));
     let r = exec_ts(&mut bash, script(load)).await;
     match load {
         Load::Good => {
@@ -186,7 +246,7 @@ async fn ts_abandoned_calls_do_not_poison_the_worker_threads() {
         let mut abandoned = Vec::new();
         for _ in 0..8 {
             abandoned.push(tokio::spawn(async {
-                let mut bash = tenant(16, 5000);
+                let mut bash = tenant(16, SLOW_BUILD_TIMEOUT);
                 let script =
                     format!("cat > /tmp/h.ts <<'TSEOF'\n{HOLD_AND_YIELD}\nTSEOF\nts /tmp/h.ts");
                 let outcome =
@@ -223,7 +283,7 @@ async fn ts_abandoned_calls_do_not_poison_the_worker_threads() {
 async fn ts_one_session_reuses_its_budget_across_many_calls() {
     // Keeps 10 of 16 MiB live per call, many times over. Memory charged in one
     // call must be released at its end, or later calls would trip the limit.
-    let mut bash = tenant(16, 2000);
+    let mut bash = tenant(16, SLOW_BUILD_TIMEOUT);
     for i in 0..(10 * rounds()) {
         let r = exec_ts(
             &mut bash,
@@ -256,7 +316,7 @@ async fn ts_huge_single_allocations_are_refused_up_front() {
     let mut handles = Vec::new();
     for code in bombs {
         handles.push(tokio::spawn(async move {
-            let mut bash = tenant(64, 10_000);
+            let mut bash = tenant(64, SLOW_BUILD_TIMEOUT);
             let r = exec_ts(&mut bash, code).await;
             assert_ne!(r.exit_code, 0, "{code}: stdout {}", r.stdout);
             assert!(
@@ -276,7 +336,11 @@ async fn ts_huge_single_allocations_are_refused_up_front() {
 async fn ts_host_call_loops_stop_at_the_wall_clock_limit() {
     // A loop of cheap host calls must still stop at max_duration (wall clock),
     // not only at VM time.
-    let mut bash = tenant(16, 500);
+    //
+    // This test asserts the clock, so it sets a short deadline on purpose --
+    // the documented exception to [`SLOW_BUILD_TIMEOUT`].
+    const HOST_LOOP_TIMEOUT: Duration = Duration::from_millis(500);
+    let mut bash = tenant(16, HOST_LOOP_TIMEOUT);
     let started = std::time::Instant::now();
     let r = exec_ts(
         &mut bash,
