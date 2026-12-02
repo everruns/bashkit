@@ -91,6 +91,16 @@ class CheckChangelogTests(unittest.TestCase):
         errs = mod.check_changelog(text)
         self.assertTrue(any("unexpected subsection" in e for e in errs), errs)
 
+    def test_breaking_changes_subsection_passes(self):
+        text = CLEAN.replace(
+            "### What's Changed",
+            "### Breaking Changes\n\n"
+            "- **`Metadata` has `uid` and `gid` fields.** Struct literals must set them\n"
+            "  or use `..Metadata::default()` ([#102](https://github.com/everruns/bashkit/pull/102)).\n\n"
+            "### What's Changed",
+        )
+        self.assertEqual(mod.check_changelog(text), [])
+
     def test_malformed_link_fails(self):
         text = CLEAN.replace(
             "[#100](https://github.com/everruns/bashkit/pull/100)",
