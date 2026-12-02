@@ -10,7 +10,7 @@
 
 #![cfg(feature = "python")]
 
-use bashkit::{Bash, PythonLimits, SessionLimits};
+use bashkit::{Bash, ExecutionLimits, PythonLimits, SessionLimits};
 use std::time::Duration;
 
 /// Largest `BASHKIT_STRESS_ROUNDS` accepted, and the basis for the session
@@ -32,14 +32,44 @@ fn rounds() -> usize {
         .unwrap_or(3)
 }
 
-fn tenant(limit_mib: usize, max_ms: u64) -> Bash {
+/// Wall-clock budget for the tenants whose asserted outcome is a *cap*
+/// (memory, recursion) or exact output -- never the clock.
+///
+/// A load that must end on its own memory or recursion limit may not race the
+/// deadline, or the asserted diagnostic becomes a function of machine speed and
+/// instrumented builds change the answer. See the cap-timeout rule in
+/// `knowledge/operations/testing.md`; `memory_growth_security_tests.rs` pins
+/// the same 600 s for the same reason.
+///
+/// Sized from measurement, not convenience. `ManySmall` is the slowest tenant
+/// here at 455-710 ms natively (debug, 20 tenants on 4 worker threads), so the
+/// previous 10 s budget left only ~14x headroom against an AddressSanitizer
+/// build that `testing.md` documents as ~15x slower. Nightly #46806775136 lost
+/// that race on the `execution-plan` leg and reported
+/// `python3: execution timed out after 10.0s` where `MemoryError` was
+/// expected, while required CI -- not instrumented -- stayed green. 600 s is
+/// ~850x the native cost, which covers ASAN and Miri and still fails an
+/// unbounded or quadratic regression by orders of magnitude.
+const SLOW_BUILD_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// Budget for the `Spin` load, whose assertion *is* the clock (exit 124).
+/// `host_call_loops_stop_at_the_wall_clock_limit` sets its own, for the same
+/// reason.
+const SPIN_TIMEOUT: Duration = Duration::from_millis(300);
+
+fn tenant(limit_mib: usize, max_duration: Duration) -> Bash {
     Bash::builder()
         .python_with_limits(
             PythonLimits::default()
                 .max_memory(limit_mib * 1024 * 1024)
-                .max_duration(Duration::from_millis(max_ms))
+                .max_duration(max_duration)
                 .max_recursion(200),
         )
+        // The shell's own deadline has to clear `max_duration` too. Pushing
+        // only the python limit out leaves `ExecutionLimits::default()`'s 30 s
+        // as the next thing that can preempt a cap on a slow instrumented
+        // build -- the same race one layer up.
+        .limits(ExecutionLimits::new().timeout(SLOW_BUILD_TIMEOUT))
         // The session exec() cap (1,000 by default) is not what these tests
         // measure, and the soak multiplies their call counts straight through
         // it: at BASHKIT_STRESS_ROUNDS=300 the budget-reuse test makes 3,000
@@ -83,15 +113,55 @@ fn script(load: Load) -> &'static str {
     }
 }
 
-async fn run(load: Load) {
-    // Only the runaway loop should end on time; the rest must end on their
-    // own limit (memory, recursion) or finish, even in a slow debug build.
-    let max_ms = if matches!(load, Load::Spin) {
-        300
+/// Wall-clock budget for a load.
+///
+/// Only the runaway loop should end on time; the rest must end on their own
+/// limit (memory, recursion) or finish, even in a slow instrumented build, so
+/// they get [`SLOW_BUILD_TIMEOUT`] rather than a budget the clock can win.
+/// `cap_loads_do_not_race_the_clock` pins this split.
+fn budget(load: Load) -> Duration {
+    if matches!(load, Load::Spin) {
+        SPIN_TIMEOUT
     } else {
-        10_000
-    };
-    let mut bash = tenant(16, max_ms);
+        SLOW_BUILD_TIMEOUT
+    }
+}
+
+/// Regression guard for nightly #46806775136: `ManySmall` reported
+/// `execution timed out` where `MemoryError` was expected, because its 10 s
+/// budget was only ~14x its native cost and the ASAN build is ~15x slower.
+///
+/// Re-tightening a cap load's budget reintroduces that race, and it would
+/// surface only on an instrumented nightly leg -- days later, far from the
+/// edit. Assert the split here, where it is cheap and immediate.
+#[test]
+fn cap_loads_do_not_race_the_clock() {
+    for load in LOADS {
+        if matches!(load, Load::Spin) {
+            assert_eq!(
+                budget(load),
+                SPIN_TIMEOUT,
+                "{load:?} asserts the clock and must keep its short deadline"
+            );
+            continue;
+        }
+        assert_eq!(
+            budget(load),
+            SLOW_BUILD_TIMEOUT,
+            "{load:?} asserts a cap or exact output, so the clock must not be \
+             able to preempt it on an instrumented build"
+        );
+    }
+    // The headroom the budget buys, stated as the measurement it came from:
+    // ~15x for ASAN over the slowest native tenant (710 ms) with room to spare.
+    assert!(
+        SLOW_BUILD_TIMEOUT >= Duration::from_millis(710) * 15,
+        "SLOW_BUILD_TIMEOUT must clear the documented ~15x ASAN penalty"
+    );
+}
+
+async fn run(load: Load) {
+    let mut bash = tenant(16, budget(load));
     let r = bash.exec(script(load)).await.unwrap();
     match load {
         Load::Good => {
@@ -148,7 +218,7 @@ async fn abandoned_calls_do_not_poison_the_worker_threads() {
         let mut abandoned = Vec::new();
         for _ in 0..8 {
             abandoned.push(tokio::spawn(async {
-                let mut bash = tenant(16, 5000);
+                let mut bash = tenant(16, SLOW_BUILD_TIMEOUT);
                 let dropped =
                     tokio::time::timeout(Duration::from_millis(50), bash.exec(HOLD_AND_YIELD))
                         .await
@@ -186,7 +256,7 @@ async fn one_session_reuses_its_budget_across_many_calls() {
     // A tenant that keeps 10 of its 16 MiB live per call, many times over. If
     // memory charged in one call were not released at its end, later calls in
     // the same session would trip MemoryError.
-    let mut bash = tenant(16, 2000);
+    let mut bash = tenant(16, SLOW_BUILD_TIMEOUT);
     for i in 0..(10 * rounds()) {
         let r = bash
             .exec("python3 -c \"x = 'a' * (10 * 1024 * 1024)\nprint(len(x) // 1048576)\"")
@@ -221,7 +291,7 @@ async fn huge_single_allocations_are_refused_up_front() {
     let mut handles = Vec::new();
     for code in bombs {
         handles.push(tokio::spawn(async move {
-            let mut bash = tenant(64, 10_000);
+            let mut bash = tenant(64, SLOW_BUILD_TIMEOUT);
             let r = bash.exec(&format!("python3 -c \"{code}\"")).await.unwrap();
             assert_ne!(r.exit_code, 0, "{code}: stdout {}", r.stdout);
             // Both errors are the refusal this test is about, raised before
@@ -249,7 +319,11 @@ async fn host_call_loops_stop_at_the_wall_clock_limit() {
     // Monty's clock pauses while the VM waits on the host, so a loop of cheap
     // file writes used to run ~10x past max_duration and never yield the
     // worker thread. The limit must bound wall-clock time.
-    let mut bash = tenant(16, 500);
+    //
+    // This test asserts the clock, so it sets a short deadline on purpose --
+    // the documented exception to [`SLOW_BUILD_TIMEOUT`].
+    const HOST_LOOP_TIMEOUT: Duration = Duration::from_millis(500);
+    let mut bash = tenant(16, HOST_LOOP_TIMEOUT);
     let started = std::time::Instant::now();
     let r = bash
         .exec("python3 -c \"from pathlib import Path\np = Path('/tmp/spin')\nwhile True:\n    p.write_text('x')\"")
