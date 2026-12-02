@@ -222,6 +222,13 @@ regen-coreutils-args UUTILS="/tmp/uutils":
     done
     cargo fmt -- "$out"/*.rs
 
+# Sync the uutils port to upstream HEAD (or REV): regenerate argument
+# surfaces and vendored modules, bump UUTILS_REVISION, build, and run the
+# spec + differential tests. Builds and runs third-party uutils code: use a
+# credential-free sandbox. Replaces the removed weekly drift workflow.
+sync-coreutils UUTILS="/tmp/uutils" REV="":
+    scripts/sync-coreutils.sh "{{UUTILS}}" "{{REV}}"
+
 # === Run ===
 
 # Run the CLI
