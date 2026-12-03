@@ -1,8 +1,7 @@
 #
-# Keep coverage generation separate from Codecov upload.
-# Mirrors Monty's CI shape so upload uses the existing CODECOV_TOKEN secret
-# without mixing tokened steps into the report-generation job.
-# Rust unit coverage still comes from tarpaulin; Python and Node binding jobs
+# Coverage reports are kept as run artifacts (30 days); nothing is uploaded
+# to a third party. Codecov was dropped in 2026-12: nothing read it, and it
+# was one more repository secret. Rust unit coverage still comes from tarpaulin; Python and Node binding jobs
 # add Rust coverage exercised through those language integrations via
 # cargo-llvm-cov.
 name: Coverage
@@ -199,32 +198,3 @@ jobs:
           name: node-rust-coverage-report
           path: coverage/node-rust-coverage.json
           retention-days: 30
-
-  coverage-upload:
-    name: Upload Coverage
-    needs: [coverage, python-coverage, node-coverage]
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          pattern: "*-coverage-report"
-          merge-multiple: true
-          path: coverage
-
-      - name: List coverage artifacts
-        run: ls -lh coverage
-
-      - name: Upload coverage to Codecov
-        if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: coverage/false/cobertura.xml,coverage/true/cobertura.xml,coverage/python-rust-coverage.json,coverage/node-rust-coverage.json
-          disable_search: true
-          flags: unittests
-          fail_ci_if_error: false
-          verbose: true

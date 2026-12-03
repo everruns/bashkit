@@ -19,6 +19,14 @@
 # Decision: allow non-git HARNESS_DIR fixtures. Tests inject a minimal directory
 # tree instead of a cloned repo, so only repin when HARNESS_DIR is a git checkout.
 #
+# Decision: patch the provider's request for GPT-6 on Chat Completions:
+# `max_tokens` becomes `max_completion_tokens` (GPT-6 rejects `max_tokens`),
+# and `reasoning_effort: "none"` is added (GPT-6 refuses function tools on
+# Chat Completions with reasoning on). Upstream has no Responses provider,
+# so the default is `gpt-6.1-terra`: `gpt-6.2-sol` rejects both tools with
+# reasoning and `reasoning_effort: "none"` on Chat Completions. Upstream harness still sends `max_tokens`
+# (checked at its HEAD, 2026-12); the patch fails loudly if it stops applying.
+#
 # Decision: install the provider override through a mktemp + rename path. The
 # default work directory lives under /tmp, so never follow a pre-existing
 # providers/openai symlink while writing or chmoding the override.
@@ -26,6 +34,7 @@
 # Prerequisites:
 #   - cargo build -p bashkit-cli --features realfs
 #   - OPENAI_API_KEY set in environment
+#   - optional: OPENAI_API_URL (chat-completions endpoint) and OPENAI_MODEL
 #
 # Usage:
 #   bash examples/harness-openai-joke.sh
@@ -58,17 +67,34 @@ fi
 
 mkdir -p "${HARNESS_HOME}/sessions" "${HARNESS_HOME}/providers"
 
+# Patched copy of the upstream provider, kept outside providers/ so harness
+# does not grep its `--stream` flag and pick the FIFO path.
+mkdir -p "${HARNESS_HOME}/provider-src"
+patched_provider="${HARNESS_HOME}/provider-src/openai"
+patched_tmp="$(mktemp "${HARNESS_HOME}/provider-src/openai.XXXXXX")"
+sed 's/{model: \$model, max_tokens: \$max_tokens,/{model: $model, max_completion_tokens: $max_tokens, reasoning_effort: "none",/' \
+  "${HARNESS_DIR}/plugins/openai/providers/openai" > "${patched_tmp}"
+if ! grep -q 'max_completion_tokens: \$max_tokens' "${patched_tmp}"; then
+  echo "error: harness openai provider changed; max_tokens patch no longer applies" >&2
+  exit 1
+fi
+chmod +x "${patched_tmp}"
+mv -f -- "${patched_tmp}" "${patched_provider}"
+
 provider_override="${HARNESS_HOME}/providers/openai"
 provider_tmp="$(mktemp "${HARNESS_HOME}/providers/openai.XXXXXX")"
 cat > "${provider_tmp}" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
-exec /harness/plugins/openai/providers/openai "$@"
+exec /work/.harness/provider-src/openai "$@"
 EOF
 chmod +x "${provider_tmp}"
 mv -f -- "${provider_tmp}" "${provider_override}"
 
 : "${OPENAI_API_KEY:?OPENAI_API_KEY must be set}"
+# Any OpenAI-compatible chat-completions endpoint works; CI uses OpenRouter.
+OPENAI_API_URL="${OPENAI_API_URL:-https://api.openai.com/v1/chat/completions}"
+HARNESS_MODEL="${OPENAI_MODEL:-gpt-6.1-terra}"
 
 output_file="$(mktemp)"
 trap 'rm -f "${output_file}"' EXIT
@@ -88,9 +114,10 @@ export HOME=/work
 export HARNESS_HOME=/work/.harness
 export HARNESS_ROOT=/harness
 export HARNESS_PROVIDER=openai
-export HARNESS_MODEL=gpt-4o
+export HARNESS_MODEL="'"${HARNESS_MODEL}"'"
 export HARNESS_MAX_TURNS=3
 export OPENAI_API_KEY="'"${OPENAI_API_KEY}"'"
+export OPENAI_API_URL="'"${OPENAI_API_URL}"'"
 hs "tell me a short joke"
 
 # Other commands that work inside bashkit:

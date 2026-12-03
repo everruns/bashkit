@@ -5,6 +5,10 @@
 //!
 //! Run with: ANTHROPIC_API_KEY=your-key cargo run --example agent_tool --features http_client
 //!
+//! Optional: `ANTHROPIC_BASE_URL` points it at any Anthropic Messages-compatible
+//! endpoint (CI uses `https://openrouter.ai/api` with an OpenRouter key) and
+//! `ANTHROPIC_MODEL` overrides the model (default `claude-sonnet-5-5`).
+//!
 //! The agent will autonomously create folders and write poems using the Bash tool.
 
 use bashkit::{Bash, InMemoryFs};
@@ -17,7 +21,7 @@ use std::sync::Arc;
 
 #[derive(Debug, Serialize)]
 struct MessagesRequest {
-    model: &'static str,
+    model: String,
     max_tokens: u32,
     system: String,
     tools: Vec<Tool>,
@@ -53,6 +57,16 @@ enum ContentBlock {
         tool_use_id: String,
         content: String,
     },
+    // Newer Claude models think before acting. These blocks must be sent back
+    // unchanged with the tool results, so they are kept, not dropped.
+    #[serde(rename = "thinking")]
+    Thinking {
+        thinking: String,
+        #[serde(default)]
+        signature: String,
+    },
+    #[serde(rename = "redacted_thinking")]
+    RedactedThinking { data: String },
 }
 
 #[derive(Debug, Serialize)]
@@ -76,16 +90,20 @@ struct Agent {
     bash: Bash,
     client: reqwest::Client,
     api_key: String,
+    base_url: String,
+    model: String,
     messages: Vec<Message>,
 }
 
 impl Agent {
-    fn new(api_key: String) -> Self {
+    fn new(api_key: String, base_url: String, model: String) -> Self {
         let fs = Arc::new(InMemoryFs::new());
         Self {
             bash: Bash::builder().fs(fs).build(),
             client: reqwest::Client::new(),
             api_key,
+            base_url,
+            model,
             messages: Vec::new(),
         }
     }
@@ -142,7 +160,7 @@ impl Agent {
 
     async fn call_claude(&self, messages: &[Message]) -> anyhow::Result<MessagesResponse> {
         let request = MessagesRequest {
-            model: "claude-sonnet-5",
+            model: self.model.clone(),
             max_tokens: 1024,
             system: "You are an agent with access to a virtual bash environment. \
                     Your task is to create a few text files with short poems about different topics. \
@@ -156,7 +174,7 @@ impl Agent {
 
         let response = self
             .client
-            .post("https://api.anthropic.com/v1/messages")
+            .post(format!("{}/v1/messages", self.base_url))
             .header("x-api-key", &self.api_key)
             .header("anthropic-version", "2023-06-01")
             .header("content-type", "application/json")
@@ -168,7 +186,10 @@ impl Agent {
             let status = response.status();
             let body = response.text().await?;
             // Gracefully handle billing/auth errors in CI
-            if status.as_u16() == 400 && body.contains("credit balance") {
+            // 402 is OpenRouter's out-of-credits status.
+            if status.as_u16() == 402
+                || (status.as_u16() == 400 && body.to_lowercase().contains("credit balance"))
+            {
                 eprintln!("API key has no credits — skipping example (not a code error)");
                 std::process::exit(0);
             }
@@ -279,7 +300,11 @@ async fn main() -> anyhow::Result<()> {
         std::process::exit(1);
     });
 
-    let mut agent = Agent::new(api_key);
+    let base_url = std::env::var("ANTHROPIC_BASE_URL")
+        .unwrap_or_else(|_| "https://api.anthropic.com".to_string());
+    let model =
+        std::env::var("ANTHROPIC_MODEL").unwrap_or_else(|_| "claude-sonnet-5-5".to_string());
+    let mut agent = Agent::new(api_key, base_url.trim_end_matches('/').to_string(), model);
 
     agent
         .run("Create 3 short poems (4 lines each) about: nature, space, and ocean. Save each to a file, then display them all.")
