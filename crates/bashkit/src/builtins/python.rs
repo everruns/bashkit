@@ -295,6 +295,8 @@ impl Builtin for Python {
                 continue;
             }
             // Bundled short flags: `-uu` -> stripped, `-uc` -> `-c`.
+            // Only unbundle onto supported flags so genuinely unknown tokens
+            // (e.g. `-ux`) keep their original spelling in the error.
             if first.starts_with("-u") && first.len() > 2 {
                 let rest = first[2..].to_string();
                 if rest.chars().all(|c| c == 'u') {
@@ -302,8 +304,10 @@ impl Builtin for Python {
                     continue;
                 }
                 // Keep the remainder as a new flag token (e.g. `-uc` -> `-c`).
-                args[0] = format!("-{rest}");
-                continue;
+                if matches!(rest.as_str(), "c" | "V" | "h") {
+                    args[0] = format!("-{rest}");
+                    continue;
+                }
             }
             break;
         }
@@ -1411,6 +1415,11 @@ mod tests {
         .await;
         assert_eq!(r.exit_code, 0);
         assert!(r.stdout.contains("hi-file"));
+
+        // Genuinely unknown `-u*` tokens keep their spelling in the error.
+        let r = run(&["-ux"], None).await;
+        assert_eq!(r.exit_code, 2);
+        assert!(r.stderr.contains("-ux"));
     }
 
     #[tokio::test]
