@@ -399,6 +399,135 @@ class DependabotCoverageTests(unittest.TestCase):
                 update.get('package-ecosystem'),
             )
 
+    def test_every_dependabot_entry_declares_release_cooldown(self):
+        # Relying on platform defaults leaves cargo/uv/github-actions without an
+        # explicit, version-controlled cooldown and lets npm `.npmrc` drift from
+        # Dependabot. Require an explicit >= 3-day cooldown on every entry, and
+        # reject `semver-*-days` on `github-actions` where Dependabot does not
+        # accept them.
+        config = yaml.safe_load(CONFIG.read_text())
+        self.assertGreaterEqual(len(config['updates']), 9)
+        for update in config['updates']:
+            ecosystem = update['package-ecosystem']
+            scope = update.get('directory') or update.get('directories')
+            with self.subTest(ecosystem=ecosystem, scope=scope):
+                cooldown = update.get('cooldown')
+                self.assertIsInstance(
+                    cooldown, dict,
+                    f'{ecosystem} entry {scope} is missing an explicit cooldown block',
+                )
+                days = cooldown.get('default-days')
+                self.assertIsInstance(days, int)
+                self.assertGreaterEqual(
+                    days, 3,
+                    f'{ecosystem} entry {scope} cooldown default-days must be >= 3',
+                )
+                if ecosystem == 'github-actions':
+                    for key in ('semver-major-days', 'semver-minor-days', 'semver-patch-days'):
+                        self.assertNotIn(
+                            key, cooldown,
+                            f'github-actions cooldown does not support {key}',
+                        )
+
+    def test_pnpm_npmrc_cooldown_matches_dependabot(self):
+        # Every Dependabot-managed pnpm project must pin the exact same release
+        # cooldown in `.npmrc` (in minutes) so local resolution never locks a
+        # release younger than Dependabot accepts (`ERR_PNPM_NO_MATURE_MATCHING_VERSION`).
+        config = yaml.safe_load(CONFIG.read_text())
+        days_by_dir = {}
+        for update in config['updates']:
+            if update['package-ecosystem'] != 'npm':
+                continue
+            days = (update.get('cooldown') or {}).get('default-days')
+            for d in update.get('directories') or [update.get('directory')]:
+                days_by_dir[d] = days
+
+        # `/.deepsec` is intentionally excluded: the maintenance security pass
+        # updates DeepSec by hand immediately before scanning so it runs the
+        # newest scanner release, including versions younger than the 3-day
+        # cooldown (see `knowledge/operations/maintenance.md`).
+        projects = tracked_dirs('pnpm-lock.yaml') - {'/.deepsec'}
+        self.assertGreaterEqual(len(projects), 5, projects)
+        for project in sorted(projects):
+            with self.subTest(project=project):
+                days = days_by_dir.get(project)
+                self.assertIsInstance(days, int, f'{project} missing npm cooldown')
+                npmrc = ROOT / project.lstrip('/') / '.npmrc'
+                self.assertTrue(npmrc.is_file(), f'{project} is missing .npmrc')
+                match = re.search(
+                    r'^\s*minimum-release-age\s*=\s*(\d+)\s*$',
+                    npmrc.read_text(),
+                    re.M,
+                )
+                self.assertIsNotNone(
+                    match,
+                    f'{project}/.npmrc is missing minimum-release-age',
+                )
+                self.assertEqual(
+                    int(match.group(1)),
+                    days * 1440,
+                    f'{project}/.npmrc minimum-release-age must match Dependabot '
+                    f'cooldown ({days} days = {days * 1440} minutes)',
+                )
+
+    def test_uv_pyproject_cooldown_matches_dependabot(self):
+        # Dependabot's uv updater only gates the package being bumped; setting
+        # `[tool.uv] exclude-newer` in `pyproject.toml` (and keeping `uv.lock`'s
+        # `exclude-newer-span` in sync) enforces the same cooldown across all
+        # transitive PyPI dependencies during both Dependabot and local `uv lock`.
+        config = yaml.safe_load(CONFIG.read_text())
+        days_by_dir = {}
+        for update in config['updates']:
+            if update['package-ecosystem'] != 'uv':
+                continue
+            days = (update.get('cooldown') or {}).get('default-days')
+            for d in update.get('directories') or [update.get('directory')]:
+                days_by_dir[d] = days
+
+        projects = tracked_dirs('uv.lock')
+        self.assertGreaterEqual(len(projects), 1, projects)
+        for project in sorted(projects):
+            with self.subTest(project=project):
+                days = days_by_dir.get(project)
+                self.assertIsInstance(days, int, f'{project} missing uv cooldown')
+                proj_dir = ROOT / project.lstrip('/')
+                pyproject = tomllib.loads((proj_dir / 'pyproject.toml').read_text())
+                exclude_newer = (pyproject.get('tool') or {}).get('uv', {}).get('exclude-newer')
+                self.assertIn(
+                    exclude_newer,
+                    {f'{days} days', f'P{days}D'},
+                    f'{project}/pyproject.toml [tool.uv] exclude-newer must match '
+                    f'Dependabot cooldown ({days} days)',
+                )
+                lock = tomllib.loads((proj_dir / 'uv.lock').read_text())
+                span = (lock.get('options') or {}).get('exclude-newer-span')
+                self.assertEqual(
+                    span,
+                    f'P{days}D',
+                    f'{project}/uv.lock [options] exclude-newer-span must be P{days}D',
+                )
+
+    def test_cargo_config_cooldown_matches_dependabot(self):
+        # Rust 1.100 stabilized `[registry] global-min-publish-age` in
+        # `.cargo/config.toml`; keep it aligned with the root cargo Dependabot
+        # entry so local `cargo update`/`cargo add` obeys the same window.
+        config = yaml.safe_load(CONFIG.read_text())
+        root = next(
+            u for u in config['updates']
+            if u['package-ecosystem'] == 'cargo' and u.get('directory') == '/'
+        )
+        days = root['cooldown']['default-days']
+        cargo_cfg_path = ROOT / '.cargo/config.toml'
+        self.assertTrue(cargo_cfg_path.is_file(), '.cargo/config.toml is missing')
+        cargo_cfg = tomllib.loads(cargo_cfg_path.read_text())
+        age = (cargo_cfg.get('registry') or {}).get('global-min-publish-age')
+        self.assertEqual(
+            age,
+            f'{days} days',
+            f'.cargo/config.toml [registry] global-min-publish-age must match '
+            f'Dependabot cooldown ({days} days)',
+        )
+
 
 if __name__ == '__main__':
     unittest.main()
