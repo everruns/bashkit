@@ -356,8 +356,16 @@ rises to 1.98 or later on purpose or markkit's mail-parser dependency supports
 - Crates only the Monty forks declare are ignored in the "/" entry: the forks
   keep Monty 1.5.0's versions until upstream source is re-copied. Shared deps
   stay bumpable.
+- Explicit 3-day release cooldowns on every entry (`cooldown.default-days: 3`,
+  without `semver-*-days` on `github-actions`), mirrored by Cargo
+  (`.cargo/config.toml` `global-min-publish-age = "3 days"`), pnpm (`.npmrc`
+  `minimum-release-age=4320`), and uv (`pyproject.toml` `exclude-newer = "3 days"`
+  with `uv.lock` `exclude-newer-span = "P3D"`). See
+  [Maintenance](maintenance.md#release-cooldown-across-ecosystems).
 
-`scripts/tests/test_dependabot_coverage.py` enforces all three.
+`scripts/tests/test_dependabot_coverage.py` enforces all four, and
+`scripts/tests/test_ci_supply_chain.py` enforces full 40-char SHA pinning on
+third-party GitHub Actions plus `--frozen-lockfile` on every CI `pnpm install`.
 
 ## A source-built CI tool rides the toolchain of the step that installs it
 

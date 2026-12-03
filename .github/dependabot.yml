@@ -1,3 +1,9 @@
+# Every entry carries an explicit `cooldown.default-days: 3` rather than relying
+# on platform defaults, keeping Dependabot aligned with package-manager cooldowns
+# (`.cargo/config.toml`, `.npmrc`, `pyproject.toml`). Dependabot security updates
+# bypass cooldowns automatically. `github-actions` supports `default-days` only
+# (not `semver-*-days`). `scripts/tests/test_dependabot_coverage.py` enforces
+# both presence and cross-ecosystem parity.
 version: 2
 updates:
   # Rust dependencies
@@ -5,6 +11,8 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 3
     commit-message:
       prefix: "chore(deps)"
     groups:
@@ -162,6 +170,8 @@ updates:
     directory: "/crates/bashkit/fuzz"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 3
     commit-message:
       prefix: "chore(deps)"
     groups:
@@ -222,6 +232,8 @@ updates:
       - "/crates/bashkit-python/test-fixtures/random-fs"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 3
     commit-message:
       prefix: "chore(deps)"
     allow:
@@ -248,6 +260,8 @@ updates:
     directory: "/experiments/mixed-execution-plan"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 3
     commit-message:
       prefix: "chore(deps)"
     allow:
@@ -283,6 +297,8 @@ updates:
     directory: "/site"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 3
     commit-message:
       prefix: "chore(deps)"
     groups:
@@ -302,6 +318,8 @@ updates:
     directory: "/crates/bashkit-js"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 3
     commit-message:
       prefix: "chore(deps)"
     groups:
@@ -322,6 +340,8 @@ updates:
       - "/examples/bashkit-pi"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 3
     commit-message:
       prefix: "chore(deps)"
     groups:
@@ -339,6 +359,8 @@ updates:
     directory: "/examples/docs-grep-agent"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 3
     commit-message:
       prefix: "chore(deps)"
     groups:
@@ -351,6 +373,8 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 3
     commit-message:
       prefix: "chore(ci)"
     groups:

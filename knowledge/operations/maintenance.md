@@ -104,25 +104,39 @@ Deliberately not covered, and why:
   with open lower bounds (`>=`) and ships no lockfile, so a pip entry would
   have nothing to pin.
 
-##### pnpm release cooldown
+##### Release cooldown across ecosystems
 
-Every Dependabot-managed pnpm project carries `minimum-release-age=4320` in its `.npmrc`. The
-value mirrors the `--config.minimumReleaseAge=4320` (3 days) that Dependabot
-injects into the `pnpm update` it runs for npm entries.
+Every `.github/dependabot.yml` entry declares an explicit `cooldown.default-days: 3`
+(with `github-actions` using `default-days` only, since it does not support
+`semver-*-days`), and each package manager pins the same 3-day window so local
+updates and transitive resolution obey the same floor as Dependabot:
 
-They have to agree. Dependabot re-resolves the whole tree for each update, and
-on a version younger than the cooldown pnpm **errors**
-(`ERR_PNPM_NO_MATURE_MATCHING_VERSION`) instead of falling back to an older
-mature release — so one freshly-published *transitive* dependency fails that
-directory's entire weekly run. The 2026-08-19 `/crates/bashkit-js` run died
-exactly this way: `es-toolkit@1.51.0` was 2 days old and reached the tree via
-`@napi-rs/cli`, so `ava` (6.4.1, two majors behind) never got its bump and the
-run reported `ava | unknown_error`.
+- **Cargo (`.cargo/config.toml`)**: `[registry] global-min-publish-age = "3 days"`
+  (stabilized in Rust 1.100, the pinned development toolchain). Locked versions in
+  `Cargo.lock` are always honored; fresh `cargo update` / `cargo add` skips crates
+  published within 3 days. Override for a single urgent security fix with
+  `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow cargo update -p <crate> --precise <ver>`.
+- **pnpm (`.npmrc` in every Dependabot-managed pnpm project)**:
+  `minimum-release-age=4320` (3 days in minutes). Dependabot re-resolves the whole
+  tree for each update, and on a version younger than the cooldown pnpm **errors**
+  (`ERR_PNPM_NO_MATURE_MATCHING_VERSION`) instead of falling back to an older
+  mature release — so one freshly-published *transitive* dependency fails that
+  directory's entire weekly run (as hit `/crates/bashkit-js` on 2026-08-19 with
+  `es-toolkit@1.51.0`). Resolving locally under the same cooldown keeps locked
+  versions mature by construction; `--frozen-lockfile` does not resolve, so CI is
+  unaffected.
+- **uv (`examples/docs-grep-agent/pyproject.toml` + `uv.lock`)**:
+  `[tool.uv] exclude-newer = "3 days"` with `exclude-newer-span = "P3D"` recorded
+  in `uv.lock`. Dependabot's uv updater only gates the package being bumped, so
+  the manifest setting enforces the 3-day window across transitive PyPI
+  dependencies as well. Override for a single urgent security fix with
+  `uv lock --exclude-newer-package <pkg>=false`.
 
-Resolving locally under the same cooldown makes locked versions mature by
-construction, so Dependabot's check can never reject one. `--frozen-lockfile`
-does not resolve, so CI is unaffected. If Dependabot's cooldown changes, change
-these files with it.
+Dependabot security updates bypass cooldowns automatically.
+`scripts/tests/test_dependabot_coverage.py` enforces both the explicit Dependabot
+cooldown blocks and cross-ecosystem parity with `.cargo/config.toml`, `.npmrc`,
+and `pyproject.toml`/`uv.lock`. If the cooldown window changes, update all four
+together.
 
 ### Security
 

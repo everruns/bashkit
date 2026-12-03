@@ -294,3 +294,72 @@ class VetFirstPartyPolicyTests(unittest.TestCase):
                 self.assertIn(
                     'audit-as-crates-io = false', entry.group(1),
                     f'[policy.{crate}] must mark the workspace copy first-party')
+
+
+class WorkflowPinningAndLockfileTests(unittest.TestCase):
+    """Third-party Actions must be SHA-pinned and CI pnpm installs must stay frozen.
+
+    A mutable tag (`@v4`, `@main`) lets an upstream compromise execute arbitrary
+    code inside CI runners on the next push; an unfrozen `pnpm install` or
+    `pnpm add` resolves unreviewed packages outside the committed lockfile.
+    """
+
+    SHA_REF = re.compile(r'@[0-9a-f]{40}$')
+    PNPM_INSTALL = re.compile(r'\bpnpm\s+install\b')
+    PNPM_UNPINNED = re.compile(r'\bpnpm\s+(?:add|dlx)\b')
+
+    @staticmethod
+    def workflows():
+        for path in sorted((ROOT / '.github/workflows').glob('*.yml')):
+            yield path.name, yaml.safe_load(path.read_text())
+
+    def test_every_third_party_action_is_pinned_to_a_commit_sha(self):
+        checked = 0
+        for workflow_name, workflow in self.workflows():
+            for job_name, job in (workflow.get('jobs') or {}).items():
+                refs = []
+                if job.get('uses'):
+                    refs.append(('job', str(job['uses'])))
+                for step in job.get('steps') or []:
+                    if step.get('uses'):
+                        refs.append((step.get('name') or 'step', str(step['uses'])))
+                for label, ref in refs:
+                    if ref.startswith('./'):
+                        continue
+                    checked += 1
+                    with self.subTest(workflow=workflow_name, job=job_name, step=label, uses=ref):
+                        self.assertRegex(
+                            ref,
+                            self.SHA_REF,
+                            f'{workflow_name}:{job_name} uses unpinned action {ref!r}; '
+                            'pin to a 40-character commit SHA',
+                        )
+        self.assertGreater(checked, 20, 'too few third-party action uses discovered')
+
+    def test_ci_pnpm_installs_always_use_frozen_lockfile(self):
+        installs = 0
+        for workflow_name, workflow in self.workflows():
+            for job_name, job in (workflow.get('jobs') or {}).items():
+                for step in job.get('steps') or []:
+                    run = step.get('run')
+                    if not run:
+                        continue
+                    for line in run.splitlines():
+                        stripped = line.strip()
+                        if not stripped or stripped.startswith('#'):
+                            continue
+                        with self.subTest(workflow=workflow_name, job=job_name, line=stripped):
+                            self.assertNotRegex(
+                                stripped,
+                                self.PNPM_UNPINNED,
+                                f'{workflow_name}:{job_name} runs unpinned pnpm add/dlx',
+                            )
+                            if self.PNPM_INSTALL.search(stripped):
+                                installs += 1
+                                self.assertIn(
+                                    '--frozen-lockfile',
+                                    stripped,
+                                    f'{workflow_name}:{job_name} runs `pnpm install` '
+                                    'without `--frozen-lockfile`',
+                                )
+        self.assertGreater(installs, 5, 'expected multiple CI pnpm install commands')
