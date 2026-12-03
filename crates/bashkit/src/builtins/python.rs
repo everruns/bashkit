@@ -283,7 +283,14 @@ impl Builtin for Python {
     }
 
     async fn execute(&self, ctx: Context<'_>) -> Result<ExecResult> {
-        let args = ctx.args;
+        // `-u` (unbuffered stdout/stderr) is accepted and ignored: Monty
+        // streams output directly, so there is no stdio buffering to disable.
+        // Stripped here so `python -u`, `python -u -c`, and
+        // `#!/usr/bin/env python3 -u` shebangs behave like CPython.
+        let mut args: Vec<String> = ctx.args.to_vec();
+        while args.first().map(|s| s.as_str()) == Some("-u") {
+            args.remove(0);
+        }
 
         // python --version / python -V
         if args.first().map(|s| s.as_str()) == Some("--version")
@@ -1355,6 +1362,19 @@ mod tests {
         let r = run(&["-x"], None).await;
         assert_eq!(r.exit_code, 2);
         assert!(r.stderr.contains("unknown option"));
+    }
+
+    #[tokio::test]
+    async fn test_unbuffered_flag_is_accepted() {
+        // `-u` is a no-op: Monty streams output directly. Covers `python -u -c`,
+        // `python -u script.py`, and `#!/usr/bin/env python3 -u` shebang args.
+        let r = run(&["-u", "-c", "print('hi-u')"], None).await;
+        assert_eq!(r.exit_code, 0);
+        assert!(r.stdout.contains("hi-u"));
+
+        let r = run(&["-u", "-u", "-c", "print('hi-uu')"], None).await;
+        assert_eq!(r.exit_code, 0);
+        assert!(r.stdout.contains("hi-uu"));
     }
 
     #[tokio::test]
