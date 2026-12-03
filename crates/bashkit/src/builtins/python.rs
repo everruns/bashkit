@@ -294,18 +294,19 @@ impl Builtin for Python {
                 args.remove(0);
                 continue;
             }
-            // Bundled short flags: `-uu` -> stripped, `-uc` -> `-c`.
+            // Bundled short flags: `-uu` -> stripped, `-uc`/`-uuc` -> `-c`.
             // Only unbundle onto supported flags so genuinely unknown tokens
             // (e.g. `-ux`) keep their original spelling in the error.
             if first.starts_with("-u") && first.len() > 2 {
                 let rest = first[2..].to_string();
-                if rest.chars().all(|c| c == 'u') {
+                let stripped: String = rest.trim_start_matches('u').to_string();
+                if stripped.is_empty() {
                     args.remove(0);
                     continue;
                 }
                 // Keep the remainder as a new flag token (e.g. `-uc` -> `-c`).
-                if matches!(rest.as_str(), "c" | "V" | "h") {
-                    args[0] = format!("-{rest}");
+                if matches!(stripped.as_str(), "c" | "V" | "h") {
+                    args[0] = format!("-{stripped}");
                     continue;
                 }
             }
@@ -1397,7 +1398,7 @@ mod tests {
         assert_eq!(r.exit_code, 0);
         assert!(r.stdout.contains("hi-uu"));
 
-        // Bundled forms: `-uu` (single token) and `-uc` (`-u` + `-c`).
+        // Bundled forms: `-uu` (single token) and `-uc`/`-uuc` (`-u` + `-c`).
         let r = run(&["-uu", "-c", "print('hi-uu-token')"], None).await;
         assert_eq!(r.exit_code, 0);
         assert!(r.stdout.contains("hi-uu-token"));
@@ -1405,6 +1406,10 @@ mod tests {
         let r = run(&["-uc", "print('hi-uc')"], None).await;
         assert_eq!(r.exit_code, 0);
         assert!(r.stdout.contains("hi-uc"));
+
+        let r = run(&["-uuc", "print('hi-uuc')"], None).await;
+        assert_eq!(r.exit_code, 0);
+        assert!(r.stdout.contains("hi-uuc"));
 
         // `python -u script.py` file form.
         let r = run_with_file(
