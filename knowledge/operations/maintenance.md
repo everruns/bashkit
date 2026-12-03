@@ -124,7 +124,8 @@ updates and transitive resolution obey the same floor as Dependabot:
   directory's entire weekly run (as hit `/crates/bashkit-js` on 2026-08-19 with
   `es-toolkit@1.51.0`). Resolving locally under the same cooldown keeps locked
   versions mature by construction; `--frozen-lockfile` does not resolve, so CI is
-  unaffected.
+  unaffected. `.deepsec/` is intentionally exempt from this cooldown (and from
+  Dependabot) so the security pass always runs the newest scanner release.
 - **uv (`examples/docs-grep-agent/pyproject.toml` + `uv.lock`)**:
   `[tool.uv] exclude-newer = "3 days"` with `exclude-newer-span = "P3D"` recorded
   in `uv.lock`. Dependabot's uv updater only gates the package being bumped, so

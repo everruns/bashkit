@@ -305,36 +305,61 @@ class WorkflowPinningAndLockfileTests(unittest.TestCase):
     """
 
     SHA_REF = re.compile(r'@[0-9a-f]{40}$')
-    PNPM_INSTALL = re.compile(r'\bpnpm\s+install\b')
-    PNPM_UNPINNED = re.compile(r'\bpnpm\s+(?:add|dlx)\b')
+    _PNPM_PREFIX = r'\bpnpm\b(?:\s+(?:--[A-Za-z0-9-]+(?:=\S+|\s+\S+)?|-[A-Za-z]\s+\S+))*'
+    PNPM_INSTALL = re.compile(rf'{_PNPM_PREFIX}\s+(?:install|i)\b')
+    PNPM_UNPINNED = re.compile(rf'{_PNPM_PREFIX}\s+(?:add|dlx)\b')
 
     @staticmethod
     def workflows():
         for path in sorted((ROOT / '.github/workflows').glob('*.yml')):
             yield path.name, yaml.safe_load(path.read_text())
 
+    @classmethod
+    def third_party_action_refs(cls, workflow):
+        """Yield (job_name, label, uses_ref) for both job-level reusable workflows and steps."""
+        for job_name, job in (workflow.get('jobs') or {}).items():
+            if job.get('uses'):
+                ref = str(job['uses'])
+                if not ref.startswith('./'):
+                    yield job_name, 'job', ref
+            for step in job.get('steps') or []:
+                if step.get('uses'):
+                    ref = str(step['uses'])
+                    if not ref.startswith('./'):
+                        yield job_name, step.get('name') or 'step', ref
+
+    @classmethod
+    def logical_commands(cls, run_script):
+        """Fold backslash continuations, drop comment lines, and split shell lists."""
+        folded = re.sub(r'[ \t]*\\\n[ \t]*', ' ', run_script)
+        for line in folded.splitlines():
+            stripped = line.strip()
+            if not stripped or stripped.startswith('#'):
+                continue
+            for segment in re.split(r'\s*(?:&&|\|\||;)\s*', stripped):
+                seg = segment.strip()
+                if seg and not seg.startswith('#'):
+                    yield seg
+
     def test_every_third_party_action_is_pinned_to_a_commit_sha(self):
         checked = 0
         for workflow_name, workflow in self.workflows():
-            for job_name, job in (workflow.get('jobs') or {}).items():
-                refs = []
-                if job.get('uses'):
-                    refs.append(('job', str(job['uses'])))
-                for step in job.get('steps') or []:
-                    if step.get('uses'):
-                        refs.append((step.get('name') or 'step', str(step['uses'])))
-                for label, ref in refs:
-                    if ref.startswith('./'):
-                        continue
-                    checked += 1
-                    with self.subTest(workflow=workflow_name, job=job_name, step=label, uses=ref):
-                        self.assertRegex(
-                            ref,
-                            self.SHA_REF,
-                            f'{workflow_name}:{job_name} uses unpinned action {ref!r}; '
-                            'pin to a 40-character commit SHA',
-                        )
+            for job_name, label, ref in self.third_party_action_refs(workflow):
+                checked += 1
+                with self.subTest(workflow=workflow_name, job=job_name, step=label, uses=ref):
+                    self.assertRegex(
+                        ref,
+                        self.SHA_REF,
+                        f'{workflow_name}:{job_name} uses unpinned action {ref!r}; '
+                        'pin to a 40-character commit SHA',
+                    )
         self.assertGreater(checked, 20, 'too few third-party action uses discovered')
+
+    def test_job_level_reusable_workflow_uses_are_scanned(self):
+        sample = {'jobs': {'call': {'uses': 'owner/repo/.github/workflows/ci.yml@v1'}}}
+        refs = list(self.third_party_action_refs(sample))
+        self.assertEqual(refs, [('call', 'job', 'owner/repo/.github/workflows/ci.yml@v1')])
+        self.assertNotRegex(refs[0][2], self.SHA_REF)
 
     def test_ci_pnpm_installs_always_use_frozen_lockfile(self):
         installs = 0
@@ -344,22 +369,34 @@ class WorkflowPinningAndLockfileTests(unittest.TestCase):
                     run = step.get('run')
                     if not run:
                         continue
-                    for line in run.splitlines():
-                        stripped = line.strip()
-                        if not stripped or stripped.startswith('#'):
-                            continue
-                        with self.subTest(workflow=workflow_name, job=job_name, line=stripped):
+                    for cmd in self.logical_commands(run):
+                        with self.subTest(workflow=workflow_name, job=job_name, cmd=cmd):
                             self.assertNotRegex(
-                                stripped,
+                                cmd,
                                 self.PNPM_UNPINNED,
                                 f'{workflow_name}:{job_name} runs unpinned pnpm add/dlx',
                             )
-                            if self.PNPM_INSTALL.search(stripped):
+                            if self.PNPM_INSTALL.search(cmd):
                                 installs += 1
                                 self.assertIn(
                                     '--frozen-lockfile',
-                                    stripped,
+                                    cmd,
                                     f'{workflow_name}:{job_name} runs `pnpm install` '
                                     'without `--frozen-lockfile`',
                                 )
         self.assertGreater(installs, 5, 'expected multiple CI pnpm install commands')
+
+    def test_pnpm_command_matcher_handles_aliases_flags_and_continuations(self):
+        for bad in (
+            'pnpm i',
+            'pnpm --dir site install',
+            'pnpm --filter web i',
+            'pnpm -C examples install',
+        ):
+            self.assertRegex(bad, self.PNPM_INSTALL)
+            self.assertNotIn('--frozen-lockfile', bad)
+        continued = list(self.logical_commands('pnpm --dir site install \\\n  --frozen-lockfile'))
+        self.assertEqual(continued, ['pnpm --dir site install --frozen-lockfile'])
+        self.assertRegex(continued[0], self.PNPM_INSTALL)
+        self.assertIn('--frozen-lockfile', continued[0])
+        self.assertRegex('pnpm --dir site add lodash', self.PNPM_UNPINNED)

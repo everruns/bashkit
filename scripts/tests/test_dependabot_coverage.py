@@ -442,6 +442,10 @@ class DependabotCoverageTests(unittest.TestCase):
             for d in update.get('directories') or [update.get('directory')]:
                 days_by_dir[d] = days
 
+        # `/.deepsec` is intentionally excluded: the maintenance security pass
+        # updates DeepSec by hand immediately before scanning so it runs the
+        # newest scanner release, including versions younger than the 3-day
+        # cooldown (see `knowledge/operations/maintenance.md`).
         projects = tracked_dirs('pnpm-lock.yaml') - {'/.deepsec'}
         self.assertGreaterEqual(len(projects), 5, projects)
         for project in sorted(projects):
