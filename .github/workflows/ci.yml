@@ -611,7 +611,7 @@ jobs:
   examples:
     name: Examples (${{ matrix.execution_plan && 'execution-plan' || 'interpreter' }})
     runs-on: ubuntu-latest
-    # Secret guard: only expose Doppler/API keys on push to main (trusted
+    # Secret guard: only expose API keys on push to main (trusted
     # code). PRs — including same-repo branches — execute PR-controlled
     # code (examples, build.rs, scripts) and must never see secrets.
     # `github.event_name == 'push'` is the only reliable gate; the old

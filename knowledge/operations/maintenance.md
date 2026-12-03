@@ -306,9 +306,12 @@ Run-level green is not the same as a safe workflow definition. Audit
   `$GITHUB_OUTPUT` and step `env`. Never `$GITHUB_ENV` - that republishes the
   value in the environment block of every later step. Only a
   `secrets.X != ''` presence boolean may reach `$GITHUB_ENV`.
-- **Credential lifetime**: the step holding a broad token (`DOPPLER_TOKEN`)
-  fetches one key and exits before any repository code runs. No `cargo`, `node`,
-  `bun`, `docker`, or `examples/` invocation shares a step with it.
+- **No broad tokens**: CI never reads Doppler or any other secret store that
+  hands out more than the job needs. Each credential is its own repository
+  secret (`OPENROUTER_API_KEY`, capped) or environment secret
+  (`HOMEBREW_TAP_GITHUB_TOKEN` in the `v*`-tag-only `homebrew-tap`
+  environment), read in the one step that uses it.
+  `test_no_workflow_reads_doppler` enforces this.
 - **Triggers**: no `pull_request_target`, `workflow_run`, or `issue_comment`
   trigger; these run with a writable token in an attacker-influenced context.
 - **Untrusted interpolation**: no `${{ github.event.* }}` or `${{ github.head_ref }}`

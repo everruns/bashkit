@@ -460,9 +460,9 @@ The key is read only inside the step that calls the API. A preceding
 `publish-js.yml`) records whether the secret is set, and the API step gates on
 `steps.openrouter.outputs.available == 'true'`: an unset secret expands to an
 *empty* key rather than none, and running the examples with it fails on an
-authentication error that reads like a code fault. `cli-binaries.yml` still
-resolves the Homebrew tap token through Doppler and is deliberately outside
-the rule: a release that cannot read its token must fail.
+authentication error that reads like a code fault. The Homebrew tap token in
+`cli-binaries.yml` is deliberately outside the rule: a release that cannot
+read its token must fail.
 
 History: this was prose only, and `js.yml` was copied from `ci.yml` without
 the flag. When the Doppler token stopped resolving, all fourteen
@@ -473,7 +473,7 @@ it too, `ci.yml`'s included, so the one workflow that had the rule right still
 had a fatal link.
 `scripts/tests/test_ci_supply_chain.py::ThirdPartyApiStepTests` now enforces
 the rule on every step that has an LLM key in its `env`, and
-`test_llm_keys_never_come_from_doppler` keeps LLM keys out of Doppler.
+`test_no_workflow_reads_doppler` keeps every CI secret out of Doppler.
 
 Corollary: these steps do not protect against a broken model id. Pin only model
 ids that are current, and re-check them when a model is retired, a retired id
