@@ -199,16 +199,6 @@ class ThirdPartyApiStepTests(unittest.TestCase):
                 for step in job.get('steps', []) or []:
                     yield path.name, job_name, step
 
-    def fetch_steps(self):
-        """Steps resolving an LLM API key out of Doppler, by step `id`."""
-        for workflow, job, step in self.workflow_steps():
-            run = step.get('run') or ''
-            if 'doppler secrets get' not in run:
-                continue
-            if not any(key in run for key in self.LLM_KEYS):
-                continue
-            yield workflow, job, step
-
     def consumer_steps(self):
         """Steps that run with an LLM API key in `env`."""
         for workflow, job, step in self.workflow_steps():
@@ -216,14 +206,20 @@ class ThirdPartyApiStepTests(unittest.TestCase):
             if any(key in env for key in self.LLM_KEYS):
                 yield workflow, job, step, env
 
-    def test_llm_keys_never_come_from_doppler(self):
-        """LLM examples use a capped, CI-only OpenRouter repository secret.
+    def test_no_workflow_reads_doppler(self):
+        """CI secrets are repository or environment secrets, never Doppler.
 
-        Resolving them through `DOPPLER_TOKEN` put a token that can read a
-        whole Doppler config next to example runs; the Homebrew tap fetch in
-        `cli-binaries.yml` is release plumbing and is not an LLM key.
+        `DOPPLER_TOKEN` can read a whole Doppler config, so any workflow a PR
+        branch can edit that holds it exposes every key there. LLM examples
+        use a capped OpenRouter repository secret; the Homebrew tap token is a
+        `homebrew-tap` environment secret limited to `v*` tags.
         """
-        self.assertEqual(list(self.fetch_steps()), [])
+        for path in sorted((ROOT / '.github').rglob('*.y*ml')):
+            text = path.read_text()
+            with self.subTest(path=str(path.relative_to(ROOT))):
+                self.assertNotIn('DOPPLER_TOKEN', text)
+                self.assertNotIn('doppler secrets', text)
+                self.assertNotIn('dopplerhq/', text)
 
     def test_llm_api_steps_are_non_fatal(self):
         found = 0

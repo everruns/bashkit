@@ -299,8 +299,15 @@ Builds prebuilt CLI binaries (macOS aarch64/x86_64, Linux x86_64), uploads
 to the Release, and pushes a Homebrew formula to `everruns/homebrew-tap`
 (`brew install everruns/tap/bashkit`). The formula license matches the workspace
 license. Generated tap commits use the configured human release identity.
-A dedicated step uses `DOPPLER_TOKEN` to fetch and mask the fine-grained tap
-PAT. The push step receives only that PAT and supplies it to Git via askpass.
+The fine-grained tap PAT (`everruns/homebrew-tap` only, Contents read/write)
+is the `HOMEBREW_TAP_GITHUB_TOKEN` secret of the `homebrew-tap` GitHub
+environment, whose deployment policy admits only `v*` tags. Only the
+`update-homebrew` job names that environment, and only its push step reads the
+secret, which it hands to Git via askpass. The token is not in Doppler or in
+repository secrets: anyone holding it can ship a formula that `brew install`
+users run, so a workflow edited on a branch or pull request must not reach it.
+Setup: Settings > Environments > `homebrew-tap`, deployment branches and tags
+"Selected", tag rule `v*`, then add the secret there.
 
 ### publish.yml
 
