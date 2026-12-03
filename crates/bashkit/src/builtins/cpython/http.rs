@@ -274,7 +274,7 @@ async fn http_request(
     timeout_ms: i64,
     out_len: i32,
 ) -> i32 {
-    let state = &c.data().http;
+    let state = c.data().ext::<HttpState>();
     let max_requests = state.max_requests;
     let exhausted = state.requests >= max_requests;
     let raw = match guest_bytes(c, ptr, len) {
@@ -282,7 +282,7 @@ async fn http_request(
         Err(_) => return FAULT,
     };
     let (code, payload) = if exhausted {
-        c.data_mut().http.pending = None;
+        c.data_mut().ext_mut::<HttpState>().pending = None;
         (
             NETWORK_ERROR,
             error_text(&format!(
@@ -294,8 +294,9 @@ async fn http_request(
             Err(msg) => (INVALID_REQUEST, error_text(&msg)),
             Ok(request) => {
                 let state = c.data_mut();
-                state.http.pending = None;
-                state.http.requests += 1;
+                let http = state.ext_mut::<HttpState>();
+                http.pending = None;
+                http.requests += 1;
                 // The call deadline always wins over the request's own timeout.
                 let remaining = state.remaining();
                 let timeout = if timeout_ms < 0 {
@@ -303,7 +304,7 @@ async fn http_request(
                 } else {
                     remaining.min(Duration::from_millis(timeout_ms as u64))
                 };
-                match send(&state.http, request, timeout).await {
+                match send(state.ext::<HttpState>(), request, timeout).await {
                     Ok(body) => (OK, body),
                     Err((code, msg)) => (code, error_text(&msg)),
                 }
@@ -316,7 +317,7 @@ async fn http_request(
     if write_u32(c, out_len, size).is_err() {
         return FAULT;
     }
-    c.data_mut().http.pending = Some(payload);
+    c.data_mut().ext_mut::<HttpState>().pending = Some(payload);
     code
 }
 
@@ -332,7 +333,7 @@ pub(crate) fn add_to_linker(linker: &mut Linker<GuestState>) -> wasmtime::Result
         MODULE,
         "http_take",
         |mut c: Caller<'_, GuestState>, buf: i32, len: i32| -> i32 {
-            let Some(pending) = c.data_mut().http.pending.take() else {
+            let Some(pending) = c.data_mut().ext_mut::<HttpState>().pending.take() else {
                 return FAULT;
             };
             if pending.len() != len as u32 as usize || write_bytes(&mut c, buf, &pending).is_err() {

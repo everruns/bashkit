@@ -35,7 +35,8 @@ cargo add bashkit --no-default-features --features http_client,aws-lc-rs
 [Python builtin](../crates/bashkit/docs/python.md) guide to run Python inside the shell, and [Get
 started in Python](start-python.md) to embed Bashkit *in* a Python app. `cpython` runs real
 CPython 3.14 in a WebAssembly sandbox instead, see the
-[CPython guide](../crates/bashkit/docs/cpython.md).
+[CPython guide](../crates/bashkit/docs/cpython.md). Likewise `git-wasi` runs upstream git in a
+WebAssembly sandbox behind the same `git` builtin, see [Git](git.md).
 
 ## First script
 

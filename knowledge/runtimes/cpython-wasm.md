@@ -33,7 +33,7 @@ Public guide: `crates/bashkit/docs/cpython.md` (rustdoc `cpython_guide`).
 | `bashkit-cpython-wasm` crate | `crates/bashkit-cpython-wasm/` | Ships bytes only: precompiled module, stdlib zip, `engine_config()` |
 | Guest build | `crates/bashkit-cpython-wasm/guest/build.sh` | Reproducible: CPython 3.14.8 + WASI SDK 24 + static zlib/sqlite3, Wizer snapshot |
 | Guest entry | `guest/bashkit_main.c`, `guest/_bashkit_boot.py` | Reactor exports `wizer-initialize`, `bashkit_run`; Python CLI emulation |
-| WASI host | `crates/bashkit/src/builtins/cpython/wasi.rs` | All 42 `wasi_snapshot_preview1` imports over the bashkit `FileSystem` |
+| WASI host | `crates/bashkit/src/builtins/wasi_host.rs` (shared with [git](git-wasm.md)) | All 42 `wasi_snapshot_preview1` imports over the bashkit `FileSystem` |
 | Builtin | `crates/bashkit/src/builtins/cpython/mod.rs` | Engine, pooled instances, limits, deadline/budget polling, exit mapping |
 
 ### Workload priority
@@ -231,7 +231,8 @@ the dependency on stdlib http.client/email.
 
 - Only `wasi_snapshot_preview1`, only against bashkit state: VFS, captured
   stdin bytes, in-memory stdout/stderr, host RNG and clocks. Socket calls
-  return `ENOTSUP`; there is no process API.
+  return `ENOTSUP`; CPython gets no process API (the host's pipes and
+  `bashkit_proc` imports are linked only for [git](git-wasm.md)).
 - One more import module, `bashkit` (`builtins/cpython/http.rs`), carries
   HTTP. See [HTTP bridge](#http-bridge).
 - Files are whole in-memory buffers written back on close/sync/exit. Buffers
@@ -243,7 +244,8 @@ the dependency on stdlib http.client/email.
 - The stdlib zip is a read-only overlay at a fixed path. Writes, renames,
   truncation, unlink and directory changes there fail (`EROFS`/`ENOENT`/
   `EACCES`); tenant files placed next to it are not on `sys.path`.
-- `poll_oneoff` sleeps in 250 ms slices and never past the call deadline.
+- `poll_oneoff` waits on pipe notifications or the clock, wakes at least
+  every 250 ms and never sleeps past the call deadline.
 
 ### Builtin decisions
 
@@ -296,7 +298,7 @@ never use it). asyncio's self-pipe is disabled
 
 | Layer | Location |
 |-------|----------|
-| Unit | `builtins/cpython/tests.rs`, `wasi.rs` tests, `bashkit-cpython-wasm` lib tests |
+| Unit | `builtins/cpython/tests.rs`, `wasi_host.rs` tests, `bashkit-cpython-wasm` lib tests |
 | Integration (CLI, stdio, env, VFS, isolation, bash interop) | `tests/integration/cpython_integration_tests.rs` |
 | Capability (~85 language/stdlib programs) | `tests/integration/cpython_capability_tests.rs`; the same table is diffed against the host `python3` when present |
 | Security (threats below, limits, crash containment, proptest fuzz) | `tests/integration/cpython_security_tests.rs` |
@@ -346,6 +348,7 @@ Rust 1.96 consumer minimum. Wasmtime 50 requires Rust 1.97.
 
 - [Python Builtin](python-builtin.md), the Monty runtime this complements
 - [ZapCode Runtime](zapcode-runtime.md), the other embedded language VM
+- [Git WebAssembly Runtime](git-wasm.md), the other WASI guest on the same host
 - [Builtins](../foundations/builtins.md), builtin trait and registration
 - [Threat Model](../security/threat-model.md)
 - [Performance Results](../operations/performance-results.md)

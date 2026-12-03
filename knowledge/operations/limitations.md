@@ -192,6 +192,22 @@ Boundaries of the WebAssembly CPython guest; see
 | L-CPY-010 | `requests` and `httpx` are subsets: no retries, proxies, client certificates, HTTP/2, digest auth, streaming uploads or OPTIONS; bodies are buffered; `AsyncClient` requests run sequentially | Upstream packages cost ~3 s per call to import on Pulley; the subset is preloaded in the snapshot and costs nothing | `requests_lib`, `httpx_lib` in `cpython_http_tests` |
 | L-CPY-009 | Stdlib ships as bytecode only: tracebacks show no source line for stdlib frames, `inspect.getsource()` fails on stdlib objects. Modules that cannot work in the guest are not shipped: `ctypes`, `ssl`, `ftplib`, `imaplib`, `poplib`, `smtplib`, `socketserver`, `http.server`, `wsgiref`, `xmlrpc`, `webbrowser`, `bdb`, `pydoc` (so `help()`), `_pyrepl`, `mailbox`, `tty`, `pty`, `bz2`, `lzma`, `compression.zstd`; low-use for agent scripts: `unittest`, `doctest`, `cProfile`, `profile`, `pstats`, `trace`, `tabnanny`, `pyclbr`, `modulefinder`, `pickletools`, `compileall`, `zipapp`, `dbm`, `shelve`, `plistlib`, `wave`, `netrc`, `cmd`, `rlcompleter`, `concurrent.interpreters`; `pdb` is a stand-in (`breakpoint()` prints a notice and continues) | Compiling source on Pulley costs seconds per import; sources would push the crate past the crates.io 10 MiB cap. No FFI, TLS, sockets, TTY or bz2/lzma/zstd C codecs exist. The workload is agents' file-processing scripts; low-use modules cost crate bytes and preload budget | `stdlib_is_bytecode_only` (cpython_integration_tests) |
 
+### Real git (`git-wasi` feature)
+
+Boundaries of upstream git running as a WebAssembly guest; see
+[Git WebAssembly Runtime](../runtimes/git-wasm.md).
+
+| ID | Limitation | Why | Evidence |
+|----|------------|-----|----------|
+| L-GITW-001 | The executable bit is neither recorded nor checked out (`core.filemode=false`) | WASI preview1 has no file modes | stance |
+| L-GITW-002 | No program other than git runs: hooks, `!` aliases, pager, editor (`commit` without `-m` aborts, `rebase -i` cannot edit), external diff and merge tools, filters (git-lfs), gpg/ssh signing, credential helpers | The host starts only git and its HTTPS helper (TM-GIT-017) | `git_wasi_security_tests.rs` |
+| L-GITW-003 | Remotes: local paths and HTTPS only; fetch needs a server speaking protocol v2 (GitHub, GitLab, git >= 2.18); no `ssh://` or `git://` | The HTTPS helper offers `connect` with protocol v2; the guest has no sockets | `git_wasi_tests.rs` (http) |
+| L-GITW-004 | git's child processes get only stdin, stdout and stderr | git's Windows spawn model, which the patch reuses | stance |
+| L-GITW-005 | `git init` writes no template files (sample hooks, `info/exclude`) | No templates are shipped (`GIT_TEMPLATE_DIR=`) | stance |
+| L-GITW-006 | Commands written as scripts are absent: `send-email`, `svn`, `p4`, `gui`, `gitk`, `filter-branch`, `mergetool`, `difftool`, `request-pull` | Built without Perl, Python, Tcl or a shell | stance |
+| L-GITW-007 | Two open descriptors of one file each see their own copy until closed | The shared WASI host buffers whole files per descriptor (as for CPython) | stance |
+| L-GITW-008 | Local clone and gc are 3-9x slower than host git, even with native code | VFS cost on many small files | [Performance Results](performance-results.md) |
+
 ## Text Processing
 
 What each tool does is covered by its spec tests (all unskipped tests

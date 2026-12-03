@@ -57,7 +57,7 @@ thin LTO/eight codegen units for hill climbing; compare builds within the same
 profile and record final results with the repository's ordinary bench profile.
 
 Default benchmark recipes that represent a real run MUST save artifacts in the
-directories above: `just bench`, `just bench-parallel`, `just bench-sqlite`, `just bench-python`,
+directories above: `just bench`, `just bench-parallel`, `just bench-sqlite`, `just bench-python`, `just bench-git`,
 `just gaps`, `just oils-spec`.
 
 The comparison harness resolves `bash` from `PATH` and requires Bash 4 or newer

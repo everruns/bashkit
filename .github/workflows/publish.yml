@@ -136,6 +136,60 @@ jobs:
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
 
+  # bashkit's `git-wasi` feature depends on it, so it goes before bashkit.
+  publish-bashkit-git-wasm:
+    name: Publish bashkit-git-wasm
+    needs: validate-tag
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate-tag.outputs.sha }}
+          persist-credentials: false
+
+      - name: Verify publish source is on main
+        run: |
+          git fetch --no-tags origin main:refs/remotes/origin/main
+          SOURCE_SHA=$(git rev-parse HEAD)
+          if ! git merge-base --is-ancestor "$SOURCE_SHA" origin/main; then
+            echo "Error: publish source $SOURCE_SHA is not reachable from origin/main"
+            exit 1
+          fi
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@9522411a9bce8484da960823fc2f46e52f981f71 # 1.100.0
+
+      - name: Verify bashkit-git-wasm package without credentials
+        run: |
+          cargo publish --dry-run -p bashkit-git-wasm
+          # Cargo 1.95+ publish dry-runs retain a temporary archive. Finalize
+          # the verified package at Cargo's package output before measuring it.
+          cargo package -p bashkit-git-wasm
+          # crates.io rejects crates over 10 MiB; the embedded git module is
+          # ~1.1 MiB, checked like CPython's.
+          crate_version=$(grep '^version' Cargo.toml | head -1 | sed 's/.*"\(.*\)".*/\1/')
+          archive="${CARGO_TARGET_DIR:-target}/package/bashkit-git-wasm-${crate_version}.crate"
+          size=$(wc -c < "$archive")
+          echo "crate size: $size bytes"
+          if [ "$size" -ge 10485760 ]; then
+            echo "Error: bashkit-git-wasm crate exceeds the crates.io 10 MiB limit"
+            exit 1
+          fi
+
+      # Exchange after package verification so the 30-minute token stays fresh.
+      - name: Authenticate to crates.io
+        id: auth
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+
+      - name: Publish bashkit-git-wasm to crates.io
+        run: cargo publish --no-verify -p bashkit-git-wasm
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+
   # Publish the Monty forks (bashkit's `python` feature). bashkit-monty depends
   # on bashkit-monty-types, and bashkit on both, so they go first, in order.
   # See knowledge/runtimes/python-builtin.md.
@@ -224,7 +278,7 @@ jobs:
   publish-bashkit:
     name: Publish bashkit
     runs-on: ubuntu-latest
-    needs: [validate-tag, publish-bashkit-cpython-wasm, publish-bashkit-monty]
+    needs: [validate-tag, publish-bashkit-cpython-wasm, publish-bashkit-git-wasm, publish-bashkit-monty]
     environment: release
     permissions:
       contents: read
@@ -350,7 +404,7 @@ jobs:
   verify-publish:
     name: Verify published versions
     runs-on: ubuntu-latest
-    needs: [validate-tag, publish-bashkit-cpython-wasm, publish-bashkit-monty-types, publish-bashkit-monty, publish-bashkit, publish-bashkit-cli, publish-bashkit-scripted-tool]
+    needs: [validate-tag, publish-bashkit-cpython-wasm, publish-bashkit-git-wasm, publish-bashkit-monty-types, publish-bashkit-monty, publish-bashkit, publish-bashkit-cli, publish-bashkit-scripted-tool]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -367,4 +421,4 @@ jobs:
         run: |
           EXPECTED="${RELEASE_TAG#v}"
           echo "Expected version: $EXPECTED"
-          python3 scripts/verify_crates_publish.py --expected "$EXPECTED" bashkit-cpython-wasm bashkit-monty-types bashkit-monty bashkit bashkit-cli bashkit-scripted-tool
+          python3 scripts/verify_crates_publish.py --expected "$EXPECTED" bashkit-cpython-wasm bashkit-git-wasm bashkit-monty-types bashkit-monty bashkit bashkit-cli bashkit-scripted-tool

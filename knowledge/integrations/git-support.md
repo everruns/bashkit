@@ -19,6 +19,11 @@ Virtual git operations behind the `git` feature flag. All git operations work
 on the virtual filesystem only. Configure via
 `Bash::builder().git(GitConfig::new().author(name, email))`.
 
+With the `git-wasi` feature, the same `git(GitConfig)` runs upstream git
+compiled to WebAssembly instead of this simulation: every git command, child
+processes, HTTPS remotes. See [Git WebAssembly Runtime](../runtimes/git-wasm.md).
+This document describes the simulated git, used when `git-wasi` is off.
+
 ### Supported Commands
 
 - Phase 1 (local): `init`, `config`, `add` (`-A`/`--all`/`-u` stage the whole
@@ -95,4 +100,5 @@ Tests live under `crates/bashkit/tests/integration/`:
 
 - [Threat Model](../security/threat-model.md) - Security threats and mitigations
 - [Builtin Commands](../foundations/builtins.md) - Builtin command reference
+- [Git WebAssembly Runtime](../runtimes/git-wasm.md) - Real git behind the same API (`git-wasi`)
 - `crates/bashkit/src/builtins/git/` - Implementation

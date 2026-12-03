@@ -295,10 +295,10 @@ export const DOC_META: DocMeta[] = [
   {
     slug: "git",
     title: "Git",
-    summary: "Sandboxed git on the virtual filesystem with a configurable identity.",
+    summary: "Sandboxed git on the virtual filesystem: a simulation, or real git in WebAssembly.",
     seoTitle: "Bashkit sandboxed git on the virtual filesystem",
     seoDescription:
-      "Run git inside Bashkit on the virtual filesystem: init, add, commit, branch, log, and allowlisted remotes with a configurable identity and no host access.",
+      "Run git inside Bashkit on the virtual filesystem: a built-in simulation, or upstream git compiled to WebAssembly with child processes and allowlisted HTTPS remotes, a configurable identity and no host access.",
     section: "Runtimes",
     editPath: "docs/git.md",
   },

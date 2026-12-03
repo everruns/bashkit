@@ -705,6 +705,14 @@ pub fn check_cpython_http_request(data: &[u8]) {
     crate::builtins::check_http_request_invariants(data);
 }
 
+/// Run git's HTTPS remote helper on untrusted bytes: before the first NUL,
+/// every server reply; after it, what git writes. It must end without
+/// panicking (TM-GIT-019). Used by the `git_remote_fuzz` target.
+#[cfg(all(feature = "git-wasi", feature = "http_client"))]
+pub fn check_git_remote_helper(data: &[u8]) {
+    crate::builtins::check_remote_helper(data);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

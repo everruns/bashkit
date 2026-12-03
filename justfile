@@ -352,6 +352,11 @@ bench-python:
     ./scripts/bench-python.sh
     pnpm --dir site run data:performance
 
+# Run the git (WASI) benchmark on Pulley and native code and save results
+bench-git:
+    ./scripts/bench-git.sh
+    pnpm --dir site run data:performance
+
 # === Eval (mira study) ===
 # Evals run on the mira framework (github.com/everruns/mira). The crate is a
 # study binary the `mira` host CLI spawns over stdio; mira owns the model
@@ -470,7 +475,7 @@ release-check:
     echo ""
     echo "Dry-run publish all release crates..."
     cargo publish --dry-run --allow-dirty \
-        -p bashkit-cpython-wasm -p bashkit-monty-types -p bashkit-monty \
+        -p bashkit-cpython-wasm -p bashkit-git-wasm -p bashkit-monty-types -p bashkit-monty \
         -p bashkit -p bashkit-cli -p bashkit-scripted-tool
 
     echo ""

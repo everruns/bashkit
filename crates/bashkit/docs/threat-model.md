@@ -854,6 +854,20 @@ to the virtual filesystem.
 | Branch name injection (TM-GIT-014) | `git branch ../../config` | Validate branch names | **MITIGATED** |
 | Terminal-escape injection via git metadata (TM-GIT-015) | Control chars in config/author/commit echoed by `git config`/`git log` | Control characters stripped on output | **MITIGATED** |
 
+**Real git (`git-wasi` feature):** `git` is upstream git compiled to WebAssembly,
+sandboxed like CPython. Remote allowlists (TM-GIT-001/010/011) are enforced;
+ssh and `git://` cannot connect (TM-GIT-012/013).
+
+| Threat | Attack Example | Mitigation | Status |
+|--------|---------------|------------|--------|
+| git escapes to the host (TM-GIT-016) | Host paths, environment, sockets | Only the VFS and sandbox environment; no sockets | **MITIGATED** |
+| Repository starts a program (TM-GIT-017) | Hooks, `!` aliases, external diff, filters | Only git and its HTTPS helper can start | **MITIGATED** |
+| Child-process exhaustion (TM-GIT-018) | `gc` or fetch spawning many processes | 64 processes, shared budget and deadline, aborted with the command | **MITIGATED** |
+| Malicious remote server (TM-GIT-019) | Malformed pkt-lines, oversized replies | `HttpClient` caps and timeouts, defensive parsing, fuzzed | **MITIGATED** |
+| Credentials exposed to git (TM-GIT-020) | Token in `.git/config` | Injected per request on the host | **MITIGATED** |
+| Native-build miscompilation (TM-GIT-021) | Bounds-check bug | Opt-in `git-wasi-native`; same tests on both builds | **MITIGATED** |
+| Process copy leaks host data (TM-GIT-022) | `fork_call` | Copies only the guest's own memory and fds | **MITIGATED** |
+
 **Virtual Identity:**
 
 ```rust,ignore

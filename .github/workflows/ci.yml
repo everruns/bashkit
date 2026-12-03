@@ -446,6 +446,14 @@ jobs:
       - name: Run CPython tests (native code)
         run: cargo test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" -p bashkit --features cpython-native,http_client --lib --test integration -- cpython
 
+      # Upstream git (wasm): diffed against the runner's git, child processes,
+      # HTTPS against `git http-backend`, limits. Feature-gated like CPython.
+      - name: Run git (WASI) tests
+        run: cargo test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" -p bashkit --features git-wasi,http_client --lib --test integration -- git_wasi
+
+      - name: Run git (WASI) tests (native code)
+        run: cargo test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" -p bashkit --features git-wasi-native,http_client --lib --test integration -- git_wasi
+
       - name: Run realfs tests
         run: cargo test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" --features realfs -p bashkit --test realfs_tests -p bashkit-cli
 
@@ -790,6 +798,8 @@ jobs:
           cargo +nightly-2026-10-30 fuzz build --codegen-units 16 --features="${{ matrix.execution_plan && 'experimental_execution_plan' || '' }}"
           cargo +nightly-2026-10-30 fuzz build --codegen-units 16 --features="cpython${{ matrix.execution_plan && ',experimental_execution_plan' || '' }}" cpython_fuzz
           cargo +nightly-2026-10-30 fuzz build --codegen-units 16 --features="cpython${{ matrix.execution_plan && ',experimental_execution_plan' || '' }}" cpython_http_fuzz
+          cargo +nightly-2026-10-30 fuzz build --codegen-units 16 --features="git-wasi${{ matrix.execution_plan && ',experimental_execution_plan' || '' }}" git_fuzz
+          cargo +nightly-2026-10-30 fuzz build --codegen-units 16 --features="git-wasi${{ matrix.execution_plan && ',experimental_execution_plan' || '' }}" git_remote_fuzz
           cargo +nightly-2026-10-30 fuzz build --codegen-units 16 --features="python${{ matrix.execution_plan && ',experimental_execution_plan' || '' }}" python_fuzz
           cargo +nightly-2026-10-30 fuzz build --codegen-units 16 --features="python,cpython${{ matrix.execution_plan && ',experimental_execution_plan' || '' }}" python_diff_fuzz
           cargo +nightly-2026-10-30 fuzz build --codegen-units 16 --features="typescript${{ matrix.execution_plan && ',experimental_execution_plan' || '' }}" ts_fuzz

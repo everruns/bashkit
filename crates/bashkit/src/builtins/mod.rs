@@ -161,8 +161,13 @@ mod runtime_limits;
 
 #[cfg(feature = "cpython")]
 mod cpython;
+#[cfg(feature = "git-wasi")]
+mod git_wasi;
 #[cfg(feature = "python")]
 mod python;
+#[cfg(any(feature = "cpython", feature = "git-wasi"))]
+#[cfg_attr(not(all(feature = "cpython", feature = "git-wasi")), allow(dead_code))]
+mod wasi_host;
 
 #[cfg(feature = "typescript")]
 mod typescript;
@@ -313,6 +318,8 @@ pub use runtime_limits::RuntimeLimits;
 pub(crate) use cpython::check_http_request_invariants;
 #[cfg(feature = "cpython")]
 pub use cpython::{CPython, CPythonLimits};
+#[cfg(all(feature = "git-wasi", feature = "http_client"))]
+pub(crate) use git_wasi::check_remote_helper;
 #[cfg(feature = "python")]
 pub(crate) use python::PythonInprocessOptIn;
 #[cfg(feature = "python")]

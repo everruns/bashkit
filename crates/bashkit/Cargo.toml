@@ -144,6 +144,7 @@ monty-types = { package = "bashkit-monty-types", path = "../bashkit-monty-types"
 # Real CPython 3.14 as a WASI guest, precompiled to Pulley (cpython feature).
 # See knowledge/runtimes/cpython-wasm.md.
 bashkit-cpython-wasm = { path = "../bashkit-cpython-wasm", version = "0.22.0", optional = true }
+bashkit-git-wasm = { path = "../bashkit-git-wasm", version = "0.22.0", optional = true }
 wasmtime = { workspace = true, optional = true, features = ["pooling-allocator"] }
 
 # Embedded TypeScript interpreter (optional)
@@ -276,6 +277,13 @@ cpython = ["dep:bashkit-cpython-wasm", "dep:wasmtime"]
 # load in a process copies the module (call bashkit::warm_up() at startup).
 # Usage: cargo build --features cpython-native
 cpython-native = ["cpython", "bashkit-cpython-wasm/native"]
+# `git` runs upstream git compiled to WASI in a WebAssembly sandbox, instead of
+# the built-in simulated git. Configured with BashBuilder::git(GitConfig).
+# Usage: cargo build --features git-wasi
+git-wasi = ["git", "dep:bashkit-git-wasm", "dep:wasmtime"]
+# Opt-in: git compiled to native machine code at build time instead of Pulley
+# bytecode. Faster; needs executable memory at run time.
+git-wasi-native = ["git-wasi", "bashkit-git-wasm/native"]
 # Enable ts/node/deno/bun builtins via embedded ZapCode TypeScript interpreter
 # Usage: cargo build --features typescript
 typescript = ["dep:oxc_parser", "dep:oxc_ast", "dep:oxc_allocator", "dep:oxc_span", "dep:postcard", "dep:indexmap", "indexmap/std", "indexmap/serde", "serde/rc"]
@@ -381,6 +389,11 @@ required-features = ["sqlite"]
 name = "python"
 harness = false
 required-features = ["python", "cpython"]
+
+[[bench]]
+name = "git"
+harness = false
+required-features = ["git-wasi"]
 
 [[example]]
 name = "terminal_vi"

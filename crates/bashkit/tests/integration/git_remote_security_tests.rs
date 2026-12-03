@@ -3,7 +3,8 @@
 //! Tests for git remote-related threats documented in knowledge/security/threat-model.md
 //! Section 8: Git Security (TM-GIT-010 through TM-GIT-013)
 
-#![cfg(feature = "git")]
+// These cover the simulated git; with `git-wasi`, `git` is real git (git_wasi_tests).
+#![cfg(all(feature = "git", not(feature = "git-wasi")))]
 
 use bashkit::{Bash, GitConfig};
 

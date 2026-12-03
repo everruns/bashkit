@@ -92,8 +92,10 @@ silently failed.
      `target/package/` before the size check; measuring the old publish output
      path stopped 0.19.0 before any Rust crate upload. Regression coverage
      exercises both sides of the 10 MiB boundary without registry credentials.
-   - Verify all six exact release packages together with the pinned Cargo:
-     `cargo publish --dry-run -p bashkit-cpython-wasm -p bashkit-monty-types -p bashkit-monty -p bashkit -p bashkit-cli -p bashkit-scripted-tool`
+     `bashkit-git-wasm` (git for the `git-wasi` feature, ~1.1 MiB) goes through
+     the same dry-run, size gate and publish-before-`bashkit` order.
+   - Verify all seven exact release packages together with the pinned Cargo:
+     `cargo publish --dry-run -p bashkit-cpython-wasm -p bashkit-git-wasm -p bashkit-monty-types -p bashkit-monty -p bashkit -p bashkit-cli -p bashkit-scripted-tool`
      (`--allow-dirty` during preparation). Cargo stages selected workspace
      packages in a temporary registry and builds the packaged dependency graph,
      including new internal crates that do not exist on crates.io yet. A lone
@@ -121,8 +123,8 @@ silently failed.
    `publish-wasm.yml`, `cli-binaries.yml`, and `c-api-binaries.yml` to
    completion, run the
    post-release verification commands, and only declare "shipped" when all
-   published artifacts (all six crates on crates.io: `bashkit-cpython-wasm`,
-   `bashkit-monty-types`, `bashkit-monty`, `bashkit`, `bashkit-scripted-tool`,
+   published artifacts (all seven crates on crates.io: `bashkit-cpython-wasm`,
+   `bashkit-git-wasm`, `bashkit-monty-types`, `bashkit-monty`, `bashkit`, `bashkit-scripted-tool`,
    `bashkit-cli`; `bashkit`
    on PyPI, both npm packages, Homebrew, and the C ABI archives) report the new
    version. If one fails, open a hotfix PR rather than leaving the release
@@ -160,8 +162,8 @@ trust this repository, the publishing workflow filename, and the `release`
 environment. The workflow is [`publish.yml`](../../.github/workflows/publish.yml).
 The GitHub `release` environment must allow only the `main` branch and `v*`
 tags, preserving the existing main-based recovery path. The validated immutable
-release source and dependency order remain mandatory. Check all six crates:
-`bashkit-cpython-wasm`, `bashkit-monty-types`, `bashkit-monty`, `bashkit`,
+release source and dependency order remain mandatory. Check all seven crates:
+`bashkit-cpython-wasm`, `bashkit-git-wasm`, `bashkit-monty-types`, `bashkit-monty`, `bashkit`,
 `bashkit-cli`, and `bashkit-scripted-tool`.
 
 A new crate needs its first version published by an owner with a suitably scoped
@@ -217,7 +219,7 @@ a Windows runner.
 Confirm each target (workflow → check):
 
 - GitHub Release (`release.yml`): `gh release view vX.Y.Z`
-- crates.io (`publish.yml`): `cargo search` for `bashkit-cpython-wasm`, `bashkit-monty-types`, `bashkit-monty`, `bashkit`, `bashkit-scripted-tool`, `bashkit-cli`
+- crates.io (`publish.yml`): `cargo search` for `bashkit-cpython-wasm`, `bashkit-git-wasm`, `bashkit-monty-types`, `bashkit-monty`, `bashkit`, `bashkit-scripted-tool`, `bashkit-cli`
 - PyPI (`publish-python.yml`): `pip index versions bashkit`
 - npm Node (`publish-js.yml`): `npm view @everruns/bashkit version`;
   `npm dist-tags ls @everruns/bashkit` ("latest" points at it)
@@ -264,6 +266,7 @@ Use the latest entries in `CHANGELOG.md` as the template. Rules:
 ## Package Names and Registries
 
 - `bashkit-cpython-wasm` on crates.io (embedded CPython for the `cpython` feature; published first)
+- `bashkit-git-wasm` on crates.io (embedded git for the `git-wasi` feature, GPL-2.0-only; published before `bashkit`)
 - `bashkit` on crates.io (core library)
 - `bashkit-scripted-tool` on crates.io (`ScriptedTool` / `ToolDef` / `ToolRegistry`)
 - `bashkit-cli` on crates.io (CLI tool)
@@ -458,7 +461,7 @@ from `main`; build checkout remains pinned to the tag.
 ## Post-Release Verification
 
 ```bash
-for c in bashkit-cpython-wasm bashkit-monty-types bashkit-monty bashkit bashkit-cli bashkit-scripted-tool; do cargo search "$c" --limit 1; done
+for c in bashkit-cpython-wasm bashkit-git-wasm bashkit-monty-types bashkit-monty bashkit bashkit-cli bashkit-scripted-tool; do cargo search "$c" --limit 1; done
 npm view @everruns/bashkit version; npm dist-tags ls @everruns/bashkit
 npm view @everruns/bashkit-wasm version; npm dist-tags ls @everruns/bashkit-wasm
 pip index versions bashkit

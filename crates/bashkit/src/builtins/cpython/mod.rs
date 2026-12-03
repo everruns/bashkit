@@ -26,7 +26,7 @@
 //!   surfaces as `MemoryError` inside Python, not as a host error.
 
 mod http;
-mod wasi;
+use super::wasi_host as wasi;
 
 pub(crate) use http::check_request_invariants as check_http_request_invariants;
 
@@ -321,11 +321,11 @@ impl Builtin for CPython {
                 stdlib_path: bashkit_cpython_wasm::STDLIB_ZIP_PATH,
                 stdlib: bashkit_cpython_wasm::STDLIB_ZIP,
                 deadline,
-                http: http::HttpState::new(
+                ext: Box::new(http::HttpState::new(
                     #[cfg(feature = "http_client")]
                     ctx.http_client.cloned(),
                     self.limits.max_http_requests,
-                ),
+                )),
             },
         );
 
@@ -379,8 +379,9 @@ impl Builtin for CPython {
         // real process exits or is killed.
         store.data_mut().flush_all().await;
         let state = store.into_data();
+        let output = std::mem::take(&mut *state.output.lock().unwrap_or_else(|e| e.into_inner()));
 
-        let mut stderr = state.output.stderr;
+        let mut stderr = output.stderr;
         let exit_code = match outcome {
             Ok(Ok(code)) => code,
             Ok(Err(e)) => {
@@ -405,7 +406,7 @@ impl Builtin for CPython {
             exit_code
         };
 
-        if state.output.truncated {
+        if output.truncated {
             stderr.extend_from_slice(
                 format!(
                     "python3: output truncated at {} bytes\n",
@@ -414,9 +415,9 @@ impl Builtin for CPython {
                 .as_bytes(),
             );
         }
-        let mut result = ExecResult::with_code(state.output.stdout, exit_code);
+        let mut result = ExecResult::with_code(output.stdout, exit_code);
         result.stderr = stderr.into();
-        if state.output.truncated {
+        if output.truncated {
             result.stdout_truncated = true;
             result.stderr_truncated = true;
         }

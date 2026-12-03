@@ -25,7 +25,7 @@ Awesomely fast virtual sandbox with bash and file system. Written in Rust.
 - **Scripted tool orchestration** - Compose ToolDef+callback pairs into multi-tool bash scripts ([`bashkit-scripted-tool`](crates/bashkit-scripted-tool) crate)
 - **Async-first** - Built on tokio
 - **Language bindings** - Python (PyO3) and JavaScript/TypeScript (NAPI-RS) for Node.js, Bun, and Deno
-- **Experimental: Git support** - Virtual git operations on the virtual filesystem (`git` feature)
+- **Experimental: Git support** - Virtual git operations on the virtual filesystem (`git` feature), or upstream git in a WebAssembly sandbox (`git-wasi` feature)
 - **Experimental: Python support** - Embedded Python interpreter via [Monty](https://github.com/pydantic/monty) (`python` feature), or real CPython 3.14 in a WebAssembly sandbox (`cpython` feature)
 - **Experimental: TypeScript support** - Embedded TypeScript interpreter via [ZapCode](https://github.com/TheUncharted/zapcode) (`typescript` feature)
 - **Experimental: script execution plans** - Opt-in compilation of scalar arithmetic and control flow, with interpreter fallback (`experimental_execution_plan` feature; [details](crates/bashkit/docs/compatibility.md#experimental-execution-plans))
@@ -42,6 +42,7 @@ Optional features:
 
 ```bash
 cargo add bashkit --features git              # Virtual git operations
+cargo add bashkit --features git-wasi         # Upstream git (WebAssembly sandbox)
 cargo add bashkit --features python           # Embedded Python interpreter
 cargo add bashkit --features cpython          # Real CPython 3.14 (WebAssembly sandbox)
 cargo add bashkit --features typescript       # Embedded TypeScript interpreter
@@ -181,7 +182,7 @@ The full-feature inventory lists 230 registered command names, including aliases
 | Data formats | `csv`, `json`, `yaml`, `tomlq`, `template`, `envsubst` |
 | Network | `curl`, `wget` (requires allowlist), `http` |
 | DevOps | `assert`, `dotenv`, `glob`, `log`, `retry`, `semver`, `verify`, `parallel`, `patch` |
-| Experimental | `python`, `python3` (requires `python` or `cpython` feature), `ts`, `typescript`, `node`, `deno`, `bun` (requires `typescript` feature), `git` (requires `git` feature), `ssh`, `scp`, `sftp` (requires `ssh` feature), `sqlite`, `sqlite3` (requires `sqlite` feature) |
+| Experimental | `python`, `python3` (requires `python` or `cpython` feature), `ts`, `typescript`, `node`, `deno`, `bun` (requires `typescript` feature), `git` (requires `git` or `git-wasi` feature), `ssh`, `scp`, `sftp` (requires `ssh` feature), `sqlite`, `sqlite3` (requires `sqlite` feature) |
 
 ## Shell Features
 
@@ -359,6 +360,11 @@ let mut bash = Bash::builder()
 ```
 
 See [knowledge/integrations/git-support.md](knowledge/integrations/git-support.md) for the full specification.
+
+For real git, enable `git-wasi` instead: the same `.git(GitConfig)` then runs upstream
+git 2.55 compiled to WebAssembly, with git's own output, child processes (merge, rebase,
+stash, local clone/fetch/push) and allowlisted HTTPS remotes. See [docs/git.md](docs/git.md)
+and [knowledge/runtimes/git-wasm.md](knowledge/runtimes/git-wasm.md).
 
 ## Experimental: Python Support
 

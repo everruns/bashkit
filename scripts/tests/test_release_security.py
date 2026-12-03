@@ -222,15 +222,20 @@ if sys.argv[1] == 'diff':
                 if expected:
                     self.assertIn(f'tag={expected}', output.read_text())
 
-    def test_cpython_size_gate_checks_a_packaged_archive(self):
-        step = next(s for s in jobs('publish.yml')['publish-bashkit-cpython-wasm']['steps']
-                    if s.get('name') == 'Verify bashkit-cpython-wasm package without credentials')
+    def test_wasm_crate_size_gates_check_a_packaged_archive(self):
+        for crate in ('bashkit-cpython-wasm', 'bashkit-git-wasm'):
+            with self.subTest(crate=crate):
+                self.check_size_gate(crate)
+
+    def check_size_gate(self, crate):
+        step = next(s for s in jobs('publish.yml')[f'publish-{crate}']['steps']
+                    if s.get('name') == f'Verify {crate} package without credentials')
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             cargo = root / 'cargo'
             # Cargo 1.95 publish dry-runs leave their archive in tmp-crate;
             # only `cargo package` finalizes the target/package archive.
-            cargo.write_text("#!/usr/bin/env python3\nimport os,sys\nfrom pathlib import Path\nassert 'CARGO_REGISTRY_TOKEN' not in os.environ\nif sys.argv[1] == 'package':\n    assert '--no-verify' not in sys.argv\n    path=Path(os.environ['CARGO_TARGET_DIR']) / 'package/bashkit-cpython-wasm-1.2.3.crate'\nelse:\n    assert sys.argv[1] == 'publish' and '--dry-run' in sys.argv\n    path=Path(os.environ['CARGO_TARGET_DIR']) / 'package/tmp-crate/bashkit-cpython-wasm-1.2.3.crate'\npath.parent.mkdir(parents=True,exist_ok=True)\nwith path.open('wb') as archive:\n    archive.truncate(int(os.environ['ARCHIVE_SIZE']))\n")
+            cargo.write_text("#!/usr/bin/env python3\nimport os,sys\nfrom pathlib import Path\nassert 'CARGO_REGISTRY_TOKEN' not in os.environ\nif sys.argv[1] == 'package':\n    assert '--no-verify' not in sys.argv\n    path=Path(os.environ['CARGO_TARGET_DIR']) / 'package/CRATE-1.2.3.crate'\nelse:\n    assert sys.argv[1] == 'publish' and '--dry-run' in sys.argv\n    path=Path(os.environ['CARGO_TARGET_DIR']) / 'package/tmp-crate/CRATE-1.2.3.crate'\npath.parent.mkdir(parents=True,exist_ok=True)\nwith path.open('wb') as archive:\n    archive.truncate(int(os.environ['ARCHIVE_SIZE']))\n".replace('CRATE', crate))
             cargo.chmod(0o755)
             (root / 'Cargo.toml').write_text('version = "1.2.3"\n')
             env = dict(os.environ, PATH=f'{root}:{os.environ["PATH"]}')

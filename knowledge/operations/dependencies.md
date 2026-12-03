@@ -439,12 +439,21 @@ worth keeping so the question does not get re-litigated from scratch.
   of `Quotable`), but they are imported by *generated* coreutils-port files, so
   removal means carrying rewrite rules in the porter. Low return.
 
-## Build-only dependencies of `bashkit-cpython-wasm`
+## Build-only dependencies of `bashkit-cpython-wasm` and `bashkit-git-wasm`
 
 - `lzma-rs` (pure Rust, MIT) decodes the xz-compressed CPython snapshot in
   `build.rs`. Never linked into a binary. xz keeps the crate under the
   crates.io 10 MiB cap with more modules preloaded (see
   [CPython WebAssembly Runtime](../runtimes/cpython-wasm.md)).
+  `bashkit-git-wasm` decodes its git module the same way
+  ([Git WebAssembly Runtime](../runtimes/git-wasm.md)).
+
+## GPL-2.0-only in `bashkit-git-wasm`
+
+`deny.toml` allows `GPL-2.0-only` for this one crate: it embeds upstream git
+as a WebAssembly module behind the optional `git-wasi` feature. No other crate
+may carry it. Whether bashkit ships git this way is a maintainer decision,
+recorded in [Git WebAssembly Runtime](../runtimes/git-wasm.md).
 
 ## Vendored crates
 

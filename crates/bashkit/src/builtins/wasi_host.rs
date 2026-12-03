@@ -1,11 +1,13 @@
-//! WASI preview1 host for the embedded CPython guest, backed by bashkit's VFS.
+//! WASI preview1 host for embedded guests (CPython, git), backed by bashkit's VFS.
 //!
 //! Decisions:
 //! - Only `wasi_snapshot_preview1` is implemented, and only against bashkit
 //!   state: the VFS, the captured stdin bytes, in-memory stdout/stderr, a
 //!   host RNG and host clocks. No host filesystem, socket or process API is
 //!   reachable; socket calls return `ENOTSUP`.
-//! - One preopen, `/`, at fd 3 (the snapshot cached that exact table).
+//! - Pipes exist only between guests of one command (git's child processes):
+//!   bounded in-memory buffers, created by the guest's `bashkit_proc` imports.
+//! - One preopen, `/`, at fd 3 (the CPython snapshot cached that exact table).
 //! - Files are opened as whole in-memory buffers and written back to the VFS on
 //!   close/sync/exit. Buffers are capped by the VFS `max_file_size` and the
 //!   per-call open-file budget. Writes validate all iovecs before copying
@@ -16,11 +18,13 @@
 //!   VFS root (which is itself the whole sandbox).
 
 use crate::time_compat::{SystemTime, UNIX_EPOCH};
+use std::any::Any;
 use std::borrow::Cow;
+use std::collections::VecDeque;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use wasmtime::{Caller, Extern, Linker, Memory, StoreLimits};
@@ -35,25 +39,29 @@ pub(crate) type Errno = u16;
 pub(crate) const SUCCESS: Errno = 0;
 const E2BIG: Errno = 1;
 const EACCES: Errno = 2;
-const EBADF: Errno = 8;
+pub(crate) const EAGAIN: Errno = 6;
+pub(crate) const EBADF: Errno = 8;
+pub(crate) const ECHILD: Errno = 12;
 const EEXIST: Errno = 20;
-const EFAULT: Errno = 21;
+pub(crate) const EFAULT: Errno = 21;
 const EFBIG: Errno = 22;
 const EILSEQ: Errno = 25;
-const EINVAL: Errno = 28;
+pub(crate) const EINVAL: Errno = 28;
 const EIO: Errno = 29;
 const EISDIR: Errno = 31;
-const EMFILE: Errno = 33;
+pub(crate) const EMFILE: Errno = 33;
 const ENAMETOOLONG: Errno = 37;
-const ENOENT: Errno = 44;
+pub(crate) const ENOENT: Errno = 44;
 const ENOSPC: Errno = 51;
 const ENOTDIR: Errno = 54;
 const ENOTEMPTY: Errno = 55;
 const ENOTSUP: Errno = 58;
+const EPIPE: Errno = 64;
 const EROFS: Errno = 69;
 const ESPIPE: Errno = 70;
 
 const FILETYPE_UNKNOWN: u8 = 0;
+const FILETYPE_CHARACTER_DEVICE: u8 = 2;
 const FILETYPE_DIRECTORY: u8 = 3;
 const FILETYPE_REGULAR_FILE: u8 = 4;
 const FILETYPE_SYMBOLIC_LINK: u8 = 7;
@@ -83,8 +91,12 @@ const EVENTTYPE_FD_READ: u8 = 1;
 const EVENTTYPE_FD_WRITE: u8 = 2;
 const SUBCLOCKFLAGS_ABSTIME: u16 = 1;
 
-const PREOPEN_FD: u32 = 3;
+pub(crate) const PREOPEN_FD: u32 = 3;
 const MAX_FDS: usize = 1024;
+/// Bytes a pipe holds before writers wait, as on Linux.
+const PIPE_CAPACITY: usize = 64 * 1024;
+/// Reads nothing, discards writes; git opens it for children without stdio.
+const DEV_NULL: &str = "/dev/null";
 const MAX_PATH_LEN: usize = 4096;
 /// Longest single `poll_oneoff` sleep; longer sleeps are cut into slices so
 /// the call deadline is re-checked.
@@ -92,7 +104,7 @@ const MAX_SLEEP_SLICE: Duration = Duration::from_millis(250);
 
 // --- guest state -------------------------------------------------------------
 
-/// Captured guest output with a shared byte cap.
+/// Captured guest output with a shared byte cap; shared with child guests.
 #[derive(Default)]
 pub(crate) struct Output {
     pub(crate) stdout: Vec<u8>,
@@ -102,14 +114,14 @@ pub(crate) struct Output {
 }
 
 impl Output {
-    fn write(&mut self, fd: u32, data: &[u8]) {
+    pub(crate) fn write(&mut self, to_stdout: bool, data: &[u8]) {
         let used = self.stdout.len() + self.stderr.len();
         let room = self.cap.saturating_sub(used);
         let take = data.len().min(room);
         if take < data.len() {
             self.truncated = true;
         }
-        let target = if fd == 1 {
+        let target = if to_stdout {
             &mut self.stdout
         } else {
             &mut self.stderr
@@ -118,7 +130,152 @@ impl Output {
     }
 }
 
-struct OpenFile {
+/// Captured stdin, shared with child guests that inherit it.
+#[derive(Default)]
+pub(crate) struct Input {
+    data: Vec<u8>,
+    pos: usize,
+}
+
+impl Input {
+    pub(crate) fn with_data(data: Vec<u8>) -> Self {
+        Self { data, pos: 0 }
+    }
+}
+
+pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A bounded byte pipe between guests of one command.
+pub(crate) struct Pipe {
+    state: Mutex<PipeState>,
+    changed: tokio::sync::Notify,
+}
+
+struct PipeState {
+    buf: VecDeque<u8>,
+    readers: usize,
+    writers: usize,
+}
+
+/// One end of a [`Pipe`]; the last writer dropped means end of file.
+pub(crate) struct PipeEnd {
+    pipe: Arc<Pipe>,
+    write: bool,
+}
+
+impl PipeEnd {
+    pub(crate) fn pair() -> (PipeEnd, PipeEnd) {
+        let pipe = Arc::new(Pipe {
+            state: Mutex::new(PipeState {
+                buf: VecDeque::new(),
+                readers: 0,
+                writers: 0,
+            }),
+            changed: tokio::sync::Notify::new(),
+        });
+        (Self::new(pipe.clone(), false), Self::new(pipe, true))
+    }
+
+    pub(crate) fn pipe(&self) -> &Arc<Pipe> {
+        &self.pipe
+    }
+
+    fn new(pipe: Arc<Pipe>, write: bool) -> Self {
+        {
+            let mut s = lock(&pipe.state);
+            if write {
+                s.writers += 1;
+            } else {
+                s.readers += 1;
+            }
+        }
+        Self { pipe, write }
+    }
+}
+
+impl Clone for PipeEnd {
+    fn clone(&self) -> Self {
+        Self::new(self.pipe.clone(), self.write)
+    }
+}
+
+impl Drop for PipeEnd {
+    fn drop(&mut self) {
+        {
+            let mut s = lock(&self.pipe.state);
+            if self.write {
+                s.writers -= 1;
+            } else {
+                s.readers -= 1;
+            }
+        }
+        self.pipe.changed.notify_waiters();
+    }
+}
+
+impl Pipe {
+    /// Up to `max` bytes; empty at end of file.
+    pub(crate) async fn read(&self, max: usize) -> Vec<u8> {
+        loop {
+            let notified = self.changed.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            {
+                let mut s = lock(&self.state);
+                if !s.buf.is_empty() || max == 0 {
+                    let n = max.min(s.buf.len());
+                    let out: Vec<u8> = s.buf.drain(..n).collect();
+                    drop(s);
+                    self.changed.notify_waiters();
+                    return out;
+                }
+                if s.writers == 0 {
+                    return Vec::new();
+                }
+            }
+            notified.await;
+        }
+    }
+
+    /// Write what fits, waiting while the pipe is full.
+    pub(crate) async fn write(&self, data: &[u8]) -> Result<usize, Errno> {
+        loop {
+            let notified = self.changed.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            {
+                let mut s = lock(&self.state);
+                if s.readers == 0 {
+                    return Err(EPIPE);
+                }
+                let room = PIPE_CAPACITY - s.buf.len();
+                if room > 0 || data.is_empty() {
+                    let n = room.min(data.len());
+                    s.buf.extend(&data[..n]);
+                    drop(s);
+                    self.changed.notify_waiters();
+                    return Ok(n);
+                }
+            }
+            notified.await;
+        }
+    }
+
+    fn ready(&self, write: bool) -> (bool, u64) {
+        let s = lock(&self.state);
+        if write {
+            let room = PIPE_CAPACITY - s.buf.len();
+            (room > 0 || s.readers == 0, room as u64)
+        } else {
+            (!s.buf.is_empty() || s.writers == 0, s.buf.len() as u64)
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct OpenFile {
     path: PathBuf,
     data: Cow<'static, [u8]>,
     pos: u64,
@@ -129,19 +286,26 @@ struct OpenFile {
     modified: SystemTime,
 }
 
-struct OpenDir {
+#[derive(Clone)]
+pub(crate) struct OpenDir {
     path: PathBuf,
     /// (name, filetype, inode); computed on first `fd_readdir`.
     entries: Option<Vec<(String, u8, u64)>>,
 }
 
-enum Fd {
+/// An open file description. Stdio variants refer to the state's shared
+/// stdin and output, so a child guest that inherits them writes where its
+/// parent does.
+#[derive(Clone)]
+pub(crate) enum Fd {
     Stdin,
     Stdout,
     Stderr,
     Root,
     File(Box<OpenFile>),
     Dir(OpenDir),
+    Null,
+    Pipe(PipeEnd),
 }
 
 /// Per-call configuration handed to [`GuestState::new`].
@@ -151,20 +315,21 @@ pub(crate) struct GuestConfig {
     pub(crate) stdin: Vec<u8>,
     pub(crate) output_cap: usize,
     pub(crate) max_memory: usize,
+    /// Read-only file overlay (CPython's stdlib zip); `""` for none.
     pub(crate) stdlib_path: &'static str,
     pub(crate) stdlib: &'static [u8],
     pub(crate) deadline: crate::time_compat::Instant,
-    pub(crate) http: super::http::HttpState,
+    /// Guest-specific host state (CPython's HTTP bridge, git's processes).
+    pub(crate) ext: Box<dyn Any + Send + Sync>,
 }
 
-/// Everything one `python3` call's wasm instance can reach.
+/// Everything one guest instance can reach.
 pub(crate) struct GuestState {
-    fs: Arc<dyn FileSystem>,
+    pub(crate) fs: Arc<dyn FileSystem>,
     args: Vec<Vec<u8>>,
     env: Vec<Vec<u8>>,
-    stdin: Vec<u8>,
-    stdin_pos: usize,
-    pub(crate) output: Output,
+    pub(crate) stdin: Arc<Mutex<Input>>,
+    pub(crate) output: Arc<Mutex<Output>>,
     fds: Vec<Option<Fd>>,
     pub(crate) limits: StoreLimits,
     stdlib_path: &'static Path,
@@ -178,8 +343,7 @@ pub(crate) struct GuestState {
     max_file_size: usize,
     /// Errno of the first failed write-back at exit, if any.
     pub(crate) flush_error: Option<Errno>,
-    /// HTTP bridge state (`bashkit.http_request`).
-    pub(crate) http: super::http::HttpState,
+    pub(crate) ext: Box<dyn Any + Send + Sync>,
 }
 
 /// Exit requested through `proc_exit`.
@@ -218,12 +382,14 @@ impl GuestState {
             fs,
             args,
             env,
-            stdin: config.stdin,
-            stdin_pos: 0,
-            output: Output {
+            stdin: Arc::new(Mutex::new(Input {
+                data: config.stdin,
+                pos: 0,
+            })),
+            output: Arc::new(Mutex::new(Output {
                 cap: config.output_cap,
                 ..Output::default()
-            },
+            })),
             fds: vec![
                 Some(Fd::Stdin),
                 Some(Fd::Stdout),
@@ -241,8 +407,106 @@ impl GuestState {
             buffer_cap: config.max_memory,
             max_file_size,
             flush_error: None,
-            http: config.http,
+            ext: config.ext,
         }
+    }
+
+    /// The guest-specific state installed by the builtin.
+    pub(crate) fn ext<T: 'static>(&self) -> &T {
+        self.ext.downcast_ref().expect("guest extension type")
+    }
+
+    pub(crate) fn ext_mut<T: 'static>(&mut self) -> &mut T {
+        self.ext.downcast_mut().expect("guest extension type")
+    }
+
+    /// A new description for `fd`, as `dup` makes. Files get their own copy.
+    pub(crate) fn dup_fd(&self, fd: u32) -> Result<Fd, Errno> {
+        self.fd(fd).cloned()
+    }
+
+    /// Put `entry` at `fd`, closing what was there.
+    pub(crate) fn set_fd(&mut self, fd: u32, entry: Option<Fd>) -> Result<(), Errno> {
+        let idx = fd as usize;
+        if idx >= MAX_FDS || fd == PREOPEN_FD {
+            return Err(EBADF);
+        }
+        if self.fds.len() <= idx {
+            self.fds.resize_with(idx + 1, || None);
+        }
+        self.fds[idx] = entry;
+        Ok(())
+    }
+
+    pub(crate) fn add_fd(&mut self, entry: Fd) -> Result<u32, Errno> {
+        self.alloc_fd(entry)
+    }
+
+    /// Wire this guest's stdio to its parent's: same captured streams, and
+    /// fds 0-2 replaced by `stdio`.
+    pub(crate) fn inherit_stdio(
+        &mut self,
+        stdin: Arc<Mutex<Input>>,
+        output: Arc<Mutex<Output>>,
+        stdio: [Option<Fd>; 3],
+    ) {
+        self.stdin = stdin;
+        self.output = output;
+        for (i, entry) in stdio.into_iter().enumerate() {
+            self.fds[i] = entry;
+        }
+    }
+
+    /// The state of a copy of this guest made for one function call (fork):
+    /// the same fds, with open files as read-only snapshots so only this
+    /// guest ever writes them back.
+    pub(crate) fn fork(&self, ext: Box<dyn Any + Send + Sync>) -> Self {
+        let mut buffered = 0;
+        let fds = self
+            .fds
+            .iter()
+            .map(|slot| {
+                slot.clone().map(|fd| match fd {
+                    Fd::File(mut f) => {
+                        f.write = false;
+                        f.dirty = false;
+                        buffered += f.data.len();
+                        Fd::File(f)
+                    }
+                    other => other,
+                })
+            })
+            .collect();
+        Self {
+            fs: self.fs.clone(),
+            args: self.args.clone(),
+            env: self.env.clone(),
+            stdin: self.stdin.clone(),
+            output: self.output.clone(),
+            fds,
+            limits: wasmtime::StoreLimitsBuilder::new()
+                .memory_size(self.buffer_cap)
+                .instances(1)
+                .tables(4)
+                .memories(1)
+                .build(),
+            stdlib_path: self.stdlib_path,
+            stdlib: self.stdlib,
+            started: self.started,
+            deadline: self.deadline,
+            buffered,
+            buffer_cap: self.buffer_cap,
+            max_file_size: self.max_file_size,
+            flush_error: None,
+            ext,
+        }
+    }
+
+    fn pipe(&self, fd: u32) -> Result<Option<(Arc<Pipe>, bool)>, Errno> {
+        Ok(match self.fd(fd)? {
+            Fd::Pipe(end) => Some((end.pipe.clone(), end.write)),
+            _ => None,
+        })
     }
 
     /// Time left before the call deadline.
@@ -531,6 +795,28 @@ fn total_len(iovs: &[(i32, u32)]) -> usize {
     iovs.iter().map(|&(_, l)| l as usize).sum()
 }
 
+/// Copy at most `max` bytes out of an iovec array.
+fn gather(
+    caller: &mut Caller<'_, GuestState>,
+    iovs: i32,
+    count: i32,
+    max: usize,
+) -> Result<Vec<u8>, Errno> {
+    let iovs = read_iovs(caller, iovs, count)?;
+    let mem = memory(caller)?;
+    let data = mem.data(&*caller);
+    let mut out = Vec::new();
+    for (ptr, len) in iovs {
+        let r = range(ptr, len, data.len())?;
+        let take = r.len().min(max - out.len());
+        out.extend_from_slice(&data[r.start..r.start + take]);
+        if out.len() == max {
+            break;
+        }
+    }
+    Ok(out)
+}
+
 fn ret(r: Result<(), Errno>) -> i32 {
     i32::from(match r {
         Ok(()) => SUCCESS,
@@ -562,6 +848,14 @@ fn encode_filestat(s: &Stat) -> [u8; 64] {
 
 /// `follow` = stat semantics; otherwise lstat (a final symlink reports itself).
 async fn stat_path(state: &GuestState, path: &Path, follow: bool) -> Result<Stat, Errno> {
+    if path == Path::new(DEV_NULL) {
+        return Ok(Stat {
+            filetype: FILETYPE_CHARACTER_DEVICE,
+            size: 0,
+            mtime: 0,
+            ino: inode(path),
+        });
+    }
     if state.is_stdlib(path) {
         return Ok(Stat {
             filetype: FILETYPE_REGULAR_FILE,
@@ -767,6 +1061,13 @@ pub(crate) fn add_to_linker(linker: &mut Linker<GuestState>) -> wasmtime::Result
                     // Pipes, not ttys: `isatty()` is false, like stdio in a bash pipeline.
                     Fd::Stdin => (FILETYPE_UNKNOWN, 0u16, RIGHTS_FD_READ),
                     Fd::Stdout | Fd::Stderr => (FILETYPE_UNKNOWN, 0, RIGHTS_FD_WRITE),
+                    Fd::Pipe(end) if end.write => (FILETYPE_UNKNOWN, 0, RIGHTS_FD_WRITE),
+                    Fd::Pipe(_) => (FILETYPE_UNKNOWN, 0, RIGHTS_FD_READ),
+                    Fd::Null => (
+                        FILETYPE_CHARACTER_DEVICE,
+                        0,
+                        RIGHTS_FD_READ | RIGHTS_FD_WRITE,
+                    ),
                     Fd::Root | Fd::Dir(_) => (FILETYPE_DIRECTORY, 0, RIGHTS_ALL),
                     Fd::File(f) => (
                         FILETYPE_REGULAR_FILE,
@@ -822,7 +1123,13 @@ pub(crate) fn add_to_linker(linker: &mut Linker<GuestState>) -> wasmtime::Result
                             let path = d.path.clone();
                             stat_path(c.data(), &path, true).await?
                         }
-                        Fd::Stdin | Fd::Stdout | Fd::Stderr => Stat {
+                        Fd::Null => Stat {
+                            filetype: FILETYPE_CHARACTER_DEVICE,
+                            size: 0,
+                            mtime: 0,
+                            ino: inode(Path::new(DEV_NULL)),
+                        },
+                        Fd::Stdin | Fd::Stdout | Fd::Stderr | Fd::Pipe(_) => Stat {
                             filetype: FILETYPE_UNKNOWN,
                             size: 0,
                             mtime: 0,
@@ -880,12 +1187,26 @@ pub(crate) fn add_to_linker(linker: &mut Linker<GuestState>) -> wasmtime::Result
     )?;
 
     // fd: data
-    linker.func_wrap(
+    linker.func_wrap_async(
         MODULE,
         "fd_read",
-        |mut c: Caller<'_, GuestState>, fd: i32, iovs: i32, n: i32, nread: i32| {
-            ret(fd_read(&mut c, fd as u32, iovs, n, None)
-                .and_then(|k| write_u32(&mut c, nread, k as u32)))
+        |mut c: Caller<'_, GuestState>, (fd, iovs, n, nread): (i32, i32, i32, i32)| {
+            Box::new(async move {
+                let r = async {
+                    let k = match c.data().pipe(fd as u32)? {
+                        Some((_, true)) => return Err(EBADF),
+                        Some((pipe, false)) => {
+                            let iovs = read_iovs(&mut c, iovs, n)?;
+                            let data = pipe.read(total_len(&iovs)).await;
+                            scatter(&mut c, &iovs, &data)?
+                        }
+                        None => fd_read(&mut c, fd as u32, iovs, n, None)?,
+                    };
+                    write_u32(&mut c, nread, k as u32)
+                }
+                .await;
+                ret(r)
+            })
         },
     )?;
     linker.func_wrap(
@@ -899,12 +1220,38 @@ pub(crate) fn add_to_linker(linker: &mut Linker<GuestState>) -> wasmtime::Result
             ret(r)
         },
     )?;
-    linker.func_wrap(
+    linker.func_wrap_async(
         MODULE,
         "fd_write",
-        |mut c: Caller<'_, GuestState>, fd: i32, iovs: i32, n: i32, nwritten: i32| {
-            ret(fd_write(&mut c, fd as u32, iovs, n, None)
-                .and_then(|k| write_u32(&mut c, nwritten, k as u32)))
+        |mut c: Caller<'_, GuestState>, (fd, iovs, n, nwritten): (i32, i32, i32, i32)| {
+            Box::new(async move {
+                let r = async {
+                    let k = match c.data().pipe(fd as u32)? {
+                        Some((_, false)) => return Err(EBADF),
+                        Some((pipe, true)) => {
+                            let data = gather(&mut c, iovs, n, PIPE_CAPACITY)?;
+                            pipe.write(&data).await?
+                        }
+                        None => fd_write(&mut c, fd as u32, iovs, n, None)?,
+                    };
+                    write_u32(&mut c, nwritten, k as u32)
+                }
+                .await;
+                ret(r)
+            })
+        },
+    )?;
+    linker.func_wrap(
+        MODULE,
+        "fd_renumber",
+        |mut c: Caller<'_, GuestState>, from: i32, to: i32| {
+            let r = (|| {
+                let state = c.data_mut();
+                let entry = state.dup_fd(from as u32)?;
+                state.set_fd(to as u32, Some(entry))?;
+                state.set_fd(from as u32, None)
+            })();
+            ret(r)
         },
     )?;
     linker.func_wrap(
@@ -925,7 +1272,9 @@ pub(crate) fn add_to_linker(linker: &mut Linker<GuestState>) -> wasmtime::Result
             let r = (|| {
                 let file = match c.data_mut().fd_mut(fd as u32)? {
                     Fd::File(f) => f,
-                    Fd::Stdin | Fd::Stdout | Fd::Stderr => return Err(ESPIPE),
+                    Fd::Stdin | Fd::Stdout | Fd::Stderr | Fd::Pipe(_) | Fd::Null => {
+                        return Err(ESPIPE);
+                    }
                     _ => return Err(EBADF),
                 };
                 let base: i128 = match whence {
@@ -954,7 +1303,7 @@ pub(crate) fn add_to_linker(linker: &mut Linker<GuestState>) -> wasmtime::Result
                     let pos = f.pos;
                     write_u64(&mut c, out, pos)
                 }
-                Ok(Fd::Stdin | Fd::Stdout | Fd::Stderr) => Err(ESPIPE),
+                Ok(Fd::Stdin | Fd::Stdout | Fd::Stderr | Fd::Pipe(_) | Fd::Null) => Err(ESPIPE),
                 Ok(_) => Err(EBADF),
                 Err(e) => Err(e),
             };
@@ -1265,16 +1614,20 @@ fn fd_read(
     let want = total_len(&iovs);
     let chunk: Vec<u8> = {
         let state = c.data_mut();
+        let stdin = state.stdin.clone();
         match state.fd_mut(fd)? {
             Fd::Stdin => {
                 if offset.is_some() {
                     return Err(ESPIPE);
                 }
-                let start = state.stdin_pos.min(state.stdin.len());
-                let end = start.saturating_add(want).min(state.stdin.len());
-                state.stdin_pos = end;
-                state.stdin[start..end].to_vec()
+                let mut input = lock(&stdin);
+                let start = input.pos.min(input.data.len());
+                let end = start.saturating_add(want).min(input.data.len());
+                input.pos = end;
+                input.data[start..end].to_vec()
             }
+            Fd::Null => Vec::new(),
+            Fd::Pipe(_) => return Err(ESPIPE),
             Fd::File(f) => {
                 if !f.read {
                     return Err(EBADF);
@@ -1311,17 +1664,19 @@ fn fd_write(
     })? as usize;
     let max = state.max_file_size;
     let (start, current_len) = match state.fd(fd)? {
-        Fd::Stdout | Fd::Stderr => {
+        stream @ (Fd::Stdout | Fd::Stderr) => {
             if offset.is_some() {
                 return Err(ESPIPE);
             }
+            let to_stdout = matches!(stream, Fd::Stdout);
+            let mut output = lock(&state.output);
             for (ptr, len) in iovs {
-                state
-                    .output
-                    .write(fd, &guest[range(ptr, len, guest.len())?]);
+                output.write(to_stdout, &guest[range(ptr, len, guest.len())?]);
             }
             return Ok(len);
         }
+        Fd::Null => return Ok(len),
+        Fd::Pipe(_) => return Err(ESPIPE),
         Fd::File(f) if f.write => {
             let pos = if f.append {
                 f.data.len() as u64
@@ -1489,6 +1844,9 @@ async fn path_open(
     let write = rights & RIGHTS_FD_WRITE != 0 || trunc || append;
     let read = rights & (RIGHTS_FD_READ | RIGHTS_FD_READDIR) != 0 || !write;
 
+    if path == Path::new(DEV_NULL) {
+        return c.data_mut().alloc_fd(Fd::Null);
+    }
     if c.data().is_stdlib(&path) {
         if write || creat || trunc {
             return Err(EROFS);
@@ -1603,46 +1961,112 @@ async fn poll_oneoff(
     }
     let mem = memory(c)?;
     let data = mem.data(&*c);
-    let raw = &data[range(subs, n * 48, data.len())?];
-    let mut ready = Vec::new();
-    let mut sleep: Option<(Duration, u64)> = None;
-    for sub in raw.as_chunks::<48>().0.iter() {
-        let userdata = u64::from_le_bytes(sub[0..8].try_into().map_err(|_| EINVAL)?);
-        match sub[8] {
-            EVENTTYPE_CLOCK => {
-                let clock = u32::from_le_bytes(sub[16..20].try_into().map_err(|_| EINVAL)?);
-                let timeout = u64::from_le_bytes(sub[24..32].try_into().map_err(|_| EINVAL)?);
-                let flags = u16::from_le_bytes(sub[40..42].try_into().map_err(|_| EINVAL)?);
-                let wait = if flags & SUBCLOCKFLAGS_ABSTIME != 0 {
-                    let now = if clock == CLOCK_REALTIME {
-                        nanos(SystemTime::now())
+    let raw = data[range(subs, n * 48, data.len())?].to_vec();
+    let begun = crate::time_compat::Instant::now();
+    // The fd table cannot change while this guest waits here.
+    let pipes: Vec<Arc<Pipe>> = raw
+        .as_chunks::<48>()
+        .0
+        .iter()
+        .filter(|sub| matches!(sub[8], EVENTTYPE_FD_READ | EVENTTYPE_FD_WRITE))
+        .filter_map(|sub| {
+            let fd = u32::from_le_bytes(sub[16..20].try_into().ok()?);
+            match c.data().fd(fd) {
+                Ok(Fd::Pipe(end)) => Some(end.pipe.clone()),
+                _ => None,
+            }
+        })
+        .collect();
+    let (ready, sleep) = loop {
+        // Register before checking, so a change in between still wakes us.
+        let mut changed: Vec<_> = pipes
+            .iter()
+            .map(|p| Box::pin(p.changed.notified()))
+            .collect();
+        for n in &mut changed {
+            n.as_mut().enable();
+        }
+        let mut ready = Vec::new();
+        let mut sleep: Option<(Duration, u64)> = None;
+        let mut waiting_on_pipe = false;
+        for sub in raw.as_chunks::<48>().0.iter() {
+            let userdata = u64::from_le_bytes(sub[0..8].try_into().map_err(|_| EINVAL)?);
+            match sub[8] {
+                EVENTTYPE_CLOCK => {
+                    let clock = u32::from_le_bytes(sub[16..20].try_into().map_err(|_| EINVAL)?);
+                    let timeout = u64::from_le_bytes(sub[24..32].try_into().map_err(|_| EINVAL)?);
+                    let flags = u16::from_le_bytes(sub[40..42].try_into().map_err(|_| EINVAL)?);
+                    let wait = if flags & SUBCLOCKFLAGS_ABSTIME != 0 {
+                        let now = if clock == CLOCK_REALTIME {
+                            nanos(SystemTime::now())
+                        } else {
+                            u64::try_from(c.data().started.elapsed().as_nanos()).unwrap_or(u64::MAX)
+                        };
+                        timeout.saturating_sub(now)
                     } else {
-                        u64::try_from(c.data().started.elapsed().as_nanos()).unwrap_or(u64::MAX)
+                        timeout
                     };
-                    timeout.saturating_sub(now)
-                } else {
-                    timeout
-                };
-                let wait = Duration::from_nanos(wait);
-                if sleep.is_none_or(|(d, _)| wait < d) {
-                    sleep = Some((wait, userdata));
+                    let wait = Duration::from_nanos(wait);
+                    if sleep.is_none_or(|(d, _)| wait < d) {
+                        sleep = Some((wait, userdata));
+                    }
+                }
+                kind @ (EVENTTYPE_FD_READ | EVENTTYPE_FD_WRITE) => {
+                    let fd = u32::from_le_bytes(sub[16..20].try_into().map_err(|_| EINVAL)?);
+                    let (error, nbytes) = match c.data().fd(fd) {
+                        Ok(Fd::Stdin) => {
+                            let input = lock(&c.data().stdin);
+                            (SUCCESS, (input.data.len() - input.pos) as u64)
+                        }
+                        Ok(Fd::File(f)) => {
+                            (SUCCESS, f.data.len().saturating_sub(f.pos as usize) as u64)
+                        }
+                        Ok(Fd::Pipe(end)) => {
+                            let (ok, n) = end.pipe.ready(kind == EVENTTYPE_FD_WRITE);
+                            if !ok {
+                                waiting_on_pipe = true;
+                                continue;
+                            }
+                            (SUCCESS, n)
+                        }
+                        Ok(_) => (SUCCESS, 0),
+                        Err(e) => (e, 0),
+                    };
+                    ready.push((userdata, error, kind, nbytes));
+                }
+                _ => return Err(EINVAL),
+            }
+        }
+        // Pipes become ready when another guest runs: wait for one to change,
+        // unless a clock subscription has already expired.
+        let now = crate::time_compat::Instant::now();
+        let clock_due = sleep.is_some_and(|(d, _)| now.saturating_duration_since(begun) >= d);
+        if !ready.is_empty() || !waiting_on_pipe || clock_due || now >= c.data().deadline {
+            break (
+                ready,
+                sleep.map(|(d, u)| (d.saturating_sub(now - begun), u)),
+            );
+        }
+        // Wake at least every slice so the caller's deadline and budget checks run.
+        let mut wait = c
+            .data()
+            .deadline
+            .saturating_duration_since(now)
+            .min(MAX_SLEEP_SLICE);
+        if let Some((d, _)) = sleep {
+            wait = wait.min(d.saturating_sub(now.saturating_duration_since(begun)));
+        }
+        let any_changed = std::future::poll_fn(|cx| {
+            for n in &mut changed {
+                if n.as_mut().poll(cx).is_ready() {
+                    return std::task::Poll::Ready(());
                 }
             }
-            kind @ (EVENTTYPE_FD_READ | EVENTTYPE_FD_WRITE) => {
-                let fd = u32::from_le_bytes(sub[16..20].try_into().map_err(|_| EINVAL)?);
-                let (error, nbytes) = match c.data().fd(fd) {
-                    Ok(Fd::Stdin) => (SUCCESS, (c.data().stdin.len() - c.data().stdin_pos) as u64),
-                    Ok(Fd::File(f)) => {
-                        (SUCCESS, f.data.len().saturating_sub(f.pos as usize) as u64)
-                    }
-                    Ok(_) => (SUCCESS, 0),
-                    Err(e) => (e, 0),
-                };
-                ready.push((userdata, error, kind, nbytes));
-            }
-            _ => return Err(EINVAL),
-        }
-    }
+            std::task::Poll::Pending
+        });
+        let _ = tokio::time::timeout(wait, any_changed).await;
+    };
+    let mut ready = ready;
     if ready.is_empty()
         && let Some((wait, userdata)) = sleep
     {
@@ -1701,8 +2125,8 @@ mod tests {
             cap: 4,
             ..Output::default()
         };
-        out.write(1, b"abc");
-        out.write(2, b"def");
+        out.write(true, b"abc");
+        out.write(false, b"def");
         assert_eq!(out.stdout, b"abc");
         assert_eq!(out.stderr, b"d");
         assert!(out.truncated);

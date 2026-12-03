@@ -1339,6 +1339,36 @@ is built from configurable `self.config` values, never read from host `~/.gitcon
 
 **Current Risk**: LOW for remote ops (not yet implemented); MEDIUM for local git name injection
 
+#### 8.4 Real git (`git-wasi`)
+
+With the `git-wasi` feature, `git` is upstream git compiled to `wasm32-wasip1`
+([Git WebAssembly Runtime](../runtimes/git-wasm.md)). git is *not* trusted: a
+bug or crafted repository may corrupt the guest's own memory. The boundary is
+the wasm sandbox, the WASI host (`builtins/wasi_host.rs`, shared with CPython)
+and the `bashkit_proc` imports (`builtins/git_wasi/mod.rs`).
+
+```
+git (wasm guest) -> wasi_snapshot_preview1 + bashkit_proc -> WASI host / process table -> bashkit VFS, captured stdio
+                                                          -> HTTPS helper -> HttpClient (allowlists, credentials, caps)
+```
+
+| ID | Threat | Attack Vector | Mitigation | Status |
+|----|--------|--------------|------------|--------|
+| TM-GIT-016 | git escapes to the host | Host paths, host environment, sockets, native code | Only the VFS, the sandbox's exported variables and captured stdio are reachable; sockets and `getaddrinfo` fail in the guest; no native code on the default Pulley build (`default_identity_is_the_sandbox_one`, the differential tests in `git_wasi_tests.rs` run on `InMemoryFs`) | **MITIGATED** |
+| TM-GIT-017 | Repository or config starts a program | Hooks, `!` aliases, pager, editor, external diff, filters, credential helpers, ssh, gpg | The host starts only git and its HTTPS helper; any other program is `ENOENT`. Forced `core.hooksPath=/dev/null`, `core.pager=cat`, `GIT_EDITOR=:`, no fsmonitor, no system config or templates (`hooks_are_not_run`, `shell_aliases_are_refused`, `external_diff_programs_are_refused`) | **MITIGATED** |
+| TM-GIT-018 | Exhaustion through git's child processes | `gc`, `repack`, fetch spawning many processes or running long | 64 processes per command; every process charged to the work budget and bound by the command deadline; 256 MB memory each; 16 MB output; all processes aborted when the command ends or is cancelled (`work_budget_counts_every_process`, `cancellation_stops_git_and_its_children`, `timeout_stops_git`, `process_cap_and_end_of_command_stop_new_processes`) | **MITIGATED** |
+| TM-GIT-019 | Malicious remote server | Malformed or truncated pkt-lines, oversized replies, a server that never answers | Replies come through `HttpClient` (response cap, timeouts); the helper parses pkt-lines defensively and ends when either side closes (`helper_ends_on_any_input`, `git_remote_fuzz`) | **MITIGATED** |
+| TM-GIT-020 | Credentials exposed to git or the repository | Token in a URL, `.git/config`, guest memory | Credentials are injected by `HttpClient` on the host per request; git never sees them (`clone_fetch_push_over_https_match_the_server` checks `.git/config`) | **MITIGATED** |
+| TM-GIT-021 | Code-generation bug in the opt-in native build | Miscompiled bounds check | Opt-in only (`git-wasi-native`); Cranelift output with explicit bounds checks in W^X memory; the same suites run on both builds in CI | **MITIGATED** |
+| TM-GIT-022 | `fork_call` copies more than the guest's own state | Copying host data into a child instance | The copy is the guest's own linear memory, stack pointer and fd table; files are read-only snapshots; the child counts as a process (TM-GIT-018) | **MITIGATED** |
+
+In this mode the remote threats of 8.3 are mitigated: TM-GIT-001/010/011 by
+`GitConfig`'s remote allowlist (HTTPS only) before the network allowlist
+(`git_remote_allowlist_denies_the_remote`, `network_allowlist_denies_the_remote`);
+TM-GIT-012/013 because no ssh program or socket exists; TM-GIT-006 by the
+response cap and FS limits. TM-GIT-015 does not apply: git's output is git's
+own, byte for byte, like any other tool's output of file content.
+
 ---
 
 ### 8.5 SSH Security
@@ -2142,7 +2172,7 @@ The `cpython` feature runs real CPython 3.14 as a `wasm32-wasip1` guest on
 Wasmtime's Pulley interpreter ([CPython WebAssembly Runtime](../runtimes/cpython-wasm.md)).
 CPython itself is *not* trusted: a guest bug, a malicious script or a crafted
 input may corrupt the guest's own linear memory. The boundary is the wasm
-sandbox plus the WASI host in `builtins/cpython/wasi.rs`, which is the only
+sandbox plus the WASI host in `builtins/wasi_host.rs`, which is the only
 code that touches bashkit state.
 
 ```
