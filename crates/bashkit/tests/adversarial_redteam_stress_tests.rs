@@ -3,16 +3,18 @@
 //!
 //! Important decision: every `#[tokio::test]` in this file carries either
 //! `#[serial_test::serial]` or `#[serial_test::parallel]`, and a new one must
-//! pick one too. Three tests assert on a *process-wide* RSS delta
-//! (see [`rss_mib`]), and libtest runs this binary's tests concurrently in one
-//! process, so without the attributes a sibling's allocations land inside
-//! another test's measurement. That is not hypothetical: it turned
+//! pick one too. The tests that call [`rss_mib`] assert on a *process-wide* RSS
+//! delta, and libtest runs this binary's tests concurrently in one process, so
+//! without the attributes a sibling's allocations land inside another test's
+//! measurement. That is not hypothetical: it turned
 //! `blackbox_builtin_adversarial_attacks` red on unrelated dependabot PRs
 //! (#3062, #3064, #3065) with `RSS grew too much: 16 -> 311 MiB` while the same
 //! tree passed on `main` — the delta was the whole suite's peak, not the
-//! builtin attacks'. `#[serial]` gives the three measuring tests the process to
-//! themselves; `#[parallel]` lets the other sixteen keep running concurrently
-//! with each other while still standing aside for a `#[serial]` one.
+//! builtin attacks'. `#[serial]` gives a measuring test the process to itself;
+//! `#[parallel]` lets the non-measuring tests keep running concurrently with
+//! each other while still standing aside for a `#[serial]` one. How many tests
+//! that is, is deliberately not written down: most of them are
+//! `#[cfg(feature = "...")]`-gated, so it shifts with the feature slice.
 
 #![allow(unused_imports, dead_code)]
 
