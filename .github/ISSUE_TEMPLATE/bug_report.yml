@@ -1,0 +1,64 @@
+name: Bug report / Bash compatibility gap
+description: Report unexpected behavior, a crash, or a difference from real bash
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! A minimal bash script that behaves differently from real `bash` is the fastest way to get it fixed.
+        For security vulnerabilities, please follow [SECURITY.md](https://github.com/everruns/bashkit/blob/main/SECURITY.md) instead.
+
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Surface / Package
+      options:
+        - Rust crate (`bashkit`)
+        - CLI (`bashkit-cli`)
+        - Python (`bashkit` on PyPI)
+        - JavaScript / TypeScript (`@everruns/bashkit`)
+        - Browser / Edge WASM (`@everruns/bashkit-wasm`)
+        - C API (`bashkit-capi`)
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      placeholder: e.g. 0.22.0 or commit SHA
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal script or reproduction
+      description: Paste the smallest bash script (or Rust/Python/JS snippet) that reproduces the issue.
+      render: bash
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What did you expect (for example, what real `bash` outputs and its exit code)?
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: What did Bashkit output (stdout, stderr, exit code, or error)?
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, architecture, and host runtime version (if relevant).
+      placeholder: e.g. macOS 15 arm64, Rust 1.100.0 / Python 3.12 / Node 22
