@@ -1088,7 +1088,7 @@ async fn blackbox_http_client_ssrf_redirect_and_header_torture() {
                 });
             }
             if req.url.contains("/redir-303") {
-                headers.push(("location".into(), "https://allowed.example/final".into()));
+                headers.push(("location".into(), "https://93.184.216.34/final".into()));
                 return Ok(HttpResponse {
                     status: 303,
                     headers,
@@ -1103,8 +1103,12 @@ async fn blackbox_http_client_ssrf_redirect_and_header_torture() {
         }
     }
 
+    // Use a public IP literal (`93.184.216.34`) so `check_private_ip` takes the
+    // deterministic literal-IP path without performing host DNS lookups, and
+    // widen the wall-clock timeout so instrumented CI runners (tarpaulin/ASan)
+    // do not race TLS/client initialization against 500ms.
     let mut bash = Bash::builder()
-        .limits(tight_limits())
+        .limits(tight_limits().timeout(Duration::from_secs(10)))
         .network(NetworkAllowlist::allow_all())
         .http_transport(Arc::new(HostileServer))
         .build();
@@ -1112,7 +1116,7 @@ async fn blackbox_http_client_ssrf_redirect_and_header_torture() {
     // 1. Redirect to [::1] and [::ffff:169.254.169.254] must be blocked
     for path in ["/redir-ipv6-loopback", "/redir-v4mapped", "/redir-loop"] {
         let out = bash
-            .exec(&format!("curl -L https://allowed.example{path}"))
+            .exec(&format!("curl -L https://93.184.216.34{path}"))
             .await
             .unwrap();
         assert_ne!(
@@ -1127,7 +1131,7 @@ async fn blackbox_http_client_ssrf_redirect_and_header_torture() {
     for url in [
         "http://[::1]/",
         "http://[::ffff:127.0.0.1]/",
-        "https://allowed.example\\@127.0.0.1/",
+        "https://93.184.216.34\\@127.0.0.1/",
         "file:///etc/passwd",
     ] {
         let out = bash.exec(&format!("curl '{url}'")).await.unwrap();
@@ -1136,7 +1140,7 @@ async fn blackbox_http_client_ssrf_redirect_and_header_torture() {
 
     // 3. HTTP 303 must convert PUT -> GET
     let out = bash
-        .exec("curl -L -X PUT -d 'secret' https://allowed.example/redir-303")
+        .exec("curl -L -X PUT -d 'secret' https://93.184.216.34/redir-303")
         .await
         .unwrap();
     assert_eq!(out.exit_code, 0);
