@@ -706,75 +706,37 @@ jobs:
           ls ./*.test.js
           node --test ./*.test.js
 
-      # Detect whether DOPPLER_TOKEN is configured. Only set on push to
-      # main (trusted code); PRs — including same-repo branches — must
-      # never see the secret. Subsequent Doppler steps gate on
-      # `env.DOPPLER_AVAILABLE` so this job stays green when unconfigured.
-      - name: Detect Doppler availability (trusted runs only)
-        if: github.event_name == 'push'
-        run: echo "DOPPLER_AVAILABLE=${{ secrets.DOPPLER_TOKEN != '' }}" >> "$GITHUB_ENV"
-
-      - name: Install Doppler CLI
-        id: doppler_cli
-        if: github.event_name == 'push' && env.DOPPLER_AVAILABLE == 'true'
-        continue-on-error: true
-        uses: dopplerhq/cli-action@4819d808ab99e5cde19a0637a16536a4038fad73 # v4
-
-      # The action downloads the CLI under a hard 30s spawnSync budget, so a slow
-      # cli.doppler.com reply fails the step with `spawnSync /bin/sh ETIMEDOUT`
-      # and takes the branch red. Retried once rather than hand-rolling
-      # `curl | sh`, which would drop the action's signature verification.
-      - name: Install Doppler CLI (retry)
-        if: (github.event_name == 'push' && env.DOPPLER_AVAILABLE == 'true') && steps.doppler_cli.outcome == 'failure'
-        continue-on-error: true
-        uses: dopplerhq/cli-action@4819d808ab99e5cde19a0637a16536a4038fad73 # v4
-
       - name: Build LLM examples without credentials
         run: |
           cargo build --features="$EXECUTION_PLAN_FEATURE" --example agent_tool --features http_client
           cargo build --features="$EXECUTION_PLAN_FEATURE" -p bashkit-cli --features realfs --quiet
 
-      # Resolve only the required key; this token-bearing process exits before
-      # repository code runs. Mask the output before crossing the step boundary.
-      - name: Fetch Anthropic example key
-        id: anthropic
-        continue-on-error: true
-        if: github.event_name == 'push' && env.DOPPLER_AVAILABLE == 'true'
-        shell: bash
-        env:
-          DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
-        run: |
-          key=$(doppler secrets get ANTHROPIC_API_KEY --plain)
-          printf '::add-mask::%s\n' "$key"
-          printf 'ANTHROPIC_API_KEY=%s\n' "$key" >> "$GITHUB_OUTPUT"
+      # LLM examples call OpenRouter with a capped, CI-only key held as a
+      # repository secret (no Doppler). Only on push to main: PRs, including
+      # same-repo branches, must never see it. Anthropic and OpenAI APIs are
+      # both reached through OpenRouter's compatible endpoints.
+      - name: Detect OpenRouter key (trusted runs only)
+        id: openrouter
+        if: github.event_name == 'push'
+        run: echo "available=${{ secrets.OPENROUTER_API_KEY != '' }}" >> "$GITHUB_OUTPUT"
 
       # External API availability must not block ordinary repository checks.
       - name: Run LLM agent example
-        if: github.event_name == 'push' && env.DOPPLER_AVAILABLE == 'true' && steps.anthropic.outcome == 'success'
+        if: steps.openrouter.outputs.available == 'true'
         continue-on-error: true
         env:
-          ANTHROPIC_API_KEY: ${{ steps.anthropic.outputs.ANTHROPIC_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          ANTHROPIC_BASE_URL: https://openrouter.ai/api
+          ANTHROPIC_MODEL: anthropic/claude-haiku-5.5
         run: target/debug/examples/agent_tool
 
-      # Resolve only the required key; this token-bearing process exits before
-      # repository code runs. Mask the output before crossing the step boundary.
-      - name: Fetch OpenAI example key
-        id: openai
-        continue-on-error: true
-        if: github.event_name == 'push' && env.DOPPLER_AVAILABLE == 'true'
-        shell: bash
-        env:
-          DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
-        run: |
-          key=$(doppler secrets get OPENAI_API_KEY --plain)
-          printf '::add-mask::%s\n' "$key"
-          printf 'OPENAI_API_KEY=%s\n' "$key" >> "$GITHUB_OUTPUT"
-
       - name: Run harness OpenAI joke example
-        if: github.event_name == 'push' && env.DOPPLER_AVAILABLE == 'true' && steps.openai.outcome == 'success'
+        if: steps.openrouter.outputs.available == 'true'
         continue-on-error: true
         env:
-          OPENAI_API_KEY: ${{ steps.openai.outputs.OPENAI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          OPENAI_API_URL: https://openrouter.ai/api/v1/chat/completions
+          OPENAI_MODEL: openai/gpt-6-luna
         run: bash examples/harness-openai-joke.sh
 
   fuzz-check:

@@ -143,6 +143,17 @@ export OPENAI_API_KEY=sk-...
 node examples/langchain_agent.mjs
 ```
 
+All three default to OpenAI `gpt-6.2-sol`. To use another OpenAI-compatible
+endpoint, set `OPENAI_BASE_URL` and `OPENAI_MODEL` (CI does this with
+OpenRouter):
+
+```bash
+export OPENAI_API_KEY=$OPENROUTER_API_KEY
+export OPENAI_BASE_URL=https://openrouter.ai/api/v1
+export OPENAI_MODEL=openai/gpt-6-luna
+node examples/openai_tool.mjs
+```
+
 ### browser/
 
 Bashkit running in the browser via WebAssembly. A minimal terminal UI that

@@ -423,29 +423,46 @@ Several jobs call third-party LLM APIs: the `Examples` job in `ci.yml`
 (Anthropic via `cargo run --example agent_tool`, OpenAI via
 `examples/harness-openai-joke.sh`), the `js.yml` runtime matrix, and the
 `publish-js.yml` package-verification jobs (`openai_tool.mjs`,
-`vercel_ai_tool.mjs`, `langchain_agent.mjs`). Their credentials come from
-Doppler, so they only run on pushes to `main` and on releases.
+`vercel_ai_tool.mjs`, `langchain_agent.mjs`). Their credentials are
+repository secrets, so they only run on pushes to `main` and on releases.
 
-Every such step must set `continue-on-error: true`. That covers all three
-links in the chain: the `dopplerhq/cli-action` install and its retry, the
-Doppler step that resolves the key, and the step that calls the API. An
-upstream outage, quota exhaustion, billing lapse, or an expired Doppler token
-is not a bashkit regression, and letting it fail the `Check` gate makes main
-red for a cause no commit can fix. The steps stay in CI as smoke signals, read
-their logs when they fail rather than trusting the job conclusion.
+All LLM examples in CI run against OpenRouter with one capped, CI-only
+`OPENROUTER_API_KEY` repository secret, read directly in the step (no Doppler,
+only on push to `main` and on releases; fork PRs never get secrets). They check
+SDK tool-call wiring (OpenAI Responses, Vercel AI, LangChain, the harness
+provider, the Anthropic Messages API), which a cheap recent model exercises:
+`openai/gpt-6-luna` for the OpenAI-API examples and
+`anthropic/claude-haiku-5.5` for `agent_tool`, both $0.10/$0.50 per million
+tokens. CI passes the key as `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` with
+`OPENAI_BASE_URL` (`OPENAI_API_URL` for the harness) or `ANTHROPIC_BASE_URL`,
+plus `OPENAI_MODEL` / `ANTHROPIC_MODEL`; unset, the examples call OpenAI
+(`gpt-6.2-sol`) or Anthropic (`claude-sonnet-5-5`). The harness example
+defaults to `gpt-6.1-terra`: upstream harness only speaks Chat Completions and
+sends `max_tokens`, so the example patches its provider to send
+`max_completion_tokens` and `reasoning_effort: "none"` (GPT-6 rejects function
+tools on Chat Completions with reasoning on), and `gpt-6.2-sol` refuses `none`
+there. In
+`js.yml` they run on one matrix leg (node 24.22.1, interpreter) because the
+wiring does not vary by runtime. `openai_tool.mjs` replays the conversation
+instead of using `previous_response_id`, which stateless endpoints ignore;
+`langchain_agent.mjs` uses the Responses API because GPT-6 rejects function
+tools on Chat Completions; `agent_tool` keeps thinking blocks, which newer
+Claude models return and require back with tool results.
 
-The retry matters as much as the fetch: it exists because the action downloads
-the CLI under a hard 30s budget and a slow `cli.doppler.com` fails the step,
-so leaving the retry fatal reds the job on the second slow download — the
-outage the retry was added to survive, one attempt later.
-`cli-binaries.yml` installs the same CLI to resolve the Homebrew tap token and
-is deliberately outside the rule: a release that cannot read its token must
-fail.
+Every such step must set `continue-on-error: true`. An upstream outage, quota
+exhaustion, billing lapse, or a missing or revoked `OPENROUTER_API_KEY` is not a
+bashkit regression, and letting it fail the `Check` gate makes main red for a
+cause no commit can fix. The steps stay in CI as smoke signals: read their logs
+when they fail rather than trusting the job conclusion.
 
-The consuming step also gates on the fetch step's `outcome`
-(`steps.openai.outcome == 'success'`), because a skipped or failed fetch
-yields an *empty* key rather than no key: without the gate the examples run
-and fail on an authentication error, which reads like a code fault.
+The key is read only inside the step that calls the API. A preceding
+`Detect OpenRouter key` step (gated on `push`, or on the release in
+`publish-js.yml`) records whether the secret is set, and the API step gates on
+`steps.openrouter.outputs.available == 'true'`: an unset secret expands to an
+*empty* key rather than none, and running the examples with it fails on an
+authentication error that reads like a code fault. `cli-binaries.yml` still
+resolves the Homebrew tap token through Doppler and is deliberately outside
+the rule: a release that cannot read its token must fail.
 
 History: this was prose only, and `js.yml` was copied from `ci.yml` without
 the flag. When the Doppler token stopped resolving, all fourteen
@@ -455,9 +472,8 @@ example credential (`Doppler Error: Invalid Auth token`), and both
 it too, `ci.yml`'s included, so the one workflow that had the rule right still
 had a fatal link.
 `scripts/tests/test_ci_supply_chain.py::ThirdPartyApiStepTests` now enforces
-the rule. It derives the jobs in scope from the credentials they fetch rather
-than from a list of workflows, which is what keeps `cli-binaries.yml` out
-without naming it.
+the rule on every step that has an LLM key in its `env`, and
+`test_llm_keys_never_come_from_doppler` keeps LLM keys out of Doppler.
 
 Corollary: these steps do not protect against a broken model id. Pin only model
 ids that are current, and re-check them when a model is retired, a retired id

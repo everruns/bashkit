@@ -106,14 +106,18 @@ class MaintenanceSecurityTests(unittest.TestCase):
                     self.assertEqual(result.returncode, expected, result.stderr)
                     self.assertEqual((root / 'geiger-diagnostics.txt').read_text(), diagnostic)
 
-    def test_optional_ci_examples_skip_failed_fetches(self):
+    def test_optional_ci_examples_skip_without_key(self):
+        """LLM examples read the OpenRouter repository secret only on push and
+        skip, rather than fail, when it is missing or the API is down."""
         steps = yaml.safe_load((ROOT / '.github/workflows/ci.yml').read_text())['jobs']['examples']['steps']
-        for ident, name in [('anthropic', 'Run LLM agent example'), ('openai', 'Run harness OpenAI joke example')]:
-            fetch = next(step for step in steps if step.get('id') == ident)
+        detect = next(step for step in steps if step.get('id') == 'openrouter')
+        self.assertEqual(detect['if'], "github.event_name == 'push'")
+        for name in ('Run LLM agent example', 'Run harness OpenAI joke example'):
             run = next(step for step in steps if step.get('name') == name)
-            self.assertTrue(fetch['continue-on-error'])
             self.assertTrue(run['continue-on-error'])
-            self.assertIn(f"steps.{ident}.outcome == 'success'", run['if'])
+            self.assertEqual(run['if'], "steps.openrouter.outputs.available == 'true'")
+            self.assertTrue(all(value == '${{ secrets.OPENROUTER_API_KEY }}'
+                                for key, value in run['env'].items() if key.endswith('_API_KEY')))
 
     def test_actual_workflow_scripts_separate_fetch_and_execution(self):
         """Execute checked-in scripts; replace executables, not shell wrappers."""
@@ -149,9 +153,13 @@ if name == 'doppler':
     print('scoped-' + sys.argv[3])
 else:
     assert not broad and not parent_broad
-    for key in ('OPENAI_API_KEY', 'ANTHROPIC_API_KEY'):
+    # CI hands the OpenRouter key to the examples as OPENAI_API_KEY, since
+    # OpenRouter speaks the OpenAI APIs.
+    allowed = {'OPENAI_API_KEY': ('scoped-OPENAI_API_KEY', 'scoped-OPENROUTER_API_KEY'),
+               'ANTHROPIC_API_KEY': ('scoped-ANTHROPIC_API_KEY',)}
+    for key, values in allowed.items():
         if key in os.environ:
-            assert os.environ[key] == 'scoped-' + key
+            assert os.environ[key] in values
     if name == 'cargo':
         assert not any(key in os.environ for key in ('OPENAI_API_KEY', 'ANTHROPIC_API_KEY'))
     if name == 'docker':
@@ -192,6 +200,8 @@ else:
                                 env[key] = 'synthetic-broad-token'
                             elif key == 'RELEASE_TAG' and value == '${{ needs.validate-tag.outputs.tag }}':
                                 env[key] = 'v1.2.3'
+                            elif '${{' not in value:
+                                env[key] = value  # a literal, e.g. OPENAI_BASE_URL
                             else:
                                 reference = re.fullmatch(r'\$\{\{ steps\.([\w-]+)\.outputs\.([\w-]+) \}\}', value)
                                 self.assertIsNotNone(reference, value)
