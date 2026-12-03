@@ -177,7 +177,7 @@ If a CI job fails, use this map to reproduce it locally:
 
 ## Pull Request Checklist
 
-- [ ] `just check` and `just test` pass (plus `just vet` if `cargo-vet` is installed or dependencies changed)
+- [ ] `just check` and `just test` pass, plus `just install-vet && just vet` (required by `just pre-pr`)
 - [ ] Rebased on latest `main`
 - [ ] Affected `knowledge/` and docs updated (`just check-okf` and `just check-doc-links` pass)
 - [ ] CI green

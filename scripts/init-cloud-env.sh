@@ -284,15 +284,16 @@ configure_gh_repo() {
     # - https://github.com/owner/repo.git
     # - git@github.com:owner/repo.git
     # - http://proxy@127.0.0.1:PORT/git/owner/repo
-    if [[ "$remote_url" =~ github\.com[:/]([^/]+/[^/.]+) ]]; then
+    if [[ "$remote_url" =~ github\.com[:/]([^/]+/[^/]+) ]]; then
         repo="${BASH_REMATCH[1]}"
-    elif [[ "$remote_url" =~ /git/([^/]+/[^/.]+) ]]; then
+    elif [[ "$remote_url" =~ /git/([^/]+/[^/]+) ]]; then
         repo="${BASH_REMATCH[1]}"
     else
         warn "Could not extract repo from remote URL: $remote_url"
         return 0
     fi
 
+    repo="${repo%/}"
     repo="${repo%.git}"
 
     # Add github remote if origin uses a local proxy
