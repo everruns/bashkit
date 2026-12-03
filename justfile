@@ -1,5 +1,5 @@
 # Development commands
-# Install just: ./init-cloud-env.sh (pre-built) or cargo install just
+# Install just: cargo install just (or ./scripts/init-cloud-env.sh on Linux cloud sandboxes)
 # Usage: just <recipe>   (or: just --list)
 
 # Upstream OKF spec linter, pinned. Keep in lockstep with .github/workflows/ci.yml.
@@ -213,7 +213,10 @@ regen-coreutils-args UUTILS="/tmp/uutils":
     mkdir -p "$out"
     # Discover utils from the manifest (every `pub mod <util>_args;` line)
     # so adding a new util is one edit in mod.rs, not two.
-    mapfile -t utils < <(grep -oE 'pub mod [a-z0-9_]+_args' "$out/mod.rs" \
+    utils=()
+    while IFS= read -r util; do
+        [[ -n "$util" ]] && utils+=("$util")
+    done < <(grep -oE 'pub mod [a-z0-9_]+_args' "$out/mod.rs" \
         | sed -E 's/pub mod ([a-z0-9_]+)_args/\1/')
     for util in "${utils[@]}"; do
         cargo run -q -p bashkit-coreutils-port -- "{{UUTILS}}" "$util" "$rev" \
@@ -402,10 +405,13 @@ gaps *ARGS:
 
 # === Security ===
 
-# Auto-install cargo-vet if missing (idempotent, matches CI's
-# taiki-e/install-action step). Internal helper for vet recipes.
+# Install cargo-vet for supply chain audits
+install-vet:
+    cargo install cargo-vet --locked
+
+# Check that cargo-vet is installed without silently compiling it from source.
 _ensure-vet:
-    @command -v cargo-vet >/dev/null 2>&1 || cargo install cargo-vet --locked
+    @command -v cargo-vet >/dev/null 2>&1 || { echo "error: cargo-vet is not installed. Run 'just install-vet' (or 'cargo binstall cargo-vet') first." >&2; exit 1; }
 
 # Run supply chain audit (cargo-vet)
 vet: _ensure-vet

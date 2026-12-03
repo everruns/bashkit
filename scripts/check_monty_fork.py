@@ -11,8 +11,9 @@ Decision: the upstream archives are pinned by SHA-256 so the check cannot be
 satisfied by a swapped download; bump UPSTREAM together with a re-sync.
 
 Usage:
-  scripts/check_monty_fork.py                    # download pinned upstream
+  scripts/check_monty_fork.py                    # fetch once, then reuse verified local cache
   scripts/check_monty_fork.py --upstream-dir D   # D/<crate>-<version>/ already extracted
+  scripts/check_monty_fork.py --no-cache         # bypass the local archive cache
 """
 
 from __future__ import annotations
@@ -21,11 +22,13 @@ import argparse
 import difflib
 import hashlib
 import io
+import os
 import re
 import sys
 import tarfile
 import tempfile
 import tomllib
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -75,14 +78,58 @@ RENAMED_DEPS = {'monty-types': 'bashkit-monty-types'}
 SOURCE_KEYS = ('package', 'path', 'git', 'branch', 'rev', 'tag', 'registry', 'registry-index')
 
 
-def fetch(name: str, sha256: str, dest: Path) -> Path:
-    url = f'https://static.crates.io/crates/{name}/{name}-{VERSION}.crate'
-    req = urllib.request.Request(url, headers={'User-Agent': 'bashkit-fork-check'})
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        data = resp.read()
-    got = hashlib.sha256(data).hexdigest()
-    if got != sha256:
-        raise SystemExit(f'{name}-{VERSION}.crate sha256 {got} != pinned {sha256}')
+def default_cache_dir() -> Path:
+    xdg = os.environ.get('XDG_CACHE_HOME')
+    base = Path(xdg) if xdg else Path.home() / '.cache'
+    return base / 'bashkit' / 'monty-upstream'
+
+
+def fetch(
+    name: str,
+    sha256: str,
+    dest: Path,
+    cache_dir: Path | None = None,
+) -> Path:
+    archive_name = f'{name}-{VERSION}.crate'
+    cached = cache_dir / archive_name if cache_dir is not None else None
+    data: bytes | None = None
+
+    if cached is not None and cached.is_file():
+        candidate = cached.read_bytes()
+        if hashlib.sha256(candidate).hexdigest() == sha256:
+            data = candidate
+
+    if data is None:
+        url = f'https://static.crates.io/crates/{name}/{archive_name}'
+        req = urllib.request.Request(url, headers={'User-Agent': 'bashkit-fork-check'})
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                data = resp.read()
+        except urllib.error.URLError as err:
+            raise SystemExit(
+                f'failed to download {archive_name} ({err}); '
+                'run once online to populate the cache or pass --upstream-dir'
+            ) from err
+        got = hashlib.sha256(data).hexdigest()
+        if got != sha256:
+            raise SystemExit(f'{archive_name} sha256 {got} != pinned {sha256}')
+        if cached is not None:
+            try:
+                cached.parent.mkdir(parents=True, exist_ok=True)
+                fd, tmp_name = tempfile.mkstemp(prefix=f'.{archive_name}.', dir=cached.parent)
+                try:
+                    with os.fdopen(fd, 'wb') as out:
+                        out.write(data)
+                    os.replace(tmp_name, cached)
+                except OSError:
+                    try:
+                        os.unlink(tmp_name)
+                    except OSError:
+                        pass
+            except OSError:
+                # Read-only or unwritable cache directory is non-fatal.
+                pass
+
     with tarfile.open(fileobj=io.BytesIO(data), mode='r:gz') as tar:
         tar.extractall(dest, filter='data')
     return dest / f'{name}-{VERSION}'
@@ -330,15 +377,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--upstream-dir', type=Path)
     parser.add_argument('--root', type=Path, default=ROOT)
+    parser.add_argument('--cache-dir', type=Path, default=default_cache_dir())
+    parser.add_argument('--no-cache', action='store_true')
     args = parser.parse_args(argv)
 
+    cache_dir = None if args.no_cache else args.cache_dir
     errors = []
     with tempfile.TemporaryDirectory() as tmp:
         for fork, (name, sha256) in UPSTREAM.items():
             if args.upstream_dir:
                 upstream = args.upstream_dir / f'{name}-{VERSION}'
             else:
-                upstream = fetch(name, sha256, Path(tmp))
+                upstream = fetch(name, sha256, Path(tmp), cache_dir=cache_dir)
             errors += check_crate(args.root / 'crates' / fork, upstream)
 
     for e in errors:

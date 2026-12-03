@@ -22,9 +22,10 @@ Include:
 
 ## Scope
 
-This security policy applies to:
-- The `bashkit` crate
-- The `bashkit-cli` crate
+This security policy applies to all first-party packages published from this repository:
+- Core Rust crates: `bashkit`, `bashkit-cli`, `bashkit-scripted-tool`, `bashkit-capi`
+- Embedded runtime helper crates: `bashkit-cpython-wasm`, `bashkit-monty`, `bashkit-monty-types`
+- Language bindings: `bashkit` on PyPI (`crates/bashkit-python`), `@everruns/bashkit` (`crates/bashkit-js`), and `@everruns/bashkit-wasm` (`crates/bashkit-wasm`)
 - Official examples and documentation
 
 ## Security Model
@@ -38,15 +39,19 @@ Bashkit is designed as a virtual interpreter. Key security boundaries:
 | Resources | Configurable limits on commands, loops, recursion |
 | Commands | No shell escape, no external process execution |
 
-### Known Limitations
+### Threat Model & Known Limitations
 
-See [knowledge/operations/limitations.md](knowledge/operations/limitations.md) for documented gaps and limitations.
+- [Threat Model](knowledge/security/threat-model.md) — cataloged threat IDs (`TM-*`), mitigations, and test coverage
+- [Known Limitations](knowledge/operations/limitations.md) — documented gaps and intentional compatibility differences
 
 ## Supported Versions
 
+Bashkit is pre-1.0. Security fixes are released on the latest minor version line.
+
 | Version | Supported |
 |---------|-----------|
-| 0.1.x   | Yes       |
+| Latest `0.x` release | Yes |
+| Older `0.x` releases | No |
 
 ## Acknowledgments
 

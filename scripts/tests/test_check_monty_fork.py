@@ -386,5 +386,93 @@ class CheckMontyForkTests(unittest.TestCase):
             self.assertRegex(sha, r'^[0-9a-f]{64}$', name)
 
 
+class FetchCacheTests(unittest.TestCase):
+    @staticmethod
+    def _make_crate_bytes(name: str) -> tuple[bytes, str]:
+        import hashlib
+        import io
+        import tarfile
+
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode='w:gz') as tar:
+            payload = b'fn ok() {}\n'
+            info = tarfile.TarInfo(f'{name}-{cmf.VERSION}/src/lib.rs')
+            info.size = len(payload)
+            tar.addfile(info, io.BytesIO(payload))
+        data = buf.getvalue()
+        return data, hashlib.sha256(data).hexdigest()
+
+    def test_cache_hit_skips_network(self):
+        from unittest import mock
+
+        data, sha = self._make_crate_bytes('monty')
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            cache = base / 'cache'
+            cache.mkdir()
+            (cache / f'monty-{cmf.VERSION}.crate').write_bytes(data)
+            dest = base / 'out'
+            dest.mkdir()
+            with mock.patch.object(cmf.urllib.request, 'urlopen') as urlopen:
+                extracted = cmf.fetch('monty', sha, dest, cache_dir=cache)
+                urlopen.assert_not_called()
+            self.assertEqual((extracted / 'src' / 'lib.rs').read_text(), 'fn ok() {}\n')
+
+    def test_corrupted_cache_entry_is_refetched_and_replaced(self):
+        from unittest import mock
+
+        data, sha = self._make_crate_bytes('monty')
+
+        class _Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return data
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            cache = base / 'cache'
+            cache.mkdir()
+            cached = cache / f'monty-{cmf.VERSION}.crate'
+            cached.write_bytes(b'corrupted bytes')
+            dest = base / 'out'
+            dest.mkdir()
+            with mock.patch.object(cmf.urllib.request, 'urlopen', return_value=_Resp()) as urlopen:
+                extracted = cmf.fetch('monty', sha, dest, cache_dir=cache)
+                urlopen.assert_called_once()
+            self.assertEqual((extracted / 'src' / 'lib.rs').read_text(), 'fn ok() {}\n')
+            self.assertEqual(cached.read_bytes(), data)
+
+    def test_unwritable_cache_dir_does_not_fail_fetch(self):
+        from unittest import mock
+
+        data, sha = self._make_crate_bytes('monty')
+
+        class _Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return data
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            # Passing a regular file as cache_dir forces mkdir/mkstemp to raise OSError.
+            not_a_dir = base / 'not-a-dir'
+            not_a_dir.write_text('x')
+            dest = base / 'out'
+            dest.mkdir()
+            with mock.patch.object(cmf.urllib.request, 'urlopen', return_value=_Resp()):
+                extracted = cmf.fetch('monty', sha, dest, cache_dir=not_a_dir)
+            self.assertEqual((extracted / 'src' / 'lib.rs').read_text(), 'fn ok() {}\n')
+
+
 if __name__ == '__main__':
     unittest.main()
