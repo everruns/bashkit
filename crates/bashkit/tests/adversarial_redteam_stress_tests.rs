@@ -1,5 +1,20 @@
 //! Active black-box adversarial, structured mutation-fuzz, and multi-tenant
 //! stress tests exercising Bashkit strictly through its public APIs.
+//!
+//! Important decision: every `#[tokio::test]` in this file carries either
+//! `#[serial_test::serial]` or `#[serial_test::parallel]`, and a new one must
+//! pick one too. The tests that call [`rss_mib`] assert on a *process-wide* RSS
+//! delta, and libtest runs this binary's tests concurrently in one process, so
+//! without the attributes a sibling's allocations land inside another test's
+//! measurement. That is not hypothetical: it turned
+//! `blackbox_builtin_adversarial_attacks` red on unrelated dependabot PRs
+//! (#3062, #3064, #3065) with `RSS grew too much: 16 -> 311 MiB` while the same
+//! tree passed on `main` — the delta was the whole suite's peak, not the
+//! builtin attacks'. `#[serial]` gives a measuring test the process to itself;
+//! `#[parallel]` lets the non-measuring tests keep running concurrently with
+//! each other while still standing aside for a `#[serial]` one. How many tests
+//! that is, is deliberately not written down: most of them are
+//! `#[cfg(feature = "...")]`-gated, so it shifts with the feature slice.
 
 #![allow(unused_imports, dead_code)]
 
@@ -37,6 +52,14 @@ impl Rng {
 }
 
 /// Read current process RSS in MiB on Linux (returns 0 on other platforms).
+///
+/// This is the whole process, shared with every other test in this binary, so
+/// a delta across it is only attributable to one test while that test is the
+/// only one running — hence the `#[serial_test::serial]` /
+/// `#[serial_test::parallel]` split described in the module docs. Freed memory
+/// also need not return to the OS, so a delta is a high-water mark of the
+/// measuring test's own allocations, which is exactly what these assertions
+/// mean to bound.
 fn rss_mib() -> u64 {
     #[cfg(target_os = "linux")]
     {
@@ -114,6 +137,7 @@ async fn run_guarded(bash: &mut Bash, label: &str, script: &str, hard_cap: Durat
 // =============================================================================
 
 #[tokio::test]
+#[serial_test::serial]
 async fn blackbox_shell_parser_expansion_and_traps() {
     let rss_before = rss_mib();
     let attacks: Vec<(&str, String)> = vec![
@@ -222,6 +246,7 @@ async fn blackbox_shell_parser_expansion_and_traps() {
 // =============================================================================
 
 #[tokio::test]
+#[serial_test::serial]
 async fn blackbox_builtin_adversarial_attacks() {
     let rss_before = rss_mib();
     let attacks: Vec<(&str, String)> = vec![
@@ -337,6 +362,7 @@ async fn blackbox_builtin_adversarial_attacks() {
 // =============================================================================
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn structured_mutation_fuzz_shell_and_builtins() {
     let mut rng = Rng::new(0xDEAD_BEEF_CAFE_BABE);
     let tokens = [
@@ -444,6 +470,7 @@ async fn structured_mutation_fuzz_shell_and_builtins() {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn structured_mutation_fuzz_snapshots_and_vfs_isolation() {
     let mut rng = Rng::new(0x1337_5AFE_F00D_1234);
 
@@ -524,6 +551,7 @@ async fn structured_mutation_fuzz_snapshots_and_vfs_isolation() {
 
 #[cfg(feature = "jq")]
 #[tokio::test]
+#[serial_test::parallel]
 async fn blackbox_jq_adversarial_attacks() {
     let attacks: Vec<(&str, &str)> = vec![
         ("jq_while_infinite", "echo 1 | jq 'while(true; . + 1)'"),
@@ -567,6 +595,7 @@ async fn blackbox_jq_adversarial_attacks() {
 
 #[cfg(feature = "typescript")]
 #[tokio::test]
+#[serial_test::parallel]
 async fn blackbox_typescript_adversarial_attacks() {
     use bashkit::TypeScriptLimits;
     let attacks: Vec<(&str, String)> = vec![
@@ -600,6 +629,7 @@ async fn blackbox_typescript_adversarial_attacks() {
 
 #[cfg(feature = "sqlite")]
 #[tokio::test]
+#[serial_test::parallel]
 async fn blackbox_sqlite_adversarial_attacks() {
     let attacks: Vec<(&str, &str)> = vec![
         (
@@ -648,6 +678,7 @@ async fn blackbox_sqlite_adversarial_attacks() {
 
 #[cfg(feature = "python")]
 #[tokio::test]
+#[serial_test::parallel]
 async fn blackbox_python_monty_adversarial_attacks() {
     use bashkit::PythonLimits;
     let attacks: Vec<(&str, &str)> = vec![
@@ -701,6 +732,7 @@ async fn blackbox_python_monty_adversarial_attacks() {
 // =============================================================================
 
 #[tokio::test]
+#[serial_test::serial]
 async fn concurrent_multi_tenant_hostile_stress_and_canary_isolation() {
     let rss_before = rss_mib();
     let hostile_scripts: &[&str] = &[
@@ -771,6 +803,7 @@ async fn concurrent_multi_tenant_hostile_stress_and_canary_isolation() {
 // =============================================================================
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn blackbox_variable_budget_recovery_and_env_limits() {
     use bashkit::MemoryLimits;
 
@@ -818,6 +851,7 @@ async fn blackbox_variable_budget_recovery_and_env_limits() {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn blackbox_read_mapfile_and_fd_exhaustion() {
     use bashkit::MemoryLimits;
     let attacks: Vec<(&str, &str)> = vec![
@@ -864,6 +898,7 @@ fn build_tar_header(name: &str, size: u64, typeflag: u8, linkname: &str) -> [u8;
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn blackbox_malicious_tar_archives_and_mutation_fuzz() {
     let fs = Arc::new(InMemoryFs::with_limits(tight_fs_limits()));
     let mut bash = Bash::builder()
@@ -936,6 +971,7 @@ async fn blackbox_malicious_tar_archives_and_mutation_fuzz() {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn structured_mutation_fuzz_hardened_builtins() {
     let mut rng = Rng::new(0xBEEF_9999_1234_ABCD);
     let fs = Arc::new(InMemoryFs::with_limits(tight_fs_limits()));
@@ -1023,6 +1059,7 @@ async fn structured_mutation_fuzz_hardened_builtins() {
 
 #[cfg(feature = "terminal")]
 #[tokio::test]
+#[serial_test::parallel]
 async fn blackbox_terminal_ansi_and_resize_torture() {
     use bashkit::terminal::{Terminal, TerminalSize};
     // Oversized dimensions must clamp cleanly and never OOM
@@ -1046,6 +1083,7 @@ async fn blackbox_terminal_ansi_and_resize_torture() {
 
 #[cfg(feature = "http_client")]
 #[tokio::test]
+#[serial_test::parallel]
 async fn blackbox_http_client_ssrf_redirect_and_header_torture() {
     use async_trait::async_trait;
     use bashkit::{
@@ -1153,6 +1191,7 @@ async fn blackbox_http_client_ssrf_redirect_and_header_torture() {
 
 #[cfg(feature = "jq")]
 #[tokio::test]
+#[serial_test::parallel]
 async fn structured_mutation_fuzz_jq_runtime() {
     let mut rng = Rng::new(0x1010_2020_3030_4040);
     let atoms = [
@@ -1210,6 +1249,7 @@ async fn structured_mutation_fuzz_jq_runtime() {
 
 #[cfg(feature = "typescript")]
 #[tokio::test]
+#[serial_test::parallel]
 async fn structured_mutation_fuzz_typescript_runtime() {
     use bashkit::TypeScriptLimits;
     let mut rng = Rng::new(0x5050_6060_7070_8080);
@@ -1272,6 +1312,7 @@ async fn structured_mutation_fuzz_typescript_runtime() {
 
 #[cfg(feature = "sqlite")]
 #[tokio::test]
+#[serial_test::parallel]
 async fn structured_mutation_fuzz_sqlite_runtime() {
     let mut rng = Rng::new(0x9090_A0A0_B0B0_C0C0);
     let atoms = [
@@ -1322,6 +1363,7 @@ async fn structured_mutation_fuzz_sqlite_runtime() {
 
 #[cfg(feature = "python")]
 #[tokio::test]
+#[serial_test::parallel]
 async fn structured_mutation_fuzz_python_runtime() {
     use bashkit::PythonLimits;
     let mut rng = Rng::new(0xD0D0_E0E0_F0F0_1111);
