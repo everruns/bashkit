@@ -12,7 +12,7 @@ use std::cell::RefCell;
 use std::slice;
 use std::sync::Arc;
 
-use bashkit::{Bash, ExecutionProfile, GitConfig, NetworkAllowlist};
+use bashkit::{Bash, ExecutionProfile, GitConfig};
 
 // Monty and ZapCode enforce their memory limits through this allocator.
 #[global_allocator]
@@ -97,9 +97,9 @@ fn build(config: &[u8]) -> Result<Bash, String> {
                 None => builder,
             };
         }
-        // Grants are checked by the transport, on the final URL of every hop.
+        // Bashkit's allowlist runs around the hooks; the transport checks each hop's grant.
         builder = builder
-            .network(NetworkAllowlist::allow_all().block_private_ips(false))
+            .network(http.allowlist())
             .http_limits(limits.http)
             .http_transport(Arc::new(host::JavaHttp(http)));
     }

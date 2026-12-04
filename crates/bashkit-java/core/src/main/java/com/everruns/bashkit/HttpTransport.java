@@ -20,8 +20,8 @@ public interface HttpTransport {
     Response execute(Request request) throws IOException;
 
     /**
-     * The default transport over {@link java.net.http.HttpClient}; it rejects hosts resolving to
-     * private IPs unless {@link Request#privateIpsAllowed()}.
+     * The default transport over {@link java.net.http.HttpClient}, without JVM proxies; it rejects
+     * hosts resolving to private IPs unless {@link Request#privateIpsAllowed()}.
      */
     static HttpTransport jdk() {
         return new JdkHttpTransport();

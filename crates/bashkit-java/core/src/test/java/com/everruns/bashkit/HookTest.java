@@ -46,6 +46,7 @@ class HookTest {
         try (var bash =
                 Bash.builder()
                         .allow(HttpAccess.full(url + "/allowed").withPrivateIps())
+                        .allow(HttpAccess.full(url + "/old").withPrivateIps())
                         .beforeHttp(
                                 req ->
                                         req.url().endsWith("/blocked")
@@ -55,11 +56,18 @@ class HookTest {
                                                                 req.url()
                                                                         .replace("/old", "/allowed")
                                                                         .replace(
+                                                                                "/unlisted",
+                                                                                "/allowed")
+                                                                        .replace(
                                                                                 "/allowed/escape",
                                                                                 "/elsewhere"))))
                         .build()) {
             var got = bash.exec("curl -s " + url + "/old");
             assertEquals("/allowed\n", got.stdout(), got::toString);
+            // As in Bashkit, the URL is checked before the hook too.
+            got = bash.exec("curl -s " + url + "/unlisted");
+            assertEquals(7, got.exitCode(), got::toString);
+            assertTrue(got.stderr().contains("not in allowlist"), got::toString);
             // Granted, but cancelled by the hook before it is sent.
             got = bash.exec("curl -s " + url + "/allowed/blocked");
             assertEquals(1, got.exitCode(), got::toString);

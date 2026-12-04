@@ -263,6 +263,20 @@ impl Http {
         &self.0
     }
 
+    /// Bashkit's allowlist for the grants; it has no wildcards, so `*` and `*.domain` allow all.
+    pub fn allowlist(&self) -> NetworkAllowlist {
+        let wildcard = self
+            .0
+            .iter()
+            .any(|g| g.url == "*" || g.url.contains("://*."));
+        let allowlist = if wildcard {
+            NetworkAllowlist::allow_all()
+        } else {
+            NetworkAllowlist::new().allow_many(self.0.iter().map(|g| g.url.clone()))
+        };
+        allowlist.block_private_ips(!self.0.iter().any(|g| g.private))
+    }
+
     /// Whether a grant allows the request, and if so whether it may reach private IPs;
     /// the error is the reason for `HttpTransportError::Denied`.
     pub fn check(&self, method: &str, url: &str) -> Result<bool, String> {
@@ -280,7 +294,7 @@ impl Http {
             return Err(if matched {
                 format!("{method} is not granted for {shown}")
             } else {
-                format!("{shown} is not granted")
+                format!("URL not in allowlist: {shown}")
             });
         }
         let ip = match parsed.host() {
@@ -289,7 +303,9 @@ impl Http {
             _ => None,
         };
         if let Some(ip) = ip.filter(|ip| !private && bashkit::is_private_ip(ip)) {
-            return Err(format!("{ip} is a private IP"));
+            return Err(format!(
+                "request to private/reserved IP {ip} blocked (SSRF protection)"
+            ));
         }
         Ok(private)
     }
