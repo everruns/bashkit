@@ -73,7 +73,7 @@ Bash bash = Bash.builder()
 
 A grant matches scheme, host and port exactly, and its path as a prefix ending at a segment;
 `*` matches any URL. Every redirect hop is checked again, and a denied request makes `curl` exit
-7 with `access denied: ...`. Private IPs (loopback, private and link-local) need
+7 with `access denied: ...`. Private and reserved IPs (Bashkit's `is_private_ip`) need
 `withPrivateIps()`, also when a host name resolves to one. A credential overwrites the
 script's header of the same name and never reaches the environment; with
 `withPlaceholder("VAR")` the script gets an opaque `$VAR`, swapped for the secret only on
@@ -100,7 +100,7 @@ Bash bash = Bash.builder()
 They mirror Bashkit's: `beforeExec`, `afterExec`, `beforeTool`, `afterTool`, `beforeHttp`,
 `afterHttp`, `onError` and `onExit`. Hooks run on the thread calling `exec` and can't call back
 into the same `Bash`. `beforeHttp` sees injected credentials, and the policy checks the request
-after it.
+before and after it.
 
 ### Files
 
@@ -152,9 +152,11 @@ CompletableFuture.runAsync(() -> {
 - Symlinks are stored relative to the link, so `readlink` prints a relative target.
 - As in Bashkit's in-memory filesystem, a `mkfifo` pipe is a file typed as a FIFO: writes
   replace its content and reads do not block. Java sees an empty file.
-- HTTP requests are checked against the grants in the guest, then sent by Java. Private
-  IP checks for host names happen in Java before connecting; the JDK resolves the name
-  again to connect.
+- HTTP requests are checked against the grants in the guest, then sent by Java. The JDK
+  transport ignores JVM proxy settings and checks a host name's addresses before connecting,
+  but the JDK resolves the name again to connect, so a DNS server answering differently the
+  second time can reach a private IP. Where that matters, pass an `HttpTransport` whose
+  client filters addresses as it connects, such as OkHttp with a custom `Dns`.
 - The JDK refuses some request headers (`Expect`, and `Referer` on Java 11); they are dropped.
 - A panic inside Bashkit aborts the Wasm instance: that `Bash` then throws
   `IllegalStateException`; build a new one, optionally from a snapshot.

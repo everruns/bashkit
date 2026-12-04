@@ -5,7 +5,6 @@ import com.everruns.bashkit.HttpTransport.Failure.Kind;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InterruptedIOException;
-import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -36,6 +35,7 @@ final class JdkHttpTransport implements HttpTransport {
     @Override
     public Response execute(Request request) throws IOException {
         URI uri = URI.create(request.url());
+        // THREAT[TM-NET-036]: the JDK resolves the host again to connect.
         if (!request.privateIpsAllowed()) {
             for (InetAddress address : InetAddress.getAllByName(uri.getHost())) {
                 if (isPrivate(address)) {
@@ -69,6 +69,8 @@ final class JdkHttpTransport implements HttpTransport {
                         connectTimeout,
                         t ->
                                 HttpClient.newBuilder()
+                                        // THREAT[TM-NET-033]: no host proxy.
+                                        .proxy(HttpClient.Builder.NO_PROXY)
                                         .version(HttpClient.Version.HTTP_1_1)
                                         .followRedirects(HttpClient.Redirect.NEVER)
                                         .connectTimeout(t)
@@ -111,25 +113,61 @@ final class JdkHttpTransport implements HttpTransport {
         return a.compareTo(b) < 0 ? a : b;
     }
 
+    /** Bashkit's {@code is_private_ip}, range for range. */
     static boolean isPrivate(InetAddress address) {
-        if (address.isLoopbackAddress()
-                || address.isAnyLocalAddress()
-                || address.isLinkLocalAddress()
-                || address.isSiteLocalAddress()
-                || address.isMulticastAddress()) {
-            return true;
-        }
         byte[] a = address.getAddress();
-        if (address instanceof Inet6Address) {
-            return (a[0] & 0xFE) == 0xFC; // unique local fc00::/7
+        return a.length == 4 ? isPrivateV4(a, 0) : isPrivateV6(a);
+    }
+
+    private static boolean isPrivateV4(byte[] a, int at) {
+        int o0 = a[at] & 0xFF;
+        int o1 = a[at + 1] & 0xFF;
+        int o2 = a[at + 2] & 0xFF;
+        return o0 == 0
+                || o0 == 10
+                || o0 == 127
+                || (o0 == 100 && (o1 & 0xC0) == 64)
+                || (o0 == 169 && o1 == 254)
+                || (o0 == 172 && (o1 & 0xF0) == 16)
+                || (o0 == 192 && o1 == 0 && (o2 == 0 || o2 == 2))
+                || (o0 == 192 && o1 == 168)
+                || (o0 == 198 && (o1 & 0xFE) == 18)
+                || (o0 == 198 && o1 == 51 && o2 == 100)
+                || (o0 == 203 && o1 == 0 && o2 == 113)
+                || o0 >= 224;
+    }
+
+    private static boolean isPrivateV6(byte[] a) {
+        int[] s = new int[8];
+        for (int i = 0; i < 8; i++) {
+            s[i] = (a[2 * i] & 0xFF) << 8 | (a[2 * i + 1] & 0xFF);
         }
-        int first = a[0] & 0xFF;
-        int second = a[1] & 0xFF;
-        return first == 0
-                || first >= 240
-                || (first == 100 && (second & 0xC0) == 64) // carrier-grade NAT
-                || (first == 192 && second == 0 && (a[2] & 0xFF) == 0)
-                || (first == 198 && (second & 0xFE) == 18); // benchmarking
+        boolean zero5 = s[0] == 0 && s[1] == 0 && s[2] == 0 && s[3] == 0 && s[4] == 0;
+        if (zero5 && s[5] == 0xFFFF) {
+            return isPrivateV4(a, 12); // IPv4-mapped
+        }
+        if (zero5 && s[5] == 0 && s[6] != 0) {
+            return isPrivateV4(a, 12); // IPv4-compatible
+        }
+        if (s[0] == 0x64 && s[1] == 0xFF9B && s[2] == 0 && s[3] == 0 && s[4] == 0 && s[5] == 0) {
+            return isPrivateV4(a, 12); // NAT64
+        }
+        if (s[0] == 0x2002) {
+            return isPrivateV4(a, 2); // 6to4
+        }
+        return (zero5 && s[5] == 0 && s[6] == 0)
+                || (s[0] == 0 && s[1] == 0 && s[2] == 0 && s[3] == 0 && s[4] == 0xFFFF && s[5] == 0)
+                || (s[0] == 0x100 && s[1] == 0 && s[2] == 0 && s[3] == 0)
+                || (s[0] == 0x2001 && (s[1] == 0 || s[1] == 0xDB8))
+                || (s[0] == 0x2001 && s[1] == 2 && s[2] == 0)
+                || (s[0] == 0x2001 && ((s[1] & 0xFFF0) == 0x10 || (s[1] & 0xFFF0) == 0x20))
+                || (s[0] == 0x3FFF && (s[1] & 0xF000) == 0)
+                || s[0] == 0x5F00
+                || (s[0] == 0x64 && s[1] == 0xFF9B && s[2] == 1)
+                || (s[0] & 0xFE00) == 0xFC00
+                || (s[0] & 0xFFC0) == 0xFE80
+                || (s[0] & 0xFFC0) == 0xFEC0
+                || (s[0] & 0xFF00) == 0xFF00;
     }
 
     /** Collects the body, failing as soon as it exceeds the limit. */

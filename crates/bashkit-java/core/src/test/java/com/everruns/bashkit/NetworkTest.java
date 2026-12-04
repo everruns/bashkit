@@ -12,8 +12,11 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.ProxySelector;
 import java.nio.file.Files;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executors;
@@ -150,7 +153,7 @@ class NetworkTest {
             var got = bash.exec("curl -s " + url + "/hello");
             assertEquals(7, got.exitCode(), got::toString);
             assertEquals(
-                    "curl: network error: access denied: " + url + "/hello is not granted\n",
+                    "curl: network error: access denied: URL not in allowlist: " + url + "/hello\n",
                     got.stderr());
         }
     }
@@ -161,12 +164,121 @@ class NetworkTest {
             var literal = bash.exec("curl -s " + url + "/hello");
             assertEquals(7, literal.exitCode(), literal::toString);
             assertEquals(
-                    "curl: network error: access denied: 127.0.0.1 is a private IP\n",
+                    "curl: network error: access denied: request to private/reserved IP"
+                            + " 127.0.0.1 blocked (SSRF protection)\n",
                     literal.stderr());
             String byName = url.replace("127.0.0.1", "localhost") + "/hello";
             var got = bash.exec("curl -s " + byName);
             assertEquals(7, got.exitCode(), got::toString);
             assertTrue(got.stderr().contains("private IP"), got::toString);
+        }
+    }
+
+    /** Bashkit's {@code is_private_ip} decides for the guest; the JDK transport must agree. */
+    private static final List<String> PRIVATE =
+            List.of(
+                    "0.0.0.0",
+                    "10.0.0.1",
+                    "100.64.0.1",
+                    "100.127.255.255",
+                    "127.0.0.1",
+                    "169.254.169.254",
+                    "172.16.0.1",
+                    "172.31.255.255",
+                    "192.0.0.1",
+                    "192.0.2.1",
+                    "192.168.1.1",
+                    "198.18.0.1",
+                    "198.19.255.255",
+                    "198.51.100.1",
+                    "203.0.113.1",
+                    "224.0.0.1",
+                    "240.0.0.1",
+                    "255.255.255.255",
+                    "::",
+                    "::1",
+                    "::2",
+                    "::127.0.0.1",
+                    "::ffff:127.0.0.1",
+                    "::ffff:0:7f00:1",
+                    "64:ff9b::7f00:1",
+                    "64:ff9b::a9fe:a9fe",
+                    "64:ff9b:1::1",
+                    "2002:7f00:1::",
+                    "2002:a00:1::",
+                    "100::1",
+                    "2001::1",
+                    "2001:2::1",
+                    "2001:10::1",
+                    "2001:20::1",
+                    "2001:db8::1",
+                    "3fff::1",
+                    "5f00::1",
+                    "fc00::1",
+                    "fd12::1",
+                    "fe80::1",
+                    "fec0::1",
+                    "ff02::1");
+
+    private static final List<String> PUBLIC =
+            List.of(
+                    "1.1.1.1",
+                    "8.8.8.8",
+                    "100.63.255.255",
+                    "100.128.0.0",
+                    "172.15.255.255",
+                    "172.32.0.0",
+                    "192.0.1.1",
+                    "192.0.3.1",
+                    "198.17.255.255",
+                    "198.20.0.0",
+                    "223.255.255.255",
+                    "::8.8.8.8",
+                    "::ffff:8.8.8.8",
+                    "64:ff9b::808:808",
+                    "2002:808:808::",
+                    "2001:30::1",
+                    "2001:4860:4860::8888",
+                    "2606:4700:4700::1111",
+                    "3fff:1000::1",
+                    "fbff::1");
+
+    @Test
+    void privateIpsMatchBashkit() throws IOException {
+        var addresses = new ArrayList<>(PRIVATE);
+        addresses.addAll(PUBLIC);
+        var script = new StringBuilder("for u in");
+        for (String a : addresses) {
+            script.append(" http://").append(a.contains(":") ? "[" + a + "]" : a).append('/');
+        }
+        script.append("; do curl -s -o /dev/null $u; echo $?; done");
+        try (var bash =
+                Bash.builder()
+                        .allow(HttpAccess.full("*"))
+                        .httpTransport(
+                                request -> new HttpTransport.Response(200, List.of(), new byte[0]))
+                        .build()) {
+            String[] exitCodes = bash.exec(script.toString()).stdout().split("\n");
+            for (int i = 0; i < addresses.size(); i++) {
+                String a = addresses.get(i);
+                boolean expected = i < PRIVATE.size();
+                assertEquals(expected ? "7" : "0", exitCodes[i], "guest: " + a);
+                assertEquals(
+                        expected,
+                        JdkHttpTransport.isPrivate(InetAddress.getByName(a)),
+                        "jdk: " + a);
+            }
+        }
+    }
+
+    @Test
+    void jvmProxySettingsAreIgnored() {
+        var previous = ProxySelector.getDefault();
+        ProxySelector.setDefault(ProxySelector.of(new InetSocketAddress("127.0.0.1", 1)));
+        try (var bash = bash()) {
+            expect(bash.exec("curl -s " + url + "/hello"), 0, "hello\n");
+        } finally {
+            ProxySelector.setDefault(previous);
         }
     }
 
