@@ -463,26 +463,23 @@ tokio = { version = "1", features = ["rt-multi-thread", "fs"] }
 stacker = "0.1.25"
 # markkit builtin (native only: markkit-cli needs tokio's multi-thread rt).
 #
-# Capped below 0.3.2 to hold the consumer Rust floor. markkit 0.3.2 moved from
-# `mail-parser ^0.11` to `^1.0`, and every mail-parser 1.x declares
-# `rust-version = 1.98`, so a fresh external consumer resolved on 1.96 (the
-# required `msrv` job, which deliberately ignores this repository's Cargo.lock)
-# stops at `rustc 1.96.0 is not supported by mail-parser@1.0.2`. The workspace
-# lock already pins 0.3.1, so this only stops fresh resolution drifting past
-# the floor -- exactly the drift that job exists to catch. markkit-cli is
-# capped in lockstep because markkit-cli 0.3.3 requires `markkit ^0.3.3`.
+# Every markkit format except `email`, to hold the consumer Rust floor.
+# markkit's `email` feature pulls `mail-parser ^1.0`, and every mail-parser 1.x
+# declares `rust-version = 1.98`, so a fresh external consumer resolved on 1.96
+# (the required `msrv` job, which deliberately ignores this repository's
+# Cargo.lock) would stop at `rustc 1.96.0 is not supported by mail-parser`.
+# Listing the formats instead of `all_formats` keeps mail-parser out of the
+# graph, so markkit can track current releases (0.3.4 brings calamine 0.39,
+# RUSTSEC-2026-0628). `email-body` keeps already-decoded provider bodies.
+# The builtin therefore does not read .eml input. Add `email` back only with a
+# deliberate floor raise to 1.98 or later.
 #
-# Dependabot read this cap as staleness and widened it twice (#3034, #3036),
-# so both names are in the `ignore` list of the "/" cargo entry in
-# .github/dependabot.yml, and
-# test_dependabot_coverage.py::test_the_markkit_cap_and_its_ignore_entry_cannot_drift
-# reads the bound off these two lines. Lift the cap and those entries together,
-# once the floor rises to 1.98 or later on purpose, or once markkit's
-# mail-parser dependency supports 1.96 again. See
+# test_dependabot_coverage.py::test_markkit_never_enables_mail_parser reads
+# these two lines and fails if `email` or `all_formats` comes back. See
 # knowledge/operations/testing.md#rust-toolchain-and-consumer-compatibility and
-# knowledge/operations/dependencies.md#markkit-is-held-at-031-by-the-consumer-rust-floor.
-markkit-cli = { version = ">=0.3.1, <0.3.2", default-features = false, features = ["all_formats"], optional = true }
-markkit = { version = ">=0.3.1, <0.3.2", default-features = false, features = ["all_formats"], optional = true }
+# knowledge/operations/dependencies.md#markkit-builds-without-email-for-the-consumer-rust-floor.
+markkit-cli = { version = "0.3.4", default-features = false, features = ["pdf", "docx", "pptx", "spreadsheet", "markdown", "odt", "epub"], optional = true }
+markkit = { version = "0.3.4", default-features = false, features = ["html", "pdf", "docx", "pptx", "spreadsheet", "markdown", "odt", "epub", "email-body"], optional = true }
 # fetchkit builtin (native only). No `reqwest-tls`: all traffic goes through
 # bashkit's HttpClient, so fetchkit adds no TLS stack.
 fetchkit-cli = { version = "0.7.2", default-features = false, features = ["docs-pdf", "docs-markkit"], optional = true }

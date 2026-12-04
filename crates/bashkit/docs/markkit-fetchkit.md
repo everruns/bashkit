@@ -4,7 +4,9 @@ Bashkit can ship two document tools as builtins, with the **same command line
 as their standalone binaries**:
 
 - [`markkit`](https://github.com/everruns/markkit) converts HTML, PDF, DOCX,
-  PPTX, XLSX/XLS/ODS, ODT, EPUB, email, notebooks and more to Markdown.
+  PPTX, XLSX/XLS/ODS, ODT, EPUB, notebooks and more to Markdown. Email
+  (`.eml`) input is not built in: markkit's email support needs Rust 1.98,
+  above Bashkit's consumer floor.
 - [`fetchkit`](https://github.com/everruns/fetchkit) fetches a URL and returns
   LLM-ready Markdown with YAML frontmatter (or JSON), with site-aware fetchers
   and bounded crawling.

@@ -137,30 +137,6 @@ updates:
       # See knowledge/operations/dependencies.md.
       - dependency-name: "oxc_*"
 
-      # markkit and markkit-cli are held at 0.3.1 by the consumer Rust floor,
-      # not by taste: markkit 0.3.2 moved from `mail-parser ^0.11` to `^1.0`,
-      # and every mail-parser 1.x declares `rust-version = 1.98`, so a fresh
-      # external consumer resolved on 1.96 stops at `rustc 1.96.0 is not
-      # supported by mail-parser@1.0.3` and the required `msrv` job goes red.
-      # `crates/bashkit/Cargo.toml` therefore caps both at `<0.3.2`.
-      #
-      # Dependabot reads that cap as staleness and *widens the requirement* to
-      # reach past it: #3034 and #3036 both proposed `>=0.3.1, <0.3.4`, which
-      # defeats the cap two lines above its own comment and leaves markkit-cli
-      # capped at `<0.3.2`, so the two fall out of the lockstep they need
-      # (markkit-cli 0.3.3 requires `markkit ^0.3.3`). #3034's markkit half was
-      # declined by hand and #3036 arrived the same week; without this entry it
-      # returns every week. Ignored by version rather than update-type because
-      # 0.3.1 -> 0.3.3 reads as a patch bump.
-      #
-      # Lift this together with the cap, once the floor rises to 1.98 or later
-      # on purpose or markkit's mail-parser dependency supports 1.96 again.
-      # See knowledge/operations/dependencies.md.
-      - dependency-name: "markkit"
-        versions: [">=0.3.2"]
-      - dependency-name: "markkit-cli"
-        versions: [">=0.3.2"]
-
   # Fuzz targets are a separate cargo workspace with their own lockfile, so the
   # "/" entry above never touches them. Without this the fuzz lockfile silently
   # rots between releases (it drifted onto an unsound `anyhow` and two yanked

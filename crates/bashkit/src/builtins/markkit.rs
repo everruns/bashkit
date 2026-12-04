@@ -76,7 +76,7 @@ impl Builtin for Markkit {
 
     fn llm_hint(&self) -> Option<&'static str> {
         Some(
-            "markkit: Convert HTML, PDF, DOCX, PPTX, XLSX, ODT, EPUB, email and more to Markdown \
+            "markkit: Convert HTML, PDF, DOCX, PPTX, XLSX, ODT, EPUB and more to Markdown \
              (`markkit extract FILE --file`, `markkit extract URL`, `... | markkit extract -`). \
              Same CLI as the standalone markkit. URLs need network allowlist; no --ocr, no mcp.",
         )

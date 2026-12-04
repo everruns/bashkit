@@ -313,34 +313,28 @@ vendored parser (or re-vendoring a newer ZapCode release) and bumping the
 pinned toolchain in one deliberate change, not inside an aggregated
 `chore(deps)` PR.
 
-## markkit is held at 0.3.1 by the consumer Rust floor
+## markkit builds without email for the consumer Rust floor
 
-`markkit` 0.3.2 moved from `mail-parser ^0.11` to `^1.0`, and every
-mail-parser 1.x declares `rust-version = 1.98`. A fresh external consumer
-resolved on Rust 1.96 — the required `msrv` job, which deliberately ignores
-this repository's `Cargo.lock` — then stops at `rustc 1.96.0 is not supported
-by mail-parser@1.0.3`. So `crates/bashkit/Cargo.toml` caps both `markkit` and
-`markkit-cli` at `>=0.3.1, <0.3.2`. The cap holds *fresh resolution*; the
-workspace lock already pins 0.3.1, which is why the drift only ever surfaces
-in that one job.
+markkit's `email` feature pulls `mail-parser ^1.0` (since markkit 0.3.2), and
+every mail-parser 1.x declares `rust-version = 1.98`. A fresh external
+consumer resolved on Rust 1.96 — the required `msrv` job, which deliberately
+ignores this repository's `Cargo.lock` — would stop at `rustc 1.96.0 is not
+supported by mail-parser`. So `crates/bashkit/Cargo.toml` lists markkit's
+formats explicitly (`html`, `pdf`, `docx`, `pptx`, `spreadsheet`, `markdown`,
+`odt`, `epub`, plus `email-body` on markkit) instead of `all_formats`, and the
+`markkit` builtin does not read `.eml` input.
 
-The two move in lockstep because `markkit-cli` 0.3.3 requires
-`markkit ^0.3.3`.
+This replaced a version cap (`>=0.3.1, <0.3.2`) that held markkit on calamine
+0.38 after RUSTSEC-2026-0628 (crafted .xls/.xlsb/.ods panics and unbounded
+allocation) landed in calamine 0.39 via markkit 0.3.4. The cap also needed a
+Dependabot `ignore` entry because Dependabot kept widening it (#3034, #3036);
+dropping the feature instead of the version lets markkit track normal releases.
 
-Dependabot reads a cap as staleness and widens the requirement to reach past
-it, which is the one shape of proposal that can defeat an invariant rather
-than merely refresh a version. #3034 and #3036 each rewrote the `markkit` line
-to `>=0.3.1, <0.3.4`, two lines below the comment explaining the cap, and left
-`markkit-cli` at `<0.3.2`. #3034's markkit half was declined by hand and
-#3036 arrived the same week, so both names are now in the `ignore` list of the
-`"/"` entry, by version (`>=0.3.2`) rather than by update-type: 0.3.1 → 0.3.3
-reads as a patch bump, so `version-update:semver-patch` would be the only
-update-type that blocks it, and that would also block a genuine 0.3.1 patch.
-
-Lifting the cap is a deliberate floor raise, not a side effect of a dependency
-group. Lift the `ignore` entries and the manifest cap together, once the floor
-rises to 1.98 or later on purpose or markkit's mail-parser dependency supports
-1.96 again. See
+`markkit` and `markkit-cli` still move in lockstep: markkit-cli 0.3.x requires
+the matching markkit patch release.
+`test_dependabot_coverage.py::test_markkit_never_enables_mail_parser` fails if
+`email` or `all_formats` returns or mail-parser reappears in `Cargo.lock`.
+Add `email` back only with a deliberate floor raise to 1.98 or later. See
 [Testing](testing.md#rust-toolchain-and-consumer-compatibility).
 
 ## Dependabot rules that keep its jobs runnable
