@@ -471,6 +471,9 @@ stacker = "0.1.25"
 # Listing the formats instead of `all_formats` keeps mail-parser out of the
 # graph, so markkit can track current releases (0.3.4 brings calamine 0.39,
 # RUSTSEC-2026-0628). `email-body` keeps already-decoded provider bodies.
+# markkit-cli forwards only some format features (it has no `html` or
+# `email-body`) and gates no code on them, so `html` and `email-body` are set
+# on markkit, and Cargo feature unification gives the CLI the same set.
 # The builtin therefore does not read .eml input. Add `email` back only with a
 # deliberate floor raise to 1.98 or later.
 #
