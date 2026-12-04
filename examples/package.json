@@ -13,8 +13,8 @@
     "@langchain/core": "^1.5.1",
     "@langchain/langgraph": "^1.7.5",
     "@langchain/openai": "^1.8.5",
-    "ai": "^7.0.185",
-    "openai": "^7.65.0",
+    "ai": "^7.0.186",
+    "openai": "^7.66.0",
     "zod": "^4.6.7"
   },
   "pnpm": {
