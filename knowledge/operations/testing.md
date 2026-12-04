@@ -571,7 +571,7 @@ instrumented nightly leg.
 
 ## A process-wide RSS budget is a per-build number
 
-A test that asserts on a `/proc/self/statm` RSS delta is measuring the
+A test that asserts on a `/proc/self/status` RSS delta is measuring the
 allocator as much as the code, so its ceiling belongs to the build, not to the
 assertion. The three measuring tests in `adversarial_redteam_stress_tests.rs`
 read `rss_budget_mib()`: 256 MiB uninstrumented, 1 GiB when a sanitizer's
