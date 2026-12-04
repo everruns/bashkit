@@ -2,6 +2,8 @@
 
 ## 2026-12-04
 
+* **Removed `.deepsec/` from the repository**: `.deepsec/` was a maintainer-only AI security scanner workspace with its own `pnpm-lock.yaml` excluded from Dependabot and the 3-day npm cooldown, yet scanned by `scripts/audit-lockfiles.sh` on every branch (so transitive scanner advisories could redden the required `Audit` job on unrelated external PRs). Removing it leaves every tracked `pnpm-lock.yaml` covered by both Dependabot and `.npmrc` cooldown parity with no special-case exemptions. See [Maintenance](operations/maintenance.md).
+
 * **Keep the npm audit gate clean**: update `minimatch` to 11.0.10 in the
   [JavaScript test-tool and DeepSec graphs](operations/dependencies.md#javascript-test-tool-audit-boundary)
   after GHSA-3924-r96c-gp9w flagged the existing lockfiles. Both are

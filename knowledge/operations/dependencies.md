@@ -247,8 +247,7 @@ published crate must be added in both places.
 The native JavaScript package constrains AVA's transitive file-tracing tools to
 patched `glob` and `minimatch` versions. The minimatch floor is 11.0.10 after
 GHSA-3924-r96c-gp9w exposed a shared matcher-cache key bypass in 11.0.9 and
-earlier; the DeepSec scanner lockfile carries the same patched floor through
-its own override. The upstream `@vercel/nft` constraint
+earlier. The upstream `@vercel/nft` constraint
 still selects vulnerable glob 13, so the package's pnpm overrides carry the
 security floor until upstream catches up. These dependencies belong to test
 instrumentation, not the published runtime. Keep the normal release cooldown

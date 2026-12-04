@@ -89,17 +89,6 @@ Deliberately not covered, and why:
   races that process.
 - `crates/bashkit-wasm` has a `package.json` with no dependencies and no
   lockfile, so there is nothing to update.
-- `.deepsec/` is updated and audited by hand during the security pass below.
-  The committed lockfile pins the exact scanner and dependencies used by the
-  pass. Refresh it immediately before scanning so the pass uses the latest
-  scanner, including releases younger than the npm cooldown.
-  Being out of Dependabot's reach does not put it out of the advisory scan's:
-  `scripts/audit-lockfiles.sh` discovers every lockfile, so an advisory against
-  `.deepsec/pnpm-lock.yaml` turns the required `Audit` job red on every branch
-  until it is resolved. Resolve it when it lands rather than at the next pass —
-  a `pnpm-workspace.yaml` override when the vulnerable package is transitive
-  (as `cross-spawn` was for GHSA-ghv9-86vm-4v8m), a scanner bump when it is
-  not.
 - Python: `crates/bashkit-python/pyproject.toml` declares only optional extras
   with open lower bounds (`>=`) and ships no lockfile, so a pip entry would
   have nothing to pin.
@@ -116,7 +105,7 @@ updates and transitive resolution obey the same floor as Dependabot:
   `Cargo.lock` are always honored; fresh `cargo update` / `cargo add` skips crates
   published within 3 days. Override for a single urgent security fix with
   `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow cargo update -p <crate> --precise <ver>`.
-- **pnpm (`.npmrc` in every Dependabot-managed pnpm project)**:
+- **pnpm (`.npmrc` in every pnpm project)**:
   `minimum-release-age=4320` (3 days in minutes). Dependabot re-resolves the whole
   tree for each update, and on a version younger than the cooldown pnpm **errors**
   (`ERR_PNPM_NO_MATURE_MATCHING_VERSION`) instead of falling back to an older
@@ -124,8 +113,7 @@ updates and transitive resolution obey the same floor as Dependabot:
   directory's entire weekly run (as hit `/crates/bashkit-js` on 2026-08-19 with
   `es-toolkit@1.51.0`). Resolving locally under the same cooldown keeps locked
   versions mature by construction; `--frozen-lockfile` does not resolve, so CI is
-  unaffected. `.deepsec/` is intentionally exempt from this cooldown (and from
-  Dependabot) so the security pass always runs the newest scanner release.
+  unaffected.
 - **uv (`examples/docs-grep-agent/pyproject.toml` + `uv.lock`)**:
   `[tool.uv] exclude-newer = "3 days"` with `exclude-newer-span = "P3D"` recorded
   in `uv.lock`. Dependabot's uv updater only gates the package being bumped, so
@@ -144,13 +132,6 @@ together.
 - Threat model ([Threat Model](../security/threat-model.md)) covers all current features
 - Public threat model doc (`crates/bashkit/docs/threat-model.md`) in sync with spec
 - Every new builtin/feature has a corresponding TM-XXX entry
-- DeepSec is updated to the latest published version before scanning:
-  - Run `cd .deepsec && pnpm update deepsec@latest`
-  - Run `pnpm audit` against the refreshed lockfile and resolve advisories.
-  - Run `pnpm deepsec scan --project-id bashkit`
-  - Run `pnpm deepsec process --project-id bashkit --agent codex`
-  - Review `pnpm deepsec report --project-id bashkit`, fix findings, and verify
-    regressions before shipping; use the external-blocker policy below only when needed
 - Security tests exist for every MITIGATED threat
 - Failpoint tests pass
 - Unsafe usage reviewed (`cargo geiger`). Nightly scans the Bashkit crate
