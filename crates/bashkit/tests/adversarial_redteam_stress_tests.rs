@@ -59,20 +59,88 @@ impl Rng {
 /// `#[serial_test::parallel]` split described in the module docs. Freed memory
 /// also need not return to the OS, so a delta is a high-water mark of the
 /// measuring test's own allocations, which is exactly what these assertions
-/// mean to bound.
+/// mean to bound. [`rss_budget_mib`] is the ceiling they bound it to.
 fn rss_mib() -> u64 {
+    vm_and_rss_mib().1
+}
+
+/// Current process virtual size in MiB on Linux (returns 0 on other platforms).
+///
+/// Only [`sanitizer_shadow_present`] reads this: virtual size says nothing
+/// about memory actually in use, but a sanitizer's shadow reservation is
+/// visible in it and in nothing else a test can portably read.
+fn vm_size_mib() -> u64 {
+    vm_and_rss_mib().0
+}
+
+/// Virtual size and resident set of this process in MiB, from the first two
+/// fields of `/proc/self/statm`. `(0, 0)` off Linux, which makes every
+/// assertion over them pass trivially there.
+fn vm_and_rss_mib() -> (u64, u64) {
     #[cfg(target_os = "linux")]
     {
         if let Ok(s) = std::fs::read_to_string("/proc/self/statm") {
-            let pages: u64 = s
-                .split_whitespace()
-                .nth(1)
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(0);
-            return (pages * 4096) / (1024 * 1024);
+            let mut pages = s.split_whitespace().map(|v| v.parse::<u64>().unwrap_or(0));
+            let vm_size = pages.next().unwrap_or(0);
+            let rss = pages.next().unwrap_or(0);
+            let to_mib = |p: u64| (p * 4096) / (1024 * 1024);
+            return (to_mib(vm_size), to_mib(rss));
         }
     }
-    0
+    (0, 0)
+}
+
+/// Ceiling on the RSS delta a measuring test may show on an uninstrumented
+/// build. The worst measured delta is 49 MiB (#3066, each test alone in its
+/// process), so this keeps roughly a 5x margin.
+const RSS_BUDGET_MIB: u64 = 256;
+
+/// The same ceiling on a sanitizer-instrumented build.
+///
+/// AddressSanitizer's redzones and its 256 MiB default free-list quarantine
+/// inflate the identical workload to a 326-339 MiB delta -- both nightly ASan
+/// legs failed `blackbox_builtin_adversarial_attacks` on that in run
+/// 47263332281 while required CI stayed green on the same commit, the
+/// native-versus-instrumented divergence this suite's budgets keep hitting.
+/// That is allocator overhead, not memory Bashkit retained, so the ceiling
+/// moves instead of the assertion: 4x native leaves ~3x margin over the
+/// measurement, and the runaway growth these tests exist to catch is
+/// multi-gigabyte against `tight_limits()` and a 512 KiB filesystem.
+const RSS_BUDGET_SANITIZED_MIB: u64 = 1024;
+
+/// The RSS ceiling for the build running this test.
+fn rss_budget_mib() -> u64 {
+    if sanitizer_shadow_present(vm_size_mib()) {
+        RSS_BUDGET_SANITIZED_MIB
+    } else {
+        RSS_BUDGET_MIB
+    }
+}
+
+/// Whether a sanitizer's shadow map is mapped into this process.
+///
+/// `cfg(sanitize)` is still unstable and this suite builds on the pinned
+/// stable toolchain, so the build is detected at runtime instead. A sanitizer
+/// reserves its shadow map and shadow gap at startup -- roughly 14 TiB of
+/// virtual address space for ASan on x86-64, which
+/// [testing](../../../knowledge/operations/testing.md) already records from the
+/// `RLIMIT_AS` incident -- and nothing an uninstrumented test binary does comes
+/// within three orders of magnitude of the 1 TiB threshold.
+fn sanitizer_shadow_present(vm_size_mib: u64) -> bool {
+    vm_size_mib > 1024 * 1024
+}
+
+/// Pins the shadow-map threshold to its two measurements, so a future edit of
+/// [`sanitizer_shadow_present`] fails here in milliseconds rather than days
+/// later on an instrumented nightly leg.
+#[test]
+fn rss_budget_follows_the_shadow_map() {
+    // A `-fsanitize=address` process: 20_971_567 MiB (~20 TiB) of VmSize.
+    assert!(sanitizer_shadow_present(20_971_567));
+    // An uninstrumented test binary, with generous room above it.
+    assert!(!sanitizer_shadow_present(8 * 1024));
+    // And the instrumented ceiling is the looser of the two.
+    assert!(rss_budget_mib() >= RSS_BUDGET_MIB);
 }
 
 fn tight_limits() -> ExecutionLimits {
@@ -235,9 +303,10 @@ async fn blackbox_shell_parser_expansion_and_traps() {
     }
 
     let rss_after = rss_mib();
+    let budget = rss_budget_mib();
     assert!(
-        rss_after.saturating_sub(rss_before) < 256,
-        "RSS grew too much during shell attacks: {rss_before} -> {rss_after} MiB"
+        rss_after.saturating_sub(rss_before) < budget,
+        "RSS grew too much during shell attacks: {rss_before} -> {rss_after} MiB, budget {budget} MiB"
     );
 }
 
@@ -351,9 +420,10 @@ async fn blackbox_builtin_adversarial_attacks() {
     }
 
     let rss_after = rss_mib();
+    let budget = rss_budget_mib();
     assert!(
-        rss_after.saturating_sub(rss_before) < 256,
-        "RSS grew too much during builtin attacks: {rss_before} -> {rss_after} MiB"
+        rss_after.saturating_sub(rss_before) < budget,
+        "RSS grew too much during builtin attacks: {rss_before} -> {rss_after} MiB, budget {budget} MiB"
     );
 }
 
@@ -792,9 +862,10 @@ async fn concurrent_multi_tenant_hostile_stress_and_canary_isolation() {
     }
 
     let rss_after = rss_mib();
+    let budget = rss_budget_mib();
     assert!(
-        rss_after.saturating_sub(rss_before) < 256,
-        "RSS grew excessively under multi-tenant stress: {rss_before} -> {rss_after} MiB"
+        rss_after.saturating_sub(rss_before) < budget,
+        "RSS grew excessively under multi-tenant stress: {rss_before} -> {rss_after} MiB, budget {budget} MiB"
     );
 }
 
