@@ -169,6 +169,7 @@ stdout capture limit remains downstream of pipelines and redirects.
 | JQ `stderr_out`, `?//` blowup, `BigInt` OOM, O(N²) map/lookbehind & `$ENV` leak (TM-DOS-156) | Uncapped `stderr_out`, quadratic `?//`, `BigInt` squaring, `isize::MIN.abs()` overflow, O(N²) map/lookbehind, or shell-local `$ENV` exposure | Cap `stderr_out`, `?//` alternatives/size, and `BigInt` bits (`<= 65,536`); use `checked_abs`/`HashMap`/backward `ByteCharMap`; tick meter in regex loops; populate `$ENV` from `ctx.env` only | **FIXED** |
 | SQLite page growth, `.read` bypass, `pragma_*` TVF & UTF-8 panic (TM-DOS-157) | Unbounded `:memory:` growth, `.read` fan-out, `SELECT * FROM pragma_*`, `\x0b` whitespace bypass, or multi-byte UTF-8 `pragma_name` panic | Apply `PRAGMA max_page_count`, enforce cumulative `.read` script/statement/work budgets, clamp `max_duration` to deadline, block `pragma_*` TVFs, treat `0x0b` as whitespace, and slice bytes in `pragma_name` | **FIXED** |
 | CPython WASM slot hang, `poll_oneoff` overflow, uptime/redirect leaks & Monty `re` caps (TM-DOS-158) | Busy slot hang, `u64::MAX` `poll_oneoff` panic, host uptime leak, HTTPS->HTTP `Authorization`/cookie leak, or Monty `re.sub`/`re.escape` DoS | Timeout `slots.acquire()`, clamp `poll_oneoff` with `checked_add`, anchor `CLOCK_MONOTONIC` per invocation, compare `(scheme, host, port)` & drop `extra_cookies` cross-origin, and add Monty `re.sub` time checks + `re.escape` preflight | **FIXED** |
+| Java binding root without quotas (TM-DOS-160) | A script fills the Java binding's default in-memory root | Planned: enforce `FsLimits` in the guest's WASI filesystem adapter; until then only the JVM heap bounds it | PLANNED |
 
 **Configuration:**
 ```rust
@@ -438,11 +439,12 @@ Network access is disabled by default. When enabled, strict controls apply.
 | Embedded CLI egress bypass (TM-NET-030) | `fetchkit fetch`/`markkit extract URL` follow a redirect off the allowlist or read host proxy env | Both builtins send every hop through the sandbox HTTP client (allowlist re-checked per hop); no own TLS stack; `--allow-env-proxy` refused | MITIGATED |
 | Host header steers credentials (TM-NET-031) | `curl -H 'Host: other'` to an approved IP | Caller Host/framing/proxy headers are dropped before credential injection | MITIGATED |
 | Ambiguous path encoding escapes path rule (TM-NET-032) | Downstream routing decodes the request path | Path-scoped rules refuse malformed escapes and encoded slashes, backslashes, and percent signs | MITIGATED |
-| Host proxy leakage (TM-NET-033) | `HTTP_PROXY` routes sandbox traffic through host infrastructure | The built-in client uses `.no_proxy()` and ignores host proxy variables | MITIGATED |
+| Host proxy leakage (TM-NET-033) | `HTTP_PROXY`, or the JVM's proxy settings in the Java binding, routes sandbox traffic through host infrastructure | The built-in client uses `.no_proxy()` and ignores host proxy variables; the Java binding's JDK transport uses `NO_PROXY` | MITIGATED |
 | URL parser-differential & IPv6/`allow_all` bypass (TM-NET-034) | `https://allowed.com\@evil.com/`, `http://[::1]/`, or `file://` under `allow_all()` | Reject authority backslashes, dispatch canonical fragment-free URLs, match `parsed.host()` for IPv4/IPv6, and enforce private-IP and `http`/`https` checks before `allow_all` | MITIGATED |
 | Bot-auth header smuggling & duplicate-header placeholder bypass (TM-NET-035) | Caller `Signature*` headers collide with RFC 9421 signing, or duplicate `Authorization` headers repeat a placeholder | Strip caller `Signature*` headers when bot-auth is active, canonicalize `@target-uri`, and enforce request-wide single-occurrence placeholder counting | MITIGATED |
+| JDK transport rebind window (TM-NET-036) | A host name allowed in the Java binding resolves to a public IP for the check, then to a private one for the connect | The guest and `JdkHttpTransport` refuse private IPs with the same ranges; `java.net.http` can't pin the connect-time lookup, so embedders who need that pass a transport that filters addresses at connect time | PARTIAL |
 
-**Credential Injection (TM-NET-024–027):**
+**Credential Injection (TM-NET-024–027, TM-NET-037):**
 
 Per-host HTTP credentials injected by the embedding host without exposing the
 secret to the script (see `knowledge/security/credential-injection.md`).
@@ -453,6 +455,7 @@ secret to the script (see `knowledge/security/credential-injection.md`).
 | Credential exfiltrated to unapproved host (TM-NET-025) | Send credential to attacker host | Injection scoped to allowlist patterns; substitution only for matching destinations | MITIGATED |
 | `Authorization` spoofing (TM-NET-026) | Script sets competing same-name header | Overwrite semantics, injected headers replace script-set headers | MITIGATED |
 | Credential leak in errors/traces (TM-NET-027) | Value surfaces in error or trace log | Redacted on all error paths; traces show `[CREDENTIAL]`; `Credential` `Debug` redacts values | MITIGATED |
+| Java host code sees credentials (TM-NET-037) | A custom Java `HttpTransport` or `beforeHttp` hook reads injected credentials | By design: embedder code, like `HttpTransport` and `before_http` in Rust | ACCEPTED |
 
 **Availability, Fail-Open Auth (TM-AVAIL-001):**
 
@@ -1011,6 +1014,7 @@ an embedder-supplied JavaScript object.
 | yq in-place partial update (TM-FS-016) | A failed transform or write truncates the source file | Evaluate and serialize before writing; random sibling temporary file, mode preservation, and rename-on-success | MITIGATED |
 | JS host filesystem widens the sandbox (TM-FS-017) | `new Bash({ fs })` gives a script whatever the embedder's object exposes | Paths are normalized by `PosixFs` before any host call, and reads of host-reported symlinks are rejected before reaching a potentially symlink-following host method. The host object *is* the boundary and is the embedder's to scope; its bytes also live outside the VFS quotas, so the embedder owns the storage limit | ACCEPTED (opt-in, embedder-scoped) |
 | Unintended directory mutation (TM-FS-018) | An empty file operand can resolve to the working directory or VFS root | File operands are checked before path resolution. Filesystem adapters reject empty paths. RealFs protects the host mount root from removal and rename | MITIGATED |
+| Java filesystem widens the sandbox (TM-FS-019) | `fileSystem(path)` gives a script the embedder's `java.nio` filesystem | The default root is private and in memory; a caller-supplied root is the embedder's to scope, and the embedder owns its quota | ACCEPTED |
 
 ### Unicode Security (TM-UNI-*)
 
