@@ -45,7 +45,15 @@ sed -i "s|@BASHKIT@|$ROOT/crates/bashkit|" "$TB/crates/bk-oracle/Cargo.toml"
 
 # The bench's .cargo/config.toml links with mold, which runners lack.
 rm -f "$SRC/.cargo/config.toml"
+# The bench sits under this repository, so cargo applies our
+# `.cargo/config.toml` 3-day publish-age gate while it resolves bashkit's graph
+# into the bench's own lockfile. When every old-enough release of a crate is
+# yanked (pin-project-lite 0.2.9..0.2.18 in Dec 2026, with only 0.2.19 left),
+# that resolution fails outright. Like the `msrv` consumer job, this is a
+# throwaway compatibility probe on a read-only runner, not a locked build, so
+# the gate is lifted here only; the workspace Cargo.lock still enforces it.
 (cd "$TB" && CARGO_TARGET_DIR="$ORACLE_DIR/target" \
+  CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow \
   cargo build -q --release -p bk-oracle --ignore-rust-version)
 
 scores="$ORACLE_DIR/scores.tsv"

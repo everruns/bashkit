@@ -303,23 +303,14 @@ class DependabotCoverageTests(unittest.TestCase):
             with self.subTest(scope=update.get('directory') or update.get('directories')):
                 self.assertIn(strategy, {'auto', 'lockfile-only'})
 
-    def test_the_markkit_cap_and_its_ignore_entry_cannot_drift(self):
-        # markkit 0.3.2 moved to `mail-parser ^1.0`, and every mail-parser 1.x
-        # declares `rust-version = 1.98`, so a fresh consumer resolved on 1.96
-        # stops there and the required `msrv` job goes red.
-        # `crates/bashkit/Cargo.toml` caps markkit and markkit-cli below 0.3.2
-        # for that reason alone.
-        #
-        # Dependabot reads a cap as staleness and *widens the requirement* to
-        # reach past it: #3034 and #3036 both rewrote the markkit line to
-        # `<0.3.4`, two lines under the comment explaining the cap, and left
-        # markkit-cli at `<0.3.2` -- out of the lockstep markkit-cli 0.3.3's
-        # `markkit ^0.3.3` requirement needs. #3034's half was declined by
-        # hand and #3036 arrived the same week.
-        #
-        # The bound is read off the manifest rather than written here twice, so
-        # lifting the cap without lifting the ignore (or the reverse) fails
-        # instead of quietly reopening the same unlandable pull request.
+    def test_markkit_never_enables_mail_parser(self):
+        # markkit's `email` feature pulls `mail-parser ^1.0`, and every
+        # mail-parser 1.x declares `rust-version = 1.98`, so a fresh consumer
+        # resolved on 1.96 stops there and the required `msrv` job goes red.
+        # crates/bashkit therefore lists markkit's formats without `email`
+        # instead of capping the version (a cap held markkit at 0.3.1, on
+        # calamine 0.38 / RUSTSEC-2026-0628, and dependabot kept widening it:
+        # #3034, #3036). `all_formats` includes `email`, so it is banned too.
         with (ROOT / 'crates/bashkit/Cargo.toml').open('rb') as handle:
             manifest = tomllib.load(handle)
         declared = {}
@@ -327,63 +318,33 @@ class DependabotCoverageTests(unittest.TestCase):
             declared.update(table.get('dependencies') or {})
         declared.update(manifest.get('dependencies') or {})
 
-        caps = {}
+        versions = {}
         for name in ('markkit', 'markkit-cli'):
             requirement = declared.get(name)
             self.assertIsInstance(
                 requirement, dict,
                 f'{name} is no longer declared in crates/bashkit')
-            bound = re.search(r'<\s*([0-9][0-9.]*)', requirement['version'])
-            self.assertIsNotNone(
-                bound,
-                f'{name} lost its upper bound; the consumer floor is '
-                'unprotected (see knowledge/operations/dependencies.md)')
-            caps[name] = bound.group(1)
-
-        self.assertEqual(
-            caps['markkit'], caps['markkit-cli'],
-            'markkit and markkit-cli must be capped in lockstep: '
-            'markkit-cli 0.3.3 requires `markkit ^0.3.3`')
-
-        config = yaml.safe_load(CONFIG.read_text())
-        root = next(u for u in config['updates']
-                    if u['package-ecosystem'] == 'cargo'
-                    and u.get('directory') == '/')
-        ignored = {i['dependency-name']: i for i in root.get('ignore', [])}
-        for name, cap in caps.items():
             with self.subTest(dependency=name):
-                self.assertIn(
-                    name, ignored,
-                    f'{name} is capped below {cap} but dependabot may still '
-                    'propose widening the cap')
-                self.assertEqual(
-                    [f'>={cap}'], ignored[name].get('versions'),
-                    f'the {name} ignore must track the manifest cap exactly')
-
-        # Why one entry is enough: the other cargo entries cannot reach this
-        # manifest's markkit declaration. wasmtime needed the ignore in every
-        # entry because the fuzz lockfile resolves the root workspace (#2708);
-        # the fuzz targets enable only `jq`, so markkit stays out of that
-        # graph, and the remaining entries carry `allow` lists that name
-        # neither crate. If markkit ever appears in the fuzz lockfile, that
-        # entry needs the ignore too.
-        self.assertNotIn(
-            'name = "markkit"',
-            (ROOT / 'crates/bashkit/fuzz/Cargo.lock').read_text(),
-            'the fuzz lockfile now resolves markkit; its dependabot entry '
-            'needs the same ignore')
-        for update in config['updates']:
-            if update['package-ecosystem'] != 'cargo':
-                continue
-            if update.get('directory') == '/':
-                continue
-            allowed = {a['dependency-name'] for a in update.get('allow') or []}
-            if not allowed:
-                continue
-            with self.subTest(scope=update.get('directory') or update.get('directories')):
+                self.assertIs(
+                    requirement.get('default-features'), False,
+                    f'{name} defaults include all_formats (and so email)')
+                features = set(requirement.get('features') or [])
                 self.assertFalse(
-                    allowed & set(caps),
-                    'this entry may now propose a markkit bump')
+                    features & {'email', 'all_formats'},
+                    f'{name} enables mail-parser, which needs Rust 1.98; see '
+                    'knowledge/operations/dependencies.md')
+            versions[name] = requirement['version']
+
+        # markkit-cli 0.3.x requires the matching markkit patch release.
+        self.assertEqual(
+            versions['markkit'], versions['markkit-cli'],
+            'markkit and markkit-cli must move in lockstep')
+
+        self.assertNotIn(
+            'name = "mail-parser"',
+            (ROOT / 'Cargo.lock').read_text(),
+            'mail-parser is back in the workspace graph; something enables '
+            'markkit/email')
 
     def test_config_is_a_well_formed_dependabot_v2_file(self):
         config = yaml.safe_load(CONFIG.read_text())
