@@ -541,6 +541,18 @@ Only a test that asserts a timeout sets a short deadline, and it sets it
 explicitly. Before adding a cap test, confirm the cap is the sole limit that can
 stop the script.
 
+A deadline that exists only to notice a **deadlock** is the inverse case, and it
+is sized to never be the thing that fails. What it detects does not finish late,
+it does not finish, so waiting longer delays a verdict it cannot change, and the
+only thing a tight number buys is a race with the machine.
+`async_runtime_regression` in `realfs_tests.rs` is the example: a blocked
+`RealFs` leaves the spawned waker task unpolled, so the `touch` on the FIFO
+waits forever. Its `recv_timeout` was 500 ms against a 54-58 ms pipeline --
+~9x, almost all of it one deliberate 50 ms sleep -- and it lost that race under
+`cargo tarpaulin`, turning `Coverage` red on #3071, a Dependabot bump that
+touched one npm lockfile and no Rust. `PIPELINE_DEADLINE` is now 60 s, ~1000x
+the native cost, and a genuine block still reports within the minute.
+
 Two refinements came from the same class recurring in the multi-tenant stress
 suites (`python_tenant_stress_tests.rs`, `ts_tenant_stress_tests.rs`), which had
 pinned a 10 s budget rather than inheriting the default:
