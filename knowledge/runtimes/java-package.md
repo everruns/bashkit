@@ -43,12 +43,20 @@ snapshots, and every file belongs to the sandbox user. Bounded reads charge the
 embedded runtimes' memory budget before allocating, like the other backends.
 
 **HTTP is transport-only.** `http_client` builds on wasm without reqwest (see
-[HTTP Transport](../security/http-transport.md)), and the guest's
-`HttpTransport` checks the Java grants (scheme, host, port, path prefix, method,
-private IPs) on the final URL of every hop, after Java `beforeHttp`
-hooks and credential injection, then sends the request through Java
-(`java.net.http` by default). A denial is `HttpTransportError::Denied`, so curl
-exits 7 with `access denied`.
+[HTTP Transport](../security/http-transport.md)). The grants become Bashkit's
+own allowlist, which runs before and after Java `beforeHttp` hooks; it has no
+wildcards, so a `*` or `*.domain` grant makes it allow all, and it blocks
+private IPs unless a grant allows them. The guest's `HttpTransport` then checks
+the full grant (method, wildcard host, private IPs) on the final URL of every
+hop and sends the request through Java. A denial is
+`HttpTransportError::Denied`, so curl exits 7 with `access denied`.
+
+**The JDK transport repeats the private-IP check.** It ignores JVM proxy
+settings, resolves the host, and refuses any address in `is_private_ip`'s
+ranges (`NetworkTest.privateIpsMatchBashkit` runs one table through both).
+`java.net.http` resolves the host again to connect and has no resolver hook,
+so that window stays open (TM-NET-036); a transport whose client filters
+addresses at connect time closes it.
 
 **Runtimes are opt-in by group.** `python`, `typescript` and `git` are
 installed only when a command of the group is named. `builtin_filter` only

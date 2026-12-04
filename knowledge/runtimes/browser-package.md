@@ -90,9 +90,10 @@ matches awaiting it, and `send`/`takeOutput`/`resize` stay callable while a
 command such as `sleep` is in flight.
 
 Absent (need sockets, threads, or a host FS the browser sandbox lacks):
-`http_client` (`curl`/`wget`), `ssh`, `sqlite`, `realfs`
-mounts, and native `interop`. Reach the network from a custom builtin that calls
-the app's own `fetch` instead.
+`ssh`, `sqlite`, `realfs` mounts, and native `interop`. `http_client`
+(`curl`/`wget`) builds in transport-only mode, but the package wires no
+transport: reach the network from a custom builtin that calls the app's own
+`fetch` instead.
 
 Absent for size rather than capability: `tzdata` and `iconv_charsets` (the
 `iconv` code page tables; `iconv` then supports UTF-8, ASCII, Latin-1 and
