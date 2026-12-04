@@ -599,8 +599,16 @@ already follow:
   reads virtual size instead: a sanitizer reserves ~14 TiB of address space for
   its shadow map at startup (the same reservation that makes `RLIMIT_AS` fatal,
   below), three orders of magnitude above anything an uninstrumented test
-  binary maps. `rss_budget_follows_the_shadow_map` pins the threshold against
-  both measurements as a plain `#[test]`.
+  binary maps. `rss_budget_for` takes that measurement as an argument so both
+  branches are reachable from a test -- measuring the live process can only
+  exercise the branch the build is on -- and
+  `rss_budget_follows_the_shadow_map` pins the threshold and both ceilings as a
+  plain `#[test]`.
+- **Read `/proc/self/status`, not `/proc/self/statm`.** `status` reports
+  `VmRSS` and `VmSize` in kB; `statm` counts pages, and converting those needs
+  the host page size. A hardcoded 4 KiB divides every number by 4 on a
+  16 KiB-page aarch64 kernel and by 16 on 64 KiB-page ppc64, which loosens a
+  ceiling instead of breaking it and so goes unnoticed.
 
 A process-wide measurement also needs the process to itself, which is what the
 `#[serial_test::serial]` / `#[serial_test::parallel]` split in that file is
