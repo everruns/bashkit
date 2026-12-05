@@ -54,6 +54,11 @@ ignore = [
     # pre-release versions. Matching resumes the moment `rsa` ships a stable
     # release, so dropping the entry now would silently un-accept TM-CRY-002.
     "RUSTSEC-2023-0071",
+    # Chrono and chrono-tz are classified unmaintained across every published
+    # version, with no patched upgrade. Keep date/TZ behavior while migrating
+    # to maintained replacements; remove these once neither is in the graph.
+    "RUSTSEC-2026-0543",
+    "RUSTSEC-2026-0555",
 ]
 
 [bans]
