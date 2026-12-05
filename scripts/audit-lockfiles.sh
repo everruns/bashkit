@@ -52,9 +52,9 @@ set -uo pipefail
 #
 # RUSTSEC-2026-0543 and RUSTSEC-2026-0555 classify chrono and chrono-tz as
 # unmaintained across every published version. No patched upgrade exists.
-# Keep the clock/timezone behavior while migrating away from these crates;
-# remove the exceptions once the crates leave the dependency graph or resume
-# maintenance.
+# Keep current clock/timezone behavior while these crates remain. Recheck
+# at each release via cargo-deny and this lockfile audit; remove the exceptions
+# once the crates leave the dependency graph or resume maintenance.
 IGNORED_ADVISORIES=(
     RUSTSEC-2023-0071
     RUSTSEC-2026-0543

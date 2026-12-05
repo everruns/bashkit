@@ -56,7 +56,8 @@ ignore = [
     "RUSTSEC-2023-0071",
     # Chrono and chrono-tz are classified unmaintained across every published
     # version, with no patched upgrade. Keep date/TZ behavior while migrating
-    # to maintained replacements; remove these once neither is in the graph.
+    # only while the crates remain in the graph. Recheck at each release via
+    # cargo-deny and the lockfile audit; remove when neither remains.
     "RUSTSEC-2026-0543",
     "RUSTSEC-2026-0555",
 ]
