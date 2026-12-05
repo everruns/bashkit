@@ -1369,8 +1369,8 @@ mod tests {
         std::fs::write(root.path().join("a/secret"), b"inside").unwrap();
         symlink(outside.path(), root.path().join("evil")).unwrap();
 
-        // Check ordinary access outside the race: scheduling may never sample
-        // the real directory during the raced window.
+        // Check ordinary access before the race so a broken fixture is distinct
+        // from the concurrent swap behavior below.
         let fs = RealFs::open(root.path(), RealFsMode::ReadWrite)
             .await
             .unwrap();
@@ -1391,17 +1391,23 @@ mod tests {
                     std::thread::yield_now();
                     let _ = std::fs::rename(&a, &evil);
                     let _ = std::fs::rename(&real, &a);
+                    // Leave a small in-root window for the reader. Without it,
+                    // a loaded runner can sample only the outward symlink.
+                    std::thread::sleep(Duration::from_micros(100));
                 }
             })
         };
 
         let deadline = Instant::now() + Duration::from_secs(2);
         let mut escaped = None;
+        let mut inside_reads = 0u64;
         let mut i = 0u64;
         loop {
             i += 1;
-            if let Ok(b"OUTSIDE") = fs.read(Path::new("/a/secret")).await.as_deref() {
-                escaped = Some(format!("read escaped root on iteration {i}"));
+            match fs.read(Path::new("/a/secret")).await.as_deref() {
+                Ok(b"OUTSIDE") => escaped = Some(format!("read escaped root on iteration {i}")),
+                Ok(b"inside") => inside_reads += 1,
+                _ => {}
             }
             let _ = fs.write(Path::new("/a/pwned"), b"x").await;
             let _ = fs.chmod(Path::new("/a/secret"), 0o600).await;
@@ -1421,6 +1427,7 @@ mod tests {
             .permissions()
             .mode();
         assert!(escaped.is_none(), "{}", escaped.unwrap());
+        assert!(inside_reads > 0, "race never exercised the in-root path");
         assert!(matches!(
             fs.read(Path::new("/a/secret")).await.as_deref(),
             Ok(b"inside")

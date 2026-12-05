@@ -61,6 +61,8 @@
 * feat(jq): own the experimental value boundary and native validation ([#3018](https://github.com/everruns/bashkit/pull/3018)) by @chaliy
 * fix(js): tolerate held RealFs roots in Windows test cleanup ([#3020](https://github.com/everruns/bashkit/pull/3020)) by @chaliy
 
+**Full Changelog**: https://github.com/everruns/bashkit/compare/v0.22.0...v0.23.0
+
 ## [0.22.0] - 2026-11-25
 
 ### Highlights
