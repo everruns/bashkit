@@ -2,6 +2,21 @@
 
 ## 2026-12-04
 
+* **Keep the npm audit gate clean**: update `minimatch` to 11.0.10 in the
+  [JavaScript test-tool and DeepSec graphs](operations/dependencies.md#javascript-test-tool-audit-boundary)
+  after GHSA-3924-r96c-gp9w flagged the existing lockfiles. Both are
+  tooling-only dependency graphs; no published runtime gains a new package.
+
+* **Patch the CPython WASM host boundary**: pin Wasmtime 48.0.11 for the
+  [CPython runtime](runtimes/cpython-wasm.md) and the Hyperlight example after
+  the December advisories affected 49.0.6. Refresh root, fuzz and Hyperlight
+  lockfiles so every audited workspace resolves the patched line, and refresh
+  cargo-vet publisher records from registry attestations for those releases.
+  Recompile the `.cwasm` at build time and retain the Rust 1.96 consumer floor. Document
+  the separate all-version unmaintained notices for chrono/chrono-tz pending
+  migration. See [TM-PY-CPY-013](security/threat-model.md#cpython-webassembly-security-tm-py-cpy)
+  and [suppressed advisories](security/threat-model.md#suppressed-advisories).
+
 * **A deadlock watchdog is not a latency budget**: `realfs_tests.rs`'s `async_runtime_regression` waited 500 ms for a pipeline that costs 54-58 ms natively, almost all of it `DelayedFifoWriter`'s deliberate 50 ms sleep -- ~9x margin, which lost the race under `cargo tarpaulin` and turned `Coverage` red on #3071, a Dependabot bump touching one npm lockfile and no Rust at all (`RealFs blocked the Tokio runtime during async pipeline execution`). The number was wrong in kind, not just in size: what this deadline detects is a *deadlock*, not slowness -- a blocked `RealFs` leaves the spawned waker task unpolled, so the `touch` on the FIFO waits forever and the rescue writer exists to unwedge it. Waiting longer therefore delays a verdict it cannot change, and a tight number buys only a race with the machine. `PIPELINE_DEADLINE` is now 60 s (~1000x native), and a genuine block still reports inside a minute. The constant carries the measurement and the reasoning so the next reader does not re-tighten it. See [Testing](operations/testing.md#resource-cap-tests-must-not-race-the-deadline).
 
 * **sha2 moves off a yanked release, and its cargo-vet exemption moves with it**: the root lockfile held `sha2` 0.11.2, yanked upstream on 0.11.3's release, which `cargo audit` had been reporting as an allowed `yanked` warning on main. Dependabot cannot write `supply-chain/`, so #3072 failed `Audit` with `sha2:0.11.3 missing ["safe-to-deploy"]` and this change supersedes it, exactly as #3035 superseded #3034. The mechanism follows how the current version is covered: `sha2` has only ever been an exemption, so the exemption moves to 0.11.3 rather than becoming a delta audit, preserving the existing assurance level. The published diff is three target-specific correctness fixes and nothing else -- big-endian loads in the `aarch64_sha2` and `aarch64_sha3` backends (`vrev32q_u8`/`vrev64q_u8` now under `cfg(target_endian = "little")`, with manual slicing replaced by `as_chunks` and an emptiness assert), a `compress` signature that made the explicitly selected `aarch64-sha2` backend fail to compile, and an inline-asm operand corrected from `out` to `inout` in the 32-bit RISC-V `riscv_zknh` path. No dependency enters or leaves the graph, there is no build script, and nothing touches the x86-64 paths this tree compiles. See [Dependency Policy](operations/dependencies.md).

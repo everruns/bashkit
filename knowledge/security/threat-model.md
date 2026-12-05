@@ -2064,6 +2064,8 @@ checks.
 | Advisory | Crate | Why suppressed | Remove when |
 |----------|-------|----------------|-------------|
 | RUSTSEC-2023-0071 | `rsa` | Marvin timing sidechannel (TM-CRY-002). No patched version exists; reachable only via the opt-in `ssh` feature | `rsa` ships a constant-time release |
+| RUSTSEC-2026-0543 | `chrono` | Unmaintained classification, not an exploit advisory; every published version is affected and no patched upgrade exists. Date and clock behavior still depends on it | `chrono` is removed from the dependency graph or resumes maintenance |
+| RUSTSEC-2026-0555 | `chrono-tz` | Unmaintained classification, not an exploit advisory; every published version is affected and no patched upgrade exists. Default timezone data still depends on it | `chrono-tz` is removed from the dependency graph or resumes maintenance |
 | GHSA-fc5q-39xc-vjpf | `picomatch` (npm) | ReDoS via a single repeated extglob branch (`+(*)`). The advisory covers `<= 4.0.7`, picomatch's whole release history, and lists no patched version. Build tooling only (`ava`, `@napi-rs/cli`, `vite`, `tinyglobby`, `astro`); every glob comes from repo config, not tenant input, and no published package resolves it | picomatch ships a release above 4.0.7 that patches it |
 
 A suppression that stops matching is not evidence that it can be dropped.
@@ -2163,6 +2165,7 @@ python code -> CPython (wasm guest) -> wasi_snapshot_preview1 imports -> WASI ho
 | TM-PY-CPY-009 | Internal shapes leaking through errors (TM-INF-022) | Medium | Trap and host errors formatted via Display, capped at 512 bytes; driver frames stripped from tracebacks | `error_paths_do_not_leak_internals`, `trap_messages_are_display_only`, `cpython_fuzz` |
 | TM-PY-CPY-010 | Predictable `hash()` within a call | Low | Accepted: hash flooding is bounded by the call's CPU and memory limits and affects only that call (L-CPY-005) | stance |
 | TM-PY-CPY-011 | Code-generation bug in the opt-in native build (`cpython-native`) breaks the wasm sandbox | Medium | Opt-in only; default Pulley runs no generated machine code. Native code is Cranelift output compiled at build time with explicit bounds checks (small reservation), loaded into wasmtime-managed W^X code memory; the same suites (security, fuzz-derived) run on both builds in CI | `cpython_security_tests` under `--features cpython-native` |
+| TM-PY-CPY-013 | A vulnerable Wasmtime/Cranelift release lets a crafted guest corrupt or panic the host despite WASI isolation | Critical | Pin a patched runtime line for both snapshot compilation and execution; keep the dependency advisory gate and run the CPython security suite on the pinned build. The pin is the security boundary, not guest correctness | `cargo deny check advisories`; `cpython_security_tests` |
 
 Fuzzing: `cpython_security_tests` runs bounded proptest cases (arbitrary
 source, stitched os/sys/file fragments, arbitrary CLI arguments) through
