@@ -5,8 +5,8 @@
 * **Recover partial crates.io releases without changing the tag**: the
   [release workflow](operations/release-process.md#cratesio-trusted-publishing)
   permits newly published dependencies from the same validated tag despite
-  the normal three-day age floor, and skips versions already present on
-  crates.io when the workflow is dispatched again from `main`.
+  the normal three-day age floor, and verifies existing crate checksums before
+  skipping uploads when dispatched again from `main`.
 
 ## 2026-12-04
 

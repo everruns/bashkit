@@ -18,9 +18,6 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  # Immutable release tags are vetted as one graph before publication. Permit
-  # crates from that same release while retaining the repo-wide 3-day floor.
-  CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE: allow
 
 jobs:
   validate-tag:
@@ -123,13 +120,40 @@ jobs:
           version="${RELEASE_TAG#v}"
           index_path="${CRATE:0:2}/${CRATE:2:2}/${CRATE}"
           index_file=$(mktemp)
-          curl --fail --silent --show-error --retry 3 --output "$index_file" \
-            "https://index.crates.io/${index_path}"
-          exists=$(python3 -c 'import json,sys; v=sys.argv[1]; print("true" if any(json.loads(line)["vers"] == v for line in sys.stdin) else "false")' \
-            "$version" < "$index_file")
+          status=$(curl --silent --show-error --retry 3 --output "$index_file" \
+            --write-out '%{http_code}' "https://index.crates.io/${index_path}")
+          case "$status" in
+            200)
+              checksum=$(python3 -c 'import json,sys; v=sys.argv[1]; records=(json.loads(line) for line in sys.stdin if line.strip()); match=next((record for record in records if record.get("vers") == v), None); print(match["cksum"] if match else "")' \
+                "$version" < "$index_file")
+              ;;
+            404) checksum="" ;;
+            *) echo "::error::crates.io index lookup for $CRATE returned HTTP $status"; exit 1 ;;
+          esac
           rm -f "$index_file"
-          echo "exists=$exists" >> "$GITHUB_OUTPUT"
-          if [ "$exists" = true ]; then echo "$CRATE $version already published"; fi
+          if [ -n "$checksum" ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "checksum=$checksum" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # A published version is immutable; recovery succeeds only for the
+      # exact crate archive built from the validated release tag.
+      - name: Verify published bashkit-cpython-wasm matches tag
+        if: steps.published.outputs.exists == 'true'
+        env:
+          RELEASE_TAG: ${{ needs.validate-tag.outputs.tag }}
+          EXPECTED_CHECKSUM: ${{ steps.published.outputs.checksum }}
+        run: |
+          cargo package --no-verify -p bashkit-cpython-wasm
+          version="${RELEASE_TAG#v}"
+          archive="${CARGO_TARGET_DIR:-target}/package/bashkit-cpython-wasm-${version}.crate"
+          actual=$(sha256sum "$archive" | cut -d' ' -f1)
+          if [ "$actual" != "$EXPECTED_CHECKSUM" ]; then
+            echo "::error::bashkit-cpython-wasm $version on crates.io differs from the release tag"
+            exit 1
+          fi
 
       - name: Verify bashkit-cpython-wasm package without credentials
         if: steps.published.outputs.exists != 'true'
@@ -201,13 +225,40 @@ jobs:
           version="${RELEASE_TAG#v}"
           index_path="${CRATE:0:2}/${CRATE:2:2}/${CRATE}"
           index_file=$(mktemp)
-          curl --fail --silent --show-error --retry 3 --output "$index_file" \
-            "https://index.crates.io/${index_path}"
-          exists=$(python3 -c 'import json,sys; v=sys.argv[1]; print("true" if any(json.loads(line)["vers"] == v for line in sys.stdin) else "false")' \
-            "$version" < "$index_file")
+          status=$(curl --silent --show-error --retry 3 --output "$index_file" \
+            --write-out '%{http_code}' "https://index.crates.io/${index_path}")
+          case "$status" in
+            200)
+              checksum=$(python3 -c 'import json,sys; v=sys.argv[1]; records=(json.loads(line) for line in sys.stdin if line.strip()); match=next((record for record in records if record.get("vers") == v), None); print(match["cksum"] if match else "")' \
+                "$version" < "$index_file")
+              ;;
+            404) checksum="" ;;
+            *) echo "::error::crates.io index lookup for $CRATE returned HTTP $status"; exit 1 ;;
+          esac
           rm -f "$index_file"
-          echo "exists=$exists" >> "$GITHUB_OUTPUT"
-          if [ "$exists" = true ]; then echo "$CRATE $version already published"; fi
+          if [ -n "$checksum" ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "checksum=$checksum" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # A published version is immutable; recovery succeeds only for the
+      # exact crate archive built from the validated release tag.
+      - name: Verify published bashkit-monty-types matches tag
+        if: steps.published.outputs.exists == 'true'
+        env:
+          RELEASE_TAG: ${{ needs.validate-tag.outputs.tag }}
+          EXPECTED_CHECKSUM: ${{ steps.published.outputs.checksum }}
+        run: |
+          cargo package --no-verify -p bashkit-monty-types
+          version="${RELEASE_TAG#v}"
+          archive="${CARGO_TARGET_DIR:-target}/package/bashkit-monty-types-${version}.crate"
+          actual=$(sha256sum "$archive" | cut -d' ' -f1)
+          if [ "$actual" != "$EXPECTED_CHECKSUM" ]; then
+            echo "::error::bashkit-monty-types $version on crates.io differs from the release tag"
+            exit 1
+          fi
 
       - name: Verify bashkit-monty-types package without credentials
         if: steps.published.outputs.exists != 'true'
@@ -227,6 +278,9 @@ jobs:
 
   publish-bashkit-monty:
     name: Publish bashkit-monty
+    # Only crates with newly published same-release dependencies need this.
+    env:
+      CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE: allow
     needs: [validate-tag, publish-bashkit-monty-types]
     runs-on: ubuntu-latest
     environment: release
@@ -265,13 +319,40 @@ jobs:
           version="${RELEASE_TAG#v}"
           index_path="${CRATE:0:2}/${CRATE:2:2}/${CRATE}"
           index_file=$(mktemp)
-          curl --fail --silent --show-error --retry 3 --output "$index_file" \
-            "https://index.crates.io/${index_path}"
-          exists=$(python3 -c 'import json,sys; v=sys.argv[1]; print("true" if any(json.loads(line)["vers"] == v for line in sys.stdin) else "false")' \
-            "$version" < "$index_file")
+          status=$(curl --silent --show-error --retry 3 --output "$index_file" \
+            --write-out '%{http_code}' "https://index.crates.io/${index_path}")
+          case "$status" in
+            200)
+              checksum=$(python3 -c 'import json,sys; v=sys.argv[1]; records=(json.loads(line) for line in sys.stdin if line.strip()); match=next((record for record in records if record.get("vers") == v), None); print(match["cksum"] if match else "")' \
+                "$version" < "$index_file")
+              ;;
+            404) checksum="" ;;
+            *) echo "::error::crates.io index lookup for $CRATE returned HTTP $status"; exit 1 ;;
+          esac
           rm -f "$index_file"
-          echo "exists=$exists" >> "$GITHUB_OUTPUT"
-          if [ "$exists" = true ]; then echo "$CRATE $version already published"; fi
+          if [ -n "$checksum" ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "checksum=$checksum" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # A published version is immutable; recovery succeeds only for the
+      # exact crate archive built from the validated release tag.
+      - name: Verify published bashkit-monty matches tag
+        if: steps.published.outputs.exists == 'true'
+        env:
+          RELEASE_TAG: ${{ needs.validate-tag.outputs.tag }}
+          EXPECTED_CHECKSUM: ${{ steps.published.outputs.checksum }}
+        run: |
+          cargo package --no-verify -p bashkit-monty
+          version="${RELEASE_TAG#v}"
+          archive="${CARGO_TARGET_DIR:-target}/package/bashkit-monty-${version}.crate"
+          actual=$(sha256sum "$archive" | cut -d' ' -f1)
+          if [ "$actual" != "$EXPECTED_CHECKSUM" ]; then
+            echo "::error::bashkit-monty $version on crates.io differs from the release tag"
+            exit 1
+          fi
 
       - name: Verify bashkit-monty package without credentials
         if: steps.published.outputs.exists != 'true'
@@ -292,6 +373,9 @@ jobs:
   # Publish bashkit (core library) to crates.io
   publish-bashkit:
     name: Publish bashkit
+    # Only crates with newly published same-release dependencies need this.
+    env:
+      CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE: allow
     runs-on: ubuntu-latest
     needs: [validate-tag, publish-bashkit-cpython-wasm, publish-bashkit-monty]
     environment: release
@@ -343,13 +427,40 @@ jobs:
           version="${RELEASE_TAG#v}"
           index_path="${CRATE:0:2}/${CRATE:2:2}/${CRATE}"
           index_file=$(mktemp)
-          curl --fail --silent --show-error --retry 3 --output "$index_file" \
-            "https://index.crates.io/${index_path}"
-          exists=$(python3 -c 'import json,sys; v=sys.argv[1]; print("true" if any(json.loads(line)["vers"] == v for line in sys.stdin) else "false")' \
-            "$version" < "$index_file")
+          status=$(curl --silent --show-error --retry 3 --output "$index_file" \
+            --write-out '%{http_code}' "https://index.crates.io/${index_path}")
+          case "$status" in
+            200)
+              checksum=$(python3 -c 'import json,sys; v=sys.argv[1]; records=(json.loads(line) for line in sys.stdin if line.strip()); match=next((record for record in records if record.get("vers") == v), None); print(match["cksum"] if match else "")' \
+                "$version" < "$index_file")
+              ;;
+            404) checksum="" ;;
+            *) echo "::error::crates.io index lookup for $CRATE returned HTTP $status"; exit 1 ;;
+          esac
           rm -f "$index_file"
-          echo "exists=$exists" >> "$GITHUB_OUTPUT"
-          if [ "$exists" = true ]; then echo "$CRATE $version already published"; fi
+          if [ -n "$checksum" ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "checksum=$checksum" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # A published version is immutable; recovery succeeds only for the
+      # exact crate archive built from the validated release tag.
+      - name: Verify published bashkit matches tag
+        if: steps.published.outputs.exists == 'true'
+        env:
+          RELEASE_TAG: ${{ needs.validate-tag.outputs.tag }}
+          EXPECTED_CHECKSUM: ${{ steps.published.outputs.checksum }}
+        run: |
+          cargo package --no-verify -p bashkit
+          version="${RELEASE_TAG#v}"
+          archive="${CARGO_TARGET_DIR:-target}/package/bashkit-${version}.crate"
+          actual=$(sha256sum "$archive" | cut -d' ' -f1)
+          if [ "$actual" != "$EXPECTED_CHECKSUM" ]; then
+            echo "::error::bashkit $version on crates.io differs from the release tag"
+            exit 1
+          fi
 
       - name: Verify bashkit package without credentials
         if: steps.published.outputs.exists != 'true'
@@ -370,6 +481,9 @@ jobs:
   # Publish bashkit-cli (depends on bashkit)
   publish-bashkit-cli:
     name: Publish bashkit-cli
+    # Only crates with newly published same-release dependencies need this.
+    env:
+      CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE: allow
     runs-on: ubuntu-latest
     needs: [validate-tag, publish-bashkit]
     environment: release
@@ -399,13 +513,40 @@ jobs:
           version="${RELEASE_TAG#v}"
           index_path="${CRATE:0:2}/${CRATE:2:2}/${CRATE}"
           index_file=$(mktemp)
-          curl --fail --silent --show-error --retry 3 --output "$index_file" \
-            "https://index.crates.io/${index_path}"
-          exists=$(python3 -c 'import json,sys; v=sys.argv[1]; print("true" if any(json.loads(line)["vers"] == v for line in sys.stdin) else "false")' \
-            "$version" < "$index_file")
+          status=$(curl --silent --show-error --retry 3 --output "$index_file" \
+            --write-out '%{http_code}' "https://index.crates.io/${index_path}")
+          case "$status" in
+            200)
+              checksum=$(python3 -c 'import json,sys; v=sys.argv[1]; records=(json.loads(line) for line in sys.stdin if line.strip()); match=next((record for record in records if record.get("vers") == v), None); print(match["cksum"] if match else "")' \
+                "$version" < "$index_file")
+              ;;
+            404) checksum="" ;;
+            *) echo "::error::crates.io index lookup for $CRATE returned HTTP $status"; exit 1 ;;
+          esac
           rm -f "$index_file"
-          echo "exists=$exists" >> "$GITHUB_OUTPUT"
-          if [ "$exists" = true ]; then echo "$CRATE $version already published"; fi
+          if [ -n "$checksum" ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "checksum=$checksum" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # A published version is immutable; recovery succeeds only for the
+      # exact crate archive built from the validated release tag.
+      - name: Verify published bashkit-cli matches tag
+        if: steps.published.outputs.exists == 'true'
+        env:
+          RELEASE_TAG: ${{ needs.validate-tag.outputs.tag }}
+          EXPECTED_CHECKSUM: ${{ steps.published.outputs.checksum }}
+        run: |
+          cargo package --no-verify -p bashkit-cli
+          version="${RELEASE_TAG#v}"
+          archive="${CARGO_TARGET_DIR:-target}/package/bashkit-cli-${version}.crate"
+          actual=$(sha256sum "$archive" | cut -d' ' -f1)
+          if [ "$actual" != "$EXPECTED_CHECKSUM" ]; then
+            echo "::error::bashkit-cli $version on crates.io differs from the release tag"
+            exit 1
+          fi
 
       - name: Verify bashkit-cli package without credentials
         if: steps.published.outputs.exists != 'true'
@@ -426,6 +567,9 @@ jobs:
   # Publish bashkit-scripted-tool (depends on bashkit)
   publish-bashkit-scripted-tool:
     name: Publish bashkit-scripted-tool
+    # Only crates with newly published same-release dependencies need this.
+    env:
+      CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE: allow
     runs-on: ubuntu-latest
     needs: [validate-tag, publish-bashkit]
     environment: release
@@ -455,13 +599,40 @@ jobs:
           version="${RELEASE_TAG#v}"
           index_path="${CRATE:0:2}/${CRATE:2:2}/${CRATE}"
           index_file=$(mktemp)
-          curl --fail --silent --show-error --retry 3 --output "$index_file" \
-            "https://index.crates.io/${index_path}"
-          exists=$(python3 -c 'import json,sys; v=sys.argv[1]; print("true" if any(json.loads(line)["vers"] == v for line in sys.stdin) else "false")' \
-            "$version" < "$index_file")
+          status=$(curl --silent --show-error --retry 3 --output "$index_file" \
+            --write-out '%{http_code}' "https://index.crates.io/${index_path}")
+          case "$status" in
+            200)
+              checksum=$(python3 -c 'import json,sys; v=sys.argv[1]; records=(json.loads(line) for line in sys.stdin if line.strip()); match=next((record for record in records if record.get("vers") == v), None); print(match["cksum"] if match else "")' \
+                "$version" < "$index_file")
+              ;;
+            404) checksum="" ;;
+            *) echo "::error::crates.io index lookup for $CRATE returned HTTP $status"; exit 1 ;;
+          esac
           rm -f "$index_file"
-          echo "exists=$exists" >> "$GITHUB_OUTPUT"
-          if [ "$exists" = true ]; then echo "$CRATE $version already published"; fi
+          if [ -n "$checksum" ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "checksum=$checksum" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # A published version is immutable; recovery succeeds only for the
+      # exact crate archive built from the validated release tag.
+      - name: Verify published bashkit-scripted-tool matches tag
+        if: steps.published.outputs.exists == 'true'
+        env:
+          RELEASE_TAG: ${{ needs.validate-tag.outputs.tag }}
+          EXPECTED_CHECKSUM: ${{ steps.published.outputs.checksum }}
+        run: |
+          cargo package --no-verify -p bashkit-scripted-tool
+          version="${RELEASE_TAG#v}"
+          archive="${CARGO_TARGET_DIR:-target}/package/bashkit-scripted-tool-${version}.crate"
+          actual=$(sha256sum "$archive" | cut -d' ' -f1)
+          if [ "$actual" != "$EXPECTED_CHECKSUM" ]; then
+            echo "::error::bashkit-scripted-tool $version on crates.io differs from the release tag"
+            exit 1
+          fi
 
       - name: Verify bashkit-scripted-tool package without credentials
         if: steps.published.outputs.exists != 'true'
