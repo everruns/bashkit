@@ -3,7 +3,10 @@
 Every Bashkit script runs against an in-memory **virtual filesystem** (VFS), not
 the host disk. `cat`, `ls`, `cp`, redirections, `mkdir`, they all work exactly
 as a script expects, but the bytes live in memory and disappear when the
-interpreter is dropped. Path traversal like `../../../etc/passwd` is normalised
+interpreter is dropped. Each run starts with a fresh filesystem — files written
+anywhere including `/tmp` are discarded when execution finishes and do not
+persist across runs. Mount inputs or export/import (for example via `tar`) to
+carry files across runs. Path traversal like `../../../etc/passwd` is normalised
 away, and symlinks are stored but never followed. The host is invisible by
 default; you grant access deliberately, never by accident.
 
