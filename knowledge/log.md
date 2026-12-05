@@ -1,5 +1,13 @@
 # Bashkit Knowledge Update Log
 
+## 2026-12-05
+
+* **Recover partial crates.io releases without changing the tag**: the
+  [release workflow](operations/release-process.md#cratesio-trusted-publishing)
+  permits newly published dependencies from the same validated tag despite
+  the normal three-day age floor, and verifies existing crate checksums before
+  skipping uploads when dispatched again from `main`.
+
 ## 2026-12-04
 
 * **Removed `.deepsec/` from the repository**: `.deepsec/` was a maintainer-only AI security scanner workspace with its own `pnpm-lock.yaml` excluded from Dependabot and the 3-day npm cooldown, yet scanned by `scripts/audit-lockfiles.sh` on every branch (so transitive scanner advisories could redden the required `Audit` job on unrelated external PRs). Removing it leaves every tracked `pnpm-lock.yaml` covered by both Dependabot and `.npmrc` cooldown parity with no special-case exemptions. See [Maintenance](operations/maintenance.md).
