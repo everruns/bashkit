@@ -1,5 +1,13 @@
 # Bashkit Knowledge Update Log
 
+## 2026-12-05
+
+* **Recover partial crates.io releases without changing the tag**: the
+  [release workflow](operations/release-process.md#cratesio-trusted-publishing)
+  permits newly published dependencies from the same validated tag despite
+  the normal three-day age floor, and skips versions already present on
+  crates.io when the workflow is dispatched again from `main`.
+
 ## 2026-12-04
 
 * **Keep the npm audit gate clean**: update `minimatch` to 11.0.10 in the

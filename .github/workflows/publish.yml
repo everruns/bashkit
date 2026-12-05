@@ -18,6 +18,9 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # Immutable release tags are vetted as one graph before publication. Permit
+  # crates from that same release while retaining the repo-wide 3-day floor.
+  CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE: allow
 
 jobs:
   validate-tag:
@@ -109,7 +112,27 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@9522411a9bce8484da960823fc2f46e52f981f71 # 1.100.0
 
+      # Recovery may encounter a crate already published by an earlier attempt.
+      # Verify the exact version before deciding whether credentials are needed.
+      - name: Check published bashkit-cpython-wasm version
+        id: published
+        env:
+          RELEASE_TAG: ${{ needs.validate-tag.outputs.tag }}
+          CRATE: bashkit-cpython-wasm
+        run: |
+          version="${RELEASE_TAG#v}"
+          index_path="${CRATE:0:2}/${CRATE:2:2}/${CRATE}"
+          index_file=$(mktemp)
+          curl --fail --silent --show-error --retry 3 --output "$index_file" \
+            "https://index.crates.io/${index_path}"
+          exists=$(python3 -c 'import json,sys; v=sys.argv[1]; print("true" if any(json.loads(line)["vers"] == v for line in sys.stdin) else "false")' \
+            "$version" < "$index_file")
+          rm -f "$index_file"
+          echo "exists=$exists" >> "$GITHUB_OUTPUT"
+          if [ "$exists" = true ]; then echo "$CRATE $version already published"; fi
+
       - name: Verify bashkit-cpython-wasm package without credentials
+        if: steps.published.outputs.exists != 'true'
         run: |
           cargo publish --dry-run -p bashkit-cpython-wasm
           # Cargo 1.95+ publish dry-runs retain a temporary archive. Finalize
@@ -128,10 +151,12 @@ jobs:
 
       # Exchange after package verification so the 30-minute token stays fresh.
       - name: Authenticate to crates.io
+        if: steps.published.outputs.exists != 'true'
         id: auth
         uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
 
       - name: Publish bashkit-cpython-wasm to crates.io
+        if: steps.published.outputs.exists != 'true'
         run: cargo publish --no-verify -p bashkit-cpython-wasm
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
@@ -165,15 +190,37 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@9522411a9bce8484da960823fc2f46e52f981f71 # 1.100.0
 
+      # Recovery may encounter a crate already published by an earlier attempt.
+      # Verify the exact version before deciding whether credentials are needed.
+      - name: Check published bashkit-monty-types version
+        id: published
+        env:
+          RELEASE_TAG: ${{ needs.validate-tag.outputs.tag }}
+          CRATE: bashkit-monty-types
+        run: |
+          version="${RELEASE_TAG#v}"
+          index_path="${CRATE:0:2}/${CRATE:2:2}/${CRATE}"
+          index_file=$(mktemp)
+          curl --fail --silent --show-error --retry 3 --output "$index_file" \
+            "https://index.crates.io/${index_path}"
+          exists=$(python3 -c 'import json,sys; v=sys.argv[1]; print("true" if any(json.loads(line)["vers"] == v for line in sys.stdin) else "false")' \
+            "$version" < "$index_file")
+          rm -f "$index_file"
+          echo "exists=$exists" >> "$GITHUB_OUTPUT"
+          if [ "$exists" = true ]; then echo "$CRATE $version already published"; fi
+
       - name: Verify bashkit-monty-types package without credentials
+        if: steps.published.outputs.exists != 'true'
         run: cargo publish --dry-run -p bashkit-monty-types
 
       # Exchange after package verification so the 30-minute token stays fresh.
       - name: Authenticate to crates.io
+        if: steps.published.outputs.exists != 'true'
         id: auth
         uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
 
       - name: Publish bashkit-monty-types to crates.io
+        if: steps.published.outputs.exists != 'true'
         run: cargo publish --no-verify -p bashkit-monty-types
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
@@ -207,15 +254,37 @@ jobs:
       - name: Wait for crates.io index update
         run: sleep 30
 
+      # Recovery may encounter a crate already published by an earlier attempt.
+      # Verify the exact version before deciding whether credentials are needed.
+      - name: Check published bashkit-monty version
+        id: published
+        env:
+          RELEASE_TAG: ${{ needs.validate-tag.outputs.tag }}
+          CRATE: bashkit-monty
+        run: |
+          version="${RELEASE_TAG#v}"
+          index_path="${CRATE:0:2}/${CRATE:2:2}/${CRATE}"
+          index_file=$(mktemp)
+          curl --fail --silent --show-error --retry 3 --output "$index_file" \
+            "https://index.crates.io/${index_path}"
+          exists=$(python3 -c 'import json,sys; v=sys.argv[1]; print("true" if any(json.loads(line)["vers"] == v for line in sys.stdin) else "false")' \
+            "$version" < "$index_file")
+          rm -f "$index_file"
+          echo "exists=$exists" >> "$GITHUB_OUTPUT"
+          if [ "$exists" = true ]; then echo "$CRATE $version already published"; fi
+
       - name: Verify bashkit-monty package without credentials
+        if: steps.published.outputs.exists != 'true'
         run: cargo publish --dry-run -p bashkit-monty
 
       # Exchange after package verification so the 30-minute token stays fresh.
       - name: Authenticate to crates.io
+        if: steps.published.outputs.exists != 'true'
         id: auth
         uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
 
       - name: Publish bashkit-monty to crates.io
+        if: steps.published.outputs.exists != 'true'
         run: cargo publish --no-verify -p bashkit-monty
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
@@ -263,15 +332,37 @@ jobs:
       - name: Wait for crates.io index update
         run: sleep 30
 
+      # Recovery may encounter a crate already published by an earlier attempt.
+      # Verify the exact version before deciding whether credentials are needed.
+      - name: Check published bashkit version
+        id: published
+        env:
+          RELEASE_TAG: ${{ needs.validate-tag.outputs.tag }}
+          CRATE: bashkit
+        run: |
+          version="${RELEASE_TAG#v}"
+          index_path="${CRATE:0:2}/${CRATE:2:2}/${CRATE}"
+          index_file=$(mktemp)
+          curl --fail --silent --show-error --retry 3 --output "$index_file" \
+            "https://index.crates.io/${index_path}"
+          exists=$(python3 -c 'import json,sys; v=sys.argv[1]; print("true" if any(json.loads(line)["vers"] == v for line in sys.stdin) else "false")' \
+            "$version" < "$index_file")
+          rm -f "$index_file"
+          echo "exists=$exists" >> "$GITHUB_OUTPUT"
+          if [ "$exists" = true ]; then echo "$CRATE $version already published"; fi
+
       - name: Verify bashkit package without credentials
+        if: steps.published.outputs.exists != 'true'
         run: cargo publish --dry-run -p bashkit
 
       # Exchange after package verification so the 30-minute token stays fresh.
       - name: Authenticate to crates.io
+        if: steps.published.outputs.exists != 'true'
         id: auth
         uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
 
       - name: Publish bashkit to crates.io
+        if: steps.published.outputs.exists != 'true'
         run: cargo publish --no-verify -p bashkit
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
@@ -297,15 +388,37 @@ jobs:
       - name: Wait for crates.io index update
         run: sleep 30
 
+      # Recovery may encounter a crate already published by an earlier attempt.
+      # Verify the exact version before deciding whether credentials are needed.
+      - name: Check published bashkit-cli version
+        id: published
+        env:
+          RELEASE_TAG: ${{ needs.validate-tag.outputs.tag }}
+          CRATE: bashkit-cli
+        run: |
+          version="${RELEASE_TAG#v}"
+          index_path="${CRATE:0:2}/${CRATE:2:2}/${CRATE}"
+          index_file=$(mktemp)
+          curl --fail --silent --show-error --retry 3 --output "$index_file" \
+            "https://index.crates.io/${index_path}"
+          exists=$(python3 -c 'import json,sys; v=sys.argv[1]; print("true" if any(json.loads(line)["vers"] == v for line in sys.stdin) else "false")' \
+            "$version" < "$index_file")
+          rm -f "$index_file"
+          echo "exists=$exists" >> "$GITHUB_OUTPUT"
+          if [ "$exists" = true ]; then echo "$CRATE $version already published"; fi
+
       - name: Verify bashkit-cli package without credentials
+        if: steps.published.outputs.exists != 'true'
         run: cargo publish --dry-run -p bashkit-cli
 
       # Exchange after package verification so the 30-minute token stays fresh.
       - name: Authenticate to crates.io
+        if: steps.published.outputs.exists != 'true'
         id: auth
         uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
 
       - name: Publish bashkit-cli to crates.io
+        if: steps.published.outputs.exists != 'true'
         run: cargo publish --no-verify -p bashkit-cli
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
@@ -331,15 +444,37 @@ jobs:
       - name: Wait for crates.io index update
         run: sleep 30
 
+      # Recovery may encounter a crate already published by an earlier attempt.
+      # Verify the exact version before deciding whether credentials are needed.
+      - name: Check published bashkit-scripted-tool version
+        id: published
+        env:
+          RELEASE_TAG: ${{ needs.validate-tag.outputs.tag }}
+          CRATE: bashkit-scripted-tool
+        run: |
+          version="${RELEASE_TAG#v}"
+          index_path="${CRATE:0:2}/${CRATE:2:2}/${CRATE}"
+          index_file=$(mktemp)
+          curl --fail --silent --show-error --retry 3 --output "$index_file" \
+            "https://index.crates.io/${index_path}"
+          exists=$(python3 -c 'import json,sys; v=sys.argv[1]; print("true" if any(json.loads(line)["vers"] == v for line in sys.stdin) else "false")' \
+            "$version" < "$index_file")
+          rm -f "$index_file"
+          echo "exists=$exists" >> "$GITHUB_OUTPUT"
+          if [ "$exists" = true ]; then echo "$CRATE $version already published"; fi
+
       - name: Verify bashkit-scripted-tool package without credentials
+        if: steps.published.outputs.exists != 'true'
         run: cargo publish --dry-run -p bashkit-scripted-tool
 
       # Exchange after package verification so the 30-minute token stays fresh.
       - name: Authenticate to crates.io
+        if: steps.published.outputs.exists != 'true'
         id: auth
         uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
 
       - name: Publish bashkit-scripted-tool to crates.io
+        if: steps.published.outputs.exists != 'true'
         run: cargo publish --no-verify -p bashkit-scripted-tool
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
