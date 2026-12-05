@@ -112,8 +112,9 @@ only *builds* this target, the inline path is covered by native unit tests in
   imports**, wrapped as components, then AOT-compiled with `hyperlight-wasm-aot`
   for `x86_64-unknown-none`. The wasip1/wasip2 targets are *not* the route in
   (they are still useful for `wasmtime`/`wasmer` hosts).
-- Absent by construction, same reasons as the browser package: `http_client`,
-  `ssh`, `realfs`, `python`. `sqlite` additionally does not build on WASI.
+- Absent by construction, same reasons as the browser package: `ssh`, `realfs`,
+  `python`. `sqlite` additionally does not build on WASI. `http_client` builds
+  only in transport-only mode and would need a host `HttpTransport`.
 - Sizes measured on the `jq`-only feature set: 7.2 MB core module, 6.9 MB
   component, 22 MB `.aot`. Hyperlight's own component example configures a
   200 MB heap, so the VFS has room, but the AOT image is the number to watch

@@ -11,7 +11,8 @@
 //! egress implementation.
 //!
 //! When no transport is injected, [`HttpClient`](super::HttpClient) uses its
-//! built-in reqwest transport with connect-time private-IP filtering.
+//! built-in reqwest transport with connect-time private-IP filtering. wasm
+//! builds have no built-in transport: every request needs an injected one.
 
 use std::net::IpAddr;
 use std::time::Duration;
@@ -133,8 +134,8 @@ impl std::error::Error for HttpTransportError {}
 /// transport opens its own socket. A transport that performs real network
 /// I/O MUST either connect only to [`HttpTransportRequest::pinned_addrs`]
 /// (when non-empty), re-resolve and re-apply private-IP filtering itself
-/// (`bashkit::network::allowlist::is_private_ip` is the same classifier the
-/// built-in transport uses), or constrain its egress at a lower layer (the
+/// ([`crate::is_private_ip`] is the same classifier the built-in transport
+/// uses), or constrain its egress at a lower layer (the
 /// typical host-boundary case). Transports that only consult fixtures or
 /// in-memory state have no exposure here.
 ///

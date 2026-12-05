@@ -614,6 +614,20 @@ Use this when a native addon can't load (browsers, edge); for a native
 Node.js / Bun / Deno addon use `@everruns/bashkit` above. See
 [crates/bashkit-wasm](crates/bashkit-wasm/README.md) for details.
 
+### Java
+
+Experimental. Bashkit compiled to `wasm32-wasip1` and translated to JVM
+bytecode at build time, so it runs in pure Java 11+ with no native libraries.
+HTTP goes through Java behind per-URL grants. Build it with `just build-java`.
+
+```java
+try (Bash bash = Bash.builder().build()) {
+    bash.exec("echo '{\"a\":[1,2,3]}' | jq '.a | add'").stdout(); // "6\n"
+}
+```
+
+See [crates/bashkit-java](crates/bashkit-java/README.md) for details.
+
 ### Java (community)
 
 [bashkit4j](https://github.com/tersePrompts/bashkit4j) — Java 17+ binding over

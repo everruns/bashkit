@@ -24,6 +24,12 @@ build-wasm:
     bash crates/bashkit-wasm/scripts/build.sh release
     node --test "crates/bashkit-wasm/__test__/*.test.mjs"
 
+# Build the Java binding (com.everruns:bashkit) and run its tests.
+# Requires: rustup target add wasm32-wasip1; Java 11+ and Maven
+build-java:
+    cargo build -p bashkit-java --target wasm32-wasip1 --profile wasm-release
+    mvn -B -f crates/bashkit-java/pom.xml install
+
 # Run all tests (including fail-point tests)
 test:
     cargo test --features http_client

@@ -30,7 +30,8 @@ Pyodide runs single-threaded with no OS sockets and no host filesystem.
 Several native-wheel deps contain hard `compile_error!`s or missing modules
 on wasm:
 
-- `http_client` → `reqwest` → `mio`: wasm target unsupported by mio's net feature.
+- `http_client`: on wasm it builds without reqwest, in transport-only mode
+  ([HTTP Transport](../security/http-transport.md)), and the wheel wires no transport.
 - `sqlite` → `turso_core` + `tokio/rt-multi-thread`: tokio supports only sync/macros/io-util/rt/time on wasm.
 - `realfs` → `tokio::fs`: absent on wasm.
 - `interop` (capsule FS) → `tokio/rt-multi-thread`: unsupported.
