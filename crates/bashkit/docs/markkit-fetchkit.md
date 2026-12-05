@@ -14,7 +14,7 @@ as their standalone binaries**:
 Both are **off by default**. Enable the Cargo features:
 
 ```toml
-bashkit = { version = "0.22.0", features = ["markkit", "fetchkit"] }
+bashkit = { version = "0.23.0", features = ["markkit", "fetchkit"] }
 ```
 
 ```bash

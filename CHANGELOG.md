@@ -1,5 +1,66 @@
 # Changelog
 
+## [0.23.0] - 2026-12-05
+
+### Highlights
+
+- **Security and sandbox hardening.** Strengthen the FFI, network, filesystem, parser, SQLite, TypeScript, Monty and CPython WASM boundaries. Pin patched Wasmtime 48.0.11 and clear the minimatch tooling advisory ([#3077](https://github.com/everruns/bashkit/pull/3077), [#3048](https://github.com/everruns/bashkit/pull/3048)).
+- **Experimental JQ value boundary.** Own the optional native value and validation path while preserving the existing default ([#3018](https://github.com/everruns/bashkit/pull/3018)).
+- **Correctness and maintenance.** Keep literal parser control bytes, compile Python host preludes separately, and refresh builtin compatibility and dependency policy ([#3022](https://github.com/everruns/bashkit/pull/3022), [#3024](https://github.com/everruns/bashkit/pull/3024)).
+
+### What's Changed
+
+* fix(security): patch Wasmtime and minimatch advisories ([#3077](https://github.com/everruns/bashkit/pull/3077)) by @chaliy
+* test(realfs): size the FIFO pipeline deadline as a deadlock watchdog ([#3075](https://github.com/everruns/bashkit/pull/3075)) by @chaliy
+* chore(deps): bump sha2 to 0.11.3 off a yanked release with its vet entry ([#3074](https://github.com/everruns/bashkit/pull/3074)) by @chaliy
+* test: scale the adversarial suite's RSS budget to the build ([#3073](https://github.com/everruns/bashkit/pull/3073)) by @chaliy
+* chore(deps): bump the examples-npm group across 1 directory with 2 updates ([#3071](https://github.com/everruns/bashkit/pull/3071)) by @app/dependabot
+* chore(deps): bump oxlint from 1.95.0 to 1.96.0 in /crates/bashkit-js in the js-npm group ([#3070](https://github.com/everruns/bashkit/pull/3070)) by @app/dependabot
+* chore(deps): bump sha2 from 0.11.2 to 0.11.3 in /crates/bashkit/fuzz in the fuzz-dependencies group ([#3069](https://github.com/everruns/bashkit/pull/3069)) by @app/dependabot
+* fix(deps): move markkit builtin to 0.3.4 without email for RUSTSEC-2026-0628 ([#3068](https://github.com/everruns/bashkit/pull/3068)) by @chaliy
+* chore(deps): bump the examples-npm group across 1 directory with 2 updates ([#3064](https://github.com/everruns/bashkit/pull/3064)) by @app/dependabot
+* chore(deps): bump ava from 8.5.0 to 8.6.0 in /crates/bashkit-js in the js-npm group ([#3062](https://github.com/everruns/bashkit/pull/3062)) by @app/dependabot
+* chore(ci): bump softprops/action-gh-release from 3.0.4 to 3.0.5 in the github-actions group ([#3065](https://github.com/everruns/bashkit/pull/3065)) by @app/dependabot
+* chore(deps): bump wrangler from 4.169.0 to 4.169.1 in /site in the site-npm group ([#3063](https://github.com/everruns/bashkit/pull/3063)) by @app/dependabot
+* test: isolate process-wide RSS assertions in the adversarial stress suite ([#3066](https://github.com/everruns/bashkit/pull/3066)) by @chaliy
+* chore(deps): enforce multi-ecosystem 3-day release cooldowns and CI pinning checks ([#3061](https://github.com/everruns/bashkit/pull/3061)) by @chaliy
+* chore: improve external contributor onboarding and decouple cloud agent setup ([#3059](https://github.com/everruns/bashkit/pull/3059)) by @chaliy
+* fix(security): harden variable budget recovery, env limits, and add adversarial stress suite ([#3060](https://github.com/everruns/bashkit/pull/3060)) by @chaliy
+* ci: read the Homebrew tap token from a tag-gated environment, not Doppler ([#3057](https://github.com/everruns/bashkit/pull/3057)) by @chaliy
+* ci: run LLM examples via OpenRouter repo secret on one JS leg, recent models ([#3055](https://github.com/everruns/bashkit/pull/3055)) by @chaliy
+* ci: drop Codecov upload ([#3056](https://github.com/everruns/bashkit/pull/3056)) by @chaliy
+* ci: make the coreutils drift check secret-free, sync via just sync-coreutils ([#3054](https://github.com/everruns/bashkit/pull/3054)) by @chaliy
+* fix(changelog): accept the documented Breaking Changes subsection ([#3051](https://github.com/everruns/bashkit/pull/3051)) by @andreaTP
+* fix(testing): size tenant stress cap budgets for instrumented builds ([#3050](https://github.com/everruns/bashkit/pull/3050)) by @chaliy
+* fix(security): harden stack recursion, pre-budget OOMs, snapshots, parser, template, terminal, and logging ([#3039](https://github.com/everruns/bashkit/pull/3039)) by @chaliy
+* chore(deps): override tar to 8.0.2 for GHSA-25mm-r35j-6hgm ([#3049](https://github.com/everruns/bashkit/pull/3049)) by @chaliy
+* fix(security): harden ZapCode TypeScript, JQ, SQLite, CPython WASM, and Monty runtimes ([#3048](https://github.com/everruns/bashkit/pull/3048)) by @chaliy
+* fix(security): harden network URL/IPv6 checks, credentials, RealFs, patch, and NamespaceFs ([#3038](https://github.com/everruns/bashkit/pull/3038)) by @chaliy
+* chore(deps): widen .deepsec minimatch override to cover transitive 11.0.3 ([#3047](https://github.com/everruns/bashkit/pull/3047)) by @chaliy
+* fix(security): harden FFI boundaries, guard aliasing, job isolation, and mount policy ([#3037](https://github.com/everruns/bashkit/pull/3037)) by @chaliy
+* chore(deps): bump ai from 7.0.183 to 7.0.184 in /examples in the examples-npm group ([#3045](https://github.com/everruns/bashkit/pull/3045)) by @app/dependabot
+* chore(deps): bump wrangler from 4.168.0 to 4.169.0 in /site in the site-npm group ([#3044](https://github.com/everruns/bashkit/pull/3044)) by @app/dependabot
+* chore(ci): bump EmbarkStudios/cargo-deny-action from 2.1.4 to 2.1.5 ([#3046](https://github.com/everruns/bashkit/pull/3046)) by @app/dependabot
+* chore(deps): stop dependabot widening the markkit version cap ([#3042](https://github.com/everruns/bashkit/pull/3042)) by @chaliy
+* ci(js): keep a Doppler outage from failing the JS matrix ([#3041](https://github.com/everruns/bashkit/pull/3041)) by @chaliy
+* fix(deps): resolve the cross-spawn advisory in the .deepsec lockfile ([#3043](https://github.com/everruns/bashkit/pull/3043)) by @chaliy
+* chore(deps): bump the rust-dependencies group with 8 updates (with fixes) ([#3035](https://github.com/everruns/bashkit/pull/3035)) by @everruns-housekeeping[bot]
+* chore(deps): bump the site-npm group in /site with 3 updates ([#3031](https://github.com/everruns/bashkit/pull/3031)) by @app/dependabot
+* chore(deps): bump the js-npm group in /crates/bashkit-js with 5 updates ([#3029](https://github.com/everruns/bashkit/pull/3029)) by @app/dependabot
+* chore(deps): bump the examples-npm group across 2 directories with 5 updates ([#3032](https://github.com/everruns/bashkit/pull/3032)) by @app/dependabot
+* chore(deps): bump langchain-core from 1.8.4 to 1.8.5 in /examples/docs-grep-agent in the docs-grep-agent-uv group ([#3030](https://github.com/everruns/bashkit/pull/3030)) by @app/dependabot
+* chore(ci): bump the github-actions group with 2 updates ([#3033](https://github.com/everruns/bashkit/pull/3033)) by @app/dependabot
+* chore(deps): bump the fuzz-dependencies group in /crates/bashkit/fuzz with 3 updates ([#3028](https://github.com/everruns/bashkit/pull/3028)) by @app/dependabot
+* chore(deps): bump the example-cargo group across 1 directory with 3 updates ([#3027](https://github.com/everruns/bashkit/pull/3027)) by @app/dependabot
+* test(path): pin realpath -s/-L/-P override precedence ([#3026](https://github.com/everruns/bashkit/pull/3026)) by @chaliy
+* chore(builtins): sync uutils/coreutils argument surfaces and vendored modules ([#3025](https://github.com/everruns/bashkit/pull/3025)) by @chaliy
+* fix(python): compile host preludes separately from user code ([#3024](https://github.com/everruns/bashkit/pull/3024)) by @chaliy
+* fix(testing): make the fuzz CI guards satisfiable and fix the JS cancel-test race ([#3023](https://github.com/everruns/bashkit/pull/3023)) by @chaliy
+* fix(parser): keep literal 0x1e/0x1f bytes as word data ([#3022](https://github.com/everruns/bashkit/pull/3022)) by @chaliy
+* chore(ci): drop Deno canary test lanes ([#3021](https://github.com/everruns/bashkit/pull/3021)) by @chaliy
+* feat(jq): own the experimental value boundary and native validation ([#3018](https://github.com/everruns/bashkit/pull/3018)) by @chaliy
+* fix(js): tolerate held RealFs roots in Windows test cleanup ([#3020](https://github.com/everruns/bashkit/pull/3020)) by @chaliy
+
 ## [0.22.0] - 2026-11-25
 
 ### Highlights
