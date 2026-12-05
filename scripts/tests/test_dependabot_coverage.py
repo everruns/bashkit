@@ -91,9 +91,7 @@ class DependabotCoverageTests(unittest.TestCase):
     def test_every_pnpm_project_is_covered(self):
         projects = tracked_dirs('pnpm-lock.yaml')
         self.assertGreaterEqual(len(projects), 5, projects)
-        # The maintenance playbook refreshes and audits DeepSec immediately
-        # before each scan, including releases younger than the npm cooldown.
-        self.assert_covered('npm', projects - {'/.deepsec'})
+        self.assert_covered('npm', projects)
 
     def test_every_uv_project_is_covered(self):
         projects = tracked_dirs('uv.lock')
@@ -403,11 +401,7 @@ class DependabotCoverageTests(unittest.TestCase):
             for d in update.get('directories') or [update.get('directory')]:
                 days_by_dir[d] = days
 
-        # `/.deepsec` is intentionally excluded: the maintenance security pass
-        # updates DeepSec by hand immediately before scanning so it runs the
-        # newest scanner release, including versions younger than the 3-day
-        # cooldown (see `knowledge/operations/maintenance.md`).
-        projects = tracked_dirs('pnpm-lock.yaml') - {'/.deepsec'}
+        projects = tracked_dirs('pnpm-lock.yaml')
         self.assertGreaterEqual(len(projects), 5, projects)
         for project in sorted(projects):
             with self.subTest(project=project):
