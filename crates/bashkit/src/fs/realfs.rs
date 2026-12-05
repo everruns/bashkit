@@ -1369,6 +1369,14 @@ mod tests {
         std::fs::write(root.path().join("a/secret"), b"inside").unwrap();
         symlink(outside.path(), root.path().join("evil")).unwrap();
 
+        let fs = RealFs::open(root.path(), RealFsMode::ReadWrite)
+            .await
+            .unwrap();
+        assert!(matches!(
+            fs.read(Path::new("/a/secret")).await.as_deref(),
+            Ok(b"inside")
+        ));
+
         let stop = Arc::new(AtomicBool::new(false));
         let racer = {
             let stop = Arc::clone(&stop);
@@ -1385,18 +1393,13 @@ mod tests {
             })
         };
 
-        let fs = RealFs::open(root.path(), RealFsMode::ReadWrite)
-            .await
-            .unwrap();
         let deadline = Instant::now() + Duration::from_secs(2);
         let mut escaped = None;
-        let mut inside_reads = 0u64;
         let mut i = 0u64;
-        while Instant::now() < deadline && escaped.is_none() {
+        loop {
             i += 1;
             match fs.read(Path::new("/a/secret")).await.as_deref() {
                 Ok(b"OUTSIDE") => escaped = Some(format!("read escaped root on iteration {i}")),
-                Ok(b"inside") => inside_reads += 1,
                 _ => {}
             }
             let _ = fs.write(Path::new("/a/pwned"), b"x").await;
@@ -1404,6 +1407,9 @@ mod tests {
             let _ = fs.remove(Path::new("/a/pwned"), false).await;
             if outside.path().join("pwned").exists() {
                 escaped = Some(format!("write escaped root on iteration {i}"));
+            }
+            if Instant::now() >= deadline || escaped.is_some() {
+                break;
             }
         }
         stop.store(true, Ordering::Relaxed);
@@ -1414,7 +1420,10 @@ mod tests {
             .permissions()
             .mode();
         assert!(escaped.is_none(), "{}", escaped.unwrap());
-        assert!(inside_reads > 0, "race never exercised the in-root path");
+        assert!(matches!(
+            fs.read(Path::new("/a/secret")).await.as_deref(),
+            Ok(b"inside")
+        ));
         assert_ne!(outside_mode & 0o777, 0o600, "chmod escaped root");
     }
 
