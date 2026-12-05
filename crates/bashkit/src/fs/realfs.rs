@@ -1369,6 +1369,8 @@ mod tests {
         std::fs::write(root.path().join("a/secret"), b"inside").unwrap();
         symlink(outside.path(), root.path().join("evil")).unwrap();
 
+        // Check ordinary access outside the race: scheduling may never sample
+        // the real directory during the raced window.
         let fs = RealFs::open(root.path(), RealFsMode::ReadWrite)
             .await
             .unwrap();
@@ -1398,9 +1400,8 @@ mod tests {
         let mut i = 0u64;
         loop {
             i += 1;
-            match fs.read(Path::new("/a/secret")).await.as_deref() {
-                Ok(b"OUTSIDE") => escaped = Some(format!("read escaped root on iteration {i}")),
-                _ => {}
+            if let Ok(b"OUTSIDE") = fs.read(Path::new("/a/secret")).await.as_deref() {
+                escaped = Some(format!("read escaped root on iteration {i}"));
             }
             let _ = fs.write(Path::new("/a/pwned"), b"x").await;
             let _ = fs.chmod(Path::new("/a/secret"), 0o600).await;
