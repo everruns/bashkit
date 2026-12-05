@@ -50,8 +50,12 @@ fmt:
     cargo fmt
     cargo clippy --all-targets --fix --allow-dirty --allow-staged 2>/dev/null || true
 
+# Check that PyYAML is available to the active python3 before running workflow checks/tests.
+_ensure-pyyaml:
+    @python3 -c "import yaml" 2>/dev/null || { echo "error: PyYAML is not installed for the active python3 ($(command -v python3 || echo python3))." >&2; echo "Install it with: python3 -m pip install pyyaml   (or on Debian/Ubuntu: sudo apt install python3-yaml)" >&2; exit 1; }
+
 # Run format, lint, and test checks
-check:
+check: _ensure-pyyaml
     cargo fmt --check
     cargo clippy --all-targets -- -D warnings
     cargo test
@@ -79,7 +83,7 @@ regen-capability-parity:
 # until the tag exists (v0.17.0 published to crates.io and PyPI while npm
 # stalled on ava running under Node 20). This compares the matrices.
 # Validate release workflows against their CI counterparts
-check-workflow-parity:
+check-workflow-parity: _ensure-pyyaml
     python3 scripts/check_workflow_parity.py
 
 # Monty forks differ from upstream 1.5.0 only at `bashkit fork:` markers
