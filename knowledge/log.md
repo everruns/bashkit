@@ -2,6 +2,11 @@
 
 ## 2026-12-04
 
+* **Keep the npm audit gate clean**: update `minimatch` to 11.0.10 in the
+  [JavaScript test-tool and DeepSec graphs](operations/dependencies.md#javascript-test-tool-audit-boundary)
+  after GHSA-3924-r96c-gp9w flagged the existing lockfiles. Both are
+  tooling-only dependency graphs; no published runtime gains a new package.
+
 * **Patch the CPython WASM host boundary**: pin Wasmtime 48.0.11 for the
   [CPython runtime](runtimes/cpython-wasm.md) and the Hyperlight example after
   the December advisories affected 49.0.6. Refresh root, fuzz and Hyperlight

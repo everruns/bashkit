@@ -5,7 +5,9 @@ allowBuilds:
 overrides:
   # Vercel Sandbox 2 uses Zod 4. Revisit these overrides when DeepSec upgrades.
   'deepsec>@vercel/sandbox': 2.9.2
-  'minimatch@>=7.4.0 <=11.0.7': 11.0.8
+  # GHSA-3924-r96c-gp9w: shared matcher cache bypass. The patched 11.0.10
+  # release also covers the earlier advisories that required this override.
+  'minimatch@>=7.4.0 <=11.0.9': 11.0.10
   'zod@>=4.0.0 <4.6.6': 4.6.7
   # GHSA-ghv9-86vm-4v8m (critical): cross-spawn shell-quotes a Windows `.bat`
   # or `.cmd` argument incorrectly, so an argument can break out into the
