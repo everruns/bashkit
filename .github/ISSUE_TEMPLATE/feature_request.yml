@@ -1,0 +1,25 @@
+name: Feature request / Missing builtin
+description: Suggest a new builtin, flag, shell feature, or API enhancement
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What are you trying to do with Bashkit that isn't supported today?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Describe the desired command, flags, shell syntax, or API shape (links to POSIX/GNU bash docs are welcome).
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives or workarounds
+      description: Any current workarounds or alternative designs you considered.

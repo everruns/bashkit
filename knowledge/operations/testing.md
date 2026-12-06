@@ -541,6 +541,18 @@ Only a test that asserts a timeout sets a short deadline, and it sets it
 explicitly. Before adding a cap test, confirm the cap is the sole limit that can
 stop the script.
 
+A deadline that exists only to notice a **deadlock** is the inverse case, and it
+is sized to never be the thing that fails. What it detects does not finish late,
+it does not finish, so waiting longer delays a verdict it cannot change, and the
+only thing a tight number buys is a race with the machine.
+`async_runtime_regression` in `realfs_tests.rs` is the example: a blocked
+`RealFs` leaves the spawned waker task unpolled, so the `touch` on the FIFO
+waits forever. Its `recv_timeout` was 500 ms against a 54-58 ms pipeline --
+~9x, almost all of it one deliberate 50 ms sleep -- and it lost that race under
+`cargo tarpaulin`, turning `Coverage` red on #3071, a Dependabot bump that
+touched one npm lockfile and no Rust. `PIPELINE_DEADLINE` is now 60 s, ~1000x
+the native cost, and a genuine block still reports within the minute.
+
 Two refinements came from the same class recurring in the multi-tenant stress
 suites (`python_tenant_stress_tests.rs`, `ts_tenant_stress_tests.rs`), which had
 pinned a 10 s budget rather than inheriting the default:
@@ -568,6 +580,52 @@ explicit deadlines).
 They are plain `#[test]`s over the budget function, so re-tightening a budget
 fails in milliseconds on any build instead of surfacing days later on an
 instrumented nightly leg.
+
+## A process-wide RSS budget is a per-build number
+
+A test that asserts on a `/proc/self/status` RSS delta is measuring the
+allocator as much as the code, so its ceiling belongs to the build, not to the
+assertion. The three measuring tests in `adversarial_redteam_stress_tests.rs`
+read `rss_budget_mib()`: 256 MiB uninstrumented, 1 GiB when a sanitizer's
+shadow map is present.
+
+AddressSanitizer inflates the same workload roughly sevenfold -- redzones
+around every allocation, plus a 256 MiB default free-list quarantine that
+holds freed blocks resident on purpose. `blackbox_builtin_adversarial_attacks`
+costs a 49 MiB delta natively and 326-339 MiB under ASan, so it reddened both
+nightly ASan legs in run 47263332281 against the flat 256 MiB budget while
+required CI passed on the same commit. Nothing had leaked; the budget was
+measuring instrumentation.
+
+Two rules follow, and they are the same pair the bounded-child launchers below
+already follow:
+
+- **Scale the ceiling, do not skip the assertion.** A sanitized run keeps a
+  real bound -- 1 GiB is ~3x the measured instrumented delta, while the
+  runaway growth these tests exist to catch is multi-gigabyte against
+  `tight_limits()` and a 512 KiB filesystem. Deleting the check on
+  instrumented builds would retire the coverage on the build most likely to
+  expose a leak.
+- **Detect the build at runtime.** `cfg(sanitize)` is still unstable and this
+  suite builds on the pinned stable toolchain, so `sanitizer_shadow_present`
+  reads virtual size instead: a sanitizer reserves ~14 TiB of address space for
+  its shadow map at startup (the same reservation that makes `RLIMIT_AS` fatal,
+  below), three orders of magnitude above anything an uninstrumented test
+  binary maps. `rss_budget_for` takes that measurement as an argument so both
+  branches are reachable from a test -- measuring the live process can only
+  exercise the branch the build is on -- and
+  `rss_budget_follows_the_shadow_map` pins the threshold and both ceilings as a
+  plain `#[test]`.
+- **Read `/proc/self/status`, not `/proc/self/statm`.** `status` reports
+  `VmRSS` and `VmSize` in kB; `statm` counts pages, and converting those needs
+  the host page size. A hardcoded 4 KiB divides every number by 4 on a
+  16 KiB-page aarch64 kernel and by 16 on 64 KiB-page ppc64, which loosens a
+  ceiling instead of breaking it and so goes unnoticed.
+
+A process-wide measurement also needs the process to itself, which is what the
+`#[serial_test::serial]` / `#[serial_test::parallel]` split in that file is
+for: without it a sibling test's allocations land inside the measurement and
+the same assertion fails on unrelated pull requests.
 
 ## Bounded-child launchers cap CPU and stack, never address space
 

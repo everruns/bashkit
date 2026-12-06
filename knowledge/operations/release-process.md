@@ -164,6 +164,18 @@ release source and dependency order remain mandatory. Check all six crates:
 `bashkit-cpython-wasm`, `bashkit-monty-types`, `bashkit-monty`, `bashkit`,
 `bashkit-cli`, and `bashkit-scripted-tool`.
 
+The repository's three-day registry age floor still protects normal dependency
+updates. Only the four `publish.yml` jobs with same-release crate dependencies
+allow newly published versions while building the validated, immutable tag.
+The preflight reads the crates.io sparse index for each exact tagged version.
+If the version exists, it packages the tag source and checks the archive SHA-256
+against the index checksum before skipping token issuance and upload. A missing
+version is verified without credentials before obtaining an OIDC token. An
+absent index entry is a missing version; other lookup or parse errors fail the
+job. This makes a partially published release recoverable without retagging:
+merge a workflow fix to `main`, then dispatch `publish.yml` from `main` with the
+existing `vX.Y.Z` tag. The workflow still publishes the original tag commit.
+
 A new crate needs its first version published by an owner with a suitably scoped
 API token before crates.io permits a trusted publisher. Complete that bootstrap
 and configure trust before adding a new name to automated publication. Trusted

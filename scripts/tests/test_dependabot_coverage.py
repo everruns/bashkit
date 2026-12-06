@@ -91,9 +91,7 @@ class DependabotCoverageTests(unittest.TestCase):
     def test_every_pnpm_project_is_covered(self):
         projects = tracked_dirs('pnpm-lock.yaml')
         self.assertGreaterEqual(len(projects), 5, projects)
-        # The maintenance playbook refreshes and audits DeepSec immediately
-        # before each scan, including releases younger than the npm cooldown.
-        self.assert_covered('npm', projects - {'/.deepsec'})
+        self.assert_covered('npm', projects)
 
     def test_every_uv_project_is_covered(self):
         projects = tracked_dirs('uv.lock')
@@ -303,23 +301,14 @@ class DependabotCoverageTests(unittest.TestCase):
             with self.subTest(scope=update.get('directory') or update.get('directories')):
                 self.assertIn(strategy, {'auto', 'lockfile-only'})
 
-    def test_the_markkit_cap_and_its_ignore_entry_cannot_drift(self):
-        # markkit 0.3.2 moved to `mail-parser ^1.0`, and every mail-parser 1.x
-        # declares `rust-version = 1.98`, so a fresh consumer resolved on 1.96
-        # stops there and the required `msrv` job goes red.
-        # `crates/bashkit/Cargo.toml` caps markkit and markkit-cli below 0.3.2
-        # for that reason alone.
-        #
-        # Dependabot reads a cap as staleness and *widens the requirement* to
-        # reach past it: #3034 and #3036 both rewrote the markkit line to
-        # `<0.3.4`, two lines under the comment explaining the cap, and left
-        # markkit-cli at `<0.3.2` -- out of the lockstep markkit-cli 0.3.3's
-        # `markkit ^0.3.3` requirement needs. #3034's half was declined by
-        # hand and #3036 arrived the same week.
-        #
-        # The bound is read off the manifest rather than written here twice, so
-        # lifting the cap without lifting the ignore (or the reverse) fails
-        # instead of quietly reopening the same unlandable pull request.
+    def test_markkit_never_enables_mail_parser(self):
+        # markkit's `email` feature pulls `mail-parser ^1.0`, and every
+        # mail-parser 1.x declares `rust-version = 1.98`, so a fresh consumer
+        # resolved on 1.96 stops there and the required `msrv` job goes red.
+        # crates/bashkit therefore lists markkit's formats without `email`
+        # instead of capping the version (a cap held markkit at 0.3.1, on
+        # calamine 0.38 / RUSTSEC-2026-0628, and dependabot kept widening it:
+        # #3034, #3036). `all_formats` includes `email`, so it is banned too.
         with (ROOT / 'crates/bashkit/Cargo.toml').open('rb') as handle:
             manifest = tomllib.load(handle)
         declared = {}
@@ -327,63 +316,33 @@ class DependabotCoverageTests(unittest.TestCase):
             declared.update(table.get('dependencies') or {})
         declared.update(manifest.get('dependencies') or {})
 
-        caps = {}
+        versions = {}
         for name in ('markkit', 'markkit-cli'):
             requirement = declared.get(name)
             self.assertIsInstance(
                 requirement, dict,
                 f'{name} is no longer declared in crates/bashkit')
-            bound = re.search(r'<\s*([0-9][0-9.]*)', requirement['version'])
-            self.assertIsNotNone(
-                bound,
-                f'{name} lost its upper bound; the consumer floor is '
-                'unprotected (see knowledge/operations/dependencies.md)')
-            caps[name] = bound.group(1)
-
-        self.assertEqual(
-            caps['markkit'], caps['markkit-cli'],
-            'markkit and markkit-cli must be capped in lockstep: '
-            'markkit-cli 0.3.3 requires `markkit ^0.3.3`')
-
-        config = yaml.safe_load(CONFIG.read_text())
-        root = next(u for u in config['updates']
-                    if u['package-ecosystem'] == 'cargo'
-                    and u.get('directory') == '/')
-        ignored = {i['dependency-name']: i for i in root.get('ignore', [])}
-        for name, cap in caps.items():
             with self.subTest(dependency=name):
-                self.assertIn(
-                    name, ignored,
-                    f'{name} is capped below {cap} but dependabot may still '
-                    'propose widening the cap')
-                self.assertEqual(
-                    [f'>={cap}'], ignored[name].get('versions'),
-                    f'the {name} ignore must track the manifest cap exactly')
-
-        # Why one entry is enough: the other cargo entries cannot reach this
-        # manifest's markkit declaration. wasmtime needed the ignore in every
-        # entry because the fuzz lockfile resolves the root workspace (#2708);
-        # the fuzz targets enable only `jq`, so markkit stays out of that
-        # graph, and the remaining entries carry `allow` lists that name
-        # neither crate. If markkit ever appears in the fuzz lockfile, that
-        # entry needs the ignore too.
-        self.assertNotIn(
-            'name = "markkit"',
-            (ROOT / 'crates/bashkit/fuzz/Cargo.lock').read_text(),
-            'the fuzz lockfile now resolves markkit; its dependabot entry '
-            'needs the same ignore')
-        for update in config['updates']:
-            if update['package-ecosystem'] != 'cargo':
-                continue
-            if update.get('directory') == '/':
-                continue
-            allowed = {a['dependency-name'] for a in update.get('allow') or []}
-            if not allowed:
-                continue
-            with self.subTest(scope=update.get('directory') or update.get('directories')):
+                self.assertIs(
+                    requirement.get('default-features'), False,
+                    f'{name} defaults include all_formats (and so email)')
+                features = set(requirement.get('features') or [])
                 self.assertFalse(
-                    allowed & set(caps),
-                    'this entry may now propose a markkit bump')
+                    features & {'email', 'all_formats'},
+                    f'{name} enables mail-parser, which needs Rust 1.98; see '
+                    'knowledge/operations/dependencies.md')
+            versions[name] = requirement['version']
+
+        # markkit-cli 0.3.x requires the matching markkit patch release.
+        self.assertEqual(
+            versions['markkit'], versions['markkit-cli'],
+            'markkit and markkit-cli must move in lockstep')
+
+        self.assertNotIn(
+            'name = "mail-parser"',
+            (ROOT / 'Cargo.lock').read_text(),
+            'mail-parser is back in the workspace graph; something enables '
+            'markkit/email')
 
     def test_config_is_a_well_formed_dependabot_v2_file(self):
         config = yaml.safe_load(CONFIG.read_text())
@@ -398,6 +357,131 @@ class DependabotCoverageTests(unittest.TestCase):
                 ('directory' in update) + ('directories' in update),
                 update.get('package-ecosystem'),
             )
+
+    def test_every_dependabot_entry_declares_release_cooldown(self):
+        # Relying on platform defaults leaves cargo/uv/github-actions without an
+        # explicit, version-controlled cooldown and lets npm `.npmrc` drift from
+        # Dependabot. Require an explicit >= 3-day cooldown on every entry, and
+        # reject `semver-*-days` on `github-actions` where Dependabot does not
+        # accept them.
+        config = yaml.safe_load(CONFIG.read_text())
+        self.assertGreaterEqual(len(config['updates']), 9)
+        for update in config['updates']:
+            ecosystem = update['package-ecosystem']
+            scope = update.get('directory') or update.get('directories')
+            with self.subTest(ecosystem=ecosystem, scope=scope):
+                cooldown = update.get('cooldown')
+                self.assertIsInstance(
+                    cooldown, dict,
+                    f'{ecosystem} entry {scope} is missing an explicit cooldown block',
+                )
+                days = cooldown.get('default-days')
+                self.assertIsInstance(days, int)
+                self.assertGreaterEqual(
+                    days, 3,
+                    f'{ecosystem} entry {scope} cooldown default-days must be >= 3',
+                )
+                if ecosystem == 'github-actions':
+                    for key in ('semver-major-days', 'semver-minor-days', 'semver-patch-days'):
+                        self.assertNotIn(
+                            key, cooldown,
+                            f'github-actions cooldown does not support {key}',
+                        )
+
+    def test_pnpm_npmrc_cooldown_matches_dependabot(self):
+        # Every Dependabot-managed pnpm project must pin the exact same release
+        # cooldown in `.npmrc` (in minutes) so local resolution never locks a
+        # release younger than Dependabot accepts (`ERR_PNPM_NO_MATURE_MATCHING_VERSION`).
+        config = yaml.safe_load(CONFIG.read_text())
+        days_by_dir = {}
+        for update in config['updates']:
+            if update['package-ecosystem'] != 'npm':
+                continue
+            days = (update.get('cooldown') or {}).get('default-days')
+            for d in update.get('directories') or [update.get('directory')]:
+                days_by_dir[d] = days
+
+        projects = tracked_dirs('pnpm-lock.yaml')
+        self.assertGreaterEqual(len(projects), 5, projects)
+        for project in sorted(projects):
+            with self.subTest(project=project):
+                days = days_by_dir.get(project)
+                self.assertIsInstance(days, int, f'{project} missing npm cooldown')
+                npmrc = ROOT / project.lstrip('/') / '.npmrc'
+                self.assertTrue(npmrc.is_file(), f'{project} is missing .npmrc')
+                match = re.search(
+                    r'^\s*minimum-release-age\s*=\s*(\d+)\s*$',
+                    npmrc.read_text(),
+                    re.M,
+                )
+                self.assertIsNotNone(
+                    match,
+                    f'{project}/.npmrc is missing minimum-release-age',
+                )
+                self.assertEqual(
+                    int(match.group(1)),
+                    days * 1440,
+                    f'{project}/.npmrc minimum-release-age must match Dependabot '
+                    f'cooldown ({days} days = {days * 1440} minutes)',
+                )
+
+    def test_uv_pyproject_cooldown_matches_dependabot(self):
+        # Dependabot's uv updater only gates the package being bumped; setting
+        # `[tool.uv] exclude-newer` in `pyproject.toml` (and keeping `uv.lock`'s
+        # `exclude-newer-span` in sync) enforces the same cooldown across all
+        # transitive PyPI dependencies during both Dependabot and local `uv lock`.
+        config = yaml.safe_load(CONFIG.read_text())
+        days_by_dir = {}
+        for update in config['updates']:
+            if update['package-ecosystem'] != 'uv':
+                continue
+            days = (update.get('cooldown') or {}).get('default-days')
+            for d in update.get('directories') or [update.get('directory')]:
+                days_by_dir[d] = days
+
+        projects = tracked_dirs('uv.lock')
+        self.assertGreaterEqual(len(projects), 1, projects)
+        for project in sorted(projects):
+            with self.subTest(project=project):
+                days = days_by_dir.get(project)
+                self.assertIsInstance(days, int, f'{project} missing uv cooldown')
+                proj_dir = ROOT / project.lstrip('/')
+                pyproject = tomllib.loads((proj_dir / 'pyproject.toml').read_text())
+                exclude_newer = (pyproject.get('tool') or {}).get('uv', {}).get('exclude-newer')
+                self.assertIn(
+                    exclude_newer,
+                    {f'{days} days', f'P{days}D'},
+                    f'{project}/pyproject.toml [tool.uv] exclude-newer must match '
+                    f'Dependabot cooldown ({days} days)',
+                )
+                lock = tomllib.loads((proj_dir / 'uv.lock').read_text())
+                span = (lock.get('options') or {}).get('exclude-newer-span')
+                self.assertEqual(
+                    span,
+                    f'P{days}D',
+                    f'{project}/uv.lock [options] exclude-newer-span must be P{days}D',
+                )
+
+    def test_cargo_config_cooldown_matches_dependabot(self):
+        # Rust 1.100 stabilized `[registry] global-min-publish-age` in
+        # `.cargo/config.toml`; keep it aligned with the root cargo Dependabot
+        # entry so local `cargo update`/`cargo add` obeys the same window.
+        config = yaml.safe_load(CONFIG.read_text())
+        root = next(
+            u for u in config['updates']
+            if u['package-ecosystem'] == 'cargo' and u.get('directory') == '/'
+        )
+        days = root['cooldown']['default-days']
+        cargo_cfg_path = ROOT / '.cargo/config.toml'
+        self.assertTrue(cargo_cfg_path.is_file(), '.cargo/config.toml is missing')
+        cargo_cfg = tomllib.loads(cargo_cfg_path.read_text())
+        age = (cargo_cfg.get('registry') or {}).get('global-min-publish-age')
+        self.assertEqual(
+            age,
+            f'{days} days',
+            f'.cargo/config.toml [registry] global-min-publish-age must match '
+            f'Dependabot cooldown ({days} days)',
+        )
 
 
 if __name__ == '__main__':

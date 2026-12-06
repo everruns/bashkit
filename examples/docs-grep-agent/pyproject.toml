@@ -16,6 +16,13 @@ dependencies = [
     "langgraph>=1.0",
 ]
 
+# Decision: match Dependabot's 3-day release cooldown (`cooldown.default-days: 3`)
+# so both manual `uv lock` and Dependabot's transitive resolution ignore PyPI
+# uploads younger than 3 days. Urgent security fixes inside the window can
+# override per package with `--exclude-newer-package <pkg>=false`.
+[tool.uv]
+exclude-newer = "3 days"
+
 [tool.uv.sources]
 bashkit = { path = "../../crates/bashkit-python" }
 

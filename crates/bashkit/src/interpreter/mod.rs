@@ -8264,7 +8264,7 @@ impl Interpreter {
             }
             // A command of assignments only leaves `$_` empty (bash).
             if !has_command && !assignments.is_empty() {
-                self.insert_variable_checked("_".to_string(), String::new());
+                self.set_underscore_best_effort(String::new());
             }
             Ok(stderr)
         })
@@ -9045,9 +9045,9 @@ impl Interpreter {
                 } else {
                     last.clone()
                 };
-                self.insert_variable_checked("_".to_string(), last);
+                self.set_underscore_best_effort(last);
             } else {
-                self.insert_variable_checked("_".to_string(), name.to_string());
+                self.set_underscore_best_effort(name.to_string());
             }
 
             // `return` outside a function or a sourced script is a usage
@@ -12133,17 +12133,27 @@ impl Interpreter {
             // variables at all; internal option markers stay.
             self.vars_mut().retain(|name, _| is_internal_variable(name));
             self.env_mut().clear();
+            self.memory_budget.variable_count = 0;
+            self.memory_budget.variable_bytes = 0;
         }
         for name in unset {
             self.env_mut().remove(&name);
-            self.vars_mut().remove(&name);
+            self.unset_variable(&name);
         }
+        // THREAT[TM-DOS-059]: `env NAME=VAL cmd` must enforce memory_limits on
+        // both exported env and shell variables instead of bypassing budgets.
         for (name, value) in set {
             if is_internal_variable(&name) {
                 continue;
             }
-            self.env_mut().insert(name.clone(), value.clone());
-            self.vars_mut().insert(name, value);
+            self.insert_env_checked(name.clone(), value.clone());
+            self.insert_variable_checked(name, value);
+            if let Some(err) = self.memory_limit_error.take() {
+                self.pipeline_stdin = saved_stdin;
+                self.restore_subshell_state(snapshot);
+                self.env = saved_env;
+                return Err(crate::error::Error::ResourceLimit(err));
+            }
         }
         let mut result = Ok(None);
         if let Some(dir) = chdir {
@@ -13500,6 +13510,57 @@ impl Interpreter {
         }
         self.vars_mut().insert(key, value);
         true
+    }
+
+    /// Update `$_` (last argument of previous command) within `memory_limits`
+    /// without setting `memory_limit_error`.
+    ///
+    /// Decision: `$_` is shell-maintained convenience state written before every
+    /// command. Failing the command when retained variables are already near
+    /// `max_total_variable_bytes` would permanently brick recovery commands like
+    /// `echo` or `unset <big_var>`. When the new value does not fit, clear `$_`
+    /// to release any bytes it held and continue executing.
+    fn set_underscore_best_effort(&mut self, value: String) {
+        let key = "_";
+        let is_new = !self.scoped.variables.contains_key(key);
+        let (old_key_len, old_value_len) = if is_new {
+            (0, 0)
+        } else {
+            (
+                key.len(),
+                self.scoped.variables.get(key).map_or(0, String::len),
+            )
+        };
+        if self
+            .memory_budget
+            .check_variable_insert(
+                key.len(),
+                value.len(),
+                is_new,
+                old_key_len,
+                old_value_len,
+                &self.memory_limits,
+            )
+            .is_ok()
+        {
+            self.memory_budget.record_variable_insert(
+                key.len(),
+                value.len(),
+                is_new,
+                old_key_len,
+                old_value_len,
+            );
+            self.vars_mut().insert(key.to_string(), value);
+        } else if !is_new && old_value_len > 0 {
+            self.memory_budget.record_variable_insert(
+                key.len(),
+                0,
+                false,
+                old_key_len,
+                old_value_len,
+            );
+            self.vars_mut().insert(key.to_string(), String::new());
+        }
     }
 
     /// Index of the frame `local` declares into: the innermost frame, when it

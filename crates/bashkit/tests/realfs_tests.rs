@@ -523,6 +523,25 @@ mod async_runtime_regression {
         }
     }
 
+    /// How long to wait for the pipeline before calling the runtime blocked.
+    ///
+    /// This is a liveness deadline, not a latency assertion, so it is sized to
+    /// never be the thing that fails. A blocked `RealFs` does not finish late,
+    /// it does not finish: on the current-thread runtime the spawned waker task
+    /// cannot be polled at all, so the `touch` on the FIFO waits forever (hence
+    /// the rescue writer below), and on the multi-thread runtime the assertion
+    /// is that the pipeline completes rather than deadlocks. Either way, waiting
+    /// longer only delays a verdict it never changes.
+    ///
+    /// The pipeline costs 54-58 ms natively, almost all of it
+    /// `DelayedFifoWriter`'s deliberate 50 ms sleep. The previous 500 ms was
+    /// ~9x that, which [testing](../../../knowledge/operations/testing.md)
+    /// records as not enough for an instrumented build: it lost the race under
+    /// `cargo tarpaulin` and turned `Coverage` red on #3071, a Dependabot bump
+    /// that touched one npm lockfile and no Rust at all. 60 s is ~1000x the
+    /// native cost and still reports a genuine block within the minute.
+    const PIPELINE_DEADLINE: Duration = Duration::from_secs(60);
+
     enum RuntimeKind {
         CurrentThread,
         MultiThread,
@@ -569,7 +588,7 @@ mod async_runtime_regression {
             done_tx.send(result).unwrap();
         });
 
-        let result = match done_rx.recv_timeout(Duration::from_millis(500)) {
+        let result = match done_rx.recv_timeout(PIPELINE_DEADLINE) {
             Ok(result) => result,
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 rescued.store(true, Ordering::SeqCst);

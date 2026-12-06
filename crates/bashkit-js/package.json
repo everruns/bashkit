@@ -1,6 +1,6 @@
 {
   "name": "@everruns/bashkit",
-  "version": "0.22.0",
+  "version": "0.23.0",
   "description": "Sandboxed bash interpreter for JavaScript/TypeScript",
   "packageManager": "pnpm@10.33.0",
   "main": "wrapper.js",
@@ -131,7 +131,7 @@
       "esbuild": ">=0.28.1",
       "glob": "^14.0.2",
       "js-yaml": "^4.3.1",
-      "minimatch": "^11.0.1",
+      "minimatch": "^11.0.10",
       "tar": "^8.0.0"
     },
     "onlyBuiltDependencies": [
