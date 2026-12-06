@@ -283,7 +283,35 @@ impl Builtin for Python {
     }
 
     async fn execute(&self, ctx: Context<'_>) -> Result<ExecResult> {
-        let args = ctx.args;
+        // `-u` (unbuffered stdout/stderr) is accepted and ignored: Monty
+        // streams output directly, so there is no stdio buffering to disable.
+        // Leading `-u` flags are stripped so `python -u`, `python -u -c`,
+        // bundled forms like `-uu` / `-uc`, and
+        // `#!/usr/bin/env python3 -u` shebangs work; other flags still error.
+        let mut args: Vec<String> = ctx.args.to_vec();
+        while let Some(first) = args.first().cloned() {
+            if first == "-u" {
+                args.remove(0);
+                continue;
+            }
+            // Bundled short flags: `-uu` -> stripped, `-uc`/`-uuc` -> `-c`.
+            // Only unbundle onto supported flags so genuinely unknown tokens
+            // (e.g. `-ux`) keep their original spelling in the error.
+            if first.starts_with("-u") && first.len() > 2 {
+                let rest = first[2..].to_string();
+                let stripped: String = rest.trim_start_matches('u').to_string();
+                if stripped.is_empty() {
+                    args.remove(0);
+                    continue;
+                }
+                // Keep the remainder as a new flag token (e.g. `-uc` -> `-c`).
+                if matches!(stripped.as_str(), "c" | "V" | "h") {
+                    args[0] = format!("-{stripped}");
+                    continue;
+                }
+            }
+            break;
+        }
 
         // python --version / python -V
         if args.first().map(|s| s.as_str()) == Some("--version")
@@ -1355,6 +1383,48 @@ mod tests {
         let r = run(&["-x"], None).await;
         assert_eq!(r.exit_code, 2);
         assert!(r.stderr.contains("unknown option"));
+    }
+
+    #[tokio::test]
+    async fn test_unbuffered_flag_is_accepted() {
+        // `-u` is a no-op: Monty streams output directly. Covers `python -u -c`
+        // and `#!/usr/bin/env python3 -u` shebang args (leading `-u` is stripped
+        // before the script path is resolved).
+        let r = run(&["-u", "-c", "print('hi-u')"], None).await;
+        assert_eq!(r.exit_code, 0);
+        assert!(r.stdout.contains("hi-u"));
+
+        let r = run(&["-u", "-u", "-c", "print('hi-uu')"], None).await;
+        assert_eq!(r.exit_code, 0);
+        assert!(r.stdout.contains("hi-uu"));
+
+        // Bundled forms: `-uu` (single token) and `-uc`/`-uuc` (`-u` + `-c`).
+        let r = run(&["-uu", "-c", "print('hi-uu-token')"], None).await;
+        assert_eq!(r.exit_code, 0);
+        assert!(r.stdout.contains("hi-uu-token"));
+
+        let r = run(&["-uc", "print('hi-uc')"], None).await;
+        assert_eq!(r.exit_code, 0);
+        assert!(r.stdout.contains("hi-uc"));
+
+        let r = run(&["-uuc", "print('hi-uuc')"], None).await;
+        assert_eq!(r.exit_code, 0);
+        assert!(r.stdout.contains("hi-uuc"));
+
+        // `python -u script.py` file form.
+        let r = run_with_file(
+            &["-u", "script.py"],
+            "/home/user/script.py",
+            "print('hi-file')",
+        )
+        .await;
+        assert_eq!(r.exit_code, 0);
+        assert!(r.stdout.contains("hi-file"));
+
+        // Genuinely unknown `-u*` tokens keep their spelling in the error.
+        let r = run(&["-ux"], None).await;
+        assert_eq!(r.exit_code, 2);
+        assert!(r.stderr.contains("-ux"));
     }
 
     #[tokio::test]

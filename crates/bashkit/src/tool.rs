@@ -808,8 +808,8 @@ impl BashToolBuilder {
             display_name: display_name.to_string(),
             short_desc: localized(
                 self.locale.as_str(),
-                "Run bash commands in an isolated virtual filesystem",
-                "Виконує bash-команди в ізольованій віртуальній файловій системі",
+                "Run bash commands in a fresh isolated virtual filesystem per run (files including /tmp discarded)",
+                "Виконує bash-команди у свіжій ізольованій віртуальній файловій системі для кожного запуску (файли включно з /tmp відкидаються)",
             )
             .to_string(),
             description: build_bash_description(self.locale.as_str(), &builtin_names),
@@ -1235,8 +1235,8 @@ pub fn localized<'a>(locale: &str, en: &'a str, uk: &'a str) -> &'a str {
 fn build_bash_description(locale: &str, builtin_names: &[String]) -> String {
     let mut desc = localized(
         locale,
-        "Run bash commands in an isolated virtual filesystem",
-        "Виконує bash-команди в ізольованій віртуальній файловій системі",
+        "Run bash commands in a fresh isolated virtual filesystem per run — files written anywhere including /tmp are discarded when execution finishes and do not persist across runs",
+        "Виконує bash-команди у свіжій ізольованій віртуальній файловій системі для кожного запуску — файли, записані будь-куди включно з /tmp, відкидаються після завершення і не зберігаються між запусками",
     )
     .to_string();
     if !builtin_names.is_empty() {
@@ -1258,8 +1258,8 @@ fn build_bash_system_prompt(tool: &BashTool) -> String {
         tool.name(),
         localized(
             tool.locale(),
-            "run bash commands in an isolated virtual filesystem",
-            "виконує bash-команди в ізольованій віртуальній файловій системі",
+            "run bash commands in a fresh isolated virtual filesystem per run; files written anywhere including /tmp are discarded when execution finishes and do not persist across runs",
+            "виконує bash-команди у свіжій ізольованій віртуальній файловій системі для кожного запуску; файли, записані будь-куди включно з /tmp, відкидаються після завершення і не зберігаються між запусками",
         )
     )];
 
@@ -1507,11 +1507,11 @@ mod tests {
         assert_eq!(tool.display_name(), "Bash");
         assert_eq!(
             tool.short_description(),
-            "Run bash commands in an isolated virtual filesystem"
+            "Run bash commands in a fresh isolated virtual filesystem per run (files including /tmp discarded)"
         );
         assert_eq!(
             tool.description(),
-            "Run bash commands in an isolated virtual filesystem"
+            "Run bash commands in a fresh isolated virtual filesystem per run — files written anywhere including /tmp are discarded when execution finishes and do not persist across runs"
         );
         assert_eq!(tool.locale(), "en-US");
         assert!(tool.help().contains("# Bash"));
@@ -1901,7 +1901,7 @@ mod tests {
         assert_eq!(tool.display_name(), "Баш");
         assert_eq!(
             tool.description(),
-            "Виконує bash-команди в ізольованій віртуальній файловій системі"
+            "Виконує bash-команди у свіжій ізольованій віртуальній файловій системі для кожного запуску — файли, записані будь-куди включно з /tmp, відкидаються після завершення і не зберігаються між запусками"
         );
         assert!(tool.system_prompt().starts_with("bashkit:"));
     }
