@@ -39,7 +39,7 @@ doctest = false
 monty-types = { package = "bashkit-monty-types", path = "../bashkit-monty-types", version = "0.23.0", features = ["cpu-clock"] }
 ahash = { version = "0.8.0", features = ["serde"] }
 chrono = { version = "0.4", features = ["serde"] }
-fancy-regex = { version = "0.20.0" }
+fancy-regex = { version = "0.21.0" }
 # bashkit fork: same, aligned with the workspace's 0.4. This does not drop
 # 0.3 from the graph (ahash, fastbloom and rand_core still pull it); it stops
 # Dependabot re-proposing a fork edit the drift check would reject. Drop the
