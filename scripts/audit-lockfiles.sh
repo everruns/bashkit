@@ -123,11 +123,18 @@ require_found() {
     fi
 }
 
+# Fetch the RustSec advisory DB once on the first lockfile, then reuse it with
+# `--no-fetch` for every remaining Cargo.lock. Re-fetching per lockfile adds 6x
+# redundant network calls and caused transient GitHub runner DNS failures mid-scan.
 found=0
 while IFS= read -r lock; do
     found=$((found + 1))
+    fetch_flags=()
+    if [ "$found" -gt 1 ]; then
+        fetch_flags=(--no-fetch)
+    fi
     echo "::group::cargo audit $lock"
-    cargo audit --deny unsound ${cargo_ignore_flags[@]+"${cargo_ignore_flags[@]}"} -f "$lock" || status=1
+    cargo audit ${fetch_flags[@]+"${fetch_flags[@]}"} --deny unsound ${cargo_ignore_flags[@]+"${cargo_ignore_flags[@]}"} -f "$lock" || status=1
     echo "::endgroup::"
 done < <(discover Cargo.lock)
 require_found "$found" Cargo.lock

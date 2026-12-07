@@ -281,6 +281,20 @@ exit 0
                 self.assertIn('pnpm/action-setup', uses)
                 self.assertIn('actions/setup-node', uses)
 
+    def test_cargo_audit_fetches_once_and_reuses_db_for_remaining_lockfiles(self):
+        # Fetching advisory-db.git per lockfile repeats 6+ network calls and
+        # turns transient DNS blips into red Audit jobs. Fetch on the first
+        # Cargo.lock and pass --no-fetch on every subsequent lockfile.
+        result, calls = self.run_script(
+            ALL_LOCKS + ['examples/hyperlight/Cargo.lock']
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        cargo_calls = self.by_label(calls, 'cargo')
+        self.assertEqual(len(cargo_calls), 3, cargo_calls)
+        self.assertNotIn('--no-fetch', cargo_calls[0])
+        for call in cargo_calls[1:]:
+            self.assertIn('--no-fetch', call)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -63,6 +63,11 @@ lives there, next to the pin, so it cannot drift away from what it explains.
   `for_label` reaches every table, so LTO keeps them all; same gate-don't-
   reimplement reasoning as `tzdata`. Without it, other charsets are refused
   with exit 1.
+- **`anyhow` moved out of `bashkit` `[dependencies]` to `[dev-dependencies]`.**
+  `bashkit` used `anyhow` only as a private error string wrapper inside the
+  `jq`-gated `yq` builtin (`DataResult<T>`), which now returns `Result<T, String>`.
+  Downstream consumers no longer inherit `anyhow` unconditionally and Rust 1.100's
+  `unused_dependencies` lint is clean under `--no-default-features`.
 
 ## Monty forks
 

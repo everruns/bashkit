@@ -25,7 +25,6 @@ tower = { workspace = true, optional = true }
 
 # Error handling
 thiserror = { workspace = true }
-anyhow = { workspace = true }
 
 # Serialization
 serde = { workspace = true }
@@ -319,6 +318,8 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dev-dependencies]
+# Used by examples and doc-tests only; the bashkit library itself does not depend on anyhow.
+anyhow = { workspace = true }
 tokio-test = { workspace = true }
 pretty_assertions = { workspace = true }
 insta = { workspace = true }

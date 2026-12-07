@@ -16,7 +16,7 @@ use crate::limits::ExecutionLimits;
 
 const MAX_DEPTH: usize = 100;
 const MAX_DOCUMENTS: usize = 4096;
-type DataResult<T> = std::result::Result<T, anyhow::Error>;
+type DataResult<T> = std::result::Result<T, String>;
 const VERSION: &str = concat!("yq (bashkit) ", env!("CARGO_PKG_VERSION"), "\n");
 const HELP: &str = "Usage: yq [OPTIONS] [EXPRESSION] [FILE...]\n\n\
 Process YAML or JSON with Bashkit's jq-compatible expression engine.\n\n\
@@ -442,7 +442,7 @@ fn append_documents(
         .checked_add(documents.len())
         .is_none_or(|total| total > MAX_DOCUMENTS)
     {
-        anyhow::bail!("yq: document limit exceeded ({MAX_DOCUMENTS})");
+        return Err(format!("yq: document limit exceeded ({MAX_DOCUMENTS})"));
     }
     destination.extend(documents);
     Ok(())
@@ -452,9 +452,9 @@ fn parse_json_documents(input: &str) -> DataResult<Vec<serde_json::Value>> {
     let mut values = Vec::new();
     for value in serde_json::Deserializer::from_str(input).into_iter::<serde_json::Value>() {
         if values.len() >= MAX_DOCUMENTS {
-            anyhow::bail!("yq: document limit exceeded ({MAX_DOCUMENTS})");
+            return Err(format!("yq: document limit exceeded ({MAX_DOCUMENTS})"));
         }
-        let value = value.map_err(|error| anyhow::anyhow!("yq: invalid JSON: {error}"))?;
+        let value = value.map_err(|error| format!("yq: invalid JSON: {error}"))?;
         check_depth(&value, 0)?;
         values.push(value);
     }
@@ -468,10 +468,10 @@ fn parse_yaml_documents(input: &str) -> DataResult<Vec<serde_json::Value>> {
     let mut values = Vec::new();
     for document in serde_norway::Deserializer::from_str(input) {
         if values.len() >= MAX_DOCUMENTS {
-            anyhow::bail!("yq: document limit exceeded ({MAX_DOCUMENTS})");
+            return Err(format!("yq: document limit exceeded ({MAX_DOCUMENTS})"));
         }
         let yaml = serde_norway::Value::deserialize(document)
-            .map_err(|error| anyhow::anyhow!("yq: invalid YAML: {error}"))?;
+            .map_err(|error| format!("yq: invalid YAML: {error}"))?;
         let json = yaml_to_json(yaml, 0)?;
         values.push(json);
     }
@@ -533,7 +533,7 @@ fn reject_yaml_aliases(input: &str) -> DataResult<()> {
                     break;
                 }
                 b'*' if token_starts_at(bytes, index) => {
-                    anyhow::bail!("yq: YAML aliases are not supported");
+                    return Err("yq: YAML aliases are not supported".to_string());
                 }
                 _ => {}
             }
@@ -565,17 +565,19 @@ fn is_block_scalar_header(line: &[u8], index: usize) -> bool {
 
 fn yaml_to_json(value: serde_norway::Value, depth: usize) -> DataResult<serde_json::Value> {
     if depth > MAX_DEPTH {
-        anyhow::bail!("yq: nesting too deep ({depth} levels, max {MAX_DEPTH})");
+        return Err(format!(
+            "yq: nesting too deep ({depth} levels, max {MAX_DEPTH})"
+        ));
     }
     Ok(match value {
         serde_norway::Value::Null => serde_json::Value::Null,
         serde_norway::Value::Bool(value) => serde_json::Value::Bool(value),
         serde_norway::Value::Number(value) => {
             if value.as_f64().is_some_and(|number| !number.is_finite()) {
-                anyhow::bail!("yq: non-finite YAML number cannot be represented as JSON");
+                return Err("yq: non-finite YAML number cannot be represented as JSON".to_string());
             }
             serde_json::to_value(value)
-                .map_err(|_| anyhow::anyhow!("yq: YAML number cannot be represented as JSON"))?
+                .map_err(|_| "yq: YAML number cannot be represented as JSON".to_string())?
         }
         serde_norway::Value::String(value) => serde_json::Value::String(value),
         serde_norway::Value::Sequence(values) => serde_json::Value::Array(
@@ -588,21 +590,23 @@ fn yaml_to_json(value: serde_norway::Value, depth: usize) -> DataResult<serde_js
             let mut object = serde_json::Map::new();
             for (key, value) in values {
                 let serde_norway::Value::String(key) = key else {
-                    anyhow::bail!("yq: YAML mapping keys must be strings");
+                    return Err("yq: YAML mapping keys must be strings".to_string());
                 };
                 object.insert(key, yaml_to_json(value, depth + 1)?);
             }
             serde_json::Value::Object(object)
         }
         serde_norway::Value::Tagged(_) => {
-            anyhow::bail!("yq: custom YAML tags are not supported");
+            return Err("yq: custom YAML tags are not supported".to_string());
         }
     })
 }
 
 fn check_depth(value: &serde_json::Value, depth: usize) -> DataResult<()> {
     if depth > MAX_DEPTH {
-        anyhow::bail!("yq: nesting too deep ({depth} levels, max {MAX_DEPTH})");
+        return Err(format!(
+            "yq: nesting too deep ({depth} levels, max {MAX_DEPTH})"
+        ));
     }
     match value {
         serde_json::Value::Array(values) => {
@@ -623,7 +627,7 @@ fn check_depth(value: &serde_json::Value, depth: usize) -> DataResult<()> {
 fn serialize_json_stream(values: &[serde_json::Value]) -> DataResult<String> {
     let mut out = String::new();
     for value in values {
-        out.push_str(&serde_json::to_string(value)?);
+        out.push_str(&serde_json::to_string(value).map_err(|error| error.to_string())?);
         out.push('\n');
     }
     Ok(out)
@@ -632,7 +636,7 @@ fn serialize_json_stream(values: &[serde_json::Value]) -> DataResult<String> {
 fn parse_json_results(output: &StreamData) -> DataResult<Vec<serde_json::Value>> {
     serde_json::Deserializer::from_str(output)
         .into_iter::<serde_json::Value>()
-        .map(|value| value.map_err(Into::into))
+        .map(|value| value.map_err(|error| error.to_string()))
         .collect()
 }
 
@@ -645,14 +649,15 @@ fn render_results(values: &[serde_json::Value], args: &Args) -> DataResult<Strin
             {
                 output.push_str(value);
             } else if args.compact || args.indent == 0 {
-                output.push_str(&serde_json::to_string(value)?);
+                output.push_str(&serde_json::to_string(value).map_err(|error| error.to_string())?);
             } else {
                 let indent = vec![b' '; usize::from(args.indent)];
                 let formatter = serde_json::ser::PrettyFormatter::with_indent(&indent);
                 let mut bytes = Vec::new();
                 let mut serializer = serde_json::Serializer::with_formatter(&mut bytes, formatter);
-                serde::Serialize::serialize(value, &mut serializer)?;
-                output.push_str(std::str::from_utf8(&bytes)?);
+                serde::Serialize::serialize(value, &mut serializer)
+                    .map_err(|error| error.to_string())?;
+                output.push_str(std::str::from_utf8(&bytes).map_err(|error| error.to_string())?);
             }
             output.push('\n');
             continue;
@@ -665,7 +670,7 @@ fn render_results(values: &[serde_json::Value], args: &Args) -> DataResult<Strin
             output.push_str(value);
             output.push('\n');
         } else {
-            output.push_str(&serde_norway::to_string(value)?);
+            output.push_str(&serde_norway::to_string(value).map_err(|error| error.to_string())?);
         }
     }
     Ok(output)
@@ -685,8 +690,7 @@ fn boxed_usage_error(message: impl std::fmt::Display) -> Box<ExecResult> {
     Box::new(usage_error(message))
 }
 
-fn data_error(error: anyhow::Error) -> ExecResult {
-    let message = error.to_string();
+fn data_error(message: String) -> ExecResult {
     let message = message.strip_prefix("yq: ").unwrap_or(&message);
     let capped: String = message.chars().take(960).collect();
     ExecResult::err(format!("yq: {capped}\n"), 1)
