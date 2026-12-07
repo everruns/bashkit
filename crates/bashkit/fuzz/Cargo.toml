@@ -34,6 +34,12 @@ python = ["bashkit/python"]
 # ZapCode ts target (vendored zapcode_vendor). Run with:
 # cargo +nightly fuzz run ts_fuzz --features typescript
 typescript = ["bashkit/typescript"]
+# In-process VT100 Terminal + vi target. Run with:
+# cargo +nightly fuzz run terminal_fuzz --features terminal
+terminal = ["bashkit/terminal"]
+# Embedded Turso SQLite target. Run with:
+# cargo +nightly fuzz run sqlite_fuzz --features sqlite
+sqlite = ["bashkit/sqlite", "tokio/rt-multi-thread"]
 
 # Prevent this from interfering with workspaces
 [workspace]
@@ -226,6 +232,43 @@ bench = false
 name = "ts_fuzz"
 path = "fuzz_targets/ts_fuzz.rs"
 required-features = ["typescript"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "patch_fuzz"
+path = "fuzz_targets/patch_fuzz.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "make_fuzz"
+path = "fuzz_targets/make_fuzz.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "http_allowlist_fuzz"
+path = "fuzz_targets/http_allowlist_fuzz.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "terminal_fuzz"
+path = "fuzz_targets/terminal_fuzz.rs"
+required-features = ["terminal"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sqlite_fuzz"
+path = "fuzz_targets/sqlite_fuzz.rs"
+required-features = ["sqlite"]
 test = false
 doc = false
 bench = false
