@@ -234,9 +234,16 @@ impl JsLazyProvider {
     }
 }
 
-fn path_str(path: &Path) -> &str {
-    // `LazyFs` builds request paths from `String` entry names.
-    path.to_str().unwrap_or("/")
+fn path_str(path: &Path) -> bashkit::Result<&str> {
+    // `LazyFs` currently builds UTF-8 paths, but a future caller must never
+    // turn an invalid path into a request for a different resource.
+    path.to_str().ok_or_else(|| {
+        IoError::new(
+            ErrorKind::InvalidInput,
+            "lazy filesystem path must be valid UTF-8",
+        )
+        .into()
+    })
 }
 
 #[async_trait]
@@ -248,7 +255,7 @@ impl LazyProvider for JsLazyProvider {
     ) -> bashkit::Result<Option<Vec<LazyDirEntry>>> {
         let request = serde_json::json!({
             "op": "readDir",
-            "path": path_str(path),
+            "path": path_str(path)?,
             "limit": max_entries,
             "maxBytes": MAX_LISTING_ENTRY_BYTES,
         });
@@ -277,7 +284,7 @@ impl LazyProvider for JsLazyProvider {
     ) -> bashkit::Result<Option<LazyFileContent>> {
         let request = serde_json::json!({
             "op": "readFile",
-            "path": path_str(path),
+            "path": path_str(path)?,
             "limit": max_bytes,
         });
         let resp = self
@@ -314,6 +321,20 @@ impl LazyProvider for JsLazyProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn provider_paths_reject_non_utf8() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let path = Path::new(OsStr::from_bytes(b"/invalid\xff"));
+        assert!(matches!(
+            path_str(path),
+            Err(bashkit::Error::Io(error)) if error.kind() == ErrorKind::InvalidInput
+        ));
+        assert_eq!(path_str(Path::new("/src/file")).unwrap(), "/src/file");
+    }
 
     #[test]
     fn whole_rejects_out_of_range_numbers() {
