@@ -33,6 +33,44 @@ fn b64(s: &str) -> Vec<u8> {
     out
 }
 
+/// The interpreter timeout these replays run under.
+///
+/// The fuzz targets use 200ms, where a tripped timeout is a legitimate
+/// outcome: libFuzzer moves on, and `fuzz_exec` folds the error into a
+/// synthetic result. A replay cannot treat it that way. Every case here
+/// asserts on a *diagnostic*, so a timeout either fails the test outright --
+/// `a_bare_banned_shape_framed_only_by_template_text_is_an_echo` calls
+/// `exec(..).expect("printf runs")` to establish its precondition -- or, worse,
+/// passes vacuously because the invariants then run against the timeout's own
+/// error text instead of the builtin's diagnostic.
+///
+/// `Coverage` builds this suite under `cargo tarpaulin`, several times slower
+/// than a normal build, which put `printf '%d' 'internal error:'` past 200ms
+/// and turned `Rust coverage (plan=true, owned-jq=false)` red on #3093 -- a
+/// change to one awk helper and this file. Same lesson as the `realfs`
+/// pipeline deadline and `python_security_tests::hang_bound`: a wall clock in
+/// a test that is not about latency belongs well above anything the test can
+/// legitimately take. The whole suite costs 0.02s uninstrumented, so 10s
+/// leaves it three orders of magnitude of room, and a genuine hang still
+/// reports inside it.
+///
+/// Every other limit stays exactly as the fuzz target sets it: the stdout and
+/// stderr caps and `max_commands` are what the invariants are about.
+const HANG_BOUND: Duration = Duration::from_secs(10);
+
+/// Pins [`HANG_BOUND`] as a hang bound rather than a latency budget, so a
+/// future re-tightening fails here in milliseconds instead of surfacing days
+/// later on an instrumented `Coverage` leg. 5s is already ~250x the suite's
+/// native cost; anything under it is back in racing distance of tarpaulin.
+#[test]
+fn hang_bound_is_not_a_latency_budget() {
+    assert!(
+        HANG_BOUND >= Duration::from_secs(5),
+        "HANG_BOUND is a hang bound, not a latency budget: {HANG_BOUND:?} races \
+         instrumented builds. See the comment on the constant."
+    );
+}
+
 fn bash(max_stdout: usize) -> Bash {
     Bash::builder()
         .limits(
@@ -41,7 +79,7 @@ fn bash(max_stdout: usize) -> Bash {
                 .max_subst_depth(3)
                 .max_stdout_bytes(max_stdout)
                 .max_stderr_bytes(4096)
-                .timeout(Duration::from_millis(200)),
+                .timeout(HANG_BOUND),
         )
         .build()
 }
@@ -64,7 +102,7 @@ async fn envsubst_crash_6c5375e0_is_an_echo_not_a_leak() {
                 .max_subst_depth(3)
                 .max_stdout_bytes(4096)
                 .max_stderr_bytes(4096)
-                .timeout(Duration::from_millis(200)),
+                .timeout(HANG_BOUND),
         )
         .env("HOME", "/home/user")
         .env("PATH", "/usr/bin")

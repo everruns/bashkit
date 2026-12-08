@@ -2,6 +2,8 @@
 
 ## 2026-12-08
 
+* **A limit copied from a fuzz target means something else in a replay**: `fuzz_crash_regressions.rs` rebuilds each libFuzzer crash unit the way its target does, and took the targets' 200 ms `ExecutionLimits::timeout` along with the rest of the limit set. In a target a tripped timeout is a legitimate outcome -- libFuzzer moves on and `fuzz_exec` folds the error into a synthetic result. In a replay it is the hang-bound case [testing](operations/testing.md#resource-cap-tests-must-not-race-the-deadline) already records twice: every row asserts on a *diagnostic*, so a trip either fails the row, as `a_bare_banned_shape_framed_only_by_template_text_is_an_echo` does on the `exec(..).expect("printf runs")` establishing its precondition, or passes it vacuously because the invariants then read the timeout's own error text instead of the builtin's. The suite costs 0.02 s natively; under `cargo tarpaulin` one `printf '%d' 'internal error:'` passed 200 ms and turned `Rust coverage (plan=true, owned-jq=false)` red on #3093, a change to one awk helper and this file. `HANG_BOUND` is 10 s with `hang_bound_is_not_a_latency_budget` pinning it, so a re-tightening fails in milliseconds rather than days later on an instrumented leg. The stdout and stderr caps and `max_commands` stay as the target sets them: those are what the invariants are about.
+
 * **A fixed import preamble is a drift surface of its own**: the weekly
   [Coreutils Drift](runtimes/coreutils-args-port.md#drift-sync) run 47754498487
   went red at *Verify build still passes*, not at the spec tests, because
