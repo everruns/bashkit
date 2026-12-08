@@ -25,7 +25,7 @@ test("size: only an explicit compiler feature selects the compiler budget profil
       writeFileSync(join(pkg, "build-info.json"), JSON.stringify({ features: ["terminal", feature] }));
       const compiled = artifactBudget(pkg);
       assert.equal(compiled.profile, "execution-plan");
-      assert.deepEqual(compiled.limits, { ...ordinary.limits, gzip: 3140000, brotli: 2230000 });
+      assert.deepEqual(compiled.limits, { ...ordinary.limits, gzip: 3150000, brotli: 2235000 });
       const report = { total: { raw: 7900000, gzip: 3130000, brotli: 2225000 } };
       assert.throws(() => checkArtifactBudget(report, ordinary), /gzip/);
       // Main added output metering after this experiment. The default
