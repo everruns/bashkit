@@ -318,6 +318,14 @@ eight targets that configure no limit take the 1 MiB default, so for them the
 one of them ever emits legitimately more, give it an explicit
 `max_stderr_bytes` rather than raising the harness cap.
 
+Continuous fuzzing (`scripts/fuzz-smoke.py` on PRs and `.github/workflows/fuzz.yml`
+nightly) also covers `patch_fuzz` (unified/context diff parsing and TM-ESC-036
+symlink/traversal invariants), `make_fuzz` (Makefile parsing and recursive
+expansion), `http_allowlist_fuzz` (`NetworkAllowlist` URL/SSRF/IPv6 invariants
+with zero network I/O), `terminal_fuzz` (`terminal` feature: 512×512 size
+clamping, VT100/ANSI escape sequences, and `vi`), and `sqlite_fuzz` (`sqlite`
+feature: Turso SQL, `.read`, pragma denylists, and budget caps).
+
 ## Filesystem Certification
 
 The backend-neutral helper in
