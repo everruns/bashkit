@@ -39,7 +39,14 @@ import pathlib
 import re
 import sys
 
-import yaml
+try:
+    import yaml
+except ModuleNotFoundError as exc:
+    raise SystemExit(
+        f"error: PyYAML is not installed for {sys.executable}.\n"
+        "Install it with: python3 -m pip install pyyaml   "
+        "(or on Debian/Ubuntu: sudo apt install python3-yaml)"
+    ) from exc
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
