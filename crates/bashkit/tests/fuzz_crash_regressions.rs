@@ -319,3 +319,25 @@ async fn tomlq_crash_control_bytes_sanitized_into_host_path_is_an_echo() {
         fuzz_exec(&mut bash, &script, "tomlq_fuzz", &[]).await;
     }
 }
+
+/// `awk_fuzz` run 321: with `-F:` the record split to a field of `+$\x04ב\x04`,
+/// and strnum classification ran `strtod_prefix` over it. The sign made the
+/// function look for `inf`/`nan` with a fixed `rest[..3]` on the `&str`, and
+/// byte 3 landed inside the two-byte `ב` — a slice panic, not a leak.
+#[tokio::test]
+async fn awk_crash_09d597fc_signed_non_ascii_field_is_not_a_number() {
+    fuzz_init();
+    let data = b64("JDgKLlMnOiskBNeRBA==");
+    let input = std::str::from_utf8(&data).expect("crash unit is UTF-8");
+    let (program, input_data) = match input.find('\n') {
+        Some(pos) => (&input[..pos], &input[pos + 1..]),
+        None => (input, "a b c\n1 2 3\n"),
+    };
+    let mut bash = bash(4096);
+    for script in [
+        format!("echo '{}' | awk '{}'", sq(input_data), sq(program)),
+        format!("echo '{}' | awk -F: '{}'", sq(input_data), sq(program)),
+    ] {
+        fuzz_exec(&mut bash, &script, "awk_fuzz", &[]).await;
+    }
+}
