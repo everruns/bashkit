@@ -636,6 +636,34 @@ review the generated diff before committing: it should only touch
 rename needs them (see § The drift PR cannot fix its own consumers, which
 still applies to a sync commit that only touches generated files).
 
+### Upstream may reach for a std type the preamble does not import
+
+Args mode emits a fixed clap + std import list ahead of the inlined
+helpers, because `#![allow(unused_imports)]` makes an unused entry free
+while a missing one is a hard `E0433`. An upstream commit that adds an
+inlined free function referencing a std type outside that list therefore
+fails the sync at *Verify build still passes*, before the spec tests, and
+the fix belongs in the codegen's list rather than in the generated file.
+
+Worked example (2026-12, drift run 47754498487): upstream gave `shuf`'s
+`--head-count` a `parse_head_count` value parser that maps
+`IntErrorKind::PosOverflow` to `u64::MAX`, so a count too large for `u64`
+means "no limit" as in GNU. The helper inlines fine, but
+`std::num::IntErrorKind` was not imported and the regenerated
+`shuf_args.rs` did not compile. Fix: add it to the preamble in
+`crates/bashkit-coreutils-port/src/args.rs`. The new parser keeps
+yielding `u64`, so `shuf.rs`'s `get_many::<u64>` read is unaffected (the
+value-type rule in § Consumers must not name a generated arg's value type
+would apply if it had not), and `shuf_head_count_overflow_is_no_limit`
+pins the GNU behaviour the bump brings in.
+
+Module mode has no such blanket allow, so the mirror case there is a
+vendored module **re-exporting** more of upstream's surface than bashkit
+consumes: upstream added `pub use spec::ArgumentLocation;` to `format`,
+which `-D warnings` rejects as an unused import. The allow belongs on the
+`pub mod` line in `generated/mod.rs`, next to the `clippy::` allows the
+vendored bodies already need, not on a `pub use` the next sync rewrites.
+
 ## Alternatives considered
 
 - **Direct dep on `uu_*` crates**: rejected: forces Fluent init, drags `rustix`/`winapi-util`, breaks WASM, locks bashkit to uutils' clap major.

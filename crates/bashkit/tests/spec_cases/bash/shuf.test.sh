@@ -63,3 +63,11 @@ echo "exit=$?"
 ### expect
 exit=2
 ### end
+
+### shuf_head_count_overflow_is_no_limit
+# A -n count too large for u64 means "no limit", like GNU shuf, rather
+# than clap's "number too large to fit in target type".
+shuf -e a b c -n 99999999999999999999999 | wc -l
+### expect
+3
+### end
