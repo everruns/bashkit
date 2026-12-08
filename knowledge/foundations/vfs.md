@@ -593,6 +593,54 @@ Runtime methods:
 - filesystem mount: `mount(vfs_path, filesystem)`
 - `unmount(vfs_path)`
 
+Lazy filesystems: the core [`LazyFs`](../../crates/bashkit/src/fs/lazy/mod.rs)
+is a read-only `FsBackend` over an async `LazyProvider` (`read_dir`,
+`read_file`). It owns path and entry validation, caching and request sharing,
+so every binding behaves the same. Listings and contents are fetched on first
+use and cached per `LazyFs` (bounded, oldest-first eviction, negative entries
+for missing and oversized paths, which also hide missing paths from `stat` and
+listings, one shared call, failures included, per in-flight path); `stat`
+resolves through the parent listing, so only declared paths reach the provider.
+Entry names follow `validate_path` and may not contain `/` or `\`: Windows
+hosts split on `\` during normalization, so such an entry could be listed but
+not read. A malformed listing fails in full and is not cached, so callers
+never see a silently truncated tree. Listing count caps are fixed and separate
+from `FsLimits` file, content-cache and path limits; `read_dir_limited` also
+enforces the caller's per-operation cap. The execution deadline drops pending provider calls, which are then
+neither cached nor shared; cancellation stays cooperative.
+`LazyProvider::check_fetch` runs before every cache miss and before the
+per-path lock, so a binding can refuse calls that would deadlock while cached
+content stays readable. `LazyFs` implements the bounded listing and read
+methods, and it does not implement `SearchCapable`, so `grep -r` and `rg`
+walk the tree. Input paths are validated before parent resolution; directory
+entry limits and memory charges apply before copying visible entries. The
+content cache never retains a file larger than its total byte budget, and a
+zero file-count budget disables content caching. Such files remain readable;
+concurrent waiters share their completed bytes independently of cache retention.
+
+The Node binding, `FileSystem.lazy({ readDir, readFile })`, implements
+`LazyProvider` over a JSON dispatcher in the TS wrapper, which checks sizes,
+entry counts and a listing's encoded size before encoding. Dispatch rejects
+non-UTF-8 paths rather than substituting a different path. Lazy handles mount
+directly (`mountLazyFileSystem`) and refuse `toExternal()` (as do `bash.fs()`
+and callback `ctx.fs` of an instance with a lazy mount; an already exported
+instance in turn refuses lazy mounts; both flags are sticky and set only on
+success, see `lazy_fs::LazyMountGuard`), because the C ABI bridge blocks a
+runtime worker per operation, which pending JS promises would starve. Other
+handles keep the ABI path and its mount semantics. `check_fetch` in the
+binding: an operation on the owning JS thread fails at once; one inside an
+execution's task (`lazy_fs::in_execution`) proceeds and waits for a busy loop
+(every execute path, live output included, runs in that scope); any other
+(helper threads such as sqlite's VFS I/O) fails at once and is served from the
+cache only. Helper threads block a runtime worker or the JS thread until they
+finish and the execution deadline cannot reach them, so waiting on a promise
+there starves or hangs the runtime; scripts load the file first (for sqlite,
+`cp` it out of the read-only mount), and sqlite reports an unloaded file as an
+empty database.
+Threats: TM-DOS-159, TM-INF-036. TODO: Python binding, a writable mode (needs
+an overlay with an empty upper layer), cache invalidation, and cancellation of
+pending calls (needs the execution budget in `FsBackend` calls).
+
 Native-extension interop is binding-specific but must preserve bashkit-owned
 filesystem objects when crossing the language runtime boundary:
 - Python: `FileSystem.from_capsule(capsule)`, `FileSystem.to_capsule()`
