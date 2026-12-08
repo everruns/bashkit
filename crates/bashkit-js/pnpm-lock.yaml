@@ -23,7 +23,7 @@ importers:
     devDependencies:
       '@langchain/core':
         specifier: ^1.4.1
-        version: 1.5.1
+        version: 1.5.2
       '@napi-rs/cli':
         specifier: ^3.9.0
         version: 3.11.1(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)(@types/node@26.6.11)(emnapi@1.10.0)
@@ -38,7 +38,7 @@ importers:
         version: 1.96.0
       prettier:
         specifier: ^3.9.6
-        version: 3.10.1
+        version: 3.10.2
       tsx:
         specifier: ^4.23.13
         version: 4.23.15
@@ -55,8 +55,8 @@ importers:
 
 packages:
 
-  '@cfworker/json-schema@4.1.6':
-    resolution: {integrity: sha512-YzVGTHXf4bzlyAL5KAvHYCdNbbt6zM5cYkAgxqxQPDQM6aZ4ShIIN5yJ+6q7YeonnevxT8k/LmD2tJi/jOiKkg==}
+  '@cfworker/json-schema@4.1.8':
+    resolution: {integrity: sha512-VwbbNDbsYFimYnp9xSdm37HwWj8EAomlWWdPB37wzxUF6CREMB5jXvJB2+/EwLiOVmbyotefzWekLWCwVhMM8Q==}
 
   '@cto.af/wtf8@1.0.1':
     resolution: {integrity: sha512-kl6pH/D6SOCqArCVBcx7E45urbzBAPNr4xkMMaRAjrFSeI3y/s2+x78x5H0/UNr6F4GCgdxooTutPCNRymVzMg==}
@@ -364,8 +364,8 @@ packages:
   '@isaacs/nonrecursive-glob-match@1.1.0':
     resolution: {integrity: sha512-GPm/Dbvk5RLmhRnxXIa7nTpK0xtl4E0wj0MslsuNiJ1FIROU+2+9lgUC/dgF7Ey4QCWhfEsgxilMRMCdHPfDfw==}
 
-  '@langchain/core@1.5.1':
-    resolution: {integrity: sha512-vPtTZGYxzpJBDJ4BHkPJZpC4+ceAFl+Fs1YCXy2VQiUsPRvNEJmXIE/sJLza5MroKRltPLMfJ/qIsSPHqUBr1w==}
+  '@langchain/core@1.5.2':
+    resolution: {integrity: sha512-qWVSMSnLu/7VQP0vqGCO+rj62LYONOZw1Yhy7pfN7WTOhyx827FSANvexFYQs64Cq8j2dQg8GiGHcBKpnrrB2w==}
     engines: {node: '>=20'}
 
   '@mapbox/node-pre-gyp@2.0.3':
@@ -1416,15 +1416,18 @@ packages:
   json-with-bigint@3.5.12:
     resolution: {integrity: sha512-uwbF/wSSuOgC7qqlq27Xp5B6a2MHVug3t0idZdTqu0JnlFvgJuH7ju+KAk/J06C7GfhoYy2gnb9wz2INqcne7w==}
 
-  langsmith@0.14.0:
-    resolution: {integrity: sha512-GpOpjx2rfsfKD6A4nnWfG9kxYbLlx9//catR1eCUwW/nMQxj4Mq2OQL7NJO9MQ5ZcGnvgsnUZdxBZLd2JJC1qA==}
+  langsmith@0.14.4:
+    resolution: {integrity: sha512-dTcBcgeng+PqPHNTnOvKJVBy1KWoB82mAi8UbCIm94zRdySg05Brvo1HnXzJ1Oby8ZjIeHCnDgJjmhm9gmntGg==}
     peerDependencies:
+      '@modelcontextprotocol/sdk': '*'
       '@opentelemetry/api': '*'
       '@opentelemetry/exporter-trace-otlp-proto': '*'
       '@opentelemetry/sdk-trace-base': '*'
       openai: '*'
       ws: '>=7'
     peerDependenciesMeta:
+      '@modelcontextprotocol/sdk':
+        optional: true
       '@opentelemetry/api':
         optional: true
       '@opentelemetry/exporter-trace-otlp-proto':
@@ -1561,8 +1564,8 @@ packages:
     resolution: {integrity: sha512-Y9wXQivjRX0REtwpA9+n0bYYypWESn3cWtW2vazymw711qn+AQXxzZjRqhANYGBLIMC1UzVdpwe/1hHQwHfwng==}
     engines: {node: '>=20'}
 
-  prettier@3.10.1:
-    resolution: {integrity: sha512-70vp3ZUYoPlFbF9uiTdXHUUCGEIp7d4+6p+8DYbkm2jP7x/3i/paXVF6dopSI3zd/CEitrZN1rc4i85xWmmXlg==}
+  prettier@3.10.2:
+    resolution: {integrity: sha512-VQGIFOC0JNYLvfT57+Tre9wvgpc1Njx0JcnTDwRD6IFQGPTfPMghvi2A7gSwa/I0emKTK4KpBIN4mWYHyCDNDQ==}
     engines: {node: '>=14'}
     hasBin: true
 
@@ -1721,7 +1724,7 @@ packages:
 
 snapshots:
 
-  '@cfworker/json-schema@4.1.6': {}
+  '@cfworker/json-schema@4.1.8': {}
 
   '@cto.af/wtf8@1.0.1': {}
 
@@ -1941,16 +1944,17 @@ snapshots:
 
   '@isaacs/nonrecursive-glob-match@1.1.0': {}
 
-  '@langchain/core@1.5.1':
+  '@langchain/core@1.5.2':
     dependencies:
-      '@cfworker/json-schema': 4.1.6
+      '@cfworker/json-schema': 4.1.8
       '@standard-schema/spec': 1.1.0
       js-tiktoken: 1.0.21
-      langsmith: 0.14.0
+      langsmith: 0.14.4
       mustache: 4.2.0
       p-queue: 6.6.2
       zod: 4.6.7
     transitivePeerDependencies:
+      - '@modelcontextprotocol/sdk'
       - '@opentelemetry/api'
       - '@opentelemetry/exporter-trace-otlp-proto'
       - '@opentelemetry/sdk-trace-base'
@@ -2789,7 +2793,7 @@ snapshots:
 
   json-with-bigint@3.5.12: {}
 
-  langsmith@0.14.0:
+  langsmith@0.14.4:
     dependencies:
       p-queue: 6.6.2
 
@@ -2896,7 +2900,7 @@ snapshots:
     dependencies:
       irregular-plurals: 4.2.0
 
-  prettier@3.10.1: {}
+  prettier@3.10.2: {}
 
   pretty-ms@10.0.0: {}
 

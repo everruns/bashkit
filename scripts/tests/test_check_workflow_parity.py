@@ -145,6 +145,26 @@ class WorkflowParityTests(unittest.TestCase):
         errors += parity.check_toolchain_pins()
         self.assertEqual(errors, [])
 
+    def test_missing_pyyaml_prints_friendly_install_hint(self) -> None:
+        import subprocess
+
+        # `-S` disables site-packages so `import yaml` fails even on hosts with PyYAML installed.
+        result = subprocess.run(
+            [sys.executable, "-S", str(ROOT / "scripts" / "check_workflow_parity.py")],
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("PyYAML is not installed", result.stderr)
+        self.assertIn("pip install pyyaml", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
+    def test_justfile_preflights_pyyaml_for_check_and_workflow_parity(self) -> None:
+        justfile = (ROOT / "justfile").read_text(encoding="utf-8")
+        self.assertIn("\n_ensure-pyyaml:\n", justfile)
+        self.assertIn("\ncheck: _ensure-pyyaml\n", justfile)
+        self.assertIn("\ncheck-workflow-parity: _ensure-pyyaml\n", justfile)
+
 
 if __name__ == "__main__":
     unittest.main()
