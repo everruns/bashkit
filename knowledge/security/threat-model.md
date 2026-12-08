@@ -2114,16 +2114,16 @@ should take: the dependency is actually gone, not merely unmatched.
 
 ### Fuzzing Targets
 
-All 26 `cargo-fuzz` targets live under `crates/bashkit/fuzz/fuzz_targets/` and
+All 31 `cargo-fuzz` targets live under `crates/bashkit/fuzz/fuzz_targets/` and
 assert no-panic, bounded execution, and diagnostic non-leak invariants
 (`TM-INF-022`):
 
 | Area | Targets (`crates/bashkit/fuzz/fuzz_targets/`) | Focus |
 |------|-----------------------------------------------|-------|
 | Shell front-end & analysis | `lexer_fuzz.rs`, `parser_fuzz.rs`, `arithmetic_fuzz.rs`, `conditional_regex_fuzz.rs`, `glob_fuzz.rs`, `analyze_fuzz.rs`, `script_plan_fuzz.rs` | Parser hangs/recursion, tokenization, integer overflow, regex/glob DoS, static analysis & execution-plan invariants |
-| Text & formatting builtins | `awk_fuzz.rs`, `sed_fuzz.rs`, `grep_fuzz.rs`, `printf_fuzz.rs`, `envsubst_fuzz.rs`, `template_fuzz.rs` | UTF-8 boundary safety, regex/backtrack caps, format/template diagnostics |
-| Structured data & archives | `jq_fuzz.rs`, `jq_lifecycle_fuzz.rs`, `yq_fuzz.rs`, `tomlq_fuzz.rs`, `csv_fuzz.rs`, `base64_fuzz.rs`, `archive_fuzz.rs` | Parser/evaluator DoS, archive/decompression bombs, diagnostic non-leak |
-| Snapshots & embedded runtimes | `snapshot_fuzz.rs`, `python_fuzz.rs`, `python_diff_fuzz.rs`, `cpython_fuzz.rs`, `cpython_http_fuzz.rs`, `ts_fuzz.rs` | Snapshot deserialization/integrity, Monty/CPython/ZapCode isolation, CPython HTTP bridge validation |
+| Text, patching & build builtins | `awk_fuzz.rs`, `sed_fuzz.rs`, `grep_fuzz.rs`, `printf_fuzz.rs`, `envsubst_fuzz.rs`, `template_fuzz.rs`, `patch_fuzz.rs`, `make_fuzz.rs` | UTF-8 boundary safety, regex/backtrack caps, format/template diagnostics, diff/patch path containment (`TM-ESC-036`), Makefile parsing |
+| Structured data, archives & network | `jq_fuzz.rs`, `jq_lifecycle_fuzz.rs`, `yq_fuzz.rs`, `tomlq_fuzz.rs`, `csv_fuzz.rs`, `base64_fuzz.rs`, `archive_fuzz.rs`, `http_allowlist_fuzz.rs` | Parser/evaluator DoS, archive/decompression bombs, URL allowlist & SSRF private-IP blocking (`TM-NET-034`), diagnostic non-leak |
+| Snapshots, terminal & embedded runtimes | `snapshot_fuzz.rs`, `terminal_fuzz.rs`, `sqlite_fuzz.rs`, `python_fuzz.rs`, `python_diff_fuzz.rs`, `cpython_fuzz.rs`, `cpython_http_fuzz.rs`, `ts_fuzz.rs` | Snapshot deserialization/integrity, terminal clamping (`TM-DOS-154`), SQLite pragma/budget bounds, Monty/CPython/ZapCode isolation, CPython HTTP bridge validation |
 
 ### Vulnerability Detection Matrix
 

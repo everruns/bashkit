@@ -1090,7 +1090,7 @@ Bashkit includes comprehensive security tests:
 - **Logging tests** check redaction in `tests/logging_security_tests.rs`.
 - **Git Security**: `tests/integration/git_security_tests.rs` + `tests/integration/git_remote_security_tests.rs`
 - **Audit PoC Tests**: `tests/integration/security_audit_pocs.rs` - 2026-03 deep audit findings
-- **Fuzz Testing**: [`fuzz/`][fuzz] - 26 cargo-fuzz targets across parser, lexer, builtins, runtimes, and snapshots
+- **Fuzz Testing**: [`fuzz/`][fuzz] - 31 cargo-fuzz targets across parser, lexer, builtins, network allowlist, terminal, runtimes, and snapshots
 
 ## Reporting Security Issues
 
