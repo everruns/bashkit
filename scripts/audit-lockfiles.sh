@@ -40,23 +40,16 @@ set -uo pipefail
 # condition in "Suppressed advisories" in knowledge/security/threat-model.md.
 # The cargo list must also match the `[advisories] ignore` list in deny.toml.
 #
-# RUSTSEC-2023-0071 — Marvin timing sidechannel in `rsa` (TM-CRY-002). The
-# advisory covers every published `rsa` version, so there is nothing to upgrade
-# to, and the crate is reachable only through the opt-in `ssh` feature. Drop
-# once `rsa` ships a constant-time release.
-#
-# The flag currently matches nothing: `ssh-key` resolves `rsa` to a pre-release
-# (0.10.0-rc.18) and RustSec ranges skip pre-releases. That is not a fix (the
-# advisory still has `patched = []`), so keep the flag — matching resumes when
-# `rsa` ships a stable release.
-#
 # RUSTSEC-2026-0543 and RUSTSEC-2026-0555 classify chrono and chrono-tz as
 # unmaintained across every published version. No patched upgrade exists.
 # Keep current clock/timezone behavior while these crates remain. Recheck
 # at each release via cargo-deny and this lockfile audit; remove the exceptions
 # once the crates leave the dependency graph or resume maintenance.
+#
+# The earlier RUSTSEC-2023-0071 (rsa Marvin Attack, TM-CRY-002) exception was
+# retired once RustSec marked `>= 0.10.0` patched and Cargo.lock resolved `rsa`
+# 0.10.0.
 IGNORED_ADVISORIES=(
-    RUSTSEC-2023-0071
     RUSTSEC-2026-0543
     RUSTSEC-2026-0555
 )

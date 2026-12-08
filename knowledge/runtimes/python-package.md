@@ -30,7 +30,7 @@ re-exports, `_bashkit.pyi` PEP 561 type stubs + `py.typed`, `langchain.py` /
 ## Build System
 
 - **Build backend**: [maturin](https://github.com/PyO3/maturin) (1.4–2.0)
-- **Rust extension**: [PyO3](https://pyo3.rs/) 0.24 with `extension-module` feature
+- **Rust extension**: [PyO3](https://pyo3.rs/) 0.30 with `extension-module` feature
 - **Async bridge**: `pyo3-async-runtimes` (tokio runtime)
 - **Module name**: `bashkit._bashkit` (native), re-exported as `bashkit`
 

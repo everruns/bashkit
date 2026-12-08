@@ -103,7 +103,7 @@ Invocation tracing is isolated by default: every `ToolDefExtensionBuilder::build
 
 `ToolRegistry` owns each `ToolDef`, callback `Arc`, approval/policy hook, schema
 validation, callback-error sanitization, deadline enforcement, and trace dispatch.
-`BashBuilder::tool_registry(registry)` installs the same registry as shell commands
+`ToolRegistry::install(builder)` installs the same registry as shell commands
 and, when enabled, into the embedded Python and TypeScript external-function
 bridges. No executor framework or second callback adapter is involved.
 
@@ -128,7 +128,7 @@ task-local the Python/TypeScript builtins set for every run), never mutable
 registry state. Shell commands read the same data from `BuiltinContext`
 (`execution_extension`, `execution_budget`, `execution_capability`,
 `remaining_deadline`). Decision: the registry uses only these public request
-accessors, so it can move out of core (planned `bashkit-scripted-tool` crate)
+accessors, so it lives in the separate `bashkit-scripted-tool` crate
 without core knowing about tools.
 Policy sees name, parameters, tenant, and surface; callbacks read tenant/surface
 from `ToolArgs`. A shared registry therefore shares callbacks and policy while

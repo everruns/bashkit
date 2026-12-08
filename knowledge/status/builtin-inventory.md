@@ -1,7 +1,7 @@
 ---
 type: Generated Inventory
 title: Builtin Inventory
-description: Generated inventory of Bashkit builtin commands and their flags.
+description: Generated inventory of Bashkit builtin commands and their optional feature gates.
 resource: builtins.json
 tags:
   - bashkit
@@ -14,7 +14,8 @@ generated:
 # Builtin Inventory
 
 [`builtins.json`](builtins.json) is a generated view of implementation state: the
-list of builtin commands the interpreter registers, with their supported flags.
+list of builtin commands the interpreter registers, tagged with their optional
+Cargo feature gate (or `null` when always-on).
 
 Do not edit it by hand. Regenerate and commit it with the behavior change that
 caused it:

@@ -365,8 +365,8 @@ pnpm test`). White-box and black-box scenarios across 18 categories:
 ## Related Files
 
 - `crates/bashkit/tests/security_failpoint_tests.rs` - Fail-point security tests
-- `crates/bashkit/tests/threat_model_tests.rs` - Threat model tests (51 tests)
-- `crates/bashkit/tests/builtin_error_security_tests.rs` - Builtin error security tests (39 tests, includes TM-INT-003)
+- `crates/bashkit/tests/integration/threat_model_tests.rs` - Threat model tests
+- `crates/bashkit/tests/integration/builtin_error_security_tests.rs` - Builtin error security tests (includes TM-INT-003)
 - `crates/bashkit-js/__test__/security.spec.ts` - JavaScript security tests (90+ tests, 18 categories)
 - `crates/bashkit/src/limits.rs` - Resource limit fail points
 - `crates/bashkit/src/fs/memory.rs` - Filesystem fail points

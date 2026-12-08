@@ -58,7 +58,7 @@ All threats use a stable ID format: `TM-<CATEGORY>-<NUMBER>`
 2. **Never reuse IDs**: Deprecated threats keep their ID with `[DEPRECATED]` prefix
 3. **Update public doc**: Add entry to `crates/bashkit/docs/threat-model.md`
 4. **Add code comment**: Reference threat ID at mitigation point (see format below)
-5. **Add test**: Create test in `tests/threat_model_tests.rs` referencing ID
+5. **Add test**: Create test in `tests/integration/threat_model_tests.rs` referencing ID
 
 ### Code Comment Format
 
@@ -512,7 +512,7 @@ registered non-shell builtin runs that builtin on the script path (same sandbox 
 | TM-INF-023 | jq `halt` / `halt_error` terminate the host process | jaq-std 3.0's `halt(N)` raises `Exn::halt`, and `jaq_core::unwrap_valr` turns that into `std::process::exit()`; untrusted jq filters could exit the entire embedding process, escaping the `ExecResult` sandbox boundary (process-wide DoS). jaq-std's `stderr_empty`/`debug_empty` also wrote filter values to the host (`log`) | The jq run loop never calls `unwrap_valr`: it matches the exception itself and ends only the jq command, with the halt code as its exit status (jq semantics). `stderr`/`debug`/`halt_error` text goes to the command's stderr through a capped per-run buffer (`builtins/jq/messages.rs`), never the host. Regression tests in `builtins::jq::tests`: `halt_ends_the_command_not_the_host`, `halt_stops_remaining_inputs`, `halt_error_prints_message_and_exits`, `debug_output_is_capped`, `run_loop_never_calls_unwrap_valr` (static guard) | **FIXED** |
 | TM-INF-024 | Host env side-channel via clap `Arg::env(...)` | uutils-ported clap builtins (currently `ls`: `.env("TABSIZE")`/`.env("TIME_STYLE")`) resolved defaults from `std::env`, not `ctx.env`, (1) presence-probe of host env vars via `ls` behaviour; (2) a host-set `TIME_STYLE` became a value source for an unimplemented option, tripping the unsupported-option gate on every plain `ls` for unrelated tenants | Four-layer fix: (1) codegen, `bashkit-coreutils-port` strips runtime `.env(...)` calls and emits a sidecar `<UTIL>_ENV_DEFAULTS: &[EnvDefault]` table per stripped annotation; (2) virtual-env shim, `crate::builtins::clap_env::apply_env_defaults` rewrites argv from `ctx.env` (never `std::env`) before `try_get_matches_from`, emulating clap's "argv > env > default" precedence; (3) static guards, `no_clap_env_in_generated_parsers` forbids runtime `.env(` in `generated/*.rs`; `every_generated_parser_emits_env_defaults_table` enforces the sidecar on every util; `no_host_env_reads_in_generated_code` recursively forbids `std::env::var*` reads in `generated/**`, covering vendored uucore module bodies (which have no `ctx` and so cannot reach the virtual env) — `bashkit-coreutils-port`'s `fold_host_env` folds names allow-listed in `vendored.toml`'s `host_env` to "unset" at port time and aborts the port on any other env read, so upstream adding one (as it did with a `POSIXLY_CORRECT` probe in `format/argument.rs`) fails drift loudly; (4) defence-in-depth, workspace `clap` drops the `env` cargo feature, so a re-introduced `.env(...)` fails to compile. Coverage: `ls_ignores_host_time_style_and_tabsize` (host env ignored) and `ls_honors_virtual_env_time_style` (virtual env honoured) | **FIXED** |
 | TM-INF-025 | Untrusted generated Rust runs in drift sync with repository write token | The coreutils drift sync regenerates Rust from third-party `uutils/coreutils` `uu_app()` then builds/tests bashkit; if the generator preserved arbitrary upstream statements and the job held `contents: write`/`pull-requests: write`, malicious upstream code could execute with repository write impact | Two-layer fix: (1) `bashkit-coreutils-port` validates args-mode `uu_app()` before emission, accepts only a single tail clap `Command` builder chain, or `let <ident> = Command::new(...)<chain>; <ident>.<method>(...)<chain>` with the tail chained off the let-bound ident; both shapes pass a disallowed-method/closure/macro/block visitor. Regression tests `rejects_executable_statements_in_uu_app`, `rejects_let_with_non_command_initializer`, `rejects_tail_not_chained_off_let_binding`, `rejects_three_statement_body`. (2) Since 2026-12 the weekly `.github/workflows/coreutils-drift.yml` only detects drift: its single job holds no secrets, no `id-token`, and only `contents: read`, and fails instead of opening a PR (pinned by `uutils_workflows_hold_no_secrets`). Maintainers run `just sync-coreutils` (`scripts/sync-coreutils.sh`) in a sandbox that holds no credentials, review the generated-only diff, and commit it themselves | **FIXED** |
-| TM-INF-026 | Fork-PR secret exfiltration via approved CI run | GitHub's first-time-contributor gate runs the workflow **from the PR head**, and approved contributors auto-run thereafter. The `examples` job in `ci.yml` set `DOPPLER_TOKEN` at job level and `ANTHROPIC_API_KEY` at step level, so a fork PR could edit any `examples/*.rs`/`build.rs`/script the job runs and exfiltrate. `DOPPLER_TOKEN` is the master key, it fetches every other secret in the Doppler config, so one leak compromises all. Every `doppler run --` also injected the entire config into the step env | Trusted-run gates exclude PR execution from secret-backed examples. Dedicated credential-fetch steps receive `DOPPLER_TOKEN`, request one API key, mask it, and exit before build/example processes run. Execution steps receive only the requested API key through step output/env; Docker inherits it by name, without putting its value in argv. No broad token remains in the execution shell or a live Doppler parent. This is process-lifetime isolation on a trusted runner, not a sandbox against compromised dependencies persisting across steps. Regression tests execute the workflow scripts and inspect child/parent environments: `scripts/tests/test_maintenance_security.py`. CI has contents-read permission only and checkout credentials are not persisted anywhere they could reach untrusted code (TM-INF-034). Release examples install the committed dependency lockfile with lifecycle scripts disabled before linking the built artifact; `scripts/tests/test_ci_supply_chain.py` enforces both boundaries | **FIXED** |
+| TM-INF-026 | Fork-PR secret exfiltration via approved CI run | GitHub's first-time-contributor gate runs the workflow **from the PR head**, and approved contributors auto-run thereafter. Earlier CI jobs exposed a broad `DOPPLER_TOKEN` at job level, so a fork PR editing `examples/*.rs`/`build.rs`/scripts could exfiltrate every secret in the Doppler config | Trusted-run gates (`github.event_name == 'push'` / release tags) exclude PR execution from secret-backed examples. `.github/workflows/{ci,js,publish-js}.yml` pass only a single capped `OPENROUTER_API_KEY` secret to the step env of optional LLM example runs (Docker inherits by name, without putting its value in argv), and release-only secrets (such as `homebrew-tap`) live in tag-restricted GitHub Environments. `scripts/tests/test_maintenance_security.py` verifies push-only gating and secret scoping. CI has contents-read permission only and checkout credentials are not persisted anywhere they could reach untrusted code (TM-INF-034). Release examples install the committed dependency lockfile with lifecycle scripts disabled before linking the built artifact; `scripts/tests/test_ci_supply_chain.py` enforces both boundaries | **FIXED** |
 | TM-INF-027 | Package publish from unverified release refs | A user with Actions/write privileges could dispatch release/publish workflows from a branch or unprotected `vX.Y.Z` tag; `release.yml` dispatches downstream workflows with `--ref "$TAG"`, and `publish-js.yml` treated stable `package.json` semver as `latest` even on non-tag refs, an attacker-controlled ref could source official crates.io/npm/PyPI/CLI/Homebrew artifacts | Release dispatches require full ref `refs/heads/main`; `release.yml` verifies the source is reachable from `origin/main` and the created tag resolves to the current `GITHUB_SHA` before dispatching; `publish.yml` rejects manual runs unless `GITHUB_REF` is a stable release tag matching `Cargo.toml` on a main-reachable commit; `publish-js.yml` requires main-reachable commit, assigns npm `latest` only for stable `vX.Y.Z` tag refs matching `package.json`; `publish-python.yml` applies the same main-reachable stable-tag + Cargo version gates; `cli-binaries.yml` accepts only stable `vX.Y.Z` inputs and verifies workflow ref = tag = `Cargo.toml` version on a main-reachable commit before building/uploading or updating Homebrew; CLI and C ABI validation resolve the fetched tag to an immutable commit, read its checked-out manifest, and export that SHA to all build jobs, preventing tag movement from substituting unvalidated source. Real Git tag-movement regressions: `scripts/tests/test_release_security.py`. Crates.io upload jobs obtain masked short-lived OIDC tokens after credential-free verification and revoke them at job completion; registry trust binds the repository, `publish.yml` and `release` environment. That environment must allow only main and release tags; its policy and per-crate trust require external configuration | **FIXED** |
 | TM-INF-028 | JS callback errors expose host stack traces | When a caller-supplied output, custom-builtin or embedded-runtime host callback throws, propagating `error.stack` or an unsanitized message can expose host file paths and internal function names across the sandbox boundary | Native and wasm bindings propagate `error.message` only, strip absolute-path and `file://` segments, and cap diagnostics at 256 characters. Regressions: `onOutput error does not leak stack trace or host paths` in `crates/bashkit-js/__test__/streaming-output.spec.ts` and `callback errors do not leak host paths or stacks` in `crates/bashkit-wasm/__test__/bashkit-wasm.test.mjs`; mitigations annotated `THREAT[TM-INF-028]` in the binding implementations; embedded-runtime host callbacks also reject unsupported/deep JSON values and same-instance reentry | **FIXED** |
 | TM-INF-030 | Raw callback or custom-builtin errors leak host internals through ScriptedTool/ToolImpl/ToolRegistry | Tool callbacks and operator-provided ScriptedTool builtins may return errors containing API keys, connection strings, or stack traces; output is attacker-influenced and agent-visible | `sanitize_errors` defaults to true on `ScriptedTool`, `ToolImpl`, and the cross-runtime `ToolRegistry`; ScriptedTool wraps custom builtins so fatal errors use the same generic message while cancellation/resource-limit errors remain actionable; every shell/Python/TypeScript registry surface applies the boundary (`bashkit-scripted-tool`: `scripted_tool/execute.rs`, `scripted_tool/mod.rs`, `tool_def.rs`, `tool_registry.rs`) | **MITIGATED** |
@@ -963,10 +963,10 @@ could not influence interpreter behavior. `is_internal_variable()` still rejects
 prefixes on every write path (`set_variable`, `read`, `printf -v`, `local`, `declare`,
 `readonly`, `export`, `dotenv` at `builtins/dotenv.rs:138`, `unset`) as defense-in-depth (and
 to suppress confusing `echo $_NAMEREF_x` output), and `set` / `declare -p` filter them from
-listings (TM-INF-017). Regression tests: `tests/security_audit_pocs.rs`
+listings (TM-INF-017). Regression tests: `tests/integration/security_audit_pocs.rs`
 (declare/readonly/export/local cannot inject legacy markers),
-`tests/threat_model_tests.rs::tm_inj_009_*`, and
-`tests/threat_model_tests.rs::tm_inj_018_dotenv_rejects_internal_prefixes`.
+`tests/integration/threat_model_tests.rs::tm_inj_009_*`, and
+`tests/integration/threat_model_tests.rs::tm_inj_018_dotenv_rejects_internal_prefixes`.
 
 #### 4.2 Path Injection
 
@@ -1110,18 +1110,17 @@ redacted everywhere they could surface.
 | ID | Threat | Attack Vector | Mitigation | Status |
 |----|--------|--------------|------------|--------|
 | TM-CRY-001 | Bot-auth private key recovery from process memory | Core dump, heap inspection, `/proc/<pid>/mem` after key use | `BotAuthConfig` zeroizes Ed25519 seed in `Drop`; debug output redacts key material | **MITIGATED** |
-| TM-CRY-002 | RSA private key recovery via timing sidechannel (Marvin Attack, RUSTSEC-2023-0071) | Peer measures timing of RSA private-key operations during SSH public-key auth and recovers the key | No upstream fix exists, the advisory covers every published `rsa` version. Exposure is confined to the opt-in `ssh` feature (`rsa` enters only via `russh`/`ssh-key`); Ed25519 keys do not touch the affected code path | **ACCEPTED** |
+| TM-CRY-002 | RSA private key recovery via timing sidechannel (Marvin Attack, RUSTSEC-2023-0071) | Peer measures timing of RSA private-key operations during SSH public-key auth and recovers the key | `Cargo.lock` resolves `rsa` 0.10.0 (constant-time `crypto-bigint` arithmetic and PKCS#1 v1.5 implicit rejection; `RUSTSEC-2023-0071` patched in `>= 0.10.0`). Exposure is confined to the opt-in `ssh` feature (`russh`/`ssh-key`); Ed25519 keys avoid RSA altogether | **MITIGATED** |
 
 **Current Risk**: LOW - Key material remains process-resident while configured, but is now explicitly zeroized on drop.
 
-**TM-CRY-002 rationale**: `rsa` is pulled in transitively by `russh`, which is an
+**TM-CRY-002 status**: `rsa` is pulled in transitively by `russh`, which is an
 optional dependency behind the `ssh` feature (`ssh = ["russh"]`); default builds
-never compile it. The advisory has no patched release (`introduced: 0.0.0-0`,
-no fixed version), so it cannot be resolved by upgrading, `cargo audit` is run
-with `--ignore RUSTSEC-2023-0071` in CI to keep the audit signal actionable.
-Callers who enable `ssh` and authenticate over an attacker-observable network
-should prefer Ed25519 keys. Re-evaluate whenever `rsa` publishes a
-constant-time release (upstream work is tracked in RustSec advisory-db).
+never compile it. RustSec marked `RUSTSEC-2023-0071` patched in `>= 0.10.0` once
+`rsa` 0.10.0 shipped constant-time modular arithmetic and PKCS#1 v1.5 implicit
+rejection, and `./Cargo.lock` resolves `rsa` 0.10.0. The temporary suppression
+was retired from `deny.toml` and `scripts/audit-lockfiles.sh`. Callers who
+enable `ssh` can still prefer Ed25519 keys to avoid RSA code paths entirely.
 
 #### 5.6 curl/wget Security Model
 
@@ -1696,7 +1695,6 @@ storage; a custom backend's reported read size remains a trusted contract.
 
 | Threat ID | Vulnerability | Impact | Rationale |
 |-----------|---------------|--------|-----------|
-| TM-CRY-002 | RSA timing sidechannel in `rsa` (RUSTSEC-2023-0071) | Private key recovery over the network | No upstream patch exists for any `rsa` version; reachable only via the opt-in `ssh` feature, and Ed25519 keys avoid the affected path |
 | TM-DOS-025 | Regex backtracking | CPU exhaustion | Linear-time `regex` engine by default; fancy-regex paths (`grep -P`, grep back-references, `sed`) capped by `FANCY_BACKTRACK_LIMIT` |
 | TM-UNI-004 | Zero-width chars in variable names | Variable confusion | Matches Bash behavior |
 | TM-UNI-006 | Homoglyph filenames | Visual confusion | Impractical to fully detect |
@@ -1758,7 +1756,7 @@ storage; a custom backend's reported read size remains a trusted contract.
 | Log value truncation | TM-LOG-007, TM-LOG-008 | `logging.rs` | Yes |
 | Python resource limits | TM-PY-001 to TM-PY-003 | `builtins/python.rs` | Yes |
 | SQLite opt-in and limits | TM-SQL-001 to TM-SQL-014 | `builtins/sqlite/` | Yes |
-| Path char validation (bidi) | TM-DOS-015, TM-UNI-003, TM-UNI-011 | `fs/limits.rs` | Partial (bidi yes, zero-width/tags no) |
+| Path char validation (Unicode) | TM-DOS-015, TM-UNI-003, TM-UNI-011, TM-UNI-012, TM-UNI-013 | `fs/limits.rs` | Yes (bidi, zero-width, deprecated format, annotations, tags) |
 | Builtin panic catching | TM-INT-001, TM-UNI-001, TM-UNI-002, TM-UNI-015, TM-UNI-016, TM-UNI-017 | `interpreter/mod.rs` | Yes (catch_unwind) |
 | Reviewed competitor fixtures | TM-INF-032 | `tests/fixtures/competitor-regressions/`, `competitor_regression_tests.rs` | Yes |
 
@@ -1880,11 +1878,11 @@ FsLimits::new()
 | Unicode security | ✅ | ❌ | ✅ | ❌ | ❌ |
 
 **Test Files**:
-- `tests/threat_model_tests.rs` - 117 threat-based security tests
-- `tests/unicode_security_tests.rs` - Unicode security tests (TM-UNI-*)
+- `tests/integration/threat_model_tests.rs` - Threat-based security tests
+- `tests/integration/unicode_security_tests.rs` - Unicode security tests (TM-UNI-*)
 - `tests/security_failpoint_tests.rs` - Fail-point injection tests
-- `tests/builtin_error_security_tests.rs` - Custom builtin error handling tests (39 tests)
-- `tests/network_security_tests.rs` - HTTP security tests (53 tests: allowlist, size limits, timeouts)
+- `tests/integration/builtin_error_security_tests.rs` - Custom builtin error handling tests
+- `tests/integration/network_security_tests.rs` - HTTP security tests (allowlist, size limits, timeouts)
 - `tests/logging_security_tests.rs` - Logging security tests (redaction, injection)
 - `tests/integration/competitor_regression_tests.rs` - third-party fixture provenance and execution boundary (TM-INF-032)
 
@@ -2065,19 +2063,21 @@ checks.
 
 | Advisory | Crate | Why suppressed | Remove when |
 |----------|-------|----------------|-------------|
-| RUSTSEC-2023-0071 | `rsa` | Marvin timing sidechannel (TM-CRY-002). No patched version exists; reachable only via the opt-in `ssh` feature | `rsa` ships a constant-time release |
 | RUSTSEC-2026-0543 | `chrono` | Unmaintained classification, not an exploit advisory; every published version is affected and no patched upgrade exists. Date and clock behavior still depends on it | `chrono` is removed from the dependency graph or resumes maintenance |
 | RUSTSEC-2026-0555 | `chrono-tz` | Unmaintained classification, not an exploit advisory; every published version is affected and no patched upgrade exists. Default timezone data still depends on it | `chrono-tz` is removed from the dependency graph or resumes maintenance |
 | GHSA-fc5q-39xc-vjpf | `picomatch` (npm) | ReDoS via a single repeated extglob branch (`+(*)`). The advisory covers `<= 4.0.7`, picomatch's whole release history, and lists no patched version. Build tooling only (`ava`, `@napi-rs/cli`, `vite`, `tinyglobby`, `astro`); every glob comes from repo config, not tenant input, and no published package resolves it | picomatch ships a release above 4.0.7 that patches it |
 
-A suppression that stops matching is not evidence that it can be dropped.
-`cargo deny check advisories` currently warns `advisory-not-detected` for
-RUSTSEC-2023-0071, because `ssh-key` resolves `rsa` to a pre-release
-(0.10.0-rc.18) and RustSec version ranges do not match pre-release versions.
-The advisory still carries `patched = []`, so the exposure is unchanged and
-matching resumes as soon as `rsa` ships a stable release. Before removing any
-entry above, verify the advisory's own patched release, dependency removal, or
-explicit upstream withdrawal rather than the scanner's silence.
+A suppression that stops matching is not evidence that it can be dropped (for
+example, RustSec version ranges do not match pre-release versions). Before
+removing any entry above, verify the advisory's own patched release, dependency
+removal, or explicit upstream withdrawal rather than the scanner's silence.
+
+Retired: RUSTSEC-2023-0071 (`rsa`, Marvin Attack timing sidechannel, TM-CRY-002).
+RustSec updated the advisory with `patched = [">= 0.10.0"]` after `rsa` 0.10.0
+shipped constant-time `crypto-bigint` modular arithmetic and PKCS#1 v1.5
+implicit rejection, and `./Cargo.lock` resolves `rsa` 0.10.0 (no other lockfile
+resolves `rsa`). With the recorded removal condition met, the suppression was
+deleted from `deny.toml` and `scripts/audit-lockfiles.sh`.
 
 Retired: RUSTSEC-2023-0089 (`atomic-polyfill`), whose removal condition was
 upstream dropping the dependency. `postcard` gates `heapless` behind its
@@ -2116,14 +2116,16 @@ should take: the dependency is actually gone, not merely unmatched.
 
 ### Fuzzing Targets
 
-The following components are fuzz-tested for robustness:
+All 31 `cargo-fuzz` targets live under `crates/bashkit/fuzz/fuzz_targets/` and
+assert no-panic, bounded execution, and diagnostic non-leak invariants
+(`TM-INF-022`):
 
-| Target | File | Threats Mitigated |
-|--------|------|-------------------|
-| Parser | `fuzz/fuzz_targets/parser_fuzz.rs` | V3 (parser hang), V4 (parser recursion) |
-| Lexer | `fuzz/fuzz_targets/lexer_fuzz.rs` | Tokenization crashes |
-| Arithmetic | `fuzz/fuzz_targets/arithmetic_fuzz.rs` | Integer overflow, parsing errors |
-| Pattern matching | `fuzz/fuzz_targets/glob_fuzz.rs` | Glob/regex DoS |
+| Area | Targets (`crates/bashkit/fuzz/fuzz_targets/`) | Focus |
+|------|-----------------------------------------------|-------|
+| Shell front-end & analysis | `lexer_fuzz.rs`, `parser_fuzz.rs`, `arithmetic_fuzz.rs`, `conditional_regex_fuzz.rs`, `glob_fuzz.rs`, `analyze_fuzz.rs`, `script_plan_fuzz.rs` | Parser hangs/recursion, tokenization, integer overflow, regex/glob DoS, static analysis & execution-plan invariants |
+| Text, patching & build builtins | `awk_fuzz.rs`, `sed_fuzz.rs`, `grep_fuzz.rs`, `printf_fuzz.rs`, `envsubst_fuzz.rs`, `template_fuzz.rs`, `patch_fuzz.rs`, `make_fuzz.rs` | UTF-8 boundary safety, regex/backtrack caps, format/template diagnostics, diff/patch path containment (`TM-ESC-036`), Makefile parsing |
+| Structured data, archives & network | `jq_fuzz.rs`, `jq_lifecycle_fuzz.rs`, `yq_fuzz.rs`, `tomlq_fuzz.rs`, `csv_fuzz.rs`, `base64_fuzz.rs`, `archive_fuzz.rs`, `http_allowlist_fuzz.rs` | Parser/evaluator DoS, archive/decompression bombs, URL allowlist & SSRF private-IP blocking (`TM-NET-034`), diagnostic non-leak |
+| Snapshots, terminal & embedded runtimes | `snapshot_fuzz.rs`, `terminal_fuzz.rs`, `sqlite_fuzz.rs`, `python_fuzz.rs`, `python_diff_fuzz.rs`, `cpython_fuzz.rs`, `cpython_http_fuzz.rs`, `ts_fuzz.rs` | Snapshot deserialization/integrity, terminal clamping (`TM-DOS-154`), SQLite pragma/budget bounds, Monty/CPython/ZapCode isolation, CPython HTTP bridge validation |
 
 ### Vulnerability Detection Matrix
 
@@ -2507,16 +2509,16 @@ filesystem.
 
 SQLite coverage intentionally mixes black-box and white-box checks:
 
-- **Black-box**: `tests/sqlite_integration_tests.rs` and
-  `tests/sqlite_security_tests.rs` drive `Bash::exec`, shell parsing,
+- **Black-box**: `tests/integration/sqlite_integration_tests.rs` and
+  `tests/integration/sqlite_security_tests.rs` drive `Bash::exec`, shell parsing,
   redirection, pipelines, the `sqlite3` alias, opt-in failure, VFS
   persistence, and policy errors through the public API.
 - **White-box**: `builtins/sqlite/tests.rs` exercises parser splitting,
   SQL policy sniffing, sanitizer behavior, backend equivalence, formatter
   modes, resource limits, and dot-command recursion directly inside the
   module.
-- **Differential/fuzz**: `tests/sqlite_differential_tests.rs`,
-  `tests/sqlite_compat_tests.rs`, and `tests/sqlite_fuzz_tests.rs` compare
+- **Differential/fuzz**: `tests/integration/sqlite_differential_tests.rs`,
+  `tests/integration/sqlite_compat_tests.rs`, and `tests/integration/sqlite_fuzz_tests.rs` compare
   against host `sqlite3` where available and assert no-panic/no-leak
   invariants for generated inputs.
 
@@ -2749,7 +2751,7 @@ delimiters); bashkit-scripted-tool (no byte/char patterns).
 - [Security Testing](security-testing.md) - Fail-point testing
 - [Python Builtin](../runtimes/python-builtin.md) - Python builtin specification
 - `src/builtins/system.rs` - Hardcoded system builtins
-- `tests/threat_model_tests.rs` - Threat model test suite
+- `tests/integration/threat_model_tests.rs` - Threat model test suite
 - `tests/security_failpoint_tests.rs` - Fail-point security tests
-- `tests/unicode_security_tests.rs` - Unicode security tests (TM-UNI-*)
-- `tests/security_audit_pocs.rs` - PoC tests for 2026-03 deep audit (TM-INJ-012–016, TM-INF-017–018, TM-DOS-041–050, TM-PY-028)
+- `tests/integration/unicode_security_tests.rs` - Unicode security tests (TM-UNI-*)
+- `tests/integration/security_audit_pocs.rs` - PoC tests for 2026-03 deep audit (TM-INJ-012–016, TM-INF-017–018, TM-DOS-041–050, TM-PY-028)

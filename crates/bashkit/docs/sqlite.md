@@ -161,7 +161,7 @@ threat table. Highlights:
 ## Compatibility with the `sqlite3` shell
 
 The CLI surface is intentionally a subset of `sqlite3`'s. The pinned
-parity tests live in `tests/sqlite_compat_tests.rs`. Notable differences:
+parity tests live in `tests/integration/sqlite_compat_tests.rs`. Notable differences:
 
 - No interactive REPL.
 - No `ATTACH`, `DETACH`, `.load`, `.eqp`, or `.fullschema`.

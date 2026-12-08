@@ -22,11 +22,34 @@ fn extract_tm_ids(text: &str, found: &mut HashSet<String>) {
     while let Some(off) = text[i..].find("TM-") {
         let start = i + off;
         let rest = &text[start + 3..];
-        let cat: String = rest
-            .chars()
-            .take_while(|c| c.is_ascii_uppercase())
-            .collect();
-        let after_cat = &rest[cat.len()..];
+        // Parse one or more uppercase category segments separated by '-'
+        // (e.g. `DOS`, `PY-CPY`), followed by `-<digits>`.
+        let mut cat_len = 0;
+        let mut cursor = rest;
+        loop {
+            let seg_len = cursor
+                .bytes()
+                .take_while(|b| b.is_ascii_uppercase())
+                .count();
+            if seg_len == 0 {
+                break;
+            }
+            cat_len += seg_len;
+            cursor = &cursor[seg_len..];
+            if let Some(after_dash) = cursor.strip_prefix('-')
+                && after_dash
+                    .bytes()
+                    .next()
+                    .is_some_and(|b| b.is_ascii_uppercase())
+            {
+                cat_len += 1;
+                cursor = after_dash;
+                continue;
+            }
+            break;
+        }
+        let cat = &rest[..cat_len];
+        let after_cat = &rest[cat_len..];
         if !cat.is_empty() && after_cat.starts_with('-') {
             let num: String = after_cat[1..]
                 .chars()
@@ -55,6 +78,28 @@ fn extract_tm_ids(text: &str, found: &mut HashSet<String>) {
             break;
         }
     }
+}
+
+#[test]
+fn extract_tm_ids_handles_single_and_multi_segment_categories() {
+    let mut ids = HashSet::new();
+    extract_tm_ids(
+        "TM-DOS-001, TM-ISO-005/006, TM-PY-CPY-001, TM-PY-CPY-012/013, TM-PY-CPY",
+        &mut ids,
+    );
+    let mut got: Vec<&str> = ids.iter().map(String::as_str).collect();
+    got.sort_unstable();
+    assert_eq!(
+        got,
+        vec![
+            "TM-DOS-001",
+            "TM-ISO-005",
+            "TM-ISO-006",
+            "TM-PY-CPY-001",
+            "TM-PY-CPY-012",
+            "TM-PY-CPY-013",
+        ]
+    );
 }
 
 fn walk_rs_files(root: &Path, out: &mut Vec<PathBuf>) {

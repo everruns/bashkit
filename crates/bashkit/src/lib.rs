@@ -19,7 +19,7 @@
 //! - **Python (CPython)** - Real CPython 3.14 in a WebAssembly sandbox (`cpython` feature)
 //! - **Experimental: SQLite** - Embedded SQLite-compatible engine via [Turso](https://github.com/tursodatabase/turso) (`sqlite` feature)
 //!
-//! # Built-in Commands (182)
+//! # Built-in Commands (230)
 //!
 //! | Category | Commands |
 //! |----------|----------|
@@ -39,9 +39,9 @@
 //! | Pipeline | `xargs`, `tee` |
 //! | System info | `whoami`, `hostname`, `uname`, `id`, `nproc`, `locale`, `env`, `printenv`, `history` |
 //! | Structured data | `json`, `csv`, `tomlq`, `semver` |
-//! | Network | `curl`, `wget`, `http` (requires [`NetworkAllowlist`])
+//! | Network | `curl`, `wget`, `http` (requires [`NetworkAllowlist`]) |
 //! | Arithmetic | `bc` |
-//! | Experimental | `python`, `python3` (requires `python` or `cpython` feature), `git` (requires `git` feature), `ts`, `typescript`, `node`, `deno`, `bun` (requires `typescript` feature), `ssh`, `scp`, `sftp` (requires `ssh` feature), `sqlite`, `sqlite3` (requires `sqlite` feature)
+//! | Optional / feature-gated | `python`, `python3` (`python` or `cpython`), `git` (`git`), `ts`, `typescript`, `node`, `deno`, `bun` (`typescript`), `ssh`, `scp`, `sftp` (`ssh`), `sqlite`, `sqlite3` (`sqlite`), `markkit` (`markkit`), `fetchkit` (`fetchkit`), `vi` (`terminal`) |
 //!
 //! # Shell Features
 //!

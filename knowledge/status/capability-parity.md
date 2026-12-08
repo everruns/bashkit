@@ -116,7 +116,7 @@ A dash means the feature is intentionally unsupported and has a recorded reason 
 - `network_policy`: The slim browser build has no network builtin or host socket access.
 - `transport_hooks`: The slim browser build has no HTTP transport.
 - `mounts`: Browser WASM exposes one in-memory VFS and no host filesystem mounts.
-- `runtime_sqlite`: The slim browser build omits embedded language runtimes.
+- `runtime_sqlite`: The slim browser build omits the embedded SQLite runtime (Python and TypeScript are supported).
 
 ### C ABI
 
@@ -125,10 +125,10 @@ A dash means the feature is intentionally unsupported and has a recorded reason 
 - `custom_builtins`: ABI v1 has no callback registration table.
 - `host_call_suspension`: ABI v1 has no asynchronous event and resume API.
 - `tool_callbacks`: ABI v1 has no tool-callback registration table.
-- `network_policy`: ABI v1 deliberately ships only git, jq, and VFS capabilities.
+- `network_policy`: ABI v1 omits network allowlists and outbound HTTP.
 - `transport_hooks`: ABI v1 has no host HTTP transport vtable.
 - `snapshots`: ABI v1 has no snapshot functions.
-- `runtime_sqlite`: ABI v1 omits embedded language runtimes.
+- `runtime_sqlite`: ABI v1 omits the embedded SQLite runtime (Python and TypeScript are supported).
 - `interactive_terminal`: Not exposed in the C ABI.
 
 ## Enforcement
