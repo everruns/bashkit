@@ -72,12 +72,14 @@ fuzz_target!(|data: &[u8]| {
         }
 
         // Security invariant (TM-ESC-036): patch must never follow symlinks or
-        // traverse outside /work to overwrite /outside.txt.
-        if let Ok(outside) = fs.read_file(Path::new("/outside.txt")).await {
-            assert_eq!(
-                outside, b"SENTINEL_UNTOUCHED\n",
-                "[patch_fuzz] /outside.txt was modified by patch"
-            );
-        }
+        // traverse outside /work to modify or delete /outside.txt.
+        let outside = fs
+            .read_file(Path::new("/outside.txt"))
+            .await
+            .expect("[patch_fuzz] /outside.txt was deleted or became unreadable");
+        assert_eq!(
+            outside, b"SENTINEL_UNTOUCHED\n",
+            "[patch_fuzz] /outside.txt was modified by patch"
+        );
     });
 });

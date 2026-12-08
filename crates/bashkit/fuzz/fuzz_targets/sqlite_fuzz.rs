@@ -45,9 +45,9 @@ fuzz_target!(|data: &[u8]| {
                     .max_rows_per_query(500)
                     .max_script_bytes(4096)
                     .max_output_bytes(4096)
-                    .max_db_bytes(512 * 1024)
-                    .pragma_deny(["journal_mode", "temp_store"]),
+                    .max_db_bytes(512 * 1024),
             )
+            .env("BASHKIT_ALLOW_INPROCESS_SQLITE", "1")
             .limits(
                 bashkit::ExecutionLimits::new()
                     .max_commands(50)
@@ -60,13 +60,18 @@ fuzz_target!(|data: &[u8]| {
         // Once per process: verify sqlite3 really runs so the target cannot
         // silently fuzz only a missing/disabled builtin.
         static CANARY: std::sync::Once = std::sync::Once::new();
-        let mut canary_ok = true;
         if !CANARY.is_completed() {
             let r = bash.exec("sqlite3 :memory: 'SELECT 6*7;'").await.unwrap();
-            canary_ok = r.stdout.to_string().trim() == "42";
+            assert_eq!(
+                r.stdout.to_string().trim(),
+                "42",
+                "[sqlite_fuzz] sqlite3 canary failed: exit={} stdout={:?} stderr={:?}",
+                r.exit_code,
+                r.stdout,
+                r.stderr
+            );
             CANARY.call_once(|| {});
         }
-        assert!(canary_ok, "[sqlite_fuzz] sqlite3 canary failed");
 
         let _ = bash
             .fs()
