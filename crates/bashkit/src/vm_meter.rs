@@ -346,3 +346,88 @@ pub(crate) fn ensure_metering() -> Result<(), &'static str> {
         Ok(())
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vm_window_nested_enter_and_drop_restores_previous_meter() {
+        let outer = VmMeter::with_limit(1024);
+        let inner = VmMeter::with_limit(256);
+
+        assert!(!over_limit());
+        assert_eq!(remaining(), UNMETERED_LIMIT);
+
+        {
+            let _w_outer = VmWindow::enter(&outer);
+            assert_eq!(remaining(), 1024);
+            assert!(reserve(512));
+            assert!(!over_limit());
+
+            // Inner window shadows outer and must restore outer even across unwind.
+            let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _w_inner = VmWindow::enter(&inner);
+                assert_eq!(remaining(), 256);
+                assert!(!reserve(512));
+                assert!(over_limit());
+                panic!("simulated VM panic inside window");
+            }));
+            assert!(panicked.is_err());
+
+            // Outer must be active again and unaffected by inner's exceeded flag.
+            assert!(inner.is_over_limit());
+            assert!(!outer.is_over_limit());
+            assert!(!over_limit());
+            assert_eq!(remaining(), 1024);
+        }
+
+        // After outer drops, no meter is active on this thread.
+        assert!(!over_limit());
+        assert_eq!(remaining(), UNMETERED_LIMIT);
+    }
+
+    #[test]
+    fn metered_allocator_direct_alloc_realloc_dealloc_charges_and_refunds() {
+        let meter = VmMeter::with_limit(4096);
+        let _w = VmWindow::enter(&meter);
+
+        let layout = Layout::from_size_align(128, 8).unwrap();
+        // SAFETY: layout has non-zero size and valid power-of-two alignment.
+        let ptr = unsafe { MeteredAllocator.alloc_zeroed(layout) };
+        assert!(!ptr.is_null());
+        // SAFETY: ptr is valid for 128 initialized zero bytes.
+        let slice = unsafe { std::slice::from_raw_parts(ptr, 128) };
+        assert!(slice.iter().all(|&b| b == 0));
+        assert_eq!(meter.live(), 128);
+        assert_eq!(meter.peak(), 128);
+
+        // Grow via realloc: +128 bytes charged.
+        // SAFETY: ptr came from MeteredAllocator with `layout`, new_size > 0.
+        let ptr = unsafe { MeteredAllocator.realloc(ptr, layout, 256) };
+        assert!(!ptr.is_null());
+        let grown_layout = Layout::from_size_align(256, 8).unwrap();
+        assert_eq!(meter.live(), 256);
+        assert_eq!(meter.peak(), 256);
+
+        // Shrink via realloc: 192 bytes refunded, peak stays at 256.
+        // SAFETY: ptr came from MeteredAllocator with `grown_layout`, new_size > 0.
+        let ptr = unsafe { MeteredAllocator.realloc(ptr, grown_layout, 64) };
+        assert!(!ptr.is_null());
+        let shrunk_layout = Layout::from_size_align(64, 8).unwrap();
+        assert_eq!(meter.live(), 64);
+        assert_eq!(meter.peak(), 256);
+
+        // SAFETY: ptr came from MeteredAllocator with `shrunk_layout`.
+        unsafe { MeteredAllocator.dealloc(ptr, shrunk_layout) };
+        assert_eq!(meter.live(), 0);
+        assert_eq!(meter.peak(), 256);
+    }
+
+    #[test]
+    fn unmetered_reserve_enforces_cap_outside_window() {
+        assert!(reserve(0));
+        assert!(reserve(UNMETERED_LIMIT));
+        assert!(!reserve(UNMETERED_LIMIT + 1));
+    }
+}
