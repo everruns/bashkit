@@ -62,4 +62,24 @@ describe("lazy filesystem", () => {
     const fs = FileSystem.lazy(source([]));
     assert.throws(() => fs.toExternal(), /cannot be exported/);
   });
+  it("rejects over-limit paths before invoking callbacks", async () => {
+    let calls = 0;
+    const bash = new Bash();
+    bash.mount(
+      "/repo",
+      FileSystem.lazy({
+        readDir() {
+          calls++;
+          return [];
+        },
+        readFile() {
+          calls++;
+          return "";
+        },
+      }),
+    );
+    const result = await bash.execute(`cat /repo/${"x".repeat(5000)}`);
+    assert.notEqual(result.exitCode, 0);
+    assert.equal(calls, 0);
+  });
 });

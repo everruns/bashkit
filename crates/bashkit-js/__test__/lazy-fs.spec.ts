@@ -937,3 +937,24 @@ test.serial(
     t.is(after.stdout, "42\n", after.stderr);
   },
 );
+
+test("lazy: over-limit paths fail before invoking callbacks", async (t) => {
+  let calls = 0;
+  const bash = new Bash();
+  bash.mount(
+    "/repo",
+    FileSystem.lazy({
+      readDir: () => {
+        calls++;
+        return [];
+      },
+      readFile: () => {
+        calls++;
+        return "";
+      },
+    }),
+  );
+  const r = await bash.execute(`cat /repo/${"x".repeat(5000)}`);
+  t.not(r.exitCode, 0);
+  t.is(calls, 0);
+});

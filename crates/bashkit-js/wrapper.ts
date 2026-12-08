@@ -783,7 +783,7 @@ const LAZY_ENTRY_OVERHEAD_BYTES = 512;
 /**
  * Adapt {@link LazyFileSystemSource} to the native JSON dispatcher ABI.
  *
- * THREAT[TM-DOS-151]: file sizes, entry counts and a listing's encoded size
+ * THREAT[TM-DOS-159]: file sizes, entry counts and a listing's encoded size
  * are checked before content is escaped, base64 encoded or copied to the
  * native side, because a listing may omit or understate `size`.
  */

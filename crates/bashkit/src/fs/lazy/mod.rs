@@ -263,6 +263,11 @@ impl Cache {
 
     fn insert_file(&mut self, path: PathBuf, bytes: Arc<Vec<u8>>, limits: &FsLimits) {
         let len = bytes.len() as u64;
+        // A readable file need not fit the retained cache. In-flight callers
+        // share its bytes through FlightOutcome instead.
+        if limits.max_file_count == 0 || len > limits.max_total_bytes {
+            return;
+        }
         if let Some(prev) = self.files.insert(path.clone(), bytes) {
             self.file_bytes -= prev.len() as u64;
         } else {
@@ -316,9 +321,15 @@ impl FlightError {
     }
 }
 
-/// Per-path lock holding the error of a failed call. Successes and missing
-/// paths are shared through the cache instead.
-type Flight = tokio::sync::Mutex<Option<FlightError>>;
+/// Keep completed results for callers already waiting, even when the cache
+/// cannot retain a file or another request evicts the result.
+enum FlightOutcome {
+    Directory(Arc<Vec<DirEntry>>),
+    File(Arc<Vec<u8>>),
+    Failed(FlightError),
+}
+
+type Flight = tokio::sync::Mutex<Option<FlightOutcome>>;
 
 /// In-flight request bookkeeping, shared by all `LazyFs` instantiations.
 #[derive(Default)]
@@ -383,8 +394,8 @@ struct InflightEntry<'a> {
 impl InflightEntry<'_> {
     /// Share `error` with current waiters and retire this flight, so requests
     /// that arrive later start a new call.
-    fn fail(&self, outcome: &mut Option<FlightError>, error: &Error) {
-        *outcome = Some(FlightError::new(error));
+    fn fail(&self, outcome: &mut Option<FlightOutcome>, error: &Error) {
+        *outcome = Some(FlightOutcome::Failed(FlightError::new(error)));
         self.inflight.retire(&self.key, &self.lock);
     }
 }
@@ -427,7 +438,9 @@ fn too_large() -> Error {
 /// oldest-first eviction; paths the provider reports missing stay hidden for
 /// the life of the filesystem. There is no invalidation: create a new
 /// `LazyFs` to see changes. Concurrent first accesses to one path share a
-/// single provider call, including its error; later accesses retry.
+/// single provider call, including its error; later accesses retry. Files
+/// larger than the total cache budget are readable without being retained;
+/// a zero file-count budget disables content caching.
 ///
 /// # Deadlines and cancellation
 ///
@@ -598,15 +611,20 @@ impl<P: LazyProvider> LazyFs<P> {
         self.provider.check_fetch()?;
         let entry = self.inflight.entry(Op::ReadDir, dir);
         let mut outcome = entry.lock.lock().await;
+        match outcome.as_ref() {
+            Some(FlightOutcome::Directory(entries)) => return Ok(entries.clone()),
+            Some(FlightOutcome::Failed(error)) => return Err(error.to_error()),
+            _ => {}
+        }
         if let Some(hit) = self.cached_listing(dir) {
             return hit;
         }
-        if let Some(failed) = outcome.as_ref() {
-            return Err(failed.to_error());
+        let result = self.fetch_listing(dir).await;
+        match &result {
+            Ok(entries) => *outcome = Some(FlightOutcome::Directory(entries.clone())),
+            Err(error) => entry.fail(&mut outcome, error),
         }
-        self.fetch_listing(dir)
-            .await
-            .inspect_err(|e| entry.fail(&mut outcome, e))
+        result
     }
 
     async fn fetch_listing(&self, dir: &Path) -> Result<Arc<Vec<DirEntry>>> {
@@ -667,6 +685,12 @@ impl<P: LazyProvider> LazyFs<P> {
         self.provider.check_fetch()?;
         let entry = self.inflight.entry(Op::ReadFile, path);
         let mut outcome = entry.lock.lock().await;
+        // The joined flight's result wins over a later retry's cache entry.
+        match outcome.as_ref() {
+            Some(FlightOutcome::File(bytes)) => return Ok(bytes.clone()),
+            Some(FlightOutcome::Failed(error)) => return Err(error.to_error()),
+            _ => {}
+        }
         {
             let cache = self.cache();
             if let Some(hit) = cache.files.get(path) {
@@ -679,12 +703,12 @@ impl<P: LazyProvider> LazyFs<P> {
                 return Err(too_large());
             }
         }
-        if let Some(failed) = outcome.as_ref() {
-            return Err(failed.to_error());
+        let result = self.fetch_file(path).await;
+        match &result {
+            Ok(bytes) => *outcome = Some(FlightOutcome::File(bytes.clone())),
+            Err(error) => entry.fail(&mut outcome, error),
         }
-        self.fetch_file(path)
-            .await
-            .inspect_err(|e| entry.fail(&mut outcome, e))
+        result
     }
 
     async fn fetch_file(&self, path: &Path) -> Result<Arc<Vec<u8>>> {
@@ -712,27 +736,48 @@ impl<P: LazyProvider> LazyFs<P> {
         Ok(bytes)
     }
 
-    /// Listing of `dir` (normalized) without known-missing entries and with
-    /// sizes learned by fetching.
-    async fn visible_entries(&self, dir: &Path) -> Result<Vec<DirEntry>> {
+    /// Validate before recursive parent lookup, including paths a listing
+    /// never declared. Normalization may introduce separators on Windows.
+    fn checked_path(&self, path: &Path) -> Result<PathBuf> {
+        let validate = |path: &Path| {
+            self.limits
+                .validate_path(path)
+                .map_err(|e| Error::from(IoError::new(ErrorKind::InvalidInput, e.to_string())))
+        };
+        validate(path)?;
+        let path = normalize_path(path);
+        validate(&path)?;
+        Ok(path)
+    }
+
+    /// Admit each visible entry before copying its name and metadata.
+    async fn visible_entries(
+        &self,
+        dir: &Path,
+        max_entries: usize,
+        charge: ReadCharge<'_>,
+    ) -> Result<Vec<DirEntry>> {
         let listing = self.list(dir).await?;
         let cache = self.cache();
-        Ok(listing
-            .iter()
-            .filter_map(|e| {
-                let path = vfs_join(dir, &e.name);
-                if cache.is_missing(&path) {
-                    return None;
-                }
-                let mut e = e.clone();
-                if e.metadata.file_type.is_file()
-                    && let Some(len) = cache.known_size(&path)
-                {
-                    e.metadata.size = len;
-                }
-                Some(e)
-            })
-            .collect())
+        let mut entries = Vec::new();
+        for entry in listing.iter() {
+            let path = vfs_join(dir, &entry.name);
+            if cache.is_missing(&path) {
+                continue;
+            }
+            if entries.len() == max_entries {
+                return Err(fs_errors::directory_entry_limit());
+            }
+            charge_dir_entry(charge, entry.name.len())?;
+            let mut entry = entry.clone();
+            if entry.metadata.file_type.is_file()
+                && let Some(len) = cache.known_size(&path)
+            {
+                entry.metadata.size = len;
+            }
+            entries.push(entry);
+        }
+        Ok(entries)
     }
 }
 
@@ -745,7 +790,7 @@ impl<P: LazyProvider + 'static> FsBackend for LazyFs<P> {
     /// The provider's own copy is bounded by `max_file_size`; `charge` covers
     /// the copy returned to the caller.
     async fn read_bounded(&self, path: &Path, charge: ReadCharge<'_>) -> Result<Vec<u8>> {
-        let content = self.load(&normalize_path(path)).await?;
+        let content = self.load(&self.checked_path(path)?).await?;
         charge_read(charge, content.len())?;
         Ok(content.as_ref().clone())
     }
@@ -767,31 +812,26 @@ impl<P: LazyProvider + 'static> FsBackend for LazyFs<P> {
     }
 
     async fn stat(&self, path: &Path) -> Result<Metadata> {
-        self.stat_inner(&normalize_path(path)).await
+        self.stat_inner(&self.checked_path(path)?).await
     }
 
     async fn read_dir(&self, path: &Path) -> Result<Vec<DirEntry>> {
-        self.visible_entries(&normalize_path(path)).await
+        self.visible_entries(&self.checked_path(path)?, usize::MAX, None)
+            .await
     }
 
     async fn read_dir_limited(&self, path: &Path, max_entries: usize) -> Result<Vec<DirEntry>> {
-        let entries = self.visible_entries(&normalize_path(path)).await?;
-        if entries.len() > max_entries {
-            return Err(fs_errors::directory_entry_limit());
-        }
-        Ok(entries)
+        self.visible_entries(&self.checked_path(path)?, max_entries, None)
+            .await
     }
 
     async fn read_dir_bounded(&self, path: &Path, charge: ReadCharge<'_>) -> Result<Vec<DirEntry>> {
-        let entries = self.visible_entries(&normalize_path(path)).await?;
-        for entry in &entries {
-            charge_dir_entry(charge, entry.name.len())?;
-        }
-        Ok(entries)
+        self.visible_entries(&self.checked_path(path)?, usize::MAX, charge)
+            .await
     }
 
     async fn exists(&self, path: &Path) -> Result<bool> {
-        match self.stat_inner(&normalize_path(path)).await {
+        match self.stat_inner(&self.checked_path(path)?).await {
             Ok(_) => Ok(true),
             Err(Error::Io(e))
                 if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) =>

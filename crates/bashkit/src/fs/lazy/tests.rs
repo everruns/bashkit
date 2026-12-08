@@ -554,3 +554,87 @@ fn cache_evicts_oldest_file_over_byte_budget() {
     assert!(cache.files.contains_key(Path::new("/b")));
     assert_eq!(cache.file_bytes, 6);
 }
+
+#[tokio::test]
+async fn file_cache_respects_budgets_smaller_than_one_file() {
+    for limits in [
+        FsLimits::new().max_total_bytes(2),
+        FsLimits::new().max_file_count(0),
+    ] {
+        let fs = LazyFs::with_limits(Tree::new(), limits.clone());
+        assert_eq!(fs.read(Path::new("/README")).await.unwrap(), b"hello\n");
+        let cache = fs.cache();
+        assert!(cache.file_bytes <= limits.max_total_bytes);
+        assert!(cache.files.len() as u64 <= limits.max_file_count);
+    }
+}
+
+#[tokio::test]
+async fn uncached_concurrent_reads_still_share_one_provider_call() {
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let tree = Arc::new(Tree::new().gated(gate.clone()));
+    let fs = LazyFs::with_limits(tree.clone(), FsLimits::new().max_file_count(0));
+    let read = || fs.read(Path::new("/README"));
+    let release = async {
+        while tree.count(&format!("readFile /README {LIMIT}")) == 0 {
+            gate.notify_waiters();
+            tokio::task::yield_now().await;
+        }
+        // Wait until both reads have joined the file flight, rather than
+        // only sharing the parent directory request.
+        while !fs
+            .inflight
+            .map()
+            .get(&(Op::ReadFile, PathBuf::from("/README")))
+            .is_some_and(|flight| Arc::strong_count(flight) >= 3)
+        {
+            tokio::task::yield_now().await;
+        }
+        gate.notify_waiters();
+    };
+    let (a, b, ()) = crate::time_compat::timeout(Duration::from_secs(5), async {
+        tokio::join!(read(), read(), release)
+    })
+    .await
+    .expect("shared read must finish");
+    assert_eq!(a.unwrap(), b"hello\n");
+    assert_eq!(b.unwrap(), b"hello\n");
+    assert!(fs.cache().files.is_empty());
+    assert_eq!(tree.count(&format!("readFile /README {LIMIT}")), 1);
+}
+
+#[tokio::test]
+async fn over_limit_paths_are_rejected_before_provider_lookup() {
+    let (fs, tree) = lazy(Tree::new());
+    for path in [
+        format!("/{}", "d/".repeat(200)),
+        format!("/{}", "x".repeat(5000)),
+    ] {
+        let path = Path::new(&path);
+        assert_eq!(kind(fs.stat(path).await), ErrorKind::InvalidInput);
+        assert_eq!(kind(fs.read(path).await), ErrorKind::InvalidInput);
+        assert_eq!(kind(fs.read_dir(path).await), ErrorKind::InvalidInput);
+        assert_eq!(kind(fs.exists(path).await), ErrorKind::InvalidInput);
+    }
+    assert!(tree.calls().is_empty());
+}
+
+#[tokio::test]
+async fn queued_waiters_keep_their_failure_when_a_retry_populates_the_cache() {
+    let (fs, _) = lazy(Tree::new());
+    fs.read_dir(Path::new("/")).await.unwrap();
+    let path = Path::new("/README");
+    let entry = fs.inflight.entry(Op::ReadFile, path);
+    let mut outcome = entry.lock.lock().await;
+    let waiting = fs.read(path);
+    tokio::pin!(waiting);
+    assert!(futures_util::poll!(&mut waiting).is_pending());
+    entry.fail(&mut outcome, &IoError::other("first call failed").into());
+    // A later request has its own flight and may finish before the original
+    // waiter is scheduled. It must not replace that waiter's failure.
+    fs.cache()
+        .insert_file(path.into(), Arc::new(b"retry".to_vec()), &fs.limits);
+    drop(outcome);
+    assert!(message(waiting.await).contains("first call failed"));
+    assert_eq!(fs.read(path).await.unwrap(), b"retry");
+}
