@@ -1536,4 +1536,62 @@ mod tests {
             ErrorKind::InvalidData
         );
     }
+
+    #[test]
+    fn owned_buffers_and_dir_entries_roundtrip_without_runtime() {
+        // Pure ABI buffer allocation, readback, and release — no Tokio epoll
+        // runtime, so nightly Miri checks every Box::into_raw / Box::from_raw
+        // and slice pointer provenance invariant directly.
+        let empty = bytes_from_vec(Vec::new());
+        assert_eq!(owned_bytes_to_vec(empty).unwrap(), Vec::<u8>::new());
+        unsafe {
+            free_owned_bytes(empty);
+            free_owned_bytes(BashkitFsAbiOwnedBytes::default());
+        }
+
+        let filled = bytes_from_vec(b"bashkit-abi".to_vec());
+        assert_eq!(owned_bytes_to_vec(filled).unwrap(), b"bashkit-abi");
+        unsafe {
+            free_owned_bytes(filled);
+        }
+
+        let now = UNIX_EPOCH + Duration::new(1_700_000_000, 123_456_789);
+        let entries = vec![
+            DirEntry {
+                name: "alpha.txt".to_string(),
+                metadata: Metadata {
+                    file_type: FileType::File,
+                    size: 42,
+                    mode: 0o644,
+                    uid: 0,
+                    gid: 0,
+                    modified: now,
+                    created: now,
+                },
+            },
+            DirEntry {
+                name: "sub".to_string(),
+                metadata: Metadata {
+                    file_type: FileType::Directory,
+                    size: 0,
+                    mode: 0o755,
+                    uid: 0,
+                    gid: 0,
+                    modified: now,
+                    created: now,
+                },
+            },
+        ];
+        let owned = dir_entries_from_vec(entries.clone()).unwrap();
+        let decoded = owned_dir_entries_to_vec(owned).unwrap();
+        assert_eq!(decoded.len(), 2);
+        assert_eq!(decoded[0].name, "alpha.txt");
+        assert_eq!(decoded[0].metadata.size, 42);
+        assert_eq!(decoded[1].name, "sub");
+        assert_eq!(decoded[1].metadata.file_type, FileType::Directory);
+        unsafe {
+            free_owned_dir_entries(owned);
+            free_owned_dir_entries(BashkitFsAbiOwnedDirEntries::default());
+        }
+    }
 }

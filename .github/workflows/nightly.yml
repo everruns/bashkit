@@ -73,6 +73,23 @@ jobs:
         env:
           MIRIFLAGS: -Zmiri-disable-isolation
 
+      - name: Miri vm_meter allocator and window lifetimes
+        run: |
+          cargo +nightly-2026-10-30 miri test -p bashkit --no-default-features --features typescript --lib -- \
+            --test-threads=1 vm_meter::tests::
+        env:
+          MIRIFLAGS: -Zmiri-disable-isolation
+
+      - name: Miri interop filesystem ABI pointer and buffer safety
+        run: |
+          cargo +nightly-2026-10-30 miri test -p bashkit --no-default-features --features interop --lib -- \
+            --test-threads=1 rejects_unknown_abi_version \
+            export_callbacks_reject_null_instance \
+            rejects_oversized_slice_lengths_and_misaligned_pointers \
+            owned_buffers_and_dir_entries_roundtrip_without_runtime
+        env:
+          MIRIFLAGS: -Zmiri-disable-isolation
+
   # CI audits lockfiles on push and PR only, so main goes unscanned for as long
   # as nobody pushes — and an advisory is published against code that has not
   # changed. This job re-runs the same scan daily against a fresh copy of the
