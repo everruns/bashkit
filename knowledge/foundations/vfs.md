@@ -609,7 +609,11 @@ neither cached nor shared; cancellation stays cooperative.
 per-path lock, so a binding can refuse calls that would deadlock while cached
 content stays readable. `LazyFs` implements the bounded listing and read
 methods, and it does not implement `SearchCapable`, so `grep -r` and `rg`
-walk the tree.
+walk the tree. Input paths are validated before parent resolution; directory
+entry limits and memory charges apply before copying visible entries. The
+content cache never retains a file larger than its total byte budget, and a
+zero file-count budget disables content caching. Such files remain readable;
+concurrent waiters share their completed bytes independently of cache retention.
 
 The Node binding, `FileSystem.lazy({ readDir, readFile })`, implements
 `LazyProvider` over a JSON dispatcher in the TS wrapper, which checks sizes,
