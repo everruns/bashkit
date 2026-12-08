@@ -292,8 +292,8 @@ The more aggressive `opt-level = "z"` was rejected because representative
 arithmetic slowed about 50%, despite a larger download saving.
 
 The opt-in execution-plan build keeps the same optimization passes and has a
-compiler budget profile selected from its build metadata: 3.14 MB gzip and
-2.23 MB Brotli after combining mixed plans with compound-output metering. The
+compiler budget profile selected from its build metadata: 3.15 MB gzip and
+2.235 MB Brotli after combining mixed plans with compound-output metering. The
 measured compiler bundle is 3,130,093 bytes gzip and 2,221,467 bytes Brotli.
 Normal packages retain the 3.12 MB gzip / 2.22 MB Brotli caps; both profiles
 keep the 8 MB raw cap and all runtime resource limits.
