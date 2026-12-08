@@ -343,7 +343,7 @@ Scripts may attempt to leak sensitive information.
 
 | Threat | Attack Example | Mitigation | Status |
 |--------|---------------|------------|--------|
-| Fork-PR secret exfil (TM-INF-026) | Fork PR edits `examples/*.rs` or `build.rs` to read `$DOPPLER_TOKEN` / `$ANTHROPIC_API_KEY` from the runner env and exfiltrate; first-time-contributor approval gate runs the workflow from PR head, and `DOPPLER_TOKEN` is the master key to every other secret in the Doppler config | Trusted-run gates exclude PR execution from secret-backed examples. Dedicated fetch steps in `.github/workflows/{ci,js,publish-js}.yml` request one API key, mask it, and exit before build/example execution. Execution steps receive only that scoped key; Docker inherits it by name, without a secret value in argv. Neither the execution shell nor a live Doppler parent retains the broad service token. This protects process environments on a trusted runner; it does not sandbox dependencies persisting across steps. Workflow-script regression tests check child/parent environments. CI has contents-read permission only and does not persist checkout credentials anywhere they could reach untrusted code (TM-INF-034); release examples install the reviewed lockfile without lifecycle scripts before linking the built artifact | **FIXED** |
+| Fork-PR secret exfil (TM-INF-026) | Fork PR edits `examples/*.rs` or `build.rs` to read API keys or publish tokens from the runner env and exfiltrate; first-time-contributor approval runs the workflow from PR head | Trusted-run gates (`github.event_name == 'push'` / release tags) exclude PR execution from secret-backed examples. `.github/workflows/{ci,js,publish-js}.yml` pass only a single capped `OPENROUTER_API_KEY` secret to the step env of optional LLM example runs (Docker inherits by name, never argv), and release-only secrets (such as `homebrew-tap`) live in tag-restricted GitHub Environments. `scripts/tests/test_maintenance_security.py` and `scripts/tests/test_ci_supply_chain.py` enforce these boundaries. CI has contents-read permission only and does not persist checkout credentials anywhere they could reach untrusted code (TM-INF-034); release examples install the reviewed lockfile without lifecycle scripts before linking the built artifact | **FIXED** |
 
 **Additional information-disclosure hardening:**
 
@@ -781,6 +781,29 @@ Monty runs directly in the host process. Resource limits (memory, time,
 recursion) are enforced by Monty's own runtime. All VFS operations are
 bridged through the host process, Python code never touches the real filesystem.
 
+### CPython WebAssembly Security (TM-PY-CPY-*)
+
+The `cpython` feature runs real CPython 3.14 as a `wasm32-wasip1` guest on
+Wasmtime's Pulley interpreter (or optional `cpython-native` Cranelift build).
+CPython itself is treated as untrusted: guest crashes, memory growth, and
+crafted inputs stay contained within the per-call WASI instance.
+
+| Threat | Attack Example | Mitigation | Status |
+|--------|---------------|------------|--------|
+| Host filesystem access (TM-PY-CPY-001) | Absolute paths, `..`, `/proc`, or symlinks targeting host files | Only the VFS is reachable; paths clamp at `/`; symlinks resolve inside the VFS only and `lstat` reports links | MITIGATED |
+| Stdlib tampering or shadowing (TM-PY-CPY-002) | Modifying stdlib files or shadowing modules next to the zip | Stdlib zip is a read-only host overlay; tenant files next to it are not on `sys.path`; preloaded modules come from the snapshot | MITIGATED |
+| Network, process, thread, or native-code escape (TM-PY-CPY-003) | Raw sockets, subprocess, threads, `ctypes`, or dynamic loading | No socket/process/thread/`ctypes` imports; sockets return `ENOTSUP`; HTTP flows only through `bashkit.http_request` → `HttpClient` (allowlist, SSRF precheck, hooks, signing, response cap) and fails closed when no network is configured | MITIGATED |
+| CPU exhaustion (TM-PY-CPY-004) | Busy loops, swallowed exceptions, or long sleeps | Fuel-driven async yields check the call deadline and request `ExecutionBudget` on every poll; sleeps never pass the deadline | MITIGATED |
+| Memory exhaustion (TM-PY-CPY-005) | Guest heap growth or large host-side file buffers | Store limiter caps linear memory (`MemoryError`); open-file buffers share the budget; writes check growth before copying; VFS limits apply | MITIGATED |
+| Output and descriptor floods (TM-PY-CPY-006) | Unbounded stdout/stderr writes or opening thousands of files | `max_output` cap enforced during direct copies with truncation marker; 1024 fds per call | MITIGATED |
+| Guest crash takes down host (TM-PY-CPY-007) | C abort, deep recursion, or parser bomb | Traps end only that call (exit 1, Display-only message); instance discarded; shell continues | MITIGATED |
+| State leak across calls or tenants (TM-PY-CPY-008) | Global variables, env vars, or PRNG state persisting between calls | Fresh instance per call from a copy-on-write snapshot; per-`Bash` VFS; only exported variables reach `os.environ`; `random` re-seeded per call | MITIGATED |
+| Internal shapes leak via errors (TM-PY-CPY-009) | Trap or host errors exposing Rust Debug shapes or driver frames | Trap and host errors formatted via `Display`, capped at 512 bytes; driver frames stripped from tracebacks (TM-INF-022) | MITIGATED |
+| Predictable `hash()` within a call (TM-PY-CPY-010) | Hash-collision DoS against a single call's dicts | Hash flooding is bounded by the call's CPU and memory limits and affects only that call | ACCEPTED |
+| Native JIT/AOT codegen bug (TM-PY-CPY-011) | Code-generation bug in opt-in `cpython-native` breaks wasm isolation | Opt-in only (default Pulley executes no generated machine code); Cranelift AOT output uses explicit bounds checks and W^X code memory; security and fuzz-derived suites run on both builds | MITIGATED |
+| HTTP bridge abuse (TM-PY-CPY-012) | Request smuggling/retargeting (CRLF, `Host`, odd methods), reading injected credentials, request floods, hanging calls | Host validates method, URL/header caps, token names, and CR/LF/NUL before dispatch and drops host-owned headers; credentials are injected host-side only; `max_http_requests` checked before decoding; timeouts capped by call deadline; errors Display-only (<= 512 bytes) | MITIGATED |
+| Vulnerable Wasmtime/Cranelift runtime (TM-PY-CPY-013) | Crafted guest exploits a Wasmtime/Cranelift CVE to corrupt or panic the host | Patched Wasmtime line pinned for both snapshot compilation and execution; enforced by dependency advisory gates and `cpython_security_tests` | MITIGATED |
+
 ### SQLite Security (TM-SQL-*)
 
 The `sqlite`/`sqlite3` builtins embed Turso's pure-Rust SQLite-compatible engine.
@@ -812,7 +835,7 @@ Both paths are tested so SQL cannot intentionally read host files.
 | Unbounded work inside one engine step (TM-SQL-014) | `WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM r) SELECT count(*) FROM r` | VM progress handler charges the execution budget every 1024 instructions and interrupts on deadline/budget breach | MITIGATED |
 
 Black-box coverage drives `Bash::exec` through
-`tests/sqlite_integration_tests.rs` and `tests/sqlite_security_tests.rs`.
+`tests/integration/sqlite_integration_tests.rs` and `tests/integration/sqlite_security_tests.rs`.
 White-box coverage in `builtins/sqlite/tests.rs` exercises parser, policy,
 formatter, sanitizer, backend, and dot-command internals directly.
 Exploratory probing found and fixed two policy/limit gaps: quoted
@@ -933,7 +956,7 @@ serialization API both handle key material and integrity tags. The optional
 | Threat | Attack Example | Mitigation | Status |
 |--------|---------------|------------|--------|
 | Private key recovery (TM-CRY-001) | Heap/core-dump inspection of the Ed25519 seed | `BotAuthConfig` zeroizes the seed in `Drop`; debug output redacts key material | MITIGATED |
-| RSA timing sidechannel (TM-CRY-002) | A peer times RSA private-key operations during SSH public-key auth to recover the key (Marvin Attack, RUSTSEC-2023-0071) | No upstream fix exists, every published `rsa` version is affected. The crate is reachable only through the opt-in `ssh` feature (via `russh`/`ssh-key`); prefer Ed25519 keys, which do not use the affected path | ACCEPTED |
+| RSA timing sidechannel (TM-CRY-002) | A peer times RSA private-key operations during SSH public-key auth to recover the key (Marvin Attack, RUSTSEC-2023-0071) | `Cargo.lock` resolves `rsa` 0.10.0 (constant-time `crypto-bigint` arithmetic and PKCS#1 v1.5 implicit rejection; `RUSTSEC-2023-0071` patched in `>= 0.10.0`). Reachable only through the opt-in `ssh` feature; Ed25519 keys avoid RSA altogether | MITIGATED |
 | Snapshot forgery (TM-SNAP-001) | Forge a valid digest using the public `BKSNAP01` tag | Keyed HMAC API (`to_bytes_keyed`/`from_bytes_keyed`) for tamper-evident snapshots | MITIGATED |
 | Object store poisoning (TM-SNAP-002) | Substitute a different blob under a referenced object ID in the host's store | Every object is verified against its content hash on load; the graph is a Merkle tree, so a keyed commit authenticates everything it reaches | MITIGATED |
 | Hash agility (TM-SNAP-003) | A snapshot claims a hash algorithm the reader does not implement | Algorithm ID in the container header, rejected when unknown | MITIGATED |
@@ -1000,12 +1023,12 @@ builtin silently fails.
 
 | Threat | Attack Example | Mitigation | Status |
 |--------|---------------|------------|--------|
-| Zero-width in filenames (TM-UNI-003) | Invisible chars create confusable names | Path validation (planned) | MITIGATED |
+| Zero-width in filenames (TM-UNI-003) | Invisible chars create confusable names | `find_unsafe_path_char()` rejects U+200B–U+200D, U+2060, U+FEFF, U+180E | MITIGATED |
 | Zero-width in variables (TM-UNI-004) | `\u{200B}PATH=malicious` | Matches Bash behavior | ACCEPTED |
 | Zero-width in scripts (TM-UNI-005) | `echo "pass\u{200B}word"` | Correct pass-through | ACCEPTED |
-| Tag char hiding (TM-UNI-011) | U+E0001-U+E007F in filenames | Path validation (planned) | MITIGATED |
-| Annotation hiding (TM-UNI-012) | U+FFF9-U+FFFB in filenames | Not detected | MITIGATED |
-| Deprecated format chars (TM-UNI-013) | U+206A-U+206F in filenames | Not detected | MITIGATED |
+| Tag char hiding (TM-UNI-011) | U+E0001-U+E007F in filenames | `find_unsafe_path_char()` rejects U+E0000–U+E007F | MITIGATED |
+| Annotation hiding (TM-UNI-012) | U+FFF9-U+FFFB in filenames | `find_unsafe_path_char()` rejects U+FFF9–U+FFFB | MITIGATED |
+| Deprecated format chars (TM-UNI-013) | U+206A-U+206F in filenames | `find_unsafe_path_char()` rejects U+206A–U+206F | MITIGATED |
 
 **Homoglyphs, Normalization, and Bidi:**
 
@@ -1041,11 +1064,14 @@ Filenames are validated by `find_unsafe_path_char()` which rejects:
 - ASCII control characters (U+0000-U+001F, U+007F)
 - C1 control characters (U+0080-U+009F)
 - Bidi override characters (U+202A-U+202E, U+2066-U+2069)
+- Zero-width characters (U+200B-U+200D, U+2060, U+FEFF, U+180E)
+- Deprecated format characters (U+206A-U+206F)
+- Interlinear annotation markers (U+FFF9-U+FFFB)
+- Tag block characters (U+E0000-U+E007F)
 
 Normal Unicode (accented, CJK, emoji) is allowed in filenames and script content.
 
 **Caller Responsibility:**
-- Strip zero-width/invisible characters from filenames before displaying to users
 - Apply confusable-character detection (UTS #39) if showing filenames to humans
 - Strip bidi overrides from script source before displaying to code reviewers
 - Be aware that expr/printf/cut/tr may fail on non-ASCII input until fixes land
@@ -1056,15 +1082,15 @@ Normal Unicode (accented, CJK, emoji) is allowed in filenames and script content
 Bashkit includes comprehensive security tests:
 
 - **Threat model tests** validate documented mitigations. [Threat model tests][threat_tests]
-- **Unicode tests** cover `TM-UNI-*` threats in `unicode_security_tests.rs`.
+- **Unicode tests** cover `TM-UNI-*` threats in `tests/integration/unicode_security_tests.rs`.
 - **Nesting depth tests** cover valid inputs, excessive depth, and limit configuration.
 - **Fail-point tests** check recovery from injected errors. [Fail-point tests][failpoint_tests]
 - **Network security tests** exercise allowlists, timeouts, and response limits. [Network tests][network_tests]
-- **Builtin error tests** check diagnostics in `builtin_error_security_tests.rs`.
-- **Logging tests** check redaction in `logging_security_tests.rs`.
-- **Git Security**: `tests/git_security_tests.rs` + `tests/git_remote_security_tests.rs`
-- **Audit PoC Tests**: `tests/security_audit_pocs.rs` - 2026-03 deep audit findings
-- **Fuzz Testing**: [`fuzz/`][fuzz] - Parser and lexer fuzzing
+- **Builtin error tests** check diagnostics in `tests/integration/builtin_error_security_tests.rs`.
+- **Logging tests** check redaction in `tests/logging_security_tests.rs`.
+- **Git Security**: `tests/integration/git_security_tests.rs` + `tests/integration/git_remote_security_tests.rs`
+- **Audit PoC Tests**: `tests/integration/security_audit_pocs.rs` - 2026-03 deep audit findings
+- **Fuzz Testing**: [`fuzz/`][fuzz] - 26 cargo-fuzz targets across parser, lexer, builtins, runtimes, and snapshots
 
 ## Reporting Security Issues
 
@@ -1089,6 +1115,7 @@ All threats use stable IDs in the format `TM-<CATEGORY>-<NUMBER>`:
 | TM-GIT | Git Security |
 | TM-SSH | SSH Security |
 | TM-PY | Python/Monty Security |
+| TM-PY-CPY | CPython WebAssembly Security |
 | TM-SQL | SQLite Security |
 | TM-TS | TypeScript/ZapCode Security |
 | TM-CRY | Cryptography / Request Signing |
@@ -1104,9 +1131,9 @@ Full threat analysis: [`knowledge/security/threat-model.md`][spec]
 [system]: https://docs.rs/bashkit/latest/bashkit/struct.BashBuilder.html#method.username
 [allowlist]: https://docs.rs/bashkit/latest/bashkit/struct.NetworkAllowlist.html
 [client]: https://docs.rs/bashkit/latest/bashkit/struct.HttpClient.html
-[threat_tests]: https://github.com/everruns/bashkit/blob/main/crates/bashkit/tests/threat_model_tests.rs
+[threat_tests]: https://github.com/everruns/bashkit/blob/main/crates/bashkit/tests/integration/threat_model_tests.rs
 [failpoint_tests]: https://github.com/everruns/bashkit/blob/main/crates/bashkit/tests/security_failpoint_tests.rs
-[network_tests]: https://github.com/everruns/bashkit/blob/main/crates/bashkit/tests/network_security_tests.rs
+[network_tests]: https://github.com/everruns/bashkit/blob/main/crates/bashkit/tests/integration/network_security_tests.rs
 [fuzz]: https://github.com/everruns/bashkit/tree/main/crates/bashkit/fuzz
 [spec]: https://github.com/everruns/bashkit/blob/main/knowledge/security/threat-model.md
 [parser]: https://github.com/everruns/bashkit/blob/main/crates/bashkit/src/parser/mod.rs

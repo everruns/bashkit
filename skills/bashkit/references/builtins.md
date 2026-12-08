@@ -26,7 +26,7 @@ If the user needs exact Bash parity, check the compatibility docs before answeri
 
 ## Builtin Categories
 
-The project tracks 164 built-in commands (generated knowledge/status/builtins.json). Important groups:
+The project tracks 230 built-in commands (generated knowledge/status/builtins.json), plus optional `markkit`, `fetchkit`, and `vi` under their Cargo features. Important groups:
 
 - Core: `echo`, `printf`, `cat`, `nl`, `read`, `mapfile`, `readarray`
 - Navigation: `cd`, `pwd`, `ls`, `tree`, `find`, `pushd`, `popd`, `dirs`
@@ -39,7 +39,7 @@ The project tracks 164 built-in commands (generated knowledge/status/builtins.js
 - Data formats: `csv`, `json`, `yaml`, `tomlq`, `template`, `envsubst`
 - Network: `curl`, `wget`, `http`
 - DevOps: `assert`, `dotenv`, `glob`, `log`, `retry`, `semver`, `verify`, `parallel`, `patch`
-- Experimental/features: `git`, `ssh`, `scp`, `sftp`, `python`, `python3`, `ts`, `typescript`, `node`, `deno`, `bun`, `sqlite`, `sqlite3`
+- Experimental/features: `git`, `ssh`, `scp`, `sftp`, `python`, `python3`, `ts`, `typescript`, `node`, `deno`, `bun`, `sqlite`, `sqlite3`, `markkit`, `fetchkit`, `vi`
 
 ## Security-Gated Features
 

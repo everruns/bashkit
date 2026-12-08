@@ -63,16 +63,18 @@ for detailed compliance status.
 | Redirections | Full compliance |
 | Compound Commands | Full compliance |
 
-**Security Exclusions**: `exec` is intentionally not implemented
-for sandbox security reasons. See the compliance spec for details.
+**Security Exclusions**: `exec` supports persistent shell file-descriptor
+redirections (`exec 3>file`, `exec >&2`) but intentionally refuses process
+replacement (`exec cmd`) for sandbox security reasons (`L-PROC-001`). See the
+compliance spec for details.
 
 ## Quick Status
 
 | Group | Count |
 |-------|-------|
-| Always-on builtins | 142 |
-| Feature-gated builtins (`jq`, `git`, `ssh`/`scp`/`sftp`, `python`/`python3`, `sqlite`/`sqlite3`, `ts`/`typescript`/`node`/`deno`/`bun`) | 14 |
-| **Total** | **156** |
+| Always-on builtins | 215 |
+| Feature-gated builtins in the canonical inventory (`jq`/`yq`, `git`, `ssh`/`scp`/`sftp`, `python`/`python3`, `sqlite`/`sqlite3`, `ts`/`typescript`/`node`/`deno`/`bun`) | 15 |
+| **Total** (plus optional `markkit`, `fetchkit`, and `vi` under their Cargo features) | **230** |
 
 ---
 

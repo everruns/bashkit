@@ -80,9 +80,9 @@ and a checkpoint hook. They are published with each release before `bashkit`.
 Upgrade by re-copying upstream source and re-applying the `bashkit fork:`
 edits. See [Python Builtin](../runtimes/python-builtin.md#monty-15-embedding-forks-per-vm-metering-checkpoint-hook).
 
-Monty 1.6.0 and monty-types 1.6.0 require Rust 1.98. Keep the 1.5.0
+Monty 1.6.0–1.7.0 and `monty-types` 1.6.0–1.7.0 require Rust 1.98. Keep the 1.5.0
 fork base while Bashkit supports Rust 1.96. The upstream checker still
-reports new releases and advisories. The November 18 maintenance check
+reports new releases and advisories. The 2026-12-08 maintenance check
 found no open advisories for the 1.5.0 base.
 
 `scripts/check_monty_fork.py` (CI lint job, `just check-monty-fork`) diffs both
@@ -207,14 +207,13 @@ release still required `heapless ^0.7`. Turning the default features off drops
 the unsound code out of the build instead of suppressing its advisories, and
 costs nothing here because only `alloc`-level postcard APIs are used.
 
-`getrandom`, `jiter` and `postcard` are marked today. Taking a shared bump therefore
+`fancy-regex`, `getrandom`, `jiter`, `postcard` (in `bashkit-monty`) and `nix`
+(in `bashkit-monty-types`) are marked today. Taking a shared bump therefore
 means moving the fork line too, marking it, and re-applying whatever source
-adaptation the new major needs. `fancy-regex` was marked until the 1.5.0
-re-sync: upstream Monty moved to 0.20 itself, so the fork no longer leads it
-and the marker had to go -- a marker on a dependency that matches upstream is
-itself an error. Upstream also replaced the `Captures` plumbing in
-`re_match.rs`/`re_pattern.rs` with span buffers, which retired the marked
-`Captures<'_, str>` adaptation those two files carried. Because the `re` module is reachable from untrusted
+adaptation the new major needs. `fancy-regex` was unmarked briefly at the 1.5.0
+re-sync when upstream Monty reached 0.20 (retiring the old `Captures<'_, str>`
+adaptation in `re_match.rs`/`re_pattern.rs`, which upstream replaced with span
+buffers), then marked again at 0.21 to stay aligned with the workspace. Because the `re` module is reachable from untrusted
 Python, a major there can move Python-visible behavior:
 `python_integration_tests::regex_semantics` pins the cases 0.20 changed
 (`\xHH` above 0x7F matching the codepoint, word-boundary alternation) against

@@ -100,6 +100,9 @@ startup cost: registration is a map insert, nothing is loaded until a call.
 - Upstream versions: markkit >= 0.3, fetchkit >= 0.7 (the `CliHost` releases).
   fetchkit must depend on the same markkit minor as bashkit, or bashkit links
   two markkit copies.
+- Email (`.eml`) conversion is not built in: markkit's `email` feature pulls
+  `mail-parser ^1.0`, which requires Rust 1.98 (above Bashkit's Rust 1.96
+  consumer floor; see [Dependencies](../operations/dependencies.md)).
 - Supply chain: the 85 crates these trees add (PDF/DOCX/zip/image parsers,
   html5ever, fetchkit's own deps) entered `supply-chain/config.toml` as
   `safe-to-deploy` exemptions, not audits, when the features landed. They are
@@ -113,7 +116,7 @@ startup cost: registration is a map insert, nothing is loaded until a call.
   errors, VFS + stdin, allowlist and redirect enforcement, refused flags, limit
   clamping, tenant isolation.
 - `no_leak_*` in `builtins/markkit.rs` and `builtins/fetchkit.rs` (TM-INF-022).
-- `examples/markkit_fetchkit.rs`: self-checking smoke (VFS, stdin, URL with
+- `crates/bashkit/examples/markkit_fetchkit.rs`: self-checking smoke (VFS, stdin, URL with
   redirect, JSON + jq, allowlist denial, refused flag) over an in-process
   `HttpTransport`; run in the CI Examples job. `LIVE_URL=<url>` adds a real
   fetch (checked by hand on 2026-11-01 against example.com, docs.rs and a W3C

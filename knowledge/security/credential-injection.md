@@ -134,7 +134,7 @@ Properties:
 | `crates/bashkit/src/credential.rs` | `Credential`, `CredentialPolicy`, `CredentialRule` |
 | `crates/bashkit/src/lib.rs` | `BashBuilder::credential()`, `BashBuilder::credential_placeholder()`, public exports |
 | `crates/bashkit/docs/credential-injection.md` | Rustdoc guide |
-| `crates/bashkit/tests/credential_injection_tests.rs` | Integration tests |
+| `crates/bashkit/tests/integration/credential_injection_tests.rs` | Integration tests |
 
 ## Industry References
 

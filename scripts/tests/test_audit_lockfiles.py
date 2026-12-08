@@ -129,8 +129,11 @@ class AuditLockfilesTests(unittest.TestCase):
         # suppression that reached only the first project audited would leave
         # the others red for an advisory already accepted.
         _, calls = self.run_script(ALL_LOCKS)
+        cargo_suppressions = suppressions('IGNORED_ADVISORIES')
+        self.assertTrue(cargo_suppressions)
         for call in self.by_label(calls, 'cargo'):
-            self.assertIn('--ignore RUSTSEC-2023-0071', call)
+            for advisory in cargo_suppressions:
+                self.assertIn(f'--ignore {advisory}', call)
         for call in self.by_label(calls, 'npm'):
             for advisory in suppressions('IGNORED_NPM_ADVISORIES'):
                 self.assertIn(f'--ignore {advisory}', call)

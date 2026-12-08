@@ -9,7 +9,7 @@ the next `execute()` call.
 This page covers the Node bindings (`@everruns/bashkit`). The Rust core
 exposes the same capability via `BashBuilder::builtin_registry`; see the
 [bashkit rustdoc guide](https://docs.rs/bashkit/latest/bashkit/custom_builtins_guide/)
-for the Rust API and `crates/bashkit/tests/builtin_registry_tests.rs` for
+for the Rust API and `crates/bashkit/tests/integration/builtin_registry_tests.rs` for
 worked examples.
 
 For live byte handlers with awaited writes, explicit capture and async sinks,
