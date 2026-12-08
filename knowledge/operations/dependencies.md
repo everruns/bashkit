@@ -294,6 +294,37 @@ no runtime surface by itself.
 
 Remove it when `branches` compiles on nightly without `std`.
 
+## rustls keeps the *ring* provider past its deprecation
+
+`bashkit` pairs reqwest's `rustls-no-provider` with an explicit
+`install_default` so the crypto backend is Bashkit's choice and exactly one
+provider ever races for the process-wide slot. The backend comes from the
+`ring` (default) / `aws-lc-rs` features, `ring` wins when both are on, and
+`ring` is the default because it keeps C-compiled crypto out of the graph: no
+`aws-lc-sys`, which is what keeps cross-compiled wheels green (notably aarch64
+manylinux, whose cross sysroot has no `AT_HWCAP2`).
+
+rustls 0.23.48 deprecated `crypto::ring::default_provider` with the note "no
+support for post-quantum algorithms", and made hybrid PQ key exchange
+unconditional for the other provider: `prefer-post-quantum` became a no-op and
+X25519MLKEM768 now leads `aws_lc_rs::DEFAULT_KX_GROUPS`. The note is accurate
+and does not move the decision. Hybrid PQ key exchange lives in `aws-lc-rs`,
+which is precisely what the `aws-lc-rs` feature is for, so a consumer who needs
+it enables that feature and gets a provider that offers it; a pure-Rust
+provider with PQ key exchange does not exist to switch to.
+
+So the deprecation is allowed rather than worked around, at all six
+`ring::default_provider` call sites (`bashkit`'s network client and its test,
+`bashkit-eval`'s provider and main, the `agent_tool` example), each pointing at
+the reasoning on `network::client::install_default_crypto_provider`. Revisit
+when a C-free provider ships PQ key exchange, or when rustls removes the *ring*
+provider outright — a 0.24 break, not a patch, so `-D warnings` will not be the
+thing that tells us.
+
+The same release reordered both providers' default key exchange groups, putting
+SECP384R1 ahead of X25519. Every group involved was already offered and still
+is; nothing here depends on the order.
+
 ## oxc is held at 0.117.x by the vendored ZapCode parser
 
 `bashkit` declares `oxc_parser`, `oxc_ast`, `oxc_allocator`, and `oxc_span`

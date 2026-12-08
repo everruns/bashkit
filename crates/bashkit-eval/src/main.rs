@@ -39,6 +39,7 @@ async fn main() -> std::io::Result<()> {
     // Our providers use reqwest with rustls' `rustls-no-provider` feature, so a
     // crypto provider must be installed before any HTTPS request. Subjects also
     // ensure this idempotently; doing it here covers the common path.
+    #[allow(deprecated)] // ring's provider: see provider::ensure_rustls_crypto_provider
     let _ = rustls::crypto::ring::default_provider().install_default();
 
     mira::Study::registered().serve().await
