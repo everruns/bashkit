@@ -851,11 +851,25 @@ impl HttpClient {
 /// `install_default` errors if a provider is already installed (e.g. set by
 /// the embedder); we treat that as success because *some* provider is now
 /// active, which is all rustls needs.
+///
+/// rustls 0.23.48 deprecated `crypto::ring::default_provider` with the note
+/// "no support for post-quantum algorithms". That is accurate and does not
+/// change the decision above: the reason bashkit defaults to *ring* is the
+/// C-free dependency tree, and the hybrid PQ key exchange upstream is steering
+/// toward lives in `aws-lc-rs`, which is exactly what the `aws-lc-rs` feature
+/// is for. A consumer who needs it enables that feature and gets a provider
+/// that offers it. The deprecation is therefore allowed, not worked around,
+/// at every `ring::default_provider` call site in the workspace; revisit when
+/// a pure-Rust provider ships PQ key exchange or when ring's provider is
+/// removed (a 0.24 break, not a patch).
 fn install_default_crypto_provider() {
     use std::sync::Once;
     static INIT: Once = Once::new();
     INIT.call_once(|| {
+        // See the note above: ring is deprecated for lacking PQ key exchange,
+        // which `aws-lc-rs` provides for consumers who need it.
         #[cfg(feature = "ring")]
+        #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
         #[cfg(all(feature = "aws-lc-rs", not(feature = "ring")))]
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
@@ -1107,6 +1121,7 @@ mod tests {
         // Err on the second call — that's our invariant: the first install
         // succeeded.
         #[cfg(feature = "ring")]
+        #[allow(deprecated)] // ring's provider: see install_default_crypto_provider
         let second_install = rustls::crypto::ring::default_provider().install_default();
         #[cfg(all(feature = "aws-lc-rs", not(feature = "ring")))]
         let second_install = rustls::crypto::aws_lc_rs::default_provider().install_default();

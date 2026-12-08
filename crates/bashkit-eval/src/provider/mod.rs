@@ -15,6 +15,11 @@ pub use anthropic::AnthropicProvider;
 pub use openai::OpenAiProvider;
 pub use openai_responses::OpenAiResponsesProvider;
 
+// `ring::default_provider` is deprecated since rustls 0.23.48 for lacking
+// post-quantum key exchange. bashkit-eval follows bashkit's default backend
+// choice (a C-free dependency tree); see
+// `bashkit::network::client::install_default_crypto_provider`.
+#[allow(deprecated)]
 pub fn ensure_rustls_crypto_provider() -> anyhow::Result<()> {
     static INSTALL_RESULT: OnceLock<anyhow::Result<()>> = OnceLock::new();
 
@@ -41,6 +46,7 @@ mod tests {
 
     #[test]
     fn ensure_rustls_provider_succeeds_when_already_installed() {
+        #[allow(deprecated)] // ring's provider: see ensure_rustls_crypto_provider
         let _ = rustls::crypto::ring::default_provider().install_default();
         let result = ensure_rustls_crypto_provider();
         assert!(result.is_ok());

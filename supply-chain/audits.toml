@@ -229,6 +229,23 @@ Behavior changes worth recording: positive lookaheads are atomic as in Oniguruma
 
 `Expr::has_descendant` moves from an explicit stack to recursion. Depth is bounded by the parser's MAX_RECURSION of 64, which also counts adjacent quantifiers, so the native stack stays bounded by nesting the parser already refuses. Parser nesting and backtrack limits are otherwise unchanged.'''
 
+[[audits.fancy-regex]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "0.20.2 -> 0.21.0"
+importable = false
+notes = '''
+Reviewed the complete published delta: about 1650 changed lines over nine source files. Neither version contains `unsafe`, the manifest changes only its version (no dependency added or removed, no feature default moved, MSRV stays 1.66), there is no build script, and nothing in the diff reaches the filesystem, network, processes or the environment.
+
+The one change that alters results for this tree -- which compiles caller-supplied patterns in grep -P, rg, sed and jq -- is a correctness fix in the optimizer. A repeated capture group whose body is itself repeated, `(a+)+` or `(a?)+`, was folded to a single iteration; a backreference can observe which iteration captured last, so the fold changed answers (`(a+)+\1` captured "aa" instead of "a" on "aaaa", and `^(?:(\d+)+,)\1$` did not match "12,2"). `optimize_nested_repeats` now walks capture-group numbers alongside the tree and skips the fold when `tree.backrefs` holds any group inside the repeat. Consequence worth recording: such a pattern now backtracks as written, so on long non-matching input it can reach the backtrack limit that `(a+)*\1` already reached. That is the same bound, not a new one -- every call site here sets `RegexBuilder::backtrack_limit` explicitly (grep_pattern, rg, sed, jq's regex_compat), and `tests/integration/regex_limit_tests.rs` plus `sed::tests::fancy_regex_backtrack_limit_is_enforced` cover it.
+
+The rest is additive or narrowing. `RegexOptionsBuilder::backref_fold` is new and opt-in; its default `None` keeps the existing Unicode simple case folding, and bashkit sets no such option. `RuntimeError` gains an `InnerError(regex_automata::MatchError)` variant, which is not a breaking change because the enum is `#[non_exhaustive]`. `RegexSet` records `members_share_dfa_syntax` and only treats a DFA hit on a fully delegated member as that member's match when every member was built with the DFA's own syntax options -- strictly fewer claimed matches. Two new parse errors are Oniguruma-mode only (`a*?+`, and whitespace or a comment inside a `\x`/`\u`/`\U` escape), and nothing in this tree enables Oniguruma mode: Monty's `re` translates CPython syntax before fancy-regex sees it, and jq's builder sets only the i/m/s/x flags and the three limits.
+
+The remaining work is performance, all in safe code with fixed bounds: `CharClassMatcher` precomputes a 256-bit `ByteSet` for byte classes and the ASCII half of codepoint classes, a new `ClassSeqMatcher` runs literal/class/group sequences with at most `CLASS_SEQ_MAX_SLOTS` (16) capture slots, and the VM skips start positions whose first instruction cannot match (`prog.unanchored_first`, suppressed when `optimize(false)` so differential testing still compares like for like).
+
+Source safety review of the delta, not a full crate review.
+'''
+
 [[audits.fastrand]]
 who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"
@@ -784,6 +801,25 @@ who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"
 delta = "0.23.45 -> 0.23.46"
 notes = "Reviewed the 2026-10-14 advisory delta (RUSTSEC-2026-0346 through -0349); every change narrows. The TLS 1.3 key-exchange hint moves out of handle_server_hello into ExpectFinished, so it is recorded only after cert_verified and sig_verified, not from an unauthenticated ServerHello. start_traffic now runs after the ECH-rejection check, and the std writer/flush paths return the connection's stored fatal error instead of buffering plaintext, so application data cannot reach the outer server after ECH rejection. Brotli certificate decompression switches to BrotliDecompressStream over a caller-supplied output slice with BrotliState::new_strict, rejecting large windows and trailing input instead of letting brotli::BrotliDecompress allocate; zlib switches to Inflate so total_in/total_out are checked against both slice lengths. Secret-bearing Debug derives on Tls13ClientSessionValue, ClientSessionCommon and ServerSessionValue become hand impls that destructure and skip the secret/master_secret fields, with finish_non_exhaustive and tests asserting the key bytes are absent. Supporting changes: LimitedCache evicts on an explicit max rather than VecDeque::capacity (eviction only, no bound raised), pre_encrypt_action uses >= so the hard limit is checked first, protected change_cipher_spec is rejected per RFC 9846 section 5, ECH hello-retry acceptance is recorded and enforced as final per RFC 9849, and the aws-lc-rs HPKE sealer/opener move from NonceSequence to LessSafeKey with an explicit compute_nonce plus increment_seq_num. No unsafe blocks added or changed, no new filesystem, network, process or environment access, no new dependencies, build.rs unchanged. Source safety review of the delta, not a cryptographic proof or a full crate review."
+
+[[audits.rustls]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "0.23.46 -> 0.23.48"
+importable = false
+notes = """
+Reviewed the complete published delta across 0.23.47 and 0.23.48: eighteen source files, no `unsafe` added or changed, no dependency added or removed, no build script, MSRV unchanged at 1.71, and no new filesystem, network, process or environment access.
+
+The substantive change is fail-closed. When TLS 1.2 traffic keys reach the cipher suite's `confidentiality_limit`, rustls already queued a `close_notify` and refused to encrypt -- but `send_appdata_encrypt` returned the plaintext length as if it had been sent, so `Write::write` reported success for data that never left. `CommonState` now records `write_failed` on that path and the send functions return `Result<usize, Error>`, so the write surfaces `Error::EncryptError` (an `io::ErrorKind::InvalidData` through `PlaintextSink`) and `flush_plaintext` stops draining instead of looping. The `Refuse` action keeps its historical silent drop, so only the exhausted-keys case changes. `Error::EncryptError`'s doc now says so.
+
+One runtime behavior change touches this tree, which builds rustls with `std`, `tls12`, `logging` and `ring` (verified with `cargo tree -e features`; `quic` is off). The *ring* provider's `ALL_KX_GROUPS`, which is also its `DEFAULT_KX_GROUPS`, is reordered from X25519, SECP256R1, SECP384R1 to SECP384R1, X25519, SECP256R1, so an outgoing ClientHello offers a P-384 key share first. The same reorder lands in the aws-lc-rs provider behind X25519MLKEM768. Both groups were already offered and both remain supported; this is a preference change with a handshake-cost difference, not a weakening, and no interop or policy decision here depends on the order.
+
+`crypto::ring::default_provider` is deprecated ("no support for post-quantum algorithms") as upstream makes hybrid PQ key exchange unconditional for aws-lc-rs: `prefer-post-quantum` becomes a no-op and X25519MLKEM768 leads that provider's defaults. bashkit keeps *ring* deliberately, for a C-free dependency tree, and allows the deprecation at each call site; consumers who need PQ enable the `aws-lc-rs` feature.
+
+Everything else is unreachable here or non-functional. The QUIC module -- the largest part of the diff -- is behind the `quic` feature, which nothing in this graph enables; it gains per-packet-number-space handshake reads (`read_hs_in_space`, with a new `PeerMisbehaved` for misaligned handshake messages, a narrowing check) and deprecates the unaligned `read_hs`, while the config-side QUIC preflight moves into `ClientConfig::check_quic` / `ServerConfig::quic_initial_suite` and `CryptoProvider::quic_initial`. `ServerConfig::check_quic` is deprecated in favour of the latter. The `supports_protocol` helpers are removed as dead code behind that move. The remainder is test and benchmark migration from the *ring* provider to aws-lc-rs plus documentation.
+
+Source safety review of the delta, not a cryptographic proof or a full crate review.
+"""
 
 [[audits.rustls-webpki]]
 who = "Mykhailo Chalyi <mike@chaliy.name>"

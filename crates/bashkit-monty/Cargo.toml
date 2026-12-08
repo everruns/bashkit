@@ -39,7 +39,13 @@ doctest = false
 monty-types = { package = "bashkit-monty-types", path = "../bashkit-monty-types", version = "0.23.0", features = ["cpu-clock"] }
 ahash = { version = "0.8.0", features = ["serde"] }
 chrono = { version = "0.4", features = ["serde"] }
-fancy-regex = { version = "0.20.0" }
+# bashkit fork: upstream pins 0.20.0; aligned with the workspace's 0.21 so one
+# fancy-regex, not two, compiles into every binary that links both bashkit and
+# Monty, and so Dependabot stops re-proposing the half of the bump the drift
+# check would reject. 0.21 is a semantics fix release for backreferences inside
+# repeated capture groups, which Monty's `re` reaches. Drop the marker when
+# upstream Monty reaches 0.21.
+fancy-regex = { version = "0.21.0" }
 # bashkit fork: same, aligned with the workspace's 0.4. This does not drop
 # 0.3 from the graph (ahash, fastbloom and rand_core still pull it); it stops
 # Dependabot re-proposing a fork edit the drift check would reject. Drop the
