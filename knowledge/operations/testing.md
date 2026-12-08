@@ -581,6 +581,24 @@ They are plain `#[test]`s over the budget function, so re-tightening a budget
 fails in milliseconds on any build instead of surfacing days later on an
 instrumented nightly leg.
 
+A third refinement: **a limit copied from a fuzz target changes meaning in a
+replay.** `fuzz_crash_regressions.rs` rebuilds each libFuzzer crash unit the way
+its target does, and copied the targets' 200 ms `ExecutionLimits::timeout` with
+the rest of the limit set. In a target that timeout is a legitimate outcome --
+libFuzzer moves on, and `fuzz_exec` folds the error into a synthetic result. In
+a replay it is the inverse case above: every row asserts on a *diagnostic*, so a
+trip either fails the row outright, as
+`a_bare_banned_shape_framed_only_by_template_text_is_an_echo` does on the
+`exec(..).expect("printf runs")` that establishes its precondition, or passes it
+vacuously, because the invariants then run against the timeout's own error text
+rather than the builtin's. The whole suite costs 0.02 s natively; under `cargo
+tarpaulin` one `printf '%d' 'internal error:'` passed 200 ms and turned `Rust
+coverage (plan=true, owned-jq=false)` red on #3093, a change to one awk helper
+and this file. `HANG_BOUND` is now 10 s, three orders of magnitude of room, with
+`hang_bound_is_not_a_latency_budget` pinning it. The stdout and stderr caps and
+`max_commands` stay exactly as the target sets them: those are what the
+invariants are about.
+
 ## A process-wide RSS budget is a per-build number
 
 A test that asserts on a `/proc/self/status` RSS delta is measuring the
