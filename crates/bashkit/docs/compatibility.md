@@ -63,9 +63,10 @@ for detailed compliance status.
 | Redirections | Full compliance |
 | Compound Commands | Full compliance |
 
-**Security Exclusions**: `exec` supports persistent shell file-descriptor
-redirections (`exec 3>file`, `exec >&2`) but intentionally refuses process
-replacement (`exec cmd`) for sandbox security reasons (`L-PROC-001`). See the
+**Security Exclusions**: `exec` does not perform OS process replacement for
+sandbox security reasons (`L-PROC-001`): `exec cmd` runs the command in-sandbox
+and then stops further script execution, and persistent shell file-descriptor
+redirections (`exec 3>file`, `exec >log 2>&1`) are supported. See the
 compliance spec for details.
 
 ## Quick Status
