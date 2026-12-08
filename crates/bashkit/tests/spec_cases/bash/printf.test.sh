@@ -329,3 +329,10 @@ printf '%d' abc 2>&1 >/dev/null | sed 's/^.*printf: //'
 ### expect
 abc: invalid number
 ### end
+
+### printf_numeric_leading_vertical_tab
+# every ASCII blank, vertical tab included, is skipped before the number
+printf '%d %d %d %d %d %d\n' $' 1' $'\t2' $'\n3' $'\v4' $'\f5' $'\r6'
+### expect
+1 2 3 4 5 6
+### end

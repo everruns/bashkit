@@ -270,6 +270,7 @@ pub fn run(uutils_dir: &Path, util: &str, rev: &str) -> Result<String> {
         };
         use clap::{Arg, ArgAction, Command};
         use std::ffi::{OsStr, OsString};
+        use std::num::IntErrorKind;
         use std::ops::RangeInclusive;
         use std::path::PathBuf;
         use std::str::FromStr;

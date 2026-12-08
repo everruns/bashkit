@@ -26,12 +26,16 @@
 // and at test time (the invariant assertion). Nothing in the lib's
 // runtime path needs it, hence `allow(dead_code)`.
 #[allow(dead_code)]
-pub const UUTILS_REVISION: &str = "2a072db29";
+pub const UUTILS_REVISION: &str = "91776f6fb";
 
 pub mod cat_args;
 #[allow(clippy::collapsible_if, clippy::unwrap_used)]
 pub mod extendedbigdecimal;
-#[allow(clippy::collapsible_if, clippy::unwrap_used)]
+// `unused_imports`: the vendored module re-exports upstream's whole public
+// surface (e.g. `ArgumentLocation`), of which bashkit's printf wrapper uses
+// only part. Dropping a `pub use` would be an edit to generated code that
+// the next sync undoes.
+#[allow(clippy::collapsible_if, clippy::unwrap_used, unused_imports)]
 pub mod format;
 pub mod format_support;
 pub mod ls_args;
