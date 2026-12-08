@@ -603,7 +603,10 @@ listings, one shared call, failures included, per in-flight path); `stat`
 resolves through the parent listing, so only declared paths reach the provider.
 Entry names follow `validate_path` and may not contain `/` or `\`: Windows
 hosts split on `\` during normalization, so such an entry could be listed but
-not read. The execution deadline drops pending provider calls, which are then
+not read. A malformed listing fails in full and is not cached, so callers
+never see a silently truncated tree. Listing count caps are fixed and separate
+from `FsLimits` file, content-cache and path limits; `read_dir_limited` also
+enforces the caller's per-operation cap. The execution deadline drops pending provider calls, which are then
 neither cached nor shared; cancellation stays cooperative.
 `LazyProvider::check_fetch` runs before every cache miss and before the
 per-path lock, so a binding can refuse calls that would deadlock while cached
@@ -617,7 +620,8 @@ concurrent waiters share their completed bytes independently of cache retention.
 
 The Node binding, `FileSystem.lazy({ readDir, readFile })`, implements
 `LazyProvider` over a JSON dispatcher in the TS wrapper, which checks sizes,
-entry counts and a listing's encoded size before encoding. Lazy handles mount
+entry counts and a listing's encoded size before encoding. Dispatch rejects
+non-UTF-8 paths rather than substituting a different path. Lazy handles mount
 directly (`mountLazyFileSystem`) and refuse `toExternal()` (as do `bash.fs()`
 and callback `ctx.fs` of an instance with a lazy mount; an already exported
 instance in turn refuses lazy mounts; both flags are sticky and set only on

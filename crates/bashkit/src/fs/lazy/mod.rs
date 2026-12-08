@@ -15,6 +15,13 @@
 //! which would leak into a mount, and it applies no POSIX type checks to the
 //! merged view. TODO: add a writable mode once an empty-upper overlay exists.
 //!
+//! Decision: malformed listings fail in full and are never cached. Silently
+//! skipping invalid names would expose and cache a misleading partial tree;
+//! providers should filter unsupported names before returning a listing.
+//! Listing count caps are fixed; `FsLimits` controls file sizes, content
+//! retention and path validation. `read_dir_limited` additionally enforces a
+//! caller's per-operation entry cap.
+//!
 //! Deadlines, cancellation and search are documented on [`LazyFs`].
 //!
 //! THREAT[TM-DOS-159]: provider output is host data, but scripts drive which
