@@ -1,5 +1,31 @@
 # Bashkit Knowledge Update Log
 
+## 2026-12-08
+
+* **A fixed import preamble is a drift surface of its own**: the weekly
+  [Coreutils Drift](runtimes/coreutils-args-port.md#drift-sync) run 47754498487
+  went red at *Verify build still passes*, not at the spec tests, because
+  upstream gave `shuf`'s `--head-count` a `parse_head_count` value parser that
+  maps `IntErrorKind::PosOverflow` to `u64::MAX` and args mode's generated
+  import list has no `std::num::IntErrorKind` -- `E0433` in code the sync had
+  just written, so nothing downstream ran. The list is deliberately broader
+  than any single utility needs (`#![allow(unused_imports)]` makes a spare
+  entry free, a missing one is fatal), so the fix is one line in
+  `crates/bashkit-coreutils-port/src/args.rs`, never an edit to the generated
+  file the next sync overwrites. Module mode's mirror case arrived in the same
+  bump: `format` now re-exports `spec::ArgumentLocation`, which `-D warnings`
+  rejects as unused, and that allow belongs on the `pub mod` line in
+  `generated/mod.rs` beside the `clippy::` allows the vendored bodies already
+  carry. Syncing to uutils@91776f6fb brings in two bash-parity wins worth
+  pinning: `printf '%d' $'\v5'` prints `5` instead of reporting an invalid
+  number (upstream's numeric parser now skips vertical tab with the other
+  ASCII blanks), and `shuf -n <count too large for u64>` means "no limit" as
+  GNU does instead of clap's "number too large to fit in target type". Both
+  gained spec cases; the differential harness and 3999 spec rows stayed green.
+## 2026-12-07
+
+* **serde_json 1.0.157 for RUSTSEC-2026-0649 and RUSTSEC-2026-0650, with the cargo-vet delta audit they need**: two raw_value validation gaps published 2026-12-06 turned the required `Audit` job red on every branch and every open pull request at once, and both are only fixed by 1.0.157. RUSTSEC-2026-0650 is the serious one: serde_json's deserializer caps nesting at 128 to stop stack-exhaustion DoS, but a crafted `{"$serde_json::private::RawValue": ...}` key reached the `Value` parser through a path that skipped the guard, so a small input overflows the stack (`serde-rs/json#1383`). RUSTSEC-2026-0649 is a validation bypass on the same key from the other direction: deserializing `RawValue` from a `Map<String, Value>` handed back content that was not a single valid JSON value, so a `RawValue` holding `1,"role":"admin"` let untrusted input write fields the caller never set. All seven tracked lockfiles move to `1.0.157` (from `1.0.154`, and `1.0.151` in both `examples/hyperlight` locks): the root, both `test-fixtures/random-fs` locks, the fuzz lock, both hyperlight locks and `experiments/mixed-execution-plan`. Dependabot cannot write `supply-chain/`, so a plain bump fails `Audit` with `serde_json:1.0.157 missing ["safe-to-deploy"]`; where `sha2` only ever had an exemption, serde_json is covered by a delta-audit chain, so this adds a role-signed `1.0.154 -> 1.0.157` delta audit (`importable = false`, as for `crypto-bigint` and `ctutils`) rather than silently moving an exemption's assurance level. The review recorded in its notes found both fixes add validation rather than remove it, that the one `str::from_utf8_unchecked` call site moves without weakening its invariant, and that no dependency, build script or ambient capability is added. No manifest requirement changes; no package enters or leaves any graph. See [Dependency Policy](operations/dependencies.md).
+
 ## 2026-12-05
 
 * **Recover partial crates.io releases without changing the tag**: the
