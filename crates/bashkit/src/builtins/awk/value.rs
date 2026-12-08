@@ -112,13 +112,20 @@ pub(super) fn strtod_prefix(s: &str) -> (usize, f64) {
         i += 1;
     }
     // gawk accepts +inf/-inf/+nan/-nan only with an explicit sign.
+    //
+    // Compared over bytes, not `&str`: the input is an arbitrary awk field,
+    // so a fixed `rest[..3]`/`rest[..8]` on the `&str` panics whenever byte
+    // 3 or 8 lands inside a multi-byte char (`awk '$8'` over a record
+    // holding `+ab\u{5d1}` crashed the nightly fuzzer). Both words are
+    // ASCII, so an ASCII-insensitive byte compare is equivalent wherever
+    // the `&str` form did not panic.
     if i > start {
-        let rest = &s[i..];
+        let rest = &b[i..];
         for (word, val) in [("inf", f64::INFINITY), ("nan", f64::NAN)] {
-            if rest.len() >= 3 && rest[..3].eq_ignore_ascii_case(word) {
+            if rest.len() >= 3 && rest[..3].eq_ignore_ascii_case(word.as_bytes()) {
                 let neg = b[start] == b'-';
                 let mut len = i + 3;
-                if word == "inf" && rest.len() >= 8 && rest[..8].eq_ignore_ascii_case("infinity") {
+                if word == "inf" && rest.len() >= 8 && rest[..8].eq_ignore_ascii_case(b"infinity") {
                     len = i + 8;
                 }
                 let v = if neg { -val } else { val };
@@ -199,6 +206,22 @@ mod tests {
         assert_eq!(str_to_num("inf"), 0.0);
         assert_eq!(str_to_num("-inf"), f64::NEG_INFINITY);
         assert!(str_to_num("+nan").is_nan());
+    }
+
+    /// A signed field whose inf/nan window splits a multi-byte char used to
+    /// panic in `strtod_prefix` (nightly `awk_fuzz` crash, 2026-12-07).
+    #[test]
+    fn strtod_prefix_signed_non_ascii_is_not_a_number() {
+        // Byte 3 of the post-sign slice falls inside the 2-byte '\u{5d1}'.
+        assert_eq!(str_to_num("+ab\u{5d1}"), 0.0);
+        assert_eq!(str_to_num("-ab\u{5d1}"), 0.0);
+        // Byte 8 of the post-sign slice falls inside the 2-byte '\u{5d1}',
+        // reached only after "inf" matched.
+        assert_eq!(str_to_num("+infinit\u{5d1}"), f64::INFINITY);
+        assert_eq!(str_to_num("-infinit\u{5d1}"), f64::NEG_INFINITY);
+        // Multi-byte chars around the shorter words stay non-numeric.
+        assert_eq!(str_to_num("+\u{5d1}inf"), 0.0);
+        assert!(looks_numeric("+ab\u{5d1}").is_none());
     }
 
     #[test]
