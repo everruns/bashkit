@@ -108,15 +108,17 @@ Reading `tools/<name>` returns a generated shell stub, the same mechanism
 # bashkit mcp tool: search_openai_docs
 # Search the OpenAI developer docs.
 # Input schema: {"type":"object","properties":{"query":{...}}}
-exec mcpfs call "$0" "$@"
+exec mcpfs invoke "$0" "$@"
 ```
 
 - `mcpfs` is a builtin registered with the `mcpfs` feature (feature and
-  builtin share the upstream name). `mcpfs call PATH ARGS...`
+  builtin share the upstream name). `mcpfs invoke PATH ARGS...`
   resolves `PATH` through this `Bash`'s filesystem (mount table, symlinks,
   `cd`), finds the tool handle the MCP mount owns for that node, parses
   arguments and calls the tool. It is the in-process counterpart of the mcpfs
-  helper binary plus ioctl-by-inode.
+  guest helper binary, also named `mcpfs`, whose `invoke TOOL_PATH` and
+  `search SEARCH_SCRIPT` subcommands the generated scripts call; same names,
+  same subcommands, no ioctl.
 - Because the file is an ordinary script, every indirect form works without
   special cases: `./search_docs`, `bash tools/x`, `env tools/x`,
   `find tools -exec {} --help \;`, `xargs`, `command -v`, PATH entries
@@ -254,7 +256,7 @@ Tools can change remote state, so hosts need a gate:
 - Per-server tool policy: `tools(McpToolPolicy::All | None | Only([...]))`,
   default `All` like mcpfs. `None` hides `tools/` entirely (read-only
   knowledge mounts).
-- [Script Analysis](script-analysis.md) reports `mcpfs call` targets and
+- [Script Analysis](script-analysis.md) reports `mcpfs invoke` targets and
   commands resolved under a configured MCP mount as tool invocations so
   permission prompts can show "calls `crm/delete_account`".
 
@@ -299,7 +301,7 @@ restoring a snapshot leaves MCP mounts as configured on the new `Bash`.
 1. Catalog model, mcpfs name encoding, read-only `McpFs` over an in-process
    fake `McpClient`; feature `mcpfs`; layout conformance fixture; round-trip
    call budgets.
-2. `mcpfs` builtin (`call`, `search`, `info`, `refresh`), stub fast path,
+2. `mcpfs` builtin (`invoke`, `search`, `info`, `refresh`), stub fast path,
    argument grammar and output selection with mcpfs parity tests,
    `before_mcp_call` / `after_mcp_call`, Script Analysis.
 3. Streamable HTTP client over `HttpClient` (JSON + buffered SSE), credential
