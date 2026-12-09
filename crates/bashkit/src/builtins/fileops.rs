@@ -122,11 +122,12 @@ impl Builtin for Mkdir {
 
 /// The rm builtin - remove files or directories.
 ///
-/// Usage: rm [-rf] FILE...
+/// Usage: rm [-rdf] FILE...
 ///
 /// Options:
 ///   -r, -R   Remove directories and their contents recursively
 ///   -f       Ignore nonexistent files, never prompt
+///   -d       Remove empty directories
 pub struct Rm;
 
 #[async_trait]
@@ -134,7 +135,7 @@ impl Builtin for Rm {
     async fn execute(&self, ctx: Context<'_>) -> Result<ExecResult> {
         if let Some(r) = super::check_help_version(
             ctx.args,
-            "Usage: rm [OPTION]... [FILE]...\nRemove (unlink) the FILE(s).\n\n  -f\t\tignore nonexistent files and arguments, never prompt\n  -r, -R\tremove directories and their contents recursively\n      --no-preserve-root\tdo not treat '/' specially\n      --preserve-root\tdo not remove '/' (default)\n      --help\tdisplay this help and exit\n      --version\toutput version information and exit\n",
+            "Usage: rm [OPTION]... [FILE]...\nRemove (unlink) the FILE(s).\n\n  -f\t\tignore nonexistent files and arguments, never prompt\n  -r, -R\tremove directories and their contents recursively\n  -d, --dir\tremove empty directories\n      --no-preserve-root\tdo not treat '/' specially\n      --preserve-root\tdo not remove '/' (default)\n      --help\tdisplay this help and exit\n      --version\toutput version information and exit\n",
             Some("rm (bashkit) 0.1"),
         ) {
             return Ok(r);
@@ -147,6 +148,7 @@ impl Builtin for Rm {
         // Reject unknown options like GNU rm; parse short bundles per-char.
         // '--' ends option parsing; a lone '-' is a file operand.
         let mut recursive = false;
+        let mut remove_dirs = false;
         let mut force = false;
         let mut preserve_root = true;
         let mut files: Vec<&String> = Vec::new();
@@ -162,7 +164,8 @@ impl Builtin for Rm {
                     "force" => force = true,
                     "no-preserve-root" => preserve_root = false,
                     "preserve-root" => preserve_root = true,
-                    "dir" | "interactive" | "verbose" | "one-file-system" => {}
+                    "dir" => remove_dirs = true,
+                    "interactive" | "verbose" | "one-file-system" => {}
                     _ => return Ok(super::invalid_option("rm", arg, 1)),
                 }
             } else if arg.starts_with('-') && arg.len() > 1 {
@@ -170,7 +173,8 @@ impl Builtin for Rm {
                     match c {
                         'r' | 'R' => recursive = true,
                         'f' => force = true,
-                        'i' | 'I' | 'd' | 'v' => {}
+                        'd' => remove_dirs = true,
+                        'i' | 'I' | 'v' => {}
                         _ => return Ok(super::invalid_option("rm", &format!("-{c}"), 1)),
                     }
                 }
@@ -237,8 +241,8 @@ impl Builtin for Rm {
                 Err(e) => return Err(e),
             };
 
-            // A directory needs -r, -f or not.
-            if meta.file_type.is_dir() && !recursive {
+            // -d allows empty directories; only -r permits their contents.
+            if meta.file_type.is_dir() && !recursive && !remove_dirs {
                 stderr.push_str(&format!("rm: cannot remove '{}': Is a directory\n", file));
                 continue;
             }

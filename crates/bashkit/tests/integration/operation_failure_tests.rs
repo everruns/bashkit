@@ -52,6 +52,78 @@ async fn tee_denied_operands_preserve_bytes_and_continue() {
 }
 
 #[tokio::test]
+async fn tee_rejects_unsupported_exit_modes_before_writing() {
+    for mode in ["exit", "exit-nopipe"] {
+        let mut bash = Bash::new();
+        bash.fs()
+            .write_file(Path::new("/tmp/copy"), b"keep")
+            .await
+            .unwrap();
+        let result = bash
+            .exec(&format!(
+                "printf z | tee --output-error={mode} /tmp/copy /tmp/new"
+            ))
+            .await
+            .unwrap();
+        assert_eq!(result.exit_code, 1, "{mode}");
+        assert!(result.stdout.is_empty());
+        assert!(result.stderr.contains("unsupported output-error mode"));
+        assert_eq!(
+            bash.fs().read_file(Path::new("/tmp/copy")).await.unwrap(),
+            b"keep"
+        );
+        assert!(!bash.fs().exists(Path::new("/tmp/new")).await.unwrap());
+    }
+    for flag in [
+        "--output-error=warn",
+        "--output-error=warn-nopipe",
+        "--output-error",
+        "-p",
+    ] {
+        let (mut bash, _) = readonly_mount().await;
+        let result = bash
+            .exec(&format!("printf z | tee {flag} /task/brief /tmp/copy"))
+            .await
+            .unwrap();
+        assert_eq!(result.exit_code, 1, "{flag}");
+        assert_eq!(result.stdout, "z");
+        assert!(result.stderr.contains("filesystem is read-only"));
+        assert_eq!(
+            bash.fs().read_file(Path::new("/tmp/copy")).await.unwrap(),
+            b"z"
+        );
+    }
+}
+
+#[tokio::test]
+async fn rm_directory_flag_removes_only_empty_directories() {
+    for flag in ["-d", "--dir", "-fd"] {
+        let (mut bash, protected) = readonly_mount().await;
+        let result = bash.exec(&format!(
+            "mkdir /tmp/empty /tmp/full; touch /tmp/full/file /tmp/file; rm {flag} /tmp/full /task/empty /tmp/empty /tmp/file"
+        )).await.unwrap();
+        assert_eq!(result.exit_code, 1, "{flag}");
+        assert!(result.stderr.contains("/tmp/full"));
+        assert!(result.stderr.contains("filesystem is read-only"));
+        assert!(bash.fs().exists(Path::new("/tmp/full/file")).await.unwrap());
+        assert!(protected.exists(Path::new("/empty")).await.unwrap());
+        assert!(
+            !bash.fs().exists(Path::new("/tmp/empty")).await.unwrap(),
+            "{flag}"
+        );
+        assert!(!bash.fs().exists(Path::new("/tmp/file")).await.unwrap());
+        let success = bash
+            .exec(&format!("mkdir /tmp/empty; rm {flag} /tmp/empty"))
+            .await
+            .unwrap();
+        assert_eq!(success.exit_code, 0, "{flag}");
+        let recursive = bash.exec("rm -rd /tmp/full").await.unwrap();
+        assert_eq!(recursive.exit_code, 0);
+        assert!(!bash.fs().exists(Path::new("/tmp/full")).await.unwrap());
+    }
+}
+
+#[tokio::test]
 async fn force_only_suppresses_missing_removal_operands() {
     for command in [
         "rm -f /task/brief",

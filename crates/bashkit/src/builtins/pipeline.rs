@@ -730,8 +730,8 @@ impl Builtin for Xargs {
 ///   -a, --append              Append to files instead of overwriting
 ///   -i, --ignore-interrupts   No-op in bashkit's virtual mode (no signals)
 ///   -p                        Diagnose only non-pipe write errors
-///   --output-error[=MODE]     Set write-error behavior (parsed but reduced
-///                              to bashkit's all-or-nothing VFS write model)
+///   --output-error[=MODE]     Diagnose failures and continue (warn/warn-nopipe).
+///                              Exit modes are explicitly unsupported.
 ///
 /// Argument surface is generated from uutils/coreutils' `uu_app()` via
 /// the `bashkit-coreutils-port` codegen tool — see
@@ -768,12 +768,21 @@ impl Builtin for Tee {
         };
 
         let append = matches.get_flag("append");
-        // -i/--ignore-interrupts and -p are accepted but irrelevant in
-        // bashkit: there are no signals and no pipe errors in the VFS
-        // write model. Read them so clap counts them as consumed.
+        // There are no signals or file-backed pipe destinations in this VFS.
         let _ = matches.get_flag("ignore-interrupts");
         let _ = matches.get_flag("ignore-pipe-errors");
-        let _ = matches.get_one::<String>("output-error");
+        if let Some(mode @ ("exit" | "exit-nopipe")) = matches
+            .get_one::<String>("output-error")
+            .map(String::as_str)
+        {
+            // L-TEE-001: atomic VFS writes cannot distinguish an open failure
+            // before stdin from a later write failure. Refuse before mutation
+            // rather than silently treating GNU's exit policy as warn.
+            return Ok(ExecResult::err(
+                format!("tee: unsupported output-error mode '{mode}' in buffered VFS\n"),
+                1,
+            ));
+        }
 
         let files: Vec<String> = matches
             .get_many::<OsString>("file")

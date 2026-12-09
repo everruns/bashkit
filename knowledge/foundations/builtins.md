@@ -757,7 +757,10 @@ signed with Ed25519 per RFC 9421 (see [Request Signing](../security/request-sign
 
 `tee` preserves binary stdout and attempts remaining destinations after ordinary
 I/O failures; each failed destination contributes a stderr diagnostic and the
-command fails. `rm -f` suppresses only `NotFound`, including a disappearance
+command fails. `tee --output-error=exit` and `exit-nopipe` are rejected before
+any writes (L-TEE-001); warn modes continue. `rm -d` / `--dir` removes empty
+directories without recursion, and `-f` still reports nonempty or denied
+directories. `rm -f` suppresses only `NotFound`, including a disappearance
 between metadata lookup and removal. Other metadata/removal failures remain
 visible, and remaining operands are processed. `rmdir` preserves lookup,
 listing, and removal failure reasons; `--ignore-fail-on-non-empty` suppresses
