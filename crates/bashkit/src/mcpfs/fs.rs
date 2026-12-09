@@ -17,7 +17,6 @@ use std::collections::{HashMap, VecDeque};
 use std::io::{Error as IoError, ErrorKind};
 use std::path::{Component, Path};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
 
 use async_trait::async_trait;
 
@@ -29,7 +28,7 @@ use crate::fs::{
     DirEntry, FileSystem, FileSystemExt, FileType, Metadata, ReadCharge, charge_dir_entry,
     charge_read,
 };
-use crate::time_compat::SystemTime;
+use crate::time_compat::{Instant, SystemTime};
 
 /// The helper the generated scripts `exec`: the `mcpfs` builtin.
 pub(crate) const HELPER: &str = "mcpfs";
