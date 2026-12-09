@@ -14,6 +14,7 @@
 //! holding a raw-pointer-derived `&self` across `block_on` or `.await` points.
 
 mod lazy_fs;
+mod mcp;
 mod runtime_functions;
 mod streaming;
 mod terminal;
@@ -1773,12 +1774,21 @@ enum RuntimeMount {
         vfs_path: String,
         fs: Arc<dyn BashFileSystem>,
     },
+    /// MCP mount (`mcp` option). Replayed with a fresh catalog: `reset()`
+    /// rediscovers on first use, while the clients (and their callbacks)
+    /// are the same.
+    Mcp {
+        vfs_path: String,
+        mount: bashkit::McpMount,
+    },
 }
 
 impl RuntimeMount {
     fn vfs_path(&self) -> &str {
         match self {
-            RuntimeMount::Real { vfs_path, .. } | RuntimeMount::Fs { vfs_path, .. } => vfs_path,
+            RuntimeMount::Real { vfs_path, .. }
+            | RuntimeMount::Fs { vfs_path, .. }
+            | RuntimeMount::Mcp { vfs_path, .. } => vfs_path,
         }
     }
 }
@@ -1813,6 +1823,10 @@ fn record_runtime_mount(log: &RuntimeMountLog, mount: RuntimeMount) {
         RuntimeMount::Fs { fs, .. } => RuntimeMount::Fs {
             vfs_path: normalized,
             fs,
+        },
+        RuntimeMount::Mcp { mount, .. } => RuntimeMount::Mcp {
+            vfs_path: normalized,
+            mount,
         },
     });
 }
@@ -1850,6 +1864,34 @@ fn mount_fs_arc(
                 fs: mounted_fs,
             },
         );
+        Ok(())
+    })
+}
+
+/// Mount MCP servers at `vfs_path` and record the mount for `reset()`.
+/// `config` is the wrapper's validated JSON (see `mcp.rs`).
+fn mount_mcp_state(
+    state: &Arc<SharedState>,
+    vfs_path: String,
+    config: String,
+    dispatcher: Option<
+        napi::bindgen_prelude::Function<'_, String, napi::bindgen_prelude::Promise<String>>,
+    >,
+) -> napi::Result<()> {
+    let tsfn = match dispatcher {
+        Some(f) => Some(
+            f.build_threadsafe_function::<String>()
+                .weak::<true>()
+                .build()?,
+        ),
+        None => None,
+    };
+    let mount = mcp::build_mount(&config, tsfn)?;
+    block_on_with(state, |s| async move {
+        let bash = s.inner.lock().await;
+        bash.mount_mcp(&vfs_path, mount.clone())
+            .map_err(|e| napi::Error::from_reason(e.to_string()))?;
+        record_runtime_mount(&s.runtime_mounts, RuntimeMount::Mcp { vfs_path, mount });
         Ok(())
     })
 }
@@ -2738,6 +2780,25 @@ impl Bash {
         })
     }
 
+    /// Mount MCP servers as files (used by the `mcp` option).
+    ///
+    /// `config` is `{"single"?:bool,"servers":[{"name","url"?,"callback"?,"resources"?}]}`;
+    /// `dispatcher` serves the `callback` servers (see `mcp.rs`).
+    #[napi(
+        js_name = "mountMcp",
+        ts_args_type = "vfsPath: string, config: string, dispatcher?: (request: string) => Promise<string>"
+    )]
+    pub fn mount_mcp(
+        &self,
+        vfs_path: String,
+        config: String,
+        dispatcher: Option<
+            napi::bindgen_prelude::Function<'_, String, napi::bindgen_prelude::Promise<String>>,
+        >,
+    ) -> napi::Result<()> {
+        mount_mcp_state(&self.state, vfs_path, config, dispatcher)
+    }
+
     /// Mount a filesystem handle without rebuilding the interpreter.
     ///
     /// With `read_only=true` the filesystem is wrapped in `ReadOnlyFs`: reads
@@ -2885,6 +2946,16 @@ impl BashTool {
         }
         if state.typescript {
             builder = builder.typescript();
+        }
+        for mount in state
+            .runtime_mounts
+            .lock()
+            .expect("runtime mount log poisoned")
+            .iter()
+        {
+            if let RuntimeMount::Mcp { vfs_path, mount } = mount {
+                builder = builder.mcp_mount(vfs_path, mount.clone());
+            }
         }
         builder.limits(build_limits(state)).build()
     }
@@ -3541,6 +3612,25 @@ impl BashTool {
             record_runtime_mount(&s.runtime_mounts, recorded);
             Ok(())
         })
+    }
+
+    /// Mount MCP servers as files (used by the `mcp` option).
+    ///
+    /// `config` is `{"single"?:bool,"servers":[{"name","url"?,"callback"?,"resources"?}]}`;
+    /// `dispatcher` serves the `callback` servers (see `mcp.rs`).
+    #[napi(
+        js_name = "mountMcp",
+        ts_args_type = "vfsPath: string, config: string, dispatcher?: (request: string) => Promise<string>"
+    )]
+    pub fn mount_mcp(
+        &self,
+        vfs_path: String,
+        config: String,
+        dispatcher: Option<
+            napi::bindgen_prelude::Function<'_, String, napi::bindgen_prelude::Promise<String>>,
+        >,
+    ) -> napi::Result<()> {
+        mount_mcp_state(&self.state, vfs_path, config, dispatcher)
     }
 
     /// Mount a filesystem handle without rebuilding the interpreter.
@@ -4303,6 +4393,9 @@ fn build_bash_from_state(state: &SharedState) -> RustBash {
             // constructor mount). Skipping keeps reset infallible, and the
             // absent mount is observable, unlike a panic mid-rebuild.
             let _ = bash.mount(Path::new(vfs_path), Arc::clone(fs));
+        }
+        if let RuntimeMount::Mcp { vfs_path, mount } = mount {
+            let _ = bash.mount_mcp(vfs_path, mount.clone());
         }
     }
 

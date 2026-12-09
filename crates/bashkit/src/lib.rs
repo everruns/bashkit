@@ -1799,10 +1799,10 @@ impl Bash {
     #[cfg(feature = "mcpfs")]
     pub fn mount_mcp(&self, vfs_path: impl AsRef<std::path::Path>, mount: McpMount) -> Result<()> {
         let path = normalize_path(vfs_path.as_ref());
-        let fs = Arc::new(mount.into_fs(
+        let fs = mount.into_shared_fs(
             #[cfg(feature = "http_client")]
             self.interpreter.http_client_arc(),
-        ));
+        );
         self.mount(&path, Arc::clone(&fs) as Arc<dyn FileSystem>)?;
         self.mcp_registry.add(path, fs);
         Ok(())
@@ -2251,6 +2251,10 @@ pub struct BashBuilder {
     /// MCP server mounts (feature `mcpfs`), applied after the HTTP client.
     #[cfg(feature = "mcpfs")]
     mcp_mounts: Vec<(PathBuf, McpMount)>,
+    #[cfg(feature = "mcpfs")]
+    hooks_before_mcp_call: Vec<hooks::Interceptor<hooks::McpCallEvent>>,
+    #[cfg(feature = "mcpfs")]
+    hooks_after_mcp_call: Vec<hooks::Interceptor<hooks::McpCallResult>>,
 }
 
 impl BashBuilder {
@@ -3214,6 +3218,32 @@ impl BashBuilder {
         self
     }
 
+    /// Register a `before_mcp_call` interceptor hook (feature `mcpfs`).
+    ///
+    /// Fires before every MCP tool call made through a mounted tool script,
+    /// with the mount, server, tool and arguments. Return
+    /// [`HookAction::Continue`](hooks::HookAction::Continue) (optionally with
+    /// rewritten arguments) to send it, or
+    /// [`HookAction::Cancel`](hooks::HookAction::Cancel) to refuse: the script
+    /// then prints `{"error":{"message":"cancelled by before_mcp_call hook:
+    /// REASON"}}` and exits 1. Use it to require approval for tools that
+    /// change remote state.
+    #[cfg(feature = "mcpfs")]
+    pub fn before_mcp_call(mut self, hook: hooks::Interceptor<hooks::McpCallEvent>) -> Self {
+        self.hooks_before_mcp_call.push(hook);
+        self
+    }
+
+    /// Register an `after_mcp_call` interceptor hook (feature `mcpfs`).
+    ///
+    /// Fires after every MCP tool call with the result the script will print;
+    /// hooks may rewrite or redact it, or cancel (exit 1).
+    #[cfg(feature = "mcpfs")]
+    pub fn after_mcp_call(mut self, hook: hooks::Interceptor<hooks::McpCallResult>) -> Self {
+        self.hooks_after_mcp_call.push(hook);
+        self
+    }
+
     /// Register an `after_tool` interceptor hook.
     ///
     /// Fires after a builtin command completes.
@@ -3824,7 +3854,10 @@ impl BashBuilder {
         #[allow(unused_mut)]
         let mut custom_builtins = self.custom_builtins;
         #[cfg(feature = "mcpfs")]
-        let mcp_registry = Arc::new(mcpfs::Registry::default());
+        let mcp_registry = Arc::new(mcpfs::Registry::with_hooks(
+            self.hooks_before_mcp_call,
+            self.hooks_after_mcp_call,
+        ));
         #[cfg(feature = "mcpfs")]
         custom_builtins
             .entry("mcpfs".to_string())

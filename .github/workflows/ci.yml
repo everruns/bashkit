@@ -477,6 +477,7 @@ jobs:
           cargo test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" -p bashkit --features mcpfs,http_client --lib --test integration -- mcpfs
           cargo test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" -p bashkit --features mcpfs --test integration -- mcpfs_tests
           cargo test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" -p bashkit --features mcpfs,http_client --doc -- mcpfs McpMount mcp_mount
+          cargo test -p bashkit-cli --features mcpfs -- mcp
 
       # jq must keep working when another crate unifies serde_json's
       # arbitrary_precision on (issue #2964): non-integers then arrive via

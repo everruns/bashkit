@@ -474,3 +474,161 @@ async fn initialize_advertises_no_client_capabilities() {
     assert_eq!(method, "initialize");
     assert_eq!(params["capabilities"], serde_json::json!({}));
 }
+
+mod hooks {
+    use super::*;
+    use bashkit::hooks::{HookAction, McpCallEvent, McpCallResult};
+    use std::sync::Mutex;
+
+    fn bash_with(
+        client: Arc<FixtureClient>,
+        before: Option<bashkit::hooks::Interceptor<McpCallEvent>>,
+        after: Option<bashkit::hooks::Interceptor<McpCallResult>>,
+    ) -> Bash {
+        let mut builder = Bash::builder().mcp_mount(
+            "/mnt/mcp",
+            McpMount::new().server(McpServer::client("crm", client)),
+        );
+        if let Some(hook) = before {
+            builder = builder.before_mcp_call(hook);
+        }
+        if let Some(hook) = after {
+            builder = builder.after_mcp_call(hook);
+        }
+        builder.build()
+    }
+
+    #[tokio::test]
+    async fn before_hook_sees_the_call_and_can_deny_it() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        let client = Arc::new(FixtureClient::new(""));
+        let mut bash = bash_with(
+            client.clone(),
+            Some(Box::new(move |event: McpCallEvent| {
+                log.lock().unwrap().push(event.clone());
+                if event.tool == "fail" {
+                    HookAction::Cancel("needs approval".into())
+                } else {
+                    HookAction::Continue(event)
+                }
+            })),
+            None,
+        );
+        let out = bash
+            .exec("/mnt/mcp/crm/tools/do_stuff --foo 1")
+            .await
+            .unwrap();
+        assert_eq!(out.stdout, "{\"foo\":1}\n");
+        let out = bash.exec("/mnt/mcp/tools/fail --foo 1").await.unwrap();
+        assert_eq!(out.exit_code, 1);
+        assert_eq!(
+            out.stdout,
+            "{\"error\":{\"message\":\"cancelled by before_mcp_call hook: needs approval\"}}\n"
+        );
+        assert_eq!(
+            client.calls(),
+            ["do_stuff"],
+            "denied call reached the server"
+        );
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen[0].mount, "/mnt/mcp");
+        assert_eq!(seen[0].server, "crm");
+        assert_eq!(seen[0].tool, "do_stuff");
+        assert_eq!(seen[0].arguments["foo"], 1);
+    }
+
+    #[tokio::test]
+    async fn before_hook_can_rewrite_arguments() {
+        let mut bash = bash_with(
+            Arc::new(FixtureClient::new("")),
+            Some(Box::new(|mut event: McpCallEvent| {
+                event.arguments.insert("tenant".into(), "t1".into());
+                HookAction::Continue(event)
+            })),
+            None,
+        );
+        let out = bash.exec("/mnt/mcp/tools/do_stuff --foo 2").await.unwrap();
+        assert_eq!(out.stdout, "{\"foo\":2,\"tenant\":\"t1\"}\n");
+    }
+
+    #[tokio::test]
+    async fn after_hook_can_redact_and_fail_results() {
+        let mut bash = bash_with(
+            Arc::new(FixtureClient::new("")),
+            None,
+            Some(Box::new(|mut event: McpCallResult| {
+                if event.tool == "lookup" {
+                    return HookAction::Cancel("blocked".into());
+                }
+                if let Some(obj) = event.result.as_object_mut() {
+                    obj.remove("value");
+                }
+                HookAction::Continue(event)
+            })),
+        );
+        let out = bash
+            .exec("/mnt/mcp/tools/do_stuff --foo 3 --value secret")
+            .await
+            .unwrap();
+        assert_eq!(out.stdout, "{\"foo\":3}\n");
+        let out = bash
+            .exec("/mnt/mcp/tools/result_format --value text")
+            .await
+            .unwrap();
+        assert_eq!(
+            out.stdout, "first\nsecond\r\nlast",
+            "text results stay text"
+        );
+        let out = bash.exec("/mnt/mcp/tools/lookup --value q").await.unwrap();
+        assert_eq!(out.exit_code, 1);
+        assert!(
+            out.stdout
+                .contains("cancelled by after_mcp_call hook: blocked")
+        );
+    }
+}
+
+#[cfg(feature = "bash_tool")]
+mod bash_tool {
+    use super::*;
+    use bashkit::{BashTool, Tool};
+
+    #[tokio::test]
+    async fn prompt_names_the_mount_and_shells_share_one_discovery() {
+        let client = Arc::new(FixtureClient::new(""));
+        let tool = BashTool::builder()
+            .mcp_mount(
+                "/mcp",
+                McpMount::new().server(McpServer::client("crm", client.clone())),
+            )
+            .build();
+        let prompt = tool.system_prompt();
+        assert!(
+            prompt.contains("MCP servers (crm) are mounted at /mcp"),
+            "{prompt}"
+        );
+        assert!(prompt.contains("/mcp/search --tools QUERY"), "{prompt}");
+        assert!(tool.help().contains("mounted at /mcp"));
+        // Building the tool and its prompt sends nothing.
+        assert!(client.requests().is_empty());
+
+        for foo in [1, 2] {
+            let out = tool
+                .execution(
+                    serde_json::json!({"commands": format!("/mcp/tools/do_stuff --foo {foo}")}),
+                )
+                .unwrap()
+                .execute()
+                .await
+                .unwrap();
+            assert_eq!(out.result["stdout"], format!("{{\"foo\":{foo}}}\n"));
+        }
+        let inits = client
+            .requests()
+            .iter()
+            .filter(|m| *m == "initialize")
+            .count();
+        assert_eq!(inits, 1, "{:?}", client.requests());
+    }
+}

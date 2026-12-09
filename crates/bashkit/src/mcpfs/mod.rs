@@ -98,6 +98,7 @@ impl Default for McpLimits {
     }
 }
 
+#[derive(Clone)]
 enum Source {
     Client(Arc<dyn McpClient>),
     #[cfg(feature = "http_client")]
@@ -105,6 +106,7 @@ enum Source {
 }
 
 /// One MCP server to mount.
+#[derive(Clone)]
 pub struct McpServer {
     name: Option<String>,
     source: Source,
@@ -162,10 +164,13 @@ impl McpServer {
 /// # Ok(())
 /// # }
 /// ```
+#[derive(Clone)]
 pub struct McpMount {
     servers: Vec<McpServer>,
     single: bool,
     limits: McpLimits,
+    /// Set by [`McpMount::share_catalog`]: clones mount one filesystem.
+    shared: Option<Arc<Mutex<Option<Arc<fs::McpFs>>>>>,
 }
 
 impl Default for McpMount {
@@ -183,6 +188,7 @@ impl McpMount {
             servers: Vec::new(),
             single: false,
             limits: McpLimits::default(),
+            shared: None,
         }
     }
 
@@ -193,6 +199,7 @@ impl McpMount {
             servers: vec![server],
             single: true,
             limits: McpLimits::default(),
+            shared: None,
         }
     }
 
@@ -207,6 +214,52 @@ impl McpMount {
     pub fn limits(mut self, limits: McpLimits) -> Self {
         self.limits = limits;
         self
+    }
+
+    /// Let every `Bash` built from clones of this mount share one set of
+    /// sessions, catalog and cache: discovery runs once, not once per
+    /// instance. Only for instances of the **same tenant** (same credentials
+    /// and network policy); the first instance's HTTP client serves them all.
+    /// [`BashTool`](crate::BashTool) does this for its per-call shells.
+    pub fn share_catalog(mut self) -> Self {
+        self.shared.get_or_insert_with(Arc::default);
+        self
+    }
+
+    /// Server names, for prompt text.
+    #[cfg(feature = "bash_tool")]
+    pub(crate) fn server_names(&self) -> Vec<&str> {
+        self.servers
+            .iter()
+            .filter_map(|server| server.name.as_deref())
+            .collect()
+    }
+
+    #[cfg(feature = "bash_tool")]
+    pub(crate) fn is_single(&self) -> bool {
+        self.single
+    }
+
+    /// The filesystem for one `Bash`: shared when [`Self::share_catalog`] was
+    /// set, else fresh.
+    pub(crate) fn into_shared_fs(
+        self,
+        #[cfg(feature = "http_client")] http: Option<Arc<crate::network::HttpClient>>,
+    ) -> Arc<fs::McpFs> {
+        let Some(shared) = self.shared.clone() else {
+            return Arc::new(self.into_fs(
+                #[cfg(feature = "http_client")]
+                http,
+            ));
+        };
+        let mut slot = shared.lock().unwrap_or_else(|p| p.into_inner());
+        slot.get_or_insert_with(|| {
+            Arc::new(self.into_fs(
+                #[cfg(feature = "http_client")]
+                http,
+            ))
+        })
+        .clone()
     }
 
     /// Resolve sources against the `Bash` instance's HTTP client.
@@ -258,9 +311,22 @@ impl ServerSpec {
 #[derive(Default)]
 pub(crate) struct Registry {
     mounts: Mutex<Vec<(PathBuf, Arc<fs::McpFs>)>>,
+    pub(crate) before_call: Vec<crate::hooks::Interceptor<crate::hooks::McpCallEvent>>,
+    pub(crate) after_call: Vec<crate::hooks::Interceptor<crate::hooks::McpCallResult>>,
 }
 
 impl Registry {
+    pub(crate) fn with_hooks(
+        before_call: Vec<crate::hooks::Interceptor<crate::hooks::McpCallEvent>>,
+        after_call: Vec<crate::hooks::Interceptor<crate::hooks::McpCallResult>>,
+    ) -> Self {
+        Self {
+            mounts: Mutex::default(),
+            before_call,
+            after_call,
+        }
+    }
+
     pub(crate) fn add(&self, path: PathBuf, fs: Arc<fs::McpFs>) {
         let mut mounts = self.mounts.lock().unwrap_or_else(|p| p.into_inner());
         mounts.retain(|(existing, _)| *existing != path);
@@ -283,16 +349,16 @@ impl Registry {
             .retain(|(existing, _)| existing != path);
     }
 
-    /// The deepest mount containing `path`, and `path` relative to it.
-    pub(crate) fn find(&self, path: &Path) -> Option<(Arc<fs::McpFs>, PathBuf)> {
+    /// The deepest mount containing `path`: its path, filesystem, and `path`
+    /// relative to it.
+    pub(crate) fn find(&self, path: &Path) -> Option<(PathBuf, Arc<fs::McpFs>, PathBuf)> {
         let mounts = self.mounts.lock().unwrap_or_else(|p| p.into_inner());
         mounts
             .iter()
             .filter_map(|(mount, fs)| {
                 let rest = path.strip_prefix(mount).ok()?;
-                Some((mount.components().count(), fs.clone(), rest.to_path_buf()))
+                Some((mount.clone(), fs.clone(), rest.to_path_buf()))
             })
-            .max_by_key(|(depth, ..)| *depth)
-            .map(|(_, fs, rest)| (fs, rest))
+            .max_by_key(|(mount, ..)| mount.components().count())
     }
 }

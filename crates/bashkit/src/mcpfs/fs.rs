@@ -99,6 +99,14 @@ impl McpFs {
         .cloned()
     }
 
+    /// Name of server `index` (`""` on a single-server mount).
+    pub(crate) fn server_name(&self, index: usize) -> &str {
+        self.servers
+            .get(index)
+            .and_then(|server| server.name.as_deref())
+            .unwrap_or_default()
+    }
+
     /// Drop the catalog; the next access rediscovers.
     pub(crate) fn refresh(&self) {
         *self.state.lock().unwrap_or_else(|p| p.into_inner()) =

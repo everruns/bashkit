@@ -139,17 +139,29 @@ behavior differences in [Limitations](../operations/limitations.md) L-MCP-001.
 
 CI: "Run mcpfs tests" step and both examples in the Examples step.
 
+## Host surfaces
+
+- Hooks: `before_mcp_call` (rewrite/cancel arguments) and `after_mcp_call`
+  (redact/fail results), fired by the `mcpfs` builtin; cancel output is the
+  mcpfs error JSON with exit 1.
+- `BashTool::builder().mcp_mount`: prompt line from configuration only (no
+  discovery); clones share one catalog via `McpMount::share_catalog`.
+- CLI (`mcpfs` feature): `--mcp [NAME=]URL`, `--mcp-mount PATH`,
+  `--mcp-bearer-env [NAME=]VAR`; URLs join the allowlist, tokens become
+  credentials.
+- Python `mcp=[...]` and Node `mcp: [...]`, same dict shape
+  (`path`, `single`, `servers[{name, url|request, bearer|headers, resources}]`).
+  Python `request` is a sync callable; Node `request` runs on the event loop
+  through a threadsafe function, so `executeSync()` refuses it (same rule as
+  `FileSystem.lazy()`). `url` servers auto-join the allowlist only when
+  `network` is omitted. Mounts survive `reset()` with a fresh catalog.
+
 ## Next steps
 
-1. Python and Node bindings (`McpMount`/`McpServer` options, async host
-   callbacks, SDK adapters) and CLI flags
-   (`--mcp-mount`, `--mcp NAME=URL`, `--mcp-bearer-env`).
-2. `BashTool` prompt line from configuration only, agent skill section, eval
-   track measuring it.
-3. Host gating: `before_mcp_call`/`after_mcp_call` hooks, per-server tool
-   policy, Script Analysis of `mcpfs invoke` targets.
-4. Nightly oracle workflow re-recording goldens from a pinned mcpfs commit.
-5. `Credential::provider` for short-lived tokens; opt-in shared catalogs.
+1. Agent skill section and an eval track measuring the prompt line.
+2. Per-server tool policy and Script Analysis of `mcpfs invoke` targets.
+3. Nightly oracle workflow re-recording goldens from a pinned mcpfs commit.
+4. `Credential::provider` for short-lived tokens.
 
 ## Decisions (user, 2026-12-09)
 

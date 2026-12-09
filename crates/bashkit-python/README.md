@@ -319,6 +319,29 @@ Each credential dict accepts `kind: "bearer"` (`token`),
 with the same name to prevent credential spoofing. Phase 2 of #1348 covers
 the credential surface; request callbacks and bot-auth ship in follow-ups.
 
+## MCP Servers as Files
+
+`mcp=` mounts MCP servers with the [openai/mcpfs](https://github.com/openai/mcpfs)
+layout: tools are executables, resources are files, and `search` finds both.
+Nothing connects until a script touches the mount.
+
+```python
+from bashkit import Bash
+
+bash = Bash(mcp=[{
+    "path": "/mcp",
+    "servers": [{"name": "crm", "url": "https://crm.example/mcp", "bearer": token}],
+}])
+bash.execute_sync("/mcp/crm/search --tools contact")
+bash.execute_sync("/mcp/crm/tools/find_contact --email a@example.com")
+```
+
+Each server has exactly one of `url` (optional `bearer` or `headers`, injected by
+the host so scripts never see them) or `request`, a sync callable
+`request(method, params) -> result` for in-process servers. `"single": True`
+mounts one server at the root. `BashTool(mcp=...)` adds a usage line to the
+system prompt. See the [mcpfs guide](https://github.com/everruns/bashkit/blob/main/crates/bashkit/docs/mcpfs.md).
+
 ## Error Handling
 
 ```python

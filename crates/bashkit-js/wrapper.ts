@@ -420,6 +420,56 @@ export interface BashOptions extends RuntimeFunctionOptions {
    */
   customBuiltins?: Record<string, BuiltinCallback>;
   commands?: Record<string, CommandCallback>;
+  /**
+   * MCP servers mounted as files, with the openai/mcpfs interface.
+   *
+   * Each entry mounts at `path` (there is no default). Tools are executables
+   * under `tools/`, resources are files under `resources/`, and `search`
+   * finds both. Nothing connects until a script first touches the mount.
+   * `url` servers go through the instance network: their URLs are added to
+   * the allowlist when `network` is omitted, and `bearer`/`headers` become
+   * credentials injected by the host, so scripts never see them. `request`
+   * servers call your function with JSON-RPC `(method, params)`; they need
+   * `execute()` (not `executeSync()`). Survives `reset()`.
+   *
+   * @example
+   * ```typescript
+   * const bash = new Bash({
+   *   mcp: [{ path: "/mcp", servers: [{ name: "crm", url: "https://crm.example/mcp", bearer: token }] }],
+   * });
+   * await bash.execute("/mcp/crm/search --tools contact");
+   * ```
+   */
+  mcp?: McpMountConfig[];
+}
+
+/** One MCP server in {@link McpMountConfig}: exactly one of `url` or `request`. */
+export interface McpServerConfig {
+  /** Directory name under the mount (`/` not allowed). */
+  name: string;
+  /** Streamable HTTP endpoint. */
+  url?: string;
+  /** Bearer token injected by the host for `url` servers. */
+  bearer?: string;
+  /** Extra headers injected by the host for `url` servers. */
+  headers?: Record<string, string>;
+  /**
+   * In-process server: called with a JSON-RPC method and params; returns
+   * (or resolves to) the result. Throw an error with a numeric `code` for a
+   * JSON-RPC error.
+   */
+  request?: (method: string, params: unknown) => unknown | Promise<unknown>;
+  /** Resource URIs to expose even when `resources/list` omits them. */
+  resources?: string[];
+}
+
+/** One MCP mount for {@link BashOptions.mcp}. */
+export interface McpMountConfig {
+  /** Absolute mount path, e.g. `/mcp`. */
+  path: string;
+  servers: McpServerConfig[];
+  /** Mount one server at the root instead of under its name. */
+  single?: boolean;
 }
 
 export interface SnapshotOptions {
@@ -628,8 +678,160 @@ function toNativeOptions(
     typescript: options?.typescript,
     typescriptExternalFunctions: options?.typescriptExternalFunctions,
     sqlite: options?.sqlite,
-    network: options?.network,
+    network: mcpNetwork(options),
   };
+}
+
+const MCP_MOUNT_KEYS = ["path", "servers", "single"];
+const MCP_SERVER_KEYS = [
+  "name",
+  "url",
+  "bearer",
+  "headers",
+  "request",
+  "resources",
+];
+
+function validateMcp(mcp: McpMountConfig[] | undefined): void {
+  if (mcp === undefined) return;
+  if (!Array.isArray(mcp)) throw new TypeError("mcp must be an array");
+  mcp.forEach((m, i) => {
+    const label = `mcp[${i}]`;
+    for (const key of Object.keys(m ?? {})) {
+      if (!MCP_MOUNT_KEYS.includes(key)) {
+        throw new Error(
+          `${label}: unknown key '${key}' (supported: ${MCP_MOUNT_KEYS.join(", ")})`,
+        );
+      }
+    }
+    if (typeof m.path !== "string" || !m.path.startsWith("/")) {
+      throw new Error(
+        `${label} needs an absolute 'path' (there is no default)`,
+      );
+    }
+    if (!Array.isArray(m.servers) || m.servers.length === 0) {
+      throw new Error(`${label}['servers'] must be a non-empty array`);
+    }
+    if (m.single && m.servers.length !== 1) {
+      throw new Error(`${label}: 'single' needs exactly one server`);
+    }
+    m.servers.forEach((s, j) => {
+      const sl = `${label}['servers'][${j}]`;
+      for (const key of Object.keys(s ?? {})) {
+        if (!MCP_SERVER_KEYS.includes(key)) {
+          throw new Error(
+            `${sl}: unknown key '${key}' (supported: ${MCP_SERVER_KEYS.join(", ")})`,
+          );
+        }
+      }
+      if (typeof s.name !== "string" || s.name === "" || s.name.includes("/")) {
+        throw new Error(`${sl}: invalid name '${s.name}'`);
+      }
+      if ((s.url === undefined) === (s.request === undefined)) {
+        throw new Error(`${sl} needs exactly one of 'url' or 'request'`);
+      }
+      if (s.url !== undefined) {
+        if (!/^https?:\/\//.test(s.url))
+          throw new Error(`${sl}['url'] must be an http(s) URL`);
+        if (s.bearer !== undefined && s.headers !== undefined) {
+          throw new Error(`${sl}: pass 'bearer' or 'headers', not both`);
+        }
+      } else {
+        if (typeof s.request !== "function")
+          throw new TypeError(`${sl}['request'] must be a function`);
+        if (s.bearer !== undefined || s.headers !== undefined) {
+          throw new Error(
+            `${sl}: 'bearer'/'headers' apply to 'url' servers only`,
+          );
+        }
+      }
+    });
+  });
+}
+
+/** `network` with MCP `url` servers allowed (when `network` is omitted) and their credentials added. */
+function mcpNetwork(options?: BashOptions): NetworkOptions | undefined {
+  validateMcp(options?.mcp);
+  const servers = (options?.mcp ?? [])
+    .flatMap((m) => m.servers)
+    .filter((s) => s.url !== undefined);
+  if (servers.length === 0) return options?.network;
+  const network: NetworkOptions = options?.network
+    ? { ...options.network }
+    : { allow: servers.map((s) => s.url as string) };
+  const credentials: NetworkCredential[] = [...(network.credentials ?? [])];
+  for (const s of servers) {
+    if (s.bearer !== undefined) {
+      credentials.push({
+        pattern: s.url as string,
+        kind: "bearer",
+        token: s.bearer,
+      });
+    } else if (s.headers !== undefined) {
+      credentials.push({
+        pattern: s.url as string,
+        kind: "headers",
+        headers: Object.entries(s.headers).map(([name, value]) => ({
+          name,
+          value,
+        })),
+      });
+    }
+  }
+  if (credentials.length > 0) network.credentials = credentials;
+  return network;
+}
+
+function mcpErrorMessage(err: unknown): string {
+  const message = err instanceof Error ? err.message : String(err);
+  return message.slice(0, 4096);
+}
+
+function registerMcpMounts(
+  native: {
+    mountMcp(
+      vfsPath: string,
+      config: string,
+      dispatcher?: (request: string) => Promise<string>,
+    ): void;
+  },
+  mcp: McpMountConfig[] | undefined,
+): void {
+  for (const m of mcp ?? []) {
+    const callbacks = m.servers.map((s) => s.request);
+    const config = JSON.stringify({
+      single: m.single ?? false,
+      servers: m.servers.map((s) => ({
+        name: s.name,
+        url: s.url,
+        callback: s.request !== undefined,
+        resources: s.resources,
+      })),
+    });
+    const dispatcher = callbacks.some((c) => c !== undefined)
+      ? async (request: string): Promise<string> => {
+          try {
+            const { server, method, params } = JSON.parse(request);
+            const result = await (
+              callbacks[server] as NonNullable<McpServerConfig["request"]>
+            )(method, params);
+            return JSON.stringify({ result: result ?? null });
+          } catch (err) {
+            const code = (err as { code?: unknown } | null)?.code;
+            return JSON.stringify({
+              error: {
+                message: mcpErrorMessage(err),
+                code:
+                  typeof code === "number" && Number.isFinite(code)
+                    ? code
+                    : undefined,
+              },
+            });
+          }
+        }
+      : undefined;
+    native.mountMcp(m.path, config, dispatcher);
+  }
 }
 
 function toNativeSnapshotOptions(
@@ -1415,6 +1617,7 @@ export class Bash {
     this.builtinTimeoutMs = options?.timeoutMs;
     this.native = configureRuntimeFunctions(this.native, options);
     registerCustomBuiltins(this.native, options?.customBuiltins);
+    registerMcpMounts(this.native, options?.mcp);
     registerCommands(this.native, options?.commands);
   }
 
@@ -1440,6 +1643,7 @@ export class Bash {
     instance.builtinTimeoutMs = options?.timeoutMs;
     instance.native = configureRuntimeFunctions(instance.native, options);
     registerCustomBuiltins(instance.native, options?.customBuiltins);
+    registerMcpMounts(instance.native, options?.mcp);
     registerCommands(instance.native, options?.commands);
     return instance;
   }
@@ -1846,6 +2050,7 @@ export class Bash {
     );
     instance.native = configureRuntimeFunctions(instance.native, options);
     registerCustomBuiltins(instance.native, options?.customBuiltins);
+    registerMcpMounts(instance.native, options?.mcp);
     instance.maxInputBytes = options?.maxInputBytes ?? DEFAULT_MAX_INPUT_BYTES;
     instance.builtinTimeoutMs = options?.timeoutMs;
     return instance;
@@ -1868,6 +2073,7 @@ export class Bash {
     );
     instance.native = configureRuntimeFunctions(instance.native, options);
     registerCustomBuiltins(instance.native, options?.customBuiltins);
+    registerMcpMounts(instance.native, options?.mcp);
     instance.maxInputBytes = options?.maxInputBytes ?? DEFAULT_MAX_INPUT_BYTES;
     instance.builtinTimeoutMs = options?.timeoutMs;
     return instance;
@@ -2074,6 +2280,7 @@ export class BashTool {
     this.builtinTimeoutMs = options?.timeoutMs;
     this.native = configureRuntimeFunctions(this.native, options);
     registerCustomBuiltins(this.native, options?.customBuiltins);
+    registerMcpMounts(this.native, options?.mcp);
     registerCommands(this.native, options?.commands);
   }
 
@@ -2088,6 +2295,7 @@ export class BashTool {
     instance.builtinTimeoutMs = options?.timeoutMs;
     instance.native = configureRuntimeFunctions(instance.native, options);
     registerCustomBuiltins(instance.native, options?.customBuiltins);
+    registerMcpMounts(instance.native, options?.mcp);
     registerCommands(instance.native, options?.commands);
     return instance;
   }
@@ -2384,6 +2592,7 @@ export class BashTool {
     );
     instance.native = configureRuntimeFunctions(instance.native, options);
     registerCustomBuiltins(instance.native, options?.customBuiltins);
+    registerMcpMounts(instance.native, options?.mcp);
     registerCommands(instance.native, options?.commands);
     instance.maxInputBytes = options?.maxInputBytes ?? DEFAULT_MAX_INPUT_BYTES;
     instance.builtinTimeoutMs = options?.timeoutMs;
@@ -2407,6 +2616,7 @@ export class BashTool {
     );
     instance.native = configureRuntimeFunctions(instance.native, options);
     registerCustomBuiltins(instance.native, options?.customBuiltins);
+    registerMcpMounts(instance.native, options?.mcp);
     registerCommands(instance.native, options?.commands);
     instance.maxInputBytes = options?.maxInputBytes ?? DEFAULT_MAX_INPUT_BYTES;
     instance.builtinTimeoutMs = options?.timeoutMs;

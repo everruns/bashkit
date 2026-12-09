@@ -146,6 +146,92 @@ Scripts cannot read it through files, the environment, arguments or errors. A
 user consent run in the host; pass the resulting token as a credential, or
 use a host `McpClient` that is already authenticated.
 
+## Host hooks
+
+`before_mcp_call` sees every tool call (mount, server, tool, arguments) and can
+rewrite the arguments or cancel the call; `after_mcp_call` sees the result and
+can redact it or turn it into an error. A cancel prints
+`{"error":{"message":"cancelled by before_mcp_call hook: REASON"}}` and exits
+`1`, the same shape as a server error.
+
+```rust,ignore
+use bashkit::hooks::HookAction;
+
+let bash = Bash::builder()
+    .mcp_mount("/mcp", mount)
+    .before_mcp_call(Box::new(|call| {
+        if call.tool == "delete_account" {
+            HookAction::Cancel("not allowed for this tenant".into())
+        } else {
+            HookAction::Continue(call)
+        }
+    }))
+    .build();
+```
+
+HTTP hooks (`before_http`/`after_http`) also see every Streamable HTTP request.
+
+## LLM tools
+
+`BashTool::builder().mcp_mount(path, mount)` adds one line to the system prompt
+and help that names the servers and the mount and explains `search`,
+`TOOL --help` and how to call a tool. The line comes from configuration only, so
+building the prompt never connects to a server. Shells that `BashTool` creates
+per call share one catalog, so discovery runs once per tool, not once per call.
+
+## CLI
+
+Build with `--features mcpfs` (the default CLI build has `http_client`):
+
+```bash
+export CRM_TOKEN=...
+bashkit --mcp-mount /mcp --mcp crm=https://crm.example/mcp --mcp-bearer-env crm=CRM_TOKEN \
+  -c '/mcp/search --tools contact'
+```
+
+`--mcp [NAME=]URL` repeats; one server mounts at the root (mcpfs single
+layout), several mount under their names. Each URL is added to the network
+allowlist. `--mcp-bearer-env [NAME=]VAR` reads the token from the host
+environment and injects it as a credential; the sandbox never sees it.
+
+## Python
+
+Pass `mcp=` to `Bash` or `BashTool` (wheels build with the feature on):
+
+```python
+from bashkit import Bash
+
+bash = Bash(mcp=[{
+    "path": "/mcp",
+    "servers": [{"name": "crm", "url": "https://crm.example/mcp", "bearer": token}],
+}])
+print(bash.execute_sync("/mcp/crm/search --tools contact").stdout)
+```
+
+Each server takes exactly one of `url` (with optional `bearer` or `headers`,
+injected by the host) or `request`, a synchronous callable
+`request(method, params) -> result` for in-process servers or an SDK session
+the host already holds. Raise an exception with an integer `code` attribute for
+a JSON-RPC error. `"single": True` mounts one server at the root. `url` servers
+are added to the allowlist when `network=` is omitted.
+
+## Node
+
+Pass `mcp` to `new Bash()` or `new BashTool()`:
+
+```typescript
+import { Bash } from "@everruns/bashkit";
+
+const bash = new Bash({
+  mcp: [{ path: "/mcp", servers: [{ name: "crm", url: "https://crm.example/mcp", bearer: token }] }],
+});
+console.log((await bash.execute("/mcp/crm/search --tools contact")).stdout);
+```
+
+The shape matches Python. `request` may return a value or a promise. Servers
+with `request` run on the event loop, so they need `execute()`: `executeSync()`
+fails fast instead of deadlocking. `url` servers work from both.
+
 ## Limits
 
 Defaults are lower than mcpfs because many tenants can share one process:

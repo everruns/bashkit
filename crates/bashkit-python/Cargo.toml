@@ -35,7 +35,7 @@ num-bigint = "^0.4.6"
 # none of which compile on wasm32-unknown-emscripten — see the wasm block
 # below and knowledge/runtimes/emscripten-wheels.md.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-bashkit = { path = "../bashkit", features = ["python", "typescript", "realfs", "jq", "interop", "http_client", "sqlite", "terminal"] }
+bashkit = { path = "../bashkit", features = ["python", "typescript", "realfs", "jq", "interop", "http_client", "sqlite", "terminal", "mcpfs"] }
 bashkit-scripted-tool = { path = "../bashkit-scripted-tool", features = ["python", "jq"] }
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 # pyo3-async-runtimes hard-pulls tokio `rt-multi-thread` + `net` (mio), which

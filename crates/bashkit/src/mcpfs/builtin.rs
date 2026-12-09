@@ -7,7 +7,6 @@
 //! and its MCP mount table, then calls the tool directly. Same subcommands,
 //! same usage text, same output and exit status as the helper.
 
-use std::path::Path;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -111,7 +110,7 @@ impl Mcpfs {
         let path = crate::fs::canonicalize(&*ctx.fs, &path)
             .await
             .unwrap_or(path);
-        let (fs, rel) = self
+        let (mount, fs, rel) = self
             .registry
             .find(&path)
             .ok_or_else(|| anyhow::anyhow!("{}: not a mounted MCP tool", path.display()))?;
@@ -128,6 +127,24 @@ impl Mcpfs {
         let input = super::tool::input(args, stdin)?;
         let arguments: Map<String, Value> = serde_json::from_slice(&input)?;
         let backend = &mounted.backends[node.server];
+        let server = fs.server_name(node.server).to_string();
+        let mount = mount.to_string_lossy().into_owned();
+        // Host gate: approve, deny or rewrite the call (`before_mcp_call`).
+        let arguments = match crate::hooks::fire_with_reason(
+            &self.registry.before_call,
+            crate::hooks::McpCallEvent {
+                mount: mount.clone(),
+                server: server.clone(),
+                tool: tool.name.clone(),
+                arguments,
+            },
+        ) {
+            Ok(event) => event.arguments,
+            Err(reason) => {
+                let output = error_output(&format!("cancelled by before_mcp_call hook: {reason}"));
+                return write_result(&output.bytes, pretty, output.status, &mut out.stdout);
+            }
+        };
         // THREAT[TM-MCP-004]: min(mcpfs 5 s request timeout, exec deadline).
         let timeout = ctx
             .remaining_deadline()
@@ -142,14 +159,52 @@ impl Mcpfs {
         .unwrap_or_else(|_| Err(anyhow::anyhow!("request timed out")));
         // A failed tool call may also have changed remote state.
         backend.clear_cache();
-        let output = result.unwrap_or_else(|error| ToolOutput {
-            bytes: serde_json::to_vec(
-                &serde_json::json!({"error": {"message": error.to_string()}}),
-            )
-            .unwrap_or_default(),
-            status: ToolStatus::Error,
-        });
+        let mut output = result.unwrap_or_else(|error| error_output(&error.to_string()));
+        if !self.registry.after_call.is_empty() {
+            output = self.after_call(mount, server, tool.name.clone(), output)?;
+        }
         write_result(&output.bytes, pretty, output.status, &mut out.stdout)
+    }
+
+    /// Run `after_mcp_call` hooks over a finished call.
+    fn after_call(
+        &self,
+        mount: String,
+        server: String,
+        tool: String,
+        output: ToolOutput,
+    ) -> anyhow::Result<ToolOutput> {
+        let text = output.status == ToolStatus::Text;
+        let event = crate::hooks::McpCallResult {
+            mount,
+            server,
+            tool,
+            result: serde_json::from_slice(&output.bytes)?,
+            is_error: output.status == ToolStatus::Error,
+        };
+        Ok(
+            match crate::hooks::fire_with_reason(&self.registry.after_call, event) {
+                Ok(event) => ToolOutput {
+                    bytes: serde_json::to_vec(&event.result)?,
+                    status: if event.is_error {
+                        ToolStatus::Error
+                    } else if text && event.result.is_string() {
+                        ToolStatus::Text
+                    } else {
+                        ToolStatus::Json
+                    },
+                },
+                Err(reason) => error_output(&format!("cancelled by after_mcp_call hook: {reason}")),
+            },
+        )
+    }
+}
+
+fn error_output(message: &str) -> ToolOutput {
+    ToolOutput {
+        bytes: serde_json::to_vec(&serde_json::json!({"error": {"message": message}}))
+            .unwrap_or_default(),
+        status: ToolStatus::Error,
     }
 }
 
@@ -178,6 +233,3 @@ fn write_result(
     out.push(b'\n');
     Ok(success)
 }
-
-#[allow(dead_code)]
-fn _path_is_used(_: &Path) {}
