@@ -109,6 +109,30 @@ struct Args {
     #[cfg_attr(feature = "realfs", arg(long, value_name = "PATH"))]
     mount_rw: Vec<String>,
 
+    /// Mount an MCP server over Streamable HTTP (feature `mcpfs`). Format:
+    /// URL for a single-server mount, or NAME=URL (repeatable) for a
+    /// multi-server mount like `mcpfs mount DIR --server NAME URL`. The URL's
+    /// origin is added to the network allowlist. Requires --mcp-mount.
+    ///
+    /// Examples:
+    ///   --mcp-mount /mcp --mcp https://mcp.example.com/mcp
+    ///   --mcp-mount /mcp --mcp docs=https://a/mcp --mcp crm=https://b/mcp
+    #[cfg_attr(not(feature = "mcpfs"), arg(long, hide = true))]
+    #[cfg_attr(feature = "mcpfs", arg(long, value_name = "[NAME=]URL"))]
+    mcp: Vec<String>,
+
+    /// VFS path for --mcp servers (no default, like the mcpfs mountpoint)
+    #[cfg_attr(not(feature = "mcpfs"), arg(long, hide = true))]
+    #[cfg_attr(feature = "mcpfs", arg(long, value_name = "PATH"))]
+    mcp_mount: Option<PathBuf>,
+
+    /// Bearer token for an --mcp server, read from a host environment
+    /// variable (format: VAR, or NAME=VAR per named server). Injected below
+    /// the sandbox; scripts cannot read it. Like mcpfs `--bearer-token-env`.
+    #[cfg_attr(not(feature = "mcpfs"), arg(long, hide = true))]
+    #[cfg_attr(feature = "mcpfs", arg(long, value_name = "[NAME=]VAR"))]
+    mcp_bearer_env: Vec<String>,
+
     /// Maximum number of commands to execute (unlimited for interactive mode)
     #[arg(long)]
     max_commands: Option<usize>,
@@ -208,6 +232,12 @@ fn configure_bash(args: &Args, mode: CliMode) -> bashkit::BashBuilder {
         builder = apply_real_mounts(builder, &args.mount_ro, &args.mount_rw);
     }
 
+    // Validated in `validate_cli_args`.
+    #[cfg(feature = "mcpfs")]
+    if let Ok(Some(mcp)) = mcp_config(args) {
+        builder = mcp.apply(builder, args.http_allow_all);
+    }
+
     // Flags are explicit per-field overrides on the selected profile.
     if let Some(v) = args.max_commands {
         limits = limits.max_commands(v);
@@ -241,7 +271,104 @@ fn cli_mode(args: &Args) -> CliMode {
     }
 }
 
+/// `--mcp`, `--mcp-mount` and `--mcp-bearer-env`, parsed.
+#[cfg(feature = "mcpfs")]
+#[cfg_attr(test, derive(Debug))]
+struct McpConfig {
+    path: PathBuf,
+    /// (name, url, bearer token); name is None for a single-server mount.
+    servers: Vec<(Option<String>, String, Option<String>)>,
+}
+
+#[cfg(feature = "mcpfs")]
+impl McpConfig {
+    fn apply(self, mut builder: bashkit::BashBuilder, allow_all: bool) -> bashkit::BashBuilder {
+        if !allow_all {
+            let mut allowlist = bashkit::NetworkAllowlist::new();
+            for (_, url, _) in &self.servers {
+                allowlist = allowlist.allow(url.clone());
+            }
+            builder = builder.network(allowlist);
+        }
+        let single = self.servers.len() == 1 && self.servers[0].0.is_none();
+        let mut mount = bashkit::McpMount::new();
+        for (name, url, token) in self.servers {
+            if let Some(token) = token {
+                builder = builder.credential(&url, bashkit::Credential::bearer(token));
+            }
+            let server = bashkit::McpServer::http(name.unwrap_or_default(), url);
+            mount = if single {
+                bashkit::McpMount::single(server)
+            } else {
+                mount.server(server)
+            };
+        }
+        builder.mcp_mount(self.path, mount)
+    }
+}
+
+#[cfg(feature = "mcpfs")]
+fn mcp_config(args: &Args) -> Result<Option<McpConfig>> {
+    if args.mcp.is_empty() {
+        if args.mcp_mount.is_some() || !args.mcp_bearer_env.is_empty() {
+            bail!("--mcp-mount and --mcp-bearer-env need at least one --mcp server");
+        }
+        return Ok(None);
+    }
+    let Some(path) = args.mcp_mount.clone() else {
+        bail!("--mcp needs --mcp-mount PATH (there is no default mount path)");
+    };
+    if args.no_http {
+        bail!("--mcp needs HTTP; remove --no-http");
+    }
+    let mut servers = Vec::new();
+    for spec in &args.mcp {
+        // NAME=URL when `=` comes before the scheme; a bare URL may contain `=`.
+        let (name, url) = match spec.split_once('=') {
+            Some((name, url)) if !name.contains("://") => (Some(name.to_string()), url),
+            _ => (None, spec.as_str()),
+        };
+        if !(url.starts_with("https://") || url.starts_with("http://")) {
+            bail!("--mcp {spec}: expected an http(s) URL");
+        }
+        if name
+            .as_deref()
+            .is_some_and(|n| n.is_empty() || n.contains('/'))
+        {
+            bail!("--mcp {spec}: invalid server name");
+        }
+        servers.push((name, url.to_string(), None));
+    }
+    let unnamed = servers.iter().filter(|(name, ..)| name.is_none()).count();
+    if unnamed > 0 && servers.len() > 1 {
+        bail!("name every server (--mcp NAME=URL) when mounting more than one");
+    }
+    let count = servers.len();
+    for spec in &args.mcp_bearer_env {
+        let (name, var) = match spec.split_once('=') {
+            Some((name, var)) => (Some(name), var),
+            None => (None, spec.as_str()),
+        };
+        let token = std::env::var(var)
+            .map_err(|_| anyhow::anyhow!("--mcp-bearer-env {spec}: ${var} is not set"))?;
+        let server = servers
+            .iter_mut()
+            .find(|(n, ..)| name.is_none_or(|name| n.as_deref() == Some(name)))
+            .filter(|_| name.is_some() || count == 1)
+            .ok_or_else(|| anyhow::anyhow!("--mcp-bearer-env {spec}: no matching --mcp server"))?;
+        server.2 = Some(token);
+    }
+    Ok(Some(McpConfig { path, servers }))
+}
+
 fn validate_cli_args(args: &Args) -> Result<()> {
+    #[cfg(feature = "mcpfs")]
+    mcp_config(args)?;
+    #[cfg(not(feature = "mcpfs"))]
+    if !args.mcp.is_empty() || args.mcp_mount.is_some() || !args.mcp_bearer_env.is_empty() {
+        bail!("--mcp needs a bashkit build with the `mcpfs` feature");
+    }
+
     if args.command.is_none()
         && args
             .script
@@ -530,6 +657,99 @@ fn run_oneshot(args: Args, mode: CliMode) -> Result<i32> {
 mod tests {
     use super::*;
     use clap::Parser;
+
+    #[cfg(feature = "mcpfs")]
+    fn mcp(args: &[&str]) -> Result<Option<McpConfig>> {
+        let mut argv = vec!["bashkit"];
+        argv.extend_from_slice(args);
+        argv.extend(["-c", "true"]);
+        mcp_config(&Args::parse_from(argv))
+    }
+
+    #[cfg(feature = "mcpfs")]
+    #[test]
+    fn mcp_flags_parse_single_and_named_servers() {
+        let single = mcp(&["--mcp-mount", "/mcp", "--mcp", "https://a.example/mcp?x=1"])
+            .unwrap()
+            .unwrap();
+        assert_eq!(single.path, PathBuf::from("/mcp"));
+        assert_eq!(
+            single.servers,
+            [(None, "https://a.example/mcp?x=1".to_string(), None)]
+        );
+
+        let multi = mcp(&[
+            "--mcp-mount",
+            "/mcp",
+            "--mcp",
+            "docs=https://a.example/mcp",
+            "--mcp",
+            "crm=http://b.example/mcp",
+            "--mcp-bearer-env",
+            "crm=HOME",
+        ])
+        .unwrap()
+        .unwrap();
+        assert_eq!(multi.servers[0].0.as_deref(), Some("docs"));
+        assert_eq!(multi.servers[0].2, None);
+        assert_eq!(multi.servers[1].2, std::env::var("HOME").ok());
+    }
+
+    #[cfg(feature = "mcpfs")]
+    #[test]
+    fn mcp_flags_reject_bad_combinations() {
+        for (args, error) in [
+            (&["--mcp", "https://a/mcp"][..], "--mcp-mount"),
+            (&["--mcp-mount", "/mcp"][..], "at least one --mcp"),
+            (
+                &["--mcp-mount", "/mcp", "--mcp", "ftp://a"][..],
+                "http(s) URL",
+            ),
+            (
+                &[
+                    "--mcp-mount",
+                    "/mcp",
+                    "--mcp",
+                    "https://a",
+                    "--mcp",
+                    "b=https://b",
+                ][..],
+                "name every server",
+            ),
+            (
+                &["--mcp-mount", "/mcp", "--mcp", "https://a", "--no-http"][..],
+                "--no-http",
+            ),
+            (
+                &[
+                    "--mcp-mount",
+                    "/mcp",
+                    "--mcp",
+                    "a=https://a",
+                    "--mcp",
+                    "b=https://b",
+                    "--mcp-bearer-env",
+                    "HOME",
+                ][..],
+                "no matching",
+            ),
+            (
+                &[
+                    "--mcp-mount",
+                    "/mcp",
+                    "--mcp",
+                    "https://a",
+                    "--mcp-bearer-env",
+                    "BASHKIT_TEST_UNSET_VAR_X",
+                ][..],
+                "is not set",
+            ),
+        ] {
+            let err = mcp(args).err().map(|e| e.to_string()).unwrap_or_default();
+            assert!(err.contains(error), "{args:?}: {err}");
+        }
+        assert!(mcp(&[]).unwrap().is_none());
+    }
 
     #[test]
     fn parse_disable_flags() {

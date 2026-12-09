@@ -101,7 +101,7 @@ pub(crate) async fn in_execution<F: std::future::Future>(future: F) -> F::Output
     IN_EXECUTION.scope((), future).await
 }
 
-fn in_execution_scope() -> bool {
+pub(crate) fn in_execution_scope() -> bool {
     IN_EXECUTION.try_with(|_| ()).is_ok()
 }
 

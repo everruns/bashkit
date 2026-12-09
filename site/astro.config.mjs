@@ -31,6 +31,7 @@ const DOC_LINKS = new Map([
   ["live-mounts.md", "/docs/live-mounts/"],
   ["llm-tools.md", "/docs/llm-tools/"],
   ["logging.md", "/docs/logging/"],
+  ["mcpfs.md", "/docs/mcpfs/"],
   ["migrating-scripted-tool.md", "/docs/migrating-scripted-tool/"],
   ["networking.md", "/docs/networking/"],
   ["python.md", "/docs/python/"],

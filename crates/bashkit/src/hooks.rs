@@ -91,6 +91,39 @@ pub struct HttpResponseEvent {
     pub headers: Vec<(String, String)>,
 }
 
+/// Payload for `before_mcp_call` hooks (feature `mcpfs`): one MCP tool call
+/// made through a mounted tool script.
+#[cfg(feature = "mcpfs")]
+#[derive(Debug, Clone)]
+pub struct McpCallEvent {
+    /// Mount path the tool belongs to, e.g. `/mcp`.
+    pub mount: String,
+    /// Server name (`""` for a single-server mount).
+    pub server: String,
+    /// MCP tool name as the server lists it.
+    pub tool: String,
+    /// Arguments object about to be sent. Hooks may rewrite it.
+    pub arguments: serde_json::Map<String, serde_json::Value>,
+}
+
+/// Payload for `after_mcp_call` hooks (feature `mcpfs`).
+#[cfg(feature = "mcpfs")]
+#[derive(Debug, Clone)]
+pub struct McpCallResult {
+    /// Mount path the tool belongs to.
+    pub mount: String,
+    /// Server name (`""` for a single-server mount).
+    pub server: String,
+    /// MCP tool name.
+    pub tool: String,
+    /// What the script prints: `structuredContent`, a text block as a JSON
+    /// string, the `content` array, or `{"error": ...}`. Hooks may rewrite it.
+    pub result: serde_json::Value,
+    /// Whether the call failed (`isError`, protocol error, timeout). Exit
+    /// status 1 when true.
+    pub is_error: bool,
+}
+
 /// Payload for `on_error` hooks.
 #[derive(Debug, Clone)]
 pub struct ErrorEvent {
@@ -189,4 +222,17 @@ impl std::fmt::Debug for Hooks {
             .field("on_error", &format!("{} hook(s)", self.on_error.len()))
             .finish()
     }
+}
+
+/// Fire hooks and keep the cancel reason (MCP call hooks report it).
+#[cfg(feature = "mcpfs")]
+pub(crate) fn fire_with_reason<T>(hooks: &[Interceptor<T>], event: T) -> Result<T, String> {
+    let mut current = event;
+    for hook in hooks {
+        match hook(current) {
+            HookAction::Continue(e) => current = e,
+            HookAction::Cancel(reason) => return Err(reason),
+        }
+    }
+    Ok(current)
 }

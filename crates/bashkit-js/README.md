@@ -286,6 +286,30 @@ await bash.execute("grep -rl TODO /repo/src"); // lists /, /src, then reads matc
   resolved when the instance is created. Use `FileSystem.lazy()` when the
   layout itself should be loaded on demand.
 
+## MCP Servers as Files
+
+The `mcp` option mounts MCP servers with the
+[openai/mcpfs](https://github.com/openai/mcpfs) layout: tools are executables,
+resources are files, and `search` finds both. Nothing connects until a script
+touches the mount.
+
+```typescript
+import { Bash } from "@everruns/bashkit";
+
+const bash = new Bash({
+  mcp: [{ path: "/mcp", servers: [{ name: "crm", url: "https://crm.example/mcp", bearer: token }] }],
+});
+await bash.execute("/mcp/crm/search --tools contact");
+```
+
+Each server has exactly one of `url` (optional `bearer` or `headers`, injected by
+the host so scripts never see them) or `request`, a function
+`(method, params) => result | Promise<result>` for in-process servers.
+`request` servers need `execute()`; `executeSync()` fails fast instead of
+deadlocking. `single: true` mounts one server at the root. `new BashTool({ mcp })`
+adds a usage line to the system prompt. See the
+[mcpfs guide](https://github.com/everruns/bashkit/blob/main/crates/bashkit/docs/mcpfs.md).
+
 ## Error Handling
 
 ```typescript

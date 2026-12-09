@@ -84,6 +84,8 @@ use pyo3_async_runtimes::TaskLocals;
 #[cfg(not(target_family = "wasm"))]
 mod async_bridge;
 #[cfg(not(target_family = "wasm"))]
+mod mcp;
+#[cfg(not(target_family = "wasm"))]
 use async_bridge::future_into_py;
 
 // `caller_loop_locals` is a captured asyncio-loop handle, only ever `Some` when an
@@ -5201,6 +5203,9 @@ pub struct PyBash {
     /// `None` means the interpreter is built without a `NetworkAllowlist`,
     /// matching the current "network disabled" default.
     network: Option<PyNetworkConfig>,
+    /// `mcp=` mounts (native only), replayed on `reset()`.
+    #[cfg(not(target_family = "wasm"))]
+    mcp: Option<mcp::PyMcpConfig>,
     /// Session cap on `execute()` calls; `None` keeps the profile default.
     max_exec_calls: Option<u64>,
     /// Session cap on total commands across calls; `None` keeps the profile default.
@@ -5293,6 +5298,9 @@ impl PyBash {
             if let Some(ref net) = self.network {
                 builder = net.apply(builder);
             }
+            if let Some(ref mcp) = self.mcp {
+                builder = mcp.apply(py, builder, self.network.is_some());
+            }
             if let Some(ref paths) = self.allowed_mount_paths {
                 builder =
                     builder.allowed_mount_paths(paths.iter().map(|p| PathBuf::from(p.as_str())));
@@ -5331,6 +5339,7 @@ impl PyBash {
         profile=PyExecutionProfile::Standard,
         max_exec_calls=None,
         max_session_commands=None,
+        mcp=None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -5356,6 +5365,7 @@ impl PyBash {
         profile: PyExecutionProfile,
         max_exec_calls: Option<u64>,
         max_session_commands: Option<u64>,
+        mcp: Option<&Bound<'_, PyList>>,
     ) -> PyResult<Self> {
         let core_profile = profile.core();
         let mut builder = Bash::builder().profile(core_profile.clone());
@@ -5398,6 +5408,14 @@ impl PyBash {
         let real_mounts = parse_mounts(mounts)?;
         let custom_builtins = parse_custom_builtins(py, custom_builtins)?;
         let network = parse_network_config(network)?;
+        #[cfg(not(target_family = "wasm"))]
+        let mcp = mcp::parse_mcp_config(mcp)?;
+        #[cfg(target_family = "wasm")]
+        if mcp.is_some() {
+            return Err(PyValueError::new_err(
+                "mcp= is not available in the WebAssembly build",
+            ));
+        }
 
         let fn_names = external_functions.clone().unwrap_or_default();
         let external_handler_reentry_guard =
@@ -5430,6 +5448,9 @@ impl PyBash {
         {
             if let Some(ref net) = network {
                 builder = net.apply(builder);
+            }
+            if let Some(ref mcp) = mcp {
+                builder = mcp.apply(py, builder, network.is_some());
             }
             if let Some(ref paths) = allowed_mount_paths {
                 builder =
@@ -5475,6 +5496,8 @@ impl PyBash {
             max_memory,
             timeout_seconds,
             network,
+            #[cfg(not(target_family = "wasm"))]
+            mcp,
             max_exec_calls,
             max_session_commands,
         })
@@ -6025,6 +6048,7 @@ impl PyBash {
             profile,
             max_exec_calls,
             max_session_commands,
+            None,
         )?;
         bash.restore_snapshot(py, data)?;
         Ok(bash)
@@ -6107,6 +6131,7 @@ impl PyBash {
             profile,
             max_exec_calls,
             max_session_commands,
+            None,
         )?;
         bash.restore_snapshot_keyed(py, data, key)?;
         Ok(bash)
@@ -6398,6 +6423,9 @@ pub struct BashTool {
     timeout_seconds: Option<f64>,
     /// Outbound network config preserved across `reset()` and snapshots.
     network: Option<PyNetworkConfig>,
+    /// `mcp=` mounts (native only), replayed on `reset()`.
+    #[cfg(not(target_family = "wasm"))]
+    mcp: Option<mcp::PyMcpConfig>,
     /// Session cap on `execute()` calls; `None` keeps the profile default.
     max_exec_calls: Option<u64>,
     /// Session cap on total commands across calls; `None` keeps the profile default.
@@ -6514,6 +6542,9 @@ impl BashTool {
             if let Some(ref net) = self.network {
                 builder = net.apply(builder);
             }
+            if let Some(ref mcp) = self.mcp {
+                builder = mcp.apply(py, builder, self.network.is_some());
+            }
             if let Some(ref paths) = self.allowed_mount_paths {
                 builder =
                     builder.allowed_mount_paths(paths.iter().map(|p| PathBuf::from(p.as_str())));
@@ -6576,6 +6607,10 @@ impl BashTool {
             let name = builtin.name.clone();
             builder = builder.builtin(name, Box::new(builtin));
         }
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(ref mcp) = self.mcp {
+            builder = Python::attach(|py| mcp.apply_tool(py, builder));
+        }
 
         Ok(builder.limits(limits).build())
     }
@@ -6609,6 +6644,7 @@ impl BashTool {
         typescript_external_handler=None,
         max_exec_calls=None,
         max_session_commands=None,
+        mcp=None,
     ))]
     fn new(
         py: Python<'_>,
@@ -6635,6 +6671,7 @@ impl BashTool {
         typescript_external_handler: Option<Py<PyAny>>,
         max_exec_calls: Option<u64>,
         max_session_commands: Option<u64>,
+        mcp: Option<&Bound<'_, PyList>>,
     ) -> PyResult<Self> {
         let core_profile = profile.core();
         let mut builder = Bash::builder().profile(core_profile.clone());
@@ -6723,12 +6760,23 @@ impl BashTool {
         let real_mounts = parse_mounts(mounts)?;
         let custom_builtins = parse_custom_builtins(py, custom_builtins)?;
         let network = parse_network_config(network)?;
+        #[cfg(not(target_family = "wasm"))]
+        let mcp = mcp::parse_mcp_config(mcp)?;
+        #[cfg(target_family = "wasm")]
+        if mcp.is_some() {
+            return Err(PyValueError::new_err(
+                "mcp= is not available in the WebAssembly build",
+            ));
+        }
         // network (http_client) and allowed_mount_paths (realfs) are native-only;
         // both kwargs are rejected at construction on wasm. See knowledge/runtimes/emscripten-wheels.md.
         #[cfg(not(target_family = "wasm"))]
         {
             if let Some(ref net) = network {
                 builder = net.apply(builder);
+            }
+            if let Some(ref mcp) = mcp {
+                builder = mcp.apply(py, builder, network.is_some());
             }
             if let Some(ref paths) = allowed_mount_paths {
                 builder =
@@ -6776,6 +6824,8 @@ impl BashTool {
             max_memory,
             timeout_seconds,
             network,
+            #[cfg(not(target_family = "wasm"))]
+            mcp,
             max_exec_calls,
             max_session_commands,
         })
@@ -7231,6 +7281,7 @@ impl BashTool {
             typescript_external_handler,
             max_exec_calls,
             max_session_commands,
+            None,
         )?;
         tool.restore_snapshot(py, data)?;
         Ok(tool)
@@ -7319,6 +7370,7 @@ impl BashTool {
             typescript_external_handler,
             max_exec_calls,
             max_session_commands,
+            None,
         )?;
         tool.restore_snapshot_keyed(py, data, key)?;
         Ok(tool)

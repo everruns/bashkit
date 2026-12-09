@@ -26,7 +26,7 @@ If the user needs exact Bash parity, check the compatibility docs before answeri
 
 ## Builtin Categories
 
-The project tracks 230 built-in commands (generated knowledge/status/builtins.json), plus optional `markkit`, `fetchkit`, and `vi` under their Cargo features. Important groups:
+The project tracks 231 built-in commands (generated knowledge/status/builtins.json), plus optional `markkit`, `fetchkit`, and `vi` under their Cargo features. Important groups:
 
 - Core: `echo`, `printf`, `cat`, `nl`, `read`, `mapfile`, `readarray`
 - Navigation: `cd`, `pwd`, `ls`, `tree`, `find`, `pushd`, `popd`, `dirs`

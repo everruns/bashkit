@@ -64,6 +64,7 @@ cargo binstall bashkit-cli
 | `cpython-native` | off | `cpython` compiled to native code at build time: ~4x faster calls, needs executable memory |
 | `sqlite` | on | `sqlite`/`sqlite3` builtin via Turso (BETA upstream) |
 | `realfs` | off | `--mount-ro` / `--mount-rw` host filesystem mounts |
+| `mcpfs` | off | `--mcp` MCP servers mounted as files ([guide](../crates/bashkit/docs/mcpfs.md#cli)) |
 
 Build without interactive (library-only deps):
 
@@ -134,6 +135,21 @@ bashkit --mount-rw /tmp/out:/mnt/out script.sh
 
 **Warning.** `--mount-rw` breaks the sandbox boundary, scripts can modify
 host files. Prefer `--mount-ro` unless writes are required.
+
+## MCP servers as files (`mcpfs` feature)
+
+```bash
+cargo install bashkit-cli --features mcpfs
+export CRM_TOKEN=...
+bashkit --mcp-mount /mcp --mcp crm=https://crm.example/mcp --mcp-bearer-env crm=CRM_TOKEN \
+  -c '/mcp/search --tools contact'
+```
+
+`--mcp [NAME=]URL` (repeatable) adds a Streamable HTTP server and its URL to
+the network allowlist; one server mounts at the root, several under their
+names. `--mcp-mount PATH` is required (no default). `--mcp-bearer-env
+[NAME=]VAR` injects the token from the host environment; scripts never see it.
+See the [mcpfs guide](../crates/bashkit/docs/mcpfs.md).
 
 ## Interactive shell
 

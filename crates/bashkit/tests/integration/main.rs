@@ -151,6 +151,8 @@ pub mod pr_resource_tests;
 pub mod process_substitution_fd_tests;
 pub mod prompt_resource_tests;
 // Oracle suite: compares against host bash, Unix only.
+#[cfg(feature = "mcpfs")]
+pub mod mcpfs_tests;
 #[cfg(unix)]
 pub mod proptest_differential;
 pub mod python_integration_tests;

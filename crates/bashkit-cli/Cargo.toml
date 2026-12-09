@@ -33,6 +33,8 @@ cpython = ["bashkit/cpython"]
 cpython-native = ["cpython", "bashkit/cpython-native"]
 sqlite = ["bashkit/sqlite"]
 realfs = ["bashkit/realfs"]
+# MCP servers mounted as files, openai/mcpfs-compatible (`--mcp`, off by default).
+mcpfs = ["bashkit/mcpfs"]
 interactive = ["dep:rustyline", "dep:terminal_size", "dep:signal-hook"]
 
 [dependencies]

@@ -70,6 +70,23 @@ The spec cases in crates/bashkit/tests/spec_cases/bash/bashbox-*.test.sh are
 copied from BashBox's test suite (script and expected stdout, recorded from
 GNU bash). The full MIT license text is in THIRD_PARTY_LICENSES/MIT.txt.
 
+--------------------------------------------------------------------------------
+mcpfs
+--------------------------------------------------------------------------------
+Copyright (c) 2026 OpenAI
+Licensed under the Apache License, Version 2.0
+
+Repository: https://github.com/openai/mcpfs
+
+crates/bashkit/src/mcpfs/ (feature `mcpfs`) contains modified copies of mcpfs
+source: the name encoding and tree (tree.rs), tool script generator and help
+(tool.rs, tool.sh, tool/help.rs, tool/tests.rs), catalog search (search.rs),
+catalog budget (catalog_budget.rs, catalog_budget/writer.rs) and MCP discovery
+(discovery.rs, wire.rs), plus a Rust port of its test fixture server
+(testing.rs). Modifications: in-process FileSystem instead of FUSE/virtio-fs,
+the `mcpfs` builtin instead of the ioctl helper, Bashkit transports instead of
+rmcp. crates/bashkit/tests/mcpfs_parity/*.golden were recorded from mcpfs.
+
 ================================================================================
 RUST DEPENDENCIES
 ================================================================================
@@ -126,4 +143,5 @@ The shell syntax parser, interpreter, virtual filesystem, and all builtins
 value type in crates/bashkit/src/builtins/jq/jaq_json/ is a modified copy of
 jaq-json (MIT, Michael Färber), see RUST DEPENDENCIES above. The fmt line
 breaker in crates/bashkit/src/builtins/fmt/ is a modified copy of uutils
-coreutils fmt (MIT, uutils developers).
+coreutils fmt (MIT, uutils developers). crates/bashkit/src/mcpfs/ contains
+modified copies of openai/mcpfs (Apache-2.0), see ACKNOWLEDGMENTS above.

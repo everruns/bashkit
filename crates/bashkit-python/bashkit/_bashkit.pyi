@@ -66,6 +66,37 @@ class HeadersCredentialPlaceholder(TypedDict):
 
 CredentialPlaceholder = BearerCredentialPlaceholder | HeaderCredentialPlaceholder | HeadersCredentialPlaceholder
 
+class McpServerConfig(TypedDict, total=False):
+    """One MCP server for ``mcp=`` (needs exactly one of ``url`` / ``request``).
+
+    ``url``: Streamable HTTP endpoint, reached through the sandbox HTTP client.
+    ``bearer`` / ``headers``: credentials injected below the sandbox for
+    ``url`` (scripts never see them). ``request``: synchronous
+    ``(method, params) -> dict`` callable that answers JSON-RPC requests (for
+    stdio servers or SDK sessions the host owns); raise an exception with an
+    integer ``code`` attribute to return a JSON-RPC error. ``resources``:
+    extra concrete resource URIs to expose (mcpfs ``--resource``).
+    """
+
+    name: str
+    url: str
+    bearer: str
+    headers: dict[str, str]
+    request: Callable[[str, dict[str, Any]], dict[str, Any]]
+    resources: list[str]
+
+class McpMountConfig(TypedDict, total=False):
+    """MCP servers mounted at ``path`` as files (openai/mcpfs interface).
+
+    ``path`` is required (no default). ``single=True`` with one server uses
+    the mcpfs single-server layout (``path/tools``); otherwise each server is
+    under ``path/NAME`` plus merged ``path/tools`` and ``path/search``.
+    """
+
+    path: str
+    servers: list[McpServerConfig]
+    single: bool
+
 class NetworkConfig(TypedDict, total=False):
     """Outbound HTTP / network configuration for ``Bash`` and ``BashTool``.
 
@@ -529,6 +560,7 @@ class Bash:
         profile: ExecutionProfile = ExecutionProfile.Standard,
         max_exec_calls: int | None = None,
         max_session_commands: int | None = None,
+        mcp: list[McpMountConfig] | None = None,
     ) -> None:
         """Create a new Bash interpreter.
 
@@ -580,6 +612,10 @@ class Bash:
                 ``reset()`` clears it. Raise it for long agent sessions.
             max_session_commands: Session-wide cap on commands across all
                 calls (default 100,000).
+            mcp: MCP servers mounted as files, openai/mcpfs-compatible
+                (``[{"path": "/mcp", "servers": [{"name": "docs", "url": ...}]}]``).
+                Nothing connects until a script touches the mount. Server
+                URLs join the network allowlist unless ``network=`` is given.
             network: Optional outbound HTTP / network configuration. Pass
                 ``{"allow": [...]}`` for an explicit allowlist or
                 ``{"allow_all": True}`` to allow every URL (mirrors
@@ -1231,6 +1267,7 @@ class BashTool:
         typescript_external_handler: TypeScriptExternalHandler | None = None,
         max_exec_calls: int | None = None,
         max_session_commands: int | None = None,
+        mcp: list[McpMountConfig] | None = None,
     ) -> None:
         """Create a new BashTool.
 
@@ -1268,6 +1305,10 @@ class BashTool:
                 ``reset()`` clears it. Raise it for long agent sessions.
             max_session_commands: Session-wide cap on commands across all
                 calls (default 100,000).
+            mcp: MCP servers mounted as files, openai/mcpfs-compatible
+                (``[{"path": "/mcp", "servers": [{"name": "docs", "url": ...}]}]``).
+                Nothing connects until a script touches the mount. Server
+                URLs join the network allowlist unless ``network=`` is given.
             network: Optional outbound HTTP / network configuration. See
                 ``Bash.__init__`` for accepted keys. Preserved across
                 ``reset()`` and ``from_snapshot()``.

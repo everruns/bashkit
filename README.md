@@ -159,7 +159,7 @@ check must consult it. Available in Rust, Node (`bash.analyze()`), and Python
 
 ## Built-in Commands
 
-The full-feature inventory lists 230 registered command names, including aliases and feature-gated commands. See the [generated builtin inventory](knowledge/status/builtin-inventory.md).
+The full-feature inventory lists 231 registered command names, including aliases and feature-gated commands. See the [generated builtin inventory](knowledge/status/builtin-inventory.md).
 
 | Category | Commands |
 |----------|----------|

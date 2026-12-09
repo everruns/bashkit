@@ -184,7 +184,7 @@ apidocs: apidocs-python apidocs-ts
 # builtins page. Committed output; the builtins-drift workflow fails on diff.
 regen-builtins:
     cargo run -q --example dump_builtins \
-        --features jq,git,ssh,http_client,python,typescript,sqlite \
+        --features jq,git,ssh,http_client,python,typescript,sqlite,mcpfs \
         > knowledge/status/builtins.json
 
 # === uutils argument-surface port (POC) ===

@@ -583,6 +583,9 @@ pub struct BashToolBuilder {
     /// system-prompt text; `configure` is the thin-adapter escape hatch for the
     /// rest of the `BashBuilder` surface (network, mounts, hooks, git/ssh, …).
     config: Vec<ToolConfigStep>,
+    /// MCP mounts (feature `mcpfs`), documented in the prompt.
+    #[cfg(feature = "mcpfs")]
+    mcp_mounts: Vec<(PathBuf, crate::McpMount)>,
 }
 
 impl BashToolBuilder {
@@ -648,6 +651,19 @@ impl BashToolBuilder {
     /// Set the initial working directory for the shell
     pub fn cwd(mut self, cwd: impl Into<PathBuf>) -> Self {
         self.cwd = Some(cwd.into());
+        self
+    }
+
+    /// Mount MCP servers at `path` in every shell this tool creates (feature
+    /// `mcpfs`), and describe them in `system_prompt()` and `help()`.
+    ///
+    /// The shells share one set of sessions and one catalog
+    /// ([`McpMount::share_catalog`](crate::McpMount::share_catalog)), so
+    /// servers are discovered once per tool, on first use. Network allowlist
+    /// and credentials for HTTP servers go through [`Self::configure`].
+    #[cfg(feature = "mcpfs")]
+    pub fn mcp_mount(mut self, path: impl Into<PathBuf>, mount: crate::McpMount) -> Self {
+        self.mcp_mounts.push((path.into(), mount.share_catalog()));
         self
     }
 
@@ -821,6 +837,8 @@ impl BashToolBuilder {
             env_vars: self.env_vars.clone(),
             builtins: self.builtins.clone(),
             config: self.config.clone(),
+            #[cfg(feature = "mcpfs")]
+            mcp_mounts: self.mcp_mounts.clone(),
             builtin_names,
             builtin_hints,
         }
@@ -879,6 +897,8 @@ pub struct BashTool {
     builtins: Vec<(String, Arc<dyn Builtin>)>,
     /// Extra `BashBuilder` configuration applied per execution (via `configure`).
     config: Vec<ToolConfigStep>,
+    #[cfg(feature = "mcpfs")]
+    mcp_mounts: Vec<(PathBuf, crate::McpMount)>,
     /// Names of custom builtins (for documentation)
     builtin_names: Vec<String>,
     /// LLM hints from registered builtins
@@ -921,6 +941,10 @@ impl BashTool {
         for (name, builtin) in &self.builtins {
             builder = builder.builtin(name.clone(), Box::new(Arc::clone(builtin)));
         }
+        #[cfg(feature = "mcpfs")]
+        for (path, mount) in &self.mcp_mounts {
+            builder = builder.mcp_mount(path.clone(), mount.clone());
+        }
         // Thin-adapter escape hatch: apply any extra BashBuilder configuration
         // last so it can extend or override the convenience settings above.
         for step in &self.config {
@@ -928,6 +952,30 @@ impl BashTool {
         }
 
         builder.build()
+    }
+
+    /// One prompt line per MCP mount, from configuration only (no network).
+    #[cfg(feature = "mcpfs")]
+    fn mcp_lines(&self) -> Vec<String> {
+        self.mcp_mounts
+            .iter()
+            .map(|(path, mount)| {
+                let path = path.display();
+                let servers = mount.server_names().join(", ");
+                let tools = if mount.is_single() {
+                    format!("{path}/tools")
+                } else {
+                    format!("{path}/tools (all servers) or {path}/SERVER/tools")
+                };
+                format!(
+                    "MCP servers ({servers}) are mounted at {path} as files. Find tools with \
+                     `{path}/search --tools QUERY`; list {tools}; read a tool's manual with \
+                     `TOOL --help`; call it with `TOOL --name value` or one JSON object \
+                     (prints JSON, exit 1 on error); resources and skills are under \
+                     {path}/resources and {path}/skills."
+                )
+            })
+            .collect()
     }
 
     /// Build dynamic help with configuration
@@ -1324,6 +1372,9 @@ fn build_bash_system_prompt(tool: &BashTool) -> String {
         parts.extend(tool.builtin_hints.iter().cloned());
     }
 
+    #[cfg(feature = "mcpfs")]
+    parts.extend(tool.mcp_lines());
+
     if let Some(warning) = tool.language_warning() {
         parts.push(warning);
     }
@@ -1396,6 +1447,12 @@ fn build_bash_help(tool: &BashTool) -> String {
         doc.push_str("- Environment variables: `");
         doc.push_str(&env_keys.join("`, `"));
         doc.push_str("`\n");
+    }
+    #[cfg(feature = "mcpfs")]
+    for line in tool.mcp_lines() {
+        doc.push_str("- ");
+        doc.push_str(&line);
+        doc.push('\n');
     }
     if !tool.builtin_hints.is_empty() {
         doc.push_str("\n## Notes\n\n");

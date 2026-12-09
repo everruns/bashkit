@@ -47,6 +47,7 @@ All threats use a stable ID format: `TM-<CATEGORY>-<NUMBER>`
 | TM-PY | Python Security | Embedded Python sandbox escape, VFS isolation, resource limits |
 | TM-TS | TypeScript Security | Embedded TypeScript sandbox escape, VFS isolation, resource limits |
 | TM-SQL | SQLite Security | Embedded SQLite sandbox escape, VFS isolation, resource limits |
+| TM-MCP | MCP Filesystem Security | MCP server mounts (`mcpfs`): names, limits, credentials, tenant isolation |
 | TM-SSH | SSH Security | Host allowlist, credential handling, session limits, host key verification |
 | TM-FS | Filesystem Mount Security | RealFs mount defaults, sensitive host path exposure |
 | TM-SNAP | Snapshot Security | Snapshot integrity, digest forgery |
@@ -2468,6 +2469,39 @@ External functions, all VFS-bridged: `readFile(path) → string`, `writeFile(pat
 This means `console.log()` output produced *after* a VFS call (external
 function) is not captured. Use the return-value pattern instead, the last
 expression's value is printed. This is a `zapcode-core` API limitation.
+
+---
+
+## MCP Filesystem Security (TM-MCP)
+
+> **Opt-in.** Feature `mcpfs` (off by default) mounts MCP servers as a
+> read-only tree with the [openai/mcpfs](https://github.com/openai/mcpfs)
+> interface. Servers are untrusted: their names, schemas, descriptions,
+> resource bytes and tool results are attacker-controlled data. See
+> [MCP Filesystem](../integrations/mcp-filesystem.md).
+
+Servers are reached either through the instance's `HttpClient` (Streamable
+HTTP) or through a host-supplied `McpClient`. The sandbox never spawns a server
+process and never dereferences resource URIs itself.
+
+### Threats
+
+| ID | Threat | Severity | Mitigation | Test |
+|----|--------|----------|------------|------|
+| TM-MCP-001 | Hostile catalog names escape the mount or break paths | High | mcpfs name encoding is total: no `/`, NUL, `.`/`..` components, `~` reserved, overlong components hashed; collisions get distinct names | `mcpfs::tree::tests::paths_are_unique_and_confined`, `prefix_collisions_keep_both_files` |
+| TM-MCP-002 | Catalog or cache exhaustion | High | Per mount `McpLimits`: 50,000 nodes and 8 MiB catalog bytes (listings, generated scripts, search snapshot), 256 entries / 4 MiB resource cache per server; reads also charged to `ReadCharge`; HTTP bodies capped by `HttpLimits`. Lower than mcpfs defaults because tenants share a process | `catalog_limits_fail_closed`, `mcpfs::catalog_budget::tests::*` |
+| TM-MCP-003 | Oversized tool arguments | Medium | 8 MiB cap on encoded arguments (mcpfs), checked before the request | `tool_arguments_are_capped_at_8_mib` |
+| TM-MCP-004 | Slow or stuck server holds the tenant | Medium | Tool calls and resource reads time out at min(5 s, remaining `exec` deadline); discovery at 120 s and always by the `exec` timeout; all I/O is async on the caller's task | `a_stuck_server_is_cut_off_by_the_exec_deadline`, `a_stuck_tool_call_times_out` |
+| TM-MCP-005 | Credential leakage into the sandbox | High | HTTP servers authenticate through credential injection below the sandbox; no token in VFS, env, argv, scripts or errors. Host clients hold their own credentials | `credentials_are_injected_outside_the_sandbox`, `missing_credentials_surface_as_an_error` |
+| TM-MCP-006 | Cross-tenant leakage of sessions, catalogs or caches | High | Mounts, registry, sessions and caches belong to one `Bash`; nothing MCP-related is process-wide | `instances_do_not_share_mounts_or_sessions` |
+| TM-MCP-007 | Server-driven actions (sampling, roots, elicitation) | Medium | Client advertises no capabilities; server requests on the response stream are ignored | `initialize_advertises_no_client_capabilities` |
+| TM-MCP-008 | Egress bypass via server URL | High | Streamable HTTP uses the instance `HttpClient`: allowlist, SSRF precheck, hooks; no network without an allowlist | `the_network_allowlist_applies` |
+| TM-MCP-009 | Writes into the mount | Low | Every mutation returns `Read-only file system` | `mount_is_read_only` |
+| TM-MCP-010 | `mcpfs invoke` on arbitrary paths | Medium | Resolves the path through this instance's mounts and requires a tool node; anything else fails with exit 1 and no output | `invoke_rejects_paths_that_are_not_tools` |
+
+Prompt injection in descriptions, help text or results is out of scope here:
+it is data for the model, as with any tool output. A timed-out tool call may
+still have run on the server (same as mcpfs).
 
 ---
 

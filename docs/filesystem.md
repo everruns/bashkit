@@ -306,6 +306,7 @@ that replaces the in-memory VFS entirely. See
 
 - [Security](security.md), the boundaries built on top of the VFS.
 - [Live mounts](../crates/bashkit/docs/live_mounts.md), attach and detach filesystems at runtime.
+- [MCP servers as files](../crates/bashkit/docs/mcpfs.md), mount MCP servers as a read-only tree (mcpfs-compatible).
 - [Filesystem namespaces](https://docs.rs/bashkit/latest/bashkit/namespace_filesystems_guide/), compose and rebase static mount trees.
 - [Snapshotting](snapshotting.md), serialise and restore VFS + shell state.
 - Spec: [`knowledge/foundations/vfs.md`](https://github.com/everruns/bashkit/blob/main/knowledge/foundations/vfs.md).

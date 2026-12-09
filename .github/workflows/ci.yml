@@ -468,6 +468,17 @@ jobs:
           cargo test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" -p bashkit --features markkit --test integration -- markkit_builtin_tests
           cargo test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" -p bashkit --features markkit,fetchkit --doc -- markkit_fetchkit_guide
 
+      # mcpfs mounts are `cfg(mcpfs)` (off by default). Covers parity with
+      # real mcpfs (goldens), laziness, isolation, limits; with and without
+      # http_client (Streamable HTTP transport, credential injection).
+      - name: Run mcpfs tests
+        run: |
+          cargo test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" -p bashkit --features mcpfs --lib -- mcpfs::
+          cargo test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" -p bashkit --features mcpfs,http_client --lib --test integration -- mcpfs
+          cargo test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" -p bashkit --features mcpfs --test integration -- mcpfs_tests
+          cargo test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" -p bashkit --features mcpfs,http_client --doc -- mcpfs McpMount mcp_mount
+          cargo test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" -p bashkit-cli --features mcpfs -- mcp
+
       # jq must keep working when another crate unifies serde_json's
       # arbitrary_precision on (issue #2964): non-integers then arrive via
       # visit_map with the private token instead of visit_f64.
@@ -657,6 +668,8 @@ jobs:
           cargo run --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" --example sqlite_basic --features sqlite
           cargo run --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" --example sqlite_workflow --features sqlite
           cargo run --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" --example markkit_fetchkit --features markkit,fetchkit
+          cargo run --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" --example mcpfs_single --features mcpfs
+          cargo run --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" --example mcpfs_multi --features mcpfs
           cargo run --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" --example terminal_vi --features terminal
           cargo run --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" --example terminal_record --features terminal
 
