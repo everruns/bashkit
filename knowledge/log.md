@@ -3,6 +3,7 @@
 ## 2026-12-09
 
 * **Creation**: Added [MCP Filesystem](integrations/mcp-filesystem.md) (`Status: Proposed`), a design for native, mcpfs-compatible MCP mounts: openai/mcpfs path layout, name encoding and tool argument grammar, implemented in-process with a lazy read-only filesystem, command stubs dispatched to an `mcpfs` builtin, Streamable HTTP over `HttpClient` or a host `McpClient`, per-mount sessions and budgets for multi-tenant isolation, and zero startup cost.
+* **Expansion**: Added authentication (credential injection, new `Credential::provider`, host-run OAuth), LLM guidance (generated prompt line, teaching errors, eval track), one option table for Rust/Python/Node/CLI, a parity plan against real mcpfs (shared fixture, golden corpus in PR CI, nightly FUSE oracle), test matrix for discovery and search, documentation and examples.
 * **Decision**: Reuse the mcpfs interface, not its crates: FUSE/virtio-fs, a host helper binary, eager discovery and its own rmcp/native-tls stack do not fit an in-process sandbox.
 
 ## 2026-12-08

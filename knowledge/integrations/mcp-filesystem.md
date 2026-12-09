@@ -148,9 +148,8 @@ to indent). Exit codes: 0 success, 1 tool error (`isError`) or JSON-RPC error
 `exec` deadline ends the call like any other command.
 Help is generated from the schema and capped at 64 KiB like mcpfs.
 
-Conformance: vendor the mcpfs Python fixture server's catalog as a recorded
-JSON fixture (no Python in Bashkit CI) and assert our `find /mcp` listing,
-`--help` text and tool outputs match mcpfs byte for byte.
+Parity with real mcpfs is tested, not assumed: see
+[Parity with mcpfs](#parity-with-mcpfs).
 
 ### Laziness and startup
 
@@ -228,6 +227,36 @@ Native and WASM: the core has no tokio-multi-thread or TLS dependency, so it
 builds wherever `HttpClient` / host transports do, including the browser
 package (host client only).
 
+### Authentication
+
+mcpfs has two auth inputs: a bearer token from an environment variable
+(`MCPFS_BEARER_TOKEN`, or `--bearer-token-env VAR` per named server) for HTTP,
+and whatever the stdio child process does itself. It has no OAuth flow; the
+host refreshes the token and remounts. Bashkit keeps the same model and puts
+the secret where the sandbox cannot read it.
+
+| Server kind | How auth works | Who refreshes |
+|---|---|---|
+| HTTP, static token or API key | Existing [Credential Injection](../security/credential-injection.md): `.credential("https://mcp.example.com", Credential::bearer(token))` (or `Credential::header` for API-key headers). The `Authorization` header is added below the sandbox on every MCP request; a script-supplied header is replaced. | Host replaces the credential |
+| HTTP, short-lived token (OAuth access token) | `Credential::provider(async fn) -> Credential`, a new variant called per request (cached until the returned expiry). One implementation covers MCP and `curl`. | Host's provider, e.g. its OAuth client's refresh logic |
+| HTTP, OAuth with user consent | Out of scope for the sandbox, as in mcpfs (no browser, no redirect listener). The host runs the MCP authorization flow (protected-resource metadata, PKCE) with its own SDK and supplies the resulting token through the provider above. On `401 WWW-Authenticate`, the call fails with exit 1 and `authentication required for server 'docs'`; the host can listen with `after_mcp_call` and re-auth. | Host |
+| Host client (`McpClient`) | The host's client is already authenticated (stdio env, SDK session, mTLS, in-process). Bashkit sees no secret at all. | Host |
+
+Rules:
+
+- Tokens are never in the VFS, shell env, argv, generated scripts,
+  `mcpfs info`, help, errors, traces, or snapshots.
+- Credentials are scoped by URL pattern like any credential rule, so a token
+  for `docs` never reaches `crm`, even on the same host with another path.
+- `http://` endpoints with a credential are refused at build time unless the
+  host sets `allow_insecure_credentials` (mcpfs only warns).
+- The CLI takes `--mcp docs=https://host/mcp --mcp-bearer-env docs=VAR`,
+  reading the token from the host env at startup, mirroring mcpfs
+  `--bearer-token-env`.
+- Per-tenant: credentials live in that `Bash`'s `HttpClient`; two tenants
+  mounting the same server with different users see different catalogs and
+  never share a session.
+
 ### Remote round trips
 
 Every MCP request is a network round trip, so the
@@ -260,20 +289,152 @@ Tools can change remote state, so hosts need a gate:
   commands resolved under a configured MCP mount as tool invocations so
   permission prompts can show "calls `crm/delete_account`".
 
-### Bindings
+### Making it obvious to the LLM
+
+mcpfs relies on the model discovering the tree with `ls` and `--help`. That
+works, but it costs turns, and a model that does not know the mount exists will
+never look. Bashkit adds guidance that costs no network and no startup time:
+
+- **Tool prompt line.** When a `Bash` has MCP mounts, `BashTool::system_prompt()`
+  and `help()` gain one generated line from configuration only, e.g.
+  `MCP servers at /mcp: docs, crm. Find: /mcp/search QUERY. Use: ls
+  /mcp/<server>/tools, then <tool> --help, then <tool> --name value.` Server
+  names and the optional per-server `description` the host sets are the only
+  inputs; no catalog is fetched to build it.
+- **Same help as mcpfs.** `tools/<name> --help` prints name, description,
+  schema and named options exactly as mcpfs does, with a JSON example built
+  from the schema. Usage errors end with `see: <tool> --help`.
+- **Errors that teach.** Unknown option, missing required field, or wrong
+  type names the field and the expected JSON type. A tool listed but hidden by
+  policy says so instead of "No such file".
+- **Agent skill.** The bashkit agent skill (`skills/`) gets an MCP section with
+  the three-step pattern (search, help, invoke) and `jq` idioms for structured
+  output.
+- **Measured, not guessed.** A `bashkit-eval` track runs tasks that need an
+  MCP tool or resource against a fixture server (find the right tool, pass
+  nested JSON, page through results, read a resource) and reports success rate
+  and turns with and without the prompt line, so the guidance is kept only if
+  it helps.
+
+Everything above is additive: the files, paths, help text and outputs stay
+identical to mcpfs.
+
+### Bindings and configuration
+
+One option set, the same names in every surface (snake_case in Rust and
+Python, camelCase in Node, kebab-case flags in the CLI):
+
+| Option | Scope | Default | mcpfs equivalent |
+|---|---|---|---|
+| `path` | mount | required | mountpoint argument |
+| `layout` | mount | `multi` (`single` when one server and asked) | single vs `--server` syntax |
+| `name` | server | required | `--server NAME` |
+| `url` | server | one of `url` / `client` | `URI` (Streamable HTTP) |
+| `client` / `request` | server | one of `url` / `client` | `stdio://` (host spawns instead) |
+| `description` | server | none | n/a (prompt line only) |
+| `resources` | server | `[]` | `--resource URI` (concrete template instances) |
+| `tools` | server | `all` (`none`, or a name list) | n/a |
+| `timeout` | server | 5 s, capped by `exec` deadline | 5 s |
+| `limits` | mount | nodes 50k, catalog 8 MiB, cache 4 MiB / 256, TTL 30 s, response 4 MiB, args 1 MiB, concurrency 8 | 262,144 / 64 MiB / 16 MiB / 256 / 30 s / 16 MiB / 8 MiB / 8 |
+| `shared_catalog` | server | none | n/a |
+| auth | server | none | `MCPFS_BEARER_TOKEN`, `--bearer-token-env` (see Authentication) |
+| hooks | `Bash` | none | n/a (`before_mcp_call`, `after_mcp_call`) |
 
 | Surface | Shape |
 |---|---|
-| Rust | `McpMount::builder()`, `BashBuilder::mcp_mount(path, mount)`, live `bash.mount_mcp()` / `unmount()` |
-| Python | `Bash(mcp={"/mcp": [McpServer.http("docs", url), McpServer.client("crm", request=async_fn)]})`, `bash.mount_mcp(...)`; adapter `McpServer.from_session(name, mcp.ClientSession)` for the official Python SDK |
-| Node / TS | `bash.mountMcp('/mcp', { servers: [{ name: 'docs', url }, { name: 'crm', request: async (method, params) => ... }] })`; adapter `fromMcpClient(name, client)` for `@modelcontextprotocol/sdk` |
-| Browser WASM | host-client servers only |
-| CLI | `bashkit --mcp docs=https://host/mcp` (HTTP only; tokens from env via credential injection, never argv) |
+| Rust | `McpMount::builder().server(McpServer::http("docs", url).tools(McpToolPolicy::All))...build()`, `BashBuilder::mcp_mount(path, mount)`, live `bash.mount_mcp()` / `unmount()` |
+| Python | `Bash(mcp=[McpMount("/mcp", servers=[McpServer.http("docs", url, bearer=token), McpServer.client("crm", request=async_fn)])])`, `bash.mount_mcp(...)`; `McpServer.from_session(name, mcp.ClientSession)` adapts the official Python SDK |
+| Node / TS | `new Bash({ mcp: [{ path: '/mcp', servers: [{ name: 'docs', url, bearer }, { name: 'crm', request: async (method, params) => ... }] }] })`, `bash.mountMcp(...)`; `fromMcpClient(name, client)` adapts `@modelcontextprotocol/sdk` |
+| Browser WASM | host-client servers only (`request` callback) |
+| CLI | `bashkit --mcp-mount /mcp --mcp docs=https://host/mcp --mcp-bearer-env docs=VAR` (HTTP only) |
+| `BashTool` (all bindings) | same options; the prompt line appears automatically |
 
+Binding `bearer` / `headers` options are sugar for credential injection rules
+scoped to the server URL, so they never reach the sandbox either.
 Host-client callbacks are async and follow the `LazyFs` binding rules: Node
 rejects synchronous entry points (`executeSync`, `bash.readFile`) that would
 deadlock the event loop; Python calls coroutines on the binding's loop. Binding
-READMEs and parity tables update with the feature.
+READMEs, type stubs (`.pyi`, `.d.ts`) and the
+[binding parity table](../foundations/vfs.md) update with the feature.
+
+## Parity with mcpfs
+
+Goal: one-to-one scripts and contracts. Every script in the parity corpus must
+print the same bytes and exit code under real mcpfs (FUSE + real Bash) and
+under Bashkit.
+
+- **Shared fixture server.** One deterministic MCP fixture (Rust, in-tree,
+  Streamable HTTP and in-process) whose catalog covers what the contract
+  needs: paginated tools/resources, names that need every encoding rule
+  (`~empty`, `~opaque`, `~suffix`, `~value`, percent escapes, hashed overlong
+  names), cross-server collisions, skills with supporting files and digests,
+  multipart and blob resources, tools with structured, text, multi-block and
+  error results, schemas with every argument type.
+- **Corpus.** `tests/mcpfs_parity/*.sh`: listings (`find`, `ls -la`),
+  `cat`/`wc -c`/`head` of resources and skills, `--help`, every argument form
+  (named, `=`, JSON arg, stdin, `-`, `--`, `--pretty`), output selection,
+  error exit codes, `search` with each scope flag.
+- **Goldens in PR CI.** Expected stdout/exit per script is committed
+  (`tests/mcpfs_parity/expected/`), produced by real mcpfs. PR CI runs the
+  corpus through Bashkit only and diffs against goldens: no FUSE, no mcpfs
+  build on the PR path.
+- **Oracle job.** A nightly (and manual) workflow builds mcpfs at a pinned
+  commit on `ubuntu-latest` with `fuse3`, mounts the fixture server, runs the
+  same corpus under real Bash, and fails if output differs from the goldens.
+  `--update-goldens` rewrites them when we bump the pinned commit. Same pattern
+  as the [Debian oracle scoreboard](../operations/testing.md).
+- **Known differences** are explicit: a short allowlist file
+  (`tests/mcpfs_parity/differences.tsv`, script + reason), starting with
+  xattrs (`getfattr` vs `mcpfs info`) and the prompt line. Anything else that
+  differs fails.
+
+## Testing and CI
+
+| Area | Tests |
+|---|---|
+| Discovery | Lazy per server and namespace: `ls /mcp` = 0 requests; first `ls /mcp/docs/tools` = initialize + N pages; repeat = 0; merged view triggers only missing servers; concurrent first access shares one request; pagination caps; slow server does not block another (`CountingFs`-style call budgets in `tests/integration/mcpfs_round_trip_tests.rs`) |
+| Search | Case-insensitive literal match on names and descriptions; scope flags combine; default = all; merged-view paths on multi-server mounts; skills resolve to `SKILL.md`; empty result exits 0 with no output; zero requests once catalogs are loaded; `refresh` picks up a changed catalog |
+| Names | Every encoding rule round-trips; hostile names (`..`, `/`, NUL, control bytes, overlong) never escape the mount (proptest + `mcpfs_catalog_fuzz` libFuzzer target) |
+| Tools | Argument grammar matrix, output selection, exit codes, deadline and cancellation, concurrency cap, `before_mcp_call` deny/rewrite, tool policy |
+| Auth | Token reaches only its server's URL pattern; never visible via `env`, `cat`, `mcpfs info`, errors, traces; provider refresh; 401 message |
+| Isolation | Two tenants, same server, different credentials: different catalogs, separate sessions, no cache bleed; shared catalog only with an explicit key |
+| Startup | Zero client calls during `Bash::build`; build-time bench case with a mount configured |
+| Limits | Each cap trips with a clear error and leaves the tenant usable |
+| Bindings | Python `pytest` and Node `ava` suites: HTTP server, callback server, SDK adapters, sync-entry refusal (Node), option validation |
+| Parity | Golden corpus (PR CI) + nightly mcpfs oracle (above) |
+
+All of it runs in the existing CI jobs with `--features mcpfs` added to the
+feature-slice matrix; nothing needs network (fixture over in-process
+`HttpTransport` or localhost).
+
+## Documentation
+
+- **User guide** `crates/bashkit/docs/mcpfs.md` (rustdoc `mcpfs_guide`, site
+  page `/docs/mcpfs`): what it is, link to
+  [openai/mcpfs](https://github.com/openai/mcpfs) and the MCP spec, layout,
+  invoking tools, search, auth, limits, differences from mcpfs.
+- **Site article** `docs/mcp.md`: "Give your agent MCP servers as files", with
+  Rust, Python and Node snippets; linked from `docs/llm-tools.md`,
+  `docs/filesystem.md`, `docs/networking.md`, and the start pages.
+- **Binding READMEs** (Python, Node) get a short MCP section and option table.
+- **Rustdoc** on `McpMount`, `McpServer`, `McpClient`, `McpToolPolicy`.
+- **Threat model** entries in [Threat Model](../security/threat-model.md) and the
+  public `crates/bashkit/docs/threat-model.md`; limitation rows (xattrs,
+  notifications stream) in Limitations.
+- `CHANGELOG.md` entry; this concept flips to `Implemented`.
+
+## Examples
+
+- `crates/bashkit/examples/mcpfs.rs`: self-checking smoke over the in-tree
+  fixture (list, search, help, invoke with JSON + `jq`, read a resource and a
+  skill, credential injection, policy denial); runs in the CI Examples job.
+  `LIVE_URL=https://developers.openai.com/mcp` adds a real public server, by
+  hand.
+- `examples/mcpfs_agent.py`: an agent using `BashTool` with the OpenAI docs
+  MCP server mounted; `examples/mcpfs_sdk_client.mjs`: Node with an
+  `@modelcontextprotocol/sdk` stdio server passed in as a host client.
+- Both binding examples run in the existing examples CI jobs against the
+  fixture server; the live variants stay opt-in.
 
 ## Security
 
@@ -298,18 +459,18 @@ restoring a snapshot leaves MCP mounts as configured on the new `Bash`.
 
 ## Plan (PR-sized steps)
 
-1. Catalog model, mcpfs name encoding, read-only `McpFs` over an in-process
-   fake `McpClient`; feature `mcpfs`; layout conformance fixture; round-trip
-   call budgets.
-2. `mcpfs` builtin (`invoke`, `search`, `info`, `refresh`), stub fast path,
-   argument grammar and output selection with mcpfs parity tests,
-   `before_mcp_call` / `after_mcp_call`, Script Analysis.
-3. Streamable HTTP client over `HttpClient` (JSON + buffered SSE), credential
-   injection, limits, security tests, fuzz target for catalog decoding and
-   name encoding.
-4. Skills extension (manifests, digests, `resources/directory/read`).
-5. Python and Node bindings with SDK adapters, CLI `--mcp`, examples, user
-   guide (`crates/bashkit/docs/`), threat model entries.
+1. Fixture MCP server, parity corpus and goldens recorded from real mcpfs,
+   nightly oracle workflow. Lands first so every later PR is checked against it.
+2. Catalog model, name encoding, read-only lazy filesystem over the fixture as
+   a host client; feature `mcpfs`; discovery call budgets; fuzz target.
+3. `mcpfs` builtin (`invoke`, `search`, `info`, `refresh`), stub fast path,
+   argument grammar, output selection, hooks, tool policy, Script Analysis.
+4. Streamable HTTP over `HttpClient`, credential injection integration,
+   `Credential::provider`, limits, security tests.
+5. Skills extension (manifests, digests, `resources/directory/read`).
+6. Prompt line, agent skill section, eval track.
+7. Python and Node bindings with SDK adapters, CLI flags, examples, user
+   guide, site article, threat model, CHANGELOG.
 
 ## Decisions (user, 2026-12-09)
 
@@ -323,6 +484,7 @@ restoring a snapshot leaves MCP mounts as configured on the new `Bash`.
 
 - [Virtual Filesystem](../foundations/vfs.md), mount stack, `LazyFs`, remote round-trip rules
 - [Credential Injection](../security/credential-injection.md), how HTTP servers authenticate
+- [Tool Contract](tool-contract.md), where the prompt line is added
 - [HTTP Transport](../security/http-transport.md), the egress path built-in transport uses
 - [Script Analysis](script-analysis.md), static view hosts use to gate tool calls
 - [Markkit and Fetchkit Builtins](../runtimes/markkit-fetchkit-builtins.md), why `mcp` servers never run inside the sandbox
