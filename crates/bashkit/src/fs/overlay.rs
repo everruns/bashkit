@@ -195,15 +195,33 @@ impl OverlayFs {
     /// Make sure `path`'s parent exists in the upper layer, copying the
     /// directory chain up from the lower layer like `write_file` does. The
     /// upper `InMemoryFs` refuses entries whose parent it does not hold.
-    async fn ensure_upper_parent(&self, path: &Path) -> Result<()> {
-        if let Some(parent) = path.parent()
-            && !self.upper.exists(parent).await.unwrap_or(false)
-        {
-            if self.lower.exists(parent).await.unwrap_or(false) {
-                self.upper.mkdir(parent, true).await?;
-            } else {
-                return Err(IoError::new(ErrorKind::NotFound, "parent directory not found").into());
+    async fn ensure_upper_parent(&self, path: &Path, allow_missing: bool) -> Result<()> {
+        let Some(parent) = path.parent() else {
+            return Ok(());
+        };
+        if self.upper.exists(parent).await? {
+            return Ok(());
+        }
+        let missing = self.count_missing_upper_dirs(parent, true).await?;
+        self.check_dir_limits(missing)?;
+        let mut current = PathBuf::from("/");
+        for component in parent.components().skip(1) {
+            current = vfs_join(&current, component);
+            if self.upper.exists(&current).await? {
+                continue;
             }
+            let metadata = match self.stat(&current).await {
+                Ok(metadata) => metadata,
+                Err(crate::Error::Io(e)) if allow_missing && e.kind() == ErrorKind::NotFound => {
+                    return Ok(());
+                }
+                Err(e) => return Err(e),
+            };
+            if !metadata.file_type.is_dir() {
+                return Err(IoError::new(ErrorKind::NotADirectory, "not a directory").into());
+            }
+            self.upper.mkdir(&current, true).await?;
+            self.upper.chmod(&current, metadata.mode).await?;
         }
         Ok(())
     }
@@ -269,10 +287,25 @@ impl OverlayFs {
     /// # }
     /// ```
     pub fn with_limits(lower: Arc<dyn FileSystem>, limits: FsLimits) -> Self {
+        Self::with_upper_layout(lower, limits, false)
+    }
+
+    // BashBuilder overlays the shell root, where standard directories and
+    // device emulation remain part of the shell contract. Project mounts use
+    // the public data-overlay constructor and get no synthetic entries.
+    pub(crate) fn with_shell_layout(lower: Arc<dyn FileSystem>, limits: FsLimits) -> Self {
+        Self::with_upper_layout(lower, limits, true)
+    }
+
+    fn with_upper_layout(lower: Arc<dyn FileSystem>, limits: FsLimits, shell: bool) -> Self {
         // Mirror limits on upper layer so pre-populated files cannot bypass quotas.
         Self {
             lower,
-            upper: InMemoryFs::with_limits(limits.clone()),
+            upper: if shell {
+                InMemoryFs::with_limits(limits.clone())
+            } else {
+                InMemoryFs::empty_with_limits(limits.clone())
+            },
             whiteouts: RwLock::new(HashSet::new()),
             remove_lock: tokio::sync::Mutex::new(()),
             limits,
@@ -772,14 +805,15 @@ impl FileSystem for OverlayFs {
         let path = Self::normalize_path(path);
 
         // THREAT[TM-DOS-037]: Check directory count limits before creating
-        let dirs_to_create = self.count_missing_upper_dirs(&path, recursive).await?;
+        let dirs_to_create = self.count_missing_upper_dirs(&path, true).await?;
         self.check_dir_limits(dirs_to_create)?;
 
-        // Remove any whiteout for this path
+        // A lower-only parent is a real existing directory, even when mkdir
+        // is nonrecursive. Charge its copy-up before changing the namespace.
+        self.ensure_upper_parent(&path, recursive).await?;
+        self.upper.mkdir(&path, recursive).await?;
         self.remove_whiteout(&path);
-
-        // Create in upper
-        self.upper.mkdir(&path, recursive).await
+        Ok(())
     }
 
     async fn remove(&self, path: &Path, recursive: bool) -> Result<()> {
@@ -1052,7 +1086,7 @@ impl FileSystem for OverlayFs {
             let target = self.read_link(&from).await?;
             self.check_write_limits(0)?;
             self.remove_whiteout(&to);
-            self.ensure_upper_parent(&to).await?;
+            self.ensure_upper_parent(&to, false).await?;
             self.upper.symlink(&target, &to).await?;
             self.remove(&from, false).await?;
             return Ok(());
@@ -1085,7 +1119,7 @@ impl FileSystem for OverlayFs {
             let target = self.read_link(&from).await?;
             self.check_write_limits(0)?;
             self.remove_whiteout(&to);
-            self.ensure_upper_parent(&to).await?;
+            self.ensure_upper_parent(&to, false).await?;
             return self.upper.symlink(&target, &to).await;
         }
 
@@ -1109,7 +1143,7 @@ impl FileSystem for OverlayFs {
         self.remove_whiteout(&link);
 
         // Create symlink in upper
-        self.ensure_upper_parent(&link).await?;
+        self.ensure_upper_parent(&link, false).await?;
         self.upper.symlink(target, &link).await
     }
 

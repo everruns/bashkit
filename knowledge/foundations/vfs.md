@@ -70,6 +70,19 @@ Do you need a custom filesystem?
 
 #### OverlayFs
 - Copy-on-write layer over another FileSystem, whiteout tracking for deletes
+- Its upper starts with root only; it does not seed `/dev`, `/home`, or `/tmp`
+  into a mounted project or shadow lower entries under those names. The ordinary
+  `InMemoryFs` shell-root constructor retains its standard layout.
+- `BashBuilder` explicitly retains the standard shell layout for overlays at
+  the shell root (mounted text inputs and root host overlays); these preserve
+  `/tmp`, home directories and device behavior. Standalone/project overlays
+  use the empty data upper. Existing lower parents are copied up before
+  nonrecursive directory creation, with their modes preserved and all copied
+  directories included in the preflight quota check.
+- Upper storage also disables pathname-based device emulation: project files
+  named `dev/null`, `dev/zero`, `dev/random`, and `dev/urandom` retain ordinary
+  bytes across read/write/append and upper snapshot restore. Device emulation
+  is construction policy, so the snapshot entry format is unchanged.
 - Useful for: temp modifications, testing, isolation
 - Uses the same POSIX-rooted path normalization as `InMemoryFs` on every host.
   On Windows, `\` is accepted as an alternate separator, host drive/UNC/device

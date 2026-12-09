@@ -1,6 +1,6 @@
-//! http builtin - HTTPie-inspired HTTP client (virtual stub)
+//! http builtin - HTTPie-inspired HTTP client with explicit offline preview.
 //!
-//! Parses HTTPie-style syntax and reports the request that would be sent.
+//! Parses HTTPie-style syntax; `--offline` reports the request without sending it.
 //! If the `http_client` feature is enabled and configured, performs actual requests.
 
 use async_trait::async_trait;
@@ -26,11 +26,12 @@ use crate::interpreter::ExecResult;
 ///   -h, --headers  Show response headers only
 ///   -b, --body     Show response body only (default)
 ///   -o FILE        Download to file
+///   --offline      Preview the request without sending it
 ///
 /// If METHOD is omitted, GET is used when no data items are present,
 /// POST when data items are present.
 ///
-/// In virtual environments without network, outputs the parsed request.
+/// Without configured networking, requests fail unless `--offline` is explicit.
 pub struct Http;
 
 #[derive(Debug, PartialEq)]
@@ -46,14 +47,18 @@ enum ItemType {
 }
 
 struct HttpConfig {
+    offline: bool,
     method: String,
     url: String,
     items: Vec<ItemType>,
     #[allow(dead_code)]
     json_mode: bool,
     form_mode: bool,
+    #[cfg_attr(not(feature = "http_client"), allow(dead_code))]
     verbose: bool,
+    #[cfg_attr(not(feature = "http_client"), allow(dead_code))]
     headers_only: bool,
+    #[cfg_attr(not(feature = "http_client"), allow(dead_code))]
     output_file: Option<String>,
 }
 
@@ -107,6 +112,7 @@ fn parse_item(s: &str) -> Option<ItemType> {
 }
 
 fn parse_http_args(args: &[String]) -> std::result::Result<HttpConfig, String> {
+    let mut offline = false;
     let mut json_mode = false;
     let mut form_mode = false;
     let mut verbose = false;
@@ -118,7 +124,9 @@ fn parse_http_args(args: &[String]) -> std::result::Result<HttpConfig, String> {
     let mut p = super::arg_parser::ArgParser::new(args);
 
     while !p.is_done() {
-        if p.flag_any(&["--json", "-j"]) {
+        if p.flag("--offline") {
+            offline = true;
+        } else if p.flag_any(&["--json", "-j"]) {
             json_mode = true;
         } else if p.flag_any(&["--form", "-f"]) {
             form_mode = true;
@@ -173,6 +181,7 @@ fn parse_http_args(args: &[String]) -> std::result::Result<HttpConfig, String> {
     }
 
     Ok(HttpConfig {
+        offline,
         method,
         url,
         items,
@@ -336,6 +345,12 @@ impl Builtin for Http {
             Err(e) => return Ok(ExecResult::err(format!("{e}\n"), 1)),
         };
 
+        // Preview is opt-in even when a client is configured: no request,
+        // transport hook, or output-file mutation can run in offline mode.
+        if config.offline {
+            return Ok(ExecResult::ok(format_request(&config)));
+        }
+
         // Check if http_client feature is available and configured
         #[cfg(feature = "http_client")]
         {
@@ -344,15 +359,7 @@ impl Builtin for Http {
             }
         }
 
-        // No network - output the parsed request
-        let _ = config.output_file;
-        let mut output = String::new();
-        output.push_str(&format_request(&config));
-        if !config.verbose && !config.headers_only {
-            output.push_str("http: network access not configured\n");
-        }
-
-        Ok(ExecResult::ok(output))
+        Ok(ExecResult::err("http: network access not configured\n", 1))
     }
 }
 
@@ -451,8 +458,16 @@ async fn execute_http_request(
             if let Some(ref file_path) = config.output_file {
                 let path = super::resolve_path(ctx.cwd, file_path);
                 if let Err(e) = ctx.fs.write_file(&path, output.as_bytes()).await {
+                    let e = match e {
+                        e @ crate::Error::Io(_) => e,
+                        other => return Err(other),
+                    };
                     return Ok(ExecResult::err(
-                        format!("http: failed to write to {}: {}\n", file_path, e),
+                        format!(
+                            "http: failed to write to {}: {}\n",
+                            file_path,
+                            crate::error::io_error_reason(&e)
+                        ),
                         1,
                     ));
                 }
@@ -493,21 +508,27 @@ mod tests {
 
     #[tokio::test]
     async fn test_simple_get() {
-        let result = run_http(&["https://example.com/api"]).await;
+        let result = run_http(&["--offline", "https://example.com/api"]).await;
         assert_eq!(result.exit_code, 0);
         assert!(result.stdout.contains("GET https://example.com/api"));
     }
 
     #[tokio::test]
     async fn test_explicit_method() {
-        let result = run_http(&["DELETE", "https://example.com/api/1"]).await;
+        let result = run_http(&["--offline", "DELETE", "https://example.com/api/1"]).await;
         assert_eq!(result.exit_code, 0);
         assert!(result.stdout.contains("DELETE https://example.com/api/1"));
     }
 
     #[tokio::test]
     async fn test_post_with_json_data() {
-        let result = run_http(&["https://example.com/api", "name=test", "count:=42"]).await;
+        let result = run_http(&[
+            "--offline",
+            "https://example.com/api",
+            "name=test",
+            "count:=42",
+        ])
+        .await;
         assert_eq!(result.exit_code, 0);
         assert!(result.stdout.contains("POST"));
         assert!(result.stdout.contains("Content-Type: application/json"));
@@ -518,6 +539,7 @@ mod tests {
     #[tokio::test]
     async fn test_custom_header() {
         let result = run_http(&[
+            "--offline",
             "GET",
             "https://example.com/api",
             "Authorization:Bearer token123",
@@ -529,7 +551,13 @@ mod tests {
 
     #[tokio::test]
     async fn test_query_params() {
-        let result = run_http(&["https://example.com/search", "q==rust", "page==1"]).await;
+        let result = run_http(&[
+            "--offline",
+            "https://example.com/search",
+            "q==rust",
+            "page==1",
+        ])
+        .await;
         assert_eq!(result.exit_code, 0);
         assert!(result.stdout.contains("q=rust"));
         assert!(result.stdout.contains("page=1"));
@@ -538,6 +566,7 @@ mod tests {
     #[tokio::test]
     async fn test_form_mode() {
         let result = run_http(&[
+            "--offline",
             "--form",
             "POST",
             "https://example.com/login",
@@ -574,8 +603,9 @@ mod tests {
     #[tokio::test]
     async fn test_network_not_configured_message() {
         let result = run_http(&["https://example.com/api"]).await;
-        assert_eq!(result.exit_code, 0);
-        assert!(result.stdout.contains("network access not configured"));
+        assert_eq!(result.exit_code, 1);
+        assert!(result.stdout.is_empty());
+        assert!(result.stderr.contains("network access not configured"));
     }
 
     #[tokio::test]

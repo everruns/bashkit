@@ -13,6 +13,14 @@ default; you grant access deliberately, never by accident.
 This is the foundation of the [security model](security.md): there is no real
 filesystem to escape to unless you mount one.
 
+Denied writes and deletes report command failures. `tee` still copies input to
+stdout and attempts its other destinations; `rm -f` ignores missing operands,
+but reports read-only and permission failures. Scripts can inspect the nonzero
+status and continue. A project overlay's writable upper starts with only its root,
+so a project mount gains no synthetic `dev`, `home`, or `tmp` directories.
+Shell-root overlays created by `BashBuilder` retain the standard temporary,
+home, and device layout.
+
 ## Ownership metadata
 
 File metadata carries numeric `uid` and `gid` ownership, defaulting to sandbox

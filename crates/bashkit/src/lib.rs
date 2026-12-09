@@ -975,6 +975,14 @@ impl Bash {
     /// This method first validates that the script does not exceed the maximum
     /// input size, then parses the script with a timeout, AST depth limit, and fuel limit,
     /// then executes the resulting AST.
+    ///
+    /// Runtime failures (including resource limits and custom-builtin errors)
+    /// return a typed [`Error`] without the output accumulated in this call.
+    /// To retain preceding output on failure, use [`Self::execute`] with
+    /// host-owned stdout/stderr sinks, or [`ExecOptions::streaming`]. Keep the
+    /// collected bytes alongside the error; do not append a successful buffered
+    /// result to bytes already received by a streaming callback.
+    /// See the [streaming guide](crate::streaming_guide).
     pub async fn exec(&mut self, script: &str) -> Result<ExecResult> {
         self.exec_with_options(script, ExecOptions::new()).await
     }
@@ -3701,7 +3709,7 @@ impl BashBuilder {
         // Layer 2: If there are mounted text/lazy files, wrap in an OverlayFs
         let has_mounts = !self.mounted_files.is_empty() || !self.mounted_lazy_files.is_empty();
         let base_fs: Arc<dyn FileSystem> = if has_mounts {
-            let overlay = OverlayFs::with_limits(base_fs.clone(), base_fs.limits());
+            let overlay = OverlayFs::with_shell_layout(base_fs.clone(), base_fs.limits());
             for mf in &self.mounted_files {
                 overlay.upper().add_file(&mf.path, &mf.content, mf.mode);
             }
@@ -3929,7 +3937,7 @@ impl BashBuilder {
                     // the writable upper layer; `OverlayFs::new` used the
                     // defaults, so a root mount silently raised the quota.
                     let limits = current_fs.limits();
-                    current_fs = Arc::new(OverlayFs::with_limits(real_fs, limits));
+                    current_fs = Arc::new(OverlayFs::with_shell_layout(real_fs, limits));
                     host_mounts.mounts.push(HostMount {
                         host_path: canonical_host,
                         vfs_path: PathBuf::from("/"),

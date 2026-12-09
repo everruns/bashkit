@@ -10,6 +10,32 @@ use bashkit::{Bash, BashBuilder};
 use std::path::Path;
 
 #[tokio::test]
+async fn read_only_host_operations_report_failure_and_keep_the_host_unchanged() {
+    let host = tempfile::tempdir().unwrap();
+    std::fs::write(host.path().join("file"), b"keep\n").unwrap();
+    std::fs::create_dir(host.path().join("dir")).unwrap();
+    std::fs::write(host.path().join("dir/file"), b"keep").unwrap();
+    let mut bash = Bash::builder()
+        .mount_real_readonly_at(host.path(), "/task")
+        .build();
+    for command in [
+        "rm -f /task/file",
+        "rm -rf /task/dir",
+        "echo z | tee /task/file",
+        "echo z | tee -a /task/file",
+    ] {
+        let result = bash
+            .exec(&format!("{command}; echo status=$?; echo after"))
+            .await
+            .unwrap();
+        assert!(result.stdout.ends_with("status=1\nafter\n"), "{command}");
+        assert!(!result.stderr.is_empty(), "{command}");
+        assert_eq!(std::fs::read(host.path().join("file")).unwrap(), b"keep\n");
+        assert!(host.path().join("dir/file").is_file());
+    }
+}
+
+#[tokio::test]
 async fn realfs_preserves_host_mount_and_contents_on_invalid_targets() {
     use bashkit::{FsBackend, RealFs, RealFsMode};
     use std::io::ErrorKind;

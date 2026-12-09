@@ -60,6 +60,39 @@ for the full builder API.
 
 ## Errors and cancellation
 
+`Bash::exec` returns a typed error without partial captured output on runtime
+failure. To retain diagnostics, collect stdout and stderr through host-owned
+sinks and keep the original error. Delivery still obeys the sandbox output
+limits. Choose finite limits appropriate for your host's memory budget:
+
+```rust
+use bashkit::{Bash, Error, ExecutionLimits};
+
+# #[tokio::main]
+# async fn main() -> bashkit::Result<()> {
+let mut limits = ExecutionLimits::new().max_commands(2);
+limits.max_stdout_bytes = 4096;
+limits.max_stderr_bytes = 4096;
+let mut bash = Bash::builder().limits(limits).build();
+let mut stdout = Vec::new();
+let mut stderr = Vec::new();
+let result = bash.execute("echo before; echo next; echo last")
+    .stdout(&mut stdout).stderr(&mut stderr).await;
+assert!(matches!(result, Err(Error::ResourceLimit(_))));
+assert!(stdout.starts_with(b"before\n"));
+// Return stdout, stderr, and the typed failure together to your caller.
+# Ok(())
+# }
+```
+
+`ExecOptions::streaming(callback)` also delivers output preceding a failure.
+It retains output in a successful `ExecResult` as well: use one copy, rather
+than concatenating the callback bytes and final result. Reset host collectors
+between invocations. A syntax error reported as a nonzero shell result keeps
+its output; errors rejected before execution cannot have preceding output.
+The function-depth ceiling of 16 protects the host stack even when a higher
+logical limit is configured.
+
 Nonzero `exit_code` is an ordinary shell result. Sink failure, cancellation and
 resource exhaustion return `Err`. A failed sink stops the engine, including
 pending handlers. `stdout_truncated` and `stderr_truncated` report capture or

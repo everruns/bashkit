@@ -72,13 +72,16 @@ async fn rm_without_recursive_on_root_is_a_directory_error() {
 }
 
 #[tokio::test]
-async fn rm_rf_glob_under_root_still_empties_the_sandbox() {
+async fn rm_rf_glob_removes_writable_entries_and_reports_protected_roots() {
     // Matches real bash: `/*` expands to the top-level entries, which are not
-    // `/` itself, so the failsafe does not apply.
+    // `/` itself, so the failsafe does not apply. The default shell also has
+    // protected synthetic roots: failure to remove those must remain visible.
     let mut bash = Bash::new();
     let r = bash
         .exec("echo x > /tmp/f; rm -rf /*; echo \"rc=$?\"; [ -e /tmp/f ] || echo gone")
         .await
         .unwrap();
-    assert_eq!(r.stdout, "rc=0\ngone\n");
+    assert_eq!(r.stdout, "rc=1\ngone\n");
+    assert!(!r.stderr.is_empty());
+    assert!(!r.stderr.contains("dangerous to operate recursively"));
 }

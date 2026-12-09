@@ -465,16 +465,18 @@ mod vfs_limit_bypass {
 
 mod overlay_symlink_bypass {
     use super::*;
-    use bashkit::{FileSystem, FsLimits, InMemoryFs, OverlayFs};
+    use bashkit::{FileSystem, FileSystemExt, FsLimits, InMemoryFs, OverlayFs};
     use std::path::Path;
 
     /// TM-DOS-045: OverlayFs::symlink() must enforce file count limits.
     #[tokio::test]
     async fn security_audit_overlay_symlink_enforces_limit() {
         let lower: Arc<dyn FileSystem> = Arc::new(InMemoryFs::new());
-        // Both lower and upper InMemoryFs have 3 files each
-        // (/dev/null, /dev/urandom, /dev/random). limit=11 allows 5 new symlinks (6 + 5 = 11).
-        let limits = FsLimits::new().max_file_count(11);
+        // Derive the baseline from the visible layers: a fresh upper no
+        // longer invents its own shell device files. Still allow exactly five
+        // links and reject the next one, independently of the seed layout.
+        let baseline = OverlayFs::new(lower.clone()).usage().file_count;
+        let limits = FsLimits::new().max_file_count(baseline + 5);
         let overlay = OverlayFs::with_limits(lower, limits);
 
         for i in 0..5 {
@@ -485,7 +487,8 @@ mod overlay_symlink_bypass {
                 .unwrap();
         }
 
-        // 6th must fail (11 total = 6 existing + 5 symlinks = at limit)
+        assert_eq!(overlay.usage().file_count, baseline + 5);
+        // The sixth link must fail at the unchanged configured quota.
         let result = overlay
             .symlink(Path::new("/target"), Path::new("/link_overflow"))
             .await;
@@ -493,6 +496,8 @@ mod overlay_symlink_bypass {
             result.is_err(),
             "symlink() must reject creation beyond max_file_count"
         );
+        assert_eq!(overlay.usage().file_count, baseline + 5);
+        assert!(!overlay.exists(Path::new("/link_overflow")).await.unwrap());
     }
 }
 

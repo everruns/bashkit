@@ -746,8 +746,27 @@ Regression fixtures use at most two rows per input and small configured budgets:
 ### Network Builtins
 
 `curl`, `wget`, `http` require the `http_client` feature + URL allowlist.
+Without a configured client, all three fail nonzero with a stderr diagnostic.
+`http --offline` is an explicit request preview: it works without networking,
+never invokes the transport, and never writes an output file. Formatting flags
+do not turn an unconfigured request into a successful preview.
 When `bot-auth` feature is enabled, all outbound HTTP requests are transparently
 signed with Ed25519 per RFC 9421 (see [Request Signing](../security/request-signing.md)).
+
+### Filesystem command failures
+
+`tee` preserves binary stdout and attempts remaining destinations after ordinary
+I/O failures; each failed destination contributes a stderr diagnostic and the
+command fails. `tee --output-error=exit` and `exit-nopipe` are rejected before
+any writes (L-TEE-001); warn modes continue. `rm -d` / `--dir` removes empty
+directories without recursion, and `-f` still reports nonempty or denied
+directories. `rm -f` suppresses only `NotFound`, including a disappearance
+between metadata lookup and removal. Other metadata/removal failures remain
+visible, and remaining operands are processed. `rmdir` preserves lookup,
+listing, and removal failure reasons; `--ignore-fail-on-non-empty` suppresses
+only nonempty-directory failures. Resource/cancellation errors remain typed host
+errors in these paths. `operation_failure_tests` covers mounted read-only trees,
+binary passthrough, mixed operands, metadata denials and injected host failures.
 
 ### pr
 
