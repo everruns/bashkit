@@ -806,6 +806,25 @@ crafted inputs stay contained within the per-call WASI instance.
 | HTTP bridge abuse (TM-PY-CPY-012) | Request smuggling/retargeting (CRLF, `Host`, odd methods), reading injected credentials, request floods, hanging calls | Host validates method, URL/header caps, token names, and CR/LF/NUL before dispatch and drops host-owned headers; credentials are injected host-side only; `max_http_requests` checked before decoding; timeouts capped by call deadline; errors Display-only (<= 512 bytes) | MITIGATED |
 | Vulnerable Wasmtime/Cranelift runtime (TM-PY-CPY-013) | Crafted guest exploits a Wasmtime/Cranelift CVE to corrupt or panic the host | Patched Wasmtime line pinned for both snapshot compilation and execution; enforced by dependency advisory gates and `cpython_security_tests` | MITIGATED |
 
+### MCP Filesystem Security (TM-MCP-*)
+
+Feature `mcpfs` (off by default) mounts MCP servers as a read-only tree with
+the [openai/mcpfs](https://github.com/openai/mcpfs) interface. Servers are
+untrusted; see the [mcpfs guide](./mcpfs.md).
+
+| Threat | Attack Example | Mitigation | Status |
+|--------|---------------|------------|--------|
+| Catalog names escape the mount (TM-MCP-001) | Tool named `../../etc/x` or resource URI with `..` segments | mcpfs name encoding: no `/`, NUL, `.`/`..` components; overlong names hashed | MITIGATED |
+| Catalog or cache exhaustion (TM-MCP-002) | Server lists millions of tools or huge schemas | `McpLimits` per mount: nodes, catalog bytes, cache entries and bytes | MITIGATED |
+| Oversized tool arguments (TM-MCP-003) | `tool --value "$(huge)"` | 8 MiB argument cap (mcpfs) | MITIGATED |
+| Stuck server (TM-MCP-004) | Server never answers `tools/call` | Timeout min(5 s, `exec` deadline); discovery bounded by `exec` timeout | MITIGATED |
+| Credential leakage (TM-MCP-005) | Script reads the MCP bearer token | Credential injection below the sandbox; tokens never in VFS/env/argv | MITIGATED |
+| Cross-tenant leakage (TM-MCP-006) | Tenant B calls tenant A's tool path | Mounts, sessions and caches are per `Bash` | MITIGATED |
+| Server-driven actions (TM-MCP-007) | Server asks the client for sampling or roots | No client capabilities advertised | MITIGATED |
+| Egress bypass (TM-MCP-008) | Mount pointing at an internal URL | Requests go through the instance `HttpClient` allowlist | MITIGATED |
+| Writes into the mount (TM-MCP-009) | `echo x > /mcp/tools/t` | Read-only filesystem | MITIGATED |
+| `mcpfs invoke` on arbitrary paths (TM-MCP-010) | `mcpfs invoke /etc/passwd '{}'` | Only tool nodes of this instance's mounts | MITIGATED |
+
 ### SQLite Security (TM-SQL-*)
 
 The `sqlite`/`sqlite3` builtins embed Turso's pure-Rust SQLite-compatible engine.

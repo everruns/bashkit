@@ -1,0 +1,491 @@
+### ls
+resources
+search
+skills
+tools
+[exit 0]
+### ls tools
+bad%2Ftool
+do_stuff
+fail
+lookup
+result_format
+rpc_error
+[exit 0]
+### ls resources
+cache
+foo
+repo
+skill
+[exit 0]
+### ls skills
+live
+org
+~scheme
+[exit 0]
+### cat search
+#!/bin/bash
+# Search mounted MCP names and descriptions. Run with --help for usage.
+exec 'mcpfs' search "$0" "$@"
+
+# Catalog snapshot
+#["tools/bad%2Ftool","bad%2ftool\u0000bad/tool\u0000return the arguments"]
+#["tools/do_stuff","do_stuff\u0000return the arguments"]
+#["tools/fail","fail\u0000return the arguments"]
+#["tools/lookup","lookup\u0000return the arguments"]
+#["tools/result_format","result_format\u0000return the arguments"]
+#["tools/rpc_error","rpc_error\u0000return the arguments"]
+#["resources/cache/fixture/default","default"]
+#["resources/cache/fixture/shared","shared"]
+#["resources/cache/fixture/short","short"]
+#["resources/cache/fixture/zero","zero"]
+#["resources/foo/a/%2E%2E/odd~suffix%3Fx%2Fa","odd~suffix%3fx%2fa\u0000a"]
+#["resources/foo/a/b/c","c\u0000nested guide\u0000paginated resource note"]
+#["resources/foo/a/b/~value","~value\u0000b"]
+#["resources/foo/a/blob","blob"]
+#["resources/foo/a/multi","multi"]
+#["resources/foo/a/unreadable","unreadable"]
+#["resources/repo/team/manual/SKILL.md","skill.md\u0000repo://team/manual/skill.md"]
+#["resources/skill/live/SKILL.md","skill.md"]
+#["resources/skill/live/refs","refs"]
+#["resources/skill/live/refs/today","today"]
+#["resources/skill/org/demo/SKILL.md","skill.md\u0000skill://org/demo/skill.md"]
+#["resources/skill/org/demo/ref/a.txt","a.txt\u0000skill://org/demo/ref/a.txt"]
+#["skills/live/SKILL.md","live\u0000dynamic"]
+#["skills/org/demo/SKILL.md","demo\u0000fixture skill"]
+#["skills/~scheme/repo/team/manual/SKILL.md","manual\u0000fixture skill"]
+[exit 0]
+### ./search --tools return the arguments
+tools/bad%2Ftool
+tools/do_stuff
+tools/fail
+tools/lookup
+tools/result_format
+tools/rpc_error
+[exit 0]
+### ./search --resources foo
+[exit 0]
+### ./search --skills demo
+skills/org/demo/SKILL.md
+[exit 0]
+### ./search fixture
+skills/org/demo/SKILL.md
+skills/~scheme/repo/team/manual/SKILL.md
+[exit 0]
+### ./search
+[exit 1]
+### ./search --nope x
+[exit 1]
+### ./search --tools nothing-matches-this
+[exit 0]
+### find . -type f
+./resources/cache/fixture/default
+./resources/cache/fixture/shared
+./resources/cache/fixture/short
+./resources/cache/fixture/zero
+./resources/foo/a/%2E%2E/odd~suffix%3Fx%2Fa
+./resources/foo/a/b/c
+./resources/foo/a/b/~value
+./resources/foo/a/blob
+./resources/foo/a/multi
+./resources/foo/a/unreadable
+./resources/repo/team/manual/SKILL.md
+./resources/skill/live/SKILL.md
+./resources/skill/live/refs/today
+./resources/skill/org/demo/SKILL.md
+./resources/skill/org/demo/ref/a.txt
+./search
+./skills/live/SKILL.md
+./skills/live/refs/today
+./skills/org/demo/SKILL.md
+./skills/org/demo/ref/a.txt
+./skills/~scheme/repo/team/manual/SKILL.md
+./tools/bad%2Ftool
+./tools/do_stuff
+./tools/fail
+./tools/lookup
+./tools/result_format
+./tools/rpc_error
+[exit 0]
+### cat tools/do_stuff
+#!/bin/bash
+# NAME
+#   do_stuff
+#
+# DESCRIPTION
+#   Return the arguments
+#
+# SYNOPSIS
+#   do_stuff --help
+#   do_stuff [--pretty] TOOL_OPTIONS
+#   do_stuff [--pretty] < input.json
+#   do_stuff [--pretty] 'JSON_OBJECT'
+#
+# OPTIONS
+#   --help  Show this page.
+#   --pretty[=true|false]  Indent JSON output. JSON defaults to one compact line.
+#   --  Pass remaining options to the tool. Use -- --pretty=VALUE or -- --help=VALUE.
+#
+# INPUT SCHEMA
+#   --enabled (optional)  boolean
+#   --foo (optional)  integer
+#     An item count.
+#   -- --pretty (optional)  boolean
+#   --value (optional)  string
+#
+# OUTPUT SCHEMA
+#   object
+#     enabled (optional)  boolean
+#     foo (optional)  integer
+#       An item count.
+#     pretty (optional)  boolean
+#     value (optional)  string
+
+# --- Executable logic ---
+driver='mcpfs'
+default_stdin=-
+set_value_type() {
+  case "$1" in
+'enabled') value_type='boolean' ;;
+'foo') value_type='integer' ;;
+'pretty') value_type='boolean' ;;
+'value') value_type='string' ;;
+*) value_type='auto' ;;
+  esac
+}
+# The generator supplies driver, default_stdin and set_value_type.
+show_help() {
+  local line
+  {
+    IFS= read -r line # Shebang.
+    while IFS= read -r line; do
+      case $line in
+        '# '*) printf '%s\n' "${line:2}" ;;
+        '#') printf '\n' ;;
+        *) break ;; # End of the header.
+      esac
+    done
+  } < "${BASH_SOURCE[0]}"
+}
+
+usage_error() {
+  printf '%s\n' "$1" "Run this tool with --help for usage." >&2
+  exit 2
+}
+
+fields=()
+raw=()
+pretty=
+local_options=true
+while (( $# )); do
+  if [[ $local_options == true ]]; then
+    case $1 in
+      --help) show_help; exit ;;
+      --help=*) usage_error '--help takes no value.' ;;
+      --) local_options=false; shift; continue ;;
+    esac
+  fi
+  if [[ $1 != --* ]]; then
+    (( ${#fields[@]} == 0 )) || usage_error 'Expected an option of the form --name VALUE or --name=VALUE.'
+    (( ${#raw[@]} == 0 )) || usage_error 'Pass one JSON object, or use --name VALUE options.'
+    raw+=("$1")
+    shift
+    continue
+  fi
+
+  option=${1#--}
+  name=${option%%=*}
+  [[ -n $name ]] || usage_error 'Expected a name after --.'
+  if [[ $local_options == true && $name == pretty ]]; then
+    [[ -z $pretty ]] || usage_error 'Duplicate option --pretty.'
+    pretty=true
+    if [[ $option == *=* ]]; then
+      pretty=${option#*=}
+    elif [[ ${2-} == true || ${2-} == false ]]; then
+      shift
+      pretty=$1
+    fi
+    [[ $pretty == true || $pretty == false ]] || usage_error '--pretty expects true or false.'
+    shift
+    continue
+  fi
+
+  (( ${#raw[@]} == 0 )) || usage_error 'Pass one JSON object, or use --name VALUE options.'
+  set_value_type "$name"
+  [[ $value_type != json-only ]] || usage_error "Cannot infer the type of --$name. Pass a JSON object on stdin or as a positional argument."
+  if [[ $option == *=* ]]; then
+    value=${option#*=}
+  elif [[ "|$value_type|" == *'|boolean|'* && ( $# == 1 || $2 == --* ) ]]; then
+    value=true
+  else
+    (( $# >= 2 )) && [[ $2 != --* ]] || usage_error "--$name needs a value. Use --$name=VALUE for a value starting with --."
+    shift
+    value=$1
+  fi
+  fields+=("$name" "$value_type" "$value")
+  shift
+done
+
+args=(invoke "$0")
+if [[ $pretty == true ]]; then args+=(--pretty); fi
+if (( ${#fields[@]} )); then
+  args+=(--fields "${fields[@]}")
+elif (( ${#raw[@]} )); then
+  args+=("${raw[@]}")
+else
+  if [[ -t 0 ]]; then
+    if [[ $default_stdin == - ]]; then
+      printf '%s\n' 'Expected a JSON object on stdin. Enter it and press Ctrl-D, or use {} for a call with no arguments.' >&2
+    else
+      default_stdin='{}'
+    fi
+  fi
+  args+=("$default_stdin")
+fi
+exec "$driver" "${args[@]}"
+[exit 0]
+### tools/do_stuff --help
+NAME
+  do_stuff
+
+DESCRIPTION
+  Return the arguments
+
+SYNOPSIS
+  do_stuff --help
+  do_stuff [--pretty] TOOL_OPTIONS
+  do_stuff [--pretty] < input.json
+  do_stuff [--pretty] 'JSON_OBJECT'
+
+OPTIONS
+  --help  Show this page.
+  --pretty[=true|false]  Indent JSON output. JSON defaults to one compact line.
+  --  Pass remaining options to the tool. Use -- --pretty=VALUE or -- --help=VALUE.
+
+INPUT SCHEMA
+  --enabled (optional)  boolean
+  --foo (optional)  integer
+    An item count.
+  -- --pretty (optional)  boolean
+  --value (optional)  string
+
+OUTPUT SCHEMA
+  object
+    enabled (optional)  boolean
+    foo (optional)  integer
+      An item count.
+    pretty (optional)  boolean
+    value (optional)  string
+[exit 0]
+### tools/lookup --help
+NAME
+  lookup
+
+DESCRIPTION
+  Return the arguments
+
+SYNOPSIS
+  lookup --help
+  lookup [--pretty] TOOL_OPTIONS
+  lookup [--pretty] < input.json
+  lookup [--pretty] 'JSON_OBJECT'
+
+OPTIONS
+  --help  Show this page.
+  --pretty[=true|false]  Indent JSON output. JSON defaults to one compact line.
+  --  Pass remaining options to the tool. Use -- --pretty=VALUE or -- --help=VALUE.
+
+INPUT SCHEMA
+  --enabled (optional)  boolean
+  --foo (optional)  integer
+    An item count.
+  -- --pretty (optional)  boolean
+  --value (optional)  string
+
+OUTPUT SCHEMA
+  object
+    enabled (optional)  boolean
+    foo (optional)  integer
+      An item count.
+    pretty (optional)  boolean
+    value (optional)  string
+[exit 0]
+### tools/bad%2Ftool --help
+NAME
+  bad/tool
+
+DESCRIPTION
+  Return the arguments
+
+SYNOPSIS
+  bad%2Ftool --help
+  bad%2Ftool [--pretty]
+  bad%2Ftool [--pretty] < input.json
+  bad%2Ftool [--pretty] 'JSON_OBJECT'
+
+OPTIONS
+  --help  Show this page.
+  --pretty[=true|false]  Indent JSON output. JSON defaults to one compact line.
+  --  Pass remaining options to the tool. Use -- --pretty=VALUE or -- --help=VALUE.
+
+INPUT SCHEMA
+  No declared parameters. A call with no input sends {}.
+  The schema allows additional properties.
+
+OUTPUT SCHEMA
+  object
+    enabled (optional)  boolean
+    foo (optional)  integer
+      An item count.
+    pretty (optional)  boolean
+    value (optional)  string
+[exit 0]
+### tools/result_format --help
+NAME
+  result_format
+
+DESCRIPTION
+  Return the arguments
+
+SYNOPSIS
+  result_format --help
+  result_format [--pretty] TOOL_OPTIONS
+  result_format [--pretty] < input.json
+  result_format [--pretty] 'JSON_OBJECT'
+
+OPTIONS
+  --help  Show this page.
+  --pretty[=true|false]  Indent JSON output. JSON defaults to one compact line.
+  --  Pass remaining options to the tool. Use -- --pretty=VALUE or -- --help=VALUE.
+
+INPUT SCHEMA
+  --enabled (optional)  boolean
+  --foo (optional)  integer
+    An item count.
+  -- --pretty (optional)  boolean
+  --value (optional)  string
+
+OUTPUT SCHEMA
+  No output schema supplied.
+[exit 0]
+### tools/do_stuff
+[exit 1]
+### tools/do_stuff --foo 7
+{"foo":7}
+[exit 0]
+### tools/do_stuff --foo 7 --value hi --enabled true
+{"enabled":true,"foo":7,"value":"hi"}
+[exit 0]
+### tools/do_stuff --foo seven
+[exit 1]
+### tools/do_stuff --bogus 1
+{"bogus":1}
+[exit 0]
+### tools/do_stuff {"foo":1,"value":"x"}
+{"foo":1,"value":"x"}
+[exit 0]
+### tools/do_stuff [1]
+[exit 1]
+### tools/do_stuff --pretty {"b":1,"a":[1,2]}
+{
+  "a": [
+    1,
+    2
+  ],
+  "b": 1
+}
+[exit 0]
+### tools/do_stuff --pretty --foo 3
+{
+  "foo": 3
+}
+[exit 0]
+### bash -c echo "{\"value\":\"stdin\"}" | tools/do_stuff -
+{"value":"stdin"}
+[exit 0]
+### bash -c echo "  " | tools/do_stuff -
+[exit 1]
+### tools/fail --foo 1
+{"resultType":"complete","content":[{"type":"text","text":"fail"}],"structuredContent":{"foo":1},"isError":true}
+[exit 1]
+### tools/rpc_error
+[exit 1]
+### tools/lookup --value q
+{"value":"q"}
+[exit 0]
+### tools/bad%2Ftool
+{}
+[exit 0]
+### tools/result_format --value null
+null
+[exit 0]
+### tools/result_format --value string
+"first\nsecond"
+[exit 0]
+### tools/result_format --value text
+first
+second
+last[exit 0]
+### tools/result_format --value annotated
+[{"type":"text","text":"note","annotations":{"audience":["user"]}}]
+[exit 0]
+### tools/result_format --value mixed
+[{"type":"text","text":"first\nsecond"},{"type":"image","data":"AQI=","mimeType":"image/png"}]
+[exit 0]
+### tools/result_format --pretty --value mixed
+[
+  {
+    "text": "first\nsecond",
+    "type": "text"
+  },
+  {
+    "data": "AQI=",
+    "mimeType": "image/png",
+    "type": "image"
+  }
+]
+[exit 0]
+### tools/result_format --value missing
+{"error":{"message":"Mcp error: -32601: 'missing'"}}
+[exit 1]
+### cat resources/foo/a/b/c
+foo://a/b/c
+[exit 0]
+### dd if=resources/foo/a/b/c status=none
+foo://a/b/c
+[exit 0]
+### bash -c od -An -tx1 resources/foo/a/blob | head -3
+ 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f
+ 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f
+ 20 21 22 23 24 25 26 27 28 29 2a 2b 2c 2d 2e 2f
+[exit 0]
+### bash -c wc -c < resources/foo/a/blob
+10240
+[exit 0]
+### cat resources/foo/a/multi
+[{"uri":"foo://a/multi","text":"one"},{"uri":"foo://a/multi","text":"two"}][exit 0]
+### cat resources/foo/a/unreadable
+[exit 1]
+### cat skills/org/demo/SKILL.md
+---
+name: demo
+description: Fixture skill
+---
+# Demo
+[exit 0]
+### cat skills/org/demo/ref/a.txt
+support
+[exit 0]
+### cat skills/live/SKILL.md
+skill://live/SKILL.md
+[exit 0]
+### ls skills/live
+SKILL.md
+refs
+[exit 0]
+### bash -c echo x > tools/new
+[exit 1]
+### rm tools/do_stuff
+[exit 1]
+### mkdir resources/new
+[exit 1]

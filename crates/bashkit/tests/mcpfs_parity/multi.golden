@@ -1,0 +1,367 @@
+### ls
+alpha
+beta
+resources
+search
+skills
+tools
+[exit 0]
+### ls tools
+alpha:bad%2Ftool
+alpha:do_stuff
+alpha:fail
+alpha:lookup
+alpha:result_format
+alpha:rpc_error
+alpha_only
+beta:bad%2Ftool
+beta:do_stuff
+beta:fail
+beta:lookup
+beta:result_format
+beta:rpc_error
+beta_only
+[exit 0]
+### ls resources
+cache
+foo
+repo
+skill
+[exit 0]
+### ls skills
+alpha:live
+beta:live
+org
+~scheme
+[exit 0]
+### cat search
+#!/bin/bash
+# Search mounted MCP names and descriptions. Run with --help for usage.
+exec 'mcpfs' search "$0" "$@"
+
+# Catalog snapshot
+#["tools/alpha:bad%2Ftool","alpha:bad%2ftool\u0000bad/tool\u0000return the arguments"]
+#["tools/alpha:do_stuff","alpha:do_stuff\u0000do_stuff\u0000return the arguments"]
+#["tools/alpha:fail","alpha:fail\u0000fail\u0000return the arguments"]
+#["tools/alpha:lookup","alpha:lookup\u0000lookup\u0000return the arguments"]
+#["tools/alpha:result_format","alpha:result_format\u0000result_format\u0000return the arguments"]
+#["tools/alpha:rpc_error","alpha:rpc_error\u0000rpc_error\u0000return the arguments"]
+#["tools/alpha_only","alpha_only\u0000return the arguments"]
+#["tools/beta:bad%2Ftool","beta:bad%2ftool\u0000bad/tool\u0000return the arguments"]
+#["tools/beta:do_stuff","beta:do_stuff\u0000do_stuff\u0000return the arguments"]
+#["tools/beta:fail","beta:fail\u0000fail\u0000return the arguments"]
+#["tools/beta:lookup","beta:lookup\u0000lookup\u0000return the arguments"]
+#["tools/beta:result_format","beta:result_format\u0000result_format\u0000return the arguments"]
+#["tools/beta:rpc_error","beta:rpc_error\u0000rpc_error\u0000return the arguments"]
+#["tools/beta_only","beta_only\u0000return the arguments"]
+#["resources/cache/fixture/alpha:default","alpha:default\u0000default"]
+#["resources/cache/fixture/alpha:shared","alpha:shared\u0000shared"]
+#["resources/cache/fixture/alpha:short","alpha:short\u0000short"]
+#["resources/cache/fixture/alpha:zero","alpha:zero\u0000zero"]
+#["resources/cache/fixture/beta:default","beta:default\u0000default"]
+#["resources/cache/fixture/beta:shared","beta:shared\u0000shared"]
+#["resources/cache/fixture/beta:short","beta:short\u0000short"]
+#["resources/cache/fixture/beta:zero","beta:zero\u0000zero"]
+#["resources/foo/a/%2E%2E/alpha:odd~suffix%3Fx%2Fa","alpha:odd~suffix%3fx%2fa\u0000a"]
+#["resources/foo/a/%2E%2E/beta:odd~suffix%3Fx%2Fa","beta:odd~suffix%3fx%2fa\u0000a"]
+#["resources/foo/a/alpha:blob","alpha:blob\u0000blob"]
+#["resources/foo/a/alpha:multi","alpha:multi\u0000multi"]
+#["resources/foo/a/alpha:unreadable","alpha:unreadable\u0000unreadable"]
+#["resources/foo/a/b/alpha:c","alpha:c\u0000nested guide\u0000paginated resource note"]
+#["resources/foo/a/b/alpha:~value","alpha:~value\u0000b"]
+#["resources/foo/a/b/beta:c","beta:c\u0000nested guide\u0000paginated resource note"]
+#["resources/foo/a/b/beta:~value","beta:~value\u0000b"]
+#["resources/foo/a/beta:blob","beta:blob\u0000blob"]
+#["resources/foo/a/beta:multi","beta:multi\u0000multi"]
+#["resources/foo/a/beta:unreadable","beta:unreadable\u0000unreadable"]
+#["resources/repo/team/manual/alpha:SKILL.md","alpha:skill.md\u0000repo://team/manual/skill.md"]
+#["resources/repo/team/manual/beta:SKILL.md","beta:skill.md\u0000repo://team/manual/skill.md"]
+#["resources/skill/live/alpha:SKILL.md","alpha:skill.md\u0000skill.md"]
+#["resources/skill/live/alpha:refs","alpha:refs\u0000refs"]
+#["resources/skill/live/alpha:refs/today","today"]
+#["resources/skill/live/beta:SKILL.md","beta:skill.md\u0000skill.md"]
+#["resources/skill/live/beta:refs","beta:refs\u0000refs"]
+#["resources/skill/live/beta:refs/today","today"]
+#["resources/skill/org/alpha_only/SKILL.md","skill.md\u0000skill://org/alpha_only/skill.md"]
+#["resources/skill/org/beta_only/SKILL.md","skill.md\u0000skill://org/beta_only/skill.md"]
+#["resources/skill/org/demo/alpha:SKILL.md","alpha:skill.md\u0000skill://org/demo/skill.md"]
+#["resources/skill/org/demo/beta:SKILL.md","beta:skill.md\u0000skill://org/demo/skill.md"]
+#["resources/skill/org/demo/ref/alpha:a.txt","alpha:a.txt\u0000skill://org/demo/ref/a.txt"]
+#["resources/skill/org/demo/ref/beta:a.txt","beta:a.txt\u0000skill://org/demo/ref/a.txt"]
+#["skills/alpha:live/SKILL.md","alpha:live\u0000live\u0000dynamic"]
+#["skills/beta:live/SKILL.md","beta:live\u0000live\u0000dynamic"]
+#["skills/org/alpha:demo/SKILL.md","alpha:demo\u0000demo\u0000fixture skill"]
+#["skills/org/alpha_only/SKILL.md","alpha_only\u0000fixture skill"]
+#["skills/org/beta:demo/SKILL.md","beta:demo\u0000demo\u0000fixture skill"]
+#["skills/org/beta_only/SKILL.md","beta_only\u0000fixture skill"]
+#["skills/~scheme/repo/team/alpha:manual/SKILL.md","alpha:manual\u0000manual\u0000fixture skill"]
+#["skills/~scheme/repo/team/beta:manual/SKILL.md","beta:manual\u0000manual\u0000fixture skill"]
+[exit 0]
+### ./search --tools return the arguments
+tools/alpha:bad%2Ftool
+tools/alpha:do_stuff
+tools/alpha:fail
+tools/alpha:lookup
+tools/alpha:result_format
+tools/alpha:rpc_error
+tools/alpha_only
+tools/beta:bad%2Ftool
+tools/beta:do_stuff
+tools/beta:fail
+tools/beta:lookup
+tools/beta:result_format
+tools/beta:rpc_error
+tools/beta_only
+[exit 0]
+### ./search --resources foo
+[exit 0]
+### ./search --skills demo
+skills/org/alpha:demo/SKILL.md
+skills/org/beta:demo/SKILL.md
+[exit 0]
+### ./search fixture
+skills/org/alpha:demo/SKILL.md
+skills/org/alpha_only/SKILL.md
+skills/org/beta:demo/SKILL.md
+skills/org/beta_only/SKILL.md
+skills/~scheme/repo/team/alpha:manual/SKILL.md
+skills/~scheme/repo/team/beta:manual/SKILL.md
+[exit 0]
+### ./search
+[exit 1]
+### ./search --nope x
+[exit 1]
+### ./search --tools nothing-matches-this
+[exit 0]
+### ls alpha
+resources
+skills
+tools
+[exit 0]
+### ls alpha/tools beta/tools
+alpha/tools:
+alpha_only
+bad%2Ftool
+do_stuff
+fail
+lookup
+result_format
+rpc_error
+
+beta/tools:
+bad%2Ftool
+beta_only
+do_stuff
+fail
+lookup
+result_format
+rpc_error
+[exit 0]
+### ls skills/org
+alpha:demo
+alpha_only
+beta:demo
+beta_only
+[exit 0]
+### find . -type f
+./alpha/resources/cache/fixture/default
+./alpha/resources/cache/fixture/shared
+./alpha/resources/cache/fixture/short
+./alpha/resources/cache/fixture/zero
+./alpha/resources/foo/a/%2E%2E/odd~suffix%3Fx%2Fa
+./alpha/resources/foo/a/b/c
+./alpha/resources/foo/a/b/~value
+./alpha/resources/foo/a/blob
+./alpha/resources/foo/a/multi
+./alpha/resources/foo/a/unreadable
+./alpha/resources/repo/team/manual/SKILL.md
+./alpha/resources/skill/live/SKILL.md
+./alpha/resources/skill/live/refs/today
+./alpha/resources/skill/org/alpha_only/SKILL.md
+./alpha/resources/skill/org/demo/SKILL.md
+./alpha/resources/skill/org/demo/ref/a.txt
+./alpha/skills/live/SKILL.md
+./alpha/skills/live/refs/today
+./alpha/skills/org/alpha_only/SKILL.md
+./alpha/skills/org/demo/SKILL.md
+./alpha/skills/org/demo/ref/a.txt
+./alpha/skills/~scheme/repo/team/manual/SKILL.md
+./alpha/tools/alpha_only
+./alpha/tools/bad%2Ftool
+./alpha/tools/do_stuff
+./alpha/tools/fail
+./alpha/tools/lookup
+./alpha/tools/result_format
+./alpha/tools/rpc_error
+./beta/resources/cache/fixture/default
+./beta/resources/cache/fixture/shared
+./beta/resources/cache/fixture/short
+./beta/resources/cache/fixture/zero
+./beta/resources/foo/a/%2E%2E/odd~suffix%3Fx%2Fa
+./beta/resources/foo/a/b/c
+./beta/resources/foo/a/b/~value
+./beta/resources/foo/a/blob
+./beta/resources/foo/a/multi
+./beta/resources/foo/a/unreadable
+./beta/resources/repo/team/manual/SKILL.md
+./beta/resources/skill/live/SKILL.md
+./beta/resources/skill/live/refs/today
+./beta/resources/skill/org/beta_only/SKILL.md
+./beta/resources/skill/org/demo/SKILL.md
+./beta/resources/skill/org/demo/ref/a.txt
+./beta/skills/live/SKILL.md
+./beta/skills/live/refs/today
+./beta/skills/org/beta_only/SKILL.md
+./beta/skills/org/demo/SKILL.md
+./beta/skills/org/demo/ref/a.txt
+./beta/skills/~scheme/repo/team/manual/SKILL.md
+./beta/tools/bad%2Ftool
+./beta/tools/beta_only
+./beta/tools/do_stuff
+./beta/tools/fail
+./beta/tools/lookup
+./beta/tools/result_format
+./beta/tools/rpc_error
+./resources/cache/fixture/alpha:default
+./resources/cache/fixture/alpha:shared
+./resources/cache/fixture/alpha:short
+./resources/cache/fixture/alpha:zero
+./resources/cache/fixture/beta:default
+./resources/cache/fixture/beta:shared
+./resources/cache/fixture/beta:short
+./resources/cache/fixture/beta:zero
+./resources/foo/a/%2E%2E/alpha:odd~suffix%3Fx%2Fa
+./resources/foo/a/%2E%2E/beta:odd~suffix%3Fx%2Fa
+./resources/foo/a/alpha:blob
+./resources/foo/a/alpha:multi
+./resources/foo/a/alpha:unreadable
+./resources/foo/a/b/alpha:c
+./resources/foo/a/b/alpha:~value
+./resources/foo/a/b/beta:c
+./resources/foo/a/b/beta:~value
+./resources/foo/a/beta:blob
+./resources/foo/a/beta:multi
+./resources/foo/a/beta:unreadable
+./resources/repo/team/manual/alpha:SKILL.md
+./resources/repo/team/manual/beta:SKILL.md
+./resources/skill/live/alpha:SKILL.md
+./resources/skill/live/alpha:refs/today
+./resources/skill/live/beta:SKILL.md
+./resources/skill/live/beta:refs/today
+./resources/skill/org/alpha_only/SKILL.md
+./resources/skill/org/beta_only/SKILL.md
+./resources/skill/org/demo/alpha:SKILL.md
+./resources/skill/org/demo/beta:SKILL.md
+./resources/skill/org/demo/ref/alpha:a.txt
+./resources/skill/org/demo/ref/beta:a.txt
+./search
+./skills/alpha:live/SKILL.md
+./skills/alpha:live/refs/today
+./skills/beta:live/SKILL.md
+./skills/beta:live/refs/today
+./skills/org/alpha:demo/SKILL.md
+./skills/org/alpha:demo/ref/a.txt
+./skills/org/alpha_only/SKILL.md
+./skills/org/beta:demo/SKILL.md
+./skills/org/beta:demo/ref/a.txt
+./skills/org/beta_only/SKILL.md
+./skills/~scheme/repo/team/alpha:manual/SKILL.md
+./skills/~scheme/repo/team/beta:manual/SKILL.md
+./tools/alpha:bad%2Ftool
+./tools/alpha:do_stuff
+./tools/alpha:fail
+./tools/alpha:lookup
+./tools/alpha:result_format
+./tools/alpha:rpc_error
+./tools/alpha_only
+./tools/beta:bad%2Ftool
+./tools/beta:do_stuff
+./tools/beta:fail
+./tools/beta:lookup
+./tools/beta:result_format
+./tools/beta:rpc_error
+./tools/beta_only
+[exit 0]
+### tools/alpha:do_stuff --foo 7
+{"fixture":"alpha:do_stuff","foo":7}
+[exit 0]
+### tools/beta:do_stuff --foo 8
+{"fixture":"beta:do_stuff","foo":8}
+[exit 0]
+### tools/alpha_only --foo 1
+{"fixture":"alpha:alpha_only","foo":1}
+[exit 0]
+### tools/beta_only --foo 9
+{"fixture":"beta:beta_only","foo":9}
+[exit 0]
+### alpha/tools/do_stuff --foo 2
+{"fixture":"alpha:do_stuff","foo":2}
+[exit 0]
+### beta/tools/fail
+[exit 1]
+### tools/alpha:do_stuff --help
+NAME
+  do_stuff
+
+DESCRIPTION
+  Return the arguments
+
+SYNOPSIS
+  do_stuff --help
+  do_stuff [--pretty] TOOL_OPTIONS
+  do_stuff [--pretty] < input.json
+  do_stuff [--pretty] 'JSON_OBJECT'
+
+OPTIONS
+  --help  Show this page.
+  --pretty[=true|false]  Indent JSON output. JSON defaults to one compact line.
+  --  Pass remaining options to the tool. Use -- --pretty=VALUE or -- --help=VALUE.
+
+INPUT SCHEMA
+  --enabled (optional)  boolean
+  --foo (optional)  integer
+    An item count.
+  -- --pretty (optional)  boolean
+  --value (optional)  string
+
+OUTPUT SCHEMA
+  object
+    enabled (optional)  boolean
+    foo (optional)  integer
+      An item count.
+    pretty (optional)  boolean
+    value (optional)  string
+[exit 0]
+### cat skills/org/demo/SKILL.md
+[exit 1]
+### cat skills/org/alpha:demo/SKILL.md
+---
+name: demo
+description: Fixture skill
+---
+# Demo
+Server: alpha
+[exit 0]
+### cat alpha/skills/org/demo/SKILL.md
+---
+name: demo
+description: Fixture skill
+---
+# Demo
+Server: alpha
+[exit 0]
+### cat beta/skills/org/demo/ref/a.txt
+Support: beta
+[exit 0]
+### cat skills/org/beta_only/SKILL.md
+---
+name: beta_only
+description: Fixture skill
+---
+[exit 0]
+### ./search --tools only
+tools/alpha_only
+tools/beta_only
+[exit 0]
+### alpha/search --tools do
+[exit 127]

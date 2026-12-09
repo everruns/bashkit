@@ -5,3 +5,4 @@
 
 # Snapshot fixtures are byte-exact binary formats; never convert them.
 crates/bashkit/tests/fixtures/snapshots/** binary
+crates/bashkit/tests/mcpfs_parity/*.golden -text

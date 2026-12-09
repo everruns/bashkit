@@ -409,6 +409,7 @@
 //! - `python_guide` - Embedded Python (Monty) guide (requires `python` feature)
 //! - `cpython_guide` - Embedded CPython (WebAssembly) guide (requires `cpython` feature)
 //! - `logging_guide` - Structured logging with security (requires `logging` feature)
+//! - `mcpfs_guide` - MCP servers mounted as files, mcpfs-compatible (requires `mcpfs` feature)
 //!
 //! # Resources
 //!
@@ -455,6 +456,8 @@ mod interpreter;
 mod limits;
 #[cfg(feature = "logging")]
 mod logging_impl;
+#[cfg(feature = "mcpfs")]
+pub mod mcpfs;
 mod network;
 /// Parser module - exposed for fuzzing and testing
 pub mod parser;
@@ -576,6 +579,9 @@ pub use trace::{
 
 #[cfg(feature = "http_client")]
 pub use network::HttpClient;
+
+#[cfg(feature = "mcpfs")]
+pub use mcpfs::{McpClient, McpError, McpLimits, McpMount, McpServer};
 
 #[cfg(feature = "http_client")]
 pub use network::{HttpTransport, HttpTransportError, HttpTransportRequest};
@@ -911,6 +917,9 @@ pub struct Bash {
     /// Real host directories mounted into the VFS, for host-path resolution.
     #[cfg(feature = "realfs")]
     host_mounts: HostMounts,
+    /// MCP mounts, so the `mcpfs` builtin maps a tool path to its mount.
+    #[cfg(feature = "mcpfs")]
+    mcp_registry: Arc<mcpfs::Registry>,
     /// Set by [`terminal::Terminal`]: time blocked on terminal input is
     /// excluded from the execution timeout.
     #[cfg(feature = "terminal")]
@@ -1776,7 +1785,47 @@ impl Bash {
     /// # }
     /// ```
     pub fn unmount(&self, vfs_path: impl AsRef<std::path::Path>) -> Result<()> {
-        self.mountable.unmount(vfs_path)
+        self.mountable.unmount(vfs_path.as_ref())?;
+        #[cfg(feature = "mcpfs")]
+        self.mcp_registry.remove(&normalize_path(vfs_path.as_ref()));
+        Ok(())
+    }
+
+    /// Mount MCP servers at `vfs_path` on a running instance (feature
+    /// `mcpfs`). Same as [`BashBuilder::mcp_mount`]; nothing connects until a
+    /// script touches the mount. Remove with [`Self::unmount`].
+    ///
+    /// See [`mcpfs_guide`].
+    #[cfg(feature = "mcpfs")]
+    pub fn mount_mcp(&self, vfs_path: impl AsRef<std::path::Path>, mount: McpMount) -> Result<()> {
+        let path = normalize_path(vfs_path.as_ref());
+        let fs = Arc::new(mount.into_fs(
+            #[cfg(feature = "http_client")]
+            self.interpreter.http_client_arc(),
+        ));
+        self.mount(&path, Arc::clone(&fs) as Arc<dyn FileSystem>)?;
+        self.mcp_registry.add(path, fs);
+        Ok(())
+    }
+
+    /// Drop the cached catalog of the MCP mount at `vfs_path`; the next access
+    /// lists the servers again (feature `mcpfs`). Use after a server reports
+    /// `notifications/tools/list_changed` or similar.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if no MCP mount is at `vfs_path`.
+    #[cfg(feature = "mcpfs")]
+    pub fn refresh_mcp(&self, vfs_path: impl AsRef<std::path::Path>) -> Result<()> {
+        let path = normalize_path(vfs_path.as_ref());
+        let fs = self.mcp_registry.get(&path).ok_or_else(|| {
+            Error::from(std::io::Error::other(format!(
+                "no MCP mount at {}",
+                path.display()
+            )))
+        })?;
+        fs.refresh();
+        Ok(())
     }
 
     /// Capture the current shell state (variables, env, cwd, options).
@@ -2199,9 +2248,40 @@ pub struct BashBuilder {
     /// Credential injection policy
     #[cfg(feature = "http_client")]
     credential_policy: Option<credential::CredentialPolicy>,
+    /// MCP server mounts (feature `mcpfs`), applied after the HTTP client.
+    #[cfg(feature = "mcpfs")]
+    mcp_mounts: Vec<(PathBuf, McpMount)>,
 }
 
 impl BashBuilder {
+    /// Mount MCP servers at `path` as an
+    /// [mcpfs](https://github.com/openai/mcpfs)-compatible read-only tree:
+    /// `tools/` (executable scripts), `resources/`, `skills/` and `search`.
+    /// There is no default path. Nothing connects until a script touches the
+    /// mount. Requires feature `mcpfs`.
+    ///
+    /// ```rust
+    /// # use bashkit::{Bash, McpMount, McpServer, mcpfs::testing::FixtureClient};
+    /// # use std::sync::Arc;
+    /// # #[tokio::main(flavor = "current_thread")]
+    /// # async fn main() -> bashkit::Result<()> {
+    /// let client = Arc::new(FixtureClient::new(""));
+    /// let mut bash = Bash::builder()
+    ///     .mcp_mount("/mcp", McpMount::single(McpServer::client("demo", client)))
+    ///     .build();
+    /// let out = bash.exec("/mcp/tools/do_stuff --foo 7").await?;
+    /// assert_eq!(out.stdout, "{\"foo\":7}\n");
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// See [`mcpfs_guide`].
+    #[cfg(feature = "mcpfs")]
+    pub fn mcp_mount(mut self, path: impl Into<PathBuf>, mount: McpMount) -> Self {
+        self.mcp_mounts.push((path.into(), mount));
+        self
+    }
+
     /// Apply a validated policy baseline across all supported families.
     ///
     /// Call this before fine-grained setters and runtime registration. Later
@@ -3741,6 +3821,15 @@ impl BashBuilder {
             Arc::new(fs::FollowFs::new(fs))
         };
 
+        #[allow(unused_mut)]
+        let mut custom_builtins = self.custom_builtins;
+        #[cfg(feature = "mcpfs")]
+        let mcp_registry = Arc::new(mcpfs::Registry::default());
+        #[cfg(feature = "mcpfs")]
+        custom_builtins
+            .entry("mcpfs".to_string())
+            .or_insert_with(|| Box::new(mcpfs::McpfsBuiltin::new(Arc::clone(&mcp_registry))));
+
         let mut result = Self::build_with_fs(
             fs,
             mountable,
@@ -3759,7 +3848,7 @@ impl BashBuilder {
             self.memory_limits,
             self.trace_mode,
             self.trace_callback,
-            self.custom_builtins,
+            custom_builtins,
             self.host_builtins,
             self.command_resolver,
             self.history_file,
@@ -3831,6 +3920,22 @@ impl BashBuilder {
             }
             if !self.hooks_after_http.is_empty() {
                 client.set_after_http(self.hooks_after_http);
+            }
+        }
+
+        // MCP mounts last: they share the finished HttpClient (hooks and
+        // credentials included), which no longer changes.
+        #[cfg(feature = "mcpfs")]
+        {
+            result.mcp_registry = mcp_registry;
+            for (path, mount) in self.mcp_mounts {
+                if let Err(e) = result.mount_mcp(&path, mount) {
+                    eprintln!(
+                        "bashkit: warning: failed to mount MCP servers at {}: {}",
+                        path.display(),
+                        e
+                    );
+                }
             }
         }
 
@@ -4120,6 +4225,8 @@ impl BashBuilder {
             sqlite_inprocess_opt_in,
             #[cfg(feature = "realfs")]
             host_mounts: HostMounts::default(),
+            #[cfg(feature = "mcpfs")]
+            mcp_registry: Arc::default(),
             #[cfg(feature = "terminal")]
             input_wait_clock: None,
             #[cfg(feature = "terminal")]
@@ -4359,6 +4466,20 @@ pub mod cpython_guide {}
 #[cfg(feature = "sqlite")]
 #[doc = include_str!("../docs/sqlite.md")]
 pub mod sqlite_guide {}
+
+/// Guide for MCP server mounts (feature `mcpfs`): MCP servers as files with
+/// the [openai/mcpfs](https://github.com/openai/mcpfs) interface.
+///
+/// Topics covered:
+/// - Mounting servers (`BashBuilder::mcp_mount`, `Bash::mount_mcp`)
+/// - Layout, name encoding, tools, search
+/// - Streamable HTTP and host `McpClient` transports, authentication
+/// - Limits and differences from mcpfs
+///
+/// **Related:** [`McpMount`], [`McpServer`], [`McpClient`], [`threat_model`]
+#[cfg(feature = "mcpfs")]
+#[doc = include_str!("../docs/mcpfs.md")]
+pub mod mcpfs_guide {}
 
 /// Guide for the `markkit` and `fetchkit` builtins (features `markkit`, `fetchkit`).
 ///

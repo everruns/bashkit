@@ -282,6 +282,17 @@ export const DOC_META: DocMeta[] = [
     editPath: "crates/bashkit/docs/markkit-fetchkit.md",
   },
   {
+    slug: "mcpfs",
+    title: "MCP servers as files",
+    summary: "Mount MCP servers as tools, resources and skills files with the openai/mcpfs interface.",
+    seoTitle: "Bashkit mcpfs: MCP servers as files",
+    seoDescription:
+      "Mount MCP servers in Bashkit as executable tool scripts, resources and skills, compatible with openai/mcpfs, with sandboxed auth and per-tenant isolation.",
+    section: "Runtimes",
+    collection: "rustdocs",
+    editPath: "crates/bashkit/docs/mcpfs.md",
+  },
+  {
     slug: "ssh",
     title: "SSH support",
     summary: "Sandboxed ssh, scp, and sftp builtins with host allowlists.",

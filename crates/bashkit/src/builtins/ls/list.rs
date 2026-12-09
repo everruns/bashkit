@@ -215,9 +215,16 @@ impl Builtin for Ls {
                 Err(e) => {
                     let reason = match &e {
                         crate::Error::Io(io) if io.kind() == std::io::ErrorKind::NotADirectory => {
-                            "Not a directory"
+                            "Not a directory".to_string()
                         }
-                        _ => "No such file or directory",
+                        // Backends such as MCP mounts report why a path is
+                        // unavailable (discovery failed); keep that reason.
+                        crate::Error::Io(io)
+                            if io.kind() == std::io::ErrorKind::Other && io.get_ref().is_some() =>
+                        {
+                            io.to_string()
+                        }
+                        _ => "No such file or directory".to_string(),
                     };
                     return Ok(ExecResult::err(
                         format!("ls: cannot access '{}': {reason}\n", path_str),
