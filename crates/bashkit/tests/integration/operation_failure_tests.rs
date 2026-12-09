@@ -1,5 +1,5 @@
 //! Denied operations must remain observable shell failures, including force flags.
-use bashkit::{Bash, FileSystem, InMemoryFs, MountableFs, OverlayFs, ReadOnlyFs};
+use bashkit::{Bash, FileSystem, FileSystemExt, InMemoryFs, MountableFs, OverlayFs, ReadOnlyFs};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -177,6 +177,81 @@ async fn overlay_starts_with_only_lower_entries_and_supports_copy_on_write() {
             .await
             .unwrap()
     );
+}
+
+#[tokio::test]
+async fn empty_upper_copies_existing_parents_for_directory_creation() {
+    let lower = Arc::new(InMemoryFs::new());
+    lower.mkdir(Path::new("/project/deep"), true).await.unwrap();
+    lower.chmod(Path::new("/project"), 0o700).await.unwrap();
+    lower
+        .chmod(Path::new("/project/deep"), 0o750)
+        .await
+        .unwrap();
+    let overlay = OverlayFs::new(lower.clone());
+    overlay
+        .mkdir(Path::new("/project/deep/child"), false)
+        .await
+        .unwrap();
+    assert_eq!(
+        overlay.stat(Path::new("/project")).await.unwrap().mode,
+        0o700
+    );
+    assert_eq!(
+        overlay.stat(Path::new("/project/deep")).await.unwrap().mode,
+        0o750
+    );
+    assert!(
+        !lower
+            .exists(Path::new("/project/deep/child"))
+            .await
+            .unwrap()
+    );
+    assert!(
+        overlay
+            .mkdir(Path::new("/missing/child"), false)
+            .await
+            .is_err()
+    );
+    assert!(!overlay.exists(Path::new("/missing")).await.unwrap());
+
+    let baseline = OverlayFs::new(lower.clone()).usage().dir_count;
+    let limited =
+        OverlayFs::with_limits(lower, bashkit::FsLimits::new().max_dir_count(baseline + 2));
+    assert!(
+        limited
+            .mkdir(Path::new("/project/deep/child"), false)
+            .await
+            .is_err()
+    );
+    assert!(
+        limited
+            .upper()
+            .read_dir(Path::new("/"))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    let mut bash = Bash::builder().mount_text("/input", "fixture").build();
+    let result = bash.exec("mktemp -d").await.unwrap();
+    assert_eq!(result.exit_code, 0, "{}", result.stderr);
+    assert!(result.stdout.starts_with("/tmp/"));
+    assert_eq!(
+        bash.fs().stat(Path::new("/tmp")).await.unwrap().mode,
+        0o1777
+    );
+}
+
+#[tokio::test]
+async fn mounted_shell_inputs_keep_null_device_emulation() {
+    let mut bash = Bash::builder().mount_text("/input", "fixture").build();
+    let result = bash
+        .exec("echo z | tee /dev/null; cat /dev/null")
+        .await
+        .unwrap();
+    assert_eq!(result.exit_code, 0);
+    assert_eq!(result.stdout, "z\n");
 }
 
 // Inject errors independently at metadata, mutation, and listing boundaries.

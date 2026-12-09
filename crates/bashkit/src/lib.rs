@@ -3709,7 +3709,7 @@ impl BashBuilder {
         // Layer 2: If there are mounted text/lazy files, wrap in an OverlayFs
         let has_mounts = !self.mounted_files.is_empty() || !self.mounted_lazy_files.is_empty();
         let base_fs: Arc<dyn FileSystem> = if has_mounts {
-            let overlay = OverlayFs::with_limits(base_fs.clone(), base_fs.limits());
+            let overlay = OverlayFs::with_shell_layout(base_fs.clone(), base_fs.limits());
             for mf in &self.mounted_files {
                 overlay.upper().add_file(&mf.path, &mf.content, mf.mode);
             }
@@ -3937,7 +3937,7 @@ impl BashBuilder {
                     // the writable upper layer; `OverlayFs::new` used the
                     // defaults, so a root mount silently raised the quota.
                     let limits = current_fs.limits();
-                    current_fs = Arc::new(OverlayFs::with_limits(real_fs, limits));
+                    current_fs = Arc::new(OverlayFs::with_shell_layout(real_fs, limits));
                     host_mounts.mounts.push(HostMount {
                         host_path: canonical_host,
                         vfs_path: PathBuf::from("/"),

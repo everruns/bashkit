@@ -16,8 +16,10 @@ filesystem to escape to unless you mount one.
 Denied writes and deletes report command failures. `tee` still copies input to
 stdout and attempts its other destinations; `rm -f` ignores missing operands,
 but reports read-only and permission failures. Scripts can inspect the nonzero
-status and continue. An overlay's writable upper starts with only its root,
+status and continue. A project overlay's writable upper starts with only its root,
 so a project mount gains no synthetic `dev`, `home`, or `tmp` directories.
+Shell-root overlays created by `BashBuilder` retain the standard temporary,
+home, and device layout.
 
 ## Ownership metadata
 
