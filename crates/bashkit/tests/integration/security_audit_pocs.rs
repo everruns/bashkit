@@ -465,7 +465,7 @@ mod vfs_limit_bypass {
 
 mod overlay_symlink_bypass {
     use super::*;
-    use bashkit::{FileSystem, FsLimits, InMemoryFs, OverlayFs};
+    use bashkit::{FileSystem, FileSystemExt, FsLimits, InMemoryFs, OverlayFs};
     use std::path::Path;
 
     /// TM-DOS-045: OverlayFs::symlink() must enforce file count limits.
