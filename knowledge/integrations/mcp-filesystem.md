@@ -12,7 +12,7 @@ tags:
 # MCP Filesystem (mcpfs-compatible mounts)
 
 ## Status
-Proposed (design only, nothing implemented). Feature `mcp`, off by default.
+Proposed (design only, nothing implemented). Feature `mcpfs`, off by default (user, 2026-12-09).
 
 ## Context
 
@@ -111,7 +111,8 @@ Reading `tools/<name>` returns a generated shell stub, the same mechanism
 exec mcpfs call "$0" "$@"
 ```
 
-- `mcpfs` is a builtin registered with the feature. `mcpfs call PATH ARGS...`
+- `mcpfs` is a builtin registered with the `mcpfs` feature (feature and
+  builtin share the upstream name). `mcpfs call PATH ARGS...`
   resolves `PATH` through this `Bash`'s filesystem (mount table, symlinks,
   `cd`), finds the tool handle the MCP mount owns for that node, parses
   arguments and calls the tool. It is the in-process counterpart of the mcpfs
@@ -295,7 +296,7 @@ restoring a snapshot leaves MCP mounts as configured on the new `Bash`.
 ## Plan (PR-sized steps)
 
 1. Catalog model, mcpfs name encoding, read-only `McpFs` over an in-process
-   fake `McpClient`; feature `mcp`; layout conformance fixture; round-trip
+   fake `McpClient`; feature `mcpfs`; layout conformance fixture; round-trip
    call budgets.
 2. `mcpfs` builtin (`call`, `search`, `info`, `refresh`), stub fast path,
    argument grammar and output selection with mcpfs parity tests,
@@ -311,7 +312,6 @@ restoring a snapshot leaves MCP mounts as configured on the new `Bash`.
 
 - Default mount path `/mcp`, or no default (host must choose)?
 - Tool policy default: `All` (mcpfs behavior) or `None` until the host opts in?
-- Builtin name `mcpfs` (matches upstream, reads well in stubs) or `mcp`?
 
 ## See also
 
