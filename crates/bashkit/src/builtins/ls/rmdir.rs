@@ -98,7 +98,7 @@ impl Builtin for Rmdir {
     }
 }
 
-/// Remove one empty directory; the inner error is GNU's reason text.
+/// Keep ordinary I/O failures separate from typed host execution failures.
 async fn remove_empty_dir(
     ctx: &Context<'_>,
     dir: &str,
