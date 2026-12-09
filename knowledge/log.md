@@ -1,5 +1,10 @@
 # Bashkit Knowledge Update Log
 
+## 2026-12-09
+
+* **Creation**: Added [MCP Filesystem](integrations/mcp-filesystem.md) (`Status: Proposed`), a design for native, mcpfs-compatible MCP mounts: openai/mcpfs path layout, name encoding and tool argument grammar, implemented in-process with a lazy read-only filesystem, command stubs dispatched to an `mcpfs` builtin, Streamable HTTP over `HttpClient` or a host `McpClient`, per-mount sessions and budgets for multi-tenant isolation, and zero startup cost.
+* **Decision**: Reuse the mcpfs interface, not its crates: FUSE/virtio-fs, a host helper binary, eager discovery and its own rmcp/native-tls stack do not fit an in-process sandbox.
+
 ## 2026-12-08
 
 * **Expanded nightly Miri coverage to `vm_meter` and `interop::fs` unsafe primitives**: added Miri-safe unit tests for `MeteredAllocator` (`alloc_zeroed`/`realloc` grow+shrink/`dealloc`), nested `VmWindow` enter/drop/unwind pointer restoration, and unmetered `reserve` caps in `crates/bashkit/src/vm_meter.rs`, plus a Tokio-free ABI buffer/dir-entry ownership roundtrip test (`owned_buffers_and_dir_entries_roundtrip_without_runtime`) in `crates/bashkit/src/interop/fs.rs`. Wired both suites into `.github/workflows/nightly.yml`'s `miri` job (`--features typescript` for `vm_meter` and `--features interop` for `interop::fs`) so pointer provenance, alignment, and unwind-safety invariants across Bashkit's core allocator and C-ABI FFI layers run under Miri every night.
