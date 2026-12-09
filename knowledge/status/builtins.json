@@ -458,6 +458,10 @@
       "name": "mawk"
     },
     {
+      "feature": "mcpfs",
+      "name": "mcpfs"
+    },
+    {
       "feature": null,
       "name": "md5sum"
     },
@@ -922,5 +926,5 @@
       "name": "zip"
     }
   ],
-  "count": 230
+  "count": 231
 }

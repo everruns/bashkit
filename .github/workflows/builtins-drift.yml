@@ -48,7 +48,7 @@ jobs:
       - name: Regenerate inventory
         run: |
           cargo run -q --example dump_builtins \
-            --features jq,git,ssh,http_client,python,typescript,sqlite \
+            --features jq,git,ssh,http_client,python,typescript,sqlite,mcpfs \
             > knowledge/status/builtins.json
 
       - name: Fail on drift

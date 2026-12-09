@@ -20,6 +20,7 @@ const CFG_REGISTERED: &[(&str, &[&str])] = &[
     ("jq", &["jq", "yq"]),
     ("git", &["git"]),
     ("ssh", &["ssh", "scp", "sftp"]),
+    ("mcpfs", &["mcpfs"]),
 ];
 
 fn main() {
