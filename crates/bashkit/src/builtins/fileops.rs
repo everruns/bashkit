@@ -224,13 +224,17 @@ impl Builtin for Rm {
             }
 
             // lstat: rm acts on a link itself (dangling links included).
-            let Ok(meta) = ctx.fs.lstat(&path).await else {
-                if !force {
+            let meta = match ctx.fs.lstat(&path).await {
+                Ok(meta) => meta,
+                Err(Error::Io(e)) if force && e.kind() == ErrorKind::NotFound => continue,
+                Err(e @ Error::Io(_)) => {
                     stderr.push_str(&format!(
-                        "rm: cannot remove '{file}': No such file or directory\n"
+                        "rm: cannot remove '{file}': {}\n",
+                        io_error_reason(&e)
                     ));
+                    continue;
                 }
-                continue;
+                Err(e) => return Err(e),
             };
 
             // A directory needs -r, -f or not.
@@ -239,17 +243,18 @@ impl Builtin for Rm {
                 continue;
             }
 
-            if let Err(e) = ctx.fs.remove(&path, recursive).await
-                && (!force
-                    || matches!(&e, Error::Io(io)
-                        if (recursive && matches!(io.kind(),
-                            ErrorKind::StorageFull | ErrorKind::Unsupported | ErrorKind::InvalidData))
-                        || (cfg!(feature = "realfs") && io.kind() == ErrorKind::ResourceBusy)))
-            {
-                stderr.push_str(&format!(
-                    "rm: cannot remove '{file}': {}\n",
-                    io_error_reason(&e)
-                ));
+            // -f ignores absent operands, including a disappearance after
+            // lstat. Denials and host failures must never read as success.
+            match ctx.fs.remove(&path, recursive).await {
+                Ok(()) => {}
+                Err(Error::Io(e)) if force && e.kind() == ErrorKind::NotFound => {}
+                Err(e @ Error::Io(_)) => {
+                    stderr.push_str(&format!(
+                        "rm: cannot remove '{file}': {}\n",
+                        io_error_reason(&e)
+                    ));
+                }
+                Err(e) => return Err(e),
             }
         }
 

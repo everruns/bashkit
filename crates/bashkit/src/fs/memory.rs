@@ -172,6 +172,9 @@ pub(crate) const DEV_RANDOM_READ_BYTES: usize = 8192;
 /// # }
 /// ```
 pub struct InMemoryFs {
+    // Shell roots emulate devices; overlay storage treats device-named paths
+    // as ordinary project files. This is construction policy, not snapshot data.
+    special_devices: bool,
     entries: RwLock<HashMap<PathBuf, FsEntry>>,
     limits: FsLimits,
 }
@@ -445,6 +448,16 @@ impl InMemoryFs {
     /// # }
     /// ```
     pub fn with_limits(limits: FsLimits) -> Self {
+        Self::with_layout(limits, true)
+    }
+
+    /// An overlay upper starts at root only, so mounting a project does not
+    /// invent shell directories or mask lower-layer device-named files.
+    pub(crate) fn empty_with_limits(limits: FsLimits) -> Self {
+        Self::with_layout(limits, false)
+    }
+
+    fn with_layout(limits: FsLimits, shell_layout: bool) -> Self {
         let mut entries = HashMap::new();
 
         // Create root directory
@@ -462,6 +475,14 @@ impl InMemoryFs {
                 },
             },
         );
+
+        if !shell_layout {
+            return Self {
+                special_devices: false,
+                entries: RwLock::new(entries),
+                limits,
+            };
+        }
 
         // Create common directories
         for dir in &["/tmp", "/home", "/home/user", "/dev"] {
@@ -536,6 +557,7 @@ impl InMemoryFs {
         );
 
         Self {
+            special_devices: true,
             entries: RwLock::new(entries),
             limits,
         }
@@ -1278,13 +1300,15 @@ impl FileSystem for InMemoryFs {
         let path = Self::normalize_path(path);
 
         // /dev/urandom and /dev/random: return bounded random bytes
-        if path == Path::new("/dev/urandom") || path == Path::new("/dev/random") {
+        if self.special_devices
+            && (path == Path::new("/dev/urandom") || path == Path::new("/dev/random"))
+        {
             super::charge_read(charge, DEV_RANDOM_READ_BYTES)?;
             return Self::generate_random_bytes();
         }
 
         // THREAT[TM-DOS-003]: /dev/zero reads are bounded too (1 MiB of zeros).
-        if path == Path::new("/dev/zero") {
+        if self.special_devices && path == Path::new("/dev/zero") {
             super::charge_read(charge, DEV_ZERO_READ_BYTES)?;
             return Ok(vec![0; DEV_ZERO_READ_BYTES]);
         }
@@ -1394,7 +1418,9 @@ impl FileSystem for InMemoryFs {
         let path = Self::normalize_path(path);
 
         // Special handling for /dev/null - discard all writes
-        if path == Path::new("/dev/null") || path == Path::new("/dev/zero") {
+        if self.special_devices
+            && (path == Path::new("/dev/null") || path == Path::new("/dev/zero"))
+        {
             return Ok(());
         }
 
@@ -1467,7 +1493,9 @@ impl FileSystem for InMemoryFs {
         let path = Self::normalize_path(path);
 
         // Special handling for /dev/null - discard all writes
-        if path == Path::new("/dev/null") || path == Path::new("/dev/zero") {
+        if self.special_devices
+            && (path == Path::new("/dev/null") || path == Path::new("/dev/zero"))
+        {
             return Ok(());
         }
 
@@ -2114,6 +2142,32 @@ impl FileSystemExt for InMemoryFs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn overlay_storage_does_not_emulate_device_named_project_files() {
+        let lower = Arc::new(InMemoryFs::empty_with_limits(FsLimits::default()));
+        lower.mkdir(Path::new("/dev"), false).await.unwrap();
+        for name in ["null", "zero", "random", "urandom"] {
+            let path = PathBuf::from(format!("/dev/{name}"));
+            lower.write_file(&path, b"project").await.unwrap();
+        }
+        let overlay = super::super::OverlayFs::new(lower.clone());
+        for name in ["null", "zero", "random", "urandom"] {
+            let path = PathBuf::from(format!("/dev/{name}"));
+            assert_eq!(overlay.read_file(&path).await.unwrap(), b"project");
+            overlay.append_file(&path, b" appended").await.unwrap();
+            assert_eq!(overlay.read_file(&path).await.unwrap(), b"project appended");
+            overlay.write_file(&path, b"replacement").await.unwrap();
+            assert_eq!(overlay.read_file(&path).await.unwrap(), b"replacement");
+            assert_eq!(lower.read_file(&path).await.unwrap(), b"project");
+        }
+        let snapshot = overlay.upper().snapshot();
+        overlay.upper().restore(&snapshot).unwrap();
+        assert_eq!(
+            overlay.read_file(Path::new("/dev/random")).await.unwrap(),
+            b"replacement"
+        );
+    }
 
     // Issue #2425: the rename fan-out writes the new entry-map keys itself, so
     // a host separator there would leave the renamed children unreachable

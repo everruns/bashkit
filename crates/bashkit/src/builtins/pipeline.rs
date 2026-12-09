@@ -784,19 +784,35 @@ impl Builtin for Tee {
         // UTF-8 (a Latin-1 CSV, a binary blob) to U+FFFD.
         let input = ctx.stdin_bytes().unwrap_or_default();
 
+        let mut stderr = String::new();
         for file in &files {
             // tee(1): "If a FILE is -, it refers to a file named - ."
             // The codegen output documents the same in `after_help`.
             let path = resolve_path(ctx.cwd, file);
 
-            if append {
-                ctx.fs.append_file(&path, input).await?;
+            let result = if append {
+                ctx.fs.append_file(&path, input).await
             } else {
-                ctx.fs.write_file(&path, input).await?;
+                ctx.fs.write_file(&path, input).await
+            };
+            // Ordinary I/O failures belong to tee, not the host execution.
+            // Continue other destinations and preserve the binary passthrough.
+            match result {
+                Ok(()) => {}
+                Err(e @ crate::Error::Io(_)) => {
+                    stderr.push_str(&format!(
+                        "tee: {file}: {}\n",
+                        crate::error::io_error_reason(&e)
+                    ));
+                }
+                Err(e) => return Err(e),
             }
         }
 
-        Ok(ExecResult::ok_bytes(input.to_vec()))
+        let mut result = ExecResult::ok_bytes(input.to_vec());
+        result.exit_code = i32::from(!stderr.is_empty());
+        result.stderr = stderr.into();
+        Ok(result)
     }
 }
 

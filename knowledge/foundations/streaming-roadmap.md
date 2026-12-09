@@ -46,6 +46,13 @@ every later revision unchanged.
 
 ## Implemented command boundary
 
+Buffered `Bash::exec` returns no partial capture on a typed runtime error.
+Consumers needing that output use host-owned async sinks or the legacy output
+observer, retain the original error, and avoid duplicating successful buffered
+results. The public [streaming guide](../../crates/bashkit/docs/streaming.md)
+demonstrates finite sandbox delivery limits; `operation_failure_tests` and
+`streaming_command_tests` cover failure recovery without weakening limits.
+
 `Command::execute(CommandContext) -> Result<CommandStatus>` exposes shared-cursor
 byte input and awaited byte output after descriptor routing. `Bash::execute`
 selects async sinks, bounded capture, or discard. The existing `Builtin` value

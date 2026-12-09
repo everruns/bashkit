@@ -975,6 +975,14 @@ impl Bash {
     /// This method first validates that the script does not exceed the maximum
     /// input size, then parses the script with a timeout, AST depth limit, and fuel limit,
     /// then executes the resulting AST.
+    ///
+    /// Runtime failures (including resource limits and custom-builtin errors)
+    /// return a typed [`Error`] without the output accumulated in this call.
+    /// To retain preceding output on failure, use [`Self::execute`] with
+    /// host-owned stdout/stderr sinks, or [`ExecOptions::streaming`]. Keep the
+    /// collected bytes alongside the error; do not append a successful buffered
+    /// result to bytes already received by a streaming callback.
+    /// See the [streaming guide](crate::streaming_guide).
     pub async fn exec(&mut self, script: &str) -> Result<ExecResult> {
         self.exec_with_options(script, ExecOptions::new()).await
     }

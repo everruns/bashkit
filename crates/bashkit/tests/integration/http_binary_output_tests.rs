@@ -44,6 +44,55 @@ fn shell(body: Vec<u8>, headers: Vec<(String, String)>, status: u16) -> (Bash, A
 }
 
 #[tokio::test]
+async fn offline_preview_never_invokes_a_configured_transport_or_writes_files() {
+    struct NeverTransport;
+    #[async_trait]
+    impl HttpTransport for NeverTransport {
+        async fn execute(
+            &self,
+            _: HttpTransportRequest,
+        ) -> Result<HttpResponse, HttpTransportError> {
+            panic!("offline preview reached the transport");
+        }
+    }
+    let mut bash = Bash::builder()
+        .network(NetworkAllowlist::allow_all())
+        .http_transport(Arc::new(NeverTransport))
+        .build();
+    let result = bash
+        .exec(&format!("http --offline -o /tmp/download {URL}"))
+        .await
+        .unwrap();
+    assert_eq!(result.exit_code, 0);
+    assert!(result.stdout.contains("GET"));
+    assert!(!bash.fs().exists(Path::new("/tmp/download")).await.unwrap());
+}
+
+#[tokio::test]
+async fn downloaded_output_denials_preserve_shell_diagnostics() {
+    let (mut bash, _) = shell(b"response".to_vec(), vec![], 200);
+    bash.mount(
+        "/task",
+        Arc::new(bashkit::ReadOnlyFs::new(Arc::new(InMemoryFs::new()))),
+    )
+    .unwrap();
+    for command in [
+        format!("http -o /task/file {URL}"),
+        format!("curl -o /task/file {URL}"),
+        format!("wget -O /task/file {URL}"),
+    ] {
+        let result = bash.exec(&command).await.unwrap();
+        assert_ne!(result.exit_code, 0, "{command}");
+        assert!(
+            result.stderr.contains("filesystem is read-only"),
+            "{command}: {}",
+            result.stderr
+        );
+        bashkit::testing::assert_no_leak(&result, &command, &[]);
+    }
+}
+
+#[tokio::test]
 async fn downloads_and_redirection_keep_non_utf8_and_nul_bytes() {
     for command in [
         format!("curl -s -o /archive {URL}"),

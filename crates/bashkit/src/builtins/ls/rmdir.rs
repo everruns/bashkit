@@ -4,7 +4,7 @@ use async_trait::async_trait;
 
 use crate::builtins::arg_parser::OptArg;
 use crate::builtins::{Builtin, Context, resolve_file_operand};
-use crate::error::Result;
+use crate::error::{Error, Result, io_error_reason};
 use crate::interpreter::ExecResult;
 
 /// The rmdir builtin - remove empty directories.
@@ -60,8 +60,11 @@ impl Builtin for Rmdir {
                 }
                 match remove_empty_dir(&ctx, target).await? {
                     Ok(()) => {}
-                    Err(reason) => {
-                        if !(ignore_non_empty && reason == "Directory not empty") {
+                    Err(error) => {
+                        if !(ignore_non_empty
+                            && error.kind() == std::io::ErrorKind::DirectoryNotEmpty)
+                        {
+                            let reason = io_error_reason(&Error::Io(error));
                             stderr.push_str(&format!(
                                 "rmdir: failed to remove '{target}': {reason}\n"
                             ));
@@ -99,21 +102,35 @@ impl Builtin for Rmdir {
 async fn remove_empty_dir(
     ctx: &Context<'_>,
     dir: &str,
-) -> Result<std::result::Result<(), &'static str>> {
+) -> Result<std::result::Result<(), std::io::Error>> {
     let Some(path) = resolve_file_operand(ctx.cwd, dir) else {
-        return Ok(Err("No such file or directory"));
+        return Ok(Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "No such file or directory",
+        )));
     };
-    let Ok(metadata) = ctx.fs.lstat(&path).await else {
-        return Ok(Err("No such file or directory"));
-    };
-    if !metadata.file_type.is_dir() {
-        return Ok(Err("Not a directory"));
+    // Preserve the backend's reason at every boundary. Only I/O failures
+    // become command diagnostics; resource/cancellation errors stay typed.
+    let result = async {
+        let metadata = ctx.fs.lstat(&path).await?;
+        if !metadata.file_type.is_dir() {
+            return Err(
+                std::io::Error::new(std::io::ErrorKind::NotADirectory, "Not a directory").into(),
+            );
+        }
+        if !ctx.fs.read_dir(&path).await?.is_empty() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::DirectoryNotEmpty,
+                "Directory not empty",
+            )
+            .into());
+        }
+        ctx.fs.remove(&path, false).await
     }
-    if !ctx.fs.read_dir(&path).await?.is_empty() {
-        return Ok(Err("Directory not empty"));
+    .await;
+    match result {
+        Ok(()) => Ok(Ok(())),
+        Err(Error::Io(e)) => Ok(Err(e)),
+        Err(e) => Err(e),
     }
-    if ctx.fs.remove(&path, false).await.is_err() {
-        return Ok(Err("Device or resource busy"));
-    }
-    Ok(Ok(()))
 }

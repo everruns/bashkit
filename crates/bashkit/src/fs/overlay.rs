@@ -272,7 +272,7 @@ impl OverlayFs {
         // Mirror limits on upper layer so pre-populated files cannot bypass quotas.
         Self {
             lower,
-            upper: InMemoryFs::with_limits(limits.clone()),
+            upper: InMemoryFs::empty_with_limits(limits.clone()),
             whiteouts: RwLock::new(HashSet::new()),
             remove_lock: tokio::sync::Mutex::new(()),
             limits,

@@ -4,6 +4,12 @@ Bashkit's HTTP builtins, `curl`, `wget`, and `http`, are the only way a script
 can reach the network, and they are **default-deny**. With no configuration, every
 outbound request is blocked. You opt in host by host with a `NetworkAllowlist`.
 
+With no configured client, all three commands fail nonzero and explain the
+failure on stderr. To preview an HTTPie-style request without sending it, use
+`http --offline POST https://example.com/api name=value`. Offline preview never
+invokes the network transport or creates a download file. Verbose, header-only,
+and output-file flags on ordinary `http` requests still require networking.
+
 There is no DNS rebinding window, no automatic redirect following across hosts,
 and no access to private or cloud-metadata IP ranges. Networking is a sandbox
 boundary, not a convenience.
