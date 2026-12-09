@@ -251,8 +251,9 @@ Tools can change remote state, so hosts need a gate:
   arguments / status), modelled on `before_http`. A host can deny, rewrite
   arguments, or require approval. `before_http` still fires for the HTTP
   request underneath.
-- Per-server tool policy: `tools(McpToolPolicy::All | None | Only([...]))`.
-  `None` hides `tools/` entirely (read-only knowledge mounts).
+- Per-server tool policy: `tools(McpToolPolicy::All | None | Only([...]))`,
+  default `All` like mcpfs. `None` hides `tools/` entirely (read-only
+  knowledge mounts).
 - [Script Analysis](script-analysis.md) reports `mcpfs call` targets and
   commands resolved under a configured MCP mount as tool invocations so
   permission prompts can show "calls `crm/delete_account`".
@@ -308,10 +309,13 @@ restoring a snapshot leaves MCP mounts as configured on the new `Bash`.
 5. Python and Node bindings with SDK adapters, CLI `--mcp`, examples, user
    guide (`crates/bashkit/docs/`), threat model entries.
 
-## Open questions
+## Decisions (user, 2026-12-09)
 
-- Default mount path `/mcp`, or no default (host must choose)?
-- Tool policy default: `All` (mcpfs behavior) or `None` until the host opts in?
+- Feature flag `mcpfs`, off by default.
+- No default mount path: the host always passes one, as the mcpfs CLI
+  requires a mountpoint argument. Examples use `/mcp`.
+- Tools are exposed by default (mcpfs behavior). `McpToolPolicy` and
+  `before_mcp_call` remain for hosts that want to restrict them.
 
 ## See also
 
