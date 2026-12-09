@@ -71,7 +71,9 @@ def test_bash_tool_prompt_and_execution():
 
 
 def test_url_server_without_network_reaches_the_allowlist_only():
-    bash = Bash(mcp=[{"path": "/mcp", "servers": [{"name": "x", "url": "https://mcp.example.invalid/mcp", "bearer": "t"}]}])
+    bash = Bash(
+        mcp=[{"path": "/mcp", "servers": [{"name": "x", "url": "https://mcp.example.invalid/mcp", "bearer": "t"}]}]
+    )
     r = bash.execute_sync("ls /mcp")
     assert r.exit_code != 0
     assert "mcpfs" in r.stderr
@@ -89,7 +91,16 @@ def test_url_server_without_network_reaches_the_allowlist_only():
         ([{"path": "/mcp", "servers": [{"name": "a", "request": 1}]}], "callable"),
         ([{"path": "/mcp", "servers": [{"name": "a", "request": print, "bearer": "x"}]}], "url' servers"),
         ([{"path": "/mcp", "nope": 1, "servers": []}], "unknown key"),
-        ([{"path": "/mcp", "single": True, "servers": [{"name": "a", "url": "https://a"}, {"name": "b", "url": "https://b"}]}], "exactly one server"),
+        (
+            [
+                {
+                    "path": "/mcp",
+                    "single": True,
+                    "servers": [{"name": "a", "url": "https://a"}, {"name": "b", "url": "https://b"}],
+                }
+            ],
+            "exactly one server",
+        ),
     ],
 )
 def test_validation(mcp, message):

@@ -328,10 +328,14 @@ Nothing connects until a script touches the mount.
 ```python
 from bashkit import Bash
 
-bash = Bash(mcp=[{
-    "path": "/mcp",
-    "servers": [{"name": "crm", "url": "https://crm.example/mcp", "bearer": token}],
-}])
+bash = Bash(
+    mcp=[
+        {
+            "path": "/mcp",
+            "servers": [{"name": "crm", "url": "https://crm.example/mcp", "bearer": token}],
+        }
+    ]
+)
 bash.execute_sync("/mcp/crm/search --tools contact")
 bash.execute_sync("/mcp/crm/tools/find_contact --email a@example.com")
 ```
