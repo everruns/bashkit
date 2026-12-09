@@ -363,8 +363,11 @@ Goal: one-to-one scripts and contracts. Every script in the parity corpus must
 print the same bytes and exit code under real mcpfs (FUSE + real Bash) and
 under Bashkit.
 
-- **Shared fixture server.** One deterministic MCP fixture (Rust, in-tree,
-  Streamable HTTP and in-process) whose catalog covers what the contract
+- **Shared fixture server.** A Rust port of mcpfs `tests/mcp_server.py`
+  (Apache-2.0, attribution in `NOTICE`): same catalog, same `--fixture-name`
+  variants, served over Streamable HTTP and in-process. The nightly oracle
+  runs the original Python fixture under real mcpfs and the port under
+  Bashkit, so a fixture drift also shows up as a diff. Its catalog covers what the contract
   needs: paginated tools/resources, names that need every encoding rule
   (`~empty`, `~opaque`, `~suffix`, `~value`, percent escapes, hashed overlong
   names), cross-server collisions, skills with supporting files and digests,
@@ -425,6 +428,28 @@ feature-slice matrix; nothing needs network (fixture over in-process
 
 ## Examples
 
+### Ported mcpfs examples
+
+Every upstream example has a Bashkit counterpart that runs the upstream demo
+script unchanged, only with the mount path fixed to `/mcp`, against the ported
+fixture, and must print the same output as upstream:
+
+| Upstream | Bashkit | Demo script (verbatim) |
+|---|---|---|
+| `examples/fuse-single`, `examples/qemu-single` | `crates/bashkit/examples/mcpfs_single.rs` | `ls`, `search --tools 'return the arguments'`, `dd` of `resources/foo/a/b/c`, `cat skills/org/demo/SKILL.md`, `tools/do_stuff --foo 7` |
+| `examples/fuse-multi`, `examples/qemu-multi` | `crates/bashkit/examples/mcpfs_multi.rs` | servers `alpha` and `beta`: per-server `ls`, merged `search`, `tools/alpha:do_stuff --foo 7`, `tools/beta:do_stuff --foo 8`, `tools/beta_only --foo 9` |
+
+FUSE and QEMU variants collapse into one Bashkit example each: they differ
+only in the kernel transport, which Bashkit does not have. The demo scripts are
+copied into `crates/bashkit/examples/mcpfs/` (with the upstream path and
+commit noted at the top), embedded with `include_str!`, and are also entries in
+the parity corpus, so the nightly oracle checks them against real mcpfs. Python
+(`examples/mcpfs_single.py`, `examples/mcpfs_multi.py`) and Node
+(`examples/mcpfs_single.mjs`, `examples/mcpfs_multi.mjs`) variants run the
+same scripts through the bindings. All of them run in the CI examples jobs.
+
+### Bashkit-specific examples
+
 - `crates/bashkit/examples/mcpfs.rs`: self-checking smoke over the in-tree
   fixture (list, search, help, invoke with JSON + `jq`, read a resource and a
   skill, credential injection, policy denial); runs in the CI Examples job.
@@ -459,7 +484,8 @@ restoring a snapshot leaves MCP mounts as configured on the new `Bash`.
 
 ## Plan (PR-sized steps)
 
-1. Fixture MCP server, parity corpus and goldens recorded from real mcpfs,
+1. Fixture MCP server (port of mcpfs `tests/mcp_server.py`), parity corpus
+   including the upstream example scripts, goldens recorded from real mcpfs,
    nightly oracle workflow. Lands first so every later PR is checked against it.
 2. Catalog model, name encoding, read-only lazy filesystem over the fixture as
    a host client; feature `mcpfs`; discovery call budgets; fuzz target.
@@ -469,7 +495,8 @@ restoring a snapshot leaves MCP mounts as configured on the new `Bash`.
    `Credential::provider`, limits, security tests.
 5. Skills extension (manifests, digests, `resources/directory/read`).
 6. Prompt line, agent skill section, eval track.
-7. Python and Node bindings with SDK adapters, CLI flags, examples, user
+7. Python and Node bindings with SDK adapters, CLI flags, ported mcpfs
+   examples (Rust, Python, Node) plus Bashkit-specific ones, user
    guide, site article, threat model, CHANGELOG.
 
 ## Decisions (user, 2026-12-09)
