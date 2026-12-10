@@ -29,8 +29,10 @@ import java.util.concurrent.TimeoutException;
 
 final class JdkHttpTransport implements HttpTransport {
 
-    // java.net.http only has a per-client connect timeout.
-    private final Map<Duration, HttpClient> clients = new ConcurrentHashMap<>();
+    // THREAT[TM-DOS-161]: a connect timeout is per client, so buckets cap the clients.
+    private static final long[] BUCKETS = {1, 2, 5, 10, 30, 60, 120, 300, 600};
+
+    final Map<Duration, HttpClient> clients = new ConcurrentHashMap<>();
 
     @Override
     public Response execute(Request request) throws IOException {
@@ -66,7 +68,7 @@ final class JdkHttpTransport implements HttpTransport {
                         : min(request.timeout(), Duration.ofSeconds(10));
         HttpClient client =
                 clients.computeIfAbsent(
-                        connectTimeout,
+                        bucket(connectTimeout),
                         t ->
                                 HttpClient.newBuilder()
                                         // THREAT[TM-NET-033]: no host proxy.
@@ -111,6 +113,17 @@ final class JdkHttpTransport implements HttpTransport {
 
     private static Duration min(Duration a, Duration b) {
         return a.compareTo(b) < 0 ? a : b;
+    }
+
+    /** The largest bucket not above {@code timeout}, or the smallest one. */
+    private static Duration bucket(Duration timeout) {
+        long seconds = BUCKETS[0];
+        for (long bucket : BUCKETS) {
+            if (bucket <= timeout.getSeconds()) {
+                seconds = bucket;
+            }
+        }
+        return Duration.ofSeconds(seconds);
     }
 
     /** Bashkit's {@code is_private_ip}, range for range. */

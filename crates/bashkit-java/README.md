@@ -99,8 +99,9 @@ Bash bash = Bash.builder()
 
 They mirror Bashkit's: `beforeExec`, `afterExec`, `beforeTool`, `afterTool`, `beforeHttp`,
 `afterHttp`, `onError` and `onExit`. Hooks run on the thread calling `exec` and can't call back
-into the same `Bash`. `beforeHttp` sees injected credentials, and the policy checks the request
-before and after it.
+into the same `Bash`. A hook that throws or returns `null` cancels its event, and a transport
+that throws fails only its request. `beforeHttp` sees injected credentials, and the policy checks
+the request before and after it.
 
 ### Files
 
@@ -158,8 +159,9 @@ CompletableFuture.runAsync(() -> {
   second time can reach a private IP. Where that matters, pass an `HttpTransport` whose
   client filters addresses as it connects, such as OkHttp with a custom `Dns`.
 - The JDK refuses some request headers (`Expect`, and `Referer` on Java 11); they are dropped.
-- A panic inside Bashkit aborts the Wasm instance: that `Bash` then throws
-  `IllegalStateException`; build a new one, optionally from a snapshot.
+- A trap inside Bashkit, such as a panic or running out of stack, aborts the Wasm instance: that
+  call and every later one throw `IllegalStateException`; build a new `Bash`, optionally from a
+  snapshot.
 
 ## Building
 

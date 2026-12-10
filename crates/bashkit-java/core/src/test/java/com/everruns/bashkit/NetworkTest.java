@@ -16,6 +16,7 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ProxySelector;
 import java.nio.file.Files;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -374,6 +375,58 @@ class NetworkTest {
                     "response too large: boom");
             fails(bash, failure, new IOException("boom"), 1, "boom");
         }
+    }
+
+    @Test
+    void brokenTransportsFailTheRequest() {
+        var transport = new AtomicReference<HttpTransport>();
+        try (var bash =
+                Bash.builder()
+                        .allow(HttpAccess.full("https://example.com"))
+                        .httpTransport(request -> transport.get().execute(request))
+                        .build()) {
+            transport.set(request -> null);
+            var got = bash.exec("curl -s https://example.com");
+            assertEquals(1, got.exitCode(), got::toString);
+            assertEquals(
+                    "curl: network error: transport returned no response\n",
+                    got.stderr(),
+                    got::toString);
+            transport.set(
+                    request -> {
+                        throw new AssertionError("boom");
+                    });
+            got = bash.exec("curl -s https://example.com");
+            assertEquals(1, got.exitCode(), got::toString);
+            assertEquals("curl: network error: boom\n", got.stderr(), got::toString);
+            transport.set(request -> new HttpTransport.Response(70000, List.of(), new byte[0]));
+            got = bash.exec("curl -s https://example.com");
+            assertEquals(1, got.exitCode(), got::toString);
+            assertTrue(got.stderr().contains("status 70000"), got::toString);
+            transport.set(
+                    request -> new HttpTransport.Response(200, List.of(), "ok\n".getBytes(UTF_8)));
+            expect(bash.exec("curl -s https://example.com"), 0, "ok\n");
+        }
+    }
+
+    @Test
+    void connectTimeoutsShareClients() throws IOException {
+        var transport = new JdkHttpTransport();
+        for (int seconds = 1; seconds <= 20; seconds++) {
+            var request =
+                    new HttpTransport.Request(
+                            "GET",
+                            url + "/hello",
+                            List.of(),
+                            null,
+                            Duration.ofSeconds(30),
+                            Duration.ofSeconds(seconds),
+                            1 << 20,
+                            true);
+            assertEquals(200, transport.execute(request).status());
+        }
+        // 1, 2, 5 and 10 seconds
+        assertEquals(4, transport.clients.size());
     }
 
     private static void fails(

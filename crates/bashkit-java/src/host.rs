@@ -59,7 +59,8 @@ impl HttpTransport for JavaHttp {
         let malformed = |e: String| HttpTransportError::Transport(e);
         match r.str().map_err(malformed)?.as_str() {
             "ok" => {
-                let status = r.u32().map_err(malformed)? as u16;
+                let status = u16::try_from(r.u32().map_err(malformed)?)
+                    .map_err(|_| malformed("status out of range".to_string()))?;
                 let count = r.u32().map_err(malformed)?;
                 let mut headers = Vec::with_capacity(count as usize);
                 for _ in 0..count {

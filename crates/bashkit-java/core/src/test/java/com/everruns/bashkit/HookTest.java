@@ -10,6 +10,7 @@ import java.net.InetSocketAddress;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -130,6 +131,52 @@ class HookTest {
             holder.set(bash);
             assertEquals("ok\n", bash.exec("echo ok").stdout());
             assertTrue(error.get() instanceof IllegalStateException);
+        }
+    }
+
+    @Test
+    void brokenHooksCancelAndTheShellLivesOn() {
+        List<Hook<String>> broken =
+                List.of(
+                        in -> {
+                            throw new AssertionError("boom");
+                        },
+                        in -> null,
+                        in -> Hook.proceed(null));
+        for (Hook<String> hook : broken) {
+            var calls = new AtomicInteger();
+            try (var bash =
+                    Bash.builder()
+                            .beforeExec(
+                                    in ->
+                                            calls.getAndIncrement() == 0
+                                                    ? hook.apply(in)
+                                                    : Hook.proceed(in))
+                            .build()) {
+                var got = bash.exec("echo hi");
+                assertEquals(1, got.exitCode(), got::toString);
+                assertEquals("", got.stdout(), got::toString);
+                assertEquals("ok\n", bash.exec("echo ok").stdout());
+            }
+        }
+    }
+
+    @Test
+    void brokenHttpHookFailsTheRequest() {
+        var calls = new AtomicInteger();
+        try (var bash =
+                Bash.builder()
+                        .allow(HttpAccess.full(url).withPrivateIps())
+                        .beforeHttp(
+                                req ->
+                                        Hook.proceed(
+                                                calls.getAndIncrement() == 0
+                                                        ? req.withUrl(null)
+                                                        : req))
+                        .build()) {
+            var got = bash.exec("curl -s " + url + "/x");
+            assertEquals(1, got.exitCode(), got::toString);
+            assertEquals("/x\n", bash.exec("curl -s " + url + "/x").stdout());
         }
     }
 

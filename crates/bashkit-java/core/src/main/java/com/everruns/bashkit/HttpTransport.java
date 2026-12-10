@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * Performs the HTTP requests of {@code curl}, {@code wget} and {@code http} after the {@link
@@ -99,9 +100,12 @@ public interface HttpTransport {
 
         /** Header names should be lowercase. */
         public Response(int status, List<Map.Entry<String, String>> headers, byte[] body) {
+            if (status < 100 || status > 999) {
+                throw new IllegalArgumentException("status " + status + " is not 100-999");
+            }
             this.status = status;
-            this.headers = headers;
-            this.body = body;
+            this.headers = Objects.requireNonNull(headers, "headers");
+            this.body = Objects.requireNonNull(body, "body");
         }
 
         public int status() {

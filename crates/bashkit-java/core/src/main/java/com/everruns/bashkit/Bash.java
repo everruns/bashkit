@@ -24,7 +24,6 @@ import run.endive.runtime.HostFunction;
 import run.endive.runtime.ImportValues;
 import run.endive.runtime.Instance;
 import run.endive.runtime.Memory;
-import run.endive.runtime.WasmException;
 import run.endive.wasi.WasiOptions;
 import run.endive.wasi.WasiPreview1;
 import run.endive.wasm.WasmModule;
@@ -52,6 +51,7 @@ public final class Bash implements AutoCloseable {
     private final Bashkit_ModuleExports exports;
     private final Memory memory;
     private boolean busy;
+    private String aborted;
 
     private Bash(Builder builder) {
         policy = builder.policy.build();
@@ -220,32 +220,52 @@ public final class Bash implements AutoCloseable {
         int ptr = (int) call(() -> exports.bashkitAlloc(bytes.length));
         memory.write(ptr, bytes);
         long result = call(() -> fn.apply(ptr, bytes.length));
-        exports.bashkitFree(ptr, bytes.length);
+        free(ptr, bytes.length);
         return result;
     }
 
+    /** Calls the guest; a trap or error unwinding through it makes the instance unusable. */
     private long call(LongSupplier fn) {
+        if (aborted != null) {
+            throw new IllegalStateException(aborted);
+        }
         try {
             return fn.getAsLong();
-        } catch (WasmException e) {
-            String panic = wasiStderr.toString(UTF_8).trim();
-            throw new IllegalStateException(
-                    "Bashkit aborted, this Bash can't be used anymore"
-                            + (panic.isEmpty() ? "" : ": " + panic),
-                    e);
+        } catch (RuntimeException e) {
+            // THREAT[TM-INT-014]: the guest stopped mid-call.
+            throw new IllegalStateException(abort(), e);
+        } catch (Error e) {
+            abort();
+            throw e;
         }
+    }
+
+    private String abort() {
+        String panic = wasiStderr.toString(UTF_8).trim();
+        aborted =
+                "Bashkit aborted, this Bash can't be used anymore"
+                        + (panic.isEmpty() ? "" : ": " + panic);
+        return aborted;
+    }
+
+    private void free(int ptr, int len) {
+        call(
+                () -> {
+                    exports.bashkitFree(ptr, len);
+                    return 0;
+                });
     }
 
     private byte[] take(long packed) {
         int ptr = (int) (packed >>> 32);
         int len = (int) packed;
         byte[] bytes = memory.readBytes(ptr, len);
-        exports.bashkitFree(ptr, len);
+        free(ptr, len);
         return bytes;
     }
 
     private String lastError() {
-        long packed = exports.bashkitLastError();
+        long packed = call(exports::bashkitLastError);
         return new String(memory.readBytes((int) (packed >>> 32), (int) packed), UTF_8);
     }
 

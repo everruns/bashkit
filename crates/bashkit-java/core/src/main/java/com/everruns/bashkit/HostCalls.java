@@ -1,6 +1,5 @@
 package com.everruns.bashkit;
 
-import java.io.IOException;
 import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -38,6 +37,9 @@ final class HostCalls {
                         privateIps);
         try {
             HttpTransport.Response response = transport.execute(request);
+            if (response == null) {
+                return failure("transport returned no response");
+            }
             var out = new Wire.Writer().str("ok").u32(response.status());
             out.u32(response.headers().size());
             for (var header : response.headers()) {
@@ -51,12 +53,15 @@ final class HostCalls {
                     .name(HttpTransport.Failure.Kind.TIMEOUT)
                     .str("operation timed out")
                     .toByteArray();
-        } catch (IOException | RuntimeException e) {
-            return new Wire.Writer().str("transport").str(describe(e)).toByteArray();
+        } catch (VirtualMachineError e) {
+            throw e;
+        } catch (Throwable e) {
+            // THREAT[TM-INT-014]: a broken transport fails only its request.
+            return failure(e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
         }
     }
 
-    private static String describe(Exception e) {
-        return e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+    private static byte[] failure(String message) {
+        return new Wire.Writer().str("transport").str(message).toByteArray();
     }
 }
