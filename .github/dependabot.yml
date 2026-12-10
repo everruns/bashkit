@@ -344,6 +344,20 @@ updates:
         patterns:
           - "*"
 
+  # Java binding (crates/bashkit-java): Maven dependencies and plugins.
+  - package-ecosystem: "maven"
+    directory: "/crates/bashkit-java"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 3
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      java:
+        patterns:
+          - "*"
+
   # GitHub Actions
   - package-ecosystem: "github-actions"
     directory: "/"

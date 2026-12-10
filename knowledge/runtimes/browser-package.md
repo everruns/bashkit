@@ -90,9 +90,10 @@ matches awaiting it, and `send`/`takeOutput`/`resize` stay callable while a
 command such as `sleep` is in flight.
 
 Absent (need sockets, threads, or a host FS the browser sandbox lacks):
-`http_client` (`curl`/`wget`), `ssh`, `sqlite`, `realfs`
-mounts, and native `interop`. Reach the network from a custom builtin that calls
-the app's own `fetch` instead.
+`ssh`, `sqlite`, `realfs` mounts, and native `interop`. `http_client`
+(`curl`/`wget`) builds in transport-only mode, but the package wires no
+transport: reach the network from a custom builtin that calls the app's own
+`fetch` instead.
 
 Absent for size rather than capability: `tzdata` and `iconv_charsets` (the
 `iconv` code page tables; `iconv` then supports UTF-8, ASCII, Latin-1 and
@@ -373,10 +374,12 @@ guest), see [Non-JS WebAssembly Embedding](non-js-wasm.md): that route is
 
 Decisions and constraints:
 
-- **Check-only, no entry point.** There is no WASI crate exporting a
+- **Check-only, no general entry point.** There is no WASI crate exporting a
   `exec(script) -> {stdout, stderr, code}` interface (WIT component or `_start`
   binary) yet. The CI job exists to keep the library from regressing off the
-  target, not to ship an artifact.
+  target, not to ship an artifact. The Java binding builds its own
+  `wasm32-wasip1` reactor, whose exports serve that binding only; see
+  [Java Package](java-package.md).
 - **`OsStr` bytes.** `builtins/generated/format_support.rs` uses
   `OsStrExt::as_bytes` on unix and stable `as_encoded_bytes()` on
   `target_os = "wasi"`. `std::os::wasi::ffi::OsStrExt` must not be used: it does
@@ -385,7 +388,9 @@ Decisions and constraints:
   native `getrandom` backend, so `--cfg getrandom_backend="wasm_js"` must not be
   set there.
 - **Feature surface matches the browser package**, and for the same reasons:
-  no sockets (`http_client`, `ssh`) and no host FS (`realfs`).
+  no sockets (`ssh`) and no host FS (`realfs`). `http_client` builds in
+  transport-only mode and needs an embedder `HttpTransport`; see
+  [HTTP Transport](../security/http-transport.md).
   `sqlite` additionally fails to build on WASI (tokio feature selection), so it
   stays out until that is resolved.
 - **Single-threaded**, same inline-execution consequences as the browser build.

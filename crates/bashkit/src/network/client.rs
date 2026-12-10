@@ -18,25 +18,37 @@
 //! - **TM-NET-002 (TOCTOU)**: DNS rebinding between pre-resolve check and actual connect →
 //!   private-IP filtering installed as reqwest's DNS resolver, so the connection path itself
 //!   refuses to dial any private/reserved IP, even if DNS answers diverge between checks.
+//!
+//! wasm has no sockets: only an injected [`HttpTransport`] sends there; policy still runs.
 
+#[cfg(not(target_family = "wasm"))]
 use reqwest::Client;
+#[cfg(not(target_family = "wasm"))]
 use reqwest::dns::{Name, Resolve, Resolving};
-use reqwest::header::{HeaderName, HeaderValue};
-use std::net::{IpAddr, SocketAddr};
-use std::sync::{Arc, OnceLock};
+use std::net::IpAddr;
+#[cfg(not(target_family = "wasm"))]
+use std::net::SocketAddr;
+use std::sync::Arc;
+#[cfg(not(target_family = "wasm"))]
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use super::allowlist::{NetworkAllowlist, UrlMatch, is_private_ip};
 use super::transport::{HttpTransport, HttpTransportRequest};
 use crate::error::{Error, Result};
 
-// Use the same syntax rules as reqwest without changing header spelling,
-// order, or duplicate values for custom transports.
+/// Header syntax as reqwest checks it, keeping spelling, order and duplicates.
 fn validate_header(name: &str, value: &str) -> Result<()> {
-    HeaderName::from_bytes(name.as_bytes())
-        .map_err(|_| Error::Network("invalid HTTP header name".to_string()))?;
-    HeaderValue::from_bytes(value.as_bytes())
-        .map_err(|_| Error::Network("invalid HTTP header value".to_string()))?;
+    let name_ok = !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b));
+    if !name_ok {
+        return Err(Error::Network("invalid HTTP header name".to_string()));
+    }
+    if value.bytes().any(|b| (b < 0x20 && b != b'\t') || b == 0x7f) {
+        return Err(Error::Network("invalid HTTP header value".to_string()));
+    }
     Ok(())
 }
 
@@ -50,8 +62,10 @@ fn validate_header(name: &str, value: &str) -> Result<()> {
 /// during the connect ("DNS rebinding"). Installing this resolver in the
 /// reqwest client moves the policy onto the connection path, so the connect
 /// itself refuses to dial private addresses regardless of pre-check timing.
+#[cfg(not(target_family = "wasm"))]
 struct PrivateIpFilteringResolver;
 
+#[cfg(not(target_family = "wasm"))]
 impl Resolve for PrivateIpFilteringResolver {
     fn resolve(&self, name: Name) -> Resolving {
         Box::pin(async move {
@@ -139,6 +153,7 @@ impl HttpLimits {
 /// - Configurable timeouts to prevent hanging
 /// - No automatic redirect following (to prevent allowlist bypass)
 pub struct HttpClient {
+    #[cfg(not(target_family = "wasm"))]
     client: OnceLock<std::result::Result<Client, String>>,
     allowlist: NetworkAllowlist,
     default_timeout: Duration,
@@ -167,6 +182,7 @@ pub enum Method {
 }
 
 impl Method {
+    #[cfg(not(target_family = "wasm"))]
     fn as_reqwest(self) -> reqwest::Method {
         match self {
             Method::Get => reqwest::Method::GET,
@@ -248,6 +264,7 @@ impl HttpClient {
         max_response_bytes: usize,
     ) -> Self {
         Self {
+            #[cfg(not(target_family = "wasm"))]
             client: OnceLock::new(),
             allowlist,
             default_timeout: timeout,
@@ -363,6 +380,7 @@ impl HttpClient {
         }
     }
 
+    #[cfg(not(target_family = "wasm"))]
     fn client(&self) -> Result<&Client> {
         let block_private = self.allowlist.is_blocking_private_ips();
         let client = self
@@ -465,28 +483,34 @@ impl HttpClient {
             }
             return Ok(vec![ip]);
         }
-        let host = parsed.host_str().expect("domain host has str");
-        let port = parsed
-            .port()
-            .unwrap_or(if parsed.scheme() == "https" { 443 } else { 80 });
-        let addr = format!("{}:{}", host, port);
-        let Ok(addrs) = tokio::net::lookup_host(&addr).await else {
-            // DNS lookup failed — fall through with no pinned addresses.
-            // See the function-level doc for why this stays fail-open.
-            return Ok(Vec::new());
-        };
-        let mut validated = Vec::new();
-        for a in addrs {
-            if is_private_ip(&a.ip()) {
-                return Err(Error::Network(format!(
-                    "access denied: {} resolves to private IP {} (SSRF protection)",
-                    host,
-                    a.ip()
-                )));
+        // No resolver on wasm: same as the lookup-failure path below.
+        #[cfg(target_family = "wasm")]
+        return Ok(Vec::new());
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let host = parsed.host_str().expect("domain host has str");
+            let port = parsed
+                .port()
+                .unwrap_or(if parsed.scheme() == "https" { 443 } else { 80 });
+            let addr = format!("{}:{}", host, port);
+            let Ok(addrs) = tokio::net::lookup_host(&addr).await else {
+                // DNS lookup failed — fall through with no pinned addresses.
+                // See the function-level doc for why this stays fail-open.
+                return Ok(Vec::new());
+            };
+            let mut validated = Vec::new();
+            for a in addrs {
+                if is_private_ip(&a.ip()) {
+                    return Err(Error::Network(format!(
+                        "access denied: {} resolves to private IP {} (SSRF protection)",
+                        host,
+                        a.ip()
+                    )));
+                }
+                validated.push(a.ip());
             }
-            validated.push(a.ip());
+            Ok(validated)
         }
-        Ok(validated)
     }
 
     /// Parse and canonicalize a URL for outbound HTTP dispatch.
@@ -534,6 +558,7 @@ impl HttpClient {
     /// Read response body with size limit enforcement.
     ///
     /// This streams the response to avoid allocating memory for oversized responses.
+    #[cfg(not(target_family = "wasm"))]
     async fn read_body_with_limit(&self, response: reqwest::Response) -> Result<Vec<u8>> {
         use futures_util::StreamExt;
 
@@ -732,7 +757,7 @@ impl HttpClient {
             // The deadline is enforced here regardless of whether the
             // transport honors `timeout` itself.
             let response =
-                tokio::time::timeout(request_timeout, transport.execute(transport_request))
+                crate::time_compat::timeout(request_timeout, transport.execute(transport_request))
                     .await
                     .map_err(|_| Error::Network("operation timed out".to_string()))?
                     .map_err(|e| Error::Network(e.to_string()))?;
@@ -754,6 +779,41 @@ impl HttpClient {
             return Ok(response);
         }
 
+        #[cfg(target_family = "wasm")]
+        return Err(Error::Network(
+            "no HTTP transport configured: wasm builds need BashBuilder::http_transport"
+                .to_string(),
+        ));
+        #[cfg(not(target_family = "wasm"))]
+        self.send_with_reqwest(
+            method,
+            url,
+            body,
+            headers,
+            &signing_headers,
+            request_timeout,
+            timeout_secs,
+            connect_timeout_secs,
+        )
+        .await
+    }
+
+    /// The built-in transport, after every policy step in
+    /// [`Self::request_with_timeouts`] has run.
+    #[cfg(not(target_family = "wasm"))]
+    #[allow(clippy::too_many_arguments)]
+    async fn send_with_reqwest(
+        &self,
+        method: Method,
+        url: &str,
+        body: Option<&[u8]>,
+        headers: &[(String, String)],
+        signing_headers: &[(String, String)],
+        request_timeout: Duration,
+        timeout_secs: Option<u64>,
+        connect_timeout_secs: Option<u64>,
+    ) -> Result<Response> {
+        let clamp_timeout = |secs: u64| secs.clamp(MIN_TIMEOUT_SECS, MAX_TIMEOUT_SECS);
         // Use the custom timeout client if any timeout is specified, otherwise use default client
         let client = if timeout_secs.is_some() || connect_timeout_secs.is_some() {
             // Connect timeout: use explicit connect_timeout, or derive from overall timeout, or use default 10s
@@ -780,7 +840,7 @@ impl HttpClient {
         }
 
         // Add bot-auth signing headers
-        for (name, value) in &signing_headers {
+        for (name, value) in signing_headers {
             request = request.header(name.as_str(), value.as_str());
         }
 
@@ -862,6 +922,7 @@ impl HttpClient {
 /// at every `ring::default_provider` call site in the workspace; revisit when
 /// a pure-Rust provider ships PQ key exchange or when ring's provider is
 /// removed (a 0.24 break, not a patch).
+#[cfg(not(target_family = "wasm"))]
 fn install_default_crypto_provider() {
     use std::sync::Once;
     static INIT: Once = Once::new();
@@ -876,6 +937,7 @@ fn install_default_crypto_provider() {
     });
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn build_client(
     timeout: Duration,
     connect_timeout: Option<Duration>,
@@ -987,6 +1049,27 @@ mod tests {
         }
         for value in ["\r", "\n", "\0", "\x7f"] {
             assert!(validate_header("X-Example", value).is_err());
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn header_syntax_matches_reqwest() {
+        use reqwest::header::{HeaderName, HeaderValue};
+        let samples = (0..0x80u8)
+            .map(|b| format!("x{}", b as char))
+            .chain(["café".to_string(), "日本".to_string()]);
+        for s in samples {
+            assert_eq!(
+                validate_header(&s, "v").is_ok(),
+                HeaderName::from_bytes(s.as_bytes()).is_ok(),
+                "name {s:?}"
+            );
+            assert_eq!(
+                validate_header("x", &s).is_ok(),
+                HeaderValue::from_bytes(s.as_bytes()).is_ok(),
+                "value {s:?}"
+            );
         }
     }
 

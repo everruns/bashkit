@@ -1,0 +1,100 @@
+# CI for the Java binding (crates/bashkit-java): builds the wasm32-wasip1 guest
+# once, then compiles it to JVM bytecode and runs the Maven tests per JDK.
+
+name: Java
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "crates/bashkit-java/**"
+      - "crates/bashkit/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/java.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "crates/bashkit-java/**"
+      - "crates/bashkit/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/java.yml"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  wasm:
+    name: Build guest (wasm32-wasip1)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@9522411a9bce8484da960823fc2f46e52f981f71 # 1.100.0
+        with:
+          targets: wasm32-wasip1
+          components: clippy
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Clippy
+        run: cargo clippy -p bashkit-java --target wasm32-wasip1 -- -D warnings
+
+      - name: Build
+        run: cargo build -p bashkit-java --target wasm32-wasip1 --profile wasm-release
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: bashkit-java-wasm
+          path: target/wasm32-wasip1/wasm-release/bashkit_java.wasm
+          retention-days: 5
+
+  test:
+    name: Test (Java ${{ matrix.java }})
+    needs: [wasm]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Java 11 is the minimum; 25 also runs the formatter and checkstyle.
+        java: ["11", "25"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: bashkit-java-wasm
+          path: target/wasm32-wasip1/wasm-release
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+          cache: maven
+
+      - name: Build and test
+        run: mvn -B -f crates/bashkit-java/pom.xml install
+
+  # Gate job for branch protection
+  java-check:
+    name: Java Check
+    if: always()
+    needs: [wasm, test]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify all jobs passed
+        run: |
+          if [[ "${{ needs.wasm.result }}" != "success" ]] || \
+             [[ "${{ needs.test.result }}" != "success" ]]; then
+            echo "One or more Java CI jobs failed"
+            exit 1
+          fi

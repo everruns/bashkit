@@ -136,7 +136,7 @@ jobs:
         run: python3 scripts/check_zapcode_vendor.py
 
       - name: Check bashkit for wasm32-unknown-unknown
-        run: cargo check -p bashkit -p bashkit-scripted-tool --target wasm32-unknown-unknown --features bashkit/jq,bashkit/wasm_js,bashkit/terminal
+        run: cargo check -p bashkit -p bashkit-scripted-tool --target wasm32-unknown-unknown --features bashkit/jq,bashkit/wasm_js,bashkit/terminal,bashkit/http_client
         env:
           # getrandom needs an explicit JS backend opt-in on this target.
           RUSTFLAGS: --cfg getrandom_backend="wasm_js" -D warnings
@@ -146,7 +146,7 @@ jobs:
       # as the browser package; no getrandom cfg here (wasip2 has a native
       # backend). Check-only: there is no WASI entry-point crate yet.
       - name: Check bashkit for wasm32-wasip2
-        run: cargo check -p bashkit -p bashkit-scripted-tool --target wasm32-wasip2 --features bashkit/jq,bashkit/terminal
+        run: cargo check -p bashkit -p bashkit-scripted-tool --target wasm32-wasip2 --features bashkit/jq,bashkit/terminal,bashkit/http_client
         env:
           RUSTFLAGS: -D warnings
 
