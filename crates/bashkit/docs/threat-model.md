@@ -170,6 +170,7 @@ stdout capture limit remains downstream of pipelines and redirects.
 | SQLite page growth, `.read` bypass, `pragma_*` TVF & UTF-8 panic (TM-DOS-157) | Unbounded `:memory:` growth, `.read` fan-out, `SELECT * FROM pragma_*`, `\x0b` whitespace bypass, or multi-byte UTF-8 `pragma_name` panic | Apply `PRAGMA max_page_count`, enforce cumulative `.read` script/statement/work budgets, clamp `max_duration` to deadline, block `pragma_*` TVFs, treat `0x0b` as whitespace, and slice bytes in `pragma_name` | **FIXED** |
 | CPython WASM slot hang, `poll_oneoff` overflow, uptime/redirect leaks & Monty `re` caps (TM-DOS-158) | Busy slot hang, `u64::MAX` `poll_oneoff` panic, host uptime leak, HTTPS->HTTP `Authorization`/cookie leak, or Monty `re.sub`/`re.escape` DoS | Timeout `slots.acquire()`, clamp `poll_oneoff` with `checked_add`, anchor `CLOCK_MONOTONIC` per invocation, compare `(scheme, host, port)` & drop `extra_cookies` cross-origin, and add Monty `re.sub` time checks + `re.escape` preflight | **FIXED** |
 | Java binding root without quotas (TM-DOS-160) | A script fills the Java binding's default in-memory root | Planned: enforce `FsLimits` in the guest's WASI filesystem adapter; until then only the JVM heap bounds it | PLANNED |
+| Java JDK transport client per connect timeout (TM-DOS-161) | A script varies `--connect-timeout` to start many `HttpClient` selector threads | Connect timeouts round down to one of nine buckets, one client each | MITIGATED |
 
 **Configuration:**
 ```rust
@@ -648,6 +649,7 @@ All unexpected errors are caught and converted to safe, human-readable messages.
 | Command resolver panic (TM-INT-011) | Unresolved command name triggers a panic in embedder resolver code | `catch_unwind` wrapper and sanitized shell error | **MITIGATED** |
 | C runtime callback lifetime (TM-INT-012) | A delayed reply targets a later request, or callback reentry blocks a locked handle | Owned calls, copied bounded JSON and one-shot revocable execution leases reject stale replies; callback-enabled handles return BUSY for concurrent blocking access. Hosts must preserve code/user-data lifetime and free calls without racing use | **MITIGATED** |
 | Interop FFI type confusion, pointer/length UB, or C ABI unwind (TM-INT-013) | Untrusted JS `External` passed to `FileSystem.fromExternal()`, oversized/misaligned FFI slices, or Rust panic crossing `extern "C"` | N-API `External` handles require `BASHKIT_FS_ABI_NAPI_TYPE_TAG` via `napi_check_object_type_tag`; interop ABI validates alignment and `<= isize::MAX` lengths and wraps every `extern "C"` callback in `catch_unwind` | **MITIGATED** |
+| Java callback or guest trap leaves the instance mid-call (TM-INT-014) | A hook or `HttpTransport` throws or returns `null`, or Bashkit traps, and the failure unwinds through the Wasm instance | Callback failures cancel or fail the request; anything still unwinding marks the `Bash` aborted, and later calls throw `IllegalStateException` | **MITIGATED** |
 
 **Panic Recovery:**
 
@@ -1015,6 +1017,7 @@ an embedder-supplied JavaScript object.
 | JS host filesystem widens the sandbox (TM-FS-017) | `new Bash({ fs })` gives a script whatever the embedder's object exposes | Paths are normalized by `PosixFs` before any host call, and reads of host-reported symlinks are rejected before reaching a potentially symlink-following host method. The host object *is* the boundary and is the embedder's to scope; its bytes also live outside the VFS quotas, so the embedder owns the storage limit | ACCEPTED (opt-in, embedder-scoped) |
 | Unintended directory mutation (TM-FS-018) | An empty file operand can resolve to the working directory or VFS root | File operands are checked before path resolution. Filesystem adapters reject empty paths. RealFs protects the host mount root from removal and rename | MITIGATED |
 | Java filesystem widens the sandbox (TM-FS-019) | `fileSystem(path)` gives a script the embedder's `java.nio` filesystem | The default root is private and in memory; a caller-supplied root is the embedder's to scope, and the embedder owns its quota | ACCEPTED |
+| Java `username` escapes a caller-supplied root (TM-FS-020) | `username("../../x")` made the binding create directories outside the root | `username` must be one path segment | MITIGATED |
 
 ### Unicode Security (TM-UNI-*)
 
