@@ -4025,7 +4025,7 @@ impl Interpreter {
     /// Get a mutable reference to the HTTP client (for setting hooks after build).
     /// Shared handle to the configured HTTP client (allowlist, hooks,
     /// credentials), for transports that live outside builtins.
-    #[cfg(feature = "http_client")]
+    #[cfg(all(feature = "http_client", feature = "mcpfs"))]
     pub(crate) fn http_client_arc(&self) -> Option<Arc<crate::network::HttpClient>> {
         self.http_client.clone()
     }
