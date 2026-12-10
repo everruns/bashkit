@@ -113,32 +113,45 @@ final class Hooks {
     }
 
     private static <E> byte[] run(List<Hook<E>> hooks, E event, BiConsumer<Wire.Writer, E> write) {
-        for (Hook<E> hook : hooks) {
-            Hook.Action<E> action;
-            try {
-                action = hook.apply(event);
-            } catch (RuntimeException e) {
-                return cancel("hook failed: " + e);
+        try {
+            for (Hook<E> hook : hooks) {
+                Hook.Action<E> action = hook.apply(event);
+                if (action == null) {
+                    return cancel("hook returned null");
+                }
+                if (action.reason() != null) {
+                    return cancel(action.reason());
+                }
+                if (action.event() == null) {
+                    return cancel("hook returned no event");
+                }
+                event = action.event();
             }
-            if (action.reason() != null) {
-                return cancel(action.reason());
-            }
-            event = action.event();
+            return proceed(event, write);
+        } catch (Throwable e) {
+            return failed(e);
         }
-        return proceed(event, write);
     }
 
     /** Answers with the event unchanged. */
     private static <E> byte[] observe(
             List<Consumer<E>> hooks, E event, BiConsumer<Wire.Writer, E> write) {
-        for (Consumer<E> hook : hooks) {
-            try {
+        try {
+            for (Consumer<E> hook : hooks) {
                 hook.accept(event);
-            } catch (RuntimeException e) {
-                return cancel("hook failed: " + e);
             }
+            return proceed(event, write);
+        } catch (Throwable e) {
+            return failed(e);
         }
-        return proceed(event, write);
+    }
+
+    /** THREAT[TM-INT-014]: cancels on any failure but the JVM's own, which aborts the shell. */
+    private static byte[] failed(Throwable e) {
+        if (e instanceof VirtualMachineError) {
+            throw (VirtualMachineError) e;
+        }
+        return cancel("hook failed: " + e);
     }
 
     private static <E> byte[] proceed(E event, BiConsumer<Wire.Writer, E> write) {

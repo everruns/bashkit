@@ -327,6 +327,37 @@ class BashTest {
     }
 
     @Test
+    void usernameStaysUnderTheRoot() throws Exception {
+        try (FileSystem fs =
+                ZeroFs.newFileSystem(
+                        Configuration.unix().toBuilder().setAttributeViews("unix").build())) {
+            Path root = Files.createDirectories(fs.getPath("/sandbox"));
+            assertThrows(
+                    IllegalArgumentException.class,
+                    () -> Bash.builder().fileSystem(root).username("../../escape").build());
+            assertFalse(Files.exists(fs.getPath("/escape")));
+        }
+    }
+
+    @Test
+    void aTrapAbortsTheShell() {
+        // Endive reports a stack overflow inside the guest as a trap.
+        try (var bash =
+                Bash.builder()
+                        .beforeExec(
+                                in -> {
+                                    throw new StackOverflowError();
+                                })
+                        .build()) {
+            var e = assertThrows(IllegalStateException.class, () -> bash.exec("echo hi"));
+            assertTrue(e.getMessage().startsWith("Bashkit aborted"), e::getMessage);
+            var again = assertThrows(IllegalStateException.class, () -> bash.exec("echo hi"));
+            assertEquals(e.getMessage(), again.getMessage());
+            assertThrows(IllegalStateException.class, bash::snapshot);
+        }
+    }
+
+    @Test
     void snapshotRestoresStateAndFiles() throws Exception {
         try (var bash = Bash.builder().build()) {
             expect(
