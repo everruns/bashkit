@@ -59,6 +59,11 @@ assert bash.execute_sync("python -c 'print(42)'").stdout == "42\n"
 assert bash.execute_sync("ts -c '42'").stdout == "42\n"
 ```
 
+Embedded `python3` imports only its bundled modules unless you pass
+`python_imports=True`, which lets `import` load your own `.py` files from the
+virtual filesystem (script directory or cwd, then exported `PYTHONPATH`). It is
+off by default; see [local module imports](../crates/bashkit/docs/python.md#local-module-imports-opt-in).
+
 Scripts cannot grant Python permission by exporting the gate variable. Runtime
 flags survive `reset()`; supply them again when constructing from a snapshot.
 LangChain's `BashkitTool` and deepagents' middleware/backend accept the same

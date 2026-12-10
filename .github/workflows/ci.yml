@@ -801,6 +801,7 @@ jobs:
           cargo +nightly-2026-10-30 fuzz build --codegen-units 16 --features="cpython${{ matrix.execution_plan && ',experimental_execution_plan' || '' }}" cpython_fuzz
           cargo +nightly-2026-10-30 fuzz build --codegen-units 16 --features="cpython${{ matrix.execution_plan && ',experimental_execution_plan' || '' }}" cpython_http_fuzz
           cargo +nightly-2026-10-30 fuzz build --codegen-units 16 --features="python${{ matrix.execution_plan && ',experimental_execution_plan' || '' }}" python_fuzz
+          cargo +nightly-2026-10-30 fuzz build --codegen-units 16 --features="python${{ matrix.execution_plan && ',experimental_execution_plan' || '' }}" python_import_fuzz
           cargo +nightly-2026-10-30 fuzz build --codegen-units 16 --features="python,cpython${{ matrix.execution_plan && ',experimental_execution_plan' || '' }}" python_diff_fuzz
           cargo +nightly-2026-10-30 fuzz build --codegen-units 16 --features="typescript${{ matrix.execution_plan && ',experimental_execution_plan' || '' }}" ts_fuzz
 

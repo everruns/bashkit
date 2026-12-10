@@ -353,6 +353,14 @@ export interface BashOptions extends RuntimeFunctionOptions {
    */
   python?: boolean;
   /**
+   * Let `import` load local `.py` modules from the virtual filesystem
+   * (CPython search order: the script's directory, or the cwd for `-c` and
+   * stdin, then exported `PYTHONPATH`). Off by default; requires
+   * `python: true`. Bundled modules cannot be shadowed, and per-run caps
+   * bound module count, size and searches.
+   */
+  pythonImports?: boolean;
+  /**
    * Enable the embedded SQLite builtin (`sqlite`/`sqlite3`).
    *
    * Backed by Turso. When `true`, the binding both registers the builtin
@@ -674,6 +682,7 @@ function toNativeOptions(
     })),
     allowedMountPaths: options?.allowedMountPaths,
     python: options?.python,
+    pythonImports: options?.pythonImports,
     externalFunctions: options?.externalFunctions,
     typescript: options?.typescript,
     typescriptExternalFunctions: options?.typescriptExternalFunctions,

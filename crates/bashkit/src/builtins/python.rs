@@ -104,7 +104,25 @@ fn python_inprocess_enabled(ctx: &Context<'_>) -> bool {
 pub struct PythonLimits {
     /// Shared VM resource limits (duration, memory, call depth).
     pub common: RuntimeLimits,
+    /// Whether `import name` may load `name.py` / `name/__init__.py` from the
+    /// virtual filesystem. Off by default; see [`Self::vfs_imports`].
+    pub vfs_imports: bool,
+    /// Most `.py` modules one `python3` run may load from the VFS.
+    pub max_import_modules: usize,
+    /// Largest `.py` module source, in bytes, an import may load.
+    pub max_import_module_bytes: usize,
+    /// Most VFS module searches (hits and misses) one `python3` run may make.
+    /// Bounds host work from import loops: each search reads up to
+    /// 2 × 32 candidate paths.
+    pub max_import_lookups: usize,
 }
+
+/// Default [`PythonLimits::max_import_modules`].
+pub const DEFAULT_MAX_IMPORT_MODULES: usize = 256;
+/// Default [`PythonLimits::max_import_module_bytes`] (1 MiB).
+pub const DEFAULT_MAX_IMPORT_MODULE_BYTES: usize = 1024 * 1024;
+/// Default [`PythonLimits::max_import_lookups`].
+pub const DEFAULT_MAX_IMPORT_LOOKUPS: usize = 1024;
 
 impl Default for PythonLimits {
     fn default() -> Self {
@@ -114,6 +132,10 @@ impl Default for PythonLimits {
                 max_call_depth: DEFAULT_MAX_RECURSION,
                 ..RuntimeLimits::default()
             },
+            vfs_imports: false,
+            max_import_modules: DEFAULT_MAX_IMPORT_MODULES,
+            max_import_module_bytes: DEFAULT_MAX_IMPORT_MODULE_BYTES,
+            max_import_lookups: DEFAULT_MAX_IMPORT_LOOKUPS,
         }
     }
 }
@@ -137,6 +159,43 @@ impl PythonLimits {
     #[must_use]
     pub fn max_recursion(mut self, depth: usize) -> Self {
         self.common.max_call_depth = depth;
+        self
+    }
+
+    /// Allow `import` to load local `.py` modules from the virtual filesystem
+    /// (off by default).
+    ///
+    /// Search order follows CPython's `sys.path`: the script's directory
+    /// (the working directory for `-c` and stdin), then exported
+    /// `PYTHONPATH` entries. Submodules search their package's `__path__`.
+    /// Bundled modules (`json`, `os`, ...) always win, so a VFS file cannot
+    /// shadow them. Reads go through the VFS only and are charged like
+    /// `Path.read_text`; see [`Self::max_import_modules`],
+    /// [`Self::max_import_module_bytes`] and [`Self::max_import_lookups`].
+    #[must_use]
+    pub fn vfs_imports(mut self, enabled: bool) -> Self {
+        self.vfs_imports = enabled;
+        self
+    }
+
+    /// Set the most `.py` modules one run may load from the VFS.
+    #[must_use]
+    pub fn max_import_modules(mut self, modules: usize) -> Self {
+        self.max_import_modules = modules;
+        self
+    }
+
+    /// Set the largest module source, in bytes, an import may load.
+    #[must_use]
+    pub fn max_import_module_bytes(mut self, bytes: usize) -> Self {
+        self.max_import_module_bytes = bytes;
+        self
+    }
+
+    /// Set the most VFS module searches (hits and misses) one run may make.
+    #[must_use]
+    pub fn max_import_lookups(mut self, lookups: usize) -> Self {
+        self.max_import_lookups = lookups;
         self
     }
 }
@@ -345,6 +404,9 @@ impl Builtin for Python {
             ));
         }
 
+        // CPython's `sys.path[0]`: the script's directory for a file run; for
+        // `-c` and stdin it stays `None` and Monty's live working directory is used.
+        let mut script_dir: Option<PathBuf> = None;
         let (code, filename) = if let Some(first) = args.first() {
             match first.as_str() {
                 "-c" => {
@@ -381,6 +443,7 @@ impl Builtin for Python {
                 script_path => {
                     // python script.py
                     let path = resolve_path(ctx.cwd, script_path);
+                    script_dir = path.parent().map(Path::to_path_buf);
                     match ctx.fs.read_file(&path).await {
                         Ok(bytes) => match String::from_utf8(bytes) {
                             Ok(code) => (code, script_path.to_string()),
@@ -444,6 +507,7 @@ impl Builtin for Python {
         let policy = PythonExecutionPolicy {
             limits: &limits,
             external_fns: self.external_fns.as_ref(),
+            script_dir,
             execution_budget: ctx
                 .execution_budget()
                 .and_then(|budget| budget.try_with(Clone::clone).ok()),
@@ -464,6 +528,7 @@ impl Builtin for Python {
 struct PythonExecutionPolicy<'a> {
     limits: &'a PythonLimits,
     external_fns: Option<&'a PythonExternalFns>,
+    script_dir: Option<PathBuf>,
     execution_budget: Option<crate::limits::ExecutionBudget>,
 }
 
@@ -482,8 +547,12 @@ async fn run_python(
     let PythonExecutionPolicy {
         limits: py_limits,
         external_fns,
+        script_dir,
         execution_budget,
     } = policy;
+    let imports = py_limits
+        .vfs_imports
+        .then(|| VfsImports::new(py_limits, script_dir, cwd, env));
     // Compile initialization and user code as separate modules in one fresh
     // namespace. Text concatenation breaks future imports and source locations.
     let code = module_source(code);
@@ -590,7 +659,16 @@ async fn run_python(
                     py_limits.common.max_memory.saturating_sub(meter.live()),
                     execution_budget.clone(),
                 );
-                let result = handle_os_call(function_call, &fs, cwd, env, &read, &meter).await;
+                let result = handle_os_call(
+                    function_call,
+                    &fs,
+                    cwd,
+                    env,
+                    &read,
+                    &meter,
+                    imports.as_ref(),
+                )
+                .await;
                 if let Some(budget) = &execution_budget {
                     budget.check()?;
                 }
@@ -760,6 +838,7 @@ async fn handle_os_call(
     env: &HashMap<String, String>,
     read: &super::vfs_read::VfsRead,
     meter: &crate::vm_meter::VmMeter,
+    imports: Option<&VfsImports>,
 ) -> ExtFunctionResult {
     use OsFunctionCall as F;
     let charge = |bytes| read.reserve(bytes);
@@ -942,16 +1021,199 @@ async fn handle_os_call(
                 .to_string(),
         )),
         F::Scan(a) => handle_scan(&a, &rp(&a.path), fs, read, meter).await,
-        // Unknown modules: no host modules are offered. Monty 1.5 passes the
-        // import's `search_path` alongside the name for its file-import path;
-        // bashkit answers from host modules only, so the name is all that is
-        // needed and every import of an unoffered module still fails here.
-        F::Import(args) => ExtFunctionResult::NotFound(args.module),
+        // No host modules are offered. Monty answers bundled modules before
+        // asking, so this only sees names it does not bundle. With VFS
+        // imports off (the default) every such import fails here.
+        F::Import(args) => match imports {
+            Some(imports) => imports.find(args, fs, read, meter).await,
+            None => ExtFunctionResult::NotFound(args.module),
+        },
         other => ExtFunctionResult::Error(MontyException::new(
             ExcType::OSError,
             Some(format!("{} not supported in virtual mode", other.name())),
         )),
     }
+}
+
+/// State for VFS module imports during one `python3` run
+/// ([`PythonLimits::vfs_imports`]).
+///
+/// THREAT[TM-PY-040]: imports read only through the VFS, with the same
+/// bounded, budget-charged read as `Path.read_text`, so they reach nothing a
+/// script could not already `open()`. Monty resolves bundled modules before
+/// asking, so a VFS file never shadows `json`/`os`/... . Module count, source
+/// size and searches (misses included) are capped per run so import loops
+/// cannot amplify host work. State is per run: no module cache outlives the
+/// command or crosses tenants.
+struct VfsImports {
+    /// `sys.path` for top-level imports of a file run (script dir, then
+    /// `PYTHONPATH`); for `-c`/stdin the first entry is Monty's live cwd.
+    script_dir: Option<String>,
+    python_path: Vec<String>,
+    max_modules: usize,
+    max_module_bytes: usize,
+    max_lookups: usize,
+    modules: std::sync::atomic::AtomicUsize,
+    lookups: std::sync::atomic::AtomicUsize,
+}
+
+impl VfsImports {
+    fn new(
+        limits: &PythonLimits,
+        script_dir: Option<PathBuf>,
+        cwd: &Path,
+        env: &HashMap<String, String>,
+    ) -> Self {
+        // CPython resolves relative PYTHONPATH entries against the startup
+        // cwd and skips empty ones. Search-dir count is capped again by
+        // `ImportArgs::candidates` (MAX_SEARCH_DIRS).
+        let python_path = env
+            .get("PYTHONPATH")
+            .map(|value| {
+                value
+                    .split(':')
+                    .filter(|entry| !entry.is_empty())
+                    .map(|entry| {
+                        resolve_python_path(entry, cwd)
+                            .to_string_lossy()
+                            .into_owned()
+                    })
+                    .take(monty_types::MAX_SEARCH_DIRS)
+                    .collect()
+            })
+            .unwrap_or_default();
+        Self {
+            script_dir: script_dir.map(|dir| dir.to_string_lossy().into_owned()),
+            python_path,
+            max_modules: limits.max_import_modules,
+            max_module_bytes: limits.max_import_module_bytes,
+            max_lookups: limits.max_import_lookups,
+            modules: std::sync::atomic::AtomicUsize::new(0),
+            lookups: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+
+    /// The directories to search for `args.module`.
+    ///
+    /// Monty sends `[cwd]` for a top-level name and the package's `__path__`
+    /// for a dotted one. Top-level names get CPython's `sys.path` instead.
+    fn search_path(&self, args: &monty_types::ImportArgs) -> Vec<String> {
+        if args.module.contains('.') {
+            return args.search_path.clone();
+        }
+        let first = match &self.script_dir {
+            Some(dir) => vec![dir.clone()],
+            None => args.search_path.clone(),
+        };
+        let mut dirs: Vec<String> = Vec::with_capacity(first.len() + self.python_path.len());
+        for dir in first.into_iter().chain(self.python_path.iter().cloned()) {
+            if !dirs.contains(&dir) {
+                dirs.push(dir);
+            }
+        }
+        dirs
+    }
+
+    async fn find(
+        &self,
+        args: monty_types::ImportArgs,
+        fs: &Arc<dyn FileSystem>,
+        read: &super::vfs_read::VfsRead,
+        meter: &crate::vm_meter::VmMeter,
+    ) -> ExtFunctionResult {
+        // One run handles its OS calls sequentially; atomics only keep the
+        // future `Send`.
+        use std::sync::atomic::Ordering::Relaxed;
+        let lookups = self.lookups.load(Relaxed).saturating_add(1);
+        if lookups > self.max_lookups {
+            return import_limit_error(format!(
+                "import of '{}' exceeds the VFS module search limit ({})",
+                args.module, self.max_lookups
+            ));
+        }
+        self.lookups.store(lookups, Relaxed);
+        let args = monty_types::ImportArgs {
+            search_path: self.search_path(&args),
+            module: args.module,
+        };
+        for candidate in args.candidates() {
+            let path = PathBuf::from(&candidate);
+            // One bounded read per candidate (no stat first: remote backends
+            // pay per call). The charge refuses an oversized module before
+            // the backend materializes it, then reserves runtime memory.
+            let charged = std::sync::atomic::AtomicUsize::new(0);
+            let too_large = std::sync::atomic::AtomicBool::new(false);
+            let charge = |bytes: usize| {
+                let total = charged.fetch_add(bytes, Relaxed).saturating_add(bytes);
+                if total > self.max_module_bytes {
+                    too_large.store(true, Relaxed);
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::FileTooLarge,
+                        "module exceeds the import size limit",
+                    )
+                    .into());
+                }
+                read.reserve(bytes)
+            };
+            let bytes = match fs.read_file_bounded(&path, Some(&charge)).await {
+                Ok(bytes) => bytes,
+                Err(_) if too_large.load(Relaxed) => {
+                    return import_limit_error(format!(
+                        "module '{}' is larger than the import size limit ({} bytes)",
+                        args.module, self.max_module_bytes
+                    ));
+                }
+                // Missing, a directory in the way, or permission: CPython
+                // moves on. Anything else (memory budget, I/O) raises.
+                Err(e) => match map_vfs_error(e, &path) {
+                    ExtFunctionResult::Error(exc) => {
+                        match monty_types::ModuleRead::from_exception(exc) {
+                            monty_types::ModuleRead::Error(exc) => {
+                                return ExtFunctionResult::Error(exc);
+                            }
+                            _ => continue,
+                        }
+                    }
+                    other => return other,
+                },
+            };
+            // Backends that charge less than they return still get checked.
+            if bytes.len() > self.max_module_bytes {
+                return import_limit_error(format!(
+                    "module '{}' is larger than the import size limit ({} bytes)",
+                    args.module, self.max_module_bytes
+                ));
+            }
+            let modules = self.modules.load(Relaxed).saturating_add(1);
+            if modules > self.max_modules {
+                return import_limit_error(format!(
+                    "import of '{}' exceeds the VFS module limit ({})",
+                    args.module, self.max_modules
+                ));
+            }
+            if let Err(error) = read.reserve(bytes.len().saturating_add(256)) {
+                return map_vfs_error(error, &path);
+            }
+            self.modules.store(modules, Relaxed);
+            let _window = crate::vm_meter::VmWindow::enter(meter);
+            return match String::from_utf8(bytes) {
+                Ok(source) => ExtFunctionResult::ModuleFile(monty_types::ModuleFile {
+                    path: candidate,
+                    source,
+                }),
+                // CPython: SyntaxError for a non-UTF-8 source without a coding cookie.
+                Err(_) => ExtFunctionResult::Error(MontyException::new(
+                    ExcType::SyntaxError,
+                    Some(format!("Non-UTF-8 code in file '{candidate}'")),
+                )),
+            };
+        }
+        ExtFunctionResult::NotFound(args.module)
+    }
+}
+
+fn import_limit_error(message: String) -> ExtFunctionResult {
+    ExtFunctionResult::Error(MontyException::new(ExcType::ImportError, Some(message)))
 }
 
 /// Upper bound on entries one `Path.scan` reply may carry (`os.walk`,

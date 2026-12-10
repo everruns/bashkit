@@ -170,7 +170,29 @@ Host policy: each run uses `OsPolicy` with a fixed virtual clock
 clock, real sleep, system random) would leak host state. Every Monty OS call
 pauses to bashkit: VFS, env, time, `Path.glob`/`rglob`/`walk` through
 `OsFunctionCall::Scan` (a VFS walk capped at 100,000 entries), and `import`
-of anything Monty does not bundle returns `ModuleNotFoundError`.
+of anything Monty does not bundle returns `ModuleNotFoundError` unless VFS
+imports are on (below).
+
+VFS module imports (decision 2026-12-10, issue #3108): Monty 1.5 already
+resolves bundled modules first and sends one `OsFunctionCall::Import` per
+other module with the directories to search (`[cwd]` for a top-level name,
+the package `__path__` for a submodule), and runs a returned
+`ExtFunctionResult::ModuleFile` as the module. Bashkit answers it only when
+`PythonLimits::vfs_imports` is on (Python `python_imports=`, Node
+`pythonImports`); no fork edits. Search order is CPython's `sys.path`: the host
+replaces Monty's `[cwd]` for a top-level name with the script's directory (cwd
+for `-c`/stdin, i.e. Monty's live cwd) plus exported `PYTHONPATH`; dotted names
+use the `__path__` Monty sent. One `read_file_bounded` per candidate (no stat:
+remote backends pay per call); its charge refuses a module over
+`max_import_module_bytes` before the backend materializes it and reserves
+runtime memory like `Path.read_text`. Per-run caps: 256 modules, 1 MiB per
+module, 1024 searches including misses (bounds import-in-a-loop amplification
+to 1024 × 2 × 32 reads). Missing/directory/permission candidates move on as in
+CPython; other read errors raise. Non-UTF-8 source is a `SyntaxError`. Off by
+default "for a couple of releases" while the import path gets security
+testing (TM-PY-040), then planned to flip on (user, 2026-12-10). Coverage:
+`python_vfs_import_tests`, `python_import_fuzz` (nightly), Python
+`test_python_imports.py`, Node `integration.spec.ts`.
 
 Shared object graphs: 1.x `MontyObject` is an opaque graph that can share
 children, so a host conversion can expand exponentially. Every bashkit
