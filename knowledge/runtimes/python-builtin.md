@@ -191,8 +191,15 @@ to 1024 × 2 × 32 reads). Missing/directory/permission candidates move on as in
 CPython; other read errors raise. Non-UTF-8 source is a `SyntaxError`. Off by
 default "for a couple of releases" while the import path gets security
 testing (TM-PY-040), then planned to flip on (user, 2026-12-10). Coverage:
-`python_vfs_import_tests`, `python_import_fuzz` (nightly), Python
-`test_python_imports.py`, Node `integration.spec.ts`.
+`python_vfs_import_tests` (search order, semantics, host isolation, overlay
+whiteouts, RealFs mounts with host symlinks pointing out, caps, VM limits at
+import time, tenants, and a proptest that every probe is an absolute
+`.py`/`__init__.py` candidate for a requested name within the read bound),
+`python_import_fuzz` (nightly; built-in module templates reach multi-module
+paths from an empty corpus; host canary on `PYTHONPATH`), Python
+`test_python_imports.py` (incl. mount/symlink escapes), Node
+`integration.spec.ts`, examples `python_skill_imports.rs` and
+`skill_imports.py` (run in CI).
 
 Shared object graphs: 1.x `MontyObject` is an opaque graph that can share
 children, so a host conversion can expand exponentially. Every bashkit

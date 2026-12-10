@@ -83,6 +83,7 @@ struct CountingFs {
     inner: InMemoryFs,
     stats: AtomicUsize,
     reads: AtomicUsize,
+    read_paths: std::sync::Mutex<Vec<PathBuf>>,
 }
 
 impl CountingFs {
@@ -91,6 +92,7 @@ impl CountingFs {
             inner: InMemoryFs::new(),
             stats: AtomicUsize::new(0),
             reads: AtomicUsize::new(0),
+            read_paths: std::sync::Mutex::new(Vec::new()),
         }
     }
     fn calls(&self) -> (usize, usize) {
@@ -102,6 +104,10 @@ impl CountingFs {
     fn reset(&self) {
         self.stats.store(0, Ordering::SeqCst);
         self.reads.store(0, Ordering::SeqCst);
+        self.read_paths.lock().unwrap().clear();
+    }
+    fn read_paths(&self) -> Vec<PathBuf> {
+        self.read_paths.lock().unwrap().clone()
     }
 }
 
@@ -136,6 +142,7 @@ impl FileSystem for CountingFs {
         charge: ReadCharge<'_>,
     ) -> bashkit::Result<Vec<u8>> {
         self.reads.fetch_add(1, Ordering::SeqCst);
+        self.read_paths.lock().unwrap().push(path.to_path_buf());
         self.inner.read_file_bounded(path, charge).await
     }
     async fn write_file(&self, path: &Path, content: &[u8]) -> bashkit::Result<()> {
@@ -927,6 +934,243 @@ mod limits {
         // Either the shell stops with a budget error or python3 fails.
         if let Ok(r) = r {
             assert!(!r.stdout.contains("ALL"), "budget not charged: {r:?}");
+        }
+    }
+}
+
+// =============================================================================
+// Security: other filesystem backends
+// =============================================================================
+
+mod backends {
+    use super::*;
+    use bashkit::OverlayFs;
+
+    #[tokio::test]
+    async fn overlay_whiteout_hides_lower_module() {
+        let lower = Arc::new(InMemoryFs::new());
+        lower.mkdir(Path::new("/w"), true).await.unwrap();
+        lower
+            .write_file(Path::new("/w/base.py"), b"WHO = 'lower'\n")
+            .await
+            .unwrap();
+        let overlay = Arc::new(OverlayFs::new(lower.clone()));
+        let mut bash = Bash::builder()
+            .fs(overlay)
+            .python_with_limits(imports_on())
+            .env(OPT_IN, "1")
+            .build();
+        let r = bash
+            .exec(
+                "cd /w && python3 -c 'import base; print(base.WHO)'\n\
+                 printf \"WHO = 'upper'\\n\" > /w/base.py\n\
+                 python3 -c 'import base; print(base.WHO)'\n\
+                 rm /w/base.py\n\
+                 python3 -c 'import base'",
+            )
+            .await
+            .unwrap();
+        assert_eq!(r.stdout, "lower\nupper\n", "{}", r.stderr);
+        assert!(r.stderr.contains("No module named 'base'"), "{}", r.stderr);
+        // The lower layer is untouched.
+        assert_eq!(
+            lower.read_file(Path::new("/w/base.py")).await.unwrap(),
+            b"WHO = 'lower'\n"
+        );
+    }
+
+    #[cfg(feature = "realfs")]
+    mod host_mounts {
+        use super::*;
+
+        fn host_tree() -> tempfile::TempDir {
+            let root = tempfile::tempdir().unwrap();
+            let skill = root.path().join("skill");
+            std::fs::create_dir_all(skill.join("lib")).unwrap();
+            std::fs::write(skill.join("lib/__init__.py"), "").unwrap();
+            std::fs::write(skill.join("lib/client.py"), "X = 'mounted'\n").unwrap();
+            // A host secret outside the mounted directory.
+            std::fs::create_dir_all(root.path().join("outside")).unwrap();
+            std::fs::write(
+                root.path().join("outside/secret.py"),
+                "print('HOST SECRET RAN')\n",
+            )
+            .unwrap();
+            root
+        }
+
+        fn mounted(root: &tempfile::TempDir) -> Bash {
+            Bash::builder()
+                .python_with_limits(imports_on())
+                .env(OPT_IN, "1")
+                .allowed_mount_paths([root.path().to_path_buf()])
+                .mount_real_readonly_at(root.path().join("skill"), "/skill")
+                .build()
+        }
+
+        #[tokio::test]
+        async fn mounted_package_imports_like_open() {
+            let root = host_tree();
+            let mut bash = mounted(&root);
+            let r = bash
+                .exec("cd /skill && python3 -c 'import lib.client as c; print(c.X, c.__file__)'")
+                .await
+                .unwrap();
+            assert_eq!(r.stdout, "mounted /skill/lib/client.py\n", "{}", r.stderr);
+        }
+
+        #[cfg(unix)]
+        #[tokio::test]
+        async fn host_symlinks_cannot_leave_the_mount() {
+            let root = host_tree();
+            let skill = root.path().join("skill");
+            // Absolute and relative host symlinks pointing outside the mount.
+            std::os::unix::fs::symlink(root.path().join("outside/secret.py"), skill.join("abs.py"))
+                .unwrap();
+            std::os::unix::fs::symlink("../outside/secret.py", skill.join("rel.py")).unwrap();
+            std::os::unix::fs::symlink(root.path().join("outside"), skill.join("pkgdir")).unwrap();
+            let mut bash = mounted(&root);
+            let r = bash
+                .exec(
+                    "cd /skill\n\
+                     python3 -c 'import abs'\n\
+                     python3 -c 'import rel'\n\
+                     python3 -c 'import pkgdir.secret'\n\
+                     PYTHONPATH=/skill/pkgdir python3 -c 'import secret'\n\
+                     PYTHONPATH=/skill/../outside python3 -c 'import secret'",
+                )
+                .await
+                .unwrap();
+            assert!(!r.stdout.contains("HOST SECRET RAN"), "{}", r.stdout);
+            assert!(
+                !r.stderr.contains(&*root.path().to_string_lossy()),
+                "host path leaked: {}",
+                r.stderr
+            );
+        }
+
+        #[tokio::test]
+        async fn unmounted_host_tree_is_unreachable() {
+            let root = host_tree();
+            let mut bash = mounted(&root);
+            let outside = root.path().join("outside");
+            let r = bash
+                .exec(&format!(
+                    "PYTHONPATH='{}' python3 -c 'import secret'",
+                    outside.display()
+                ))
+                .await
+                .unwrap();
+            assert!(!r.stdout.contains("HOST SECRET RAN"));
+            assert!(
+                r.stderr.contains("No module named 'secret'"),
+                "{}",
+                r.stderr
+            );
+        }
+
+        #[tokio::test]
+        async fn oversized_host_module_is_refused() {
+            let root = host_tree();
+            std::fs::write(
+                root.path().join("skill/big.py"),
+                format!("X = '{}'\n", "a".repeat(64 * 1024)),
+            )
+            .unwrap();
+            let mut bash = Bash::builder()
+                .python_with_limits(imports_on().max_import_module_bytes(4096))
+                .env(OPT_IN, "1")
+                .allowed_mount_paths([root.path().to_path_buf()])
+                .mount_real_readonly_at(root.path().join("skill"), "/skill")
+                .build();
+            let r = bash
+                .exec("cd /skill && python3 -c 'import big'")
+                .await
+                .unwrap();
+            assert!(
+                r.stderr
+                    .contains("larger than the import size limit (4096 bytes)"),
+                "{}",
+                r.stderr
+            );
+        }
+    }
+}
+
+// =============================================================================
+// Property tests: whatever the search path and names, every probe is a
+// well-formed candidate and the work stays bounded.
+// =============================================================================
+
+mod properties {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn path_entry() -> impl Strategy<Value = String> {
+        prop::collection::vec(
+            prop_oneof![
+                Just("/".to_string()),
+                Just("..".to_string()),
+                Just(".".to_string()),
+                Just("w".to_string()),
+                Just("pkg".to_string()),
+                Just("x y".to_string()),
+                Just("ü".to_string()),
+                Just("//".to_string()),
+            ],
+            0..6,
+        )
+        .prop_map(|parts| parts.concat())
+    }
+
+    fn module_name() -> impl Strategy<Value = String> {
+        prop::collection::vec("[a-z_][a-z0-9_]{0,6}", 1..4).prop_map(|p| p.join("."))
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { cases: 64, ..ProptestConfig::default() })]
+
+        #[test]
+        fn probes_are_bounded_python_candidates(
+            entries in prop::collection::vec(path_entry(), 0..40),
+            names in prop::collection::vec(module_name(), 1..6),
+        ) {
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            rt.block_on(async {
+                let (mut bash, fs) = counting_bash(imports_on().max_import_lookups(8));
+                bash.exec("mkdir -p /w/pkg; cd /w").await.unwrap();
+                fs.reset();
+                let pythonpath = entries.join(":").replace('\'', "");
+                let body: String = names
+                    .iter()
+                    .map(|n| format!("try:\n    import {n}\nexcept ImportError:\n    pass\n"))
+                    .collect();
+                let script = format!(
+                    "PYTHONPATH='{pythonpath}' python3 -c '{}'",
+                    body.replace('\'', "")
+                );
+                let r = bash.exec(&script).await.unwrap();
+                prop_assert!(r.stderr.len() < 4096);
+                let reads = fs.read_paths();
+                // At most 8 searches × 32 dirs × 2 candidates.
+                prop_assert!(reads.len() <= 8 * 32 * 2, "reads={}", reads.len());
+                for path in &reads {
+                    let s = path.to_string_lossy();
+                    prop_assert!(s.starts_with('/'), "relative probe {s}");
+                    prop_assert!(!s.contains('\0'));
+                    prop_assert!(
+                        s.ends_with("/__init__.py") || s.ends_with(".py"),
+                        "non-module probe {s}"
+                    );
+                    let leaf = s.rsplit('/').find(|c| !c.is_empty() && *c != "__init__.py").unwrap_or("");
+                    let leaf = leaf.trim_end_matches(".py");
+                    prop_assert!(
+                        names.iter().any(|n| n.split('.').any(|part| part == leaf)),
+                        "probe {s} names no requested module"
+                    );
+                }
+                Ok(())
+            })?;
         }
     }
 }

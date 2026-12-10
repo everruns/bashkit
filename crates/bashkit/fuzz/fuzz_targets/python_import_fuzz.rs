@@ -2,9 +2,11 @@
 //!
 //! The input is split on `\n#%%\n` into a main program and up to seven module
 //! files laid out as plain modules, a package and a subpackage under `/w`
-//! (`m1.py`, `pkg/__init__.py`, `pkg/m3.py`, ...), so programs import each
-//! other with real cycles, partial packages, `__path__` rewrites and syntax
-//! errors. Each case runs as a file, via `-c` and with `PYTHONPATH`.
+//! (`m1.py`, `pkg/__init__.py`, `pkg/m3.py`, ...). Slots the input leaves
+//! empty get a template picked by the input bytes (cycles, `__path__`
+//! rewrites, deep chains, memory/time/recursion bombs, syntax errors), so the
+//! multi-module paths are reached from an empty corpus. Each case runs as a
+//! file, via `-c` and with `PYTHONPATH`.
 //!
 //! Finds:
 //! - Host panics or aborts in the forked Monty import path (module finder,
@@ -36,6 +38,24 @@ const LAYOUT: [&str; 7] = [
     "/w/pkg/sub/m5.py",
     "/w/lib/m6.py",
     "/w/m7/__init__.py",
+];
+
+/// Module bodies for slots the input does not supply.
+const TEMPLATES: [&str; 14] = [
+    "",
+    "import m1\nX = 1\n",
+    "from pkg import m3\nY = m3.Z\n",
+    "import pkg.sub.m5 as q\nZ = 2\n",
+    "__path__ = ['/w/lib', '/w', 'rel', '']\n",
+    "import m7\nimport pkg\nW = 3\n",
+    "while True:\n    pass\n",
+    "x = [0] * (10 ** 8)\n",
+    "def f(n):\n    return f(n + 1)\nf(0)\n",
+    "import m1, pkg, m7, pkg.sub, m6\n",
+    "raise ImportError('from module')\n",
+    "def (:\n",
+    "import json, os\nV = json.dumps(os.getcwd())\n",
+    "from m1 import X\nfrom pkg.sub import m5\n",
 ];
 
 /// A real host directory with a module that would print the canary.
@@ -103,7 +123,14 @@ fuzz_target!(|data: &[u8]| {
         let _ = fs
             .write_file(std::path::Path::new("/w/main.py"), main.as_bytes())
             .await;
-        for (path, source) in LAYOUT.iter().zip(&modules) {
+        for (slot, path) in LAYOUT.iter().enumerate() {
+            let source = match modules.get(slot) {
+                Some(source) => *source,
+                None => {
+                    let pick = data.get(slot % data.len().max(1)).copied().unwrap_or(0);
+                    TEMPLATES[(usize::from(pick) + slot) % TEMPLATES.len()]
+                }
+            };
             let _ = fs
                 .write_file(std::path::Path::new(path), source.as_bytes())
                 .await;
@@ -121,11 +148,13 @@ fuzz_target!(|data: &[u8]| {
                 .unwrap();
             canary_ok = r.stdout.to_string() == "42\n";
             CANARY.call_once(|| {});
-            if let Some(source) = modules.first() {
-                let _ = fs
-                    .write_file(std::path::Path::new("/w/m1.py"), source.as_bytes())
-                    .await;
-            }
+            let source = modules.first().copied().unwrap_or_else(|| {
+                let pick = data.first().copied().unwrap_or(0);
+                TEMPLATES[usize::from(pick) % TEMPLATES.len()]
+            });
+            let _ = fs
+                .write_file(std::path::Path::new("/w/m1.py"), source.as_bytes())
+                .await;
         }
         assert!(
             canary_ok,

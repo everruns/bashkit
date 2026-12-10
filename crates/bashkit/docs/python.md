@@ -264,6 +264,9 @@ Guarantees:
 Not supported: `from x import *`, relative imports, `__import__` and
 `importlib` (Monty limitations).
 
+Runnable examples: [`python_skill_imports.rs`](https://github.com/everruns/bashkit/blob/main/crates/bashkit/examples/python_skill_imports.rs)
+and [`skill_imports.py`](https://github.com/everruns/bashkit/blob/main/crates/bashkit-python/examples/skill_imports.py).
+
 Turn this on only for VFS trees whose contents you trust as code: any `.py`
 file written into a searched directory runs when its name is imported
 (TM-PY-040).
