@@ -33,6 +33,15 @@ pub mod host_clock;
 ))]
 pub use host_clock::{Instant, SystemTime, UNIX_EPOCH};
 
+#[cfg(any(
+    test,
+    all(
+        target_family = "wasm",
+        not(all(target_os = "unknown", feature = "wasm_js"))
+    )
+))]
+mod no_timer;
+
 #[cfg(all(target_family = "wasm", target_os = "unknown", feature = "wasm_js"))]
 pub use web_time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -50,36 +59,22 @@ pub use std::time::{SystemTime, UNIX_EPOCH};
 pub use tokio::time::Instant;
 
 /// Portable timer future. JS-host wasm uses `setTimeout`; native targets keep
-/// tokio's runtime timer; WASI blocks the thread. The wasm future is wrapped as
-/// `Send` because the target is deliberately single-threaded (the same
-/// invariant as JS builtins).
+/// tokio's runtime timer; the other wasm targets have no timer and block (see
+/// `no_timer::blocking_sleep`). The wasm future is wrapped as `Send` because
+/// the target is deliberately single-threaded (the same invariant as JS
+/// builtins).
 pub async fn sleep(duration: Duration) {
     #[cfg(all(
         target_family = "wasm",
-        target_os = "unknown",
-        not(feature = "wasm_js")
+        not(all(target_os = "unknown", feature = "wasm_js"))
     ))]
-    {
-        // No timers and no other thread to make progress: spin the host clock.
-        // Blocking is the point — the single-poll driver these embedders use
-        // (`now_or_never`) can never come back to a pending timer future.
-        let deadline = Instant::now() + duration;
-        while Instant::now() < deadline {
-            std::hint::spin_loop();
-        }
-    }
+    no_timer::blocking_sleep(duration).await;
 
     #[cfg(all(target_family = "wasm", target_os = "unknown", feature = "wasm_js"))]
     send_wrapper::SendWrapper::new(gloo_timers::future::TimeoutFuture::new(duration_millis(
         duration,
     )))
     .await;
-
-    // WASI embedders drive bashkit with executors of their own, often with no
-    // tokio runtime, where `tokio::time::sleep` panics ("no reactor running").
-    // Block instead, as the spin above does, but without burning the CPU.
-    #[cfg(all(target_family = "wasm", not(target_os = "unknown")))]
-    std::thread::sleep(duration);
 
     #[cfg(not(target_family = "wasm"))]
     tokio::time::sleep(duration).await;
@@ -98,7 +93,7 @@ pub async fn timeout<F: Future>(
         not(all(target_os = "unknown", feature = "wasm_js"))
     ))]
     {
-        deadline_timeout(duration, future).await
+        no_timer::deadline_timeout(duration, future).await
     }
 
     #[cfg(all(target_family = "wasm", target_os = "unknown", feature = "wasm_js"))]
@@ -118,43 +113,6 @@ pub async fn timeout<F: Future>(
     tokio::time::timeout(duration, future)
         .await
         .map_err(|_| TimeoutElapsed)
-}
-
-/// Race a future against a deadline with no timer: poll the future, then
-/// check the clock. Without timers there is nothing to race against, so a
-/// still-pending future past the deadline is the timeout.
-///
-/// Used by every wasm target without a JS host: the non-JS embedders, which
-/// have no timer at all, and WASI, whose embedders often drive bashkit with
-/// no tokio runtime, where `tokio::time::timeout` panics.
-#[cfg(any(
-    test,
-    all(
-        target_family = "wasm",
-        not(all(target_os = "unknown", feature = "wasm_js"))
-    )
-))]
-async fn deadline_timeout<F: Future>(
-    duration: Duration,
-    future: F,
-) -> Result<F::Output, TimeoutElapsed> {
-    use std::pin::pin;
-    use std::task::Poll;
-
-    let deadline = Instant::now() + duration;
-    let mut future = pin!(future);
-    std::future::poll_fn(move |cx| {
-        let result = future.as_mut().poll(cx);
-        // A non-yielding operation may have consumed the remaining budget
-        // before returning Ready, so deadline precedence must be checked
-        // after every poll, not only after Pending.
-        if Instant::now() >= deadline {
-            Poll::Ready(Err(TimeoutElapsed))
-        } else {
-            result.map(Ok)
-        }
-    })
-    .await
 }
 
 #[cfg(all(target_family = "wasm", target_os = "unknown", feature = "wasm_js"))]
@@ -227,19 +185,6 @@ pub(crate) fn from_chrono<Tz: chrono::TimeZone>(dt: chrono::DateTime<Tz>) -> Sys
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    // WASI embedders may drive bashkit with no tokio runtime, so the timeout
-    // they get must work outside one: polled once, with no runtime here.
-    #[test]
-    fn deadline_timeout_needs_no_runtime() {
-        use futures_util::FutureExt;
-
-        let ready = deadline_timeout(Duration::from_secs(60), async { 7 }).now_or_never();
-        assert!(matches!(ready, Some(Ok(7))), "{ready:?}");
-
-        let expired = deadline_timeout(Duration::ZERO, std::future::pending::<()>()).now_or_never();
-        assert!(matches!(expired, Some(Err(TimeoutElapsed))), "{expired:?}");
-    }
 
     #[test]
     fn now_utc_tracks_the_system_clock() {
@@ -384,9 +329,12 @@ impl Drop for InputWaitGuard {
 
 /// [`timeout`], but time recorded on `clock` as input wait does not count.
 ///
-/// Re-arms the portable timer with the remaining active budget each time it
-/// fires, so it works on every target `timeout` supports. A long input wait
-/// costs one wakeup per remaining-budget interval, never a busy loop.
+/// With a timer, re-arms [`timeout`] with the remaining active budget each
+/// time it fires. A long input wait costs one wakeup per remaining-budget
+/// interval, never a busy loop. Without a timer, the budget is checked at
+/// each poll, so the input wait is left out of it there directly. Re-arming
+/// would be wrong there: that timeout can fire on the poll where the future
+/// finishes, and the next one would poll the finished future again.
 #[cfg(feature = "terminal")]
 pub(crate) async fn timeout_excluding_input_wait<F: Future>(
     duration: Duration,
@@ -395,20 +343,37 @@ pub(crate) async fn timeout_excluding_input_wait<F: Future>(
 ) -> Result<F::Output, TimeoutElapsed> {
     let start = Instant::now();
     let excluded_at_start = clock.excluded();
-    let mut future = std::pin::pin!(future);
-    let mut remaining = duration;
-    loop {
-        if let Ok(output) = timeout(remaining, future.as_mut()).await {
-            return Ok(output);
-        }
+    let spent = || {
         let elapsed = Instant::now()
             .checked_duration_since(start)
             .unwrap_or_default();
         let excluded = clock.excluded().saturating_sub(excluded_at_start);
-        let active = elapsed.saturating_sub(excluded);
-        remaining = duration.saturating_sub(active);
-        if remaining.is_zero() {
-            return Err(TimeoutElapsed);
+        elapsed.saturating_sub(excluded)
+    };
+
+    #[cfg(all(
+        target_family = "wasm",
+        not(all(target_os = "unknown", feature = "wasm_js"))
+    ))]
+    {
+        no_timer::budget_timeout(duration, spent, future).await
+    }
+
+    #[cfg(not(all(
+        target_family = "wasm",
+        not(all(target_os = "unknown", feature = "wasm_js"))
+    )))]
+    {
+        let mut future = std::pin::pin!(future);
+        let mut remaining = duration;
+        loop {
+            if let Ok(output) = timeout(remaining, future.as_mut()).await {
+                return Ok(output);
+            }
+            remaining = duration.saturating_sub(spent());
+            if remaining.is_zero() {
+                return Err(TimeoutElapsed);
+            }
         }
     }
 }

@@ -90,10 +90,18 @@ to make progress. `sleep` therefore blocks, spinning on the host clock, and
 correct choice here, not a compromise: these embedders drive execution with a
 single poll (`now_or_never`), so a pending timer future could never be woken.
 A guest that burns VM cycles during `sleep 1` is the price of having no timer
-hardware. The sleep builtin clamps that spin to the active execution deadline;
-the timeout wrapper checks the deadline after every interpreter poll, including
-a ready result. A script therefore cannot extend a shorter execution timeout by
-requesting a longer sleep, despite the single blocking poll.
+hardware. Every blocking sleep (the `sleep` builtin, `watch`'s interval)
+stops at the nearest active deadline: the execution timeout, or a `timeout`
+command inside it. Stopped there, the sleep does not complete, as a timer
+future dropped by its timeout does not, so the commands after it do not run.
+The timeout wrapper checks the deadline after every interpreter poll,
+including a ready result. A script therefore cannot extend a shorter
+execution timeout by requesting a longer sleep, despite the single blocking
+poll. The terminal's timeout leaves input waits out of the budget by
+measuring it, not by re-arming the timeout: re-arming could poll a finished
+future again. WASI uses these timers too, sleeping the thread instead of
+spinning; see
+[Browser Package](browser-package.md#non-js-wasm-wasi-targets-wasm32-wasip1-wasm32-wasip2).
 
 The same "no other thread" fact decides who drives a parked host-call
 execution. `host_call::spawn_execution` hands the execution future to a task
@@ -132,10 +140,12 @@ Three tiers, only the first two are automatable without special hardware:
 3. **Micro-VM boot** — needs `/dev/kvm` (Linux) or WHP (Windows). Not run in
    this repo's CI yet.
 
-The sleep/timeout deadline clamp is the one behavior whose code path only
-compiles for this target, so tier 1 cannot reach it: the clamp arithmetic is
-covered by the native unit test `non_js_wasm_sleep_is_capped_by_execution_budget`
-and the wiring is compile-checked by the component build. An end-to-end
+The timers are the one behavior whose code path only compiles for this
+target and WASI, so tier 1 cannot reach them. Native unit tests in
+`time_compat/no_timer.rs` cover them: a sleep stops at the nearest of nested
+deadlines, the command after it does not run, and a terminal input wait is
+left out of the budget. The wiring is compile-checked by the component
+build. An end-to-end
 "`sleep` longer than the timeout returns at the deadline" case would need
 `examples/hyperlight/host` to accept a configurable timeout — worth adding when
 that host grows a limits argument, since the default 30 s deadline makes the

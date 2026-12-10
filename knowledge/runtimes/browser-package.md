@@ -391,9 +391,10 @@ Decisions and constraints:
 - **Single-threaded**, same inline-execution consequences as the browser build.
 - **No tokio runtime required.** A WASI embedder may drive `exec` with an
   executor of its own, outside any tokio runtime, where tokio's timers panic
-  ("there is no reactor running"). So `time_compat` uses none on WASI:
-  `timeout` polls the future and checks the clock after each poll, as the
-  non-JS path does ([Non-JS WebAssembly Embedding](non-js-wasm.md)), and
-  `sleep` blocks the thread with `std::thread::sleep`. The sleep builtin
-  clamps that block to the execution deadline, so a script cannot outlast its
-  timeout by sleeping.
+  ("there is no reactor running"). So `time_compat` uses none on WASI. It
+  shares the non-JS timers ([Non-JS WebAssembly Embedding](non-js-wasm.md)),
+  except that `sleep` blocks with `std::thread::sleep` instead of spinning.
+  Such a sleep stops at the nearest timeout, so a script cannot outlast one
+  by sleeping. The timeout is checked only when bashkit is polled, so a
+  custom builtin or filesystem that returns `Pending` must wake its task: one
+  that is never woken never times out.
