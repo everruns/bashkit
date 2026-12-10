@@ -389,3 +389,11 @@ Decisions and constraints:
   `sqlite` additionally fails to build on WASI (tokio feature selection), so it
   stays out until that is resolved.
 - **Single-threaded**, same inline-execution consequences as the browser build.
+- **No tokio runtime required.** A WASI embedder may drive `exec` with an
+  executor of its own, outside any tokio runtime, where tokio's timers panic
+  ("there is no reactor running"). So `time_compat` uses none on WASI:
+  `timeout` polls the future and checks the clock after each poll, as the
+  non-JS path does ([Non-JS WebAssembly Embedding](non-js-wasm.md)), and
+  `sleep` blocks the thread with `std::thread::sleep`. The sleep builtin
+  clamps that block to the execution deadline, so a script cannot outlast its
+  timeout by sleeping.

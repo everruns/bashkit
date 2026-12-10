@@ -5,8 +5,7 @@ use std::time::Duration;
 
 #[cfg(all(
     target_family = "wasm",
-    target_os = "unknown",
-    not(feature = "wasm_js")
+    not(all(target_os = "unknown", feature = "wasm_js"))
 ))]
 use super::ExecutionDeadline;
 use super::limits::SLEEP_MAX_SECONDS as MAX_SLEEP_SECONDS;
@@ -69,12 +68,12 @@ impl Builtin for Sleep {
             let duration = Duration::from_secs_f64(seconds);
             #[cfg(all(
                 target_family = "wasm",
-                target_os = "unknown",
-                not(feature = "wasm_js")
+                not(all(target_os = "unknown", feature = "wasm_js"))
             ))]
             let duration = if let Some(deadline) = ctx.execution_extension::<ExecutionDeadline>() {
-                // THREAT[TM-DOS-057]: the non-JS timer spins synchronously, so
-                // cap it before polling can block the outer timeout future.
+                // THREAT[TM-DOS-057]: the non-JS timer spins and the WASI one
+                // sleeps the thread, both synchronously, so cap it before
+                // polling can block the outer timeout future.
                 if let Ok(remaining) = deadline.try_with(ExecutionDeadline::remaining) {
                     effective_sleep_duration(duration, remaining)
                 } else {
@@ -110,8 +109,7 @@ fn parse_interval(arg: &str) -> Option<f64> {
     test,
     all(
         target_family = "wasm",
-        target_os = "unknown",
-        not(feature = "wasm_js")
+        not(all(target_os = "unknown", feature = "wasm_js"))
     )
 ))]
 fn effective_sleep_duration(requested: Duration, remaining: Duration) -> Duration {
