@@ -1,5 +1,9 @@
 # Bashkit Knowledge Update Log
 
+## 2026-12-10
+
+* **p521 0.14.1 for RUSTSEC-2026-0662**: the advisory, published 2026-12-09, turned the required `Audit` job red on main and every open pull request. `ecdsa` 0.17.0 truncated a 66-byte P-521 prehash to its rightmost bits instead of its leftmost 521, which can expose the signing key; `ecdsa` 0.17.1 fixes the conversion and `p521` 0.14.1 requires it, along with `elliptic-curve` 0.14.3. Only the root `Cargo.lock` has them, through `russh`/`ssh-key` under the `ssh` feature. `ecdsa` and `p521` are inside the 3-day publish-age window, so the update used the single-update override `.cargo/config.toml` documents. All three had only exemptions, so each gets a delta audit from its exempted version; the reviews found no `unsafe`, build script or dependency added. See [Dependency Policy](operations/dependencies.md).
+
 ## 2026-12-09
 
 * **Expansion**: [MCP Filesystem](integrations/mcp-filesystem.md) host surfaces: `before_mcp_call`/`after_mcp_call` hooks, `BashTool` prompt line from configuration with a shared catalog, CLI flags (`--mcp`, `--mcp-mount`, `--mcp-bearer-env`), Python `mcp=` and Node `mcp` options (Node request callbacks refuse `executeSync()`, like `FileSystem.lazy()`).

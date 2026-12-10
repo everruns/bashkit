@@ -204,11 +204,23 @@ criteria = "safe-to-deploy"
 delta = "0.0.6 -> 0.0.13"
 notes = "Reviewed delta: crate metadata only; generated code behavior is unchanged."
 
+[[audits.ecdsa]]
+who = "andreatp"
+criteria = "safe-to-deploy"
+delta = "0.17.0 -> 0.17.1"
+notes = "Reviewed the complete published delta (the RUSTSEC-2026-0662 fix). `sign_prehashed`, `verify_prehashed` and public key recovery now convert the prehash with FIPS 186-5 `bits2int` (`bits2scalar`): a digest longer than the order keeps its leftmost `NUM_BITS` bits, then reduces mod n. The old byte truncation used the rightmost bits of a 66-byte P-521 prehash; byte-aligned curves give the same result as before, and new unit tests cover both. Hex signature parsing uses `split_at_checked`, so a split inside a UTF-8 character returns an error instead of panicking. The `dev` feature enables `der`, the `elliptic-curve` floor moves to 0.14.2, MSRV 1.85 -> 1.87. No `unsafe`, no build script, no new dependencies, no filesystem, network, process or environment access. Source safety review of the delta, not a cryptographic proof."
+
 [[audits.either]]
 who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"
 delta = "1.17.0 -> 1.18.0"
 notes = "Reviewed new Extend and FromIterator partitioning using safe iterators into caller collections. No unsafe or ambient capability changes."
+
+[[audits.elliptic-curve]]
+who = "andreatp"
+criteria = "safe-to-deploy"
+delta = "0.14.1 -> 0.14.3"
+notes = "Reviewed the complete published delta across 0.14.2 and 0.14.3. `SecretKey::from_slice` pads a short slice at the most-significant end for the curve's `FIELD_ENDIANNESS`; big-endian curves (all those in this tree) behave as before, little-endian ones were padded at the wrong end. The rest is the `crypto-bigint` floor 0.7.5 -> 0.7.8 (already satisfied by the lockfile), MSRV 1.85 -> 1.87, doc markup and tests. `unsafe` usage is unchanged, no build script, no new dependencies, no filesystem, network, process or environment access. Source safety review of the delta, not a cryptographic proof."
 
 [[audits.fancy-regex]]
 who = "Mykhailo Chalyi <mykhailo.chalyi-contractor@procore.com>"
@@ -678,6 +690,12 @@ who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"
 delta = "4.3.0 -> 4.4.0"
 notes = "Reviewed removal of compiler-probing build script, stabilized const mutable references with same bounded style bit positions. No new unsafe or I/O."
+
+[[audits.p521]]
+who = "andreatp"
+criteria = "safe-to-deploy"
+delta = "0.14.0 -> 0.14.1"
+notes = "Reviewed the complete published delta for RUSTSEC-2026-0662. The crate itself only swaps a manual byte swap for `slice::swap`, fixes a doc exponent, moves imports its macros need into an `#[allow(unused_imports)]` block, and drops two leading zero bytes from three ECDSA test vectors so they are 64-byte SHA-512 digests. The fix is in its dependency floors: `ecdsa` 0.17.1 (correct prehash conversion) and `elliptic-curve` 0.14.3. MSRV 1.85 -> 1.87; benches gain `required-features`. No `unsafe`, no build script, no new dependencies, no filesystem, network, process or environment access. Source safety review of the delta, not a cryptographic proof."
 
 [[audits.pageant]]
 who = "Mykhailo Chalyi <mike@chaliy.name>"
