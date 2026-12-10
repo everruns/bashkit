@@ -9,11 +9,15 @@ import java.util.Map;
 /** Encodes a {@link Policy} for {@code bashkit_init}, see {@code policy.rs}. */
 final class GuestConfig {
 
-    private static final int FORMAT = 1;
+    private static final int FORMAT = 2;
 
     private GuestConfig() {}
 
-    static byte[] encode(Policy policy, Map<String, String> secrets, List<Hooks.Point> hookPoints) {
+    static byte[] encode(
+            Policy policy,
+            Map<String, String> secrets,
+            List<Hooks.Point> hookPoints,
+            boolean callerRoot) {
         var w = new Wire.Writer().u8(FORMAT).name(policy.profile());
         w.str(policy.username()).optStr(policy.cwd()).optStr(policy.hostname());
         w.u32(policy.env().size());
@@ -23,6 +27,7 @@ final class GuestConfig {
         var limits = policy.limits().values();
         w.u32(limits.size());
         limits.forEach((k, v) -> w.str(k).u64(v));
+        w.bool(callerRoot);
         w.u32(policy.http().size());
         for (HttpAccess h : policy.http()) {
             w.str(h.url()).name(h.access()).bool(h.privateIps());

@@ -147,8 +147,10 @@ CompletableFuture.runAsync(() -> {
   binding doesn't include.
 - WASI has no permission bits, so `chmod` modes are kept by the shell (and in snapshots), not
   in the filesystem. Files created from Java show as `0644`, directories as `0755`.
-- As with any filesystem given to Bashkit's `fs()`, `root()` owns its quotas: a profile's
-  filesystem limits (total bytes, file size and count, path depth) don't apply to it.
+- The profile's filesystem limits (total bytes, file size and count, path depth and length)
+  apply to the default root. A root passed to `fileSystem(path)` gets only the ones set in
+  `Limits`, as with any filesystem given to Bashkit's `fs()`. Files Java writes count from the
+  next `exec`.
 - Symlinks are stored relative to the link, so `readlink` prints a relative target.
 - As in Bashkit's in-memory filesystem, a `mkfifo` pipe is a file typed as a FIFO: writes
   replace its content and reads do not block. Java sees an empty file.
