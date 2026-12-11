@@ -42,6 +42,19 @@ bits or owners: modes and FIFOs are kept in the guest and travel with
 snapshots, and every file belongs to the sandbox user. Bounded reads charge the
 embedded runtimes' memory budget before allocating, like the other backends.
 
+**The root enforces `FsLimits`.** `ZeroRoot` checks every mutation with
+Bashkit's `FsLimits` helpers and `InMemoryFs`'s error messages: the profile's
+limits on the default root, only the explicitly set ones on a caller-supplied
+root (none set means no checks, as for any `fs()`). A full count of `/` costs a
+host call per entry, so usage is walked once per exec, on first need, and kept
+current by each change; Java can only change the files between execs, and its
+writes count from the next one. Directory renames validate every moved path,
+and a snapshot is checked whole before restore deletes anything (TM-DOS-160).
+As in `InMemoryFs`, every path is validated, reads and sources included, and
+one async lock spans each mutation's check and usage update, so concurrent jobs
+cannot pass the same check. Symlinks are checked at the relative target WASI
+stores, and writes through a symlink count the target file.
+
 **HTTP is transport-only.** `http_client` builds on wasm without reqwest (see
 [HTTP Transport](../security/http-transport.md)). The grants become Bashkit's
 own allowlist, which runs before and after Java `beforeHttp` hooks; it has no
@@ -49,7 +62,9 @@ wildcards, so a `*` or `*.domain` grant makes it allow all, and it blocks
 private IPs unless a grant allows them. The guest's `HttpTransport` then checks
 the full grant (method, wildcard host, private IPs) on the final URL of every
 hop and sends the request through Java. A denial is
-`HttpTransportError::Denied`, so curl exits 7 with `access denied`.
+`HttpTransportError::Denied`, so curl exits 7 with `access denied`. A grant's
+credential is Bashkit's `credential(url, ...)`, so it matches by URL alone: any
+method, whichever grant allows the request.
 
 **The JDK transport repeats the private-IP check.** It ignores JVM proxy
 settings, resolves the host, and refuses any address in `is_private_ip`'s

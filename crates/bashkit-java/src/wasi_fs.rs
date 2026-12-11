@@ -7,9 +7,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use bashkit::{
-    DirEntry, DirListing, FileSystem, FileSystemExt, FileType, FsBackend, FsLimits, FsUsage,
-    Metadata, PosixFs, ReadCharge, Result, SearchCapable, VfsEntry, VfsEntryKind, VfsSnapshot,
-    WalkOptions, async_trait, normalize_path,
+    DirEntry, DirListing, FileSystem, FileSystemExt, FileType, FsBackend, FsLimitExceeded,
+    FsLimits, FsUsage, Metadata, PosixFs, ReadCharge, Result, SearchCapable, VfsEntry,
+    VfsEntryKind, VfsSnapshot, WalkOptions, async_trait, normalize_path,
 };
 
 unsafe extern "C" {
@@ -19,9 +19,7 @@ unsafe extern "C" {
 
 // `std::os::wasi::fs::symlink_path` is unstable, so go through wasi-libc.
 fn symlink(target: &Path, link: &Path) -> std::io::Result<()> {
-    // WASI stores only relative targets, resolved from the link's directory.
-    let dir = normalize_path(link.parent().unwrap_or(Path::new("/")));
-    let target = relative(&normalize_path(&dir.join(target)), &dir);
+    let target = stored_target(target, link);
     let cstr = |p: &Path| {
         std::ffi::CString::new(p.as_os_str().as_encoded_bytes())
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))
@@ -32,6 +30,12 @@ fn symlink(target: &Path, link: &Path) -> std::io::Result<()> {
     } else {
         Err(std::io::Error::last_os_error())
     }
+}
+
+/// The target WASI stores for a link: only relative targets, resolved from the link's directory.
+fn stored_target(target: &Path, link: &Path) -> PathBuf {
+    let dir = normalize_path(link.parent().unwrap_or(Path::new("/")));
+    relative(&normalize_path(&dir.join(target)), &dir)
 }
 
 /// `path` as seen from the directory `base`, both absolute and normalized.
@@ -361,28 +365,219 @@ impl FsBackend for WasiFs {
     }
 }
 
-/// Root filesystem: POSIX checks from `PosixFs`, plus snapshot support.
-pub struct ZeroRoot(PosixFs<WasiFs>);
+/// Bytes, files and directories at `path`, itself included; anything but a directory is a file.
+fn tree_usage(path: &Path) -> std::io::Result<FsUsage> {
+    let meta = std::fs::symlink_metadata(path)?;
+    let mut usage = FsUsage::default();
+    if meta.is_dir() {
+        usage.dir_count = 1;
+        for entry in std::fs::read_dir(path)? {
+            let sub = tree_usage(&entry?.path())?;
+            usage.total_bytes += sub.total_bytes;
+            usage.file_count += sub.file_count;
+            usage.dir_count += sub.dir_count;
+        }
+    } else {
+        usage.file_count = 1;
+        usage.total_bytes = meta.len();
+    }
+    Ok(usage)
+}
+
+/// `path` and, for a directory, everything under it.
+fn subtree(path: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    out.push(path.to_path_buf());
+    if std::fs::symlink_metadata(path)?.is_dir() {
+        for entry in std::fs::read_dir(path)? {
+            subtree(&entry?.path(), out)?;
+        }
+    }
+    Ok(())
+}
+
+/// The size of the file at `path`, or `None` when there is none.
+fn file_size(path: &Path) -> Option<u64> {
+    std::fs::symlink_metadata(path)
+        .ok()
+        .filter(|m| !m.is_dir())
+        .map(|m| m.len())
+}
+
+/// Like `file_size`, but through symlinks, as writes and appends follow them.
+fn written_size(path: &Path) -> Option<u64> {
+    std::fs::metadata(path)
+        .ok()
+        .filter(|m| !m.is_dir())
+        .map(|m| m.len())
+}
+
+// The same errors as Bashkit's in-memory fs.
+fn exceeded(e: FsLimitExceeded) -> bashkit::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidInput, e.to_string()).into()
+}
+
+/// Root filesystem: POSIX checks from `PosixFs`, `FsLimits`, and snapshot support.
+pub struct ZeroRoot {
+    fs: PosixFs<WasiFs>,
+    // THREAT[TM-DOS-160]: `None` only for a caller's root with no limits set.
+    limits: Option<FsLimits>,
+    // Walked again after `resync`, since Java may change the files between execs.
+    usage: Mutex<Option<FsUsage>>,
+    // Held from check to usage update, so concurrent jobs cannot pass the same check
+    // (`InMemoryFs` holds its entries lock the same way).
+    mutating: tokio::sync::Mutex<()>,
+}
 
 impl ZeroRoot {
-    pub fn new() -> Arc<Self> {
-        Arc::new(Self(PosixFs::new(WasiFs::default())))
+    pub fn new(limits: Option<FsLimits>) -> Arc<Self> {
+        Arc::new(Self {
+            fs: PosixFs::new(WasiFs::default()),
+            limits,
+            usage: Mutex::new(None),
+            mutating: tokio::sync::Mutex::new(()),
+        })
+    }
+
+    pub fn resync(&self) {
+        *self.usage.lock().unwrap() = None;
+    }
+
+    fn current(&self) -> Result<FsUsage> {
+        let mut usage = self.usage.lock().unwrap();
+        if usage.is_none() {
+            let mut root = tree_usage(Path::new("/"))?;
+            root.dir_count = root.dir_count.saturating_sub(1);
+            *usage = Some(root);
+        }
+        Ok(usage.clone().unwrap())
+    }
+
+    /// Whether checks need the usage, which costs a walk of `/`.
+    fn counted(limits: &FsLimits) -> bool {
+        limits.max_total_bytes != u64::MAX
+            || limits.max_file_count != u64::MAX
+            || limits.max_dir_count != u64::MAX
+    }
+
+    /// `InMemoryFs` checks every path it is given, reads included.
+    fn validate(&self, path: &Path) -> Result<()> {
+        match &self.limits {
+            Some(limits) => limits.validate_path(path).map_err(exceeded),
+            None => Ok(()),
+        }
+    }
+
+    fn update(&self, f: impl FnOnce(&mut FsUsage)) {
+        if let Some(usage) = self.usage.lock().unwrap().as_mut() {
+            f(usage);
+        }
+    }
+
+    fn remove_usage(&self, gone: &FsUsage) {
+        self.update(|u| {
+            u.total_bytes = u.total_bytes.saturating_sub(gone.total_bytes);
+            u.file_count = u.file_count.saturating_sub(gone.file_count);
+            u.dir_count = u.dir_count.saturating_sub(gone.dir_count);
+        });
+    }
+
+    /// Checks one file at `path` going from `old` bytes (`None`: no file) to `new`.
+    fn check_file(&self, path: &Path, old: Option<u64>, new: u64) -> Result<()> {
+        let Some(limits) = &self.limits else {
+            return Ok(());
+        };
+        limits.validate_path(path).map_err(exceeded)?;
+        limits.check_file_size(new).map_err(exceeded)?;
+        if !Self::counted(limits) {
+            return Ok(());
+        }
+        let usage = self.current()?;
+        if old.is_none() {
+            limits
+                .check_file_count(usage.file_count)
+                .map_err(exceeded)?;
+        }
+        let total = usage
+            .total_bytes
+            .saturating_sub(old.unwrap_or(0))
+            .saturating_add(new);
+        if total > limits.max_total_bytes {
+            return Err(std::io::Error::other(format!(
+                "filesystem full: {} bytes would exceed {} byte limit",
+                total, limits.max_total_bytes
+            ))
+            .into());
+        }
+        Ok(())
+    }
+
+    fn added_file(&self, old: Option<u64>, new: u64) {
+        self.update(|u| {
+            u.total_bytes = u.total_bytes.saturating_sub(old.unwrap_or(0)) + new;
+            u.file_count += u64::from(old.is_none());
+        });
+    }
+
+    /// Usage under `path` if checks track it, before it goes away.
+    fn usage_at(&self, path: &Path) -> Option<FsUsage> {
+        let tracked = self.usage.lock().unwrap().is_some();
+        tracked.then(|| tree_usage(path).ok()).flatten()
+    }
+
+    /// The whole snapshot against the limits, as `InMemoryFs::restore` checks it.
+    fn check_snapshot(&self, snapshot: &VfsSnapshot) -> Result<()> {
+        let Some(limits) = &self.limits else {
+            return Ok(());
+        };
+        let (mut total_bytes, mut file_count, mut dir_count) = (0u64, 0u64, 0u64);
+        for entry in snapshot.entries() {
+            limits.validate_path(&entry.path).map_err(exceeded)?;
+            match &entry.kind {
+                VfsEntryKind::File { content } => {
+                    limits
+                        .check_file_size(content.len() as u64)
+                        .map_err(exceeded)?;
+                    total_bytes = total_bytes.saturating_add(content.len() as u64);
+                }
+                VfsEntryKind::Directory => dir_count += 1,
+                VfsEntryKind::Symlink { target } => {
+                    limits.validate_path(target).map_err(exceeded)?;
+                    total_bytes = total_bytes.saturating_add(target.as_os_str().len() as u64);
+                }
+                VfsEntryKind::Fifo => {}
+            }
+            file_count += u64::from(!matches!(entry.kind, VfsEntryKind::Directory));
+        }
+        if total_bytes > limits.max_total_bytes {
+            return Err(std::io::Error::other("snapshot total bytes exceed limit").into());
+        }
+        if dir_count > limits.max_dir_count {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "snapshot directory count exceeds limit",
+            )
+            .into());
+        }
+        limits
+            .check_final_file_count(file_count)
+            .map_err(exceeded)?;
+        Ok(())
     }
 }
 
 #[async_trait]
 impl FileSystemExt for ZeroRoot {
     fn usage(&self) -> FsUsage {
-        self.0.usage()
+        self.current().unwrap_or_default()
     }
 
     fn limits(&self) -> FsLimits {
-        self.0.limits()
+        self.limits.clone().unwrap_or_else(FsLimits::unlimited)
     }
 
     fn vfs_snapshot(&self) -> Option<VfsSnapshot> {
         let mut entries = Vec::new();
-        self.0
+        self.fs
             .backend()
             .walk_into(Path::new("/"), &mut entries)
             .ok()?;
@@ -390,11 +585,19 @@ impl FileSystemExt for ZeroRoot {
     }
 
     fn vfs_restore(&self, snapshot: &VfsSnapshot) -> Result<()> {
-        Ok(self.0.backend().restore(snapshot)?)
+        self.check_snapshot(snapshot)?;
+        let restored = self.fs.backend().restore(snapshot);
+        self.resync();
+        Ok(restored?)
     }
 
     async fn mkfifo(&self, path: &Path, mode: u32) -> Result<()> {
-        Ok(self.0.backend().mkfifo(&normalize_path(path), mode)?)
+        let path = normalize_path(path);
+        let _guard = self.mutating.lock().await;
+        self.check_file(&path, None, 0)?;
+        self.fs.backend().mkfifo(&path, mode)?;
+        self.added_file(None, 0);
+        Ok(())
     }
 
     fn backend_kind(&self) -> &'static str {
@@ -405,82 +608,169 @@ impl FileSystemExt for ZeroRoot {
 #[async_trait]
 impl FileSystem for ZeroRoot {
     async fn read_file(&self, path: &Path) -> Result<Vec<u8>> {
-        self.0.read_file(path).await
+        self.validate(&normalize_path(path))?;
+        self.fs.read_file(path).await
     }
 
     async fn read_file_bounded(&self, path: &Path, charge: ReadCharge<'_>) -> Result<Vec<u8>> {
-        self.0.read_file_bounded(path, charge).await
+        self.validate(&normalize_path(path))?;
+        self.fs.read_file_bounded(path, charge).await
     }
 
     async fn write_file(&self, path: &Path, content: &[u8]) -> Result<()> {
-        self.0.write_file(path, content).await
+        let path = normalize_path(path);
+        let _guard = self.mutating.lock().await;
+        let (old, new) = (written_size(&path), content.len() as u64);
+        self.check_file(&path, old, new)?;
+        self.fs.write_file(&path, content).await?;
+        self.added_file(old, new);
+        Ok(())
     }
 
     async fn append_file(&self, path: &Path, content: &[u8]) -> Result<()> {
-        self.0.append_file(path, content).await
+        let path = normalize_path(path);
+        let _guard = self.mutating.lock().await;
+        let old = written_size(&path);
+        let new = old.unwrap_or(0).saturating_add(content.len() as u64);
+        self.check_file(&path, old, new)?;
+        self.fs.append_file(&path, content).await?;
+        self.added_file(old, new);
+        Ok(())
     }
 
     async fn mkdir(&self, path: &Path, recursive: bool) -> Result<()> {
-        self.0.mkdir(path, recursive).await
+        let path = normalize_path(path);
+        let _guard = self.mutating.lock().await;
+        let created = if recursive {
+            path.ancestors().take_while(|p| !p.exists()).count() as u64
+        } else {
+            u64::from(!path.exists())
+        };
+        if let Some(limits) = &self.limits {
+            limits.validate_path(&path).map_err(exceeded)?;
+            if created > 0 && Self::counted(limits) {
+                let dirs = self.current()?.dir_count;
+                limits
+                    .check_dir_count(dirs + created - 1)
+                    .map_err(exceeded)?;
+            }
+        }
+        self.fs.mkdir(&path, recursive).await?;
+        self.update(|u| u.dir_count += created);
+        Ok(())
     }
 
     async fn remove(&self, path: &Path, recursive: bool) -> Result<()> {
-        self.0.remove(path, recursive).await
+        let path = normalize_path(path);
+        self.validate(&path)?;
+        let _guard = self.mutating.lock().await;
+        let gone = self.usage_at(&path);
+        self.fs.remove(&path, recursive).await?;
+        if let Some(gone) = gone {
+            self.remove_usage(&gone);
+        }
+        Ok(())
     }
 
     async fn stat(&self, path: &Path) -> Result<Metadata> {
-        self.0.stat(path).await
+        self.validate(&normalize_path(path))?;
+        self.fs.stat(path).await
     }
 
     async fn lstat(&self, path: &Path) -> Result<Metadata> {
-        self.0.lstat(path).await
+        self.validate(&normalize_path(path))?;
+        self.fs.lstat(path).await
     }
 
     async fn read_dir(&self, path: &Path) -> Result<Vec<DirEntry>> {
-        self.0.read_dir(path).await
+        self.validate(&normalize_path(path))?;
+        self.fs.read_dir(path).await
     }
 
     async fn read_dir_limited(&self, path: &Path, max_entries: usize) -> Result<Vec<DirEntry>> {
-        self.0.read_dir_limited(path, max_entries).await
+        self.validate(&normalize_path(path))?;
+        self.fs.read_dir_limited(path, max_entries).await
     }
 
     async fn read_dir_bounded(&self, path: &Path, charge: ReadCharge<'_>) -> Result<Vec<DirEntry>> {
-        self.0.read_dir_bounded(path, charge).await
+        self.validate(&normalize_path(path))?;
+        self.fs.read_dir_bounded(path, charge).await
     }
 
     async fn exists(&self, path: &Path) -> Result<bool> {
-        self.0.exists(path).await
+        self.validate(&normalize_path(path))?;
+        self.fs.exists(path).await
     }
 
     async fn rename(&self, from: &Path, to: &Path) -> Result<()> {
-        self.0.rename(from, to).await
+        let (from, to) = (normalize_path(from), normalize_path(to));
+        self.validate(&from)?;
+        let _guard = self.mutating.lock().await;
+        if let Some(limits) = &self.limits {
+            // THREAT[TM-DOS-012/013]: a moved directory's descendants get new paths too.
+            let mut moved = Vec::new();
+            // A missing source fails in the rename itself.
+            let _ = subtree(&from, &mut moved);
+            for path in moved {
+                let suffix = path.strip_prefix(&from).unwrap_or(Path::new(""));
+                limits.validate_path(&to.join(suffix)).map_err(exceeded)?;
+            }
+        }
+        let replaced = (from != to).then(|| self.usage_at(&to)).flatten();
+        self.fs.rename(&from, &to).await?;
+        if let Some(replaced) = replaced {
+            self.remove_usage(&replaced);
+        }
+        Ok(())
     }
 
     async fn copy(&self, from: &Path, to: &Path) -> Result<()> {
-        self.0.copy(from, to).await
+        let (from, to) = (normalize_path(from), normalize_path(to));
+        self.validate(&from)?;
+        let _guard = self.mutating.lock().await;
+        let old = file_size(&to);
+        let new = file_size(&from).unwrap_or(0);
+        self.check_file(&to, old, new)?;
+        self.fs.copy(&from, &to).await?;
+        // A copied symlink's target is stored relative to its new place.
+        self.added_file(old, file_size(&to).unwrap_or(new));
+        Ok(())
     }
 
     async fn symlink(&self, target: &Path, link: &Path) -> Result<()> {
-        self.0.symlink(target, link).await
+        let link = normalize_path(link);
+        if let Some(limits) = &self.limits {
+            limits.validate_path(target).map_err(exceeded)?;
+        }
+        let _guard = self.mutating.lock().await;
+        // WASI stores the target relative to the link: check and count those bytes.
+        let stored = stored_target(target, &link).as_os_str().len() as u64;
+        self.check_file(&link, None, stored)?;
+        self.fs.symlink(target, &link).await?;
+        self.added_file(None, file_size(&link).unwrap_or(stored));
+        Ok(())
     }
 
     async fn read_link(&self, path: &Path) -> Result<PathBuf> {
-        self.0.read_link(path).await
+        self.validate(&normalize_path(path))?;
+        self.fs.read_link(path).await
     }
 
     async fn chmod(&self, path: &Path, mode: u32) -> Result<()> {
-        self.0.chmod(path, mode).await
+        self.validate(&normalize_path(path))?;
+        self.fs.chmod(path, mode).await
     }
 
     async fn set_modified_time(&self, path: &Path, time: SystemTime) -> Result<()> {
-        self.0.set_modified_time(path, time).await
+        self.validate(&normalize_path(path))?;
+        self.fs.set_modified_time(path, time).await
     }
 
     fn as_search_capable(&self) -> Option<&dyn SearchCapable> {
-        self.0.as_search_capable()
+        self.fs.as_search_capable()
     }
 
     async fn walk(&self, root: &Path, opts: WalkOptions) -> Result<Vec<DirListing>> {
-        self.0.walk(root, opts).await
+        self.fs.walk(root, opts).await
     }
 }

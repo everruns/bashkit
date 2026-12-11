@@ -57,7 +57,11 @@ public final class Bash implements AutoCloseable {
         policy = builder.policy.build();
         hooks = builder.hooks.copy();
         byte[] config =
-                GuestConfig.encode(policy, resolve(policy, builder.secrets), hooks.points());
+                GuestConfig.encode(
+                        policy,
+                        resolve(policy, builder.secrets),
+                        hooks.points(),
+                        builder.root != null);
         if (builder.root == null) {
             ownedFs =
                     ZeroFs.newFileSystem(
