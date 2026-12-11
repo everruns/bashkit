@@ -179,9 +179,10 @@ fn with_current(f: impl FnOnce(&VmMeter)) {
 /// static GLOBAL: bashkit::MeteredAllocator<mimalloc::MiMalloc> =
 ///     bashkit::MeteredAllocator::new(mimalloc::MiMalloc);
 ///
-/// #[global_allocator]
-/// static ALLOC: bashkit::MeteredAllocator<tikv_jemallocator::Jemalloc> =
-///     bashkit::MeteredAllocator::new(tikv_jemallocator::Jemalloc);
+/// // or, with jemalloc (one global allocator per binary):
+/// // #[global_allocator]
+/// // static GLOBAL: bashkit::MeteredAllocator<tikv_jemallocator::Jemalloc> =
+/// //     bashkit::MeteredAllocator::new(tikv_jemallocator::Jemalloc);
 /// ```
 ///
 /// Metering does not depend on which allocator serves a block. Outside a VM
@@ -402,15 +403,16 @@ pub(crate) fn remaining() -> usize {
 pub(crate) const UNMETERED_LIMIT: usize = 64 * 1024 * 1024;
 
 /// Install Monty's memory probe and checkpoint hook (once per process) and
-/// report whether [`MeteredAllocator`](struct@MeteredAllocator) is the global allocator. Returns an
-/// error message when Monty must fail closed.
+/// report whether the global allocator charges VM meters ([`MeteredAllocator`](struct@MeteredAllocator)
+/// around any allocator, or one calling [`charge_current`]/[`refund_current`]).
+/// Returns an error message when Monty must fail closed.
 #[cfg(feature = "python")]
 pub(crate) fn ensure_metering() -> Result<(), &'static str> {
     static STATE: OnceLock<Result<(), &'static str>> = OnceLock::new();
     *STATE.get_or_init(|| {
         if !allocator_installed() {
             return Err(
-                "python3: Monty memory limits need bashkit::MeteredAllocator as the global allocator",
+                "python3: Monty memory limits need bashkit::MeteredAllocator (around any allocator) or a vm_meter::charge_current/refund_current wrapper as the global allocator",
             );
         }
         monty_types::set_memory_probe(probe)

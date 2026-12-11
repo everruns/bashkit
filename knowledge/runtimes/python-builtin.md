@@ -162,7 +162,9 @@ static ALLOC: bashkit::MeteredAllocator = bashkit::MeteredAllocator;
 ```
 
 Without it `python3` exits 1 with `python3: Monty memory limits need
-bashkit::MeteredAllocator as the global allocator` instead of running unbounded.
+bashkit::MeteredAllocator (around any allocator) or a
+vm_meter::charge_current/refund_current wrapper as the global allocator`
+instead of running unbounded.
 
 Any allocator (decision 2026-12-11): `MeteredAllocator<A: GlobalAlloc = System>`
 forwards to the allocator it wraps, so embedders that need mimalloc or jemalloc
@@ -174,9 +176,10 @@ Monty and ZapCode:
 static GLOBAL: bashkit::MeteredAllocator<mimalloc::MiMalloc> =
     bashkit::MeteredAllocator::new(mimalloc::MiMalloc);
 
-#[global_allocator]
-static ALLOC: bashkit::MeteredAllocator<tikv_jemallocator::Jemalloc> =
-    bashkit::MeteredAllocator::new(tikv_jemallocator::Jemalloc);
+// or, with jemalloc (one global allocator per binary):
+// #[global_allocator]
+// static GLOBAL: bashkit::MeteredAllocator<tikv_jemallocator::Jemalloc> =
+//     bashkit::MeteredAllocator::new(tikv_jemallocator::Jemalloc);
 ```
 
 Accounting does not depend on which allocator served a block, and

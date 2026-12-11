@@ -218,9 +218,10 @@ To keep your own allocator, wrap it instead of `System`:
 static GLOBAL: bashkit::MeteredAllocator<mimalloc::MiMalloc> =
     bashkit::MeteredAllocator::new(mimalloc::MiMalloc);
 
-#[global_allocator]
-static ALLOC: bashkit::MeteredAllocator<tikv_jemallocator::Jemalloc> =
-    bashkit::MeteredAllocator::new(tikv_jemallocator::Jemalloc);
+// or, with jemalloc (one global allocator per binary):
+// #[global_allocator]
+// static GLOBAL: bashkit::MeteredAllocator<tikv_jemallocator::Jemalloc> =
+//     bashkit::MeteredAllocator::new(tikv_jemallocator::Jemalloc);
 ```
 
 A `GlobalAlloc` you already wrap (for metrics, say) can call
