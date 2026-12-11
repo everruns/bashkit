@@ -896,6 +896,18 @@ impl Walker {
                 crate::builtins::sysextra::runner_wrapped_command(n, a)
                     .map(|c| c.map(|c| (c, None)))
             }),
+            // Not bashkit builtins (a host may register them): options are
+            // not modelled, so any option makes the wrapped command unknown.
+            "doas" | "setsid" | "stdbuf" => {
+                if args
+                    .first()
+                    .is_some_and(|a| a.literal.as_deref().is_none_or(|t| t.starts_with('-')))
+                {
+                    vec![Wrapped::Unknown]
+                } else {
+                    prefix_command(args, 0)
+                }
+            }
             "find" => find_exec_commands(args),
             "man" => {
                 // `man NAME` runs `NAME --help` for a registered program.
@@ -905,6 +917,13 @@ impl Walker {
                             if text.starts_with('-')
                                 || (!text.is_empty()
                                     && text.bytes().all(|b| b.is_ascii_digit())) => {}
+                        // A shell builtin's page comes from `help NAME`.
+                        Some(text) if crate::builtins::BASH_BUILTIN_NAMES.contains(&text) => {
+                            return vec![Wrapped::Command {
+                                argv: vec![Arg::lit("help"), Arg::lit(text)],
+                                from_source: false,
+                            }];
+                        }
                         Some(_) => {
                             return vec![Wrapped::Command {
                                 argv: vec![
@@ -1949,6 +1968,23 @@ mod tests {
             [Some("-l".into()), Some("y".into()), None]
         );
         assert_eq!(a("man 1 ls").command_names(), ["man", "ls"]);
+        // A shell builtin's page is `help NAME`, which dispatches nothing else.
+        assert_eq!(a("man cd").command_names(), ["man"]);
+    }
+
+    #[test]
+    fn unmodelled_wrappers_report_or_go_dynamic() {
+        for (script, inner) in [
+            ("doas rm f", "rm"),
+            ("setsid rm f", "rm"),
+            ("stdbuf rm f", "rm"),
+        ] {
+            assert!(a(script).command_names().contains(&inner), "{script}");
+        }
+        assert!(a("doas eval x").has_interpreter_reentry);
+        for script in ["doas -u root rm f", "stdbuf -o0 rm f", "setsid $x rm"] {
+            assert!(a(script).has_dynamic_commands, "{script}");
+        }
     }
 
     #[test]
