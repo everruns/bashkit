@@ -164,7 +164,7 @@ turso_core = "0.8.3"
 # `std` makes `abort()` call `std::process::abort()` — the correct behaviour for a
 # std-linking build regardless, and it drops the unstable intrinsic entirely.
 # Remove when `branches` compiles on nightly without `std`.
-branches = { version = "0.4.3", default-features = false, features = ["std"] }
+branches = { version = "0.5.1", default-features = false, features = ["std"] }
 
 # Serial test execution
 serial_test = "4"
