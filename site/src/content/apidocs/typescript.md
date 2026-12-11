@@ -1004,6 +1004,40 @@ FileSystem.fromExternal(external: unknown): FileSystem
 FileSystem.fromNative(nativeFs: any, owner?: object): FileSystem
 ```
 
+### `lazy`
+
+```typescript
+FileSystem.lazy(source: LazyFileSystemSource): FileSystem
+```
+
+Create a filesystem whose layout and contents are loaded on demand.
+
+Nothing is fetched up front. A directory is listed (via `readDir`) the
+first time a script lists, stats or opens something inside it, and a
+file's content is fetched (via `readFile`) the first time it is read.
+Results are cached per handle (bounded; oldest entries are evicted), and
+concurrent first reads of one path share a single call. The filesystem
+is read-only.
+
+Callbacks run on the JS event loop, so use `execute()` (async).
+Synchronous access (`executeSync()`, `bash.readFile()`, `fs.readFile()`)
+to a path that is not cached yet fails with an error instead of
+deadlocking, as do `ctx.fs` reads in custom builtins. Helper threads
+(sqlite `-backend vfs`) only see files a script has already read. Lazy handles cannot be exported with
+`toExternal()`.
+
+```typescript
+const repo = FileSystem.lazy({
+  readDir: async (path) => (await s3.list(path)).map((o) => ({
+    name: o.name, type: o.isDir ? "dir" : "file", size: o.size,
+  })),
+  readFile: (path) => s3.getText(path),
+});
+const bash = new Bash();
+bash.mount("/repo", repo);
+await bash.execute("grep -rl TODO /repo/src");
+```
+
 ### `real`
 
 ```typescript
@@ -1402,6 +1436,18 @@ Options for creating a Bash or BashTool instance.
 
   Session-wide cap on commands across all calls (default 100,000).
 - **`maxTotalLoopIterations?`** — `number`
+- **`mcp?`** — `McpMountConfig[]`
+
+  MCP servers mounted as files, with the openai/mcpfs interface.
+
+  Each entry mounts at `path` (there is no default). Tools are executables
+  under `tools/`, resources are files under `resources/`, and `search`
+  finds both. Nothing connects until a script first touches the mount.
+  `url` servers go through the instance network: their URLs are added to
+  the allowlist when `network` is omitted, and `bearer`/`headers` become
+  credentials injected by the host, so scripts never see them. `request`
+  servers call your function with JSON-RPC `(method, params)`; they need
+  `execute()` (not `executeSync()`). Survives `reset()`.
 - **`mounts?`** — `({ path: string; root: string; writable?: boolean })[]`
 
   Real filesystem mounts. Each mount maps a host directory into the VFS.
@@ -1422,6 +1468,13 @@ Options for creating a Bash or BashTool instance.
 
   When true, bash scripts can use `python -c '...'` or `python3 script.py`
   to run Python code within the sandbox.
+- **`pythonImports?`** — `boolean`
+
+  Let `import` load local `.py` modules from the virtual filesystem
+  (CPython search order: the script's directory, or the cwd for `-c` and
+  stdin, then exported `PYTHONPATH`). Off by default; requires
+  `python: true`. Bundled modules cannot be shadowed, and per-run caps
+  bound module count, size and searches.
 - **`sqlite?`** — `boolean`
 
   Enable the embedded SQLite builtin (`sqlite`/`sqlite3`).
@@ -1616,6 +1669,89 @@ Standalone filesystem handle for direct VFS operations and native addon interop.
 - **`signal`** — `AbortSignal`
 
   Aborted when execution is cancelled, times out, or completes.
+
+## LazyDirEntry
+
+One entry returned by `LazyFileSystemSource.readDir`.
+
+### Fields
+
+- **`mode?`** — `number`
+
+  Permission bits, e.g. `0o644`.
+- **`modified?`** — `number`
+
+  Modification time in milliseconds since the Unix epoch.
+- **`name`** — `string`
+
+  Entry name: a single path component (no `/`, `\` or control characters, not `.` or `..`).
+- **`size?`** — `number`
+
+  File size in bytes, reported by `stat`/`ls -l` until the file is read.
+- **`type`** — `"file" | "dir"`
+
+## LazyFileSystemSource
+
+Host callbacks behind `FileSystem.lazy`. Paths are absolute within the
+lazy filesystem (a mount at `/repo` sees `/repo/src` as `/src`).
+Return `null`/`undefined` for a path that does not exist.
+
+### `readDir`
+
+```typescript
+readDir(path: string): MaybePromise<undefined | null | LazyDirEntry[]>
+```
+
+List one directory. Normally called once per directory (cached).
+
+### `readFile`
+
+```typescript
+readFile(path: string): MaybePromise<undefined | null | string | Uint8Array<ArrayBufferLike>>
+```
+
+Return one file's content. Normally called once per file (cached).
+
+## McpMountConfig
+
+One MCP mount for `BashOptions.mcp`.
+
+### Fields
+
+- **`path`** — `string`
+
+  Absolute mount path, e.g. `/mcp`.
+- **`servers`** — `McpServerConfig[]`
+- **`single?`** — `boolean`
+
+  Mount one server at the root instead of under its name.
+
+## McpServerConfig
+
+One MCP server in `McpMountConfig`: exactly one of `url` or `request`.
+
+### Fields
+
+- **`bearer?`** — `string`
+
+  Bearer token injected by the host for `url` servers.
+- **`headers?`** — `Record<string, string>`
+
+  Extra headers injected by the host for `url` servers.
+- **`name`** — `string`
+
+  Directory name under the mount (`/` not allowed).
+- **`request?`** — `(method: string, params: unknown) => unknown`
+
+  In-process server: called with a JSON-RPC method and params; returns
+  (or resolves to) the result. Throw an error with a numeric `code` for a
+  JSON-RPC error.
+- **`resources?`** — `string[]`
+
+  Resource URIs to expose even when `resources/list` omits them.
+- **`url?`** — `string`
+
+  Streamable HTTP endpoint.
 
 ## NetworkCredential
 
@@ -2440,6 +2576,18 @@ Options for configuring the bash tool adapter.
 
   Session-wide cap on commands across all calls (default 100,000).
 - **`maxTotalLoopIterations?`** — `number`
+- **`mcp?`** — `McpMountConfig[]`
+
+  MCP servers mounted as files, with the openai/mcpfs interface.
+
+  Each entry mounts at `path` (there is no default). Tools are executables
+  under `tools/`, resources are files under `resources/`, and `search`
+  finds both. Nothing connects until a script first touches the mount.
+  `url` servers go through the instance network: their URLs are added to
+  the allowlist when `network` is omitted, and `bearer`/`headers` become
+  credentials injected by the host, so scripts never see them. `request`
+  servers call your function with JSON-RPC `(method, params)`; they need
+  `execute()` (not `executeSync()`). Survives `reset()`.
 - **`mounts?`** — `({ path: string; root: string; writable?: boolean })[]`
 
   Real filesystem mounts. Each mount maps a host directory into the VFS.
@@ -2460,6 +2608,13 @@ Options for configuring the bash tool adapter.
 
   When true, bash scripts can use `python -c '...'` or `python3 script.py`
   to run Python code within the sandbox.
+- **`pythonImports?`** — `boolean`
+
+  Let `import` load local `.py` modules from the virtual filesystem
+  (CPython search order: the script's directory, or the cwd for `-c` and
+  stdin, then exported `PYTHONPATH`). Off by default; requires
+  `python: true`. Bundled modules cannot be shadowed, and per-run caps
+  bound module count, size and searches.
 - **`sanitizeOutput?`** — `boolean`
 
   Wrap tool output in XML boundary markers (default: false).
@@ -2680,6 +2835,18 @@ Options for configuring the bash tool adapter.
 
   Session-wide cap on commands across all calls (default 100,000).
 - **`maxTotalLoopIterations?`** — `number`
+- **`mcp?`** — `McpMountConfig[]`
+
+  MCP servers mounted as files, with the openai/mcpfs interface.
+
+  Each entry mounts at `path` (there is no default). Tools are executables
+  under `tools/`, resources are files under `resources/`, and `search`
+  finds both. Nothing connects until a script first touches the mount.
+  `url` servers go through the instance network: their URLs are added to
+  the allowlist when `network` is omitted, and `bearer`/`headers` become
+  credentials injected by the host, so scripts never see them. `request`
+  servers call your function with JSON-RPC `(method, params)`; they need
+  `execute()` (not `executeSync()`). Survives `reset()`.
 - **`mounts?`** — `({ path: string; root: string; writable?: boolean })[]`
 
   Real filesystem mounts. Each mount maps a host directory into the VFS.
@@ -2700,6 +2867,13 @@ Options for configuring the bash tool adapter.
 
   When true, bash scripts can use `python -c '...'` or `python3 script.py`
   to run Python code within the sandbox.
+- **`pythonImports?`** — `boolean`
+
+  Let `import` load local `.py` modules from the virtual filesystem
+  (CPython search order: the script's directory, or the cwd for `-c` and
+  stdin, then exported `PYTHONPATH`). Off by default; requires
+  `python: true`. Bundled modules cannot be shadowed, and per-run caps
+  bound module count, size and searches.
 - **`sanitizeOutput?`** — `boolean`
 
   Wrap tool output in XML boundary markers (default: false).
@@ -2895,6 +3069,18 @@ Options for configuring the bash tool adapter.
 
   Session-wide cap on commands across all calls (default 100,000).
 - **`maxTotalLoopIterations?`** — `number`
+- **`mcp?`** — `McpMountConfig[]`
+
+  MCP servers mounted as files, with the openai/mcpfs interface.
+
+  Each entry mounts at `path` (there is no default). Tools are executables
+  under `tools/`, resources are files under `resources/`, and `search`
+  finds both. Nothing connects until a script first touches the mount.
+  `url` servers go through the instance network: their URLs are added to
+  the allowlist when `network` is omitted, and `bearer`/`headers` become
+  credentials injected by the host, so scripts never see them. `request`
+  servers call your function with JSON-RPC `(method, params)`; they need
+  `execute()` (not `executeSync()`). Survives `reset()`.
 - **`mounts?`** — `({ path: string; root: string; writable?: boolean })[]`
 
   Real filesystem mounts. Each mount maps a host directory into the VFS.
@@ -2915,6 +3101,13 @@ Options for configuring the bash tool adapter.
 
   When true, bash scripts can use `python -c '...'` or `python3 script.py`
   to run Python code within the sandbox.
+- **`pythonImports?`** — `boolean`
+
+  Let `import` load local `.py` modules from the virtual filesystem
+  (CPython search order: the script's directory, or the cwd for `-c` and
+  stdin, then exported `PYTHONPATH`). Off by default; requires
+  `python: true`. Bundled modules cannot be shadowed, and per-run caps
+  bound module count, size and searches.
 - **`sqlite?`** — `boolean`
 
   Enable the embedded SQLite builtin (`sqlite`/`sqlite3`).
