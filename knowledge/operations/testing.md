@@ -196,6 +196,9 @@ device`). Bashkit consolidates those into one binary:
     `#[global_allocator]` to assert a memory bound (TM-DOS-117); the
     allocator is process-wide, so unrelated tests sharing the binary
     would land in the measurement.
+  - `supplied_timer_tests.rs`, sets the process-wide timer
+    (`bashkit::time::set_timer`), which every other test in the binary
+    would then wait on.
 
 When adding a new test file, default to placing it under
 `tests/integration/` and adding a `pub mod foo;` line to

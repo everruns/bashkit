@@ -99,9 +99,12 @@ including a ready result. A script therefore cannot extend a shorter
 execution timeout by requesting a longer sleep, despite the single blocking
 poll. The terminal's timeout leaves input waits out of the budget by
 measuring it, not by re-arming the timeout: re-arming could poll a finished
-future again. WASI uses these timers too, sleeping the thread instead of
-spinning; see
+future again. WASI uses these timers too when it has no timer, sleeping the
+thread instead of spinning; see
 [Browser Package](browser-package.md#non-js-wasm-wasi-targets-wasm32-wasip1-wasm32-wasip2).
+An embedder whose host does have a timer supplies it with
+`bashkit::time::set_timer`, on this target as on any other, and then nothing
+blocks or spins.
 
 The same "no other thread" fact decides who drives a parked host-call
 execution. `host_call::spawn_execution` hands the execution future to a task
@@ -144,8 +147,9 @@ The timers are the one behavior whose code path only compiles for this
 target and WASI, so tier 1 cannot reach them. Native unit tests in
 `time_compat/no_timer.rs` cover them: a sleep stops at the nearest of nested
 deadlines, the command after it does not run, and a terminal input wait is
-left out of the budget. The wiring is compile-checked by the component
-build. An end-to-end
+left out of the budget. A supplied timer works the same on every target, so
+`tests/supplied_timer_tests.rs` covers it natively, under an executor that is
+not tokio. The wiring is compile-checked by the component build. An end-to-end
 "`sleep` longer than the timeout returns at the deadline" case would need
 `examples/hyperlight/host` to accept a configurable timeout — worth adding when
 that host grows a limits argument, since the default 30 s deadline makes the

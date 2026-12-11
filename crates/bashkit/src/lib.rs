@@ -487,8 +487,16 @@ mod zapcode_guard;
 /// embedder-supplied host clock. Code that layers on bashkit (tool registries,
 /// custom builtins) should read time and race deadlines through these so it
 /// agrees with the interpreter's own deadlines on every target.
+///
+/// An embedder that drives bashkit with an executor of its own supplies that
+/// executor's timer with [`set_timer`](time::set_timer). Without one, WASI uses
+/// tokio's timer inside a tokio runtime, and outside one, as on non-JS wasm, a
+/// sleep blocks the thread.
 pub mod time {
-    pub use crate::time_compat::{Instant, SystemTime, TimeoutElapsed, UNIX_EPOCH, sleep, timeout};
+    pub use crate::time_compat::{
+        Instant, SystemTime, TimeoutElapsed, Timer, TimerAlreadySet, UNIX_EPOCH, set_timer, sleep,
+        timeout,
+    };
 }
 mod time_compat;
 /// Tool contract for LLM integration.

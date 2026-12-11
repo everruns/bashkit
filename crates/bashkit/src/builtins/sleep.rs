@@ -60,8 +60,9 @@ impl Builtin for Sleep {
         let seconds = seconds.min(MAX_SLEEP_SECONDS);
 
         if seconds > 0.0 {
-            // THREAT[TM-DOS-057]: where the sleep blocks the thread (wasm with
-            // no JS host), it stops at the nearest timeout; see `time_compat`.
+            // THREAT[TM-DOS-057]: where there is no timer and the sleep
+            // blocks the thread, it stops at the nearest timeout; see
+            // `time_compat`.
             crate::time_compat::sleep(Duration::from_secs_f64(seconds)).await;
         }
 

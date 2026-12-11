@@ -1,5 +1,6 @@
-//! Timers for the wasm targets without a JS host, which have none: the non-JS
-//! embedders and WASI. A sleep blocks the thread, and a timeout checks its
+//! What bashkit does with no timer: on the wasm targets without a JS host,
+//! when the embedder supplied none (`set_timer`) and, on WASI, no tokio
+//! runtime is running. A sleep blocks the thread, and a timeout checks its
 //! budget each time it polls the future.
 
 use std::future::Future;
@@ -16,11 +17,10 @@ thread_local! {
 
 /// Sleep without a timer, by blocking the thread.
 ///
-/// The wasm targets without a JS host have no timer to wake a pending future,
-/// and the single-poll driver of the non-JS embedders (`now_or_never`) never
-/// comes back to one. So those embedders spin on the host clock. WASI sleeps
-/// the thread: its embedders often drive bashkit with no tokio runtime, where
-/// `tokio::time::sleep` panics ("there is no reactor running").
+/// With no timer, nothing wakes a pending future, and the single-poll driver
+/// of the non-JS embedders (`now_or_never`) never comes back to one. So those
+/// embedders spin on the host clock. WASI sleeps the thread: outside a tokio
+/// runtime, `tokio::time::sleep` panics ("there is no reactor running").
 ///
 /// THREAT[TM-DOS-057]: nothing interrupts a blocked thread, so the sleep stops
 /// at the nearest active deadline: the execution timeout, or a `timeout`
@@ -79,9 +79,8 @@ fn from_now(duration: Duration) -> Instant {
 /// [`timeout`](super::timeout) with no timer: the budget is the wall-clock
 /// time since the first poll. See [`budget_timeout`].
 ///
-/// Used by every wasm target without a JS host: the non-JS embedders, which
-/// have no timer at all, and WASI, whose embedders often drive bashkit with
-/// no tokio runtime, where `tokio::time::timeout` panics.
+/// Used where there is no timer: on the non-JS embedders, and on WASI outside
+/// a tokio runtime, unless the embedder supplied a timer.
 pub(super) async fn deadline_timeout<F: Future>(
     duration: Duration,
     future: F,
@@ -100,7 +99,9 @@ pub(super) async fn deadline_timeout<F: Future>(
 /// The budget is checked only when the future is polled. A future that returns
 /// `Pending` and is never woken (a custom builtin or filesystem waiting on
 /// something that never comes) is not polled again, so it does not time out.
-/// Such futures must wake their task; nothing else can, without a timer.
+/// Such futures must wake their task; nothing else can, without a timer. An
+/// embedder that has one supplies it (`set_timer`), and the timeout then
+/// fires on it.
 pub(super) async fn budget_timeout<F: Future>(
     duration: Duration,
     spent: impl Fn() -> Duration,
