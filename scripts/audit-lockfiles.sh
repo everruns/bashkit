@@ -83,9 +83,11 @@ IGNORED_NPM_ADVISORIES=(
 # memoryview. Published 2026-12-10; every advisory's last affected version is
 # 3.13.0, orjson's newest release, so there is nothing to upgrade to. orjson is
 # resolved only by examples/docs-grep-agent/uv.lock, through langgraph-sdk
-# (required) and langsmith; no published bashkit package depends on it and the
-# example never feeds it tenant input. Drop once orjson ships a release above
-# 3.13.0 that patches them.
+# (required) and langsmith; no published bashkit package depends on it, so it
+# is reachable only when someone runs that example locally. The list applies to
+# every discovered uv.lock: if another lockfile ever resolves orjson, revisit
+# these entries rather than inherit them. Drop once orjson ships a release
+# above 3.13.0 that patches them.
 IGNORED_PYPI_ADVISORIES=(
     PYSEC-2026-4403
     PYSEC-2026-4404
