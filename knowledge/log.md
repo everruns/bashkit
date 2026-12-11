@@ -1,5 +1,9 @@
 # Bashkit Knowledge Update Log
 
+## 2026-12-11
+
+* **orjson PYSEC-2026-4403..4406 suppressed for the docs-grep-agent example**: four orjson advisories published 2026-12-10 (key substitution and use-after-free in `loads()`, two heap overflows in `dumps()`) turned `Audit` red on main. All list 3.13.0, orjson's newest release, as last affected, and orjson is resolved only by `examples/docs-grep-agent/uv.lock` through `langgraph-sdk` and `langsmith`, so they join `IGNORED_PYPI_ADVISORIES` with a removal condition, like picomatch. See [Threat Model](security/threat-model.md).
+
 ## 2026-12-10
 
 * **Java binding enforces filesystem limits (TM-DOS-160)**: the guest's `ZeroRoot` checked nothing, so a script could fill the default in-memory root until the JVM ran out of heap. It now applies `FsLimits` to every mutation with Bashkit's own checks and `InMemoryFs`'s messages, and `Limits` gains the seven filesystem fields. The default root gets the profile's limits; a caller-supplied root gets only the ones set explicitly, keeping the rule that a custom `fs()` owns its quota (the config format moves to 2 to carry which root it is). Usage is walked once per exec on first need, since each WASI call is a host call, and kept current by each change. Directory renames validate every moved path, as `InMemoryFs` does, and restore checks the whole snapshot first. See [Java Package](runtimes/java-package.md).
