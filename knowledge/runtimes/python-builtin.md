@@ -162,7 +162,40 @@ static ALLOC: bashkit::MeteredAllocator = bashkit::MeteredAllocator;
 ```
 
 Without it `python3` exits 1 with `python3: Monty memory limits need
-bashkit::MeteredAllocator as the global allocator` instead of running unbounded.
+bashkit::MeteredAllocator (around any allocator) or a
+vm_meter::charge_current/refund_current wrapper as the global allocator`
+instead of running unbounded.
+
+Any allocator (decision 2026-12-11): `MeteredAllocator<A: GlobalAlloc = System>`
+forwards to the allocator it wraps, so embedders that need mimalloc or jemalloc
+(fragmentation, tail latency, returning memory to the OS) keep it and still get
+Monty and ZapCode:
+
+```rust
+#[global_allocator]
+static GLOBAL: bashkit::MeteredAllocator<mimalloc::MiMalloc> =
+    bashkit::MeteredAllocator::new(mimalloc::MiMalloc);
+
+// or, with jemalloc (one global allocator per binary):
+// #[global_allocator]
+// static GLOBAL: bashkit::MeteredAllocator<tikv_jemallocator::Jemalloc> =
+//     bashkit::MeteredAllocator::new(tikv_jemallocator::Jemalloc);
+```
+
+Accounting does not depend on which allocator served a block, and
+`allocator_installed()` probes behaviour (was an allocation inside a window
+charged?), not the type. The 0.23 spelling `static A: MeteredAllocator =
+MeteredAllocator;` still compiles: the struct is braced, so a same-named
+`const MeteredAllocator` (the `System` form, also `MeteredAllocator::SYSTEM`)
+fills the value namespace the old unit struct used. Embedders that already
+wrap their allocator (metrics, tracking) call the public
+`bashkit::vm_meter::charge_current(bytes)` after each successful
+`alloc`/`alloc_zeroed`/growing `realloc` and `refund_current(bytes)` on each
+`dealloc`/shrinking `realloc`. Both never allocate and cost one thread-local
+load outside a window. Tests: `custom_allocator_tests.rs` (a non-`System`
+inner allocator) and `manual_meter_hook_tests.rs` (a hand-written wrapper) run
+Monty and ZapCode memory-limit and tenant-isolation checks under their own
+global allocator.
 
 Host policy: each run uses `OsPolicy` with a fixed virtual clock
 (2024-01-01T00:00:00Z, the same instant bashkit's `date` uses),

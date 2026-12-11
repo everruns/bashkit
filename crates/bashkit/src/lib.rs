@@ -477,8 +477,12 @@ pub mod terminal;
 /// invariants enforced (TM-INF-013, TM-INF-016, TM-INF-022).
 #[doc(hidden)]
 pub mod testing;
+/// Per-VM memory metering for embedded Monty (`python3`) and ZapCode (`ts`).
+///
+/// Use [`MeteredAllocator`](struct@MeteredAllocator) as the global allocator, or call
+/// [`vm_meter::charge_current`]/[`vm_meter::refund_current`] from your own.
 #[cfg(any(feature = "python", feature = "typescript"))]
-mod vm_meter;
+pub mod vm_meter;
 #[cfg(feature = "typescript")]
 mod zapcode_guard;
 /// Clock and timer that match the interpreter's target.

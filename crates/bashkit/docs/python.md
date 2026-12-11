@@ -210,6 +210,24 @@ budget, and hitting the cap raises `MemoryError` in that run only. This needs
 the Python, Node and C bindings already install it. It wraps the system
 allocator and only does work while a Monty run is executing on the thread.
 
+To keep your own allocator, wrap it instead of `System`:
+
+```rust,ignore
+// Keep mimalloc (or jemalloc) and still meter Monty/ZapCode runs:
+#[global_allocator]
+static GLOBAL: bashkit::MeteredAllocator<mimalloc::MiMalloc> =
+    bashkit::MeteredAllocator::new(mimalloc::MiMalloc);
+
+// or, with jemalloc (one global allocator per binary):
+// #[global_allocator]
+// static GLOBAL: bashkit::MeteredAllocator<tikv_jemallocator::Jemalloc> =
+//     bashkit::MeteredAllocator::new(tikv_jemallocator::Jemalloc);
+```
+
+A `GlobalAlloc` you already wrap (for metrics, say) can call
+`bashkit::vm_meter::charge_current(bytes)` on allocation and growth and
+`bashkit::vm_meter::refund_current(bytes)` on free and shrink instead.
+
 ## Local Module Imports (opt-in)
 
 By default `import` only reaches Monty's bundled modules. Hosts that run
