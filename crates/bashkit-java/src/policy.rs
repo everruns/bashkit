@@ -4,14 +4,14 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use bashkit::{
-    Credential, ExecutionLimits, ExecutionProfile, ExecutionProfileName, HttpLimits, MemoryLimits,
-    NetworkAllowlist, PythonLimits, SessionLimits, TypeScriptLimits,
+    Credential, ExecutionLimits, ExecutionProfile, ExecutionProfileName, FsLimits, HttpLimits,
+    MemoryLimits, NetworkAllowlist, PythonLimits, SessionLimits, TypeScriptLimits,
 };
 use url::{Host, Url};
 
 use crate::wire::Reader;
 
-const FORMAT: u8 = 1;
+const FORMAT: u8 = 2;
 
 pub struct Config {
     pub profile: ExecutionProfileName,
@@ -21,6 +21,8 @@ pub struct Config {
     pub env: Vec<(String, String)>,
     pub commands: Commands,
     pub limits: Vec<(String, u64)>,
+    /// `/` is the caller's filesystem, not the default one.
+    pub caller_root: bool,
     pub http: Vec<HttpGrant>,
     pub hooks: HashSet<String>,
 }
@@ -49,6 +51,7 @@ impl Config {
         let limits = (0..r.u32()?)
             .map(|_| Ok((r.str()?, r.u64()?)))
             .collect::<Result<_, String>>()?;
+        let caller_root = r.bool()?;
         let mut http = Vec::new();
         for _ in 0..r.u32()? {
             let url = r.str()?;
@@ -87,6 +90,7 @@ impl Config {
             env,
             commands: Commands::new(names),
             limits,
+            caller_root,
             http,
             hooks,
         })
@@ -137,10 +141,16 @@ pub struct Limits {
     pub http: HttpLimits,
     pub python: PythonLimits,
     pub typescript: TypeScriptLimits,
+    /// `None`: a caller's root with no filesystem limits set, which owns its quota.
+    pub fs: Option<FsLimits>,
 }
 
 impl Limits {
-    pub fn new(profile: &ExecutionProfile, values: &[(String, u64)]) -> Result<Self, String> {
+    pub fn new(
+        profile: &ExecutionProfile,
+        values: &[(String, u64)],
+        caller_root: bool,
+    ) -> Result<Self, String> {
         let mut l = Limits {
             execution: profile.execution_limits().clone(),
             session: profile.session_limits().clone(),
@@ -148,6 +158,7 @@ impl Limits {
             http: profile.http_limits().clone(),
             python: profile.python_limits().clone(),
             typescript: profile.typescript_limits().clone(),
+            fs: (!caller_root).then(|| profile.filesystem_limits().clone()),
         };
         let (e, s, m) = (&mut l.execution, &mut l.session, &mut l.memory);
         for (name, v) in values {
@@ -197,11 +208,23 @@ impl Limits {
                 "typescript_max_memory" => l.typescript.common.max_memory = n,
                 "typescript_max_call_depth" => l.typescript.common.max_call_depth = n,
                 "typescript_max_allocations" => l.typescript.max_allocations = n,
+                "max_total_bytes" => fs_limits(&mut l.fs).max_total_bytes = v,
+                "max_file_size" => fs_limits(&mut l.fs).max_file_size = v,
+                "max_file_count" => fs_limits(&mut l.fs).max_file_count = v,
+                "max_dir_count" => fs_limits(&mut l.fs).max_dir_count = v,
+                "max_path_depth" => fs_limits(&mut l.fs).max_path_depth = n,
+                "max_filename_length" => fs_limits(&mut l.fs).max_filename_length = n,
+                "max_path_length" => fs_limits(&mut l.fs).max_path_length = n,
                 _ => return Err(format!("unknown limit: {name}")),
             }
         }
         Ok(l)
     }
+}
+
+/// A caller's root starts unlimited once any filesystem limit is set.
+fn fs_limits(fs: &mut Option<FsLimits>) -> &mut FsLimits {
+    fs.get_or_insert_with(FsLimits::unlimited)
 }
 
 /// `Access.java`, in the same order.

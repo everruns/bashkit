@@ -169,7 +169,7 @@ stdout capture limit remains downstream of pipelines and redirects.
 | JQ `stderr_out`, `?//` blowup, `BigInt` OOM, O(N²) map/lookbehind & `$ENV` leak (TM-DOS-156) | Uncapped `stderr_out`, quadratic `?//`, `BigInt` squaring, `isize::MIN.abs()` overflow, O(N²) map/lookbehind, or shell-local `$ENV` exposure | Cap `stderr_out`, `?//` alternatives/size, and `BigInt` bits (`<= 65,536`); use `checked_abs`/`HashMap`/backward `ByteCharMap`; tick meter in regex loops; populate `$ENV` from `ctx.env` only | **FIXED** |
 | SQLite page growth, `.read` bypass, `pragma_*` TVF & UTF-8 panic (TM-DOS-157) | Unbounded `:memory:` growth, `.read` fan-out, `SELECT * FROM pragma_*`, `\x0b` whitespace bypass, or multi-byte UTF-8 `pragma_name` panic | Apply `PRAGMA max_page_count`, enforce cumulative `.read` script/statement/work budgets, clamp `max_duration` to deadline, block `pragma_*` TVFs, treat `0x0b` as whitespace, and slice bytes in `pragma_name` | **FIXED** |
 | CPython WASM slot hang, `poll_oneoff` overflow, uptime/redirect leaks & Monty `re` caps (TM-DOS-158) | Busy slot hang, `u64::MAX` `poll_oneoff` panic, host uptime leak, HTTPS->HTTP `Authorization`/cookie leak, or Monty `re.sub`/`re.escape` DoS | Timeout `slots.acquire()`, clamp `poll_oneoff` with `checked_add`, anchor `CLOCK_MONOTONIC` per invocation, compare `(scheme, host, port)` & drop `extra_cookies` cross-origin, and add Monty `re.sub` time checks + `re.escape` preflight | **FIXED** |
-| Java binding root without quotas (TM-DOS-160) | A script fills the Java binding's default in-memory root | Planned: enforce `FsLimits` in the guest's WASI filesystem adapter; until then only the JVM heap bounds it | PLANNED |
+| Java binding root without quotas (TM-DOS-160) | A script fills the Java binding's default in-memory root | The guest enforces `FsLimits` on every mutation: the profile's on the default root, only the explicitly set ones on a caller-supplied root | MITIGATED |
 
 **Configuration:**
 ```rust
@@ -273,7 +273,7 @@ Scripts may attempt to break out of the sandbox to access the host system.
 | setuid (TM-ESC-010) | Permission changes | Virtual FS, no real perms; real mounts get only rwx bits | MITIGATED |
 | Capability abuse (TM-ESC-011) | Linux capabilities | Runs in-process | MITIGATED |
 | Mount-rw exposure to untrusted automation (TM-ESC-030) | Running untrusted scripts with `--mount-rw /` | CLI docs mark `--mount-rw` sandbox-breaking; recommend `--mount-ro` when host access is needed | MITIGATED |
-| Permission gate built on static analysis (TM-ESC-032) | `c=rm; $c -rf /data` passes an allowlist check that only reads `analysis.commands` | `analyze()` reports unresolved names as `null` and sets `is_opaque()`; pair it with the `before_tool` hook, which sees the resolved name, see the [script analysis guide](./script-analysis.md) | MITIGATED (advisory API) |
+| Permission gate built on static analysis (TM-ESC-032) | `c=rm; $c -rf /data`, `builtin eval …`, `trap '…' EXIT`, an alias, or `${x@P}` passes an allowlist check that only reads `analysis.commands` | Every command the interpreter can dispatch is in `commands` or sets `is_opaque()`: unresolved names are `null`, wrappers report the command they run, stored code (`trap`, aliases, prompt strings, callbacks) and earlier-call functions are re-entry; pair it with the `before_tool` hook, which sees the resolved name, see the [script analysis guide](./script-analysis.md) | MITIGATED (advisory API) |
 
 **Virtual Filesystem:**
 
@@ -1015,7 +1015,7 @@ an embedder-supplied JavaScript object.
 | yq in-place partial update (TM-FS-016) | A failed transform or write truncates the source file | Evaluate and serialize before writing; random sibling temporary file, mode preservation, and rename-on-success | MITIGATED |
 | JS host filesystem widens the sandbox (TM-FS-017) | `new Bash({ fs })` gives a script whatever the embedder's object exposes | Paths are normalized by `PosixFs` before any host call, and reads of host-reported symlinks are rejected before reaching a potentially symlink-following host method. The host object *is* the boundary and is the embedder's to scope; its bytes also live outside the VFS quotas, so the embedder owns the storage limit | ACCEPTED (opt-in, embedder-scoped) |
 | Unintended directory mutation (TM-FS-018) | An empty file operand can resolve to the working directory or VFS root | File operands are checked before path resolution. Filesystem adapters reject empty paths. RealFs protects the host mount root from removal and rename | MITIGATED |
-| Java filesystem widens the sandbox (TM-FS-019) | `fileSystem(path)` gives a script the embedder's `java.nio` filesystem | The default root is private and in memory; a caller-supplied root is the embedder's to scope, and the embedder owns its quota | ACCEPTED |
+| Java filesystem widens the sandbox (TM-FS-019) | `fileSystem(path)` gives a script the embedder's `java.nio` filesystem | The default root is private and in memory; a caller-supplied root is the embedder's to scope, and gets only the filesystem limits the embedder sets | ACCEPTED |
 
 ### Unicode Security (TM-UNI-*)
 

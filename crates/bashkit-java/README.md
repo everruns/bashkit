@@ -74,10 +74,14 @@ Bash bash = Bash.builder()
 A grant matches scheme, host and port exactly, and its path as a prefix ending at a segment;
 `*` matches any URL. Every redirect hop is checked again, and a denied request makes `curl` exit
 7 with `access denied: ...`. Private and reserved IPs (Bashkit's `is_private_ip`) need
-`withPrivateIps()`, also when a host name resolves to one. A credential overwrites the
-script's header of the same name and never reaches the environment; with
-`withPlaceholder("VAR")` the script gets an opaque `$VAR`, swapped for the secret only on
-requests the grant matches.
+`withPrivateIps()`, also when a host name resolves to one.
+
+A credential is Bashkit's `credential(url, ...)` for the grant's URL. Like in Rust, it scopes
+by URL alone: it goes on every request to that URL, whatever the method and whichever grant
+allows it. It overwrites the script's header of the same name and never reaches the
+environment; with `withPlaceholder("VAR")` the script gets an opaque `$VAR`, swapped for the
+secret only on those requests. A URL with a literal private IP doesn't get its credential yet
+([#3128](https://github.com/everruns/bashkit/issues/3128)).
 
 ### Hooks
 
@@ -147,8 +151,10 @@ CompletableFuture.runAsync(() -> {
   binding doesn't include.
 - WASI has no permission bits, so `chmod` modes are kept by the shell (and in snapshots), not
   in the filesystem. Files created from Java show as `0644`, directories as `0755`.
-- As with any filesystem given to Bashkit's `fs()`, `root()` owns its quotas: a profile's
-  filesystem limits (total bytes, file size and count, path depth) don't apply to it.
+- The profile's filesystem limits (total bytes, file size and count, path depth and length)
+  apply to the default root. A root passed to `fileSystem(path)` gets only the ones set in
+  `Limits`, as with any filesystem given to Bashkit's `fs()`. Files Java writes count from the
+  next `exec`.
 - Symlinks are stored relative to the link, so `readlink` prints a relative target.
 - As in Bashkit's in-memory filesystem, a `mkfifo` pipe is a file typed as a FIFO: writes
   replace its content and reads do not block. Java sees an empty file.

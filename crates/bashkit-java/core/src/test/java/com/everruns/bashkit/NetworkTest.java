@@ -470,6 +470,25 @@ class NetworkTest {
     }
 
     @Test
+    void credentialsScopeByUrlAlone() {
+        try (var bash =
+                Bash.builder()
+                        .allow(
+                                HttpAccess.readOnly("https://api.example.com/repos/")
+                                        .withCredential(Credential.bearer("TOKEN")))
+                        .allow(HttpAccess.full("https://api.example.com"))
+                        .httpTransport(ECHO_AUTH)
+                        .secrets(Map.of("TOKEN", "s3cret")::get)
+                        .build()) {
+            expect(
+                    bash.exec("curl -s -X DELETE https://api.example.com/repos/x"),
+                    0,
+                    "Bearer s3cret null\n");
+            expect(bash.exec("curl -s -X DELETE https://api.example.com/x"), 0, "null null\n");
+        }
+    }
+
+    @Test
     void customTransport() {
         var seen = new AtomicReference<HttpTransport.Request>();
         try (var bash =

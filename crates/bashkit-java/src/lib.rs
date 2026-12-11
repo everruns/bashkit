@@ -20,6 +20,7 @@ static ALLOC: bashkit::MeteredAllocator = bashkit::MeteredAllocator;
 
 thread_local! {
     static SHELL: RefCell<Option<Bash>> = const { RefCell::new(None) };
+    static ROOT: RefCell<Option<Arc<wasi_fs::ZeroRoot>>> = const { RefCell::new(None) };
     static LAST_ERROR: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     static RUNTIME: tokio::runtime::Runtime = tokio::runtime::Builder::new_current_thread()
         .enable_time()
@@ -54,7 +55,7 @@ fn with_shell<T>(f: impl FnOnce(&mut Bash) -> Result<T, String>) -> Result<T, St
 fn build(config: &[u8]) -> Result<Bash, String> {
     let p = policy::Config::decode(config)?;
     let profile = ExecutionProfile::named(p.profile);
-    let limits = policy::Limits::new(&profile, &p.limits)?;
+    let limits = policy::Limits::new(&profile, &p.limits, p.caller_root)?;
     let mut builder = Bash::builder()
         .profile(profile)
         .limits(limits.execution)
@@ -103,7 +104,9 @@ fn build(config: &[u8]) -> Result<Bash, String> {
             .http_limits(limits.http)
             .http_transport(Arc::new(host::JavaHttp(http)));
     }
-    Ok(builder.fs(wasi_fs::ZeroRoot::new()).build())
+    let root = wasi_fs::ZeroRoot::new(limits.fs);
+    ROOT.with(|r| *r.borrow_mut() = Some(root.clone()));
+    Ok(builder.fs(root).build())
 }
 
 #[unsafe(no_mangle)]
@@ -147,6 +150,8 @@ pub unsafe extern "C" fn bashkit_exec(ptr: *const u8, len: u32) -> u64 {
         .map_err(|e| e.to_string())
         .and_then(|script| {
             with_shell(|bash| {
+                // Java may have changed the files since the last exec.
+                ROOT.with(|r| r.borrow().as_ref().map(|r| r.resync()));
                 let r = RUNTIME.with(|rt| rt.block_on(bash.exec(script)));
                 Ok(match r {
                     Ok(r) => (r.exit_code, r.stdout.to_string(), r.stderr.to_string()),

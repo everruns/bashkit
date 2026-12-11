@@ -142,8 +142,10 @@ assert!(!analysis.is_opaque());
 # }
 ```
 
-Advisory only: names built at runtime (`$cmd`, `$(echo rm)`), `eval`/`source`,
-and truncated walks report as *unknown* and set `is_opaque()`, an allowlist
+Advisory only: names built at runtime (`$cmd`, `$(echo rm)`), `eval`/`source`
+(also wrapped), `trap` actions, aliases, prompt strings, and truncated walks
+report as *unknown* and set `is_opaque()`; wrappers such as `sudo` report the
+command they run, an allowlist
 check must consult it. Available in Rust, Node (`bash.analyze()`), and Python
 (`bash.analyze()`). See [docs/script-analysis.md](docs/script-analysis.md).
 
