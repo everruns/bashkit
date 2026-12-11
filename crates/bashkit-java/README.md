@@ -74,10 +74,14 @@ Bash bash = Bash.builder()
 A grant matches scheme, host and port exactly, and its path as a prefix ending at a segment;
 `*` matches any URL. Every redirect hop is checked again, and a denied request makes `curl` exit
 7 with `access denied: ...`. Private and reserved IPs (Bashkit's `is_private_ip`) need
-`withPrivateIps()`, also when a host name resolves to one. A credential overwrites the
-script's header of the same name and never reaches the environment; with
-`withPlaceholder("VAR")` the script gets an opaque `$VAR`, swapped for the secret only on
-requests the grant matches.
+`withPrivateIps()`, also when a host name resolves to one.
+
+A credential is Bashkit's `credential(url, ...)` for the grant's URL. Like in Rust, it scopes
+by URL alone: it goes on every request to that URL, whatever the method and whichever grant
+allows it. It overwrites the script's header of the same name and never reaches the
+environment; with `withPlaceholder("VAR")` the script gets an opaque `$VAR`, swapped for the
+secret only on those requests. A URL with a literal private IP doesn't get its credential yet
+([#3128](https://github.com/everruns/bashkit/issues/3128)).
 
 ### Hooks
 

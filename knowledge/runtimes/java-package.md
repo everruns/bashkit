@@ -49,7 +49,9 @@ wildcards, so a `*` or `*.domain` grant makes it allow all, and it blocks
 private IPs unless a grant allows them. The guest's `HttpTransport` then checks
 the full grant (method, wildcard host, private IPs) on the final URL of every
 hop and sends the request through Java. A denial is
-`HttpTransportError::Denied`, so curl exits 7 with `access denied`.
+`HttpTransportError::Denied`, so curl exits 7 with `access denied`. A grant's
+credential is Bashkit's `credential(url, ...)`, so it matches by URL alone: any
+method, whichever grant allows the request.
 
 **The JDK transport repeats the private-IP check.** It ignores JVM proxy
 settings, resolves the host, and refuses any address in `is_private_ip`'s
