@@ -1,5 +1,9 @@
 # Bashkit Knowledge Update Log
 
+## 2026-12-11
+
+* **Threat**: TM-ESC-032 hardened. Reported by Zachariah Mithani (AploSec): `builtin eval …`, `command eval …`, `trap` actions and aliases analyzed as transparent while running arbitrary commands, and `builtin eval "curl -T …"` hid the upload. The fix found the same class in `${x@P}` (which passed the documented `READ_ONLY` gate), prompt variables, parameter operands, arithmetic subscripts, `declare "$x"`, `compgen -C`/`-F`, `find -exec`, `xargs`, `awk`, `make`, `man`, scripts by path, and functions/aliases left by an earlier call. Decision: completeness is now the contract, every dispatched command is in `commands` or the script is opaque; wrappers are resolved with the builtins' own parsers. See [Script Analysis](integrations/script-analysis.md) and [Threat Model](security/threat-model.md).
+
 ## 2026-12-10
 
 * **Opt-in VFS module imports for Monty `python3` (#3108)**: `PythonLimits::vfs_imports` (Python `python_imports=`, Node `pythonImports`) answers Monty 1.5's existing `OsFunctionCall::Import` from the VFS with CPython search order (script dir or cwd, exported `PYTHONPATH`, package `__path__`), per-run caps on modules, module size and searches, and no fork edits. Off by default for a couple of releases while the path gets security testing, then planned on. New threat TM-PY-040, `python_vfs_import_tests` (38 cases), `python_import_fuzz` nightly target. See [Python Builtin](runtimes/python-builtin.md).

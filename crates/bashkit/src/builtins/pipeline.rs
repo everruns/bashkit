@@ -175,6 +175,16 @@ fn xargs_delimiter(s: &str) -> std::result::Result<char, ExecResult> {
 }
 
 /// Parse xargs arguments, returning options or an error ExecResult.
+/// The command line `xargs ARGS` runs before stdin items are appended, and
+/// its `-I` replace string, for static analysis; `Err` on a usage error.
+/// Shares the parser with execution (TM-ESC-032).
+pub(crate) fn xargs_wrapped_command(
+    args: &[String],
+) -> std::result::Result<(Vec<String>, Option<String>), ()> {
+    let parsed = parse_xargs_args(args).map_err(|_| ())?;
+    Ok((parsed.command, parsed.replace_str))
+}
+
 #[allow(clippy::result_large_err)]
 fn parse_xargs_args(args: &[String]) -> std::result::Result<XargsOptions, ExecResult> {
     use super::arg_parser::OptArg;

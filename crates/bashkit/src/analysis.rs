@@ -6,10 +6,15 @@
 //! Decision: literal-or-null. A word that is not fully literal reports `None`
 //! rather than a partial reconstruction — a half-expanded path reads like a
 //! path but is not one, which is the exact trap this API removes.
-//! Decision: advisory only. THREAT[TM-ESC-032]: analysis cannot see through
-//! dynamic dispatch, `eval`, functions, or aliases. It reports those as
-//! unknown; enforcement stays with the builtin registry, the network
-//! allowlist, the mount policy, and the `before_tool` hook.
+//! Decision: advisory, but complete. THREAT[TM-ESC-032]: every command the
+//! interpreter can dispatch from a script is either reported in `commands` or
+//! makes the script opaque. Wrappers (`builtin`, `command`, `exec`, `env`,
+//! `sudo`, `xargs`, `find -exec`, …) are resolved with the builtins' own
+//! argument parsers and the wrapped command is reported as its own entry;
+//! code stored as data (`trap`, `alias`, prompt variables, `${x@P}`,
+//! `compgen -C`) and reparsed text (parameter operands, arithmetic
+//! subscripts) is walked or flagged. Enforcement still stays with the builtin
+//! registry, the network allowlist, the mount policy, and `before_tool`.
 //! Decision: substitutions and function bodies are walked (and tagged via
 //! [`CommandPlacement`]) rather than skipped, so `echo $(rm -rf /)` never looks
 //! like a bare `echo`.
@@ -17,8 +22,8 @@
 use crate::error::Result;
 use crate::parser::Parser;
 use crate::parser::{
-    AssignmentValue, Command, CommandList, CompoundCommand, Redirect, RedirectKind, Script,
-    SimpleCommand, Word, WordPart,
+    AssignmentValue, Command, CommandList, CompoundCommand, ParameterOp, Redirect, RedirectKind,
+    Script, SimpleCommand, Word, WordPart,
 };
 use std::collections::HashMap;
 
@@ -33,9 +38,14 @@ pub const MAX_ANALYSIS_NODES: usize = 4096;
 ///
 /// Decision: published as data rather than folded into
 /// [`ScriptAnalysis::is_opaque`]. These are not opaque — the command they run
-/// *is* statically visible, just one argument to the right — so flagging them
-/// as opaque would make every `env FOO=1 cmd` prompt. A host that allowlists
-/// command names must instead walk the wrapper's arguments itself.
+/// *is* statically visible — so flagging them would make every `env FOO=1 cmd`
+/// prompt. Analysis resolves the ones bashkit runs (`builtin`, `command`,
+/// `exec`, `env`, `timeout`, `nohup`, `nice`, `flock`, `sudo`, `busybox`,
+/// `xargs`) with the builtins' own argument parsers and reports the wrapped
+/// command as its own entry in [`ScriptAnalysis::commands`], so an allowlist
+/// check over `commands` already covers it. When the wrapped command cannot
+/// be located statically (a computed option or name), the script is reported
+/// as dynamic.
 ///
 /// Published because the alternative is every embedder hardcoding its own copy
 /// and silently drifting from ours across releases. `is_command_wrapper` is the
@@ -43,14 +53,11 @@ pub const MAX_ANALYSIS_NODES: usize = 4096;
 ///
 /// Not listed: `time`, which is a Bash *keyword* — the parser already reports
 /// the timed command as the command name, so there is no wrapper to see
-/// through.
-///
-/// Not covered: wrappers that take a command in a non-prefix position
-/// (`find -exec`), or inside a language payload (`awk 'system(…)'`,
-/// `make`, `xargs -I{}` templates). Those need per-tool argument knowledge.
+/// through. Non-prefix runners (`find -exec`, `man`) are resolved too;
+/// `awk` programs that run commands and `make` are reported as re-entry.
 pub const COMMAND_WRAPPERS: &[&str] = &[
-    "command", "doas", "env", "exec", "nice", "nohup", "setsid", "stdbuf", "sudo", "timeout",
-    "xargs",
+    "builtin", "busybox", "command", "doas", "env", "exec", "flock", "nice", "nohup", "setsid",
+    "stdbuf", "sudo", "timeout", "xargs",
 ];
 
 /// True when `name` runs another command named in its own arguments.
@@ -167,9 +174,12 @@ pub struct ScriptAnalysis {
     pub has_dynamic_commands: bool,
     /// Script contains `$(…)`, backticks, or process substitution.
     pub has_command_substitution: bool,
-    /// Script hands a script back to the interpreter: `eval`, `source`, `.`,
-    /// or a nested `bash`/`sh`. The payload's commands are not visible in
-    /// `commands`.
+    /// Script runs code analysis cannot see: `eval`, `source`, `.`, a nested
+    /// `bash`/`sh`, a script file by path, `make`, an `awk` program that runs
+    /// commands, a `trap` action, an `alias` definition, a prompt variable
+    /// (`PS4`) or `${x@P}`, a `compgen -C`/`-F` callback, or (from
+    /// [`Bash::analyze`](crate::Bash::analyze)) a function or alias defined
+    /// by an earlier call. The payload's commands are not in `commands`.
     pub has_interpreter_reentry: bool,
     /// Node budget hit — `commands` and `redirects` are incomplete.
     pub truncated: bool,
@@ -242,7 +252,7 @@ pub fn analyze_with_limits(
 ) -> Result<ScriptAnalysis> {
     reject_reserved_control_bytes(script)?;
     let ast = Parser::with_limits(script, max_depth, max_fuel).parse()?;
-    let analysis = analyze_ast(&ast);
+    let analysis = analyze_ast_with_limits(&ast, max_depth, max_fuel);
     validate_command_names(script, &analysis)?;
     Ok(analysis)
 }
@@ -317,13 +327,25 @@ impl SourceCharacterIndex {
 
 /// Analyze an already-parsed script.
 pub(crate) fn analyze_ast(script: &Script) -> ScriptAnalysis {
-    let mut walker = Walker::default();
+    analyze_ast_with_limits(
+        script,
+        crate::parser::DEFAULT_MAX_AST_DEPTH,
+        crate::parser::DEFAULT_MAX_PARSER_OPERATIONS,
+    )
+}
+
+fn analyze_ast_with_limits(script: &Script, max_depth: usize, max_fuel: usize) -> ScriptAnalysis {
+    let mut walker = Walker {
+        max_depth,
+        max_fuel,
+        ..Walker::default()
+    };
     walker.walk_commands(&script.commands, CommandPlacement::Direct);
     walker.out
 }
 
 /// True when a command hands a script back to the interpreter: `eval`,
-/// `source`, `.`, or a nested `bash`/`sh`.
+/// `source`, `.`, a nested `bash`/`sh`, or `make` / `watch` (shell recipes).
 ///
 /// The payload is a script — inline text (`bash -c '…'`), a file, or stdin — so
 /// the commands it runs are invisible here even when the payload itself is a
@@ -331,13 +353,12 @@ pub(crate) fn analyze_ast(script: &Script) -> ScriptAnalysis {
 /// `-c`: flag-sniffing misses `bash $flags` and `bash script.sh`, and erring
 /// toward "opaque" only ever costs a host one extra prompt.
 ///
-/// Wrapper commands that run *other commands* named in their arguments
-/// (`xargs`, `env`, `timeout`, `find -exec`) are **not** covered; a host that
-/// allowlists those must treat their arguments as commands itself.
+/// Wrappers are resolved separately ([`Walker::wrapped_commands`]); this
+/// sees the resolved name, so `builtin eval` and `sudo sh` both count.
 fn is_interpreter_reentry(name: Option<&str>) -> bool {
     matches!(
         name,
-        Some("eval") | Some("source") | Some(".") | Some("bash") | Some("sh")
+        Some("eval" | "source" | "." | "bash" | "sh" | "make" | "gmake" | "watch")
     )
 }
 
@@ -362,6 +383,12 @@ fn literal_word(word: &Word) -> Option<String> {
 struct Walker {
     out: ScriptAnalysis,
     nodes: usize,
+    /// Parser limits for operand strings the interpreter reparses at runtime
+    /// (`${x:-$(cmd)}`), so analysis parses them under the same bounds.
+    max_depth: usize,
+    max_fuel: usize,
+    /// Nesting of operand reparses; bounded like the parser's own depth.
+    operand_depth: usize,
 }
 
 impl Walker {
@@ -425,7 +452,12 @@ impl Walker {
                 }
                 self.walk_commands(&cmd.body, ctx);
             }
-            CompoundCommand::ArithmeticFor(cmd) => self.walk_commands(&cmd.body, ctx),
+            CompoundCommand::ArithmeticFor(cmd) => {
+                self.check_arithmetic(&cmd.init);
+                self.check_arithmetic(&cmd.condition);
+                self.check_arithmetic(&cmd.step);
+                self.walk_commands(&cmd.body, ctx);
+            }
             CompoundCommand::While(cmd) => {
                 self.walk_commands(&cmd.condition, ctx);
                 self.walk_commands(&cmd.body, ctx);
@@ -448,7 +480,7 @@ impl Walker {
             CompoundCommand::Subshell(commands) | CompoundCommand::BraceGroup(commands) => {
                 self.walk_commands(commands, ctx)
             }
-            CompoundCommand::Arithmetic(_) => {}
+            CompoundCommand::Arithmetic(expr) => self.check_arithmetic(expr),
             CompoundCommand::Time(cmd) => {
                 if let Some(format) = &cmd.format {
                     self.walk_word_parts(format, ctx);
@@ -495,16 +527,23 @@ impl Walker {
         if name.is_none() && !empty_name {
             self.out.has_dynamic_commands = true;
         }
-        if is_interpreter_reentry(name.as_deref()) {
-            self.out.has_interpreter_reentry = true;
+        for assignment in &simple.assignments {
+            self.check_variable_target(&assignment.name);
+            if let Some(index) = &assignment.index {
+                self.check_arithmetic(index);
+            }
         }
 
+        let args: Vec<Arg> = simple.args.iter().map(Arg::from_word).collect();
         self.out.commands.push(AnalyzedCommand {
-            name,
-            args: simple.args.iter().map(literal_word).collect(),
+            name: name.clone(),
+            args: args.iter().map(|a| a.literal.clone()).collect(),
             context: ctx,
             assignments: simple.assignments.iter().map(|a| a.name.clone()).collect(),
         });
+        if let Some(name) = &name {
+            self.inspect_command(name, &args, ctx, 0);
+        }
 
         self.walk_redirects(&simple.redirects, ctx);
     }
@@ -568,25 +607,709 @@ impl Walker {
                     self.out.has_command_substitution = true;
                     self.walk_commands(commands, nested);
                 }
-                WordPart::ArithmeticExpansion(expr)
-                    if expr.contains("$(") || expr.contains('`') =>
-                {
-                    // Runtime reparses `$(...)`/backtick substitutions from the
-                    // expression string. Conservatively mark them opaque because
-                    // this AST does not retain their nested commands. (A bare `$`
-                    // in arithmetic is a variable reference, not a dispatch.)
-                    self.out.has_command_substitution = true;
-                    self.out.has_dynamic_commands = true;
-                }
+                WordPart::ArithmeticExpansion(expr) => self.check_arithmetic(expr),
                 WordPart::CompoundAssignment { elements, .. } => {
                     for element in elements {
                         self.walk_word_parts(element, ctx);
                     }
                 }
+                // THREAT[TM-ESC-032]: operands are kept as source text and
+                // reparsed by the interpreter when expanded (`${x:-$(cmd)}`),
+                // so walk them the same way rather than skipping them.
+                WordPart::ParameterExpansion {
+                    operator, operand, ..
+                } => {
+                    self.walk_operand(operand, ctx);
+                    if let ParameterOp::ReplaceFirst {
+                        pattern,
+                        replacement,
+                    }
+                    | ParameterOp::ReplaceAll {
+                        pattern,
+                        replacement,
+                    } = operator
+                    {
+                        self.walk_operand(pattern, ctx);
+                        self.walk_operand(replacement, ctx);
+                    }
+                }
+                WordPart::IndirectExpansion { operand, .. } => {
+                    self.walk_operand(operand, ctx);
+                    // The indirection target is a runtime name; with a
+                    // subscript it is evaluated arithmetically.
+                    self.out.has_dynamic_commands = true;
+                }
+                WordPart::IndirectSuffix { suffix, .. } => {
+                    self.walk_operand(suffix, ctx);
+                    self.out.has_dynamic_commands = true;
+                }
+                // Subscripts and offsets are arithmetic.
+                WordPart::ArrayAccess { index, .. } => self.check_arithmetic(index),
+                WordPart::Substring { offset, length, .. } => {
+                    self.check_arithmetic(offset);
+                    if let Some(length) = length {
+                        self.check_arithmetic(length);
+                    }
+                }
+                // `${x@P}` expands the value as a prompt string, which runs
+                // any `$(…)` in it: the payload is data, not script text.
+                WordPart::Transformation { operator: 'P', .. } => {
+                    self.out.has_interpreter_reentry = true;
+                }
                 _ => {}
             }
         }
     }
+}
+
+/// How deep [`Walker::inspect_command`] follows wrappers (`sudo env nice …`).
+/// Past it the script is reported as dynamic.
+const MAX_WRAPPER_DEPTH: usize = 16;
+
+/// Variables whose value the interpreter later expands as a prompt string,
+/// running any `$(…)` in it (`PS4` under `set -x`; the others in `bash -i`).
+const PROMPT_VARIABLES: &[&str] = &["PS0", "PS1", "PS2", "PS4", "PROMPT_COMMAND"];
+
+/// Builtins that take variable names whose subscripts are evaluated
+/// arithmetically when the variable is assigned (`declare 'a[$(cmd)]=1'`).
+const DECLARATION_BUILTINS: &[&str] = &["declare", "typeset", "local", "export", "readonly"];
+
+/// One argument, as analysis sees it before expansion.
+struct Arg {
+    /// Full text when every part is literal.
+    literal: Option<String>,
+    /// Leading literal text, up to the first expansion.
+    prefix: String,
+    /// Unquoted expansion: may split into any number of words.
+    splits: bool,
+    /// Name of a compound assignment argument (`declare -a x=(…)`).
+    compound_name: Option<String>,
+}
+
+impl Arg {
+    fn from_word(word: &Word) -> Self {
+        let literal = literal_word(word);
+        let mut prefix = String::new();
+        let mut splits = false;
+        let mut compound_name = None;
+        if literal.is_none() {
+            // Only the literal run before the first expansion is a prefix.
+            prefix = word
+                .parts
+                .iter()
+                .map_while(|p| match p {
+                    WordPart::Literal(t) => Some(t.as_str()),
+                    _ => None,
+                })
+                .collect();
+            for (i, part) in word.parts.iter().enumerate() {
+                match part {
+                    WordPart::Literal(_) => {}
+                    WordPart::CompoundAssignment { name, .. } => {
+                        compound_name = Some(name.clone());
+                    }
+                    _ => {
+                        let quoted = word.part_quoted.get(i).copied().unwrap_or(word.quoted);
+                        splits |= !quoted;
+                    }
+                }
+            }
+        }
+        Self {
+            literal,
+            prefix,
+            splits,
+            compound_name,
+        }
+    }
+
+    fn lit(text: impl Into<String>) -> Self {
+        Self {
+            literal: Some(text.into()),
+            prefix: String::new(),
+            splits: false,
+            compound_name: None,
+        }
+    }
+
+    fn unknown() -> Self {
+        Self {
+            literal: None,
+            prefix: String::new(),
+            splits: true,
+            compound_name: None,
+        }
+    }
+
+    fn is(&self, text: &str) -> bool {
+        self.literal.as_deref() == Some(text)
+    }
+}
+
+/// A command another command runs, found by [`Walker::wrapped_commands`].
+enum Wrapped {
+    /// Runs `argv[0]` with the rest as arguments. `from_source` is false when
+    /// the runner synthesized the name (`flock -c` → `bash -c`), so it is
+    /// checked but not reported as a command of this script.
+    Command { argv: Vec<Arg>, from_source: bool },
+    /// Runs something analysis cannot name.
+    Unknown,
+}
+
+impl Walker {
+    /// Checks that depend on what a command does with its arguments: wrappers,
+    /// command runners, and builtins that turn data back into code.
+    ///
+    /// THREAT[TM-ESC-032]: every command the interpreter can dispatch from
+    /// this one must either appear in `commands` or make the script opaque.
+    fn inspect_command(&mut self, name: &str, args: &[Arg], ctx: CommandPlacement, depth: usize) {
+        if depth > MAX_WRAPPER_DEPTH {
+            self.out.has_dynamic_commands = true;
+            return;
+        }
+        if is_interpreter_reentry(Some(name)) {
+            self.out.has_interpreter_reentry = true;
+        }
+        match name {
+            "trap" => self.inspect_trap(args),
+            "alias" => {
+                // An alias body is script text, parsed when the alias is used.
+                if args.iter().any(|a| match &a.literal {
+                    Some(text) => text.contains('='),
+                    None => true,
+                }) {
+                    self.out.has_interpreter_reentry = true;
+                }
+            }
+            // `-C cmd` / `-F func` run code for each completion.
+            "compgen" | "complete" => self.flag_option_letters(args, &['C', 'F']),
+            // `-C callback` runs code every `-c` lines.
+            "mapfile" | "readarray" => {
+                self.flag_option_letters(args, &['C']);
+                self.check_name_operands(args);
+            }
+            "read" | "getopts" => self.check_name_operands(args),
+            "printf" => {
+                let mut iter = args.iter();
+                while let Some(arg) = iter.next() {
+                    match arg.literal.as_deref() {
+                        Some("-v") => {
+                            if let Some(target) = iter.next() {
+                                self.check_name_arg(target);
+                            }
+                        }
+                        Some(text) if text.starts_with("-v") => {
+                            self.check_variable_target(&text[2..]);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            n if DECLARATION_BUILTINS.contains(&n) => self.inspect_declaration(args),
+            "awk" | "gawk" | "mawk" | "nawk" => self.inspect_awk(args),
+            _ => {}
+        }
+        // A path runs a script file whose commands are not in this one.
+        if name.contains('/') {
+            self.out.has_interpreter_reentry = true;
+        }
+        for wrapped in self.wrapped_commands(name, args) {
+            match wrapped {
+                Wrapped::Unknown => self.out.has_dynamic_commands = true,
+                Wrapped::Command { argv, from_source } => {
+                    let Some((head, rest)) = argv.split_first() else {
+                        continue;
+                    };
+                    let inner = head.literal.clone();
+                    if from_source {
+                        if !self.budget() {
+                            return;
+                        }
+                        self.out.commands.push(AnalyzedCommand {
+                            name: inner.clone(),
+                            args: rest.iter().map(|a| a.literal.clone()).collect(),
+                            context: ctx,
+                            assignments: Vec::new(),
+                        });
+                    }
+                    match inner {
+                        Some(inner) => self.inspect_command(&inner, rest, ctx, depth + 1),
+                        None => self.out.has_dynamic_commands = true,
+                    }
+                }
+            }
+        }
+    }
+
+    /// Commands `name args` runs itself, in the order it runs them.
+    fn wrapped_commands(&self, name: &str, args: &[Arg]) -> Vec<Wrapped> {
+        match name {
+            "builtin" => {
+                let start = usize::from(args.first().is_some_and(|a| a.is("--")));
+                prefix_command(args, start)
+            }
+            "command" => {
+                // Mirrors `execute_command_builtin`: `-v`/`-V` only describe.
+                let mut i = 0;
+                while let Some(arg) = args.get(i) {
+                    match arg.literal.as_deref() {
+                        Some("-v" | "-V") => return Vec::new(),
+                        Some("-p") => i += 1,
+                        Some("--") => {
+                            i += 1;
+                            break;
+                        }
+                        Some(_) => break,
+                        None => return vec![Wrapped::Unknown],
+                    }
+                }
+                prefix_command(args, i)
+            }
+            "exec" => {
+                // Mirrors `execute_exec_builtin`.
+                let mut i = 0;
+                while let Some(arg) = args.get(i) {
+                    match arg.literal.as_deref() {
+                        Some("--") => {
+                            i += 1;
+                            break;
+                        }
+                        Some("-c" | "-l" | "-cl" | "-lc") => i += 1,
+                        Some("-a") if args.len() > i + 1 => i += 2,
+                        Some(_) => break,
+                        None => return vec![Wrapped::Unknown],
+                    }
+                }
+                prefix_command(args, i)
+            }
+            "env" => via_parser(args, |a| {
+                crate::builtins::environ::env_wrapped_command(a).map(|c| c.map(|c| (c, None)))
+            }),
+            "timeout" => via_parser(args, |a| {
+                crate::builtins::timeout::timeout_wrapped_command(a).map(|c| Some((c, None)))
+            }),
+            "xargs" => via_parser(args, |a| {
+                crate::builtins::pipeline::xargs_wrapped_command(a)
+                    .map(|(c, replace)| Some((c, Some(replace))))
+            }),
+            n if crate::builtins::sysextra::RUNNER_NAMES.contains(&n) => via_parser(args, |a| {
+                crate::builtins::sysextra::runner_wrapped_command(n, a)
+                    .map(|c| c.map(|c| (c, None)))
+            }),
+            "find" => find_exec_commands(args),
+            "man" => {
+                // `man NAME` runs `NAME --help` for a registered program.
+                for arg in args {
+                    match arg.literal.as_deref() {
+                        Some(text)
+                            if text.starts_with('-')
+                                || (!text.is_empty()
+                                    && text.bytes().all(|b| b.is_ascii_digit())) => {}
+                        Some(_) => {
+                            return vec![Wrapped::Command {
+                                argv: vec![
+                                    Arg {
+                                        literal: arg.literal.clone(),
+                                        ..Arg::unknown()
+                                    },
+                                    Arg::lit("--help"),
+                                ],
+                                from_source: true,
+                            }];
+                        }
+                        None => return vec![Wrapped::Unknown],
+                    }
+                }
+                Vec::new()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// `trap ACTION SIGNAL…` stores ACTION as script text for later.
+    fn inspect_trap(&mut self, args: &[Arg]) {
+        let mut operands = args;
+        while let Some((first, rest)) = operands.split_first() {
+            match first.literal.as_deref() {
+                Some("-p" | "-l" | "-P") => operands = rest,
+                Some("--") => {
+                    operands = rest;
+                    break;
+                }
+                _ => break,
+            }
+        }
+        if operands.iter().any(|a| a.literal.is_none()) {
+            self.out.has_interpreter_reentry = true;
+            return;
+        }
+        let Some(action) = operands.first().and_then(|a| a.literal.as_deref()) else {
+            return;
+        };
+        // One operand, `-`, or an empty action resets or ignores signals; a
+        // leading number means every operand is a signal (bash).
+        let resets = operands.len() < 2
+            || action.is_empty()
+            || action == "-"
+            || action.bytes().all(|b| b.is_ascii_digit());
+        if !resets {
+            self.out.has_interpreter_reentry = true;
+        }
+    }
+
+    /// Flags the script when any short option cluster holds one of `letters`,
+    /// or an argument is computed and could be such an option.
+    fn flag_option_letters(&mut self, args: &[Arg], letters: &[char]) {
+        for arg in args {
+            match arg.literal.as_deref() {
+                Some(text) if text.starts_with('-') && !text.starts_with("--") => {
+                    if text[1..].chars().any(|c| letters.contains(&c)) {
+                        self.out.has_interpreter_reentry = true;
+                    }
+                }
+                Some(_) => {}
+                None if arg.prefix.is_empty() || arg.prefix.starts_with('-') => {
+                    self.out.has_interpreter_reentry = true;
+                }
+                None => {}
+            }
+        }
+    }
+
+    /// `declare`/`local`/…: each operand names a variable, possibly with an
+    /// arithmetic subscript the builtin evaluates.
+    fn inspect_declaration(&mut self, args: &[Arg]) {
+        for arg in args {
+            if let Some(name) = &arg.compound_name {
+                self.check_variable_target(name);
+                continue;
+            }
+            match &arg.literal {
+                Some(text) if text.starts_with('-') || text.starts_with('+') => {}
+                Some(text) => {
+                    let name = text.split_once('=').map_or(text.as_str(), |(n, _)| n);
+                    self.check_variable_target(name);
+                }
+                None => match arg.prefix.split_once('=') {
+                    // `local x="$1"`: the name is literal, the value is data.
+                    Some((name, _)) => self.check_variable_target(name),
+                    None => self.out.has_dynamic_commands = true,
+                },
+            }
+        }
+    }
+
+    /// Operands of `read`/`mapfile`/`getopts` that name variables.
+    fn check_name_operands(&mut self, args: &[Arg]) {
+        for arg in args {
+            if let Some(text) = &arg.literal
+                && !text.starts_with('-')
+            {
+                self.check_variable_target(text);
+            }
+        }
+    }
+
+    fn check_name_arg(&mut self, arg: &Arg) {
+        match &arg.literal {
+            Some(text) => self.check_variable_target(text),
+            None => self.out.has_dynamic_commands = true,
+        }
+    }
+
+    /// A variable a command assigns: prompt variables hold code, and a
+    /// subscript is evaluated arithmetically.
+    fn check_variable_target(&mut self, name: &str) {
+        let (base, subscript) = match name.split_once('[') {
+            Some((base, rest)) => (base, Some(rest)),
+            None => (name, None),
+        };
+        let base = base.trim_end_matches('+');
+        if PROMPT_VARIABLES.contains(&base) {
+            self.out.has_interpreter_reentry = true;
+        }
+        if let Some(subscript) = subscript {
+            self.check_arithmetic(subscript);
+        }
+    }
+
+    /// Arithmetic text the interpreter reparses at runtime; a substitution in
+    /// it runs a command this AST does not retain. (A bare `$` is a variable
+    /// reference, not a dispatch.)
+    fn check_arithmetic(&mut self, expr: &str) {
+        if has_substitution_syntax(expr) {
+            self.out.has_command_substitution = true;
+            self.out.has_dynamic_commands = true;
+        }
+    }
+
+    /// Parse an operand the interpreter reparses (`${x:-…}`) and walk it.
+    fn walk_operand(&mut self, operand: &str, ctx: CommandPlacement) {
+        if !operand.contains(['$', '`', '<', '>']) {
+            return;
+        }
+        if self.operand_depth >= self.max_depth.max(1) {
+            self.out.has_dynamic_commands = true;
+            return;
+        }
+        let word = Parser::parse_word_string_with_limits(operand, self.max_depth, self.max_fuel);
+        self.operand_depth += 1;
+        self.walk_word_parts(&word, ctx);
+        self.operand_depth -= 1;
+    }
+
+    /// `awk` runs commands through `system()`, `getline` from a command, and
+    /// `print … | cmd`; `-f` loads a program analysis cannot see.
+    fn inspect_awk(&mut self, args: &[Arg]) {
+        let mut i = 0;
+        while let Some(arg) = args.get(i) {
+            let Some(text) = arg.literal.as_deref() else {
+                // A computed option or program: unknown.
+                self.out.has_dynamic_commands = true;
+                return;
+            };
+            if text == "--" {
+                i += 1;
+                break;
+            }
+            if !text.starts_with('-') || text == "-" {
+                break;
+            }
+            if text.starts_with("-f") || text.starts_with("--file") || text.starts_with("--exec") {
+                self.out.has_interpreter_reentry = true;
+                return;
+            }
+            i += if matches!(text, "-v" | "-F" | "--assign" | "--field-separator") {
+                2
+            } else {
+                1
+            };
+        }
+        let Some(program) = args.get(i) else {
+            return;
+        };
+        let Some(program) = program.literal.as_deref() else {
+            self.out.has_dynamic_commands = true;
+            return;
+        };
+        if program.contains("system") || awk_has_command_pipe(program) {
+            self.out.has_interpreter_reentry = true;
+        }
+    }
+}
+
+/// True when an awk program pipes to or from a command (`print | "cmd"`,
+/// `"cmd" | getline`): a `|` outside strings and regex literals that is not
+/// half of `||`. Errs toward true on text it cannot classify.
+fn awk_has_command_pipe(program: &str) -> bool {
+    let chars: Vec<char> = program.chars().collect();
+    let mut i = 0;
+    // Last significant character outside strings/regexes, to tell a regex
+    // literal from division.
+    let mut prev: Option<char> = None;
+    while i < chars.len() {
+        let c = chars[i];
+        match c {
+            '"' => {
+                i += 1;
+                while i < chars.len() && chars[i] != '"' {
+                    i += if chars[i] == '\\' { 2 } else { 1 };
+                }
+                prev = Some('"');
+            }
+            '/' if prev.is_none_or(|p| "(,{};!~&|?:\n=".contains(p)) => {
+                i += 1;
+                let mut in_class = false;
+                while i < chars.len() {
+                    match chars[i] {
+                        '\\' => i += 1,
+                        '[' => in_class = true,
+                        ']' => in_class = false,
+                        '/' if !in_class => break,
+                        _ => {}
+                    }
+                    i += 1;
+                }
+                prev = Some('/');
+            }
+            '#' => {
+                while i < chars.len() && chars[i] != '\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            '|' => {
+                if chars.get(i + 1) == Some(&'|') {
+                    i += 2;
+                    prev = Some('|');
+                    continue;
+                }
+                return true;
+            }
+            c if c.is_whitespace() && c != '\n' => {}
+            c => prev = Some(c),
+        }
+        i += 1;
+    }
+    false
+}
+
+/// True when text the interpreter reparses could run a command.
+fn has_substitution_syntax(text: &str) -> bool {
+    text.contains("$(") || text.contains('`') || text.contains("<(") || text.contains(">(")
+}
+
+/// The command starting at `args[start]` of a prefix wrapper.
+fn prefix_command(args: &[Arg], start: usize) -> Vec<Wrapped> {
+    if args[..start.min(args.len())]
+        .iter()
+        .any(|a| a.literal.is_none())
+    {
+        return vec![Wrapped::Unknown];
+    }
+    match args.get(start..) {
+        Some(rest) if !rest.is_empty() => {
+            if rest[0].literal.is_none() {
+                return vec![Wrapped::Unknown];
+            }
+            vec![Wrapped::Command {
+                argv: rest.iter().map(clone_arg).collect(),
+                from_source: true,
+            }]
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn clone_arg(arg: &Arg) -> Arg {
+    Arg {
+        literal: arg.literal.clone(),
+        prefix: arg.prefix.clone(),
+        splits: arg.splits,
+        compound_name: arg.compound_name.clone(),
+    }
+}
+
+/// Resolve a wrapper with the builtin's own argument parser, so analysis and
+/// execution agree on where the wrapped command starts.
+///
+/// Computed arguments are replaced by unique placeholders (control bytes that
+/// `analyze` rejects in input, so they cannot collide). A placeholder the
+/// parser consumed as an option or value could have changed the parse, so
+/// the result is then unknown. `parse` returns the argv and, for `xargs`, its
+/// `-I` replace string (`Some(None)` when it has none).
+fn via_parser(
+    args: &[Arg],
+    parse: impl Fn(&[String]) -> std::result::Result<Option<(Vec<String>, Option<Option<String>>)>, ()>,
+) -> Vec<Wrapped> {
+    let placeholder = |i: usize| format!("\u{1}{i}\u{1}");
+    let texts: Vec<String> = args
+        .iter()
+        .enumerate()
+        .map(|(i, a)| a.literal.clone().unwrap_or_else(|| placeholder(i)))
+        .collect();
+    let computed: Vec<usize> = args
+        .iter()
+        .enumerate()
+        .filter(|(_, a)| a.literal.is_none())
+        .map(|(i, _)| i)
+        .collect();
+    let (argv, xargs_replace) = match parse(&texts) {
+        Ok(Some(found)) => found,
+        // Nothing runs, unless a computed argument could have changed that.
+        Ok(None) | Err(()) if computed.is_empty() => return Vec::new(),
+        Ok(None) | Err(()) => return vec![Wrapped::Unknown],
+    };
+    // Every computed argument must survive as a whole argument of the
+    // wrapped command, at or after its name.
+    let Some(start) = texts.len().checked_sub(argv.len()) else {
+        return vec![Wrapped::Unknown];
+    };
+    let is_suffix = texts[start..] == argv[..];
+    if computed.iter().any(|&i| !is_suffix || i <= start) {
+        // A computed wrapped-command name, or a computed option.
+        return vec![Wrapped::Unknown];
+    }
+    if argv.is_empty() {
+        return Vec::new();
+    }
+    let mut out: Vec<Arg> = if is_suffix {
+        args[start..].iter().map(clone_arg).collect()
+    } else {
+        argv.iter().map(|t| Arg::lit(t.clone())).collect()
+    };
+    let mut from_source = is_suffix;
+    if let Some(replace) = xargs_replace {
+        if !is_suffix {
+            // `xargs` alone runs `echo`; nothing of the script's is hidden.
+            from_source = false;
+        }
+        if let Some(replace) = replace
+            && out[0]
+                .literal
+                .as_deref()
+                .is_some_and(|n| n.contains(replace.as_str()))
+        {
+            // `xargs -I{} {}`: the command name comes from stdin.
+            return vec![Wrapped::Unknown];
+        }
+        // Items read from stdin are appended (or substituted).
+        out.push(Arg::unknown());
+    }
+    vec![Wrapped::Command {
+        argv: out,
+        from_source,
+    }]
+}
+
+/// Commands `find … -exec CMD … ;` runs (also `-execdir`, `-ok`, `-okdir`,
+/// and the `{} +` batch form).
+fn find_exec_commands(args: &[Arg]) -> Vec<Wrapped> {
+    let terminator = |a: &Arg| a.is(";") || a.is(r"\;") || a.is("+");
+    // A computed argument could itself be `-exec` when a terminator follows,
+    // or split into a whole action when unquoted.
+    if args
+        .iter()
+        .any(|a| a.literal.is_none() && (a.splits || args.iter().any(terminator)))
+    {
+        return vec![Wrapped::Unknown];
+    }
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        if !matches!(
+            args[i].literal.as_deref(),
+            Some("-exec" | "-execdir" | "-ok" | "-okdir")
+        ) {
+            i += 1;
+            continue;
+        }
+        let start = i + 1;
+        let mut end = start;
+        while end < args.len() && !terminator(&args[end]) {
+            end += 1;
+        }
+        let argv: Vec<Arg> = args[start..end]
+            .iter()
+            .map(|a| match a.literal.as_deref() {
+                // The path find substitutes for `{}`.
+                Some(text) if text.contains("{}") => Arg::unknown(),
+                _ => clone_arg(a),
+            })
+            .collect();
+        if !argv.is_empty() {
+            if argv[0].literal.is_none() {
+                out.push(Wrapped::Unknown);
+            } else {
+                out.push(Wrapped::Command {
+                    argv,
+                    from_source: true,
+                });
+            }
+        }
+        i = end + 1;
+    }
+    out
 }
 
 /// A local file a network command would send, found by
@@ -657,7 +1380,9 @@ fn unwrap_network_command<'a>(
     if NETWORK_UPLOADERS.contains(&name) {
         return Some((name, args));
     }
-    if !is_command_wrapper(name) {
+    // Wrappers the walker resolves already have their wrapped command as its
+    // own entry in `commands`; only look inside the ones it does not run.
+    if !is_command_wrapper(name) || resolved_by_walker(name) {
         return None;
     }
     args.iter().enumerate().find_map(|(i, arg)| {
@@ -667,6 +1392,14 @@ fn unwrap_network_command<'a>(
             .find(|n| **n == arg)
             .map(|n| (*n, &args[i + 1..]))
     })
+}
+
+/// Wrappers [`Walker::wrapped_commands`] resolves into their own entries.
+fn resolved_by_walker(name: &str) -> bool {
+    matches!(
+        name,
+        "builtin" | "command" | "exec" | "env" | "timeout" | "xargs"
+    ) || crate::builtins::sysextra::RUNNER_NAMES.contains(&name)
 }
 
 /// Short curl options that take a value; the rest are boolean.
@@ -1146,6 +1879,216 @@ mod tests {
             analysis.commands[0].args,
             [Some("cargo".into()), Some("--version".into())]
         );
+    }
+
+    #[test]
+    fn wrapped_command_is_its_own_entry() {
+        let analysis = a("command cargo --version");
+        assert_eq!(analysis.command_names(), ["command", "cargo"]);
+        assert_eq!(analysis.commands[1].args, [Some("--version".into())]);
+        assert_eq!(
+            a("sudo -u root env A=1 rm f").command_names(),
+            ["sudo", "env", "rm"]
+        );
+        assert_eq!(a("echo f | xargs -n1 rm").commands[2].args, [None]);
+        // `command -v` only describes.
+        assert_eq!(a("command -v rm").command_names(), ["command"]);
+    }
+
+    #[test]
+    fn wrapped_reentry_is_flagged() {
+        for script in [
+            "builtin eval x",
+            "command eval x",
+            "command -p -- eval x",
+            "exec -a n eval x",
+            "builtin source f",
+            "command . f",
+            "env -i sh -c x",
+            "timeout 5 bash x",
+            "sudo -- eval x",
+            "nice -n 1 eval x",
+            "flock /l -c x",
+            "busybox sh x",
+            "xargs eval",
+            "builtin command exec eval x",
+        ] {
+            let analysis = a(script);
+            assert!(analysis.has_interpreter_reentry, "{script}");
+            assert!(analysis.is_opaque(), "{script}");
+        }
+    }
+
+    #[test]
+    fn computed_wrapper_arguments_are_dynamic() {
+        for script in [
+            "command \"$c\" x",
+            "builtin $c x",
+            "env $opt rm f",
+            "timeout $t rm f",
+            "sudo $u rm f",
+            "echo x | xargs -I{} {} y",
+            "find . -exec {} ';'",
+            "find $d -exec rm {} ';'",
+            "man $page",
+        ] {
+            assert!(a(script).has_dynamic_commands, "{script}");
+        }
+        // A computed argument after the wrapped name changes nothing.
+        let analysis = a("timeout 5 rm \"$f\"");
+        assert!(!analysis.is_opaque());
+        assert_eq!(analysis.command_names(), ["timeout", "rm"]);
+    }
+
+    #[test]
+    fn find_exec_and_man_report_their_commands() {
+        let analysis = a("find . -name x -exec grep -l y {} + -execdir rm {} ';'");
+        assert_eq!(analysis.command_names(), ["find", "grep", "rm"]);
+        assert_eq!(
+            analysis.commands[1].args,
+            [Some("-l".into()), Some("y".into()), None]
+        );
+        assert_eq!(a("man 1 ls").command_names(), ["man", "ls"]);
+    }
+
+    #[test]
+    fn trap_actions_are_reentry_but_resets_are_not() {
+        for script in [
+            "trap x EXIT",
+            "trap -- 'rm f' INT",
+            "trap \"$a\" EXIT",
+            "trap -p x INT",
+        ] {
+            assert!(a(script).has_interpreter_reentry, "{script}");
+        }
+        for script in [
+            "trap - EXIT",
+            "trap '' INT",
+            "trap -p",
+            "trap -l",
+            "trap INT",
+            "trap 2 3",
+        ] {
+            assert!(!a(script).is_opaque(), "{script}");
+        }
+    }
+
+    #[test]
+    fn alias_definitions_are_reentry_but_queries_are_not() {
+        assert!(a("alias ls=rm").has_interpreter_reentry);
+        assert!(a("alias \"$x\"").has_interpreter_reentry);
+        assert!(!a("alias").is_opaque());
+        assert!(!a("alias -p ls").is_opaque());
+    }
+
+    #[test]
+    fn callbacks_and_prompt_variables_are_reentry() {
+        for script in [
+            "compgen -C cmd x",
+            "compgen -F f x",
+            "complete -F f x",
+            "compgen -AF f x",
+            "compgen $o x",
+            "mapfile -C cb a",
+            "PS4='x'",
+            "PS1=x cmd",
+            "PROMPT_COMMAND=x",
+            "declare PS4=x",
+            "export PS0+=x",
+            "read PS4",
+            "printf -v PS4 x",
+            "printf -vPS4 x",
+            "x='$(c)'; echo ${x@P}",
+        ] {
+            assert!(a(script).has_interpreter_reentry, "{script}");
+        }
+        for script in [
+            "compgen -W 'a b' a",
+            "mapfile -t a",
+            "echo ${x@Q}",
+            "printf PS4",
+        ] {
+            assert!(!a(script).is_opaque(), "{script}");
+        }
+    }
+
+    #[test]
+    fn declaration_subscripts_and_computed_names() {
+        for script in [
+            "declare 'a[$(c)]=1'",
+            "declare a[$i]=1",
+            "declare \"$x\"",
+            "local \"$@\"",
+            "a[$(c)]=1",
+            "a[`c`]=1",
+            "(( a[$(c)] ))",
+            "for (( i=$(c); i<1; i++ )); do :; done",
+            "echo ${a[$(c)]}",
+            "echo ${x:$(c)}",
+        ] {
+            assert!(a(script).is_opaque(), "{script}");
+        }
+        for script in [
+            "local x=\"$1\"",
+            "declare -a arr=(1 2)",
+            "export PATH=\"$PATH:/x\"",
+            "declare -A m; m[k]=1",
+            "(( i++ ))",
+            "echo ${a[$i]}",
+        ] {
+            assert!(!a(script).is_opaque(), "{script}");
+        }
+    }
+
+    #[test]
+    fn parameter_operands_are_walked() {
+        let analysis = a("echo ${x:-$(rm f)} ${y/a/$(cat g)}");
+        assert_eq!(analysis.command_names(), ["rm", "cat", "echo"]);
+        assert!(
+            analysis.commands[..2]
+                .iter()
+                .all(|c| c.context == CommandPlacement::Substitution)
+        );
+        assert!(!a("echo ${x:-$HOME} ${y%.txt}").is_opaque());
+        // Indirection names a runtime parameter.
+        assert!(a("echo ${!x}").has_dynamic_commands);
+    }
+
+    #[test]
+    fn awk_programs_that_run_commands_are_reentry() {
+        for script in [
+            "awk 'BEGIN{system(\"x\")}'",
+            "awk '{print | \"sort\"}' f",
+            "awk 'BEGIN{\"date\" | getline d}'",
+            "awk -f prog.awk f",
+            "awk -v n=1 -f p f",
+            "gawk 'BEGIN{system(\"x\")}'",
+        ] {
+            assert!(a(script).has_interpreter_reentry, "{script}");
+        }
+        assert!(a("awk \"$prog\" f").has_dynamic_commands);
+        for script in [
+            "awk '{print $1}' f",
+            "awk -F, '/a|b/{s+=$2} END{print s}' f",
+            "awk '$1 ~ /x|y/ || $2 {print \"a|b\"}' f",
+            "awk '{r = $1 / $2; print r} # a | b' f",
+            "awk '$0 ~ /[|\\/]/' f",
+        ] {
+            assert!(!a(script).is_opaque(), "{script}");
+        }
+    }
+
+    #[test]
+    fn script_files_and_make_are_reentry() {
+        for script in ["./build.sh", "/tmp/x arg", "make", "make -C dir all"] {
+            assert!(a(script).has_interpreter_reentry, "{script}");
+        }
+    }
+
+    #[test]
+    fn wrapper_chains_are_bounded() {
+        let analysis = a(&format!("{}eval x", "command ".repeat(64)));
+        assert!(analysis.is_opaque());
     }
 
     #[test]

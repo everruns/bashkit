@@ -48,16 +48,25 @@ A script's real behavior is only knowable at runtime. Static analysis cannot see
 through:
 
 - dynamic dispatch, `$cmd`, `${arr[0]}`, `$(echo rm) -rf /`
-- interpreter re-entry, `eval`, `source`, `.`, and any nested `bash`/`sh`
-- functions and aliases that rebind a name
+- interpreter re-entry, `eval`, `source`, `.`, any nested `bash`/`sh`, a
+  script run by path (`./build.sh`), `make`, and `awk` programs that run
+  commands, including behind a wrapper (`builtin eval`, `sudo sh -c`)
+- code stored as data, `trap` actions, alias definitions, prompt strings
+  (`${x@P}`, `PS4`), and completion callbacks (`compgen -C`)
+- substitutions inside arithmetic and array subscripts (`(( a[$(cmd)] ))`,
+  `declare "$name"`)
+- functions and aliases defined by an earlier call on the same instance
 - arguments built from variables
 
 The API reports all of these as **unknown**, never as safe, and rolls them into
-one flag:
+one flag. Every command the interpreter can dispatch is either listed in
+`commands` or makes the script opaque:
 
 ```typescript
 bash.analyze("$(echo rm) -rf /data").isOpaque;  // true (dynamic name)
 bash.analyze('eval "$payload"').isOpaque;       // true (eval)
+bash.analyze('builtin eval "$payload"').isOpaque; // true (wrapped eval)
+bash.analyze("trap 'rm -rf /data' EXIT").isOpaque; // true (trap action)
 bash.analyze("echo x;".repeat(5000)).isOpaque;  // true (walk truncated)
 ```
 
@@ -200,13 +209,23 @@ A computed value (`-d "$payload"`) reports `path: null`, which means "ask".
 Like the rest of analysis this is advisory. The network allowlist is what
 actually stops data from leaving; `uploads` only makes the prompt honest.
 
-## Known gap: wrapper commands
+## Wrapper commands
 
-Commands that run *other* commands named in their arguments, `xargs`, `env`,
-`timeout`, `find -exec`, `awk 'system(…)'`, analyze as ordinary commands and
-are not flagged. If you allowlist one of them, treat its arguments as commands
-yourself. Nested shells (`bash`/`sh`, with `-c` text or a script file) *are*
-flagged, via `hasInterpreterReentry` / `has_interpreter_reentry`.
+Commands that run *other* commands named in their arguments are resolved, and
+the command they run is listed as its own entry, with the same `context`:
+
+```python
+bash.analyze("sudo rm -rf /data").command_names  # ["sudo", "rm"]
+bash.analyze("find . -exec rm {} +").command_names  # ["find", "rm"]
+```
+
+Covered: `builtin`, `command`, `exec`, `env`, `timeout`, `nohup`, `nice`,
+`flock`, `sudo`, `busybox`, `xargs`, `find -exec`/`-execdir`, and `man` (which
+runs `NAME --help`). An allowlist check over `commands` therefore already
+covers them. When the wrapped command cannot be located statically, a computed
+option or name such as `env $opt rm` or `xargs -I{} {}`, the script is
+opaque. `commandWrappers` / `command_wrappers` still reports which wrappers a
+script uses.
 
 ## Audit logging
 
