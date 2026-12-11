@@ -3,6 +3,7 @@
 ## 2026-12-11
 
 * **`MeteredAllocator` wraps any allocator**: `MeteredAllocator<A: GlobalAlloc = System>` with `const fn new(inner)`, so embedders keep mimalloc or jemalloc and still run Monty `python3` and ZapCode `ts` with per-run memory limits. A same-named `const MeteredAllocator` keeps the unit-struct spelling compiling (no breaking change). `bashkit::vm_meter` is public with `charge_current`/`refund_current` for hand-written allocators. See [Python Builtin](runtimes/python-builtin.md) and [Testing](operations/testing.md).
+* **orjson PYSEC-2026-4403..4406 suppressed for the docs-grep-agent example**: four orjson advisories published 2026-12-10 (key substitution and use-after-free in `loads()`, two heap overflows in `dumps()`) turned `Audit` red on main. All list 3.13.0, orjson's newest release, as last affected, and orjson is resolved only by `examples/docs-grep-agent/uv.lock` through `langgraph-sdk` and `langsmith`, so they join `IGNORED_PYPI_ADVISORIES` with a removal condition, like picomatch. See [Threat Model](security/threat-model.md).
 
 ## 2026-12-10
 
