@@ -394,6 +394,18 @@ bash.exec("cat /tmp/data.txt").await?; // "hello from python"
 
 Stdlib modules: `json`, `math`, `re`, `datetime`, `pathlib`, `os`, `sys`, `typing`, `csv`, `collections`, and more.
 Rust embedders install `bashkit::MeteredAllocator` as the global allocator; it gives each run its own memory limit.
+It wraps `System` by default and can wrap any other allocator, so a binary keeps mimalloc or jemalloc:
+
+```rust
+#[global_allocator]
+static GLOBAL: bashkit::MeteredAllocator<mimalloc::MiMalloc> =
+    bashkit::MeteredAllocator::new(mimalloc::MiMalloc);
+
+// or: bashkit::MeteredAllocator<tikv_jemallocator::Jemalloc> =
+//     bashkit::MeteredAllocator::new(tikv_jemallocator::Jemalloc);
+```
+
+An allocator you already wrap can call `bashkit::vm_meter::charge_current`/`refund_current` instead.
 Limitations: file I/O is VFS-scoped, no network, simple classes only (no inheritance), no third-party imports.
 See [crates/bashkit/docs/python.md](crates/bashkit/docs/python.md) for the full guide.
 

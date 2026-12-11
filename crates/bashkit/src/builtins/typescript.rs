@@ -1108,8 +1108,7 @@ const VM_THREAD_ERROR: &str = "ts: cannot start execution thread\n";
 
 /// Message when `MeteredAllocator` is not the global allocator.
 #[cfg(not(target_family = "wasm"))]
-const METER_MISSING_ERROR: &str =
-    "ts: TypeScript memory limits need bashkit::MeteredAllocator as the global allocator\n";
+const METER_MISSING_ERROR: &str = "ts: TypeScript memory limits need bashkit::MeteredAllocator (around any allocator) or a vm_meter::charge_current/refund_current wrapper as the global allocator\n";
 
 #[cfg_attr(target_family = "wasm", allow(dead_code))]
 enum VmStepResult<T> {

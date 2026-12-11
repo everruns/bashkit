@@ -6,7 +6,8 @@
 //! allocator, aborting the process at its hard limit) writes, and ZapCode 1.5.1
 //! never reads `memory_limit_bytes` at all. Instead:
 //!
-//! - [`MeteredAllocator`] wraps `System` and charges each allocation to the
+//! - [`MeteredAllocator`](struct@MeteredAllocator) wraps `System` (or any other `GlobalAlloc`, see
+//!   [`MeteredAllocator::new`]) and charges each allocation to the
 //!   meter of the VM currently running *on this thread*, if any. Monty's
 //!   `start`/`resume` calls and ZapCode's run/resume steps are synchronous, so
 //!   the "VM window" is exact: no other task can run on the thread while it is
@@ -15,8 +16,8 @@
 //!   thread's meter, so every in-VM memory check sees only its own VM.
 //!   Monty's checkpoint hook runs bashkit's shared `ExecutionBudget` check
 //!   (cancellation, deadline, work units) at VM time checkpoints.
-//! - ZapCode (vendored, `bashkit fork:` edits) checks [`over_limit`] at every
-//!   instruction and calls [`reserve`] before operations whose output can be
+//! - ZapCode (vendored, `bashkit fork:` edits) checks `over_limit` at every
+//!   instruction and calls `reserve` before operations whose output can be
 //!   far larger than their inputs (see `zapcode_guard.rs`).
 //!
 //! The allocator never aborts and never refuses: the VM stops with a memory
@@ -26,7 +27,7 @@
 //! A `#[global_allocator]` in a `cdylib` only governs that library's Rust
 //! allocations, so the Python/Node/C bindings can install this without touching
 //! CPython's or Node's allocator. Rust embedders opt in explicitly; without it,
-//! `python3` and `ts`/`node` fail closed (see [`allocator_installed`]).
+//! `python3` and `ts`/`node` fail closed (see `allocator_installed`).
 //!
 //! See knowledge/runtimes/python-builtin.md and runtimes/zapcode-runtime.md.
 
@@ -160,24 +161,74 @@ fn with_current(f: impl FnOnce(&VmMeter)) {
     }
 }
 
-/// Global allocator that charges allocations made inside a Monty VM window to
-/// that VM. Install it in the final binary or `cdylib`:
+/// Global allocator that charges allocations made inside a Monty or ZapCode VM
+/// window to that VM, forwarding every call to the allocator it wraps.
+///
+/// The wrapped allocator defaults to [`System`]; install the default in the
+/// final binary or `cdylib`:
 ///
 /// ```rust,ignore
 /// #[global_allocator]
 /// static ALLOC: bashkit::MeteredAllocator = bashkit::MeteredAllocator;
 /// ```
-pub struct MeteredAllocator;
+///
+/// Keep your own allocator (mimalloc, jemalloc, ...) by wrapping it:
+///
+/// ```rust,ignore
+/// #[global_allocator]
+/// static GLOBAL: bashkit::MeteredAllocator<mimalloc::MiMalloc> =
+///     bashkit::MeteredAllocator::new(mimalloc::MiMalloc);
+///
+/// // or, with jemalloc (one global allocator per binary):
+/// // #[global_allocator]
+/// // static GLOBAL: bashkit::MeteredAllocator<tikv_jemallocator::Jemalloc> =
+/// //     bashkit::MeteredAllocator::new(tikv_jemallocator::Jemalloc);
+/// ```
+///
+/// Metering does not depend on which allocator serves a block. Outside a VM
+/// window each call costs one extra thread-local load. Embedders that already
+/// wrap their allocator can call [`charge_current`] and [`refund_current`]
+/// from their own `GlobalAlloc` instead.
+// Decision: a braced generic struct plus a same-named constant (below) keeps
+// the 0.23 spelling `static A: MeteredAllocator = MeteredAllocator;` working.
+// Types and values live in different namespaces, so the constant only answers
+// the value-position use the old unit struct served.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct MeteredAllocator<A: GlobalAlloc = System> {
+    inner: A,
+}
 
-// SAFETY: every method forwards its arguments unchanged to `System` and returns
-// what `System` returned; the accounting never allocates or touches the block.
-unsafe impl GlobalAlloc for MeteredAllocator {
+impl<A: GlobalAlloc> MeteredAllocator<A> {
+    /// Meter allocations served by `inner`.
+    pub const fn new(inner: A) -> Self {
+        Self { inner }
+    }
+
+    /// The wrapped allocator.
+    pub const fn inner(&self) -> &A {
+        &self.inner
+    }
+}
+
+impl MeteredAllocator<System> {
+    /// The default metered allocator, wrapping [`System`].
+    pub const SYSTEM: Self = Self::new(System);
+}
+
+/// Value of the default [`MeteredAllocator`](struct@MeteredAllocator) (wrapping [`System`]), so
+/// `static ALLOC: MeteredAllocator = MeteredAllocator;` keeps compiling.
+#[allow(non_upper_case_globals)]
+pub const MeteredAllocator: MeteredAllocator = MeteredAllocator::SYSTEM;
+
+// SAFETY: every method forwards its arguments unchanged to `inner` and returns
+// what `inner` returned; the accounting never allocates or touches the block.
+unsafe impl<A: GlobalAlloc> GlobalAlloc for MeteredAllocator<A> {
     #[inline]
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         // SAFETY: forwarded unchanged.
-        let ptr = unsafe { System.alloc(layout) };
+        let ptr = unsafe { self.inner.alloc(layout) };
         if !ptr.is_null() {
-            with_current(|m| m.charge(layout.size()));
+            charge_current(layout.size());
         }
         ptr
     }
@@ -185,35 +236,57 @@ unsafe impl GlobalAlloc for MeteredAllocator {
     #[inline]
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         // SAFETY: forwarded unchanged.
-        let ptr = unsafe { System.alloc_zeroed(layout) };
+        let ptr = unsafe { self.inner.alloc_zeroed(layout) };
         if !ptr.is_null() {
-            with_current(|m| m.charge(layout.size()));
+            charge_current(layout.size());
         }
         ptr
     }
 
     #[inline]
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        with_current(|m| m.refund(layout.size()));
-        // SAFETY: `ptr`/`layout` come from this allocator.
-        unsafe { System.dealloc(ptr, layout) };
+        refund_current(layout.size());
+        // SAFETY: `ptr`/`layout` come from this allocator, which got them
+        // from `inner`.
+        unsafe { self.inner.dealloc(ptr, layout) };
     }
 
     #[inline]
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         // SAFETY: forwarded unchanged.
-        let new_ptr = unsafe { System.realloc(ptr, layout, new_size) };
+        let new_ptr = unsafe { self.inner.realloc(ptr, layout, new_size) };
         if !new_ptr.is_null() {
-            with_current(|m| {
-                if new_size >= layout.size() {
-                    m.charge(new_size - layout.size());
-                } else {
-                    m.refund(layout.size() - new_size);
-                }
-            });
+            if new_size >= layout.size() {
+                charge_current(new_size - layout.size());
+            } else {
+                refund_current(layout.size() - new_size);
+            }
         }
         new_ptr
     }
+}
+
+/// Charge `bytes` to the Monty or ZapCode VM running on this thread, if any.
+///
+/// For embedders that write their own `GlobalAlloc` instead of using
+/// [`MeteredAllocator`](struct@MeteredAllocator): call it after every successful `alloc`/`alloc_zeroed`
+/// (with `layout.size()`) and after a growing `realloc` (with the growth).
+/// Never allocates, never blocks, never panics; outside a VM window it is one
+/// thread-local load.
+#[inline]
+pub fn charge_current(bytes: usize) {
+    with_current(|m| m.charge(bytes));
+}
+
+/// Refund `bytes` to the VM running on this thread, if any.
+///
+/// Call it on every `dealloc` (with `layout.size()`) and after a shrinking
+/// `realloc` (with the shrink). Frees outside a VM window are not refunded,
+/// so a meter can only over-count. Never allocates, never blocks, never
+/// panics.
+#[inline]
+pub fn refund_current(bytes: usize) {
+    with_current(|m| m.refund(bytes));
 }
 
 /// RAII guard: while alive, allocations on this thread charge `meter`.
@@ -262,7 +335,9 @@ fn checkpoint_hook() -> Result<(), ResourceError> {
     result
 }
 
-/// Whether [`MeteredAllocator`] is the global allocator (checked once).
+/// Whether the global allocator charges VM meters (checked once): either
+/// [`MeteredAllocator`](struct@MeteredAllocator) around any allocator, or a hand-written one calling
+/// [`charge_current`]. Probes behaviour, not the allocator type.
 pub(crate) fn allocator_installed() -> bool {
     static INSTALLED: OnceLock<bool> = OnceLock::new();
     *INSTALLED.get_or_init(|| {
@@ -328,15 +403,16 @@ pub(crate) fn remaining() -> usize {
 pub(crate) const UNMETERED_LIMIT: usize = 64 * 1024 * 1024;
 
 /// Install Monty's memory probe and checkpoint hook (once per process) and
-/// report whether [`MeteredAllocator`] is the global allocator. Returns an
-/// error message when Monty must fail closed.
+/// report whether the global allocator charges VM meters ([`MeteredAllocator`](struct@MeteredAllocator)
+/// around any allocator, or one calling [`charge_current`]/[`refund_current`]).
+/// Returns an error message when Monty must fail closed.
 #[cfg(feature = "python")]
 pub(crate) fn ensure_metering() -> Result<(), &'static str> {
     static STATE: OnceLock<Result<(), &'static str>> = OnceLock::new();
     *STATE.get_or_init(|| {
         if !allocator_installed() {
             return Err(
-                "python3: Monty memory limits need bashkit::MeteredAllocator as the global allocator",
+                "python3: Monty memory limits need bashkit::MeteredAllocator (around any allocator) or a vm_meter::charge_current/refund_current wrapper as the global allocator",
             );
         }
         monty_types::set_memory_probe(probe)
