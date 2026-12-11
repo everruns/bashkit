@@ -1,5 +1,9 @@
 # Bashkit Knowledge Update Log
 
+## 2026-12-11
+
+* **orjson PYSEC-2026-4403..4406 suppressed for the docs-grep-agent example**: four orjson advisories published 2026-12-10 (key substitution and use-after-free in `loads()`, two heap overflows in `dumps()`) turned `Audit` red on main. All list 3.13.0, orjson's newest release, as last affected, and orjson is resolved only by `examples/docs-grep-agent/uv.lock` through `langgraph-sdk` and `langsmith`, so they join `IGNORED_PYPI_ADVISORIES` with a removal condition, like picomatch. See [Threat Model](security/threat-model.md).
+
 ## 2026-12-10
 
 * **Opt-in VFS module imports for Monty `python3` (#3108)**: `PythonLimits::vfs_imports` (Python `python_imports=`, Node `pythonImports`) answers Monty 1.5's existing `OsFunctionCall::Import` from the VFS with CPython search order (script dir or cwd, exported `PYTHONPATH`, package `__path__`), per-run caps on modules, module size and searches, and no fork edits. Off by default for a couple of releases while the path gets security testing, then planned on. New threat TM-PY-040, `python_vfs_import_tests` (38 cases), `python_import_fuzz` nightly target. See [Python Builtin](runtimes/python-builtin.md).
