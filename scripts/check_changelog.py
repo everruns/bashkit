@@ -120,7 +120,8 @@ def check_section(title, lines, older_prs):
     errors = check_contributors(title, lines, older_prs)
     seen = {}
     for sub, bullet in iter_bullets(lines):
-        if sub == "What's Changed":
+        # Contributors links are checked once, by check_contributors.
+        if sub in ("What's Changed", "Contributors"):
             continue
         links = LINK_RE.findall(bullet)
         for text_n, url_n in links:
