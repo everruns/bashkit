@@ -1,5 +1,9 @@
 # Bashkit Knowledge Update Log
 
+## 2026-12-11
+
+* **`MeteredAllocator` wraps any allocator**: `MeteredAllocator<A: GlobalAlloc = System>` with `const fn new(inner)`, so embedders keep mimalloc or jemalloc and still run Monty `python3` and ZapCode `ts` with per-run memory limits. A same-named `const MeteredAllocator` keeps the unit-struct spelling compiling (no breaking change). `bashkit::vm_meter` is public with `charge_current`/`refund_current` for hand-written allocators. See [Python Builtin](runtimes/python-builtin.md) and [Testing](operations/testing.md).
+
 ## 2026-12-10
 
 * **Opt-in VFS module imports for Monty `python3` (#3108)**: `PythonLimits::vfs_imports` (Python `python_imports=`, Node `pythonImports`) answers Monty 1.5's existing `OsFunctionCall::Import` from the VFS with CPython search order (script dir or cwd, exported `PYTHONPATH`, package `__path__`), per-run caps on modules, module size and searches, and no fork edits. Off by default for a couple of releases while the path gets security testing, then planned on. New threat TM-PY-040, `python_vfs_import_tests` (38 cases), `python_import_fuzz` nightly target. See [Python Builtin](runtimes/python-builtin.md).
