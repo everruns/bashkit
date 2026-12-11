@@ -5,7 +5,8 @@ from v0.17.1, a verbatim-duplicated C ABI bullet (Highlights + Added), and
 ten curated bullets with no PR link (the #2378 maintenance scope).
 
 Convention C: the release section holds curated `### Highlights`, an optional
-`### Breaking Changes` migration guide, and an exhaustive `### What's Changed`
+`### Breaking Changes` migration guide, an optional `### Contributors` thank-you
+(external contributors, security reporters), and an exhaustive `### What's Changed`
 -- no Added/Fixed/Changed subsections (their entries duplicate What's Changed
 by construction).
 
@@ -16,8 +17,8 @@ Rules (top `## [...]` section only):
      whitespace folded, substring containment included).
   R3 no curated PR link may already appear in an older `## [x.y.z]` section
      (stale carry-over from a previous release).
-  R4 no subsection other than Highlights / Breaking Changes / What's Changed
-     may exist.
+  R4 no subsection other than Highlights / Breaking Changes / Contributors /
+     What's Changed may exist.
 
 `--scaffold PREV_TAG` prints a deterministic `## What's Changed` block built
 from `git log PREV_TAG..HEAD` merge order (same order GitHub generates).
@@ -33,6 +34,7 @@ CHANGELOG = ROOT / "CHANGELOG.md"
 PULL_URL = "https://github.com/everruns/bashkit/pull/"
 
 SECTION_RE = re.compile(r"^## \[([^\]]+)\]")
+ALLOWED_SUBSECTIONS = ("Highlights", "Breaking Changes", "Contributors", "What's Changed")
 SUBSECTION_RE = re.compile(r"^### (.+?)\s*$")
 LINK_RE = re.compile(r"\[#(\d+)\]\(https://github\.com/everruns/bashkit/pull/(\d+)\)")
 PR_SUFFIX_RE = re.compile(r"^(.*)\s+\(#(\d+)\)\s*$")
@@ -141,8 +143,8 @@ def check_changelog(text):
     title, lines = sections[0]
     subs = [m.group(1) for line in lines if (m := SUBSECTION_RE.match(line))]
     for sub in subs:
-        if sub not in ("Highlights", "Breaking Changes", "What's Changed"):
-            errors.append(f"[{title}] unexpected subsection '### {sub}' (use Highlights, Breaking Changes, What's Changed only)")
+        if sub not in ALLOWED_SUBSECTIONS:
+            errors.append(f"[{title}] unexpected subsection '### {sub}' (use Highlights, Breaking Changes, Contributors, What's Changed only)")
     errors.extend(check_section(title, lines, older_prs))
     return errors
 

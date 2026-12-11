@@ -101,6 +101,16 @@ class CheckChangelogTests(unittest.TestCase):
         )
         self.assertEqual(mod.check_changelog(text), [])
 
+    def test_contributors_subsection_passes(self):
+        text = CLEAN.replace(
+            "### What's Changed",
+            "### Contributors\n\n"
+            "Thank you to **A. Reporter** for responsibly reporting the bypass fixed in\n"
+            "[#102](https://github.com/everruns/bashkit/pull/102).\n\n"
+            "### What's Changed",
+        )
+        self.assertEqual(mod.check_changelog(text), [])
+
     def test_malformed_link_fails(self):
         text = CLEAN.replace(
             "[#100](https://github.com/everruns/bashkit/pull/100)",

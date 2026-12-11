@@ -1,5 +1,61 @@
 # Changelog
 
+## [0.24.0] - 2026-12-11
+
+### Highlights
+
+- **Security: `analyze()` no longer misses re-entered commands.** `Bash.analyze()` now lists every command a script can dispatch, or marks the script opaque. Before, `builtin eval`, `command eval`, `trap` actions, aliases, `${x@P}` and other wrapper or stored-code forms ran commands while analysis reported a transparent script, so hosts gating `execute()` on `analyze()` could approve them ([#3126](https://github.com/everruns/bashkit/pull/3126), advisory [GHSA-698f-f27r-vg26](https://github.com/everruns/bashkit/security/advisories/GHSA-698f-f27r-vg26)). Reported by Zachariah Mithani (AploSec).
+- **MCP servers as files.** The new off-by-default `mcpfs` feature mounts MCP servers as a read-only tree compatible with [openai/mcpfs](https://github.com/openai/mcpfs), so mcpfs scripts run unchanged. Requests go through the instance HTTP client, allowlist and credential injection, with `before_mcp_call` / `after_mcp_call` hooks, CLI flags and Python/Node options ([#3106](https://github.com/everruns/bashkit/pull/3106)).
+- **Opt-in Python VFS imports.** `PythonLimits::vfs_imports` (Python `python_imports=`, Node `pythonImports`) lets embedded `python3` import local `.py` modules from the virtual filesystem with CPython search order and per-run caps. Off by default ([#3120](https://github.com/everruns/bashkit/pull/3120)).
+- **Lazy filesystems and a Java binding.** Rust `LazyFs` and Node `FileSystem.lazy({ readDir, readFile })` load listings and file bytes on demand ([#3099](https://github.com/everruns/bashkit/pull/3099)). A new Java binding runs bashkit as JVM bytecode with no native libraries; it is built and tested in CI but not yet published ([#3053](https://github.com/everruns/bashkit/pull/3053)).
+- **Failures stay visible.** `tee`, `rm -f`, `http` and project overlays now report failed operations instead of looking successful; `python -u` is accepted ([#3104](https://github.com/everruns/bashkit/pull/3104), [#3058](https://github.com/everruns/bashkit/pull/3058)). Dependency advisories patched: p521, serde_json, yanked serde ([#3110](https://github.com/everruns/bashkit/pull/3110), [#3092](https://github.com/everruns/bashkit/pull/3092), [#3127](https://github.com/everruns/bashkit/pull/3127)).
+
+### Breaking Changes
+
+- **`PythonLimits` has new public fields** (`vfs_imports` and the import caps). Rust code that builds `PythonLimits` with a struct literal must set them or use `..PythonLimits::default()` ([#3120](https://github.com/everruns/bashkit/pull/3120)).
+- **`analyze()` reports more scripts as opaque.** Scripts that use wrappers (`builtin`, `command`, `env`, `xargs`, `find -exec`, ...), stored code (`trap`, aliases, prompt variables) or reparsed text now list the wrapped command or set `isOpaque` / `is_opaque()`. Hosts that auto-approve transparent scripts will see more of them routed to review ([#3126](https://github.com/everruns/bashkit/pull/3126)).
+- **Failed operations exit nonzero.** `rm -f` on a read-only path, `tee` to a denied destination, and `http` without a configured client now return status 1 with a diagnostic ([#3104](https://github.com/everruns/bashkit/pull/3104)).
+
+### Contributors
+
+Thank you to **Zachariah Mithani ([AploSec](https://aplosec.com))** for responsibly reporting the `analyze()` re-entry bypass fixed in [#3126](https://github.com/everruns/bashkit/pull/3126). Thank you also to **[@andreaTP](https://github.com/andreaTP)** for the Java binding and advisory fixes ([#3053](https://github.com/everruns/bashkit/pull/3053), [#3110](https://github.com/everruns/bashkit/pull/3110), [#3052](https://github.com/everruns/bashkit/pull/3052)), and to **[@peteole](https://github.com/peteole)** (Ole Petersen), whose lazy filesystem implementation landed in [#3099](https://github.com/everruns/bashkit/pull/3099).
+
+### What's Changed
+
+* fix(analysis): report every dispatched command or mark the script opaque ([#3126](https://github.com/everruns/bashkit/pull/3126)) by @chaliy
+* fix(deps): move off yanked serde 1.0.229 ([#3127](https://github.com/everruns/bashkit/pull/3127)) by @chaliy
+* fix(audit): suppress orjson advisories for docs-grep-agent example ([#3124](https://github.com/everruns/bashkit/pull/3124)) by @chaliy
+* feat(python): opt-in VFS module imports for Monty python3 ([#3120](https://github.com/everruns/bashkit/pull/3120)) by @chaliy
+* test(network): make credential injection tests independent of live DNS ([#3123](https://github.com/everruns/bashkit/pull/3123)) by @chaliy
+* feat(java): add a Java binding running bashkit as JVM bytecode ([#3053](https://github.com/everruns/bashkit/pull/3053)) by @andreaTP
+* fix(deps): patch p521 (RUSTSEC-2026-0662) and css-what advisories ([#3110](https://github.com/everruns/bashkit/pull/3110)) by @andreaTP
+* feat(mcpfs): mount MCP servers as files, compatible with openai/mcpfs ([#3106](https://github.com/everruns/bashkit/pull/3106)) by @chaliy
+* chore(knowledge): propose native mcpfs-compatible MCP mounts ([#3105](https://github.com/everruns/bashkit/pull/3105)) by @chaliy
+* fix: report failed operations and preserve diagnostic recovery ([#3104](https://github.com/everruns/bashkit/pull/3104)) by @chaliy
+* chore(maintenance): reconcile knowledge vs code, bump pin-project-lite, and retire RUSTSEC-2023-0071 ([#3098](https://github.com/everruns/bashkit/pull/3098)) by @chaliy
+* feat: add a core lazy filesystem with a Node binding ([#3099](https://github.com/everruns/bashkit/pull/3099)) by @chaliy
+* fix(interpreter): clippy needless_bool when failpoints is off ([#3052](https://github.com/everruns/bashkit/pull/3052)) by @andreaTP
+* test(security): expand nightly Miri coverage for vm_meter and interop::fs unsafe primitives ([#3097](https://github.com/everruns/bashkit/pull/3097)) by @chaliy
+* feat(fuzz): add patch, make, http-allowlist, terminal, and sqlite fuzz targets ([#3091](https://github.com/everruns/bashkit/pull/3091)) by @chaliy
+* chore(deps): drop unconditional anyhow from bashkit core and deduplicate audit-db fetch ([#3090](https://github.com/everruns/bashkit/pull/3090)) by @chaliy
+* test(fuzz): size the crash-replay timeout as a hang bound, not a budget ([#3096](https://github.com/everruns/bashkit/pull/3096)) by @chaliy
+* chore(deps): bump fancy-regex to 0.21 and rustls to 0.23.48 with their vet deltas ([#3095](https://github.com/everruns/bashkit/pull/3095)) by @chaliy
+* fix(coreutils): sync the uutils port to 91776f6fb and import IntErrorKind ([#3094](https://github.com/everruns/bashkit/pull/3094)) by @chaliy
+* chore(deps): bump the site-npm group in /site with 3 updates ([#3084](https://github.com/everruns/bashkit/pull/3084)) by @app/dependabot
+* chore(ci): bump the github-actions group with 3 updates ([#3087](https://github.com/everruns/bashkit/pull/3087)) by @app/dependabot
+* chore(deps): bump the examples-npm group across 2 directories with 7 updates ([#3086](https://github.com/everruns/bashkit/pull/3086)) by @app/dependabot
+* chore(deps): bump the docs-grep-agent-uv group in /examples/docs-grep-agent with 3 updates ([#3085](https://github.com/everruns/bashkit/pull/3085)) by @app/dependabot
+* chore(deps): bump wit-bindgen from 0.63.0 to 0.64.0 in /examples/hyperlight in the example-cargo group across 1 directory ([#3082](https://github.com/everruns/bashkit/pull/3082)) by @app/dependabot
+* fix(awk): compare the inf/nan prefix over bytes, not str slices ([#3093](https://github.com/everruns/bashkit/pull/3093)) by @chaliy
+* chore(deps): bump the js-npm group in /crates/bashkit-js with 2 updates ([#3081](https://github.com/everruns/bashkit/pull/3081)) by @app/dependabot
+* fix(deps): bump serde_json to 1.0.157 for RUSTSEC-2026-0649/0650 and raise the execution-plan size ceiling ([#3092](https://github.com/everruns/bashkit/pull/3092)) by @everruns-housekeeping[bot]
+* chore(scripts): fail fast with install hint when PyYAML is missing ([#3079](https://github.com/everruns/bashkit/pull/3079)) by @chaliy
+* fix: clarify per-run VFS lifetime and accept python -u ([#3058](https://github.com/everruns/bashkit/pull/3058)) by @chaliy
+* fix(release): resume partial crates.io publication ([#3080](https://github.com/everruns/bashkit/pull/3080)) by @chaliy
+* chore: remove .deepsec/ scanner workspace and its CI/Dependabot exemptions ([#3076](https://github.com/everruns/bashkit/pull/3076)) by @chaliy
+
+**Full Changelog**: https://github.com/everruns/bashkit/compare/v0.23.0...v0.24.0
+
 ## [0.23.0] - 2026-12-05
 
 ### Highlights
