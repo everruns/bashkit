@@ -67,6 +67,51 @@ class FsLimitsTest {
     }
 
     @Test
+    void everyPathIsValidatedNotOnlyTheWrittenOne() throws Exception {
+        try (var bash = bash(Limits.builder().maxPathDepth(4).build())) {
+            // Java's own writes are not checked, so a too-deep file can exist.
+            var deep = bash.root().resolve("tmp/a/b/c/d");
+            Files.createDirectories(deep);
+            Files.write(deep.resolve("f"), new byte[] {'x'});
+            fails(bash, "cp /tmp/a/b/c/d/f /tmp/x", "path too deep");
+            fails(bash, "cat /tmp/a/b/c/d/f", "path too deep");
+            fails(bash, "rm /tmp/a/b/c/d/f", "path too deep");
+            assertTrue(Files.exists(deep.resolve("f")));
+        }
+    }
+
+    @Test
+    void symlinksAreCheckedAtTheirStoredSize() {
+        // WASI stores `/c` from `/tmp/a/b` as `../../../c`: 10 bytes, not 2.
+        try (var bash = bash(Limits.builder().maxFileSize(5).build())) {
+            assertEquals(0, bash.exec("mkdir -p /tmp/a/b").exitCode());
+            fails(bash, "ln -s /c /tmp/a/b/l", "file too large");
+            assertEquals(0, bash.exec("ln -s c /tmp/a/b/m").exitCode());
+        }
+    }
+
+    @Test
+    void writesThroughASymlinkCountTheTarget() {
+        try (var bash = bash(Limits.builder().maxTotalBytes(1000).build())) {
+            assertEquals(0, bash.exec("head -c 600 /dev/zero > /tmp/t; ln -s t /tmp/l").exitCode());
+            var got = bash.exec("head -c 600 /dev/zero > /tmp/l; head -c 300 /dev/zero >> /tmp/l");
+            assertEquals(0, got.exitCode(), got::toString);
+            fails(bash, "head -c 200 /dev/zero >> /tmp/l", "filesystem full");
+        }
+    }
+
+    @Test
+    void concurrentJobsCannotOvershootTheCounts() {
+        try (var bash = bash(Limits.builder().maxFileCount(3).maxDirCount(3).build())) {
+            bash.exec("for i in 1 2 3 4 5 6 7 8; do touch /tmp/f$i & mkdir /tmp/d$i & done; wait");
+            var files = bash.exec("ls /tmp | grep -c '^f'").stdout().trim();
+            var dirs = bash.exec("ls /tmp | grep -c '^d'").stdout().trim();
+            assertTrue(Integer.parseInt(files) <= 3, files);
+            assertTrue(Integer.parseInt(dirs) <= 3, dirs);
+        }
+    }
+
+    @Test
     void theProfileLimitsTheDefaultRoot() {
         try (var bash = Bash.builder().profile(ExecutionProfile.HARDENED).build()) {
             fails(bash, GROW, "file too large");

@@ -19,9 +19,7 @@ unsafe extern "C" {
 
 // `std::os::wasi::fs::symlink_path` is unstable, so go through wasi-libc.
 fn symlink(target: &Path, link: &Path) -> std::io::Result<()> {
-    // WASI stores only relative targets, resolved from the link's directory.
-    let dir = normalize_path(link.parent().unwrap_or(Path::new("/")));
-    let target = relative(&normalize_path(&dir.join(target)), &dir);
+    let target = stored_target(target, link);
     let cstr = |p: &Path| {
         std::ffi::CString::new(p.as_os_str().as_encoded_bytes())
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))
@@ -32,6 +30,12 @@ fn symlink(target: &Path, link: &Path) -> std::io::Result<()> {
     } else {
         Err(std::io::Error::last_os_error())
     }
+}
+
+/// The target WASI stores for a link: only relative targets, resolved from the link's directory.
+fn stored_target(target: &Path, link: &Path) -> PathBuf {
+    let dir = normalize_path(link.parent().unwrap_or(Path::new("/")));
+    relative(&normalize_path(&dir.join(target)), &dir)
 }
 
 /// `path` as seen from the directory `base`, both absolute and normalized.
@@ -399,6 +403,14 @@ fn file_size(path: &Path) -> Option<u64> {
         .map(|m| m.len())
 }
 
+/// Like `file_size`, but through symlinks, as writes and appends follow them.
+fn written_size(path: &Path) -> Option<u64> {
+    std::fs::metadata(path)
+        .ok()
+        .filter(|m| !m.is_dir())
+        .map(|m| m.len())
+}
+
 // The same errors as Bashkit's in-memory fs.
 fn exceeded(e: FsLimitExceeded) -> bashkit::Error {
     std::io::Error::new(std::io::ErrorKind::InvalidInput, e.to_string()).into()
@@ -411,6 +423,9 @@ pub struct ZeroRoot {
     limits: Option<FsLimits>,
     // Walked again after `resync`, since Java may change the files between execs.
     usage: Mutex<Option<FsUsage>>,
+    // Held from check to usage update, so concurrent jobs cannot pass the same check
+    // (`InMemoryFs` holds its entries lock the same way).
+    mutating: tokio::sync::Mutex<()>,
 }
 
 impl ZeroRoot {
@@ -419,6 +434,7 @@ impl ZeroRoot {
             fs: PosixFs::new(WasiFs::default()),
             limits,
             usage: Mutex::new(None),
+            mutating: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -441,6 +457,14 @@ impl ZeroRoot {
         limits.max_total_bytes != u64::MAX
             || limits.max_file_count != u64::MAX
             || limits.max_dir_count != u64::MAX
+    }
+
+    /// `InMemoryFs` checks every path it is given, reads included.
+    fn validate(&self, path: &Path) -> Result<()> {
+        match &self.limits {
+            Some(limits) => limits.validate_path(path).map_err(exceeded),
+            None => Ok(()),
+        }
     }
 
     fn update(&self, f: impl FnOnce(&mut FsUsage)) {
@@ -569,6 +593,7 @@ impl FileSystemExt for ZeroRoot {
 
     async fn mkfifo(&self, path: &Path, mode: u32) -> Result<()> {
         let path = normalize_path(path);
+        let _guard = self.mutating.lock().await;
         self.check_file(&path, None, 0)?;
         self.fs.backend().mkfifo(&path, mode)?;
         self.added_file(None, 0);
@@ -583,16 +608,19 @@ impl FileSystemExt for ZeroRoot {
 #[async_trait]
 impl FileSystem for ZeroRoot {
     async fn read_file(&self, path: &Path) -> Result<Vec<u8>> {
+        self.validate(&normalize_path(path))?;
         self.fs.read_file(path).await
     }
 
     async fn read_file_bounded(&self, path: &Path, charge: ReadCharge<'_>) -> Result<Vec<u8>> {
+        self.validate(&normalize_path(path))?;
         self.fs.read_file_bounded(path, charge).await
     }
 
     async fn write_file(&self, path: &Path, content: &[u8]) -> Result<()> {
         let path = normalize_path(path);
-        let (old, new) = (file_size(&path), content.len() as u64);
+        let _guard = self.mutating.lock().await;
+        let (old, new) = (written_size(&path), content.len() as u64);
         self.check_file(&path, old, new)?;
         self.fs.write_file(&path, content).await?;
         self.added_file(old, new);
@@ -601,7 +629,8 @@ impl FileSystem for ZeroRoot {
 
     async fn append_file(&self, path: &Path, content: &[u8]) -> Result<()> {
         let path = normalize_path(path);
-        let old = file_size(&path);
+        let _guard = self.mutating.lock().await;
+        let old = written_size(&path);
         let new = old.unwrap_or(0).saturating_add(content.len() as u64);
         self.check_file(&path, old, new)?;
         self.fs.append_file(&path, content).await?;
@@ -611,6 +640,7 @@ impl FileSystem for ZeroRoot {
 
     async fn mkdir(&self, path: &Path, recursive: bool) -> Result<()> {
         let path = normalize_path(path);
+        let _guard = self.mutating.lock().await;
         let created = if recursive {
             path.ancestors().take_while(|p| !p.exists()).count() as u64
         } else {
@@ -632,6 +662,8 @@ impl FileSystem for ZeroRoot {
 
     async fn remove(&self, path: &Path, recursive: bool) -> Result<()> {
         let path = normalize_path(path);
+        self.validate(&path)?;
+        let _guard = self.mutating.lock().await;
         let gone = self.usage_at(&path);
         self.fs.remove(&path, recursive).await?;
         if let Some(gone) = gone {
@@ -641,31 +673,39 @@ impl FileSystem for ZeroRoot {
     }
 
     async fn stat(&self, path: &Path) -> Result<Metadata> {
+        self.validate(&normalize_path(path))?;
         self.fs.stat(path).await
     }
 
     async fn lstat(&self, path: &Path) -> Result<Metadata> {
+        self.validate(&normalize_path(path))?;
         self.fs.lstat(path).await
     }
 
     async fn read_dir(&self, path: &Path) -> Result<Vec<DirEntry>> {
+        self.validate(&normalize_path(path))?;
         self.fs.read_dir(path).await
     }
 
     async fn read_dir_limited(&self, path: &Path, max_entries: usize) -> Result<Vec<DirEntry>> {
+        self.validate(&normalize_path(path))?;
         self.fs.read_dir_limited(path, max_entries).await
     }
 
     async fn read_dir_bounded(&self, path: &Path, charge: ReadCharge<'_>) -> Result<Vec<DirEntry>> {
+        self.validate(&normalize_path(path))?;
         self.fs.read_dir_bounded(path, charge).await
     }
 
     async fn exists(&self, path: &Path) -> Result<bool> {
+        self.validate(&normalize_path(path))?;
         self.fs.exists(path).await
     }
 
     async fn rename(&self, from: &Path, to: &Path) -> Result<()> {
         let (from, to) = (normalize_path(from), normalize_path(to));
+        self.validate(&from)?;
+        let _guard = self.mutating.lock().await;
         if let Some(limits) = &self.limits {
             // THREAT[TM-DOS-012/013]: a moved directory's descendants get new paths too.
             let mut moved = Vec::new();
@@ -685,11 +725,13 @@ impl FileSystem for ZeroRoot {
     }
 
     async fn copy(&self, from: &Path, to: &Path) -> Result<()> {
-        let to = normalize_path(to);
+        let (from, to) = (normalize_path(from), normalize_path(to));
+        self.validate(&from)?;
+        let _guard = self.mutating.lock().await;
         let old = file_size(&to);
-        let new = file_size(&normalize_path(from)).unwrap_or(0);
+        let new = file_size(&from).unwrap_or(0);
         self.check_file(&to, old, new)?;
-        self.fs.copy(from, &to).await?;
+        self.fs.copy(&from, &to).await?;
         // A copied symlink's target is stored relative to its new place.
         self.added_file(old, file_size(&to).unwrap_or(new));
         Ok(())
@@ -700,22 +742,27 @@ impl FileSystem for ZeroRoot {
         if let Some(limits) = &self.limits {
             limits.validate_path(target).map_err(exceeded)?;
         }
-        self.check_file(&link, None, target.as_os_str().len() as u64)?;
+        let _guard = self.mutating.lock().await;
+        // WASI stores the target relative to the link: check and count those bytes.
+        let stored = stored_target(target, &link).as_os_str().len() as u64;
+        self.check_file(&link, None, stored)?;
         self.fs.symlink(target, &link).await?;
-        // WASI stores the target relative to the link, so count what a walk will find.
-        self.added_file(None, file_size(&link).unwrap_or(0));
+        self.added_file(None, file_size(&link).unwrap_or(stored));
         Ok(())
     }
 
     async fn read_link(&self, path: &Path) -> Result<PathBuf> {
+        self.validate(&normalize_path(path))?;
         self.fs.read_link(path).await
     }
 
     async fn chmod(&self, path: &Path, mode: u32) -> Result<()> {
+        self.validate(&normalize_path(path))?;
         self.fs.chmod(path, mode).await
     }
 
     async fn set_modified_time(&self, path: &Path, time: SystemTime) -> Result<()> {
+        self.validate(&normalize_path(path))?;
         self.fs.set_modified_time(path, time).await
     }
 

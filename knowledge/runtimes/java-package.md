@@ -50,6 +50,10 @@ host call per entry, so usage is walked once per exec, on first need, and kept
 current by each change; Java can only change the files between execs, and its
 writes count from the next one. Directory renames validate every moved path,
 and a snapshot is checked whole before restore deletes anything (TM-DOS-160).
+As in `InMemoryFs`, every path is validated, reads and sources included, and
+one async lock spans each mutation's check and usage update, so concurrent jobs
+cannot pass the same check. Symlinks are checked at the relative target WASI
+stores, and writes through a symlink count the target file.
 
 **HTTP is transport-only.** `http_client` builds on wasm without reqwest (see
 [HTTP Transport](../security/http-transport.md)). The grants become Bashkit's
