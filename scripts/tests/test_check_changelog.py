@@ -111,6 +111,30 @@ class CheckChangelogTests(unittest.TestCase):
         )
         self.assertEqual(mod.check_changelog(text), [])
 
+    def test_contributors_malformed_link_fails(self):
+        text = CLEAN.replace(
+            "### What's Changed",
+            "### Contributors\n\n"
+            "Thanks to **A. Reporter** for\n"
+            "[#102](https://github.com/everruns/bashkit/pull/999).\n\n"
+            "### What's Changed",
+        )
+        errs = mod.check_changelog(text)
+        self.assertTrue(any("malformed link" in e and "Contributors" in e for e in errs), errs)
+
+    def test_contributors_stale_link_fails(self):
+        text = CLEAN.replace(
+            "### What's Changed",
+            "### Contributors\n\n"
+            "Thanks to **A. Reporter** for\n"
+            "[#90](https://github.com/everruns/bashkit/pull/90).\n\n"
+            "### What's Changed",
+        ) + "\n## [1.0.0] - 2026-01-01\n\n### Highlights\n\n" + \
+            "- **Old work.** Did this before\n" + \
+            "  ([#90](https://github.com/everruns/bashkit/pull/90)).\n"
+        errs = mod.check_changelog(text)
+        self.assertTrue(any("stale PR #90" in e for e in errs), errs)
+
     def test_malformed_link_fails(self):
         text = CLEAN.replace(
             "[#100](https://github.com/everruns/bashkit/pull/100)",

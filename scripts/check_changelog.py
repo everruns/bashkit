@@ -17,6 +17,7 @@ Rules (top `## [...]` section only):
      whitespace folded, substring containment included).
   R3 no curated PR link may already appear in an older `## [x.y.z]` section
      (stale carry-over from a previous release).
+  R0/R3 also cover links in `### Contributors` prose.
   R4 no subsection other than Highlights / Breaking Changes / Contributors /
      What's Changed may exist.
 
@@ -90,9 +91,33 @@ def normalize(text):
     return re.sub(r"\s+", " ", text).strip().lower()
 
 
+def subsection_text(lines, name):
+    """Join every line of one `### name` subsection (prose and bullets)."""
+    out, cur = [], None
+    for line in lines:
+        m = SUBSECTION_RE.match(line)
+        if m:
+            cur = m.group(1)
+        elif cur == name:
+            out.append(line.strip())
+    return " ".join(out)
+
+
+def check_contributors(title, lines, older_prs):
+    """R0 + R3 for Contributors prose, which iter_bullets does not see."""
+    errors = []
+    text = subsection_text(lines, "Contributors")
+    for text_n, url_n in LINK_RE.findall(text):
+        if text_n != url_n:
+            errors.append(f"[{title}] malformed link (text #{text_n} != url #{url_n}) in Contributors")
+        elif text_n in older_prs:
+            errors.append(f"[{title}] stale PR #{text_n} already released in {older_prs[text_n]} (Contributors)")
+    return errors
+
+
 def check_section(title, lines, older_prs):
     """Return list of violation strings for one section."""
-    errors = []
+    errors = check_contributors(title, lines, older_prs)
     seen = {}
     for sub, bullet in iter_bullets(lines):
         if sub == "What's Changed":
@@ -127,6 +152,8 @@ def collect_prs(lines):
     for _, bullet in iter_bullets(lines):
         for text_n, _ in LINK_RE.findall(bullet):
             prs[text_n] = True
+    for text_n, _ in LINK_RE.findall(subsection_text(lines, "Contributors")):
+        prs[text_n] = True
     return prs
 
 
