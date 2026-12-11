@@ -210,6 +210,67 @@ budget, and hitting the cap raises `MemoryError` in that run only. This needs
 the Python, Node and C bindings already install it. It wraps the system
 allocator and only does work while a Monty run is executing on the thread.
 
+## Local Module Imports (opt-in)
+
+By default `import` only reaches Monty's bundled modules. Hosts that run
+scripts with shared code (for example an agent skill with a `lib/` package)
+can let `import` load `.py` files from the virtual filesystem:
+
+```rust,no_run
+use bashkit::{Bash, PythonLimits};
+
+# fn main() {
+let bash = Bash::builder()
+    .python_with_limits(PythonLimits::default().vfs_imports(true))
+    .build();
+# }
+```
+
+Python: `Bash(python=True, python_imports=True)`. Node:
+`new Bash({ python: true, pythonImports: true })`.
+
+The search order follows CPython's `sys.path`:
+
+1. The script's directory for `python3 path/to/script.py`; the working
+   directory for `-c` and stdin.
+2. Each entry of an exported `PYTHONPATH` (relative entries resolve against
+   the working directory).
+3. For `import pkg.sub`, the package's `__path__`.
+
+In each directory `name/__init__.py` is tried before `name.py`. Like CPython,
+`cd /skill && python3 scripts/fetch.py` does *not* search `/skill`; set
+`PYTHONPATH=/skill` to share a top-level package between scripts:
+
+```bash
+export PYTHONPATH=/skill
+python3 /skill/scripts/fetch.py   # from lib.client import fetch
+```
+
+Guarantees:
+
+- Bundled modules (`json`, `os`, `re`, ...) always win: a VFS `json.py`
+  cannot shadow them.
+- Reads go through the VFS only, like `open()`; host paths stay unreachable.
+- Each `python3` run starts with an empty module cache, so edits are seen on
+  the next run and nothing is shared between runs or tenants.
+- Import-time code runs under the same time, memory and recursion limits.
+
+| Limit | Default | Error |
+|-------|---------|-------|
+| `max_import_modules` | 256 per run | `ImportError: import of 'x' exceeds the VFS module limit (256)` |
+| `max_import_module_bytes` | 1 MiB per module | `ImportError: module 'x' is larger than the import size limit (...)` |
+| `max_import_lookups` | 1024 searches per run, misses included | `ImportError: import of 'x' exceeds the VFS module search limit (1024)` |
+
+Not supported: `from x import *`, relative imports, `__import__` and
+`importlib` (Monty limitations).
+
+Runnable examples: [`python_skill_imports.rs`](https://github.com/everruns/bashkit/blob/main/crates/bashkit/examples/python_skill_imports.rs)
+and [`skill_imports.py`](https://github.com/everruns/bashkit/blob/main/crates/bashkit-python/examples/skill_imports.py).
+
+Turn this on only for VFS trees whose contents you trust as code: any `.py`
+file written into a searched directory runs when its name is imported
+(TM-PY-040).
+
 ## LLM Tool Integration
 
 When using `BashTool` for AI agents, call `.python()` on the tool builder:
@@ -255,7 +316,9 @@ metaclasses and `match` statements are not supported by Monty yet.
 **No third-party imports.** Only Monty's bundled modules (`json`, `math`, `re`,
 `datetime`, `pathlib`, `os`, `sys`, `typing`, `csv`, `collections`, `itertools`,
 `functools`, `dataclasses`, `hashlib`, `base64`, `random`, `decimal`,
-`unicodedata`) are available. No `pip install`, no `import numpy`.
+`unicodedata`) are available, plus your own `.py` files from the VFS when
+[local module imports](#local-module-imports-opt-in) are on. No `pip install`,
+no `import numpy`.
 
 **`re` is bounded.** Plain patterns run on a linear-time engine; patterns with
 backreferences or lookaround hit a backtracking cap (`re.PatternError`) rather
@@ -274,6 +337,6 @@ All Python execution runs in a virtual environment:
 - **Resource limited**: time, memory (including collected output), and recursion caps
 - **Path traversal safe**: `../..` is resolved by VFS path normalization
 
-See threat IDs TM-PY-001 through TM-PY-035 in the [threat model](./threat-model.md).
+See threat IDs TM-PY-001 through TM-PY-040 in the [threat model](./threat-model.md).
 
 [spec]: https://github.com/everruns/bashkit/blob/main/knowledge/runtimes/python-builtin.md

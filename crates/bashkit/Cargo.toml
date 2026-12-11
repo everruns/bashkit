@@ -420,6 +420,10 @@ name = "python_external_functions"
 required-features = ["python"]
 
 [[example]]
+name = "python_skill_imports"
+required-features = ["python"]
+
+[[example]]
 name = "python_startup"
 required-features = ["python", "cpython"]
 
