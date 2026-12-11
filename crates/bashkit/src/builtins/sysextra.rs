@@ -542,6 +542,38 @@ enum Run {
     Lock(String, Box<Run>),
 }
 
+/// The command `nohup`/`nice`/`flock`/`sudo`/`busybox` runs with `args`, for
+/// static analysis. `Ok(None)` when it runs nothing, `Err` on a usage error.
+/// Shares the parser with execution (TM-ESC-032).
+pub(crate) fn runner_wrapped_command(
+    name: &str,
+    args: &[String],
+) -> std::result::Result<Option<Vec<String>>, ()> {
+    let kind = match name {
+        "nohup" => RunAsKind::Nohup,
+        "nice" => RunAsKind::Nice,
+        "flock" => RunAsKind::Flock,
+        "sudo" => RunAsKind::Sudo,
+        "busybox" => RunAsKind::Busybox,
+        _ => return Ok(None),
+    };
+    let mut run = parse_runner(kind, args);
+    loop {
+        match run {
+            Run::Command(cmd, mut rest) => {
+                rest.insert(0, cmd);
+                return Ok(Some(rest));
+            }
+            Run::Done(result) if result.exit_code == 0 => return Ok(None),
+            Run::Done(_) => return Err(()),
+            Run::Lock(_, inner) => run = *inner,
+        }
+    }
+}
+
+/// Names [`runner_wrapped_command`] understands.
+pub(crate) const RUNNER_NAMES: &[&str] = &["nohup", "nice", "flock", "sudo", "busybox"];
+
 fn parse_runner(kind: RunAsKind, args: &[String]) -> Run {
     match kind {
         RunAsKind::Sudo => parse_sudo(args),

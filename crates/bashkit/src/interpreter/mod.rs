@@ -9992,6 +9992,46 @@ impl Interpreter {
         }
     }
 
+    /// Whether a script invoking `names` (and defining `script_functions`)
+    /// could run code held in this shell's state, which static analysis of
+    /// the script text cannot see (THREAT[TM-ESC-032]): a trap set by an
+    /// earlier call, a prompt variable holding `$(…)`, a function or alias
+    /// defined earlier, or a name that is no builtin and so can only resolve
+    /// to a script file.
+    pub(crate) fn hides_session_code(&self, names: &[&str], script_functions: &[String]) -> bool {
+        if self.scoped.traps.values().any(|action| !action.is_empty()) {
+            return true;
+        }
+        if ["PS0", "PS1", "PS2", "PS4", "PROMPT_COMMAND"]
+            .iter()
+            .any(|v| {
+                let value = self.expand_variable(v);
+                value.contains("$(")
+                    || value.contains('`')
+                    || value.contains("<(")
+                    || value.contains(">(")
+            })
+        {
+            return true;
+        }
+        let aliases = self.is_expand_aliases_enabled();
+        names.iter().any(|&name| {
+            if aliases && self.scoped.aliases.contains_key(name) {
+                return true;
+            }
+            // Calling a function defined by an earlier call runs a body this
+            // script does not contain, even when it redefines the name later.
+            if self.scoped.functions.contains_key(name) {
+                return true;
+            }
+            let registered = self.builtins.contains_key(name)
+                || is_dispatch_only_builtin(name)
+                || self.has_host_builtin(name)
+                || is_keyword(name);
+            !registered && !script_functions.iter().any(|f| f == name)
+        })
+    }
+
     /// True if `name` resolves through the host-owned builtin registry.
     fn has_host_builtin(&self, name: &str) -> bool {
         self.host_builtins

@@ -59,7 +59,7 @@ pub struct ParseOptions {
 }
 
 /// Default maximum AST depth (matches ExecutionLimits default)
-const DEFAULT_MAX_AST_DEPTH: usize = 100;
+pub(crate) const DEFAULT_MAX_AST_DEPTH: usize = 100;
 
 /// Hard cap on AST depth to prevent stack overflow even if caller misconfigures limits.
 /// THREAT[TM-DOS-022]: Protects against deeply nested input attacks where
@@ -73,7 +73,7 @@ const DEFAULT_MAX_AST_DEPTH: usize = 100;
 pub(crate) const HARD_MAX_AST_DEPTH: usize = 100;
 
 /// Default maximum parser operations (matches ExecutionLimits default)
-const DEFAULT_MAX_PARSER_OPERATIONS: usize = 100_000;
+pub(crate) const DEFAULT_MAX_PARSER_OPERATIONS: usize = 100_000;
 
 /// Parser for bash scripts.
 pub struct Parser<'a> {
