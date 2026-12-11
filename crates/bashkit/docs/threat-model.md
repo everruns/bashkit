@@ -775,6 +775,7 @@ Python `pathlib.Path` and `open()` operations are bridged to Bashkit's virtual f
 | Shared-graph walk outlives time limit (TM-PY-037) | `x = [x, x]` repeated, then `repr` or `==` inside Python | Forked tracker counts every amortized check on one tick, so recursive walks still check time | MITIGATED |
 | Huge `json.dumps` indent (TM-PY-038) | `json.dumps(x, indent=10**12)` or a huge separator inside Python | Indent size and every separator/indent write are checked against the memory limit (`MemoryError`) | MITIGATED |
 | CPU-bound Python run holds a shared worker thread (TM-PY-039) | `while True: pass` with no host calls; the run yields only at host calls | Per-run cap (profile 30 s, Hardened 10 s; Python bindings: `timeout_seconds`) plus the execution deadline. Hosts that raise `timeout_seconds` accept a longer hold. TypeScript uses separate native admission (TM-TS-028) | ACCEPTED |
+| VFS module imports (TM-PY-040) | `import x` runs a `.py` file planted in a searched VFS directory; import loops amplify host reads; a VFS `json.py` shadows a bundled module | Off by default (`PythonLimits::vfs_imports`); VFS-only bounded reads; bundled modules always win; per-run caps on modules, module size and searches; import-time code under the normal VM limits; no cross-run or cross-tenant module cache | MITIGATED |
 
 **Architecture:**
 

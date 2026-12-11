@@ -221,6 +221,7 @@ jobs:
           python crates/bashkit-python/examples/custom_filesystem_interop.py
           python crates/bashkit-python/examples/k8s_orchestrator.py
           python crates/bashkit-python/examples/data_pipeline.py
+          python crates/bashkit-python/examples/skill_imports.py
           python crates/bashkit-python/examples/llm_tool.py
           python crates/bashkit-python/examples/langgraph_async_tool.py
           python crates/bashkit-python/examples/fastapi_async_tool.py
