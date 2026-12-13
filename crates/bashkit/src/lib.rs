@@ -488,14 +488,15 @@ mod zapcode_guard;
 /// custom builtins) should read time and race deadlines through these so it
 /// agrees with the interpreter's own deadlines on every target.
 ///
-/// An embedder that drives bashkit with an executor of its own supplies that
-/// executor's timer with [`set_timer`](time::set_timer). Without one, WASI uses
-/// tokio's timer inside a tokio runtime, and outside one, as on non-JS wasm, a
-/// sleep blocks the thread.
+/// An embedder that drives bashkit with an executor of its own gives that
+/// executor's [`Timer`](time::Timer) to [`BashBuilder::timer`], and the
+/// instance's sleeps and timeouts wait on it. Without one, WASI uses tokio's
+/// timer inside a tokio runtime, and outside one, as on non-JS wasm, a sleep
+/// blocks the thread. [`sleep`](time::sleep) and [`timeout`](time::timeout)
+/// here always wait on the target's own timer.
 pub mod time {
     pub use crate::time_compat::{
-        Instant, SystemTime, TimeoutElapsed, Timer, TimerAlreadySet, UNIX_EPOCH, set_timer, sleep,
-        timeout,
+        Instant, SystemTime, TimeoutElapsed, Timer, UNIX_EPOCH, sleep, timeout,
     };
 }
 mod time_compat;
@@ -1377,6 +1378,7 @@ impl Bash {
         }
 
         let exec_start = crate::time_compat::Instant::now();
+        let timer = self.interpreter.timer().clone();
         // THREAT[TM-DOS-057]: Wrap execution with a host-backed timeout to
         // prevent sleep and pending async callbacks from bypassing the budget.
         #[cfg(feature = "terminal")]
@@ -1388,6 +1390,7 @@ impl Bash {
                 match clock {
                     Some(clock) => {
                         crate::time_compat::timeout_excluding_input_wait(
+                            &timer,
                             execution_timeout,
                             &clock,
                             self.interpreter.execute(&ast),
@@ -1395,11 +1398,9 @@ impl Bash {
                         .await
                     }
                     None => {
-                        crate::time_compat::timeout(
-                            execution_timeout,
-                            self.interpreter.execute(&ast),
-                        )
-                        .await
+                        timer
+                            .timeout(execution_timeout, self.interpreter.execute(&ast))
+                            .await
                     }
                 }
             };
@@ -1421,8 +1422,9 @@ impl Bash {
             }
         };
         #[cfg(not(feature = "terminal"))]
-        let timed =
-            crate::time_compat::timeout(execution_timeout, self.interpreter.execute(&ast)).await;
+        let timed = timer
+            .timeout(execution_timeout, self.interpreter.execute(&ast))
+            .await;
         let result = match timed {
             Ok(r) => r,
             Err(_elapsed) => {
@@ -1628,6 +1630,12 @@ impl Bash {
     /// calling `exec()` again.
     pub fn cancellation_token(&self) -> Arc<std::sync::atomic::AtomicBool> {
         self.interpreter.cancellation_token()
+    }
+
+    /// The timer this instance's sleeps and timeouts wait on
+    /// ([`BashBuilder::timer`]).
+    pub(crate) fn timer(&self) -> &time_compat::InstanceTimer {
+        self.interpreter.timer()
     }
 
     /// Return the hooks registry (read-only after build).
@@ -2242,6 +2250,8 @@ pub struct BashBuilder {
     no_follow_symlinks: bool,
     /// When true, `&` jobs run to completion when spawned.
     sequential_jobs: bool,
+    /// The timer the instance's sleeps and timeouts wait on, if supplied.
+    timer: Option<Arc<dyn time::Timer>>,
     /// Interceptor hooks
     hooks_on_exit: Vec<hooks::Interceptor<hooks::ExitEvent>>,
     hooks_before_exec: Vec<hooks::Interceptor<hooks::ExecInput>>,
@@ -3748,6 +3758,45 @@ impl BashBuilder {
         self
     }
 
+    /// Make every sleep and timeout of this instance wait on `timer`.
+    ///
+    /// An embedder that drives bashkit with an executor of its own passes
+    /// that executor's timer. Without one, bashkit uses tokio's timer
+    /// natively, `setTimeout` in a JS host, and tokio's on WASI when a tokio
+    /// runtime is running. Elsewhere it has none: a sleep blocks the thread,
+    /// stopping at the nearest timeout, and a timeout fires only when bashkit
+    /// is polled.
+    ///
+    /// The timer is this instance's alone, so instances in one process may
+    /// each have their own, and a test may give one a fake timer. A timeout
+    /// that starts outside an execution, such as a tool request's, waits on
+    /// the timer of the instance it runs.
+    ///
+    /// ```rust
+    /// # use std::{future::Future, pin::Pin, time::Duration};
+    /// # use bashkit::Bash;
+    /// struct HostTimer;
+    ///
+    /// impl bashkit::time::Timer for HostTimer {
+    ///     fn sleep(&self, duration: Duration) -> Pin<Box<dyn Future<Output = ()> + Send>> {
+    ///         // The executor's own timer goes here.
+    ///         Box::pin(tokio::time::sleep(duration))
+    ///     }
+    /// }
+    ///
+    /// # #[tokio::main]
+    /// # async fn main() -> bashkit::Result<()> {
+    /// let mut bash = Bash::builder().timer(HostTimer).build();
+    /// let r = bash.exec("sleep 0.01; echo done").await?;
+    /// assert_eq!(r.stdout, "done\n");
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn timer(mut self, timer: impl time::Timer) -> Self {
+        self.timer = Some(Arc::new(timer));
+        self
+    }
+
     /// Build the Bash instance.
     ///
     /// If mounted files are specified, they are added via an [`OverlayFs`] layer
@@ -3923,6 +3972,12 @@ impl BashBuilder {
 
         if self.sequential_jobs {
             result.interpreter.set_concurrent_jobs(false);
+        }
+
+        if let Some(timer) = self.timer {
+            result
+                .interpreter
+                .set_timer(time_compat::InstanceTimer::new(timer));
         }
 
         // Set hooks after build — avoids adding another arg to build_with_fs.

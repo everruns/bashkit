@@ -925,6 +925,7 @@ impl Builtin for Watch {
         };
         Ok(Some(ExecutionPlan::Driver(Box::new(WatchRun {
             tty,
+            timer: ctx.timer(),
             args: parsed,
             first: None,
             on_screen: false,
@@ -937,6 +938,8 @@ impl Builtin for Watch {
 #[cfg(feature = "terminal")]
 struct WatchRun {
     tty: crate::terminal::Tty,
+    /// The timer the interval waits on.
+    timer: crate::time_compat::InstanceTimer,
     args: WatchArgs,
     /// Output of the first run, for `-g`.
     first: Option<String>,
@@ -1044,7 +1047,9 @@ impl super::PlanDriver for WatchRun {
                 Some(_) => {}
             }
         }
-        crate::time_compat::sleep(std::time::Duration::from_secs_f64(self.args.interval)).await;
+        self.timer
+            .sleep(std::time::Duration::from_secs_f64(self.args.interval))
+            .await;
         Ok(self.command())
     }
 }

@@ -393,10 +393,12 @@ Decisions and constraints:
   executor of its own, outside any tokio runtime, where tokio's timers panic
   ("there is no reactor running"). So `time_compat` picks the timer when it
   sleeps or starts a timeout:
-  - the embedder's, if it supplied one with `bashkit::time::set_timer`. An
+  - the instance's, if its builder was given one (`BashBuilder::timer`). An
     executor with a timer of its own (a component whose host has an event
-    loop) supplies it: a blocking sleep would stall the executor's other
-    tasks, and a timeout fires on time even on a future that never wakes.
+    loop) gives it: a blocking sleep would stall the executor's other tasks,
+    and a timeout fires on time even on a future that never wakes. The timer
+    is per instance, not per process, since one process may run many
+    tenants.
   - tokio's, when a tokio runtime is running (`Handle::try_current`, as
     `host_call` decides whether to spawn). Embedders that run bashkit in
     tokio keep the timers they had.

@@ -1,6 +1,6 @@
 //! What bashkit does with no timer: on the wasm targets without a JS host,
-//! when the embedder supplied none (`set_timer`) and, on WASI, no tokio
-//! runtime is running. A sleep blocks the thread, and a timeout checks its
+//! when the instance was given none (`BashBuilder::timer`) and, on WASI, no
+//! tokio runtime is running. A sleep blocks the thread, and a timeout checks its
 //! budget each time it polls the future.
 
 use std::future::Future;
@@ -80,7 +80,7 @@ fn from_now(duration: Duration) -> Instant {
 /// time since the first poll. See [`budget_timeout`].
 ///
 /// Used where there is no timer: on the non-JS embedders, and on WASI outside
-/// a tokio runtime, unless the embedder supplied a timer.
+/// a tokio runtime, unless the instance was given a timer.
 pub(super) async fn deadline_timeout<F: Future>(
     duration: Duration,
     future: F,
@@ -100,8 +100,8 @@ pub(super) async fn deadline_timeout<F: Future>(
 /// `Pending` and is never woken (a custom builtin or filesystem waiting on
 /// something that never comes) is not polled again, so it does not time out.
 /// Such futures must wake their task; nothing else can, without a timer. An
-/// embedder that has one supplies it (`set_timer`), and the timeout then
-/// fires on it.
+/// embedder that has one gives it to the instance (`BashBuilder::timer`),
+/// and the timeout then fires on it.
 pub(super) async fn budget_timeout<F: Future>(
     duration: Duration,
     spent: impl Fn() -> Duration,

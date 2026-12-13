@@ -1352,6 +1352,15 @@ impl<'a> Context<'a> {
         })
     }
 
+    /// The timer the shell's sleeps and timeouts wait on. A builtin outside
+    /// the shell gets the target's own.
+    pub(crate) fn timer(&self) -> crate::time_compat::InstanceTimer {
+        self.shell
+            .as_ref()
+            .map(|shell| shell.timer.clone())
+            .unwrap_or_default()
+    }
+
     /// Remaining wall-clock budget of the current `exec*` call, if limited.
     pub fn remaining_deadline(&self) -> Option<std::time::Duration> {
         self.execution_extension::<ExecutionDeadline>()?

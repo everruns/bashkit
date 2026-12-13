@@ -15,9 +15,10 @@
 //! `wasm{32,64}-unknown-unknown` targets take [`host_clock`], where the
 //! embedder supplies the clock. See that module for the contract.
 //!
-//! An embedder may also supply the timer, on any target ([`set_timer`]).
-//! Without one, the wasm targets with no JS host have a timer only on WASI
-//! inside a tokio runtime. Elsewhere a sleep blocks the thread (`no_timer`).
+//! An embedder may also give a `Bash` instance its timer, on any target
+//! ([`Timer`]). Without one, the wasm targets with no JS host have a timer
+//! only on WASI inside a tokio runtime. Elsewhere a sleep blocks the thread
+//! (`no_timer`).
 
 use std::future::Future;
 use std::time::Duration;
@@ -46,7 +47,8 @@ pub use host_clock::{Instant, SystemTime, UNIX_EPOCH};
 mod no_timer;
 mod timer;
 
-pub use timer::{Timer, TimerAlreadySet, set_timer};
+pub(crate) use timer::InstanceTimer;
+pub use timer::Timer;
 
 #[cfg(all(target_family = "wasm", target_os = "unknown", feature = "wasm_js"))]
 pub use web_time::{Instant, SystemTime, UNIX_EPOCH};
@@ -64,18 +66,15 @@ pub use std::time::{SystemTime, UNIX_EPOCH};
 #[cfg(not(target_family = "wasm"))]
 pub use tokio::time::Instant;
 
-/// Portable timer future. Waits on the timer the embedder set
-/// ([`set_timer`]), if any. Otherwise native targets keep tokio's runtime
-/// timer, JS-host wasm uses `setTimeout`, and WASI uses tokio's timer when a
-/// runtime is running. With no timer, the sleep blocks (see
-/// `no_timer::blocking_sleep`). The JS future is wrapped as `Send` because
-/// the target is deliberately single-threaded (the same invariant as JS
-/// builtins).
+/// Portable timer future, on the target's own timer. Native targets keep
+/// tokio's runtime timer, JS-host wasm uses `setTimeout`, and WASI uses
+/// tokio's timer when a runtime is running. With no timer, the sleep blocks
+/// (see `no_timer::blocking_sleep`). The JS future is wrapped as `Send`
+/// because the target is deliberately single-threaded (the same invariant as
+/// JS builtins).
+///
+/// A `Bash` instance given a timer ([`Timer`]) waits on that one instead.
 pub async fn sleep(duration: Duration) {
-    if let Some(supplied) = timer::supplied() {
-        return supplied.sleep(duration).await;
-    }
-
     #[cfg(not(target_family = "wasm"))]
     tokio::time::sleep(duration).await;
 
@@ -106,14 +105,12 @@ pub struct TimeoutElapsed;
 /// Race a future against a host wall-clock deadline on every supported
 /// target, on the same timer as [`sleep`]. With no timer, the deadline is
 /// checked each time the future is polled (see `no_timer::deadline_timeout`).
+///
+/// A `Bash` instance given a timer ([`Timer`]) waits on that one instead.
 pub async fn timeout<F: Future>(
     duration: Duration,
     future: F,
 ) -> Result<F::Output, TimeoutElapsed> {
-    if let Some(supplied) = timer::supplied() {
-        return timer::race(future, supplied.sleep(duration)).await;
-    }
-
     #[cfg(not(target_family = "wasm"))]
     {
         tokio::time::timeout(duration, future)
@@ -150,14 +147,10 @@ pub async fn timeout<F: Future>(
     }
 }
 
-/// Whether [`sleep`] and [`timeout`] wait on a timer here: the embedder's, or
-/// the target's own. Without one, a sleep blocks the thread, so code that
-/// would check something on a timer checks it at each poll instead.
-pub(crate) fn has_timer() -> bool {
-    if timer::supplied().is_some() {
-        return true;
-    }
-
+/// Whether [`sleep`] and [`timeout`] wait on a timer here. Without one, a
+/// sleep blocks the thread, so code that would check something on a timer
+/// checks it at each poll instead.
+fn target_has_timer() -> bool {
     #[cfg(all(target_family = "wasm", not(target_os = "unknown")))]
     {
         tokio_running()
@@ -402,9 +395,10 @@ impl Drop for InputWaitGuard {
     }
 }
 
-/// [`timeout`], but time recorded on `clock` as input wait does not count.
+/// [`InstanceTimer::timeout`], but time recorded on `clock` as input wait
+/// does not count.
 ///
-/// With a timer, re-arms [`timeout`] with the remaining active budget each
+/// With a timer, re-arms the timeout with the remaining active budget each
 /// time it fires. A long input wait costs one wakeup per remaining-budget
 /// interval, never a busy loop. Without a timer, the budget is checked at
 /// each poll, so the input wait is left out of it there directly. Re-arming
@@ -412,6 +406,7 @@ impl Drop for InputWaitGuard {
 /// finishes, and the next one would poll the finished future again.
 #[cfg(feature = "terminal")]
 pub(crate) async fn timeout_excluding_input_wait<F: Future>(
+    timer: &InstanceTimer,
     duration: Duration,
     clock: &InputWaitClock,
     future: F,
@@ -430,14 +425,14 @@ pub(crate) async fn timeout_excluding_input_wait<F: Future>(
         target_family = "wasm",
         not(all(target_os = "unknown", feature = "wasm_js"))
     ))]
-    if !has_timer() {
+    if !timer.has_timer() {
         return no_timer::budget_timeout(duration, spent, future).await;
     }
 
     let mut future = std::pin::pin!(future);
     let mut remaining = duration;
     loop {
-        if let Ok(output) = timeout(remaining, future.as_mut()).await {
+        if let Ok(output) = timer.timeout(remaining, future.as_mut()).await {
             return Ok(output);
         }
         remaining = duration.saturating_sub(spent());

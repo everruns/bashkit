@@ -63,7 +63,7 @@ impl Builtin for Sleep {
             // THREAT[TM-DOS-057]: where there is no timer and the sleep
             // blocks the thread, it stops at the nearest timeout; see
             // `time_compat`.
-            crate::time_compat::sleep(Duration::from_secs_f64(seconds)).await;
+            ctx.timer().sleep(Duration::from_secs_f64(seconds)).await;
         }
 
         Ok(ExecResult::ok(String::new()))

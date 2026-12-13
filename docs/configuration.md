@@ -143,8 +143,8 @@ The execution timeout, `sleep` and `timeout` wait on a timer. Natively it is
 tokio's, and in a browser `setTimeout`. On WASI, Bashkit uses tokio's inside a
 tokio runtime.
 
-An embedder that drives Bashkit with an executor of its own supplies that
-executor's timer, once, before running any script:
+An embedder that drives Bashkit with an executor of its own gives that
+executor's timer to the builder:
 
 ```rust,ignore
 use std::{future::Future, pin::Pin, time::Duration};
@@ -157,8 +157,12 @@ impl bashkit::time::Timer for HostTimer {
     }
 }
 
-bashkit::time::set_timer(HostTimer).expect("no timer was set before");
+let bash = Bash::builder().timer(HostTimer).build();
 ```
+
+The timer belongs to that instance. Every sleep and timeout of the instance
+waits on it, including a tool request's timeout. Other instances in the
+process keep their own timers, and a test may give an instance a fake one.
 
 With no timer (WASI outside tokio, or wasm with neither WASI nor JS), `sleep`
 blocks the thread, and the executor's other tasks with it. It stops at the

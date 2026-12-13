@@ -420,6 +420,8 @@ pub(crate) struct ShellRef<'a> {
     limits: &'a ExecutionLimits,
     /// Shared job table (read-only, accessed via `jobs`).
     pub(crate) jobs: &'a SharedJobTable,
+    /// The timer this shell's sleeps and timeouts wait on.
+    pub(crate) timer: &'a crate::time_compat::InstanceTimer,
     /// Typed per-execution extensions for the current `exec*()` call.
     pub(crate) execution_extensions: Arc<builtins::ExecutionExtensions>,
     /// Stdout of a streaming pipeline stage (see `Context::stdout_stream`).
@@ -2014,6 +2016,8 @@ pub struct Interpreter {
     seconds_base: (crate::time_compat::Instant, i64),
     /// `&` jobs run concurrently (default) or to completion at spawn.
     concurrent_jobs: bool,
+    /// The timer this shell's sleeps and timeouts wait on.
+    timer: crate::time_compat::InstanceTimer,
     /// Nesting depth of `execute_script_body`; finished background job output
     /// is delivered only between top-level (depth 1) commands.
     script_depth: usize,
@@ -2647,6 +2651,7 @@ impl Interpreter {
             hardened_timing,
             seconds_base: (crate::time_compat::Instant::now(), 0),
             concurrent_jobs: true,
+            timer: crate::time_compat::InstanceTimer::default(),
             script_depth: 0,
             child_shell_depth: 0,
             reentry_depth: 0,
@@ -2746,6 +2751,16 @@ impl Interpreter {
     /// Run `&` jobs concurrently (default) or to completion when spawned.
     pub(crate) fn set_concurrent_jobs(&mut self, enabled: bool) {
         self.concurrent_jobs = enabled;
+    }
+
+    /// Wait on `timer` in this shell's sleeps and timeouts.
+    pub(crate) fn set_timer(&mut self, timer: crate::time_compat::InstanceTimer) {
+        self.timer = timer;
+    }
+
+    /// The timer this shell's sleeps and timeouts wait on.
+    pub(crate) fn timer(&self) -> &crate::time_compat::InstanceTimer {
+        &self.timer
     }
 
     /// Fork the shell for a background job: a subshell's view of the state
@@ -2877,6 +2892,7 @@ impl Interpreter {
             hardened_timing: self.hardened_timing,
             seconds_base: self.seconds_base,
             concurrent_jobs: self.concurrent_jobs,
+            timer: self.timer.clone(),
             script_depth: 1,
             // Forks are polled on this task's stack, so they inherit its depth.
             child_shell_depth: self.child_shell_depth,
@@ -9580,6 +9596,7 @@ impl Interpreter {
                     history: &self.history,
                     limits: &self.limits,
                     jobs: &self.jobs,
+                    timer: &self.timer,
                     execution_extensions,
                     stdout_pipe: None,
                     stdin_pipe: None,
@@ -9695,6 +9712,7 @@ impl Interpreter {
                 history: &self.history,
                 limits: &self.limits,
                 jobs: &self.jobs,
+                timer: &self.timer,
                 execution_extensions,
                 stdout_pipe: self.builtin_stdout_pipe.take(),
                 stdin_pipe: self.builtin_stdin_pipe.take(),
@@ -11955,8 +11973,9 @@ impl Interpreter {
                     let baseline_function_depth = self.counters.function_depth;
                     let baseline_pipeline_stdin = self.pipeline_stdin.clone();
                     self.pipeline_stdin = command.stdin.clone();
+                    let timer = self.timer.clone();
                     let exec_future = self.execute_command(&inner_cmd);
-                    match crate::time_compat::timeout(duration, exec_future).await {
+                    match timer.timeout(duration, exec_future).await {
                         Ok(Ok(result)) => {
                             self.pipeline_stdin = baseline_pipeline_stdin;
                             result

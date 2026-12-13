@@ -254,6 +254,7 @@ impl<'a> Execution<'a> {
             ));
         }
         let timeout = self.bash.interpreter.limits().timeout;
+        let timer = self.bash.timer().clone();
         let session_cancel = self.bash.cancellation_token();
         let output_file = match self.output_file {
             Some((path, max_bytes)) => {
@@ -310,7 +311,7 @@ impl<'a> Execution<'a> {
                 if let Some(cancel) = self.cancel {
                     tokio::select! {
                         result = driven => result,
-                        () = wait_for_cancel(cancel) => Err(crate::Error::Cancelled),
+                        () = wait_for_cancel(cancel, &timer) => Err(crate::Error::Cancelled),
                     }
                 } else {
                     driven.await
@@ -318,15 +319,13 @@ impl<'a> Execution<'a> {
             };
             tokio::select! {
                 result = externally_driven => result,
-                () = wait_for_cancel(session_cancel) => Err(crate::Error::Cancelled),
+                () = wait_for_cancel(session_cancel, &timer) => Err(crate::Error::Cancelled),
             }
         };
-        let (result, (stdout, stdout_truncated), (stderr, stderr_truncated)) =
-            crate::time_compat::timeout(timeout, completed)
-                .await
-                .map_err(|_| {
-                    crate::Error::ResourceLimit(crate::LimitExceeded::Timeout(timeout))
-                })??;
+        let (result, (stdout, stdout_truncated), (stderr, stderr_truncated)) = timer
+            .timeout(timeout, completed)
+            .await
+            .map_err(|_| crate::Error::ResourceLimit(crate::LimitExceeded::Timeout(timeout)))??;
         let mut result = result?;
         result.stdout = stdout.into();
         result.stderr = stderr.into();
@@ -406,8 +405,11 @@ async fn pump(
     Ok((captured, truncated))
 }
 
-async fn wait_for_cancel(token: Arc<std::sync::atomic::AtomicBool>) {
-    if !crate::time_compat::has_timer() {
+async fn wait_for_cancel(
+    token: Arc<std::sync::atomic::AtomicBool>,
+    timer: &crate::time_compat::InstanceTimer,
+) {
+    if !timer.has_timer() {
         return cancelled_at_poll(&token).await;
     }
     loop {
@@ -415,7 +417,7 @@ async fn wait_for_cancel(token: Arc<std::sync::atomic::AtomicBool>) {
             return;
         }
         yield_once().await;
-        crate::time_compat::sleep(std::time::Duration::from_millis(10)).await;
+        timer.sleep(std::time::Duration::from_millis(10)).await;
     }
 }
 
