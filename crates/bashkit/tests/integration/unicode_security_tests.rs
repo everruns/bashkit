@@ -30,8 +30,8 @@ mod byte_boundary_safety {
             )
             .await
             .unwrap();
-        // May fail to parse correctly (TM-UNI-001 is PARTIAL), but must not crash
-        // the process. catch_unwind (TM-INT-001) should catch any panic.
+        // TM-UNI-001 is fixed (char-based parser, issue #395); this guards the
+        // regression. catch_unwind (TM-INT-001) stays as a backstop.
         // We accept either success or a non-zero exit code.
         let _ = result.exit_code;
     }
@@ -586,8 +586,7 @@ awk -F, '{print NR ": " $1 " → " $2}' /tmp/data.csv
             )
             .await
             .unwrap();
-        // Must not crash; may or may not produce correct output depending on
-        // TM-UNI-001 fix status
+        // Must not crash (TM-UNI-001, fixed in issue #395)
         let _ = result.exit_code;
     }
 
