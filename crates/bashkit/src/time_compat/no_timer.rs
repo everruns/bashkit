@@ -1,9 +1,20 @@
-//! What bashkit does with no timer: on the wasm targets without a JS host,
-//! when the instance was given none (`BashBuilder::timer`) and, on WASI, no
-//! tokio runtime is running. A sleep blocks the thread, and a timeout checks its
-//! budget each time it polls the future.
+//! What bashkit does with no timer: when the instance was given none
+//! (`BashBuilder::timer`), and either the target has none (non-JS wasm) or no
+//! tokio runtime is running on the polling thread (native, WASI). A sleep
+//! blocks the thread, and a timeout checks its budget each time it polls the
+//! future.
+//!
+//! Decision: the active deadline and cancel tokens live in thread-locals, set
+//! only for the duration of one synchronous `poll` and restored on return.
+//! A sleep reads them inside that same call stack, so an executor that moves
+//! the task to another thread between polls is fine: each poll sets them
+//! again on the thread it runs on. Only a sleep polled outside the timeout's
+//! poll (a separately spawned task) would miss them, and bashkit spawns no
+//! tasks without a tokio runtime.
 
 use std::future::Future;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use super::{Instant, TimeoutElapsed};
@@ -13,7 +24,16 @@ thread_local! {
     /// any. A [`blocking_sleep`] stops there, where a timer would have fired.
     static ACTIVE_DEADLINE: std::cell::Cell<Option<Instant>> =
         const { std::cell::Cell::new(None) };
+
+    /// Cancel tokens of the executions polling on this thread (see
+    /// [`observe_cancel`]). A [`blocking_sleep`] stops early once one is set.
+    static ACTIVE_CANCEL: std::cell::RefCell<Vec<Arc<AtomicBool>>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
+
+/// How long a blocking sleep blocks before it looks at the cancel tokens
+/// again. Matches the 10 ms cancel poll used where there is a timer.
+const CANCEL_CHECK: Duration = Duration::from_millis(10);
 
 /// Sleep without a timer, by blocking the thread.
 ///
@@ -36,8 +56,7 @@ pub(super) async fn blocking_sleep(duration: Duration) {
         let stop = ACTIVE_DEADLINE
             .get()
             .map_or(end, |deadline| deadline.min(end));
-        block_until(stop);
-        if stop == end {
+        if block_until(stop) && stop == end {
             Poll::Ready(())
         } else {
             cx.waker().wake_by_ref();
@@ -47,16 +66,41 @@ pub(super) async fn blocking_sleep(duration: Duration) {
     .await
 }
 
-/// Block the thread until `stop`.
-fn block_until(stop: Instant) {
+/// Block the thread until `stop`, or until an active cancel token is set.
+/// Returns whether it reached `stop`.
+fn block_until(stop: Instant) -> bool {
+    loop {
+        if cancel_requested() {
+            return false;
+        }
+        let Some(left) = stop.checked_duration_since(Instant::now()) else {
+            return true;
+        };
+        if left.is_zero() {
+            return true;
+        }
+        let slice = if has_cancel_tokens() {
+            left.min(CANCEL_CHECK)
+        } else {
+            left
+        };
+        block_for(slice);
+    }
+}
+
+/// Block the thread for `duration`.
+fn block_for(duration: Duration) {
     // The non-JS embedders have no other thread, so spin on the host clock.
     #[cfg(all(
         target_family = "wasm",
         target_os = "unknown",
         not(feature = "wasm_js")
     ))]
-    while Instant::now() < stop {
-        std::hint::spin_loop();
+    {
+        let until = Instant::now() + duration;
+        while Instant::now() < until {
+            std::hint::spin_loop();
+        }
     }
 
     #[cfg(not(all(
@@ -64,8 +108,52 @@ fn block_until(stop: Instant) {
         target_os = "unknown",
         not(feature = "wasm_js")
     )))]
-    if let Some(left) = stop.checked_duration_since(Instant::now()) {
-        std::thread::sleep(left);
+    std::thread::sleep(duration);
+}
+
+fn has_cancel_tokens() -> bool {
+    ACTIVE_CANCEL.with_borrow(|tokens| !tokens.is_empty())
+}
+
+fn cancel_requested() -> bool {
+    ACTIVE_CANCEL.with_borrow(|tokens| tokens.iter().any(|t| t.load(Ordering::Relaxed)))
+}
+
+/// See [`super::observe_cancel`]: while `future` is polled, `tokens` are
+/// active, so a [`blocking_sleep`] inside stops early once one is set. Another
+/// thread (an embedder's cancel button) can set a token while this one is
+/// blocked; the stopped sleep returns `Pending` and the caller's cancel branch
+/// sees the token on the next poll.
+pub(super) async fn observe_cancel<F: Future>(
+    tokens: Vec<Arc<AtomicBool>>,
+    future: F,
+) -> F::Output {
+    let mut future = std::pin::pin!(future);
+    std::future::poll_fn(move |cx| {
+        let _active = ActiveCancel::enter(&tokens);
+        future.as_mut().poll(cx)
+    })
+    .await
+}
+
+/// Makes cancel tokens active until dropped.
+struct ActiveCancel {
+    outer_len: usize,
+}
+
+impl ActiveCancel {
+    fn enter(tokens: &[Arc<AtomicBool>]) -> Self {
+        ACTIVE_CANCEL.with_borrow_mut(|active| {
+            let outer_len = active.len();
+            active.extend(tokens.iter().cloned());
+            Self { outer_len }
+        })
+    }
+}
+
+impl Drop for ActiveCancel {
+    fn drop(&mut self) {
+        ACTIVE_CANCEL.with_borrow_mut(|active| active.truncate(self.outer_len));
     }
 }
 
@@ -118,7 +206,13 @@ pub(super) async fn budget_timeout<F: Future>(
         };
         // A non-yielding operation may have consumed the remaining budget
         // before returning Ready, so deadline precedence must be checked
-        // after every poll, not only after Pending.
+        // after every poll, not only after Pending. Decision: here the
+        // deadline wins a tie, unlike a timer race (`timer::race`), where
+        // the future wins. With a timer, the timer fires on its own, so an
+        // overrun is bounded by one poll; here nothing fires, and a single
+        // poll can run arbitrarily long (one blocking poll is the whole
+        // script on the non-JS embedders), so its result past the budget
+        // is the timeout.
         if spent() >= duration {
             Poll::Ready(Err(TimeoutElapsed))
         } else {
@@ -239,5 +333,28 @@ mod tests {
         };
         let result = budget_timeout(Duration::from_millis(20), spent, input).now_or_never();
         assert!(matches!(result, Some(Ok(7))), "{result:?}");
+    }
+
+    // A cancel token set from another thread while the sleep blocks this one
+    // stops the sleep early. It does not complete, so what follows does not
+    // run, and the caller's cancel branch sees the token on the next poll.
+    #[test]
+    fn active_cancel_token_stops_a_blocking_sleep_early() {
+        let token = Arc::new(AtomicBool::new(false));
+        let setter = Arc::clone(&token);
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(30));
+            setter.store(true, Ordering::Relaxed);
+        });
+        let start = Instant::now();
+        let poll =
+            observe_cancel(vec![token], blocking_sleep(Duration::from_secs(5))).now_or_never();
+        assert_eq!(poll, None, "the sleep completed");
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            start.elapsed()
+        );
+        assert!(!has_cancel_tokens(), "tokens stayed active after the poll");
     }
 }

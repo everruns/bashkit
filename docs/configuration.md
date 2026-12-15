@@ -139,9 +139,11 @@ See [Networking](networking.md) for per-domain control, and
 
 ## The timer
 
-The execution timeout, `sleep` and `timeout` wait on a timer. Natively it is
-tokio's, and in a browser `setTimeout`. On WASI, Bashkit uses tokio's inside a
-tokio runtime.
+The execution timeout, `sleep` and `timeout` wait on a timer. In a browser it
+is `setTimeout`. Natively and on WASI, Bashkit uses tokio's when a tokio
+runtime is running on the thread that polls it. That runtime must have time
+enabled (`enable_time`, or `enable_all`): tokio cannot be asked whether it
+is, so a runtime without it panics on the first sleep or timeout.
 
 An embedder that drives Bashkit with an executor of its own gives that
 executor's timer to the builder:
@@ -164,11 +166,14 @@ The timer belongs to that instance. Every sleep and timeout of the instance
 waits on it, including a tool request's timeout. Other instances in the
 process keep their own timers, and a test may give an instance a fake one.
 
-With no timer (WASI outside tokio, or wasm with neither WASI nor JS), `sleep`
-blocks the thread, and the executor's other tasks with it. It stops at the
-nearest timeout, so a script cannot outlast one by sleeping. A timeout is
-checked only when Bashkit is polled, so a custom builtin that waits on
-something that never wakes its task never times out.
+With no timer (native or WASI outside a tokio runtime, or wasm with neither
+WASI nor JS), `sleep` blocks the thread, and the executor's other tasks with
+it. It stops at the nearest timeout, so a script cannot outlast one by
+sleeping, and within 10 ms of a cancel (`cancel_with`, or the instance's
+cancellation token) set from another thread. A timeout is checked only when
+Bashkit is polled, so a custom builtin that waits on something that never
+wakes its task never times out, and a result that comes back after the
+deadline counts as a timeout.
 
 ## Other bindings
 

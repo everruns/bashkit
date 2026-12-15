@@ -406,7 +406,10 @@ Decisions and constraints:
     tenants.
   - tokio's, when a tokio runtime is running (`Handle::try_current`, as
     `host_call` decides whether to spawn). Embedders that run bashkit in
-    tokio keep the timers they had.
+    tokio keep the timers they had. Native targets choose the same way, so
+    a native embedder without a runtime falls back instead of panicking.
+    tokio exposes no check for a runtime built without `enable_time`; such
+    a runtime still panics, and the docs require time to be enabled.
   - none otherwise. bashkit then uses the non-JS timers
     ([Non-JS WebAssembly Embedding](non-js-wasm.md)), except that `sleep`
     blocks with `std::thread::sleep` instead of spinning. Such a sleep stops
@@ -414,4 +417,11 @@ Decisions and constraints:
     timeout is checked only when bashkit is polled, so a custom builtin or
     filesystem that returns `Pending` must wake its task: one that is never
     woken never times out. `Execution` checks its cancel token at each poll,
-    as a 10 ms sleep between checks would block the script beside it.
+    as a 10 ms sleep between checks would block the script beside it. While
+    it polls the script, its cancel tokens are active (thread-local, like the
+    deadline), and a blocking sleep checks them every 10 ms, so a cancel set
+    from another thread is not held back until the sleep ends. The deadline
+    and tokens are set only inside one synchronous poll, so an executor that
+    moves the task between threads still sees them. With no timer, a result
+    that comes back past the deadline is a timeout (with a timer the future
+    wins the tie): one poll can run arbitrarily long here.

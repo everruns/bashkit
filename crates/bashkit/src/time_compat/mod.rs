@@ -16,9 +16,10 @@
 //! embedder supplies the clock. See that module for the contract.
 //!
 //! An embedder may also give a `Bash` instance its timer, on any target
-//! ([`Timer`]). Without one, the wasm targets with no JS host have a timer
-//! only on WASI inside a tokio runtime. Elsewhere a sleep blocks the thread
-//! (`no_timer`).
+//! ([`Timer`]). Without one, bashkit uses `setTimeout` in a JS host, and
+//! tokio's timer natively and on WASI when a tokio runtime is running on the
+//! polling thread. Elsewhere (no runtime, or non-JS wasm) a sleep blocks the
+//! thread (`no_timer`).
 
 use std::future::Future;
 use std::time::Duration;
@@ -37,13 +38,7 @@ pub mod host_clock;
 ))]
 pub use host_clock::{Instant, SystemTime, UNIX_EPOCH};
 
-#[cfg(any(
-    test,
-    all(
-        target_family = "wasm",
-        not(all(target_os = "unknown", feature = "wasm_js"))
-    )
-))]
+#[cfg(not(all(target_family = "wasm", target_os = "unknown", feature = "wasm_js")))]
 mod no_timer;
 mod timer;
 
@@ -66,25 +61,22 @@ pub use std::time::{SystemTime, UNIX_EPOCH};
 #[cfg(not(target_family = "wasm"))]
 pub use tokio::time::Instant;
 
-/// Portable timer future, on the target's own timer. Native targets keep
-/// tokio's runtime timer, JS-host wasm uses `setTimeout`, and WASI uses
-/// tokio's timer when a runtime is running. With no timer, the sleep blocks
+/// Portable timer future, on the target's own timer. JS-host wasm uses
+/// `setTimeout`; native and WASI use tokio's timer when a tokio runtime is
+/// running on this thread. With no timer, the sleep blocks
 /// (see `no_timer::blocking_sleep`). The JS future is wrapped as `Send`
 /// because the target is deliberately single-threaded (the same invariant as
 /// JS builtins).
 ///
 /// A `Bash` instance given a timer ([`Timer`]) waits on that one instead.
 pub async fn sleep(duration: Duration) {
-    #[cfg(not(target_family = "wasm"))]
-    tokio::time::sleep(duration).await;
-
     #[cfg(all(target_family = "wasm", target_os = "unknown", feature = "wasm_js"))]
     send_wrapper::SendWrapper::new(gloo_timers::future::TimeoutFuture::new(duration_millis(
         duration,
     )))
     .await;
 
-    #[cfg(all(target_family = "wasm", not(target_os = "unknown")))]
+    #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
     if tokio_running() {
         tokio::time::sleep(duration).await;
     } else {
@@ -111,13 +103,6 @@ pub async fn timeout<F: Future>(
     duration: Duration,
     future: F,
 ) -> Result<F::Output, TimeoutElapsed> {
-    #[cfg(not(target_family = "wasm"))]
-    {
-        tokio::time::timeout(duration, future)
-            .await
-            .map_err(|_| TimeoutElapsed)
-    }
-
     #[cfg(all(target_family = "wasm", target_os = "unknown", feature = "wasm_js"))]
     {
         let delay = send_wrapper::SendWrapper::new(gloo_timers::future::TimeoutFuture::new(
@@ -126,7 +111,7 @@ pub async fn timeout<F: Future>(
         timer::race(future, delay).await
     }
 
-    #[cfg(all(target_family = "wasm", not(target_os = "unknown")))]
+    #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
     {
         if tokio_running() {
             tokio::time::timeout(duration, future)
@@ -151,7 +136,7 @@ pub async fn timeout<F: Future>(
 /// sleep blocks the thread, so code that would check something on a timer
 /// checks it at each poll instead.
 fn target_has_timer() -> bool {
-    #[cfg(all(target_family = "wasm", not(target_os = "unknown")))]
+    #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
     {
         tokio_running()
     }
@@ -165,20 +150,45 @@ fn target_has_timer() -> bool {
         false
     }
 
-    #[cfg(not(all(
-        target_family = "wasm",
-        not(all(target_os = "unknown", feature = "wasm_js"))
-    )))]
+    #[cfg(all(target_family = "wasm", target_os = "unknown", feature = "wasm_js"))]
     {
         true
     }
 }
 
-/// Whether a tokio runtime is running on this thread. A WASI embedder may
-/// drive bashkit inside one, and then gets its timer. Outside one, tokio's
-/// timer panics ("there is no reactor running"). `host_call` decides whether
-/// to spawn the same way.
-#[cfg(all(target_family = "wasm", not(target_os = "unknown")))]
+/// Runs `future` so that a sleep blocking the thread inside it (no timer)
+/// stops early once any of `tokens` is set, instead of holding a
+/// cancellation back until the sleep ends. The caller races `future` against
+/// those tokens; the stopped sleep only gives it the chance to look.
+/// Where there is always a timer (a JS host), it is `future` itself.
+pub(crate) async fn observe_cancel<F: Future>(
+    tokens: Vec<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    future: F,
+) -> F::Output {
+    #[cfg(not(all(target_family = "wasm", target_os = "unknown", feature = "wasm_js")))]
+    {
+        no_timer::observe_cancel(tokens, future).await
+    }
+
+    #[cfg(all(target_family = "wasm", target_os = "unknown", feature = "wasm_js"))]
+    {
+        drop(tokens);
+        future.await
+    }
+}
+
+/// Whether a tokio runtime is running on this thread. An embedder, native or
+/// WASI, may drive bashkit inside one, and then gets its timer. Outside one,
+/// tokio's timer panics ("there is no reactor running"), so bashkit falls
+/// back to the no-timer path. `host_call` decides whether to spawn the same
+/// way.
+///
+/// A runtime built without `enable_time` still counts as running: tokio has
+/// no public way to ask whether its timer is enabled, so such a runtime
+/// panics ("timers are disabled") on the first sleep or timeout. A runtime
+/// that drives bashkit must enable time, or the instance must be given a
+/// timer (`BashBuilder::timer`).
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 fn tokio_running() -> bool {
     tokio::runtime::Handle::try_current().is_ok()
 }

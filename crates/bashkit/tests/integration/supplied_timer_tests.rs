@@ -1,7 +1,7 @@
 //! A timer given to an instance with `BashBuilder::timer`, under an executor
 //! that is not tokio.
 
-use std::future::Future;
+use std::future::{Future, IntoFuture};
 use std::pin::{Pin, pin};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
@@ -182,4 +182,63 @@ fn tool_request_timeout_waits_on_the_instance_timer() {
     });
     assert_eq!(response.exit_code, 124, "{response:?}");
     assert_eq!(response.error.as_deref(), Some("timeout"));
+}
+
+// No timer given and no tokio runtime: native falls back to the no-timer path
+// (blocking sleep, poll-checked timeout) instead of panicking ("there is no
+// reactor running").
+#[test]
+fn native_without_runtime_or_timer_sleeps_without_panicking() {
+    let (result, took) = within_10s("sleep 0.05; echo slept", || {
+        let mut bash = Bash::new();
+        let start = Instant::now();
+        let result = block_on(bash.exec("sleep 0.05; echo slept"));
+        (result, start.elapsed())
+    });
+    assert_eq!(result.unwrap().stdout, "slept\n");
+    assert!(took >= Duration::from_millis(50), "{took:?}");
+}
+
+// TM-DOS-057 on the no-timer path: the blocking sleep stops at the execution
+// deadline, and the command after it does not run.
+#[test]
+fn native_without_runtime_or_timer_keeps_the_execution_timeout() {
+    let (result, took) = within_10s("sleep 5; echo after", || {
+        let mut bash = Bash::builder()
+            .limits(ExecutionLimits::new().timeout(Duration::from_millis(200)))
+            .build();
+        let start = Instant::now();
+        let result = block_on(bash.exec("sleep 5; echo after"));
+        (result, start.elapsed())
+    });
+    assert!(
+        matches!(result, Err(Error::ResourceLimit(LimitExceeded::Timeout(_)))),
+        "{result:?}"
+    );
+    assert!(took < Duration::from_secs(2), "{took:?}");
+}
+
+// With no timer, a sleep blocks the thread. A cancel set from another thread
+// must still end the execution soon, not when the sleep ends.
+#[test]
+fn cancel_from_another_thread_stops_a_blocking_sleep() {
+    let token = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let setter = Arc::clone(&token);
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(100));
+        setter.store(true, std::sync::atomic::Ordering::Relaxed);
+    });
+    let (result, took) = within_10s("sleep 5 (cancelled)", move || {
+        let mut bash = Bash::new();
+        let start = Instant::now();
+        let result = block_on(
+            bash.execute("sleep 5; echo after")
+                .capture(1024)
+                .cancel_with(token)
+                .into_future(),
+        );
+        (result.map(|r| r.stdout.to_string()), start.elapsed())
+    });
+    assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
+    assert!(took < Duration::from_secs(2), "{took:?}");
 }
