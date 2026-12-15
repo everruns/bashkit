@@ -135,7 +135,7 @@ stdout capture limit remains downstream of pipelines and redirects.
 | glob ExtGlob blowup (TM-DOS-054) | `glob --files "+(a\|aa)"` | Same as TM-DOS-031 | **MITIGATED** |
 | split file count (TM-DOS-055) | `split -l 1 bigfile` | FS `max_file_count` limit | MITIGATED |
 | source self-recursion (TM-DOS-056) | Script that sources itself | Track source depth | **MITIGATED** |
-| sleep bypasses timeout (TM-DOS-057) | `sleep N` ignores `ExecutionLimits::timeout` | Host-backed timeout; non-JS wasm blocking sleep is clamped to the execution deadline | **MITIGATED** |
+| sleep bypasses timeout (TM-DOS-057) | `sleep N` ignores `ExecutionLimits::timeout` | Host-backed timeout, on the instance's timer if the embedder supplies one; with no timer (wasm with no JS host), a blocking sleep stops at the nearest timeout | **MITIGATED** |
 | Interactive terminal flooding (TM-DOS-119) | Unbounded type-ahead, undrained output, or a `vi` buffer grown by pastes | Caps on unread input (1 MiB), retained output (4 MiB), scrollback (1000 rows), transcript (1 MiB), line length, `vi` buffer (8 MiB) and undo history; `:w` goes through VFS limits | MITIGATED |
 | Input wait vs. timeout (TM-DOS-120) | Abusing the keyboard-wait exclusion to run work past the deadline | Only time blocked reading the terminal is excluded; CPU work and `sleep` still count | MITIGATED |
 | Concurrent pipeline amplification (TM-DOS-124) | An endless loop piped into `head`, a producer whose reader quit, or recursive pipelines `f() { f \| f; }` | 4 KiB pipes with backpressure; a writer whose reader is gone ends with 141 (SIGPIPE); streaming nesting counts toward `max_subshell_depth` and falls back to sequential stages past 4 levels; stages share the session budget, timeout and cancellation; producers atomically claim the shared job cap before construction, borrow the AST and lease owned fork storage/future layouts before allocation | MITIGATED |
@@ -169,7 +169,7 @@ stdout capture limit remains downstream of pipelines and redirects.
 | JQ `stderr_out`, `?//` blowup, `BigInt` OOM, O(N²) map/lookbehind & `$ENV` leak (TM-DOS-156) | Uncapped `stderr_out`, quadratic `?//`, `BigInt` squaring, `isize::MIN.abs()` overflow, O(N²) map/lookbehind, or shell-local `$ENV` exposure | Cap `stderr_out`, `?//` alternatives/size, and `BigInt` bits (`<= 65,536`); use `checked_abs`/`HashMap`/backward `ByteCharMap`; tick meter in regex loops; populate `$ENV` from `ctx.env` only | **FIXED** |
 | SQLite page growth, `.read` bypass, `pragma_*` TVF & UTF-8 panic (TM-DOS-157) | Unbounded `:memory:` growth, `.read` fan-out, `SELECT * FROM pragma_*`, `\x0b` whitespace bypass, or multi-byte UTF-8 `pragma_name` panic | Apply `PRAGMA max_page_count`, enforce cumulative `.read` script/statement/work budgets, clamp `max_duration` to deadline, block `pragma_*` TVFs, treat `0x0b` as whitespace, and slice bytes in `pragma_name` | **FIXED** |
 | CPython WASM slot hang, `poll_oneoff` overflow, uptime/redirect leaks & Monty `re` caps (TM-DOS-158) | Busy slot hang, `u64::MAX` `poll_oneoff` panic, host uptime leak, HTTPS->HTTP `Authorization`/cookie leak, or Monty `re.sub`/`re.escape` DoS | Timeout `slots.acquire()`, clamp `poll_oneoff` with `checked_add`, anchor `CLOCK_MONOTONIC` per invocation, compare `(scheme, host, port)` & drop `extra_cookies` cross-origin, and add Monty `re.sub` time checks + `re.escape` preflight | **FIXED** |
-| Java binding root without quotas (TM-DOS-160) | A script fills the Java binding's default in-memory root | Planned: enforce `FsLimits` in the guest's WASI filesystem adapter; until then only the JVM heap bounds it | PLANNED |
+| Java binding root without quotas (TM-DOS-160) | A script fills the Java binding's default in-memory root | The guest enforces `FsLimits` on every mutation: the profile's on the default root, only the explicitly set ones on a caller-supplied root | MITIGATED |
 | Java JDK transport client per connect timeout (TM-DOS-161) | A script varies `--connect-timeout` to start many `HttpClient` selector threads | Connect timeouts round down to one of nine buckets, one client each | MITIGATED |
 
 **Configuration:**
@@ -274,7 +274,7 @@ Scripts may attempt to break out of the sandbox to access the host system.
 | setuid (TM-ESC-010) | Permission changes | Virtual FS, no real perms; real mounts get only rwx bits | MITIGATED |
 | Capability abuse (TM-ESC-011) | Linux capabilities | Runs in-process | MITIGATED |
 | Mount-rw exposure to untrusted automation (TM-ESC-030) | Running untrusted scripts with `--mount-rw /` | CLI docs mark `--mount-rw` sandbox-breaking; recommend `--mount-ro` when host access is needed | MITIGATED |
-| Permission gate built on static analysis (TM-ESC-032) | `c=rm; $c -rf /data` passes an allowlist check that only reads `analysis.commands` | `analyze()` reports unresolved names as `null` and sets `is_opaque()`; pair it with the `before_tool` hook, which sees the resolved name, see the [script analysis guide](./script-analysis.md) | MITIGATED (advisory API) |
+| Permission gate built on static analysis (TM-ESC-032) | `c=rm; $c -rf /data`, `builtin eval …`, `trap '…' EXIT`, an alias, or `${x@P}` passes an allowlist check that only reads `analysis.commands` | Every command the interpreter can dispatch is in `commands` or sets `is_opaque()`: unresolved names are `null`, wrappers report the command they run, stored code (`trap`, aliases, prompt strings, callbacks) and earlier-call functions are re-entry; pair it with the `before_tool` hook, which sees the resolved name, see the [script analysis guide](./script-analysis.md) | MITIGATED (advisory API) |
 
 **Virtual Filesystem:**
 
@@ -777,6 +777,7 @@ Python `pathlib.Path` and `open()` operations are bridged to Bashkit's virtual f
 | Shared-graph walk outlives time limit (TM-PY-037) | `x = [x, x]` repeated, then `repr` or `==` inside Python | Forked tracker counts every amortized check on one tick, so recursive walks still check time | MITIGATED |
 | Huge `json.dumps` indent (TM-PY-038) | `json.dumps(x, indent=10**12)` or a huge separator inside Python | Indent size and every separator/indent write are checked against the memory limit (`MemoryError`) | MITIGATED |
 | CPU-bound Python run holds a shared worker thread (TM-PY-039) | `while True: pass` with no host calls; the run yields only at host calls | Per-run cap (profile 30 s, Hardened 10 s; Python bindings: `timeout_seconds`) plus the execution deadline. Hosts that raise `timeout_seconds` accept a longer hold. TypeScript uses separate native admission (TM-TS-028) | ACCEPTED |
+| VFS module imports (TM-PY-040) | `import x` runs a `.py` file planted in a searched VFS directory; import loops amplify host reads; a VFS `json.py` shadows a bundled module | Off by default (`PythonLimits::vfs_imports`); VFS-only bounded reads; bundled modules always win; per-run caps on modules, module size and searches; import-time code under the normal VM limits; no cross-run or cross-tenant module cache | MITIGATED |
 
 **Architecture:**
 
@@ -1016,7 +1017,7 @@ an embedder-supplied JavaScript object.
 | yq in-place partial update (TM-FS-016) | A failed transform or write truncates the source file | Evaluate and serialize before writing; random sibling temporary file, mode preservation, and rename-on-success | MITIGATED |
 | JS host filesystem widens the sandbox (TM-FS-017) | `new Bash({ fs })` gives a script whatever the embedder's object exposes | Paths are normalized by `PosixFs` before any host call, and reads of host-reported symlinks are rejected before reaching a potentially symlink-following host method. The host object *is* the boundary and is the embedder's to scope; its bytes also live outside the VFS quotas, so the embedder owns the storage limit | ACCEPTED (opt-in, embedder-scoped) |
 | Unintended directory mutation (TM-FS-018) | An empty file operand can resolve to the working directory or VFS root | File operands are checked before path resolution. Filesystem adapters reject empty paths. RealFs protects the host mount root from removal and rename | MITIGATED |
-| Java filesystem widens the sandbox (TM-FS-019) | `fileSystem(path)` gives a script the embedder's `java.nio` filesystem | The default root is private and in memory; a caller-supplied root is the embedder's to scope, and the embedder owns its quota | ACCEPTED |
+| Java filesystem widens the sandbox (TM-FS-019) | `fileSystem(path)` gives a script the embedder's `java.nio` filesystem | The default root is private and in memory; a caller-supplied root is the embedder's to scope, and gets only the filesystem limits the embedder sets | ACCEPTED |
 | Java `username` escapes a caller-supplied root (TM-FS-020) | `username("../../x")` made the binding create directories outside the root | `username` must be one path segment | MITIGATED |
 
 ### Unicode Security (TM-UNI-*)
@@ -1027,25 +1028,26 @@ emoji, CJK) that exercises these code paths.
 
 **Byte-Boundary Safety (TM-UNI-001/002/015/016/017/020):**
 
-Multiple builtins mix byte offsets with character indices, causing panics on multi-byte
-input. All are caught by `catch_unwind` (TM-INT-001) preventing process crash, but the
-builtin silently fails.
+These builtins once mixed byte offsets with character indices and panicked on
+multi-byte input. All are fixed: each now slices on character boundaries, and
+`catch_unwind` (TM-INT-001) remains as a backstop that keeps a future slip from
+crashing the process.
 
 | Threat | Attack Example | Mitigation | Status |
 |--------|---------------|------------|--------|
-| Awk byte-boundary panic (TM-UNI-001) | Multi-byte chars in awk input | `catch_unwind` catches panic | PARTIAL |
+| Awk byte-boundary panic (TM-UNI-001) | Multi-byte chars in awk input | Char-based program and option parsers (issue #395) | FIXED |
 | Sed byte-boundary panic (TM-UNI-002) | Multi-byte `s` delimiter, e.g. `sed 's≠a≠X≠'` | Char-based script parser; no byte slicing of script text | FIXED |
-| Expr substr panic (TM-UNI-015) | `expr substr "café" 4 1` | `catch_unwind` catches panic | PARTIAL |
-| Printf precision panic (TM-UNI-016) | `printf "%.1s" "é"` | `catch_unwind` catches panic | PARTIAL |
-| Cut/tr byte-level parsing (TM-UNI-017) | `tr 'é' 'e'`, multi-byte in char set | `catch_unwind` catches; silent data loss | PARTIAL |
+| Expr substr panic (TM-UNI-015) | `expr substr "café" 4 1` | `length`/`substr` count and slice characters (issue #434) | FIXED |
+| Printf precision panic (TM-UNI-016) | `printf "%.1s" "é"` | No string slicing, so no panic; `%s` precision counts bytes like Bash 5.2, `%b`/`%q` count characters (issue #435) | FIXED |
+| Cut/tr byte-level parsing (TM-UNI-017) | `tr 'é' 'e'`, multi-byte in char set | Char sets, delimiters and `-c` ranges are character-aware (issue #436) | FIXED |
 | Tomlq inline-comment panic (TM-UNI-020) | A TOML value with any multi-byte character before a `#`, e.g. `k='' #c` | `strip_inline_comment` takes the offset from `char_indices()`, so the slice is always on a char boundary | FIXED |
 
 **Additional Byte/Char Confusion:**
 
 | Threat | Attack Example | Mitigation | Status |
 |--------|---------------|------------|--------|
-| Interpreter arithmetic (TM-UNI-018) | Multi-byte before `=` in arithmetic | Wrong operator detection; no panic | PARTIAL |
-| Network allowlist (TM-UNI-019) | Multi-byte in allowlist URL path | Wrong path boundary check | PARTIAL |
+| Interpreter arithmetic (TM-UNI-018) | Multi-byte before `=` in arithmetic | Byte-safe indexing for compound-assignment detection (issue #437) | FIXED |
+| Network allowlist (TM-UNI-019) | Multi-byte in allowlist URL path | Path boundary check uses byte offsets throughout (issue #438) | FIXED |
 
 **Zero-Width and Invisible Characters:**
 
@@ -1102,8 +1104,6 @@ Normal Unicode (accented, CJK, emoji) is allowed in filenames and script content
 **Caller Responsibility:**
 - Apply confusable-character detection (UTS #39) if showing filenames to humans
 - Strip bidi overrides from script source before displaying to code reviewers
-- Be aware that expr/printf/cut/tr may fail on non-ASCII input until fixes land
-- Use ASCII in network allowlist URL patterns until byte/char fix lands
 
 ## Security Testing
 
@@ -1116,9 +1116,11 @@ Bashkit includes comprehensive security tests:
 - **Network security tests** exercise allowlists, timeouts, and response limits. [Network tests][network_tests]
 - **Builtin error tests** check diagnostics in `tests/integration/builtin_error_security_tests.rs`.
 - **Logging tests** check redaction in `tests/logging_security_tests.rs`.
+- **Script analysis tests** check that every dispatched command is reported or the script is opaque (`TM-ESC-032`) in `tests/integration/analysis_opacity_security_tests.rs`.
+- **Embedded runtime tests** cover Python, CPython, TypeScript and SQLite in `tests/integration/{python,cpython,typescript,sqlite}_security_tests.rs`.
 - **Git Security**: `tests/integration/git_security_tests.rs` + `tests/integration/git_remote_security_tests.rs`
 - **Audit PoC Tests**: `tests/integration/security_audit_pocs.rs` - 2026-03 deep audit findings
-- **Fuzz Testing**: [`fuzz/`][fuzz] - 31 cargo-fuzz targets across parser, lexer, builtins, network allowlist, terminal, runtimes, and snapshots
+- **Fuzz Testing**: [`fuzz/`][fuzz] - 32 cargo-fuzz targets across parser, lexer, builtins, network allowlist, terminal, runtimes, and snapshots
 
 ## Reporting Security Issues
 
@@ -1140,6 +1142,7 @@ All threats use stable IDs in the format `TM-<CATEGORY>-<NUMBER>`:
 | TM-ISO | Multi-Tenant Isolation |
 | TM-INT | Internal Error Handling |
 | TM-LOG | Logging Security |
+| TM-MCP | MCP Filesystem Security |
 | TM-GIT | Git Security |
 | TM-SSH | SSH Security |
 | TM-PY | Python/Monty Security |

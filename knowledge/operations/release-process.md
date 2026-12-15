@@ -270,6 +270,7 @@ Use the latest entries in `CHANGELOG.md` as the template. Rules:
 - `## [X.Y.Z] - YYYY-MM-DD` header.
 - `### Highlights`, 2-5 most impactful, user-facing bullets, each with its PR link. Validate with `just check-changelog`.
 - `### Breaking Changes` for MINOR/MAJOR with bold summary + before/after migration guide.
+- Optional `### Contributors`: thank external contributors and security reporters by name (credit reporters only with their consent; link the GHSA from the Highlights security bullet).
 - `### What's Changed` (not separate Added/Changed/Fixed), PRs in merge order (as GitHub generates them; scaffold with `python3 scripts/check_changelog.py --scaffold <prev-tag>`), format `* type(scope): description ([#N](URL)) by @author`.
 - End with `**Full Changelog**: URL`.
 

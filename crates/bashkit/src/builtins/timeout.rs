@@ -81,6 +81,14 @@ pub(crate) fn parse_duration(s: &str) -> Option<Duration> {
     Some(Duration::from_secs_f64(total_secs_f64))
 }
 
+/// The command `timeout ARGS` runs, for static analysis; `Err` on a usage
+/// error. Shares the parser with execution (TM-ESC-032).
+pub(crate) fn timeout_wrapped_command(args: &[String]) -> std::result::Result<Vec<String>, ()> {
+    let (_, _, name, mut rest) = parse_timeout_args(args).map_err(|_| ())?;
+    rest.insert(0, name);
+    Ok(rest)
+}
+
 /// Parse timeout arguments, returning (preserve_status, duration, cmd_name, cmd_args)
 /// or an error ExecResult.
 #[allow(clippy::result_large_err)]

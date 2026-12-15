@@ -222,6 +222,14 @@ doc = false
 bench = false
 
 [[bin]]
+name = "python_import_fuzz"
+path = "fuzz_targets/python_import_fuzz.rs"
+required-features = ["python"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "python_diff_fuzz"
 path = "fuzz_targets/python_diff_fuzz.rs"
 required-features = ["python", "cpython"]

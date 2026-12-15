@@ -197,6 +197,35 @@ public final class Limits {
             return count("max_function_body_bytes", value);
         }
 
+        // FsLimits; a caller-supplied root has only the ones set here.
+        public Builder maxTotalBytes(long value) {
+            return count("max_total_bytes", value);
+        }
+
+        public Builder maxFileSize(long value) {
+            return count("max_file_size", value);
+        }
+
+        public Builder maxFileCount(long value) {
+            return count("max_file_count", value);
+        }
+
+        public Builder maxDirCount(long value) {
+            return count("max_dir_count", value);
+        }
+
+        public Builder maxPathDepth(long value) {
+            return count("max_path_depth", value);
+        }
+
+        public Builder maxFilenameLength(long value) {
+            return count("max_filename_length", value);
+        }
+
+        public Builder maxPathLength(long value) {
+            return count("max_path_length", value);
+        }
+
         // HttpLimits.
         public Builder httpTimeout(Duration value) {
             return duration("http_timeout", value);

@@ -151,6 +151,7 @@ pub mod pr_resource_tests;
 pub mod process_substitution_fd_tests;
 pub mod prompt_resource_tests;
 // Oracle suite: compares against host bash, Unix only.
+pub mod analysis_opacity_security_tests;
 #[cfg(feature = "mcpfs")]
 pub mod mcpfs_tests;
 #[cfg(unix)]
@@ -160,6 +161,7 @@ pub mod python_prelude_tests;
 pub mod python_security_tests;
 pub mod python_tenant_isolation_tests;
 pub mod python_tenant_stress_tests;
+pub mod python_vfs_import_tests;
 pub mod redirect_error_tests;
 pub mod regex_limit_tests;
 pub mod release_profile_tests;
@@ -193,6 +195,7 @@ pub mod stack_overflow_regression_tests;
 pub mod stderr_fidelity_tests;
 pub mod streaming_audit_tests;
 pub mod subst_depth_limit_tests;
+pub mod supplied_timer_tests;
 pub mod symlink_overlay_security_tests;
 #[cfg(feature = "terminal")]
 pub mod terminal_tests;

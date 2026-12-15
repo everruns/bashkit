@@ -143,7 +143,16 @@ impl Builtin for Read {
             let tty = tty
                 .try_with(Clone::clone)
                 .map_err(|_| crate::error::Error::Cancelled)?;
-            match read_from_terminal(&tty, prompt.as_deref(), silent, nchars, timeout).await? {
+            match read_from_terminal(
+                &tty,
+                &ctx.timer(),
+                prompt.as_deref(),
+                silent,
+                nchars,
+                timeout,
+            )
+            .await?
+            {
                 TerminalRead::Line(line) => input = Some(line),
                 TerminalRead::Eof => {}
                 TerminalRead::TimedOut => {
@@ -616,6 +625,7 @@ enum TerminalRead {
 #[cfg(feature = "terminal")]
 async fn read_from_terminal(
     tty: &crate::terminal::Tty,
+    timer: &crate::time_compat::InstanceTimer,
     prompt: Option<&str>,
     silent: bool,
     nchars: Option<usize>,
@@ -632,7 +642,7 @@ async fn read_from_terminal(
             // THREAT[TM-DOS-120]: the wait is input time, excluded from the
             // execution deadline; -t only bounds how long `read` itself waits.
             let wait = std::time::Duration::from_secs_f64(secs.clamp(0.0, 86_400.0));
-            match crate::time_compat::timeout(wait, read).await {
+            match timer.timeout(wait, read).await {
                 Ok(r) => r,
                 Err(_) => return Ok(TerminalRead::TimedOut),
             }

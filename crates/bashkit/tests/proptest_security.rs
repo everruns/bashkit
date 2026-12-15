@@ -546,7 +546,76 @@ fn opaque_script_strategy() -> impl Strategy<Value = String> {
         Just(". /tmp/nope.sh".to_string()),
         Just("source /tmp/nope.sh".to_string()),
         Just("${cmd} hi".to_string()),
+        // TM-ESC-032 external report: wrapped re-entry, trap, alias.
+        Just("builtin eval \"echo hi\"".to_string()),
+        Just("command eval \"echo hi\"".to_string()),
+        Just("trap \"echo hi\" EXIT".to_string()),
+        Just("shopt -s expand_aliases\nalias c=\"echo hi\"\nc".to_string()),
+        Just("x='$(echo hi)'; echo ${x@P}".to_string()),
+        Just("PS4='$(echo hi)'; set -x; :".to_string()),
+        Just("declare \"$x\"".to_string()),
+        Just("(( a[$(echo hi)] ))".to_string()),
+        Just("make".to_string()),
+        Just("awk 'BEGIN{system(\"echo hi\")}'".to_string()),
     ]
+}
+
+/// Adversarial scripts: wrapper chains in front of constructs that run a
+/// command from data, inside assorted compound contexts. Whatever the
+/// combination, a transparent analysis must name everything that runs.
+fn hidden_dispatch_strategy() -> impl Strategy<Value = String> {
+    let wrapper = prop_oneof![
+        Just(""),
+        Just("builtin "),
+        Just("command "),
+        Just("command -p "),
+        Just("exec "),
+        Just("env "),
+        Just("env A=1 "),
+        Just("nohup "),
+        Just("nice -n 1 "),
+        Just("sudo "),
+        Just("flock /tmp/l "),
+        Just("busybox "),
+        Just("timeout 5 "),
+        Just("time "),
+    ];
+    let carrier = prop_oneof![
+        Just("eval basename /x"),
+        Just("source /tmp/p.sh"),
+        Just("bash -c 'basename /x'"),
+        Just("trap 'basename /x' EXIT"),
+        Just("basename /x"),
+        Just("echo /x | xargs basename"),
+        Just("echo basename | xargs -I{} {} /x"),
+        Just("find /tmp -maxdepth 0 -exec basename {} ';'"),
+        Just("awk 'BEGIN{system(\"basename /x\")}'"),
+        Just("man basename"),
+        Just("compgen -C basename x"),
+        Just("x='$(basename /x)'; echo ${x@P}"),
+        Just("echo ${u:-$(basename /x)}"),
+        Just("declare 'a[$(basename /x)]=1'"),
+        Just("(( a[$(basename /x)] ))"),
+        Just("shopt -s expand_aliases\nalias b='basename /x'\nb"),
+    ];
+    let context = prop_oneof![
+        Just("{}"),
+        Just("{ {}; }"),
+        Just("( {} )"),
+        Just("if true; then {}; fi"),
+        Just("echo $({})"),
+        Just("f() { {}; }; f"),
+        Just("true && {}"),
+    ];
+    (proptest::collection::vec(wrapper, 0..3), carrier, context).prop_map(
+        |(wrappers, carrier, context)| {
+            let inner = format!("{}{carrier}", wrappers.concat());
+            format!(
+                "echo 'basename /x' > /tmp/p.sh; {}",
+                context.replace("{}", &inner)
+            )
+        },
+    )
 }
 
 proptest! {
@@ -640,6 +709,55 @@ proptest! {
             prop_assert!(
                 names.contains(&ran.as_str()),
                 "`{}` ran but analysis reported {:?} for `{}`",
+                ran,
+                names,
+                script
+            );
+        }
+    }
+
+    /// TM-ESC-032: no wrapper/carrier/context combination may run a command
+    /// that a transparent analysis does not name.
+    #[test]
+    fn no_hidden_dispatch_through_wrappers(script in hidden_dispatch_strategy()) {
+        thread_local! {
+            static RT: tokio::runtime::Runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+        }
+        let dispatched = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = dispatched.clone();
+        let mut bash = Bash::builder()
+            .limits(
+                ExecutionLimits::new()
+                    .max_commands(200)
+                    .timeout(Duration::from_millis(500)),
+            )
+            .before_tool(Box::new(move |event: bashkit::hooks::ToolEvent| {
+                sink.lock().expect("lock").push(event.name.clone());
+                bashkit::hooks::HookAction::Continue(event)
+            }))
+            .build();
+
+        let Ok(analysis) = bash.analyze(&script) else {
+            return Ok(());
+        };
+        RT.with(|rt| rt.block_on(async {
+            let _ = bash.exec(&script).await;
+        }));
+        if analysis.is_opaque() {
+            return Ok(());
+        }
+        let names = analysis.command_names();
+        for ran in dispatched.lock().expect("lock").iter() {
+            // `man NAME` falls back to the documentation-only `help` builtin.
+            if ran == "help" && names.contains(&"man") {
+                continue;
+            }
+            prop_assert!(
+                names.contains(&ran.as_str()),
+                "`{}` ran unreported; analysis named {:?} for {:?}",
                 ran,
                 names,
                 script

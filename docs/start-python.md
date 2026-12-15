@@ -59,6 +59,11 @@ assert bash.execute_sync("python -c 'print(42)'").stdout == "42\n"
 assert bash.execute_sync("ts -c '42'").stdout == "42\n"
 ```
 
+Embedded `python3` imports only its bundled modules unless you pass
+`python_imports=True`, which lets `import` load your own `.py` files from the
+virtual filesystem (script directory or cwd, then exported `PYTHONPATH`). It is
+off by default; see [local module imports](../crates/bashkit/docs/python.md#local-module-imports-opt-in).
+
 Scripts cannot grant Python permission by exporting the gate variable. Runtime
 flags survive `reset()`; supply them again when constructing from a snapshot.
 LangChain's `BashkitTool` and deepagents' middleware/backend accept the same
@@ -74,6 +79,7 @@ Runnable Python examples in the repo:
 
 - [`bash_basics.py`](https://github.com/everruns/bashkit/blob/main/crates/bashkit-python/examples/bash_basics.py), first scripts and persistent state
 - [`data_pipeline.py`](https://github.com/everruns/bashkit/blob/main/crates/bashkit-python/examples/data_pipeline.py), pipes and data processing
+- [`skill_imports.py`](https://github.com/everruns/bashkit/blob/main/crates/bashkit-python/examples/skill_imports.py), skill scripts sharing a `lib/` package (`python_imports=True`)
 - [`llm_tool.py`](https://github.com/everruns/bashkit/blob/main/crates/bashkit-python/examples/llm_tool.py), exposing Bashkit as an LLM tool
 - Agent integrations: [deepagents](https://github.com/everruns/bashkit/blob/main/examples/deepagent_coding_agent.py) (guide: [Deep Agents](deepagents.md)), [Pydantic AI](https://github.com/everruns/bashkit/blob/main/examples/pydantic_ai_bash_agent.py)
 

@@ -45,23 +45,60 @@ narrow, stable projection of it.
 
 **`analyze()` is advisory. It is not a sandbox boundary.**
 
-A script's effective behavior is only knowable at runtime. Static analysis
-cannot see through:
+A script's effective behavior is only knowable at runtime. The contract
+analysis does keep is **completeness**: every command the interpreter can
+dispatch from a script is either reported in `commands` or makes the script
+opaque (`is_opaque()`). It cannot name what a script computes, so it flags:
 
 - dynamic dispatch, `$cmd foo`, `${arr[0]} foo`, `$(echo rm) -rf /`
-- interpreter re-entry, `eval`, `source`, `.`, and any nested `bash`/`sh` (inline `-c` text, a script file, or stdin)
-- shell functions and aliases that rebind a name
-- wrapper commands that run other commands named in their arguments,
-  `xargs`, `env`, `timeout`, `find -exec`, `awk 'system(…)'`. These are **not**
-  flagged opaque: they analyze as ordinary commands, so a host that allowlists
-  one must treat its arguments as commands itself. `ScriptAnalysis::command_wrappers()`
-  reports which prefix-style wrappers a script uses, and `analysis::COMMAND_WRAPPERS` /
-  `is_command_wrapper()` publish the list, so hosts do not hardcode a private
-  copy that drifts from ours. `find -exec` and language payloads
-  (`awk 'system(…)'`) are outside that list, they need per-tool argument
-  knowledge. `time` is absent by design: it is a keyword, so the timed command
-  is already the reported command name
-- arguments built from variables, `rm "$target"`
+- interpreter re-entry, `eval`, `source`, `.`, any nested `bash`/`sh` (inline
+  `-c` text, a script file, or stdin), a script run by path (`./x.sh`), `make`
+  recipes, `watch`, and `awk` programs that run commands (`system()`, pipes to
+  or from a command, `-f progfile`)
+- code stored as data: `trap ACTION SIG` (any action but `-`/empty), `alias
+  NAME=…`, writes to prompt variables (`PS0`/`PS1`/`PS2`/`PS4`/`PROMPT_COMMAND`
+  by assignment, `declare`, `read`, `printf -v`, …), `${x@P}`, and
+  `compgen`/`complete -C`/`-F`, `mapfile -C` callbacks
+- text the interpreter reparses: parameter-expansion operands
+  (`${x:-$(cmd)}`, `${x/a/$(cmd)}`) are parsed and walked like any word;
+  substitutions in arithmetic (`$(( ))`, `(( ))`, `for (( ))`, array
+  subscripts in assignments, `declare 'a[$(cmd)]=1'`) and computed
+  declaration names (`declare "$x"`, `declare a[$i]=1`) make the script
+  dynamic, because the subscript is evaluated arithmetically and bashkit runs
+  `$(…)` in it
+- (`Bash::analyze` only) state from an earlier call on the same instance: a
+  function or (with `expand_aliases`) an alias defined before, a prompt
+  variable holding `$(…)`, a pending trap, or a command name that is no
+  builtin and so can only resolve to a script file through `PATH`
+- arguments built from variables, `rm "$target"` (reported as `null`)
+
+Wrappers are **resolved**, not flagged. `builtin`, `command`, `exec`, `env`,
+`timeout`, `nohup`, `nice`, `flock`, `sudo`, `busybox`, `xargs`, `find
+-exec`/`-execdir`/`-ok`/`-okdir`, and `man` (which runs `NAME --help`) report
+the command they run as its own `AnalyzedCommand` (same `context`, no
+assignments), so an allowlist over `commands` covers `sudo rm`, and
+`builtin eval` sets `has_interpreter_reentry`. The prefix wrappers use the
+builtins' own argument parsers (`env_wrapped_command`,
+`timeout_wrapped_command`, `runner_wrapped_command`, `xargs_wrapped_command`)
+so analysis cannot drift from execution. A computed argument at or before the
+wrapped command's name (`env $opt rm`, `timeout $t rm`, `xargs -I{} {}`)
+makes the script dynamic: it could be an option, or split into several words.
+`xargs` and `find` inner commands get a trailing/substituted `null` argument
+for what stdin or the walk supplies. `command_wrappers()` and
+`COMMAND_WRAPPERS` stay published for hosts that inspect wrappers themselves;
+`time` is absent by design (a keyword, so the timed command is already the
+reported name).
+
+Decision (2026-12, external report, TM-ESC-032): the earlier contract let
+wrappers, traps and aliases analyze as ordinary commands and documented them
+as a gap. `builtin eval …`, `command eval …`, `trap '…' EXIT`, aliases and
+`${x@P}` then reported `isOpaque = false` while running arbitrary commands,
+and `${x@P}` passed the documented `READ_ONLY` gate verbatim. Completeness is
+now the contract, pinned by a differential test that records every dispatched
+command (`analysis_opacity_security_tests`) and a proptest over wrapper ×
+carrier × context combinations (`no_hidden_dispatch_through_wrappers`).
+Erring toward opaque costs a host one prompt; erring the other way is a
+bypass.
 
 The API reports these as *unknown*, never as *safe*: a command whose name is
 not statically determined has `name == null`, and the script-level
@@ -110,9 +147,11 @@ Recorded as TM-ESC-032 in [Threat Model](../security/threat-model.md).
 | Python | `bash.analyze(script)` | `ScriptAnalysis` (raises `BashError` on parse error) |
 
 `Bash::analyze` uses the instance's configured parser limits; the free
-functions use defaults. Analysis is pure, no VFS, network, environment, or
-shell-state access, no mutation of the instance, and it never executes
-anything.
+functions use defaults. Analysis never executes anything and never mutates
+the instance. The free functions are pure. `Bash::analyze` additionally
+*reads* the instance's shell state (functions, aliases, traps, prompt
+variables, registered builtins) to flag code an earlier call left behind;
+it has no VFS or network access.
 
 ### `ScriptAnalysis`
 
@@ -123,7 +162,7 @@ anything.
 | `functions` | `string[]` | Function names defined by the script |
 | `has_dynamic_commands` | `bool` | Some command name is not statically known |
 | `has_command_substitution` | `bool` | Script contains `$(…)`, including inside arithmetic expansion, backticks, or process substitution |
-| `has_interpreter_reentry` | `bool` | Script hands a script back to the interpreter: `eval`, `source`, `.`, or a nested `bash`/`sh` |
+| `has_interpreter_reentry` | `bool` | Script runs code analysis cannot see: `eval`/`source`/`.`/nested shell (also behind wrappers), a script by path, `make`, command-running `awk`, `trap` actions, alias definitions, prompt variables, `${x@P}`, completion callbacks, or (instance) earlier-call functions/aliases |
 | `truncated` | `bool` | Node budget hit; lists are incomplete |
 
 ### `AnalyzedCommand`

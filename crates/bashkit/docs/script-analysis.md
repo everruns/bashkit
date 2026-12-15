@@ -32,8 +32,11 @@ assert!(!analysis.is_opaque());
 ## Analysis is advisory, not a boundary
 
 Static analysis cannot see through dynamic dispatch, interpreter re-entry
-(`eval`, `source`, `bash -c`), functions, or aliases. This API never reports
-those as safe, it reports them as *unknown*:
+(`eval`, `source`, `bash -c`, also behind `builtin`/`command`/`sudo`),
+`trap` actions, alias definitions, prompt strings (`${x@P}`, `PS4`), or
+functions and aliases left by an earlier call. This API never reports those
+as safe, it reports them as *unknown*. Every command the interpreter can
+dispatch is either in `commands` or makes the script opaque:
 
 ```rust
 use bashkit::Bash;
@@ -47,16 +50,20 @@ assert!(analysis.commands.iter().any(|c| c.name.is_none()));
 assert!(analysis.has_dynamic_commands);
 assert!(analysis.is_opaque());
 
-// eval hides its payload entirely.
+// eval hides its payload entirely, also behind a wrapper.
 let analysis = bash.analyze(r#"eval "$payload""#)?;
 assert!(analysis.has_interpreter_reentry);
 assert!(analysis.is_opaque());
+assert!(bash.analyze(r#"builtin eval "$payload""#)?.is_opaque());
+assert!(bash.analyze("trap 'rm -rf /data' EXIT")?.is_opaque());
 # Ok(())
 # }
 ```
 
 `is_opaque()` is true when the script hides work: a dynamic command name, an
-interpreter re-entry (`eval`, `source`, `.`, a nested `bash`/`sh`), or a walk that hit the
+interpreter re-entry (`eval`, `source`, `.`, a nested `bash`/`sh`, a script by
+path, `make`, a command-running `awk` program, a `trap` action, an alias
+definition, a prompt string, a completion callback), or a walk that hit the
 node budget. **A permission check built
 on an allowlist must consult it.** "No command outside my allowlist" plus "not
 opaque" is a decision; "no command outside my allowlist" alone is a bypass.
@@ -216,7 +223,7 @@ assert_ne!(result.exit_code, 0);
 | `functions` | Function names the script defines |
 | `has_dynamic_commands` | Some command name is not statically known |
 | `has_command_substitution` | Contains `$(…)`, backticks, or `<(…)` |
-| `has_interpreter_reentry` | Hands a script to the interpreter: `eval`, `source`, `.`, nested `bash`/`sh` |
+| `has_interpreter_reentry` | Runs code analysis cannot see: `eval`, `source`, `.`, nested `bash`/`sh` (also wrapped), a script by path, `make`, command-running `awk`, `trap` actions, alias definitions, prompt strings, completion callbacks, or functions/aliases from an earlier call |
 | `truncated` | Node budget hit; lists are incomplete |
 
 [`AnalyzedCommand`](crate::AnalyzedCommand) carries `name`, `args`, `context`,
@@ -273,10 +280,13 @@ A host that wants "what happens now" filters to `Direct`; one that wants
 rebind a name you consider safe, which is one more reason `is_opaque()` and the
 `before_tool` backstop matter.
 
-One gap to own: wrapper commands that run *other* commands named in their
-arguments, `xargs`, `env`, `timeout`, `find -exec`, are not flagged. They
-analyze as ordinary commands, so if you allowlist one, treat its arguments as
-commands yourself.
+Wrapper commands that run *other* commands named in their arguments are
+resolved: `builtin`, `command`, `exec`, `env`, `timeout`, `nohup`, `nice`,
+`flock`, `sudo`, `busybox`, `xargs`, `find -exec`, and `man` report the
+command they run as its own entry, with the same placement. `sudo rm -rf /`
+lists both `sudo` and `rm`, so an allowlist over `commands` covers it. When
+the wrapped command cannot be located statically (`env $opt rm`,
+`xargs -I{} {}`), the script is dynamic.
 
 ## Redirects
 

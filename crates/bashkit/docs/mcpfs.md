@@ -28,7 +28,7 @@ helper that those scripts call.
 The feature is **off by default**:
 
 ```toml
-bashkit = { version = "0.23.0", features = ["mcpfs"] }
+bashkit = { version = "0.24.0", features = ["mcpfs"] }
 # Add "http_client" to reach Streamable HTTP servers.
 ```
 

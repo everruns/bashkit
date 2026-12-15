@@ -1438,6 +1438,9 @@ pub struct BashOptions {
     pub allowed_mount_paths: Option<Vec<String>>,
     /// Enable embedded Python execution (`python`/`python3` builtins).
     pub python: Option<bool>,
+    /// Let `import` load local `.py` modules from the virtual filesystem
+    /// (`PythonLimits::vfs_imports`). Off by default; requires `python: true`.
+    pub python_imports: Option<bool>,
     /// Names of external functions callable from embedded Python code.
     pub external_functions: Option<Vec<String>>,
     /// Enable embedded TypeScript execution.
@@ -1637,6 +1640,7 @@ fn default_opts() -> BashOptions {
         mounts: None,
         allowed_mount_paths: None,
         python: None,
+        python_imports: None,
         external_functions: None,
         typescript: None,
         typescript_external_functions: None,
@@ -1720,6 +1724,8 @@ struct SharedState {
     mounts: Option<Vec<MountConfig>>,
     allowed_mount_paths: Option<Vec<String>>,
     python: bool,
+    /// VFS module imports for embedded Python (see `BashOptions::python_imports`).
+    python_imports: bool,
     typescript: bool,
     typescript_external_functions: Vec<String>,
     sqlite: bool,
@@ -4342,11 +4348,15 @@ fn build_bash_from_state(state: &SharedState) -> RustBash {
     // Enable Python/Monty. Passing `python: true` from JS is the explicit
     // opt-in that must also flip the in-process Python env gate.
     if state.python {
+        let limits = profile
+            .python_limits()
+            .clone()
+            .vfs_imports(state.python_imports);
         builder = if state.external_functions.is_empty() {
-            builder.python()
+            builder.python_with_limits(limits)
         } else {
             builder.python_with_external_handler(
-                profile.python_limits().clone(),
+                limits,
                 state.external_functions.clone(),
                 runtime_functions::python_handler(),
             )
@@ -4416,6 +4426,12 @@ fn build_bash_from_state(state: &SharedState) -> RustBash {
 /// Build a `SharedState` from `BashOptions`, wiring up all config + interpreter.
 fn shared_state_from_opts(opts: BashOptions) -> napi::Result<SharedState> {
     let py = opts.python.unwrap_or(false);
+    let py_imports = opts.python_imports.unwrap_or(false);
+    if py_imports && !py {
+        return Err(napi::Error::from_reason(
+            "pythonImports requires python: true",
+        ));
+    }
     let ts = opts.typescript.unwrap_or(false);
     let ts_fns = opts
         .typescript_external_functions
@@ -4492,6 +4508,7 @@ fn shared_state_from_opts(opts: BashOptions) -> napi::Result<SharedState> {
         mounts: mounts.clone(),
         allowed_mount_paths: allowed_mount_paths.clone(),
         python: py,
+        python_imports: py_imports,
         typescript: ts,
         typescript_external_functions: ts_fns.clone(),
         sqlite: sql,
@@ -4554,6 +4571,7 @@ fn shared_state_from_opts(opts: BashOptions) -> napi::Result<SharedState> {
         mounts,
         allowed_mount_paths,
         python: py,
+        python_imports: py_imports,
         typescript: ts,
         typescript_external_functions: ts_fns,
         sqlite: sql,

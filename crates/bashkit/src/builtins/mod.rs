@@ -52,7 +52,7 @@ mod dirstack;
 mod disk;
 mod dotenv;
 mod echo;
-mod environ;
+pub(crate) mod environ;
 mod envsubst;
 mod expand;
 mod export;
@@ -102,7 +102,7 @@ mod parallel;
 mod paste;
 mod patch;
 mod path;
-mod pipeline;
+pub(crate) mod pipeline;
 mod pr;
 mod printf;
 pub(crate) mod random;
@@ -120,7 +120,7 @@ mod sortuniq;
 mod source;
 mod split;
 mod strings;
-mod sysextra;
+pub(crate) mod sysextra;
 mod system;
 mod template;
 mod test;
@@ -1350,6 +1350,15 @@ impl<'a> Context<'a> {
             data,
             _storage: storage,
         })
+    }
+
+    /// The timer the shell's sleeps and timeouts wait on. A builtin outside
+    /// the shell gets the target's own.
+    pub(crate) fn timer(&self) -> crate::time_compat::InstanceTimer {
+        self.shell
+            .as_ref()
+            .map(|shell| shell.timer.clone())
+            .unwrap_or_default()
     }
 
     /// Remaining wall-clock budget of the current `exec*` call, if limited.

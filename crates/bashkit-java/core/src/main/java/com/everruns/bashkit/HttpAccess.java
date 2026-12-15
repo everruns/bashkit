@@ -44,7 +44,7 @@ public final class HttpAccess {
         return new HttpAccess(check(url), Objects.requireNonNull(access), false, null);
     }
 
-    /** Authenticates matching requests; the URL needs an exact host. */
+    /** Authenticates every request to this URL, any method; the URL needs an exact host. */
     public HttpAccess withCredential(Credential credential) {
         Objects.requireNonNull(credential);
         if (url.equals("*") || url.contains("://*.")) {

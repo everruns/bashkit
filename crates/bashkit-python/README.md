@@ -434,9 +434,9 @@ Words that are not fully literal report `None`, never a partial string:
 bash.analyze('rm "$target" /tmp/fixed').commands[0].args  # [None, "/tmp/fixed"]
 ```
 
-**Advisory only.** Static analysis cannot see through dynamic dispatch, `eval`,
-functions, or aliases. Those set `is_opaque`, and an allowlist check must
-consult it, `c=rm; $c -rf /data` contains no disallowed command name:
+**Advisory only.** Static analysis cannot see through dynamic dispatch, `eval`
+(also behind `builtin`/`command`), `trap` actions, aliases, or prompt strings.
+Those set `is_opaque`, and an allowlist check must consult it, `c=rm; $c -rf /data` contains no disallowed command name:
 
 ```python
 READ_ONLY = {"ls", "cat", "head", "grep", "wc", "echo"}

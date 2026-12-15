@@ -230,6 +230,8 @@ type Session = Pin<Box<dyn Future<Output = i32> + Send>>;
 pub struct Terminal {
     tty: Tty,
     fs: Arc<dyn FileSystem>,
+    /// The timer the session's shell waits on.
+    timer: crate::time_compat::InstanceTimer,
     session: Option<Session>,
     exit_code: Option<i32>,
     log: SharedLog,
@@ -268,11 +270,13 @@ impl Terminal {
         bash.interrupt = Some(Arc::clone(&interrupt));
         let tty = Tty::new(size, clock, bash.cancellation_token(), interrupt);
         let fs = bash.fs();
+        let timer = bash.timer().clone();
         let log = SharedLog::default();
         let session: Session = Box::pin(shell_loop(bash, tty.clone(), exit, log.clone()));
         Self {
             tty,
             fs,
+            timer,
             session: Some(session),
             exit_code: None,
             log,

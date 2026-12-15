@@ -504,9 +504,9 @@ const a = bash.analyze('rm "$target" /tmp/fixed');
 a.commands[0].args; // [null, "/tmp/fixed"]
 ```
 
-**Advisory only.** Static analysis cannot see through dynamic dispatch, `eval`,
-functions, or aliases. Those set `isOpaque`, and an allowlist check must consult
-it, `c=rm; $c -rf /data` contains no disallowed command name:
+**Advisory only.** Static analysis cannot see through dynamic dispatch, `eval`
+(also behind `builtin`/`command`), `trap` actions, aliases, or prompt strings.
+Those set `isOpaque`, and an allowlist check must consult it, `c=rm; $c -rf /data` contains no disallowed command name:
 
 ```typescript
 const READ_ONLY = new Set(["ls", "cat", "head", "grep", "wc", "echo"]);

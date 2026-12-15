@@ -142,8 +142,10 @@ assert!(!analysis.is_opaque());
 # }
 ```
 
-Advisory only: names built at runtime (`$cmd`, `$(echo rm)`), `eval`/`source`,
-and truncated walks report as *unknown* and set `is_opaque()`, an allowlist
+Advisory only: names built at runtime (`$cmd`, `$(echo rm)`), `eval`/`source`
+(also wrapped), `trap` actions, aliases, prompt strings, and truncated walks
+report as *unknown* and set `is_opaque()`; wrappers such as `sudo` report the
+command they run, an allowlist
 check must consult it. Available in Rust, Node (`bash.analyze()`), and Python
 (`bash.analyze()`). See [docs/script-analysis.md](docs/script-analysis.md).
 
@@ -392,6 +394,18 @@ bash.exec("cat /tmp/data.txt").await?; // "hello from python"
 
 Stdlib modules: `json`, `math`, `re`, `datetime`, `pathlib`, `os`, `sys`, `typing`, `csv`, `collections`, and more.
 Rust embedders install `bashkit::MeteredAllocator` as the global allocator; it gives each run its own memory limit.
+It wraps `System` by default and can wrap any other allocator, so a binary keeps mimalloc or jemalloc:
+
+```rust
+#[global_allocator]
+static GLOBAL: bashkit::MeteredAllocator<mimalloc::MiMalloc> =
+    bashkit::MeteredAllocator::new(mimalloc::MiMalloc);
+
+// or: bashkit::MeteredAllocator<tikv_jemallocator::Jemalloc> =
+//     bashkit::MeteredAllocator::new(tikv_jemallocator::Jemalloc);
+```
+
+An allocator you already wrap can call `bashkit::vm_meter::charge_current`/`refund_current` instead.
 Limitations: file I/O is VFS-scoped, no network, simple classes only (no inheritance), no third-party imports.
 See [crates/bashkit/docs/python.md](crates/bashkit/docs/python.md) for the full guide.
 
@@ -446,7 +460,7 @@ Enable the `sqlite` feature to embed [Turso](https://github.com/tursodatabase/tu
 
 ```toml
 [dependencies]
-bashkit = { version = "0.23.0", features = ["sqlite"] }
+bashkit = { version = "0.24.0", features = ["sqlite"] }
 ```
 
 ```rust

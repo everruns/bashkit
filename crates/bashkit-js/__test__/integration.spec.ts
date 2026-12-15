@@ -7,6 +7,23 @@ test("integration: python opt-in executes embedded Python", (t) => {
   t.is(bash.executeSync("python -c 'print(2 + 2)'").stdout, "4\n");
 });
 
+test("integration: pythonImports loads local modules from the VFS", (t) => {
+  const files = {
+    "/skill/lib/__init__.py": "",
+    "/skill/lib/client.py": "def fetch(x):\n    return f'fetched:{x}'\n",
+    "/skill/scripts/fetch.py": "from lib.client import fetch\nprint(fetch(1))\n",
+  };
+  const run = "cd /skill && PYTHONPATH=/skill python3 scripts/fetch.py";
+  const off = new Bash({ python: true, files });
+  t.regex(off.executeSync(run).stderr, /No module named 'lib'/);
+  const on = new Bash({ python: true, pythonImports: true, files });
+  t.is(on.executeSync(run).stdout, "fetched:1\n");
+  on.reset();
+  t.throws(() => new Bash({ pythonImports: true }), {
+    message: /pythonImports requires python: true/,
+  });
+});
+
 function makeCrudTool(): ScriptedTool {
   const db = new Map<string, string>();
   const tool = new ScriptedTool({

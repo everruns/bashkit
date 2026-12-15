@@ -17,6 +17,19 @@
 use bashkit::hooks::{HookAction, HttpRequestEvent};
 use bashkit::{Bash, Credential, NetworkAllowlist};
 
+/// Allow-all policy without the SSRF DNS precheck.
+///
+/// Decision: these tests capture the request in a `before_http` hook and
+/// cancel it, so they never connect. With private-IP blocking on, the client
+/// resolves real hosts (api.github.com, ...) before the hook runs. When a CI
+/// resolver answers with a private/reserved IP, the SSRF precheck rejects the
+/// request before capture and the test flakes (reproduced by mapping
+/// api.github.com to 10.x in /etc/hosts).
+/// SSRF precheck behavior is covered by the network security tests instead.
+fn hermetic_allow_all() -> NetworkAllowlist {
+    NetworkAllowlist::allow_all().block_private_ips(false)
+}
+
 // =============================================================================
 // 1. INJECTION MODE
 // =============================================================================
@@ -34,7 +47,7 @@ mod injection {
         let captured_clone = captured.clone();
 
         let mut bash = Bash::builder()
-            .network(NetworkAllowlist::allow_all())
+            .network(hermetic_allow_all())
             .credential(
                 "https://api.github.com",
                 Credential::bearer("ghp_test_token"),
@@ -80,7 +93,7 @@ mod injection {
         let captured_clone = captured.clone();
 
         let mut bash = Bash::builder()
-            .network(NetworkAllowlist::allow_all())
+            .network(hermetic_allow_all())
             .credential(
                 "https://api.stripe.com",
                 Credential::header("X-Api-Key", "sk_test_123"),
@@ -116,7 +129,7 @@ mod injection {
         let captured_clone = captured.clone();
 
         let mut bash = Bash::builder()
-            .network(NetworkAllowlist::allow_all())
+            .network(hermetic_allow_all())
             .credential(
                 "https://api.example.com",
                 Credential::headers(vec![
@@ -171,7 +184,7 @@ mod overwrite {
         let captured_clone = captured.clone();
 
         let mut bash = Bash::builder()
-            .network(NetworkAllowlist::allow_all())
+            .network(hermetic_allow_all())
             .credential("https://api.github.com", Credential::bearer("real_token"))
             .before_http(Box::new(move |req: HttpRequestEvent| {
                 captured_clone
@@ -220,7 +233,7 @@ mod scoping {
         let captured_clone = captured.clone();
 
         let mut bash = Bash::builder()
-            .network(NetworkAllowlist::allow_all())
+            .network(hermetic_allow_all())
             .credential("https://api.github.com", Credential::bearer("ghp_token"))
             .before_http(Box::new(move |req: HttpRequestEvent| {
                 captured_clone
@@ -259,7 +272,7 @@ mod scoping {
         let captured_clone = captured.clone();
 
         let mut bash = Bash::builder()
-            .network(NetworkAllowlist::allow_all())
+            .network(hermetic_allow_all())
             .credential(
                 "https://api.example.com/v1/",
                 Credential::bearer("v1_token"),
@@ -326,7 +339,7 @@ mod scoping {
         let captured_clone = captured.clone();
 
         let mut bash = Bash::builder()
-            .network(NetworkAllowlist::allow_all())
+            .network(hermetic_allow_all())
             .credential(
                 "https://api.example.com/v1/",
                 Credential::bearer("v1_token"),
@@ -371,7 +384,7 @@ mod scoping {
         let captured_clone = captured.clone();
 
         let mut bash = Bash::builder()
-            .network(NetworkAllowlist::allow_all())
+            .network(hermetic_allow_all())
             .credential("https://api.github.com", Credential::bearer("gh_token"))
             .credential(
                 "https://api.openai.com",
@@ -424,7 +437,7 @@ mod placeholder {
     #[tokio::test]
     async fn env_var_contains_placeholder() {
         let mut bash = Bash::builder()
-            .network(NetworkAllowlist::allow_all())
+            .network(hermetic_allow_all())
             .credential_placeholder(
                 "MY_API_KEY",
                 "https://api.example.com",
@@ -455,7 +468,7 @@ mod placeholder {
         let captured_clone = captured.clone();
 
         let mut bash = Bash::builder()
-            .network(NetworkAllowlist::allow_all())
+            .network(hermetic_allow_all())
             .credential_placeholder(
                 "MY_TOKEN",
                 "https://api.example.com",
@@ -499,7 +512,7 @@ mod placeholder {
         let captured_clone = captured.clone();
 
         let mut bash = Bash::builder()
-            .network(NetworkAllowlist::allow_all())
+            .network(hermetic_allow_all())
             .credential_placeholder(
                 "SECRET_KEY",
                 "https://api.trusted.com",
@@ -558,7 +571,7 @@ mod mixed {
         let captured_clone = captured.clone();
 
         let mut bash = Bash::builder()
-            .network(NetworkAllowlist::allow_all())
+            .network(hermetic_allow_all())
             // Injection mode for GitHub
             .credential("https://api.github.com", Credential::bearer("gh_token"))
             // Placeholder mode for OpenAI

@@ -502,8 +502,9 @@ shared, shell state separate; other tabs keep running); close: true closes it."
             others.await;
             std::future::pending::<()>().await;
         };
+        let timer = target.terminal.timer.clone();
         tokio::select! {
-            r = crate::time_compat::timeout(wait, target.terminal.run_until_idle()) => {
+            r = timer.timeout(wait, target.terminal.run_until_idle()) => {
                 matches!(r, Ok(TerminalStatus::Idle | TerminalStatus::Exited(_)))
             }
             () = background => unreachable!("background never completes"),

@@ -25,6 +25,14 @@ struct EnvArgs {
     command: Vec<String>,
 }
 
+/// The command `env ARGS` runs, for static analysis: `Ok(None)` when it only
+/// prints the environment, `Err` on a usage error. Shares the parser with
+/// execution so analysis cannot drift from what runs (TM-ESC-032).
+pub(crate) fn env_wrapped_command(args: &[String]) -> std::result::Result<Option<Vec<String>>, ()> {
+    let parsed = parse_env_args(args).map_err(|_| ())?;
+    Ok((!parsed.command.is_empty()).then_some(parsed.command))
+}
+
 fn parse_env_args(args: &[String]) -> std::result::Result<EnvArgs, String> {
     let mut parsed = EnvArgs::default();
     let mut i = 0;

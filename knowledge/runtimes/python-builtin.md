@@ -162,7 +162,40 @@ static ALLOC: bashkit::MeteredAllocator = bashkit::MeteredAllocator;
 ```
 
 Without it `python3` exits 1 with `python3: Monty memory limits need
-bashkit::MeteredAllocator as the global allocator` instead of running unbounded.
+bashkit::MeteredAllocator (around any allocator) or a
+vm_meter::charge_current/refund_current wrapper as the global allocator`
+instead of running unbounded.
+
+Any allocator (decision 2026-12-11): `MeteredAllocator<A: GlobalAlloc = System>`
+forwards to the allocator it wraps, so embedders that need mimalloc or jemalloc
+(fragmentation, tail latency, returning memory to the OS) keep it and still get
+Monty and ZapCode:
+
+```rust
+#[global_allocator]
+static GLOBAL: bashkit::MeteredAllocator<mimalloc::MiMalloc> =
+    bashkit::MeteredAllocator::new(mimalloc::MiMalloc);
+
+// or, with jemalloc (one global allocator per binary):
+// #[global_allocator]
+// static GLOBAL: bashkit::MeteredAllocator<tikv_jemallocator::Jemalloc> =
+//     bashkit::MeteredAllocator::new(tikv_jemallocator::Jemalloc);
+```
+
+Accounting does not depend on which allocator served a block, and
+`allocator_installed()` probes behaviour (was an allocation inside a window
+charged?), not the type. The 0.23 spelling `static A: MeteredAllocator =
+MeteredAllocator;` still compiles: the struct is braced, so a same-named
+`const MeteredAllocator` (the `System` form, also `MeteredAllocator::SYSTEM`)
+fills the value namespace the old unit struct used. Embedders that already
+wrap their allocator (metrics, tracking) call the public
+`bashkit::vm_meter::charge_current(bytes)` after each successful
+`alloc`/`alloc_zeroed`/growing `realloc` and `refund_current(bytes)` on each
+`dealloc`/shrinking `realloc`. Both never allocate and cost one thread-local
+load outside a window. Tests: `custom_allocator_tests.rs` (a non-`System`
+inner allocator) and `manual_meter_hook_tests.rs` (a hand-written wrapper) run
+Monty and ZapCode memory-limit and tenant-isolation checks under their own
+global allocator.
 
 Host policy: each run uses `OsPolicy` with a fixed virtual clock
 (2024-01-01T00:00:00Z, the same instant bashkit's `date` uses),
@@ -170,7 +203,36 @@ Host policy: each run uses `OsPolicy` with a fixed virtual clock
 clock, real sleep, system random) would leak host state. Every Monty OS call
 pauses to bashkit: VFS, env, time, `Path.glob`/`rglob`/`walk` through
 `OsFunctionCall::Scan` (a VFS walk capped at 100,000 entries), and `import`
-of anything Monty does not bundle returns `ModuleNotFoundError`.
+of anything Monty does not bundle returns `ModuleNotFoundError` unless VFS
+imports are on (below).
+
+VFS module imports (decision 2026-12-10, issue #3108): Monty 1.5 already
+resolves bundled modules first and sends one `OsFunctionCall::Import` per
+other module with the directories to search (`[cwd]` for a top-level name,
+the package `__path__` for a submodule), and runs a returned
+`ExtFunctionResult::ModuleFile` as the module. Bashkit answers it only when
+`PythonLimits::vfs_imports` is on (Python `python_imports=`, Node
+`pythonImports`); no fork edits. Search order is CPython's `sys.path`: the host
+replaces Monty's `[cwd]` for a top-level name with the script's directory (cwd
+for `-c`/stdin, i.e. Monty's live cwd) plus exported `PYTHONPATH`; dotted names
+use the `__path__` Monty sent. One `read_file_bounded` per candidate (no stat:
+remote backends pay per call); its charge refuses a module over
+`max_import_module_bytes` before the backend materializes it and reserves
+runtime memory like `Path.read_text`. Per-run caps: 256 modules, 1 MiB per
+module, 1024 searches including misses (bounds import-in-a-loop amplification
+to 1024 × 2 × 32 reads). Missing/directory/permission candidates move on as in
+CPython; other read errors raise. Non-UTF-8 source is a `SyntaxError`. Off by
+default "for a couple of releases" while the import path gets security
+testing (TM-PY-040), then planned to flip on (user, 2026-12-10). Coverage:
+`python_vfs_import_tests` (search order, semantics, host isolation, overlay
+whiteouts, RealFs mounts with host symlinks pointing out, caps, VM limits at
+import time, tenants, and a proptest that every probe is an absolute
+`.py`/`__init__.py` candidate for a requested name within the read bound),
+`python_import_fuzz` (nightly; built-in module templates reach multi-module
+paths from an empty corpus; host canary on `PYTHONPATH`), Python
+`test_python_imports.py` (incl. mount/symlink escapes), Node
+`integration.spec.ts`, examples `python_skill_imports.rs` and
+`skill_imports.py` (run in CI).
 
 Shared object graphs: 1.x `MontyObject` is an opaque graph that can share
 children, so a host conversion can expand exponentially. Every bashkit

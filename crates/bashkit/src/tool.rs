@@ -1030,6 +1030,7 @@ impl BashTool {
 
         let tool = self.clone();
         let mut bash = tool.create_bash();
+        let timer = bash.timer().clone();
 
         let fut = async {
             let result = if let Some(sender) = stream_sender {
@@ -1066,7 +1067,7 @@ impl BashTool {
 
         if let Some(ms) = req.timeout_ms {
             let duration = Duration::from_millis(ms);
-            match crate::time_compat::timeout(duration, fut).await {
+            match timer.timeout(duration, fut).await {
                 Ok(response) => response,
                 Err(_) => timeout_response(duration),
             }
@@ -1147,6 +1148,7 @@ impl Tool for BashTool {
         }
 
         let mut bash = self.create_bash();
+        let timer = bash.timer().clone();
 
         let fut = async {
             match bash.exec(&req.commands).await {
@@ -1163,7 +1165,7 @@ impl Tool for BashTool {
 
         if let Some(ms) = req.timeout_ms {
             let dur = Duration::from_millis(ms);
-            match crate::time_compat::timeout(dur, fut).await {
+            match timer.timeout(dur, fut).await {
                 Ok(resp) => resp,
                 Err(_elapsed) => timeout_response(dur),
             }
@@ -1193,6 +1195,7 @@ impl Tool for BashTool {
         status_callback(ToolStatus::new("parse").with_percent(10.0));
 
         let mut bash = self.create_bash();
+        let timer = bash.timer().clone();
 
         status_callback(ToolStatus::new("execute").with_percent(20.0));
 
@@ -1233,7 +1236,7 @@ impl Tool for BashTool {
 
         if let Some(ms) = timeout_ms {
             let dur = Duration::from_millis(ms);
-            match crate::time_compat::timeout(dur, fut).await {
+            match timer.timeout(dur, fut).await {
                 Ok(resp) => resp,
                 Err(_elapsed) => timeout_response(dur),
             }

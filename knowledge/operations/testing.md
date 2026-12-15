@@ -209,6 +209,13 @@ bounded 1,024-entry / 1,024-byte-target request that previously retained over
 1 MiB of candidate paths. It complements the shared-budget integration tests
 rather than substituting budget counters for an actual allocation measurement.
 
+`custom_allocator_tests.rs` and `manual_meter_hook_tests.rs` each need their
+own binary because their subject is the global allocator: one installs
+`MeteredAllocator<TaggedAlloc>` (a non-`System` inner allocator), the other a
+hand-written `GlobalAlloc` calling `vm_meter::charge_current`/`refund_current`.
+Both run the shared Monty and ZapCode checks in
+`tests/support/metered_runtime_checks.rs`.
+
 `tar_files_from_allocation_tests.rs` also needs its own binary for its
 process-wide counting allocator. It uses a 40 KB newline-dense list and a
 64 KB live budget through `Bash::exec`, rejecting the former >1 MB eager

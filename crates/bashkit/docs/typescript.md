@@ -19,8 +19,9 @@ resource limits and no host access.
 ## Quick Start
 
 Enable the `typescript` feature, install `bashkit::MeteredAllocator` as the
-global allocator (the memory limit reads it; without it `ts` refuses to run),
-and register via builder:
+global allocator (the memory limit reads it; without it `ts` refuses to run;
+`bashkit::MeteredAllocator::new(mimalloc::MiMalloc)` wraps another allocator,
+see the Python guide), and register via builder:
 
 ```rust
 use bashkit::Bash;
