@@ -306,6 +306,18 @@ impl<'a> Execution<'a> {
                 Box::pin(pump(output.clone(), true, self.stderr, output_file.clone())),
             )
         });
+        // With no timer, a sleep inside blocks the thread; let it stop early
+        // once a cancel token is set so the cancel branches below see it.
+        let cancel_tokens = if timer.has_timer() {
+            Vec::new()
+        } else {
+            self.cancel
+                .iter()
+                .cloned()
+                .chain(std::iter::once(Arc::clone(&session_cancel)))
+                .collect()
+        };
+        let driven = Box::pin(crate::time_compat::observe_cancel(cancel_tokens, driven));
         let completed = async {
             let externally_driven = async {
                 if let Some(cancel) = self.cancel {

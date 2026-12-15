@@ -3,6 +3,7 @@
 ## 2026-12-15
 
 * **Threat model Unicode statuses reconciled**: TM-UNI-001, -015, -016, -017, -018 and -019 were still `PARTIAL` (and TM-UNI-002 `PARTIAL` in two tables) although issues #395, #434-#438 and #2427 fixed them; verified on `main` with multi-byte `awk`, `expr substr`, `printf %.Ns` (byte output identical to Bash 5.2), `tr`/`cut` and `((αβγ=1))`. Statuses are now `FIXED`, the Unicode risk is LOW, and the two "until the fix lands" caller responsibilities are gone. The public doc also gains `TM-MCP` in its ID table, the 32nd fuzz target and the analysis-opacity and runtime security suites. See [Threat Model](security/threat-model.md).
+* **Expansion**: [Browser Package](runtimes/browser-package.md) WASI timers: native targets also fall back to the no-timer path when no tokio runtime is running (instead of panicking); a blocking sleep stops within 10 ms of an `Execution` cancel set from another thread; recorded why the thread-local deadline survives task migration, why the no-timer path lets the deadline win ties, and that a runtime must enable time. Follow-up to #3107 review findings.
 
 ## 2026-12-11
 
