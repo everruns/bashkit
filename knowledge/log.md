@@ -1,5 +1,9 @@
 # Bashkit Knowledge Update Log
 
+## 2026-12-15
+
+* **Threat model Unicode statuses reconciled**: TM-UNI-001, -015, -016, -017, -018 and -019 were still `PARTIAL` (and TM-UNI-002 `PARTIAL` in two tables) although issues #395, #434-#438 and #2427 fixed them; verified on `main` with multi-byte `awk`, `expr substr`, `printf %.Ns` (byte output identical to Bash 5.2), `tr`/`cut` and `((αβγ=1))`. Statuses are now `FIXED`, the Unicode risk is LOW, and the two "until the fix lands" caller responsibilities are gone. The public doc also gains `TM-MCP` in its ID table, the 32nd fuzz target and the analysis-opacity and runtime security suites. See [Threat Model](security/threat-model.md).
+
 ## 2026-12-11
 
 * **Release 0.24.0 changelog**: `### Contributors` is now an allowed optional subsection in `scripts/check_changelog.py` (R4), for thanking external contributors and security reporters. First use credits the `analyze()` re-entry reporter (GHSA-698f-f27r-vg26). See [Release Process](operations/release-process.md).

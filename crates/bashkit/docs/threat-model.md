@@ -1025,25 +1025,26 @@ emoji, CJK) that exercises these code paths.
 
 **Byte-Boundary Safety (TM-UNI-001/002/015/016/017/020):**
 
-Multiple builtins mix byte offsets with character indices, causing panics on multi-byte
-input. All are caught by `catch_unwind` (TM-INT-001) preventing process crash, but the
-builtin silently fails.
+These builtins once mixed byte offsets with character indices and panicked on
+multi-byte input. All are fixed: each now slices on character boundaries, and
+`catch_unwind` (TM-INT-001) remains as a backstop that keeps a future slip from
+crashing the process.
 
 | Threat | Attack Example | Mitigation | Status |
 |--------|---------------|------------|--------|
-| Awk byte-boundary panic (TM-UNI-001) | Multi-byte chars in awk input | `catch_unwind` catches panic | PARTIAL |
+| Awk byte-boundary panic (TM-UNI-001) | Multi-byte chars in awk input | Char-based program and option parsers (issue #395) | FIXED |
 | Sed byte-boundary panic (TM-UNI-002) | Multi-byte `s` delimiter, e.g. `sed 's≠a≠X≠'` | Char-based script parser; no byte slicing of script text | FIXED |
-| Expr substr panic (TM-UNI-015) | `expr substr "café" 4 1` | `catch_unwind` catches panic | PARTIAL |
-| Printf precision panic (TM-UNI-016) | `printf "%.1s" "é"` | `catch_unwind` catches panic | PARTIAL |
-| Cut/tr byte-level parsing (TM-UNI-017) | `tr 'é' 'e'`, multi-byte in char set | `catch_unwind` catches; silent data loss | PARTIAL |
+| Expr substr panic (TM-UNI-015) | `expr substr "café" 4 1` | `length`/`substr` count and slice characters (issue #434) | FIXED |
+| Printf precision panic (TM-UNI-016) | `printf "%.1s" "é"` | No string slicing, so no panic; `%s` precision counts bytes like Bash 5.2, `%b`/`%q` count characters (issue #435) | FIXED |
+| Cut/tr byte-level parsing (TM-UNI-017) | `tr 'é' 'e'`, multi-byte in char set | Char sets, delimiters and `-c` ranges are character-aware (issue #436) | FIXED |
 | Tomlq inline-comment panic (TM-UNI-020) | A TOML value with any multi-byte character before a `#`, e.g. `k='' #c` | `strip_inline_comment` takes the offset from `char_indices()`, so the slice is always on a char boundary | FIXED |
 
 **Additional Byte/Char Confusion:**
 
 | Threat | Attack Example | Mitigation | Status |
 |--------|---------------|------------|--------|
-| Interpreter arithmetic (TM-UNI-018) | Multi-byte before `=` in arithmetic | Wrong operator detection; no panic | PARTIAL |
-| Network allowlist (TM-UNI-019) | Multi-byte in allowlist URL path | Wrong path boundary check | PARTIAL |
+| Interpreter arithmetic (TM-UNI-018) | Multi-byte before `=` in arithmetic | Byte-safe indexing for compound-assignment detection (issue #437) | FIXED |
+| Network allowlist (TM-UNI-019) | Multi-byte in allowlist URL path | Path boundary check uses byte offsets throughout (issue #438) | FIXED |
 
 **Zero-Width and Invisible Characters:**
 
@@ -1100,8 +1101,6 @@ Normal Unicode (accented, CJK, emoji) is allowed in filenames and script content
 **Caller Responsibility:**
 - Apply confusable-character detection (UTS #39) if showing filenames to humans
 - Strip bidi overrides from script source before displaying to code reviewers
-- Be aware that expr/printf/cut/tr may fail on non-ASCII input until fixes land
-- Use ASCII in network allowlist URL patterns until byte/char fix lands
 
 ## Security Testing
 
@@ -1114,9 +1113,11 @@ Bashkit includes comprehensive security tests:
 - **Network security tests** exercise allowlists, timeouts, and response limits. [Network tests][network_tests]
 - **Builtin error tests** check diagnostics in `tests/integration/builtin_error_security_tests.rs`.
 - **Logging tests** check redaction in `tests/logging_security_tests.rs`.
+- **Script analysis tests** check that every dispatched command is reported or the script is opaque (`TM-ESC-032`) in `tests/integration/analysis_opacity_security_tests.rs`.
+- **Embedded runtime tests** cover Python, CPython, TypeScript and SQLite in `tests/integration/{python,cpython,typescript,sqlite}_security_tests.rs`.
 - **Git Security**: `tests/integration/git_security_tests.rs` + `tests/integration/git_remote_security_tests.rs`
 - **Audit PoC Tests**: `tests/integration/security_audit_pocs.rs` - 2026-03 deep audit findings
-- **Fuzz Testing**: [`fuzz/`][fuzz] - 31 cargo-fuzz targets across parser, lexer, builtins, network allowlist, terminal, runtimes, and snapshots
+- **Fuzz Testing**: [`fuzz/`][fuzz] - 32 cargo-fuzz targets across parser, lexer, builtins, network allowlist, terminal, runtimes, and snapshots
 
 ## Reporting Security Issues
 
@@ -1138,6 +1139,7 @@ All threats use stable IDs in the format `TM-<CATEGORY>-<NUMBER>`:
 | TM-ISO | Multi-Tenant Isolation |
 | TM-INT | Internal Error Handling |
 | TM-LOG | Logging Security |
+| TM-MCP | MCP Filesystem Security |
 | TM-GIT | Git Security |
 | TM-SSH | SSH Security |
 | TM-PY | Python/Monty Security |
