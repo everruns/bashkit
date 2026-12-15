@@ -1035,7 +1035,7 @@ crashing the process.
 | Awk byte-boundary panic (TM-UNI-001) | Multi-byte chars in awk input | Char-based program and option parsers (issue #395) | FIXED |
 | Sed byte-boundary panic (TM-UNI-002) | Multi-byte `s` delimiter, e.g. `sed 's≠a≠X≠'` | Char-based script parser; no byte slicing of script text | FIXED |
 | Expr substr panic (TM-UNI-015) | `expr substr "café" 4 1` | `length`/`substr` count and slice characters (issue #434) | FIXED |
-| Printf precision panic (TM-UNI-016) | `printf "%.1s" "é"` | Precision truncation never slices mid-character; like Bash, precision counts bytes (issue #435) | FIXED |
+| Printf precision panic (TM-UNI-016) | `printf "%.1s" "é"` | No string slicing, so no panic; `%s` precision counts bytes like Bash 5.2, `%b`/`%q` count characters (issue #435) | FIXED |
 | Cut/tr byte-level parsing (TM-UNI-017) | `tr 'é' 'e'`, multi-byte in char set | Char sets, delimiters and `-c` ranges are character-aware (issue #436) | FIXED |
 | Tomlq inline-comment panic (TM-UNI-020) | A TOML value with any multi-byte character before a `#`, e.g. `k='' #c` | `strip_inline_comment` takes the offset from `char_indices()`, so the slice is always on a char boundary | FIXED |
 
