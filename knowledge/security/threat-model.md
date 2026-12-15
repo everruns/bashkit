@@ -1592,15 +1592,15 @@ This section maps former vulnerability IDs to the new threat ID scheme and track
 | ~~TM-INJ-011~~ | ~~Cyclic nameref silent resolution~~ | ~~Read/write unintended variables~~ | `resolve_nameref()` visited-set cycle detection (**FIXED**) |
 | ~~TM-PY-027~~ | ~~py_to_json unbounded recursion~~ | ~~Stack overflow~~ | `MAX_NESTING_DEPTH = 64` in `json_to_py_inner` / `py_to_json_inner` / MontyObject converters (**FIXED**) |
 | ~~TM-DOS-040~~ | ~~Integer truncation on 32-bit~~ | ~~Size check bypass~~ | `usize::try_from(...).unwrap_or(usize::MAX)` (**FIXED**) |
-| TM-UNI-001 | Awk parser byte-boundary panic on Unicode | Silent builtin failure on valid input | Fix awk parser to use char-boundary-safe indexing |
+| ~~TM-UNI-001~~ | ~~Awk parser byte-boundary panic on Unicode~~ | ~~Silent builtin failure on valid input~~ | Char-based program and option parsers (**FIXED**, issue #395) |
 | ~~TM-UNI-002~~ | ~~Sed parser byte-boundary issues~~ | ~~Silent builtin failure on valid input~~ | ~~Audit and fix sed byte-indexing~~ The sed script parser is char-based end to end (`builtins/sed/script.rs`), so a multi-byte `s`/`y`/address delimiter is parsed rather than sliced at a byte offset. `fuzz_exec` now also rejects stderr reporting a *caught* panic (`internal error:`, `builtin failed unexpectedly`), which previously let these pass; seeds live in `sed_fuzz_scaffold_tests` and the `sed_fuzz` target (**FIXED**, issue #2427) |
 | ~~TM-UNI-003~~ | ~~Zero-width chars in filenames~~ | ~~Invisible/confusable filenames~~ | ~~Extend `find_unsafe_path_char()`~~ (**FIXED**) |
 | ~~TM-UNI-011~~ | ~~Tag characters in filenames~~ | ~~Invisible content in filenames~~ | ~~Extend `find_unsafe_path_char()`~~ (**FIXED**) |
-| TM-UNI-015 | Expr `substr` byte-boundary panic | Silent failure on multi-byte substr | Fix to use char-boundary-safe indexing (issue #434) |
-| TM-UNI-016 | Printf precision mid-char panic | Silent failure on multi-byte precision truncation | Use `is_char_boundary()` before slicing (issue #435) |
-| TM-UNI-017 | Cut/tr byte-level char set parsing | Multi-byte chars silently dropped in tr specs | Switch from `as_bytes()` to char iteration (issue #436) |
-| TM-UNI-018 | Interpreter arithmetic byte/char confusion | Wrong operator detection on multi-byte expressions | Use `char_indices()` instead of `.find()` + `.chars().nth()` (issue #437) |
-| TM-UNI-019 | Network allowlist byte/char confusion | Wrong path boundary check on multi-byte URLs | Use byte offset consistently in URL matching (issue #438) |
+| ~~TM-UNI-015~~ | ~~Expr `substr` byte-boundary panic~~ | ~~Silent failure on multi-byte substr~~ | Char-based `length`/`substr` (**FIXED**, issue #434) |
+| ~~TM-UNI-016~~ | ~~Printf precision mid-char panic~~ | ~~Silent failure on multi-byte precision truncation~~ | Precision never slices mid-character (**FIXED**, issue #435) |
+| ~~TM-UNI-017~~ | ~~Cut/tr byte-level char set parsing~~ | ~~Multi-byte chars silently dropped in tr specs~~ | Character-aware sets and ranges (**FIXED**, issue #436) |
+| ~~TM-UNI-018~~ | ~~Interpreter arithmetic byte/char confusion~~ | ~~Wrong operator detection on multi-byte expressions~~ | Byte-safe indexing (**FIXED**, issue #437, PR #474) |
+| ~~TM-UNI-019~~ | ~~Network allowlist byte/char confusion~~ | ~~Wrong path boundary check on multi-byte URLs~~ | Byte offsets throughout (**FIXED**, issue #438, PR #475) |
 
 ### Open (From 2026-03 Deep Audit, New Findings)
 
@@ -2589,13 +2589,13 @@ panics on multi-byte Unicode because it conflates character positions with byte 
 
 | ID | Threat | Attack Vector | Mitigation | Status |
 |----|--------|--------------|------------|--------|
-| TM-UNI-001 | Byte-boundary panic in awk | `awk '{print}' <<< "─ comment"`, multi-byte char causes `self.input[self.pos..]` panic; also `awk '-¸'`, where the short-option split used byte index 2 | `catch_unwind` (TM-INT-001) catches the panic. The program parser is char-based and seeded in `unicode_security_tests::byte_boundary_safety`; the option parser now splits one whole character past the dash (`char_indices().nth(2)`) and is seeded in `awk_fuzz_scaffold_tests` (`awk_fuzz` crash `a10f82c7`) | **PARTIAL** |
-| TM-UNI-002 | Byte-boundary panic in sed | `sed 's/─/x/' file`, similar byte-offset slicing | `catch_unwind` catches; needs audit of `&s[start..i]` patterns | **PARTIAL** |
-| TM-UNI-015 | Byte-boundary panic in expr | `expr substr "café" 4 1`, char position used as byte index in string slice | `catch_unwind` catches; `.len()` returns bytes but used as char count | **PARTIAL** |
-| TM-UNI-016 | Byte-boundary panic in printf | `printf "%.1s" "é"`, precision truncation slices mid-character | `catch_unwind` catches; `&s[..prec]` without boundary check | **PARTIAL** |
-| TM-UNI-017 | Byte-level char set in cut/tr | `echo "café" \| tr 'é' 'x'`, `as_bytes()` iteration drops multi-byte chars | `catch_unwind` catches; `.find()` byte offsets mixed with string slicing | **PARTIAL** |
-| TM-UNI-018 | Byte/char confusion in arithmetic | `((α=1))`, `find('=')` byte offset used as char index in `.chars().nth()` | Wrong character inspection; no panic but incorrect operator detection | **PARTIAL** |
-| TM-UNI-019 | Byte/char confusion in URL matching | Allowlist path with multi-byte chars, `pattern_path.len()` bytes used as char index | Wrong path boundary check; no panic but incorrect allow/deny decision | **PARTIAL** |
+| TM-UNI-001 | Byte-boundary panic in awk | `awk '{print}' <<< "─ comment"`, multi-byte char causes `self.input[self.pos..]` panic; also `awk '-¸'`, where the short-option split used byte index 2 | `catch_unwind` (TM-INT-001) catches the panic. The program parser is char-based and seeded in `unicode_security_tests::byte_boundary_safety`; the option parser now splits one whole character past the dash (`char_indices().nth(2)`) and is seeded in `awk_fuzz_scaffold_tests` (`awk_fuzz` crash `a10f82c7`) | **FIXED** |
+| TM-UNI-002 | Byte-boundary panic in sed | `sed 's/─/x/' file`, similar byte-offset slicing | The sed script parser is char-based end to end, so a multi-byte delimiter is parsed rather than sliced (issue #2427) | **FIXED** |
+| TM-UNI-015 | Byte-boundary panic in expr | `expr substr "café" 4 1`, char position used as byte index in string slice | `catch_unwind` catches; `.len()` returns bytes but used as char count | **FIXED** |
+| TM-UNI-016 | Byte-boundary panic in printf | `printf "%.1s" "é"`, precision truncation slices mid-character | `catch_unwind` catches; `&s[..prec]` without boundary check | **FIXED** |
+| TM-UNI-017 | Byte-level char set in cut/tr | `echo "café" \| tr 'é' 'x'`, `as_bytes()` iteration drops multi-byte chars | `catch_unwind` catches; `.find()` byte offsets mixed with string slicing | **FIXED** |
+| TM-UNI-018 | Byte/char confusion in arithmetic | `((α=1))`, `find('=')` byte offset used as char index in `.chars().nth()` | Wrong character inspection; no panic but incorrect operator detection | **FIXED** |
+| TM-UNI-019 | Byte/char confusion in URL matching | Allowlist path with multi-byte chars, `pattern_path.len()` bytes used as char index | Wrong path boundary check; no panic but incorrect allow/deny decision | **FIXED** |
 | TM-UNI-020 | Byte-boundary panic in tomlq | `printf '%s\n' "k='\u{f8ff}' #c" \| tomlq k`: `strip_inline_comment` enumerated `s.chars()` and used that *char* index to slice `s` by bytes, so any multi-byte character before the `#` sliced inside it | `char_indices()` supplies the byte offset the slice needs, which also drops a `Vec<char>` allocation. Seeded in `tomlq_fuzz_scaffold_tests` and unit-tested on `strip_inline_comment`; found by `tomlq_fuzz` in both plan modes | **FIXED** |
 
 **TM-UNI-020** (fixed): the third site of this class in as many days, after awk's program
@@ -2610,11 +2610,11 @@ indices in `crates/bashkit/src` found no further sites: the other candidates sli
 `content.len()` and `str::find`, both already byte offsets. The general rule for new code:
 never spend a `chars().enumerate()` index on a slice; take the offset from `char_indices()`.
 
-**Current Risk**: MEDIUM, `catch_unwind` (TM-INT-001) prevents process crash for all
-builtins, but they silently fail instead of processing the input correctly. Scripts get
-unexpected "builtin failed unexpectedly" errors on valid Unicode input. Interpreter-level
-issues (TM-UNI-018) produce wrong results without panic. Network allowlist issues
-(TM-UNI-019) may produce incorrect allow/deny decisions on multi-byte URL paths.
+**Current Risk**: LOW. Every byte-boundary site in this section is fixed (issues #395,
+#434-#438, #2427 and TM-UNI-020); `catch_unwind` (TM-INT-001) stays as a backstop, and
+`fuzz_exec` treats a caught panic as a failure, so a regression surfaces in fuzzing rather
+than as a silent "builtin failed unexpectedly". Status rows still describe the original
+attack vector and root cause for reference.
 
 **Root Cause**: A pervasive pattern across multiple components: code uses `.find()`,
 `.len()`, or manual counters that return **byte offsets** but then passes these values
@@ -2729,20 +2729,15 @@ character indices are expected, or vice versa.
 
 | ID | Component | Attack Vector | Root Cause | Status |
 |----|-----------|--------------|------------|--------|
-| TM-UNI-015 | `expr` builtin | `expr substr "café" 4 1`, user-provided char positions used as byte indices; `expr length "café"` returns 5 (bytes) not 4 (chars) | `s[start..end]` with char-position args; `.len()` returns bytes | **PARTIAL** |
-| TM-UNI-016 | `printf` builtin | `printf "%.1s" "é"`, precision 1 slices at byte 1, mid-char | `&s[..s.len().min(prec)]` without `is_char_boundary()` | **PARTIAL** |
-| TM-UNI-017 | `cut`/`tr` builtins | `echo "café" \| tr 'é' 'x'`, multi-byte chars in char set specs broken | `as_bytes()` iteration in `expand_char_set()` treats all input as single-byte | **PARTIAL** |
-| TM-UNI-018 | Interpreter arithmetic | `((αβγ=1))`, `find('=')` byte offset passed to `.chars().nth()` | Byte offset from `.find()` used as char index; wrong char inspected | **PARTIAL** |
-| TM-UNI-019 | Network allowlist | `allow("https://example.com/données/")`, byte length as char index | `pattern_path.len()` (bytes) → `url_path.chars().nth(bytes)` | **PARTIAL** |
+| TM-UNI-015 | `expr` builtin | `expr substr "café" 4 1`, user-provided char positions used as byte indices; `expr length "café"` returns 5 (bytes) not 4 (chars) | `s[start..end]` with char-position args; `.len()` returns bytes | **FIXED** |
+| TM-UNI-016 | `printf` builtin | `printf "%.1s" "é"`, precision 1 slices at byte 1, mid-char | `&s[..s.len().min(prec)]` without `is_char_boundary()` | **FIXED** |
+| TM-UNI-017 | `cut`/`tr` builtins | `echo "café" \| tr 'é' 'x'`, multi-byte chars in char set specs broken | `as_bytes()` iteration in `expand_char_set()` treats all input as single-byte | **FIXED** |
+| TM-UNI-018 | Interpreter arithmetic | `((αβγ=1))`, `find('=')` byte offset passed to `.chars().nth()` | Byte offset from `.find()` used as char index; wrong char inspected | **FIXED** |
+| TM-UNI-019 | Network allowlist | `allow("https://example.com/données/")`, byte length as char index | `pattern_path.len()` (bytes) → `url_path.chars().nth(bytes)` | **FIXED** |
 
-**Affected Code**: same locations as the per-file pointers in §11.1, `expr.rs:46,57,62`
-(panic risk), `printf.rs:165` (panic risk), `cuttr.rs:405-410`, `interpreter/mod.rs:1517-1524`,
-`network/allowlist.rs:194`.
-
-**Risk Assessment**: MEDIUM for expr/printf (panic risk on valid input, caught by
-`catch_unwind`). LOW-MEDIUM for allowlist (incorrect allow/deny on multi-byte URL paths,
-no panic). LOW for interpreter arithmetic and cut/tr (multi-byte variable names and tr
-specs are rare in practice).
+**Status**: all five were fixed in March 2026 (issues #434-#438; PRs #474 and #475 for
+arithmetic and the allowlist). The Root Cause column records the original bug so new code
+can avoid the same pattern.
 
 **Safe Components** (confirmed by audit): lexer (`parser/lexer.rs`, `Chars` iterator +
 `ch.len_utf8()` offsets); wc (`.len()`/`.chars().count()` used correctly); grep (regex crate);
@@ -2756,8 +2751,8 @@ delimiters); bashkit-scripted-tool (no byte/char patterns).
 
 | ID | Threat | Risk | Status | Action |
 |----|--------|------|--------|--------|
-| TM-UNI-001 | Awk parser byte-boundary panic | MEDIUM | PARTIAL | Fix awk parser indexing (issue #395) |
-| TM-UNI-002 | Sed parser byte-boundary panic | MEDIUM | PARTIAL | Fix sed byte-indexing patterns |
+| TM-UNI-001 | Awk parser byte-boundary panic | MEDIUM | FIXED | Char-based awk parsers (issue #395) |
+| TM-UNI-002 | Sed parser byte-boundary panic | MEDIUM | FIXED | Char-based sed script parser (issue #2427) |
 | TM-UNI-003 | Zero-width chars in filenames | LOW | MITIGATED | `find_unsafe_path_char()` rejects U+200B-U+200D, U+2060, U+FEFF, U+180E |
 | TM-UNI-004 | Zero-width chars in variables | MINIMAL | ACCEPTED | Matches Bash behavior |
 | TM-UNI-005 | Zero-width chars in scripts | MINIMAL | ACCEPTED | Correct pass-through |
@@ -2770,11 +2765,11 @@ delimiters); bashkit-scripted-tool (no byte/char patterns).
 | TM-UNI-012 | Interlinear annotation hiding | LOW | MITIGATED | `find_unsafe_path_char()` rejects U+FFF9-U+FFFB |
 | TM-UNI-013 | Deprecated format chars | LOW | MITIGATED | `find_unsafe_path_char()` rejects U+206A-U+206F |
 | TM-UNI-014 | Bidi in script source | LOW | ACCEPTED | Caller responsibility |
-| TM-UNI-015 | Expr substr byte-boundary panic | MEDIUM | PARTIAL | Fix expr to use char-safe indexing (issue #434) |
-| TM-UNI-016 | Printf precision mid-char panic | MEDIUM | PARTIAL | Use `is_char_boundary()` (issue #435) |
-| TM-UNI-017 | Cut/tr byte-level char set parsing | MEDIUM | PARTIAL | Switch to char-aware iteration (issue #436) |
-| TM-UNI-018 | Interpreter arithmetic byte/char confusion | LOW | PARTIAL | Use `char_indices()` in arithmetic (issue #437) |
-| TM-UNI-019 | Network allowlist byte/char confusion | MEDIUM | PARTIAL | Fix URL path matching to use byte offsets (issue #438) |
+| TM-UNI-015 | Expr substr byte-boundary panic | MEDIUM | FIXED | Char-safe `expr` indexing (issue #434) |
+| TM-UNI-016 | Printf precision mid-char panic | MEDIUM | FIXED | Precision never slices mid-character (issue #435) |
+| TM-UNI-017 | Cut/tr byte-level char set parsing | MEDIUM | FIXED | Char-aware sets and ranges (issue #436) |
+| TM-UNI-018 | Interpreter arithmetic byte/char confusion | LOW | FIXED | Byte-safe arithmetic indexing (issue #437) |
+| TM-UNI-019 | Network allowlist byte/char confusion | MEDIUM | FIXED | Byte offsets in URL path matching (issue #438) |
 
 ### Caller Responsibilities (Unicode)
 
@@ -2783,8 +2778,6 @@ delimiters); bashkit-scripted-tool (no byte/char patterns).
 | Sanitize displayed filenames | TM-UNI-003, TM-UNI-006, TM-UNI-011 | Strip zero-width/invisible chars before showing filenames to users |
 | Homoglyph detection | TM-UNI-006, TM-UNI-007 | Apply UTS #39 confusable detection if showing script content to users |
 | Bidi sanitization | TM-UNI-014 | Strip bidi overrides from script source before displaying to code reviewers |
-| Validate multi-byte builtin args | TM-UNI-015, TM-UNI-016, TM-UNI-017 | Be aware that expr/printf/cut/tr may fail on non-ASCII input until byte-boundary fixes land |
-| Use ASCII in network allowlist patterns | TM-UNI-019 | Avoid multi-byte chars in allowlist URL patterns until byte/char fix lands |
 
 ---
 
