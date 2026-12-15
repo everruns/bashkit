@@ -511,6 +511,7 @@ impl Builtin for Python {
             execution_budget: ctx
                 .execution_budget()
                 .and_then(|budget| budget.try_with(Clone::clone).ok()),
+            timer: ctx.timer(),
         };
         let execution_budget = ctx
             .execution_budget()
@@ -530,6 +531,8 @@ struct PythonExecutionPolicy<'a> {
     external_fns: Option<&'a PythonExternalFns>,
     script_dir: Option<PathBuf>,
     execution_budget: Option<crate::limits::ExecutionBudget>,
+    /// The timer the external functions' deadline waits on.
+    timer: crate::time_compat::InstanceTimer,
 }
 
 /// Execute Python code via Monty with resource limits and VFS bridging.
@@ -549,6 +552,7 @@ async fn run_python(
         external_fns,
         script_dir,
         execution_budget,
+        timer,
     } = policy;
     let imports = py_limits
         .vfs_imports
@@ -697,6 +701,7 @@ async fn run_python(
                             .map(|(k, v)| (k.to_owned(), v.to_owned()))
                             .collect(),
                         python_deadline,
+                        &timer,
                     )
                     .await
                 } else {
@@ -807,6 +812,7 @@ async fn call_external_with_deadline(
     args: Vec<MontyObject>,
     kwargs: Vec<(MontyObject, MontyObject)>,
     deadline: Option<Instant>,
+    timer: &crate::time_compat::InstanceTimer,
 ) -> ExtFunctionResult {
     let Some(deadline) = deadline else {
         // Instant::checked_add overflowed (very large max_duration); run uncapped.
@@ -815,11 +821,12 @@ async fn call_external_with_deadline(
     let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
         return python_external_timeout_error();
     };
-    match crate::time_compat::timeout(
-        remaining,
-        (external_fns.handler)(function_name, args, kwargs),
-    )
-    .await
+    match timer
+        .timeout(
+            remaining,
+            (external_fns.handler)(function_name, args, kwargs),
+        )
+        .await
     {
         Ok(result) => result,
         Err(_) => python_external_timeout_error(),

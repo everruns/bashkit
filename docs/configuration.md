@@ -137,6 +137,39 @@ let mut bash = Bash::builder()
 See [Networking](networking.md) for per-domain control, and
 [Security](security.md) for the full list of sandbox boundaries.
 
+## The timer
+
+The execution timeout, `sleep` and `timeout` wait on a timer. Natively it is
+tokio's, and in a browser `setTimeout`. On WASI, Bashkit uses tokio's inside a
+tokio runtime.
+
+An embedder that drives Bashkit with an executor of its own gives that
+executor's timer to the builder:
+
+```rust,ignore
+use std::{future::Future, pin::Pin, time::Duration};
+
+struct HostTimer;
+
+impl bashkit::time::Timer for HostTimer {
+    fn sleep(&self, duration: Duration) -> Pin<Box<dyn Future<Output = ()> + Send>> {
+        Box::pin(my_executor::sleep(duration))
+    }
+}
+
+let bash = Bash::builder().timer(HostTimer).build();
+```
+
+The timer belongs to that instance. Every sleep and timeout of the instance
+waits on it, including a tool request's timeout. Other instances in the
+process keep their own timers, and a test may give an instance a fake one.
+
+With no timer (WASI outside tokio, or wasm with neither WASI nor JS), `sleep`
+blocks the thread, and the executor's other tasks with it. It stops at the
+nearest timeout, so a script cannot outlast one by sleeping. A timeout is
+checked only when Bashkit is polled, so a custom builtin that waits on
+something that never wakes its task never times out.
+
 ## Other bindings
 
 The Python and JavaScript bindings take the same options as constructor

@@ -254,6 +254,7 @@ impl<'a> Execution<'a> {
             ));
         }
         let timeout = self.bash.interpreter.limits().timeout;
+        let timer = self.bash.timer().clone();
         let session_cancel = self.bash.cancellation_token();
         let output_file = match self.output_file {
             Some((path, max_bytes)) => {
@@ -310,7 +311,7 @@ impl<'a> Execution<'a> {
                 if let Some(cancel) = self.cancel {
                     tokio::select! {
                         result = driven => result,
-                        () = wait_for_cancel(cancel) => Err(crate::Error::Cancelled),
+                        () = wait_for_cancel(cancel, &timer) => Err(crate::Error::Cancelled),
                     }
                 } else {
                     driven.await
@@ -318,15 +319,13 @@ impl<'a> Execution<'a> {
             };
             tokio::select! {
                 result = externally_driven => result,
-                () = wait_for_cancel(session_cancel) => Err(crate::Error::Cancelled),
+                () = wait_for_cancel(session_cancel, &timer) => Err(crate::Error::Cancelled),
             }
         };
-        let (result, (stdout, stdout_truncated), (stderr, stderr_truncated)) =
-            crate::time_compat::timeout(timeout, completed)
-                .await
-                .map_err(|_| {
-                    crate::Error::ResourceLimit(crate::LimitExceeded::Timeout(timeout))
-                })??;
+        let (result, (stdout, stdout_truncated), (stderr, stderr_truncated)) = timer
+            .timeout(timeout, completed)
+            .await
+            .map_err(|_| crate::Error::ResourceLimit(crate::LimitExceeded::Timeout(timeout)))??;
         let mut result = result?;
         result.stdout = stdout.into();
         result.stderr = stderr.into();
@@ -406,14 +405,35 @@ async fn pump(
     Ok((captured, truncated))
 }
 
-async fn wait_for_cancel(token: Arc<std::sync::atomic::AtomicBool>) {
+async fn wait_for_cancel(
+    token: Arc<std::sync::atomic::AtomicBool>,
+    timer: &crate::time_compat::InstanceTimer,
+) {
+    if !timer.has_timer() {
+        return cancelled_at_poll(&token).await;
+    }
     loop {
         if token.load(std::sync::atomic::Ordering::Relaxed) {
             return;
         }
         yield_once().await;
-        crate::time_compat::sleep(std::time::Duration::from_millis(10)).await;
+        timer.sleep(std::time::Duration::from_millis(10)).await;
     }
+}
+
+/// Completes once `token` is set, checked each time the task is polled. With
+/// no timer, the 10 ms sleep between checks would block the thread, and the
+/// execution sharing the task with it. It never wakes the task itself, which
+/// would spin the executor: the execution wakes it as it makes progress.
+async fn cancelled_at_poll(token: &AtomicBool) {
+    std::future::poll_fn(|_| {
+        if token.load(Ordering::Relaxed) {
+            std::task::Poll::Ready(())
+        } else {
+            std::task::Poll::Pending
+        }
+    })
+    .await
 }
 
 pub(crate) async fn yield_once() {
@@ -428,4 +448,35 @@ pub(crate) async fn yield_once() {
         }
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::task::{Context, Wake, Waker};
+
+    // Without a timer, `execute` checks its cancel token at each poll. A
+    // sleep between checks blocked the thread on WASI, so a script ran
+    // 10-45 times slower than with `exec`.
+    #[test]
+    fn cancel_wait_without_a_timer_checks_at_each_poll_and_never_wakes_itself() {
+        struct Wakes(AtomicUsize);
+        impl Wake for Wakes {
+            fn wake(self: Arc<Self>) {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        let wakes = Arc::new(Wakes(AtomicUsize::new(0)));
+        let waker = Waker::from(Arc::clone(&wakes));
+        let mut cx = Context::from_waker(&waker);
+        let token = AtomicBool::new(false);
+        let mut wait = std::pin::pin!(cancelled_at_poll(&token));
+
+        assert!(wait.as_mut().poll(&mut cx).is_pending());
+        assert!(wait.as_mut().poll(&mut cx).is_pending());
+        assert_eq!(wakes.0.load(Ordering::Relaxed), 0, "it woke its own task");
+
+        token.store(true, Ordering::Relaxed);
+        assert!(wait.as_mut().poll(&mut cx).is_ready());
+    }
 }

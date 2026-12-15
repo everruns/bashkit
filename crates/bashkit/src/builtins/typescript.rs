@@ -140,15 +140,13 @@ impl VmAdmission {
     async fn acquire(
         &self,
         deadline: Option<Instant>,
+        timer: &crate::time_compat::InstanceTimer,
     ) -> Option<tokio::sync::OwnedSemaphorePermit> {
         let acquire = Arc::clone(&self.semaphore).acquire_owned();
         match deadline {
             Some(deadline) => {
                 let remaining = deadline.checked_duration_since(Instant::now())?;
-                crate::time_compat::timeout(remaining, acquire)
-                    .await
-                    .ok()?
-                    .ok()
+                timer.timeout(remaining, acquire).await.ok()?.ok()
             }
             None => acquire.await.ok(),
         }
@@ -989,6 +987,7 @@ impl Builtin for TypeScript {
             self.external_fns.as_ref(),
             ctx.execution_budget()
                 .and_then(|budget| budget.try_with(Clone::clone).ok()),
+            ctx.timer(),
         );
         // Host functions read the request through RuntimeCallContext::current().
         let future = crate::runtime_call::scope(&ctx, future);
@@ -1010,6 +1009,7 @@ async fn run_typescript(
     ts_limits: &TypeScriptLimits,
     external_fns: Option<&TypeScriptExternalFns>,
     execution_budget: Option<crate::limits::ExecutionBudget>,
+    timer: crate::time_compat::InstanceTimer,
 ) -> Result<ExecResult> {
     // Strip shebang if present
     let code = if code.starts_with("#!") {
@@ -1068,7 +1068,10 @@ async fn run_typescript(
         }
     };
 
-    let result = run_vm_step(Arc::clone(&meter), deadline, move || runner.run(Vec::new())).await;
+    let result = run_vm_step(Arc::clone(&meter), deadline, &timer, move || {
+        runner.run(Vec::new())
+    })
+    .await;
     charge_vm_time(execution_budget.as_ref(), started)?;
     let result = match result {
         VmStepResult::Complete(Ok(r)) => r,
@@ -1097,6 +1100,7 @@ async fn run_typescript(
         RunClock {
             limit: time_limit,
             deadline,
+            timer,
         },
         &meter,
     )
@@ -1128,9 +1132,10 @@ enum VmStepResult<T> {
 async fn run_vm_step<T: Send + 'static>(
     meter: Arc<crate::vm_meter::VmMeter>,
     deadline: Option<Instant>,
+    timer: &crate::time_compat::InstanceTimer,
     step: impl FnOnce() -> T + Send + 'static,
 ) -> VmStepResult<T> {
-    run_vm_step_with_admission(vm_admission().clone(), meter, deadline, step).await
+    run_vm_step_with_admission(vm_admission().clone(), meter, deadline, timer, step).await
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -1138,9 +1143,10 @@ async fn run_vm_step_with_admission<T: Send + 'static>(
     admission: VmAdmission,
     meter: Arc<crate::vm_meter::VmMeter>,
     deadline: Option<Instant>,
+    timer: &crate::time_compat::InstanceTimer,
     step: impl FnOnce() -> T + Send + 'static,
 ) -> VmStepResult<T> {
-    let Some(permit) = admission.acquire(deadline).await else {
+    let Some(permit) = admission.acquire(deadline, timer).await else {
         return VmStepResult::TimedOut;
     };
     let task = tokio::task::spawn_blocking(move || {
@@ -1160,7 +1166,7 @@ async fn run_vm_step_with_admission<T: Send + 'static>(
             let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
                 return VmStepResult::TimedOut;
             };
-            match crate::time_compat::timeout(remaining, task).await {
+            match timer.timeout(remaining, task).await {
                 Ok(joined) => joined,
                 Err(_) => return VmStepResult::TimedOut,
             }
@@ -1204,6 +1210,7 @@ fn on_vm_stack<T: Send + 'static>(
 async fn run_vm_step<T>(
     meter: Arc<crate::vm_meter::VmMeter>,
     _deadline: Option<Instant>,
+    _timer: &crate::time_compat::InstanceTimer,
     step: impl FnOnce() -> T,
 ) -> VmStepResult<T> {
     let _window = crate::vm_meter::VmWindow::enter(&meter);
@@ -1220,11 +1227,12 @@ fn charge_vm_time(budget: Option<&crate::limits::ExecutionBudget>, started: Inst
     Ok(())
 }
 
-/// Time limit of one `ts` run and its wall-clock deadline (TM-TS-027).
-#[derive(Clone, Copy)]
+/// Time limit of one `ts` run, its wall-clock deadline (TM-TS-027), and the
+/// timer that deadline waits on.
 struct RunClock {
     limit: std::time::Duration,
     deadline: Option<Instant>,
+    timer: crate::time_compat::InstanceTimer,
 }
 
 /// Process a VmState, handling suspension for external function calls.
@@ -1240,6 +1248,7 @@ async fn process_vm_result(
     let RunClock {
         limit: time_limit,
         deadline,
+        timer,
     } = clock;
     let stdout = result.stdout;
     let mut state = result.state;
@@ -1311,7 +1320,7 @@ async fn process_vm_result(
                         meter,
                     );
                     match deadline.and_then(|d| d.checked_duration_since(Instant::now())) {
-                        Some(remaining) => crate::time_compat::timeout(remaining, call).await.ok(),
+                        Some(remaining) => timer.timeout(remaining, call).await.ok(),
                         // No representable deadline (huge max_duration): run uncapped.
                         None if deadline.is_none() => Some(call.await),
                         None => None,
@@ -1333,7 +1342,7 @@ async fn process_vm_result(
                 };
 
                 let started = Instant::now();
-                let resumed = run_vm_step(Arc::clone(meter), deadline, move || {
+                let resumed = run_vm_step(Arc::clone(meter), deadline, &timer, move || {
                     let _read = read;
                     snapshot.resume(return_value)
                 })
@@ -2137,7 +2146,8 @@ mod tests {
             calls.push(tokio::spawn(async move {
                 let meter = Arc::new(crate::vm_meter::VmMeter::with_limit(1024));
                 let deadline = Instant::now().checked_add(Duration::from_millis(100));
-                run_vm_step_with_admission(admission, meter, deadline, move || {
+                let timer = crate::time_compat::InstanceTimer::default();
+                run_vm_step_with_admission(admission, meter, deadline, &timer, move || {
                     started.fetch_add(1, Ordering::SeqCst);
                     let now = active.fetch_add(1, Ordering::SeqCst) + 1;
                     maximum.fetch_max(now, Ordering::SeqCst);
