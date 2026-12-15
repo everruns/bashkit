@@ -35,6 +35,13 @@ final class HostCalls {
                         connectTimeout == 0 ? null : Duration.ofMillis(connectTimeout),
                         maxResponseBytes,
                         privateIps);
+        if (transport == null) {
+            // Fail closed with a stable message even if the guest's own policy check is bypassed.
+            return new Wire.Writer()
+                    .name(HttpTransport.Failure.Kind.DENIED)
+                    .str("network access is not configured")
+                    .toByteArray();
+        }
         try {
             HttpTransport.Response response = transport.execute(request);
             if (response == null) {

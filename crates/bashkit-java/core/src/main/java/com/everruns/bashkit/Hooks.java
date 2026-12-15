@@ -10,6 +10,8 @@ import java.util.function.Consumer;
 /** The hooks of one shell, called by the guest's {@code bashkit_java.hook} import. */
 final class Hooks {
 
+    private static final System.Logger LOG = System.getLogger(Hooks.class.getName());
+
     /** The guest's hook points. */
     enum Point {
         BEFORE_EXEC,
@@ -68,8 +70,19 @@ final class Hooks {
         return points;
     }
 
+    /**
+     * THREAT[TM-INT-014]: a request this side can't decode, such as an unknown hook point from a
+     * newer guest, cancels that one event instead of unwinding through the guest.
+     */
     byte[] call(byte[] data) {
-        var in = new Wire.Reader(data);
+        try {
+            return dispatch(new Wire.Reader(data));
+        } catch (RuntimeException e) {
+            return cancel("hook request not understood");
+        }
+    }
+
+    private byte[] dispatch(Wire.Reader in) {
         Point point = in.name(Point.class);
         switch (point) {
             case BEFORE_EXEC:
@@ -108,7 +121,7 @@ final class Hooks {
             case ON_EXIT:
                 return run(onExit, in.u32(), Wire.Writer::u32);
             default:
-                throw new IllegalArgumentException("unknown hook point " + point);
+                return cancel("unknown hook point");
         }
     }
 
@@ -151,7 +164,10 @@ final class Hooks {
         if (e instanceof VirtualMachineError) {
             throw (VirtualMachineError) e;
         }
-        return cancel("hook failed: " + e);
+        // The exception can carry host details (paths, URLs, credentials), so the script sees only
+        // a fixed reason and the embedder's log gets the rest.
+        LOG.log(System.Logger.Level.WARNING, "Bashkit hook failed, event cancelled", e);
+        return cancel("hook failed");
     }
 
     private static <E> byte[] proceed(E event, BiConsumer<Wire.Writer, E> write) {

@@ -19,6 +19,7 @@ import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import run.endive.runtime.HostFunction;
 import run.endive.runtime.ImportValues;
@@ -40,6 +41,7 @@ import run.endive.wasm.types.ValType;
 public final class Bash implements AutoCloseable {
 
     private static final WasmModule MODULE = BashkitModule.load();
+    private static final String ABORTED = "Bashkit aborted, this Bash can't be used anymore";
 
     private final Policy policy;
     private final FileSystem ownedFs;
@@ -222,7 +224,7 @@ public final class Bash implements AutoCloseable {
 
     private long withInput(byte[] bytes, WasmCall fn) {
         int ptr = (int) call(() -> exports.bashkitAlloc(bytes.length));
-        memory.write(ptr, bytes);
+        write(ptr, bytes);
         long result = call(() -> fn.apply(ptr, bytes.length));
         free(ptr, bytes.length);
         return result;
@@ -230,11 +232,19 @@ public final class Bash implements AutoCloseable {
 
     /** Calls the guest; a trap or error unwinding through it makes the instance unusable. */
     private long call(LongSupplier fn) {
+        return guest(fn::getAsLong);
+    }
+
+    /**
+     * Runs {@code fn} against the guest: a call, or a read or write of its memory at a pointer it
+     * returned. THREAT[TM-INT-014]: any failure, including a corrupt guest pointer, aborts.
+     */
+    private <T> T guest(Supplier<T> fn) {
         if (aborted != null) {
             throw new IllegalStateException(aborted);
         }
         try {
-            return fn.getAsLong();
+            return fn.get();
         } catch (RuntimeException e) {
             // THREAT[TM-INT-014]: the guest stopped mid-call.
             throw new IllegalStateException(abort(), e);
@@ -244,12 +254,33 @@ public final class Bash implements AutoCloseable {
         }
     }
 
+    /**
+     * Marks the shell aborted before anything that can fail, so an error while reading the panic
+     * (such as running out of memory) still leaves the instance unusable.
+     */
     private String abort() {
-        String panic = wasiStderr.toString(UTF_8).trim();
-        aborted =
-                "Bashkit aborted, this Bash can't be used anymore"
-                        + (panic.isEmpty() ? "" : ": " + panic);
+        aborted = ABORTED;
+        try {
+            String panic = wasiStderr.toString(UTF_8).trim();
+            if (!panic.isEmpty()) {
+                aborted = ABORTED + ": " + panic;
+            }
+        } catch (Throwable ignored) {
+            // Keep the generic message; the shell is already marked.
+        }
         return aborted;
+    }
+
+    private byte[] read(int ptr, int len) {
+        return guest(() -> memory.readBytes(ptr, len));
+    }
+
+    private void write(int ptr, byte[] bytes) {
+        guest(
+                () -> {
+                    memory.write(ptr, bytes);
+                    return null;
+                });
     }
 
     private void free(int ptr, int len) {
@@ -263,14 +294,14 @@ public final class Bash implements AutoCloseable {
     private byte[] take(long packed) {
         int ptr = (int) (packed >>> 32);
         int len = (int) packed;
-        byte[] bytes = memory.readBytes(ptr, len);
+        byte[] bytes = read(ptr, len);
         free(ptr, len);
         return bytes;
     }
 
     private String lastError() {
         long packed = call(exports::bashkitLastError);
-        return new String(memory.readBytes((int) (packed >>> 32), (int) packed), UTF_8);
+        return new String(read((int) (packed >>> 32), (int) packed), UTF_8);
     }
 
     private static int readInt(byte[] buf, int offset) {

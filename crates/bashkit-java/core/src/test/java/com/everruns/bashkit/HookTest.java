@@ -2,6 +2,7 @@ package com.everruns.bashkit;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.sun.net.httpserver.HttpServer;
@@ -159,6 +160,52 @@ class HookTest {
                 assertEquals("ok\n", bash.exec("echo ok").stdout());
             }
         }
+    }
+
+    @Test
+    void hookFailureDetailsStayOnTheHost() {
+        var calls = new AtomicInteger();
+        try (var bash =
+                Bash.builder()
+                        .beforeExec(
+                                in -> {
+                                    if (calls.getAndIncrement() == 0) {
+                                        throw new IllegalStateException(
+                                                "token=s3cr3t /etc/host-path");
+                                    }
+                                    return Hook.proceed(in);
+                                })
+                        .build()) {
+            var got = bash.exec("echo hi");
+            assertEquals(1, got.exitCode(), got::toString);
+            String seen = got.stdout() + got.stderr();
+            assertFalse(seen.contains("s3cr3t"), seen);
+            assertFalse(seen.contains("host-path"), seen);
+            assertFalse(seen.contains("IllegalStateException"), seen);
+            assertEquals("ok\n", bash.exec("echo ok").stdout());
+        }
+        // The reason the guest gets back is fixed, whatever the exception says.
+        var hooks = new Hooks();
+        hooks.beforeExec.add(
+                in -> {
+                    throw new IllegalStateException("token=s3cr3t");
+                });
+        var in =
+                new Wire.Reader(
+                        hooks.call(
+                                new Wire.Writer().str("before_exec").str("echo hi").toByteArray()));
+        assertTrue(in.bool(), "cancelled");
+        assertEquals("hook failed", in.str());
+    }
+
+    @Test
+    void unknownHookPointCancelsOnlyThatEvent() {
+        var reply = new Hooks().call(new Wire.Writer().str("before_teleport").toByteArray());
+        var in = new Wire.Reader(reply);
+        assertTrue(in.bool(), "cancelled");
+        assertEquals("hook request not understood", in.str());
+        var truncated = new Hooks().call(new Wire.Writer().str("before_exec").toByteArray());
+        assertTrue(new Wire.Reader(truncated).bool(), "cancelled");
     }
 
     @Test

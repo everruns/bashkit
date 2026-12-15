@@ -378,6 +378,24 @@ class NetworkTest {
     }
 
     @Test
+    void missingTransportDeniesWithAStableMessage() {
+        byte[] request =
+                new Wire.Writer()
+                        .str("GET")
+                        .str("https://example.com")
+                        .u32(0)
+                        .bool(false)
+                        .u64(1000)
+                        .u64(0)
+                        .u64(1024)
+                        .bool(false)
+                        .toByteArray();
+        var in = new Wire.Reader(HostCalls.http(null, request));
+        assertEquals("denied", in.str());
+        assertEquals("network access is not configured", in.str());
+    }
+
+    @Test
     void brokenTransportsFailTheRequest() {
         var transport = new AtomicReference<HttpTransport>();
         try (var bash =

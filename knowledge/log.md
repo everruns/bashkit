@@ -2,6 +2,8 @@
 
 ## 2026-12-15
 
+* **Java guest-boundary review fixes (TM-INT-014)**: `abort()` marks the shell before reading the panic text; guest-memory reads and writes outside a call abort on failure; a hook's exception reaches the script only as `hook failed` and is logged through `System.Logger`; an unknown hook point or undecodable hook request cancels one event; a missing HTTP transport answers `denied` on the host.
+
 * **Threat model Unicode statuses reconciled**: TM-UNI-001, -015, -016, -017, -018 and -019 were still `PARTIAL` (and TM-UNI-002 `PARTIAL` in two tables) although issues #395, #434-#438 and #2427 fixed them; verified on `main` with multi-byte `awk`, `expr substr`, `printf %.Ns` (byte output identical to Bash 5.2), `tr`/`cut` and `((αβγ=1))`. Statuses are now `FIXED`, the Unicode risk is LOW, and the two "until the fix lands" caller responsibilities are gone. The public doc also gains `TM-MCP` in its ID table, the 32nd fuzz target and the analysis-opacity and runtime security suites. See [Threat Model](security/threat-model.md).
 
 ## 2026-12-11

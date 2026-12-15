@@ -104,7 +104,8 @@ Bash bash = Bash.builder()
 They mirror Bashkit's: `beforeExec`, `afterExec`, `beforeTool`, `afterTool`, `beforeHttp`,
 `afterHttp`, `onError` and `onExit`. Hooks run on the thread calling `exec` and can't call back
 into the same `Bash`. A hook that throws or returns `null` cancels its event, and a transport
-that throws fails only its request. `beforeHttp` sees injected credentials, and the policy checks
+that throws fails only its request. The script sees only `hook failed`; the exception goes to the
+`System.Logger` named `com.everruns.bashkit.Hooks`. `beforeHttp` sees injected credentials, and the policy checks
 the request before and after it.
 
 ### Files
