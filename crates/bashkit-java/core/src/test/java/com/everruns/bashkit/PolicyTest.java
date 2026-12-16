@@ -23,6 +23,15 @@ class PolicyTest {
     }
 
     @Test
+    void usernameIsOneSegment() {
+        for (String name : List.of(".", "..", "../x", "a/b", "a\\b", "a\0b")) {
+            assertThrows(
+                    IllegalArgumentException.class, () -> Policy.builder().username(name), name);
+        }
+        assertEquals("a.b-c_d", Policy.builder().username("a.b-c_d").build().username());
+    }
+
+    @Test
     void commandsAddUp() {
         assertEquals(
                 List.of("ls", "cat"),

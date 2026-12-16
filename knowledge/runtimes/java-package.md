@@ -71,7 +71,9 @@ settings, resolves the host, and refuses any address in `is_private_ip`'s
 ranges (`NetworkTest.privateIpsMatchBashkit` runs one table through both).
 `java.net.http` resolves the host again to connect and has no resolver hook,
 so that window stays open (TM-NET-036); a transport whose client filters
-addresses at connect time closes it.
+addresses at connect time closes it. Its connect timeout rounds down to one of
+nine buckets, one client each, so a script can't start a selector thread per
+`--connect-timeout` value (TM-DOS-161).
 
 **Runtimes are opt-in by group.** `python`, `typescript` and `git` are
 installed only when a command of the group is named. `builtin_filter` only
@@ -81,6 +83,22 @@ extension.
 **Hooks call back into Java.** Each of the eight hook points is registered only
 when Java has a hook for it. A hook runs on the thread calling `exec`; calling
 back into the same `Bash` throws.
+
+**Nothing from Java unwinds through the guest.** A hook that throws, returns
+`null` or returns no event cancels; a transport that throws or returns `null`
+fails the request, like an `IOException`. A hook's exception stays on the host:
+the script gets the fixed reason `hook failed` and the exception goes to the
+`com.everruns.bashkit.Hooks` `System.Logger`. A hook request the host can't
+decode, such as an unknown hook point, cancels that event. With no transport
+configured, the host answers `denied` itself instead of relying on the guest's
+policy check. Only the JVM's own errors
+(`VirtualMachineError`) pass, as Java code lets them. Anything that still
+unwinds through the guest, or a trap such as a panic or stack exhaustion, leaves
+the instance mid-call, so `Bash` marks it aborted and every later call throws
+`IllegalStateException` (TM-INT-014). Reads and writes of guest memory at
+pointers the guest returned abort the same way, and `abort()` sets the flag
+before reading the panic text, so an error while reading it can't leave the
+instance usable.
 
 **One version source.** The poms carry `999-SNAPSHOT` and never repeat the
 workspace version; a Maven release sets it from `Cargo.toml` with

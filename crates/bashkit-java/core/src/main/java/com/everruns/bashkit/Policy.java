@@ -213,9 +213,16 @@ public final class Policy {
             return this;
         }
 
-        /** The user name; {@code $HOME} is {@code /home/<username>}. */
+        /** The user name, one path segment; {@code $HOME} is {@code /home/<username>}. */
         public Builder username(String username) {
-            this.username = requireNonEmpty(username, "username");
+            requireNonEmpty(username, "username");
+            // THREAT[TM-FS-020]: Bash creates <root>/home/<username>.
+            if (username.equals(".")
+                    || username.equals("..")
+                    || username.chars().anyMatch(c -> c == '/' || c == '\\' || c == 0)) {
+                throw new IllegalArgumentException("username must be one path segment");
+            }
+            this.username = username;
             return this;
         }
 
