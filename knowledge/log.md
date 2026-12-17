@@ -3,6 +3,7 @@
 ## 2026-12-17
 
 * **Shell stdin ownership and collected output (#3141-#3145)**: the shell's stdin (`pipeline_stdin` + `pipe_in`) is now replaced and restored as one source; an input of its own never falls through to the enclosing pipe, inherited stdin is shared and consumed, a host command or `cat`/`grep`/`tr` shares the pipe instead of taking it, `builtin read`/`command read` consume like `read`, and `StreamData` became a shared buffer with a read cursor so `while read` over a file is linear. Host-command capture and nested `eval`/`bash -c`/`source` bodies no longer cut output at `max_stdout_bytes`; only the final result is, flagged. See [Architecture](foundations/architecture.md), L-PROC-006 in [Limitations](operations/limitations.md), TM-DOS-058/-096 in [Threat Model](security/threat-model.md). The opt-in execution-plan WASM package's Brotli ceiling moves from 2.235 MB to 2.24 MB (it measured 2,235,418 bytes); the default package keeps its caps. See [Browser Package](runtimes/browser-package.md).
+* **Site audit**: `site/` pins `semver` to `^7.8.6` through `pnpm.overrides` (GHSA-rfgr-cjwv-66j6, ReDoS in range parsing) so the `Audit` job is green again; it was red on `main` too.
 
 ## 2026-12-15
 
