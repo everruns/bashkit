@@ -703,6 +703,12 @@ criteria = "safe-to-deploy"
 delta = "0.2.2 -> 0.2.3"
 notes = "Reviewed shared-memory reads rejecting checked_add overflow and reads past mapping before copy_nonoverlapping. Errors propagate for length and payload; mapping ownership and agent destination unchanged."
 
+[[audits.pageant]]
+who = "Mykhailo Chalyi <mike@chaliy.name>"
+criteria = "safe-to-deploy"
+delta = "0.2.3 -> 0.2.5"
+notes = "Reviewed the published delta for the unbounded frame buffering DoS (GHSA-662x-8wvj-2276, CVE-2026-116775). wmmessage.rs now rejects a peer-controlled length prefix before buffering it: `len.saturating_add(4) > _AGENT_MAX_MSGLEN` breaks out, so the shared-memory mapping cap bounds the previous unbounded `received_extensions`-style growth. The rest is Windows-only usability work: namedpipes.rs parses the username as a C string (CStr::from_bytes_until_nul, trimming at the first NUL and splitting UPNs at @), with the GetUserNameExA failure now logged through Error::from_win32. unsafe count unchanged at 9, no new dependencies, no build script, no new ambient capability. Source safety review of the delta, not a cryptographic proof."
+
 [[audits.portable-atomic-util]]
 who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"
