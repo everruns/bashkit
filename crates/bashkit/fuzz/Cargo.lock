@@ -260,7 +260,7 @@ dependencies = [
  "bigdecimal",
  "bitflags 2.13.1",
  "blake2",
- "branches",
+ "branches 0.5.2",
  "bstr",
  "bytes",
  "bzip2",
@@ -471,6 +471,12 @@ checksum = "7436b21fd6195415058eb41c9090e156b556bc7e0377bb57c5c026a421521525"
 dependencies = [
  "rustc_version",
 ]
+
+[[package]]
+name = "branches"
+version = "0.5.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "51c82644050cf88ebc2708889f6e609a908226d0d4d4684ca94c3cd60e62a57d"
 
 [[package]]
 name = "bstr"
@@ -3820,7 +3826,7 @@ dependencies = [
  "aristo",
  "bigdecimal",
  "bitflags 2.13.1",
- "branches",
+ "branches 0.4.6",
  "bumpalo",
  "bytemuck",
  "cfg_aliases",
