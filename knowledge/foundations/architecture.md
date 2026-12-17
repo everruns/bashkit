@@ -95,6 +95,50 @@ explicit UTF-8 boundary with `text()` or `text_lossy()`.
 Line-oriented consumers locate delimiters and split the authoritative byte buffer
 before lossy decoding; offsets into the cached lossy view are never byte offsets.
 
+A stream's buffer is shared: clones are O(1) and `consume_front` advances a
+cursor, compacting once the consumed prefix outweighs the rest. The shell's
+stdin is handed to every command of a loop body and advanced one record per
+`read`, so copying it per command or per record made `while read ...; done <
+file` quadratic (#3144). A mutation of a shared or advanced buffer copies the
+live part first.
+
+### Shell stdin ownership
+
+The shell's stdin is one source in two parts: `pipeline_stdin` (bytes already
+buffered) followed by `pipe_in` (the rest of a streaming pipe from a concurrent
+stage). Decisions (#3141-#3145):
+
+- A body with an input of its own (a compound's `< file`, here-doc or
+  here-string, `exec <`, the previous stage of its pipeline, `>(cmd)`, a
+  builtin plan's sub-command input) replaces both parts and restores both
+  afterwards (`enter_own_stdin`/`leave_stdin`), so it never reads on into the
+  enclosing pipe once its own input ends.
+- A body that inherits stdin (function, `eval`, `bash -c`, a script by path,
+  `timeout`/`env`/`xargs` sub-commands) shares it (`enter_stdin` recognizes the
+  dispatch clone with `StreamData::is_view_of`): what it reads is consumed for
+  the caller too, as with a shared fd 0.
+- A command that reads the streaming pipe itself (a host command, `cat`,
+  `grep`, `tr`) gets a clone of `pipe_in`, never takes it, and only when it
+  has no input of its own; what it does not read stays for the next reader.
+- After a simple command read inherited stdin, `consume_inherited_stdin` drops
+  what it read: the count a host command reports through `CommandInput`, all
+  of it for builtins known to read all of stdin with no file operand (`cat`,
+  `wc`, `sort`, `tr`, `tee`, `grep` without file, ...), `N` lines/bytes for
+  `head`, and nothing for any other command (a command that does not read must
+  not eat a loop's input; see L-PROC-006).
+- `builtin read`/`command read` resolve to `read` (`stdin_reader`) for every
+  stdin decision.
+- Builtins are charged (TM-DOS-096) for their own stdin on entry and for the
+  part of inherited stdin they consume afterwards, not for the whole rest of
+  the shell's stdin on every command.
+
+Output a command writes is collected without `max_stdout_bytes` while it is
+on its way to a redirect, a variable or the caller (host-command capture,
+nested `eval`/`bash -c`/`source`/script bodies); the live-intermediate budget
+bounds it, with an error when exceeded. Only the outermost body's result is
+cut at `max_stdout_bytes`/`max_stderr_bytes`, and the cut is reported in
+`stdout_truncated`/`stderr_truncated` (#3143).
+
 Appending valid text extends both owned representations directly. Stream joins
 only inspect split UTF-8 decoding when the appended bytes begin with a
 continuation byte. Appending an individual byte extends the existing buffers

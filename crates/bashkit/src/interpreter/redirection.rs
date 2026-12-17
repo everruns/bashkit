@@ -1542,7 +1542,7 @@ impl Interpreter {
                                 self.exec_fd_table.insert(n, FdTarget::DevNull);
                             }
                         }
-                        None => self.pipeline_stdin = Some(crate::StreamData::new()),
+                        None => self.replace_shell_stdin(crate::StreamData::new()),
                     }
                     return Ok(None);
                 }
@@ -1574,7 +1574,7 @@ impl Interpreter {
                         }
                     }
                     // exec < file: redirect stdin for subsequent commands
-                    None => self.pipeline_stdin = Some(text.into()),
+                    None => self.replace_shell_stdin(text.into()),
                 }
             }
             RedirectKind::HereString | RedirectKind::HereDoc | RedirectKind::HereDocStrip => {
@@ -1589,7 +1589,7 @@ impl Interpreter {
                         self.coproc_buffers
                             .insert(n, coproc::InputFd::Lines(reversed_lines(&content)));
                     }
-                    None => self.pipeline_stdin = Some(content.into()),
+                    None => self.replace_shell_stdin(content.into()),
                 }
             }
             RedirectKind::DupInput | RedirectKind::DupOutput => {
@@ -1634,7 +1634,7 @@ impl Interpreter {
                         // (a coproc's output: as commands read it).
                         match self.coproc_buffers.get(&m) {
                             Some(coproc::InputFd::Lines(buf)) => {
-                                self.pipeline_stdin = Some(buffer_text(buf));
+                                self.replace_shell_stdin(buffer_text(buf));
                             }
                             Some(coproc::InputFd::Pipe(end)) => {
                                 self.pipeline_stdin = None;

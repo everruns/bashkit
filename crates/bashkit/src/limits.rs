@@ -113,12 +113,14 @@ pub struct ExecutionLimits {
 
     /// Maximum stdout capture size in bytes
     /// Default: 1MB (1,048,576 bytes)
-    /// Prevents unbounded output accumulation from runaway commands.
+    /// Caps the stdout `execute()` returns; a cut sets `stdout_truncated`.
+    /// Output on its way to a redirect or a variable (`{ cmd; } > file`,
+    /// `x=$(cmd)`) is bounded by `max_live_intermediate_bytes` instead.
     pub max_stdout_bytes: usize,
 
     /// Maximum stderr capture size in bytes
     /// Default: 1MB (1,048,576 bytes)
-    /// Prevents unbounded error output accumulation.
+    /// Caps the stderr `execute()` returns; a cut sets `stderr_truncated`.
     pub max_stderr_bytes: usize,
 
     // THREAT[TM-DOS-088]: Command substitutions clone the entire interpreter

@@ -169,3 +169,47 @@ async def test_sink_failure_and_cancellation_release_the_execution():
     assert result.error is not None
     shell.clear_cancel()
     assert (await shell.execute("echo recovered", capture=64)).stdout_bytes == b"recovered\n"
+
+
+async def test_command_leaves_unread_stdin_for_the_next_reader():
+    # bashkit#3141: a loop over a pipe runs once per line, not once.
+    shell = Bash()
+
+    async def noop(ctx):
+        return CommandStatus()
+
+    async def first_chunk(ctx):
+        await ctx.stdout.write(await ctx.stdin.read_chunk() or b"")
+        return CommandStatus()
+
+    shell.add_command("noop", noop)
+    shell.add_command("first", first_chunk)
+    for source in ("seq 1 4", "printf '1\\n2\\n3\\n4\\n'"):
+        result = await shell.execute(f'{source} | while read -r n; do noop; echo "got $n"; done')
+        assert result.stdout == "got 1\ngot 2\ngot 3\ngot 4\n", source
+        result = await shell.execute(f'{source} | {{ read -r a; noop; read -r b; echo "a=$a b=$b"; }}')
+        assert result.stdout == "a=1 b=2\n", source
+        result = await shell.execute(f"{source} | {{ read -r n; echo own | first; }}")
+        assert result.stdout == "own\n", source
+
+
+async def test_collected_command_output_is_not_cut_at_one_mib():
+    # bashkit#3143: output on its way to a file is whole.
+    shell = Bash()
+    line = b"x" * 65535 + b"\n"
+
+    async def gen(ctx):
+        for _ in range(48):
+            await ctx.stdout.write(line)
+        return CommandStatus()
+
+    shell.add_command("gen", gen)
+    for script in (
+        "{ gen; } > out; wc -c < out",
+        "f() { gen; }; f > out; wc -c < out",
+        "eval gen > out; wc -c < out",
+    ):
+        result = await shell.execute(script)
+        assert result.stdout.strip() == str(48 * len(line)), script
+        assert result.exit_code == 0
+        assert not result.stdout_truncated

@@ -428,6 +428,9 @@ pub(crate) struct ShellRef<'a> {
     pub(crate) stdout_pipe: Option<Arc<pipe::Pipe>>,
     /// Stdin of a streaming filter stage (see `Context::stdin_stream`).
     pub(crate) stdin_pipe: Option<Arc<pipe::Pipe>>,
+    /// Set by a host command to the number of `stdin` bytes it read, so the
+    /// shell keeps the rest for the next reader.
+    pub(crate) stdin_consumed: Option<Arc<std::sync::atomic::AtomicUsize>>,
     pub(crate) stderr_pipe: Option<Arc<pipe::Pipe>>,
     pub(crate) command_routes: Option<[crate::command::CommandRoute; 2]>,
     pub(crate) stdout_stream: Option<crate::command::CommandOutput>,
@@ -831,6 +834,115 @@ fn stdin_demand(name: &str, args: &[String]) -> StdinDemand {
         }
         "head" => head_demand(args),
         _ => StdinDemand::All,
+    }
+}
+
+/// The command that reads stdin when `name args` runs: `builtin read -r x`
+/// and `command -p cat` read as `read` and `cat`. `command -v`/`-V` only
+/// describe their operand and read nothing. Returns how many leading words
+/// of `args` the wrappers take (0: `name` itself reads); the reader is the
+/// last of them.
+fn stdin_reader(name: &str, args: &[String]) -> usize {
+    // Index into `args` of the reader's name, plus one (0: `name` itself).
+    let mut skip = 0usize;
+    let mut current = name;
+    loop {
+        let mut next = skip;
+        match current {
+            "builtin" => {
+                if args.get(next).is_some_and(|a| a == "--") {
+                    next += 1;
+                }
+            }
+            "command" => {
+                while let Some(first) = args.get(next) {
+                    match first.as_str() {
+                        "--" => {
+                            next += 1;
+                            break;
+                        }
+                        f if f.starts_with('-') && f.len() > 1 => {
+                            if f.contains('v') || f.contains('V') {
+                                return skip;
+                            }
+                            next += 1;
+                        }
+                        _ => break,
+                    }
+                }
+            }
+            _ => return skip,
+        }
+        let Some(target) = args.get(next) else {
+            return skip;
+        };
+        current = target;
+        skip = next + 1;
+    }
+}
+
+/// Builtins that read all of stdin when they run this way: filters with no
+/// file operand (`-` is stdin), `tr`, and `tee` (its operands are outputs).
+/// Conservative: an option value that looks like an operand (`sort -k 2`)
+/// counts as a file, which only means the shell does not drop the input.
+fn consumes_all_stdin(name: &str, args: &[String]) -> bool {
+    let no_file_operand = |args: &[String]| {
+        let mut options = true;
+        args.iter().all(|a| {
+            if options && a == "--" {
+                options = false;
+                return true;
+            }
+            a == "-" || (options && a.starts_with('-') && a.len() > 1)
+        })
+    };
+    match name {
+        "tr" | "tee" => true,
+        "cat" | "tac" | "rev" | "wc" | "sort" | "uniq" | "nl" | "base64" | "md5sum" | "sha1sum"
+        | "sha256sum" | "sha512sum" | "cksum" | "od" | "xxd" | "hexdump" | "fold" | "expand"
+        | "unexpand" | "strings" => no_file_operand(args),
+        "grep" | "egrep" | "fgrep" => {
+            // The first operand is the pattern unless `-e`/`-f` gave one.
+            let mut has_pattern = false;
+            let mut operands = 0usize;
+            let mut options = true;
+            let mut it = args.iter();
+            while let Some(a) = it.next() {
+                if options && a == "--" {
+                    options = false;
+                } else if options && a.starts_with("--") {
+                    has_pattern |= a.starts_with("--regexp") || a.starts_with("--file");
+                    if !a.contains('=')
+                        && matches!(
+                            a.as_str(),
+                            "--regexp"
+                                | "--file"
+                                | "--max-count"
+                                | "--after-context"
+                                | "--before-context"
+                                | "--context"
+                                | "--label"
+                        )
+                    {
+                        it.next();
+                    }
+                } else if options && a.starts_with('-') && a.len() > 1 {
+                    // `-e PAT`, `-ePAT`, `-ie PAT`: the value is the rest of
+                    // the cluster after the option letter, or the next word.
+                    let flags = &a[1..];
+                    if let Some(i) = flags.find(['e', 'f', 'm', 'A', 'B', 'C']) {
+                        has_pattern |= matches!(flags.as_bytes()[i], b'e' | b'f');
+                        if i + 1 == flags.len() {
+                            it.next();
+                        }
+                    }
+                } else if a != "-" {
+                    operands += 1;
+                }
+            }
+            operands <= usize::from(!has_pattern)
+        }
+        _ => false,
     }
 }
 
@@ -1599,7 +1711,31 @@ type StageSnapshot = (
 /// State held across one pipeline stage (see `enter_pipeline_stage`).
 struct PipelineStageScope {
     saved: Option<StageSnapshot>,
-    prev_pipeline_stdin: Option<Option<crate::StreamData>>,
+    prev_stdin: Option<StdinScope>,
+    /// The final stage's `pipe_in` before it read the last pipe: restored
+    /// when the stage ends or its future is dropped, so a cancelled stage
+    /// does not keep the pipe alive.
+    prev_pipe_in: Option<Option<Arc<pipe::Pipe>>>,
+}
+
+/// How a nested run (function, compound, `eval`, child shell, sub-command of
+/// a builtin) holds the shell's stdin. See `Interpreter::enter_stdin`.
+///
+/// Important decision: the shell's stdin is one source made of two parts,
+/// `pipeline_stdin` (bytes already buffered) followed by `pipe_in` (the rest
+/// of a streaming pipe). They are always replaced and restored together: a
+/// body with an input of its own must not fall through to the enclosing
+/// pipe once its own input ends (#3142). A body that inherits the stdin
+/// shares it: what it reads is gone for the caller too, as with fd 0.
+#[must_use]
+pub(crate) enum StdinScope {
+    /// The body reads the caller's stdin; nothing to restore.
+    Shared,
+    /// The body had an input of its own; the caller's comes back afterwards.
+    Own {
+        buffered: Option<crate::StreamData>,
+        pipe: Option<Arc<pipe::Pipe>>,
+    },
 }
 
 // A suspended final stage can be cancelled before exit_pipeline_stage runs.
@@ -1859,6 +1995,9 @@ pub struct Interpreter {
     builtin_stdout_pipe: Option<Arc<pipe::Pipe>>,
     /// Input pipe handed to a streaming filter's `Context` (taken at dispatch).
     builtin_stdin_pipe: Option<Arc<pipe::Pipe>>,
+    /// Where a host command reports how many bytes of the inherited stdin
+    /// it read (taken at dispatch, see `consume_inherited_stdin`).
+    builtin_stdin_consumed: Option<Arc<std::sync::atomic::AtomicUsize>>,
     /// `$BASH_SUBSHELL`: subshell nesting (`( )`, `$( )`, pipeline stages, jobs).
     bash_subshell: u32,
     /// `$BASHPID` of the subshell running now: a virtual pid from the job
@@ -2595,6 +2734,7 @@ impl Interpreter {
             nofork_now: false,
             builtin_stdout_pipe: None,
             builtin_stdin_pipe: None,
+            builtin_stdin_consumed: None,
             bash_subshell: 0,
             bashpid: 0,
             xtrace_depth: 0,
@@ -2833,6 +2973,7 @@ impl Interpreter {
             nofork_now: false,
             builtin_stdout_pipe: None,
             builtin_stdin_pipe: None,
+            builtin_stdin_consumed: None,
             bash_subshell: self.bash_subshell + 1,
             bashpid: self.jobs.lock().alloc_pid(),
             xtrace_depth: self.xtrace_depth,
@@ -3255,6 +3396,7 @@ impl Interpreter {
         self.pipe_in = None;
         self.pipe_out = None;
         self.builtin_stdin_pipe = None;
+        self.builtin_stdin_consumed = None;
         self.builtin_stdout_pipe = None;
         self.stream_stdout_command = None;
     }
@@ -4359,11 +4501,19 @@ impl Interpreter {
         let mut stdout_truncated = false;
         let mut stderr_truncated = false;
         let retain_output = self.retain_streamed_output();
-        let max_stdout = self.limits.max_stdout_bytes;
-        let max_stderr = self.limits.max_stderr_bytes;
+        let top_level = self.script_depth == 1;
+        // Only the outermost body's output is the result `execute()` returns
+        // and the place `max_stdout_bytes` cuts it, with the truncation
+        // reported. A nested body (`eval`, `bash -c`, `source`, a script run
+        // by path) hands its output on to a redirect, a variable or the
+        // caller, bounded by the live-memory budget instead (#3143).
+        let (max_stdout, max_stderr) = if top_level {
+            (self.limits.max_stdout_bytes, self.limits.max_stderr_bytes)
+        } else {
+            (usize::MAX, usize::MAX)
+        };
 
         let mut stopped = false;
-        let top_level = self.script_depth == 1;
         // Line of a command that aborted (bash DISCARD): the rest of that
         // line is skipped and the shell resumes at the next one.
         let mut aborted_line: Option<usize> = None;
@@ -4393,12 +4543,18 @@ impl Interpreter {
                     self.top_level_line(script, index, Self::command_start_line(command))
             {
                 let (out, err) = self.top_level_line_async(false).await;
-                self.append_output(&mut stdout, &mut stderr, &out, &err, true)?;
+                self.append_output(&mut stdout, &mut stderr, &out, &err, top_level)?;
             }
             self.check_cancelled()?;
             if let Some(echo) = self.before_body_command(script, index, command, run_exit_trap) {
                 let echo = self.route_verbose_echo(echo).await?;
-                self.append_output(&mut stdout, &mut stderr, &echo.stdout, &echo.stderr, true)?;
+                self.append_output(
+                    &mut stdout,
+                    &mut stderr,
+                    &echo.stdout,
+                    &echo.stderr,
+                    top_level,
+                )?;
             }
             let emit_before = self.output_emit_count;
             let emitted_before = (
@@ -4560,7 +4716,7 @@ impl Interpreter {
                 .is_some_and(|r| r.interactive && r.reads(view.get()))
         {
             let (out, err) = self.top_level_line_async(true).await;
-            self.append_output(&mut stdout, &mut stderr, &out, &err, true)?;
+            self.append_output(&mut stdout, &mut stderr, &out, &err, top_level)?;
         }
 
         // Syntax error after the commands that ran: bash reads and runs a
@@ -4598,7 +4754,7 @@ impl Interpreter {
                             &mut stderr,
                             &trap_result.stdout,
                             &trap_result.stderr,
-                            true,
+                            top_level,
                         )?;
                         // `exit N` in the handler is the shell's status.
                         if let ControlFlow::Exit(code) = trap_result.control_flow {
@@ -6718,11 +6874,13 @@ impl Interpreter {
         self.insert_variable_checked("OPTIND".to_string(), "1".to_string());
         self.getopts_char_idx = 0;
 
-        // Forward piped stdin to child when executing a script file or -c command
-        let saved_stdin = self.pipeline_stdin.take();
-        if script_file.is_some() || is_command_mode {
-            self.pipeline_stdin = stdin.clone();
-        }
+        // A script file or -c command reads the stdin it was given; one
+        // inherited from this shell is shared (fd 0 of a child shell).
+        let stdin_scope = if script_file.is_some() || is_command_mode {
+            self.enter_stdin(stdin.clone())
+        } else {
+            self.enter_own_stdin(None)
+        };
 
         // The child is a fresh non-interactive shell: BASH_SOURCE holds only
         // its script file (none for `-c`), so its diagnostics name `$0` or
@@ -6805,8 +6963,7 @@ impl Interpreter {
         self.bash_source_stack = saved_source_stack;
         self.update_bash_source();
 
-        // Restore stdin
-        self.pipeline_stdin = saved_stdin;
+        self.leave_stdin(stdin_scope);
         self.leave_output_region(region);
 
         self.pop_call_frame();
@@ -7788,13 +7945,21 @@ impl Interpreter {
         }
         // The last stage reads the last pipe through `pipe_in`.
         let last_pipe = input.expect("at least one producer");
-        let saved_pipe_in = self.pipe_in.replace(Arc::clone(&last_pipe));
         let saved_stdin = self.pipeline_stdin.take();
+        let stage_pipe = Arc::clone(&last_pipe);
         let mut read_end = Some(pipe::ReadEnd(last_pipe));
         let mut last_done: Option<Result<ExecResult>> = None;
         {
             let mut last_fut = Box::pin(async {
-                let (scope, stdin) = self.enter_pipeline_stage(last, None, !lastpipe)?;
+                let prev_pipe_in = self.pipe_in.replace(stage_pipe);
+                let (mut scope, stdin) = match self.enter_pipeline_stage(last, None, !lastpipe) {
+                    Ok(entered) => entered,
+                    Err(e) => {
+                        self.pipe_in = prev_pipe_in;
+                        return Err(e);
+                    }
+                };
+                scope.prev_pipe_in = Some(prev_pipe_in);
                 let guard = PipelineStageGuard::new(self, scope);
                 let result = match last {
                     Command::Simple(simple) => {
@@ -7841,7 +8006,6 @@ impl Interpreter {
             .await;
         }
         drop(read_end);
-        self.pipe_in = saved_pipe_in;
         self.pipeline_stdin = saved_stdin;
         drop(stages);
 
@@ -7868,6 +8032,95 @@ impl Interpreter {
         }
         pipe.writable().await;
         None
+    }
+
+    /// Give a nested run `stdin`. The caller's own stdin (a clone handed
+    /// down by command dispatch) is shared; anything else replaces the whole
+    /// stdin, buffered part and streaming pipe alike. `None` is no input.
+    pub(crate) fn enter_stdin(&mut self, stdin: Option<crate::StreamData>) -> StdinScope {
+        if let (Some(given), Some(current)) = (&stdin, &self.pipeline_stdin)
+            && given.is_view_of(current)
+        {
+            return StdinScope::Shared;
+        }
+        self.enter_own_stdin(stdin)
+    }
+
+    /// Replace the shell's stdin with `stdin` (an input redirect, a here-doc,
+    /// the previous pipeline stage's output) until `leave_stdin`.
+    pub(crate) fn enter_own_stdin(&mut self, stdin: Option<crate::StreamData>) -> StdinScope {
+        StdinScope::Own {
+            buffered: std::mem::replace(&mut self.pipeline_stdin, stdin),
+            pipe: self.pipe_in.take(),
+        }
+    }
+
+    /// After a command read the shell's stdin (a shared clone): drop what it
+    /// read so the next reader continues after it. A host command reports
+    /// its count; for builtins the shell knows which read all of their
+    /// input (`cat`, `wc`, `sort` without file operands, `tr`, `tee`) or a
+    /// counted prefix (`head -n N`). Any other command leaves stdin as it
+    /// was: a command that does not read must not eat the loop's input.
+    fn consume_inherited_stdin(&mut self, reader: &str, args: &[String], reported: usize) {
+        let Some(ps) = self.pipeline_stdin.as_mut() else {
+            return;
+        };
+        let used = if reported != usize::MAX {
+            reported
+        } else if consumes_all_stdin(reader, args) {
+            ps.len()
+        } else if reader == "head" {
+            match head_demand(args) {
+                StdinDemand::Bytes(n) => n,
+                StdinDemand::Lines(n) => {
+                    let bytes = ps.as_bytes();
+                    let mut end = 0;
+                    for _ in 0..n {
+                        match bytes[end..].iter().position(|&b| b == b'\n') {
+                            Some(i) => end += i + 1,
+                            None => {
+                                end = bytes.len();
+                                break;
+                            }
+                        }
+                    }
+                    end
+                }
+                // File operands: head reads them, not stdin.
+                _ => 0,
+            }
+        } else {
+            0
+        };
+        ps.consume_front(used);
+        // A limit hit here shows at the next budget check.
+        let _ = self.execution_budget.consume_input(used);
+    }
+
+    /// Bytes of `stdin` a builtin is charged for on entry. The shell's own
+    /// stdin, handed down as a shared view, was charged when it was read and
+    /// holds no new memory; the part a command uses up is charged in
+    /// `consume_inherited_stdin`. Charging all of it to every command made a
+    /// loop body's commands cost O(input) each (#3144).
+    fn own_stdin_len(&self, stdin: Option<&crate::StreamData>) -> usize {
+        match (stdin, &self.pipeline_stdin) {
+            (Some(given), Some(shell)) if given.is_view_of(shell) => 0,
+            (Some(given), _) => given.len(),
+            (None, _) => 0,
+        }
+    }
+
+    /// `exec < file`: the rest of this shell reads `stdin`.
+    pub(crate) fn replace_shell_stdin(&mut self, stdin: crate::StreamData) {
+        self.pipeline_stdin = Some(stdin);
+        self.pipe_in = None;
+    }
+
+    pub(crate) fn leave_stdin(&mut self, scope: StdinScope) {
+        if let StdinScope::Own { buffered, pipe } = scope {
+            self.pipeline_stdin = buffered;
+            self.pipe_in = pipe;
+        }
     }
 
     /// Before command `name` takes its stdin from a streaming pipe, pull what
@@ -7948,14 +8201,21 @@ impl Interpreter {
         }
         let mut scope = PipelineStageScope {
             saved,
-            prev_pipeline_stdin: None,
+            prev_stdin: None,
+            prev_pipe_in: None,
         };
         if matches!(command, Command::Simple(_)) {
             return Ok((scope, stdin));
         }
-        // Compound commands, lists, etc. in pipeline:
-        // set pipeline_stdin so inner commands (read, cat, etc.) can consume it
-        scope.prev_pipeline_stdin = Some(std::mem::replace(&mut self.pipeline_stdin, stdin));
+        // Compound commands, lists, etc. in pipeline: the previous stage's
+        // output is the body's whole stdin (inner `read`, `cat` consume it).
+        scope.prev_stdin = Some(match stdin {
+            Some(stdin) => self.enter_own_stdin(Some(stdin)),
+            None => StdinScope::Own {
+                buffered: self.pipeline_stdin.take(),
+                pipe: self.pipe_in.clone(),
+            },
+        });
         Ok((scope, None))
     }
 
@@ -7964,8 +8224,11 @@ impl Interpreter {
         scope: PipelineStageScope,
         result: Result<ExecResult>,
     ) -> Result<ExecResult> {
-        if let Some(prev) = scope.prev_pipeline_stdin {
-            self.pipeline_stdin = prev;
+        if let Some(prev) = scope.prev_stdin {
+            self.leave_stdin(prev);
+        }
+        if let Some(prev) = scope.prev_pipe_in {
+            self.pipe_in = prev;
         }
         let Some((snap, call_stack, coproc)) = scope.saved else {
             return result;
@@ -8350,10 +8613,9 @@ impl Interpreter {
             self.enter_nofork_scope(&commands, true, 0);
             let mut run = Ok(());
             for cmd in &commands {
-                let prev_stdin = self.pipeline_stdin.take();
-                self.pipeline_stdin = stdin_data.clone();
+                let stdin_scope = self.enter_own_stdin(stdin_data.clone());
                 let cmd_result = self.execute_command(cmd).await;
-                self.pipeline_stdin = prev_stdin;
+                self.leave_stdin(stdin_scope);
                 let cmd_result = match cmd_result {
                     Ok(r) => r,
                     Err(e) => {
@@ -9053,12 +9315,31 @@ impl Interpreter {
                             | RedirectKind::ReadWrite
                     )
             });
-            self.builtin_stdin_pipe =
-                if !explicit_input && (streaming_host || Self::streams_stdin(name)) {
-                    self.pipe_in.take()
-                } else {
-                    None
-                };
+            // The command that reads stdin: `builtin read`, `command cat`
+            // read it as `read` and `cat` do (#3145).
+            let skip = stdin_reader(name, &args);
+            let (reader, reader_args) = if skip == 0 {
+                (name, &args[..])
+            } else {
+                (args[skip - 1].as_str(), &args[skip..])
+            };
+            // A command that reads the streaming pipe itself shares it with
+            // the shell instead of taking it: what it does not read stays for
+            // the next reader (#3141). Not when it has an input of its own:
+            // a redirect, or the previous stage of its pipeline (`echo x |
+            // cat`), must not run on into the enclosing pipe.
+            self.builtin_stdin_pipe = if !explicit_input
+                && stdin.is_none()
+                && !self.scoped.functions.contains_key(name)
+                && (self.is_streaming_host_command(reader) || Self::streams_stdin(reader))
+            {
+                self.pipe_in.clone()
+            } else {
+                None
+            };
+            let reads_pipe_itself = self.builtin_stdin_pipe.is_some();
+            // A function shares the shell's stdin and consumes it itself.
+            let runs_shell_code = self.scoped.functions.contains_key(name);
             // Track $_ (last argument of previous command, from already-expanded args)
             if let Some(last) = args.last() {
                 // `declare a=(1 2)`: the operand placeholder stands for `a`.
@@ -9103,8 +9384,8 @@ impl Interpreter {
                 .process_input_redirections(
                     stdin,
                     &command.redirects,
-                    stdin_demand(name, &args),
-                    simple_high_fd_stdin(name, &args),
+                    stdin_demand(reader, reader_args),
+                    simple_high_fd_stdin(reader, reader_args),
                 )
                 .await
             {
@@ -9121,44 +9402,58 @@ impl Interpreter {
 
             // `read -u FD` on a readable fd (`exec 3<f`, a coproc): its
             // next line is stdin.
-            let stdin = match (name == "read" && stdin.is_none())
-                .then(|| self.read_u_source(&args))
+            let stdin = match (reader == "read" && stdin.is_none())
+                .then(|| self.read_u_source(reader_args))
                 .flatten()
             {
                 Some(coproc::ReadSource::Ready(line)) => Some(line.into()),
-                Some(coproc::ReadSource::Pipe(pipe)) => {
-                    Some(Box::pin(coproc::read_coproc_input(pipe, stdin_demand(name, &args))).await)
-                }
+                Some(coproc::ReadSource::Pipe(pipe)) => Some(
+                    Box::pin(coproc::read_coproc_input(
+                        pipe,
+                        stdin_demand(reader, reader_args),
+                    ))
+                    .await,
+                ),
                 None => stdin,
             };
 
-            if stdin.is_none() && self.pipe_in.is_some() {
-                Box::pin(self.fill_stdin_from_pipe(name, &args)).await;
+            if stdin.is_none() && self.pipe_in.is_some() && !reads_pipe_itself {
+                Box::pin(self.fill_stdin_from_pipe(reader, reader_args)).await;
             }
 
-            // If no explicit stdin, inherit from pipeline_stdin (for compound cmds in pipes).
-            // For `read`, consume one line; for other commands, provide all remaining data.
+            // Without an input of its own the command reads the shell's
+            // stdin. `read` takes one record; other commands see all that is
+            // left (a clone that shares the buffer) and below give up what
+            // they read.
+            let inherited = stdin.is_none() && self.pipeline_stdin.is_some();
             let stdin = if stdin.is_some() {
                 stdin
-            } else if let Some(ref ps) = self.pipeline_stdin {
+            } else if let Some(ps) = self.pipeline_stdin.as_mut() {
                 // An empty pipe is still stdin at EOF: `printf '' | { wc -l; }`
                 // prints 0, not nothing.
-                {
-                    if name == "read" {
-                        // Consume one record (line, `-d` delimiter, `-n` count,
-                        // `\<newline>` continuation) from pipeline stdin.
-                        let data = ps.clone();
-                        let bytes = data.as_bytes();
-                        let used = builtins::read_consumed_len(bytes, &args);
-                        self.pipeline_stdin = Some(bytes[used..].into());
-                        Some(bytes[..used].into())
-                    } else {
-                        Some(ps.clone())
-                    }
+                if reader == "read" {
+                    // Consume one record (line, `-d` delimiter, `-n` count,
+                    // `\<newline>` continuation) in O(record), not O(rest).
+                    let used = builtins::read_consumed_len(ps.as_bytes(), reader_args);
+                    let record = ps.prefix(used);
+                    ps.consume_front(used);
+                    Some(record)
+                } else {
+                    Some(ps.clone())
                 }
             } else {
                 None
             };
+            // Commands that never read stdin (`echo`, `test`) cannot use it up.
+            let consumer = (inherited
+                && !runs_shell_code
+                && reader != "read"
+                && stdin_demand(reader, reader_args) != StdinDemand::Nothing)
+                .then(|| {
+                    let slot = Arc::new(std::sync::atomic::AtomicUsize::new(usize::MAX));
+                    self.builtin_stdin_consumed = Some(Arc::clone(&slot));
+                    (slot, reader.to_string(), reader_args.to_vec())
+                });
 
             // TRACE: Record command start event
             let trace_start = if self.trace.mode() != crate::trace::TraceMode::Off {
@@ -9170,6 +9465,15 @@ impl Interpreter {
             };
 
             let result = self.dispatch_command(name, command, args, stdin).await;
+            self.builtin_stdin_pipe = None;
+            self.builtin_stdin_consumed = None;
+            if let Some((slot, reader, reader_args)) = consumer {
+                self.consume_inherited_stdin(
+                    &reader,
+                    &reader_args,
+                    slot.load(std::sync::atomic::Ordering::Acquire),
+                );
+            }
 
             // TRACE: Record command exit event for all dispatch paths
             if let (Some(start), Ok(r)) = (trace_start, &result) {
@@ -9560,11 +9864,9 @@ impl Interpreter {
             // THREAT[TM-DOS-096]: Every builtin and host callback consumes the
             // same request budget. Pipeline/substitution descendants therefore
             // cannot refresh byte or work ceilings by changing subsystems.
-            let consumer_bytes = args
-                .iter()
-                .fold(stdin.map_or(0, crate::StreamData::len), |total, arg| {
-                    total.saturating_add(arg.len())
-                });
+            let consumer_bytes = args.iter().fold(self.own_stdin_len(stdin), |total, arg| {
+                total.saturating_add(arg.len())
+            });
             self.execution_budget.consume_input(consumer_bytes)?;
             self.execution_budget
                 .consume_work(1 + u64::try_from(consumer_bytes / 1024).unwrap_or(u64::MAX))?;
@@ -9600,6 +9902,7 @@ impl Interpreter {
                     execution_extensions,
                     stdout_pipe: None,
                     stdin_pipe: None,
+                    stdin_consumed: None,
                     stderr_pipe: None,
                     command_routes: None,
                     stdout_stream: None,
@@ -9716,6 +10019,7 @@ impl Interpreter {
                 execution_extensions,
                 stdout_pipe: self.builtin_stdout_pipe.take(),
                 stdin_pipe: self.builtin_stdin_pipe.take(),
+                stdin_consumed: self.builtin_stdin_consumed.take(),
                 stderr_pipe,
                 command_routes,
                 stdout_stream: None,
@@ -9907,10 +10211,11 @@ impl Interpreter {
         } else {
             std::borrow::Cow::Borrowed(args)
         };
-        let consumer_bytes = args.iter().fold(
-            stdin.as_ref().map_or(0, crate::StreamData::len),
-            |total, arg| total.saturating_add(arg.len()),
-        );
+        let consumer_bytes = args
+            .iter()
+            .fold(self.own_stdin_len(stdin.as_ref()), |total, arg| {
+                total.saturating_add(arg.len())
+            });
         let execution_budget = self.execution_budget.clone();
         execution_budget.consume_input(consumer_bytes)?;
         execution_budget.consume_work(1)?;
@@ -10565,12 +10870,9 @@ impl Interpreter {
         self.bash_source_stack = vec![SourceFrame::script(name)];
         self.update_bash_source();
 
-        // Forward pipeline stdin so commands inside the script (cat, read, etc.) can consume it
-        let prev_pipeline_stdin = self.pipeline_stdin.take();
         // Stdin shared with the caller (no pipe or redirect of its own): what
         // the child's `read` consumes is gone for the caller too.
-        let shares_caller_stdin = stdin.is_some() && stdin == prev_pipeline_stdin;
-        self.pipeline_stdin = stdin;
+        let stdin_scope = self.enter_stdin(stdin);
 
         // A script run by path is a non-interactive child shell with its
         // own line numbers, outside any loop, function or sourced file.
@@ -10590,7 +10892,6 @@ impl Interpreter {
         self.current_line = saved_line;
         self.loop_depth = saved_loop_depth;
         self.return_depth = saved_return_depth;
-        let child_stdin_left = self.pipeline_stdin.take();
 
         // Restore full parent state — child mutations don't propagate
         self.scoped.variables = saved_vars;
@@ -10612,11 +10913,7 @@ impl Interpreter {
         self.exec_input_fds = saved_exec_input_fds;
         self.bash_source_stack = saved_source_stack;
         self.cwd = saved_cwd;
-        self.pipeline_stdin = if shares_caller_stdin {
-            child_stdin_left
-        } else {
-            prev_pipeline_stdin
-        };
+        self.leave_stdin(stdin_scope);
 
         match result {
             Ok(mut exec_result) => {
@@ -10928,11 +11225,12 @@ impl Interpreter {
         }
         self.reentry_depth += 1;
 
-        // Set up pipeline stdin if provided
-        let prev_pipeline_stdin = self.pipeline_stdin.take();
-        if stdin.is_some() {
-            self.pipeline_stdin = stdin;
-        }
+        // `eval` runs in this shell: it shares this shell's stdin unless
+        // given one of its own (`eval read x < f`, `echo y | eval read x`).
+        let stdin_scope = match stdin {
+            Some(stdin) => self.enter_stdin(Some(stdin)),
+            None => StdinScope::Shared,
+        };
 
         // eval runs in the current shell: use execute_script_body (like source),
         // NOT execute(), so it does not fire the EXIT trap. execute() runs the
@@ -10958,10 +11256,9 @@ impl Interpreter {
         self.leave_output_region(region);
         self.xtrace_depth -= 1;
         self.line_base = saved_line_base;
+        self.leave_stdin(stdin_scope);
         let mut result = result?;
         Self::end_abort_at_boundary(&mut result);
-
-        self.pipeline_stdin = prev_pipeline_stdin;
 
         result = self.apply_redirections(result, redirects).await?;
         Ok(result)
@@ -11111,9 +11408,9 @@ impl Interpreter {
         let funcname_meta_len = self.bash_source_stack.len();
         self.update_bash_source();
 
-        // Forward pipeline stdin to function body
-        let prev_pipeline_stdin = self.pipeline_stdin.take();
-        self.pipeline_stdin = stdin;
+        // The body shares the caller's stdin (what it reads is consumed for
+        // the caller too) or reads its own input (`f < file`, `cmd | f`).
+        let stdin_scope = self.enter_stdin(stdin);
 
         // `f 3>file`: writes to fd 3 inside the body route to the file.
         let capture_pending_fd = redirection::has_high_fd_file_redirect(redirects);
@@ -11169,8 +11466,7 @@ impl Interpreter {
             }
         }
 
-        // Restore previous pipeline stdin
-        self.pipeline_stdin = prev_pipeline_stdin;
+        self.leave_stdin(stdin_scope);
 
         // Interpreter metadata entries are never charged, but a script may
         // have added its own entries to FUNCNAME while inside the function;
@@ -12011,25 +12307,20 @@ impl Interpreter {
                     let baseline_call_stack_len = self.call_stack.len();
                     let baseline_bash_source_len = self.bash_source_stack.len();
                     let baseline_function_depth = self.counters.function_depth;
-                    let baseline_pipeline_stdin = self.pipeline_stdin.clone();
-                    self.pipeline_stdin = command.stdin.clone();
+                    let stdin_scope = self.enter_stdin(command.stdin.clone());
                     let timer = self.timer.clone();
                     let exec_future = self.execute_command(&inner_cmd);
-                    match timer.timeout(duration, exec_future).await {
-                        Ok(Ok(result)) => {
-                            self.pipeline_stdin = baseline_pipeline_stdin;
-                            result
-                        }
-                        Ok(Err(e)) => {
-                            self.pipeline_stdin = baseline_pipeline_stdin;
-                            return Err(e);
-                        }
+                    let outcome = timer.timeout(duration, exec_future).await;
+                    self.leave_stdin(stdin_scope);
+                    match outcome {
+                        Ok(Ok(result)) => result,
+                        Ok(Err(e)) => return Err(e),
                         Err(_) => {
                             self.reconcile_cancelled_execution_state(
                                 baseline_call_stack_len,
                                 baseline_bash_source_len,
                                 baseline_function_depth,
-                                baseline_pipeline_stdin,
+                                self.pipeline_stdin.clone(),
                             );
                             // Timeout expired.
                             // --preserve-status: in real bash, returns the signal+128 status
@@ -12067,8 +12358,7 @@ impl Interpreter {
                                 _ => unreachable!(),
                             };
                             let inner_cmd = subcommand_to_command(&command);
-                            let saved_stdin = self.pipeline_stdin.take();
-                            self.pipeline_stdin = command.stdin;
+                            let stdin_scope = self.enter_stdin(command.stdin);
                             let saved_cwd = cwd.map(|dir| std::mem::replace(&mut self.cwd, dir));
                             // Captured output goes to the driver only.
                             let saved_callback = if capture {
@@ -12090,7 +12380,7 @@ impl Interpreter {
                             if let Some(dir) = saved_cwd {
                                 self.cwd = dir;
                             }
-                            self.pipeline_stdin = saved_stdin;
+                            self.leave_stdin(stdin_scope);
                             match result {
                                 Ok(r) => last = Some(r),
                                 Err(e) => break Err(e),
@@ -12112,10 +12402,9 @@ impl Interpreter {
 
                 for cmd in commands {
                     let inner_cmd = subcommand_to_command(&cmd);
-                    let saved_stdin = self.pipeline_stdin.take();
-                    self.pipeline_stdin = cmd.stdin;
+                    let stdin_scope = self.enter_stdin(cmd.stdin);
                     let result = self.execute_command(&inner_cmd).await;
-                    self.pipeline_stdin = saved_stdin;
+                    self.leave_stdin(stdin_scope);
                     let result = result?;
                     self.append_output(
                         &mut combined_stdout,
@@ -12146,10 +12435,9 @@ impl Interpreter {
 
                 for cmd in commands {
                     let inner_cmd = subcommand_to_command(&cmd);
-                    let saved_stdin = self.pipeline_stdin.take();
-                    self.pipeline_stdin = cmd.stdin;
+                    let stdin_scope = self.enter_stdin(cmd.stdin);
                     let result = self.execute_command(&inner_cmd).await;
-                    self.pipeline_stdin = saved_stdin;
+                    self.leave_stdin(stdin_scope);
                     let result = result?;
                     self.append_output(
                         &mut combined_stdout,
@@ -12193,7 +12481,7 @@ impl Interpreter {
     ) -> Result<ExecResult> {
         let snapshot = self.snapshot_subshell_state();
         let saved_env = self.env.clone();
-        let saved_stdin = self.pipeline_stdin.take();
+        let mut stdin_scope = None;
         if clear {
             // A child started with an empty environment sees no shell
             // variables at all; internal option markers stay.
@@ -12215,7 +12503,6 @@ impl Interpreter {
             self.insert_env_checked(name.clone(), value.clone());
             self.insert_variable_checked(name, value);
             if let Some(err) = self.memory_limit_error.take() {
-                self.pipeline_stdin = saved_stdin;
                 self.restore_subshell_state(snapshot);
                 self.env = saved_env;
                 return Err(crate::error::Error::ResourceLimit(err));
@@ -12242,11 +12529,13 @@ impl Interpreter {
             // No program by this name exists on a real system.
             result = Ok(Some(ExecResult::err(String::new(), 127)));
         } else if matches!(result, Ok(None)) {
-            self.pipeline_stdin = command.stdin.clone();
+            stdin_scope = Some(self.enter_stdin(command.stdin.clone()));
             let inner = subcommand_to_command(&command);
             result = self.execute_command(&inner).await.map(Some);
         }
-        self.pipeline_stdin = saved_stdin;
+        if let Some(scope) = stdin_scope {
+            self.leave_stdin(scope);
+        }
         self.restore_subshell_state(snapshot);
         self.env = saved_env;
         let mut result = result?.unwrap_or_default();

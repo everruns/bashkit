@@ -1,5 +1,9 @@
 # Bashkit Knowledge Update Log
 
+## 2026-12-17
+
+* **Shell stdin ownership and collected output (#3141-#3145)**: the shell's stdin (`pipeline_stdin` + `pipe_in`) is now replaced and restored as one source; an input of its own never falls through to the enclosing pipe, inherited stdin is shared and consumed, a host command or `cat`/`grep`/`tr` shares the pipe instead of taking it, `builtin read`/`command read` consume like `read`, and `StreamData` became a shared buffer with a read cursor so `while read` over a file is linear. Host-command capture and nested `eval`/`bash -c`/`source` bodies no longer cut output at `max_stdout_bytes`; only the final result is, flagged. See [Architecture](foundations/architecture.md), L-PROC-006 in [Limitations](operations/limitations.md), TM-DOS-058/-096 in [Threat Model](security/threat-model.md).
+
 ## 2026-12-15
 
 * **Java guest-boundary review fixes (TM-INT-014)**: `abort()` marks the shell before reading the panic text; guest-memory reads and writes outside a call abort on failure; a hook's exception reaches the script only as `hook failed` and is logged through `System.Logger`; an unknown hook point or undecodable hook request cancels one event; a missing HTTP transport answers `denied` on the host.
