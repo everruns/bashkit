@@ -340,6 +340,12 @@ criteria = "safe-to-deploy"
 delta = "2.14.0 -> 2.14.2"
 notes = "Reviewed disjoint mutable references: all indices bounds-checked and duplicates excluded before references formed. Lifetimes preserved, centralized assertions, exact-key Eq and safe constructor insertions. No ambient changes."
 
+[[audits.indexmap]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "2.14.2 -> 2.15.0"
+notes = "Reviewed delta 2.14.2->2.15.0: new select_nth_unstable{,_by,_by_key,_keys} on IndexMap/IndexSet and index-assertion codegen; itertools dev-dependency 0.14->0.15."
+
 [[audits.insta]]
 who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-run"
@@ -418,6 +424,12 @@ who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"
 delta = "0.2.1 -> 0.2.2"
 notes = "Reviewed precomputation of equivalent truncated round constants, last-round selection with const bound, and fixed loops replacing unroll macros. No new unsafe or ambient capability."
+
+[[audits.libc]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "0.2.190 -> 0.2.191"
+notes = "Reviewed delta 0.2.190->0.2.191: declaration-only changes - new Apple in6_aliasreq/ifaliasreq and OpenBSD sensordev structs, SIOC*/AI_*/NI_*/POSIX_SPAWN_*/F_SET{NOSIGPIPE} constants, cfg widening to all Apple targets, AIX statvfs.f_fsid restored to c_ulong, FreeBSD aarch64 gpregs/fpregs layout fix, new elf_common module. No executable logic and no added unsafe."
 
 [[audits.log]]
 who = "Mykhailo Chalyi <mike@chaliy.name>"
@@ -517,6 +529,12 @@ Fixed this release, per the crate's changelog: dotted namespaces nest at runtime
 
 build.rs is where the ambient change is, and it is build-time only: it adds `extern crate napi_build as _;` so Cargo still unifies the wasi-heap-sync feature without an unused_dependencies warning, and on windows-gnu it inlines the libnode lookup (LIBNODE_PATH, then LIBPATH, then PATH, each joined with libnode.dll) instead of calling napi_build::setup(), so napi no longer emits typedef rerun-if-env-changed directives. The environment reads that drive it are the standard Cargo TARGET/CARGO_CFG_* values plus those three search-path variables; no new filesystem writes, no network, and no subprocess execution. Verified cargo build -p bashkit-js against this version."""
 
+[[audits.napi]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "3.16.3 -> 3.17.0"
+notes = "Reviewed delta 3.16.3->3.17.0: release-mode refactor for per-env teardown and cancellation at env teardown; AbortSignal ref leak (#3764/#3773), JsDeferred reject (#3768) and serde_json integer-range (#3747) fixes; PathLike inputs, #[napi(copy)], #[napi(disposable)]. +195 unsafe in the owned/thread-checked JS-handle paths; no new process, filesystem or network surface."
+
 [[audits.napi-build]]
 who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"
@@ -596,6 +614,12 @@ Reviewed the complete published delta: five source files plus the manifest, unsa
 
 src/expand/napi.rs removes the crate-global AtomicBool BUILT_FLAG that gated one-time typedef setup and calls typedef::prepare_type_def_file() directly, now propagating its Result with `?`; it also records the namespace identifier's span so a later diagnostic points at the right token, and matches a napi attribute by the last path segment (is_napi_attr) rather than requiring a bare `napi` ident, so a qualified path attribute is still recognised. src/parser/attrs.rs adds unicode-ident XID_Start/XID_Continue checks when validating generated identifiers (allowing `$`, `_` and the zero-width joiner/non-joiner continuation) and returns BindgenResult instead of panicking. src/expand/typedef/type_def.rs reworks type-def file resolution into resolve_type_def_file: bin targets (CARGO_BIN_NAME set) get no file, an empty NAPI_TYPE_DEF_TMP_FOLDER is treated as unset, the legacy TYPE_DEF_TMP_PATH is still honoured, and the folder is held as a PathBuf behind a OnceLock; the surrounding emission uses the same fs::OpenOptions write path as before. The extra fs, env and process::id references the counters show are all inside #[cfg(test)] modules. No new ambient access in the compiled macro."""
 
+[[audits.napi-derive]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "3.7.2 -> 3.8.0"
+notes = "Reviewed delta 3.7.2->3.8.0: codegen for #[napi(copy)] and #[napi(disposable)]; stops fabricating &'static method receivers via Box::leak (#3760)."
+
 [[audits.napi-derive-backend]]
 who = "Mykhailo Chalyi <mykhailo.chalyi-contractor@procore.com>"
 criteria = "safe-to-deploy"
@@ -642,6 +666,12 @@ criteria = "safe-to-deploy"
 delta = "7.0.1 -> 8.0.0"
 importable = false
 notes = "Reviewed the complete published delta: nine source files, unsafe unchanged at 61 occurrences, no filesystem, network, process or environment access, no build script. The major bump reflects the public AST change: NapiType gains type_params: Vec<String>, the alias's type-parameter names. src/typegen.rs adds TypeRefs { root, unresolved, ts_override_names } on TypeDef and thread-local TYPE_REFS/TYPE_PARAMS, with with_type_params (a type parameter in scope is not recorded as a napi type reference), ts_type_or_infer and record_ts_override (hand-written TS text is recorded as names the CLI must leave alone), collect_type_refs/with_type_refs/replay_type_refs, and is_type_param; src/lib.rs wraps the generated ToTypeDef match in collect_type_refs so every definition carries its references. src/codegen/struct.rs emits `let _napi_native_borrow_barrier = napi::bindgen_prelude::NativeBorrowBarrier::new();` as the first statement of a generated constructor, pairing with the guard napi 3.16.3 introduced so a native borrow is not held across the callback. All of it is proc-macro output text; nothing in the crate executes at runtime or touches the ambient environment."
+
+[[audits.napi-derive-backend]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "8.0.0 -> 9.0.0"
+notes = "Reviewed delta 8.0.0->9.0.0: matching codegen for napi-derive 3.8.0 (copy, disposable, PathLike) and class type tags computed at compile time (#3746)."
 
 [[audits.napi-sys]]
 who = "Mykhailo Chalyi <mike@chaliy.name>"
@@ -774,6 +804,12 @@ criteria = "safe-to-deploy"
 delta = "0.10.3 -> 0.10.4"
 notes = "Reviewed delta: fixes panic when sampling a deserialized Uniform<Duration> by validating offset below NANOS_PER_SEC and checking secs carry, mirroring the UniformChar guard; deserialization now rejects states unreachable from new_inclusive. No new unsafe, fs, net, or ambient access; entropy sources unchanged."
 
+[[audits.rand]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "0.10.4 -> 0.10.5"
+notes = "Reviewed delta 0.10.4->0.10.5: WeightedIndex::update_weights returns Error::Overflow instead of wrapping, index::sample_weighted no longer panics above u32::MAX (#1846/#1848), cheaper rejection-sampler hasher (#1849)."
+
 [[audits.russh]]
 who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"
@@ -844,6 +880,12 @@ Everything else is unreachable here or non-functional. The QUIC module -- the la
 
 Source safety review of the delta, not a cryptographic proof or a full crate review.
 """
+
+[[audits.rustls]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "0.23.48 -> 0.23.49"
+notes = "Reviewed delta 0.23.48->0.23.49: TLS 1.3 client key-share selection now sends the preferred post-quantum group plus the preferred classical group, with the new ClientConfig::kx_selector/KeyShareSelector API; no unsafe change."
 
 [[audits.rustls-webpki]]
 who = "Mykhailo Chalyi <mike@chaliy.name>"
@@ -958,6 +1000,12 @@ who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"
 delta = "1.53.1 -> 1.53.2"
 notes = "Reviewed registry delta: buffered-file partial-read retention, vectored-write progress handling, semaphore CAS success ordering, mpsc/task-trace state fixes, nonblocking JoinSet poll and shutdown-safe timer registration. Reviewed unsafe timer pinning/shutdown locks and associated regression tests; no new external execution."
+
+[[audits.tokio]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "1.54.1 -> 1.54.2"
+notes = "Reviewed delta 1.54.1->1.54.2: runtime aborts when dropping a caught panic payload panics (#8869); panicking join wakers and LocalSet wake_by_val are handled in the task harness (#8867). Two added unsafe blocks are inside the waker fix."
 
 [[audits.tokio-rustls]]
 who = "Mykhailo Chalyi <mike@chaliy.name>"
