@@ -243,21 +243,20 @@ impl CommandIo {
             .ok_or_else(|| Error::Internal("missing command budget".into()))?
             .try_with(Clone::clone)
             .map_err(|_| Error::Cancelled)?;
-        let limits = ctx
-            .shell
-            .as_ref()
-            .map(|s| s.limits())
-            .cloned()
-            .unwrap_or_default();
+        // Collected output is on its way to a redirect, a variable or the
+        // caller's accumulator, not yet the final result: it is bounded by the
+        // request's live-memory budget (an error when exceeded), as a
+        // builtin's output is. `max_stdout_bytes` applies only to what
+        // `execute()` returns, where truncation is reported (#3143).
         let out_capture = Capture::new(
             &budget,
             if ctx.shell.as_ref().is_some_and(|s| s.stdout_pipe.is_some()) {
                 0
             } else {
-                limits.max_stdout_bytes
+                usize::MAX
             },
         )?;
-        let err_capture = Capture::new(&budget, limits.max_stderr_bytes)?;
+        let err_capture = Capture::new(&budget, usize::MAX)?;
         let stdout = ctx
             .shell
             .as_ref()
@@ -356,6 +355,7 @@ impl Builtin for CommandAdapter {
         let io = CommandIo::new(&ctx)?;
         let budget = io.stdout.budget.clone();
         let input_pipe = ctx.shell.as_ref().and_then(|s| s.stdin_pipe.clone());
+        let consumed_slot = ctx.shell.as_ref().and_then(|s| s.stdin_consumed.clone());
         let input_storage = budget.lease_bytes(ctx.stdin.map_or(0, StreamData::len))?;
         let buffered = ctx.stdin.cloned().unwrap_or_default();
         let input = CommandInput {
@@ -367,6 +367,9 @@ impl Builtin for CommandAdapter {
                 _storage: input_storage,
             })),
         };
+        // The shell keeps what the command did not read for the next reader
+        // (`seq 3 | while read n; do cmd; done`).
+        let input_state = Arc::clone(&input.state);
         let result = self.command.execute(CommandContext {
             name: &self.name,
             args: ctx.args,
@@ -395,6 +398,10 @@ impl Builtin for CommandAdapter {
                 CommandStatus::with_code(1)
             }
         };
+        if let Some(slot) = consumed_slot {
+            let offset = input_state.lock().await.offset;
+            slot.store(offset, std::sync::atomic::Ordering::Release);
+        }
         io.collect(ExecResult {
             exit_code: status.exit_code,
             ..Default::default()

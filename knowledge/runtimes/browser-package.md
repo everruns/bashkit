@@ -294,8 +294,10 @@ arithmetic slowed about 50%, despite a larger download saving.
 
 The opt-in execution-plan build keeps the same optimization passes and has a
 compiler budget profile selected from its build metadata: 3.15 MB gzip and
-2.235 MB Brotli after combining mixed plans with compound-output metering. The
-measured compiler bundle is 3,130,093 bytes gzip and 2,221,467 bytes Brotli.
+2.24 MB Brotli after combining mixed plans with compound-output metering and
+shell stdin ownership (#3146 added 3.2 KB Brotli to the compiler bundle; the
+default package stayed under its cap). The measured compiler package is
+3,144,949 bytes gzip and 2,235,418 bytes Brotli in total.
 Normal packages retain the 3.12 MB gzip / 2.22 MB Brotli caps; both profiles
 keep the 8 MB raw cap and all runtime resource limits.
 A second Binaryen flatten/rereloop/convergence pass was rejected: it saved about

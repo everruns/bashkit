@@ -498,13 +498,9 @@ macro_rules! compound_redirect_body {
             // Keep stdin's byte/text storage admitted through the body.
             let _stdin_storage = stdin_setup.stdin_lease;
             let stdin = stdin_setup.stdin;
-            let prev_pipeline_stdin = if stdin.is_some() {
-                let prev = $shell.pipeline_stdin.take();
-                $shell.pipeline_stdin = stdin;
-                Some(prev)
-            } else {
-                None
-            };
+            // An input of its own replaces the whole stdin: the body must
+            // not read on into the enclosing pipe once it is used up.
+            let stdin_scope = stdin.map(|stdin| $shell.enter_own_stdin(Some(stdin)));
 
             // Suspend output callback while output $redirects are active
             // so that maybe_emit_output inside the $compound body does not
@@ -538,11 +534,10 @@ macro_rules! compound_redirect_body {
             }
             // Restore callback before applying redirections
             $shell.leave_output_region(region);
-            let result = result?;
-
-            if let Some(prev) = prev_pipeline_stdin {
-                $shell.pipeline_stdin = prev;
+            if let Some(scope) = stdin_scope {
+                $shell.leave_stdin(scope);
             }
+            let result = result?;
             if $redirects.is_empty() {
                 Ok(result)
             } else {
