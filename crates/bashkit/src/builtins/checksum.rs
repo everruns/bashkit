@@ -75,7 +75,10 @@ async fn read_operand(ctx: &Context<'_>, file: &str) -> std::result::Result<Vec<
     } else {
         vfs_join(ctx.cwd, file)
     };
-    ctx.fs.read_file(&path).await.map_err(|e| e.to_string())
+    ctx.fs
+        .read_file(&path)
+        .await
+        .map_err(|e| crate::error::io_error_reason(&e))
 }
 
 async fn checksum_execute<D: Digest>(ctx: &Context<'_>, cmd: &str) -> Result<ExecResult> {
@@ -134,6 +137,7 @@ pub(super) async fn checksum_execute_args<D: Digest>(
     }
 
     let mut output = String::new();
+    let mut errors = super::OperandErrors::default();
     for file in &files {
         match read_operand(ctx, file).await {
             Ok(content) => {
@@ -142,12 +146,11 @@ pub(super) async fn checksum_execute_args<D: Digest>(
                 output.push_str(file);
                 output.push('\n');
             }
-            Err(e) => {
-                return Ok(ExecResult::err(format!("{}: {}: {}\n", cmd, file, e), 1));
-            }
+            // Reported; the other operands are still hashed (#3158).
+            Err(e) => errors.note(format!("{cmd}: {file}: {e}")),
         }
     }
-    Ok(ExecResult::ok(output))
+    Ok(errors.finish(ExecResult::ok(output)))
 }
 
 /// `-c`: each line is `HASH  NAME` or `HASH *NAME`.
@@ -318,6 +321,7 @@ impl Builtin for Cksum {
             files.push("-");
         }
         let mut out = String::new();
+        let mut errors = super::OperandErrors::default();
         for file in files {
             match read_operand(&ctx, file).await {
                 Ok(data) => {
@@ -328,10 +332,10 @@ impl Builtin for Cksum {
                     }
                     out.push('\n');
                 }
-                Err(e) => return Ok(ExecResult::err(format!("cksum: {file}: {e}\n"), 1)),
+                Err(e) => errors.note(format!("cksum: {file}: {e}")),
             }
         }
-        Ok(ExecResult::ok(out))
+        Ok(errors.finish(ExecResult::ok(out)))
     }
 }
 

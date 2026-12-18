@@ -123,6 +123,7 @@ impl Builtin for Wc {
             .collect();
 
         let mut output = String::new();
+        let mut errors = super::OperandErrors::default();
         let mut total_lines = 0usize;
         let mut total_words = 0usize;
         let mut total_bytes = 0usize;
@@ -141,6 +142,7 @@ impl Builtin for Wc {
         } else {
             // Read every file first: the column width depends on all of them.
             let mut counted = Vec::with_capacity(files.len());
+            let mut named = Vec::with_capacity(files.len());
             for file in &files {
                 let path = if file.starts_with('/') {
                     std::path::PathBuf::from(file)
@@ -154,21 +156,17 @@ impl Builtin for Wc {
                     .is_ok_and(|m| m.file_type.is_file());
                 // Counting bytes/lines needs no decoded StreamData cache.
                 match ctx.fs.read_file(&path).await {
-                    Ok(data) => counted.push((count_data(&data, &flags), regular && *file != "-")),
+                    Ok(data) => {
+                        named.push(*file);
+                        counted.push((count_data(&data, &flags), regular && *file != "-"));
+                    }
                     Err(e) => {
-                        return Ok(ExecResult::err(
-                            format!(
-                                "wc: {}: {}\n",
-                                path.display(),
-                                crate::error::io_error_reason(&e)
-                            ),
-                            1,
-                        ));
+                        errors.note(format!("wc: {file}: {}", crate::error::io_error_reason(&e)))
                     }
                 }
             }
             let width = number_width(&counted, flags.active_count());
-            for ((counts, _), file) in counted.iter().zip(&files) {
+            for ((counts, _), file) in counted.iter().zip(&named) {
                 total_lines += counts.lines;
                 total_words += counts.words;
                 total_bytes += counts.bytes;
@@ -199,7 +197,7 @@ impl Builtin for Wc {
             }
         }
 
-        Ok(ExecResult::ok(output))
+        Ok(errors.finish(ExecResult::ok(output)))
     }
 }
 
@@ -343,8 +341,9 @@ mod tests {
         Wc.execute(ctx).await.unwrap()
     }
 
-    // Issue #2425: a failed read reports the resolved VFS path, which must be
-    // `/`-separated even where the host separator is `\`.
+    // Issue #2425: a failed read's message must be `/`-separated even where
+    // the host separator is `\`. #3158: it names the operand as typed, as
+    // GNU wc does.
     #[tokio::test]
     async fn windows_containment_wc_error_path_is_slash_separated() {
         let fs = Arc::new(InMemoryFs::new());
@@ -372,7 +371,7 @@ mod tests {
         let result = Wc.execute(ctx).await.unwrap();
         assert_eq!(result.exit_code, 1);
         assert!(
-            result.stderr.starts_with("wc: /d/proj/src/missing.rs:"),
+            result.stderr.starts_with("wc: src/missing.rs:") && !result.stderr.contains('\\'),
             "error path is not slash-separated:\n{}",
             result.stderr
         );

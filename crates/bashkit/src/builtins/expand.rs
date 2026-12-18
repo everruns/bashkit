@@ -150,6 +150,7 @@ fn split_obsolete_tabs(args: &[String]) -> (Vec<String>, Vec<String>) {
 async fn read_inputs<H: BuiltinHelper>(
     ctx: &Context<'_>,
     files: &[String],
+    errors: &mut super::OperandErrors,
 ) -> std::result::Result<String, Box<ExecResult>> {
     if files.is_empty() {
         return Ok(ctx.stdin.map(ToString::to_string).unwrap_or_default());
@@ -163,7 +164,7 @@ async fn read_inputs<H: BuiltinHelper>(
         let path = resolve_path(ctx.cwd, file);
         match read_text_file(ctx.fs.as_ref(), &path, H::NAME).await {
             Ok(text) => buf.push_str(&text),
-            Err(_) => return Err(Box::new(H::err_path(file, "No such file or directory", 1))),
+            Err(_) => errors.add(H::err_path(file, "No such file or directory", 1)),
         }
     }
     Ok(buf)
@@ -183,6 +184,15 @@ impl BuiltinHelper for Expand {
 #[async_trait]
 impl Builtin for Expand {
     async fn execute(&self, ctx: Context<'_>) -> Result<ExecResult> {
+        // An operand that fails is reported and the rest still run (#3158).
+        let mut errors = super::OperandErrors::default();
+        let result = self.run(ctx, &mut errors).await?;
+        Ok(errors.finish(result))
+    }
+}
+
+impl Expand {
+    async fn run(&self, ctx: Context<'_>, errors: &mut super::OperandErrors) -> Result<ExecResult> {
         if let Some(r) = Self::check_help(
             ctx.args,
             "Usage: expand [OPTION]... [FILE]...\nConvert tabs to spaces.\n\n  -i, --initial\tdo not convert tabs after non blanks\n  -t, --tabs=LIST\tuse comma separated list of tab positions\n  --help\tdisplay this help and exit\n  --version\toutput version information and exit\n",
@@ -227,7 +237,7 @@ impl Builtin for Expand {
             return Ok(Self::err(e, 1));
         }
 
-        let input = match read_inputs::<Self>(&ctx, &files).await {
+        let input = match read_inputs::<Self>(&ctx, &files, errors).await {
             Ok(t) => t,
             Err(e) => return Ok(*e),
         };
@@ -288,6 +298,15 @@ impl BuiltinHelper for Unexpand {
 #[async_trait]
 impl Builtin for Unexpand {
     async fn execute(&self, ctx: Context<'_>) -> Result<ExecResult> {
+        // An operand that fails is reported and the rest still run (#3158).
+        let mut errors = super::OperandErrors::default();
+        let result = self.run(ctx, &mut errors).await?;
+        Ok(errors.finish(result))
+    }
+}
+
+impl Unexpand {
+    async fn run(&self, ctx: Context<'_>, errors: &mut super::OperandErrors) -> Result<ExecResult> {
         if let Some(r) = Self::check_help(
             ctx.args,
             "Usage: unexpand [OPTION]... [FILE]...\nConvert spaces to tabs.\n\n  -a, --all\tconvert all blanks, instead of just initial blanks\n  --first-only\tconvert only leading sequences of blanks\n  -t, --tabs=LIST\tuse comma separated list of tab positions (implies -a)\n  --help\t\tdisplay this help and exit\n  --version\toutput version information and exit\n",
@@ -339,7 +358,7 @@ impl Builtin for Unexpand {
             return Ok(Self::err(e, 1));
         }
 
-        let input = match read_inputs::<Self>(&ctx, &files).await {
+        let input = match read_inputs::<Self>(&ctx, &files, errors).await {
             Ok(t) => t,
             Err(e) => return Ok(*e),
         };

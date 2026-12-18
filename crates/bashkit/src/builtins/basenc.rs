@@ -159,7 +159,12 @@ async fn run(ctx: Context<'_>, name: &str, fixed: Option<Encoding>) -> Result<Ex
             }
             _ => {
                 if file.is_some() {
-                    return Ok(ExecResult::err(format!("{name}: extra operand '{a}'\n"), 1));
+                    return Ok(ExecResult::err(
+                        format!(
+                            "{name}: extra operand '{a}'\nTry '{name} --help' for more information.\n"
+                        ),
+                        1,
+                    ));
                 }
                 file = Some(a);
             }

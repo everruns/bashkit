@@ -16,7 +16,7 @@ use async_trait::async_trait;
 
 use super::{Builtin, Context};
 use crate::error::Result;
-use crate::fs::vfs_join;
+use crate::fs::{DEVICE_READ_MAX, EndlessDevice, vfs_join};
 use crate::interpreter::ExecResult;
 
 /// Default number of lines to output
@@ -299,6 +299,26 @@ async fn run(cmd: &str, ctx: Context<'_>) -> Result<ExecResult> {
                 .as_ref()
                 .map(|s| s.as_bytes().to_vec())
                 .unwrap_or_default()
+        } else if let Selection::First(n) = opts.selection
+            && let Some(device) = EndlessDevice::open(&*ctx.fs, ctx.cwd, file).await
+        {
+            // An endless device gives what was asked (#3159).
+            let read = match opts.unit {
+                Unit::Bytes if n <= DEVICE_READ_MAX => device.read(n).map(Some),
+                Unit::Bytes => Ok(None),
+                Unit::Lines => device.read_lines(n),
+            };
+            match read {
+                Ok(Some(data)) => data,
+                Ok(None) => {
+                    stderr.push_str(&EndlessDevice::limit_message(cmd, file));
+                    continue;
+                }
+                Err(e) => {
+                    stderr.push_str(&format!("{cmd}: {file}: {e}\n"));
+                    continue;
+                }
+            }
         } else {
             let path = if file.starts_with('/') {
                 std::path::PathBuf::from(file)
@@ -309,7 +329,9 @@ async fn run(cmd: &str, ctx: Context<'_>) -> Result<ExecResult> {
                 Ok(content) => content,
                 Err(e) => {
                     let reason = crate::error::io_error_reason(&e);
-                    stderr.push_str(&format!("{cmd}: {file}: {reason}\n"));
+                    stderr.push_str(&format!(
+                        "{cmd}: cannot open '{file}' for reading: {reason}\n"
+                    ));
                     continue;
                 }
             }

@@ -14,9 +14,8 @@ use async_trait::async_trait;
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::ops::RangeInclusive;
-use std::path::Path;
 
-use super::{Builtin, Context, read_text_file};
+use super::{Builtin, Context};
 use crate::error::Result;
 use crate::fs::vfs_join;
 use crate::interpreter::ExecResult;
@@ -82,6 +81,16 @@ impl Builtin for Shuf {
             .map(|vs| vs.map(|v| v.to_string_lossy().into_owned()).collect())
             .unwrap_or_default();
 
+        // GNU: one FILE at most (none with -i); the rest is an error, not
+        // silently ignored.
+        let max_operands = usize::from(input_range.is_none());
+        if !echo && let Some(extra) = positionals.get(max_operands) {
+            return Ok(ExecResult::err(
+                format!("shuf: extra operand '{extra}'\nTry 'shuf --help' for more information.\n"),
+                1,
+            ));
+        }
+
         let separator = if zero_terminated { '\0' } else { '\n' };
 
         let input = if echo {
@@ -93,17 +102,10 @@ impl Builtin for Shuf {
             let raw = match positionals.first() {
                 None => ctx.stdin.map(ToString::to_string).unwrap_or_default(),
                 Some(s) if s == "-" => ctx.stdin.map(ToString::to_string).unwrap_or_default(),
-                Some(file) => {
-                    let path = if Path::new(file).has_root() {
-                        file.clone()
-                    } else {
-                        vfs_join(ctx.cwd, file).to_string_lossy().into_owned()
-                    };
-                    match read_text_file(&*ctx.fs, Path::new(&path), "shuf").await {
-                        Ok(t) => t,
-                        Err(e) => return Ok(*e),
-                    }
-                }
+                Some(file) => match super::read_operand(&*ctx.fs, ctx.cwd, file, "shuf").await {
+                    Ok(t) => t.to_string(),
+                    Err(e) => return Ok(*e),
+                },
             };
             ShufInput::Items(split_separated(&raw, separator))
         };

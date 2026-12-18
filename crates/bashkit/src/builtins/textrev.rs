@@ -7,15 +7,17 @@
 use super::clap_cache::cached_command;
 use async_trait::async_trait;
 use std::ffi::OsString;
-use std::path::Path;
 
-use super::{Builtin, Context, read_text_file};
+use super::{Builtin, Context, OperandErrors, read_operand};
 use crate::error::Result;
-use crate::fs::vfs_join;
 use crate::interpreter::ExecResult;
 
 /// Read input from files or stdin, returning the raw text. Used by `rev`.
-async fn read_input(ctx: &Context<'_>) -> std::result::Result<String, Box<ExecResult>> {
+/// A file that cannot be read is reported in `errors` and skipped.
+async fn read_input(
+    ctx: &Context<'_>,
+    errors: &mut OperandErrors,
+) -> std::result::Result<String, Box<ExecResult>> {
     let mut files: Vec<&str> = Vec::new();
     for arg in ctx.args {
         if !arg.starts_with('-') {
@@ -38,13 +40,21 @@ async fn read_input(ctx: &Context<'_>) -> std::result::Result<String, Box<ExecRe
                     raw.push_str(stdin);
                 }
             } else {
-                let path = if Path::new(file).has_root() {
-                    file.to_string()
-                } else {
-                    vfs_join(ctx.cwd, file).to_string_lossy().to_string()
-                };
-                let text = read_text_file(&*ctx.fs, Path::new(&path), "rev").await?;
-                raw.push_str(&text);
+                match read_operand(&*ctx.fs, ctx.cwd, file, "rev").await {
+                    Ok(text) => raw.push_str(&text.to_string()),
+                    // util-linux rev's wording.
+                    Err(mut failed) => {
+                        let text = failed.stderr.to_string();
+                        failed.stderr = text
+                            .replacen(
+                                &format!("rev: {file}: "),
+                                &format!("rev: cannot open {file}: "),
+                                1,
+                            )
+                            .into();
+                        errors.add(*failed)
+                    }
+                }
             }
         }
     }
@@ -113,14 +123,14 @@ impl Builtin for Tac {
 
         // GNU tac reverses each file on its own, then outputs them in order.
         let mut out = String::new();
+        let mut errors = OperandErrors::default();
         for file in &files {
-            let raw = match read_tac_file(&ctx, file).await {
-                Ok(r) => r,
-                Err(e) => return Ok(*e),
-            };
-            reverse_records(&raw, &sep, before, &mut out);
+            match read_tac_file(&ctx, file).await {
+                Ok(raw) => reverse_records(&raw, &sep, before, &mut out),
+                Err(failed) => errors.add(*failed),
+            }
         }
-        Ok(ExecResult::ok(out))
+        Ok(errors.finish(ExecResult::ok(out)))
     }
 }
 
@@ -153,12 +163,21 @@ async fn read_tac_file(
     if file == "-" {
         return Ok(ctx.stdin.map(ToString::to_string).unwrap_or_default());
     }
-    let path = if Path::new(file).has_root() {
-        file.to_string()
-    } else {
-        vfs_join(ctx.cwd, file).to_string_lossy().into_owned()
-    };
-    read_text_file(&*ctx.fs, Path::new(&path), "tac").await
+    read_operand(&*ctx.fs, ctx.cwd, file, "tac")
+        .await
+        .map(|text| text.to_string())
+        .map_err(|mut e| {
+            // GNU tac's wording.
+            let text = e.stderr.to_string();
+            e.stderr = text
+                .replacen(
+                    &format!("tac: {file}: "),
+                    &format!("tac: failed to open '{file}' for reading: "),
+                    1,
+                )
+                .into();
+            e
+        })
 }
 
 /// Split `raw` into records that end with (or, with `before`, start with) a
@@ -189,13 +208,14 @@ impl Builtin for Rev {
         ) {
             return Ok(r);
         }
-        let raw = match read_input(&ctx).await {
+        let mut errors = OperandErrors::default();
+        let raw = match read_input(&ctx, &mut errors).await {
             Ok(r) => r,
             Err(e) => return Ok(*e),
         };
 
         if raw.is_empty() {
-            return Ok(ExecResult::ok(String::new()));
+            return Ok(errors.finish(ExecResult::ok(String::new())));
         }
 
         let has_trailing_newline = raw.ends_with('\n');
@@ -218,7 +238,7 @@ impl Builtin for Rev {
             output.push('\n');
         }
 
-        Ok(ExecResult::ok(output))
+        Ok(errors.finish(ExecResult::ok(output)))
     }
 }
 #[cfg(test)]

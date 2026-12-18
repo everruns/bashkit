@@ -756,6 +756,7 @@ impl Builtin for Iconv {
         };
 
         let mut failure: Option<String> = None;
+        let mut unreadable = super::OperandErrors::default();
         for file in &files {
             let input: Vec<u8> = if file == "-" {
                 ctx.stdin_bytes().unwrap_or_default().to_vec()
@@ -763,12 +764,13 @@ impl Builtin for Iconv {
                 let path = resolve_path(ctx.cwd, file);
                 match ctx.fs.read_file(&path).await {
                     Ok(bytes) => bytes,
+                    // Reported; the other operands are still converted (#3158).
                     Err(e) => {
-                        failure = Some(format!(
-                            "iconv: {file}: {}\n",
+                        unreadable.note(format!(
+                            "iconv: cannot open input file `{file}': {}",
                             crate::error::io_error_reason(&e)
                         ));
-                        break;
+                        continue;
                     }
                 }
             };
@@ -798,7 +800,7 @@ impl Builtin for Iconv {
                     1,
                 ));
             }
-            return Ok(ExecResult::with_code(String::new(), exit_code));
+            return Ok(unreadable.finish(ExecResult::with_code(String::new(), exit_code)));
         }
 
         let mut result = ExecResult::ok_bytes(bytes);
@@ -806,7 +808,7 @@ impl Builtin for Iconv {
         if let Some(msg) = failure {
             result.stderr = msg.into();
         }
-        Ok(result)
+        Ok(unreadable.finish(result))
     }
 }
 

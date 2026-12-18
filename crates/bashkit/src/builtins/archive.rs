@@ -565,6 +565,39 @@ async fn create_tar(
     change_dir: Option<&str>,
     excludes: &[String],
 ) -> Result<ExecResult> {
+    let mut errors = super::OperandErrors::default();
+    let result = create_tar_members(
+        ctx,
+        archive_name,
+        files,
+        names,
+        compression,
+        change_dir,
+        excludes,
+        &mut errors,
+    )
+    .await?;
+    if errors.is_empty() || result.exit_code != 0 {
+        return Ok(errors.finish(result));
+    }
+    errors.add(ExecResult::err(
+        "tar: Exiting with failure status due to previous errors\n",
+        2,
+    ));
+    Ok(errors.finish(result))
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn create_tar_members(
+    ctx: &Context<'_>,
+    archive_name: &str,
+    files: &[&str],
+    names: TarNames,
+    compression: ArchiveCompression,
+    change_dir: Option<&str>,
+    excludes: &[String],
+    errors: &mut super::OperandErrors,
+) -> Result<ExecResult> {
     let mut output_data = budgeted_bytes(ctx)?;
     let mut verbose_output = budgeted_string(ctx)?;
 
@@ -581,10 +614,12 @@ async fn create_tar(
         let path = resolve_path(&base_dir, file);
 
         let Ok(metadata) = ctx.fs.stat(&path).await else {
-            return Ok(ExecResult::err(
+            // GNU tar reports the member, archives the rest and exits 2.
+            errors.add(ExecResult::err(
                 format!("tar: {}: Cannot stat: No such file or directory\n", file),
                 2,
             ));
+            continue;
         };
 
         if metadata.file_type.is_dir() {
@@ -1575,41 +1610,46 @@ impl Builtin for Gzip {
 
         // -c: results go to stdout and the input files stay.
         let mut stdout_data = budgeted_bytes(&ctx)?;
+        let mut errors = super::OperandErrors::default();
         for file in files.iter() {
             let path = resolve_path(ctx.cwd, file);
 
             if !ctx.fs.exists(&path).await.unwrap_or(false) {
-                return Ok(ExecResult::err(
+                errors.add(ExecResult::err(
                     format!("gzip: {}: No such file or directory\n", file),
                     1,
                 ));
+                continue;
             }
 
             let metadata = ctx.fs.stat(&path).await?;
             if metadata.file_type.is_dir() {
-                return Ok(ExecResult::err(
+                errors.add(ExecResult::err(
                     format!("gzip: {}: Is a directory\n", file),
                     1,
                 ));
+                continue;
             }
 
             if decompress {
                 // Decompress
                 if !file.ends_with(".gz") && !to_stdout {
-                    return Ok(ExecResult::err(
+                    errors.add(ExecResult::err(
                         format!("gzip: {}: unknown suffix -- ignored\n", file),
                         1,
                     ));
+                    continue;
                 }
 
                 let output_name = file.strip_suffix(".gz").unwrap_or(file);
                 let output_path = resolve_path(ctx.cwd, output_name);
 
                 if !to_stdout && ctx.fs.exists(&output_path).await.unwrap_or(false) && !force {
-                    return Ok(ExecResult::err(
+                    errors.add(ExecResult::err(
                         format!("gzip: {}: already exists\n", output_name),
                         1,
                     ));
+                    continue;
                 }
 
                 let data = ctx.fs.read_file(&path).await?;
@@ -1638,20 +1678,22 @@ impl Builtin for Gzip {
             } else {
                 // Compress
                 if file.ends_with(".gz") && !to_stdout {
-                    return Ok(ExecResult::err(
+                    errors.add(ExecResult::err(
                         format!("gzip: {}: already has .gz suffix\n", file),
                         1,
                     ));
+                    continue;
                 }
 
                 let output_name = format!("{}.gz", file);
                 let output_path = resolve_path(ctx.cwd, &output_name);
 
                 if !to_stdout && ctx.fs.exists(&output_path).await.unwrap_or(false) && !force {
-                    return Ok(ExecResult::err(
+                    errors.add(ExecResult::err(
                         format!("gzip: {}: already exists\n", output_name),
                         1,
                     ));
+                    continue;
                 }
 
                 let data = ctx.fs.read_file(&path).await?;
@@ -1682,10 +1724,10 @@ impl Builtin for Gzip {
         }
 
         let (stdout_data, _lease) = stdout_data.into_parts();
-        Ok(ExecResult {
+        Ok(errors.finish(ExecResult {
             stdout: stdout_data.into(),
             ..Default::default()
-        })
+        }))
     }
 }
 
@@ -1857,19 +1899,22 @@ async fn execute_bzip2(
     }
 
     let mut stdout_data = budgeted_bytes(&ctx)?;
+    let mut errors = super::OperandErrors::default();
     for file in files.iter() {
         let input_path = resolve_path(ctx.cwd, file);
         if !ctx.fs.exists(&input_path).await.unwrap_or(false) {
-            return Ok(ExecResult::err(
+            errors.add(ExecResult::err(
                 format!("{command}: {file}: No such file or directory\n"),
                 1,
             ));
+            continue;
         }
         if ctx.fs.stat(&input_path).await?.file_type.is_dir() {
-            return Ok(ExecResult::err(
+            errors.add(ExecResult::err(
                 format!("{command}: {file}: Is a directory\n"),
                 1,
             ));
+            continue;
         }
 
         let input = ctx.fs.read_file(&input_path).await?;
@@ -1886,14 +1931,18 @@ async fn execute_bzip2(
                 )
             }) {
                 Ok(output) => output,
-                Err(err) => return Ok(ExecResult::err(format!("{err}\n"), 1)),
+                Err(err) => {
+                    errors.add(ExecResult::err(format!("{err}\n"), 1));
+                    continue;
+                }
             }
         } else {
             if file.ends_with(".bz2") {
-                return Ok(ExecResult::err(
+                errors.add(ExecResult::err(
                     format!("{command}: {file}: already has .bz2 suffix\n"),
                     1,
                 ));
+                continue;
             }
             with_execution_budget(&ctx, |budget| {
                 compress_bytes(ArchiveCompression::Bzip2, &input, command, budget)
@@ -1906,7 +1955,8 @@ async fn execute_bzip2(
                 crate::error::Error::Execution(format!("{command}: output size overflow"))
             })?;
             if let Err(err) = ctx.fs.limits().check_total_bytes(0, next_len as u64) {
-                return Ok(ExecResult::err(format!("{command}: {err}\n"), 1));
+                errors.add(ExecResult::err(format!("{command}: {err}\n"), 1));
+                continue;
             }
             stdout_data.try_extend_from_slice(&output)?;
             continue;
@@ -1914,10 +1964,11 @@ async fn execute_bzip2(
 
         let output_name = if decompress {
             let Some(output_name) = decompressed_bzip2_name(file) else {
-                return Ok(ExecResult::err(
+                errors.add(ExecResult::err(
                     format!("{command}: {file}: unknown suffix -- ignored\n"),
                     1,
                 ));
+                continue;
             };
             output_name
         } else {
@@ -1925,10 +1976,11 @@ async fn execute_bzip2(
         };
         let output_path = resolve_path(ctx.cwd, &output_name);
         if ctx.fs.exists(&output_path).await.unwrap_or(false) && !force {
-            return Ok(ExecResult::err(
+            errors.add(ExecResult::err(
                 format!("{command}: {output_name}: already exists\n"),
                 1,
             ));
+            continue;
         }
         ctx.fs.write_file(&output_path, &output).await?;
         if !keep {
@@ -1937,10 +1989,10 @@ async fn execute_bzip2(
     }
 
     let (stdout_data, _stdout_lease) = stdout_data.into_parts();
-    Ok(ExecResult {
+    Ok(errors.finish(ExecResult {
         stdout: stdout_data.into(),
         ..ExecResult::default()
-    })
+    }))
 }
 
 fn decompressed_bzip2_name(file: &str) -> Option<String> {

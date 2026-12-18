@@ -374,6 +374,84 @@ pub(crate) async fn read_stream_file(
         })?)
 }
 
+/// Read file operand `operand` (as typed; resolved against `cwd`). A
+/// failure is reported with the operand as the user wrote it
+/// (`wc: nope: No such file or directory`), not the resolved VFS path.
+pub(crate) async fn read_operand(
+    fs: &dyn FileSystem,
+    cwd: &Path,
+    operand: &str,
+    cmd_name: &str,
+) -> std::result::Result<crate::StreamData, Box<ExecResult>> {
+    let path = crate::fs::vfs_join(cwd, operand);
+    fs.read_file(&path)
+        .await
+        .map(crate::StreamData::from)
+        .map_err(|e| {
+            Box::new(ExecResult::err(
+                format!(
+                    "{cmd_name}: {operand}: {}\n",
+                    crate::error::io_error_reason(&e)
+                ),
+                1,
+            ))
+        })
+}
+
+/// Failures on file operands, for commands that take several.
+///
+/// Decision (#3158): like GNU coreutils, a command reports an operand it
+/// cannot use (missing, unreadable, a directory) on stderr and goes on
+/// with the others; the operands that work still produce their output or
+/// side effect, and the status is 1 at the end. Never return early on one
+/// operand's failure: collect it here and call `finish`.
+#[derive(Default)]
+pub(crate) struct OperandErrors {
+    stderr: String,
+    exit_code: i32,
+}
+
+impl OperandErrors {
+    /// Record a failed operand's diagnostic (its stderr and status).
+    pub(crate) fn add(&mut self, failed: ExecResult) {
+        self.stderr.push_str(&failed.stderr);
+        if self.exit_code == 0 {
+            self.exit_code = if failed.exit_code == 0 {
+                1
+            } else {
+                failed.exit_code
+            };
+        }
+    }
+
+    /// Record a diagnostic line (`msg` without its newline), status 1.
+    pub(crate) fn note(&mut self, msg: impl AsRef<str>) {
+        self.stderr.push_str(msg.as_ref());
+        self.stderr.push('\n');
+        if self.exit_code == 0 {
+            self.exit_code = 1;
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.exit_code == 0
+    }
+
+    /// Merge into the command's result: diagnostics first, and a failing
+    /// status if the command itself succeeded.
+    pub(crate) fn finish(self, mut result: ExecResult) -> ExecResult {
+        if self.exit_code != 0 {
+            let mut stderr = crate::StreamData::from(self.stderr);
+            stderr.append(&result.stderr);
+            result.stderr = stderr;
+            if result.exit_code == 0 {
+                result.exit_code = self.exit_code;
+            }
+        }
+        result
+    }
+}
+
 /// Check args for `--help` and optionally `--version`.
 ///
 /// Returns `Some(ExecResult)` when the flag is found, `None` otherwise.

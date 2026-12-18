@@ -321,6 +321,7 @@ impl Builtin for Stat {
         }
 
         let mut output = String::new();
+        let mut errors = super::OperandErrors::default();
 
         for file in &files {
             let path = resolve_path(ctx.cwd, file);
@@ -332,10 +333,11 @@ impl Builtin for Stat {
                 ctx.fs.lstat(&path).await
             };
             let Ok(metadata) = metadata else {
-                return Ok(ExecResult::err(
-                    format!("stat: cannot stat '{}': No such file or directory\n", file),
-                    1,
+                // Reported; the other operands are still described (#3158).
+                errors.note(format!(
+                    "stat: cannot stat '{file}': No such file or directory"
                 ));
+                continue;
             };
 
             if let Some(fmt) = &format {
@@ -356,7 +358,7 @@ impl Builtin for Stat {
             }
         }
 
-        Ok(ExecResult::ok(output))
+        Ok(errors.finish(ExecResult::ok(output)))
     }
 }
 

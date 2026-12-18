@@ -9,9 +9,8 @@ use async_trait::async_trait;
 use regex::Regex;
 
 use super::arg_parser::{OptArg, gnu_getopt};
-use super::{Builtin, Context, MAX_FORMAT_WIDTH, read_text_file};
+use super::{Builtin, Context, MAX_FORMAT_WIDTH, OperandErrors, read_operand};
 use crate::error::Result;
-use crate::fs::vfs_join;
 use crate::interpreter::ExecResult;
 
 /// The nl builtin - number lines of files.
@@ -298,6 +297,7 @@ impl Builtin for Nl {
             line_no: opts.start,
             blank_lines: 0,
         };
+        let mut errors = OperandErrors::default();
         for file in &files {
             if file == "-" {
                 if let Some(stdin) = ctx.stdin {
@@ -305,19 +305,17 @@ impl Builtin for Nl {
                 }
                 continue;
             }
-            let path = if file.starts_with('/') {
-                std::path::PathBuf::from(file)
-            } else {
-                vfs_join(ctx.cwd, file)
-            };
-            let text = match read_text_file(&*ctx.fs, &path, "nl").await {
-                Ok(t) => t,
-                Err(e) => return Ok(*e),
+            let text = match read_operand(&*ctx.fs, ctx.cwd, file, "nl").await {
+                Ok(t) => t.to_string(),
+                Err(e) => {
+                    errors.add(*e);
+                    continue;
+                }
             };
             number_lines(&text, &opts, &mut state, &mut output);
         }
 
-        Ok(ExecResult::ok(output))
+        Ok(errors.finish(ExecResult::ok(output)))
     }
 }
 

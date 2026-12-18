@@ -97,6 +97,7 @@ impl Builtin for Truncate {
             .map(|vs| vs.map(|v| v.to_string_lossy().into_owned()).collect())
             .unwrap_or_default();
 
+        let mut errors = super::OperandErrors::default();
         for file in &files {
             let path = resolve_path(ctx.cwd, file);
             let exists = ctx.fs.exists(&path).await.unwrap_or(false);
@@ -109,7 +110,7 @@ impl Builtin for Truncate {
                 match ctx.fs.read_file(&path).await {
                     Ok(b) => b,
                     Err(e) => {
-                        return Ok(ExecResult::err(
+                        errors.add(ExecResult::err(
                             format!(
                                 "truncate: cannot open '{}' for reading: {}\n",
                                 file,
@@ -117,6 +118,7 @@ impl Builtin for Truncate {
                             ),
                             1,
                         ));
+                        continue;
                     }
                 }
             } else {
@@ -125,17 +127,21 @@ impl Builtin for Truncate {
 
             let new_len = match target_spec.resolve(current.len() as u64) {
                 Ok(n) => n,
-                Err(e) => return Ok(ExecResult::err(format!("truncate: {e}\n"), 1)),
+                Err(e) => {
+                    errors.add(ExecResult::err(format!("truncate: {e}\n"), 1));
+                    continue;
+                }
             };
 
             let vfs_limit = target_size_limit(&ctx);
             if new_len > vfs_limit {
-                return Ok(ExecResult::err(
+                errors.add(ExecResult::err(
                     format!(
                         "truncate: target size {new_len} exceeds VFS limit ({vfs_limit} bytes)\n"
                     ),
                     1,
                 ));
+                continue;
             }
 
             let mut next = current;
@@ -144,10 +150,11 @@ impl Builtin for Truncate {
             let new_len_usize = match usize::try_from(new_len) {
                 Ok(n) => n,
                 Err(_) => {
-                    return Ok(ExecResult::err(
+                    errors.add(ExecResult::err(
                         format!("truncate: target size {new_len} exceeds addressable memory\n"),
                         1,
                     ));
+                    continue;
                 }
             };
             if next.len() > new_len_usize {
@@ -157,14 +164,15 @@ impl Builtin for Truncate {
             }
 
             if let Err(e) = ctx.fs.write_file(&path, &next).await {
-                return Ok(ExecResult::err(
+                errors.add(ExecResult::err(
                     format!("truncate: cannot write '{}': {}\n", file, error_message(&e)),
                     1,
                 ));
+                continue;
             }
         }
 
-        Ok(ExecResult::ok(String::new()))
+        Ok(errors.finish(ExecResult::ok(String::new())))
     }
 }
 

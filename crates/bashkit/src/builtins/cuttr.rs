@@ -2,9 +2,8 @@
 
 use async_trait::async_trait;
 
-use super::{Builtin, BuiltinHelper, Context, read_stream_file};
+use super::{Builtin, BuiltinHelper, Context, OperandErrors, read_operand};
 use crate::error::Result;
-use crate::fs::vfs_join;
 use crate::interpreter::ExecResult;
 
 // Keep tr set expansion bounded before stdin/output controls can apply.
@@ -214,6 +213,7 @@ impl Builtin for Cut {
             }
         };
 
+        let mut errors = OperandErrors::default();
         if files.is_empty() || files.iter().all(|f| f.as_str() == "-") {
             if let Some(stdin) = ctx.stdin_bytes() {
                 process_input(stdin, &mut output);
@@ -227,21 +227,18 @@ impl Builtin for Cut {
                     continue;
                 }
 
-                let path = if file.starts_with('/') {
-                    std::path::PathBuf::from(file)
-                } else {
-                    vfs_join(ctx.cwd, file)
-                };
-
-                let data = match read_stream_file(&*ctx.fs, &path, "cut").await {
+                let data = match read_operand(&*ctx.fs, ctx.cwd, file, "cut").await {
                     Ok(t) => t,
-                    Err(e) => return Ok(*e),
+                    Err(e) => {
+                        errors.add(*e);
+                        continue;
+                    }
                 };
                 process_input(data.as_bytes(), &mut output);
             }
         }
 
-        Ok(ExecResult::ok_bytes(output))
+        Ok(errors.finish(ExecResult::ok_bytes(output)))
     }
 }
 

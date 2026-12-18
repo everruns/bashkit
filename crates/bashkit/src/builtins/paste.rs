@@ -7,9 +7,8 @@
 use async_trait::async_trait;
 
 use super::arg_parser::{OptArg, gnu_getopt};
-use super::{Builtin, Context, read_text_file};
+use super::{Builtin, Context, read_operand};
 use crate::error::Result;
-use crate::fs::vfs_join;
 use crate::interpreter::ExecResult;
 
 /// The paste builtin - merge lines of files.
@@ -153,12 +152,10 @@ impl Builtin for Paste {
                 inputs.sources.push(Source::Stdin);
                 continue;
             }
-            let path = if file.starts_with('/') {
-                std::path::PathBuf::from(file)
-            } else {
-                vfs_join(ctx.cwd, file)
-            };
-            let text = match read_text_file(&*ctx.fs, &path, "paste").await {
+            let text = match read_operand(&*ctx.fs, ctx.cwd, file, "paste")
+                .await
+                .map(|data| data.to_string())
+            {
                 Ok(t) => t,
                 Err(e) => return Ok(*e),
             };

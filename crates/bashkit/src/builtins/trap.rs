@@ -178,6 +178,9 @@ impl Builtin for Trap {
                     }
                     match handler {
                         Some(cmd) => {
+                            if key == "EXIT" {
+                                *shell.exit_trap_owner = shell.bashpid;
+                            }
                             shell.traps.insert(key, cmd.clone());
                         }
                         None => {
