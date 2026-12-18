@@ -2,6 +2,7 @@
 
 ## 2026-12-18
 
+* **Wasmtime 48.0.12**: RUSTSEC-2026-0691/-0692/-0693 (published 2026-12-17) turned `Audit` red; the exact pin moves to the patched 48.0.12 (root, fuzz and hyperlight lockfiles), installed inside the 3-day publish-age window with the documented single-update override. No guest rebuild: `build.rs` recompiles the `.cwasm`. See [CPython WASM](runtimes/cpython-wasm.md).
 * **Builtins can analyze against the live shell**: `BuiltinContext::analyze(script)` returns what `Bash::analyze` reports on the same shell, from inside a running builtin, so a `tools plan`-style builtin and a host gate see the same view of a script. One hidden-code check (`SessionCode`) now backs both; a nameref'd prompt variable counts as hidden code. Parse work is charged to the request budget. See [Script Analysis](integrations/script-analysis.md) and TM-ESC-032 in [Threat Model](security/threat-model.md).
 
 ## 2026-12-17

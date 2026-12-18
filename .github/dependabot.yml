@@ -163,6 +163,13 @@ updates:
       # Keep in step with the "/" entry; see the rationale there.
       - dependency-name: "wasmtime"
 
+      # branches is held the same way, and for the same reason: the fuzz
+      # lockfile resolves the root workspace, so a bump here rewrites the
+      # root `0.4.3` declaration and breaks the `std` shim the root manifest
+      # carries for turso_core (#3152). The "/" entry already ignores it;
+      # the ignore is per-entry. Keep in step with the "/" entry.
+      - dependency-name: "branches"
+
   # The remaining cargo workspaces. Each has its own lockfile, so neither the
   # "/" entry nor the fuzz entry above reaches them.
   #
