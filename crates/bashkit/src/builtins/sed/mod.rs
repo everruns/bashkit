@@ -273,7 +273,12 @@ fn resolve(cwd: &std::path::Path, name: &str) -> PathBuf {
 #[async_trait]
 impl Builtin for Sed {
     async fn execute(&self, ctx: Context<'_>) -> Result<ExecResult> {
-        if let Some(r) = super::check_help_version(ctx.args, HELP, Some("sed (bashkit) 0.1")) {
+        if let Some(r) = super::check_help_version_permuted(
+            ctx.args,
+            HELP,
+            Some("sed (bashkit) 0.1"),
+            &["-e", "-f", "-l", "--expression", "--file", "--line-length"],
+        ) {
             return Ok(r);
         }
 
@@ -364,6 +369,7 @@ impl Builtin for Sed {
         // exits 2 at the end.
         let mut read_errors = String::new();
         let mut unreadable: Vec<usize> = Vec::new();
+        let mut fatal_read: Option<usize> = None;
         for (index, name) in names.iter().enumerate() {
             let content = if name == "-" || opts.files.is_empty() {
                 ctx.stdin.map(ToString::to_string).unwrap_or_default()
@@ -386,6 +392,14 @@ impl Builtin for Sed {
                     },
                     Err(e) => {
                         let reason = crate::error::io_error_reason(&e);
+                        // GNU sed opens a directory but fails reading it:
+                        // a fatal "read error" (status 4) that ends the run
+                        // after the files before it.
+                        if reason == "Is a directory" {
+                            read_errors.push_str(&format!("sed: read error on {name}: {reason}\n"));
+                            fatal_read = Some(index);
+                            break;
+                        }
                         read_errors.push_str(&format!("sed: can't read {name}: {reason}\n"));
                         unreadable.push(index);
                         raw.push(String::new());
@@ -450,6 +464,10 @@ impl Builtin for Sed {
             if machine.finished() {
                 break;
             }
+            // Nothing at or past a fatal read error runs (or is rewritten).
+            if opts.separate && fatal_read.is_some_and(|at| index >= at) {
+                break;
+            }
             let name = names.get(index).map(String::as_str).unwrap_or("-");
             // Under -s/-i segments are per operand; skip the unreadable ones.
             if opts.separate && unreadable.contains(&index) {
@@ -469,9 +487,13 @@ impl Builtin for Sed {
 
         let mut stderr = read_errors;
         stderr.push_str(&std::mem::take(&mut machine.stderr));
-        let exit_code = machine
-            .exit_code
-            .unwrap_or(if unreadable.is_empty() { 0 } else { 2 });
+        let exit_code = if fatal_read.is_some() {
+            4
+        } else {
+            machine
+                .exit_code
+                .unwrap_or(if unreadable.is_empty() { 0 } else { 2 })
+        };
         let write_files = std::mem::take(&mut machine.write_files);
         drop(machine);
 

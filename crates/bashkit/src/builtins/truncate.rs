@@ -36,17 +36,14 @@ impl Builtin for Truncate {
 
         let matches = match truncate_cmd().try_get_matches_from(argv) {
             Ok(m) => m,
-            Err(e) => {
-                let kind = e.kind();
-                let rendered = e.render().to_string();
-                if matches!(
-                    kind,
-                    clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion
-                ) {
-                    return Ok(ExecResult::ok(rendered));
-                }
-                return Ok(ExecResult::err(rendered, 2));
+            Err(e) if e.kind() == clap::error::ErrorKind::MissingRequiredArgument => {
+                // GNU's wording for a missing --size/--reference.
+                return Ok(ExecResult::err(
+                    "truncate: you must specify either '--size' or '--reference'\nTry 'truncate --help' for more information.\n".to_string(),
+                    1,
+                ));
             }
+            Err(e) => return Ok(super::coreutils_usage_error("truncate", e, 1)),
         };
 
         if matches.get_flag("io-blocks") {

@@ -241,10 +241,11 @@ pub struct Tar;
 #[async_trait]
 impl Builtin for Tar {
     async fn execute(&self, ctx: Context<'_>) -> Result<ExecResult> {
-        if let Some(r) = super::check_help_version(
+        if let Some(r) = super::check_help_version_permuted(
             ctx.args,
             "Usage: tar [OPTION]... [FILE]...\nCreate, extract, or list tar archives.\n\n  -c\tcreate archive\n  -x\textract archive\n  -t\tlist archive contents\n  -v\tverbose output\n  -f ARCHIVE\tarchive file name\n  -z, --gzip\tfilter through gzip\n  -j, --bzip2\tfilter through bzip2\n  -C DIR\tchange to directory DIR\n  -O\textract files to stdout\n  --help\tdisplay this help and exit\n  --version\toutput version information and exit\n",
             Some("tar (bashkit) 0.1"),
+            &["-f", "-C", "--file", "--directory"],
         ) {
             return Ok(r);
         }
@@ -349,8 +350,11 @@ impl Builtin for Tar {
                     | "skip-old-files" => {}
                     _ => {
                         return Ok(ExecResult::err(
-                            format!("tar: unrecognized option '--{name}'\n"),
-                            2,
+                            // argp's usage error: EX_USAGE (64).
+                            format!(
+                                "tar: unrecognized option '--{name}'\nTry 'tar --help' or 'tar --usage' for more information.\n"
+                            ),
+                            64,
                         ));
                     }
                 }
@@ -410,8 +414,10 @@ impl Builtin for Tar {
                         },
                         _ => {
                             return Ok(ExecResult::err(
-                                format!("tar: invalid option -- '{}'\n", c),
-                                2,
+                                format!(
+                                    "tar: invalid option -- '{c}'\nTry 'tar --help' or 'tar --usage' for more information.\n"
+                                ),
+                                64,
                             ));
                         }
                     }
@@ -1526,8 +1532,15 @@ impl Builtin for Gzip {
         let mut level = Compression::default();
         let mut files = budgeted_vec(&ctx)?;
 
+        let mut operands_only = false;
         for arg in ctx.args {
-            if let Some(long) = arg.strip_prefix("--") {
+            if operands_only {
+                files.try_push(arg.as_str())?;
+                continue;
+            }
+            if arg == "--" {
+                operands_only = true;
+            } else if let Some(long) = arg.strip_prefix("--") {
                 match long {
                     "stdout" | "to-stdout" => to_stdout = true,
                     "decompress" | "uncompress" => decompress = true,
@@ -1624,20 +1637,14 @@ impl Builtin for Gzip {
 
             let metadata = ctx.fs.stat(&path).await?;
             if metadata.file_type.is_dir() {
-                errors.add(ExecResult::err(
-                    format!("gzip: {}: Is a directory\n", file),
-                    1,
-                ));
+                errors.warn(format!("gzip: {file} is a directory -- ignored"));
                 continue;
             }
 
             if decompress {
                 // Decompress
                 if !file.ends_with(".gz") && !to_stdout {
-                    errors.add(ExecResult::err(
-                        format!("gzip: {}: unknown suffix -- ignored\n", file),
-                        1,
-                    ));
+                    errors.warn(format!("gzip: {file}: unknown suffix -- ignored"));
                     continue;
                 }
 
@@ -1819,7 +1826,9 @@ async fn execute_bzip2(
         ),
         Some(&format!("{command} (bashkit) 0.1")),
     ) {
-        return Ok(result);
+        // bzip2 prints its help and version banner on stderr.
+        let text = result.stdout.to_string();
+        return Ok(ExecResult::err(text, 0));
     }
 
     let mut decompress = !matches!(invocation, Bzip2Invocation::Compress);
@@ -1903,15 +1912,15 @@ async fn execute_bzip2(
     for file in files.iter() {
         let input_path = resolve_path(ctx.cwd, file);
         if !ctx.fs.exists(&input_path).await.unwrap_or(false) {
-            errors.add(ExecResult::err(
-                format!("{command}: {file}: No such file or directory\n"),
+            errors.add_ranked(ExecResult::err(
+                format!("{command}: Can't open input file {file}: No such file or directory.\n"),
                 1,
             ));
             continue;
         }
         if ctx.fs.stat(&input_path).await?.file_type.is_dir() {
-            errors.add(ExecResult::err(
-                format!("{command}: {file}: Is a directory\n"),
+            errors.add_ranked(ExecResult::err(
+                format!("{command}: Input file {file} is a directory.\n"),
                 1,
             ));
             continue;
@@ -1931,14 +1940,24 @@ async fn execute_bzip2(
                 )
             }) {
                 Ok(output) => output,
+                // Budget and size limits stay errors of the run.
+                Err(err @ crate::error::Error::ResourceLimit(_)) => return Err(err),
+                // bzip2's wording, status 2; never the internal error shape.
                 Err(err) => {
-                    errors.add(ExecResult::err(format!("{err}\n"), 1));
+                    let msg = if err.to_string().contains("header missing") {
+                        format!("{command}: {file} is not a bzip2 file.\n")
+                    } else {
+                        format!(
+                            "{command}: {file}: Compressed file ends unexpectedly or is corrupted.\n"
+                        )
+                    };
+                    errors.add_ranked(ExecResult::err(msg, 2));
                     continue;
                 }
             }
         } else {
             if file.ends_with(".bz2") {
-                errors.add(ExecResult::err(
+                errors.add_ranked(ExecResult::err(
                     format!("{command}: {file}: already has .bz2 suffix\n"),
                     1,
                 ));
@@ -1955,7 +1974,7 @@ async fn execute_bzip2(
                 crate::error::Error::Execution(format!("{command}: output size overflow"))
             })?;
             if let Err(err) = ctx.fs.limits().check_total_bytes(0, next_len as u64) {
-                errors.add(ExecResult::err(format!("{command}: {err}\n"), 1));
+                errors.add_ranked(ExecResult::err(format!("{command}: {err}\n"), 1));
                 continue;
             }
             stdout_data.try_extend_from_slice(&output)?;
@@ -1964,7 +1983,7 @@ async fn execute_bzip2(
 
         let output_name = if decompress {
             let Some(output_name) = decompressed_bzip2_name(file) else {
-                errors.add(ExecResult::err(
+                errors.add_ranked(ExecResult::err(
                     format!("{command}: {file}: unknown suffix -- ignored\n"),
                     1,
                 ));
@@ -2193,8 +2212,11 @@ mod tests {
         };
 
         let result = Tar.execute(ctx).await.unwrap();
-        assert_eq!(result.exit_code, 2);
-        assert_eq!(result.stderr, "tar: invalid option -- 'q'\n");
+        assert_eq!(result.exit_code, 64);
+        assert_eq!(
+            result.stderr,
+            "tar: invalid option -- 'q'\nTry 'tar --help' or 'tar --usage' for more information.\n"
+        );
     }
 
     #[tokio::test]
@@ -2620,8 +2642,9 @@ mod tests {
         };
 
         let result = Gzip.execute(ctx).await.unwrap();
-        assert_eq!(result.exit_code, 1);
-        assert!(result.stderr.contains("Is a directory"));
+        // GNU gzip: a warning, status 2.
+        assert_eq!(result.exit_code, 2);
+        assert!(result.stderr.contains("is a directory -- ignored"));
     }
 
     // ==================== gunzip tests ====================

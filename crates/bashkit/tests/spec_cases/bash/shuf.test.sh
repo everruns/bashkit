@@ -54,14 +54,11 @@ printf 'a\nb\n' | shuf -z | od -c | grep -c '\\0'
 ### end
 
 ### shuf_unknown_flag_rejected
-# Clap exits 2 on unknown flag; GNU shuf exits 1. The PR's #1532
-# scope notes the clap-vs-GNU exit-code divergence; assert non-zero
-# here to keep the row stable.
-### bash_diff
+# Unknown flag: GNU usage error, status 1.
 shuf --bogus
 echo "exit=$?"
 ### expect
-exit=2
+exit=1
 ### end
 
 ### shuf_head_count_overflow_is_no_limit

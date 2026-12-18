@@ -45,11 +45,10 @@ done
 ### end
 
 ### tac_unknown_flag_rejected
-### bash_diff: clap-backed tac returns exit 2 for parse errors; GNU tac returns 1
-# tac --no-such-flag is rejected by the generated clap parser
+# Unknown flag: GNU usage error, status 1.
 tac --no-such-flag 2>/dev/null; echo "exit=$?"
 ### expect
-exit=2
+exit=1
 ### end
 
 ### tac_separator

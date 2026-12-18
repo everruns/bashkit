@@ -3,7 +3,9 @@ name: Bash Oracle Scoreboard
 # Replays scripts/bash-oracle/cases through the bashkit CLI and diffs against
 # output recorded from real bash, failing when either score drops below
 # scripts/bash-oracle/floor.txt. See knowledge/operations/testing.md
-# "Bash-Oracle Scoreboard".
+# "Bash-Oracle Scoreboard". The compat-matrix job runs the matrix
+# differential harness live against the runner's bash and GNU coreutils,
+# failing above scripts/compat-matrix/gaps.txt ("Compatibility Matrices").
 
 on:
   pull_request:
@@ -11,6 +13,7 @@ on:
       - 'crates/bashkit/src/**'
       - 'crates/bashkit-cli/src/**'
       - 'scripts/bash-oracle/**'
+      - 'scripts/compat-matrix/**'
       - '.github/workflows/bash-oracle.yml'
   push:
     branches: [main]
@@ -51,3 +54,26 @@ jobs:
 
       - name: Run scoreboard
         run: python3 scripts/bash-oracle/run.py
+
+  compat-matrix:
+    name: Compatibility matrices (live vs bash)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@9522411a9bce8484da960823fc2f46e52f981f71 # 1.100.0
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Build CLI
+        run: cargo build -p bashkit-cli
+
+      # Gaps were measured on Ubuntu 24.04 (bash 5.2.21, coreutils 9.4);
+      # the runner is pinned so an image bump cannot move them.
+      - name: Run matrices
+        run: python3 scripts/compat-matrix/run.py --show 20

@@ -901,6 +901,39 @@ process substitution, parameter expansion errors.
   representing a documented gap stays a gap rather than being deleted, so the
   corpus keeps measuring it (see [limitations](limitations.md)).
 
+## Compatibility Matrices
+
+`scripts/compat-matrix/run.py` (`just compat-matrix`) is matrix differential
+testing: one behaviour, swept across every context it can meet, run live
+through the bashkit CLI and the host bash with GNU coreutils. It is the
+technique that found #3141-#3145 and #3157-#3159 from outside, kept in the
+repo so the next class is found first. See `scripts/compat-matrix/README.md`.
+
+- **Matrices.** `matrices/*.toml` name a template and its axes (stage kinds,
+  operand positions, readers, sizes); `@commands` expands to every command
+  bashkit provides that the host also has, so a new builtin is swept the day
+  it lands. Current matrices: `exit-trap` (EXIT trap in every forked
+  context), `output-contexts` (producers in every redirection and stage),
+  `devices` (endless devices in every reader), `operands` (every command with
+  missing, unreadable, directory, empty, `--` and unknown-option operands) and
+  `edges` (every command's `--help`, `--version`, unknown options, empty and
+  closed stdin; compared by status and stream shape).
+- **Compared:** status, stdout, and whether stderr is empty. stderr text is
+  locale-dependent (GNU quotes `'x'` in C and `‘x’` in UTF-8), so it is only
+  listed by `--wording` for triage.
+- **Two gates.** `--emit crates/bashkit/tests/spec_cases/bash` records every
+  matching case as `matrix-<name>.test.sh`, so the spec suite keeps them green
+  with no bash on the runner (stderr text is merged in only when it is
+  quote-free, alone, and already matched). `gaps.txt` caps the differing cases
+  per matrix for the live run in `.github/workflows/bash-oracle.yml`
+  (`compat-matrix` job, pinned to Ubuntu 24.04: bash 5.2.21, coreutils 9.4).
+  Gaps rather than matches are counted so a runner missing a tool (its cases
+  are skipped) cannot fail the gate. Lower a gap count in the change that
+  earns it; regenerate emitted files rather than editing them.
+- Commands whose host program is a different implementation from the one
+  bashkit follows (Info-ZIP zip, mawk, ripgrep and Perl `shasum` wording) and
+  host-layout commands are excluded per matrix, with the reason beside them.
+
 ## Oils Spec Pass Rate
 
 `scripts/oils-spec/run.py` (`just oils-spec`) runs the whole upstream Oils

@@ -336,7 +336,14 @@ impl Builtin for Diff {
         };
 
         if files.len() < 2 {
-            return Ok(ExecResult::err("diff: missing operand\n".to_string(), 1));
+            // GNU names the last operand seen (`diff` itself with none).
+            let after = files.last().map_or("diff", |f| f.as_str());
+            return Ok(ExecResult::err(
+                format!(
+                    "diff: missing operand after '{after}'\ndiff: Try 'diff --help' for more information.\n"
+                ),
+                2,
+            ));
         }
 
         let mut errors = super::OperandErrors::default();
@@ -533,8 +540,8 @@ mod tests {
     #[tokio::test]
     async fn test_diff_missing_operand() {
         let result = run_diff(&["/a.txt"], None, &[("/a.txt", b"hello\n")]).await;
-        assert_eq!(result.exit_code, 1);
-        assert!(result.stderr.contains("missing operand"));
+        assert_eq!(result.exit_code, 2);
+        assert!(result.stderr.contains("missing operand after '/a.txt'"));
     }
 
     #[tokio::test]

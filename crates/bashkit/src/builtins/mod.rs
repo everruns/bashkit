@@ -409,6 +409,8 @@ pub(crate) async fn read_operand(
 pub(crate) struct OperandErrors {
     stderr: String,
     exit_code: i32,
+    /// A gzip-style warning was reported: status 2 unless an error (1) was.
+    warned: bool,
 }
 
 impl OperandErrors {
@@ -424,6 +426,13 @@ impl OperandErrors {
         }
     }
 
+    /// Record a failure whose status ranks by size, as bzip2's do: the
+    /// largest status of all operands is the command's.
+    pub(crate) fn add_ranked(&mut self, failed: ExecResult) {
+        self.stderr.push_str(&failed.stderr);
+        self.exit_code = self.exit_code.max(failed.exit_code.max(1));
+    }
+
     /// Record a diagnostic line (`msg` without its newline), status 1.
     pub(crate) fn note(&mut self, msg: impl AsRef<str>) {
         self.stderr.push_str(msg.as_ref());
@@ -433,13 +442,24 @@ impl OperandErrors {
         }
     }
 
+    /// Record a warning line (gzip's "-- ignored" family): status 2, which
+    /// any error recorded before or after takes precedence over.
+    pub(crate) fn warn(&mut self, msg: impl AsRef<str>) {
+        self.stderr.push_str(msg.as_ref());
+        self.stderr.push('\n');
+        self.warned = true;
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
-        self.exit_code == 0
+        self.exit_code == 0 && !self.warned
     }
 
     /// Merge into the command's result: diagnostics first, and a failing
     /// status if the command itself succeeded.
-    pub(crate) fn finish(self, mut result: ExecResult) -> ExecResult {
+    pub(crate) fn finish(mut self, mut result: ExecResult) -> ExecResult {
+        if self.exit_code == 0 && self.warned {
+            self.exit_code = 2;
+        }
         if self.exit_code != 0 {
             let mut stderr = crate::StreamData::from(self.stderr);
             stderr.append(&result.stderr);
@@ -478,6 +498,35 @@ pub(crate) fn check_help_version(
             }
             // Stop checking after first non-flag argument
             s if !s.starts_with('-') => break,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// `check_help_version` for commands that permute their arguments as GNU
+/// getopt does, where `--help` counts anywhere before `--` (`grep x --help`).
+/// `valued` lists the options whose value is the next word (`-e --help`
+/// searches for "--help").
+pub(crate) fn check_help_version_permuted(
+    args: &[String],
+    help_text: &str,
+    version: Option<&str>,
+    valued: &[&str],
+) -> Option<ExecResult> {
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--" => break,
+            "--help" => return Some(ExecResult::ok(help_text.to_string())),
+            "--version" => {
+                if let Some(ver) = version {
+                    return Some(ExecResult::ok(format!("{ver}\n")));
+                }
+            }
+            a if valued.contains(&a) => {
+                it.next();
+            }
             _ => {}
         }
     }
@@ -1967,6 +2016,46 @@ fn strip_ansi(text: &str) -> String {
         }
     }
     out
+}
+
+/// A clap parse failure of a bundled coreutils-style builtin, as GNU reports
+/// it: `NAME: unrecognized option '--x'` / `invalid option -- 'x'` and a
+/// `Try 'NAME --help'` hint, with the tool's usage status (1 for most, 2 for
+/// `ls`). Help and version go to stdout with status 0. Found by the operand
+/// matrix (`scripts/compat-matrix`): clap's own text and status 2 differed
+/// from GNU on every clap-parsed tool.
+pub(crate) fn coreutils_usage_error(name: &str, error: clap::Error, status: i32) -> ExecResult {
+    use clap::error::{ContextKind, ContextValue, ErrorKind};
+    let kind = error.kind();
+    if matches!(kind, ErrorKind::DisplayHelp | ErrorKind::DisplayVersion) {
+        return ExecResult::ok(strip_ansi(&error.render().to_string()));
+    }
+    let context = |k: ContextKind| match error.get(k) {
+        Some(ContextValue::String(s)) => Some(s.clone()),
+        Some(ContextValue::Strings(v)) => v.first().cloned(),
+        _ => None,
+    };
+    let first = match kind {
+        ErrorKind::UnknownArgument => match context(ContextKind::InvalidArg) {
+            Some(arg) if arg.starts_with("--") => format!("unrecognized option '{arg}'"),
+            Some(arg) if arg.starts_with('-') && arg.len() > 1 => {
+                format!("invalid option -- '{}'", &arg[1..2])
+            }
+            Some(arg) => format!("extra operand '{arg}'"),
+            None => "invalid option".to_string(),
+        },
+        ErrorKind::MissingRequiredArgument => "missing operand".to_string(),
+        _ => {
+            // clap's first line without its `error: ` prefix.
+            let text = strip_ansi(&error.render().to_string());
+            let line = text.lines().next().unwrap_or("invalid usage").to_string();
+            line.trim_start_matches("error: ").to_string()
+        }
+    };
+    ExecResult::err(
+        format!("{name}: {first}\nTry '{name} --help' for more information.\n"),
+        status,
+    )
 }
 
 fn clap_error_to_exec_result(error: clap::Error) -> ExecResult {

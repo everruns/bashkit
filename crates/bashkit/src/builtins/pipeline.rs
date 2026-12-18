@@ -764,17 +764,7 @@ impl Builtin for Tee {
 
         let matches = match tee_cmd().try_get_matches_from(argv) {
             Ok(m) => m,
-            Err(e) => {
-                let kind = e.kind();
-                let rendered = e.render().to_string();
-                if matches!(
-                    kind,
-                    clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion
-                ) {
-                    return Ok(ExecResult::ok(rendered));
-                }
-                return Ok(ExecResult::err(rendered, 2));
-            }
+            Err(e) => return Ok(super::coreutils_usage_error("tee", e, 1)),
         };
 
         let append = matches.get_flag("append");
@@ -1832,15 +1822,9 @@ mod tests {
         };
 
         let result = Tee.execute(ctx).await.unwrap();
-        // Unknown flag: clap returns exit code 2 with its own
-        // "unexpected argument" diagnostic. GNU coreutils' tee exits
-        // 1 with "invalid option". The clap-vs-GNU divergence is
-        // documented in `tests/spec_cases/bash/tee.test.sh`.
-        assert_eq!(result.exit_code, 2);
-        assert!(
-            result.stderr.contains("unexpected argument")
-                || result.stderr.contains("invalid option")
-        );
+        // Unknown flag: GNU usage error, status 1.
+        assert_eq!(result.exit_code, 1);
+        assert!(result.stderr.contains("invalid option -- 'z'"));
     }
 
     // ==================== watch tests ====================

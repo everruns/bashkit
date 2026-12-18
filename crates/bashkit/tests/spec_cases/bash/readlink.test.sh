@@ -45,11 +45,9 @@ readlink --canonicalize /tmp/rl_long/file.txt
 ### end
 
 ### readlink_unknown_flag_rejected
-# Clap rejects unknown flags with exit 2; GNU readlink exits 1.
-# bash_diff captures the well-known clap-vs-GNU divergence.
-### bash_diff
+# Unknown flag: GNU usage error, status 1.
 readlink --bogus /tmp/whatever
 echo "exit=$?"
 ### expect
-exit=2
+exit=1
 ### end

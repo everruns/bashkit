@@ -985,6 +985,22 @@ fn stdin_demand(name: &str, args: &[String]) -> StdinDemand {
             &["-c", "-g", "-o", "-n", "-cols", "-groupsize"],
         ),
         "hexdump" => dump_demand(args, &["-n"], &["-s"], &["-e", "-f"]),
+        "cat" | "tac" | "rev" | "wc" | "md5sum" | "sha1sum" | "sha256sum" | "sha512sum"
+        | "cksum" => file_operand_demand(args, &["-s", "--separator"]),
+        "tail" => file_operand_demand(args, &["-n", "-c", "--lines", "--bytes"]),
+        "sort" => file_operand_demand(
+            args,
+            &[
+                "-k",
+                "-t",
+                "-o",
+                "-S",
+                "-T",
+                "--key",
+                "--field-separator",
+                "--output",
+            ],
+        ),
         _ => StdinDemand::All,
     }
 }
@@ -1104,6 +1120,7 @@ fn consumes_all_stdin(name: &str, args: &[String]) -> bool {
 /// an unknown option with a value) means all of it.
 fn dump_demand(args: &[String], count: &[&str], skip: &[&str], valued: &[&str]) -> StdinDemand {
     let (mut n, mut s) = (None, 0usize);
+    let mut files = false;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         let a = arg.as_str();
@@ -1141,9 +1158,14 @@ fn dump_demand(args: &[String], count: &[&str], skip: &[&str], valued: &[&str]) 
             s = v;
         } else if valued.contains(&a) {
             it.next();
-        } else if a == "-" || !a.starts_with('-') {
+        } else if a == "-" {
             return StdinDemand::All;
+        } else if !a.starts_with('-') {
+            files = true;
         }
+    }
+    if files {
+        return StdinDemand::Nothing;
     }
     n.and_then(|n| n.checked_add(s))
         .map_or(StdinDemand::All, StdinDemand::Bytes)
@@ -1151,6 +1173,7 @@ fn dump_demand(args: &[String], count: &[&str], skip: &[&str], valued: &[&str]) 
 
 fn head_demand(args: &[String]) -> StdinDemand {
     let mut demand = StdinDemand::Lines(10);
+    let mut files = false;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         let (lines, value) = match arg.as_str() {
@@ -1167,6 +1190,11 @@ fn head_demand(args: &[String]) -> StdinDemand {
             {
                 (true, Some(&a[1..]))
             }
+            "-" => return StdinDemand::All,
+            a if !a.starts_with('-') => {
+                files = true;
+                continue;
+            }
             _ => return StdinDemand::All,
         };
         let Some(n) = value.and_then(|v| v.parse::<usize>().ok()) else {
@@ -1178,7 +1206,35 @@ fn head_demand(args: &[String]) -> StdinDemand {
             StdinDemand::Bytes(n)
         };
     }
-    demand
+    if files { StdinDemand::Nothing } else { demand }
+}
+
+/// Demand of a reader that takes stdin only without file operands or for a
+/// `-` operand (`cat a.txt` in a coproc must not wait for its input to close).
+/// `valued` lists the separate-word options that take a value (`tail -n 1`).
+fn file_operand_demand(args: &[String], valued: &[&str]) -> StdinDemand {
+    let mut files = false;
+    let mut it = args.iter();
+    let mut options = true;
+    while let Some(arg) = it.next() {
+        let a = arg.as_str();
+        if a == "-" {
+            return StdinDemand::All;
+        } else if options && a == "--" {
+            options = false;
+        } else if options && a.starts_with('-') {
+            if valued.contains(&a) {
+                it.next();
+            }
+        } else {
+            files = true;
+        }
+    }
+    if files {
+        StdinDemand::Nothing
+    } else {
+        StdinDemand::All
+    }
 }
 
 #[cfg(test)]

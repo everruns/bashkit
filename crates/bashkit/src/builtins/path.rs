@@ -127,22 +127,29 @@ impl Builtin for Dirname {
         ) {
             return Ok(r);
         }
-        // A leading `--` ends options (`dirname -- "$path"`); it is no operand.
-        let operands = match ctx.args.first() {
-            Some(first) if first == "--" => &ctx.args[1..],
-            _ => ctx.args,
+        let (opts, operands) = match super::arg_parser::gnu_getopt(
+            "dirname",
+            ctx.args,
+            "z",
+            &[("zero", super::arg_parser::OptArg::No, 'z')],
+            true,
+            1,
+        ) {
+            Ok(v) => v,
+            Err(e) => return Ok(e),
         };
+        let terminator = if opts.is_empty() { '\n' } else { '\0' };
         if operands.is_empty() {
-            return Ok(ExecResult::err("dirname: missing operand\n".to_string(), 1));
+            return Ok(ExecResult::err(
+                "dirname: missing operand\nTry 'dirname --help' for more information.\n"
+                    .to_string(),
+                1,
+            ));
         }
 
         let mut output = String::new();
 
-        for (i, arg) in operands.iter().enumerate() {
-            if i > 0 {
-                output.push('\n');
-            }
-
+        for arg in &operands {
             let path = Path::new(arg);
             let dirname = path
                 .parent()
@@ -164,9 +171,9 @@ impl Builtin for Dirname {
                 });
 
             output.push_str(&dirname);
+            output.push(terminator);
         }
 
-        output.push('\n');
         Ok(ExecResult::ok(output))
     }
 }
@@ -205,17 +212,7 @@ impl Builtin for Realpath {
 
         let matches = match realpath_cmd().try_get_matches_from(argv) {
             Ok(m) => m,
-            Err(e) => {
-                let kind = e.kind();
-                let rendered = e.render().to_string();
-                if matches!(
-                    kind,
-                    clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion
-                ) {
-                    return Ok(ExecResult::ok(rendered));
-                }
-                return Ok(ExecResult::err(rendered, 2));
-            }
+            Err(e) => return Ok(super::coreutils_usage_error("realpath", e, 1)),
         };
 
         let quiet = matches.get_flag("quiet");
@@ -381,27 +378,7 @@ impl Builtin for Readlink {
 
         let matches = match readlink_cmd().try_get_matches_from(argv) {
             Ok(m) => m,
-            Err(e) => {
-                let kind = e.kind();
-                let rendered = e.render().to_string();
-                if matches!(
-                    kind,
-                    clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion
-                ) {
-                    return Ok(ExecResult::ok(rendered));
-                }
-                // uutils marked the FILES operand `required(true)`, so clap
-                // now rejects a bare `readlink` with its own generic message.
-                // GNU prints "readlink: missing operand" and exits 1; keep
-                // that parity rather than inheriting the upstream divergence.
-                if kind == clap::error::ErrorKind::MissingRequiredArgument {
-                    return Ok(ExecResult::err(
-                        "readlink: missing operand\n".to_string(),
-                        1,
-                    ));
-                }
-                return Ok(ExecResult::err(rendered, 2));
-            }
+            Err(e) => return Ok(super::coreutils_usage_error("readlink", e, 1)),
         };
 
         // -e/-m/-f are mutually exclusive in spirit; check most-restrictive
@@ -1120,20 +1097,16 @@ mod tests {
 
     #[tokio::test]
     async fn test_readlink_invalid_option() {
-        // The codegen-ported argument surface uses clap, which exits 2
-        // (not the GNU coreutils convention of 1) on unknown flags.
-        // The clap-vs-GNU exit-code divergence is documented in
-        // `tests/spec_cases/bash/readlink.test.sh` (### bash_diff).
+        // Unknown flag: GNU usage error, status 1 (clap's own 2 is
+        // mapped by `coreutils_usage_error`).
         // -z is a valid flag now (zero-terminate output), so the test
         // uses a string that is plainly not a flag bashkit ports.
         let fs = Arc::new(InMemoryFs::new()) as Arc<dyn FileSystem>;
         let result = run_readlink_with_fs(&["--definitely-not-a-flag", "/file"], fs).await;
-        assert_eq!(result.exit_code, 2);
+        assert_eq!(result.exit_code, 1);
         let stderr_lower = result.stderr.to_lowercase();
         assert!(
-            stderr_lower.contains("unexpected argument")
-                || stderr_lower.contains("unknown argument")
-                || stderr_lower.contains("invalid option"),
+            stderr_lower.contains("unrecognized option '--definitely-not-a-flag'"),
             "expected clap unknown-flag stderr, got {}",
             result.stderr
         );

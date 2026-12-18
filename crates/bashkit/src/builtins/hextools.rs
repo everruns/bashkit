@@ -505,17 +505,7 @@ impl Od {
 
         let matches = match od_cmd().try_get_matches_from(argv) {
             Ok(m) => m,
-            Err(e) => {
-                let kind = e.kind();
-                let rendered = e.render().to_string();
-                if matches!(
-                    kind,
-                    clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion
-                ) {
-                    return Ok(ExecResult::ok(rendered));
-                }
-                return Ok(ExecResult::err(rendered, 2));
-            }
+            Err(e) => return Ok(super::coreutils_usage_error("od", e, 1)),
         };
 
         let (opts, files) = match od_options_from_matches(&matches) {
@@ -1026,10 +1016,15 @@ async fn collect_input(
                         data.extend_from_slice(&content);
                     }
                     // Reported; the other operands are still read (#3158).
-                    Err(e) => errors.note(format!(
-                        "{name}: {file}: {}",
-                        crate::error::io_error_reason(&e)
-                    )),
+                    Err(e) => {
+                        let reason = crate::error::io_error_reason(&e);
+                        // GNU od opens a directory and fails at the read, so
+                        // it still prints the (empty) dump's offset line.
+                        if name == "od" && reason == "Is a directory" {
+                            read_any = true;
+                        }
+                        errors.note(format!("{name}: {file}: {reason}"));
+                    }
                 }
             }
         }

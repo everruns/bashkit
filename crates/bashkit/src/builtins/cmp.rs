@@ -108,7 +108,10 @@ impl Builtin for Cmp {
             let path = super::resolve_path(ctx.cwd, name);
             match ctx.fs.read_file(&path).await {
                 Ok(d) => data.push(d),
-                Err(_) => return Ok(trouble(format!("{name}: No such file or directory"))),
+                Err(e) => {
+                    let reason = crate::error::io_error_reason(&e);
+                    return Ok(trouble(format!("{name}: {reason}")));
+                }
             }
         }
         let a = data[0].get(skip..).unwrap_or_default();

@@ -281,8 +281,14 @@ impl Builtin for Sum {
         }
         let mut sysv = false;
         let mut files: Vec<&str> = Vec::new();
+        let mut operands_only = false;
         for arg in ctx.args {
+            if operands_only {
+                files.push(arg);
+                continue;
+            }
             match arg.as_str() {
+                "--" => operands_only = true,
                 "-r" => sysv = false,
                 "-s" | "--sysv" => sysv = true,
                 "-" => files.push("-"),
@@ -303,8 +309,9 @@ impl Builtin for Sum {
                 let path = super::resolve_path(ctx.cwd, file);
                 match ctx.fs.read_file(&path).await {
                     Ok(d) => d,
-                    Err(_) => {
-                        err.push_str(&format!("sum: {file}: No such file or directory\n"));
+                    Err(e) => {
+                        let reason = crate::error::io_error_reason(&e);
+                        err.push_str(&format!("sum: {file}: {reason}\n"));
                         continue;
                     }
                 }

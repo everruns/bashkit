@@ -1,0 +1,14 @@
+description = "Readers of endless devices get exactly what they ask (#3159)"
+template = "{reader} | wc -c"
+
+[axes]
+reader = [
+  "head -c {n} {dev}",
+  "head -c {n} < {dev}",
+  "cat {dev} | head -c {n}",
+  "tr '\\0' x < {dev} | head -c {n}",
+  "od -An -v -N {n} -tx1 {dev} | tr -d ' \\n'",
+  "dd if={dev} bs={n} count=1 2>/dev/null",
+]
+n = ["1", "8193", "1048577", "3000000"]
+dev = ["/dev/zero", "/dev/urandom"]

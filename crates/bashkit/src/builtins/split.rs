@@ -2,7 +2,7 @@
 
 use async_trait::async_trait;
 
-use super::{Builtin, Context, read_stream_file, resolve_path};
+use super::{Builtin, Context, resolve_path};
 use crate::error::Result;
 use crate::interpreter::ExecResult;
 
@@ -33,44 +33,65 @@ impl Builtin for Split {
         let mut numeric_suffix = false;
         let mut positional: Vec<&str> = Vec::new();
 
-        let mut i = 0;
-        while i < ctx.args.len() {
-            match ctx.args[i].as_str() {
-                "-l" => {
-                    i += 1;
-                    let n = ctx.args.get(i).and_then(|s| s.parse().ok()).unwrap_or(1000);
-                    if n == 0 {
+        use super::arg_parser::{OptArg, gnu_getopt};
+        let (opts, operands) = match gnu_getopt(
+            "split",
+            ctx.args,
+            "l:b:n:d",
+            &[
+                ("lines", OptArg::Required, 'l'),
+                ("bytes", OptArg::Required, 'b'),
+                ("number", OptArg::Required, 'n'),
+                ("numeric-suffixes", OptArg::No, 'd'),
+            ],
+            true,
+            1,
+        ) {
+            Ok(v) => v,
+            Err(e) => return Ok(e),
+        };
+        for opt in opts {
+            let value = opt.value.as_deref().unwrap_or_default();
+            match opt.key {
+                'l' => match value.parse::<usize>() {
+                    Ok(n) if n > 0 => lines_per_file = Some(n),
+                    _ => {
                         return Ok(ExecResult::err(
-                            "split: invalid number of lines: 0\n".to_string(),
+                            format!("split: invalid number of lines: '{value}'\n"),
                             1,
                         ));
                     }
-                    lines_per_file = Some(n);
-                }
-                "-b" => {
-                    i += 1;
-                    let size = ctx.args.get(i).and_then(|s| parse_size(s));
-                    if size == Some(0) {
+                },
+                'b' => match parse_size(value) {
+                    Some(n) if n > 0 => bytes_per_file = Some(n),
+                    _ => {
                         return Ok(ExecResult::err(
-                            "split: invalid number of bytes: 0\n".to_string(),
+                            format!("split: invalid number of bytes: '{value}'\n"),
                             1,
                         ));
                     }
-                    bytes_per_file = size;
-                }
-                "-n" => {
-                    i += 1;
-                    num_chunks = ctx.args.get(i).and_then(|s| s.parse().ok());
-                }
-                "-d" | "--numeric-suffixes" => numeric_suffix = true,
-                // Reject unknown options; `-` (stdin) and `--` fall through.
-                s if s.starts_with('-') && s.len() > 1 && s != "--" => {
-                    return Ok(super::invalid_option("split", s, 1));
-                }
-                _ => positional.push(&ctx.args[i]),
+                },
+                'n' => match value.parse::<usize>() {
+                    Ok(n) if n > 0 => num_chunks = Some(n),
+                    _ => {
+                        return Ok(ExecResult::err(
+                            format!("split: invalid number of chunks: '{value}'\n"),
+                            1,
+                        ));
+                    }
+                },
+                _ => numeric_suffix = true,
             }
-            i += 1;
         }
+        if let Some(extra) = operands.get(2) {
+            return Ok(ExecResult::err(
+                format!(
+                    "split: extra operand '{extra}'\nTry 'split --help' for more information.\n"
+                ),
+                1,
+            ));
+        }
+        positional.extend(operands.iter().map(String::as_str));
 
         // Default to splitting by lines
         if lines_per_file.is_none() && bytes_per_file.is_none() && num_chunks.is_none() {
@@ -86,16 +107,17 @@ impl Builtin for Split {
             ctx.stdin_bytes().unwrap_or_default().to_vec()
         } else {
             let path = resolve_path(ctx.cwd, file);
-            match read_stream_file(ctx.fs.as_ref(), &path, "split").await {
-                Ok(data) => data.into_bytes(),
-                Err(_) => {
-                    return Ok(ExecResult::err(
-                        format!(
-                            "split: cannot open '{}' for reading: No such file or directory\n",
-                            file
-                        ),
-                        1,
-                    ));
+            match ctx.fs.read_file(&path).await {
+                Ok(data) => data,
+                Err(e) => {
+                    // A directory opens; GNU fails at the read.
+                    let reason = crate::error::io_error_reason(&e);
+                    let msg = if reason == "Is a directory" {
+                        format!("split: {file}: {reason}\n")
+                    } else {
+                        format!("split: cannot open '{file}' for reading: {reason}\n")
+                    };
+                    return Ok(ExecResult::err(msg, 1));
                 }
             }
         };

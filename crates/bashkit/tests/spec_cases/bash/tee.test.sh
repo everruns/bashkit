@@ -53,11 +53,10 @@ line3
 ### end
 
 ### tee_unknown_flag_rejected
-### bash_diff: clap-backed tee returns exit 2 for parse errors; GNU tee returns 1
 # Unknown short flag is rejected with a usage error
 echo x | tee -z 2>/dev/null; echo "exit=$?"
 ### expect
-exit=2
+exit=1
 ### end
 
 ### tee_ignore_interrupts_accepted

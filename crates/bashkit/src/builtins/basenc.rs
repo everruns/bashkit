@@ -122,9 +122,20 @@ async fn run(ctx: Context<'_>, name: &str, fixed: Option<Encoding>) -> Result<Ex
     let mut wrap = 76usize;
     let mut file: Option<&str> = None;
     let mut args = ctx.args.iter();
+    let mut operands_only = false;
     while let Some(arg) = args.next() {
         let a = arg.as_str();
         match a {
+            "--" if !operands_only => operands_only = true,
+            _ if operands_only && file.is_none() => file = Some(a),
+            _ if operands_only => {
+                return Ok(ExecResult::err(
+                    format!(
+                        "{name}: extra operand '{a}'\nTry '{name} --help' for more information.\n"
+                    ),
+                    1,
+                ));
+            }
             "-d" | "--decode" => decode_mode = true,
             "-i" | "--ignore-garbage" => ignore_garbage = true,
             "-w" | "--wrap" => match args.next().and_then(|v| v.parse().ok()) {
@@ -183,11 +194,15 @@ async fn run(ctx: Context<'_>, name: &str, fixed: Option<Encoding>) -> Result<Ex
             let resolved = super::resolve_path(ctx.cwd, path);
             match ctx.fs.read_file(&resolved).await {
                 Ok(bytes) => bytes,
-                Err(_) => {
-                    return Ok(ExecResult::err(
-                        format!("{name}: {path}: No such file or directory\n"),
-                        1,
-                    ));
+                Err(e) => {
+                    // A directory opens; GNU fails at the read and names no file.
+                    let reason = crate::error::io_error_reason(&e);
+                    let msg = if reason == "Is a directory" {
+                        format!("{name}: read error: {reason}\n")
+                    } else {
+                        format!("{name}: {path}: {reason}\n")
+                    };
+                    return Ok(ExecResult::err(msg, 1));
                 }
             }
         }

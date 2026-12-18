@@ -32,10 +32,15 @@ impl Builtin for Expr {
             return Ok(ExecResult::err("expr: missing operand\n".to_string(), 2));
         }
 
-        let args: Vec<&str> = ctx.args.iter().map(|s| s.as_str()).collect();
+        // GNU skips one leading `--` (`expr -- -5 + 1`).
+        let operands = match ctx.args.first() {
+            Some(first) if first == "--" => &ctx.args[1..],
+            _ => ctx.args,
+        };
+        let args: Vec<&str> = operands.iter().map(|s| s.as_str()).collect();
         match evaluate(&args) {
             Ok(val) => {
-                let exit_code = if val == "0" || val.is_empty() { 1 } else { 0 };
+                let exit_code = if is_null(&val) { 1 } else { 0 };
                 Ok(ExecResult::with_code(format!("{}\n", val), exit_code))
             }
             Err(msg) => Ok(ExecResult::err(format!("expr: {}\n", msg), 2)),
@@ -43,222 +48,263 @@ impl Builtin for Expr {
     }
 }
 
+/// Evaluate an expression with GNU expr's grammar, lowest precedence first:
+/// `|`, `&`, comparisons, `+ -`, `* / %`, `:`, then primaries (keywords,
+/// `( EXPR )`, `+ TOKEN`, plain strings). Every argument must be used:
+/// leftovers are "syntax error: unexpected argument".
 fn evaluate(args: &[&str]) -> std::result::Result<String, String> {
     if args.is_empty() {
         return Err("missing operand".to_string());
     }
-
-    // Handle keyword operations first
-    if args.len() >= 2 && args[0] == "length" {
-        // TM-UNI-015: Use char count, not byte count
-        return Ok(args[1].chars().count().to_string());
+    let mut p = ExprParser { args, pos: 0 };
+    let value = p.or()?;
+    if let Some(extra) = args.get(p.pos) {
+        return Err(format!("syntax error: unexpected argument '{extra}'"));
     }
-
-    if args.len() >= 4 && args[0] == "substr" {
-        let s = args[1];
-        let pos: usize = args[2]
-            .parse()
-            .map_err(|_| "non-integer argument".to_string())?;
-        let len: usize = args[3]
-            .parse()
-            .map_err(|_| "non-integer argument".to_string())?;
-        let char_count = s.chars().count();
-        if pos == 0 || pos > char_count {
-            return Ok(String::new());
-        }
-        // TM-UNI-015: Use char-based slicing, not byte-based
-        let result: String = s.chars().skip(pos - 1).take(len).collect();
-        return Ok(result);
-    }
-
-    if args.len() >= 3 && args[0] == "index" {
-        let s = args[1];
-        let chars = args[2];
-        for (i, c) in s.chars().enumerate() {
-            if chars.contains(c) {
-                return Ok((i + 1).to_string());
-            }
-        }
-        return Ok("0".to_string());
-    }
-
-    if args.len() >= 3 && args[0] == "match" {
-        return match_pattern(args[1], args[2]);
-    }
-
-    // Single value
-    if args.len() == 1 {
-        return Ok(args[0].to_string());
-    }
-
-    // Binary operations: ARG1 OP ARG2
-    if args.len() == 3 {
-        let left = args[0];
-        let op = args[1];
-        let right = args[2];
-
-        // Pattern match: STRING : REGEX
-        if op == ":" {
-            return match_pattern(left, right);
-        }
-
-        // Try arithmetic
-        let left_num = left.parse::<i64>();
-        let right_num = right.parse::<i64>();
-
-        match op {
-            "+" | "-" | "*" | "/" | "%" => {
-                let a = left_num.map_err(|_| "non-integer argument".to_string())?;
-                let b = right_num.map_err(|_| "non-integer argument".to_string())?;
-                let result = match op {
-                    "+" => a.checked_add(b).ok_or("integer overflow")?,
-                    "-" => a.checked_sub(b).ok_or("integer overflow")?,
-                    "*" => a.checked_mul(b).ok_or("integer overflow")?,
-                    "/" => {
-                        if b == 0 {
-                            return Err("division by zero".to_string());
-                        }
-                        // checked_div guards i64::MIN / -1 (overflow panic).
-                        a.checked_div(b).ok_or("integer overflow")?
-                    }
-                    "%" => {
-                        if b == 0 {
-                            return Err("division by zero".to_string());
-                        }
-                        a.checked_rem(b).ok_or("integer overflow")?
-                    }
-                    _ => unreachable!(),
-                };
-                return Ok(result.to_string());
-            }
-            "=" => {
-                return Ok(if left == right { "1" } else { "0" }.to_string());
-            }
-            "!=" => {
-                return Ok(if left != right { "1" } else { "0" }.to_string());
-            }
-            "<" | ">" | "<=" | ">=" => {
-                // Compare as integers if both are numbers, otherwise as strings
-                let result = if let (Ok(a), Ok(b)) = (left_num, right_num) {
-                    match op {
-                        "<" => a < b,
-                        ">" => a > b,
-                        "<=" => a <= b,
-                        ">=" => a >= b,
-                        _ => unreachable!(),
-                    }
-                } else {
-                    match op {
-                        "<" => left < right,
-                        ">" => left > right,
-                        "<=" => left <= right,
-                        ">=" => left >= right,
-                        _ => unreachable!(),
-                    }
-                };
-                return Ok(if result { "1" } else { "0" }.to_string());
-            }
-            "|" => {
-                // OR: return left if non-zero/non-empty, else right
-                if !left.is_empty() && left != "0" {
-                    return Ok(left.to_string());
-                }
-                return Ok(right.to_string());
-            }
-            "&" => {
-                // AND: return left if both are non-zero/non-empty, else 0
-                let l_true = !left.is_empty() && left != "0";
-                let r_true = !right.is_empty() && right != "0";
-                if l_true && r_true {
-                    return Ok(left.to_string());
-                }
-                return Ok("0".to_string());
-            }
-            _ => {}
-        }
-    }
-
-    // Fallback: return first arg
-    Ok(args[0].to_string())
+    Ok(value)
 }
 
-/// Match a string against a pattern (anchored at start, like expr : behavior)
+/// GNU's null(): empty, or an optionally negative run of zeros.
+fn is_null(v: &str) -> bool {
+    let digits = v.strip_prefix('-').unwrap_or(v);
+    v.is_empty() || (!digits.is_empty() && digits.bytes().all(|b| b == b'0'))
+}
+
+/// An integer as GNU expr reads one: optional `-`, then digits only.
+fn as_int(v: &str) -> Option<i64> {
+    let digits = v.strip_prefix('-').unwrap_or(v);
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    v.parse().ok()
+}
+
+fn int_arg(v: &str) -> std::result::Result<i64, String> {
+    // A too-large integer still "looks like" one; GNU uses bignums.
+    let digits = v.strip_prefix('-').unwrap_or(v);
+    if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+        return v.parse().map_err(|_| "integer overflow".to_string());
+    }
+    Err("non-integer argument".to_string())
+}
+
+struct ExprParser<'a> {
+    args: &'a [&'a str],
+    pos: usize,
+}
+
+impl ExprParser<'_> {
+    fn peek_is(&self, ops: &[&str]) -> Option<&'static str> {
+        const ALL: [&str; 14] = [
+            "|", "&", "=", "==", "!=", "<", "<=", ">", ">=", "+", "-", "*", "/", "%",
+        ];
+        let tok = *self.args.get(self.pos)?;
+        if tok == ":" && ops.contains(&":") {
+            return Some(":");
+        }
+        ALL.into_iter().find(|op| *op == tok && ops.contains(op))
+    }
+
+    fn or(&mut self) -> std::result::Result<String, String> {
+        let mut left = self.and()?;
+        while self.peek_is(&["|"]).is_some() {
+            self.pos += 1;
+            let right = self.and()?;
+            left = if !is_null(&left) {
+                left
+            } else if !is_null(&right) {
+                right
+            } else {
+                "0".to_string()
+            };
+        }
+        Ok(left)
+    }
+
+    fn and(&mut self) -> std::result::Result<String, String> {
+        let mut left = self.compare()?;
+        while self.peek_is(&["&"]).is_some() {
+            self.pos += 1;
+            let right = self.compare()?;
+            if is_null(&left) || is_null(&right) {
+                left = "0".to_string();
+            }
+        }
+        Ok(left)
+    }
+
+    fn compare(&mut self) -> std::result::Result<String, String> {
+        let mut left = self.additive()?;
+        while let Some(op) = self.peek_is(&["=", "==", "!=", "<", "<=", ">", ">="]) {
+            self.pos += 1;
+            let right = self.additive()?;
+            let ord = match (as_int(&left), as_int(&right)) {
+                (Some(a), Some(b)) => a.cmp(&b),
+                _ => left.as_str().cmp(right.as_str()),
+            };
+            let result = match op {
+                "=" | "==" => ord.is_eq(),
+                "!=" => ord.is_ne(),
+                "<" => ord.is_lt(),
+                "<=" => ord.is_le(),
+                ">" => ord.is_gt(),
+                _ => ord.is_ge(),
+            };
+            left = if result { "1" } else { "0" }.to_string();
+        }
+        Ok(left)
+    }
+
+    fn additive(&mut self) -> std::result::Result<String, String> {
+        let mut left = self.multiplicative()?;
+        while let Some(op) = self.peek_is(&["+", "-"]) {
+            self.pos += 1;
+            let right = self.multiplicative()?;
+            let (a, b) = (int_arg(&left)?, int_arg(&right)?);
+            let v = if op == "+" {
+                a.checked_add(b)
+            } else {
+                a.checked_sub(b)
+            };
+            left = v.ok_or("integer overflow")?.to_string();
+        }
+        Ok(left)
+    }
+
+    fn multiplicative(&mut self) -> std::result::Result<String, String> {
+        let mut left = self.matching()?;
+        while let Some(op) = self.peek_is(&["*", "/", "%"]) {
+            self.pos += 1;
+            let right = self.matching()?;
+            let (a, b) = (int_arg(&left)?, int_arg(&right)?);
+            if op != "*" && b == 0 {
+                return Err("division by zero".to_string());
+            }
+            // checked_* guard i64::MIN / -1 (overflow panic).
+            let v = match op {
+                "*" => a.checked_mul(b),
+                "/" => a.checked_div(b),
+                _ => a.checked_rem(b),
+            };
+            left = v.ok_or("integer overflow")?.to_string();
+        }
+        Ok(left)
+    }
+
+    fn matching(&mut self) -> std::result::Result<String, String> {
+        let mut left = self.primary()?;
+        while self.peek_is(&[":"]).is_some() {
+            self.pos += 1;
+            let right = self.primary()?;
+            left = match_pattern(&left, &right)?;
+        }
+        Ok(left)
+    }
+
+    /// The next argument as a plain string (keyword operands).
+    fn operand(&mut self, after: &str) -> std::result::Result<String, String> {
+        match self.args.get(self.pos) {
+            Some(v) => {
+                self.pos += 1;
+                Ok((*v).to_string())
+            }
+            None => Err(format!("syntax error: missing argument after '{after}'")),
+        }
+    }
+
+    fn primary(&mut self) -> std::result::Result<String, String> {
+        let Some(&tok) = self.args.get(self.pos) else {
+            let last = self.pos.checked_sub(1).and_then(|i| self.args.get(i));
+            return Err(match last {
+                Some(last) => format!("syntax error: missing argument after '{last}'"),
+                None => "syntax error".to_string(),
+            });
+        };
+        self.pos += 1;
+        match tok {
+            "(" => {
+                let v = self.or()?;
+                if self.args.get(self.pos) != Some(&")") {
+                    let last = self.args[self.pos - 1];
+                    return Err(match self.args.get(self.pos) {
+                        Some(got) => format!("syntax error: expecting ')' instead of '{got}'"),
+                        None => format!("syntax error: expecting ')' after '{last}'"),
+                    });
+                }
+                self.pos += 1;
+                Ok(v)
+            }
+            ")" => Err("syntax error: unexpected ')'".to_string()),
+            // `+ TOKEN` quotes a keyword or operator.
+            "+" => self.operand("+"),
+            "length" => {
+                // TM-UNI-015: char count, not byte count.
+                Ok(self.operand(tok)?.chars().count().to_string())
+            }
+            "match" => {
+                let s = self.operand(tok)?;
+                let re = self.operand(tok)?;
+                match_pattern(&s, &re)
+            }
+            "index" => {
+                let s = self.operand(tok)?;
+                let chars = self.operand(tok)?;
+                let at = s.chars().position(|c| chars.contains(c));
+                Ok(at.map_or(0, |i| i + 1).to_string())
+            }
+            "substr" => {
+                let s = self.operand(tok)?;
+                let pos = self.operand(tok)?;
+                let len = self.operand(tok)?;
+                // GNU: a position or length that is not a positive integer
+                // gives the empty string.
+                let (Some(pos), Some(len)) = (as_int(&pos), as_int(&len)) else {
+                    return Ok(String::new());
+                };
+                let count = s.chars().count() as i64;
+                if pos < 1 || pos > count || len < 1 {
+                    return Ok(String::new());
+                }
+                // TM-UNI-015: char-based slicing, not byte-based.
+                Ok(s.chars()
+                    .skip((pos - 1) as usize)
+                    .take(len as usize)
+                    .collect())
+            }
+            _ => Ok(tok.to_string()),
+        }
+    }
+}
+
+/// `STRING : REGEX`: a BRE anchored at the start of STRING. With a `\(...\)`
+/// group the result is the first group's text (empty without a match),
+/// otherwise the number of characters matched.
 fn match_pattern(s: &str, pattern: &str) -> std::result::Result<String, String> {
-    // Simple pattern matching - expr patterns are anchored at start
-    // For now, support basic patterns: . (any char), .* (any), literal
-    // Check if pattern has capturing group \(...\)
-    let has_group = pattern.contains("\\(") && pattern.contains("\\)");
-
-    if has_group {
-        // Extract the group pattern
-        // For simplicity, handle common case: prefix\(.*\)suffix
-        if let Some(start) = pattern.find("\\(")
-            && let Some(end) = pattern.find("\\)")
-        {
-            let before = &pattern[..start];
-            let inner = &pattern[start + 2..end];
-            let _after = &pattern[end + 2..];
-
-            // Simple: if before matches start, capture inner
-            if let Some(rest) = s.strip_prefix(before) {
-                let matched = simple_match(rest, inner);
-                return Ok(matched);
-            }
-        }
-        Ok(String::new())
+    use super::grep_pattern::{Dialect, translate};
+    use super::search_common::{FANCY_BACKTRACK_LIMIT, REGEX_DFA_SIZE_LIMIT, REGEX_SIZE_LIMIT};
+    let t = translate(pattern, Dialect::Basic, false, false, 0)?;
+    let t = if t.backrefs {
+        translate(pattern, Dialect::Basic, false, true, 0)?
     } else {
-        // No group: return number of matched characters
-        let count = count_match(s, pattern);
-        Ok(count.to_string())
+        t
+    };
+    // THREAT[TM-DOS-023]: shared size and backtrack limits.
+    let re = fancy_regex::RegexBuilder::new(&format!("^(?s:{})", t.rust))
+        .delegate_size_limit(REGEX_SIZE_LIMIT)
+        .delegate_dfa_size_limit(REGEX_DFA_SIZE_LIMIT)
+        .backtrack_limit(FANCY_BACKTRACK_LIMIT)
+        .build()
+        .map_err(|e| e.to_string())?;
+    let caps = re.captures(s).map_err(|e| e.to_string())?;
+    if t.groups > 0 {
+        return Ok(caps
+            .and_then(|c| c.get(1))
+            .map_or(String::new(), |m| m.as_str().to_string()));
     }
-}
-
-/// Count how many characters from start of s match the pattern
-fn count_match(s: &str, pattern: &str) -> usize {
-    // Build a simple matcher
-    let mut si = 0;
-    let mut pi = 0;
-    let s_chars: Vec<char> = s.chars().collect();
-    let p_chars: Vec<char> = pattern.chars().collect();
-
-    while pi < p_chars.len() && si < s_chars.len() {
-        if pi + 1 < p_chars.len() && p_chars[pi + 1] == '*' {
-            // X* - match zero or more of X
-            let match_char = p_chars[pi];
-            pi += 2;
-            // Greedy: match as many as possible
-            while si < s_chars.len() && char_matches(s_chars[si], match_char) {
-                si += 1;
-            }
-        } else if p_chars[pi] == '.' {
-            // . matches any character
-            si += 1;
-            pi += 1;
-        } else if s_chars[si] == p_chars[pi] {
-            si += 1;
-            pi += 1;
-        } else {
-            break;
-        }
-    }
-
-    // Check if we consumed the entire pattern
-    // Handle trailing X* patterns (they can match zero)
-    while pi + 1 < p_chars.len() && p_chars[pi + 1] == '*' {
-        pi += 2;
-    }
-
-    if pi >= p_chars.len() { si } else { 0 }
-}
-
-/// Simple match returning the matched portion
-fn simple_match(s: &str, pattern: &str) -> String {
-    let count = count_match(s, pattern);
-    s.chars().take(count).collect()
-}
-
-fn char_matches(c: char, pattern: char) -> bool {
-    pattern == '.' || c == pattern
+    Ok(caps
+        .and_then(|c| c.get(0))
+        .map_or(0, |m| m.as_str().chars().count())
+        .to_string())
 }
 
 #[cfg(test)]

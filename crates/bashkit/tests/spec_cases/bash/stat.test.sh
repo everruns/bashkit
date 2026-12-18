@@ -54,19 +54,17 @@ stat -c '%n %F' /tmp/stat_combo.txt
 ### end
 
 ### stat_unknown_flag_rejected
-### bash_diff: clap-backed stat returns exit 2 for parse errors; GNU stat returns 1
 # Unknown long flag rejected with usage error
 stat --no-such-flag /tmp/stat_combo.txt 2>/dev/null; echo "exit=$?"
 ### expect
-exit=2
+exit=1
 ### end
 
 ### stat_missing_format_value
-### bash_diff: clap-backed stat returns exit 2 when -c lacks a value; GNU stat returns 1
 # -c without a value is a parse error
 stat -c 2>/dev/null; echo "exit=$?"
 ### expect
-exit=2
+exit=1
 ### end
 
 ### stat_filesystem_unsupported
