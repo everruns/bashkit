@@ -319,16 +319,11 @@ impl Interpreter {
         create: bool,
     ) -> Result<(crate::StreamData, InputStorage)> {
         let budget = &self.execution_budget;
-        // Reading `<(cmd)` drains its pipe: take the captured bytes with
-        // their lease rather than copy them (#3164).
-        if let Some(bytes) = self.proc_subs.take_input(path) {
-            budget.consume_input(bytes.len())?;
-            // A capture always carries its lease; adopt() leases one that
-            // does not, so moved bytes are never unaccounted.
-            let (bytes, lease) = bytes.into_parts();
-            let bytes = crate::limits::BudgetedBytes::adopt(bytes, lease, budget)?;
-            let (stream, [raw, text]) = crate::StreamData::from_budgeted_bytes(bytes, budget)?;
-            return Ok((stream, [raw, None, text]));
+        // `<(cmd)`: share the substitution's buffer, which holds its own
+        // lease, rather than copy it (#3164).
+        if let Some(stream) = self.proc_subs.input_stream(path) {
+            budget.consume_input(stream.len())?;
+            return Ok((stream, [None, None, None]));
         }
         // Open substitution links describe a pipe, not a VFS symlink target.
         // Its owner supplies the buffered size before read_file copies it.
@@ -1980,36 +1975,39 @@ mod input_admission_tests {
 
     #[tokio::test]
     async fn input_admission_tiny_buffered_pipe() {
-        for (cap, succeeds) in [(1, false), (2, true)] {
-            let mut bash = crate::Bash::builder()
-                .limits(crate::ExecutionLimits::new().max_live_intermediate_bytes(cap))
-                .build();
-            bash.interpreter.begin_execution_budget();
-            bash.interpreter
-                .proc_subs
-                .open(63, crate::fs::ProcSubData::test_input(b"ab"));
-            let path = Path::new("/dev/fd/63");
-            assert_eq!(bash.interpreter.fs.stat(path).await.unwrap().size, 0);
-            let result = bash.interpreter.read_input_stream(path, false).await;
-            if succeeds {
-                let (stream, storage) = result.unwrap();
-                assert_eq!(stream.as_bytes(), b"ab");
-                assert_eq!(bash.interpreter.execution_budget.live_bytes_for_test(), 2);
-                drop((stream, storage));
-                // Reading a pipe drains it (#3164): the bytes moved, not copied.
-                let (again, storage) = bash
-                    .interpreter
-                    .read_input_stream(path, false)
-                    .await
-                    .unwrap();
-                assert!(again.is_empty());
-                drop((again, storage));
-            } else {
-                assert!(matches!(result, Err(crate::Error::ResourceLimit(_))));
-            }
-            assert!(bash.interpreter.proc_subs.is_open(63));
-            assert_eq!(bash.interpreter.execution_budget.live_bytes_for_test(), 0);
-        }
+        // `<(cmd)`'s capture holds its own lease; the redirect shares the
+        // buffer instead of copying it, so even a 1-byte budget admits it
+        // and nothing more is leased (#3164).
+        let mut bash = crate::Bash::builder()
+            .limits(crate::ExecutionLimits::new().max_live_intermediate_bytes(1))
+            .build();
+        bash.interpreter.begin_execution_budget();
+        bash.interpreter
+            .proc_subs
+            .open(63, crate::fs::ProcSubData::test_input(b"ab"));
+        let path = Path::new("/dev/fd/63");
+        assert_eq!(bash.interpreter.fs.stat(path).await.unwrap().size, 0);
+        let (stream, storage) = bash
+            .interpreter
+            .read_input_stream(path, false)
+            .await
+            .unwrap();
+        assert_eq!(stream.as_bytes(), b"ab");
+        assert_eq!(bash.interpreter.execution_budget.live_bytes_for_test(), 0);
+        let shared = bash.interpreter.proc_subs.input_stream(path).unwrap();
+        assert!(
+            stream.is_view_of(&shared),
+            "the redirect copied the capture"
+        );
+        drop((stream, storage));
+        // A second reader sees the same bytes (the fd stays open).
+        let (again, _) = bash
+            .interpreter
+            .read_input_stream(path, false)
+            .await
+            .unwrap();
+        assert_eq!(again.as_bytes(), b"ab");
+        assert!(bash.interpreter.proc_subs.is_open(63));
     }
 
     #[tokio::test]

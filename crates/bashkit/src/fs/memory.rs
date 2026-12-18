@@ -2246,7 +2246,7 @@ mod tests {
         // 8,000 writes took ~2 s when each one walked every entry; with
         // running totals they take milliseconds. Generous bound for CI.
         let fs = InMemoryFs::new();
-        let start = std::time::Instant::now();
+        let start = crate::time_compat::Instant::now();
         for n in 0..8_000 {
             fs.write_file(Path::new(&format!("/tmp/f{n}")), b"x")
                 .await

@@ -35,8 +35,10 @@ pub(crate) type ProcSubBuffer = Arc<Mutex<Vec<u8>>>;
 /// One open process substitution.
 #[derive(Clone)]
 pub(crate) enum ProcSubData {
-    /// `<(cmd)`: the list's output, read by the command.
-    Input(Arc<crate::limits::BudgetedBytes>),
+    /// `<(cmd)`: the list's output, read by the command. A stream (shared
+    /// buffer, holding its own lease) so an input redirect shares it instead
+    /// of copying it (#3164).
+    Input(Arc<crate::StreamData>),
     /// `>(cmd)`: what the command writes, fed to the list afterwards.
     Output(ProcSubBuffer),
 }
@@ -44,9 +46,7 @@ pub(crate) enum ProcSubData {
 #[cfg(test)]
 impl ProcSubData {
     pub(crate) fn test_input(data: &[u8]) -> Self {
-        let mut bytes = crate::limits::BudgetedBytes::new(None).unwrap();
-        bytes.try_extend_from_slice(data).unwrap();
-        Self::Input(Arc::new(bytes))
+        Self::Input(Arc::new(crate::StreamData::from(data)))
     }
 }
 
@@ -139,23 +139,14 @@ impl ProcSubFs {
         }
     }
 
-    /// Drain `<(cmd)`'s output for an input redirect, as reading a pipe
-    /// does: the bytes and their lease move to the reader instead of being
-    /// copied, so the input is charged once (#3164). `None` when the path is
-    /// no input substitution or a forked job still shares its bytes (then
-    /// the caller copies through `read_file`).
-    pub(crate) fn take_input(&self, path: &Path) -> Option<crate::limits::BudgetedBytes> {
-        let fd = proc_sub_fd(path)?;
-        let mut table = self.table();
-        let (_, data) = table.iter_mut().rev().find(|(n, _)| *n == fd)?;
-        let ProcSubData::Input(bytes) = data else {
-            return None;
-        };
-        if Arc::strong_count(bytes) != 1 {
-            return None;
+    /// `<(cmd)`'s output for an input redirect: a clone sharing the
+    /// buffer (O(1), no copy). The substitution keeps the lease and outlives
+    /// the redirect, which ends with the command that opened both (#3164).
+    pub(crate) fn input_stream(&self, path: &Path) -> Option<crate::StreamData> {
+        match self.slot(path) {
+            Slot::Open(_, ProcSubData::Input(data)) => Some((*data).clone()),
+            _ => None,
         }
-        let drained = Arc::new(crate::limits::BudgetedBytes::empty());
-        Arc::try_unwrap(std::mem::replace(bytes, drained)).ok()
     }
 
     pub(crate) fn open(&self, fd: i32, data: ProcSubData) {
@@ -271,7 +262,7 @@ impl FileSystem for ProcSubFs {
             Slot::Vfs => self.inner.read_file_bounded(path, charge).await,
             Slot::Open(_, ProcSubData::Input(data)) => {
                 super::charge_read(charge, data.len())?;
-                Ok(data.to_vec())
+                Ok(data.as_bytes().to_vec())
             }
             // Reading the write end of `>(cmd)` sees no data.
             Slot::Open(_, ProcSubData::Output(_)) => Ok(Vec::new()),

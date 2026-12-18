@@ -244,7 +244,7 @@ async fn superseded_numbered_input_fd_is_replaced() {
 async fn numbered_input_redirects_hold_live_bytes_budget() {
     let payload = vec![b'x'; 32];
     let mut bash = Bash::builder()
-        .limits(ExecutionLimits::new().max_live_intermediate_bytes(100))
+        .limits(ExecutionLimits::new().max_live_intermediate_bytes(63))
         .build();
     bash.fs()
         .write_file(Path::new("/big"), &payload)
@@ -284,8 +284,9 @@ async fn original_shape_1024_dev_zero_trips_fast() {
 }
 
 #[tokio::test]
-/// Both backing buffers count: a 32B ASCII payload retains 64B, so a cap of
-/// 63 trips on a single redirect while 64 succeeds.
+/// Aggregate input counts the bytes and their text view (64B for a 32B ASCII
+/// payload); live memory holds valid UTF-8 once (32B), since the text view
+/// borrows the bytes (#3164).
 async fn both_backing_buffers_admitted() {
     for (cap, ok) in [(71_u64, false), (72, true)] {
         let mut bash = Bash::builder()
@@ -298,7 +299,7 @@ async fn both_backing_buffers_admitted() {
         let result = bash.exec(": 3</big").await;
         assert_eq!(result.is_ok(), ok, "aggregate cap {cap}");
     }
-    for (cap, ok) in [(63_u64, false), (64, true)] {
+    for (cap, ok) in [(31_u64, false), (32, true)] {
         let mut bash = Bash::builder()
             .limits(ExecutionLimits::new().max_live_intermediate_bytes(cap))
             .build();
@@ -475,10 +476,12 @@ async fn large_numbered_heredoc_stays_bounded() {
 
 #[tokio::test]
 /// Stdin-clone live overlap: `cat 3</a <&3 4</b` simultaneously owns three
-/// 64B buffers (fd-3 entry, stdin clone, fd-4 entry), so a 192B live cap
-/// succeeds while 191B trips `LiveBytes` on the third admission.
+/// 32B buffers (fd-3 entry, stdin clone, fd-4 entry; ASCII is held once), so
+/// 95B trips `LiveBytes` on the third admission. 120B (three buffers plus the
+/// command's small working leases, 115B measured) succeeds: no buffer is
+/// held twice (#3164).
 async fn stdin_clone_live_overlap() {
-    for (cap, ok) in [(192_u64, true), (191, false)] {
+    for (cap, ok) in [(120_u64, true), (95, false)] {
         let mut bash = Bash::builder()
             .limits(ExecutionLimits::new().max_live_intermediate_bytes(cap))
             .build();
@@ -514,7 +517,7 @@ async fn stdin_clone_live_overlap() {
 /// for commands within the remaining budget.
 async fn stdin_clone_trip_recovers() {
     let mut bash = Bash::builder()
-        .limits(ExecutionLimits::new().max_live_intermediate_bytes(191_u64))
+        .limits(ExecutionLimits::new().max_live_intermediate_bytes(95_u64))
         .build();
     bash.fs()
         .write_file(Path::new("/a"), &[b'A'; 32])

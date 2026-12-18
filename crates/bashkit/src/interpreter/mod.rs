@@ -13267,9 +13267,14 @@ impl Interpreter {
             }
             // Allocated after the list ran: in bash the child closes its own
             // end, so a substitution nested inside sees the number free.
+            // One leased stream (valid UTF-8 stored once) that input
+            // redirects share instead of copying (#3164).
+            let (stream, storage) =
+                crate::StreamData::from_budgeted_bytes(stdout, &self.execution_budget)?;
+            let stream = stream.with_storage(storage);
             let fd = self.allocate_proc_sub_fd()?;
             self.proc_subs
-                .open(fd, crate::fs::ProcSubData::Input(Arc::new(stdout)));
+                .open(fd, crate::fs::ProcSubData::Input(Arc::new(stream)));
             Ok(format!("/dev/fd/{fd}"))
         } else {
             let fd = self.allocate_proc_sub_fd()?;

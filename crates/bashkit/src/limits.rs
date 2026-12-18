@@ -1300,14 +1300,6 @@ impl<T> BudgetedVec<T> {
         })
     }
 
-    /// An empty buffer holding no lease (nothing to admit).
-    pub(crate) fn empty() -> Self {
-        Self {
-            inner: Vec::new(),
-            lease: None,
-        }
-    }
-
     pub(crate) fn new(budget: Option<&ExecutionBudget>) -> Result<Self, LimitExceeded> {
         Ok(Self {
             inner: Vec::new(),

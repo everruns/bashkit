@@ -140,7 +140,12 @@ impl StreamData {
         budget.consume_work(1 + bytes.len().div_ceil(1024) as u64)?;
         let bytes = match String::from_utf8(bytes) {
             // Valid text is its own view: nothing more to decode or lease.
-            Ok(text) => return Ok((Self::from_buffer(Buffer::Utf8(text)), None)),
+            // Aggregate input still counts the text view, as it always has:
+            // that ceiling meters work done, the live one memory held.
+            Ok(text) => {
+                budget.consume_input(text.len())?;
+                return Ok((Self::from_buffer(Buffer::Utf8(text)), None));
+            }
             Err(invalid) => invalid.into_bytes(),
         };
         let mut text = crate::limits::BudgetedString::new(Some(budget))?;
@@ -315,6 +320,13 @@ impl StreamData {
             self.truncated = truncated;
             drop(storage);
         }
+    }
+
+    /// Keep `storage` (the leases for this stream's buffers) with the stream,
+    /// released when it drops. Clones do not carry it.
+    pub(crate) fn with_storage(mut self, storage: StreamStorage) -> Self {
+        self.storage = Some(Box::new(storage));
+        self
     }
 
     pub(crate) fn admit_storage(

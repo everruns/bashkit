@@ -57,8 +57,9 @@ async fn fmt_repeated_prefix_and_multiple_files_share_output_budget() {
             Err(Error::ResourceLimit(LimitExceeded::ExecutionBudget(_)))
         ));
     }
+    // One file's input and output fit; three files' output do not.
     let mut bash = Bash::builder()
-        .limits(ExecutionLimits::new().max_live_intermediate_bytes(8192))
+        .limits(ExecutionLimits::new().max_live_intermediate_bytes(5120))
         .build();
     let input = format!("{}a\n", " ".repeat(2048));
     bash.fs()

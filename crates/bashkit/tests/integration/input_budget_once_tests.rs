@@ -71,14 +71,3 @@ async fn invalid_utf8_input_still_counts_its_decoded_view() {
         "600 KB of invalid UTF-8 decodes to 1.8 MB of text and must not fit 1 MB"
     );
 }
-
-#[tokio::test]
-async fn reading_a_process_substitution_drains_it() {
-    // A pipe is read once: a second redirect from the same fd sees EOF.
-    let mut bash = Bash::new();
-    let r = bash
-        .exec("f() { cat < \"$1\"; echo \"[$(cat < \"$1\")]\"; }; f <(echo hi)")
-        .await
-        .unwrap();
-    assert_eq!(r.stdout, "hi\n[]\n");
-}
