@@ -143,6 +143,7 @@ Recorded as TM-ESC-032 in [Threat Model](../security/threat-model.md).
 | Language | Call | Returns |
 |---|---|---|
 | Rust | `bash.analyze(script)` / `analysis::analyze(script)` / `analysis::analyze_with_limits(script, depth, fuel)` | `Result<ScriptAnalysis>` |
+| Rust (in a builtin) | `ctx.analyze(script)` on `BuiltinContext` | `Result<ScriptAnalysis>` |
 | Node | `bash.analyze(script)` | `ScriptAnalysis` (throws on parse error) |
 | Python | `bash.analyze(script)` | `ScriptAnalysis` (raises `BashError` on parse error) |
 
@@ -152,6 +153,22 @@ the instance. The free functions are pure. `Bash::analyze` additionally
 *reads* the instance's shell state (functions, aliases, traps, prompt
 variables, registered builtins) to flag code an earlier call left behind;
 it has no VFS or network access.
+
+`BuiltinContext::analyze` is the same analysis from inside a running
+builtin, against the live shell: that shell's parser limits and input cap,
+and the functions, aliases, traps and prompt variables in effect at that
+moment (including ones the running script just defined). Its result equals
+`Bash::analyze` on the same shell state, so a builtin that plans a script and
+a host gate that checks it agree. Both call one hidden-code check
+(`SessionCode::hides_code` in the interpreter), so they cannot drift. Each
+call charges `1 + len/1024` work units to the request budget (TM-DOS-096).
+With no live shell (a context built outside dispatch) it errors rather than
+falling back to a stateless analysis that would miss session code.
+
+Decision (2026-12): only host code could call `analyze()`, so a `tools plan`
+builtin had to analyze in a fresh shell and could disagree with the host gate
+on the live one. A prompt variable that is a nameref (`declare -n PS4=x`) is
+treated as hidden code in both paths, instead of following the reference.
 
 ### `ScriptAnalysis`
 
@@ -261,6 +278,10 @@ allowlist is the boundary.
   function rebinding), reserved-control-byte and malformed literal-boundary
   analysis rejection, and the
   `before_tool` backstop pairing.
+- `crates/bashkit/tests/integration/builtin_analyze_tests.rs`,
+  `BuiltinContext::analyze`: parity with `Bash::analyze` across session
+  state, state created by the running script, limits, budget charge, and
+  isolation between instances.
 - `crates/bashkit/tests/proptest_security.rs`, invariants: never panics,
   command-name characters come from the source in order, respects the node
   budget, every dispatched command is reported for a transparent script, and

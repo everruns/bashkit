@@ -412,6 +412,10 @@ pub(crate) struct ShellRef<'a> {
     pub(crate) host_builtins: Option<&'a crate::builtins::BuiltinRegistry>,
     /// Defined shell functions (read-only, accessed via `has_function`).
     pub(crate) functions: &'a HashMap<String, FunctionDef>,
+    /// Indexed and associative arrays (read-only; prompt variables for
+    /// [`SessionCode`]).
+    pub(crate) arrays: &'a HashMap<String, HashMap<usize, String>>,
+    pub(crate) assoc_arrays: &'a HashMap<String, HashMap<String, String>>,
     /// Call stack frames (read-only, accessed via `call_stack_depth`/`call_stack_frame_name`).
     call_stack: &'a [CallFrame],
     /// Command history (read-only, accessed via `history_entries`).
@@ -612,10 +616,109 @@ fn merged_builtin_names(
     names
 }
 
+/// Read-only view of the shell state that can run code a script's text
+/// does not contain (THREAT[TM-ESC-032]). One definition serves both
+/// [`crate::Bash::analyze`] (host, between calls) and
+/// [`crate::BuiltinContext::analyze`] (a builtin, inside the live shell), so
+/// the two agree on what makes a script opaque.
+pub(crate) struct SessionCode<'a> {
+    pub(crate) traps: &'a HashMap<String, String>,
+    pub(crate) aliases: &'a HashMap<String, String>,
+    pub(crate) functions: &'a HashMap<String, FunctionDef>,
+    pub(crate) builtins: &'a HashMap<String, Arc<dyn Builtin>>,
+    pub(crate) host_builtins: Option<&'a crate::builtins::BuiltinRegistry>,
+    pub(crate) variables: &'a HashMap<String, String>,
+    pub(crate) namerefs: &'a HashMap<String, String>,
+    pub(crate) arrays: &'a HashMap<String, HashMap<usize, String>>,
+    pub(crate) assoc_arrays: &'a HashMap<String, HashMap<String, String>>,
+    pub(crate) env: &'a HashMap<String, String>,
+}
+
+impl SessionCode<'_> {
+    /// True when a script invoking `names` (and defining `script_functions`)
+    /// could run code held here: a trap set earlier, a prompt variable
+    /// holding `$(…)`, a function or alias defined earlier, or a name that is
+    /// no builtin and so can only resolve to a script file.
+    pub(crate) fn hides_code(&self, names: &[&str], script_functions: &[String]) -> bool {
+        if self.traps.values().any(|action| !action.is_empty()) {
+            return true;
+        }
+        if ["PS0", "PS1", "PS2", "PS4", "PROMPT_COMMAND"]
+            .iter()
+            .any(|v| self.prompt_may_run_code(v))
+        {
+            return true;
+        }
+        let aliases = self
+            .variables
+            .get("SHOPT_expand_aliases")
+            .is_some_and(|v| v == "1");
+        names.iter().any(|&name| {
+            if aliases && self.aliases.contains_key(name) {
+                return true;
+            }
+            // Calling a function defined by an earlier call runs a body this
+            // script does not contain, even when it redefines the name later.
+            if self.functions.contains_key(name) {
+                return true;
+            }
+            let registered = self.builtins.contains_key(name)
+                || is_dispatch_only_builtin(name)
+                || self
+                    .host_builtins
+                    .is_some_and(|reg| reg.lookup(name).is_some())
+                || is_keyword(name);
+            !registered && !script_functions.iter().any(|f| f == name)
+        })
+    }
+
+    /// Whether prompt variable `name` expands to text that runs a command.
+    /// Same lookup order as `$name` (scalar, then element 0, then env).
+    fn prompt_may_run_code(&self, name: &str) -> bool {
+        // Decision: a nameref'd prompt variable can point at anything (an
+        // element, `PWD`, another nameref); call it code rather than chase it.
+        if self.namerefs.contains_key(name) {
+            return true;
+        }
+        let value = self
+            .variables
+            .get(name)
+            .or_else(|| self.arrays.get(name).and_then(|a| a.get(&0)))
+            .or_else(|| self.assoc_arrays.get(name).and_then(|a| a.get("0")))
+            .or_else(|| self.env.get(name));
+        value.is_some_and(|value| {
+            value.contains("$(")
+                || value.contains('`')
+                || value.contains("<(")
+                || value.contains(">(")
+        })
+    }
+}
+
 impl ShellRef<'_> {
     /// Get execution limits visible to read-only builtins.
     pub(crate) fn limits(&self) -> &ExecutionLimits {
         self.limits
+    }
+
+    /// This shell's hidden-code view, for [`crate::BuiltinContext::analyze`].
+    pub(crate) fn session_code<'s>(
+        &'s self,
+        variables: &'s HashMap<String, String>,
+        env: &'s HashMap<String, String>,
+    ) -> SessionCode<'s> {
+        SessionCode {
+            traps: self.traps,
+            aliases: self.aliases,
+            functions: self.functions,
+            builtins: self.builtins,
+            host_builtins: self.host_builtins,
+            variables,
+            namerefs: self.namerefs,
+            arrays: self.arrays,
+            assoc_arrays: self.assoc_arrays,
+            env,
+        }
     }
 
     /// Check if a name is a registered builtin command.
@@ -9884,6 +9987,8 @@ impl Interpreter {
                     builtins: &self.builtins,
                     host_builtins: self.host_builtins.as_ref(),
                     functions: &self.scoped.functions,
+                    arrays: &self.scoped.arrays,
+                    assoc_arrays: &self.scoped.assoc_arrays,
                     aliases: Arc::make_mut(&mut self.scoped.aliases),
                     traps: Arc::make_mut(&mut self.scoped.traps),
                     err_trap_dormant: &mut self.err_trap_dormant,
@@ -10001,6 +10106,8 @@ impl Interpreter {
                 builtins: &self.builtins,
                 host_builtins: self.host_builtins.as_ref(),
                 functions: &self.scoped.functions,
+                arrays: &self.scoped.arrays,
+                assoc_arrays: &self.scoped.assoc_arrays,
                 aliases: Arc::make_mut(&mut self.scoped.aliases),
                 traps: Arc::make_mut(&mut self.scoped.traps),
                 err_trap_dormant: &mut self.err_trap_dormant,
@@ -10316,43 +10423,21 @@ impl Interpreter {
     }
 
     /// Whether a script invoking `names` (and defining `script_functions`)
-    /// could run code held in this shell's state, which static analysis of
-    /// the script text cannot see (THREAT[TM-ESC-032]): a trap set by an
-    /// earlier call, a prompt variable holding `$(…)`, a function or alias
-    /// defined earlier, or a name that is no builtin and so can only resolve
-    /// to a script file.
+    /// could run code held in this shell's state. See [`SessionCode`].
     pub(crate) fn hides_session_code(&self, names: &[&str], script_functions: &[String]) -> bool {
-        if self.scoped.traps.values().any(|action| !action.is_empty()) {
-            return true;
+        SessionCode {
+            traps: &self.scoped.traps,
+            aliases: &self.scoped.aliases,
+            functions: &self.scoped.functions,
+            builtins: &self.builtins,
+            host_builtins: self.host_builtins.as_ref(),
+            variables: &self.scoped.variables,
+            namerefs: &self.scoped.namerefs,
+            arrays: &self.scoped.arrays,
+            assoc_arrays: &self.scoped.assoc_arrays,
+            env: &self.env,
         }
-        if ["PS0", "PS1", "PS2", "PS4", "PROMPT_COMMAND"]
-            .iter()
-            .any(|v| {
-                let value = self.expand_variable(v);
-                value.contains("$(")
-                    || value.contains('`')
-                    || value.contains("<(")
-                    || value.contains(">(")
-            })
-        {
-            return true;
-        }
-        let aliases = self.is_expand_aliases_enabled();
-        names.iter().any(|&name| {
-            if aliases && self.scoped.aliases.contains_key(name) {
-                return true;
-            }
-            // Calling a function defined by an earlier call runs a body this
-            // script does not contain, even when it redefines the name later.
-            if self.scoped.functions.contains_key(name) {
-                return true;
-            }
-            let registered = self.builtins.contains_key(name)
-                || is_dispatch_only_builtin(name)
-                || self.has_host_builtin(name)
-                || is_keyword(name);
-            !registered && !script_functions.iter().any(|f| f == name)
-        })
+        .hides_code(names, script_functions)
     }
 
     /// True if `name` resolves through the host-owned builtin registry.

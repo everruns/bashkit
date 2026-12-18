@@ -1213,6 +1213,89 @@ impl StdoutStream {
 }
 
 impl<'a> Context<'a> {
+    /// Analyze a script against the live shell this builtin runs in.
+    ///
+    /// Same report as [`Bash::analyze`](crate::Bash::analyze), from inside
+    /// a running command: it uses this shell's parser limits and sees the
+    /// traps, functions, aliases, prompt variables and builtins in effect
+    /// right now, including ones the running script defined. A builtin that
+    /// plans or gates a script (a `tools plan`-style command) therefore sees
+    /// exactly what a host gate on the same shell would see. Nothing is
+    /// executed and no shell state changes.
+    ///
+    /// Advisory only, like [`Bash::analyze`](crate::Bash::analyze); see
+    /// [`ScriptAnalysis::is_opaque`](crate::ScriptAnalysis::is_opaque).
+    ///
+    /// # Errors
+    ///
+    /// - A parse error if `script` is not valid bash. Treat it as "deny or
+    ///   prompt", never as "no commands".
+    /// - [`Error::ResourceLimit`](crate::Error::ResourceLimit) if `script`
+    ///   is over the shell's input limit or the parse work is over budget.
+    /// - [`Error::Execution`](crate::Error::Execution) if the context has
+    ///   no live shell (a context built by hand, outside dispatch).
+    ///
+    /// ```
+    /// use bashkit::{Bash, Builtin, BuiltinContext, ExecResult, async_trait};
+    ///
+    /// struct Plan;
+    ///
+    /// #[async_trait]
+    /// impl Builtin for Plan {
+    ///     async fn execute(&self, ctx: BuiltinContext<'_>) -> bashkit::Result<ExecResult> {
+    ///         let script = ctx.args.join(" ");
+    ///         let analysis = ctx.analyze(&script)?;
+    ///         let verdict = if analysis.is_opaque() { "opaque" } else { "clear" };
+    ///         Ok(ExecResult::ok(format!(
+    ///             "{verdict}: {}\n",
+    ///             analysis.command_names().join(" ")
+    ///         )))
+    ///     }
+    /// }
+    ///
+    /// # tokio_test::block_on(async {
+    /// let mut bash = Bash::builder().builtin("plan", Box::new(Plan)).build();
+    /// let out = bash.exec("plan 'cat a | grep b'").await?;
+    /// assert_eq!(out.stdout, "clear: cat grep\n");
+    /// // A function the running script defined is code `plan` cannot see.
+    /// let out = bash.exec("cat() { :; }; plan cat a").await?;
+    /// assert_eq!(out.stdout, "opaque: cat\n");
+    /// # Ok::<_, bashkit::Error>(())
+    /// # }).unwrap();
+    /// ```
+    pub fn analyze(&self, script: &str) -> Result<crate::ScriptAnalysis> {
+        let Some(shell) = self.shell.as_ref() else {
+            return Err(crate::Error::Execution(
+                "analyze: builtin context has no live shell".to_string(),
+            ));
+        };
+        let limits = shell.limits();
+        // Same input gate as `Bash::analyze` and `exec`.
+        if script.len() > limits.max_input_bytes {
+            return Err(crate::Error::ResourceLimit(
+                crate::LimitExceeded::InputTooLarge(script.len(), limits.max_input_bytes),
+            ));
+        }
+        // THREAT[TM-DOS-096]: parse work is charged to this request's budget,
+        // so a builtin analyzing in a loop cannot parse for free.
+        shell
+            .execution_budget
+            .consume_work(1 + u64::try_from(script.len() / 1024).unwrap_or(u64::MAX))?;
+        let mut analysis = crate::analysis::analyze_with_limits(
+            script,
+            limits.max_ast_depth,
+            limits.max_parser_operations,
+        )?;
+        // THREAT[TM-ESC-032]: same hidden-code check as `Bash::analyze`.
+        if shell
+            .session_code(self.variables, self.env)
+            .hides_code(&analysis.command_names(), &analysis.functions)
+        {
+            analysis.has_interpreter_reentry = true;
+        }
+        Ok(analysis)
+    }
+
     /// Exact pipeline stdin bytes.
     pub fn stdin_bytes(&self) -> Option<&[u8]> {
         self.stdin.map(crate::StreamData::as_bytes)
@@ -1864,6 +1947,25 @@ pub(crate) use crate::testing as debug_leak_check;
 mod tests {
     use super::*;
     use crate::fs::{FileSystem, InMemoryFs};
+
+    #[test]
+    fn analyze_without_a_live_shell_is_an_error() {
+        // Never silently fall back to a stateless analysis: that would miss
+        // the shell's functions, aliases and traps.
+        let args = Vec::new();
+        let env = HashMap::new();
+        let mut variables = HashMap::new();
+        let mut cwd = PathBuf::from("/");
+        let ctx = Context::new_for_test(
+            &args,
+            &env,
+            &mut variables,
+            &mut cwd,
+            Arc::new(InMemoryFs::new()),
+            None,
+        );
+        assert!(matches!(ctx.analyze("ls"), Err(crate::Error::Execution(_))));
+    }
 
     struct PanicWhileCreatingFuture {
         plan: bool,

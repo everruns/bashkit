@@ -212,6 +212,39 @@ assert_ne!(result.exit_code, 0);
 # }
 ```
 
+### From inside a builtin
+
+A builtin that plans or checks a script for the agent (a `tools plan`-style
+command) calls [`BuiltinContext::analyze`](crate::BuiltinContext::analyze). It
+analyzes against the live shell the builtin runs in and returns what
+[`Bash::analyze`](crate::Bash::analyze) would on that shell, so the builtin's
+plan and the host's gate agree. It also sees state the running script created
+a moment earlier, which the host could not see when it checked the outer
+script:
+
+```rust
+use bashkit::{Bash, Builtin, BuiltinContext, ExecResult, async_trait};
+
+struct Plan;
+
+#[async_trait]
+impl Builtin for Plan {
+    async fn execute(&self, ctx: BuiltinContext<'_>) -> bashkit::Result<ExecResult> {
+        let analysis = ctx.analyze(&ctx.args.join(" "))?;
+        Ok(ExecResult::ok(format!("opaque={}\n", analysis.is_opaque())))
+    }
+}
+
+# #[tokio::main]
+# async fn main() -> bashkit::Result<()> {
+let mut bash = Bash::builder().builtin("plan", Box::new(Plan)).build();
+assert_eq!(bash.exec("plan ls").await?.stdout, "opaque=false\n");
+// `ls` is now a function defined by this script: its body is hidden code.
+assert_eq!(bash.exec("ls() { rm -rf /; }; plan ls").await?.stdout, "opaque=true\n");
+# Ok(())
+# }
+```
+
 ## What you get back
 
 [`ScriptAnalysis`](crate::ScriptAnalysis):

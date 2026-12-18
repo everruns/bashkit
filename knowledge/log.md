@@ -1,5 +1,9 @@
 # Bashkit Knowledge Update Log
 
+## 2026-12-18
+
+* **Builtins can analyze against the live shell**: `BuiltinContext::analyze(script)` returns what `Bash::analyze` reports on the same shell, from inside a running builtin, so a `tools plan`-style builtin and a host gate see the same view of a script. One hidden-code check (`SessionCode`) now backs both; a nameref'd prompt variable counts as hidden code. Parse work is charged to the request budget. See [Script Analysis](integrations/script-analysis.md) and TM-ESC-032 in [Threat Model](security/threat-model.md).
+
 ## 2026-12-17
 
 * **Shell stdin ownership and collected output (#3141-#3145)**: the shell's stdin (`pipeline_stdin` + `pipe_in`) is now replaced and restored as one source; an input of its own never falls through to the enclosing pipe, inherited stdin is shared and consumed, a host command or `cat`/`grep`/`tr` shares the pipe instead of taking it, `builtin read`/`command read` consume like `read`, and `StreamData` became a shared buffer with a read cursor so `while read` over a file is linear. Host-command capture and nested `eval`/`bash -c`/`source` bodies no longer cut output at `max_stdout_bytes`; only the final result is, flagged. See [Architecture](foundations/architecture.md), L-PROC-006 in [Limitations](operations/limitations.md), TM-DOS-058/-096 in [Threat Model](security/threat-model.md). The opt-in execution-plan WASM package's Brotli ceiling moves from 2.235 MB to 2.24 MB (it measured 2,235,418 bytes); the default package keeps its caps. See [Browser Package](runtimes/browser-package.md).
