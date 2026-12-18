@@ -46,11 +46,11 @@ checks all three against an installed wheel.
 
 ## Supported Platforms
 
-7 platforms: Linux x86_64/aarch64 (manylinux glibc + musllinux_1_1), macOS
-x86_64/aarch64, Windows x86_64 MSVC. Exact matrix and runners:
-`.github/workflows/publish-python.yml`.
+8 platforms: Linux x86_64/aarch64 (manylinux glibc + musllinux_1_1), Linux
+riscv64 (manylinux glibc), macOS x86_64/aarch64, Windows x86_64 MSVC. Exact
+matrix and runners: `.github/workflows/publish-python.yml`.
 
-Thanks to abi3 (below) this is **7 native wheels per release** (one
+Thanks to abi3 (below) this is **8 native wheels per release** (one
 `cp39-abi3` wheel per platform, each running on Python 3.9+), not one wheel per
 `{Python minor × platform}` combination.
 

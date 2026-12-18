@@ -833,7 +833,7 @@ Returned by `analyze(script)`.
 
 ## Platform Support
 
-- Linux: `x86_64`, `aarch64` (glibc and musl wheels)
+- Linux: `x86_64`, `aarch64` (glibc and musl wheels), `riscv64` (glibc wheel)
 - macOS: `x86_64`, `aarch64`
 - Windows: `x86_64`
 - Python: `3.9` through `3.14`
