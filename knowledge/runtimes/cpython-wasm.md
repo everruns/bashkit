@@ -320,7 +320,8 @@ three together. Changing `engine_config()` or the wasmtime version requires
 no guest rebuild; `build.rs` recompiles the `.cwasm`.
 
 Wasmtime is pinned at `=48.0.12`, the patched 48 line for the December 2026
-Wasmtime/Cranelift advisories (48.0.12: RUSTSEC-2026-0691, -0692, -0693). A `.cwasm` loads only with the version and
+Wasmtime/Cranelift advisories (RUSTSEC-2026-0691, -0692, -0693). A `.cwasm`
+loads only with the version and
 compile-affecting configuration that produced it; `build.rs` recompiles it
 from the committed wasm snapshot. This line supports the Rust 1.96 consumer
 minimum. Wasmtime 50 requires Rust 1.97.
