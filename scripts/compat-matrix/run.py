@@ -21,8 +21,10 @@ Decisions:
   (`--update-gaps` rewrites it). Counting gaps, not matches, keeps the gate
   stable on a runner that lacks some tool: its cases are skipped, which can
   only lower the count.
-- `@commands` as an axis value expands to every command bashkit provides that
-  the host also has as a program, so new builtins are swept automatically.
+- `@commands` as an axis value expands to the commands bashkit provides that
+  `commands.txt` lists and the host has as a program. The list is pinned so a
+  runner image with extra tools does not move the gate; covering a new command
+  is a deliberate edit to it.
 """
 
 import argparse
@@ -68,9 +70,13 @@ def discover_commands(binary: str) -> list[str]:
     ).stdout
     listed, shell_builtins = out.split("\n\n", 1) if "\n\n" in out else (out, "")
     skip = set(shell_builtins.split())
+    covered = {
+        line.strip() for line in (HERE / "commands.txt").read_text().splitlines()
+        if line.strip() and not line.startswith("#")
+    }
     return sorted(
         c for c in set(listed.split())
-        if c not in skip and re.fullmatch(r"[a-z0-9][a-z0-9_.+-]*", c)
+        if c not in skip and c in covered and re.fullmatch(r"[a-z0-9][a-z0-9_.+-]*", c)
         and shutil.which(c, path=BASE_ENV["PATH"])
     )
 

@@ -34,8 +34,13 @@ Each `matrices/<name>.toml` holds:
 | `[command_args]` | Arguments a command needs before the axis value (`grep a`) |
 | `emit_skip` | Regexes; matching cases are compared but never recorded (timings) |
 
-An axis value of `"@commands"` expands to every command bashkit provides that
-the host also has, so a new builtin is swept the day it lands.
+An axis value of `"@commands"` expands to the commands bashkit provides that
+are listed in `commands.txt` and that the host also has. The list is pinned to
+the reference runner (ubuntu-24.04), so a tool that one runner image happens to
+ship does not change what the gate counts. To cover a new builtin, add it to
+the list and fix or record its gaps. Not yet covered (on CI runners, not in the
+reference set): `xxd`, `hexdump`, `tree`, `uuidgen`, `parallel`, `envsubst`,
+`busybox`, `column`, `/usr/bin/time`.
 
 ## Two gates
 

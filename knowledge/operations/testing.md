@@ -910,9 +910,10 @@ technique that found #3141-#3145 and #3157-#3159 from outside, kept in the
 repo so the next class is found first. See `scripts/compat-matrix/README.md`.
 
 - **Matrices.** `matrices/*.toml` name a template and its axes (stage kinds,
-  operand positions, readers, sizes); `@commands` expands to every command
-  bashkit provides that the host also has, so a new builtin is swept the day
-  it lands. Current matrices: `exit-trap` (EXIT trap in every forked
+  operand positions, readers, sizes); `@commands` expands to the commands
+  bashkit provides that `commands.txt` lists and the host has. The list is
+  pinned to the reference runner so extra tools on a runner image do not move
+  the gate; covering a new command is a deliberate edit to it. Current matrices: `exit-trap` (EXIT trap in every forked
   context), `output-contexts` (producers in every redirection and stage),
   `devices` (endless devices in every reader), `operands` (every command with
   missing, unreadable, directory, empty, `--` and unknown-option operands) and
