@@ -481,7 +481,8 @@ mod tests {
             .unwrap();
         drop((fs, cap));
         assert_eq!(result.stdout, "hi");
-        assert_eq!(budget.live_bytes_for_test(), 4);
+        // Valid UTF-8 is its own text view: one leased copy.
+        assert_eq!(budget.live_bytes_for_test(), 2);
         drop(result);
         drop(storage);
         assert_eq!(budget.live_bytes_for_test(), 0);

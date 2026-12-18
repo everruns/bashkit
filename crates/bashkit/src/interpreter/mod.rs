@@ -10304,13 +10304,17 @@ impl Interpreter {
             // THREAT[TM-DOS-096]: Every builtin and host callback consumes the
             // same request budget. Pipeline/substitution descendants therefore
             // cannot refresh byte or work ceilings by changing subsystems.
-            let consumer_bytes = args.iter().fold(self.own_stdin_len(stdin), |total, arg| {
-                total.saturating_add(arg.len())
-            });
+            let arg_bytes = args
+                .iter()
+                .fold(0usize, |total, arg| total.saturating_add(arg.len()));
+            let consumer_bytes = arg_bytes.saturating_add(self.own_stdin_len(stdin));
             self.execution_budget.consume_input(consumer_bytes)?;
             self.execution_budget
                 .consume_work(1 + u64::try_from(consumer_bytes / 1024).unwrap_or(u64::MAX))?;
-            let _input_lease = self.execution_budget.lease_bytes(consumer_bytes)?;
+            // Stdin is already resident and leased by whoever produced it (a
+            // redirect, a pipe buffer); leasing it again here counted one
+            // input twice against the live budget (#3164).
+            let _input_lease = self.execution_budget.lease_bytes(arg_bytes)?;
             if !self.hooks.before_tool.is_empty() {
                 self.execution_budget.consume_work(100)?;
             }
@@ -10667,18 +10671,18 @@ impl Interpreter {
         } else {
             std::borrow::Cow::Borrowed(args)
         };
-        let consumer_bytes = args
+        let arg_bytes = args
             .iter()
-            .fold(self.own_stdin_len(stdin.as_ref()), |total, arg| {
-                total.saturating_add(arg.len())
-            });
+            .fold(0usize, |total, arg| total.saturating_add(arg.len()));
+        let consumer_bytes = arg_bytes.saturating_add(self.own_stdin_len(stdin.as_ref()));
         let execution_budget = self.execution_budget.clone();
         execution_budget.consume_input(consumer_bytes)?;
         execution_budget.consume_work(1)?;
         if !self.hooks.before_tool.is_empty() {
             execution_budget.consume_work(100)?;
         }
-        let _input_lease = execution_budget.lease_bytes(consumer_bytes)?;
+        // Stdin is leased by its producer; see execute_builtin_arc (#3164).
+        let _input_lease = execution_budget.lease_bytes(arg_bytes)?;
 
         let result = self
             .dispatch_special_builtin(name, &args, stdin, redirects)

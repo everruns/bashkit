@@ -441,11 +441,19 @@ mod tests {
 
     #[test]
     fn stdout_padding_admits_cached_text() {
-        for limit in [7, 8] {
+        // Valid text: the padded bytes are their own view (4 bytes).
+        let budget = tiny_budget(4);
+        let data = copy_data(b"ab", 4, true, Some(&budget)).unwrap();
+        let (stream, _storage) = crate::StreamData::from_budgeted_bytes(data, &budget).unwrap();
+        assert_eq!(stream.as_bytes(), b"ab\0\0");
+        assert_eq!(stream.text_lossy(), "ab\0\0");
+        assert!(budget.lease_bytes(1).is_err());
+        // Invalid UTF-8 also caches its lossy text: 4 raw + 6 decoded bytes.
+        for limit in [9, 10] {
             let budget = tiny_budget(limit);
-            let data = copy_data(b"ab", 4, true, Some(&budget)).unwrap();
+            let data = copy_data(b"\xffb", 4, true, Some(&budget)).unwrap();
             let result = crate::StreamData::from_budgeted_bytes(data, &budget);
-            if limit == 7 {
+            if limit == 9 {
                 assert!(matches!(
                     result,
                     Err(crate::LimitExceeded::ExecutionBudget(
@@ -454,8 +462,7 @@ mod tests {
                 ));
             } else {
                 let (stream, _storage) = result.unwrap();
-                assert_eq!(stream.as_bytes(), b"ab\0\0");
-                assert_eq!(stream.text_lossy(), "ab\0\0");
+                assert_eq!(stream.text_lossy(), "\u{fffd}b\0\0");
                 assert!(budget.lease_bytes(1).is_err());
             }
         }

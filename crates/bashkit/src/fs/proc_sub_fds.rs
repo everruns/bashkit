@@ -139,6 +139,25 @@ impl ProcSubFs {
         }
     }
 
+    /// Drain `<(cmd)`'s output for an input redirect, as reading a pipe
+    /// does: the bytes and their lease move to the reader instead of being
+    /// copied, so the input is charged once (#3164). `None` when the path is
+    /// no input substitution or a forked job still shares its bytes (then
+    /// the caller copies through `read_file`).
+    pub(crate) fn take_input(&self, path: &Path) -> Option<crate::limits::BudgetedBytes> {
+        let fd = proc_sub_fd(path)?;
+        let mut table = self.table();
+        let (_, data) = table.iter_mut().rev().find(|(n, _)| *n == fd)?;
+        let ProcSubData::Input(bytes) = data else {
+            return None;
+        };
+        if Arc::strong_count(bytes) != 1 {
+            return None;
+        }
+        let drained = Arc::new(crate::limits::BudgetedBytes::empty());
+        Arc::try_unwrap(std::mem::replace(bytes, drained)).ok()
+    }
+
     pub(crate) fn open(&self, fd: i32, data: ProcSubData) {
         self.table().push((fd, data));
     }

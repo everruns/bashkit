@@ -319,6 +319,17 @@ impl Interpreter {
         create: bool,
     ) -> Result<(crate::StreamData, InputStorage)> {
         let budget = &self.execution_budget;
+        // Reading `<(cmd)` drains its pipe: take the captured bytes with
+        // their lease rather than copy them (#3164).
+        if let Some(bytes) = self.proc_subs.take_input(path) {
+            budget.consume_input(bytes.len())?;
+            // A capture always carries its lease; adopt() leases one that
+            // does not, so moved bytes are never unaccounted.
+            let (bytes, lease) = bytes.into_parts();
+            let bytes = crate::limits::BudgetedBytes::adopt(bytes, lease, budget)?;
+            let (stream, [raw, text]) = crate::StreamData::from_budgeted_bytes(bytes, budget)?;
+            return Ok((stream, [raw, None, text]));
+        }
         // Open substitution links describe a pipe, not a VFS symlink target.
         // Its owner supplies the buffered size before read_file copies it.
         let buffered = self.proc_subs.input_len(path);
@@ -1969,7 +1980,7 @@ mod input_admission_tests {
 
     #[tokio::test]
     async fn input_admission_tiny_buffered_pipe() {
-        for (cap, succeeds) in [(1, false), (4, true)] {
+        for (cap, succeeds) in [(1, false), (2, true)] {
             let mut bash = crate::Bash::builder()
                 .limits(crate::ExecutionLimits::new().max_live_intermediate_bytes(cap))
                 .build();
@@ -1983,8 +1994,16 @@ mod input_admission_tests {
             if succeeds {
                 let (stream, storage) = result.unwrap();
                 assert_eq!(stream.as_bytes(), b"ab");
-                assert_eq!(bash.interpreter.execution_budget.live_bytes_for_test(), 4);
+                assert_eq!(bash.interpreter.execution_budget.live_bytes_for_test(), 2);
                 drop((stream, storage));
+                // Reading a pipe drains it (#3164): the bytes moved, not copied.
+                let (again, storage) = bash
+                    .interpreter
+                    .read_input_stream(path, false)
+                    .await
+                    .unwrap();
+                assert!(again.is_empty());
+                drop((again, storage));
             } else {
                 assert!(matches!(result, Err(crate::Error::ResourceLimit(_))));
             }
@@ -2082,7 +2101,7 @@ mod input_admission_tests {
 
     #[tokio::test]
     async fn input_admission_tiny_read_exact_boundary_and_failure_refund() {
-        for (cap, succeeds) in [(3, false), (4, true)] {
+        for (cap, succeeds) in [(1, false), (2, true)] {
             let mut bash = crate::Bash::builder()
                 .limits(crate::ExecutionLimits::new().max_live_intermediate_bytes(cap))
                 .build();
@@ -2095,7 +2114,35 @@ mod input_admission_tests {
             if succeeds {
                 let (stream, storage) = result.unwrap();
                 assert_eq!(stream.as_bytes(), b"ab");
-                assert_eq!(bash.interpreter.execution_budget.live_bytes_for_test(), 4);
+                assert_eq!(bash.interpreter.execution_budget.live_bytes_for_test(), 2);
+                drop((stream, storage));
+            } else {
+                assert!(matches!(result, Err(crate::Error::ResourceLimit(_))));
+            }
+            assert_eq!(bash.interpreter.execution_budget.live_bytes_for_test(), 0);
+        }
+    }
+
+    #[tokio::test]
+    async fn input_admission_invalid_utf8_holds_both_representations() {
+        // 2 raw bytes + "\u{fffd}b" (4 bytes) of lossy text.
+        for (cap, succeeds) in [(5, false), (6, true)] {
+            let mut bash = crate::Bash::builder()
+                .limits(crate::ExecutionLimits::new().max_live_intermediate_bytes(cap))
+                .build();
+            bash.fs()
+                .write_file(Path::new("/a"), b"\xffb")
+                .await
+                .unwrap();
+            bash.interpreter.begin_execution_budget();
+            let result = bash
+                .interpreter
+                .read_input_stream(Path::new("/a"), false)
+                .await;
+            if succeeds {
+                let (stream, storage) = result.unwrap();
+                assert_eq!(stream.text_lossy(), "\u{fffd}b");
+                assert_eq!(bash.interpreter.execution_budget.live_bytes_for_test(), 6);
                 drop((stream, storage));
             } else {
                 assert!(matches!(result, Err(crate::Error::ResourceLimit(_))));
@@ -2118,7 +2165,7 @@ mod input_admission_tests {
     }
 
     #[test]
-    fn input_admission_text_and_clone_hold_both_representations() {
+    fn input_admission_text_and_clone_hold_one_copy_of_valid_text() {
         for newline in [false, true] {
             let mut bash = crate::Bash::new();
             bash.interpreter.begin_execution_budget();
@@ -2133,12 +2180,12 @@ mod input_admission_tests {
             };
             assert_eq!(stream.as_bytes(), expected);
             let original_live = bash.interpreter.execution_budget.live_bytes_for_test();
-            assert!(original_live >= (2 * expected.len()) as u64);
+            assert!(original_live >= expected.len() as u64);
             let (copy, copy_storage) = bash.interpreter.clone_input_stream(&stream).unwrap();
             assert_eq!(copy, stream);
             assert_eq!(
                 bash.interpreter.execution_budget.live_bytes_for_test(),
-                original_live + (2 * expected.len()) as u64
+                original_live + expected.len() as u64
             );
             drop((copy, copy_storage));
             assert_eq!(
@@ -2162,7 +2209,7 @@ mod input_admission_tests {
             .await
             .unwrap();
         assert_eq!(setup.stdin.as_ref().unwrap().as_bytes(), b"ab");
-        assert_eq!(bash.interpreter.execution_budget.live_bytes_for_test(), 4);
+        assert_eq!(bash.interpreter.execution_budget.live_bytes_for_test(), 2);
         drop(setup);
         assert_eq!(bash.interpreter.execution_budget.live_bytes_for_test(), 0);
     }

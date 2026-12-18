@@ -1138,6 +1138,23 @@ impl ExecutionBudget {
         }))
     }
 
+    /// Live bytes still free under the ceiling (a snapshot; other leases
+    /// may take them first, so a reservation can still fail).
+    fn live_room(&self) -> u64 {
+        self.inner
+            .max_live_bytes
+            .saturating_sub(self.inner.live_bytes.load(Ordering::Relaxed))
+    }
+
+    /// Geometric growth target `grown`, clipped to what the budget can still
+    /// admit for a buffer already holding `held` leased bytes, but never
+    /// below `required`. Doubling a buffer near the ceiling used to fail
+    /// although the bytes themselves fit, halving what a collected input
+    /// could hold (#3164).
+    pub(crate) fn affordable_growth(&self, held: u64, required: u64, grown: u64) -> u64 {
+        grown.min(held.saturating_add(self.live_room()).max(required))
+    }
+
     fn reserve_live_bytes(&self, bytes: u64) -> Result<(), u64> {
         reserve_atomic(&self.inner.live_bytes, bytes, self.inner.max_live_bytes).map(|_| ())
     }
@@ -1283,6 +1300,14 @@ impl<T> BudgetedVec<T> {
         })
     }
 
+    /// An empty buffer holding no lease (nothing to admit).
+    pub(crate) fn empty() -> Self {
+        Self {
+            inner: Vec::new(),
+            lease: None,
+        }
+    }
+
     pub(crate) fn new(budget: Option<&ExecutionBudget>) -> Result<Self, LimitExceeded> {
         Ok(Self {
             inner: Vec::new(),
@@ -1314,7 +1339,22 @@ impl<T> BudgetedVec<T> {
             .capacity()
             .checked_mul(2)
             .map(|grown| grown.max(required))
+            .map(|grown| self.affordable(required, grown))
             .ok_or_else(|| LimitExceeded::Memory("intermediate buffer size overflow".into()))
+    }
+
+    /// Clip a growth target (in elements) to the budget's free room.
+    fn affordable(&self, required: usize, grown: usize) -> usize {
+        let Some(lease) = &self.lease else {
+            return grown;
+        };
+        let size = std::mem::size_of::<T>().max(1) as u64;
+        let bytes = lease.budget.affordable_growth(
+            lease.bytes,
+            (required as u64).saturating_mul(size),
+            (grown as u64).saturating_mul(size),
+        );
+        usize::try_from(bytes / size).map_or(grown, |n| n.max(required))
     }
 
     fn try_reserve_capacity(&mut self, capacity: usize) -> Result<(), LimitExceeded> {
@@ -1471,6 +1511,15 @@ impl BudgetedString {
             .capacity()
             .checked_mul(2)
             .map(|grown| grown.max(required))
+            .map(|grown| match &self.lease {
+                Some(lease) => usize::try_from(lease.budget.affordable_growth(
+                    lease.bytes,
+                    required as u64,
+                    grown as u64,
+                ))
+                .map_or(grown, |n| n.max(required)),
+                None => grown,
+            })
             .ok_or_else(|| LimitExceeded::Memory("intermediate string size overflow".into()))
     }
 
@@ -2368,10 +2417,11 @@ mod tests {
 
         bytes.try_extend_from_slice(b"1234").unwrap();
         assert_eq!(&*bytes, b"1234");
+        // Out of room, doubling is clipped to the one byte required.
         assert!(matches!(
             bytes.try_push(b'5'),
             Err(LimitExceeded::ExecutionBudget(
-                ExecutionBudgetExceeded::LiveBytes { used: 8, limit: 4 }
+                ExecutionBudgetExceeded::LiveBytes { used: 5, limit: 4 }
             ))
         ));
         assert_eq!(&*bytes, b"1234", "failed growth must not mutate");
