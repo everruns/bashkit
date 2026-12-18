@@ -160,6 +160,34 @@ permissionKey("cat x | mydata doc write 7"); // "mydata:doc:write"
 Custom builtins are ordinary command names to the parser, so they analyze like
 anything else, no registration step.
 
+## Analyzing from inside a builtin
+
+A builtin that plans or gates a script for the agent (a `tools plan`-style
+command) should analyze against the shell it runs in, not a fresh one. In Rust,
+`BuiltinContext::analyze` gives the same report as `Bash::analyze` on that
+shell, so the builtin's plan and the host's gate always agree:
+
+```rust
+use bashkit::{Builtin, BuiltinContext, ExecResult, async_trait};
+
+struct Plan;
+
+#[async_trait]
+impl Builtin for Plan {
+    async fn execute(&self, ctx: BuiltinContext<'_>) -> bashkit::Result<ExecResult> {
+        let analysis = ctx.analyze(&ctx.args.join(" "))?;
+        let verdict = if analysis.is_opaque() { "needs review" } else { "ok" };
+        Ok(ExecResult::ok(format!("{verdict}: {:?}\n", analysis.command_names())))
+    }
+}
+```
+
+It sees the functions, aliases, traps and prompt variables in effect when the
+builtin runs, including ones the running script defined a moment earlier
+(`ls() { rm -rf /; }; plan ls` is opaque). It reads only that shell's state,
+never another instance's, and the parse work counts against the running
+request's budget.
+
 ## Contexts
 
 Commands inside substitutions and function bodies are walked, not skipped:
