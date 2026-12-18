@@ -261,9 +261,11 @@ impl Builtin for Type {
                     }
                     // A registered command that real bash runs from PATH is a
                     // file when the root filesystem provides it.
-                    let is_builtin = shell.has_builtin(name)
-                        && (BASH_BUILTIN_NAMES.contains(name)
-                            || search_path(&ctx, name).await.is_none());
+                    // A host-registered command runs before any file.
+                    let is_builtin = shell.has_host_builtin(name)
+                        || (shell.has_builtin(name)
+                            && (BASH_BUILTIN_NAMES.contains(name)
+                                || search_path(&ctx, name).await.is_none()));
                     if is_builtin {
                         match mode {
                             TypeMode::TypeOnly => output.push_str("builtin\n"),

@@ -63,6 +63,7 @@ pub mod function_metadata_security_tests;
 pub mod http_binary_output_tests;
 pub mod input_redirect_budget_tests;
 pub mod interactive_builtins_tests;
+pub mod introspection_agreement_tests;
 pub mod make_substitution_tests;
 pub mod markkit_builtin_tests;
 pub mod memory_growth_security_tests;

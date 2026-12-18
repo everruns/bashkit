@@ -725,9 +725,23 @@ impl ShellRef<'_> {
         }
     }
 
-    /// Check if a name is a registered builtin command.
+    /// Check if a name is a registered builtin command: baked-in, custom,
+    /// interpreter-special or host-registered. Introspection (`type`,
+    /// `which`, `hash`, `man`) must answer from the same registries that
+    /// dispatch reads, or a name the shell runs reads as "not found" (#3162).
     pub(crate) fn has_builtin(&self, name: &str) -> bool {
-        self.builtins.contains_key(name) || is_dispatch_only_builtin(name)
+        self.builtins.contains_key(name)
+            || is_dispatch_only_builtin(name)
+            || self.has_host_builtin(name)
+    }
+
+    /// True if `name` resolves through the host-owned registry. Dispatch
+    /// tries that registry before the baked-in tools and never searches
+    /// `PATH` for it, so such a name is a shell builtin even when the root
+    /// filesystem has a file of the same name.
+    pub(crate) fn has_host_builtin(&self, name: &str) -> bool {
+        self.host_builtins
+            .is_some_and(|reg| reg.lookup(name).is_some())
     }
 
     /// Sorted names of all dispatchable builtins (registered + special + host
@@ -12552,8 +12566,11 @@ impl Interpreter {
                     let registered = self.builtins.contains_key(cmd_name.as_str())
                         || is_dispatch_only_builtin(cmd_name)
                         || self.has_host_builtin(cmd_name);
+                    // Same precedence as dispatch: a host-registered command
+                    // runs before any file on PATH.
                     let found = if self.scoped.functions.contains_key(cmd_name.as_str())
                         || is_keyword(cmd_name)
+                        || self.has_host_builtin(cmd_name)
                         || (registered && builtins::BASH_BUILTIN_NAMES.contains(&cmd_name.as_str()))
                     {
                         Some(cmd_name.to_string())
@@ -12577,12 +12594,13 @@ impl Interpreter {
                 let registered = self.has_host_builtin(cmd_name)
                     || is_dispatch_only_builtin(cmd_name)
                     || self.builtins.contains_key(cmd_name.as_str());
-                let path =
-                    if registered && builtins::BASH_BUILTIN_NAMES.contains(&cmd_name.as_str()) {
-                        None
-                    } else {
-                        self.resolve_command_path(cmd_name).await
-                    };
+                let path = if self.has_host_builtin(cmd_name)
+                    || (registered && builtins::BASH_BUILTIN_NAMES.contains(&cmd_name.as_str()))
+                {
+                    None
+                } else {
+                    self.resolve_command_path(cmd_name).await
+                };
                 let alias = self
                     .is_expand_aliases_enabled()
                     .then(|| self.scoped.aliases.get(cmd_name.as_str()))

@@ -856,7 +856,8 @@ impl Interpreter {
         &'a mut self,
         name: &'a str,
         index: &'a str,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Option<String>>> + Send + 'a>> {
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Option<String>>> + Send + 'a>>
+    {
         Box::pin(async move {
             let index = self.expand_command_subs_in_arithmetic(index).await?;
             Ok(self.array_element(name, &index))
