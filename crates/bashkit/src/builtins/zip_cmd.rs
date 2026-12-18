@@ -304,6 +304,7 @@ impl Builtin for Zip {
         let mut entries = Vec::new();
         let mut entry_leases = Vec::new();
         let mut output = String::new();
+        let mut warnings = String::new();
 
         for file_arg in &opts.files {
             let path = resolve_path(ctx.cwd, file_arg);
@@ -344,8 +345,10 @@ impl Builtin for Zip {
             // the VFS contents into a new allocation.
             let metadata = match ctx.fs.stat(&path).await {
                 Ok(metadata) => metadata,
-                Err(e) => {
-                    return Ok(ExecResult::err(format!("zip: {}: {}\n", file_arg, e), 1));
+                // Info-ZIP warns and archives the other names (#3158).
+                Err(_) => {
+                    warnings.push_str(&format!("\tzip warning: name not matched: {file_arg}\n"));
+                    continue;
                 }
             };
             let lease =
@@ -364,16 +367,25 @@ impl Builtin for Zip {
                     entry_leases.push(lease);
                 }
                 Err(e) => {
-                    return Ok(ExecResult::err(format!("zip: {}: {}\n", file_arg, e), 1));
+                    return Ok(ExecResult::err(
+                        format!("zip: {}: {}\n", file_arg, crate::error::io_error_reason(&e)),
+                        1,
+                    ));
                 }
             }
         }
 
+        if entries.is_empty() && !warnings.is_empty() {
+            warnings.push_str("\nzip error: Nothing to do!\n");
+            return Ok(ExecResult::err(warnings, 12));
+        }
         let archive_data = with_execution_budget(&ctx, |budget| encode_archive(&entries, budget))?;
         let archive_path = resolve_path(ctx.cwd, &opts.archive);
         ctx.fs.write_file(&archive_path, &archive_data).await?;
 
-        Ok(ExecResult::ok(output))
+        let mut result = ExecResult::ok(output);
+        result.stderr = warnings.into();
+        Ok(result)
     }
 }
 
@@ -397,7 +409,11 @@ impl Builtin for Unzip {
             Ok(d) => d,
             Err(e) => {
                 return Ok(ExecResult::err(
-                    format!("unzip: {}: {}\n", opts.archive, e),
+                    format!(
+                        "unzip: {}: {}\n",
+                        opts.archive,
+                        crate::error::io_error_reason(&e)
+                    ),
                     1,
                 ));
             }
@@ -635,7 +651,9 @@ mod tests {
     #[tokio::test]
     async fn test_zip_file_not_found() {
         let (result, _fs) = run_zip(&["/archive.zip", "/nonexistent.txt"], &[]).await;
-        assert_eq!(result.exit_code, 1);
+        // Info-ZIP: a warning per unmatched name, status 12 when nothing
+        // was added.
+        assert_eq!(result.exit_code, 12);
         assert!(result.stderr.contains("/nonexistent.txt"));
     }
 

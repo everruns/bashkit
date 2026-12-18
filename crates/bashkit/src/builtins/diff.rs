@@ -2,9 +2,8 @@
 
 use async_trait::async_trait;
 
-use super::{Builtin, Context, read_text_file};
+use super::{Builtin, Context, read_operand};
 use crate::error::Result;
-use crate::fs::vfs_join;
 use crate::interpreter::ExecResult;
 
 /// The diff builtin - compare files line by line.
@@ -340,20 +339,20 @@ impl Builtin for Diff {
             return Ok(ExecResult::err("diff: missing operand\n".to_string(), 1));
         }
 
+        let mut errors = super::OperandErrors::default();
         // Read file1
         let lines1: Vec<String> = if files[0] == "-" {
             ctx.stdin
                 .map(|s| s.lines().map(|l| l.to_string()).collect())
                 .unwrap_or_default()
         } else {
-            let path = if files[0].starts_with('/') {
-                std::path::PathBuf::from(&files[0])
-            } else {
-                vfs_join(ctx.cwd, &files[0])
-            };
-            match read_text_file(&*ctx.fs, &path, "diff").await {
-                Ok(text) => text.lines().map(|l| l.to_string()).collect(),
-                Err(e) => return Ok(*e),
+            match read_operand(&*ctx.fs, ctx.cwd, &files[0], "diff").await {
+                Ok(text) => text.to_string().lines().map(|l| l.to_string()).collect(),
+                // Both operands are reported; trouble is status 2.
+                Err(e) => {
+                    errors.add(ExecResult::err(e.stderr.to_string(), 2));
+                    Vec::new()
+                }
             }
         };
 
@@ -363,16 +362,18 @@ impl Builtin for Diff {
                 .map(|s| s.lines().map(|l| l.to_string()).collect())
                 .unwrap_or_default()
         } else {
-            let path = if files[1].starts_with('/') {
-                std::path::PathBuf::from(&files[1])
-            } else {
-                vfs_join(ctx.cwd, &files[1])
-            };
-            match read_text_file(&*ctx.fs, &path, "diff").await {
-                Ok(text) => text.lines().map(|l| l.to_string()).collect(),
-                Err(e) => return Ok(*e),
+            match read_operand(&*ctx.fs, ctx.cwd, &files[1], "diff").await {
+                Ok(text) => text.to_string().lines().map(|l| l.to_string()).collect(),
+                // Both operands are reported; trouble is status 2.
+                Err(e) => {
+                    errors.add(ExecResult::err(e.stderr.to_string(), 2));
+                    Vec::new()
+                }
             }
         };
+        if !errors.is_empty() {
+            return Ok(errors.finish(ExecResult::default()));
+        }
 
         if lines1 == lines2 {
             return Ok(ExecResult::ok(String::new()));
@@ -539,8 +540,13 @@ mod tests {
     #[tokio::test]
     async fn test_diff_file_not_found() {
         let result = run_diff(&["/a.txt", "/b.txt"], None, &[("/a.txt", b"hello\n")]).await;
-        assert_eq!(result.exit_code, 1);
-        assert!(result.stderr.contains("diff:"));
+        // GNU diff: trouble is status 2, and the operand is named.
+        assert_eq!(result.exit_code, 2);
+        assert!(
+            result
+                .stderr
+                .contains("diff: /b.txt: No such file or directory")
+        );
     }
 
     #[tokio::test]

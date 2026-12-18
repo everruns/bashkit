@@ -387,6 +387,10 @@ pub(crate) struct ShellRef<'a> {
     pub(crate) err_trap_dormant: &'a mut bool,
     /// Same for DEBUG in a subshell or `$(...)` without `set -T`.
     pub(crate) debug_trap_dormant: &'a mut bool,
+    /// `trap ... EXIT` records the shell context that set it (`bashpid`).
+    pub(crate) exit_trap_owner: &'a mut u32,
+    /// `$BASHPID` of the shell context running the builtin.
+    pub(crate) bashpid: u32,
     /// Variable attribute table (readonly/integer/lower/upper). Mutable so
     /// `readonly`/`declare`/`unset` builtins can update attributes without
     /// re-allocating `_READONLY_X`-style marker strings.
@@ -923,11 +927,43 @@ impl StdinDemand {
     }
 }
 
+/// Feed `device` into `pipe` until its reader closes it or
+/// [`DEVICE_READ_MAX`](crate::fs::DEVICE_READ_MAX) bytes went in.
+/// `Ok(true)` when the ceiling stopped it (#3159).
+async fn feed_endless_device(
+    device: crate::fs::EndlessDevice,
+    pipe: Arc<pipe::Pipe>,
+    budget: crate::limits::ExecutionBudget,
+) -> Result<bool> {
+    const CHUNK: usize = 64 * 1024;
+    let _end = pipe::WriteEnd(Arc::clone(&pipe));
+    let mut sent = 0usize;
+    while sent < crate::fs::DEVICE_READ_MAX {
+        budget.consume_work(1)?;
+        let n = CHUNK.min(crate::fs::DEVICE_READ_MAX - sent);
+        let chunk = device.read(n)?;
+        if pipe.write_bounded(&chunk).await.is_err() {
+            return Ok(false);
+        }
+        sent += n;
+    }
+    Ok(true)
+}
+
 fn stdin_demand(name: &str, args: &[String]) -> StdinDemand {
     match name {
+        // Never read stdin: they must not drain a live pipe (`yes | { trap
+        // ... EXIT; head -1; }`) or wait for a coproc's input to close.
+        // Not here: anything with an interactive or `-` mode (`rm -i`,
+        // `date -f -`), wrappers and shell-code runners (`env`, `eval`).
         "echo" | "printf" | "true" | "false" | ":" | "exit" | "return" | "break" | "continue"
         | "sleep" | "test" | "[" | "cd" | "export" | "local" | "declare" | "set" | "unset"
-        | "shift" | "" => StdinDemand::Nothing,
+        | "shift" | "" | "alias" | "unalias" | "trap" | "type" | "hash" | "pwd" | "umask"
+        | "shopt" | "readonly" | "typeset" | "let" | "jobs" | "wait" | "kill" | "getopts"
+        | "dirs" | "pushd" | "popd" | "enable" | "caller" | "disown" | "times" | "ulimit"
+        | "compgen" | "complete" | "compopt" | "help" | "mkdir" | "rmdir" | "touch" | "chmod"
+        | "ls" | "basename" | "dirname" | "realpath" | "readlink" | "seq" | "yes" | "whoami"
+        | "hostname" | "uname" | "id" | "nproc" | "mktemp" | "printenv" => StdinDemand::Nothing,
         "read"
             if !args
                 .iter()
@@ -936,6 +972,19 @@ fn stdin_demand(name: &str, args: &[String]) -> StdinDemand {
             StdinDemand::Line
         }
         "head" => head_demand(args),
+        "od" => dump_demand(
+            args,
+            &["-N", "--read-bytes"],
+            &["-j", "--skip-bytes"],
+            &["-A", "-t", "-S"],
+        ),
+        "xxd" => dump_demand(
+            args,
+            &["-l", "-len"],
+            &["-s", "-seek"],
+            &["-c", "-g", "-o", "-n", "-cols", "-groupsize"],
+        ),
+        "hexdump" => dump_demand(args, &["-n"], &["-s"], &["-e", "-f"]),
         _ => StdinDemand::All,
     }
 }
@@ -1050,6 +1099,56 @@ fn consumes_all_stdin(name: &str, args: &[String]) -> bool {
 }
 
 /// `head [-n N | -c N | -N]` with no file operands; anything else reads all.
+/// `od -N N -j S`, `xxd -l N -s S`, `hexdump -n N -s S` on stdin read
+/// `S + N` bytes. Anything not understood (an operand, a suffix like `1K`,
+/// an unknown option with a value) means all of it.
+fn dump_demand(args: &[String], count: &[&str], skip: &[&str], valued: &[&str]) -> StdinDemand {
+    let (mut n, mut s) = (None, 0usize);
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        let a = arg.as_str();
+        // `Some(None)`: the value is the next word; `Some(Some(v))`: attached
+        // (`-N20`, `--read-bytes=20`).
+        let flag_value = |flags: &[&str]| -> Option<Option<&str>> {
+            flags.iter().find_map(|f| {
+                if a == *f {
+                    Some(None)
+                } else if f.starts_with("--") {
+                    a.strip_prefix(f)
+                        .and_then(|v| v.strip_prefix('='))
+                        .map(Some)
+                } else if f.len() == 2 {
+                    a.strip_prefix(f).filter(|v| !v.is_empty()).map(Some)
+                } else {
+                    None
+                }
+            })
+        };
+        let parse = |v: Option<&str>, it: &mut std::slice::Iter<'_, String>| {
+            v.or_else(|| it.next().map(String::as_str))
+                .filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
+                .and_then(|v| v.parse::<usize>().ok())
+        };
+        if let Some(v) = flag_value(count) {
+            let Some(v) = parse(v, &mut it) else {
+                return StdinDemand::All;
+            };
+            n = Some(v);
+        } else if let Some(v) = flag_value(skip) {
+            let Some(v) = parse(v, &mut it) else {
+                return StdinDemand::All;
+            };
+            s = v;
+        } else if valued.contains(&a) {
+            it.next();
+        } else if a == "-" || !a.starts_with('-') {
+            return StdinDemand::All;
+        }
+    }
+    n.and_then(|n| n.checked_add(s))
+        .map_or(StdinDemand::All, StdinDemand::Bytes)
+}
+
 fn head_demand(args: &[String]) -> StdinDemand {
     let mut demand = StdinDemand::Lines(10);
     let mut it = args.iter();
@@ -1841,23 +1940,108 @@ pub(crate) enum StdinScope {
     },
 }
 
+/// Whether bash runs the EXIT trap of a forked pipeline stage or job when
+/// it ends. Only a simple command (a function call or `trap` itself), a
+/// brace group, `time`, or `( )` (which runs its own) do: a loop, `if`,
+/// `case` or a list ends the child without it (bash 5.2,
+/// `execute_in_subshell`). `$( )` and `<( )` always run it.
+fn forked_command_runs_exit_trap(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Simple(_)
+            | Command::Compound(
+                CompoundCommand::BraceGroup(_)
+                    | CompoundCommand::Subshell(_)
+                    | CompoundCommand::Time(_),
+                _
+            )
+    )
+}
+
+/// The redirects a compound command carries (`{ ...; } 2>&1`).
+fn command_redirects(command: &Command) -> &[Redirect] {
+    match command {
+        Command::Compound(_, redirects) => redirects,
+        _ => &[],
+    }
+}
+
+/// The redirects of a forked command, as they apply to its EXIT handler:
+/// the output side only, with files reopened for append (bash opened them
+/// once, before the body ran).
+fn trap_output_redirects(redirects: &[Redirect]) -> Vec<Redirect> {
+    let mut out = Vec::new();
+    for redirect in redirects {
+        match redirect.kind {
+            RedirectKind::Output | RedirectKind::Clobber | RedirectKind::Append => {
+                out.push(Redirect {
+                    kind: RedirectKind::Append,
+                    ..redirect.clone()
+                });
+            }
+            RedirectKind::OutputBoth => {
+                out.push(Redirect {
+                    fd: Some(1),
+                    kind: RedirectKind::Append,
+                    ..redirect.clone()
+                });
+                out.push(Redirect {
+                    fd: Some(2),
+                    fd_var: None,
+                    kind: RedirectKind::DupOutput,
+                    target: Word::literal("1"),
+                    heredoc_delim: None,
+                });
+            }
+            RedirectKind::DupOutput => out.push(redirect.clone()),
+            _ => {}
+        }
+    }
+    out
+}
+
 // A suspended final stage can be cancelled before exit_pipeline_stage runs.
 // Its subshell snapshot must still roll back, including session-owned leases.
 // Holding `&mut Interpreter` directly avoids aliasing raw pointers across `.await`.
 struct PipelineStageGuard<'a> {
     interpreter: &'a mut Interpreter,
     scope: Option<PipelineStageScope>,
+    /// Emit count when the stage began (see `run_subshell_exit_trap`).
+    emit_before: u64,
 }
 
 impl<'a> PipelineStageGuard<'a> {
     fn new(interpreter: &'a mut Interpreter, scope: PipelineStageScope) -> Self {
         Self {
+            emit_before: interpreter.output_emit_count,
             interpreter,
             scope: Some(scope),
         }
     }
 
-    fn complete(mut self, result: Result<ExecResult>) -> Result<ExecResult> {
+    /// End the stage: a subshell stage runs its own EXIT trap first.
+    async fn complete(
+        mut self,
+        command: &Command,
+        mut result: Result<ExecResult>,
+    ) -> Result<ExecResult> {
+        let subshell = self
+            .scope
+            .as_ref()
+            .is_some_and(|scope| scope.saved.is_some());
+        if subshell
+            && forked_command_runs_exit_trap(command)
+            && let Err(e) = self
+                .interpreter
+                .run_subshell_exit_trap(
+                    &mut result,
+                    Some(self.emit_before),
+                    command_redirects(command),
+                )
+                .await
+        {
+            result = Err(e);
+        }
         let scope = self.scope.take().expect("active pipeline scope");
         self.interpreter.exit_pipeline_stage(scope, result)
     }
@@ -1887,6 +2071,7 @@ struct SubshellSnapshot {
     seconds_base: (crate::time_compat::Instant, i64),
     bash_subshell: u32,
     bashpid: u32,
+    exit_trap_owner: u32,
     xtrace_depth: usize,
     err_trap_dormant: bool,
     debug_trap_dormant: bool,
@@ -2106,6 +2291,10 @@ pub struct Interpreter {
     /// `$BASHPID` of the subshell running now: a virtual pid from the job
     /// table's sequence, 0 in the shell itself (whose `$BASHPID` is `$$`).
     bashpid: u32,
+    /// `$BASHPID` of the shell context that set the EXIT trap. A subshell
+    /// inherits the handler for `trap -p` only: it runs the EXIT trap when
+    /// it ends only if it set the trap itself (owner == its `bashpid`).
+    exit_trap_owner: u32,
     /// Extra `set -x` prefix levels: `$(...)`, `eval`, `source` and trap
     /// handlers each repeat PS4's first character once more (`++ cmd`).
     xtrace_depth: usize,
@@ -2840,6 +3029,7 @@ impl Interpreter {
             builtin_stdin_consumed: None,
             bash_subshell: 0,
             bashpid: 0,
+            exit_trap_owner: 0,
             xtrace_depth: 0,
             getopts_char_idx: 0,
             last_bg_pid: None,
@@ -3079,6 +3269,7 @@ impl Interpreter {
             builtin_stdin_consumed: None,
             bash_subshell: self.bash_subshell + 1,
             bashpid: self.jobs.lock().alloc_pid(),
+            exit_trap_owner: self.exit_trap_owner,
             xtrace_depth: self.xtrace_depth,
             getopts_char_idx: self.getopts_char_idx,
             last_bg_pid: self.last_bg_pid.clone(),
@@ -5069,13 +5260,20 @@ impl Interpreter {
                 Command::Compound(compound, redirects) => {
                     // Substitutions in its words or redirects (`for x in
                     // <(a)`, `done < <(b)`, `[[ -e <(c) ]]`) close with it.
-                    let proc_sub_fds = self.proc_subs.open_count();
+                    // `{ ...; } > >(cat)` runs its `>(...)` once it is done,
+                    // as a simple command does.
+                    let proc_sub_start = self.proc_sub_mark();
                     // Own frame: keeps this arm's temporaries off the stack
                     // of every `$(...)`/function nesting level.
-                    let result = self
+                    let mut result = self
                         .execute_compound_with_redirects(compound, redirects)
                         .await;
-                    self.proc_subs.close_from(proc_sub_fds);
+                    if let Err(e) =
+                        Box::pin(self.run_deferred_proc_subs_from(proc_sub_start, &mut result))
+                            .await
+                    {
+                        result = Err(e);
+                    }
                     // `( )`, `[[ ]]` and `(( ))` set PIPESTATUS to their own
                     // status like a simple command; other compounds leave
                     // the last inner command's (bash).
@@ -5355,6 +5553,7 @@ impl Interpreter {
                     self.output_stream_stdout_bytes,
                     self.output_stream_stderr_bytes,
                 );
+                let body_emit = self.output_emit_count;
                 // A subshell is outside any loop: `(continue)` only warns.
                 let saved_loop_depth = std::mem::replace(&mut self.loop_depth, 0);
                 let mut result = self.execute_command_sequence(commands).await;
@@ -5373,29 +5572,8 @@ impl Interpreter {
                 }
 
                 // Fire EXIT trap set inside the subshell before restoring parent state
-                if let Some(trap_cmd) = self.scoped.traps.get("EXIT").cloned() {
-                    // Only fire if the subshell set its own EXIT trap (different from parent)
-                    let parent_had_same = snap.scoped.traps.get("EXIT") == Some(&trap_cmd);
-                    if !parent_had_same {
-                        // THREAT[TM-DOS-030]: Propagate interpreter parser limits
-                        if let Ok(trap_script) = self.parse_shell_text(&trap_cmd) {
-                            let emit_before = self.output_emit_count;
-                            if let Ok(ref mut res) = result
-                                && let Ok(trap_result) =
-                                    self.execute_command_sequence(&trap_script.commands).await
-                            {
-                                self.maybe_emit_output(
-                                    &trap_result.stdout,
-                                    &trap_result.stderr,
-                                    emit_before,
-                                )
-                                .await?;
-                                res.stdout.append(&trap_result.stdout);
-                                res.stderr.append(&trap_result.stderr);
-                            }
-                        }
-                    }
-                }
+                self.run_subshell_exit_trap(&mut result, Some(body_emit), &[])
+                    .await?;
 
                 self.restore_subshell_state(snap);
                 self.call_stack = saved_call_stack;
@@ -7706,7 +7884,7 @@ impl Interpreter {
                                 guard.interpreter.execute_command(command).await
                             }
                         };
-                        guard.complete(result)
+                        guard.complete(command, result).await
                     }
                     Err(e) => Err(e),
                 };
@@ -8013,7 +8191,14 @@ impl Interpreter {
                     child.stream_stdout_command = Some(simple as *const SimpleCommand as usize);
                 }
                 let jobs = Arc::clone(&child.jobs);
-                let result = jobs::with_jobs(&jobs, child.execute_command(command)).await;
+                let mut result = jobs::with_jobs(&jobs, child.execute_command(command)).await;
+                if forked_command_runs_exit_trap(command)
+                    && let Err(e) = child
+                        .run_subshell_exit_trap(&mut result, None, command_redirects(command))
+                        .await
+                {
+                    result = Err(e);
+                }
                 jobs.finish_all().await;
                 let (out, err) = jobs.lock().take_finished_output(&child.execution_budget)?;
                 let mut r = result?;
@@ -8076,7 +8261,7 @@ impl Interpreter {
                         guard.interpreter.execute_command(last).await
                     }
                 };
-                guard.complete(result)
+                guard.complete(last, result).await
             });
             // Readers first (last stage, then upstream), so each blocks on
             // its pipe before the writer feeding it runs.
@@ -8415,7 +8600,14 @@ impl Interpreter {
                 let _slot = slot;
                 child.enter_background_nofork(&cmd);
                 let jobs = Arc::clone(&child.jobs);
-                let result = jobs::with_jobs(&jobs, child.execute_command(&cmd)).await;
+                let mut result = jobs::with_jobs(&jobs, child.execute_command(&cmd)).await;
+                if forked_command_runs_exit_trap(&cmd)
+                    && let Err(e) = child
+                        .run_subshell_exit_trap(&mut result, None, command_redirects(&cmd))
+                        .await
+                {
+                    result = Err(e);
+                }
                 jobs.finish_all().await;
                 let result = result.and_then(|mut r| {
                     let (out, err) = jobs.lock().take_finished_output(&child.execution_budget)?;
@@ -8743,6 +8935,24 @@ impl Interpreter {
                     ControlFlow::Exit(_) | ControlFlow::Abort
                 ) {
                     break;
+                }
+            }
+            if run.is_ok() {
+                let mut ended = Ok(ExecResult {
+                    exit_code: self.last_exit_code,
+                    ..Default::default()
+                });
+                run = self.run_subshell_exit_trap(&mut ended, None, &[]).await;
+                if let (Ok(r), Ok(ended)) = (result.as_mut(), ended.as_ref())
+                    && run.is_ok()
+                {
+                    run = self.append_output(
+                        &mut r.stdout,
+                        &mut r.stderr,
+                        &ended.stdout,
+                        &ended.stderr,
+                        false,
+                    );
                 }
             }
             self.restore_subshell_state(*snapshot);
@@ -9501,7 +9711,24 @@ impl Interpreter {
             // Keep the materialized stdin's byte/text storage admitted
             // for as long as the command retains it.
             let _stdin_storage = stdin_setup.stdin_lease;
-            let stdin = stdin_setup.stdin;
+            let mut stdin = stdin_setup.stdin;
+            // `tr -dc a-z < /dev/urandom | head -c N`: a streaming reader
+            // takes an endless device as a live stream, not its bounded
+            // buffer, so it is never cut short in silence (#3159).
+            let device_feed = match stdin_setup.endless {
+                Some(device)
+                    if !runs_shell_code
+                        && (self.is_streaming_host_command(reader)
+                            || Self::streams_stdin(reader)) =>
+                {
+                    let pipe = pipe::Pipe::new_admitted(&self.execution_budget)?;
+                    self.builtin_stdin_pipe = Some(Arc::clone(&pipe));
+                    stdin = Some(crate::StreamData::new());
+                    Some((device, pipe))
+                }
+                _ => None,
+            };
+            let reads_pipe_itself = reads_pipe_itself || device_feed.is_some();
 
             // `read -u FD` on a readable fd (`exec 3<f`, a coproc): its
             // next line is stdin.
@@ -9567,7 +9794,47 @@ impl Interpreter {
                 None
             };
 
-            let result = self.dispatch_command(name, command, args, stdin).await;
+            let result = match device_feed {
+                Some((device, pipe)) => {
+                    let budget = self.execution_budget.clone();
+                    let target = command
+                        .redirects
+                        .iter()
+                        .rev()
+                        .find(|r| r.fd.unwrap_or(0) == 0 && r.kind == RedirectKind::Input)
+                        .map(|r| redirect_target_label(&r.target))
+                        .unwrap_or_default();
+                    let reader_end = Arc::clone(&pipe);
+                    let this = &mut *self;
+                    let run = async move {
+                        let result = this.dispatch_command(name, command, args, stdin).await;
+                        // The reader is done: stop the feed.
+                        reader_end.close_read();
+                        result
+                    };
+                    let (result, capped) =
+                        futures_util::future::join(run, feed_endless_device(device, pipe, budget))
+                            .await;
+                    match (result, capped) {
+                        (Ok(mut result), Ok(true)) => {
+                            result.stderr.push_str(
+                                &self.diag(
+                                    crate::fs::EndlessDevice::limit_message("", &target)
+                                        .trim_start_matches(": ")
+                                        .to_string(),
+                                ),
+                            );
+                            if result.exit_code == 0 {
+                                result.exit_code = 1;
+                            }
+                            Ok(result)
+                        }
+                        (Ok(_), Err(e)) => Err(e),
+                        (result, _) => result,
+                    }
+                }
+                None => self.dispatch_command(name, command, args, stdin).await,
+            };
             self.builtin_stdin_pipe = None;
             self.builtin_stdin_consumed = None;
             if let Some((slot, reader, reader_args)) = consumer {
@@ -9993,6 +10260,8 @@ impl Interpreter {
                     traps: Arc::make_mut(&mut self.scoped.traps),
                     err_trap_dormant: &mut self.err_trap_dormant,
                     debug_trap_dormant: &mut self.debug_trap_dormant,
+                    exit_trap_owner: &mut self.exit_trap_owner,
+                    bashpid: self.bashpid,
                     var_attrs: Arc::make_mut(&mut self.scoped.var_attrs),
                     namerefs: Arc::make_mut(&mut self.scoped.namerefs),
                     dir_stack: Arc::make_mut(&mut self.scoped.dir_stack),
@@ -10112,6 +10381,8 @@ impl Interpreter {
                 traps: Arc::make_mut(&mut self.scoped.traps),
                 err_trap_dormant: &mut self.err_trap_dormant,
                 debug_trap_dormant: &mut self.debug_trap_dormant,
+                exit_trap_owner: &mut self.exit_trap_owner,
+                bashpid: self.bashpid,
                 var_attrs: Arc::make_mut(&mut self.scoped.var_attrs),
                 namerefs: Arc::make_mut(&mut self.scoped.namerefs),
                 dir_stack: Arc::make_mut(&mut self.scoped.dir_stack),
@@ -10168,7 +10439,7 @@ impl Interpreter {
                 // A builtin's own usage error (bad regex, awk syntax error,
                 // missing operand) fails only that command, as in bash:
                 // exit 2 with the message on stderr, and the script goes on.
-                // Limits, cancellation and I/O errors still abort.
+                // Limits and cancellation still abort.
                 Ok(Err(crate::error::Error::Execution(msg))) if bundled => {
                     builtin_usage_error(&msg)
                 }
@@ -10183,6 +10454,14 @@ impl Interpreter {
                         .await?,
                     ..Default::default()
                 },
+                // A file a bundled command could not use fails that command
+                // (status 1, `cmd: reason`), as an external program's would;
+                // it never ends the script (#3158). Commands should report
+                // the operand themselves; this is the backstop.
+                Ok(Err(e @ crate::Error::Io(_))) if bundled => ExecResult::err(
+                    format!("{name}: {}\n", crate::error::io_error_reason(&e)),
+                    1,
+                ),
                 Ok(Err(e)) => return Err(e),
                 Err(_panic) => ExecResult::err(
                     self.diag(format!("{name}: builtin failed unexpectedly\n")),
@@ -12888,6 +13167,19 @@ impl Interpreter {
                     }
                 }
             }
+            if failed.is_none() {
+                let mut ended = Ok(ExecResult {
+                    exit_code: self.last_exit_code,
+                    ..Default::default()
+                });
+                if let Err(e) = self.run_subshell_exit_trap(&mut ended, None, &[]).await {
+                    failed = Some(e);
+                } else if let Ok(ended) = ended
+                    && let Err(error) = stdout.try_extend_from_slice(ended.stdout.as_bytes())
+                {
+                    failed = Some(error.into());
+                }
+            }
             self.output_callback = saved_callback;
             self.restore_subshell_state(*snapshot);
             self.leave_nofork_scope();
@@ -12958,6 +13250,7 @@ impl Interpreter {
             seconds_base: self.seconds_base,
             bash_subshell: self.bash_subshell,
             bashpid: self.bashpid,
+            exit_trap_owner: self.exit_trap_owner,
             xtrace_depth: self.xtrace_depth,
             err_trap_dormant: self.err_trap_dormant,
             debug_trap_dormant: self.debug_trap_dormant,
@@ -12968,6 +13261,82 @@ impl Interpreter {
     /// A subshell gets a `$BASHPID` of its own (restored with the snapshot).
     fn enter_subshell_pid(&mut self) {
         self.bashpid = self.jobs.lock().alloc_pid();
+    }
+
+    /// Whether this shell context set the EXIT trap that is current. A
+    /// subshell lists its parent's handler (`trap -p`) but never runs it.
+    fn owns_exit_trap(&self) -> bool {
+        self.exit_trap_owner == self.bashpid && self.scoped.traps.contains_key("EXIT")
+    }
+
+    /// Run the EXIT trap of a subshell that is ending: `( )`, a pipeline
+    /// stage, a background job, a process substitution or a coproc body.
+    ///
+    /// Decision (#3157): every subshell kind ends through this one helper,
+    /// so none can forget the trap. It runs only when the subshell set the
+    /// trap itself (`owns_exit_trap`); `$?` in the handler is the
+    /// subshell's status, `exit N` in it replaces that status, and its
+    /// output is the subshell's. Only a forked context (fresh `$BASHPID`) or
+    /// a scope that snapshots and restores the parent may call it.
+    /// `$( )` keeps its own capture-only copy (`execute_cmd_subst`).
+    ///
+    /// `body_emit`: the emit count before the body ran, when the caller
+    /// streams through `maybe_emit_output`. The handler's output is emitted
+    /// live only if the body's was (the caller then skips the result);
+    /// otherwise it is only appended, so the caller delivers both in order.
+    /// `redirects`: those of the forked command itself
+    /// (`{ ...; } 2>&1 | cat`); the subshell owns them, so they apply to
+    /// its handler too. Files they open are reopened for append.
+    fn run_subshell_exit_trap<'a>(
+        &'a mut self,
+        result: &'a mut Result<ExecResult>,
+        body_emit: Option<u64>,
+        redirects: &'a [Redirect],
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send + 'a>> {
+        Box::pin(async move {
+            let Ok(res) = result else {
+                return Ok(());
+            };
+            if !self.owns_exit_trap() {
+                return Ok(());
+            }
+            // The handler runs once: `exit` inside it must not re-enter.
+            let Some(trap_cmd) = Arc::make_mut(&mut self.scoped.traps).remove("EXIT") else {
+                return Ok(());
+            };
+            self.last_exit_code = match res.control_flow {
+                ControlFlow::Exit(code) | ControlFlow::Return(code) => code,
+                _ => res.exit_code,
+            };
+            // THREAT[TM-DOS-030]: Propagate interpreter parser limits
+            let Ok(trap_script) = self.parse_shell_text(&trap_cmd) else {
+                return Ok(());
+            };
+            let emit_before = self.output_emit_count;
+            let trap_result = if redirects.is_empty() {
+                self.execute_command_sequence(&trap_script.commands).await
+            } else {
+                let group = Command::Compound(
+                    CompoundCommand::BraceGroup(trap_script.commands),
+                    trap_output_redirects(redirects),
+                );
+                self.execute_command(&group).await
+            };
+            let Ok(trap_result) = trap_result else {
+                return Ok(());
+            };
+            if body_emit.is_some_and(|before| before != emit_before) {
+                self.maybe_emit_output(&trap_result.stdout, &trap_result.stderr, emit_before)
+                    .await?;
+            }
+            res.stdout.append(&trap_result.stdout);
+            res.stderr.append(&trap_result.stderr);
+            if let ControlFlow::Exit(code) = trap_result.control_flow {
+                res.exit_code = code;
+                res.control_flow = ControlFlow::Exit(code);
+            }
+            Ok(())
+        })
     }
 
     /// Entering a subshell environment (`( )`, `$( )`, a pipeline stage):
@@ -13001,6 +13370,7 @@ impl Interpreter {
         self.seconds_base = snap.seconds_base;
         self.bash_subshell = snap.bash_subshell;
         self.bashpid = snap.bashpid;
+        self.exit_trap_owner = snap.exit_trap_owner;
         self.xtrace_depth = snap.xtrace_depth;
         self.err_trap_dormant = snap.err_trap_dormant;
         self.debug_trap_dormant = snap.debug_trap_dormant;
@@ -13265,8 +13635,8 @@ impl Interpreter {
             }
             run?;
             // Fire EXIT trap set inside the command substitution
-            if let Some(trap_cmd) = self.scoped.traps.get("EXIT").cloned()
-                && snapshot.scoped.traps.get("EXIT") != Some(&trap_cmd)
+            if self.owns_exit_trap()
+                && let Some(trap_cmd) = self.scoped.traps.get("EXIT").cloned()
                 && let Ok(trap_script) = self.parse_shell_text(&trap_cmd)
                 && let Ok(trap_result) = self
                     .execute_capture_only_sequence(&trap_script.commands)

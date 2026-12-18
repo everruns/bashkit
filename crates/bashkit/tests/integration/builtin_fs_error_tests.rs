@@ -34,7 +34,7 @@ const READERS: &[(&str, &str, i32)] = &[
     ("split", "split /nope", 1),
     ("comm", "comm /nope /nope2", 1),
     ("shuf", "shuf /nope", 1),
-    ("diff", "diff /nope /nope2", 1),
+    ("diff", "diff /nope /nope2", 2),
     ("dotenv", "dotenv /nope", 1),
     ("template", "template /nope", 1),
     ("json", "json get x /nope", 1),

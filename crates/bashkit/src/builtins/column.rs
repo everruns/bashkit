@@ -2,9 +2,8 @@
 
 use async_trait::async_trait;
 
-use super::{Builtin, BuiltinHelper, Context, read_text_file};
+use super::{Builtin, BuiltinHelper, Context, OperandErrors, read_operand};
 use crate::error::Result;
-use crate::fs::vfs_join;
 use crate::interpreter::ExecResult;
 
 /// The column builtin - format input into columns.
@@ -169,6 +168,7 @@ impl Builtin for Column {
         // Collect all input
         let mut input = String::new();
 
+        let mut errors = OperandErrors::default();
         if files.is_empty() {
             if let Some(stdin) = ctx.stdin {
                 input.push_str(stdin);
@@ -180,15 +180,12 @@ impl Builtin for Column {
                         input.push_str(stdin);
                     }
                 } else {
-                    let path = if file.starts_with('/') {
-                        std::path::PathBuf::from(file)
-                    } else {
-                        vfs_join(ctx.cwd, file)
-                    };
-
-                    let text = match read_text_file(&*ctx.fs, &path, "column").await {
-                        Ok(t) => t,
-                        Err(e) => return Ok(*e),
+                    let text = match read_operand(&*ctx.fs, ctx.cwd, file, "column").await {
+                        Ok(t) => t.to_string(),
+                        Err(e) => {
+                            errors.add(*e);
+                            continue;
+                        }
                     };
                     input.push_str(&text);
                 }
@@ -201,7 +198,7 @@ impl Builtin for Column {
             format_columns(&input)
         };
 
-        Ok(ExecResult::ok(output))
+        Ok(errors.finish(ExecResult::ok(output)))
     }
 }
 

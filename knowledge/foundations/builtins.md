@@ -357,6 +357,14 @@ Internal builtins that need interpreter state receive it via `Context.shell`:
   `DEBUG`, `ERR`, `RETURN`), accepts `0`/`2`/`int`/`SIGINT`, rejects unknown
   specs (status 1) and lists in bash order (EXIT, signals by number, DEBUG,
   ERR, RETURN) with `sh_single_quote` quoting, as `alias` does.
+- A forked context runs its own EXIT trap when it ends (#3157): `( )`, a
+  pipeline stage that is a simple command, brace group, subshell or `time`
+  (not a loop, `if`, `case` or list, as bash), a background job, a coproc,
+  `$( )`, `<( )` and `>( )`. The trap belongs to the context that set it
+  (`exit_trap_owner` = its `$BASHPID`), so an inherited parent trap does not
+  run in the child. The handler sees the subshell's status, its output follows
+  the body's and honors the stage's redirects, and `exit N` in it sets the
+  status. Bash-verified cases: `spec_cases/bash/exit-trap-subshells.test.sh`.
 - ERR fires in `execute_command`, after the failing command itself, for
   the commands bash fires it for: simple commands (function calls and
   `eval` included), multi-command pipelines, `( )`, `[[ ]]` and `(( ))`.
@@ -545,8 +553,27 @@ whole `exec()`.
 
 `Err` from a custom builtin (`BashBuilder::builtin`, a `BuiltinRegistry`
 entry or a `CommandResolver`) still aborts execution: that is the public
-contract custom builtins rely on. Resource limits, cancellation and I/O
-errors abort for every builtin.
+contract custom builtins rely on. Resource limits and cancellation abort for
+every builtin. An `Err(Error::Io(_))` from a bundled builtin is a failed
+command (status 1, `NAME: reason`), not an abort (#3158).
+
+### Operands That Cannot Be Used (#3158)
+
+Like GNU coreutils, a builtin that takes several file operands reports each
+one it cannot use (missing, unreadable, a directory) on stderr, naming the
+operand as typed, and goes on with the rest; the status is the tool's
+failure status (1 for most, 2 for `ls`, `diff`, `sort`; 12 for `zip` when
+nothing was added). `builtins::read_operand` reads one operand with that
+message and `builtins::OperandErrors` collects the reports and sets the
+status. Converted: text filters (`cat`, `head`, `tail`, `wc`, `nl`, `cut`,
+`rev`, `tac`, `column`, `expand`, `unexpand`, `fold`, `od`, `xxd`,
+`hexdump`, `iconv`), checksums, `stat`, `ls`, file operations (`mkdir`,
+`mv`, `touch`, `chmod`, `chown`, `ln`, `install`, `truncate`), archives
+(`tar`, `gzip`, `bzip2`, `zip`). `uniq` and `shuf` reject extra operands.
+`xargs` always runs through its driver so a failed command gives 123 and
+status 255 gives 124. Wording follows GNU where it differs per tool (`head:
+cannot open 'X' for reading`, `tac: failed to open`, `sort: cannot read:`).
+Bash-verified cases: `spec_cases/bash/missing-operands.test.sh`.
 
 ### Adding Internal Builtins
 

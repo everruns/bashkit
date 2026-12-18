@@ -160,6 +160,15 @@ impl Builtin for Join {
             })
             .transpose()?;
         let budget = budget.as_ref();
+        // An operand that cannot be read fails the command, not the script.
+        for file in files.iter().filter(|f| **f != "-") {
+            if let Err(e) = ctx.fs.stat(&resolve_path(ctx.cwd, file)).await {
+                return Ok(ExecResult::err(
+                    format!("join: {file}: {}\n", crate::error::io_error_reason(&e)),
+                    1,
+                ));
+            }
+        }
         let content1 = read_input(&ctx, files[0], ctx.stdin.map(|stdin| &**stdin), budget).await?;
         let content2 = read_input(&ctx, files[1], None, budget).await?;
 

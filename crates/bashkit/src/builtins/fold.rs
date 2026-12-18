@@ -100,6 +100,15 @@ fn normalize_args(args: &[String]) -> Vec<String> {
 #[async_trait]
 impl Builtin for Fold {
     async fn execute(&self, ctx: Context<'_>) -> Result<ExecResult> {
+        // An operand that fails is reported and the rest still run (#3158).
+        let mut errors = super::OperandErrors::default();
+        let result = self.run(ctx, &mut errors).await?;
+        Ok(errors.finish(result))
+    }
+}
+
+impl Fold {
+    async fn run(&self, ctx: Context<'_>, errors: &mut super::OperandErrors) -> Result<ExecResult> {
         if let Some(r) = Self::check_help(
             ctx.args,
             "Usage: fold [OPTION]... [FILE]...\nWrap each input line to fit in specified width.\n\n  -b, --bytes\tcount bytes rather than columns\n  -s, --spaces\tbreak at spaces\n  -w, --width=WIDTH\tuse WIDTH columns instead of 80\n  --help\tdisplay this help and exit\n  --version\toutput version information and exit\n",
@@ -155,9 +164,7 @@ impl Builtin for Fold {
             let path = resolve_path(ctx.cwd, file);
             match read_text_file(ctx.fs.as_ref(), &path, "fold").await {
                 Ok(text) => fold_text(&text, width, break_spaces, count_bytes, &mut output),
-                Err(_) => {
-                    return Ok(Self::err_path(file, "No such file or directory", 1));
-                }
+                Err(_) => errors.add(Self::err_path(file, "No such file or directory", 1)),
             }
         }
 

@@ -488,6 +488,15 @@ cached_command!(od_cmd, super::generated::od_args::od_command());
 #[async_trait]
 impl Builtin for Od {
     async fn execute(&self, ctx: Context<'_>) -> Result<ExecResult> {
+        // An operand that fails is reported and the rest still run (#3158).
+        let mut errors = super::OperandErrors::default();
+        let result = self.run(ctx, &mut errors).await?;
+        Ok(errors.finish(result))
+    }
+}
+
+impl Od {
+    async fn run(&self, ctx: Context<'_>, errors: &mut super::OperandErrors) -> Result<ExecResult> {
         use std::ffi::OsString;
 
         let argv: Vec<OsString> = std::iter::once(OsString::from("od"))
@@ -514,7 +523,17 @@ impl Builtin for Od {
             Err(e) => return Ok(ExecResult::err(format!("{}\n", e), 1)),
         };
 
-        let data = match collect_input("od", ctx.stdin, &files, ctx.cwd, &ctx.fs).await {
+        let data = match collect_input(
+            "od",
+            ctx.stdin,
+            &files,
+            ctx.cwd,
+            &ctx.fs,
+            errors,
+            opts.count.map(|n| opts.skip.saturating_add(n)),
+        )
+        .await
+        {
             Ok(data) => data,
             Err(failure) => return Ok(*failure),
         };
@@ -720,6 +739,15 @@ fn xxd_reverse(data: &[u8], plain: bool) -> Vec<u8> {
 #[async_trait]
 impl Builtin for Xxd {
     async fn execute(&self, ctx: Context<'_>) -> Result<ExecResult> {
+        // An operand that fails is reported and the rest still run (#3158).
+        let mut errors = super::OperandErrors::default();
+        let result = self.run(ctx, &mut errors).await?;
+        Ok(errors.finish(result))
+    }
+}
+
+impl Xxd {
+    async fn run(&self, ctx: Context<'_>, errors: &mut super::OperandErrors) -> Result<ExecResult> {
         if let Some(r) = super::check_help_version(
             ctx.args,
             "Usage: xxd [OPTIONS] [FILE]\nMake a hexdump or do the reverse.\n\n  -l LEN\tstop after LEN bytes\n  -s OFFSET\tstart at OFFSET bytes\n  -c COLS\tbytes per line (default: 16)\n  -g GROUP\tbytes per group (default: 2)\n  -p\tplain hex dump (no offsets, no ASCII)\n  -r\treverse: convert hexdump back to binary\n  --help\tdisplay this help and exit\n  --version\toutput version information and exit\n",
@@ -732,7 +760,17 @@ impl Builtin for Xxd {
             Err(e) => return Ok(ExecResult::err(format!("{}\n", e), 1)),
         };
 
-        let data = match collect_input("xxd", ctx.stdin, &files, ctx.cwd, &ctx.fs).await {
+        let data = match collect_input(
+            "xxd",
+            ctx.stdin,
+            &files,
+            ctx.cwd,
+            &ctx.fs,
+            errors,
+            opts.length.map(|n| opts.offset.saturating_add(n)),
+        )
+        .await
+        {
             Ok(data) => data,
             Err(failure) => return Ok(*failure),
         };
@@ -879,6 +917,15 @@ fn hexdump_dump(data: &[u8], opts: &HexdumpOptions) -> String {
 #[async_trait]
 impl Builtin for Hexdump {
     async fn execute(&self, ctx: Context<'_>) -> Result<ExecResult> {
+        // An operand that fails is reported and the rest still run (#3158).
+        let mut errors = super::OperandErrors::default();
+        let result = self.run(ctx, &mut errors).await?;
+        Ok(errors.finish(result))
+    }
+}
+
+impl Hexdump {
+    async fn run(&self, ctx: Context<'_>, errors: &mut super::OperandErrors) -> Result<ExecResult> {
         if let Some(r) = super::check_help_version(
             ctx.args,
             "Usage: hexdump [OPTION]... [FILE]...\nDisplay file contents in hexadecimal.\n\n  -C\tcanonical hex+ASCII display\n  -n LENGTH\tinterpret only LENGTH bytes\n  -s OFFSET\tskip OFFSET bytes from beginning\n  --help\tdisplay this help and exit\n  --version\toutput version information and exit\n",
@@ -891,7 +938,17 @@ impl Builtin for Hexdump {
             Err(e) => return Ok(ExecResult::err(format!("{}\n", e), 1)),
         };
 
-        let data = match collect_input("hexdump", ctx.stdin, &files, ctx.cwd, &ctx.fs).await {
+        let data = match collect_input(
+            "hexdump",
+            ctx.stdin,
+            &files,
+            ctx.cwd,
+            &ctx.fs,
+            errors,
+            opts.length.map(|n| opts.offset.saturating_add(n)),
+        )
+        .await
+        {
             Ok(data) => data,
             Err(failure) => return Ok(*failure),
         };
@@ -919,8 +976,13 @@ async fn collect_input(
     files: &[String],
     cwd: &std::path::Path,
     fs: &std::sync::Arc<dyn crate::fs::FileSystem>,
+    errors: &mut super::OperandErrors,
+    want: Option<usize>,
 ) -> std::result::Result<Vec<u8>, Box<ExecResult>> {
     let mut data = Vec::new();
+    // Operands that gave input; none at all means no dump, only the
+    // reports (GNU od prints no offset line then).
+    let mut read_any = files.is_empty();
 
     if files.is_empty() {
         if let Some(stdin) = stdin {
@@ -929,8 +991,27 @@ async fn collect_input(
     } else {
         for file in files {
             if file == "-" {
+                read_any = true;
                 if let Some(stdin) = stdin {
                     data.extend_from_slice(stdin.as_bytes());
+                }
+            } else if let Some(want) = want.map(|w| w.saturating_sub(data.len()))
+                && let Some(device) = crate::fs::EndlessDevice::open(&**fs, cwd, file).await
+            {
+                // An endless device gives what `-N`/`-l` asked (#3159).
+                if want > crate::fs::DEVICE_READ_MAX {
+                    errors.add(ExecResult::err(
+                        crate::fs::EndlessDevice::limit_message(name, file),
+                        1,
+                    ));
+                    continue;
+                }
+                match device.read(want) {
+                    Ok(bytes) => {
+                        read_any = true;
+                        data.extend_from_slice(&bytes);
+                    }
+                    Err(e) => errors.note(format!("{name}: {file}: {e}")),
                 }
             } else {
                 let path = if file.starts_with('/') {
@@ -939,17 +1020,24 @@ async fn collect_input(
                     vfs_join(cwd, file)
                 };
 
-                let content = fs.read_file(&path).await.map_err(|e| {
-                    ExecResult::err(
-                        format!("{name}: {file}: {}\n", crate::error::io_error_reason(&e)),
-                        1,
-                    )
-                })?;
-                data.extend_from_slice(&content);
+                match fs.read_file(&path).await {
+                    Ok(content) => {
+                        read_any = true;
+                        data.extend_from_slice(&content);
+                    }
+                    // Reported; the other operands are still read (#3158).
+                    Err(e) => errors.note(format!(
+                        "{name}: {file}: {}",
+                        crate::error::io_error_reason(&e)
+                    )),
+                }
             }
         }
     }
 
+    if !read_any {
+        return Err(Box::new(ExecResult::err(String::new(), 1)));
+    }
     Ok(data)
 }
 #[cfg(test)]

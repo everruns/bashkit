@@ -111,19 +111,24 @@ impl Builtin for Install {
             if operands.is_empty() {
                 return fail("missing operand".to_string());
             }
+            let mut errors = super::OperandErrors::default();
             for d in &operands {
                 let Some(p) = super::resolve_file_operand(ctx.cwd, d) else {
-                    return fail("cannot create directory '': No such file or directory".into());
+                    errors.add(fail(
+                        "cannot create directory '': No such file or directory".into(),
+                    )?);
+                    continue;
                 };
                 if let Err(e) = ctx.fs.mkdir(&p, true).await {
-                    return fail(format!("cannot create directory '{d}': {e}"));
+                    errors.add(fail(format!("cannot create directory '{d}': {e}"))?);
+                    continue;
                 }
                 let _ = ctx.fs.chmod(&p, mode).await;
                 if verbose {
                     out.push_str(&format!("install: creating directory '{d}'\n"));
                 }
             }
-            return Ok(ExecResult::ok(out));
+            return Ok(errors.finish(ExecResult::ok(out)));
         }
 
         let (sources, dest_dir, dest_file): (Vec<String>, Option<String>, Option<String>) =
@@ -165,20 +170,32 @@ impl Builtin for Install {
                 let _ = ctx.fs.mkdir(&p, true).await;
             }
         }
+        let mut errors = super::OperandErrors::default();
         for src in &sources {
             let Some(sp) = super::resolve_file_operand(ctx.cwd, src) else {
-                return fail("cannot stat '': No such file or directory".into());
+                errors.add(fail("cannot stat '': No such file or directory".into())?);
+                continue;
             };
             let data = match ctx.fs.stat(&sp).await {
                 Ok(m) if m.file_type.is_dir() => {
-                    return fail(format!("omitting directory '{src}'"));
+                    errors.add(fail(format!("omitting directory '{src}'"))?);
+                    continue;
                 }
                 Ok(_) => match ctx.fs.read_file(&sp).await {
                     Ok(d) => d,
-                    Err(e) => return fail(format!("cannot stat '{src}': {e}")),
+                    Err(e) => {
+                        errors.add(fail(format!(
+                            "cannot stat '{src}': {}",
+                            crate::error::io_error_reason(&e)
+                        ))?);
+                        continue;
+                    }
                 },
                 Err(_) => {
-                    return fail(format!("cannot stat '{src}': No such file or directory"));
+                    errors.add(fail(format!(
+                        "cannot stat '{src}': No such file or directory"
+                    ))?);
+                    continue;
                 }
             };
             let dest = match (&dest_dir, &dest_file) {
@@ -194,14 +211,15 @@ impl Builtin for Install {
                 let _ = ctx.fs.mkdir(parent, true).await;
             }
             if let Err(e) = ctx.fs.write_file(&dp, &data).await {
-                return fail(format!("cannot create regular file '{dest}': {e}"));
+                errors.add(fail(format!("cannot create regular file '{dest}': {e}"))?);
+                continue;
             }
             let _ = ctx.fs.chmod(&dp, mode).await;
             if verbose {
                 out.push_str(&format!("'{src}' -> '{dest}'\n"));
             }
         }
-        Ok(ExecResult::ok(out))
+        Ok(errors.finish(ExecResult::ok(out)))
     }
 }
 
