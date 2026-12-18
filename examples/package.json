@@ -9,12 +9,12 @@
     "@everruns/bashkit": "latest"
   },
   "devDependencies": {
-    "@ai-sdk/openai": "^4.0.133",
-    "@langchain/core": "^1.5.4",
-    "@langchain/langgraph": "^1.7.8",
+    "@ai-sdk/openai": "^4.0.135",
+    "@langchain/core": "^1.5.5",
+    "@langchain/langgraph": "^1.8.1",
     "@langchain/openai": "^1.8.8",
-    "ai": "^7.1.4",
-    "openai": "^7.72.0",
+    "ai": "^7.1.6",
+    "openai": "^7.74.1",
     "zod": "^4.6.7"
   },
   "pnpm": {
