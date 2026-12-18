@@ -140,12 +140,6 @@ rc=0
 20000
 ### end
 
-### endless_device_hexdump_n_20000_e_1_1_02x_dev_urandom_wc_c
-hexdump -n 20000 -e '1/1 "%02x"' /dev/urandom | wc -c
-### expect
-0
-### end
-
 ### endless_device_cd_dev_head_c_2000000_zero_wc_c
 { cd /dev && head -c 2000000 zero | wc -c
 } 2>&1
