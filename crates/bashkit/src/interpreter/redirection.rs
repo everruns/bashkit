@@ -399,6 +399,16 @@ impl Interpreter {
         Ok((stream, [bytes, text, None]))
     }
 
+    /// `set -u` in an input redirect (`< $f`, `<<< $x`, a here-document):
+    /// bash fails that command (status 1) and goes on, where an unset name
+    /// in an argument or an output redirect ends the script (#3168).
+    fn input_redirect_nounset(&mut self) -> crate::error::Result<()> {
+        match self.nounset_error.take() {
+            Some(msg) => Err(crate::error::Error::CommandFailure(msg)),
+            None => Ok(()),
+        }
+    }
+
     /// Process input redirections (< file, <<< string). `demand` is how
     /// much the command reads, for stdin taken from a coproc's pipe.
     pub(super) async fn process_input_redirections(
@@ -475,6 +485,7 @@ impl Interpreter {
                         ))));
                     }
                     let target_path = self.expand_word(&redirect.target).await?;
+                    self.input_redirect_nounset()?;
                     let path = self.resolve_path(&target_path);
                     // Handle /dev/null at interpreter level - cannot be bypassed
                     if self.fd_alias(&path) == Some(0) {
@@ -547,6 +558,7 @@ impl Interpreter {
                 RedirectKind::HereString => {
                     // <<< string - use the target as stdin content
                     let content = self.expand_word(&redirect.target).await?;
+                    self.input_redirect_nounset()?;
                     let (content, storage) = self.input_stream_from_text(content, true)?;
                     match high_fd {
                         Some(fd) => {
@@ -559,6 +571,7 @@ impl Interpreter {
                     // << EOF / <<- EOF - use the heredoc content as stdin;
                     // `3<<EOF` feeds fd 3.
                     let content = self.expand_word(&redirect.target).await?;
+                    self.input_redirect_nounset()?;
                     let (content, storage) = self.input_stream_from_text(content, false)?;
                     match high_fd {
                         Some(fd) => {

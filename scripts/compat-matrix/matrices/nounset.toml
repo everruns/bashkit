@@ -1,0 +1,23 @@
+description = "set -u: every expansion form of a variable, array element and key, in every context (#3168)"
+template = "set -u; a=(x y); e=(); declare -A m; m[one]=1; i=5; k=zz; s=v; {ctx}\necho reached"
+
+[axes]
+# What is expanded: set and unset plain names, elements and keys.
+target = [
+  "s", "nope", "a[0]", "a[3]", "a[i]", "a[$i]", "a[-1]", "m[one]", "m[two]", "m[$k]",
+  "nope[0]", "a[@]", "e[@]", "e[*]", "1",
+]
+form = [
+  "${{target}}", "\"${{target}}\"", "${{target}#x}", "${{target}:0:1}", "${{target}^^}",
+  "${{target}@Q}", "${#{target}}", "${{target}-d}", "${{target}:-d}", "${{target}:+r}",
+  "${{target}/x/y}", "${{target}:=d}",
+]
+# Where it is expanded.
+ctx = [
+  "echo \"[{form}]\"",
+  "x={form}; echo \"[$x]\"",
+  "[[ -n {form} ]]; echo $?",
+  "for w in {form}; do echo \"[$w]\"; done",
+  "cat <<EOF\n[{form}]\nEOF",
+  "f() { echo \"[{form}]\"; }; f",
+]

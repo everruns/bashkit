@@ -120,8 +120,12 @@ def run_bashkit(binary: str, script: str) -> subprocess.CompletedProcess:
 def run_bash(script: str, locale: str) -> subprocess.CompletedProcess:
     with tempfile.TemporaryDirectory() as work:
         try:
+            # From a file, not `bash -c`: a fatal error (`set -u`) ends
+            # `bash -c` with 127 but a script with 1, as bashkit does.
+            path = pathlib.Path(work) / ".case.sh"
+            path.write_text(script)
             return subprocess.run(
-                ["bash", "-c", script], cwd=work, capture_output=True,
+                ["bash", str(path)], cwd=work, capture_output=True,
                 timeout=TIMEOUT, stdin=subprocess.DEVNULL,
                 env=dict(BASE_ENV, LC_ALL=locale),
             )
@@ -222,7 +226,7 @@ def main() -> int:
             results = [r for r in results if r[2] is not None]
             compare = matrix.get("compare", "exact")
             matching = [r for r in results if same(r[2], r[3], compare)]
-                        print(f"== {path.stem}: {len(matching)}/{len(results)} match bash ({opts.locale})")
+            print(f"== {path.stem}: {len(matching)}/{len(results)} match bash ({opts.locale})")
             differing = [r for r in results if not same(r[2], r[3], compare)]
             scores[path.stem] = len(differing)
             for axis in matrix.get("axes", {}):

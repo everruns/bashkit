@@ -96,48 +96,43 @@ impl Interpreter {
 
     /// Expand an array access expression (`${arr[index]}`).
     pub(super) fn expand_array_access_part(&self, name: &str, index: &str) -> String {
+        self.array_element(name, index).unwrap_or_default()
+    }
+
+    /// `${arr[index]}`, or `None` when that element is not set (what
+    /// `set -u` reports). `@`/`*` always count as set, even when empty.
+    pub(super) fn array_element(&self, name: &str, index: &str) -> Option<String> {
         let resolved_name = self.resolve_nameref(name);
         let (arr_name, extra_index) = parse_embedded_array_ref(resolved_name)
             .map(|(arr_name, idx_part)| (arr_name, Some(idx_part.to_string())))
             .unwrap_or((resolved_name, None));
 
-        let mut result = String::new();
         if index == "@" || index == "*" {
             let sep = if index == "*" {
                 self.get_ifs_separator()
             } else {
                 " ".to_string()
             };
-            result.push_str(&self.array_values(arr_name).join(&sep));
-        } else if let Some(extra_idx) = extra_index {
+            return Some(self.array_values(arr_name).join(&sep));
+        }
+        if let Some(extra_idx) = extra_index {
             if let Some(arr) = self.scoped.assoc_arrays.get(arr_name) {
-                if let Some(value) = arr.get(&extra_idx) {
-                    result.push_str(value);
-                }
-            } else {
-                let idx: usize = self.evaluate_arithmetic(&extra_idx).try_into().unwrap_or(0);
-                if let Some(arr) = self.scoped.arrays.get(arr_name)
-                    && let Some(value) = arr.get(&idx)
-                {
-                    result.push_str(value);
-                }
+                return arr.get(&extra_idx).cloned();
             }
-        } else if let Some(arr) = self.scoped.assoc_arrays.get(arr_name) {
+            let idx: usize = self.evaluate_arithmetic(&extra_idx).try_into().unwrap_or(0);
+            return self.scoped.arrays.get(arr_name)?.get(&idx).cloned();
+        }
+        if let Some(arr) = self.scoped.assoc_arrays.get(arr_name) {
             let key = self.expand_variable_or_literal(index);
-            if let Some(value) = arr.get(&key) {
-                result.push_str(value);
-            }
-        } else if let Some(arr) = self.scoped.arrays.get(arr_name) {
-            if let Some(value) = self
+            return arr.get(&key).cloned();
+        }
+        if let Some(arr) = self.scoped.arrays.get(arr_name) {
+            return self
                 .read_indexed_array_subscript(arr_name, index)
                 .and_then(|idx| arr.get(&idx))
-            {
-                result.push_str(value);
-            }
-        } else if let Some(value) = self.scalar_element(arr_name, index) {
-            result.push_str(&value);
+                .cloned();
         }
-        result
+        self.scalar_element(arr_name, index)
     }
 
     /// `${#v}`: characters, or bytes when the shell's locale is C/POSIX.
@@ -519,6 +514,20 @@ impl Interpreter {
                             .unwrap_or(name.len());
                         let start = (bracket_pos + 1).min(index_end);
                         let index_str = &name[start..index_end];
+                        // `${#a[3]}` is 0 under `set -u` too, but a name
+                        // that is not set at all is not.
+                        let resolved = self.resolve_nameref(arr_name);
+                        // bash reports it like a bad subscript: the line
+                        // ends, the script goes on.
+                        if self.is_nounset()
+                            && !self.scoped.arrays.contains_key(resolved)
+                            && !self.scoped.assoc_arrays.contains_key(resolved)
+                            && !self.is_variable_set(arr_name)
+                        {
+                            return Err(crate::error::Error::LineAbort(
+                                self.unbound_variable_diag(arr_name),
+                            ));
+                        }
                         self.expand_array_access_part(arr_name, index_str)
                     } else if name == "@" || name == "*" {
                         // `${#@}` / `${#*}` count the positional parameters.
@@ -569,7 +578,9 @@ impl Interpreter {
                         ));
                     }
 
-                    if self.is_nounset() && !suppress_nounset && !is_set {
+                    // `${e[*]#x}` of an empty array is not an error (bash).
+                    let whole_array = name.ends_with("[@]") || name.ends_with("[*]");
+                    if self.is_nounset() && !suppress_nounset && !is_set && !whole_array {
                         self.nounset_error = Some(self.diag(format!("{name}: unbound variable\n")));
                     }
 
@@ -621,9 +632,18 @@ impl Interpreter {
                         // `${a[b=2]}`: the subscript is evaluated once, with
                         // its assignments (bash).
                         let idx = self.evaluate_arithmetic_with_assign(index);
-                        self.expand_array_access_part(name, &idx.to_string())
+                        self.array_element(name, &idx.to_string())
                     } else {
-                        self.expand_array_access_part(name, index)
+                        self.array_element(name, index)
+                    };
+                    // `set -u` (#3168): an element that is not set is fatal,
+                    // named with its subscript as written (`a[$i]`).
+                    let value = match value {
+                        Some(value) => value,
+                        None => {
+                            self.nounset_element(name, index);
+                            String::new()
+                        }
                     };
                     Self::append_expansion_for_word(&mut result, word, part_quoted, &value)?;
                 }
@@ -836,23 +856,38 @@ impl Interpreter {
         &'a mut self,
         name: &'a str,
         index: &'a str,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String>> + Send + 'a>> {
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Option<String>>> + Send + 'a>> {
         Box::pin(async move {
             let index = self.expand_command_subs_in_arithmetic(index).await?;
-            Ok(self.expand_array_access_part(name, &index))
+            Ok(self.array_element(name, &index))
         })
     }
 
-    /// `set -u`: `${#v}` / `${v:1}` of an unset plain name is fatal.
+    /// `set -u`: `${#v}` / `${v:1}` of an unset name is fatal, and so is
+    /// `${a[3]:1}` of an element that is not set (#3168).
     #[inline(never)]
     fn nounset_check_plain(&mut self, name: &str) {
-        if self.is_nounset()
-            && self.nounset_error.is_none()
-            && !name.contains('[')
-            && !matches!(name, "@" | "*")
-            && !self.is_variable_set(name)
+        if !self.is_nounset() || self.nounset_error.is_some() || matches!(name, "@" | "*") {
+            return;
+        }
+        if let Some(bracket) = name.find('[')
+            && name.ends_with(']')
         {
+            let index = &name[bracket + 1..name.len() - 1];
+            if !matches!(index, "@" | "*") && !self.resolve_param_expansion_name(name).0 {
+                self.nounset_element(&name[..bracket], index);
+            }
+            return;
+        }
+        if !self.is_variable_set(name) {
             self.nounset_error = Some(self.unbound_variable_diag(name));
+        }
+    }
+
+    /// `set -u` for an element that is not set: `a[3]: unbound variable`.
+    fn nounset_element(&mut self, name: &str, index: &str) {
+        if self.is_nounset() && self.nounset_error.is_none() && !matches!(index, "@" | "*") {
+            self.nounset_error = Some(self.diag(format!("{name}[{index}]: unbound variable\n")));
         }
     }
 
@@ -868,9 +903,7 @@ impl Interpreter {
             }
             None => name,
         };
-        if self.is_nounset() && !name.contains('[') && !self.is_variable_set(name) {
-            self.nounset_error = Some(self.unbound_variable_diag(name));
-        }
+        self.nounset_check_plain(name);
         self.apply_transformation(name, operator)
     }
 
@@ -3099,12 +3132,15 @@ impl Interpreter {
         let needs_per_element = Self::is_elementwise_op(operator);
         if needs_per_element && let Some(elems) = self.resolve_param_expansion_elements(name) {
             let mut result = String::new();
-            for elem in &elems {
+            // An element that expands to "" still takes its place: `a=(x y)`
+            // gives " y" for `${a[@]#x}` (separator by position, not by
+            // whether anything came before).
+            for (i, elem) in elems.iter().enumerate() {
                 let expanded =
                     self.apply_parameter_op(elem, name, operator, operand, colon_variant, is_set);
                 let next_len = result
                     .len()
-                    .checked_add(usize::from(!result.is_empty()))
+                    .checked_add(usize::from(i > 0))
                     .and_then(|len| len.checked_add(expanded.len()));
                 let Some(next_len) = next_len else {
                     return value.to_string();
@@ -3112,7 +3148,7 @@ impl Interpreter {
                 if next_len > Self::MAX_EXPANSION_RESULT_BYTES {
                     return value.to_string();
                 }
-                if !result.is_empty() {
+                if i > 0 {
                     result.push(' ');
                 }
                 result.push_str(&expanded);
