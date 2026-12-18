@@ -175,8 +175,100 @@ pub struct InMemoryFs {
     // Shell roots emulate devices; overlay storage treats device-named paths
     // as ordinary project files. This is construction policy, not snapshot data.
     special_devices: bool,
-    entries: RwLock<HashMap<PathBuf, FsEntry>>,
+    entries: RwLock<EntryMap>,
     limits: FsLimits,
+}
+
+/// The entries with running totals of what the limits count.
+///
+/// Decision: totals are kept as entries change, so a write's limit check is
+/// O(1). It used to walk every entry on each write, making N writes cost
+/// O(N^2) (#3163). Every mutation goes through `insert`, `remove`, `clear`
+/// or `update`, which re-measure the one entry they touch; reads use the
+/// map directly through `Deref`.
+#[derive(Default)]
+struct EntryMap {
+    map: HashMap<PathBuf, FsEntry>,
+    totals: EntryTotals,
+}
+
+#[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
+struct EntryTotals {
+    bytes: u64,
+    files: u64,
+    dirs: u64,
+}
+
+impl EntryTotals {
+    fn of(entry: &FsEntry) -> Self {
+        let bytes = match entry {
+            FsEntry::File { content, .. } | FsEntry::Fifo { content, .. } => content.len() as u64,
+            // Lazy files count by their declared size.
+            // THREAT[TM-DOS-013]: Symlink target bytes count toward total usage
+            FsEntry::LazyFile { metadata, .. } | FsEntry::Symlink { metadata, .. } => metadata.size,
+            FsEntry::Directory { .. } => 0,
+        };
+        let dir = matches!(entry, FsEntry::Directory { .. });
+        Self {
+            bytes,
+            files: u64::from(InMemoryFs::entry_counts_toward_file_count(entry)),
+            dirs: u64::from(dir),
+        }
+    }
+
+    fn add(&mut self, other: Self) {
+        self.bytes += other.bytes;
+        self.files += other.files;
+        self.dirs += other.dirs;
+    }
+
+    fn sub(&mut self, other: Self) {
+        self.bytes -= other.bytes;
+        self.files -= other.files;
+        self.dirs -= other.dirs;
+    }
+}
+
+impl std::ops::Deref for EntryMap {
+    type Target = HashMap<PathBuf, FsEntry>;
+    fn deref(&self) -> &Self::Target {
+        &self.map
+    }
+}
+
+impl EntryMap {
+    fn insert(&mut self, path: PathBuf, entry: FsEntry) -> Option<FsEntry> {
+        self.totals.add(EntryTotals::of(&entry));
+        let old = self.map.insert(path, entry);
+        if let Some(old) = &old {
+            self.totals.sub(EntryTotals::of(old));
+        }
+        old
+    }
+
+    fn remove(&mut self, path: &Path) -> Option<FsEntry> {
+        let old = self.map.remove(path);
+        if let Some(old) = &old {
+            self.totals.sub(EntryTotals::of(old));
+        }
+        old
+    }
+
+    fn clear(&mut self) {
+        self.map.clear();
+        self.totals = EntryTotals::default();
+    }
+
+    /// Change one entry in place, keeping the totals right.
+    fn update<R>(&mut self, path: &Path, f: impl FnOnce(&mut FsEntry) -> R) -> Option<R> {
+        let entry = self.map.get_mut(path)?;
+        let before = EntryTotals::of(entry);
+        let result = f(entry);
+        let after = EntryTotals::of(entry);
+        self.totals.sub(before);
+        self.totals.add(after);
+        Some(result)
+    }
 }
 
 /// Lazy file content loader type.
@@ -359,7 +451,7 @@ impl Default for InMemoryFs {
 
 impl InMemoryFs {
     /// Whether an ancestor of `path` is a regular file or FIFO.
-    fn ancestor_is_file(entries: &HashMap<PathBuf, FsEntry>, path: &Path) -> bool {
+    fn ancestor_is_file(entries: &EntryMap, path: &Path) -> bool {
         path.ancestors().skip(1).any(|a| {
             matches!(
                 entries.get(a),
@@ -372,7 +464,7 @@ impl InMemoryFs {
     /// ancestor is a regular file or FIFO (`f/x` under file `f`), otherwise
     /// "parent directory not found". Symlink ancestors stay `NotFound` so the
     /// symlink-following layer resolves them.
-    fn missing_parent_error(entries: &HashMap<PathBuf, FsEntry>, path: &Path) -> crate::Error {
+    fn missing_parent_error(entries: &EntryMap, path: &Path) -> crate::Error {
         if Self::ancestor_is_file(entries, path) {
             IoError::new(ErrorKind::NotADirectory, "not a directory").into()
         } else {
@@ -458,7 +550,7 @@ impl InMemoryFs {
     }
 
     fn with_layout(limits: FsLimits, shell_layout: bool) -> Self {
-        let mut entries = HashMap::new();
+        let mut entries = EntryMap::default();
 
         // Create root directory
         entries.insert(
@@ -577,74 +669,26 @@ impl InMemoryFs {
 
     /// Compute current usage statistics.
     fn compute_usage(&self) -> FsUsage {
-        let entries = self.entries.read().unwrap();
-        let mut total_bytes = 0u64;
-        let mut file_count = 0u64;
-        let mut dir_count = 0u64;
-
-        for entry in entries.values() {
-            match entry {
-                FsEntry::File { content, .. } | FsEntry::Fifo { content, .. } => {
-                    total_bytes += content.len() as u64;
-                }
-                FsEntry::Directory { .. } => {
-                    dir_count += 1;
-                }
-                FsEntry::LazyFile { metadata, .. } => {
-                    // Lazy files count by their declared metadata size
-                    total_bytes += metadata.size;
-                }
-                FsEntry::Symlink { metadata, .. } => {
-                    // THREAT[TM-DOS-013]: Symlink target bytes count toward total usage
-                    total_bytes += metadata.size;
-                }
-            }
-            if Self::entry_counts_toward_file_count(entry) {
-                file_count += 1;
-            }
-        }
-
-        FsUsage::new(total_bytes, file_count, dir_count)
+        let totals = self.entries.read().unwrap().totals;
+        FsUsage::new(totals.bytes, totals.files, totals.dirs)
     }
 
     /// Check limits before writing. Returns error if limits exceeded.
-    fn check_write_limits(
-        &self,
-        entries: &HashMap<PathBuf, FsEntry>,
-        path: &Path,
-        new_size: usize,
-    ) -> Result<()> {
+    fn check_write_limits(&self, entries: &EntryMap, path: &Path, new_size: usize) -> Result<()> {
         // Check single file size limit
         self.limits
             .check_file_size(new_size as u64)
             .map_err(|e| IoError::new(ErrorKind::InvalidInput, e.to_string()))?;
 
-        // Calculate current total and what the new total would be
-        let mut current_total = 0u64;
-        let mut current_file_count = 0u64;
-        let mut old_file_size = 0u64;
-        let mut is_new_file = true;
-
-        for (entry_path, entry) in entries.iter() {
-            let entry_size = match entry {
-                FsEntry::File { content, .. } | FsEntry::Fifo { content, .. } => {
-                    content.len() as u64
-                }
-                // THREAT[TM-DOS-013]: Symlink target bytes count toward total usage
-                FsEntry::LazyFile { metadata, .. } | FsEntry::Symlink { metadata, .. } => {
-                    metadata.size
-                }
-                FsEntry::Directory { .. } => 0,
-            };
-            current_total += entry_size;
-            if Self::entry_counts_toward_file_count(entry) {
-                current_file_count += 1;
-                if entry_path == path {
-                    old_file_size = entry_size;
-                    is_new_file = false;
-                }
+        // Running totals: O(1) whatever the number of entries (#3163).
+        let current_total = entries.totals.bytes;
+        let current_file_count = entries.totals.files;
+        let (old_file_size, is_new_file) = match entries.get(path) {
+            Some(entry) if Self::entry_counts_toward_file_count(entry) => {
+                (EntryTotals::of(entry).bytes, false)
             }
-        }
+            _ => (0, true),
+        };
 
         // Check file count limit (only if this is a new file)
         if is_new_file {
@@ -1612,21 +1656,21 @@ impl FileSystem for InMemoryFs {
         }
 
         // Actually append
-        if let Some(
-            FsEntry::File {
+        entries.update(&path, |entry| {
+            if let FsEntry::File {
                 content: existing,
                 metadata,
             }
             | FsEntry::Fifo {
                 content: existing,
                 metadata,
-            },
-        ) = entries.get_mut(&path)
-        {
-            existing.extend_from_slice(content);
-            metadata.size = existing.len() as u64;
-            metadata.modified = SystemTime::now();
-        }
+            } = entry
+            {
+                existing.extend_from_slice(content);
+                metadata.size = existing.len() as u64;
+                metadata.modified = SystemTime::now();
+            }
+        });
 
         Ok(())
     }
@@ -2026,17 +2070,17 @@ impl FileSystem for InMemoryFs {
         let path = Self::normalize_path(path);
         let mut entries = self.entries.write().unwrap();
 
-        match entries.get_mut(&path) {
-            Some(FsEntry::File { metadata, .. })
-            | Some(FsEntry::LazyFile { metadata, .. })
-            | Some(FsEntry::Directory { metadata })
-            | Some(FsEntry::Symlink { metadata, .. })
-            | Some(FsEntry::Fifo { metadata, .. }) => {
-                metadata.mode = mode;
-                Ok(())
-            }
-            None => Err(IoError::new(ErrorKind::NotFound, "not found").into()),
-        }
+        entries
+            .update(&path, |entry| match entry {
+                FsEntry::File { metadata, .. }
+                | FsEntry::LazyFile { metadata, .. }
+                | FsEntry::Directory { metadata }
+                | FsEntry::Symlink { metadata, .. }
+                | FsEntry::Fifo { metadata, .. } => {
+                    metadata.mode = mode;
+                }
+            })
+            .ok_or_else(|| IoError::new(ErrorKind::NotFound, "not found").into())
     }
 
     async fn set_modified_time(&self, path: &Path, time: SystemTime) -> Result<()> {
@@ -2046,17 +2090,17 @@ impl FileSystem for InMemoryFs {
         let path = Self::normalize_path(path);
         let mut entries = self.entries.write().unwrap();
 
-        match entries.get_mut(&path) {
-            Some(FsEntry::File { metadata, .. })
-            | Some(FsEntry::LazyFile { metadata, .. })
-            | Some(FsEntry::Directory { metadata })
-            | Some(FsEntry::Symlink { metadata, .. })
-            | Some(FsEntry::Fifo { metadata, .. }) => {
-                metadata.modified = time;
-                Ok(())
-            }
-            None => Err(IoError::new(ErrorKind::NotFound, "not found").into()),
-        }
+        entries
+            .update(&path, |entry| match entry {
+                FsEntry::File { metadata, .. }
+                | FsEntry::LazyFile { metadata, .. }
+                | FsEntry::Directory { metadata }
+                | FsEntry::Symlink { metadata, .. }
+                | FsEntry::Fifo { metadata, .. } => {
+                    metadata.modified = time;
+                }
+            })
+            .ok_or_else(|| IoError::new(ErrorKind::NotFound, "not found").into())
     }
 }
 
@@ -2142,6 +2186,79 @@ impl FileSystemExt for InMemoryFs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Usage the slow way: what the running totals must always equal.
+    fn recount(fs: &InMemoryFs) -> EntryTotals {
+        let entries = fs.entries.read().unwrap();
+        let mut totals = EntryTotals::default();
+        for entry in entries.values() {
+            totals.add(EntryTotals::of(entry));
+        }
+        totals
+    }
+
+    fn assert_totals(fs: &InMemoryFs, step: &str) {
+        let kept = fs.entries.read().unwrap().totals;
+        assert_eq!(kept, recount(fs), "running totals drifted after {step}");
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(64))]
+        /// Every mutation keeps the O(1) totals equal to a full walk (#3163).
+        #[test]
+        fn running_totals_match_a_full_walk(ops in proptest::collection::vec((0u8..11, 0u8..6, 0u8..6, 0usize..40), 1..60)) {
+            let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+            rt.block_on(async {
+                let fs = InMemoryFs::new();
+                fs.mkdir(Path::new("/w"), false).await.unwrap();
+                let p = |n: u8| PathBuf::from(format!("/w/f{n}"));
+                for (op, a, b, len) in ops {
+                    let data = vec![b'x'; len];
+                    let step = format!("op {op} on {a},{b} len {len}");
+                    let _ = match op {
+                        0 => fs.write_file(&p(a), &data).await,
+                        1 => fs.append_file(&p(a), &data).await,
+                        2 => fs.remove(&p(a), true).await,
+                        3 => fs.rename(&p(a), &p(b)).await,
+                        4 => fs.copy(&p(a), &p(b)).await,
+                        5 => fs.symlink(&p(b), &p(a)).await,
+                        6 => fs.mkdir(&p(a), false).await,
+                        7 => fs.chmod(&p(a), 0o600).await,
+                        8 => fs.mkfifo(&p(a), 0o644).await,
+                        9 => {
+                            fs.add_lazy_file(p(a), len as u64, 0o644, Arc::new(move || vec![b'y'; len]));
+                            fs.read_file(&p(a)).await.map(|_| ())
+                        }
+                        _ => {
+                            let snap = fs.snapshot();
+                            fs.write_file(&p(a), b"later").await.ok();
+                            fs.restore(&snap)
+                        }
+                    };
+                    assert_totals(&fs, &step);
+                }
+            });
+        }
+    }
+
+    #[tokio::test]
+    async fn write_cost_does_not_grow_with_the_number_of_files() {
+        // 8,000 writes took ~2 s when each one walked every entry; with
+        // running totals they take milliseconds. Generous bound for CI.
+        let fs = InMemoryFs::new();
+        let start = std::time::Instant::now();
+        for n in 0..8_000 {
+            fs.write_file(Path::new(&format!("/tmp/f{n}")), b"x")
+                .await
+                .unwrap();
+        }
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(1),
+            "8,000 writes took {:?}",
+            start.elapsed()
+        );
+        assert_totals(&fs, "8,000 writes");
+    }
 
     #[tokio::test]
     async fn overlay_storage_does_not_emulate_device_named_project_files() {
