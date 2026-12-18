@@ -7,9 +7,8 @@
 use async_trait::async_trait;
 
 use super::arg_parser::{OptArg, gnu_getopt};
-use super::{Builtin, BuiltinHelper, Context, read_text_file};
+use super::{Builtin, BuiltinHelper, Context, read_operand};
 use crate::error::Result;
-use crate::fs::vfs_join;
 use crate::interpreter::ExecResult;
 
 /// The comm builtin - compare two sorted files line by line.
@@ -118,12 +117,10 @@ impl Builtin for Comm {
             let text = if file == "-" {
                 ctx.stdin.map(ToString::to_string).unwrap_or_default()
             } else {
-                let path = if file.starts_with('/') {
-                    std::path::PathBuf::from(file)
-                } else {
-                    vfs_join(ctx.cwd, file)
-                };
-                match read_text_file(&*ctx.fs, &path, "comm").await {
+                match read_operand(&*ctx.fs, ctx.cwd, file, "comm")
+                    .await
+                    .map(|data| data.to_string())
+                {
                     Ok(text) => text,
                     Err(e) => return Ok(*e),
                 }

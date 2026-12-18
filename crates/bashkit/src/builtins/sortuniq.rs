@@ -11,7 +11,7 @@ use std::cmp::Ordering;
 
 use async_trait::async_trait;
 
-use super::{Builtin, Context, read_text_file, resolve_path};
+use super::{Builtin, Context, read_operand, resolve_path};
 use crate::error::Result;
 use crate::fs::vfs_join;
 use crate::interpreter::ExecResult;
@@ -1019,14 +1019,15 @@ impl Builtin for Sort {
             let text = if file == "-" {
                 ctx.stdin.map(|s| s.to_string()).unwrap_or_default()
             } else {
-                let path = if file.starts_with('/') {
-                    std::path::PathBuf::from(file)
-                } else {
-                    vfs_join(ctx.cwd, file)
-                };
-                match read_text_file(&*ctx.fs, &path, "sort").await {
+                match read_operand(&*ctx.fs, ctx.cwd, file, "sort")
+                    .await
+                    .map(|data| data.to_string())
+                {
                     Ok(t) => t,
                     Err(mut e) => {
+                        // GNU sort's wording; trouble is status 2.
+                        let text = e.stderr.to_string();
+                        e.stderr = text.replacen("sort: ", "sort: cannot read: ", 1).into();
                         e.exit_code = 2;
                         return Ok(*e);
                     }
@@ -1304,16 +1305,22 @@ impl Builtin for Uniq {
             }
         }
 
+        // GNU: INPUT and OUTPUT at most; a third operand is an error, not
+        // silently ignored (`uniq a nope b` must not write to `nope`).
+        if let Some(extra) = files.get(2) {
+            return Ok(ExecResult::err(
+                format!("uniq: extra operand '{extra}'\nTry 'uniq --help' for more information.\n"),
+                1,
+            ));
+        }
         let sep = if zero_terminated { '\0' } else { '\n' };
         let text = match files.first().map(String::as_str) {
             None | Some("-") => ctx.stdin.map(|s| s.to_string()).unwrap_or_default(),
             Some(file) => {
-                let path = if file.starts_with('/') {
-                    std::path::PathBuf::from(file)
-                } else {
-                    vfs_join(ctx.cwd, file)
-                };
-                match read_text_file(&*ctx.fs, &path, "uniq").await {
+                match read_operand(&*ctx.fs, ctx.cwd, file, "uniq")
+                    .await
+                    .map(|data| data.to_string())
+                {
                     Ok(text) => text,
                     Err(e) => return Ok(*e),
                 }

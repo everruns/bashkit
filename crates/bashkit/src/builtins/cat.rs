@@ -171,6 +171,24 @@ async fn stream_plain(
             } else {
                 vfs_join(ctx.cwd, file).to_string_lossy().into_owned()
             };
+            // #3159: an endless device streams until the reader closes;
+            // past DEVICE_READ_MAX the cut is reported, never silent.
+            if let Some(dev) = crate::fs::EndlessDevice::open(ctx.fs.as_ref(), ctx.cwd, file).await
+            {
+                let mut total = 0usize;
+                let mut ok = true;
+                while ok && total < crate::fs::DEVICE_READ_MAX {
+                    let n = STREAM_CHUNK_BYTES.min(crate::fs::DEVICE_READ_MAX - total);
+                    ok = send(ctx, stream, &dev.read(n)?).await?;
+                    total += n;
+                }
+                if !ok {
+                    return Ok(ExecResult::err(stderr, 141));
+                }
+                stderr.push_str(&crate::fs::EndlessDevice::limit_message("cat", file));
+                code = 1;
+                continue;
+            }
             match ctx.fs.read_file(Path::new(&path)).await {
                 Ok(bytes) => send(ctx, stream, &bytes).await?,
                 Err(e) => {

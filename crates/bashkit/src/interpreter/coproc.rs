@@ -185,7 +185,13 @@ impl Interpreter {
                     child.stream_stdout_command = Some(simple as *const SimpleCommand as usize);
                 }
                 let jobs = Arc::clone(&child.jobs);
-                let result = jobs::with_jobs(&jobs, child.execute_command(&body)).await;
+                let mut result = jobs::with_jobs(&jobs, child.execute_command(&body)).await;
+                if let Err(e) = child
+                    .run_subshell_exit_trap(&mut result, None, super::command_redirects(&body))
+                    .await
+                {
+                    result = Err(e);
+                }
                 jobs.finish_all().await;
                 let result = result.and_then(|mut r| {
                     let (out, err) = jobs.lock().take_finished_output(&child.execution_budget)?;

@@ -74,12 +74,14 @@ impl Builtin for Mkdir {
             return Ok(ExecResult::err("mkdir: missing operand\n".to_string(), 1));
         }
 
+        let mut errors = super::OperandErrors::default();
         for dir in dirs {
             let Some(path) = resolve_file_operand(ctx.cwd, dir) else {
-                return Ok(ExecResult::err(
+                errors.add(ExecResult::err(
                     "mkdir: cannot create directory '': No such file or directory\n",
                     1,
                 ));
+                continue;
             };
 
             // Check if already exists
@@ -89,23 +91,25 @@ impl Builtin for Mkdir {
                     && meta.file_type.is_dir()
                 {
                     if !recursive {
-                        return Ok(ExecResult::err(
+                        errors.add(ExecResult::err(
                             format!("mkdir: cannot create directory '{}': File exists\n", dir),
                             1,
                         ));
+                        continue;
                     }
                     // With -p, existing directory is not an error
                     continue;
                 }
                 // File or symlink exists - always an error
-                return Ok(ExecResult::err(
+                errors.add(ExecResult::err(
                     format!("mkdir: cannot create directory '{}': File exists\n", dir),
                     1,
                 ));
+                continue;
             }
 
             if let Err(e) = ctx.fs.mkdir(&path, recursive).await {
-                return Ok(ExecResult::err(
+                errors.add(ExecResult::err(
                     format!(
                         "mkdir: cannot create directory '{}': {}\n",
                         dir,
@@ -113,10 +117,11 @@ impl Builtin for Mkdir {
                     ),
                     1,
                 ));
+                continue;
             }
         }
 
-        Ok(ExecResult::ok(String::new()))
+        Ok(errors.finish(ExecResult::ok(String::new())))
     }
 }
 
@@ -667,12 +672,14 @@ impl Builtin for Mv {
             ));
         }
 
+        let mut errors = super::OperandErrors::default();
         for source in sources {
             let Some(src_path) = resolve_file_operand(ctx.cwd, source) else {
-                return Ok(ExecResult::err(
+                errors.add(ExecResult::err(
                     "mv: cannot stat '': No such file or directory\n",
                     1,
                 ));
+                continue;
             };
 
             let final_dest = if dest_is_dir {
@@ -687,14 +694,23 @@ impl Builtin for Mv {
             };
 
             if let Err(e) = ctx.fs.rename(&src_path, &final_dest).await {
-                return Ok(ExecResult::err(
-                    format!("mv: cannot move '{}': {}\n", source, e),
+                errors.add(ExecResult::err(
+                    match &e {
+                        crate::Error::Io(io) if io.kind() == std::io::ErrorKind::NotFound => {
+                            format!("mv: cannot stat '{source}': No such file or directory\n")
+                        }
+                        _ => format!(
+                            "mv: cannot move '{source}': {}\n",
+                            crate::error::io_error_reason(&e)
+                        ),
+                    },
                     1,
                 ));
+                continue;
             }
         }
 
-        Ok(ExecResult::ok(String::new()))
+        Ok(errors.finish(ExecResult::ok(String::new())))
     }
 }
 
@@ -886,12 +902,16 @@ impl Builtin for Touch {
             return fail("touch: missing file operand\n".to_string());
         }
 
+        let mut errors = super::OperandErrors::default();
         for file in files {
             let Some(path) = resolve_file_operand(ctx.cwd, file) else {
                 if no_create {
                     continue;
                 }
-                return fail("touch: cannot touch '': No such file or directory\n".into());
+                errors.add(fail(
+                    "touch: cannot touch '': No such file or directory\n".into(),
+                )?);
+                continue;
             };
 
             if !ctx.fs.exists(&path).await.unwrap_or(false) {
@@ -899,24 +919,26 @@ impl Builtin for Touch {
                     continue;
                 }
                 if let Err(e) = ctx.fs.write_file(&path, &[]).await {
-                    return fail(format!(
+                    errors.add(fail(format!(
                         "touch: cannot touch '{}': {}\n",
                         file,
                         crate::error::io_error_reason(&e)
-                    ));
+                    ))?);
+                    continue;
                 }
             }
 
             if let Err(e) = ctx.fs.set_modified_time(&path, target_time).await {
-                return fail(format!(
+                errors.add(fail(format!(
                     "touch: cannot touch '{}': {}\n",
                     file,
                     crate::error::io_error_reason(&e)
-                ));
+                ))?);
+                continue;
             }
         }
 
-        Ok(ExecResult::ok(String::new()))
+        Ok(errors.finish(ExecResult::ok(String::new())))
     }
 }
 
@@ -1074,6 +1096,7 @@ impl Builtin for Chmod {
         // Try octal first, then symbolic
         let is_octal = u32::from_str_radix(mode_str, 8).is_ok();
 
+        let mut errors = super::OperandErrors::default();
         for file in files.iter().filter(|a| !a.starts_with('-')) {
             let path = resolve_file_operand(ctx.cwd, file);
             let exists = match &path {
@@ -1081,13 +1104,14 @@ impl Builtin for Chmod {
                 None => false,
             };
             let Some(path) = path.filter(|_| exists) else {
-                return Ok(ExecResult::err(
+                errors.add(ExecResult::err(
                     format!(
                         "chmod: cannot access '{}': No such file or directory\n",
                         file
                     ),
                     1,
                 ));
+                continue;
             };
 
             let mode = if is_octal {
@@ -1102,23 +1126,25 @@ impl Builtin for Chmod {
                 match apply_symbolic_mode(mode_str, current_mode) {
                     Some(m) => m,
                     None => {
-                        return Ok(ExecResult::err(
+                        errors.add(ExecResult::err(
                             format!("chmod: invalid mode: '{}'\n", mode_str),
                             1,
                         ));
+                        continue;
                     }
                 }
             };
 
             if let Err(e) = ctx.fs.chmod(&path, mode).await {
-                return Ok(ExecResult::err(
+                errors.add(ExecResult::err(
                     format!("chmod: changing permissions of '{}': {}\n", file, e),
                     1,
                 ));
+                continue;
             }
         }
 
-        Ok(ExecResult::ok(String::new()))
+        Ok(errors.finish(ExecResult::ok(String::new())))
     }
 }
 
@@ -1156,6 +1182,7 @@ impl Builtin for Ln {
         }
 
         let mut force = false;
+        let mut symbolic = false;
         let mut no_deref = false;
         let mut no_target_dir = false;
         let mut verbose = false;
@@ -1169,7 +1196,8 @@ impl Builtin for Ln {
                 opts_done = true;
             } else if let Some(long) = arg.strip_prefix("--") {
                 match long {
-                    "symbolic" | "logical" | "physical" => {}
+                    "symbolic" => symbolic = true,
+                    "logical" | "physical" => {}
                     "force" => force = true,
                     "no-dereference" => no_deref = true,
                     "no-target-directory" => no_target_dir = true,
@@ -1181,7 +1209,8 @@ impl Builtin for Ln {
                     match c {
                         // symbolic: always symbolic in the VFS; -L/-P only
                         // matter for hard links.
-                        's' | 'L' | 'P' => {}
+                        's' => symbolic = true,
+                        'L' | 'P' => {}
                         'f' => force = true,
                         'n' => no_deref = true,
                         'T' => no_target_dir = true,
@@ -1233,6 +1262,21 @@ impl Builtin for Ln {
         for target in targets {
             if target.is_empty() {
                 errors.push_str("ln: empty target: No such file or directory\n");
+                continue;
+            }
+            // Without -s GNU makes a hard link, which needs an existing
+            // TARGET. The VFS links symbolically either way, but a missing
+            // TARGET still fails as in GNU (#3158), not as a dangling link.
+            if !symbolic
+                && !ctx
+                    .fs
+                    .exists(&vfs_join(ctx.cwd, target))
+                    .await
+                    .unwrap_or(false)
+            {
+                errors.push_str(&format!(
+                    "ln: failed to access '{target}': No such file or directory\n"
+                ));
                 continue;
             }
             let (link_name, link_path) = if into_dir {
@@ -1350,20 +1394,22 @@ impl Builtin for Chown {
 
         // Validate that target files exist
         let _owner = positional[0]; // accepted but not applied
+        let mut errors = super::OperandErrors::default();
         for file in &positional[1..] {
             let path = resolve_path(ctx.cwd, file);
             if !ctx.fs.exists(&path).await.unwrap_or(false) {
-                return Ok(ExecResult::err(
+                errors.add(ExecResult::err(
                     format!(
                         "chown: cannot access '{}': No such file or directory\n",
                         file
                     ),
                     1,
                 ));
+                continue;
             }
         }
 
-        Ok(ExecResult::ok(String::new()))
+        Ok(errors.finish(ExecResult::ok(String::new())))
     }
 }
 

@@ -224,8 +224,9 @@ mounts and custom filesystems always win.
   `command -v` report `/usr/bin/NAME` for non-bash builtins via a PATH search
   (`search_path`), and keep `builtin` for the bash 5.2 set
   (`BASH_BUILTIN_NAMES`).
-- `/root`, `/dev/zero` (reads return 1 MiB of zeros, writes are discarded;
-  generated in `InMemoryFs`).
+- `/root`, `/dev/zero` (a whole-file read returns 1 MiB of zeros, sized and
+  streaming reads get what they ask; writes are discarded; generated in
+  `InMemoryFs`).
 
 Rules: system-only files cannot be written or removed (`PermissionDenied`);
 creating a file in a system dir (`/etc/app.conf`) creates the parent in the
@@ -287,13 +288,31 @@ Ordinary copies still delegate to the backend.
 Backend metadata/read-size correctness remains the filesystem contract.
 
 #### /dev/zero
-Handled in `InMemoryFs`: every read returns `DEV_ZERO_READ_BYTES` (1 MiB)
-of zeros, writes and appends are discarded like `/dev/null`. The directory
-entry comes from `RootFs` so base file counts are unchanged.
+Handled in `InMemoryFs`: a plain whole-file read returns
+`DEV_ZERO_READ_BYTES` (1 MiB) of zeros, writes and appends are discarded
+like `/dev/null`. The directory entry comes from `RootFs` so base file counts
+are unchanged.
 
 #### /dev/urandom and /dev/random
-Handled at filesystem level: return 8192 bytes of random data per read
-(bounded to prevent memory growth).
+Handled at filesystem level: a plain whole-file read returns 8192 bytes of
+random data (bounded to prevent memory growth).
+
+#### Endless devices are never cut short in silence (#3159)
+`fs::EndlessDevice` (`fs/devices.rs`) recognizes these devices by canonical
+path, as `dd` always did, and generates their bytes on demand:
+
+- A reader that says how much it wants gets exactly that, up to
+  `DEVICE_READ_MAX` (the `dd` ceiling, 64 MiB): `head -c N`/`-n N` on the
+  file or through `< DEVICE`, `od -N`, `xxd -l`, `hexdump -n` (their `-j`/`-s`
+  skip counts too), and `read`.
+- A streaming reader takes the device as a live stream: `cat DEVICE` in a
+  pipeline stage, and `< DEVICE` into `cat`/`grep`/`tr` or a streaming host
+  command, which reads a bounded pipe fed until the reader stops.
+- Past `DEVICE_READ_MAX` the command fails with status 1 and
+  `CMD: PATH: read limit of 67108864 bytes from an endless device reached`.
+- Only a plain whole-file read (no amount asked, not streaming, e.g.
+  `x=$(cat /dev/urandom)`) still gets the bounded buffer above; see
+  L-FS-006 in [Known Limitations](../operations/limitations.md).
 
 ### File Size Reporting
 

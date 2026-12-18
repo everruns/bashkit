@@ -117,7 +117,7 @@ embedded in rustdoc. It contains:
 |----|--------|--------------|------------|--------|
 | TM-DOS-001 | Large script input | `Bash::exec(huge_string)` | `max_input_bytes` limit (10MB) | **MITIGATED** |
 | TM-DOS-002 | Output flooding | `yes \| head -n 1000000000` | Command limit stops loop | Mitigated |
-| TM-DOS-003 | Variable explosion | `x=$(cat /dev/urandom)`, `dd if=/dev/zero` | /dev/urandom returns bounded 8KB; `dd` selects at most `DD_MAX_BYTES` (64 MiB) per copy; checked `conv=sync` padding must also fit that cap before allocation, and copy capacity retains a shared live-memory lease through output handling (`dd` unit tests, `dd_tests`) | Mitigated |
+| TM-DOS-003 | Variable explosion | `x=$(cat /dev/urandom)`, `dd if=/dev/zero` | A plain whole-file read of /dev/urandom returns a bounded 8KB (/dev/zero 1 MiB); sized and streaming device reads (`head -c`, `od -N`, `cat /dev/zero \| ...`, `tr < /dev/urandom`) are generated on demand up to `DEVICE_READ_MAX` = `DD_MAX_BYTES` and fail with a message past it, never silently short (#3159, `endless_device_limit_tests`); `dd` selects at most `DD_MAX_BYTES` (64 MiB) per copy; checked `conv=sync` padding must also fit that cap before allocation, and copy capacity retains a shared live-memory lease through output handling (`dd` unit tests, `dd_tests`) | Mitigated |
 | TM-DOS-004 | Array growth | `arr+=(element)` in loop | Command limit | Mitigated |
 
 **Current Risk**: LOW. Implementation: `ExecutionLimits` in `limits.rs`, `max_input_bytes` 10MB (TM-DOS-001), `max_commands` 10K per `exec()` (TM-DOS-002, TM-DOS-004).

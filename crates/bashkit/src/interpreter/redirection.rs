@@ -72,6 +72,10 @@ fn set_stdin_slot(slot: &mut StdinSlot, value: Option<crate::StreamData>, lease:
 pub(crate) struct StdinSetup {
     pub stdin: Option<crate::StreamData>,
     pub stdin_lease: InputStorage,
+    /// Stdin is a `< DEVICE` redirect of an endless device read in full
+    /// (bounded buffer): a streaming reader may take it as a live stream
+    /// instead (#3159).
+    pub endless: Option<crate::fs::EndlessDevice>,
 }
 
 /// Numbered-fd table with replace semantics: re-redirecting an fd drops the
@@ -265,6 +269,48 @@ impl Interpreter {
         self.diag(format!("{path}: {reason}\n"))
     }
 
+    /// `< DEVICE` for a command that says how much stdin it reads
+    /// (`head -c N`, `head -n N`, `read`): that much of an endless device,
+    /// not its bounded whole-file buffer. `None` for anything else.
+    async fn endless_device_input(
+        &self,
+        target: &str,
+        high_fd: Option<i32>,
+        demand: StdinDemand,
+    ) -> Option<Result<(crate::StreamData, InputStorage)>> {
+        if high_fd.is_some() || !matches!(demand, StdinDemand::Bytes(_) | StdinDemand::Lines(_)) {
+            return None;
+        }
+        let device = crate::fs::EndlessDevice::open(&*self.fs, &self.cwd, target).await?;
+        let read = match demand {
+            StdinDemand::Bytes(n) if n <= crate::fs::DEVICE_READ_MAX => device.read(n).map(Some),
+            StdinDemand::Bytes(_) => Ok(None),
+            StdinDemand::Lines(n) => device.read_lines(n),
+            _ => return None,
+        };
+        let bytes = match read {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => {
+                return Some(Err(crate::error::Error::CommandFailure(
+                    self.diag(
+                        crate::fs::EndlessDevice::limit_message("", target)
+                            .trim_start_matches(": ")
+                            .to_string(),
+                    ),
+                )));
+            }
+            Err(e) => return Some(Err(e.into())),
+        };
+        let budget = &self.execution_budget;
+        Some((|| {
+            budget.consume_input(bytes.len())?;
+            budget.consume_work(1 + bytes.len().div_ceil(1024) as u64)?;
+            let raw = budget.lease_bytes(bytes.len())?;
+            let (stream, text) = crate::StreamData::from_admitted_bytes(bytes, budget)?;
+            Ok((stream, [Some(raw), None, text]))
+        })())
+    }
+
     /// Admit a backend read before loading and retain its capacity through decoding.
     // THREAT[TM-DOS-103]: metadata and device ceilings precede VFS allocation.
     async fn read_input_stream(
@@ -369,7 +415,21 @@ impl Interpreter {
         // Readable fds this command's own redirects open (`4<<E <&4`).
         let mut own_fds: Vec<OwnFdEntry> = Vec::new();
 
-        for redirect in redirects {
+        // The redirect that last sets stdin, and the endless device it named.
+        let last_stdin = redirects.iter().rposition(|r| {
+            r.fd.unwrap_or(0) == 0
+                && matches!(
+                    r.kind,
+                    RedirectKind::Input
+                        | RedirectKind::ReadWrite
+                        | RedirectKind::HereString
+                        | RedirectKind::HereDoc
+                        | RedirectKind::HereDocStrip
+                        | RedirectKind::DupInput
+                )
+        });
+        let mut endless = None;
+        for (index, redirect) in redirects.iter().enumerate() {
             // Fd N >= 1 for an input-side redirect (`3<f`, `4<<<w`, `5<>f`).
             let high_fd = redirect.fd.filter(|&fd| fd != 0);
             match redirect.kind {
@@ -429,7 +489,24 @@ impl Interpreter {
                         return Err(crate::error::Error::Execution(
                             self.diag(format!("{}: filesystem redirection disabled", target_path)),
                         ));
+                    } else if let Some(endless) =
+                        Box::pin(self.endless_device_input(&target_path, high_fd, demand)).await
+                    {
+                        // `head -c N < /dev/zero`: exactly what is asked (#3159).
+                        let (content, storage) = endless?;
+                        set_stdin_slot(&mut stdin, Some(content), storage);
                     } else {
+                        // Lexical check only: no extra VFS round trip for
+                        // ordinary files.
+                        if demand == StdinDemand::All
+                            && high_fd.is_none()
+                            && last_stdin == Some(index)
+                            && path.starts_with("/dev")
+                        {
+                            endless =
+                                crate::fs::EndlessDevice::open(&*self.fs, &self.cwd, &target_path)
+                                    .await;
+                        }
                         match Box::pin(self.read_input_stream(&path, false)).await {
                             Ok((content, storage)) => {
                                 // WTF: on a compound `3<file` also feeds
@@ -575,7 +652,11 @@ impl Interpreter {
             stdin_lease = lease;
             data
         });
-        Ok(StdinSetup { stdin, stdin_lease })
+        Ok(StdinSetup {
+            stdin,
+            stdin_lease,
+            endless,
+        })
     }
 
     /// Apply output redirections to command output

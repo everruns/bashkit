@@ -65,7 +65,13 @@ impl Builtin for Base64 {
             }
         }
         if operands.len() > 1 {
-            return Ok(Self::err(format!("extra operand '{}'", operands[1]), 1));
+            return Ok(Self::err(
+                format!(
+                    "extra operand '{}'\nTry 'base64 --help' for more information.",
+                    operands[1]
+                ),
+                1,
+            ));
         }
         let file = operands.into_iter().next();
 

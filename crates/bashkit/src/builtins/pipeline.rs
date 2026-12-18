@@ -714,12 +714,12 @@ impl Builtin for Xargs {
         let input = xargs_input(ctx, &opts).await;
         let plan = build_xargs_plan(&opts, &input);
         let commands = opts.subcommands(plan.commands);
-        if !opts.verbose && plan.error.is_none() {
-            if commands.is_empty() {
-                return Ok(None);
-            }
-            return Ok(Some(ExecutionPlan::Batch { commands }));
+        if !opts.verbose && plan.error.is_none() && commands.is_empty() {
+            return Ok(None);
         }
+        // Always the driver: it gives xargs's own status (123 when a
+        // command failed, 124 and stop on 255), which a batch's
+        // last-status would lose.
         Ok(Some(ExecutionPlan::Driver(Box::new(XargsRun {
             commands: commands.into(),
             verbose: opts.verbose,
@@ -1070,6 +1070,25 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::Arc;
 
+    /// The commands xargs plans to run, via its driver (#3158: always a
+    /// driver so failures give 123/124).
+    async fn planned_commands(ctx: &Context<'_>) -> Vec<SubCommand> {
+        match Xargs.execution_plan(ctx).await.unwrap() {
+            Some(ExecutionPlan::Driver(mut driver)) => {
+                let mut commands = Vec::new();
+                let mut last = None;
+                while let crate::builtins::PlanStep::Run { command, .. } =
+                    driver.next(last.take()).await.unwrap()
+                {
+                    commands.push(command);
+                    last = Some(ExecResult::ok(String::new()));
+                }
+                commands
+            }
+            _ => panic!("expected the xargs driver"),
+        }
+    }
+
     use crate::fs::{FileSystem, InMemoryFs};
 
     async fn create_test_ctx() -> (Arc<InMemoryFs>, PathBuf, HashMap<String, String>) {
@@ -1395,14 +1414,13 @@ mod tests {
             shell: None,
         };
 
-        let plan = Xargs.execution_plan(&ctx).await.unwrap();
-        match plan {
-            Some(ExecutionPlan::Batch { commands }) => {
+        let commands = planned_commands(&ctx).await;
+        {
+            {
                 assert_eq!(commands.len(), 1);
                 assert_eq!(commands[0].name, "rm");
                 assert_eq!(commands[0].args, vec!["file1", "file2"]);
             }
-            _ => panic!("expected Batch plan"),
         }
     }
 
@@ -1428,16 +1446,15 @@ mod tests {
             shell: None,
         };
 
-        let plan = Xargs.execution_plan(&ctx).await.unwrap();
-        match plan {
-            Some(ExecutionPlan::Batch { commands }) => {
+        let commands = planned_commands(&ctx).await;
+        {
+            {
                 assert_eq!(commands.len(), 3);
                 assert_eq!(commands[0].name, "echo");
                 assert_eq!(commands[0].args, vec!["a"]);
                 assert_eq!(commands[1].args, vec!["b"]);
                 assert_eq!(commands[2].args, vec!["c"]);
             }
-            _ => panic!("expected Batch plan"),
         }
     }
 
@@ -1611,9 +1628,9 @@ mod tests {
             shell: None,
         };
 
-        let plan = Xargs.execution_plan(&ctx).await.unwrap();
-        match plan {
-            Some(ExecutionPlan::Batch { commands }) => {
+        let commands = planned_commands(&ctx).await;
+        {
+            {
                 assert_eq!(commands.len(), 3);
                 assert_eq!(
                     commands[0].assignments,
@@ -1628,7 +1645,6 @@ mod tests {
                     vec![("SLOT".to_string(), "0".to_string())]
                 );
             }
-            _ => panic!("expected Batch plan"),
         }
     }
 

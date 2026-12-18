@@ -139,7 +139,10 @@ impl Builtin for Tsort {
         }
         if operands.len() > 1 {
             return Ok(ExecResult::err(
-                format!("tsort: extra operand '{}'\n", operands[1]),
+                format!(
+                    "tsort: extra operand '{}'\nTry 'tsort --help' for more information.\n",
+                    operands[1]
+                ),
                 1,
             ));
         }
