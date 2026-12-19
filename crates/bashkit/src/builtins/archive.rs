@@ -348,15 +348,7 @@ impl Builtin for Tar {
                     | "overwrite"
                     | "keep-old-files"
                     | "skip-old-files" => {}
-                    _ => {
-                        return Ok(ExecResult::err(
-                            // argp's usage error: EX_USAGE (64).
-                            format!(
-                                "tar: unrecognized option '--{name}'\nTry 'tar --help' or 'tar --usage' for more information.\n"
-                            ),
-                            64,
-                        ));
-                    }
+                    _ => return Ok(tar_unknown_option(&format!("--{name}"), &name)),
                 }
             } else if p.current() == Some("--bzip2") {
                 compression = ArchiveCompression::Bzip2;
@@ -412,14 +404,7 @@ impl Builtin for Tar {
                                 ));
                             }
                         },
-                        _ => {
-                            return Ok(ExecResult::err(
-                                format!(
-                                    "tar: invalid option -- '{c}'\nTry 'tar --help' or 'tar --usage' for more information.\n"
-                                ),
-                                64,
-                            ));
-                        }
+                        _ => return Ok(tar_unknown_option(&format!("-{c}"), &c.to_string())),
                     }
                 }
             } else if let Some(arg) = p.positional() {
@@ -2024,6 +2009,211 @@ fn decompressed_bzip2_name(file: &str) -> Option<String> {
     }
 }
 
+/// Long options GNU tar 1.35 accepts (`tar --help`). One bashkit does not
+/// implement is still a valid option there, so refusing it is a failed
+/// command (status 2, as GNU tar fails on a bad option argument), not argp's
+/// usage error (64), which GNU keeps for names it does not know at all.
+const GNU_TAR_LONG_OPTIONS: &[&str] = &[
+    "absolute-names",
+    "acls",
+    "add-file",
+    "after-date",
+    "anchored",
+    "append",
+    "atime-preserve",
+    "auto-compress",
+    "backup",
+    "block-number",
+    "blocking-factor",
+    "bzip2",
+    "catenate",
+    "check-device",
+    "check-links",
+    "checkpoint",
+    "checkpoint-action",
+    "clamp-mtime",
+    "compare",
+    "compress",
+    "concatenate",
+    "confirmation",
+    "create",
+    "delay-directory-restore",
+    "delete",
+    "dereference",
+    "diff",
+    "directory",
+    "exclude",
+    "exclude-backups",
+    "exclude-caches",
+    "exclude-caches-all",
+    "exclude-caches-under",
+    "exclude-from",
+    "exclude-ignore",
+    "exclude-ignore-recursive",
+    "exclude-tag",
+    "exclude-tag-all",
+    "exclude-tag-under",
+    "exclude-vcs",
+    "exclude-vcs-ignores",
+    "extract",
+    "file",
+    "files-from",
+    "force-local",
+    "format",
+    "full-time",
+    "get",
+    "group",
+    "group-map",
+    "gunzip",
+    "gzip",
+    "hard-dereference",
+    "help",
+    "hole-detection",
+    "ignore-case",
+    "ignore-command-error",
+    "ignore-failed-read",
+    "ignore-zeros",
+    "incremental",
+    "index-file",
+    "info-script",
+    "interactive",
+    "keep-directory-symlink",
+    "keep-newer-files",
+    "keep-old-files",
+    "label",
+    "level",
+    "list",
+    "listed-incremental",
+    "lzip",
+    "lzma",
+    "lzop",
+    "mode",
+    "mtime",
+    "multi-volume",
+    "new-volume-script",
+    "newer",
+    "newer-mtime",
+    "no-acls",
+    "no-anchored",
+    "no-auto-compress",
+    "no-check-device",
+    "no-delay-directory-restore",
+    "no-ignore-case",
+    "no-ignore-command-error",
+    "no-null",
+    "no-overwrite-dir",
+    "no-quote-chars",
+    "no-recursion",
+    "no-same-owner",
+    "no-same-permissions",
+    "no-seek",
+    "no-selinux",
+    "no-unquote",
+    "no-verbatim-files-from",
+    "no-wildcards",
+    "no-wildcards-match-slash",
+    "no-xattrs",
+    "null",
+    "numeric-owner",
+    "occurrence",
+    "old-archive",
+    "one-file-system",
+    "one-top-level",
+    "overwrite",
+    "overwrite-dir",
+    "owner",
+    "owner-map",
+    "pax-option",
+    "portability",
+    "posix",
+    "preserve-order",
+    "preserve-permissions",
+    "quote-chars",
+    "quoting-style",
+    "read-full-records",
+    "record-size",
+    "recursion",
+    "recursive-unlink",
+    "remove-files",
+    "restrict",
+    "rmt-command",
+    "rsh-command",
+    "same-order",
+    "same-owner",
+    "same-permissions",
+    "seek",
+    "selinux",
+    "show-defaults",
+    "show-omitted-dirs",
+    "show-snapshot-field-ranges",
+    "show-stored-names",
+    "show-transformed-names",
+    "skip-old-files",
+    "sort",
+    "sparse",
+    "sparse-version",
+    "starting-file",
+    "strip-components",
+    "suffix",
+    "tape-length",
+    "test-label",
+    "to-command",
+    "to-stdout",
+    "totals",
+    "touch",
+    "transform",
+    "uncompress",
+    "ungzip",
+    "unlink-first",
+    "unquote",
+    "update",
+    "usage",
+    "use-compress-program",
+    "utc",
+    "verbatim-files-from",
+    "verbose",
+    "verify",
+    "version",
+    "volno-file",
+    "warning",
+    "wildcards",
+    "wildcards-match-slash",
+    "xattrs",
+    "xattrs-exclude",
+    "xattrs-include",
+    "xform",
+    "xz",
+    "zstd",
+];
+
+/// Short option letters GNU tar 1.35 accepts.
+const GNU_TAR_SHORT_OPTIONS: &str = "ABCFGHIJKLMNOPRSTUVWXZabcdfghijklmnprstuvwxz";
+
+/// `tar` refusing option `shown` (`--name` or `-c`; `name` without dashes).
+fn tar_unknown_option(shown: &str, name: &str) -> ExecResult {
+    let known = if shown.starts_with("--") {
+        GNU_TAR_LONG_OPTIONS.contains(&name)
+    } else {
+        GNU_TAR_SHORT_OPTIONS.contains(name)
+    };
+    if known {
+        return ExecResult::err(
+            format!("tar: {shown}: option not supported by bashkit\n"),
+            2,
+        );
+    }
+    let what = if shown.starts_with("--") {
+        format!("unrecognized option '{shown}'")
+    } else {
+        format!("invalid option -- '{name}'")
+    };
+    // argp's usage error: EX_USAGE (64).
+    ExecResult::err(
+        format!("tar: {what}\nTry 'tar --help' or 'tar --usage' for more information.\n"),
+        64,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3298,5 +3488,18 @@ mod tests {
             result.stderr,
         );
         assert!(!fs.exists(&cwd.join("chardev")).await.unwrap());
+    }
+
+    #[test]
+    fn tar_option_gnu_knows_but_bashkit_lacks_is_a_failure_not_a_usage_error() {
+        // GNU tar exits 2 on a bad argument to a known option and keeps 64
+        // for names it does not know at all.
+        assert_eq!(tar_unknown_option("--sort", "sort").exit_code, 2);
+        assert_eq!(tar_unknown_option("-r", "r").exit_code, 2);
+        assert_eq!(
+            tar_unknown_option("--no-such-option", "no-such-option").exit_code,
+            64
+        );
+        assert_eq!(tar_unknown_option("-Q", "Q").exit_code, 64);
     }
 }
