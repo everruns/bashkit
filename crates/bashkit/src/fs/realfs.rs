@@ -1421,6 +1421,20 @@ mod tests {
         }
         stop.store(true, Ordering::Relaxed);
         racer.join().unwrap();
+        // A rename can fail mid-cycle (the reader's own write/remove races it),
+        // leaving `a` as the outward symlink. Restore the fixture before the
+        // post-race checks so they test the filesystem, not the racer's luck.
+        let (a, real, evil) = (
+            root.path().join("a"),
+            root.path().join("a_real"),
+            root.path().join("evil"),
+        );
+        if real.exists() {
+            if std::fs::symlink_metadata(&a).is_ok_and(|m| m.file_type().is_symlink()) {
+                std::fs::rename(&a, &evil).unwrap();
+            }
+            std::fs::rename(&real, &a).unwrap();
+        }
 
         let outside_mode = std::fs::metadata(outside.path().join("secret"))
             .unwrap()
