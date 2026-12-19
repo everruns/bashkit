@@ -265,6 +265,13 @@ bash-oracle *ARGS:
     cargo build -q -p bashkit-cli
     python3 scripts/bash-oracle/run.py {{ARGS}}
 
+# Matrix differential testing: one behaviour across every context, live
+# against the host bash and GNU coreutils. Fails above
+# scripts/compat-matrix/gaps.txt; --emit DIR writes bash-verified spec cases.
+compat-matrix *ARGS:
+    cargo build -q -p bashkit-cli
+    python3 scripts/compat-matrix/run.py {{ARGS}}
+
 # Oils spec pass rate: the upstream Oils spec suite (bash column, fetched at a
 # pinned commit) through bashkit and real bash. Saves JSON/Markdown under
 # scripts/oils-spec/results/ and refreshes /benches data. Ad-hoc subsets:

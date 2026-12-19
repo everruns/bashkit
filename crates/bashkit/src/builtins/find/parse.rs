@@ -238,6 +238,10 @@ pub(super) fn parse(args: &[String], ident: &Identity<'_>) -> PResult<Parsed> {
         }
         i += 1;
     }
+    // `find -- PATH...`: `--` ends the leading options, as in GNU find.
+    if args.get(i).is_some_and(|a| a == "--") {
+        i += 1;
+    }
     let mut paths = Vec::new();
     while i < args.len() && !is_expr_start(&args[i]) {
         paths.push(args[i].clone());

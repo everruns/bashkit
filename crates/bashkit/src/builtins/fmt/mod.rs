@@ -349,7 +349,7 @@ mod tests {
         assert!(matches!(
             out.write_all(b"9"),
             Err(crate::Error::ResourceLimit(LimitExceeded::ExecutionBudget(
-                ExecutionBudgetExceeded::LiveBytes { used: 16, limit: 8 }
+                ExecutionBudgetExceeded::LiveBytes { used: 9, limit: 8 }
             )))
         ));
         assert_eq!(&*out.bytes, b"12345678");

@@ -1,0 +1,63 @@
+description = "Every command with a missing, unreadable or odd operand, as GNU coreutils behave (#3158)"
+setup = "printf 'a\\n' > a.txt; printf 'b\\n' > b.txt; : > empty; mkdir d; touch d/x"
+template = "{cmd} {ops}; echo \"rc=$?\""
+# pr headers carry the file time: compared live, never recorded.
+emit_skip = ["(^|\\n)pr "]
+# Interactive, networked, host-dependent or long-running commands.
+exclude_commands = [
+  "arch", "bash", "clear", "curl", "date", "df", "free", "getconf", "git", "groups",
+  "hostid", "hostname", "id", "less", "locale", "logname", "make", "man", "mktemp",
+  "more", "nano", "nice", "nohup", "openssl", "pgrep", "pkill", "printenv", "ps", "sh",
+  "sleep", "sudo", "sync", "timeout", "tty", "uname", "uptime", "users", "vi", "watch",
+  "wget", "who", "whoami", "yes", "env", "flock", "xargs", "tee", "mkfifo", "nproc",
+  # Different programs under the same name on the host (python yq, a Ruby
+  # dotenv), or output that is host layout, not behaviour (paths, blocks, magic).
+  "dotenv", "yq", "tomlq", "realpath", "du", "file", "bc", "patch",
+  # Info-ZIP zip/unzip, debianutils which and mawk on the host are not the
+  # programs bashkit follows (bashkit's awk follows gawk); jq messages are
+  # version-specific (see the Debian oracle's jq notes).
+  "zip", "unzip", "which", "awk", "mawk", "nawk", "jq",
+  # ripgrep and Perl shasum: bashkit follows their behaviour, not wording.
+  "rg", "shasum",
+  # No user or group database in the VFS: any owner name is accepted.
+  "chown", "chgrp",
+]
+
+[command_args]
+awk = "1"
+mawk = "1"
+nawk = "1"
+grep = "a"
+egrep = "a"
+fgrep = "a"
+rg = "a"
+sed = "p"
+cut = "-c1"
+tr = "a b"
+jq = "."
+yq = "."
+tomlq = "."
+join = ""
+iconv = "-f utf-8 -t utf-8"
+numfmt = "--from=iec"
+stat = "-c %n"
+find = ""
+split = "-l1"
+dd = ""
+zip = "z.zip"
+tar = "cf t.tar"
+patch = ""
+expr = ""
+seq = ""
+
+[axes]
+cmd = "@commands"
+ops = [
+  "nope",
+  "nope a.txt",
+  "a.txt nope b.txt",
+  "d",
+  "empty",
+  "-- a.txt",
+  "--no-such-option a.txt",
+]

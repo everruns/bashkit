@@ -155,9 +155,16 @@ impl Builtin for Tsort {
             let path = super::resolve_path(ctx.cwd, name);
             match ctx.fs.read_file(&path).await {
                 Ok(d) => String::from_utf8_lossy(&d).into_owned(),
-                Err(_) => {
+                Err(e) => {
+                    // A directory opens; GNU fails at the read.
+                    let reason = crate::error::io_error_reason(&e);
+                    let read = if reason == "Is a directory" {
+                        "read error: "
+                    } else {
+                        ""
+                    };
                     return Ok(ExecResult::err(
-                        format!("tsort: {name}: No such file or directory\n"),
+                        format!("tsort: {name}: {read}{reason}\n"),
                         1,
                     ));
                 }

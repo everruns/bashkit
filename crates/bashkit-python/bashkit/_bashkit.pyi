@@ -97,6 +97,21 @@ class McpMountConfig(TypedDict, total=False):
     servers: list[McpServerConfig]
     single: bool
 
+class FsLimits(TypedDict, total=False):
+    """Quotas for the built-in in-memory filesystem (``fs_limits=``).
+
+    Keys left out keep the profile's value (``FileSystem()``: the defaults).
+    Unknown keys raise ``ValueError``.
+    """
+
+    max_total_bytes: int
+    max_file_size: int
+    max_file_count: int
+    max_dir_count: int
+    max_path_depth: int
+    max_filename_length: int
+    max_path_length: int
+
 class NetworkConfig(TypedDict, total=False):
     """Outbound HTTP / network configuration for ``Bash`` and ``BashTool``.
 
@@ -219,8 +234,10 @@ class FileSystem:
         True
     """
 
-    def __init__(self) -> None:
+    def __init__(self, fs_limits: FsLimits | None = None) -> None:
         """Create a new empty in-memory filesystem.
+
+        ``fs_limits`` sets quotas over the defaults (see :class:`FsLimits`).
 
         Example::
 
@@ -562,6 +579,7 @@ class Bash:
         max_session_commands: int | None = None,
         mcp: list[McpMountConfig] | None = None,
         python_imports: bool = False,
+        fs_limits: FsLimits | None = None,
     ) -> None:
         """Create a new Bash interpreter.
 
@@ -585,6 +603,9 @@ class Bash:
                 ``PYTHONPATH``). Off by default; requires ``python=True``.
                 Bundled modules cannot be shadowed, and per-run caps bound
                 module count, size and searches.
+            fs_limits: Quotas for the built-in filesystem, over the
+                profile's: ``{"max_file_count": 50_000}`` lets a host keep more
+                than the default 10,000 files. See :class:`FsLimits`.
             sqlite: Enable embedded SQLite (``sqlite``/``sqlite3`` builtin).
                 Defaults to ``False``. When ``True``, the Turso-backed engine
                 is registered and ``BASHKIT_ALLOW_INPROCESS_SQLITE=1`` is
@@ -931,6 +952,7 @@ class Bash:
         max_exec_calls: int | None = None,
         max_session_commands: int | None = None,
         python_imports: bool = False,
+        fs_limits: FsLimits | None = None,
     ) -> Bash:
         """Create a new ``Bash`` from snapshot bytes and optional constructor kwargs."""
         ...
@@ -961,6 +983,7 @@ class Bash:
         max_exec_calls: int | None = None,
         max_session_commands: int | None = None,
         python_imports: bool = False,
+        fs_limits: FsLimits | None = None,
     ) -> Bash:
         """Create a new ``Bash`` from HMAC-protected snapshot bytes."""
         ...
@@ -1277,6 +1300,7 @@ class BashTool:
         max_session_commands: int | None = None,
         mcp: list[McpMountConfig] | None = None,
         python_imports: bool = False,
+        fs_limits: FsLimits | None = None,
     ) -> None:
         """Create a new BashTool.
 
@@ -1326,6 +1350,9 @@ class BashTool:
             python_imports: Let ``import`` load local ``.py`` modules from
                 the VFS (script dir or cwd, then exported ``PYTHONPATH``).
                 Off by default; requires ``python=True``.
+            fs_limits: Quotas for the built-in filesystem, over the
+                profile's: ``{"max_file_count": 50_000}`` lets a host keep more
+                than the default 10,000 files. See :class:`FsLimits`.
             typescript: Register sandboxed ZapCode TypeScript (default ``False``).
             external_functions: Host function names callable from embedded Python.
             external_handler: Async ``(name, args, kwargs)`` Python dispatcher.
@@ -1652,6 +1679,7 @@ class BashTool:
         max_exec_calls: int | None = None,
         max_session_commands: int | None = None,
         python_imports: bool = False,
+        fs_limits: FsLimits | None = None,
     ) -> BashTool:
         """Create a new ``BashTool`` from snapshot bytes and optional constructor kwargs."""
         ...
@@ -1684,6 +1712,7 @@ class BashTool:
         max_exec_calls: int | None = None,
         max_session_commands: int | None = None,
         python_imports: bool = False,
+        fs_limits: FsLimits | None = None,
     ) -> BashTool:
         """Create a new ``BashTool`` from HMAC-protected snapshot bytes."""
         ...

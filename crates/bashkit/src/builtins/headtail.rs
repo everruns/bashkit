@@ -329,9 +329,18 @@ async fn run(cmd: &str, ctx: Context<'_>) -> Result<ExecResult> {
                 Ok(content) => content,
                 Err(e) => {
                     let reason = crate::error::io_error_reason(&e);
-                    stderr.push_str(&format!(
-                        "{cmd}: cannot open '{file}' for reading: {reason}\n"
-                    ));
+                    // A directory opens; GNU fails at the read.
+                    let failed = if reason == "Is a directory" {
+                        "error reading"
+                    } else {
+                        "cannot open"
+                    };
+                    let tail = if failed == "cannot open" {
+                        " for reading"
+                    } else {
+                        ""
+                    };
+                    stderr.push_str(&format!("{cmd}: {failed} '{file}'{tail}: {reason}\n"));
                     continue;
                 }
             }

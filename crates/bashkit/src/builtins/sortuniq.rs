@@ -1027,7 +1027,13 @@ impl Builtin for Sort {
                     Err(mut e) => {
                         // GNU sort's wording; trouble is status 2.
                         let text = e.stderr.to_string();
-                        e.stderr = text.replacen("sort: ", "sort: cannot read: ", 1).into();
+                        // A directory opens; GNU fails at the read.
+                        let failed = if text.ends_with(": Is a directory\n") {
+                            "sort: read failed: "
+                        } else {
+                            "sort: cannot read: "
+                        };
+                        e.stderr = text.replacen("sort: ", failed, 1).into();
                         e.exit_code = 2;
                         return Ok(*e);
                     }

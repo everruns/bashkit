@@ -1,0 +1,26 @@
+description = "EXIT trap set inside a forked context runs when that context ends (#3157)"
+template = "{site}"
+# `time` reports real timings: compared live, never recorded.
+emit_skip = ["(^|\\n)time "]
+
+[axes]
+site = [
+  "{ {body}; } | cat",
+  "seq 1 2 | { {body}; cat; }",
+  "( {body} ) | cat",
+  "f() { {body}; }; f | cat",
+  "for i in 1; do {body}; done | cat",
+  "if true; then {body}; fi | cat",
+  "{ {body}; } & wait",
+  "( {body} ) & wait",
+  "x=$( {body} ); echo \"[$x]\"",
+  "cat <( {body} )",
+  "bash -c \"{body}\"",
+  "trap 'echo parent' EXIT; { {body}; } | cat; echo after",
+  "time { {body}; } 2>/dev/null | cat",
+]
+body = [
+  "trap 'echo cleanup' EXIT; echo body",
+  "trap 'echo cleanup' EXIT; echo body; exit 3",
+  "trap 'echo status=$?' EXIT; false",
+]

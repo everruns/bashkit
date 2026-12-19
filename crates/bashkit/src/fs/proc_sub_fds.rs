@@ -35,8 +35,10 @@ pub(crate) type ProcSubBuffer = Arc<Mutex<Vec<u8>>>;
 /// One open process substitution.
 #[derive(Clone)]
 pub(crate) enum ProcSubData {
-    /// `<(cmd)`: the list's output, read by the command.
-    Input(Arc<crate::limits::BudgetedBytes>),
+    /// `<(cmd)`: the list's output, read by the command. A stream (shared
+    /// buffer, holding its own lease) so an input redirect shares it instead
+    /// of copying it (#3164).
+    Input(Arc<crate::StreamData>),
     /// `>(cmd)`: what the command writes, fed to the list afterwards.
     Output(ProcSubBuffer),
 }
@@ -44,9 +46,7 @@ pub(crate) enum ProcSubData {
 #[cfg(test)]
 impl ProcSubData {
     pub(crate) fn test_input(data: &[u8]) -> Self {
-        let mut bytes = crate::limits::BudgetedBytes::new(None).unwrap();
-        bytes.try_extend_from_slice(data).unwrap();
-        Self::Input(Arc::new(bytes))
+        Self::Input(Arc::new(crate::StreamData::from(data)))
     }
 }
 
@@ -136,6 +136,16 @@ impl ProcSubFs {
             Slot::Open(_, ProcSubData::Input(data)) => Some(data.len()),
             Slot::Open(_, ProcSubData::Output(_)) => Some(0),
             Slot::Vfs | Slot::Closed => None,
+        }
+    }
+
+    /// `<(cmd)`'s output for an input redirect: a clone sharing the
+    /// buffer (O(1), no copy). The substitution keeps the lease and outlives
+    /// the redirect, which ends with the command that opened both (#3164).
+    pub(crate) fn input_stream(&self, path: &Path) -> Option<crate::StreamData> {
+        match self.slot(path) {
+            Slot::Open(_, ProcSubData::Input(data)) => Some((*data).clone()),
+            _ => None,
         }
     }
 
@@ -252,7 +262,7 @@ impl FileSystem for ProcSubFs {
             Slot::Vfs => self.inner.read_file_bounded(path, charge).await,
             Slot::Open(_, ProcSubData::Input(data)) => {
                 super::charge_read(charge, data.len())?;
-                Ok(data.to_vec())
+                Ok(data.as_bytes().to_vec())
             }
             // Reading the write end of `>(cmd)` sees no data.
             Slot::Open(_, ProcSubData::Output(_)) => Ok(Vec::new()),

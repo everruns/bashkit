@@ -1,0 +1,7 @@
+# <matrix> <most cases allowed to differ from bash>
+devices 0
+edges 40
+exit-trap 0
+nounset 2
+operands 0
+output-contexts 0

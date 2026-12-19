@@ -387,6 +387,20 @@ impl Builtin for Tr {
         if !delete && !squeeze && non_flag_args.len() < 2 {
             return Ok(Self::err("missing operand after SET1", 1));
         }
+        // GNU rejects operands past the sets it uses instead of reading
+        // them as files: one set for `-d`, otherwise two.
+        let max_sets = if delete && !squeeze { 1 } else { 2 };
+        if let Some(extra) = non_flag_args.get(max_sets) {
+            let hint = if max_sets == 1 {
+                "\nOnly one string may be given when deleting without squeezing repeats."
+            } else {
+                ""
+            };
+            return Ok(Self::err(
+                format!("extra operand '{extra}'{hint}\nTry 'tr --help' for more information."),
+                1,
+            ));
+        }
         let spec = TrSpec {
             args: &non_flag_args,
             delete,

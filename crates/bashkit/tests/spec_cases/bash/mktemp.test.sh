@@ -41,9 +41,8 @@ ok
 ### end
 
 ### mktemp_unknown_flag_rejected
-### bash_diff: clap-backed mktemp returns exit 2 for parse errors; GNU mktemp returns 1
 # Unknown long flag is a usage error
 mktemp --no-such-flag 2>/dev/null; echo "exit=$?"
 ### expect
-exit=2
+exit=1
 ### end

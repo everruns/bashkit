@@ -1,0 +1,73 @@
+# Compatibility matrices
+
+Matrix differential testing against real bash and GNU coreutils. A matrix takes
+one behaviour (an EXIT trap, a bad operand, an endless device) and runs it in
+every context it can meet: every pipeline stage kind, every operand position,
+every reader, every command bashkit ships. Each case runs through the bashkit
+CLI and through the host bash, and the runner compares what a script observes:
+exit status, stdout, and whether anything reached stderr.
+
+One example finds one bug. The same behaviour swept across contexts finds the
+whole class, and shows which contexts are still wrong. Issues #3157-#3159 were
+found this way from outside; these matrices are how we find the next ones
+first.
+
+```bash
+just compat-matrix                       # every matrix, gated on gaps.txt
+just compat-matrix operands --show 20    # one matrix, first 20 differences
+python3 scripts/compat-matrix/run.py --wording operands   # stderr text gaps
+python3 scripts/compat-matrix/run.py --locale C edges     # another locale
+```
+
+## Matrix files
+
+Each `matrices/<name>.toml` holds:
+
+| Key | Meaning |
+|-----|---------|
+| `description` | One line, written into emitted spec files |
+| `setup` | Script run before every case (files the case uses) |
+| `template` | The case, with `{axis}` placeholders (nested ones are expanded too) |
+| `[axes]` | Axis name to list of values; the cases are the cartesian product |
+| `compare` | `exact` (default): status, stdout, stderr emptiness. `shape`: status and which streams are empty, for help or version text |
+| `exclude_commands` | Commands left out of `@commands` |
+| `[command_args]` | Arguments a command needs before the axis value (`grep a`) |
+| `emit_skip` | Regexes; matching cases are compared but never recorded (timings) |
+
+An axis value of `"@commands"` expands to the commands bashkit provides that
+are listed in `commands.txt` and that the host also has. The list is pinned to
+the reference runner (ubuntu-24.04), so a tool that one runner image happens to
+ship does not change what the gate counts. To cover a new builtin, add it to
+the list and fix or record its gaps. Not yet covered (on CI runners, not in the
+reference set): `xxd`, `hexdump`, `tree`, `uuidgen`, `parallel`, `envsubst`,
+`busybox`, `column`, `/usr/bin/time`.
+
+## Two gates
+
+- **Spec cases.** `--emit crates/bashkit/tests/spec_cases/bash` writes every
+  case bashkit matches as `matrix-<name>.test.sh`, with the output recorded
+  from bash. The spec suite then keeps them green without bash on the runner.
+  stderr is merged into an expectation only when the message has no
+  locale-dependent quotes, the case prints nothing else, and bashkit already
+  prints the same text. Regenerate the files; never edit them by hand.
+- **Known gaps.** `gaps.txt` holds the most cases each matrix may have that
+  differ from bash. A live run fails when a matrix has more and says when the
+  number lags. Lower it (`--update-gaps`) in the change that earns it. Gaps
+  rather than matches are counted so a runner without some tool (its cases
+  are skipped) cannot fail the gate.
+
+## What is not compared
+
+- stderr text, unless `--wording` asks for it: GNU quotes operands as `'x'` in
+  the C locale and `‘x’` in UTF-8, and many differences are a missing
+  `Try '... --help'` line. `--wording` lists them for triage.
+- Cases where the host lacks the tool (status 127) or the host tool hangs.
+- Commands whose host program is a different implementation from the one
+  bashkit follows (Info-ZIP, mawk, ripgrep wording, Perl shasum); see the
+  comments in each matrix's `exclude_commands`.
+
+## Adding a matrix
+
+Pick a behaviour that should hold everywhere, list the contexts as axes, run
+it, and read the `by <axis>` lines: an axis value that collects most of the
+differences is the class to fix. Fix the class, emit, lower its gaps.

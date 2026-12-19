@@ -35,9 +35,8 @@ printf "ABCD" | od -An -w2 -tx1
 ### end
 
 ### od_unknown_flag_rejected
-### bash_diff: clap-backed od returns exit 2 for parse errors; GNU od returns 1
 # Unknown long flag is a usage error
 od --no-such-flag </dev/null 2>/dev/null; echo "exit=$?"
 ### expect
-exit=2
+exit=1
 ### end

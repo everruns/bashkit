@@ -149,11 +149,9 @@ impl Builtin for Wc {
                 } else {
                     vfs_join(ctx.cwd, file)
                 };
-                let regular = ctx
-                    .fs
-                    .stat(&path)
-                    .await
-                    .is_ok_and(|m| m.file_type.is_file());
+                let meta = ctx.fs.stat(&path).await.ok();
+                let regular = meta.as_ref().is_some_and(|m| m.file_type.is_file());
+                let directory = meta.as_ref().is_some_and(|m| m.file_type.is_dir());
                 // Counting bytes/lines needs no decoded StreamData cache.
                 match ctx.fs.read_file(&path).await {
                     Ok(data) => {
@@ -161,7 +159,13 @@ impl Builtin for Wc {
                         counted.push((count_data(&data, &flags), regular && *file != "-"));
                     }
                     Err(e) => {
-                        errors.note(format!("wc: {file}: {}", crate::error::io_error_reason(&e)))
+                        errors.note(format!("wc: {file}: {}", crate::error::io_error_reason(&e)));
+                        // GNU opens a directory, fails to read it, and still
+                        // prints its (zero) counts.
+                        if directory {
+                            named.push(*file);
+                            counted.push((count_data(&[], &flags), false));
+                        }
                     }
                 }
             }

@@ -275,22 +275,9 @@ impl Builtin for Stat {
         let matches = match stat_cmd().try_get_matches_from(argv) {
             Ok(m) => m,
             Err(e) => {
-                let kind = e.kind();
-                let rendered = e.render().to_string();
-                if matches!(
-                    kind,
-                    clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion
-                ) {
-                    return Ok(ExecResult::ok(rendered));
-                }
-                // uutils marked the FILES operand `required(true)`, so clap
-                // now rejects a bare `stat` with its own generic message.
-                // GNU prints "stat: missing operand" and exits 1; keep that
-                // parity rather than inheriting the upstream divergence.
-                if kind == clap::error::ErrorKind::MissingRequiredArgument {
-                    return Ok(ExecResult::err("stat: missing operand\n".to_string(), 1));
-                }
-                return Ok(ExecResult::err(rendered, 2));
+                // uutils marks FILES `required(true)`; GNU says `missing
+                // operand` with status 1, which the shared helper gives.
+                return Ok(super::coreutils_usage_error("stat", e, 1));
             }
         };
 
@@ -1104,11 +1091,8 @@ mod tests {
         };
 
         let result = Stat.execute(ctx).await.unwrap();
-        // `-c` without a value: clap reports exit code 2 (its own
-        // "argument requires a value" diagnostic), where GNU stat
-        // exits 1. Documented as a clap-vs-GNU divergence in the
-        // matching spec test (`tests/spec_cases/bash/stat.test.sh`).
-        assert_eq!(result.exit_code, 2);
+        // `-c` without a value is a usage error: GNU status 1.
+        assert_eq!(result.exit_code, 1);
         assert!(
             result.stderr.contains("a value is required")
                 || result.stderr.contains("missing argument"),

@@ -229,7 +229,12 @@ Command-resolution order (see `Interpreter::dispatch_command`):
 So registry entries can override baked-in commands (e.g. wrap `cat` with
 tracing) but shell functions still win, matching standard bash
 precedence. `command -v` / `command -V` / `command name args…` consult
-the registry too.
+the registry too, and so do `type`, `which`, `hash` and `man`
+(`ShellRef::has_builtin` includes it): introspection answers from the
+registries dispatch reads (#3162). A host-registered name is a shell builtin
+even when the root filesystem has a file of that name, because dispatch runs
+it before any `PATH` search. `introspection_agreement_tests` sweeps every
+introspector over every kind of command.
 
 Implementation notes:
 

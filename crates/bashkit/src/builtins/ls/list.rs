@@ -103,17 +103,7 @@ impl Builtin for Ls {
 
         let matches = match ls_cmd().try_get_matches_from(argv) {
             Ok(m) => m,
-            Err(e) => {
-                let kind = e.kind();
-                let rendered = e.render().to_string();
-                if matches!(
-                    kind,
-                    clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion
-                ) {
-                    return Ok(ExecResult::ok(rendered));
-                }
-                return Ok(ExecResult::err(rendered, 2));
-            }
+            Err(e) => return Ok(crate::builtins::coreutils_usage_error("ls", e, 2)),
         };
 
         // Reject any uu_ls flag bashkit hasn't implemented yet. Reporting

@@ -12,7 +12,7 @@ use super::arg_parser::{OptArg, gnu_getopt};
 use super::limits::{
     EXPAND_MAX_OUTPUT_BYTES as MAX_OUTPUT_BYTES, EXPAND_MAX_TAB_STOP as MAX_TAB_STOP,
 };
-use super::{Builtin, BuiltinHelper, Context, read_text_file, resolve_path};
+use super::{Builtin, BuiltinHelper, Context, resolve_path};
 use crate::error::Result;
 use crate::interpreter::ExecResult;
 
@@ -162,9 +162,9 @@ async fn read_inputs<H: BuiltinHelper>(
             continue;
         }
         let path = resolve_path(ctx.cwd, file);
-        match read_text_file(ctx.fs.as_ref(), &path, H::NAME).await {
-            Ok(text) => buf.push_str(&text),
-            Err(_) => errors.add(H::err_path(file, "No such file or directory", 1)),
+        match ctx.fs.read_file(&path).await {
+            Ok(bytes) => buf.push_str(&crate::StreamData::from(bytes).to_string()),
+            Err(e) => errors.add(H::err_path(file, crate::error::io_error_reason(&e), 1)),
         }
     }
     Ok(buf)

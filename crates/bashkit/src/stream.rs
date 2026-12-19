@@ -9,6 +9,12 @@
 //! `while read ...; done < file` quadratic (#3144). Clones share the buffer,
 //! `consume_front` moves the cursor, and the first mutation of a shared or
 //! advanced buffer compacts it (copy-on-write).
+//!
+//! Important decision: valid UTF-8 is stored once. The lossy text view is a
+//! second copy only for bytes that are not valid UTF-8; for text (nearly all
+//! shell data) the view borrows the bytes. A stream used to cost twice its
+//! size, which is why a redirect from a process substitution was charged
+//! four times its input against the live-intermediate budget (#3164).
 
 use std::borrow::Cow;
 use std::fmt;
@@ -18,10 +24,21 @@ use std::sync::Arc;
 pub(crate) type StreamStorage = [Option<crate::limits::ExecutionBudgetLease>; 2];
 
 /// Bytes and their lossy UTF-8 view, shared between clones.
-#[derive(Clone, Default)]
-struct Buffer {
-    bytes: Vec<u8>,
-    text: String,
+///
+/// `Utf8` holds bytes known to be valid UTF-8, which are their own view.
+/// `Lossy` keeps a decoded copy next to bytes that may be invalid. The
+/// direction is one way: `Utf8` implies valid, but `Lossy` bytes may turn out
+/// valid (an append completing a scalar) and stay `Lossy`.
+#[derive(Clone)]
+enum Buffer {
+    Utf8(String),
+    Lossy { bytes: Vec<u8>, text: String },
+}
+
+impl Default for Buffer {
+    fn default() -> Self {
+        Buffer::Utf8(String::new())
+    }
 }
 
 /// Owned data carried by a shell byte stream.
@@ -60,40 +77,43 @@ impl PartialEq for StreamData {
 impl Eq for StreamData {}
 
 impl StreamData {
-    fn from_parts(bytes: Vec<u8>, text: String) -> Self {
+    fn from_buffer(buffer: Buffer) -> Self {
         Self {
-            buffer: (!bytes.is_empty() || !text.is_empty())
-                .then(|| Arc::new(Buffer { bytes, text })),
+            buffer: (!buffer.bytes().is_empty() || !buffer.text().is_empty())
+                .then(|| Arc::new(buffer)),
             ..Self::new()
         }
     }
 
-    /// Take the live bytes and text out as owned buffers, copying only when
-    /// the buffer is shared or partly consumed.
-    fn take_parts(&mut self) -> (Vec<u8>, String) {
+    /// Bytes with their lossy view; `None` when `bytes` are valid UTF-8.
+    fn from_parts(bytes: Vec<u8>, text: Option<String>) -> Self {
+        Self::from_buffer(Buffer::from_parts(bytes, text))
+    }
+
+    /// Take the live buffer out, copying only when it is shared or partly
+    /// consumed.
+    fn take_buffer(&mut self) -> Buffer {
         let start = std::mem::take(&mut self.start);
         let text_start = std::mem::take(&mut self.text_start);
         let Some(buffer) = self.buffer.take() else {
-            return (Vec::new(), String::new());
+            return Buffer::default();
         };
         if start == 0 && text_start == 0 {
-            match Arc::try_unwrap(buffer) {
-                Ok(b) => (b.bytes, b.text),
-                Err(shared) => (shared.bytes.clone(), shared.text.clone()),
-            }
-        } else {
-            (
-                buffer.bytes[start..].to_vec(),
-                buffer.text[text_start..].to_owned(),
-            )
+            return Arc::try_unwrap(buffer).unwrap_or_else(|shared| (*shared).clone());
+        }
+        match &*buffer {
+            Buffer::Utf8(s) => Buffer::Utf8(s[start..].to_owned()),
+            Buffer::Lossy { bytes, text } => Buffer::Lossy {
+                bytes: bytes[start..].to_vec(),
+                text: text[text_start..].to_owned(),
+            },
         }
     }
 
     /// Mutable access to an unshared, unconsumed buffer.
     fn buffer_mut(&mut self) -> &mut Buffer {
         if self.start > 0 || self.text_start > 0 {
-            let (bytes, text) = self.take_parts();
-            self.buffer = Some(Arc::new(Buffer { bytes, text }));
+            self.buffer = Some(Arc::new(self.take_buffer()));
         }
         Arc::make_mut(self.buffer.get_or_insert_with(Default::default))
     }
@@ -101,13 +121,14 @@ impl StreamData {
     fn text_view(&self) -> &str {
         self.buffer
             .as_deref()
-            .map_or("", |b| &b.text[self.text_start..])
+            .map_or("", |b| &b.text()[self.text_start..])
     }
 
     fn capacities(&self) -> (usize, usize) {
-        self.buffer
-            .as_deref()
-            .map_or((0, 0), |b| (b.bytes.capacity(), b.text.capacity()))
+        self.buffer.as_deref().map_or((0, 0), |b| match b {
+            Buffer::Utf8(s) => (s.capacity(), 0),
+            Buffer::Lossy { bytes, text } => (bytes.capacity(), text.capacity()),
+        })
     }
 
     /// Decode a VFS buffer whose byte capacity is already leased by its caller.
@@ -116,9 +137,19 @@ impl StreamData {
         budget: &crate::limits::ExecutionBudget,
     ) -> Result<(Self, Option<crate::limits::ExecutionBudgetLease>), crate::limits::LimitExceeded>
     {
+        budget.consume_work(1 + bytes.len().div_ceil(1024) as u64)?;
+        let bytes = match String::from_utf8(bytes) {
+            // Valid text is its own view: nothing more to decode or lease.
+            // Aggregate input still counts the text view, as it always has:
+            // that ceiling meters work done, the live one memory held.
+            Ok(text) => {
+                budget.consume_input(text.len())?;
+                return Ok((Self::from_buffer(Buffer::Utf8(text)), None));
+            }
+            Err(invalid) => invalid.into_bytes(),
+        };
         let mut text = crate::limits::BudgetedString::new(Some(budget))?;
         for chunk in bytes.utf8_chunks() {
-            budget.consume_work(1 + chunk.valid().len().div_ceil(1024) as u64)?;
             budget.consume_input(chunk.valid().len())?;
             text.try_push_str(chunk.valid())?;
             if !chunk.invalid().is_empty() {
@@ -127,7 +158,7 @@ impl StreamData {
             }
         }
         let (text, storage) = text.into_parts();
-        Ok((Self::from_parts(bytes, text), storage))
+        Ok((Self::from_parts(bytes, Some(text)), storage))
     }
 
     /// Copy both representations through the existing capacity-owning builders.
@@ -137,12 +168,25 @@ impl StreamData {
     ) -> Result<(Self, StreamStorage), crate::limits::LimitExceeded> {
         budget.consume_work(1 + self.retained_len().div_ceil(1024) as u64)?;
         let mut bytes = crate::limits::BudgetedBytes::new(Some(budget))?;
-        let mut text = crate::limits::BudgetedString::new(Some(budget))?;
         bytes.try_extend_from_slice(self.as_bytes())?;
-        text.try_push_str(self.text_view())?;
         let (bytes, byte_storage) = bytes.into_parts();
+        if self.is_utf8() {
+            return Ok((Self::from_parts(bytes, None), [byte_storage, None]));
+        }
+        let mut text = crate::limits::BudgetedString::new(Some(budget))?;
+        text.try_push_str(self.text_view())?;
         let (text, text_storage) = text.into_parts();
-        Ok((Self::from_parts(bytes, text), [byte_storage, text_storage]))
+        Ok((
+            Self::from_parts(bytes, Some(text)),
+            [byte_storage, text_storage],
+        ))
+    }
+
+    /// Whether the live bytes are stored as valid UTF-8 (their own view).
+    fn is_utf8(&self) -> bool {
+        self.buffer
+            .as_deref()
+            .is_none_or(|b| matches!(b, Buffer::Utf8(_)))
     }
 
     /// Convert admitted text to the byte/text stream without an uncharged copy.
@@ -150,14 +194,12 @@ impl StreamData {
         text: crate::limits::BudgetedString,
         budget: Option<&crate::limits::ExecutionBudget>,
     ) -> Result<(Self, StreamStorage), crate::limits::LimitExceeded> {
-        let mut bytes = crate::limits::BudgetedBytes::new(budget)?;
         if let Some(budget) = budget {
-            budget.consume_work(1 + text.len() as u64)?;
+            budget.consume_work(1 + text.len().div_ceil(1024) as u64)?;
         }
-        bytes.try_extend_from_slice(text.as_bytes())?;
-        let (bytes, byte_storage) = bytes.into_parts();
-        let (text, text_storage) = text.into_parts();
-        Ok((Self::from_parts(bytes, text), [byte_storage, text_storage]))
+        // Text is valid UTF-8: its storage (and lease) becomes the bytes.
+        let (text, storage) = text.into_parts();
+        Ok((Self::from_buffer(Buffer::Utf8(text)), [storage, None]))
     }
 
     /// Materialize cached text without releasing the byte buffer's lease or
@@ -167,9 +209,13 @@ impl StreamData {
         bytes: crate::limits::BudgetedBytes,
         budget: &crate::limits::ExecutionBudget,
     ) -> Result<(Self, StreamStorage), crate::limits::LimitExceeded> {
+        budget.consume_work(1 + bytes.len().div_ceil(1024) as u64)?;
+        if std::str::from_utf8(&bytes).is_ok() {
+            let (bytes, byte_storage) = bytes.into_parts();
+            return Ok((Self::from_parts(bytes, None), [byte_storage, None]));
+        }
         let mut text = crate::limits::BudgetedString::new(Some(budget))?;
         for chunk in bytes.utf8_chunks() {
-            budget.consume_work(1 + chunk.valid().len().div_ceil(1024) as u64)?;
             text.try_push_str(chunk.valid())?;
             if !chunk.invalid().is_empty() {
                 text.try_push('\u{fffd}')?;
@@ -177,7 +223,10 @@ impl StreamData {
         }
         let (bytes, byte_storage) = bytes.into_parts();
         let (text, text_storage) = text.into_parts();
-        Ok((Self::from_parts(bytes, text), [byte_storage, text_storage]))
+        Ok((
+            Self::from_parts(bytes, Some(text)),
+            [byte_storage, text_storage],
+        ))
     }
 
     pub const fn new() -> Self {
@@ -192,10 +241,10 @@ impl StreamData {
     pub fn as_bytes(&self) -> &[u8] {
         self.buffer
             .as_deref()
-            .map_or(&[][..], |b| &b.bytes[self.start..])
+            .map_or(&[][..], |b| &b.bytes()[self.start..])
     }
     pub fn into_bytes(mut self) -> Vec<u8> {
-        self.take_parts().0
+        self.take_buffer().into_bytes()
     }
     pub fn text(&self) -> Result<&str, std::str::Utf8Error> {
         std::str::from_utf8(self.as_bytes())
@@ -262,15 +311,22 @@ impl StreamData {
         // is at most the consumed size, so the total stays linear.
         if let Some(buffer) = self.buffer.as_deref()
             && self.start > 4096
-            && self.start > buffer.bytes.len() - self.start
+            && self.start > buffer.bytes().len() - self.start
         {
             let storage = self.storage.take();
             let truncated = self.truncated;
-            let (bytes, text) = self.take_parts();
-            *self = Self::from_parts(bytes, text);
+            let buffer = self.take_buffer();
+            *self = Self::from_buffer(buffer);
             self.truncated = truncated;
             drop(storage);
         }
+    }
+
+    /// Keep `storage` (the leases for this stream's buffers) with the stream,
+    /// released when it drops. Clones do not carry it.
+    pub(crate) fn with_storage(mut self, storage: StreamStorage) -> Self {
+        self.storage = Some(Box::new(storage));
+        self
     }
 
     pub(crate) fn admit_storage(
@@ -314,16 +370,34 @@ impl StreamData {
             .take()
             .unwrap_or_else(|| Box::new([None, None]));
         let [raw_lease, text_lease] = std::mem::take(&mut *storage);
-        let (own_bytes, cached) = self.take_parts();
+        let appended = &other.as_bytes()[..added];
+        let (own_bytes, cached) = match (self.take_buffer(), std::str::from_utf8(appended)) {
+            (Buffer::Utf8(text), Ok(more)) => {
+                // Valid text after valid text: still its own view, grown in
+                // place without decoding what is already there.
+                drop(text_lease);
+                let mut text = BudgetedString::adopt(text, raw_lease, budget)?;
+                text.try_push_str_with_limit(more, limit)?;
+                let (text, lease) = text.into_parts();
+                self.buffer = Self::from_buffer(Buffer::Utf8(text)).buffer;
+                *storage = [lease, None];
+                self.storage = Some(storage);
+                return Ok(self.truncated);
+            }
+            (Buffer::Utf8(text), Err(_)) => (text.into_bytes(), None),
+            (Buffer::Lossy { bytes, text }, _) => (bytes, Some(text)),
+        };
         let mut bytes = BudgetedBytes::adopt(own_bytes, raw_lease, budget)?;
-        let mut text = BudgetedString::adopt(cached, text_lease, budget)?;
-        bytes.try_extend_from_slice_with_limit(&other.as_bytes()[..added], limit)?;
-        if lossy_decode_changes_at_boundary(&bytes, boundary) {
-            drop(text);
+        bytes.try_extend_from_slice_with_limit(appended, limit)?;
+        // The first invalid byte (one decode of the whole buffer, once) or a
+        // scalar spanning the join needs a fresh view.
+        if cached.is_none() || lossy_decode_changes_at_boundary(&bytes, boundary) {
+            drop(text_lease);
             let (stream, leases) = Self::from_budgeted_bytes(bytes, budget)?;
             self.buffer = stream.buffer;
             *storage = leases;
         } else {
+            let mut text = BudgetedString::adopt(cached.unwrap_or_default(), text_lease, budget)?;
             if added == other.len() {
                 text.try_push_str(other.text_view())?;
             } else {
@@ -336,7 +410,7 @@ impl StreamData {
             }
             let (raw, raw_lease) = bytes.into_parts();
             let (cached, text_lease) = text.into_parts();
-            self.buffer = Self::from_parts(raw, cached).buffer;
+            self.buffer = Self::from_parts(raw, Some(cached)).buffer;
             *storage = [raw_lease, text_lease];
         }
         self.storage = Some(storage);
@@ -350,14 +424,9 @@ impl StreamData {
             return;
         }
         self.storage = None;
-        let buffer = self.buffer_mut();
-        let boundary = buffer.bytes.len();
-        buffer.bytes.extend_from_slice(other.as_bytes());
-        if lossy_decode_changes_at_boundary(&buffer.bytes, boundary) {
-            buffer.refresh_text();
-        } else {
-            buffer.text.push_str(other.text_view());
-        }
+        let utf8 = other.is_utf8();
+        self.buffer_mut()
+            .extend(other.as_bytes(), utf8.then_some(other.text_view()));
     }
     pub(crate) fn append_text(&mut self, text: &str) {
         if text.is_empty() {
@@ -365,26 +434,17 @@ impl StreamData {
         }
         // Valid UTF-8 starts at a scalar boundary, so it cannot complete an
         // incomplete scalar at the end of the existing byte buffer.
-        let buffer = self.buffer_mut();
-        buffer.bytes.extend_from_slice(text.as_bytes());
-        buffer.text.push_str(text);
+        self.buffer_mut().extend(text.as_bytes(), Some(text));
     }
     pub(crate) fn push_str(&mut self, text: &str) {
         self.append_text(text);
     }
     pub(crate) fn push_byte(&mut self, byte: u8) {
-        let buffer = self.buffer_mut();
-        let boundary = buffer.bytes.len();
-        buffer.bytes.push(byte);
-        if lossy_decode_changes_at_boundary(&buffer.bytes, boundary) {
-            buffer.refresh_text();
-        } else {
-            buffer.text.push(if byte.is_ascii() {
-                char::from(byte)
-            } else {
-                '\u{fffd}'
-            });
-        }
+        let mut utf8 = [0; 4];
+        let text = byte
+            .is_ascii()
+            .then(|| char::from(byte).encode_utf8(&mut utf8) as &str);
+        self.buffer_mut().extend(&[byte], text);
     }
     pub(crate) fn prefix(&self, limit: usize) -> Self {
         let bytes = self.as_bytes();
@@ -408,8 +468,65 @@ impl StreamData {
 }
 
 impl Buffer {
-    fn refresh_text(&mut self) {
-        self.text = String::from_utf8_lossy(&self.bytes).into_owned();
+    /// `text` is the lossy view of `bytes`, or `None` when they are valid.
+    fn from_parts(bytes: Vec<u8>, text: Option<String>) -> Self {
+        match text {
+            Some(text) => Buffer::Lossy { bytes, text },
+            None => match String::from_utf8(bytes) {
+                Ok(text) => Buffer::Utf8(text),
+                Err(invalid) => {
+                    let bytes = invalid.into_bytes();
+                    let text = String::from_utf8_lossy(&bytes).into_owned();
+                    Buffer::Lossy { bytes, text }
+                }
+            },
+        }
+    }
+
+    fn bytes(&self) -> &[u8] {
+        match self {
+            Buffer::Utf8(s) => s.as_bytes(),
+            Buffer::Lossy { bytes, .. } => bytes,
+        }
+    }
+
+    fn text(&self) -> &str {
+        match self {
+            Buffer::Utf8(s) => s,
+            Buffer::Lossy { text, .. } => text,
+        }
+    }
+
+    fn into_bytes(self) -> Vec<u8> {
+        match self {
+            Buffer::Utf8(s) => s.into_bytes(),
+            Buffer::Lossy { bytes, .. } => bytes,
+        }
+    }
+
+    /// Append `more`; `valid` is `more` as text when it is valid UTF-8.
+    fn extend(&mut self, more: &[u8], valid: Option<&str>) {
+        if let Buffer::Utf8(s) = self {
+            // Valid UTF-8 ends on a scalar boundary, so valid text appended
+            // to it stays valid.
+            if let Some(text) = valid {
+                s.push_str(text);
+                return;
+            }
+            let bytes = std::mem::take(s).into_bytes();
+            let text = String::from_utf8(bytes.clone()).unwrap_or_default();
+            *self = Buffer::Lossy { bytes, text };
+        }
+        let Buffer::Lossy { bytes, text } = self else {
+            unreachable!("converted above")
+        };
+        let boundary = bytes.len();
+        bytes.extend_from_slice(more);
+        if lossy_decode_changes_at_boundary(bytes, boundary) {
+            *text = String::from_utf8_lossy(bytes).into_owned();
+        } else {
+            text.push_str(&String::from_utf8_lossy(more));
+        }
     }
 }
 
@@ -441,13 +558,12 @@ impl fmt::Display for StreamData {
 }
 impl From<Vec<u8>> for StreamData {
     fn from(bytes: Vec<u8>) -> Self {
-        let text = String::from_utf8_lossy(&bytes).into_owned();
-        Self::from_parts(bytes, text)
+        Self::from_parts(bytes, None)
     }
 }
 impl From<String> for StreamData {
     fn from(text: String) -> Self {
-        Self::from_parts(text.as_bytes().to_vec(), text)
+        Self::from_buffer(Buffer::Utf8(text))
     }
 }
 impl From<&str> for StreamData {
@@ -538,7 +654,8 @@ mod tests {
                 .unwrap()
         );
         assert_eq!(stream.text_lossy(), "é");
-        assert!(budget.live_bytes_for_test() >= 4);
+        // The completed scalar is valid UTF-8 again: one copy.
+        assert!(budget.live_bytes_for_test() >= 2);
         drop(stream);
         assert_eq!(budget.live_bytes_for_test(), 0);
     }
@@ -664,7 +781,7 @@ mod tests {
 
     #[test]
     fn budgeted_clone_exact_boundary_and_refund() {
-        for (limit, succeeds) in [(3, false), (4, true)] {
+        for (limit, succeeds) in [(1, false), (2, true)] {
             let budget = crate::limits::ExecutionBudget::new(
                 &crate::ExecutionLimits::new().max_live_intermediate_bytes(limit),
                 std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -674,7 +791,7 @@ mod tests {
             if succeeds {
                 let (copy, storage) = result.unwrap();
                 assert_eq!(copy, source);
-                assert_eq!(budget.live_bytes_for_test(), 4);
+                assert_eq!(budget.live_bytes_for_test(), 2);
                 drop((copy, storage));
             } else {
                 assert!(result.is_err());
@@ -684,30 +801,21 @@ mod tests {
     }
 
     #[test]
-    fn budgeted_string_stream_admits_both_representations() {
-        for limit in [7, 8] {
-            let budget = crate::limits::ExecutionBudget::new(
-                &crate::ExecutionLimits::new().max_live_intermediate_bytes(limit),
-                std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            );
-            let mut text = crate::limits::BudgetedString::new(Some(&budget)).unwrap();
-            text.try_push_str("text").unwrap();
-            let result = StreamData::from_budgeted_string(text, Some(&budget));
-            if limit == 7 {
-                assert!(
-                    result
-                        .unwrap_err()
-                        .to_string()
-                        .contains("live intermediate")
-                );
-            } else {
-                let (stream, storage) = result.unwrap();
-                assert_eq!(stream.as_bytes(), b"text");
-                assert_eq!(stream.text_lossy(), "text");
-                assert!(budget.lease_bytes(1).is_err());
-                drop(storage);
-            }
-        }
+    fn budgeted_string_stream_is_one_copy() {
+        // The string's storage becomes the bytes: no second representation,
+        // so four bytes of text fit a four-byte budget exactly.
+        let budget = crate::limits::ExecutionBudget::new(
+            &crate::ExecutionLimits::new().max_live_intermediate_bytes(4),
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        );
+        let mut text = crate::limits::BudgetedString::new(Some(&budget)).unwrap();
+        text.try_push_str("text").unwrap();
+        let (stream, storage) = StreamData::from_budgeted_string(text, Some(&budget)).unwrap();
+        assert_eq!(stream.as_bytes(), b"text");
+        assert_eq!(stream.text_lossy(), "text");
+        assert_eq!(budget.live_bytes_for_test(), 4);
+        drop((stream, storage));
+        assert_eq!(budget.live_bytes_for_test(), 0);
     }
 
     #[test]
@@ -732,13 +840,14 @@ mod tests {
 
     #[test]
     fn budgeted_text_copy_counts_against_live_memory() {
-        let limits = crate::limits::ExecutionLimits::new().max_live_intermediate_bytes(7);
+        // Invalid UTF-8 keeps a decoded copy: 4 raw + 6 bytes of text.
+        let limits = crate::limits::ExecutionLimits::new().max_live_intermediate_bytes(9);
         let budget = crate::limits::ExecutionBudget::new(
             &limits,
             std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         );
         let mut bytes = crate::limits::BudgetedBytes::new(Some(&budget)).unwrap();
-        bytes.try_extend_from_slice(b"text").unwrap();
+        bytes.try_extend_from_slice(b"t\xffxt").unwrap();
         let error = StreamData::from_budgeted_bytes(bytes, &budget).unwrap_err();
         assert!(error.to_string().contains("live intermediate"), "{error}");
     }

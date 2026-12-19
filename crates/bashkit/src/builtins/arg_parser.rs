@@ -230,7 +230,13 @@ pub(crate) fn gnu_getopt(
     code: i32,
 ) -> std::result::Result<(Vec<ParsedOpt>, Vec<String>), crate::interpreter::ExecResult> {
     use crate::interpreter::ExecResult;
-    let err = |msg: String| ExecResult::err(format!("{cmd}: {msg}\n"), code);
+    // Every getopt error is a usage error: GNU adds the `--help` hint.
+    let err = |msg: String| {
+        ExecResult::err(
+            format!("{cmd}: {msg}\nTry '{cmd} --help' for more information.\n"),
+            code,
+        )
+    };
     let short_arg = |c: char| -> Option<OptArg> {
         let idx = short.find(c)?;
         if c == ':' {
@@ -525,7 +531,10 @@ mod tests {
     #[test]
     fn test_gnu_getopt_errors() {
         let e = gnu_getopt("t", &args(&["-z"]), "a", &[], true, 2).unwrap_err();
-        assert_eq!(e.stderr, "t: invalid option -- 'z'\n");
+        assert_eq!(
+            e.stderr,
+            "t: invalid option -- 'z'\nTry 't --help' for more information.\n"
+        );
         assert_eq!(e.exit_code, 2);
         let e = gnu_getopt("t", &args(&["-b"]), "b:", &[], true, 1).unwrap_err();
         assert!(e.stderr.contains("requires an argument"));

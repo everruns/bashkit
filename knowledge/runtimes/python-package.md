@@ -155,7 +155,11 @@ safety. Constructor kwargs: `username`, `hostname`, `cwd` (initial working
 directory), `env` (initial environment variables), `max_commands`,
 `max_loop_iterations`, `readonly_filesystem`, `files` (initial files; values
 may be eager strings or lazy sync callables), `network`, `custom_builtins`,
-etc. Methods: `await execute(cmd)` / `execute_sync(cmd)` / `reset()`;
+`fs_limits` (filesystem quotas over the profile's, the `FsLimits` field names:
+`max_total_bytes`, `max_file_size`, `max_file_count`, `max_dir_count`,
+`max_path_depth`, `max_filename_length`, `max_path_length`; unknown names are a
+`ValueError`; replayed on `reset()`), etc. `FileSystem(fs_limits=...)` takes
+the same dict. Methods: `await execute(cmd)` / `execute_sync(cmd)` / `reset()`;
 `set_env(key, value)` and `mount(vfs_path, fs)` / `unmount(vfs_path)` for
 host configuration applied *after* construction; direct
 text-oriented VFS helpers (`read_file`, `write_file`, `append_file`, `mkdir`,

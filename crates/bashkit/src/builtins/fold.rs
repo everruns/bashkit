@@ -8,7 +8,7 @@
 use async_trait::async_trait;
 
 use super::arg_parser::{OptArg, gnu_getopt};
-use super::{Builtin, BuiltinHelper, Context, read_text_file, resolve_path};
+use super::{Builtin, BuiltinHelper, Context, resolve_path};
 use crate::error::Result;
 use crate::interpreter::ExecResult;
 
@@ -162,9 +162,12 @@ impl Fold {
                 continue;
             }
             let path = resolve_path(ctx.cwd, file);
-            match read_text_file(ctx.fs.as_ref(), &path, "fold").await {
-                Ok(text) => fold_text(&text, width, break_spaces, count_bytes, &mut output),
-                Err(_) => errors.add(Self::err_path(file, "No such file or directory", 1)),
+            match ctx.fs.read_file(&path).await {
+                Ok(bytes) => {
+                    let text = crate::StreamData::from(bytes).to_string();
+                    fold_text(&text, width, break_spaces, count_bytes, &mut output)
+                }
+                Err(e) => errors.add(Self::err_path(file, crate::error::io_error_reason(&e), 1)),
             }
         }
 

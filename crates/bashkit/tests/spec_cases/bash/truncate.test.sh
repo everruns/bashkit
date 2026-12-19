@@ -94,12 +94,9 @@ wc -c < /tmp/tr12_dest.txt
 ### end
 
 ### truncate_unknown_flag_rejected
-# Clap exits 2 on unknown flag; GNU truncate exits 1. The PR's #1532
-# scope notes the clap-vs-GNU exit-code divergence; we assert
-# non-zero here to keep the row stable.
-### bash_diff
+# Unknown flag: GNU usage error, status 1.
 truncate --bogus /tmp/tr_bogus.txt
 echo "exit=$?"
 ### expect
-exit=2
+exit=1
 ### end

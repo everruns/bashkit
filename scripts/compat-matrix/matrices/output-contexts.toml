@@ -1,0 +1,28 @@
+description = "Output of a command reaches the reader in every context that can wrap it"
+setup = "printf 'a\\nb\\n' > a.txt"
+template = "{ctx}; echo \"rc=$?\""
+
+[axes]
+ctx = [
+  "{p}",
+  "{ {p}; } | cat",
+  "( {p} ) | cat",
+  "f() { {p}; }; f | cat",
+  "for i in 1; do {p}; done | cat",
+  "while read -r l; do echo \"<$l>\"; done < <({p})",
+  "x=$({p}); echo \"$x\"",
+  "cat <({p})",
+  "{p} > out; cat out",
+  "{ {p}; } 2>&1 > out; cat out",
+  "{p} & wait",
+  "eval \"{p}\"",
+  "bash -c \"{p}\"",
+  "coproc { {p}; }; cat <&\"${COPROC[0]}\"; wait",
+]
+p = [
+  "echo body",
+  "cat a.txt",
+  "printf '%s\\n' x y",
+  "head -n 1 a.txt",
+  "tac a.txt",
+]

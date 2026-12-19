@@ -293,16 +293,21 @@ The more aggressive `opt-level = "z"` was rejected because representative
 arithmetic slowed about 50%, despite a larger download saving.
 
 The opt-in execution-plan build keeps the same optimization passes and has a
-compiler budget profile selected from its build metadata: 3.165 MB gzip and
-2.255 MB Brotli after combining mixed plans with compound-output metering and
+compiler budget profile selected from its build metadata: 3.185 MB gzip and
+2.265 MB Brotli after combining mixed plans with compound-output metering and
 shell stdin ownership (#3146 added 3.2 KB Brotli to the compiler bundle; the
 default package stayed under its cap). The #3157-#3159 fixes (subshell EXIT
 traps, per-operand error reporting in about 40 builtins, endless devices)
 added about 13 KB gzip to every package, so both profiles' gzip and Brotli
 caps rose by 15-20 KB. The measured compiler package is
 3,144,949 bytes gzip and 2,235,418 bytes Brotli in total.
-Normal packages have 3.14 MB gzip / 2.235 MB Brotli caps; both profiles
-keep the 8 MB raw cap and all runtime resource limits.
+The #3162-#3168 fixes (single-copy UTF-8 stream buffers, running VFS totals,
+shared process-substitution input, GNU tar option table) pushed the default
+package to 3,143,160 bytes gzip and the compiler package to 8,011,242 bytes
+raw / 3,172,332 gzip / 2,252,781 Brotli, so caps rose by 10-20 KB and the raw
+cap to 8.05 MB.
+Normal packages have 3.15 MB gzip / 2.245 MB Brotli caps; both profiles
+keep the 8.05 MB raw cap and all runtime resource limits.
 A second Binaryen flatten/rereloop/convergence pass was rejected: it saved about
 10 KB but jq timings regressed in fixed-CPU probes. Execution speed takes
 precedence over that small transfer saving. Tests enforce explicit feature

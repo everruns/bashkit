@@ -725,9 +725,23 @@ impl ShellRef<'_> {
         }
     }
 
-    /// Check if a name is a registered builtin command.
+    /// Check if a name is a registered builtin command: baked-in, custom,
+    /// interpreter-special or host-registered. Introspection (`type`,
+    /// `which`, `hash`, `man`) must answer from the same registries that
+    /// dispatch reads, or a name the shell runs reads as "not found" (#3162).
     pub(crate) fn has_builtin(&self, name: &str) -> bool {
-        self.builtins.contains_key(name) || is_dispatch_only_builtin(name)
+        self.builtins.contains_key(name)
+            || is_dispatch_only_builtin(name)
+            || self.has_host_builtin(name)
+    }
+
+    /// True if `name` resolves through the host-owned registry. Dispatch
+    /// tries that registry before the baked-in tools and never searches
+    /// `PATH` for it, so such a name is a shell builtin even when the root
+    /// filesystem has a file of the same name.
+    pub(crate) fn has_host_builtin(&self, name: &str) -> bool {
+        self.host_builtins
+            .is_some_and(|reg| reg.lookup(name).is_some())
     }
 
     /// Sorted names of all dispatchable builtins (registered + special + host
@@ -985,6 +999,22 @@ fn stdin_demand(name: &str, args: &[String]) -> StdinDemand {
             &["-c", "-g", "-o", "-n", "-cols", "-groupsize"],
         ),
         "hexdump" => dump_demand(args, &["-n"], &["-s"], &["-e", "-f"]),
+        "cat" | "tac" | "rev" | "wc" | "md5sum" | "sha1sum" | "sha256sum" | "sha512sum"
+        | "cksum" => file_operand_demand(args, &["-s", "--separator"]),
+        "tail" => file_operand_demand(args, &["-n", "-c", "--lines", "--bytes"]),
+        "sort" => file_operand_demand(
+            args,
+            &[
+                "-k",
+                "-t",
+                "-o",
+                "-S",
+                "-T",
+                "--key",
+                "--field-separator",
+                "--output",
+            ],
+        ),
         _ => StdinDemand::All,
     }
 }
@@ -1104,6 +1134,7 @@ fn consumes_all_stdin(name: &str, args: &[String]) -> bool {
 /// an unknown option with a value) means all of it.
 fn dump_demand(args: &[String], count: &[&str], skip: &[&str], valued: &[&str]) -> StdinDemand {
     let (mut n, mut s) = (None, 0usize);
+    let mut files = false;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         let a = arg.as_str();
@@ -1141,9 +1172,14 @@ fn dump_demand(args: &[String], count: &[&str], skip: &[&str], valued: &[&str]) 
             s = v;
         } else if valued.contains(&a) {
             it.next();
-        } else if a == "-" || !a.starts_with('-') {
+        } else if a == "-" {
             return StdinDemand::All;
+        } else if !a.starts_with('-') {
+            files = true;
         }
+    }
+    if files {
+        return StdinDemand::Nothing;
     }
     n.and_then(|n| n.checked_add(s))
         .map_or(StdinDemand::All, StdinDemand::Bytes)
@@ -1151,6 +1187,7 @@ fn dump_demand(args: &[String], count: &[&str], skip: &[&str], valued: &[&str]) 
 
 fn head_demand(args: &[String]) -> StdinDemand {
     let mut demand = StdinDemand::Lines(10);
+    let mut files = false;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         let (lines, value) = match arg.as_str() {
@@ -1167,6 +1204,11 @@ fn head_demand(args: &[String]) -> StdinDemand {
             {
                 (true, Some(&a[1..]))
             }
+            "-" => return StdinDemand::All,
+            a if !a.starts_with('-') => {
+                files = true;
+                continue;
+            }
             _ => return StdinDemand::All,
         };
         let Some(n) = value.and_then(|v| v.parse::<usize>().ok()) else {
@@ -1178,7 +1220,35 @@ fn head_demand(args: &[String]) -> StdinDemand {
             StdinDemand::Bytes(n)
         };
     }
-    demand
+    if files { StdinDemand::Nothing } else { demand }
+}
+
+/// Demand of a reader that takes stdin only without file operands or for a
+/// `-` operand (`cat a.txt` in a coproc must not wait for its input to close).
+/// `valued` lists the separate-word options that take a value (`tail -n 1`).
+fn file_operand_demand(args: &[String], valued: &[&str]) -> StdinDemand {
+    let mut files = false;
+    let mut it = args.iter();
+    let mut options = true;
+    while let Some(arg) = it.next() {
+        let a = arg.as_str();
+        if a == "-" {
+            return StdinDemand::All;
+        } else if options && a == "--" {
+            options = false;
+        } else if options && a.starts_with('-') {
+            if valued.contains(&a) {
+                it.next();
+            }
+        } else {
+            files = true;
+        }
+    }
+    if files {
+        StdinDemand::Nothing
+    } else {
+        StdinDemand::All
+    }
 }
 
 #[cfg(test)]
@@ -10234,13 +10304,17 @@ impl Interpreter {
             // THREAT[TM-DOS-096]: Every builtin and host callback consumes the
             // same request budget. Pipeline/substitution descendants therefore
             // cannot refresh byte or work ceilings by changing subsystems.
-            let consumer_bytes = args.iter().fold(self.own_stdin_len(stdin), |total, arg| {
-                total.saturating_add(arg.len())
-            });
+            let arg_bytes = args
+                .iter()
+                .fold(0usize, |total, arg| total.saturating_add(arg.len()));
+            let consumer_bytes = arg_bytes.saturating_add(self.own_stdin_len(stdin));
             self.execution_budget.consume_input(consumer_bytes)?;
             self.execution_budget
                 .consume_work(1 + u64::try_from(consumer_bytes / 1024).unwrap_or(u64::MAX))?;
-            let _input_lease = self.execution_budget.lease_bytes(consumer_bytes)?;
+            // Stdin is already resident and leased by whoever produced it (a
+            // redirect, a pipe buffer); leasing it again here counted one
+            // input twice against the live budget (#3164).
+            let _input_lease = self.execution_budget.lease_bytes(arg_bytes)?;
             if !self.hooks.before_tool.is_empty() {
                 self.execution_budget.consume_work(100)?;
             }
@@ -10597,18 +10671,18 @@ impl Interpreter {
         } else {
             std::borrow::Cow::Borrowed(args)
         };
-        let consumer_bytes = args
+        let arg_bytes = args
             .iter()
-            .fold(self.own_stdin_len(stdin.as_ref()), |total, arg| {
-                total.saturating_add(arg.len())
-            });
+            .fold(0usize, |total, arg| total.saturating_add(arg.len()));
+        let consumer_bytes = arg_bytes.saturating_add(self.own_stdin_len(stdin.as_ref()));
         let execution_budget = self.execution_budget.clone();
         execution_budget.consume_input(consumer_bytes)?;
         execution_budget.consume_work(1)?;
         if !self.hooks.before_tool.is_empty() {
             execution_budget.consume_work(100)?;
         }
-        let _input_lease = execution_budget.lease_bytes(consumer_bytes)?;
+        // Stdin is leased by its producer; see execute_builtin_arc (#3164).
+        let _input_lease = execution_budget.lease_bytes(arg_bytes)?;
 
         let result = self
             .dispatch_special_builtin(name, &args, stdin, redirects)
@@ -12496,8 +12570,11 @@ impl Interpreter {
                     let registered = self.builtins.contains_key(cmd_name.as_str())
                         || is_dispatch_only_builtin(cmd_name)
                         || self.has_host_builtin(cmd_name);
+                    // Same precedence as dispatch: a host-registered command
+                    // runs before any file on PATH.
                     let found = if self.scoped.functions.contains_key(cmd_name.as_str())
                         || is_keyword(cmd_name)
+                        || self.has_host_builtin(cmd_name)
                         || (registered && builtins::BASH_BUILTIN_NAMES.contains(&cmd_name.as_str()))
                     {
                         Some(cmd_name.to_string())
@@ -12521,12 +12598,13 @@ impl Interpreter {
                 let registered = self.has_host_builtin(cmd_name)
                     || is_dispatch_only_builtin(cmd_name)
                     || self.builtins.contains_key(cmd_name.as_str());
-                let path =
-                    if registered && builtins::BASH_BUILTIN_NAMES.contains(&cmd_name.as_str()) {
-                        None
-                    } else {
-                        self.resolve_command_path(cmd_name).await
-                    };
+                let path = if self.has_host_builtin(cmd_name)
+                    || (registered && builtins::BASH_BUILTIN_NAMES.contains(&cmd_name.as_str()))
+                {
+                    None
+                } else {
+                    self.resolve_command_path(cmd_name).await
+                };
                 let alias = self
                     .is_expand_aliases_enabled()
                     .then(|| self.scoped.aliases.get(cmd_name.as_str()))
@@ -13189,9 +13267,14 @@ impl Interpreter {
             }
             // Allocated after the list ran: in bash the child closes its own
             // end, so a substitution nested inside sees the number free.
+            // One leased stream (valid UTF-8 stored once) that input
+            // redirects share instead of copying (#3164).
+            let (stream, storage) =
+                crate::StreamData::from_budgeted_bytes(stdout, &self.execution_budget)?;
+            let stream = stream.with_storage(storage);
             let fd = self.allocate_proc_sub_fd()?;
             self.proc_subs
-                .open(fd, crate::fs::ProcSubData::Input(Arc::new(stdout)));
+                .open(fd, crate::fs::ProcSubData::Input(Arc::new(stream)));
             Ok(format!("/dev/fd/{fd}"))
         } else {
             let fd = self.allocate_proc_sub_fd()?;
