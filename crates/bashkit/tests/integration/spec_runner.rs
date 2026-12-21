@@ -13,11 +13,28 @@
 //! Multiple tests per file supported. Tests are run against Bashkit
 //! and optionally compared against real bash.
 
-use bashkit::Bash;
+use bashkit::{Bash, ExecutionLimits};
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
+use std::time::Duration;
+
+/// Wall-clock budget for one spec case.
+///
+/// Decision: cases assert output, never the 30 s default deadline, so the
+/// default only bites on slow instrumented builds. Nightly ASan (~15x) timed
+/// out the 3 MB `od` cases in `matrix-devices.test.sh` (~2 s native) at 30 s.
+/// A hang still fails, just later. Same reasoning as `SLOW_BUILD_TIMEOUT` in
+/// `python_tenant_stress_tests.rs`.
+pub const SPEC_CASE_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// The `Bash` every spec case runs in unless a caller supplies its own.
+pub fn spec_bash() -> Bash {
+    Bash::builder()
+        .limits(ExecutionLimits::new().timeout(SPEC_CASE_TIMEOUT))
+        .build()
+}
 
 /// A single test case parsed from a .test.sh file
 #[derive(Debug, Clone)]
@@ -180,7 +197,7 @@ pub fn parse_spec_file(content: &str) -> Vec<SpecTest> {
 
 /// Run a single spec test against Bashkit
 pub async fn run_spec_test(test: &SpecTest) -> TestResult {
-    run_spec_test_with(test, Bash::new).await
+    run_spec_test_with(test, spec_bash).await
 }
 
 /// Run a single spec test with a custom Bash constructor

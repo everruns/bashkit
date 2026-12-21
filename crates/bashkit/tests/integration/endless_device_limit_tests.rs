@@ -7,12 +7,23 @@
 //! `spec_cases/bash/endless-devices.test.sh`; these cover the ceiling and the
 //! nondeterministic random bytes, which a recorded expectation cannot.
 
-use bashkit::Bash;
+use bashkit::{Bash, ExecutionLimits};
+use std::time::Duration;
 
 const PAST_CEILING: usize = 64 * 1024 * 1024 + 1;
 
+/// These cases assert the device ceiling, not the clock. Pushing 64 MiB
+/// through a pipeline takes seconds natively and blew the 30 s default under
+/// nightly ASan (~15x), so the deadline is out of the way.
+const SLOW_BUILD_TIMEOUT: Duration = Duration::from_secs(600);
+
 async fn run(script: &str) -> bashkit::ExecResult {
-    Bash::new().exec(script).await.expect("script runs")
+    Bash::builder()
+        .limits(ExecutionLimits::new().timeout(SLOW_BUILD_TIMEOUT))
+        .build()
+        .exec(script)
+        .await
+        .expect("script runs")
 }
 
 #[tokio::test]
