@@ -324,11 +324,24 @@ mod http {
 
     const URL: &str = "https://mcp.example.com/mcp";
 
+    /// Allowlist for the in-process fixture transport.
+    ///
+    /// Decision: the SSRF private-IP precheck resolves the host with real DNS
+    /// before the request reaches the transport. These tests never leave the
+    /// process, so that lookup only made them depend on the runner's resolver:
+    /// Coverage on main hit mcpfs's 5 s request timeout waiting on it, and it
+    /// costs ~2 s locally. The precheck has its own tests in `network`.
+    fn allowlist(origin: &str) -> NetworkAllowlist {
+        NetworkAllowlist::new()
+            .allow(origin)
+            .block_private_ips(false)
+    }
+
     #[tokio::test]
     async fn credentials_are_injected_outside_the_sandbox() {
         let http = transport();
         let mut bash = Bash::builder()
-            .network(NetworkAllowlist::new().allow("https://mcp.example.com"))
+            .network(allowlist("https://mcp.example.com"))
             .http_transport(http.clone())
             .credential(
                 "https://mcp.example.com",
@@ -355,7 +368,7 @@ mod http {
     #[tokio::test]
     async fn missing_credentials_surface_as_an_error() {
         let mut bash = Bash::builder()
-            .network(NetworkAllowlist::new().allow("https://mcp.example.com"))
+            .network(allowlist("https://mcp.example.com"))
             .http_transport(transport())
             .mcp_mount("/mcp", McpMount::single(McpServer::http("docs", URL)))
             .build();
@@ -372,7 +385,7 @@ mod http {
     async fn the_network_allowlist_applies() {
         let http = transport();
         let mut bash = Bash::builder()
-            .network(NetworkAllowlist::new().allow("https://other.example.com"))
+            .network(allowlist("https://other.example.com"))
             .http_transport(http.clone())
             .mcp_mount("/mcp", McpMount::single(McpServer::http("docs", URL)))
             .build();
