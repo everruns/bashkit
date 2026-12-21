@@ -3102,6 +3102,17 @@ struct PyOutputHandler {
     is_awaitable: Py<PyAny>,
 }
 
+// Decision (#3177): a captured Context is a template, never entered directly.
+// `Context.run` refuses a Context that is already entered on any thread, and
+// callbacks of one execute() call start at the same time (`a & b`, `a | b`,
+// `$(a)` beside `b`), while the loop thread may still be inside the
+// scheduling callback of the previous one. Every entry therefore runs in a
+// fresh copy: same ContextVars, its own "entered" flag, and a callback's own
+// `set()` stays inside that callback (a Task copies its context anyway).
+fn entry_context<'py>(context: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+    context.call_method0("copy")
+}
+
 fn copy_current_context(py: Python<'_>) -> PyResult<Py<PyAny>> {
     py.import("contextvars")?
         .call_method0("copy_context")
@@ -3422,7 +3433,7 @@ impl PyPrivateAsyncLoop {
                         // ContextVars propagate (asyncio.Task snapshots the
                         // current context at creation), then publish it so
                         // teardown can cancel a long-running callback.
-                        let task = item.context.bind(py).call_method1(
+                        let task = entry_context(item.context.bind(py))?.call_method1(
                             "run",
                             (
                                 event_loop.bind(py).getattr("create_task")?,
@@ -3535,7 +3546,7 @@ def _run(coro, ctx):
     def w():
         loop = asyncio.new_event_loop()
         try:
-            r[0] = ctx.run(loop.run_until_complete, coro)
+            r[0] = ctx.copy().run(loop.run_until_complete, coro)
         except BaseException as ex:
             e[0] = ex
         finally:
@@ -3833,7 +3844,7 @@ fn capture_callback_state(
 fn create_context_callback_caller(py: Python<'_>) -> PyResult<Py<PyAny>> {
     pyo3::types::PyModule::from_code(
         py,
-        c"def _call(ctx, fn, args):\n    return ctx.run(fn, *args)",
+        c"def _call(ctx, fn, args):\n    return ctx.copy().run(fn, *args)",
         c"<bashkit_callback>",
         c"_bashkit_callback",
     )?
@@ -3855,7 +3866,7 @@ fn call_soon_threadsafe_with_context(
     callback: &Bound<'_, PyAny>,
 ) -> PyResult<()> {
     let kwargs = PyDict::new(py);
-    kwargs.set_item("context", locals.context(py))?;
+    kwargs.set_item("context", entry_context(&locals.context(py))?)?;
     locals
         .event_loop(py)
         .call_method("call_soon_threadsafe", (callback,), Some(&kwargs))?;
@@ -4588,8 +4599,8 @@ fn build_python_output_callback(
         }
 
         let callback_result = Python::attach(|py| {
-            // Re-enter the caller's copied ContextVar snapshot for each chunk.
-            let result = on_output.context.bind(py).call_method1(
+            // Each chunk runs in its own copy of the caller's snapshot (see entry_context).
+            let result = entry_context(on_output.context.bind(py))?.call_method1(
                 "run",
                 (
                     on_output.callback.bind(py),
@@ -7931,7 +7942,8 @@ impl ScriptedTool {
     /// - async: ``async def callback(params: dict, stdin: str | None) -> str``
     ///
     /// ``contextvars.ContextVar`` values active at ``execute()`` / ``execute_sync()``
-    /// call time are automatically propagated into callbacks.
+    /// call time are automatically propagated into callbacks. Each callback runs
+    /// in its own copy of that snapshot, so its own ``set()`` calls stay local.
     ///
     /// Args:
     ///     name: Command name (becomes a bash builtin)

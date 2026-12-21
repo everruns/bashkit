@@ -444,7 +444,16 @@ genuine leak compounds across the churn iterations and still trips the check.
 
 **ContextVar propagation**: ContextVars set before `execute()` /
 `execute_sync()` are captured at call time and replayed inside each callback
-invocation regardless of mechanism.
+invocation regardless of mechanism. The captured Context is a template that is never
+entered itself: every entry (a sync call, the caller-loop
+`call_soon_threadsafe` that schedules a task, the private-loop and
+background-thread runners, each `on_output` chunk) runs in a `Context.copy()`.
+`Context.run` refuses a Context already entered on any thread, and callbacks of
+one call start together (`a & b`, `a | b`, `$(a)` beside `b`) while the loop
+thread may still be inside the previous scheduling callback, with a task
+factory or the eager factory running Python there (#3177). So a callback's own
+`ContextVar.set()` stays inside that callback and never reaches the caller,
+its siblings or the next chunk.
 
 **Cancellation contract** (matches the JS `BuiltinContext.signal`):
 `BuiltinContext` also exposes `is_cancelled()` (live poll of the surrounding

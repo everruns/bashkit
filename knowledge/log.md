@@ -2,6 +2,7 @@
 
 ## 2026-12-21
 
+* **Python callbacks never share an entered Context (#3177)**: async callbacks that start together (`a & b`, `a | b`, `$(a)` beside `b`) failed with `RuntimeError: cannot enter context ... is already entered` whenever the loop thread was still inside the previous scheduling callback (always with `asyncio.eager_task_factory` or a blocking task factory, rarely under thread switches). Every entry into the execute()-time snapshot now runs in a copy; a callback's own `ContextVar.set()` no longer reaches siblings or later `on_output` chunks. See [Python Package](runtimes/python-package.md).
 * **uutils sync to dd4abaa44**: weekly Coreutils Drift had been red since 2026-12-07; `just sync-coreutils` picks up `readlink`'s last-wins canonicalize flags (`-f/-e/-m` override each other) and lets `mktemp`, `realpath`, `stat` accept a repeated flag. Spec and differential tests pass. See [Coreutils Args Port](runtimes/coreutils-args-port.md#drift-sync).
 * **Coverage on main**: tarpaulin's `--timeout` (per instrumented test binary) rises from 300 s to 900 s after the integration binary outgrew it, and the mcpfs HTTP tests turn off the SSRF private-IP precheck for their in-process transport so they no longer wait on real DNS against mcpfs's 5 s request timeout. See [Testing](operations/testing.md).
 * **Nightly ASan timeouts**: slow throughput tests and every spec case clear the 30 s default deadline with a 600 s budget, so the ~15x instrumented build stops failing on the clock. See [Testing](operations/testing.md).
