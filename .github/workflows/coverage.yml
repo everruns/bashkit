@@ -62,6 +62,10 @@ jobs:
       # features, and under --workspace feature unification that would pull
       # the slow CPython/sqlite tests into the instrumented bashkit binaries
       # (past --timeout). Its tests still run in the main CI test job.
+      # --timeout bounds each instrumented test binary, not one test. The
+      # integration binary measured 245 s of the old 300 s on 2026-12-21 and
+      # the next main run was killed past it ("Timed out waiting for test
+      # response"); 900 s restores headroom inside the 60-minute job cap.
       - name: Generate coverage report
         run: |
           cargo tarpaulin --features="http_client,jq${{ matrix.experimental_jq && ',bashkit/experimental_jq' || '' }}${{ matrix.execution_plan && ',bashkit/experimental_execution_plan' || '' }}" \
@@ -74,7 +78,7 @@ jobs:
             --exclude-files "crates/bashkit-bench/*" \
             --exclude-files "crates/bashkit-cli/*" \
             --exclude-files "crates/bashkit-python/*" \
-            --timeout 300 \
+            --timeout 900 \
             --skip-clean \
             --engine llvm
 

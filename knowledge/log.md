@@ -2,6 +2,8 @@
 
 ## 2026-12-21
 
+* **uutils sync to dd4abaa44**: weekly Coreutils Drift had been red since 2026-12-07; `just sync-coreutils` picks up `readlink`'s last-wins canonicalize flags (`-f/-e/-m` override each other) and lets `mktemp`, `realpath`, `stat` accept a repeated flag. Spec and differential tests pass. See [Coreutils Args Port](runtimes/coreutils-args-port.md#drift-sync).
+* **Coverage on main**: tarpaulin's `--timeout` (per instrumented test binary) rises from 300 s to 900 s after the integration binary outgrew it, and the mcpfs HTTP tests turn off the SSRF private-IP precheck for their in-process transport so they no longer wait on real DNS against mcpfs's 5 s request timeout. See [Testing](operations/testing.md).
 * **Nightly ASan timeouts**: slow throughput tests and every spec case clear the 30 s default deadline with a 600 s budget, so the ~15x instrumented build stops failing on the clock. See [Testing](operations/testing.md).
 
 ## 2026-12-18
