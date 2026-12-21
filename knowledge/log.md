@@ -2,6 +2,7 @@
 
 ## 2026-12-21
 
+* **Python callbacks never share an entered Context (#3177)**: async callbacks that start together (`a & b`, `a | b`, `$(a)` beside `b`) failed with `RuntimeError: cannot enter context ... is already entered` whenever the loop thread was still inside the previous scheduling callback (always with `asyncio.eager_task_factory` or a blocking task factory, rarely under thread switches). Every entry into the execute()-time snapshot now runs in a copy; a callback's own `ContextVar.set()` no longer reaches siblings or later `on_output` chunks. See [Python Package](runtimes/python-package.md).
 * **Nightly ASan timeouts**: slow throughput tests and every spec case clear the 30 s default deadline with a 600 s budget, so the ~15x instrumented build stops failing on the clock. See [Testing](operations/testing.md).
 
 ## 2026-12-18
