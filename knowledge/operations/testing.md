@@ -551,6 +551,12 @@ streaming-ceiling test and the 3 MB `od` cases in `matrix-devices.test.sh` hit
 the 30 s default. Those tests pin 600 s, and the spec runner gives every case
 `SPEC_CASE_TIMEOUT` (600 s) through `spec_bash()`; a hung case still fails.
 
+A hermetic test must not wait on the host either. A `NetworkAllowlist` blocks
+private IPs by default, and that precheck resolves the host with real DNS even
+when an in-process `HttpTransport` answers the request. The mcpfs HTTP tests
+spent ~2 s per run on that lookup and timed out at mcpfs's 5 s request limit
+on Coverage; they now build their allowlist with `.block_private_ips(false)`.
+
 Only a test that asserts a timeout sets a short deadline, and it sets it
 explicitly. Before adding a cap test, confirm the cap is the sole limit that can
 stop the script.
