@@ -544,6 +544,13 @@ every cap assertion through a 600 s `SLOW_BUILD_TIMEOUT`, which covers ASAN and
 Miri while still failing an unbounded or quadratic regression by orders of
 magnitude.
 
+The same applies to throughput tests that assert output or a budget, not a
+cap: nightly ASan went red six nights running (2026-12-16 to 12-21) when
+`while_read_over_buffered_input_is_linear` (~7 s native), the `/dev/zero`
+streaming-ceiling test and the 3 MB `od` cases in `matrix-devices.test.sh` hit
+the 30 s default. Those tests pin 600 s, and the spec runner gives every case
+`SPEC_CASE_TIMEOUT` (600 s) through `spec_bash()`; a hung case still fails.
+
 Only a test that asserts a timeout sets a short deadline, and it sets it
 explicitly. Before adding a cap test, confirm the cap is the sole limit that can
 stop the script.

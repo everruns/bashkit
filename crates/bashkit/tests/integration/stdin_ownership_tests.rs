@@ -301,7 +301,10 @@ async fn while_read_over_buffered_input_is_linear() {
         .max_commands(1_000_000)
         .max_loop_iterations(1_000_000)
         .max_total_loop_iterations(1_000_000)
-        .max_aggregate_input_bytes(64 * 1024 * 1024);
+        .max_aggregate_input_bytes(64 * 1024 * 1024)
+        // Linearity is asserted by the input budget above, not the clock.
+        // ~7 s native is past the 30 s default under nightly ASan (~15x).
+        .timeout(std::time::Duration::from_secs(600));
     for script in [
         format!(
             "seq 1 {n} > /f; c=0; while read -r x; do echo \"$x\" >/dev/null; c=$((c+1)); done < /f; echo $c"

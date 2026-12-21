@@ -1,5 +1,9 @@
 # Bashkit Knowledge Update Log
 
+## 2026-12-21
+
+* **Nightly ASan timeouts**: slow throughput tests and every spec case clear the 30 s default deadline with a 600 s budget, so the ~15x instrumented build stops failing on the clock. See [Testing](operations/testing.md).
+
 ## 2026-12-18
 
 * **Bug classes behind #3162-#3168**: (1) `set -u` now fails an unset array element or key (`${a[3]}`, `${m[k]}`, `${#nope[0]}`) the way bash does in every expansion form, and in an input redirect it fails only that command (status 1); a `nounset` compatibility matrix (1,080 cases) gates it. (2) `type`, `which`, `hash` and `command -v/-V` answer from the same registries dispatch reads, so a host-registered command (`add_command`, `add_builtin`, `custom_builtins`) is a shell builtin everywhere and one that shadows a tool is reported as what runs. (3) One input is charged once against the live-intermediate budget whatever route it takes: valid UTF-8 streams keep no duplicate text view, a redirect shares a process substitution's capture instead of copying it, a builtin no longer leases its stdin a second time, and geometric growth near the ceiling is clipped to the room left; `cmd < <(p)` takes 31 MB of the default 32 MB like a pipe (was 7). (4) `InMemoryFs` keeps running totals, so a write's limit check is O(1) instead of a walk over every entry, and Python takes `fs_limits={...}` on `Bash`, `BashTool` and `FileSystem` (parity with Java's `Limits`). WASM caps rise by 10-20 KB gzip/Brotli and the raw cap to 8.05 MB. See [Builtins](foundations/builtins.md), [Browser Package](runtimes/browser-package.md), [Python Package](runtimes/python-package.md), TM-DOS-096/-103 in [Threat Model](security/threat-model.md).
