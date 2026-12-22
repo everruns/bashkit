@@ -69,7 +69,7 @@ A remote command may run and stay quiet until the `exec` deadline
 connection closes, the idle timeout fires or a signal kills the command before
 it reports an exit status, `ssh` exits 255 with the reason on stderr and keeps
 the output received so far. `ssh host` without a command captures the greeting
-and ends when the server closes it or after `idle_timeout` (or `timeout`) of
+and ends when the server hangs up or after `idle_timeout` (or `timeout`) of
 silence.
 
 ## Authentication

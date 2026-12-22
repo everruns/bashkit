@@ -528,12 +528,12 @@ mod russh_transport {
         assert_eq!(out.exit_code, 0);
     }
 
-    /// A TUI service may close a shell it cannot serve without a word; that is
-    /// not an error, but a lost connection or endless silence is.
+    /// A TUI service may hang up without a word on a client that has no real
+    /// terminal; that is not an error, but endless silence is.
     #[tokio::test]
-    async fn a_silent_shell_succeeds_only_when_the_server_closes_it() {
+    async fn a_silent_shell_succeeds_only_when_the_server_hangs_up() {
         let port = serve().await;
-        for (user, exit_code) in [("closing", 0), ("vanishing", 255), ("mute", 255)] {
+        for (user, exit_code) in [("closing", 0), ("vanishing", 0), ("mute", 255)] {
             let config = SshConfig::new().timeout(Duration::from_millis(500));
             let mut bash = shell(port, config);
             let out = bash

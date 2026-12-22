@@ -227,10 +227,8 @@ enum ChannelEnd {
     Exited(u32),
     /// The remote command was killed by a signal.
     Signaled,
-    /// The server ended the channel without an exit status.
+    /// The channel ended with no exit status, e.g. a lost connection.
     Closed,
-    /// The connection went away without the server ending the channel.
-    Lost,
     /// Nothing arrived within the idle timeout.
     Idle(Duration),
 }
@@ -245,7 +243,7 @@ impl RusshHandler {
     ) -> std::result::Result<(Vec<u8>, Vec<u8>, ChannelEnd), String> {
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
-        let mut end = ChannelEnd::Lost;
+        let mut end = ChannelEnd::Closed;
 
         loop {
             let msg = match idle_timeout {
@@ -254,7 +252,7 @@ impl RusshHandler {
                     Err(_) => {
                         // A status already received means the command is done;
                         // only the channel close is late.
-                        if matches!(end, ChannelEnd::Lost | ChannelEnd::Closed) {
+                        if end == ChannelEnd::Closed {
                             end = ChannelEnd::Idle(idle);
                         }
                         break;
@@ -275,9 +273,6 @@ impl RusshHandler {
                     end = ChannelEnd::Exited(exit_status);
                 }
                 russh::ChannelMsg::ExitSignal { .. } => end = ChannelEnd::Signaled,
-                russh::ChannelMsg::Eof | russh::ChannelMsg::Close if end == ChannelEnd::Lost => {
-                    end = ChannelEnd::Closed;
-                }
                 _ => {}
             }
             // THREAT[TM-SSH-004]: Enforce streaming size limit to prevent OOM
@@ -312,7 +307,7 @@ fn command_output(stdout: Vec<u8>, stderr: Vec<u8>, end: ChannelEnd) -> SshOutpu
             255,
             Some("remote command was killed by a signal".to_string()),
         ),
-        ChannelEnd::Closed | ChannelEnd::Lost => (
+        ChannelEnd::Closed => (
             255,
             Some("connection closed before the remote command reported an exit status".to_string()),
         ),
@@ -379,16 +374,17 @@ impl SshHandler for RusshHandler {
             .await
             .map_err(|e| format!("shell request failed: {e}"))?;
 
-        // A shell has no command whose status could be missing. It may end when
-        // the server closes it, even silently (a TUI service that wants a real
-        // terminal), or, as it waits for input, with silence after a greeting.
-        // Losing the connection or hearing nothing at all is a failure.
+        // A login shell runs no command whose result could be lost, so the
+        // server hanging up is a normal end even without output: TUI services
+        // such as supabase.sh drop a client that has no real terminal. So is
+        // silence after a greeting, when the shell waits for input. Silence
+        // from the start is a failure.
         let idle = self.idle_timeout.unwrap_or(self.timeout);
         let (stdout, stderr, end) = self.collect(&session, channel, Some(idle)).await?;
         let greeted = !stdout.is_empty() || !stderr.is_empty();
         let end = match end {
             ChannelEnd::Closed => ChannelEnd::Exited(0),
-            ChannelEnd::Lost | ChannelEnd::Idle(_) if greeted => ChannelEnd::Exited(0),
+            ChannelEnd::Idle(_) if greeted => ChannelEnd::Exited(0),
             end => end,
         };
         Ok(command_output(stdout, stderr, end))
