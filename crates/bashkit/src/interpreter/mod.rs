@@ -2593,6 +2593,9 @@ pub struct Interpreter {
     operand_tilde: bool,
     /// Recursion depth of `expand_operand` (`${a:-${b:-...}}`).
     operand_expand_depth: usize,
+    /// The last associative array element whose key was expanded ahead of its
+    /// lookup, as `(rewritten, source)`: diagnostics name the source text.
+    expanded_element: Option<(String, String)>,
     /// The `${...}` being expanded is unquoted, so a `${x:-~}` operand
     /// tilde-expands.
     operand_outer_unquoted: bool,
@@ -3215,6 +3218,7 @@ impl Interpreter {
             tilde_user: Arc::from(username_val.as_str()),
             operand_tilde: false,
             operand_expand_depth: 0,
+            expanded_element: None,
             operand_outer_unquoted: false,
             operand_replacement: false,
             return_depth: 0,
@@ -3458,6 +3462,7 @@ impl Interpreter {
             tilde_user: self.tilde_user.clone(),
             operand_tilde: false,
             operand_expand_depth: 0,
+            expanded_element: None,
             operand_outer_unquoted: false,
             operand_replacement: false,
             return_depth: self.return_depth,
@@ -3801,6 +3806,7 @@ impl Interpreter {
         self.reentry_depth = 0;
         self.source_depth = 0;
         self.operand_expand_depth = 0;
+        self.expanded_element = None;
         self.close_proc_sub_fds();
         self.clear_pending_fd_redirect_state();
         // Top-level timeouts drop the interpreter future at await points, so
@@ -13971,7 +13977,8 @@ impl Interpreter {
 
     /// An assoc key with several references or quotes (`"$i$i"`, `'k'`,
     /// `a$b`): quotes are removed and `$name`/`${name}` expand. `$(...)`
-    /// stays literal text here (no command runs from a read path).
+    /// stays literal text here (no command runs from a read path); a word
+    /// expands such a key first (`expand_part_assoc_key`).
     #[inline(never)]
     fn expand_key_text(&self, s: &str) -> String {
         self.expand_key_text_with(s, false)
@@ -14073,7 +14080,7 @@ impl Interpreter {
     /// Expand an assoc key written as raw shell text (`unset 'm["$k"]'`):
     /// quotes are lexed and removed, then the word expands.
     async fn expand_raw_assoc_key(&mut self, s: &str) -> Result<String> {
-        if !s.contains(['"', '\'', '\\']) {
+        if !s.contains(['"', '\'', '\\', '`']) {
             return self.expand_assoc_key(s).await;
         }
         let script = Parser::with_limits(

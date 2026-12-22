@@ -238,3 +238,136 @@ a=1
 b=2
 c=3
 ### end
+
+### assoc_read_key_arithmetic
+declare -A c=([3]=five)
+echo ${c[$((13%10))]} "${c[$((13%10))]}"
+### expect
+five five
+### end
+
+### assoc_read_key_case_operator
+declare -A c=([a]=low)
+w=A
+echo ${c[${w,,}]} ${c["${w,,}"]} "${c["${w,,}"]}"
+### expect
+low low low
+### end
+
+### assoc_read_key_command_substitution
+declare -A c=([a]=low ["x y"]=blank)
+echo ${c[$(echo a)]} "${c[$(echo a)]}" "${c[$(echo "x y")]}" ${c[`echo a`]}
+### expect
+low low blank low
+### end
+
+### assoc_read_key_mixed_text
+declare -A c=([a.b]=1 [a-1]=2 [ab]=3)
+x=a
+echo ${c[$x.b]} ${c[${x}-1]} ${c[a$(echo b)]} ${c[$x$(echo b)]}
+### expect
+1 2 3 3
+### end
+
+### assoc_read_key_with_operators
+declare -A c=([a]=low)
+w=A
+echo ${c[${w,,}]:-none} ${c[${w}]:-none} ${c[${w,,}]+set} ${#c[${w,,}]}
+echo ${c[${w,,}]:1} ${c[${w,,}]^^} ${c[${w,,}]#l} ${c[${w,,}]/o/0} ${c[${w,,}]@Q}
+[[ ${c[${w,,}]} == low ]] && echo match
+### expect
+low none set 3
+ow LOW ow l0w 'low'
+match
+### end
+
+### assoc_read_key_assign_default
+declare -A c
+w=A
+: ${c[${w,,}]:=new}
+echo "${!c[@]}=${c[a]}"
+### expect
+a=new
+### end
+
+### assoc_read_key_quoted_default
+declare -A c=([a]="x y")
+printf '<%s>' ${c[$(echo a)]:-"p q"} z${c[$(echo a)]:-"p q"} ${c[$(echo b)]:-"p q"}
+echo
+### expect
+<x><y><zx><y><p q>
+### end
+
+### assoc_read_key_expands_once
+declare -A c=([1]=x [2]=y)
+i=0
+echo ${c[$((++i))]} "${c[$((++i))]:-none}" $i
+### expect
+x y 2
+### end
+
+### assoc_read_key_special_characters
+declare -A c=(["a]b"]=1 ["a'b"]=2 ['a"b']=3 ['$x']=4 ['a\b']=5 ["*"]=6 ["@"]=7)
+for k in "a]b" "a'b" 'a"b' '$x' 'a\b' "*" "@"; do
+  echo "${c[$(printf %s "$k")]} ${#c[${k,,}]} ${c[${k,,}]:-none}"
+done
+### expect
+1 1 1
+2 1 2
+3 1 3
+4 1 4
+5 1 5
+6 1 6
+7 1 7
+### end
+
+### assoc_read_key_nested_element
+declare -A c=([a]=b [b]=c [c]=d)
+echo ${c[${c[${c[a]}]}]} ${c[${c[$(echo a)]}]}
+### expect
+d c
+### end
+
+### assoc_read_key_nameref
+declare -A c=([b]=x)
+f() { local -n r=c; echo ${r[${1,,}]}; }
+f B
+### expect
+x
+### end
+
+### assoc_read_key_single_quoted_is_literal
+declare -A c=([a]=wrong ['$(echo a)']=literal)
+echo ${c['$(echo a)']} "${c['$(echo a)']:-none}"
+### expect
+literal literal
+### end
+
+### assoc_read_key_value_is_not_expanded_again
+declare -A c=([a]=wrong)
+k='$(echo a)'
+echo ${c[${k,,}]:-none} ${c["$k$k"]:-none} ${c[$k]:-none}
+### expect
+none none none
+### end
+
+### assoc_read_key_nounset_names_source_text
+set -u
+declare -A c=([a]=1)
+w=ZZ
+(echo ${c[${w,,}]}) 2>&1 | grep -o 'c\[.*'
+(echo ${c[$(echo zz)]:?gone}) 2>&1 | grep -o 'c\[.*'
+### expect
+c[${w,,}]: unbound variable
+c[$(echo zz)]: gone
+### end
+
+### assoc_read_key_indirect_data_never_runs
+### bash_diff: values are data, never re-parsed as code (L-ARITH-001)
+declare -A c=([a]=ran)
+x='$(echo a)'
+r='c[${x@P}]'
+echo "${!r}"
+### exit_code: 1
+### expect
+### end

@@ -4306,10 +4306,13 @@ impl<'a> Parser<'a> {
                 chars.next(); // consume '['
                 let mut index = String::new();
                 scan_parameter_subscript(chars, |c| index.push(c));
-                // Strip surrounding quotes from index (e.g. "foo" -> foo)
+                // Strip surrounding quotes from index (e.g. "foo" -> foo), but
+                // keep single quotes that hold `$x` or `$(cmd)` as plain text.
                 if index.len() >= 2
                     && ((index.starts_with('"') && index.ends_with('"'))
-                        || (index.starts_with('\'') && index.ends_with('\'')))
+                        || (index.starts_with('\'')
+                            && index.ends_with('\'')
+                            && !index.contains(['$', '`', '\\', '"'])))
                 {
                     index = index[1..index.len() - 1].to_string();
                 }

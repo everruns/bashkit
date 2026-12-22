@@ -101,6 +101,31 @@ async fn recursive_child_shell_is_bounded() {
     assert!(r.stdout.contains("done"), "stdout: {}", r.stdout);
 }
 
+/// THREAT[TM-DOS-022]: `${c[${c[...]}]}` re-parses and expands one key per
+/// level, so the nesting is capped like nested `${a:-${b:-...}}` operands.
+#[tokio::test]
+async fn nested_assoc_keys_are_bounded() {
+    let nested = |levels: usize| {
+        let element = (0..levels).fold("$(echo a)".to_string(), |key, _| format!("${{c[{key}]}}"));
+        format!("declare -A c=([a]=a); echo {element}")
+    };
+    let mut bash = Bash::new();
+    let r = bash.exec(&nested(30)).await.unwrap();
+    assert_eq!(r.stdout, "a\n");
+
+    let r = bash.exec(&nested(60)).await.unwrap();
+    assert_ne!(r.exit_code, 0);
+    assert!(
+        r.stderr
+            .contains("maximum parameter expansion nesting depth exceeded"),
+        "stderr: {}",
+        r.stderr
+    );
+
+    let r = bash.exec("echo ${c[$(echo a)]}").await.unwrap();
+    assert_eq!(r.stdout, "a\n");
+}
+
 /// THREAT[TM-DOS-141]: `eval` re-enters the interpreter on the native stack.
 /// A self-referencing eval used to recurse until the stack overflowed and
 /// the whole process aborted. It now counts against the function depth.
