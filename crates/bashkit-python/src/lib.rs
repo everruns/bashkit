@@ -357,6 +357,7 @@ struct PyNetworkConfig {
     allow: Vec<String>,
     allow_all: bool,
     block_private_ips: bool,
+    timeout: Option<Duration>,
     credentials: Vec<PyCredentialInjection>,
     credential_placeholders: Vec<PyCredentialPlaceholder>,
 }
@@ -412,6 +413,10 @@ impl PyNetworkConfig {
     #[cfg(not(target_family = "wasm"))]
     fn apply(&self, mut builder: bashkit::BashBuilder) -> bashkit::BashBuilder {
         builder = builder.network(self.to_allowlist());
+        if let Some(timeout) = self.timeout {
+            let limits = builder.execution_profile().http_limits().clone();
+            builder = builder.http_limits(limits.timeout(timeout));
+        }
         for inj in &self.credentials {
             builder = builder.credential(&inj.pattern, inj.spec.clone().into_credential());
         }
@@ -457,6 +462,7 @@ fn parse_network_config(network: Option<&Bound<'_, PyDict>>) -> PyResult<Option<
             "allow",
             "allow_all",
             "block_private_ips",
+            "timeout_seconds",
             "credentials",
             "credential_placeholders",
         ];
@@ -464,7 +470,7 @@ fn parse_network_config(network: Option<&Bound<'_, PyDict>>) -> PyResult<Option<
             let key: String = key_obj.extract()?;
             if !KNOWN_KEYS.contains(&key.as_str()) {
                 return Err(PyValueError::new_err(format!(
-                    "network: unknown key '{key}' (supported: allow, allow_all, block_private_ips, credentials, credential_placeholders)"
+                    "network: unknown key '{key}' (supported: allow, allow_all, block_private_ips, timeout_seconds, credentials, credential_placeholders)"
                 )));
             }
         }
@@ -503,6 +509,19 @@ fn parse_network_config(network: Option<&Bound<'_, PyDict>>) -> PyResult<Option<
             .transpose()?
             .unwrap_or(true);
 
+        let timeout = match dict.get_item("timeout_seconds")? {
+            Some(value) if !value.is_none() => {
+                let seconds: f64 = value.extract()?;
+                if !(seconds > 0.0 && seconds <= 600.0) {
+                    return Err(PyValueError::new_err(
+                        "network['timeout_seconds'] must be above 0 and at most 600",
+                    ));
+                }
+                Some(Duration::from_secs_f64(seconds))
+            }
+            _ => None,
+        };
+
         let credentials = parse_credential_injections(dict.get_item("credentials")?.as_ref())?;
         let credential_placeholders =
             parse_credential_placeholders(dict.get_item("credential_placeholders")?.as_ref())?;
@@ -511,6 +530,7 @@ fn parse_network_config(network: Option<&Bound<'_, PyDict>>) -> PyResult<Option<
             allow,
             allow_all,
             block_private_ips,
+            timeout,
             credentials,
             credential_placeholders,
         }))

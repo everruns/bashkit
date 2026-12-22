@@ -2,7 +2,8 @@
 //!
 //! Decisions:
 //! - One plain-dict option set, same names as the Rust API and the Node
-//!   binding: `[{"path": "/mcp", "servers": [...], "single": bool}]`, each
+//!   binding: `[{"path": "/mcp", "servers": [...], "single": bool,
+//!   "tool_timeout_seconds": float, "resource_timeout_seconds": float}]`, each
 //!   server `{"name", "url", "bearer"?, "headers"?, "resources"?}` or
 //!   `{"name", "request": callable}`.
 //! - `bearer` / `headers` become credential-injection rules scoped to the
@@ -17,7 +18,7 @@
 use std::sync::Arc;
 
 use bashkit::{
-    Credential, McpClient, McpError, McpMount, McpServer, NetworkAllowlist, async_trait,
+    Credential, McpClient, McpError, McpLimits, McpMount, McpServer, NetworkAllowlist, async_trait,
 };
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
@@ -90,6 +91,7 @@ enum Source {
 struct PyMcpMount {
     path: String,
     single: bool,
+    limits: McpLimits,
     servers: Vec<PyMcpServer>,
 }
 
@@ -123,7 +125,7 @@ impl PyMcpConfig {
                 } else {
                     servers.fold(McpMount::new(), McpMount::server)
                 };
-                (m.path.clone(), mount)
+                (m.path.clone(), mount.limits(m.limits.clone()))
             })
             .collect()
     }
@@ -185,6 +187,28 @@ fn get_str(dict: &Bound<'_, PyDict>, key: &str, label: &str) -> PyResult<Option<
             .map(Some)
             .map_err(|_| PyTypeError::new_err(format!("{label}['{key}'] must be a str"))),
     }
+}
+
+fn get_timeout(
+    dict: &Bound<'_, PyDict>,
+    key: &str,
+    label: &str,
+) -> PyResult<Option<std::time::Duration>> {
+    let Some(value) = dict.get_item(key)?.filter(|v| !v.is_none()) else {
+        return Ok(None);
+    };
+    let seconds: f64 = value
+        .extract()
+        .map_err(|_| PyTypeError::new_err(format!("{label}['{key}'] must be a number")))?;
+    std::time::Duration::try_from_secs_f64(seconds)
+        .ok()
+        .filter(|timeout| !timeout.is_zero())
+        .map(Some)
+        .ok_or_else(|| {
+            PyValueError::new_err(format!(
+                "{label}['{key}'] must be a positive number of seconds"
+            ))
+        })
 }
 
 fn check_keys(dict: &Bound<'_, PyDict>, allowed: &[&str], label: &str) -> PyResult<()> {
@@ -292,7 +316,24 @@ pub(crate) fn parse_mcp_config(mcp: Option<&Bound<'_, PyList>>) -> PyResult<Opti
         let dict = item
             .cast::<PyDict>()
             .map_err(|_| PyTypeError::new_err(format!("{label} must be a dict")))?;
-        check_keys(dict, &["path", "servers", "single"], &label)?;
+        check_keys(
+            dict,
+            &[
+                "path",
+                "servers",
+                "single",
+                "tool_timeout_seconds",
+                "resource_timeout_seconds",
+            ],
+            &label,
+        )?;
+        let mut limits = McpLimits::default();
+        if let Some(timeout) = get_timeout(dict, "tool_timeout_seconds", &label)? {
+            limits.tool_timeout = timeout;
+        }
+        if let Some(timeout) = get_timeout(dict, "resource_timeout_seconds", &label)? {
+            limits.resource_timeout = timeout;
+        }
         let path = get_str(dict, "path", &label)?.ok_or_else(|| {
             PyValueError::new_err(format!("{label} needs 'path' (there is no default)"))
         })?;
@@ -329,6 +370,7 @@ pub(crate) fn parse_mcp_config(mcp: Option<&Bound<'_, PyList>>) -> PyResult<Opti
         mounts.push(PyMcpMount {
             path,
             single,
+            limits,
             servers,
         });
     }

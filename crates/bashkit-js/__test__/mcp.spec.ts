@@ -176,3 +176,34 @@ for (const [label, mcp] of INVALID) {
     t.throws(() => new Bash({ mcp: mcp as McpMountConfig[] }));
   });
 }
+
+test("mcp: toolTimeoutMs bounds a tool call", async (t) => {
+  const s = server();
+  const delay = (ms: number) => async (method: string, params: unknown) => {
+    if (method === "tools/call") await new Promise((r) => setTimeout(r, ms));
+    return s.request(method, params);
+  };
+  const [slow] = mount(delay(1_500));
+  const cut = new Bash({ mcp: [{ ...slow, toolTimeoutMs: 100 }] });
+  const r = await cut.execute("/mcp/tools/do_stuff --foo 7");
+  t.is(r.exitCode, 1);
+  t.true(r.stdout.includes("request timed out"), r.stdout);
+
+  // Longer than the 5 s default.
+  const [slower] = mount(delay(5_500));
+  const patient = new Bash({ mcp: [{ ...slower, toolTimeoutMs: 20_000 }] });
+  const ok = await patient.execute("/mcp/tools/do_stuff --foo 7");
+  t.is(ok.stdout, '{"foo":7}\n', ok.stderr);
+});
+
+test("mcp: timeouts must be positive integers", (t) => {
+  const [m] = mount(server().request);
+  for (const bad of [0, -1, 1.5, NaN]) {
+    t.throws(() => new Bash({ mcp: [{ ...m, toolTimeoutMs: bad }] }), {
+      message: /toolTimeoutMs/,
+    });
+    t.throws(() => new Bash({ mcp: [{ ...m, resourceTimeoutMs: bad }] }), {
+      message: /resourceTimeoutMs/,
+    });
+  }
+});

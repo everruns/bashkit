@@ -6,6 +6,9 @@ Covers phase 1 of #1348: allowlist patterns, ``allow_all``, default-deny,
 so no real public network is contacted.
 """
 
+import socket
+import time
+
 import pytest
 
 from bashkit import Bash, BashTool
@@ -147,3 +150,22 @@ class TestBlockPrivateIps:
         # private-IP guard is disabled.
         assert "not in allowlist" not in _stderr_lower(r)
         assert "blocked by allowlist" not in _stderr_lower(r)
+
+
+class TestNetworkTimeout:
+    """``timeout_seconds`` bounds a single request."""
+
+    def test_cuts_a_silent_server(self):
+        # Connections queue in the backlog and are never answered.
+        with socket.create_server(("127.0.0.1", 0)) as server:
+            url = f"http://127.0.0.1:{server.getsockname()[1]}"
+            bash = Bash(network={"allow": [url], "block_private_ips": False, "timeout_seconds": 0.2})
+            start = time.monotonic()
+            r = bash.execute_sync(f"curl -s {url}/slow")
+            assert r.exit_code == 28, r.stderr
+            assert time.monotonic() - start < 10
+
+    @pytest.mark.parametrize("value", [0, -1, 601, float("nan"), float("inf"), "5"])
+    def test_validation(self, value):
+        with pytest.raises((ValueError, TypeError), match="timeout_seconds|must be real number|float"):
+            Bash(network={"allow": [], "timeout_seconds": value})

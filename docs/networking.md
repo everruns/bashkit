@@ -94,6 +94,21 @@ let allowlist = NetworkAllowlist::new()
 `NetworkAllowlist::allow_all()` disables host checks entirely. Use it only for
 fully trusted scripts.
 
+## Request timeout
+
+One request may take 30 seconds (10 with the hardened profile). `curl
+--max-time` changes that for one request, up to 10 minutes. The host sets the
+default:
+
+| Surface | Option |
+|---|---|
+| Rust | `Bash::builder().http_limits(HttpLimits::default().timeout(d))` |
+| Python | `network={"allow": [...], "timeout_seconds": 120}` |
+| Node | `network: { allow: [...], timeoutMs: 120_000 }` |
+| CLI | `--http-timeout 120` |
+
+The execution timeout still ends the whole script, so raise it as well.
+
 ## curl data options
 
 Repeated `-d`/`--data`, `--data-raw`, `--data-binary`, and

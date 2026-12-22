@@ -416,6 +416,35 @@ fn configured_deadline_aborts_execution() {
 }
 
 #[test]
+fn timeout_ms_replaces_the_embedded_runtime_limit() {
+    unsafe {
+        // The Hardened profile stops each embedded run at 10 s.
+        let config = br#"{"schema_version":1,"profile":"hardened","typescript":true,"limits":{"timeout_ms":11000}}"#;
+        let mut bash = ptr::null_mut();
+        let mut error = ptr::null_mut();
+        assert_eq!(
+            bashkit_create_json(bytes(config), &mut bash, &mut error),
+            BashkitStatus::Ok
+        );
+        let mut result = ptr::null_mut();
+        let start = std::time::Instant::now();
+        let status = bashkit_execute(bash, bytes(b"ts -c 'for (;;) {}'"), &mut result, &mut error);
+        let elapsed = start.elapsed().as_secs_f64();
+        assert!(
+            (10.5..20.0).contains(&elapsed),
+            "{status:?} after {elapsed}"
+        );
+        if !result.is_null() {
+            bashkit_result_free(result);
+        }
+        if !error.is_null() {
+            error_message(error);
+        }
+        bashkit_free(bash);
+    }
+}
+
+#[test]
 fn cancellation_aborts_running_execution_and_stays_sticky_until_cleared() {
     unsafe {
         let capabilities: serde_json::Value =

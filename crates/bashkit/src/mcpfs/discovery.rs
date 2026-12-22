@@ -26,7 +26,8 @@ use super::wire;
 pub(crate) const LIST_SKILLS: &str = "skills/list";
 pub(crate) const READ_DIRECTORY: &str = "resources/directory/read";
 const SKILLS: &str = "io.modelcontextprotocol/skills";
-/// mcpfs starts cancelling a resource read or tool call after five seconds.
+/// Default for `McpLimits::{tool_timeout, resource_timeout}`: mcpfs starts
+/// cancelling a resource read or tool call after five seconds.
 pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 /// mcpfs bounds session startup (handshake + catalog) at 120 seconds.
 pub(crate) const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(120);
@@ -76,6 +77,26 @@ pub(crate) struct Data {
 
 async fn request(session: &Session, method: &str, params: Value) -> Result<Value, McpError> {
     session.client.request(method, params).await
+}
+
+/// Time a client gets after its deadline to tell the server and return.
+const CANCEL_GRACE: Duration = Duration::from_secs(2);
+
+/// A request with a deadline. The client enforces it so that it can cancel the
+/// request on the server; the outer timeout covers clients that do not.
+/// THREAT[TM-MCP-004].
+async fn request_within(
+    session: &Session,
+    method: &str,
+    params: Value,
+    timeout: Duration,
+) -> Result<Value, McpError> {
+    crate::time_compat::timeout(
+        timeout.saturating_add(CANCEL_GRACE),
+        session.client.request_with_timeout(method, params, timeout),
+    )
+    .await
+    .unwrap_or(Err(McpError::Timeout))
 }
 
 async fn list(
@@ -440,11 +461,16 @@ pub(crate) async fn catalog(
 }
 
 /// Return original bytes for a single resource, or lossless JSON for a multipart reply.
-pub(crate) async fn read(session: &Session, resource: &Resource) -> Result<Data> {
-    let result = request(
+pub(crate) async fn read(
+    session: &Session,
+    resource: &Resource,
+    timeout: Duration,
+) -> Result<Data> {
+    let result = request_within(
         session,
         "resources/read",
         json!({"uri": resource.uri.as_str()}),
+        timeout,
     )
     .await?;
     resource_data(&result, resource)
@@ -498,11 +524,13 @@ pub(crate) async fn call(
     session: &Session,
     name: &str,
     args: Map<String, Value>,
+    timeout: Duration,
 ) -> Result<ToolOutput> {
-    let result = request(
+    let result = request_within(
         session,
         "tools/call",
         json!({"name": name, "arguments": Value::Object(args)}),
+        timeout,
     )
     .await?;
     ensure!(result.is_object(), "expected a tools/call result");

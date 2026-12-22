@@ -6,6 +6,8 @@
 //! pagination, skills manifests, result selection) once; hosts only move
 //! bytes, which keeps Python/Node callbacks and SDK adapters one function.
 
+use std::time::Duration;
+
 use async_trait::async_trait;
 use serde_json::{Value, json};
 
@@ -63,6 +65,26 @@ impl std::error::Error for McpError {}
 pub trait McpClient: Send + Sync {
     /// Send one JSON-RPC request and return its `result`.
     async fn request(&self, method: &str, params: Value) -> Result<Value, McpError>;
+
+    /// Send one JSON-RPC request that must finish within `timeout`: tool calls
+    /// and resource reads, whose limits come from
+    /// [`McpLimits`](super::McpLimits).
+    ///
+    /// The default drops the [`request`](Self::request) future when the time is
+    /// up and returns [`McpError::Timeout`]. Override it to pass the timeout to
+    /// an SDK or to send `notifications/cancelled`, so that the server stops
+    /// work nobody waits for. An implementation gets two more seconds for that
+    /// before its future is dropped.
+    async fn request_with_timeout(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, McpError> {
+        crate::time_compat::timeout(timeout, self.request(method, params))
+            .await
+            .unwrap_or(Err(McpError::Timeout))
+    }
 
     /// Send one JSON-RPC notification. The default drops it.
     async fn notify(&self, _method: &str, _params: Value) -> Result<(), McpError> {

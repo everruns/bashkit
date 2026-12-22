@@ -13,7 +13,8 @@ use crate::interpreter::ExecResult;
 /// Usage: sleep SECONDS
 ///
 /// SECONDS can be a floating-point number (e.g., 0.5 for half a second).
-/// Maximum duration is capped at 60 seconds for safety.
+/// The `exec` deadline ends a long sleep, as it ends any command. Without a
+/// deadline a sleep is capped at 60 seconds, so it cannot hold a session.
 pub struct Sleep;
 
 impl BuiltinHelper for Sleep {
@@ -25,7 +26,7 @@ impl Builtin for Sleep {
     async fn execute(&self, ctx: Context<'_>) -> Result<ExecResult> {
         if let Some(r) = Self::check_help(
             ctx.args,
-            "Usage: sleep SECONDS\nPause for SECONDS seconds.\nSECONDS may be a floating-point number. Maximum duration is 60 seconds.\n\n  --help\tdisplay this help and exit\n  --version\toutput version information and exit\n",
+            "Usage: sleep SECONDS\nPause for SECONDS seconds.\nSECONDS may be a floating-point number. The execution timeout ends a longer\nsleep; without one the maximum is 60 seconds.\n\n  --help\tdisplay this help and exit\n  --version\toutput version information and exit\n",
             Some("sleep (bashkit) 0.1"),
         ) {
             return Ok(r);
@@ -57,7 +58,10 @@ impl Builtin for Sleep {
                 }
             }
         }
-        let seconds = seconds.min(MAX_SLEEP_SECONDS);
+        let seconds = seconds.min(
+            ctx.wait_cap(Duration::from_secs_f64(MAX_SLEEP_SECONDS))
+                .as_secs_f64(),
+        );
 
         if seconds > 0.0 {
             // THREAT[TM-DOS-057]: where there is no timer and the sleep
@@ -188,5 +192,38 @@ mod tests {
         let result = run_sleep(&["0", "bad"]).await;
         assert_eq!(result.exit_code, 1);
         assert!(result.stderr.contains("invalid time interval 'bad'"));
+    }
+
+    async fn elapsed(limits: crate::ExecutionLimits, script: &str) -> (Duration, i32) {
+        let mut bash = crate::Bash::builder().limits(limits).build();
+        let start = tokio::time::Instant::now();
+        let result = bash.exec(script).await.unwrap();
+        (start.elapsed(), result.exit_code)
+    }
+
+    /// The old 60 s cap returned early with status 0.
+    #[tokio::test(start_paused = true)]
+    async fn sleep_runs_in_full_under_an_exec_deadline() {
+        let limits = crate::ExecutionLimits::new().timeout(Duration::from_secs(900));
+        let (took, exit_code) = elapsed(limits, "sleep 75").await;
+        assert_eq!(exit_code, 0);
+        assert!(took >= Duration::from_secs(75));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_exec_deadline_ends_a_huge_sleep() {
+        for script in ["sleep inf", "sleep 1000d"] {
+            let limits = crate::ExecutionLimits::new().timeout(Duration::from_secs(90));
+            let mut bash = crate::Bash::builder().limits(limits).build();
+            let start = tokio::time::Instant::now();
+            assert!(bash.exec(script).await.is_err(), "{script}");
+            assert_eq!(start.elapsed().as_secs(), 90, "{script}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn sleep_is_capped_without_a_deadline() {
+        let (took, _) = elapsed(crate::ExecutionLimits::cli(), "sleep 75").await;
+        assert_eq!(took.as_secs(), 60);
     }
 }

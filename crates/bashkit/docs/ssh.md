@@ -58,10 +58,18 @@ let config = SshConfig::new()
     .allow("bastion.example.com")     // exact host
     .allow_port(2222)                 // additional port (default: 22 only)
     .default_user("deploy")           // when no user@ prefix
-    .timeout(Duration::from_secs(30)) // connection timeout
+    .timeout(Duration::from_secs(30)) // connect + authenticate
+    .idle_timeout(Duration::from_secs(120)) // optional: longest silence of a command
     .max_response_bytes(10_000_000)   // max output size
     .max_sessions(5);                 // concurrent session limit
 ```
+
+A remote command may run and stay quiet until the `exec` deadline
+(`ExecutionLimits::timeout`), unless `idle_timeout` ends it earlier. When the
+connection closes, the idle timeout fires or a signal kills the command before
+it reports an exit status, `ssh` exits 255 with the reason on stderr and keeps
+the output received so far. `ssh host` without a command captures the greeting
+and ends after `idle_timeout` (or `timeout`) of silence.
 
 ## Authentication
 

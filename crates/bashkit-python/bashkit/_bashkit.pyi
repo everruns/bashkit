@@ -96,6 +96,10 @@ class McpMountConfig(TypedDict, total=False):
     path: str
     servers: list[McpServerConfig]
     single: bool
+    # Longest one tool call / resource read may take (default 5 seconds each).
+    # The execution timeout still applies.
+    tool_timeout_seconds: float
+    resource_timeout_seconds: float
 
 class FsLimits(TypedDict, total=False):
     """Quotas for the built-in in-memory filesystem (``fs_limits=``).
@@ -124,11 +128,16 @@ class NetworkConfig(TypedDict, total=False):
     the script ever seeing the secret. ``credential_placeholders`` exposes
     the credential to the script as an opaque placeholder via an env var,
     and replaces the placeholder with the real value in outbound headers.
+
+    ``timeout_seconds`` bounds one HTTP request (default 30, or 10 with the
+    hardened profile; at most 600). ``curl --max-time`` overrides it for one
+    request.
     """
 
     allow: list[str]
     allow_all: bool
     block_private_ips: bool
+    timeout_seconds: float
     credentials: list[CredentialInjection]
     credential_placeholders: list[CredentialPlaceholder]
 

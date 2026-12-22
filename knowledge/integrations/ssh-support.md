@@ -66,7 +66,7 @@ connection before authentication. In-process mocks can opt out with
 | TM-SSH-002 | Credential leakage | Keys from VFS only, no host ~/.ssh/ |
 | TM-SSH-003 | Session exhaustion | Max concurrent sessions limit, with permits released when handler futures complete or are dropped |
 | TM-SSH-004 | Response size bomb | Max response bytes limit |
-| TM-SSH-005 | Connection hang | Connect + read timeouts |
+| TM-SSH-005 | Connection hang | `timeout` bounds connect, handshake and authentication; a running command is bounded by the `exec` deadline and the optional `idle_timeout`. A command that ends without an exit status exits 255, never 0 |
 | TM-SSH-006 | Host key MITM | Configurable host key verification; CA-signed host certificates always rejected in strict mode (L-SSH-001) |
 | TM-SSH-007 | Port scanning | Port allowlist |
 | TM-SSH-008 | Command injection via args | Shell-escape remote commands |
@@ -75,7 +75,7 @@ connection before authentication. In-process mocks can opt out with
 
 `SshConfig` (see `crates/bashkit/src/builtins/ssh/config.rs` / rustdoc):
 `allow(pattern)`, `allow_port(n)` (default: 22), `default_user(u)`,
-`timeout(d)`, `max_response_bytes(n)`, `max_sessions(n)`. Set via
+`timeout(d)`, `idle_timeout(d)`, `max_response_bytes(n)`, `max_sessions(n)`. Set via
 `Bash::builder().ssh(config)`.
 
 ### Allowlist Patterns

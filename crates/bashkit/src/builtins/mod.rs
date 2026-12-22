@@ -759,6 +759,11 @@ impl ExecutionDeadline {
     }
 }
 
+/// Longest wait passed to a timer: 24 days, just under the 2^31 ms where a
+/// JavaScript host timer overflows and fires at once. An `exec` timeout above
+/// it, such as the unlimited profile's, counts as no deadline.
+pub(crate) const MAX_WAIT: std::time::Duration = std::time::Duration::from_secs(24 * 24 * 60 * 60);
+
 /// A sub-command that a builtin wants the interpreter to execute.
 ///
 /// Builtins like `timeout`, `xargs`, and `find -exec` need to execute
@@ -1569,6 +1574,19 @@ impl<'a> Context<'a> {
             .as_ref()
             .map(|shell| shell.timer.clone())
             .unwrap_or_default()
+    }
+
+    /// Longest a script may ask to wait: any time under an `exec` deadline,
+    /// which ends the wait itself, else `without_deadline`.
+    ///
+    /// Only whether a deadline exists matters, not how much is left: terminal
+    /// sessions do not count input waits against it.
+    /// THREAT[TM-DOS-057]: without a deadline nothing else ends the wait.
+    pub(crate) fn wait_cap(&self, without_deadline: std::time::Duration) -> std::time::Duration {
+        match self.remaining_deadline() {
+            Some(left) if left < MAX_WAIT => MAX_WAIT,
+            _ => without_deadline,
+        }
     }
 
     /// Remaining wall-clock budget of the current `exec*` call, if limited.

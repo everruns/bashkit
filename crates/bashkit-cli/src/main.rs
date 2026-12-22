@@ -133,6 +133,24 @@ struct Args {
     #[cfg_attr(feature = "mcpfs", arg(long, value_name = "[NAME=]VAR"))]
     mcp_bearer_env: Vec<String>,
 
+    /// Longest one MCP tool call may take, in seconds (default 5). --timeout
+    /// still ends the whole script.
+    #[cfg_attr(not(feature = "mcpfs"), arg(long, hide = true))]
+    #[cfg_attr(feature = "mcpfs", arg(long, value_name = "SECONDS"))]
+    #[arg(value_parser = clap::value_parser!(u64).range(1..))]
+    mcp_tool_timeout: Option<u64>,
+
+    /// Longest one MCP resource read may take, in seconds (default 5)
+    #[cfg_attr(not(feature = "mcpfs"), arg(long, hide = true))]
+    #[cfg_attr(feature = "mcpfs", arg(long, value_name = "SECONDS"))]
+    #[arg(value_parser = clap::value_parser!(u64).range(1..))]
+    mcp_resource_timeout: Option<u64>,
+
+    /// Longest one HTTP request may take, in seconds (default 30, or 10 with
+    /// the hardened profile). `curl --max-time` overrides it for one request.
+    #[arg(long, value_name = "SECONDS", value_parser = clap::value_parser!(u64).range(1..=600))]
+    http_timeout: Option<u64>,
+
     /// Maximum number of commands to execute (unlimited for interactive mode)
     #[arg(long)]
     max_commands: Option<usize>,
@@ -145,7 +163,9 @@ struct Args {
     #[arg(long)]
     max_total_loop_iterations: Option<usize>,
 
-    /// Execution timeout in seconds (unlimited for interactive mode)
+    /// Execution timeout in seconds (unlimited for interactive mode).
+    /// Embedded Python and SQLite runs get the same limit instead of their
+    /// default 30 seconds.
     #[arg(long)]
     timeout: Option<u64>,
 
@@ -199,7 +219,19 @@ fn execution_profile(args: &Args, mode: CliMode) -> bashkit::ExecutionProfile {
 fn configure_bash(args: &Args, mode: CliMode) -> bashkit::BashBuilder {
     let profile = execution_profile(args, mode);
     let mut limits = profile.execution_limits().clone();
+    let timeout = args.timeout.map(std::time::Duration::from_secs);
+    #[cfg(feature = "python")]
+    let python_limits = timeout.map(|t| profile.python_limits().clone().max_duration(t));
+    #[cfg(feature = "sqlite")]
+    let sqlite_limits = timeout.map(|t| profile.sqlite_limits().clone().max_duration(t));
+    let http_limits = args.http_timeout.map(|secs| {
+        let timeout = std::time::Duration::from_secs(secs);
+        profile.http_limits().clone().timeout(timeout)
+    });
     let mut builder = bashkit::Bash::builder().profile(profile);
+    if let Some(http_limits) = http_limits {
+        builder = builder.http_limits(http_limits);
+    }
 
     if args.http_allow_all && !args.no_http {
         builder = builder.network(bashkit::NetworkAllowlist::allow_all());
@@ -211,19 +243,30 @@ fn configure_bash(args: &Args, mode: CliMode) -> bashkit::BashBuilder {
 
     #[cfg(feature = "python")]
     if !args.no_python {
-        builder = builder.python();
+        builder = match python_limits {
+            Some(limits) => builder.python_with_limits(limits),
+            None => builder.python(),
+        };
         builder = builder.env(PYTHON_INPROCESS_OPT_IN_ENV, "1");
     }
 
     // CPython (wasm) replaces Monty for python/python3 when compiled in.
     #[cfg(feature = "cpython")]
     if !args.no_python {
-        builder = builder.cpython();
+        builder = match timeout {
+            Some(t) => {
+                builder.cpython_with_limits(bashkit::CPythonLimits::default().max_duration(t))
+            }
+            None => builder.cpython(),
+        };
     }
 
     #[cfg(feature = "sqlite")]
     if !args.no_sqlite {
-        builder = builder.sqlite();
+        builder = match sqlite_limits {
+            Some(limits) => builder.sqlite_with_limits(limits),
+            None => builder.sqlite(),
+        };
         builder = builder.env(SQLITE_INPROCESS_OPT_IN_ENV, "1");
     }
 
@@ -248,8 +291,8 @@ fn configure_bash(args: &Args, mode: CliMode) -> bashkit::BashBuilder {
     if let Some(v) = args.max_total_loop_iterations {
         limits = limits.max_total_loop_iterations(v);
     }
-    if let Some(v) = args.timeout {
-        limits = limits.timeout(std::time::Duration::from_secs(v));
+    if let Some(timeout) = timeout {
+        limits = limits.timeout(timeout);
     }
     builder = builder.limits(limits);
 
@@ -278,6 +321,7 @@ struct McpConfig {
     path: PathBuf,
     /// (name, url, bearer token); name is None for a single-server mount.
     servers: Vec<(Option<String>, String, Option<String>)>,
+    limits: bashkit::McpLimits,
 }
 
 #[cfg(feature = "mcpfs")]
@@ -303,15 +347,23 @@ impl McpConfig {
                 mount.server(server)
             };
         }
-        builder.mcp_mount(self.path, mount)
+        builder.mcp_mount(self.path, mount.limits(self.limits))
     }
+}
+
+/// Any `--mcp-*` option that only makes sense with an `--mcp` server.
+fn has_mcp_options(args: &Args) -> bool {
+    args.mcp_mount.is_some()
+        || !args.mcp_bearer_env.is_empty()
+        || args.mcp_tool_timeout.is_some()
+        || args.mcp_resource_timeout.is_some()
 }
 
 #[cfg(feature = "mcpfs")]
 fn mcp_config(args: &Args) -> Result<Option<McpConfig>> {
     if args.mcp.is_empty() {
-        if args.mcp_mount.is_some() || !args.mcp_bearer_env.is_empty() {
-            bail!("--mcp-mount and --mcp-bearer-env need at least one --mcp server");
+        if has_mcp_options(args) {
+            bail!("--mcp-* options need at least one --mcp server");
         }
         return Ok(None);
     }
@@ -358,14 +410,25 @@ fn mcp_config(args: &Args) -> Result<Option<McpConfig>> {
             .ok_or_else(|| anyhow::anyhow!("--mcp-bearer-env {spec}: no matching --mcp server"))?;
         server.2 = Some(token);
     }
-    Ok(Some(McpConfig { path, servers }))
+    let mut limits = bashkit::McpLimits::default();
+    if let Some(secs) = args.mcp_tool_timeout {
+        limits.tool_timeout = std::time::Duration::from_secs(secs);
+    }
+    if let Some(secs) = args.mcp_resource_timeout {
+        limits.resource_timeout = std::time::Duration::from_secs(secs);
+    }
+    Ok(Some(McpConfig {
+        path,
+        servers,
+        limits,
+    }))
 }
 
 fn validate_cli_args(args: &Args) -> Result<()> {
     #[cfg(feature = "mcpfs")]
     mcp_config(args)?;
     #[cfg(not(feature = "mcpfs"))]
-    if !args.mcp.is_empty() || args.mcp_mount.is_some() || !args.mcp_bearer_env.is_empty() {
+    if !args.mcp.is_empty() || has_mcp_options(args) {
         bail!("--mcp needs a bashkit build with the `mcpfs` feature");
     }
 
@@ -657,6 +720,8 @@ fn run_oneshot(args: Args, mode: CliMode) -> Result<i32> {
 mod tests {
     use super::*;
     use clap::Parser;
+    #[cfg(feature = "mcpfs")]
+    use std::time::Duration;
 
     #[cfg(feature = "mcpfs")]
     fn mcp(args: &[&str]) -> Result<Option<McpConfig>> {
@@ -693,6 +758,50 @@ mod tests {
         assert_eq!(multi.servers[0].0.as_deref(), Some("docs"));
         assert_eq!(multi.servers[0].2, None);
         assert_eq!(multi.servers[1].2, std::env::var("HOME").ok());
+    }
+
+    #[cfg(feature = "mcpfs")]
+    #[test]
+    fn mcp_timeout_flags_set_the_mount_limits() {
+        let server = ["--mcp-mount", "/mcp", "--mcp", "https://a.example/mcp"];
+        let defaults = mcp(&server).unwrap().unwrap().limits;
+        assert_eq!(defaults.tool_timeout, Duration::from_secs(5));
+        assert_eq!(defaults.resource_timeout, Duration::from_secs(5));
+
+        let mut args = server.to_vec();
+        args.extend(["--mcp-tool-timeout", "90", "--mcp-resource-timeout", "20"]);
+        let set = mcp(&args).unwrap().unwrap().limits;
+        assert_eq!(set.tool_timeout, Duration::from_secs(90));
+        assert_eq!(set.resource_timeout, Duration::from_secs(20));
+
+        let alone = mcp(&["--mcp-tool-timeout", "90"]).err().unwrap();
+        assert!(alone.to_string().contains("at least one --mcp"));
+    }
+
+    #[test]
+    fn request_timeouts_are_bounded() {
+        for (value, ok) in [("1", true), ("600", true), ("0", false), ("601", false)] {
+            let args = Args::try_parse_from(["bashkit", "--http-timeout", value, "-c", "true"]);
+            assert_eq!(args.is_ok(), ok, "{value}");
+        }
+    }
+
+    #[tokio::test]
+    async fn http_timeout_cuts_a_silent_server() {
+        // Connections queue in the backlog and are never answered.
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", server.local_addr().unwrap());
+        let args = Args::parse_from(["bashkit", "--http-timeout", "1", "-c", "true"]);
+        let allowlist = bashkit::NetworkAllowlist::new()
+            .allow(&url)
+            .block_private_ips(false);
+        let mut bash = configure_bash(&args, CliMode::Command)
+            .network(allowlist)
+            .build();
+        let start = std::time::Instant::now();
+        let result = bash.exec(&format!("curl -s {url}/slow")).await.unwrap();
+        assert_eq!(result.exit_code, 28, "{}", result.stderr);
+        assert!(start.elapsed().as_secs() < 10);
     }
 
     #[cfg(feature = "mcpfs")]

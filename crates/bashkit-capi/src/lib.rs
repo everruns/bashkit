@@ -377,8 +377,14 @@ fn build_from_config(
     limits.capture_final_env = config.capture_final_env;
     let max_input_bytes = limits.max_input_bytes;
 
-    let python_limits = profile.python_limits().clone();
-    let typescript_limits = profile.typescript_limits().clone();
+    // `timeout_ms` is also each embedded run's cap; otherwise the profile's
+    // 30 s would cut a longer timeout short.
+    let mut python_limits = profile.python_limits().clone();
+    let mut typescript_limits = profile.typescript_limits().clone();
+    if let Some(value) = config.limits.timeout_ms {
+        python_limits = python_limits.max_duration(Duration::from_millis(value));
+        typescript_limits = typescript_limits.max_duration(Duration::from_millis(value));
+    }
     let mut builder = Bash::builder()
         .profile(profile)
         .limits(limits)
@@ -417,7 +423,7 @@ fn build_from_config(
     if config.python {
         builder = builder.env("BASHKIT_ALLOW_INPROCESS_PYTHON", "1");
         builder = if config.external_functions.is_empty() {
-            builder.python()
+            builder.python_with_limits(python_limits)
         } else {
             builder.python_with_external_handler(
                 python_limits,
@@ -428,7 +434,7 @@ fn build_from_config(
     }
     if config.typescript {
         builder = if config.typescript_external_functions.is_empty() {
-            builder.typescript()
+            builder.typescript_with_limits(typescript_limits)
         } else {
             builder.typescript_with_external_handler(
                 typescript_limits,

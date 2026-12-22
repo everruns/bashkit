@@ -54,6 +54,7 @@ mod wire;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 pub use client::{McpClient, McpError, PROTOCOL_VERSION};
 
@@ -85,6 +86,12 @@ pub struct McpLimits {
     pub cache_entries: usize,
     /// Cached resource contents per server, bytes (default 4 MiB).
     pub cache_bytes: usize,
+    /// How long one tool call may take (default 5 s, as in mcpfs). The `exec`
+    /// deadline still applies, and Streamable HTTP servers stop at 10 minutes.
+    pub tool_timeout: Duration,
+    /// How long one resource read may take (default 5 s, as in mcpfs), with
+    /// the same bounds as [`tool_timeout`](Self::tool_timeout).
+    pub resource_timeout: Duration,
 }
 
 impl Default for McpLimits {
@@ -94,6 +101,8 @@ impl Default for McpLimits {
             max_catalog_bytes: 8 * 1024 * 1024,
             cache_entries: 256,
             cache_bytes: 4 * 1024 * 1024,
+            tool_timeout: discovery::REQUEST_TIMEOUT,
+            resource_timeout: discovery::REQUEST_TIMEOUT,
         }
     }
 }

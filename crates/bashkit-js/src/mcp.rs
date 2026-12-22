@@ -17,7 +17,7 @@
 use std::sync::Arc;
 use std::thread::ThreadId;
 
-use bashkit::{McpClient, McpError, McpMount, McpServer, async_trait};
+use bashkit::{McpClient, McpError, McpLimits, McpMount, McpServer, async_trait};
 use serde::Deserialize;
 
 use crate::lazy_fs::LazyFsTsfn;
@@ -33,6 +33,8 @@ const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 struct WireMount {
     #[serde(default)]
     single: bool,
+    tool_timeout_ms: Option<u32>,
+    resource_timeout_ms: Option<u32>,
     servers: Vec<WireServer>,
 }
 
@@ -164,9 +166,18 @@ pub(crate) fn build_mount(config: &str, dispatcher: Option<LazyFsTsfn>) -> napi:
                 .fold(server, |server, uri| server.resource(uri)),
         );
     }
-    Ok(if wire.single {
+    let mount = if wire.single {
         McpMount::single(servers.remove(0))
     } else {
         servers.into_iter().fold(McpMount::new(), McpMount::server)
-    })
+    };
+    let millis = |ms: u32| std::time::Duration::from_millis(u64::from(ms));
+    let mut limits = McpLimits::default();
+    if let Some(ms) = wire.tool_timeout_ms {
+        limits.tool_timeout = millis(ms);
+    }
+    if let Some(ms) = wire.resource_timeout_ms {
+        limits.resource_timeout = millis(ms);
+    }
+    Ok(mount.limits(limits))
 }

@@ -604,7 +604,7 @@ impl HttpClient {
 
     /// Make an HTTP request with custom headers and per-request timeout.
     ///
-    /// This creates a temporary client with the specified timeout for this request only.
+    /// The timeout applies to this request only and is clamped to 1..=600 s.
     /// If timeout_secs is None, uses the default client timeout.
     ///
     /// # Arguments
@@ -634,7 +634,8 @@ impl HttpClient {
 
     /// Make an HTTP request with custom headers and separate connect/request timeouts.
     ///
-    /// This creates a temporary client with the specified timeouts for this request only.
+    /// Both apply to this request only and are clamped to 1..=600 s. A connect
+    /// timeout creates a temporary client.
     ///
     /// # Arguments
     ///
@@ -658,6 +659,31 @@ impl HttpClient {
         headers: &[(String, String)],
         timeout_secs: Option<u64>,
         connect_timeout_secs: Option<u64>,
+    ) -> Result<Response> {
+        // Clamp timeout values to safe range [MIN_TIMEOUT_SECS, MAX_TIMEOUT_SECS]
+        let clamp_timeout =
+            |secs: u64| Duration::from_secs(secs.clamp(MIN_TIMEOUT_SECS, MAX_TIMEOUT_SECS));
+        self.request_within(
+            method,
+            url,
+            body,
+            headers,
+            timeout_secs.map(clamp_timeout),
+            connect_timeout_secs.map(clamp_timeout),
+        )
+        .await
+    }
+
+    /// [`Self::request_with_timeouts`] with exact durations. The caller bounds
+    /// them; `None` uses the client defaults.
+    pub(crate) async fn request_within(
+        &self,
+        method: Method,
+        url: &str,
+        body: Option<&[u8]>,
+        headers: &[(String, String)],
+        timeout: Option<Duration>,
+        connect_timeout: Option<Duration>,
     ) -> Result<Response> {
         // Check allowlist + private IP policy BEFORE making any network request.
         self.enforce_url_security(url).await?;
@@ -732,11 +758,7 @@ impl HttpClient {
             validate_header(name, value)?;
         }
 
-        // Clamp timeout values to safe range [MIN_TIMEOUT_SECS, MAX_TIMEOUT_SECS]
-        let clamp_timeout = |secs: u64| secs.clamp(MIN_TIMEOUT_SECS, MAX_TIMEOUT_SECS);
-        let request_timeout = timeout_secs.map_or(self.default_timeout, |s| {
-            Duration::from_secs(clamp_timeout(s))
-        });
+        let request_timeout = timeout.unwrap_or(self.default_timeout);
 
         // Delegate to the custom transport if set. Policy has already run:
         // allowlist, SSRF precheck, hooks (credential injection), signing.
@@ -749,8 +771,7 @@ impl HttpClient {
                 headers: all_headers,
                 body: body.map(|b| b.to_vec()),
                 timeout: request_timeout,
-                connect_timeout: connect_timeout_secs
-                    .map(|s| Duration::from_secs(clamp_timeout(s))),
+                connect_timeout,
                 pinned_addrs,
                 max_response_bytes: self.max_response_bytes,
             };
@@ -792,14 +813,13 @@ impl HttpClient {
             headers,
             &signing_headers,
             request_timeout,
-            timeout_secs,
-            connect_timeout_secs,
+            connect_timeout,
         )
         .await
     }
 
     /// The built-in transport, after every policy step in
-    /// [`Self::request_with_timeouts`] has run.
+    /// [`Self::request_within`] has run.
     #[cfg(not(target_family = "wasm"))]
     #[allow(clippy::too_many_arguments)]
     async fn send_with_reqwest(
@@ -810,17 +830,11 @@ impl HttpClient {
         headers: &[(String, String)],
         signing_headers: &[(String, String)],
         request_timeout: Duration,
-        timeout_secs: Option<u64>,
-        connect_timeout_secs: Option<u64>,
+        connect_timeout: Option<Duration>,
     ) -> Result<Response> {
-        let clamp_timeout = |secs: u64| secs.clamp(MIN_TIMEOUT_SECS, MAX_TIMEOUT_SECS);
-        // Use the custom timeout client if any timeout is specified, otherwise use default client
-        let client = if timeout_secs.is_some() || connect_timeout_secs.is_some() {
-            // Connect timeout: use explicit connect_timeout, or derive from overall timeout, or use default 10s
-            let connect_timeout = connect_timeout_secs.map_or_else(
-                || std::cmp::min(request_timeout, Duration::from_secs(10)),
-                |s| Duration::from_secs(clamp_timeout(s)),
-            );
+        // The overall timeout is set per request on the pooled client; only a
+        // connect timeout needs a client of its own.
+        let client = if let Some(connect_timeout) = connect_timeout {
             build_client(
                 request_timeout,
                 Some(connect_timeout),
@@ -832,7 +846,9 @@ impl HttpClient {
         };
 
         // Build request
-        let mut request = client.request(method.as_reqwest(), url);
+        let mut request = client
+            .request(method.as_reqwest(), url)
+            .timeout(request_timeout);
 
         // Add custom headers
         for (name, value) in headers {

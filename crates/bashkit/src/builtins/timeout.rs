@@ -35,8 +35,8 @@ use crate::interpreter::ExecResult;
 ///   Otherwise, exit status of command
 ///
 /// Note: In Bashkit's virtual environment, timeout works by wrapping
-/// the command execution in a tokio timeout. Max timeout is 300 seconds
-/// for safety.
+/// the command execution in a tokio timeout. The `exec` deadline still
+/// applies; without one the duration is capped at 300 seconds.
 pub struct Timeout;
 
 /// Parse a duration string like "30", "30s", "5m", "1h", "1d"
@@ -63,7 +63,7 @@ pub(crate) fn parse_duration(s: &str) -> Option<Duration> {
         return None;
     }
 
-    let max = Duration::from_secs(MAX_TIMEOUT_SECONDS);
+    let max = super::MAX_WAIT;
     if !seconds.is_finite() {
         return if seconds.is_sign_positive() {
             Some(max)
@@ -165,7 +165,7 @@ impl Builtin for Timeout {
     async fn execute(&self, ctx: Context<'_>) -> Result<ExecResult> {
         if let Some(r) = super::check_help_version(
             ctx.args,
-            "Usage: timeout [OPTION] DURATION COMMAND [ARG]...\nStart COMMAND, and kill it if still running after DURATION.\n\nDURATION may be: Ns (seconds), Nm (minutes), Nh (hours), Nd (days).\nDefault unit is seconds. Maximum timeout is 300 seconds.\n\n  -k DURATION\tsend KILL signal after DURATION if command still running\n  -s SIGNAL\tspecify the signal to send (ignored, always uses timeout)\n  --preserve-status\texit with the command's status even on timeout\n  --help\tdisplay this help and exit\n  --version\toutput version information and exit\n",
+            "Usage: timeout [OPTION] DURATION COMMAND [ARG]...\nStart COMMAND, and kill it if still running after DURATION.\n\nDURATION may be: Ns (seconds), Nm (minutes), Nh (hours), Nd (days).\nDefault unit is seconds. The execution timeout still\napplies; without one the maximum is 300 seconds.\n\n  -k DURATION\tsend KILL signal after DURATION if command still running\n  -s SIGNAL\tspecify the signal to send (ignored, always uses timeout)\n  --preserve-status\texit with the command's status even on timeout\n  --help\tdisplay this help and exit\n  --version\toutput version information and exit\n",
             Some("timeout (bashkit) 0.1"),
         ) {
             return Ok(r);
@@ -186,8 +186,9 @@ impl Builtin for Timeout {
         match parse_timeout_args(ctx.args) {
             Err(_) => Ok(None), // Let execute() handle the error
             Ok((preserve_status, duration, cmd_name, cmd_args)) => {
+                let cap = ctx.wait_cap(Duration::from_secs(MAX_TIMEOUT_SECONDS));
                 Ok(Some(ExecutionPlan::Timeout {
-                    duration,
+                    duration: duration.min(cap),
                     preserve_status,
                     command: SubCommand {
                         name: cmd_name,
@@ -277,14 +278,12 @@ mod tests {
 
     #[test]
     fn test_parse_duration_hours() {
-        // Capped at MAX_TIMEOUT_SECONDS (300)
-        assert_eq!(parse_duration("1h"), Some(Duration::from_secs(300)));
+        assert_eq!(parse_duration("1h"), Some(Duration::from_secs(3600)));
     }
 
     #[test]
     fn test_parse_duration_days() {
-        // Capped at MAX_TIMEOUT_SECONDS (300)
-        assert_eq!(parse_duration("1d"), Some(Duration::from_secs(300)));
+        assert_eq!(parse_duration("1d"), Some(Duration::from_secs(86_400)));
     }
 
     #[test]
@@ -302,10 +301,7 @@ mod tests {
 
     #[test]
     fn test_parse_duration_huge_value_caps_without_panic() {
-        assert_eq!(
-            parse_duration("1e309"),
-            Some(Duration::from_secs(MAX_TIMEOUT_SECONDS))
-        );
+        assert_eq!(parse_duration("1e309"), Some(super::super::MAX_WAIT));
     }
 
     #[tokio::test]
@@ -379,5 +375,22 @@ mod tests {
 
         let plan = get_plan(&["abc", "echo"], None).await;
         assert!(plan.is_none());
+    }
+
+    /// The old 300 s cap killed the command early.
+    #[tokio::test(start_paused = true)]
+    async fn timeout_is_capped_only_without_an_exec_deadline() {
+        let script = "timeout 330 bash -c 'for i in 1 2 3 4 5 6 7 8; do sleep 40; done; echo done'";
+        let limits = crate::ExecutionLimits::new().timeout(Duration::from_secs(900));
+        let mut bash = crate::Bash::builder().limits(limits).build();
+        let result = bash.exec(script).await.unwrap();
+        assert_eq!((result.exit_code, &*result.stdout), (0, "done\n"));
+
+        let limits = crate::ExecutionLimits::cli();
+        let mut bash = crate::Bash::builder().limits(limits).build();
+        let start = tokio::time::Instant::now();
+        let result = bash.exec(script).await.unwrap();
+        assert_eq!(result.exit_code, 124);
+        assert_eq!(start.elapsed().as_secs(), 300);
     }
 }

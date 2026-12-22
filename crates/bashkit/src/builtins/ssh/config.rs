@@ -69,8 +69,10 @@ pub struct SshConfig {
     pub(crate) default_password: Option<String>,
     /// Default private key (PEM/OpenSSH format) for connections
     pub(crate) default_private_key: Option<String>,
-    /// Connection timeout
+    /// Connection (TCP, handshake, authentication) timeout
     pub(crate) timeout: Duration,
+    /// Longest a remote command may stay silent; `None` = until the exec deadline
+    pub(crate) idle_timeout: Option<Duration>,
     /// Maximum response body size in bytes
     pub(crate) max_response_bytes: usize,
     /// Maximum concurrent SSH sessions
@@ -100,6 +102,7 @@ impl std::fmt::Debug for SshConfig {
                 &self.default_private_key.as_ref().map(|_| "[REDACTED]"),
             )
             .field("timeout", &self.timeout)
+            .field("idle_timeout", &self.idle_timeout)
             .field("max_response_bytes", &self.max_response_bytes)
             .field("max_sessions", &self.max_sessions)
             .field("default_port", &self.default_port)
@@ -117,6 +120,7 @@ impl Default for SshConfig {
             default_password: None,
             default_private_key: None,
             timeout: Duration::from_secs(DEFAULT_TIMEOUT_SECS),
+            idle_timeout: None,
             max_response_bytes: DEFAULT_MAX_RESPONSE_BYTES,
             max_sessions: DEFAULT_MAX_SESSIONS,
             default_port: DEFAULT_PORT,
@@ -191,11 +195,27 @@ impl SshConfig {
         self
     }
 
-    /// Set the connection timeout.
+    /// Set the connection timeout (default: 30 s): TCP connect, handshake and
+    /// authentication together. A running remote command is not cut by it; see
+    /// [`idle_timeout`](Self::idle_timeout).
+    ///
+    /// A login shell without a command (`ssh host`) has no exit to wait for, so
+    /// it also ends after this long without output unless `idle_timeout` is set.
     ///
     /// # Security (TM-SSH-005)
     pub fn timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
+        self
+    }
+
+    /// Stop a remote command that sends nothing for this long. By default a
+    /// quiet command runs until the `exec` deadline
+    /// ([`ExecutionLimits::timeout`](crate::ExecutionLimits::timeout)); set
+    /// this when that deadline is disabled. A stopped command exits 255.
+    ///
+    /// # Security (TM-SSH-005)
+    pub fn idle_timeout(mut self, timeout: Duration) -> Self {
+        self.idle_timeout = Some(timeout);
         self
     }
 

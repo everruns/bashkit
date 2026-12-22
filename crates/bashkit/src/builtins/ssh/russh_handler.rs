@@ -18,6 +18,8 @@ fn shell_escape(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
+type Session = russh::client::Handle<ClientHandler>;
+
 /// SSH client handler with host key verification.
 ///
 /// THREAT[TM-SSH-006]: When strict host key checking is enabled (default),
@@ -112,7 +114,11 @@ fn keys_match(server_key: &str, trusted_key: &str) -> bool {
 /// Supports password and private key authentication.
 /// SCP/SFTP are implemented via remote commands (`cat`, `base64`).
 pub struct RusshHandler {
+    /// THREAT[TM-SSH-005]: bounds connect, handshake and authentication.
     timeout: Duration,
+    /// THREAT[TM-SSH-005]: bounds silence of a remote command; `None` leaves it
+    /// to the exec deadline, which drops the session future.
+    idle_timeout: Option<Duration>,
     /// THREAT[TM-SSH-004]: Streaming size limit to prevent OOM from malicious servers.
     max_response_bytes: usize,
     /// THREAT[TM-SSH-006]: Whether to verify host keys.
@@ -124,25 +130,33 @@ pub struct RusshHandler {
 impl RusshHandler {
     pub fn new(
         timeout: Duration,
+        idle_timeout: Option<Duration>,
         max_response_bytes: usize,
         strict_host_key_checking: bool,
         trusted_host_keys: Vec<TrustedHostKey>,
     ) -> Self {
         Self {
             timeout,
+            idle_timeout,
             max_response_bytes,
             strict_host_key_checking,
             trusted_host_keys,
         }
     }
 
-    /// Connect and authenticate to a remote host.
-    async fn connect(
-        &self,
-        target: &SshTarget,
-    ) -> std::result::Result<russh::client::Handle<ClientHandler>, String> {
+    /// Connect and authenticate within the connection timeout.
+    async fn connect(&self, target: &SshTarget) -> std::result::Result<Session, String> {
+        crate::time_compat::timeout(self.timeout, self.connect_inner(target))
+            .await
+            .map_err(|_| "connection timed out".to_string())?
+    }
+
+    async fn connect_inner(&self, target: &SshTarget) -> std::result::Result<Session, String> {
+        // russh's own inactivity timer stays off: it closes the connection
+        // without saying why, which is indistinguishable from a finished
+        // command. `collect` applies the idle timeout instead.
         let config = russh::client::Config {
-            inactivity_timeout: Some(self.timeout),
+            inactivity_timeout: None,
             ..<_>::default()
         };
 
@@ -206,6 +220,118 @@ impl RusshHandler {
     }
 }
 
+/// Why reading a channel stopped.
+#[derive(Debug, PartialEq)]
+enum ChannelEnd {
+    /// The remote side reported an exit status.
+    Exited(u32),
+    /// The remote command was killed by a signal.
+    Signaled,
+    /// The channel ended with no exit status, e.g. a lost connection.
+    Closed,
+    /// Nothing arrived within the idle timeout.
+    Idle(Duration),
+}
+
+impl RusshHandler {
+    /// Read a channel to its end, bounded in size and silence.
+    async fn collect(
+        &self,
+        session: &Session,
+        mut channel: russh::Channel<russh::client::Msg>,
+        idle_timeout: Option<Duration>,
+    ) -> std::result::Result<(Vec<u8>, Vec<u8>, ChannelEnd), String> {
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let mut end = ChannelEnd::Closed;
+
+        loop {
+            let msg = match idle_timeout {
+                Some(idle) => match crate::time_compat::timeout(idle, channel.wait()).await {
+                    Ok(msg) => msg,
+                    Err(_) => {
+                        // A status already received means the command is done;
+                        // only the channel close is late.
+                        if end == ChannelEnd::Closed {
+                            end = ChannelEnd::Idle(idle);
+                        }
+                        break;
+                    }
+                },
+                None => channel.wait().await,
+            };
+            let Some(msg) = msg else {
+                break;
+            };
+            match msg {
+                russh::ChannelMsg::Data { ref data } => stdout.extend_from_slice(data),
+                // stderr
+                russh::ChannelMsg::ExtendedData { ref data, ext: 1 } => {
+                    stderr.extend_from_slice(data);
+                }
+                russh::ChannelMsg::ExitStatus { exit_status } => {
+                    end = ChannelEnd::Exited(exit_status);
+                }
+                russh::ChannelMsg::ExitSignal { .. } => end = ChannelEnd::Signaled,
+                _ => {}
+            }
+            // THREAT[TM-SSH-004]: Enforce streaming size limit to prevent OOM
+            if stdout.len() + stderr.len() > self.max_response_bytes {
+                let _ = channel.close().await;
+                disconnect(session).await;
+                return Err(format!(
+                    "ssh: response too large (streaming limit exceeded, max {} bytes)",
+                    self.max_response_bytes
+                ));
+            }
+        }
+
+        disconnect(session).await;
+        Ok((stdout, stderr, end))
+    }
+}
+
+async fn disconnect(session: &Session) {
+    let _ = session
+        .disconnect(russh::Disconnect::ByApplication, "", "")
+        .await;
+}
+
+/// Output of a remote command. Without an exit status the command did not
+/// provably succeed, so it exits 255 like OpenSSH and keeps partial output.
+fn command_output(stdout: Vec<u8>, stderr: Vec<u8>, end: ChannelEnd) -> SshOutput {
+    let mut stderr = String::from_utf8_lossy(&stderr).into_owned();
+    let (exit_code, reason) = match end {
+        ChannelEnd::Exited(status) => (status as i32, None),
+        ChannelEnd::Signaled => (
+            255,
+            Some("remote command was killed by a signal".to_string()),
+        ),
+        ChannelEnd::Closed => (
+            255,
+            Some("connection closed before the remote command reported an exit status".to_string()),
+        ),
+        ChannelEnd::Idle(idle) => (
+            255,
+            Some(format!(
+                "no output from the remote command for {}s, giving up",
+                idle.as_secs_f64()
+            )),
+        ),
+    };
+    if let Some(reason) = reason {
+        if !stderr.is_empty() && !stderr.ends_with('\n') {
+            stderr.push('\n');
+        }
+        stderr.push_str(&format!("ssh: {reason}\n"));
+    }
+    SshOutput {
+        stdout: String::from_utf8_lossy(&stdout).into_owned(),
+        stderr,
+        exit_code,
+    }
+}
+
 #[async_trait]
 impl SshHandler for RusshHandler {
     async fn exec(
@@ -215,7 +341,7 @@ impl SshHandler for RusshHandler {
     ) -> std::result::Result<SshOutput, String> {
         let session = self.connect(target).await?;
 
-        let mut channel = session
+        let channel = session
             .channel_open_session()
             .await
             .map_err(|e| format!("channel open failed: {e}"))?;
@@ -225,56 +351,14 @@ impl SshHandler for RusshHandler {
             .await
             .map_err(|e| format!("exec failed: {e}"))?;
 
-        let mut stdout = Vec::new();
-        let mut stderr = Vec::new();
-        let mut exit_code: Option<u32> = None;
-
-        loop {
-            let Some(msg) = channel.wait().await else {
-                break;
-            };
-            match msg {
-                russh::ChannelMsg::Data { ref data } => {
-                    stdout.extend_from_slice(data);
-                }
-                russh::ChannelMsg::ExtendedData { ref data, ext: 1 } => {
-                    // stderr
-                    stderr.extend_from_slice(data);
-                }
-                russh::ChannelMsg::ExtendedData { .. } => {}
-                russh::ChannelMsg::ExitStatus { exit_status } => {
-                    exit_code = Some(exit_status);
-                }
-                _ => {}
-            }
-            // THREAT[TM-SSH-004]: Enforce streaming size limit to prevent OOM
-            if stdout.len() + stderr.len() > self.max_response_bytes {
-                let _ = channel.close().await;
-                let _ = session
-                    .disconnect(russh::Disconnect::ByApplication, "", "")
-                    .await;
-                return Err(format!(
-                    "ssh: response too large (streaming limit exceeded, max {} bytes)",
-                    self.max_response_bytes
-                ));
-            }
-        }
-
-        let _ = session
-            .disconnect(russh::Disconnect::ByApplication, "", "")
-            .await;
-
-        Ok(SshOutput {
-            stdout: String::from_utf8_lossy(&stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&stderr).into_owned(),
-            exit_code: exit_code.unwrap_or(0) as i32,
-        })
+        let (stdout, stderr, end) = self.collect(&session, channel, self.idle_timeout).await?;
+        Ok(command_output(stdout, stderr, end))
     }
 
     async fn shell(&self, target: &SshTarget) -> std::result::Result<SshOutput, String> {
         let session = self.connect(target).await?;
 
-        let mut channel = session
+        let channel = session
             .channel_open_session()
             .await
             .map_err(|e| format!("channel open failed: {e}"))?;
@@ -290,49 +374,16 @@ impl SshHandler for RusshHandler {
             .await
             .map_err(|e| format!("shell request failed: {e}"))?;
 
-        let mut stdout = Vec::new();
-        let mut stderr = Vec::new();
-        let mut exit_code: Option<u32> = None;
-
-        loop {
-            let Some(msg) = channel.wait().await else {
-                break;
-            };
-            match msg {
-                russh::ChannelMsg::Data { ref data } => {
-                    stdout.extend_from_slice(data);
-                }
-                russh::ChannelMsg::ExtendedData { ref data, ext: 1 } => {
-                    stderr.extend_from_slice(data);
-                }
-                russh::ChannelMsg::ExtendedData { .. } => {}
-                russh::ChannelMsg::ExitStatus { exit_status } => {
-                    exit_code = Some(exit_status);
-                }
-                _ => {}
-            }
-            // THREAT[TM-SSH-004]: Enforce streaming size limit to prevent OOM
-            if stdout.len() + stderr.len() > self.max_response_bytes {
-                let _ = channel.close().await;
-                let _ = session
-                    .disconnect(russh::Disconnect::ByApplication, "", "")
-                    .await;
-                return Err(format!(
-                    "ssh: response too large (streaming limit exceeded, max {} bytes)",
-                    self.max_response_bytes
-                ));
-            }
-        }
-
-        let _ = session
-            .disconnect(russh::Disconnect::ByApplication, "", "")
-            .await;
-
-        Ok(SshOutput {
-            stdout: String::from_utf8_lossy(&stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&stderr).into_owned(),
-            exit_code: exit_code.unwrap_or(0) as i32,
-        })
+        // A shell that greets and waits for input never exits, so silence is
+        // its normal end. Ending with nothing received at all is a failure.
+        let idle = self.idle_timeout.unwrap_or(self.timeout);
+        let (stdout, stderr, end) = self.collect(&session, channel, Some(idle)).await?;
+        let greeted = !stdout.is_empty() || !stderr.is_empty();
+        let end = match end {
+            ChannelEnd::Closed | ChannelEnd::Idle(_) if greeted => ChannelEnd::Exited(0),
+            end => end,
+        };
+        Ok(command_output(stdout, stderr, end))
     }
 
     async fn upload(
@@ -386,7 +437,7 @@ mod tests {
 
     #[test]
     fn test_russh_handler_stores_max_response_bytes() {
-        let handler = RusshHandler::new(Duration::from_secs(30), 1024, true, vec![]);
+        let handler = RusshHandler::new(Duration::from_secs(30), None, 1024, true, vec![]);
         assert_eq!(handler.max_response_bytes, 1024);
     }
 
@@ -395,6 +446,7 @@ mod tests {
         use super::super::config::DEFAULT_MAX_RESPONSE_BYTES;
         let handler = RusshHandler::new(
             Duration::from_secs(30),
+            None,
             DEFAULT_MAX_RESPONSE_BYTES,
             true,
             vec![],
@@ -432,7 +484,7 @@ mod tests {
         let src = include_str!("russh_handler.rs");
         // Locate the `connect` function body.
         let connect_start = src
-            .find("async fn connect(")
+            .find("async fn connect_inner(")
             .expect("connect fn must exist");
         let body = &src[connect_start..];
         // Bound the search to the function: stop at the next `}\n}\n` (end of impl).

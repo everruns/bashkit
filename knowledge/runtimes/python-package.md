@@ -328,7 +328,8 @@ state is rejected before restore.
 Outbound HTTP (`curl`, `wget`, `http`) is gated behind `NetworkAllowlist` in
 the Rust core and exposed via the optional `network=` kwarg on `Bash(...)`
 and `BashTool(...)`: a dict with `allow` (URL patterns) **or**
-`allow_all=True`, plus optional `block_private_ips` (default `True`).
+`allow_all=True`, plus optional `block_private_ips` (default `True`) and
+`timeout_seconds` (one request, at most 600).
 Omitting `network=` leaves the network disabled (secure default).
 
 The `bashkit-python` crate compiles the core with `http_client`, so `reqwest`

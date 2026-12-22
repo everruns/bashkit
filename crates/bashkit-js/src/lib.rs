@@ -1224,6 +1224,10 @@ pub struct NetworkOptions {
     pub allow_all: Option<bool>,
     /// Block requests resolving to private/loopback IPs (default: true).
     pub block_private_ips: Option<bool>,
+    /// Longest one request may take, in milliseconds (default: 30000, or
+    /// 10000 with the hardened profile). At most 600000. `curl --max-time`
+    /// overrides it for one request.
+    pub timeout_ms: Option<u32>,
     /// Credentials injected transparently into matching requests.
     pub credentials: Option<Vec<NetworkCredential>>,
     /// Placeholder-mode credential injection (see type docs).
@@ -1319,6 +1323,13 @@ fn validate_network_options(net: &NetworkOptions) -> napi::Result<()> {
             "network: must provide 'allow' (list of URL patterns) or 'allowAll: true'",
         ));
     }
+    if let Some(ms) = net.timeout_ms
+        && !(1..=600_000).contains(&ms)
+    {
+        return Err(napi::Error::from_reason(
+            "network: 'timeoutMs' must be between 1 and 600000",
+        ));
+    }
     for (idx, cred) in net.credentials.iter().flatten().enumerate() {
         credential_from_parts(
             &format!("credentials[{idx}]"),
@@ -1354,6 +1365,11 @@ fn apply_network_options(
     mut builder: bashkit::BashBuilder,
     net: &NetworkOptions,
 ) -> bashkit::BashBuilder {
+    if let Some(ms) = net.timeout_ms {
+        let timeout = std::time::Duration::from_millis(u64::from(ms));
+        let limits = builder.execution_profile().http_limits().clone();
+        builder = builder.http_limits(limits.timeout(timeout));
+    }
     let allowlist = if net.allow_all.unwrap_or(false) {
         NetworkAllowlist::allow_all()
     } else {
@@ -4270,6 +4286,34 @@ fn core_profile(state: &SharedState) -> bashkit::ExecutionProfile {
     )
 }
 
+/// Embedded Python limits. `timeoutMs` is also each run's cap, as in the
+/// Python binding; otherwise the profile's 30 s would cut a longer one short.
+fn derive_python_limits(
+    state: &SharedState,
+    profile: &bashkit::ExecutionProfile,
+) -> bashkit::PythonLimits {
+    let limits = profile
+        .python_limits()
+        .clone()
+        .vfs_imports(state.python_imports);
+    match state.timeout_ms {
+        Some(ms) => limits.max_duration(std::time::Duration::from_millis(u64::from(ms))),
+        None => limits,
+    }
+}
+
+/// Embedded TypeScript limits; see [`derive_python_limits`].
+fn derive_typescript_limits(
+    state: &SharedState,
+    profile: &bashkit::ExecutionProfile,
+) -> bashkit::TypeScriptLimits {
+    let limits = profile.typescript_limits().clone();
+    match state.timeout_ms {
+        Some(ms) => limits.max_duration(std::time::Duration::from_millis(u64::from(ms))),
+        None => limits,
+    }
+}
+
 fn build_bash_from_state(state: &SharedState) -> RustBash {
     let profile = core_profile(state);
     let mut builder = RustBash::builder().profile(profile.clone());
@@ -4348,10 +4392,7 @@ fn build_bash_from_state(state: &SharedState) -> RustBash {
     // Enable Python/Monty. Passing `python: true` from JS is the explicit
     // opt-in that must also flip the in-process Python env gate.
     if state.python {
-        let limits = profile
-            .python_limits()
-            .clone()
-            .vfs_imports(state.python_imports);
+        let limits = derive_python_limits(state, &profile);
         builder = if state.external_functions.is_empty() {
             builder.python_with_limits(limits)
         } else {
@@ -4364,11 +4405,12 @@ fn build_bash_from_state(state: &SharedState) -> RustBash {
         builder = builder.env("BASHKIT_ALLOW_INPROCESS_PYTHON", "1");
     }
     if state.typescript {
+        let limits = derive_typescript_limits(state, &profile);
         builder = if state.typescript_external_functions.is_empty() {
-            builder.typescript()
+            builder.typescript_with_limits(limits)
         } else {
             builder.typescript_with_external_handler(
-                profile.typescript_limits().clone(),
+                limits,
                 state.typescript_external_functions.clone(),
                 runtime_functions::typescript_handler(),
             )

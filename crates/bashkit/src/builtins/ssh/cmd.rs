@@ -645,19 +645,11 @@ fn build_sftp_ls_cmd(path: &str) -> String {
 /// Build an ExecResult from SSH output.
 #[cfg(feature = "ssh")]
 fn build_result(output: super::SshOutput, _quiet: bool) -> ExecResult {
-    if output.exit_code == 0 {
-        let mut result = ExecResult::ok(output.stdout);
-        if !output.stderr.is_empty() {
-            result.stderr = output.stderr.into();
-        }
-        result
-    } else {
-        let mut result = ExecResult::err(output.stdout, output.exit_code);
-        if !output.stderr.is_empty() {
-            result.stderr = output.stderr.into();
-        }
-        result
-    }
+    // A failed command keeps its streams apart: stdout is still its output.
+    let mut result = ExecResult::ok(output.stdout);
+    result.stderr = output.stderr.into();
+    result.exit_code = output.exit_code;
+    result
 }
 
 #[cfg(test)]
