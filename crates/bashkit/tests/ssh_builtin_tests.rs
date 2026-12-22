@@ -358,8 +358,12 @@ mod russh_transport {
 
     const QUIET: Duration = Duration::from_millis(900);
 
-    /// Runs the "command" named by the exec request.
-    struct Server;
+    /// Runs the "command" named by the exec request; the user name picks how a
+    /// login shell behaves.
+    #[derive(Default)]
+    struct Server {
+        user: String,
+    }
 
     async fn finish(handle: &Handle, channel: ChannelId, status: Option<u32>) {
         if let Some(status) = status {
@@ -372,7 +376,8 @@ mod russh_transport {
     impl Handler for Server {
         type Error = russh::Error;
 
-        async fn auth_none(&mut self, _user: &str) -> Result<Auth, russh::Error> {
+        async fn auth_none(&mut self, user: &str) -> Result<Auth, russh::Error> {
+            self.user = user.to_string();
             Ok(Auth::Accept)
         }
 
@@ -430,7 +435,12 @@ mod russh_transport {
             session: &mut Session,
         ) -> Result<(), russh::Error> {
             session.channel_success(channel)?;
-            session.data(channel, b"welcome\n".to_vec())?;
+            match self.user.as_str() {
+                "closing" => session.close(channel)?,
+                "vanishing" => return Err(russh::Error::Disconnect),
+                "mute" => {}
+                _ => session.data(channel, b"welcome\n".to_vec())?,
+            }
             Ok(())
         }
     }
@@ -447,7 +457,8 @@ mod russh_transport {
             while let Ok((stream, _)) = listener.accept().await {
                 let config = config.clone();
                 tokio::spawn(async move {
-                    if let Ok(session) = russh::server::run_stream(config, stream, Server).await {
+                    let server = Server::default();
+                    if let Ok(session) = russh::server::run_stream(config, stream, server).await {
                         let _ = session.await;
                     }
                 });
@@ -456,8 +467,8 @@ mod russh_transport {
         port
     }
 
-    async fn ssh(port: u16, command: &str, config: SshConfig) -> ExecResult {
-        let mut bash = Bash::builder()
+    fn shell(port: u16, config: SshConfig) -> Bash {
+        Bash::builder()
             .limits(ExecutionLimits::new().timeout(Duration::from_secs(20)))
             .ssh(
                 config
@@ -465,7 +476,11 @@ mod russh_transport {
                     .allow_port(port)
                     .strict_host_key_checking(false),
             )
-            .build();
+            .build()
+    }
+
+    async fn ssh(port: u16, command: &str, config: SshConfig) -> ExecResult {
+        let mut bash = shell(port, config);
         bash.exec(&format!("ssh -p {port} u@127.0.0.1 {command}"))
             .await
             .unwrap()
@@ -511,6 +526,22 @@ mod russh_transport {
         let out = ssh(port, "", config).await;
         assert_eq!(out.stdout, "welcome\n", "{}", out.stderr);
         assert_eq!(out.exit_code, 0);
+    }
+
+    /// A TUI service may close a shell it cannot serve without a word; that is
+    /// not an error, but a lost connection or endless silence is.
+    #[tokio::test]
+    async fn a_silent_shell_succeeds_only_when_the_server_closes_it() {
+        let port = serve().await;
+        for (user, exit_code) in [("closing", 0), ("vanishing", 255), ("mute", 255)] {
+            let config = SshConfig::new().timeout(Duration::from_millis(500));
+            let mut bash = shell(port, config);
+            let out = bash
+                .exec(&format!("ssh -p {port} {user}@127.0.0.1"))
+                .await
+                .unwrap();
+            assert_eq!(out.exit_code, exit_code, "{user}: {}", out.stderr);
+        }
     }
 
     #[tokio::test]
