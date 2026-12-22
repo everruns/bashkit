@@ -15,14 +15,17 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
 
 use super::client::{McpClient, McpError, PROTOCOL_VERSION};
-use crate::network::{HttpClient, Method};
+use crate::network::{HttpClient, MAX_TIMEOUT_SECS, Method};
 
 const SESSION_HEADER: &str = "mcp-session-id";
+/// How long `notifications/cancelled` may delay reporting a timed-out request.
+const CANCEL_TIMEOUT: Duration = Duration::from_secs(1);
 
 pub(crate) struct HttpMcpClient {
     url: String,
@@ -72,14 +75,25 @@ impl HttpMcpClient {
 
     // THREAT[TM-MCP-005] THREAT[TM-MCP-008]: every request goes through this
     // Bash's HttpClient: allowlist, credential injection, hooks. No own socket.
-    async fn post(&self, message: &Value) -> Result<crate::network::Response, McpError> {
+    async fn post(
+        &self,
+        message: &Value,
+        timeout: Option<Duration>,
+    ) -> Result<crate::network::Response, McpError> {
         let http = self
             .http
             .as_ref()
             .ok_or_else(|| McpError::Transport("network access not configured".into()))?;
         let body = serde_json::to_vec(message).map_err(|e| McpError::Transport(e.to_string()))?;
         let response = http
-            .request_with_headers(Method::Post, &self.url, Some(&body), &self.headers())
+            .request_within(
+                Method::Post,
+                &self.url,
+                Some(&body),
+                &self.headers(),
+                timeout,
+                None,
+            )
             .await
             .map_err(|e| McpError::Transport(e.to_string()))?;
         if !(200..300).contains(&response.status) {
@@ -94,6 +108,54 @@ impl HttpMcpClient {
             )));
         }
         Ok(response)
+    }
+
+    /// One JSON-RPC exchange. `timeout: None` uses the `HttpClient` default.
+    async fn exchange(
+        &self,
+        id: u64,
+        method: &str,
+        params: Value,
+        timeout: Option<Duration>,
+    ) -> Result<Value, McpError> {
+        let response = self
+            .post(
+                &json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}),
+                timeout,
+            )
+            .await?;
+        if method == "initialize"
+            && let Some(session) = header(&response, SESSION_HEADER)
+        {
+            *self.session.lock().unwrap_or_else(|p| p.into_inner()) = Some(session.to_string());
+        }
+        // Server requests and notifications on the stream are ignored: the
+        // client advertises no capabilities a server could ask it to use.
+        let reply = messages(&response)?
+            .into_iter()
+            .find(|message| {
+                message.get("id") == Some(&json!(id)) && message.get("method").is_none()
+            })
+            .ok_or_else(|| McpError::Transport(format!("no reply to {method}")))?;
+        if let Some(error) = reply.get("error") {
+            return Err(McpError::Rpc {
+                code: error["code"].as_i64().unwrap_or(0),
+                message: error["message"].as_str().unwrap_or_default().to_string(),
+                data: error.get("data").cloned(),
+            });
+        }
+        let result = reply
+            .get("result")
+            .cloned()
+            .ok_or_else(|| McpError::Transport(format!("no result in reply to {method}")))?;
+        if method == "initialize" {
+            let version = result["protocolVersion"]
+                .as_str()
+                .unwrap_or(PROTOCOL_VERSION)
+                .to_string();
+            *self.protocol.lock().unwrap_or_else(|p| p.into_inner()) = Some(version);
+        }
+        Ok(result)
     }
 }
 
@@ -141,47 +203,44 @@ fn messages(response: &crate::network::Response) -> Result<Vec<Value>, McpError>
 impl McpClient for HttpMcpClient {
     async fn request(&self, method: &str, params: Value) -> Result<Value, McpError> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let response = self
-            .post(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))
-            .await?;
-        if method == "initialize"
-            && let Some(session) = header(&response, SESSION_HEADER)
-        {
-            *self.session.lock().unwrap_or_else(|p| p.into_inner()) = Some(session.to_string());
+        self.exchange(id, method, params, None).await
+    }
+
+    async fn request_with_timeout(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, McpError> {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let timeout = timeout.min(Duration::from_secs(MAX_TIMEOUT_SECS));
+        // The HTTP client's own timeout must not fire first: it reports a
+        // transport error, and its default is shorter than a long tool call.
+        let exchange = self.exchange(id, method, params, Some(timeout + CANCEL_TIMEOUT));
+        if let Ok(result) = crate::time_compat::timeout(timeout, exchange).await {
+            return result;
         }
-        // Server requests and notifications on the stream are ignored: the
-        // client advertises no capabilities a server could ask it to use.
-        let reply = messages(&response)?
-            .into_iter()
-            .find(|message| {
-                message.get("id") == Some(&json!(id)) && message.get("method").is_none()
-            })
-            .ok_or_else(|| McpError::Transport(format!("no reply to {method}")))?;
-        if let Some(error) = reply.get("error") {
-            return Err(McpError::Rpc {
-                code: error["code"].as_i64().unwrap_or(0),
-                message: error["message"].as_str().unwrap_or_default().to_string(),
-                data: error.get("data").cloned(),
-            });
-        }
-        let result = reply
-            .get("result")
-            .cloned()
-            .ok_or_else(|| McpError::Transport(format!("no result in reply to {method}")))?;
-        if method == "initialize" {
-            let version = result["protocolVersion"]
-                .as_str()
-                .unwrap_or(PROTOCOL_VERSION)
-                .to_string();
-            *self.protocol.lock().unwrap_or_else(|p| p.into_inner()) = Some(version);
-        }
-        Ok(result)
+        // Closing the connection does not cancel an MCP request, so say so:
+        // a slow tool would otherwise finish after the script saw an error.
+        // Best effort; the request has failed either way.
+        let _ = crate::time_compat::timeout(
+            CANCEL_TIMEOUT,
+            self.notify(
+                "notifications/cancelled",
+                json!({"requestId": id, "reason": "request timed out"}),
+            ),
+        )
+        .await;
+        Err(McpError::Timeout)
     }
 
     async fn notify(&self, method: &str, params: Value) -> Result<(), McpError> {
-        self.post(&json!({"jsonrpc": "2.0", "method": method, "params": params}))
-            .await
-            .map(|_| ())
+        self.post(
+            &json!({"jsonrpc": "2.0", "method": method, "params": params}),
+            None,
+        )
+        .await
+        .map(|_| ())
     }
 }
 

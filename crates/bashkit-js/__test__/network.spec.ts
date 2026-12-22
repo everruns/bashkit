@@ -1,4 +1,6 @@
 import test from "ava";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { Bash, BashTool } from "../wrapper.js";
 
 // ----------------------------------------------------------------------------
@@ -201,4 +203,30 @@ test("placeholder with empty env name throws", (t) => {
       }),
     { message: /'env' must be a non-empty environment variable name/ },
   );
+});
+
+test("network.timeoutMs bounds one request", async (t) => {
+  // Accepts the request and never answers.
+  const server = createServer(() => {});
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+  t.teardown(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const bash = new Bash({
+    network: { allow: [url], blockPrivateIps: false, timeoutMs: 200 },
+  });
+  const start = Date.now();
+  const result = await bash.execute(`curl -s ${url}/slow`);
+  t.is(result.exitCode, 28, result.stderr);
+  t.true(Date.now() - start < 10_000);
+});
+
+test("network.timeoutMs is validated", (t) => {
+  for (const timeoutMs of [0, 600_001]) {
+    t.throws(() => new Bash({ network: { allow: [], timeoutMs } }), {
+      message: /timeoutMs/,
+    });
+  }
 });

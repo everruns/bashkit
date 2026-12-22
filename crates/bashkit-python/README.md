@@ -269,6 +269,9 @@ trusted = Bash(network={"allow_all": True})
 
 # Disable the SSRF guard if you legitimately need to reach a private IP.
 local = Bash(network={"allow": ["http://127.0.0.1:8080"], "block_private_ips": False})
+
+# Let one request take 2 minutes (default 30 s, at most 10 min).
+slow = Bash(network={"allow": ["https://api.example.com"], "timeout_seconds": 120}, timeout_seconds=300)
 ```
 
 `network=` is also accepted by `BashTool(...)` and persists across `reset()`
@@ -760,7 +763,7 @@ also tee combined output to a VFS file:
 - `restore_snapshot_keyed(data: bytes, key: bytes)`
 - `from_snapshot(data: bytes, **kwargs) -> Bash`
 - `from_snapshot_keyed(data: bytes, key: bytes, **kwargs) -> Bash`
-- constructor kwarg: `network={"allow": [...], "block_private_ips": True}` or `network={"allow_all": True}`, optionally with `credentials=[...]` and `credential_placeholders=[...]`
+- constructor kwarg: `network={"allow": [...], "block_private_ips": True, "timeout_seconds": 30}` or `network={"allow_all": True}`, optionally with `credentials=[...]` and `credential_placeholders=[...]`
 - `mount(vfs_path: str, fs: FileSystem)`
 - `unmount(vfs_path: str)`
 - Direct VFS helpers: `read_file`, `write_file`, `append_file`, `mkdir`, `remove`, `exists`, `stat`, `read_dir`, `ls`, `glob`, `copy`, `rename`, `symlink`, `chmod`, `read_link`

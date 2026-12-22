@@ -145,18 +145,12 @@ impl Mcpfs {
                 return write_result(&output.bytes, pretty, output.status, &mut out.stdout);
             }
         };
-        // THREAT[TM-MCP-004]: min(mcpfs 5 s request timeout, exec deadline).
+        // THREAT[TM-MCP-004]: min(mount's tool timeout, exec deadline).
+        let limit = fs.limits().tool_timeout;
         let timeout = ctx
             .remaining_deadline()
-            .map_or(discovery::REQUEST_TIMEOUT, |left| {
-                left.min(discovery::REQUEST_TIMEOUT)
-            });
-        let result = tokio::time::timeout(
-            timeout,
-            discovery::call(&backend.session, &tool.name, arguments),
-        )
-        .await
-        .unwrap_or_else(|_| Err(anyhow::anyhow!("request timed out")));
+            .map_or(limit, |left| left.min(limit));
+        let result = discovery::call(&backend.session, &tool.name, arguments, timeout).await;
         // A failed tool call may also have changed remote state.
         backend.clear_cache();
         let mut output = result.unwrap_or_else(|error| error_output(&error.to_string()));

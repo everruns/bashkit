@@ -17,6 +17,7 @@ use std::collections::{HashMap, VecDeque};
 use std::io::{Error as IoError, ErrorKind};
 use std::path::{Component, Path};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use async_trait::async_trait;
 
@@ -49,6 +50,7 @@ pub(crate) struct Mounted {
     pub(crate) tree: Tree,
     pub(crate) backends: Vec<Backend>,
     mounted: SystemTime,
+    resource_timeout: Duration,
     /// Sizes observed by reads, by inode.
     observed: Mutex<HashMap<u64, u64>>,
 }
@@ -97,6 +99,10 @@ impl McpFs {
         })
         .await
         .cloned()
+    }
+
+    pub(crate) fn limits(&self) -> &McpLimits {
+        &self.limits
     }
 
     /// Name of server `index` (`""` on a single-server mount).
@@ -164,6 +170,7 @@ impl McpFs {
             tree,
             backends,
             mounted: SystemTime::now(),
+            resource_timeout: self.limits.resource_timeout,
             observed: Mutex::default(),
         })
     }
@@ -236,13 +243,10 @@ impl Mounted {
                 let data = match cached {
                     Some(data) => data,
                     None => {
-                        let data = tokio::time::timeout(
-                            discovery::REQUEST_TIMEOUT,
-                            discovery::read(&backend.session, resource),
-                        )
-                        .await
-                        .unwrap_or_else(|_| Err(anyhow::anyhow!("request timed out")))
-                        .map_err(|e| IoError::other(format!("mcpfs: {e:#}")))?;
+                        let data =
+                            discovery::read(&backend.session, resource, self.resource_timeout)
+                                .await
+                                .map_err(|e| IoError::other(format!("mcpfs: {e:#}")))?;
                         backend
                             .cache
                             .lock()

@@ -95,6 +95,8 @@ pub use allowlist::{NetworkAllowlist, UrlMatch, is_private_ip};
 #[cfg(feature = "bot-auth")]
 pub use bot_auth::{BotAuthConfig, BotAuthError, BotAuthPublicKey, derive_bot_auth_public_key};
 
+#[cfg(all(feature = "http_client", feature = "mcpfs"))]
+pub(crate) use client::MAX_TIMEOUT_SECS;
 #[cfg(feature = "http_client")]
 pub use client::{HttpClient, HttpLimits, Method, Response};
 

@@ -106,3 +106,13 @@ def test_url_server_without_network_reaches_the_allowlist_only():
 def test_validation(mcp, message):
     with pytest.raises((ValueError, TypeError), match=message.replace("(", r"\(").replace(")", r"\)")):
         Bash(mcp=mcp)
+
+
+@pytest.mark.parametrize("key", ["tool_timeout_seconds", "resource_timeout_seconds"])
+def test_timeouts(key):
+    path = {"path": "/mcp", "single": True, "servers": [{"name": "demo", "request": Server()}]}
+    bash = Bash(mcp=[{**path, key: 90}])
+    assert bash.execute_sync("/mcp/tools/do_stuff --foo 7").stdout == '{"foo":7}\n'
+    for bad in (0, -1, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match=key):
+            Bash(mcp=[{**path, key: bad}])

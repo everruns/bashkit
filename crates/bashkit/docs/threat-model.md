@@ -776,7 +776,7 @@ Python `pathlib.Path` and `open()` operations are bridged to Bashkit's virtual f
 | Host-call loop outruns the time limit (TM-PY-036) | `while True:` around a cheap file write; Monty's clock pauses on host calls and the VM never yields the thread | Wall-clock deadline and an executor yield at every host call | MITIGATED |
 | Shared-graph walk outlives time limit (TM-PY-037) | `x = [x, x]` repeated, then `repr` or `==` inside Python | Forked tracker counts every amortized check on one tick, so recursive walks still check time | MITIGATED |
 | Huge `json.dumps` indent (TM-PY-038) | `json.dumps(x, indent=10**12)` or a huge separator inside Python | Indent size and every separator/indent write are checked against the memory limit (`MemoryError`) | MITIGATED |
-| CPU-bound Python run holds a shared worker thread (TM-PY-039) | `while True: pass` with no host calls; the run yields only at host calls | Per-run cap (profile 30 s, Hardened 10 s; Python bindings: `timeout_seconds`) plus the execution deadline. Hosts that raise `timeout_seconds` accept a longer hold. TypeScript uses separate native admission (TM-TS-028) | ACCEPTED |
+| CPU-bound Python run holds a shared worker thread (TM-PY-039) | `while True: pass` with no host calls; the run yields only at host calls | Per-run cap (profile 30 s, Hardened 10 s; Python `timeout_seconds`, Node `timeoutMs`, C `timeout_ms`, CLI `--timeout`) plus the execution deadline. Hosts that raise `timeout_seconds` accept a longer hold. TypeScript uses separate native admission (TM-TS-028) | ACCEPTED |
 | VFS module imports (TM-PY-040) | `import x` runs a `.py` file planted in a searched VFS directory; import loops amplify host reads; a VFS `json.py` shadows a bundled module | Off by default (`PythonLimits::vfs_imports`); VFS-only bounded reads; bundled modules always win; per-run caps on modules, module size and searches; import-time code under the normal VM limits; no cross-run or cross-tenant module cache | MITIGATED |
 
 **Architecture:**
@@ -928,7 +928,7 @@ never the host `~/.ssh/`.
 | Credential leakage (TM-SSH-002) | Read host `~/.ssh/` keys | Keys from VFS only | MITIGATED |
 | Session exhaustion (TM-SSH-003) | Open many concurrent sessions | Max concurrent sessions limit | MITIGATED |
 | OOM via large response (TM-SSH-004) | Server sends huge output | Streaming size limit | MITIGATED |
-| Connection hang (TM-SSH-005) | Server never responds | Configurable timeout | MITIGATED |
+| Connection hang (TM-SSH-005) | Server never responds, or a remote command hangs | Connection timeout, `exec` deadline and optional idle timeout; a lost connection exits 255 | MITIGATED |
 | MITM via unverified host key (TM-SSH-006) | Attacker intercepts connection | Strict host key checking (default: on); CA-signed host certificates are always rejected in strict mode — configure the host's public key directly | MITIGATED |
 | Non-standard port access (TM-SSH-007) | Connect to services on unexpected ports | Port allowlist | MITIGATED |
 | Remote command injection (TM-SSH-008) | Inject via remote path in SCP | Shell-escape remote paths | MITIGATED |

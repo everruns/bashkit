@@ -109,8 +109,12 @@ host, which passes the token as a credential or supplies an authenticated
 Per mount `McpLimits`, lower than mcpfs because tenants share a process:
 50,000 nodes (mcpfs 262,144), 8 MiB catalog bytes (64 MiB), 256 entries /
 4 MiB resource cache per server (16 MiB). Unchanged from mcpfs: 8 MiB tool
-arguments, 64 KiB help, 5 s request timeout (also capped by the `exec`
-deadline), 120 s discovery timeout (also cut by the `exec` timeout). Threats
+arguments, 64 KiB help, 120 s discovery timeout (also cut by the `exec` timeout). Tool calls and
+resource reads default to mcpfs's 5 s but are set per mount (`tool_timeout`,
+`resource_timeout`; #3188), since real tools run longer. They override the
+`HttpClient` default (at most 600 s) and stay capped by the `exec` deadline. On
+timeout the HTTP client sends `notifications/cancelled`, as rmcp does for
+mcpfs; host clients can through `McpClient::request_with_timeout`. Threats
 TM-MCP-001 to TM-MCP-010 in [Threat Model](../security/threat-model.md);
 behavior differences in [Limitations](../operations/limitations.md) L-MCP-001.
 
@@ -147,10 +151,13 @@ CI: "Run mcpfs tests" step and both examples in the Examples step.
 - `BashTool::builder().mcp_mount`: prompt line from configuration only (no
   discovery); clones share one catalog via `McpMount::share_catalog`.
 - CLI (`mcpfs` feature): `--mcp [NAME=]URL`, `--mcp-mount PATH`,
-  `--mcp-bearer-env [NAME=]VAR`; URLs join the allowlist, tokens become
+  `--mcp-bearer-env [NAME=]VAR`, `--mcp-tool-timeout SECONDS`,
+  `--mcp-resource-timeout SECONDS`; URLs join the allowlist, tokens become
   credentials.
 - Python `mcp=[...]` and Node `mcp: [...]`, same dict shape
-  (`path`, `single`, `servers[{name, url|request, bearer|headers, resources}]`).
+  (`path`, `single`, `servers[{name, url|request, bearer|headers, resources}]`),
+  plus `tool_timeout_seconds`/`resource_timeout_seconds` or
+  `toolTimeoutMs`/`resourceTimeoutMs`.
   Python `request` is a sync callable; Node `request` runs on the event loop
   through a threadsafe function, so `executeSync()` refuses it (same rule as
   `FileSystem.lazy()`). `url` servers auto-join the allowlist only when

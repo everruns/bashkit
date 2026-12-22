@@ -88,13 +88,13 @@ pub(crate) const SED_MAX_GROUP_NESTING_DEPTH: usize = 128;
 /// THREAT[TM-DOS]: sed scripts are untrusted text and `:a;ba` never terminates.
 pub(crate) const SED_MAX_CYCLE_STEPS: usize = 1_000;
 
-/// sleep: max sleep duration.
+/// sleep: max sleep duration when `exec` has no deadline to end it.
 pub(crate) const SLEEP_MAX_SECONDS: f64 = 60.0;
 
 /// template: max template-expansion recursion depth.
 pub(crate) const TEMPLATE_MAX_DEPTH: usize = 100;
 
-/// timeout: max timeout duration in seconds (5 minutes).
+/// timeout: max duration in seconds (5 minutes) when `exec` has no deadline.
 pub(crate) const TIMEOUT_MAX_SECONDS: u64 = 300;
 
 /// yes: max lines and total output bytes per invocation.

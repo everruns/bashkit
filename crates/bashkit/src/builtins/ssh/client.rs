@@ -50,6 +50,7 @@ impl SshClient {
     pub fn new(config: SshConfig) -> Self {
         let default_handler = RusshHandler::new(
             config.timeout,
+            config.idle_timeout,
             config.max_response_bytes,
             config.strict_host_key_checking,
             config.trusted_host_keys.clone(),

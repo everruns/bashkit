@@ -113,7 +113,8 @@ Override with:
 | `--max-commands N` | Max commands per run |
 | `--max-loop-iterations N` | Max iterations in a single loop |
 | `--max-total-loop-iterations N` | Max iterations across all loops |
-| `--timeout SECONDS` | Wall-clock execution timeout |
+| `--timeout SECONDS` | Wall-clock execution timeout; also the limit of each embedded Python and SQLite run (default 30) |
+| `--http-timeout SECONDS` | Longest single HTTP request, 1 to 600 (default 30, hardened 10); `curl --max-time` overrides it |
 
 ## Host filesystem mounts (`realfs` feature)
 
@@ -149,6 +150,8 @@ bashkit --mcp-mount /mcp --mcp crm=https://crm.example/mcp --mcp-bearer-env crm=
 the network allowlist; one server mounts at the root, several under their
 names. `--mcp-mount PATH` is required (no default). `--mcp-bearer-env
 [NAME=]VAR` injects the token from the host environment; scripts never see it.
+`--mcp-tool-timeout` and `--mcp-resource-timeout` (seconds, default 5) allow
+slower servers; raise `--timeout` with them.
 See the [mcpfs guide](../crates/bashkit/docs/mcpfs.md).
 
 ## Interactive shell

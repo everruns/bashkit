@@ -29,7 +29,7 @@ hello
 ### end
 
 ### timeout_minutes_suffix
-# Timeout with 'm' suffix (capped to 5 minutes)
+# Timeout with 'm' suffix
 timeout 1m echo hello
 ### expect
 hello

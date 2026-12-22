@@ -7,9 +7,10 @@
 //! Rust port of that fixture.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use bashkit::mcpfs::testing::FixtureClient;
-use bashkit::{Bash, McpMount, McpServer};
+use bashkit::{Bash, McpLimits, McpMount, McpServer};
 
 const CORPUS: &str = include_str!("../mcpfs_parity/corpus.sh");
 
@@ -324,6 +325,90 @@ mod http {
 
     const URL: &str = "https://mcp.example.com/mcp";
 
+    /// Answers `tools/call` after `delay`; records every request.
+    struct SlowHttp {
+        fixture: FixtureClient,
+        delay: Duration,
+        seen: Mutex<Vec<serde_json::Value>>,
+    }
+
+    #[async_trait::async_trait]
+    impl HttpTransport for SlowHttp {
+        async fn execute(
+            &self,
+            request: HttpTransportRequest,
+        ) -> Result<HttpResponse, HttpTransportError> {
+            let body: serde_json::Value =
+                serde_json::from_slice(request.body.as_deref().unwrap_or_default()).unwrap();
+            self.seen.lock().unwrap().push(body.clone());
+            let reply = |status, reply: Vec<u8>| HttpResponse {
+                status,
+                headers: vec![("content-type".into(), "application/json".into())],
+                body: reply,
+            };
+            let Some(id) = body.get("id") else {
+                return Ok(reply(202, vec![]));
+            };
+            let method = body["method"].as_str().unwrap();
+            if method == "tools/call" {
+                tokio::time::sleep(self.delay).await;
+            }
+            let message = match self.fixture.request(method, body["params"].clone()).await {
+                Ok(result) => serde_json::json!({"jsonrpc": "2.0", "id": id, "result": result}),
+                Err(_) => serde_json::json!({
+                    "jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": "no"}
+                }),
+            };
+            Ok(reply(200, serde_json::to_vec(&message).unwrap()))
+        }
+    }
+
+    fn slow_http(delay: Duration, tool_timeout: Duration) -> (Bash, Arc<SlowHttp>) {
+        let http = Arc::new(SlowHttp {
+            fixture: FixtureClient::new(""),
+            delay,
+            seen: Mutex::default(),
+        });
+        let bash = Bash::builder()
+            .network(allowlist("https://mcp.example.com"))
+            .http_limits(bashkit::HttpLimits::default().timeout(Duration::from_millis(400)))
+            .http_transport(http.clone())
+            .mcp_mount(
+                "/mcp",
+                McpMount::single(McpServer::http("docs", URL)).limits(McpLimits {
+                    tool_timeout,
+                    ..Default::default()
+                }),
+            )
+            .build();
+        (bash, http)
+    }
+
+    /// Issue 3188: the HTTP client's default must not cut a longer tool call.
+    #[tokio::test]
+    async fn the_tool_timeout_replaces_the_http_default() {
+        let (mut bash, _) = slow_http(Duration::from_millis(900), Duration::from_secs(10));
+        let out = bash.exec("/mcp/tools/do_stuff --foo 5").await.unwrap();
+        assert_eq!(out.stdout, "{\"foo\":5}\n", "{}", out.stderr);
+    }
+
+    #[tokio::test]
+    async fn a_timed_out_call_is_cancelled_on_the_server() {
+        let (mut bash, http) = slow_http(Duration::from_secs(20), Duration::from_millis(200));
+        let out = bash.exec("/mcp/tools/do_stuff --foo 5").await.unwrap();
+        assert_eq!(out.exit_code, 1);
+        assert_eq!(
+            out.stdout,
+            "{\"error\":{\"message\":\"request timed out\"}}\n"
+        );
+        let seen = http.seen.lock().unwrap().clone();
+        let call = seen.iter().find(|m| m["method"] == "tools/call").unwrap();
+        let cancelled = seen.last().unwrap();
+        assert_eq!(cancelled["method"], "notifications/cancelled");
+        assert_eq!(cancelled["params"]["requestId"], call["id"]);
+        assert!(cancelled.get("id").is_none());
+    }
+
     /// Allowlist for the in-process fixture transport.
     ///
     /// Decision: the SSRF private-IP precheck resolves the host with real DNS
@@ -475,6 +560,48 @@ async fn a_stuck_tool_call_times_out() {
     assert!(started.elapsed() < std::time::Duration::from_secs(8));
     assert_eq!(out.exit_code, 1);
     assert!(out.stdout.contains("timed out"), "{}", out.stdout);
+}
+
+/// Issue 3188: both limits are per mount and independent.
+#[tokio::test]
+async fn request_timeouts_are_configurable() {
+    let limits = |tool_ms, resource_ms| McpLimits {
+        tool_timeout: Duration::from_millis(tool_ms),
+        resource_timeout: Duration::from_millis(resource_ms),
+        ..Default::default()
+    };
+    let run = async |stall_on, limits, script: &str| {
+        let mount = McpMount::single(McpServer::client("slow", stall(stall_on))).limits(limits);
+        let mut bash = Bash::builder().mcp_mount("/mnt/mcp", mount).build();
+        let started = std::time::Instant::now();
+        let out = bash.exec(script).await.unwrap();
+        assert_eq!(out.exit_code, 1, "{stall_on}: {}", out.stdout);
+        let text = format!("{}{}", out.stdout, out.stderr);
+        assert!(text.contains("request timed out"), "{stall_on}: {text}");
+        started.elapsed()
+    };
+    let took = run(
+        "tools/call",
+        limits(200, 9_000),
+        "/mnt/mcp/tools/do_stuff --foo 1",
+    )
+    .await;
+    assert!(took < Duration::from_secs(4), "{took:?}");
+    let took = run(
+        "resources/read",
+        limits(9_000, 200),
+        "cat /mnt/mcp/resources/foo/a/b/c",
+    )
+    .await;
+    assert!(took < Duration::from_secs(4), "{took:?}");
+    // Longer than the 5 s default.
+    let took = run(
+        "tools/call",
+        limits(5_500, 200),
+        "/mnt/mcp/tools/do_stuff --foo 1",
+    )
+    .await;
+    assert!(took >= Duration::from_millis(5_500), "{took:?}");
 }
 
 #[tokio::test]

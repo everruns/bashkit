@@ -295,7 +295,8 @@ export interface BashOptions extends RuntimeFunctionOptions {
    */
   maxMemory?: number;
   /**
-   * Execution timeout in milliseconds.
+   * Execution timeout in milliseconds. Also the limit of each embedded
+   * Python, TypeScript and SQLite run.
    *
    * When set, commands that exceed this duration are aborted with
    * exit code 124 (matching the bash `timeout` convention).
@@ -478,6 +479,13 @@ export interface McpMountConfig {
   servers: McpServerConfig[];
   /** Mount one server at the root instead of under its name. */
   single?: boolean;
+  /**
+   * Longest one tool call may take, in milliseconds (default 5000). `timeoutMs`
+   * still ends the whole execution.
+   */
+  toolTimeoutMs?: number;
+  /** Longest one resource read may take, in milliseconds (default 5000). */
+  resourceTimeoutMs?: number;
 }
 
 export interface SnapshotOptions {
@@ -691,7 +699,8 @@ function toNativeOptions(
   };
 }
 
-const MCP_MOUNT_KEYS = ["path", "servers", "single"];
+const MCP_TIMEOUT_KEYS = ["toolTimeoutMs", "resourceTimeoutMs"] as const;
+const MCP_MOUNT_KEYS = ["path", "servers", "single", ...MCP_TIMEOUT_KEYS];
 const MCP_SERVER_KEYS = [
   "name",
   "url",
@@ -710,6 +719,17 @@ function validateMcp(mcp: McpMountConfig[] | undefined): void {
       if (!MCP_MOUNT_KEYS.includes(key)) {
         throw new Error(
           `${label}: unknown key '${key}' (supported: ${MCP_MOUNT_KEYS.join(", ")})`,
+        );
+      }
+    }
+    for (const key of MCP_TIMEOUT_KEYS) {
+      const ms = m[key];
+      if (
+        ms !== undefined &&
+        !(Number.isInteger(ms) && ms > 0 && ms <= 0xffffffff)
+      ) {
+        throw new Error(
+          `${label}['${key}'] must be a positive integer (milliseconds)`,
         );
       }
     }
@@ -810,6 +830,8 @@ function registerMcpMounts(
     const callbacks = m.servers.map((s) => s.request);
     const config = JSON.stringify({
       single: m.single ?? false,
+      tool_timeout_ms: m.toolTimeoutMs,
+      resource_timeout_ms: m.resourceTimeoutMs,
       servers: m.servers.map((s) => ({
         name: s.name,
         url: s.url,

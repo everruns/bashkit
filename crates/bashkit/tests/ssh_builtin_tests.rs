@@ -345,3 +345,220 @@ mod ssh_builtin_tests {
         assert_ne!(r.exit_code, 0);
     }
 }
+
+/// The default russh transport against an in-process SSH server.
+#[cfg(feature = "ssh")]
+mod russh_transport {
+    use bashkit::{Bash, ExecResult, ExecutionLimits, SshConfig};
+    use russh::keys::{PrivateKey, ssh_key::private::Ed25519Keypair};
+    use russh::server::{Auth, ChannelOpenHandle, Handle, Handler, Msg, Session};
+    use russh::{Channel, ChannelId, Sig};
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    const QUIET: Duration = Duration::from_millis(900);
+
+    /// Runs the "command" named by the exec request; the user name picks how a
+    /// login shell behaves.
+    #[derive(Default)]
+    struct Server {
+        user: String,
+    }
+
+    async fn finish(handle: &Handle, channel: ChannelId, status: Option<u32>) {
+        if let Some(status) = status {
+            let _ = handle.exit_status_request(channel, status).await;
+        }
+        let _ = handle.eof(channel).await;
+        let _ = handle.close(channel).await;
+    }
+
+    impl Handler for Server {
+        type Error = russh::Error;
+
+        async fn auth_none(&mut self, user: &str) -> Result<Auth, russh::Error> {
+            self.user = user.to_string();
+            Ok(Auth::Accept)
+        }
+
+        async fn channel_open_session(
+            &mut self,
+            _channel: Channel<Msg>,
+            reply: ChannelOpenHandle,
+            _session: &mut Session,
+        ) -> Result<(), russh::Error> {
+            reply.accept().await;
+            Ok(())
+        }
+
+        async fn exec_request(
+            &mut self,
+            channel: ChannelId,
+            data: &[u8],
+            session: &mut Session,
+        ) -> Result<(), russh::Error> {
+            session.channel_success(channel)?;
+            let handle = session.handle();
+            let command = String::from_utf8_lossy(data).into_owned();
+            tokio::spawn(async move {
+                match command.as_str() {
+                    "quiet" => {
+                        tokio::time::sleep(QUIET).await;
+                        let _ = handle.data(channel, b"deployed\n".to_vec()).await;
+                        finish(&handle, channel, Some(3)).await;
+                    }
+                    "drop" => {
+                        let _ = handle.data(channel, b"partial\n".to_vec()).await;
+                        finish(&handle, channel, None).await;
+                    }
+                    "killed" => {
+                        let _ = handle
+                            .exit_signal_request(
+                                channel,
+                                Sig::KILL,
+                                false,
+                                String::new(),
+                                String::new(),
+                            )
+                            .await;
+                        finish(&handle, channel, None).await;
+                    }
+                    _ => finish(&handle, channel, Some(0)).await,
+                }
+            });
+            Ok(())
+        }
+
+        async fn shell_request(
+            &mut self,
+            channel: ChannelId,
+            session: &mut Session,
+        ) -> Result<(), russh::Error> {
+            session.channel_success(channel)?;
+            match self.user.as_str() {
+                "closing" => session.close(channel)?,
+                "vanishing" => return Err(russh::Error::Disconnect),
+                "mute" => {}
+                _ => session.data(channel, b"welcome\n".to_vec())?,
+            }
+            Ok(())
+        }
+    }
+
+    async fn serve() -> u16 {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let key = PrivateKey::from(Ed25519Keypair::from_seed(&[7; 32]));
+        let config = Arc::new(russh::server::Config {
+            keys: vec![key],
+            ..Default::default()
+        });
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let config = config.clone();
+                tokio::spawn(async move {
+                    let server = Server::default();
+                    if let Ok(session) = russh::server::run_stream(config, stream, server).await {
+                        let _ = session.await;
+                    }
+                });
+            }
+        });
+        port
+    }
+
+    fn shell(port: u16, config: SshConfig) -> Bash {
+        Bash::builder()
+            .limits(ExecutionLimits::new().timeout(Duration::from_secs(20)))
+            .ssh(
+                config
+                    .allow("127.0.0.1")
+                    .allow_port(port)
+                    .strict_host_key_checking(false),
+            )
+            .build()
+    }
+
+    async fn ssh(port: u16, command: &str, config: SshConfig) -> ExecResult {
+        let mut bash = shell(port, config);
+        bash.exec(&format!("ssh -p {port} u@127.0.0.1 {command}"))
+            .await
+            .unwrap()
+    }
+
+    /// The connection timeout used to drop a command that stayed quiet for
+    /// that long and report exit 0 with no output.
+    #[tokio::test]
+    async fn a_quiet_command_outlives_the_connection_timeout() {
+        let port = serve().await;
+        let config = SshConfig::new().timeout(QUIET / 2);
+        let out = ssh(port, "quiet", config).await;
+        assert_eq!(out.stdout, "deployed\n", "{}", out.stderr);
+        assert_eq!(out.exit_code, 3);
+    }
+
+    #[tokio::test]
+    async fn the_idle_timeout_is_an_error() {
+        let port = serve().await;
+        let config = SshConfig::new().idle_timeout(QUIET / 4);
+        let out = ssh(port, "quiet", config).await;
+        assert_eq!(out.exit_code, 255);
+        assert!(out.stderr.contains("no output"), "{}", out.stderr);
+    }
+
+    #[tokio::test]
+    async fn a_missing_exit_status_is_an_error_and_keeps_output() {
+        let port = serve().await;
+        let out = ssh(port, "drop", SshConfig::new()).await;
+        assert_eq!((out.exit_code, &*out.stdout), (255, "partial\n"));
+        assert!(out.stderr.contains("exit status"), "{}", out.stderr);
+
+        let out = ssh(port, "killed", SshConfig::new()).await;
+        assert_eq!(out.exit_code, 255);
+        assert!(out.stderr.contains("signal"), "{}", out.stderr);
+    }
+
+    /// `ssh host` prints the greeting of a shell that then waits for input.
+    #[tokio::test]
+    async fn a_greeting_shell_ends_after_the_connection_timeout() {
+        let port = serve().await;
+        let config = SshConfig::new().timeout(Duration::from_millis(500));
+        let out = ssh(port, "", config).await;
+        assert_eq!(out.stdout, "welcome\n", "{}", out.stderr);
+        assert_eq!(out.exit_code, 0);
+    }
+
+    /// A TUI service may hang up without a word on a client that has no real
+    /// terminal; that is not an error, but endless silence is.
+    #[tokio::test]
+    async fn a_silent_shell_succeeds_only_when_the_server_hangs_up() {
+        let port = serve().await;
+        for (user, exit_code) in [("closing", 0), ("vanishing", 0), ("mute", 255)] {
+            let config = SshConfig::new().timeout(Duration::from_millis(500));
+            let mut bash = shell(port, config);
+            let out = bash
+                .exec(&format!("ssh -p {port} {user}@127.0.0.1"))
+                .await
+                .unwrap();
+            assert_eq!(out.exit_code, exit_code, "{user}: {}", out.stderr);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_silent_server_hits_the_connection_timeout() {
+        // Accepts TCP, never speaks SSH.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let started = Instant::now();
+        let config = SshConfig::new().timeout(Duration::from_millis(200));
+        let out = ssh(port, "true", config).await;
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert_ne!(out.exit_code, 0);
+        assert!(
+            out.stderr.contains("connection timed out"),
+            "{}",
+            out.stderr
+        );
+        drop(listener);
+    }
+}

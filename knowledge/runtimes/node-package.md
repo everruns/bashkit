@@ -92,6 +92,10 @@ aborts on `bash.cancel()`, on caller-`signal` abort, and on the instance
 execution timeout. Helpers: `throwIfCancelled()`, `onCancel()`, and a
 signal-combining `ctx.fetch()`.
 
+`timeoutMs` also sets the embedded Python, TypeScript and SQLite run limit, as
+in the [Python Package](python-package.md#embedded-tool-runtimes); the C API's
+`limits.timeout_ms` and the CLI's `--timeout` do the same.
+
 The timeout is enforced twice over the same duration — the native deadline
 and a JS `setTimeout` mirror that aborts the signal — so either side can
 observe it first, and both orders must end the same way. Whichever wins,

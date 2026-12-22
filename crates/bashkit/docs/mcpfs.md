@@ -243,7 +243,36 @@ Defaults are lower than mcpfs because many tenants can share one process:
 | Resource cache per server | 256 entries, 4 MiB | 256 entries, 16 MiB |
 | Cache TTL | 30 s or the server's `ttlMs` | same |
 | Tool arguments | 8 MiB | same |
-| Request timeout | 5 s, capped by the `exec` deadline | 5 s |
+| Tool call timeout | 5 s (`tool_timeout`), capped by the `exec` deadline | 5 s, fixed |
+| Resource read timeout | 5 s (`resource_timeout`), capped by the `exec` deadline | 5 s, fixed |
+
+Raise the timeouts per mount for servers with slow tools, and give `exec`
+enough time too (`ExecutionLimits::timeout`, 30 s by default):
+
+```rust,no_run
+# use std::{sync::Arc, time::Duration};
+# use bashkit::{McpLimits, McpMount, McpServer, mcpfs::testing::FixtureClient};
+# let client = Arc::new(FixtureClient::new(""));
+let mount = McpMount::single(McpServer::client("reports", client)).limits(McpLimits {
+    tool_timeout: Duration::from_secs(120),
+    ..Default::default()
+});
+```
+
+| | Tool calls | Resource reads |
+|---|---|---|
+| Rust `McpLimits` | `tool_timeout` | `resource_timeout` |
+| Python mount key | `tool_timeout_seconds` | `resource_timeout_seconds` |
+| Node mount key | `toolTimeoutMs` | `resourceTimeoutMs` |
+| CLI | `--mcp-tool-timeout SECONDS` | `--mcp-resource-timeout SECONDS` |
+
+They replace the HTTP client's own default for Streamable HTTP servers, up to
+10 minutes. When a request to such a server times out, Bashkit sends
+`notifications/cancelled`, so the server can stop work nobody waits for; if the
+`exec` deadline ends the script first, nothing is sent. A Rust `McpClient` can
+do the same by overriding `request_with_timeout`. Python and Node `request`
+callbacks are not told: a Node callback keeps running after the timeout, and a
+Python one blocks until it returns, so the timeout cannot interrupt it.
 
 A tripped limit fails the access with an error that names it; the instance
 stays usable. HTTP response sizes are also capped by
