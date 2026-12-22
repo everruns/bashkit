@@ -2,22 +2,24 @@
 //!
 //! `tac`'s argument surface is generated from uutils via
 //! `bashkit-coreutils-port` — see `generated/tac_args.rs`. `rev` keeps a
-//! handwritten parser because uutils does not ship a `rev` (BSD-only).
+//! handwritten parser because uutils does not ship a `rev` (BSD-only). Both
+//! work on bytes, so non-UTF-8 input is kept (see `byte_text`).
 
 use super::clap_cache::cached_command;
 use async_trait::async_trait;
 use std::ffi::OsString;
 
+use super::byte_text::{find, units};
 use super::{Builtin, Context, OperandErrors, read_operand};
 use crate::error::Result;
 use crate::interpreter::ExecResult;
 
-/// Read input from files or stdin, returning the raw text. Used by `rev`.
+/// Read input from files or stdin, returning the raw bytes. Used by `rev`.
 /// A file that cannot be read is reported in `errors` and skipped.
 async fn read_input(
     ctx: &Context<'_>,
     errors: &mut OperandErrors,
-) -> std::result::Result<String, Box<ExecResult>> {
+) -> std::result::Result<Vec<u8>, Box<ExecResult>> {
     let mut files: Vec<&str> = Vec::new();
     for arg in ctx.args {
         if !arg.starts_with('-') {
@@ -28,20 +30,20 @@ async fn read_input(
         }
     }
 
-    let mut raw = String::new();
+    let mut raw = Vec::new();
     if files.is_empty() {
-        if let Some(stdin) = ctx.stdin {
-            raw.push_str(stdin);
+        if let Some(stdin) = ctx.stdin_bytes() {
+            raw.extend_from_slice(stdin);
         }
     } else {
         for file in &files {
             if *file == "-" {
-                if let Some(stdin) = ctx.stdin {
-                    raw.push_str(stdin);
+                if let Some(stdin) = ctx.stdin_bytes() {
+                    raw.extend_from_slice(stdin);
                 }
             } else {
                 match read_operand(&*ctx.fs, ctx.cwd, file, "rev").await {
-                    Ok(text) => raw.push_str(&text.to_string()),
+                    Ok(text) => raw.extend_from_slice(text.as_bytes()),
                     // util-linux rev's wording.
                     Err(mut failed) => {
                         let text = failed.stderr.to_string();
@@ -90,7 +92,7 @@ impl Builtin for Tac {
         };
         let sep = if regex {
             let translated = super::sed::translate_posix_regex(&separator, false);
-            match super::search_common::build_regex(&translated) {
+            match super::search_common::build_bytes_regex(&translated) {
                 Ok(re) => TacSep::Regex(re),
                 Err(_) => {
                     return Ok(ExecResult::err(
@@ -112,7 +114,7 @@ impl Builtin for Tac {
         }
 
         // GNU tac reverses each file on its own, then outputs them in order.
-        let mut out = String::new();
+        let mut out: Vec<u8> = Vec::new();
         let mut errors = OperandErrors::default();
         for file in &files {
             match read_tac_file(&ctx, file).await {
@@ -120,23 +122,28 @@ impl Builtin for Tac {
                 Err(failed) => errors.add(*failed),
             }
         }
-        Ok(errors.finish(ExecResult::ok(out)))
+        Ok(errors.finish(ExecResult::ok_bytes(out)))
     }
 }
 
 enum TacSep {
     Literal(String),
-    Regex(regex::Regex),
+    Regex(regex::bytes::Regex),
 }
 
 impl TacSep {
     /// Byte ranges of every non-empty separator match, left to right.
-    fn matches(&self, raw: &str) -> Vec<(usize, usize)> {
+    fn matches(&self, raw: &[u8]) -> Vec<(usize, usize)> {
         match self {
-            TacSep::Literal(s) => raw
-                .match_indices(s.as_str())
-                .map(|(i, m)| (i, i + m.len()))
-                .collect(),
+            TacSep::Literal(s) => {
+                let mut found = Vec::new();
+                let mut pos = 0;
+                while let Some(i) = find(&raw[pos..], s.as_bytes()) {
+                    found.push((pos + i, pos + i + s.len()));
+                    pos += i + s.len();
+                }
+                found
+            }
             TacSep::Regex(re) => re
                 .find_iter(raw)
                 .filter(|m| !m.is_empty())
@@ -149,13 +156,13 @@ impl TacSep {
 async fn read_tac_file(
     ctx: &Context<'_>,
     file: &str,
-) -> std::result::Result<String, Box<ExecResult>> {
+) -> std::result::Result<Vec<u8>, Box<ExecResult>> {
     if file == "-" {
-        return Ok(ctx.stdin.map(ToString::to_string).unwrap_or_default());
+        return Ok(ctx.stdin_bytes().unwrap_or_default().to_vec());
     }
     read_operand(&*ctx.fs, ctx.cwd, file, "tac")
         .await
-        .map(|text| text.to_string())
+        .map(|text| text.as_bytes().to_vec())
         .map_err(|mut e| {
             // GNU tac's wording.
             let text = e.stderr.to_string();
@@ -173,7 +180,7 @@ async fn read_tac_file(
 /// Split `raw` into records that end with (or, with `before`, start with) a
 /// separator, and append them in reverse order. An unterminated last record
 /// is kept as-is, so it joins the previous record without a separator.
-fn reverse_records(raw: &str, sep: &TacSep, before: bool, out: &mut String) {
+fn reverse_records(raw: &[u8], sep: &TacSep, before: bool, out: &mut Vec<u8>) {
     let mut cuts = vec![0];
     for (start, end) in sep.matches(raw) {
         cuts.push(if before { start } else { end });
@@ -181,7 +188,7 @@ fn reverse_records(raw: &str, sep: &TacSep, before: bool, out: &mut String) {
     cuts.push(raw.len());
     cuts.dedup();
     for w in cuts.windows(2).rev() {
-        out.push_str(&raw[w[0]..w[1]]);
+        out.extend_from_slice(&raw[w[0]..w[1]]);
     }
 }
 
@@ -208,27 +215,20 @@ impl Builtin for Rev {
             return Ok(errors.finish(ExecResult::ok(String::new())));
         }
 
-        let has_trailing_newline = raw.ends_with('\n');
-        let trimmed = if has_trailing_newline {
-            &raw[..raw.len() - 1]
-        } else {
-            &raw
-        };
-
-        let mut output = String::new();
-        for (i, line) in trimmed.split('\n').enumerate() {
-            if i > 0 {
-                output.push('\n');
-            }
-            let reversed: String = line.chars().rev().collect();
-            output.push_str(&reversed);
-        }
         // A last line without a newline stays without one (util-linux).
-        if has_trailing_newline {
-            output.push('\n');
+        let body = raw.strip_suffix(b"\n").unwrap_or(&raw);
+        let mut output = Vec::with_capacity(raw.len());
+        for (i, line) in body.split(|&b| b == b'\n').enumerate() {
+            if i > 0 {
+                output.push(b'\n');
+            }
+            for unit in units(line).collect::<Vec<_>>().into_iter().rev() {
+                output.extend_from_slice(unit);
+            }
         }
+        output.extend_from_slice(&raw[body.len()..]);
 
-        Ok(errors.finish(ExecResult::ok(output)))
+        Ok(errors.finish(ExecResult::ok_bytes(output)))
     }
 }
 #[cfg(test)]
@@ -281,9 +281,9 @@ mod tests {
     }
 
     fn tac(raw: &str, sep: TacSep, before: bool) -> String {
-        let mut out = String::new();
-        reverse_records(raw, &sep, before, &mut out);
-        out
+        let mut out = Vec::new();
+        reverse_records(raw.as_bytes(), &sep, before, &mut out);
+        String::from_utf8(out).unwrap()
     }
 
     #[test]
@@ -303,7 +303,7 @@ mod tests {
 
     #[test]
     fn test_tac_records_regex() {
-        let re = regex::Regex::new("[0-9]").unwrap();
+        let re = regex::bytes::Regex::new("[0-9]").unwrap();
         assert_eq!(tac("a1b22c", TacSep::Regex(re), false), "c2b2a1");
     }
 }

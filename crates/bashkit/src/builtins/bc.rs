@@ -1,17 +1,26 @@
 //! bc builtin - arbitrary-precision calculator
 //!
 //! Supports scale, basic arithmetic (+, -, *, /, %, ^), comparisons,
-//! and -l math library functions (s, c, a, l, e).
+//! `sqrt`, `length`, `scale` and the -l math library functions (s, c, a, l, e).
+//!
+//! Decision (#3190): numbers are exact decimals that carry their own scale,
+//! as in GNU bc, and never floats. `scale` bounds only the operations POSIX
+//! names, and digits past a result's scale are cut off, not rounded.
+//! `bigdecimal` is linked for `printf` anyway; only its `BigInt` is used,
+//! because its own division and scale rules differ from bc's.
 
 use async_trait::async_trait;
+use bigdecimal::num_bigint::{BigInt, Sign};
+use std::cmp::Ordering;
 
+use super::limits::{
+    BC_MAX_DIGITS, BC_MAX_NESTING, BC_MAX_OUTPUT_BYTES, BC_MAX_SCALE, BC_MAX_VARIABLE_BYTES,
+    cap_exceeded,
+};
 use super::{Builtin, Context};
 use crate::error::Result;
 use crate::interpreter::ExecResult;
-
-// Security cap: Rust's formatter panics above its precision limit, and lower
-// huge values still let tiny untrusted bc programs allocate excessive output.
-const MAX_SCALE: u32 = 1024;
+use crate::limits::ExecutionBudget;
 
 /// The bc builtin - arbitrary-precision calculator.
 ///
@@ -21,7 +30,8 @@ const MAX_SCALE: u32 = 1024;
 ///   - scale=N for decimal precision
 ///   - +, -, *, /, %, ^ operators
 ///   - Comparison: ==, !=, <, >, <=, >=
-///   - -l flag: math library (s, c, a, l, e, sqrt)
+///   - sqrt(x), length(x), scale(x)
+///   - -l flag: math library (s, c, a, l, e)
 ///   - Multiple expressions separated by newlines or semicolons
 pub struct Bc;
 
@@ -56,7 +66,16 @@ impl Builtin for Bc {
         };
 
         let default_scale = if math_lib { 20 } else { 0 };
-        let mut state = BcState::new(default_scale);
+        let budget = ctx
+            .execution_budget()
+            .map(|budget| {
+                budget
+                    .try_with(Clone::clone)
+                    .map_err(|_| crate::Error::Cancelled)
+            })
+            .transpose()?;
+        let mut state = BcState::new(default_scale, budget);
+        let line_length = output_line_length(ctx.env.get("BC_LINE_LENGTH"));
         let mut output = String::new();
 
         // Split input into statements by newlines and semicolons
@@ -74,11 +93,21 @@ impl Builtin for Bc {
 
                 match state.execute_statement(stmt) {
                     Ok(Some(val)) => {
-                        output.push_str(&val);
-                        output.push('\n');
+                        push_wrapped(&mut output, &val, line_length);
+                        // THREAT[TM-DOS-162]: one short name can print a
+                        // huge number again and again.
+                        if output.len() > BC_MAX_OUTPUT_BYTES {
+                            return Ok(cap_exceeded(
+                                "bc",
+                                output,
+                                "output byte",
+                                BC_MAX_OUTPUT_BYTES,
+                            ));
+                        }
                     }
                     Ok(None) => {} // assignment, no output
-                    Err(e) => {
+                    Err(BcError::Limit(e)) => return Err(e),
+                    Err(BcError::Message(e)) => {
                         return Ok(ExecResult::err(format!("(standard_in) 1: {}\n", e), 1));
                     }
                 }
@@ -93,80 +122,507 @@ impl Builtin for Bc {
     }
 }
 
-struct BcState {
-    scale: u32,
-    variables: std::collections::HashMap<String, f64>,
+/// Why a statement failed: a bc diagnostic, or the request budget ran out.
+enum BcError {
+    Message(String),
+    Limit(crate::Error),
 }
 
-impl BcState {
-    fn new(default_scale: u32) -> Self {
+impl From<String> for BcError {
+    fn from(message: String) -> Self {
+        Self::Message(message)
+    }
+}
+
+impl From<&str> for BcError {
+    fn from(message: &str) -> Self {
+        Self::Message(message.to_string())
+    }
+}
+
+type BcResult<T> = std::result::Result<T, BcError>;
+
+/// GNU bc's output width: 70, or `BC_LINE_LENGTH`, where 0 means no wrapping
+/// and other values below 3 are ignored.
+fn output_line_length(value: Option<&String>) -> usize {
+    match value.and_then(|v| v.trim().parse::<usize>().ok()) {
+        Some(0) => 0,
+        Some(n) if n >= 3 => n,
+        _ => 70,
+    }
+}
+
+/// Append one result line, split with `\` as GNU bc does for long numbers.
+fn push_wrapped(output: &mut String, value: &str, line_length: usize) {
+    let mut rest = value;
+    if line_length > 0 {
+        // GNU leaves room for the `\` and one more column.
+        let width = line_length - 2;
+        while rest.len() > width {
+            // Results are ASCII, so any index is a character boundary.
+            let (line, tail) = rest.split_at(width);
+            output.push_str(line);
+            output.push_str("\\\n");
+            rest = tail;
+        }
+    }
+    output.push_str(rest);
+    output.push('\n');
+}
+
+fn pow10(exp: usize) -> BigInt {
+    // Callers bound `exp` by BC_MAX_DIGITS plus small guards.
+    BigInt::from(10).pow(u32::try_from(exp).unwrap_or(u32::MAX))
+}
+
+/// Upper estimate of the decimal digits of `n`.
+fn digits(n: &BigInt) -> usize {
+    usize::try_from(n.bits() * 30_103 / 100_000)
+        .unwrap_or(usize::MAX)
+        .saturating_add(1)
+}
+
+/// log10 of `|n|`, or 0 for 0.
+fn log10(n: &BigInt) -> f64 {
+    let shift = n.bits().saturating_sub(u64::from(f64::MANTISSA_DIGITS));
+    let top = u64::try_from(n.magnitude() >> shift).unwrap_or(u64::MAX);
+    (top.max(1) as f64).log10() + shift as f64 * std::f64::consts::LOG10_2
+}
+
+/// An exact decimal: `int / 10^scale`.
+#[derive(Debug, Clone)]
+struct Num {
+    int: BigInt,
+    scale: usize,
+}
+
+impl Num {
+    fn integer(n: impl Into<BigInt>) -> Self {
         Self {
-            scale: default_scale,
-            variables: std::collections::HashMap::new(),
+            int: n.into(),
+            scale: 0,
         }
     }
 
-    fn execute_statement(&mut self, stmt: &str) -> std::result::Result<Option<String>, String> {
-        // Check for scale assignment
-        if let Some(val_str) = stmt.strip_prefix("scale=") {
-            let val_str = val_str.trim();
-            let val: u32 = val_str
-                .parse()
-                .map_err(|_| format!("parse error: {}", val_str))?;
-            if val > MAX_SCALE {
-                return Err(format!("scale too large: maximum is {}", MAX_SCALE));
-            }
-            self.scale = val;
-            return Ok(None);
-        }
+    fn bool(b: bool) -> Self {
+        Self::integer(u8::from(b))
+    }
 
-        // Check for variable assignment (simple: var=expr)
+    fn parse(text: &str) -> BcResult<Self> {
+        let bad = || BcError::from(format!("parse error: {text}"));
+        let (int, frac) = text.split_once('.').unwrap_or((text, ""));
+        if int.len() + frac.len() > BC_MAX_DIGITS {
+            return Err(too_large());
+        }
+        let all = format!("{int}{frac}");
+        if all.is_empty() || !all.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(bad());
+        }
+        Ok(Self {
+            int: all.parse().map_err(|_| bad())?,
+            scale: frac.len(),
+        })
+    }
+
+    fn is_zero(&self) -> bool {
+        self.int.sign() == Sign::NoSign
+    }
+
+    /// The same value at `scale` digits, cut off toward zero.
+    fn at_scale(&self, scale: usize) -> BigInt {
+        match scale.cmp(&self.scale) {
+            Ordering::Equal => self.int.clone(),
+            Ordering::Greater => &self.int * pow10(scale - self.scale),
+            Ordering::Less => &self.int / pow10(self.scale - scale),
+        }
+    }
+
+    fn truncated(&self, scale: usize) -> Self {
+        Self {
+            int: self.at_scale(scale),
+            scale,
+        }
+    }
+
+    fn compare(&self, other: &Self) -> Ordering {
+        let scale = self.scale.max(other.scale);
+        self.at_scale(scale).cmp(&other.at_scale(scale))
+    }
+
+    /// GNU `length()`: significant digits, or the scale of a pure fraction.
+    fn length(&self) -> usize {
+        self.int.magnitude().to_string().len().max(self.scale)
+    }
+
+    /// bc prints no zero before the point, and plain `0` for any zero.
+    fn format(&self) -> String {
+        if self.is_zero() {
+            return "0".to_string();
+        }
+        let mut text = self.int.magnitude().to_string();
+        if self.scale > 0 {
+            if text.len() < self.scale {
+                text.insert_str(0, &"0".repeat(self.scale - text.len()));
+            }
+            text.insert(text.len() - self.scale, '.');
+        }
+        if self.int.sign() == Sign::Minus {
+            text.insert(0, '-');
+        }
+        text
+    }
+}
+
+fn too_large() -> BcError {
+    format!("number too large: maximum is {BC_MAX_DIGITS} digits").into()
+}
+
+struct BcState {
+    scale: usize,
+    variables: std::collections::HashMap<String, Num>,
+    variable_bytes: usize,
+    budget: Option<ExecutionBudget>,
+}
+
+impl BcState {
+    fn new(default_scale: usize, budget: Option<ExecutionBudget>) -> Self {
+        Self {
+            scale: default_scale,
+            variables: std::collections::HashMap::new(),
+            variable_bytes: 0,
+            budget,
+        }
+    }
+
+    /// Admit an operation on numbers of `a` and `b` digits.
+    // THREAT[TM-DOS-162]: big-number work grows with the product of the
+    // operand sizes, so it is charged that way before it runs.
+    fn charge(&self, a: usize, b: usize) -> BcResult<()> {
+        if a > BC_MAX_DIGITS || b > BC_MAX_DIGITS {
+            return Err(too_large());
+        }
+        if let Some(budget) = &self.budget {
+            budget
+                .consume_work(1 + (a as u64 * b as u64) / 4_000)
+                .map_err(|e| BcError::Limit(e.into()))?;
+        }
+        Ok(())
+    }
+
+    fn execute_statement(&mut self, stmt: &str) -> BcResult<Option<String>> {
+        // Check for assignment (simple: var=expr)
         if let Some(eq_pos) = stmt.find('=') {
             let lhs = stmt[..eq_pos].trim();
             // Make sure it's not == or != or <= or >=
-            let after = stmt.get(eq_pos + 1..eq_pos + 2).unwrap_or("");
-            let before = if eq_pos > 0 {
-                stmt.get(eq_pos - 1..eq_pos).unwrap_or("")
-            } else {
-                ""
-            };
-            if after != "="
-                && before != "!"
-                && before != "<"
-                && before != ">"
-                && is_valid_identifier(lhs)
-            {
-                let rhs = stmt[eq_pos + 1..].trim();
-                let val = self.evaluate_expr(rhs)?;
-                self.variables.insert(lhs.to_string(), val);
+            let is_comparison = stmt[eq_pos + 1..].starts_with('=');
+            if !is_comparison && is_valid_identifier(lhs) {
+                let val = self.evaluate_expr(stmt[eq_pos + 1..].trim())?;
+                self.assign(lhs, val)?;
                 return Ok(None);
             }
         }
 
         // Expression - evaluate and return result
         let val = self.evaluate_expr(stmt)?;
-        Ok(Some(self.format_number(val)))
+        let size = digits(&val.int);
+        self.charge(size, size)?;
+        Ok(Some(val.format()))
     }
 
-    fn format_number(&self, val: f64) -> String {
-        if self.scale == 0 {
-            // Integer mode - truncate toward zero like bc does
-            let truncated = val.trunc() as i64;
-            format!("{}", truncated)
-        } else {
-            // Fixed decimal places
-            let formatted = format!("{:.prec$}", val, prec = self.scale as usize);
-            // Remove trailing zeros but keep at least scale digits? No, bc keeps them.
-            formatted
+    fn assign(&mut self, name: &str, val: Num) -> BcResult<()> {
+        if name == "scale" {
+            let val = val.at_scale(0);
+            if val.sign() == Sign::Minus {
+                return Err("negative scale".into());
+            }
+            self.scale = usize::try_from(&val)
+                .ok()
+                .filter(|v| *v <= BC_MAX_SCALE)
+                .ok_or_else(|| {
+                    BcError::from(format!("scale too large: maximum is {BC_MAX_SCALE}"))
+                })?;
+            return Ok(());
         }
+        // THREAT[TM-DOS-162]: each short `aN=x` may copy a huge number.
+        let size = |name: &str, n: &Num| name.len() + 64 + n.int.bits() as usize / 8;
+        let old = self.variables.get(name).map_or(0, |n| size(name, n));
+        let total = self.variable_bytes - old + size(name, &val);
+        if total > BC_MAX_VARIABLE_BYTES {
+            return Err("variables use too much memory".into());
+        }
+        self.variable_bytes = total;
+        self.variables.insert(name.to_string(), val);
+        Ok(())
     }
 
-    fn evaluate_expr(&self, expr: &str) -> std::result::Result<f64, String> {
+    fn evaluate_expr(&self, expr: &str) -> BcResult<Num> {
         let tokens = tokenize(expr)?;
         let mut parser = ExprParser::new(&tokens, self);
         let val = parser.parse_comparison()?;
+        if parser.pos < tokens.len() {
+            return Err("parse error".into());
+        }
         Ok(val)
     }
+
+    // ----- arithmetic: each result's scale follows POSIX bc -----
+
+    /// Charge an operation that aligns both operands to a common scale.
+    fn charge_aligned(&self, a: &Num, b: &Num) -> BcResult<()> {
+        let scale = a.scale.max(b.scale);
+        self.charge(
+            digits(&a.int) + scale - a.scale,
+            digits(&b.int) + scale - b.scale,
+        )
+    }
+
+    fn compare(&self, a: &Num, b: &Num) -> BcResult<Ordering> {
+        self.charge_aligned(a, b)?;
+        Ok(a.compare(b))
+    }
+
+    fn add(&self, a: &Num, b: &Num) -> BcResult<Num> {
+        self.charge_aligned(a, b)?;
+        let scale = a.scale.max(b.scale);
+        Ok(Num {
+            int: a.at_scale(scale) + b.at_scale(scale),
+            scale,
+        })
+    }
+
+    fn mul(&self, a: &Num, b: &Num) -> BcResult<Num> {
+        self.charge(digits(&a.int), digits(&b.int))?;
+        let full = Num {
+            int: &a.int * &b.int,
+            scale: a.scale + b.scale,
+        };
+        self.charge(digits(&full.int), 1)?;
+        Ok(full.truncated(full.scale.min(self.scale.max(a.scale).max(b.scale))))
+    }
+
+    fn div(&self, a: &Num, b: &Num) -> BcResult<Num> {
+        self.div_at(a, b, self.scale)
+    }
+
+    fn div_at(&self, a: &Num, b: &Num, scale: usize) -> BcResult<Num> {
+        if b.is_zero() {
+            return Err("divide by zero".into());
+        }
+        let up = scale + b.scale;
+        self.charge(digits(&a.int) + up, digits(&b.int) + a.scale)?;
+        let int = if up >= a.scale {
+            &a.int * pow10(up - a.scale) / &b.int
+        } else {
+            &a.int / (&b.int * pow10(a.scale - up))
+        };
+        Ok(Num { int, scale })
+    }
+
+    /// `a - (a/b)*b` with the quotient at the current scale.
+    fn rem(&self, a: &Num, b: &Num) -> BcResult<Num> {
+        let quotient = self.div(a, b)?;
+        self.charge(digits(&quotient.int), digits(&b.int))?;
+        let product = Num {
+            int: -(quotient.int * &b.int),
+            scale: quotient.scale + b.scale,
+        };
+        self.add(a, &product)
+    }
+
+    fn pow(&self, base: &Num, exp: &Num) -> BcResult<Num> {
+        // GNU bc ignores the fraction of an exponent (with a warning).
+        let exp = exp.at_scale(0);
+        if exp.sign() == Sign::NoSign {
+            return Ok(Num::integer(1));
+        }
+        let count = u32::try_from(exp.magnitude()).map_err(|_| too_large())?;
+        // THREAT[TM-DOS-162]: reject a huge power before computing it.
+        // `log10` is exact enough here, and a float-to-int cast saturates.
+        let result_digits = (log10(&base.int) * f64::from(count)) as usize + 1;
+        let result_digits = result_digits.max(base.scale.saturating_mul(count as usize));
+        self.charge(result_digits, result_digits)?;
+        let full = Num {
+            int: base.int.pow(count),
+            scale: base.scale * count as usize,
+        };
+        if exp.sign() == Sign::Minus {
+            return self.div(&Num::integer(1), &full);
+        }
+        Ok(full.truncated(full.scale.min(self.scale.max(base.scale))))
+    }
+
+    fn sqrt(&self, n: &Num) -> BcResult<Num> {
+        if n.int.sign() == Sign::Minus {
+            return Err("square root of negative number".into());
+        }
+        // GNU returns these two without a scale.
+        if n.is_zero() || n.compare(&Num::integer(1)) == Ordering::Equal {
+            return Ok(n.truncated(0));
+        }
+        let scale = self.scale.max(n.scale);
+        let size = digits(&n.int) + 2 * scale - n.scale;
+        self.charge(size, size)?;
+        Ok(Num {
+            int: n.at_scale(2 * scale).sqrt(),
+            scale,
+        })
+    }
+
+    // ----- math library -----
+    //
+    // Fixed-point series on integers scaled by `one` = 10^p, where p exceeds
+    // the result's scale by enough guard digits that truncation is exact.
+
+    /// Admit a series of about `p` steps on numbers of `p` digits.
+    fn charge_series(&self, p: usize) -> BcResult<()> {
+        self.charge(p, p)?;
+        if let Some(budget) = &self.budget {
+            let units = (p as u64).saturating_pow(3) / 4_000;
+            budget
+                .consume_work(units)
+                .map_err(|e| BcError::Limit(e.into()))?;
+        }
+        Ok(())
+    }
+
+    fn exp(&self, x: &Num) -> BcResult<Num> {
+        let whole = i64::try_from(x.at_scale(0)).map_err(|_| too_large())?;
+        // e^x has about x/2.3 integer digits.
+        let int_digits = whole.unsigned_abs() as usize / 2;
+        if int_digits > BC_MAX_DIGITS {
+            return if whole < 0 {
+                Ok(Num {
+                    int: BigInt::ZERO,
+                    scale: self.scale,
+                })
+            } else {
+                Err(too_large())
+            };
+        }
+        // Halve until below 1, then square back; each square doubles the error.
+        let halvings = (u64::BITS - whole.unsigned_abs().leading_zeros()) as usize + 4;
+        let p = self.scale + int_digits + halvings + GUARD;
+        self.charge_series(p)?;
+        for _ in 0..halvings {
+            self.charge(p, p)?;
+        }
+        let one = pow10(p);
+        let x_abs = Num {
+            int: x.int.magnitude().clone().into(),
+            scale: x.scale,
+        };
+        let r = x_abs.at_scale(p) >> halvings;
+        let mut sum = one.clone();
+        let mut term = one.clone();
+        let mut n = 1u32;
+        while term.sign() != Sign::NoSign {
+            term = term * &r / &one / n;
+            sum += &term;
+            n += 1;
+        }
+        for _ in 0..halvings {
+            sum = &sum * &sum / &one;
+        }
+        if x.int.sign() == Sign::Minus {
+            sum = &one * &one / sum;
+        }
+        Ok(Num { int: sum, scale: p }.truncated(self.scale))
+    }
+
+    fn ln(&self, x: &Num) -> BcResult<Num> {
+        if x.int.sign() != Sign::Plus {
+            return Err("log of non-positive number".into());
+        }
+        // Take square roots until x is near 1; each one doubles the result.
+        let p = self.scale + x.scale + GUARD * 2;
+        let size = digits(&x.int) + p;
+        self.charge(size, size)?;
+        self.charge_series(p)?;
+        let one = pow10(p);
+        let (low, high) = (&one * 3 / 4, &one * 5 / 4);
+        let mut y = x.at_scale(p);
+        let mut roots = 0usize;
+        while y < low || y > high {
+            self.charge(size, size)?;
+            y = (y * &one).sqrt();
+            roots += 1;
+        }
+        // ln y = 2 atanh((y-1)/(y+1))
+        let z = (&y - &one) * &one / (&y + &one);
+        let sum = odd_series(&z, &one, false) << (roots + 1);
+        Ok(Num { int: sum, scale: p }.truncated(self.scale))
+    }
+
+    fn sin_cos(&self, x: &Num, cos: bool) -> BcResult<Num> {
+        let p = self.scale + digits(&x.int) + GUARD;
+        self.charge_series(p)?;
+        let one = pow10(p);
+        let x = x.at_scale(p) % (pi(&one) * 2);
+        let square = &x * &x / &one;
+        let (mut term, mut n) = if cos { (one.clone(), 0u32) } else { (x, 1) };
+        let mut sum = term.clone();
+        while term.sign() != Sign::NoSign {
+            term = -(term * &square / &one / ((n + 1) * (n + 2)));
+            sum += &term;
+            n += 2;
+        }
+        Ok(Num { int: sum, scale: p }.truncated(self.scale))
+    }
+
+    fn atan(&self, x: &Num) -> BcResult<Num> {
+        let p = self.scale + GUARD;
+        let size = p + digits(&x.int);
+        self.charge(size, size)?;
+        self.charge_series(p)?;
+        let one = pow10(p);
+        let mut y = x.at_scale(p);
+        let inverted = *y.magnitude() > *one.magnitude();
+        if inverted {
+            y = &one * pow10(x.scale) / &x.int;
+        }
+        // atan y = 2 atan(y / (1 + sqrt(1 + y^2))), twice.
+        for _ in 0..2 {
+            let root = (&one * &one + &y * &y).sqrt();
+            y = &y * &one / (&one + root);
+        }
+        let mut sum = odd_series(&y, &one, true) * 4;
+        if inverted {
+            let half_pi: BigInt = pi(&one) / 2;
+            sum = if x.int.sign() == Sign::Minus {
+                -half_pi
+            } else {
+                half_pi
+            } - sum;
+        }
+        Ok(Num { int: sum, scale: p }.truncated(self.scale))
+    }
+}
+
+/// Extra digits carried by the math library beyond the asked scale.
+const GUARD: usize = 12;
+
+/// `x + x^3/3 + x^5/5 + ...`, with alternating signs if asked.
+fn odd_series(x: &BigInt, one: &BigInt, alternate: bool) -> BigInt {
+    let square = x * x / one;
+    let mut power = x.clone();
+    let mut sum = x.clone();
+    let mut n = 3u32;
+    while power.sign() != Sign::NoSign {
+        power = power * &square / one;
+        if alternate {
+            power = -power;
+        }
+        sum += &power / n;
+        n += 2;
+    }
+    sum
+}
+
+/// Machin's formula: pi = 16 atan(1/5) - 4 atan(1/239).
+fn pi(one: &BigInt) -> BigInt {
+    let inner = one * pow10(GUARD);
+    let atan_inv = |n: u32| odd_series(&(&inner / n), &inner, true);
+    (atan_inv(5) * 16 - atan_inv(239) * 4) / pow10(GUARD)
 }
 
 fn is_valid_identifier(s: &str) -> bool {
@@ -181,9 +637,9 @@ fn is_valid_identifier(s: &str) -> bool {
     chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 enum Token {
-    Number(f64),
+    Number(Num),
     Ident(String),
     Plus,
     Minus,
@@ -201,7 +657,7 @@ enum Token {
     Ge,
 }
 
-fn tokenize(expr: &str) -> std::result::Result<Vec<Token>, String> {
+fn tokenize(expr: &str) -> BcResult<Vec<Token>> {
     let mut tokens = Vec::new();
     let chars: Vec<char> = expr.chars().collect();
     let mut i = 0;
@@ -215,10 +671,7 @@ fn tokenize(expr: &str) -> std::result::Result<Vec<Token>, String> {
                     i += 1;
                 }
                 let num_str: String = chars[start..i].iter().collect();
-                let val: f64 = num_str
-                    .parse()
-                    .map_err(|_| format!("parse error: {}", num_str))?;
-                tokens.push(Token::Number(val));
+                tokens.push(Token::Number(Num::parse(&num_str)?));
             }
             'a'..='z' | 'A'..='Z' | '_' => {
                 let start = i;
@@ -284,7 +737,7 @@ fn tokenize(expr: &str) -> std::result::Result<Vec<Token>, String> {
                 tokens.push(Token::Gt);
                 i += 1;
             }
-            c => return Err(format!("illegal character: {}", c)),
+            c => return Err(format!("illegal character: {}", c).into()),
         }
     }
 
@@ -294,6 +747,7 @@ fn tokenize(expr: &str) -> std::result::Result<Vec<Token>, String> {
 struct ExprParser<'a> {
     tokens: &'a [Token],
     pos: usize,
+    depth: usize,
     state: &'a BcState,
 }
 
@@ -302,6 +756,7 @@ impl<'a> ExprParser<'a> {
         Self {
             tokens,
             pos: 0,
+            depth: 0,
             state,
         }
     }
@@ -316,137 +771,97 @@ impl<'a> ExprParser<'a> {
         tok
     }
 
-    fn parse_comparison(&mut self) -> std::result::Result<f64, String> {
+    /// Run `f` one nesting level deeper.
+    // THREAT[TM-DOS-162]: `((((...` and `----...` recurse on the native stack.
+    fn nested<T>(&mut self, f: impl FnOnce(&mut Self) -> BcResult<T>) -> BcResult<T> {
+        if self.depth >= BC_MAX_NESTING {
+            return Err("expression nested too deeply".into());
+        }
+        self.depth += 1;
+        let result = f(self);
+        self.depth -= 1;
+        result
+    }
+
+    fn parse_comparison(&mut self) -> BcResult<Num> {
         let mut left = self.parse_additive()?;
-
         while let Some(tok) = self.peek() {
-            match tok {
-                Token::Eq => {
-                    self.advance();
-                    let right = self.parse_additive()?;
-                    left = if (left - right).abs() < f64::EPSILON {
-                        1.0
-                    } else {
-                        0.0
-                    };
-                }
-                Token::Ne => {
-                    self.advance();
-                    let right = self.parse_additive()?;
-                    left = if (left - right).abs() >= f64::EPSILON {
-                        1.0
-                    } else {
-                        0.0
-                    };
-                }
-                Token::Lt => {
-                    self.advance();
-                    let right = self.parse_additive()?;
-                    left = if left < right { 1.0 } else { 0.0 };
-                }
-                Token::Gt => {
-                    self.advance();
-                    let right = self.parse_additive()?;
-                    left = if left > right { 1.0 } else { 0.0 };
-                }
-                Token::Le => {
-                    self.advance();
-                    let right = self.parse_additive()?;
-                    left = if left <= right { 1.0 } else { 0.0 };
-                }
-                Token::Ge => {
-                    self.advance();
-                    let right = self.parse_additive()?;
-                    left = if left >= right { 1.0 } else { 0.0 };
-                }
+            let test: fn(Ordering) -> bool = match tok {
+                Token::Eq => Ordering::is_eq,
+                Token::Ne => Ordering::is_ne,
+                Token::Lt => Ordering::is_lt,
+                Token::Gt => Ordering::is_gt,
+                Token::Le => Ordering::is_le,
+                Token::Ge => Ordering::is_ge,
                 _ => break,
-            }
+            };
+            self.advance();
+            let right = self.parse_additive()?;
+            left = Num::bool(test(self.state.compare(&left, &right)?));
         }
-
         Ok(left)
     }
 
-    fn parse_additive(&mut self) -> std::result::Result<f64, String> {
+    fn parse_additive(&mut self) -> BcResult<Num> {
         let mut left = self.parse_multiplicative()?;
-
         while let Some(tok) = self.peek() {
-            match tok {
-                Token::Plus => {
-                    self.advance();
-                    let right = self.parse_multiplicative()?;
-                    left += right;
-                }
-                Token::Minus => {
-                    self.advance();
-                    let right = self.parse_multiplicative()?;
-                    left -= right;
-                }
+            let negate = match tok {
+                Token::Plus => false,
+                Token::Minus => true,
                 _ => break,
+            };
+            self.advance();
+            let mut right = self.parse_multiplicative()?;
+            if negate {
+                right.int = -right.int;
             }
+            left = self.state.add(&left, &right)?;
         }
-
         Ok(left)
     }
 
-    fn parse_multiplicative(&mut self) -> std::result::Result<f64, String> {
+    fn parse_multiplicative(&mut self) -> BcResult<Num> {
         let mut left = self.parse_power()?;
-
         while let Some(tok) = self.peek() {
-            match tok {
-                Token::Star => {
-                    self.advance();
-                    let right = self.parse_power()?;
-                    left *= right;
-                }
-                Token::Slash => {
-                    self.advance();
-                    let right = self.parse_power()?;
-                    if right == 0.0 {
-                        return Err("divide by zero".to_string());
-                    }
-                    left /= right;
-                }
-                Token::Percent => {
-                    self.advance();
-                    let right = self.parse_power()?;
-                    if right == 0.0 {
-                        return Err("divide by zero".to_string());
-                    }
-                    left %= right;
-                }
+            let op = match tok {
+                Token::Star => BcState::mul,
+                Token::Slash => BcState::div,
+                Token::Percent => BcState::rem,
                 _ => break,
-            }
+            };
+            self.advance();
+            let right = self.parse_power()?;
+            left = op(self.state, &left, &right)?;
         }
-
         Ok(left)
     }
 
-    fn parse_power(&mut self) -> std::result::Result<f64, String> {
+    fn parse_power(&mut self) -> BcResult<Num> {
         let base = self.parse_unary()?;
-
         if let Some(Token::Caret) = self.peek() {
             self.advance();
-            let exp = self.parse_power()?; // right-associative
-            Ok(base.powf(exp))
+            let exp = self.nested(Self::parse_power)?; // right-associative
+            self.state.pow(&base, &exp)
         } else {
             Ok(base)
         }
     }
 
-    fn parse_unary(&mut self) -> std::result::Result<f64, String> {
+    fn parse_unary(&mut self) -> BcResult<Num> {
         if let Some(Token::Minus) = self.peek() {
             self.advance();
-            let val = self.parse_unary()?;
-            return Ok(-val);
+            let mut val = self.nested(Self::parse_unary)?;
+            val.int = -val.int;
+            return Ok(val);
         }
         if let Some(Token::Plus) = self.peek() {
             self.advance();
-            return self.parse_unary();
+            return self.nested(Self::parse_unary);
         }
         self.parse_primary()
     }
 
-    fn parse_primary(&mut self) -> std::result::Result<f64, String> {
+    fn parse_primary(&mut self) -> BcResult<Num> {
         match self.peek().cloned() {
             Some(Token::Number(n)) => {
                 self.advance();
@@ -457,56 +872,55 @@ impl<'a> ExprParser<'a> {
                 // Check for function call
                 if let Some(Token::LParen) = self.peek() {
                     self.advance(); // consume (
-                    let arg = self.parse_comparison()?;
+                    let arg = self.nested(Self::parse_comparison)?;
                     match self.peek() {
                         Some(Token::RParen) => {
                             self.advance();
                         }
-                        _ => return Err("missing )".to_string()),
+                        _ => return Err("missing )".into()),
                     }
                     return self.call_function(&name, arg);
                 }
                 // Variable lookup
                 if name == "scale" {
-                    return Ok(self.state.scale as f64);
+                    return Ok(Num::integer(self.state.scale));
                 }
-                Ok(*self.state.variables.get(&name).unwrap_or(&0.0))
+                Ok(self
+                    .state
+                    .variables
+                    .get(&name)
+                    .cloned()
+                    .unwrap_or_else(|| Num::integer(0)))
             }
             Some(Token::LParen) => {
                 self.advance();
-                let val = self.parse_comparison()?;
+                let val = self.nested(Self::parse_comparison)?;
                 match self.peek() {
                     Some(Token::RParen) => {
                         self.advance();
                     }
-                    _ => return Err("missing )".to_string()),
+                    _ => return Err("missing )".into()),
                 }
                 Ok(val)
             }
-            _ => Err("parse error".to_string()),
+            _ => Err("parse error".into()),
         }
     }
 
-    fn call_function(&self, name: &str, arg: f64) -> std::result::Result<f64, String> {
+    fn call_function(&self, name: &str, arg: Num) -> BcResult<Num> {
         match name {
-            "s" => Ok(arg.sin()),  // sine
-            "c" => Ok(arg.cos()),  // cosine
-            "a" => Ok(arg.atan()), // arctangent
-            "l" => {
-                // natural log
-                if arg <= 0.0 {
-                    return Err("log of non-positive number".to_string());
-                }
-                Ok(arg.ln())
+            "s" => self.state.sin_cos(&arg, false),
+            "c" => self.state.sin_cos(&arg, true),
+            "a" => self.state.atan(&arg),
+            "l" => self.state.ln(&arg),
+            "e" => self.state.exp(&arg),
+            "sqrt" => self.state.sqrt(&arg),
+            "scale" => Ok(Num::integer(arg.scale)),
+            "length" => {
+                self.state.charge(digits(&arg.int), digits(&arg.int))?;
+                Ok(Num::integer(arg.length()))
             }
-            "e" => Ok(arg.exp()), // e^x
-            "sqrt" => {
-                if arg < 0.0 {
-                    return Err("square root of negative number".to_string());
-                }
-                Ok(arg.sqrt())
-            }
-            _ => Err(format!("undefined function: {}", name)),
+            _ => Err(format!("undefined function: {}", name).into()),
         }
     }
 }
@@ -592,13 +1006,13 @@ mod tests {
     #[tokio::test]
     async fn bc_scale_4() {
         let result = run_bc("scale=4; 1/3\n", &[]).await;
-        assert_eq!(result.stdout, "0.3333\n");
+        assert_eq!(result.stdout, ".3333\n");
     }
 
     #[tokio::test]
     async fn bc_financial_calc() {
         let result = run_bc("scale=2; 100.50 * 1.0825\n", &[]).await;
-        assert_eq!(result.stdout, "108.79\n");
+        assert_eq!(result.stdout, "108.7912\n");
     }
 
     #[tokio::test]
@@ -635,8 +1049,7 @@ mod tests {
     async fn bc_math_lib_scale() {
         let result = run_bc("1/3\n", &["-l"]).await;
         // -l sets scale=20
-        assert!(result.stdout.starts_with("0."));
-        assert!(result.stdout.len() > 10);
+        assert_eq!(result.stdout, ".33333333333333333333\n");
     }
 
     #[tokio::test]
@@ -683,6 +1096,40 @@ mod tests {
         let result = run_bc("", &[]).await;
         assert_eq!(result.exit_code, 0);
         assert_eq!(result.stdout, "");
+    }
+
+    #[tokio::test]
+    async fn bc_bounds_untrusted_input() {
+        // THREAT[TM-DOS-162]: every one of these is a short script.
+        let deep = 200_000;
+        for (input, message) in [
+            ("9^999999999\n".to_string(), "number too large"),
+            ("9^9^9^9\n".to_string(), "number too large"),
+            ("1.5^-999999999\n".to_string(), "number too large"),
+            ("e(999999999)\n".to_string(), "number too large"),
+            (format!("{}\n", "9".repeat(100_001)), "number too large"),
+            (format!("{}1\n", "(".repeat(deep)), "nested too deeply"),
+            (format!("{}1\n", "-".repeat(deep)), "nested too deeply"),
+            (format!("1{}\n", "^1".repeat(deep)), "nested too deeply"),
+            (format!("{}1\n", "s(".repeat(deep)), "nested too deeply"),
+            (
+                (0..400).fold("x=9^100000\n".to_string(), |s, i| s + &format!("a{i}=x\n")),
+                "variables use too much memory",
+            ),
+            (
+                format!("x=9^100000\n{}", "x\n".repeat(200)),
+                "output byte limit",
+            ),
+        ] {
+            let result = run_bc(&input, &[]).await;
+            assert_eq!(result.exit_code, 1, "{message}");
+            assert!(
+                result.stderr.contains(message),
+                "{message}: {}",
+                result.stderr
+            );
+            assert!(result.stdout.len() <= BC_MAX_OUTPUT_BYTES + 200_000);
+        }
     }
 
     // ==================== multiple expressions ====================

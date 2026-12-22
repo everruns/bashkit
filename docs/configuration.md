@@ -54,6 +54,19 @@ let limits = ExecutionLimits::new()
 let mut bash = Bash::builder().limits(limits).build();
 ```
 
+Some commands have a limit of their own, so that one short line cannot fill
+memory. Reaching it is an error, never a silently shortened result:
+
+| Limit | Default | What it bounds |
+|-------|---------|----------------|
+| `max_seq_lines` | 100,000 | Lines one `seq` prints |
+| `max_seq_output_bytes` | 1 MB | Bytes one `seq` prints; raise it with `max_seq_lines` |
+| `max_awk_output_bytes` | 10 MB | Bytes one `awk` prints, held in memory until it ends |
+
+`max_function_depth` can be raised to 100. Higher values act as 100, because
+each level uses native memory (roughly 0.4 MB in a debug build). WebAssembly
+builds stay at 16.
+
 ## Session limits
 
 `ExecutionLimits` reset on every `exec()` call. Session limits count across all

@@ -3,12 +3,14 @@
 //! Decision: follows GNU nl's logical-page model. A line that is exactly the
 //! section delimiter repeated 3/2/1 times starts a header/body/footer section,
 //! prints as an empty line, and (unless `-p`) resets the line number. The `-l`
-//! blank-line counter is not reset by section changes, as in GNU.
+//! blank-line counter is not reset by section changes, as in GNU. Lines are
+//! bytes, so non-UTF-8 input and CR are kept (see `byte_text`).
 
 use async_trait::async_trait;
-use regex::Regex;
+use regex::bytes::Regex;
 
 use super::arg_parser::{OptArg, gnu_getopt};
+use super::byte_text::records;
 use super::{Builtin, Context, MAX_FORMAT_WIDTH, OperandErrors, read_operand};
 use crate::error::Result;
 use crate::interpreter::ExecResult;
@@ -90,7 +92,7 @@ fn parse_style(val: &str, what: &str) -> std::result::Result<Style, String> {
         _ => {
             if let Some(pat) = val.strip_prefix('p') {
                 let translated = super::sed::translate_posix_regex(pat, false);
-                return super::search_common::build_regex(&translated)
+                return super::search_common::build_bytes_regex(&translated)
                     .map(Style::Regex)
                     .map_err(|_| format!("nl: invalid regular expression: '{pat}'"));
             }
@@ -211,19 +213,19 @@ struct NlState {
     blank_lines: u64,
 }
 
-fn number_lines(text: &str, opts: &NlOptions, st: &mut NlState, out: &mut String) {
+fn number_lines(text: &[u8], opts: &NlOptions, st: &mut NlState, out: &mut Vec<u8>) {
     let header = opts.delimiter.repeat(3);
     let body = opts.delimiter.repeat(2);
     let footer = &opts.delimiter;
     let no_number = " ".repeat(opts.width + opts.separator.len());
 
-    for line in text.lines() {
+    for line in records(text, b'\n') {
         if !opts.delimiter.is_empty() {
-            let next = if line == header {
+            let next = if line == header.as_bytes() {
                 Some(Section::Header)
-            } else if line == body {
+            } else if line == body.as_bytes() {
                 Some(Section::Body)
-            } else if line == footer {
+            } else if line == footer.as_bytes() {
                 Some(Section::Footer)
             } else {
                 None
@@ -233,7 +235,7 @@ fn number_lines(text: &str, opts: &NlOptions, st: &mut NlState, out: &mut String
                 if opts.renumber {
                     st.line_no = opts.start;
                 }
-                out.push('\n');
+                out.push(b'\n');
                 continue;
             }
         }
@@ -262,14 +264,14 @@ fn number_lines(text: &str, opts: &NlOptions, st: &mut NlState, out: &mut String
             Style::Regex(re) => re.is_match(line),
         };
         if number {
-            out.push_str(&format_number(st.line_no, opts.format, opts.width));
-            out.push_str(&opts.separator);
+            out.extend_from_slice(format_number(st.line_no, opts.format, opts.width).as_bytes());
+            out.extend_from_slice(opts.separator.as_bytes());
             st.line_no = st.line_no.saturating_add(opts.increment);
         } else {
-            out.push_str(&no_number);
+            out.extend_from_slice(no_number.as_bytes());
         }
-        out.push_str(line);
-        out.push('\n');
+        out.extend_from_slice(line);
+        out.push(b'\n');
     }
 }
 
@@ -291,7 +293,7 @@ impl Builtin for Nl {
             files.push("-".to_string());
         }
 
-        let mut output = String::new();
+        let mut output = Vec::new();
         let mut state = NlState {
             section: Section::Body,
             line_no: opts.start,
@@ -300,22 +302,22 @@ impl Builtin for Nl {
         let mut errors = OperandErrors::default();
         for file in &files {
             if file == "-" {
-                if let Some(stdin) = ctx.stdin {
+                if let Some(stdin) = ctx.stdin_bytes() {
                     number_lines(stdin, &opts, &mut state, &mut output);
                 }
                 continue;
             }
             let text = match read_operand(&*ctx.fs, ctx.cwd, file, "nl").await {
-                Ok(t) => t.to_string(),
+                Ok(t) => t,
                 Err(e) => {
                     errors.add(*e);
                     continue;
                 }
             };
-            number_lines(&text, &opts, &mut state, &mut output);
+            number_lines(text.as_bytes(), &opts, &mut state, &mut output);
         }
 
-        Ok(errors.finish(ExecResult::ok(output)))
+        Ok(errors.finish(ExecResult::ok_bytes(output)))
     }
 }
 

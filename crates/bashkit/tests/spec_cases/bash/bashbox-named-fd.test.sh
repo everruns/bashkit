@@ -167,3 +167,26 @@ E
 hi
 doc
 ### end
+
+### named_fd_needs_an_unquoted_touching_name
+# a quoted or separate {name} is an ordinary argument, not a descriptor
+cd "$(mktemp -d)"; echo hi > in
+awk '{print}' < in
+awk '{print}' in > out; cat out
+echo "{a}" > out; cat out
+echo '{a}'>out; cat out
+echo {a} > out; cat out
+echo \{a}>out; cat out
+cat <<E '-' {a} 2>/dev/null <in
+E
+echo "[$a]"
+### expect
+hi
+hi
+{a}
+{a}
+{a}
+{a}
+hi
+[]
+### end

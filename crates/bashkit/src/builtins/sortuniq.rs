@@ -5,13 +5,15 @@
 //! with any ordering option does not inherit global ones, `-u`/`-s` disable
 //! the whole-line last-resort comparison, and `-u` keeps the first line of
 //! each equal run of a stable sort. Character positions in `-k` count UTF-8
-//! characters (not bytes) so keys never split a multibyte character.
+//! characters (not bytes) so keys never split a multibyte character. Lines
+//! are bytes throughout, so non-UTF-8 input is kept (see `byte_text`).
 
 use std::cmp::Ordering;
 
 use async_trait::async_trait;
 
-use super::{Builtin, Context, read_operand, resolve_path};
+use super::byte_text::{advance_units, find, records, to_lowercase};
+use super::{Builtin, Context, read_operand};
 use crate::error::Result;
 use crate::fs::vfs_join;
 use crate::interpreter::ExecResult;
@@ -189,45 +191,25 @@ fn split_pos(s: &str) -> (&str, Option<&str>, &str) {
     }
 }
 
-fn is_blank(c: char) -> bool {
-    c == ' ' || c == '\t' || c == '\n'
+fn is_blank(c: u8) -> bool {
+    matches!(c, b' ' | b'\t' | b'\n')
 }
 
-fn skip_blanks(s: &str, mut pos: usize) -> usize {
-    while let Some(c) = s[pos..].chars().next() {
-        if !is_blank(c) {
-            break;
-        }
-        pos += c.len_utf8();
-    }
-    pos
+fn skip_blanks(s: &[u8], pos: usize) -> usize {
+    pos + s[pos..].iter().take_while(|&&c| is_blank(c)).count()
 }
 
-fn skip_nonblanks(s: &str, mut pos: usize) -> usize {
-    while let Some(c) = s[pos..].chars().next() {
-        if is_blank(c) {
-            break;
-        }
-        pos += c.len_utf8();
-    }
-    pos
+fn skip_nonblanks(s: &[u8], pos: usize) -> usize {
+    pos + s[pos..].iter().take_while(|&&c| !is_blank(c)).count()
 }
 
 /// Position just after the next `tab` (or end of line) from `pos`.
-fn next_tab(s: &str, pos: usize, tab: char) -> usize {
-    s[pos..].find(tab).map(|i| pos + i).unwrap_or(s.len())
-}
-
-fn advance_chars(s: &str, pos: usize, n: usize) -> usize {
-    s[pos..]
-        .char_indices()
-        .nth(n)
-        .map(|(i, _)| pos + i)
-        .unwrap_or(s.len())
+fn next_tab(s: &[u8], pos: usize, tab: &[u8]) -> usize {
+    find(&s[pos..], tab).map(|i| pos + i).unwrap_or(s.len())
 }
 
 /// GNU `begfield`: byte offset where the key starts.
-fn begfield(line: &str, tab: Option<char>, key: &KeySpec) -> usize {
+fn begfield(line: &[u8], tab: Option<&[u8]>, key: &KeySpec) -> usize {
     let lim = line.len();
     let mut ptr = 0;
     let mut sword = key.sword;
@@ -237,7 +219,7 @@ fn begfield(line: &str, tab: Option<char>, key: &KeySpec) -> usize {
             Some(t) => {
                 ptr = next_tab(line, ptr, t);
                 if ptr < lim {
-                    ptr += t.len_utf8();
+                    ptr += t.len();
                 }
             }
             None => ptr = skip_nonblanks(line, skip_blanks(line, ptr)),
@@ -246,11 +228,11 @@ fn begfield(line: &str, tab: Option<char>, key: &KeySpec) -> usize {
     if key.opts.skip_sblanks {
         ptr = skip_blanks(line, ptr);
     }
-    advance_chars(line, ptr, key.schar)
+    advance_units(line, ptr, key.schar)
 }
 
 /// GNU `limfield`: byte offset where the key ends.
-fn limfield(line: &str, tab: Option<char>, key: &KeySpec) -> usize {
+fn limfield(line: &[u8], tab: Option<&[u8]>, key: &KeySpec) -> usize {
     let lim = line.len();
     let Some(mut eword) = key.eword else {
         return lim;
@@ -266,7 +248,7 @@ fn limfield(line: &str, tab: Option<char>, key: &KeySpec) -> usize {
             Some(t) => {
                 ptr = next_tab(line, ptr, t);
                 if ptr < lim && (eword > 0 || echar > 0) {
-                    ptr += t.len_utf8();
+                    ptr += t.len();
                 }
             }
             None => ptr = skip_nonblanks(line, skip_blanks(line, ptr)),
@@ -276,15 +258,15 @@ fn limfield(line: &str, tab: Option<char>, key: &KeySpec) -> usize {
         if key.opts.skip_eblanks {
             ptr = skip_blanks(line, ptr);
         }
-        ptr = advance_chars(line, ptr, echar);
+        ptr = advance_units(line, ptr, echar);
     }
     ptr
 }
 
-fn key_text<'a>(line: &'a str, tab: Option<char>, key: &KeySpec) -> &'a [u8] {
+fn key_text<'a>(line: &'a [u8], tab: Option<&[u8]>, key: &KeySpec) -> &'a [u8] {
     let beg = begfield(line, tab, key);
     let lim = limfield(line, tab, key).max(beg);
-    &line.as_bytes()[beg..lim]
+    &line[beg..lim]
 }
 
 fn skip_blank_bytes(s: &[u8]) -> &[u8] {
@@ -639,7 +621,7 @@ fn version_cmp(a: &str, b: &str) -> Ordering {
 
 struct SortConfig {
     keys: Vec<KeySpec>,
-    tab: Option<char>,
+    tab: Option<Vec<u8>>,
     reverse: bool,
     unique: bool,
     stable: bool,
@@ -686,11 +668,12 @@ impl SortConfig {
         }
     }
 
-    fn compare(&self, a: &str, b: &str) -> Ordering {
+    fn compare(&self, a: &[u8], b: &[u8]) -> Ordering {
         if !self.keys.is_empty() {
+            let tab = self.tab.as_deref();
             for key in &self.keys {
-                let ka = key_text(a, self.tab, key);
-                let kb = key_text(b, self.tab, key);
+                let ka = key_text(a, tab, key);
+                let kb = key_text(b, tab, key);
                 let d = self.compare_key(ka, kb, &key.opts);
                 let d = if key.opts.reverse { d.reverse() } else { d };
                 if d != Ordering::Equal {
@@ -701,19 +684,9 @@ impl SortConfig {
                 return Ordering::Equal;
             }
         }
-        let d = a.as_bytes().cmp(b.as_bytes());
+        let d = a.cmp(b);
         if self.reverse { d.reverse() } else { d }
     }
-}
-
-/// Split input into records: empty records are kept (they sort first), only
-/// the final terminator is dropped, and empty input has no records.
-fn split_records(text: &str, sep: char) -> impl Iterator<Item = &str> {
-    let body = text.strip_suffix(sep).unwrap_or(text);
-    (!text.is_empty())
-        .then(|| body.split(sep))
-        .into_iter()
-        .flatten()
 }
 
 enum CheckMode {
@@ -970,7 +943,7 @@ impl Builtin for Sort {
         }
         let cfg = SortConfig {
             keys: key_specs,
-            tab,
+            tab: tab.map(|c| c.to_string().into_bytes()),
             reverse: gkey.reverse,
             unique,
             stable,
@@ -980,49 +953,14 @@ impl Builtin for Sort {
         if files.is_empty() {
             files.push("-".to_string());
         }
-        let line_sep = if zero_terminated { '\0' } else { '\n' };
+        let sep = if zero_terminated { b'\0' } else { b'\n' };
 
-        // `sort -o FILE FILE` rewrites its own input. Text builtins decode
-        // invalid UTF-8 with U+FFFD (L-STREAM-001), so a Latin-1 or binary
-        // FILE would be silently destroyed; refuse instead, like `sed -i`
-        // (L-SED-003). Writing to a different file stays lossy-but-safe.
-        if let Some(ref outfile) = output_file {
-            // Canonicalize both sides (normalize + follow symlinks) so `./f`,
-            // `d/../f`, `/cwd/f` and `ln -s f link` all match, like GNU's
-            // stat-based same-file check. Unresolvable paths fall back to the
-            // lexical form (a missing -o target cannot alias an input).
-            let fs = ctx.fs.as_ref();
-            let lexical_out = resolve_path(ctx.cwd, outfile);
-            let out_path = crate::fs::canonicalize(fs, &lexical_out)
-                .await
-                .unwrap_or(lexical_out);
-            for file in files.iter().filter(|f| f.as_str() != "-") {
-                let lexical = resolve_path(ctx.cwd, file);
-                let path = crate::fs::canonicalize(fs, &lexical)
-                    .await
-                    .unwrap_or(lexical);
-                if path != out_path {
-                    continue;
-                }
-                if let Ok(bytes) = ctx.fs.read_file(&path).await
-                    && std::str::from_utf8(&bytes).is_err()
-                {
-                    return Ok(sort_err(format!(
-                        "sort: cannot rewrite {file}: not a valid UTF-8 text file\n"
-                    )));
-                }
-            }
-        }
-
-        let mut streams: Vec<Vec<String>> = Vec::new();
+        let mut texts: Vec<crate::StreamData> = Vec::new();
         for file in &files {
             let text = if file == "-" {
-                ctx.stdin.map(|s| s.to_string()).unwrap_or_default()
+                ctx.stdin.cloned().unwrap_or_default()
             } else {
-                match read_operand(&*ctx.fs, ctx.cwd, file, "sort")
-                    .await
-                    .map(|data| data.to_string())
-                {
+                match read_operand(&*ctx.fs, ctx.cwd, file, "sort").await {
                     Ok(t) => t,
                     Err(mut e) => {
                         // GNU sort's wording; trouble is status 2.
@@ -1039,30 +977,36 @@ impl Builtin for Sort {
                     }
                 }
             };
-            streams.push(split_records(&text, line_sep).map(str::to_string).collect());
+            texts.push(text);
         }
+        let streams: Vec<Vec<&[u8]>> = texts
+            .iter()
+            .map(|text| records(text.as_bytes(), sep).collect())
+            .collect();
 
         match check {
             CheckMode::Off => {}
             mode => {
                 let lines = streams.concat();
                 for i in 1..lines.len() {
-                    let d = cfg.compare(&lines[i - 1], &lines[i]);
+                    let d = cfg.compare(lines[i - 1], lines[i]);
                     if d == Ordering::Greater || (unique && d == Ordering::Equal) {
-                        let stderr = match mode {
-                            CheckMode::Diagnose => {
-                                format!("sort: {}:{}: disorder: {}\n", files[0], i + 1, lines[i])
-                            }
-                            _ => String::new(),
-                        };
-                        return Ok(ExecResult::err(stderr, 1));
+                        let mut result = ExecResult::err(String::new(), 1);
+                        if let CheckMode::Diagnose = mode {
+                            let mut stderr =
+                                format!("sort: {}:{}: disorder: ", files[0], i + 1).into_bytes();
+                            stderr.extend_from_slice(lines[i]);
+                            stderr.push(b'\n');
+                            result.stderr = stderr.into();
+                        }
+                        return Ok(result);
                     }
                 }
                 return Ok(ExecResult::ok(String::new()));
             }
         }
 
-        let mut all_lines: Vec<String> = if merge {
+        let mut all_lines: Vec<&[u8]> = if merge {
             // k-way merge of pre-sorted inputs; ties go to the earlier input.
             let mut idx = vec![0usize; streams.len()];
             let mut merged = Vec::new();
@@ -1074,7 +1018,7 @@ impl Builtin for Sort {
                     }
                     best = match best {
                         Some(b)
-                            if cfg.compare(&stream[idx[s]], &streams[b][idx[b]])
+                            if cfg.compare(stream[idx[s]], streams[b][idx[b]])
                                 != Ordering::Less =>
                         {
                             Some(b)
@@ -1083,7 +1027,7 @@ impl Builtin for Sort {
                     };
                 }
                 let Some(b) = best else { break };
-                merged.push(std::mem::take(&mut streams[b][idx[b]]));
+                merged.push(streams[b][idx[b]]);
                 idx[b] += 1;
             }
             merged
@@ -1095,22 +1039,13 @@ impl Builtin for Sort {
         };
 
         if unique {
-            let mut out: Vec<String> = Vec::with_capacity(all_lines.len());
-            for line in all_lines.drain(..) {
-                if out
-                    .last()
-                    .is_none_or(|prev| cfg.compare(prev, &line) != Ordering::Equal)
-                {
-                    out.push(line);
-                }
-            }
-            all_lines = out;
+            all_lines.dedup_by(|line, kept| cfg.compare(kept, line) == Ordering::Equal);
         }
 
-        let sep = if zero_terminated { "\0" } else { "\n" };
-        let mut output = all_lines.join(sep);
-        if !all_lines.is_empty() {
-            output.push_str(sep);
+        let mut output = Vec::with_capacity(all_lines.iter().map(|l| l.len() + 1).sum());
+        for line in &all_lines {
+            output.extend_from_slice(line);
+            output.push(sep);
         }
 
         // Write to output file if -o specified
@@ -1120,13 +1055,13 @@ impl Builtin for Sort {
             } else {
                 vfs_join(ctx.cwd, outfile)
             };
-            if let Err(e) = ctx.fs.write_file(&path, output.as_bytes()).await {
+            if let Err(e) = ctx.fs.write_file(&path, &output).await {
                 return Ok(sort_err(format!("sort: {}: {}\n", outfile, e)));
             }
             return Ok(ExecResult::ok(String::new()));
         }
 
-        Ok(ExecResult::ok(output))
+        Ok(ExecResult::ok_bytes(output))
     }
 }
 
@@ -1156,24 +1091,25 @@ struct UniqKeyOpts {
 
 /// Get the comparison key for a line: GNU skips N blank-then-nonblank
 /// fields, then N characters, then compares at most `-w` characters.
-fn uniq_key(line: &str, o: &UniqKeyOpts) -> String {
-    let is_blank = |c: char| c == ' ' || c == '\t';
+fn uniq_key(line: &[u8], o: &UniqKeyOpts) -> Vec<u8> {
+    let is_blank = |c: &u8| matches!(c, b' ' | b'\t');
     let mut rest = line;
     for _ in 0..o.skip_fields {
-        rest = rest.trim_start_matches(is_blank);
-        rest = rest.trim_start_matches(|c| !is_blank(c));
+        let blanks = rest.iter().take_while(|c| is_blank(c)).count();
+        let field = rest[blanks..].iter().take_while(|c| !is_blank(c)).count();
+        rest = &rest[blanks + field..];
     }
-    let start = advance_chars(rest, 0, o.skip_chars);
+    let start = advance_units(rest, 0, o.skip_chars);
     let rest = &rest[start..];
     let end = o
         .check_chars
-        .map(|n| advance_chars(rest, 0, n))
+        .map(|n| advance_units(rest, 0, n))
         .unwrap_or(rest.len());
     let key = &rest[..end];
     if o.case_insensitive {
-        key.to_lowercase()
+        to_lowercase(key)
     } else {
-        key.to_string()
+        key.to_vec()
     }
 }
 
@@ -1319,24 +1255,19 @@ impl Builtin for Uniq {
                 1,
             ));
         }
-        let sep = if zero_terminated { '\0' } else { '\n' };
+        let sep = if zero_terminated { b'\0' } else { b'\n' };
         let text = match files.first().map(String::as_str) {
-            None | Some("-") => ctx.stdin.map(|s| s.to_string()).unwrap_or_default(),
-            Some(file) => {
-                match read_operand(&*ctx.fs, ctx.cwd, file, "uniq")
-                    .await
-                    .map(|data| data.to_string())
-                {
-                    Ok(text) => text,
-                    Err(e) => return Ok(*e),
-                }
-            }
+            None | Some("-") => ctx.stdin.cloned().unwrap_or_default(),
+            Some(file) => match read_operand(&*ctx.fs, ctx.cwd, file, "uniq").await {
+                Ok(text) => text,
+                Err(e) => return Ok(*e),
+            },
         };
-        let lines: Vec<&str> = split_records(&text, sep).collect();
+        let lines: Vec<&[u8]> = records(text.as_bytes(), sep).collect();
 
         // Group adjacent lines with equal keys.
         let mut groups: Vec<(usize, usize)> = Vec::new(); // (start, len)
-        let mut prev_key: Option<String> = None;
+        let mut prev_key: Option<Vec<u8>> = None;
         for (idx, line) in lines.iter().enumerate() {
             let key = uniq_key(line, &key_opts);
             match (&prev_key, groups.last_mut()) {
@@ -1346,12 +1277,12 @@ impl Builtin for Uniq {
             prev_key = Some(key);
         }
 
-        let mut output = String::new();
-        let mut emit = |line: &str, n: usize| {
+        let mut output: Vec<u8> = Vec::new();
+        let mut emit = |line: &[u8], n: usize| {
             if count {
-                output.push_str(&format!("{:>7} ", n));
+                output.extend_from_slice(format!("{:>7} ", n).as_bytes());
             }
-            output.push_str(line);
+            output.extend_from_slice(line);
             output.push(sep);
         };
         for &(start, n) in &groups {
@@ -1383,13 +1314,13 @@ impl Builtin for Uniq {
             } else {
                 vfs_join(ctx.cwd, out)
             };
-            if let Err(e) = ctx.fs.write_file(&path, output.as_bytes()).await {
+            if let Err(e) = ctx.fs.write_file(&path, &output).await {
                 return Ok(ExecResult::err(format!("uniq: {out}: {e}\n"), 1));
             }
             return Ok(ExecResult::ok(String::new()));
         }
 
-        Ok(ExecResult::ok(output))
+        Ok(ExecResult::ok_bytes(output))
     }
 }
 
@@ -1577,15 +1508,15 @@ mod tests {
         assert_eq!(result.stdout, "x a\nx b\n");
     }
 
-    fn key(spec: &str, line: &str, tab: Option<char>) -> String {
+    fn key(spec: &str, line: &str, tab: Option<&[u8]>) -> String {
         let k = KeySpec::parse(spec).unwrap();
-        String::from_utf8(key_text(line, tab, &k).to_vec()).unwrap()
+        String::from_utf8(key_text(line.as_bytes(), tab, &k).to_vec()).unwrap()
     }
 
     #[test]
     fn test_key_text() {
-        assert_eq!(key("2,2", "a:b:c", Some(':')), "b");
-        assert_eq!(key("2", "a:b:c", Some(':')), "b:c");
+        assert_eq!(key("2,2", "a:b:c", Some(b":")), "b");
+        assert_eq!(key("2", "a:b:c", Some(b":")), "b:c");
         assert_eq!(key("1,1", "hello world", None), "hello");
         // Fields keep their leading blanks unless -b; no end = end of line.
         assert_eq!(key("2", "hello  world x", None), "  world x");

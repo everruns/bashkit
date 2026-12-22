@@ -174,6 +174,7 @@ pub(super) struct Limits {
     pub(super) max_loop: usize,
     pub(super) max_total_loop: usize,
     pub(super) max_mem: usize,
+    pub(super) max_output: usize,
 }
 
 pub(super) struct Interp {

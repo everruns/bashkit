@@ -357,7 +357,9 @@ impl Builtin for Sed {
             read_files.insert(name.clone(), text);
         }
 
-        // Gather input.
+        // Gather input. Text is Unicode here (L-STREAM-001); say so when bytes
+        // are lost, once per run.
+        let mut replaced = false;
         let names: Vec<String> = if opts.files.is_empty() {
             vec!["-".to_string()]
         } else {
@@ -372,6 +374,7 @@ impl Builtin for Sed {
         let mut fatal_read: Option<usize> = None;
         for (index, name) in names.iter().enumerate() {
             let content = if name == "-" || opts.files.is_empty() {
+                replaced |= ctx.stdin.is_some_and(|s| s.text().is_err());
                 ctx.stdin.map(ToString::to_string).unwrap_or_default()
             } else {
                 let path = resolve(ctx.cwd, name);
@@ -387,6 +390,7 @@ impl Builtin for Sed {
                                     1,
                                 ));
                             }
+                            replaced = true;
                             String::from_utf8_lossy(e.as_bytes()).into_owned()
                         }
                     },
@@ -486,6 +490,10 @@ impl Builtin for Sed {
         }
 
         let mut stderr = read_errors;
+        if replaced {
+            stderr.push_str(&super::replaced_input_warning("sed"));
+            stderr.push('\n');
+        }
         stderr.push_str(&std::mem::take(&mut machine.stderr));
         let exit_code = if fatal_read.is_some() {
             4

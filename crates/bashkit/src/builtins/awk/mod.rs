@@ -52,7 +52,6 @@ use crate::StreamData;
 use crate::error::Result;
 use crate::fs::vfs_join;
 use crate::interpreter::ExecResult;
-use crate::limits::ExecutionLimits;
 
 /// awk command - pattern scanning and processing
 #[derive(Clone, Copy, Default)]
@@ -284,31 +283,12 @@ fn exec_err(stderr: String, code: i32) -> ExecResult {
 }
 
 fn limits_from(ctx: &Context<'_>) -> Limits {
-    let (max_loop, max_total_loop, max_live) = ctx
-        .execution_extension::<ExecutionLimits>()
-        .and_then(|limits| {
-            limits
-                .try_with(|l| {
-                    (
-                        l.max_loop_iterations,
-                        l.max_total_loop_iterations,
-                        l.max_live_intermediate_bytes,
-                    )
-                })
-                .ok()
-        })
-        .unwrap_or_else(|| {
-            let d = ExecutionLimits::default();
-            (
-                d.max_loop_iterations,
-                d.max_total_loop_iterations,
-                d.max_live_intermediate_bytes,
-            )
-        });
+    let limits = ctx.execution_limits();
     Limits {
-        max_loop,
-        max_total_loop,
-        max_mem: usize::try_from(max_live).unwrap_or(usize::MAX),
+        max_loop: limits.max_loop_iterations,
+        max_total_loop: limits.max_total_loop_iterations,
+        max_mem: usize::try_from(limits.max_live_intermediate_bytes).unwrap_or(usize::MAX),
+        max_output: limits.max_awk_output_bytes,
     }
 }
 
@@ -387,6 +367,7 @@ impl Awk {
             cwd: ctx.cwd.clone(),
             env,
             stdin: ctx.stdin.map(|s| s.text_lossy().into_owned()),
+            stdin_lossy: ctx.stdin.is_some_and(|s| s.text().is_err()),
             budget: ctx
                 .execution_budget()
                 .and_then(|b| b.try_with(Clone::clone).ok()),

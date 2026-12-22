@@ -195,7 +195,8 @@ executions receive fresh state. Regression and Bash differential coverage:
 
 Self-sent signals run handlers inline. Every handler entered through
 `run_trap_command` charges the existing function-depth counter, also used by
-functions, source, and child shells; its hard ceiling is 16. A dedicated
+functions, source, and child shells; it defaults to 16 and a host can raise it
+to at most 100 (16 on wasm). A dedicated
 trap-nesting cap of 3 trips first on small stacks: exactly three nested
 handler executions are admitted, and the fourth entry is skipped with a
 diagnostic on the handler stderr. This preserves finite nested signal

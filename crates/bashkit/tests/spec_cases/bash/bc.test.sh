@@ -48,11 +48,10 @@ echo "(2+3)*4" | bc
 ### end
 
 ### bc_financial
-### bash_diff: VFS bc applies scale to all operations; real bc scale only affects division
 # bc financial calculation with scale
 echo "scale=2; 100.50 * 1.0825" | bc
 ### expect
-108.79
+108.7912
 ### end
 
 ### bc_multiple_expressions
@@ -105,4 +104,91 @@ echo "scale=4; sqrt(2)" | bc
 # bc divide by zero error
 echo "1/0" | bc
 ### expect
+### end
+
+### bc_literals_keep_their_digits
+# numbers carry their own scale (issue 3190)
+for e in '1.5+2.25' '3.7' '1.50' '.5' '0.1+0.2' '2-0.5' '-0.25' '0.00'; do echo "$e" | bc; done
+### expect
+3.75
+3.7
+1.50
+.5
+.3
+1.5
+-.25
+0
+### end
+
+### bc_operator_scales
+# each operator has its own result scale, and extra digits are cut off
+for e in '1.5*2.25' 'scale=2; 1.5*2.25' '5.5%2' 'scale=2; 5%3' '10/4' 'scale=2; 2/3' 'scale=2; -2/3' 'scale=2; 10/3*3' '1.5^3' 'scale=4; 2^-3' '1.25^0'; do echo "$e" | bc; done
+### expect
+3.37
+3.37
+1.5
+.02
+2
+.66
+-.66
+9.99
+3.3
+.1250
+1
+### end
+
+### bc_exact_big_numbers
+# results past a float or a 64-bit integer stay exact
+printf '%s\n' '2^100' '12345678901234567890+1' 'scale=20; 1/3' '123456789.123456789*2' '2^63' | bc
+### expect
+1267650600228229401496703205376
+12345678901234567891
+.33333333333333333333
+246913578.246913578
+9223372036854775808
+### end
+
+### bc_wraps_long_numbers
+# long results are split at 70 columns unless BC_LINE_LENGTH=0
+echo '2^300' | bc
+echo '2^300' | BC_LINE_LENGTH=0 bc
+### expect
+20370359763344860862684456884093781610514683936659362506361404493543\
+81299763336706183397376
+2037035976334486086268445688409378161051468393665936250636140449354381299763336706183397376
+### end
+
+### bc_scale_assignment_forms
+# scale takes spaces and expressions
+echo 'scale = 2; 1/3' | bc
+echo 'scale=1+2; 1/3; scale' | bc
+### expect
+.33
+.333
+3
+### end
+
+### bc_functions
+# sqrt, length and scale functions
+printf '%s\n' 'sqrt(2.25)' 'sqrt(16)' 'length(12.30)' 'length(.005)' 'scale(1.234)' | bc
+### expect
+1.50
+4
+4
+3
+3
+### end
+
+### bc_math_library
+# -l results are exact to the last digit
+printf '%s\n' '4*a(1)' 'e(1)' 'l(10)' 's(1)' 'c(1)' 'e(-2)' 'a(-3)' 's(100)' | bc -l
+### expect
+3.14159265358979323844
+2.71828182845904523536
+2.30258509299404568401
+.84147098480789650665
+.54030230586813971740
+.13533528323661269189
+-1.24904577239825442582
+-.50636564110975879365
 ### end

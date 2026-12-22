@@ -154,9 +154,14 @@ impl RuntimeRegexState {
     }
 }
 
-/// Build a regex with enforced size limits.
-pub(crate) fn build_regex(pattern: &str) -> std::result::Result<Regex, regex::Error> {
-    build_regex_opts(pattern, false)
+/// Build a regex over raw bytes with enforced size limits.
+pub(crate) fn build_bytes_regex(
+    pattern: &str,
+) -> std::result::Result<regex::bytes::Regex, regex::Error> {
+    regex::bytes::RegexBuilder::new(pattern)
+        .size_limit(REGEX_SIZE_LIMIT)
+        .dfa_size_limit(REGEX_DFA_SIZE_LIMIT)
+        .build()
 }
 
 /// Build a regex with enforced size limits and optional case-insensitivity.
@@ -212,7 +217,7 @@ mod tests {
             r"[",
             r"(?-u:\xFF)",
         ] {
-            let ordinary = build_regex(pattern).ok();
+            let ordinary = build_regex_opts(pattern, false).ok();
             for _ in 0..3 {
                 for haystack in [
                     "",

@@ -31,6 +31,7 @@ mod awk;
 mod base64;
 mod basenc;
 mod bc;
+mod byte_text;
 mod caller;
 mod cat;
 mod checksum;
@@ -372,6 +373,11 @@ pub(crate) async fn read_stream_file(
                 1,
             )
         })?)
+}
+
+/// Warning of a text tool whose non-UTF-8 input was changed (L-STREAM-001).
+pub(crate) fn replaced_input_warning(cmd: &str) -> String {
+    format!("{cmd}: warning: input is not valid UTF-8; invalid bytes were replaced with U+FFFD")
 }
 
 /// Read file operand `operand` (as typed; resolved against `cwd`). A
@@ -1436,6 +1442,13 @@ impl<'a> Context<'a> {
     /// Pipeline stdin decoded for a text-only builtin.
     pub fn stdin_text_lossy(&self) -> Option<std::borrow::Cow<'_, str>> {
         self.stdin.map(crate::StreamData::text_lossy)
+    }
+
+    /// This request's limits, or the defaults outside an interpreter.
+    pub(crate) fn execution_limits(&self) -> crate::limits::ExecutionLimits {
+        self.execution_extension::<crate::limits::ExecutionLimits>()
+            .and_then(|limits| limits.try_with(Clone::clone).ok())
+            .unwrap_or_default()
     }
 
     /// Aggregate budget shared by this request's commands and runtimes.

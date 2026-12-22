@@ -1067,13 +1067,19 @@ impl<'a> Parser<'a> {
                     self.advance();
                     match self.current_token {
                         Some(tokens::Token::HereDoc | tokens::Token::HereDocStrip) => {
-                            let fd_var = Self::pop_fd_var(&mut words);
+                            let fd_var = self.pop_fd_var(&mut words);
                             self.parse_heredoc_redirect(&mut redirects, fd_var)?;
                         }
                         Some(tokens::Token::RedirectBothAppend) => {
                             self.parse_append_both(&mut words, &mut redirects)?;
                         }
                         _ => self.parse_simple_redirect(&mut words, &mut redirects)?,
+                    }
+                    if !words.is_empty() {
+                        // `} {fd} >file`: a plain word cannot follow `}`.
+                        return Err(
+                            self.error("syntax error: unexpected word after compound command")
+                        );
                     }
                 }
                 _ => break,
@@ -3221,7 +3227,7 @@ impl<'a> Parser<'a> {
         words: &mut Vec<Word>,
         redirects: &mut Vec<Redirect>,
     ) -> Result<()> {
-        let fd_var = Self::pop_fd_var(words);
+        let fd_var = self.pop_fd_var(words);
         self.advance();
         let target = self.expect_word()?;
         Self::push_append_both(redirects, fd_var, target);
@@ -3252,7 +3258,11 @@ impl<'a> Parser<'a> {
     /// Extract fd-variable name from `{varname}` pattern in the last word.
     /// If the last word is a single literal `{identifier}`, pop it and return the name.
     /// Used for `exec {var}>file` / `exec {var}>&-` syntax.
-    fn pop_fd_var(words: &mut Vec<Word>) -> Option<String> {
+    ///
+    /// Must run while the redirect operator is the current token: like a plain
+    /// fd number, the name counts only unquoted and touching the operator, so
+    /// `awk '{print}' < file` and `echo {a} > file` keep their argument.
+    fn pop_fd_var(&self, words: &mut Vec<Word>) -> Option<String> {
         // `{arr[i]}` lexes as several literal parts, because `[` opens a glob
         // bracket, so the name is read from the parts joined rather than from
         // a single one.
@@ -3267,6 +3277,17 @@ impl<'a> Parser<'a> {
         });
         if let Some(ref s) = joined
             && Self::is_fd_var_word(s)
+            && words.last().is_some_and(|word| !word.quoted)
+            && self
+                .input
+                .get(..self.current_span.start.offset)
+                .and_then(|before| before.strip_suffix(s.as_str()))
+                .is_some_and(|before| {
+                    // Not the tail of a quoted or escaped word (`\{fd}>f`).
+                    before.chars().next_back().is_none_or(|c| {
+                        c.is_ascii_whitespace() || matches!(c, ';' | '&' | '|' | '(' | ')' | '`')
+                    })
+                })
         {
             let var_name = s[1..s.len() - 1].to_string();
             words.pop();
@@ -3333,7 +3354,7 @@ impl<'a> Parser<'a> {
                     {
                         None
                     } else {
-                        Self::pop_fd_var(&mut words)
+                        self.pop_fd_var(&mut words)
                     };
                     self.parse_heredoc_redirect(&mut redirects, fd_var)?;
                 }
@@ -3599,7 +3620,7 @@ impl<'a> Parser<'a> {
                 } else {
                     RedirectKind::Output
                 };
-                let fd_var = Self::pop_fd_var(words);
+                let fd_var = self.pop_fd_var(words);
                 self.advance();
                 let target = self.expect_word()?;
                 redirects.push(Redirect {
@@ -3611,7 +3632,7 @@ impl<'a> Parser<'a> {
                 });
             }
             Some(tokens::Token::RedirectAppend) => {
-                let fd_var = Self::pop_fd_var(words);
+                let fd_var = self.pop_fd_var(words);
                 self.advance();
                 let target = self.expect_word()?;
                 redirects.push(Redirect {
@@ -3623,7 +3644,7 @@ impl<'a> Parser<'a> {
                 });
             }
             Some(tokens::Token::RedirectIn) => {
-                let fd_var = Self::pop_fd_var(words);
+                let fd_var = self.pop_fd_var(words);
                 self.advance();
                 let target = self.expect_word()?;
                 redirects.push(Redirect {
@@ -3635,7 +3656,7 @@ impl<'a> Parser<'a> {
                 });
             }
             Some(tokens::Token::HereString) => {
-                let fd_var = Self::pop_fd_var(words);
+                let fd_var = self.pop_fd_var(words);
                 self.advance();
                 let target = self.expect_word()?;
                 redirects.push(Redirect {
@@ -3647,7 +3668,7 @@ impl<'a> Parser<'a> {
                 });
             }
             Some(tokens::Token::RedirectBoth) => {
-                let fd_var = Self::pop_fd_var(words);
+                let fd_var = self.pop_fd_var(words);
                 self.advance();
                 let target = self.expect_word()?;
                 redirects.push(Redirect {
@@ -3659,7 +3680,7 @@ impl<'a> Parser<'a> {
                 });
             }
             Some(tokens::Token::DupOutput) => {
-                let fd_var = Self::pop_fd_var(words);
+                let fd_var = self.pop_fd_var(words);
                 self.advance();
                 let target = self.expect_word()?;
                 redirects.push(Redirect {
@@ -3730,7 +3751,7 @@ impl<'a> Parser<'a> {
                 });
             }
             Some(tokens::Token::DupInput) => {
-                let fd_var = Self::pop_fd_var(words);
+                let fd_var = self.pop_fd_var(words);
                 self.advance();
                 let target = self.expect_word()?;
                 redirects.push(Redirect {
@@ -3777,7 +3798,7 @@ impl<'a> Parser<'a> {
                 });
             }
             Some(tokens::Token::RedirectReadWrite) => {
-                let fd_var = Self::pop_fd_var(words);
+                let fd_var = self.pop_fd_var(words);
                 self.advance();
                 let target = self.expect_word()?;
                 redirects.push(Redirect {

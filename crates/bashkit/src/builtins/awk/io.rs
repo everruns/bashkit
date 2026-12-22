@@ -15,7 +15,7 @@
 //! - File redirections are buffered in small chunks and flushed through the
 //!   VFS, so sandbox quotas apply while awk runs.
 //! - THREAT[TM-DOS-028]: output (stdout, stderr, files, pipes) is capped at
-//!   `AWK_MAX_OUTPUT_BYTES` and distinct redirection targets at
+//!   `ExecutionLimits::max_awk_output_bytes` and distinct redirection targets at
 //!   `AWK_MAX_OUTPUT_TARGETS`.
 //! - THREAT[TM-DOS-116]: `getline` inputs are capped per file, in number
 //!   and in retained bytes; every load is charged to the request budget,
@@ -35,7 +35,7 @@ use super::value::Value;
 use crate::builtins::Date;
 use crate::builtins::limits::{
     AWK_MAX_GETLINE_CACHE_BYTES, AWK_MAX_GETLINE_CACHED_FILES, AWK_MAX_GETLINE_FILE_BYTES,
-    AWK_MAX_OUTPUT_BYTES, AWK_MAX_OUTPUT_TARGETS,
+    AWK_MAX_OUTPUT_TARGETS,
 };
 use crate::fs::{FileSystem, vfs_join};
 use crate::interpreter::ExecResult;
@@ -189,6 +189,8 @@ pub(super) struct Host {
     pub(super) cwd: PathBuf,
     pub(super) env: Vec<(String, String)>,
     pub(super) stdin: Option<String>,
+    /// `stdin` lost bytes when it was decoded.
+    pub(super) stdin_lossy: bool,
     pub(super) budget: Option<crate::limits::ExecutionBudget>,
     pub(super) clock: Date,
     pub(super) bridge: Option<Bridge>,
@@ -233,6 +235,8 @@ pub(super) struct Io {
     reader_bytes: usize,
     main: MainInput,
     stdin_taken: bool,
+    /// The non-UTF-8 input warning was printed.
+    warned_replaced: bool,
     warned_no_commands: bool,
 }
 
@@ -250,6 +254,7 @@ impl Io {
             reader_bytes: 0,
             main: MainInput::default(),
             stdin_taken: false,
+            warned_replaced: false,
             warned_no_commands: false,
         }
     }
@@ -324,6 +329,29 @@ impl Interp {
         Ok(())
     }
 
+    fn take_stdin(&mut self) -> String {
+        if self.io.host.stdin_lossy && !self.io.stdin_taken {
+            self.warn_replaced();
+        }
+        self.io.take_stdin()
+    }
+
+    fn decode_input(&mut self, bytes: &[u8]) -> String {
+        let text = String::from_utf8_lossy(bytes);
+        if text.as_bytes() != bytes {
+            self.warn_replaced();
+        }
+        text.into_owned()
+    }
+
+    /// Say once per run that awk could not keep the input's bytes: awk values
+    /// are text (L-STREAM-001), and a silent change looks like good output.
+    fn warn_replaced(&mut self) {
+        if !std::mem::replace(&mut self.io.warned_replaced, true) {
+            self.err_line(&super::super::replaced_input_warning("awk"));
+        }
+    }
+
     /// `nextfile`: stop reading the current file.
     pub(super) async fn skip_file(&mut self) -> R<()> {
         self.end_main_file().await
@@ -370,7 +398,7 @@ impl Interp {
             }
             self.io.main.used = true;
             let data = if arg == "-" || arg == "/dev/stdin" {
-                self.io.take_stdin()
+                self.take_stdin()
             } else {
                 let path = self.io.resolve(&arg);
                 if let Ok(meta) = self.io.host.fs.stat(&path).await
@@ -389,7 +417,7 @@ impl Interp {
                         {
                             return Err(self.budget_exhausted(e));
                         }
-                        String::from_utf8_lossy(&bytes).into_owned()
+                        self.decode_input(&bytes)
                     }
                     Err(e) => {
                         let reason = crate::error::io_error_reason(&e);
@@ -403,7 +431,7 @@ impl Interp {
         }
         if !self.io.main.used {
             self.io.main.used = true;
-            let data = self.io.take_stdin();
+            let data = self.take_stdin();
             self.start_main_file(String::new(), data).await?;
             return Ok(true);
         }
@@ -463,7 +491,7 @@ impl Interp {
                 if !self.io.readers.contains_key(&cmd) {
                     self.check_reader_slots()?;
                     let r = self.run_command(true, &cmd, None).await?;
-                    let data = r.stdout.text_lossy().into_owned();
+                    let data = self.decode_input(r.stdout.as_bytes());
                     self.charge_reader(data.len())?;
                     let mut reader = Reader::new(data);
                     reader.status = r.exit_code;
@@ -532,7 +560,7 @@ impl Interp {
     async fn open_file_reader(&mut self, name: &str) -> R<bool> {
         self.check_reader_slots()?;
         let data = if name == "-" || name == "/dev/stdin" {
-            self.io.take_stdin()
+            self.take_stdin()
         } else {
             let path = self.io.resolve(name);
             let fs = self.io.host.fs.clone();
@@ -558,7 +586,7 @@ impl Interp {
                         "getline input file size limit ({AWK_MAX_GETLINE_FILE_BYTES} bytes) exceeded"
                     )));
                 }
-                Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+                Ok(bytes) => self.decode_input(&bytes),
                 Err(e) => {
                     self.set_errno(&crate::error::io_error_reason(&e));
                     return Ok(false);
@@ -572,9 +600,14 @@ impl Interp {
 
     // ----- output -----
 
+    fn output_limit_exceeded(&mut self) -> super::interp::Unwind {
+        let max = self.limits.max_output;
+        self.fatal_plain(&format!("output limit exceeded (max {max} bytes)"))
+    }
+
     pub(super) async fn write_out(&mut self, dest: Option<&Redirect>, text: String) -> R<()> {
-        if text.len() > AWK_MAX_OUTPUT_BYTES.saturating_sub(self.io.total_out()) {
-            return Err(self.fatal_plain("output limit exceeded (max 10MB)"));
+        if text.len() > self.limits.max_output.saturating_sub(self.io.total_out()) {
+            return Err(self.output_limit_exceeded());
         }
         let Some(dest) = dest else {
             self.io.stdout.push_str(&text);
@@ -777,8 +810,8 @@ impl Interp {
             // callers that capture the whole result.
             let out = res.stdout.text_lossy();
             let err = res.stderr.text_lossy();
-            if out.len() + err.len() > AWK_MAX_OUTPUT_BYTES.saturating_sub(self.io.total_out()) {
-                return Err(self.fatal_plain("output limit exceeded (max 10MB)"));
+            if out.len() + err.len() > self.limits.max_output.saturating_sub(self.io.total_out()) {
+                return Err(self.output_limit_exceeded());
             }
             self.io.stdout.push_str(&out);
             self.io.stderr.push_str(&err);
