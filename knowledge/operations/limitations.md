@@ -167,6 +167,14 @@ fractional file timestamps, strict newer-than comparisons, and rejection before
 file effects; `date_timezone_differential_tests` compares supported forms with
 GNU date when available.
 
+A date may be followed by any number of modifiers `[+-]N UNIT [ago]` (second to
+year; the sign may touch the number). As in GNU, days, weeks, months and years
+are calendar units in the zone of the date: the wall clock stays across a DST
+change, and January 31 + 1 month is March 3. GNU reads a sign right after a time
+as a UTC offset (`10:00 +2 days` is 10:00+02:00 plus one day); bashkit rejects
+that form, and reads `10:00 + 2 days` as two days.
+`matches_gnu_date_for_relative_units` compares these with GNU date.
+
 The same parser accepts English full weekday names and three-letter
 abbreviations (case-insensitive), bare or preceded by `this`, `next`, or `last`.
 They resolve at midnight on the selected sandbox calendar day: bare/`this`
