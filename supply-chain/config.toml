@@ -1961,12 +1961,20 @@ criteria = "safe-to-deploy"
 version = "0.66.1"
 criteria = "safe-to-deploy"
 
+[[exemptions.russh]]
+version = "0.66.2"
+criteria = "safe-to-deploy"
+
 [[exemptions.russh-cryptovec]]
 version = "0.62.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.russh-cryptovec]]
 version = "0.66.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.russh-cryptovec]]
+version = "0.66.2"
 criteria = "safe-to-deploy"
 
 [[exemptions.russh-util]]
@@ -2270,6 +2278,14 @@ criteria = "safe-to-deploy"
 version = "0.4.0-rc.0"
 criteria = "safe-to-deploy"
 
+[[exemptions.ssh-cipher]]
+version = "0.4.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.ssh-derive]]
+version = "0.4.2"
+criteria = "safe-to-deploy"
+
 [[exemptions.ssh-encoding]]
 version = "0.3.0"
 criteria = "safe-to-deploy"
@@ -2278,12 +2294,20 @@ criteria = "safe-to-deploy"
 version = "0.4.0-rc.2"
 criteria = "safe-to-deploy"
 
+[[exemptions.ssh-encoding]]
+version = "0.4.2"
+criteria = "safe-to-deploy"
+
 [[exemptions.ssh-key]]
 version = "0.7.0-rc.12"
 criteria = "safe-to-deploy"
 
 [[exemptions.ssh-key]]
 version = "0.7.0-rc.13"
+criteria = "safe-to-deploy"
+
+[[exemptions.ssh-key]]
+version = "0.7.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.stable_deref_trait]]
