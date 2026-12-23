@@ -30,7 +30,7 @@ pub fn greet() -> str needs { bashkit.Native } fails { bashkit.Error, std.Malfor
     let bash = bashkit.Bash.open()?
     defer bash.close()
     bash.write_file("/tmp/name", "Blood")?
-    bash.run("echo \"Hello, $(cat /tmp/name)\"")?.stdout.to_str()?
+    bash.run(r#"echo "Hello, $(cat /tmp/name)""#)?.stdout.to_str()?
 }
 ```
 

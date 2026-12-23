@@ -63,10 +63,12 @@ jobs:
           blood check --all-errors
 
       - name: Test
+        if: ${{ !cancelled() }}
         working-directory: bindings/blood
         run: blood test bashkit
 
       - name: Lint
+        if: ${{ !cancelled() }}
         working-directory: bindings/blood
         run: blood lint
 

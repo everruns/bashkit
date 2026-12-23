@@ -79,8 +79,8 @@ pub fn Bash.run(mut bash: Bash, script: str) -> Output needs { Native } fails { 
         exit_code: Native.result_exit_code(result),
         stdout: result_bytes(result, PART_STDOUT),
         stderr: result_text(result, PART_STDERR)?,
-        stdout_truncated: flags & FLAG_STDOUT_TRUNCATED != 0,
-        stderr_truncated: flags & FLAG_STDERR_TRUNCATED != 0,
+        stdout_truncated: (flags & FLAG_STDOUT_TRUNCATED) != 0,
+        stderr_truncated: (flags & FLAG_STDERR_TRUNCATED) != 0,
         final_env_json: result_text(result, PART_FINAL_ENV)?,
     }
 }
@@ -151,7 +151,7 @@ pub fn version() -> str needs { Native } {
 priv fn open_with(use_defaults: u32, config: str) -> Bash needs { Native } fails { Error } {
     let abi = Native.abi_version()
     if abi != ABI_VERSION {
-        fail Error { kind: .IncompatibleLibrary, message: "libbashkit has C ABI version $abi, this package needs $ABI_VERSION" }
+        fail Error { kind: .IncompatibleLibrary, message: "libbashkit has C ABI version ${abi}, this package needs ${ABI_VERSION}" }
     }
     let status: u32 = 0
     let err = std.bytes.Bytes.zeroed(ERROR_CAP)
