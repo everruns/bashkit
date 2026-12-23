@@ -206,6 +206,12 @@ ran the whole ava suite on Windows while `js.yml` ran only one spec file
 there; RealFs root handles (#3008) made two tests' temp-dir cleanup fail
 with EBUSY or EPERM. The Windows lane of `js.yml` now runs the whole suite.
 
+Images count as well. v0.25.0 stalled native npm because `publish-js.yml` runs
+ava on Linux in `node:*-slim`, which has no CA certificates, and the HTTP
+client cannot be built without a trust store. The first test to send a real
+request (`network.timeoutMs`, #3193) passed in `js.yml` on the runner and
+failed in the container. The release job now mounts the runner's CA bundle.
+
 `scripts/check_workflow_parity.py` (`just check-workflow-parity`, part of `just
 check` and of the `scripts/tests` suite CI runs) compares each release workflow
 against its CI counterpart and fails on:
