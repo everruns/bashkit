@@ -103,9 +103,11 @@ function repoUrl(url) {
     return `https://github.com/everruns/bashkit/blob/main/${cleanUrl}`;
   }
 
-  const cratesIndex = cleanUrl.indexOf("crates/");
-  if (cratesIndex >= 0) {
-    return `https://github.com/everruns/bashkit/blob/main/${cleanUrl.slice(cratesIndex)}`;
+  for (const folder of ["crates/", "bindings/"]) {
+    const index = cleanUrl.indexOf(folder);
+    if (index >= 0) {
+      return `https://github.com/everruns/bashkit/blob/main/${cleanUrl.slice(index)}`;
+    }
   }
 
   const knowledgeIndex = cleanUrl.indexOf("knowledge/");
