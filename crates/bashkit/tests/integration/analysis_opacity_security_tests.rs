@@ -307,6 +307,113 @@ fn arithmetic_and_subscript_substitutions_are_opaque() {
     ]);
 }
 
+/// Reading an associative array element expands its key, whatever operator
+/// follows. Every form here runs `canary`, so each must report it or be opaque.
+#[test]
+fn associative_array_read_keys_are_walked() {
+    let setup = "x='$(canary)'; q=; n=x; declare -A c=([a]=1) d=([a]=a)\n";
+    let keys = [
+        "$(canary)",
+        "`canary`",
+        "\"$(canary)\"",
+        "'a'$(canary)",
+        "a$(canary)",
+        "${q:-$(canary)}",
+        "${x@P}",
+        "\"${x@P}\"",
+        "${!n@P}",
+        "$((1 + $(canary)))",
+        "${d[$(canary)]:-a}",
+        "${d[${x@P}]:-a}",
+        "${#d[$(canary)]}",
+    ];
+    let forms = [
+        "${c[K]}",
+        "${c[K]:-d}",
+        "${c[K]-d}",
+        "${c[K]:=v}",
+        "${c[K]:+v}",
+        "${c[K]:?v}",
+        "${#c[K]}",
+        "${c[K]@Q}",
+        "${c[K]^^}",
+        "${c[K],}",
+        "${c[K]~}",
+        "${c[K]:0:1}",
+        "${c[K]#a}",
+        "${c[K]%%a}",
+        "${c[K]/a/b}",
+        "${c[K]//a}",
+    ];
+    let contexts = [
+        "echo F",
+        "echo \"F\"",
+        "y=F",
+        "[[ F == a ]]",
+        "case F in a) ;; esac",
+        "for y in F; do :; done",
+        "cat <<EOF\nF\nEOF",
+        // A read inside the key of a write.
+        "c[F]=1",
+        "unset 'c[F]'",
+        "declare 'c[F]=1'",
+    ];
+    let mut failures = Vec::new();
+    let mut check = |context: &str, form: &str, key: &str| {
+        let script = format!("{setup}{}", context.replace('F', form).replace('K', key));
+        let mut probe = Probe::new();
+        let (_, hidden) = probe.check(&script);
+        if !probe.fired() {
+            failures.push(format!("{script:?} does not run its payload"));
+        }
+        if !hidden.is_empty() {
+            failures.push(format!("{script:?} ran {hidden:?} unreported"));
+        }
+    };
+    for form in forms {
+        for key in keys {
+            // `${#c[KEY]}` ends its key at the first `]`.
+            if !(form.starts_with("${#") && key.contains(']')) {
+                check("echo F", form, key);
+            }
+        }
+        for context in contexts {
+            check(context, form, "$(canary)");
+            check(context, form, "${x@P}");
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Keys written or removed by the script's own text, with a payload that is
+/// not a plain `$(...)`.
+#[test]
+fn associative_array_write_keys_are_opaque() {
+    let setup = "x='$(canary)'; declare -A c=([a]=1)\n";
+    for script in [
+        "c[${x@P}]=1",
+        "c[${x@P}]+=1",
+        "declare 'c[${x@P}]=1'",
+        "declare 'c[${q:=$(canary)}]=1'",
+        "unset 'c[$(canary)]'",
+        "unset 'c[${x@P}]'",
+    ] {
+        let mut probe = Probe::new();
+        let (analysis, _) = probe.check(&format!("{setup}{script}"));
+        assert!(probe.fired(), "{script:?} no longer runs its payload");
+        assert!(analysis.expect("parses").is_opaque(), "{script:?}");
+    }
+}
+
+#[test]
+fn command_in_a_read_key_is_reported_by_name() {
+    let analysis = Bash::new()
+        .analyze("declare -A c; echo ${c[$(rm -rf /data)]:-d}")
+        .unwrap();
+    assert!(analysis.command_names().contains(&"rm"), "{analysis:?}");
+    assert!(!gate_allows(&analysis, READ_ONLY));
+}
+
 #[test]
 fn command_runners_are_seen_through() {
     assert_no_hidden(&[
@@ -423,6 +530,8 @@ fn ordinary_scripts_stay_transparent() {
         "export PATH=\"$PATH:/opt/bin\"",
         "declare -a arr=(1 2 3); echo ${arr[0]} ${#arr[@]}",
         "declare -A m; m[key]=1; echo ${m[key]}",
+        "echo ${m[$k]:-0} ${m[${k,,}]:-0} ${#m[$k]} ${m[$((i % 10))]:-0} ${m[me@P]}",
+        "unset x PS4 'm[key]' \"m[$k]\"",
         "i=0; echo ${arr[$i]}; (( i++ )); for ((j=0;j<3;j++)); do echo $j; done",
         "echo ${x:-default} ${y:-$HOME} ${z%.txt} ${z/a/b} ${x@Q}",
         "read -r line < f; printf -v out '%s' \"$line\"; mapfile -t lines < f",

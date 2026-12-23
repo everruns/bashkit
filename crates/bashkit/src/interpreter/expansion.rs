@@ -981,7 +981,7 @@ impl Interpreter {
         }
         self.execution_budget.consume_work(key.len() as u64)?;
         self.operand_expand_depth += 1;
-        let expanded = self.expand_raw_assoc_key(key).await;
+        let expanded = self.expand_source_assoc_key(key).await;
         self.operand_expand_depth -= 1;
         let index: String = expanded?.chars().flat_map(|c| ['\\', c]).collect();
         let element = format!("{array}[{index}]");
@@ -3051,12 +3051,7 @@ impl Interpreter {
                     ident(&value[..open])
                         && value.ends_with(']')
                         && value.len() > open + 2
-                        && !value.contains("$(")
-                        && !value.contains('`')
-                        && !value.contains("<(")
-                        && !value.contains(">(")
-                        // `${x@P}` runs the substitutions in `x`.
-                        && !value.contains("@P}")
+                        && !crate::analysis::has_substitution_syntax(&value)
                 }));
         if !valid {
             // THREAT[TM-DOS-130]: echo a bounded prefix of the bad target.

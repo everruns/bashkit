@@ -14080,22 +14080,20 @@ impl Interpreter {
     /// Expand an assoc key written as raw shell text (`unset 'm["$k"]'`):
     /// quotes are lexed and removed, then the word expands.
     async fn expand_raw_assoc_key(&mut self, s: &str) -> Result<String> {
-        if !s.contains(['"', '\'', '\\', '`']) {
+        if !s.contains(['"', '\'', '\\']) {
             return self.expand_assoc_key(s).await;
         }
-        let script = Parser::with_limits(
-            &format!(": {s}"),
+        self.expand_source_assoc_key(s).await
+    }
+
+    /// Expand an assoc key taken from the script's own text (`${m[KEY]}`).
+    async fn expand_source_assoc_key(&mut self, s: &str) -> Result<String> {
+        let word = Parser::parse_assoc_key(
+            s,
             self.limits.max_ast_depth,
             self.limits.max_parser_operations,
-        )
-        .parse();
-        if let Ok(script) = script
-            && let [Command::Simple(cmd)] = script.commands.as_slice()
-            && let [word] = cmd.args.as_slice()
-        {
-            return self.expand_word(word).await;
-        }
-        self.expand_assoc_key(s).await
+        );
+        self.expand_word(&word).await
     }
 
     async fn expand_assoc_key(&mut self, s: &str) -> Result<String> {

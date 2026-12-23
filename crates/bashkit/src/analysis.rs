@@ -617,8 +617,12 @@ impl Walker {
                 // reparsed by the interpreter when expanded (`${x:-$(cmd)}`),
                 // so walk them the same way rather than skipping them.
                 WordPart::ParameterExpansion {
-                    operator, operand, ..
+                    name,
+                    operator,
+                    operand,
+                    ..
                 } => {
+                    self.walk_element_key(name, ctx);
                     self.walk_operand(operand, ctx);
                     if let ParameterOp::ReplaceFirst {
                         pattern,
@@ -644,8 +648,17 @@ impl Walker {
                     self.out.has_dynamic_commands = true;
                 }
                 // Subscripts and offsets are arithmetic.
-                WordPart::ArrayAccess { index, .. } => self.check_arithmetic(index),
-                WordPart::Substring { offset, length, .. } => {
+                WordPart::ArrayAccess { index, .. } => {
+                    self.check_arithmetic(index);
+                    self.walk_key(index, ctx);
+                }
+                WordPart::Length(name) => self.walk_element_key(name, ctx),
+                WordPart::Substring {
+                    name,
+                    offset,
+                    length,
+                } => {
+                    self.walk_element_key(name, ctx);
                     self.check_arithmetic(offset);
                     if let Some(length) = length {
                         self.check_arithmetic(length);
@@ -653,8 +666,11 @@ impl Walker {
                 }
                 // `${x@P}` expands the value as a prompt string, which runs
                 // any `$(…)` in it: the payload is data, not script text.
-                WordPart::Transformation { operator: 'P', .. } => {
-                    self.out.has_interpreter_reentry = true;
+                WordPart::Transformation { name, operator } => {
+                    self.walk_element_key(name, ctx);
+                    if *operator == 'P' {
+                        self.out.has_interpreter_reentry = true;
+                    }
                 }
                 _ => {}
             }
@@ -789,6 +805,12 @@ impl Walker {
                 self.check_name_operands(args);
             }
             "read" | "getopts" => self.check_name_operands(args),
+            // `unset 'c[$(cmd)]'` expands the key of an associative array.
+            "unset" => {
+                for name in args.iter().filter_map(|a| a.literal.as_deref()) {
+                    self.check_arithmetic(name);
+                }
+            }
             "printf" => {
                 let mut iter = args.iter();
                 while let Some(arg) = iter.next() {
@@ -1008,11 +1030,18 @@ impl Walker {
                 Some(text) => {
                     let name = text.split_once('=').map_or(text.as_str(), |(n, _)| n);
                     self.check_variable_target(name);
+                    if name.contains('[') {
+                        // The first `=` may sit in the key (`c[${q:=$(cmd)}]=1`).
+                        self.check_arithmetic(text);
+                    }
                 }
                 None => match arg.prefix.split_once('=') {
                     // `local x="$1"`: the name is literal, the value is data.
-                    Some((name, _)) => self.check_variable_target(name),
-                    None => self.out.has_dynamic_commands = true,
+                    // An `=` inside the key ends no name.
+                    Some((name, _)) if !name.contains('[') || name.ends_with(']') => {
+                        self.check_variable_target(name);
+                    }
+                    _ => self.out.has_dynamic_commands = true,
                 },
             }
         }
@@ -1064,14 +1093,37 @@ impl Walker {
 
     /// Parse an operand the interpreter reparses (`${x:-…}`) and walk it.
     fn walk_operand(&mut self, operand: &str, ctx: CommandPlacement) {
-        if !operand.contains(['$', '`', '<', '>']) {
+        self.walk_reparsed(operand, Parser::parse_word_string_with_limits, ctx);
+    }
+
+    /// The key in a part's name (`c[$(cmd)]` in `${c[$(cmd)]:-d}`).
+    fn walk_element_key(&mut self, name: &str, ctx: CommandPlacement) {
+        if let Some((_, key)) = name.split_once('[') {
+            self.walk_key(key.strip_suffix(']').unwrap_or(key), ctx);
+        }
+    }
+
+    /// THREAT[TM-ESC-032]: reading an associative array element expands its
+    /// key, so commands in the key run whatever operator follows. The array's
+    /// type is not known here; every subscript counts.
+    fn walk_key(&mut self, key: &str, ctx: CommandPlacement) {
+        self.walk_reparsed(key, Parser::parse_assoc_key, ctx);
+    }
+
+    fn walk_reparsed(
+        &mut self,
+        text: &str,
+        parse: fn(&str, usize, usize) -> Word,
+        ctx: CommandPlacement,
+    ) {
+        if !text.contains(['$', '`', '<', '>']) {
             return;
         }
         if self.operand_depth >= self.max_depth.max(1) {
             self.out.has_dynamic_commands = true;
             return;
         }
-        let word = Parser::parse_word_string_with_limits(operand, self.max_depth, self.max_fuel);
+        let word = parse(text, self.max_depth, self.max_fuel);
         self.operand_depth += 1;
         self.walk_word_parts(&word, ctx);
         self.operand_depth -= 1;
@@ -1174,8 +1226,17 @@ fn awk_has_command_pipe(program: &str) -> bool {
 }
 
 /// True when text the interpreter reparses could run a command.
-fn has_substitution_syntax(text: &str) -> bool {
-    text.contains("$(") || text.contains('`') || text.contains("<(") || text.contains(">(")
+///
+/// `${x@P}` runs the substitutions in `x`. It counts whatever follows it, but
+/// only after a `$`: the key of `m[me@Paris]` is plain text.
+pub(crate) fn has_substitution_syntax(text: &str) -> bool {
+    text.contains("$(")
+        || text.contains('`')
+        || text.contains("<(")
+        || text.contains(">(")
+        || text
+            .split_once('$')
+            .is_some_and(|(_, rest)| rest.contains("@P"))
 }
 
 /// The command starting at `args[start]` of a prefix wrapper.

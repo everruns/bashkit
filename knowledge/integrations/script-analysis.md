@@ -60,7 +60,8 @@ opaque (`is_opaque()`). It cannot name what a script computes, so it flags:
   by assignment, `declare`, `read`, `printf -v`, …), `${x@P}`, and
   `compgen`/`complete -C`/`-F`, `mapfile -C` callbacks
 - text the interpreter reparses: parameter-expansion operands
-  (`${x:-$(cmd)}`, `${x/a/$(cmd)}`) are parsed and walked like any word;
+  (`${x:-$(cmd)}`, `${x/a/$(cmd)}`) and the subscript of an array read
+  (`${m[$(cmd)]:-d}`, `${#m[$(cmd)]}`) are parsed and walked like any word;
   substitutions in arithmetic (`$(( ))`, `(( ))`, `for (( ))`, array
   subscripts in assignments, `declare 'a[$(cmd)]=1'`) and computed
   declaration names (`declare "$x"`, `declare a[$i]=1`) make the script
