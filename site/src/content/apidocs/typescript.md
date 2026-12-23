@@ -1486,7 +1486,8 @@ Options for creating a Bash or BashTool instance.
   resource-affecting PRAGMAs and `ATTACH`/`DETACH` rejected.
 - **`timeoutMs?`** — `number`
 
-  Execution timeout in milliseconds.
+  Execution timeout in milliseconds. Also the limit of each embedded
+  Python, TypeScript and SQLite run.
 
   When set, commands that exceed this duration are aborted with
   exit code 124 (matching the bash `timeout` convention).
@@ -1721,10 +1722,17 @@ One MCP mount for `BashOptions.mcp`.
 - **`path`** — `string`
 
   Absolute mount path, e.g. `/mcp`.
+- **`resourceTimeoutMs?`** — `number`
+
+  Longest one resource read may take, in milliseconds (default 5000).
 - **`servers`** — `McpServerConfig[]`
 - **`single?`** — `boolean`
 
   Mount one server at the root instead of under its name.
+- **`toolTimeoutMs?`** — `number`
+
+  Longest one tool call may take, in milliseconds (default 5000). `timeoutMs`
+  still ends the whole execution.
 
 ## McpServerConfig
 
@@ -1836,6 +1844,11 @@ not both. `blockPrivateIps` defaults to `true`.
 - **`credentials?`** — `NetworkCredential[]`
 
   Credentials injected transparently into matching requests.
+- **`timeoutMs?`** — `number`
+
+  Longest one request may take, in milliseconds (default: 30000, or
+  10000 with the hardened profile). At most 600000. `curl --max-time`
+  overrides it for one request.
 
 ## OutputChunk
 
@@ -3119,7 +3132,8 @@ Options for configuring the bash tool adapter.
   resource-affecting PRAGMAs and `ATTACH`/`DETACH` rejected.
 - **`timeoutMs?`** — `number`
 
-  Execution timeout in milliseconds.
+  Execution timeout in milliseconds. Also the limit of each embedded
+  Python, TypeScript and SQLite run.
 
   When set, commands that exceed this duration are aborted with
   exit code 124 (matching the bash `timeout` convention).

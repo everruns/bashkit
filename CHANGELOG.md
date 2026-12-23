@@ -1,5 +1,69 @@
 # Changelog
 
+## [0.25.0] - 2026-12-23
+
+### Highlights
+
+- **Stdin and output are no longer lost.** Shell stdin has one owner at a time, so nested `while read` loops, commands inside loop bodies and host commands read only what is theirs, and `while read` is linear in the input size. Output collected for a redirect or variable is no longer silently cut at 1 MiB; going over the live budget is an error ([#3146](https://github.com/everruns/bashkit/pull/3146)).
+- **The `exec` deadline is the limit that counts.** MCP tool calls, `ssh`, `sleep`, `timeout` and the embedded Python and TypeScript runtimes no longer stop at fixed limits below it. A remote `ssh` command that was quiet for 30 seconds used to be dropped and reported as success. MCP and HTTP timeouts are now options in Rust, Python, Node and the CLI ([#3193](https://github.com/everruns/bashkit/pull/3193)).
+- **Exact `bc`, byte-safe line tools.** `bc` computes with arbitrary-precision decimals and GNU `scale` rules. `sort`, `uniq`, `comm`, `join`, `cut` and other line tools keep non-UTF-8 bytes instead of merging different lines. Hosts can raise the `seq`, `awk` and function-depth limits ([#3194](https://github.com/everruns/bashkit/pull/3194)).
+- **Closer to bash, checked in CI.** Subshell EXIT traps run, about 40 builtins report a bad operand and carry on with the rest, sized reads from `/dev/zero` and `/dev/urandom` are never cut short, and `set -u` covers array elements. New compatibility matrices compare bashkit live with bash 5.2 and GNU coreutils ([#3160](https://github.com/everruns/bashkit/pull/3160), [#3176](https://github.com/everruns/bashkit/pull/3176)).
+- **Embedding.** bashkit runs on WASI and natively without a tokio runtime, with `BashBuilder::timer` for a custom executor ([#3107](https://github.com/everruns/bashkit/pull/3107), [#3140](https://github.com/everruns/bashkit/pull/3140)). Builtins can call `BuiltinContext::analyze` against their live shell ([#3153](https://github.com/everruns/bashkit/pull/3153)). Python takes `fs_limits`, and its concurrent callbacks no longer fail on a shared context ([#3176](https://github.com/everruns/bashkit/pull/3176), [#3185](https://github.com/everruns/bashkit/pull/3185)). PyPI gains a Linux riscv64 wheel ([#3156](https://github.com/everruns/bashkit/pull/3156)).
+
+### Breaking Changes
+
+- **`McpLimits` and `ExecutionLimits` have new public fields** (`tool_timeout`, `resource_timeout`; `max_seq_lines`, `max_seq_output_bytes`, `max_awk_output_bytes`). Rust code that builds them with a struct literal must set the fields or use `..Default::default()` ([#3193](https://github.com/everruns/bashkit/pull/3193), [#3194](https://github.com/everruns/bashkit/pull/3194)).
+- **`SshConfig::timeout` covers connecting and authentication only.** To end a command that stays quiet, set the new `SshConfig::idle_timeout`. A command that ends without an exit status now exits 255 ([#3193](https://github.com/everruns/bashkit/pull/3193)).
+- **Bundled builtins' I/O errors are failed commands.** They return status 1 instead of aborting `exec()`; limits and cancellation still abort. Commands also process the operands after a bad one, and `xargs` returns 123 or 124 when a command fails ([#3160](https://github.com/everruns/bashkit/pull/3160)).
+- **Filters consume the stdin they inherit.** After `cat`, `wc`, `sort`, `grep` or similar reads a shared input, a later `read` finds it empty, as in bash ([#3146](https://github.com/everruns/bashkit/pull/3146)).
+- **`set -u` stops on unset array elements and keys**, as in bash ([#3176](https://github.com/everruns/bashkit/pull/3176)).
+
+### Contributors
+
+Thank you to **[@avkonst](https://github.com/avkonst)** for running bashkit on WASI without tokio ([#3107](https://github.com/everruns/bashkit/pull/3107)), **[@andreaTP](https://github.com/andreaTP)** for hardening the Java binding ([#3121](https://github.com/everruns/bashkit/pull/3121)), and **[@luhenry](https://github.com/luhenry)** for the riscv64 wheel ([#3156](https://github.com/everruns/bashkit/pull/3156)).
+
+### What's Changed
+
+* feat(blood): add a Blood package over the C API ([#3195](https://github.com/everruns/bashkit/pull/3195)) by @chaliy
+* fix(builtins): exact bc decimals, byte-safe line tools, host-set limits ([#3194](https://github.com/everruns/bashkit/pull/3194)) by @chaliy
+* fix: remove hidden time limits that cut work before the exec deadline ([#3193](https://github.com/everruns/bashkit/pull/3193)) by @chaliy
+* chore(deps): bump russh to 0.66.2 with the ssh family vet entries ([#3187](https://github.com/everruns/bashkit/pull/3187)) by @everruns-housekeeping[bot]
+* chore(deps): bump tracing to 0.1.45 in the rust-dependencies group (with fixes) ([#3175](https://github.com/everruns/bashkit/pull/3175)) by @everruns-housekeeping[bot]
+* ci(python): build riscv64 manylinux wheels on native ubuntu-24.04-riscv ([#3156](https://github.com/everruns/bashkit/pull/3156)) by @luhenry
+* chore(deps): bump the site-npm group across 1 directory with 3 updates ([#3182](https://github.com/everruns/bashkit/pull/3182)) by @app/dependabot
+* chore(deps): bump the examples-npm group across 2 directories with 7 updates ([#3181](https://github.com/everruns/bashkit/pull/3181)) by @app/dependabot
+* chore(deps): bump the js-npm group across 1 directory with 5 updates ([#3180](https://github.com/everruns/bashkit/pull/3180)) by @app/dependabot
+* chore(deps): bump the docs-grep-agent-uv group across 1 directory with 4 updates ([#3171](https://github.com/everruns/bashkit/pull/3171)) by @app/dependabot
+* chore(deps): bump tracing from 0.1.44 to 0.1.45 in /crates/bashkit/fuzz in the fuzz-dependencies group across 1 directory ([#3167](https://github.com/everruns/bashkit/pull/3167)) by @app/dependabot
+* fix(python): run every callback in its own copy of the captured Context ([#3185](https://github.com/everruns/bashkit/pull/3185)) by @chaliy
+* ci: keep Coverage and Coreutils Drift green on main ([#3184](https://github.com/everruns/bashkit/pull/3184)) by @chaliy
+* test: give slow tests and spec cases room under nightly ASan ([#3183](https://github.com/everruns/bashkit/pull/3183)) by @chaliy
+* test(realfs): restore swap-race fixture before post-race checks ([#3178](https://github.com/everruns/bashkit/pull/3178)) by @chaliy
+* fix: compatibility matrices, and the bug classes behind #3162-#3168 ([#3176](https://github.com/everruns/bashkit/pull/3176)) by @chaliy
+* chore(deps): bump wit-bindgen from 0.64.0 to 0.64.1 in /examples/hyperlight in the example-cargo group across 1 directory ([#3166](https://github.com/everruns/bashkit/pull/3166)) by @app/dependabot
+* chore(deps): bump tokio from 1.54.1 to 1.54.2 in /experiments/mixed-execution-plan in the compiler-benchmark-dependencies group ([#3165](https://github.com/everruns/bashkit/pull/3165)) by @app/dependabot
+* fix: run subshell EXIT traps, keep going past bad operands, never cut endless devices short ([#3160](https://github.com/everruns/bashkit/pull/3160)) by @chaliy
+* chore(ci): ignore branches in the fuzz Dependabot entry ([#3161](https://github.com/everruns/bashkit/pull/3161)) by @everruns-housekeeping[bot]
+* chore(deps): bump the java group in crates/bashkit-java, holding junit on the 5.x line ([#3154](https://github.com/everruns/bashkit/pull/3154)) by @everruns-housekeeping[bot]
+* feat(builtins): let a builtin analyze scripts against its live shell ([#3153](https://github.com/everruns/bashkit/pull/3153)) by @chaliy
+* chore(deps): bump the fuzz-dependencies group with 5 updates, holding branches (with fixes) ([#3151](https://github.com/everruns/bashkit/pull/3151)) by @everruns-housekeeping[bot]
+* chore(deps): bump the rust-dependencies group across 1 directory with 10 updates (with fixes) ([#3149](https://github.com/everruns/bashkit/pull/3149)) by @everruns-housekeeping[bot]
+* fix(deps): bump pageant to 0.2.5 with its vet delta ([#3147](https://github.com/everruns/bashkit/pull/3147)) by @everruns-housekeeping[bot]
+* chore(deps): bump the site-npm group across 1 directory with 4 updates ([#3138](https://github.com/everruns/bashkit/pull/3138)) by @app/dependabot
+* chore(deps): bump taiki-e/install-action from 2.90.16 to 2.90.19 ([#3137](https://github.com/everruns/bashkit/pull/3137)) by @app/dependabot
+* chore(deps): bump the examples-npm group across 1 directory with 6 updates ([#3135](https://github.com/everruns/bashkit/pull/3135)) by @app/dependabot
+* chore(deps): bump the docs-grep-agent-uv group across 1 directory with 4 updates ([#3134](https://github.com/everruns/bashkit/pull/3134)) by @app/dependabot
+* chore(deps): bump the js-npm group across 1 directory with 5 updates ([#3133](https://github.com/everruns/bashkit/pull/3133)) by @app/dependabot
+* chore(deps): bump the example-cargo group across 4 directories with 3 updates ([#3113](https://github.com/everruns/bashkit/pull/3113)) by @app/dependabot
+* fix(interpreter): give the shell's stdin one owner and stop cutting collected output ([#3146](https://github.com/everruns/bashkit/pull/3146)) by @chaliy
+* fix(java): survive guest traps and callback failures ([#3121](https://github.com/everruns/bashkit/pull/3121)) by @andreaTP
+* fix(time): fall back without a tokio runtime natively; let cancel stop blocking sleeps ([#3140](https://github.com/everruns/bashkit/pull/3140)) by @chaliy
+* fix(wasm): run on WASI without a tokio runtime ([#3107](https://github.com/everruns/bashkit/pull/3107)) by @avkonst
+* chore(knowledge): mark fixed Unicode threats and refresh public threat model ([#3139](https://github.com/everruns/bashkit/pull/3139)) by @chaliy
+* chore(ci): bump taiki-e/install-action from 2.90.13 to 2.90.16 in the github-actions group ([#3119](https://github.com/everruns/bashkit/pull/3119)) by @app/dependabot
+
+**Full Changelog**: https://github.com/everruns/bashkit/compare/v0.24.0...v0.25.0
+
 ## [0.24.0] - 2026-12-11
 
 ### Highlights
