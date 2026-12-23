@@ -194,7 +194,7 @@ major.
 
 ## Bindings built on it
 
-- [Blood package](../bindings/blood/README.md), experimental.
+- [Blood package](https://github.com/everruns/bashkit/blob/main/examples/blood/README.md), experimental.
 
 ## See also
 

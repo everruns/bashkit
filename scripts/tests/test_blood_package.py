@@ -4,7 +4,7 @@ import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-PACKAGE = ROOT / "bindings/blood/bashkit"
+PACKAGE = ROOT / "examples/blood/bashkit"
 
 
 class BloodPackageTests(unittest.TestCase):
@@ -13,7 +13,7 @@ class BloodPackageTests(unittest.TestCase):
         self.assertEqual(
             (PACKAGE / "bashkit.h").read_bytes(),
             (ROOT / "crates/bashkit-capi/include/bashkit.h").read_bytes(),
-            "run: cp crates/bashkit-capi/include/bashkit.h bindings/blood/bashkit/",
+            "run: cp crates/bashkit-capi/include/bashkit.h examples/blood/bashkit/",
         )
 
     def test_shim_manifest_and_bindings_name_the_same_symbols(self):

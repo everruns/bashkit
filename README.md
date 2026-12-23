@@ -645,7 +645,7 @@ See [crates/bashkit-java](crates/bashkit-java/README.md) for details.
 ### Blood
 
 Experimental. A [Blood](https://github.com/anomalyco/blood) package over the
-`libbashkit` C ABI. See [bindings/blood](bindings/blood/README.md).
+`libbashkit` C ABI. See [examples/blood](examples/blood/README.md).
 
 ### Java (community)
 

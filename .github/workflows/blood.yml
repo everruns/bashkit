@@ -1,4 +1,4 @@
-# Builds libbashkit and runs the Blood package (bindings/blood) against it.
+# Builds libbashkit and runs the Blood package (examples/blood) against it.
 #
 # Not part of the required `Check` gate: Blood is pre-alpha with no backward
 # compatibility, so a compiler problem must not block unrelated changes. The
@@ -9,7 +9,7 @@ on:
   push:
     branches: [main]
     paths: &paths
-      - "bindings/blood/**"
+      - "examples/blood/**"
       - "crates/bashkit-capi/**"
       - "scripts/build-c-api.sh"
       - ".github/workflows/blood.yml"
@@ -57,23 +57,23 @@ jobs:
           echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
 
       - name: Check
-        working-directory: bindings/blood
+        working-directory: examples/blood
         run: |
           blood --version
           blood check --all-errors
 
       - name: Test
         if: ${{ !cancelled() }}
-        working-directory: bindings/blood
+        working-directory: examples/blood
         run: blood test bashkit
 
       - name: Lint
         if: ${{ !cancelled() }}
-        working-directory: bindings/blood
+        working-directory: examples/blood
         run: blood lint
 
       - name: Run example
-        working-directory: bindings/blood
+        working-directory: examples/blood
         run: |
           blood build hello.main -o "$RUNNER_TEMP/hello"
           "$RUNNER_TEMP/hello" | tee "$RUNNER_TEMP/hello.txt"

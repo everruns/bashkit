@@ -18,7 +18,7 @@ Not published: Blood has no package registry.
 
 ## Decision
 
-`bindings/blood/bashkit` lets programs written in
+`examples/blood/bashkit` lets programs written in
 [Blood](https://github.com/anomalyco/blood), a pre-alpha compiled language,
 embed bashkit through the [C API](c-api.md). It adds no core or C ABI changes.
 Running Blood code inside bashkit is a different problem and is not provided:

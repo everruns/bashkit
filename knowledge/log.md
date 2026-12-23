@@ -2,7 +2,7 @@
 
 ## 2026-12-23
 
-* **Blood package over the C ABI**: `bindings/blood/bashkit` lets Blood programs embed bashkit through `libbashkit`. A C shim copies every returned view so the Blood side needs no `std.Unsafe`, which Blood refuses to fetched packages. No core or ABI change. See [Blood Package](runtimes/blood-package.md).
+* **Blood package over the C ABI**: `examples/blood/bashkit` lets Blood programs embed bashkit through `libbashkit`. A C shim copies every returned view so the Blood side needs no `std.Unsafe`, which Blood refuses to fetched packages. No core or ABI change. See [Blood Package](runtimes/blood-package.md).
 
 ## 2026-12-22
 

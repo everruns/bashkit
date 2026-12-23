@@ -35,7 +35,7 @@ pub fn greet() -> str needs { bashkit.Native } fails { bashkit.Error, std.Malfor
 ```
 
 Wire the library once, in `main` or a test: `provide { bashkit.Native } { ... }`.
-[`examples/hello`](examples/hello/main.blood) is a complete program.
+[`hello`](hello/main.blood) is a complete program.
 
 | Call | What it does |
 |---|---|
@@ -73,5 +73,5 @@ blood check && blood test bashkit && blood lint
 ```
 
 `bashkit/bashkit.h` is a copy of the public C header. After changing the header,
-run `cp crates/bashkit-capi/include/bashkit.h bindings/blood/bashkit/` from the
+run `cp crates/bashkit-capi/include/bashkit.h examples/blood/bashkit/` from the
 repository root.
