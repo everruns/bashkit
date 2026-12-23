@@ -2,6 +2,8 @@
 
 ## 2026-12-23
 
+* **CA bundle in the npm release test container**: 0.25.0 did not reach native npm, because `node:*-slim` has no CA certificates and the first ava test that sends a real HTTP request could not build a client there. `publish-js.yml` mounts the runner's bundle; package bytes are unchanged, so the tag is republished rather than superseded. See [Release Process](operations/release-process.md).
+
 * **Blood package over the C ABI**: `examples/blood/bashkit` lets Blood programs embed bashkit through `libbashkit`. A C shim copies every returned view so the Blood side needs no `std.Unsafe`, which Blood refuses to fetched packages. No core or ABI change. See [Blood Package](runtimes/blood-package.md).
 
 ## 2026-12-22

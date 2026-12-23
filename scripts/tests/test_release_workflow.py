@@ -80,6 +80,17 @@ class ReleaseWorkflowTests(unittest.TestCase):
                 if "ava" in step or "pnpm test" in step:
                     self.assertIn("matrix.node != '20'", step)
 
+    def test_publish_js_container_tests_have_a_trust_store(self) -> None:
+        """node:*-slim has no CA certificates; without them the HTTP client
+        cannot be built and the v0.25.0 npm publish stalled."""
+        publish = (ROOT / ".github/workflows/publish-js.yml").read_text()
+        steps = [s for s in publish.split("      - name: ") if "docker run" in s and "bin/ava" in s]
+        self.assertEqual(len(steps), 1)
+        self.assertIn(
+            "-v /etc/ssl/certs/ca-certificates.crt:/etc/ssl/certs/ca-certificates.crt:ro",
+            steps[0],
+        )
+
     def test_npm_publish_verification_outlasts_the_registry_cache(self) -> None:
         """v0.18.1 published to npm and the release still went red.
 
