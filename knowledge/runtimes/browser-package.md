@@ -306,7 +306,10 @@ shared process-substitution input, GNU tar option table) pushed the default
 package to 3,143,160 bytes gzip and the compiler package to 8,011,242 bytes
 raw / 3,172,332 gzip / 2,252,781 Brotli, so caps rose by 10-20 KB and the raw
 cap to 8.05 MB.
-Normal packages have 3.15 MB gzip / 2.245 MB Brotli caps; both profiles
+The #3190-#3192 fixes (exact `bc` decimals, byte-based line tools) added
+13.6 KB gzip and pushed the default package to 3,157,005 bytes gzip and
+2,245,103 bytes Brotli, so its caps rose by 15 KB and 10 KB.
+Normal packages have 3.165 MB gzip / 2.255 MB Brotli caps; both profiles
 keep the 8.05 MB raw cap and all runtime resource limits.
 A second Binaryen flatten/rereloop/convergence pass was rejected: it saved about
 10 KB but jq timings regressed in fixed-CPU probes. Execution speed takes
@@ -315,7 +318,7 @@ selection and every limit in both profiles.
 
 CI and publication run the same bounded GNU Bash regression sample and raw /
 gzip / Brotli size budgets under `crates/bashkit-wasm/bench/`, in addition to
-all package integration tests. The default package gzip ceiling is 3,140,000
+all package integration tests. The default package gzip ceiling is 3,165,000
 bytes, including compound-output memory accounting; the optional compiler
 profile uses the separately enforced allowances above.
 VFS read admission callbacks compile into builds with embedded Python or

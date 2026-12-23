@@ -42,18 +42,7 @@ enum CutMode {
 /// Input stays bytes end to end, so `cut` never rewrites a Latin-1 or
 /// binary line to U+FFFD (L-STREAM-001 does not apply to cut).
 fn char_units(line: &[u8]) -> Vec<&[u8]> {
-    let mut units = Vec::new();
-    for chunk in line.utf8_chunks() {
-        let valid = chunk.valid();
-        let mut start = 0;
-        for ch in valid.chars() {
-            let end = start + ch.len_utf8();
-            units.push(&valid.as_bytes()[start..end]);
-            start = end;
-        }
-        units.extend(chunk.invalid().chunks(1));
-    }
-    units
+    super::byte_text::units(line).collect()
 }
 
 /// Split `line` on every occurrence of `delim` (non-empty).

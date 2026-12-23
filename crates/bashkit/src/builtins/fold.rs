@@ -4,10 +4,12 @@
 //! column left, CR resets to column 0, TAB advances to the next multiple of
 //! 8, and a character that alone overflows an empty line is kept on it. Each
 //! char counts one column (no wide-char widths); `-b` counts UTF-8 bytes.
+//! An invalid byte counts one column and is kept (see `byte_text`).
 
 use async_trait::async_trait;
 
 use super::arg_parser::{OptArg, gnu_getopt};
+use super::byte_text::units;
 use super::{Builtin, BuiltinHelper, Context, resolve_path};
 use crate::error::Result;
 use crate::interpreter::ExecResult;
@@ -28,25 +30,25 @@ impl BuiltinHelper for Fold {
 
 const TAB_WIDTH: usize = 8;
 
-fn adjust_column(column: usize, c: char, count_bytes: bool) -> usize {
+fn adjust_column(column: usize, c: &[u8], count_bytes: bool) -> usize {
     if count_bytes {
-        return column + c.len_utf8();
+        return column + c.len();
     }
     match c {
-        '\x08' => column.saturating_sub(1),
-        '\r' => 0,
-        '\t' => column + TAB_WIDTH - column % TAB_WIDTH,
+        b"\x08" => column.saturating_sub(1),
+        b"\r" => 0,
+        b"\t" => column + TAB_WIDTH - column % TAB_WIDTH,
         _ => column + 1,
     }
 }
 
-fn fold_text(text: &str, width: usize, break_spaces: bool, count_bytes: bool, out: &mut String) {
-    let mut line: Vec<char> = Vec::new();
+fn fold_text(text: &[u8], width: usize, break_spaces: bool, count_bytes: bool, out: &mut Vec<u8>) {
+    let mut line: Vec<&[u8]> = Vec::new();
     let mut column = 0usize;
-    for c in text.chars() {
-        if c == '\n' {
-            out.extend(line.drain(..));
-            out.push('\n');
+    for c in units(text) {
+        if c == b"\n" {
+            out.extend(line.drain(..).flatten());
+            out.push(b'\n');
             column = 0;
             continue;
         }
@@ -56,10 +58,11 @@ fn fold_text(text: &str, width: usize, break_spaces: bool, count_bytes: bool, ou
                 line.push(c);
                 break;
             }
-            if break_spaces && let Some(blank) = line.iter().rposition(|&b| b == ' ' || b == '\t') {
+            if break_spaces && let Some(blank) = line.iter().rposition(|&b| b == b" " || b == b"\t")
+            {
                 let rest = line.split_off(blank + 1);
-                out.extend(line.drain(..));
-                out.push('\n');
+                out.extend(line.drain(..).flatten());
+                out.push(b'\n');
                 line = rest;
                 column = line
                     .iter()
@@ -70,12 +73,12 @@ fn fold_text(text: &str, width: usize, break_spaces: bool, count_bytes: bool, ou
                 line.push(c);
                 break;
             }
-            out.extend(line.drain(..));
-            out.push('\n');
+            out.extend(line.drain(..).flatten());
+            out.push(b'\n');
             column = 0;
         }
     }
-    out.extend(line);
+    out.extend(line.into_iter().flatten());
 }
 
 /// Rewrite the obsolete `-NUM` form into `-wNUM`.
@@ -154,24 +157,21 @@ impl Fold {
             files.push("-".to_string());
         }
 
-        let mut output = String::new();
+        let mut output = Vec::new();
         for file in &files {
             if file == "-" {
-                let stdin = ctx.stdin.map(ToString::to_string).unwrap_or_default();
-                fold_text(&stdin, width, break_spaces, count_bytes, &mut output);
+                let stdin = ctx.stdin_bytes().unwrap_or_default();
+                fold_text(stdin, width, break_spaces, count_bytes, &mut output);
                 continue;
             }
             let path = resolve_path(ctx.cwd, file);
             match ctx.fs.read_file(&path).await {
-                Ok(bytes) => {
-                    let text = crate::StreamData::from(bytes).to_string();
-                    fold_text(&text, width, break_spaces, count_bytes, &mut output)
-                }
+                Ok(bytes) => fold_text(&bytes, width, break_spaces, count_bytes, &mut output),
                 Err(e) => errors.add(Self::err_path(file, crate::error::io_error_reason(&e), 1)),
             }
         }
 
-        Ok(ExecResult::ok(output))
+        Ok(ExecResult::ok_bytes(output))
     }
 }
 

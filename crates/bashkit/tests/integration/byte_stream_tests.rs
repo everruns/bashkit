@@ -283,34 +283,132 @@ async fn xxd_reverse_rebuilds_exact_bytes() {
 }
 
 #[tokio::test]
-async fn sort_refuses_to_rewrite_non_utf8_file_in_place() {
-    let mut bash = Bash::new();
-    let result = bash
-        .exec("printf 'b\\n\\366\\na\\n' > /f; sort -o /f /f; echo rc=$?; od -An -tx1 /f; sort -o /g /f; echo rc=$?")
-        .await
-        .unwrap();
-    assert_eq!(
-        result.stdout.text().unwrap(),
-        "rc=2\n 62 0a f6 0a 61 0a\nrc=0\n"
-    );
-    assert!(
-        result
-            .stderr
-            .text()
-            .unwrap()
-            .contains("not a valid UTF-8 text file")
-    );
+#[cfg_attr(not(unix), ignore = "compares against host Unix bash/tools")]
+async fn line_tools_match_real_bash_on_non_utf8_input() {
+    // Issue #3191: these only compare, select or move lines, so every byte
+    // must come out as it went in. \374, \304 and \200 are not valid UTF-8.
+    let setup = "export LC_ALL=C; cd \"$(mktemp -d)\" && \
+         printf 'b;M\\374ller;3\\r\\na;\\304rzte;1\\na;\\304rzte;1\\nc;\\303\\266;\\200' > in && \
+         printf 'x\\n\\374\\n' > one && printf 'x\\n\\304\\n' > two && ";
+    for case in [
+        "sort in",
+        "sort -u in",
+        "sort -r -t';' -k2,2 in",
+        "sort -n -t';' -k3 in",
+        "sort -m one two",
+        "sort -o in in && cat in",
+        "tr '\\n' '\\0' < in | sort -z",
+        "uniq in",
+        "uniq -c in",
+        "uniq -d in",
+        "uniq one out && cat out",
+        "paste in one",
+        "paste -s -d'|' in",
+        "tac in",
+        "tac -s ';' in",
+        "join -t';' <(sort in) <(sort in)",
+        "join -a1 -a2 one two",
+        "comm one two",
+        "comm -12 one two",
+        "nl in",
+        "nl -b p';3' in",
+        "fold -w 4 one",
+        "head -3 in | fold -w 4",
+        "fold -s -w 80 in",
+        "shuf in | sort",
+        "shuf -e a -n1",
+        // Distinct invalid lines must not collapse into one.
+        "printf '\\374\\n\\304\\n' | sort -u",
+        "printf '\\374\\n\\304\\n' | uniq -i",
+    ] {
+        let script = format!("{setup}{case}");
+        let expected = Command::new("bash").args(["-c", &script]).output().unwrap();
+        assert!(expected.status.success(), "{case}");
+        let mut bash = Bash::new();
+        let actual = bash.exec(&script).await.unwrap();
+        assert_eq!(actual.stdout.as_bytes(), expected.stdout, "{case}");
+        assert_eq!(actual.stderr.as_bytes(), b"", "{case}");
+        assert_eq!(actual.exit_code, 0, "{case}");
+    }
 }
 
 #[tokio::test]
-async fn sort_in_place_guard_sees_through_path_aliases() {
+async fn rev_and_sort_check_keep_non_utf8_bytes() {
+    // util-linux rev differs between versions on invalid bytes, so no oracle.
     let mut bash = Bash::new();
     let result = bash
-        .exec("mkdir -p /d/s && cd /d && printf 'b\\n\\366\\n' > f; ln -s f link; for o in ./f s/../f /d/f link; do sort -o \"$o\" f; echo rc=$?; done; sort -o f link; echo rc=$?; od -An -tx1 f")
+        .exec("printf 'a\\374\\303\\266b\\n' | rev; printf 'b\\n\\374\\n\\304\\n' | sort -c")
         .await
         .unwrap();
-    assert_eq!(
-        result.stdout.text().unwrap(),
-        "rc=2\nrc=2\nrc=2\nrc=2\nrc=2\n 62 0a f6 0a\n"
+    assert_eq!(result.stdout.as_bytes(), b"b\xc3\xb6\xfca\n");
+    assert_eq!(result.stderr.as_bytes(), b"sort: -:3: disorder: \xc4\n");
+    assert_eq!(result.exit_code, 1);
+}
+
+#[tokio::test]
+async fn awk_and_sed_warn_once_when_input_bytes_are_replaced() {
+    let mut bash = Bash::new();
+    bash.exec("printf '\\374\\n\\304\\n' > /bad; printf 'ö\\n' > /good")
+        .await
+        .unwrap();
+    for (script, warnings) in [
+        ("awk '{print}' /bad /bad", 1),
+        ("awk '{print}' < /bad", 1),
+        ("awk 'BEGIN{while((getline l < \"/bad\")>0) print l}'", 1),
+        (
+            "awk 'BEGIN{while((\"cat /bad\" | getline l)>0) print l}'",
+            1,
+        ),
+        ("sed p /bad /bad", 1),
+        ("sed p < /bad", 1),
+        ("awk '{print}' /good", 0),
+        ("sed p < /good", 0),
+        // Nothing read, nothing lost.
+        ("awk 'BEGIN{print 1}' < /bad", 0),
+    ] {
+        let result = bash.exec(script).await.unwrap();
+        let stderr = result.stderr.text().unwrap();
+        assert_eq!(result.exit_code, 0, "{script}: {stderr}");
+        assert_eq!(
+            stderr.matches("not valid UTF-8").count(),
+            warnings,
+            "{script}: {stderr}"
+        );
+        assert_eq!(stderr.lines().count(), warnings, "{script}: {stderr}");
+    }
+}
+
+#[tokio::test]
+async fn hosts_can_change_seq_and_awk_output_limits() {
+    use bashkit::ExecutionLimits;
+    // Issue #3192.
+    let seq = "seq 1 200000 > /o; echo rc=$?; tail -1 /o; seq 1 200000 | tail -1";
+    let awk =
+        "awk 'BEGIN{printf \"%6000d\", 1; printf \"%6000d\", 2}' > /o; echo rc=$?; wc -c < /o";
+
+    let mut bash = Bash::new();
+    let result = bash.exec(seq).await.unwrap();
+    assert_eq!(result.stdout.text().unwrap(), "rc=1\n100000\n100000\n");
+    assert!(result.stderr.contains("line limit (100000)"));
+    let result = bash.exec(awk).await.unwrap();
+    assert_eq!(result.stdout.text().unwrap(), "rc=0\n12000\n");
+
+    let mut bash = Bash::builder()
+        .limits(
+            ExecutionLimits::new()
+                .max_seq_lines(200_000)
+                .max_seq_output_bytes(2_000_000)
+                .max_awk_output_bytes(10_000),
+        )
+        .build();
+    let result = bash.exec(seq).await.unwrap();
+    assert_eq!(result.stdout.text().unwrap(), "rc=0\n200000\n200000\n");
+    assert_eq!(result.stderr.text().unwrap(), "");
+    let result = bash.exec(awk).await.unwrap();
+    assert_eq!(result.stdout.text().unwrap(), "rc=2\n6000\n");
+    assert!(
+        result
+            .stderr
+            .contains("output limit exceeded (max 10000 bytes)")
     );
 }

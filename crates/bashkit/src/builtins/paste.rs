@@ -3,10 +3,12 @@
 //! Decision: every `-` operand reads the one shared stdin stream, so
 //! `paste - -` takes lines in turns and `paste -s - -` gives the second `-`
 //! nothing, as GNU paste does. `\0` in a delimiter list means "no delimiter".
+//! Lines are bytes, so non-UTF-8 input is kept (see `byte_text`).
 
 use async_trait::async_trait;
 
 use super::arg_parser::{OptArg, gnu_getopt};
+use super::byte_text::records;
 use super::{Builtin, Context, read_operand};
 use crate::error::Result;
 use crate::interpreter::ExecResult;
@@ -82,40 +84,28 @@ fn parse_delim_spec(spec: &str) -> Vec<String> {
     delims
 }
 
-/// Split into records, keeping a final unterminated one.
-fn records(text: &str, sep: char) -> Vec<String> {
-    if text.is_empty() {
-        return Vec::new();
-    }
-    text.strip_suffix(sep)
-        .unwrap_or(text)
-        .split(sep)
-        .map(str::to_string)
-        .collect()
-}
-
 /// An input: its own lines, or the shared stdin cursor.
-enum Source {
-    Lines(Vec<String>, usize),
+enum Source<'a> {
+    Lines(Vec<&'a [u8]>, usize),
     Stdin,
 }
 
-struct Inputs {
-    sources: Vec<Source>,
-    stdin: Vec<String>,
+struct Inputs<'a> {
+    sources: Vec<Source<'a>>,
+    stdin: Vec<&'a [u8]>,
     stdin_pos: usize,
 }
 
-impl Inputs {
-    fn next(&mut self, idx: usize) -> Option<String> {
+impl<'a> Inputs<'a> {
+    fn next(&mut self, idx: usize) -> Option<&'a [u8]> {
         match &mut self.sources[idx] {
             Source::Lines(lines, pos) => {
-                let line = lines.get(*pos).cloned();
+                let line = lines.get(*pos).copied();
                 *pos += 1;
                 line
             }
             Source::Stdin => {
-                let line = self.stdin.get(self.stdin_pos).cloned();
+                let line = self.stdin.get(self.stdin_pos).copied();
                 self.stdin_pos += 1;
                 line
             }
@@ -140,31 +130,35 @@ impl Builtin for Paste {
         if files.is_empty() {
             files.push("-".to_string());
         }
-        let sep = if opts.zero_terminated { '\0' } else { '\n' };
+        let sep = if opts.zero_terminated { b'\0' } else { b'\n' };
 
-        let mut inputs = Inputs {
-            sources: Vec::new(),
-            stdin: records(ctx.stdin.map(|s| &**s).unwrap_or(""), sep),
-            stdin_pos: 0,
-        };
+        // `None` is the shared stdin.
+        let mut texts = Vec::new();
         for file in &files {
             if file == "-" {
-                inputs.sources.push(Source::Stdin);
+                texts.push(None);
                 continue;
             }
-            let text = match read_operand(&*ctx.fs, ctx.cwd, file, "paste")
-                .await
-                .map(|data| data.to_string())
-            {
-                Ok(t) => t,
+            match read_operand(&*ctx.fs, ctx.cwd, file, "paste").await {
+                Ok(text) => texts.push(Some(text)),
                 Err(e) => return Ok(*e),
-            };
-            inputs.sources.push(Source::Lines(records(&text, sep), 0));
+            }
         }
+        let mut inputs = Inputs {
+            sources: texts
+                .iter()
+                .map(|text| match text {
+                    Some(text) => Source::Lines(records(text.as_bytes(), sep).collect(), 0),
+                    None => Source::Stdin,
+                })
+                .collect(),
+            stdin: records(ctx.stdin_bytes().unwrap_or_default(), sep).collect(),
+            stdin_pos: 0,
+        };
 
         let delims = &opts.delimiters;
         let n = inputs.sources.len();
-        let mut output = String::new();
+        let mut output: Vec<u8> = Vec::new();
 
         if opts.serial {
             // Serial mode: each file becomes one line.
@@ -173,37 +167,37 @@ impl Builtin for Paste {
                 let mut first = true;
                 while let Some(line) = inputs.next(idx) {
                     if !first {
-                        output.push_str(&delims[k % delims.len()]);
+                        output.extend_from_slice(delims[k % delims.len()].as_bytes());
                         k += 1;
                     }
                     first = false;
-                    output.push_str(&line);
+                    output.extend_from_slice(line);
                 }
                 output.push(sep);
             }
         } else {
             // Parallel mode: merge corresponding lines until all are spent.
             loop {
-                let mut line = String::new();
+                let mut line: Vec<u8> = Vec::new();
                 let mut any = false;
                 for idx in 0..n {
                     if let Some(l) = inputs.next(idx) {
                         any = true;
-                        line.push_str(&l);
+                        line.extend_from_slice(l);
                     }
                     if idx + 1 < n {
-                        line.push_str(&delims[idx % delims.len()]);
+                        line.extend_from_slice(delims[idx % delims.len()].as_bytes());
                     }
                 }
                 if !any {
                     break;
                 }
-                output.push_str(&line);
+                output.extend_from_slice(&line);
                 output.push(sep);
             }
         }
 
-        Ok(ExecResult::ok(output))
+        Ok(ExecResult::ok_bytes(output))
     }
 }
 

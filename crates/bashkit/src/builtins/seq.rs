@@ -8,7 +8,7 @@
 
 use async_trait::async_trait;
 
-use super::limits::{SEQ_MAX_LINES, SEQ_MAX_OUTPUT_BYTES, cap_exceeded};
+use super::limits::cap_exceeded;
 use super::{Builtin, Context};
 use crate::error::Result;
 use crate::interpreter::ExecResult;
@@ -283,6 +283,8 @@ impl Builtin for Seq {
         let mut flushed = 0usize;
         // THREAT[TM-DOS-058]: Limit iterations and output size to prevent memory
         // exhaustion; THREAT[TM-DOS-109]: hitting either cap is reported.
+        let limits = ctx.execution_limits();
+        let (max_lines, max_bytes) = (limits.max_seq_lines, limits.max_seq_output_bytes);
         let mut capped = None;
         let mut i: u64 = 0;
         loop {
@@ -290,8 +292,8 @@ impl Builtin for Seq {
             if (step.value > 0.0 && x > last.value) || (step.value < 0.0 && x < last.value) {
                 break;
             }
-            if i as usize >= SEQ_MAX_LINES {
-                capped = Some(("line", SEQ_MAX_LINES));
+            if i >= max_lines as u64 {
+                capped = Some(("line", max_lines));
                 break;
             }
             if let Some(stream) = &stream
@@ -304,8 +306,8 @@ impl Builtin for Seq {
                 flushed += output.len();
                 output.clear();
             }
-            if flushed + output.len() > SEQ_MAX_OUTPUT_BYTES {
-                capped = Some(("output byte", SEQ_MAX_OUTPUT_BYTES));
+            if flushed + output.len() > max_bytes {
+                capped = Some(("output byte", max_bytes));
                 break;
             }
             if i > 0 {

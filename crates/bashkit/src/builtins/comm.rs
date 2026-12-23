@@ -2,11 +2,13 @@
 //!
 //! Decision: options follow GNU comm (`-123z`, `--output-delimiter`,
 //! `--total`, `--zero-terminated`); `--check-order`/`--nocheck-order` are
-//! accepted but order is never checked.
+//! accepted but order is never checked. Lines are compared as bytes, so
+//! non-UTF-8 lines only match when they are identical (see `byte_text`).
 
 use async_trait::async_trait;
 
 use super::arg_parser::{OptArg, gnu_getopt};
+use super::byte_text::records;
 use super::{Builtin, BuiltinHelper, Context, read_operand};
 use crate::error::Result;
 use crate::interpreter::ExecResult;
@@ -73,17 +75,6 @@ fn parse_comm_args(args: &[String]) -> std::result::Result<(CommOptions, Vec<Str
     Ok((opts, files))
 }
 
-fn records(text: &str, sep: char) -> Vec<String> {
-    if text.is_empty() {
-        return Vec::new();
-    }
-    text.strip_suffix(sep)
-        .unwrap_or(text)
-        .split(sep)
-        .map(str::to_string)
-        .collect()
-}
-
 #[async_trait]
 impl Builtin for Comm {
     async fn execute(&self, ctx: Context<'_>) -> Result<ExecResult> {
@@ -110,24 +101,22 @@ impl Builtin for Comm {
             2 => {}
             _ => return Ok(Self::err(format!("extra operand '{}'", files[2]), 1)),
         }
-        let sep = if opts.zero_terminated { '\0' } else { '\n' };
+        let sep = if opts.zero_terminated { b'\0' } else { b'\n' };
 
-        let mut inputs: Vec<Vec<String>> = Vec::with_capacity(2);
+        let mut texts = Vec::with_capacity(2);
         for file in &files {
             let text = if file == "-" {
-                ctx.stdin.map(ToString::to_string).unwrap_or_default()
+                ctx.stdin.cloned().unwrap_or_default()
             } else {
-                match read_operand(&*ctx.fs, ctx.cwd, file, "comm")
-                    .await
-                    .map(|data| data.to_string())
-                {
+                match read_operand(&*ctx.fs, ctx.cwd, file, "comm").await {
                     Ok(text) => text,
                     Err(e) => return Ok(*e),
                 }
             };
-            inputs.push(records(&text, sep));
+            texts.push(text);
         }
-        let (lines1, lines2) = (&inputs[0], &inputs[1]);
+        let lines1: Vec<&[u8]> = records(texts[0].as_bytes(), sep).collect();
+        let lines2: Vec<&[u8]> = records(texts[1].as_bytes(), sep).collect();
 
         let d = &opts.delimiter;
         let prefixes = [
@@ -140,29 +129,29 @@ impl Builtin for Comm {
             d.repeat(usize::from(!opts.suppress[0]) + usize::from(!opts.suppress[1])),
         ];
         let mut counts = [0u64; 3];
-        let mut output = String::new();
-        let mut emit = |col: usize, line: &str, output: &mut String| {
+        let mut output: Vec<u8> = Vec::new();
+        let mut emit = |col: usize, line: &[u8], output: &mut Vec<u8>| {
             counts[col] += 1;
             if !opts.suppress[col] {
-                output.push_str(&prefixes[col]);
-                output.push_str(line);
+                output.extend_from_slice(prefixes[col].as_bytes());
+                output.extend_from_slice(line);
                 output.push(sep);
             }
         };
 
         let (mut i, mut j) = (0, 0);
         while i < lines1.len() && j < lines2.len() {
-            match lines1[i].cmp(&lines2[j]) {
+            match lines1[i].cmp(lines2[j]) {
                 std::cmp::Ordering::Less => {
-                    emit(0, &lines1[i], &mut output);
+                    emit(0, lines1[i], &mut output);
                     i += 1;
                 }
                 std::cmp::Ordering::Greater => {
-                    emit(1, &lines2[j], &mut output);
+                    emit(1, lines2[j], &mut output);
                     j += 1;
                 }
                 std::cmp::Ordering::Equal => {
-                    emit(2, &lines1[i], &mut output);
+                    emit(2, lines1[i], &mut output);
                     i += 1;
                     j += 1;
                 }
@@ -176,13 +165,12 @@ impl Builtin for Comm {
         }
 
         if opts.total {
-            output.push_str(&format!(
-                "{}{d}{}{d}{}{d}total{sep}",
-                counts[0], counts[1], counts[2]
-            ));
+            let total = format!("{}{d}{}{d}{}{d}total", counts[0], counts[1], counts[2]);
+            output.extend_from_slice(total.as_bytes());
+            output.push(sep);
         }
 
-        Ok(ExecResult::ok(output))
+        Ok(ExecResult::ok_bytes(output))
     }
 }
 

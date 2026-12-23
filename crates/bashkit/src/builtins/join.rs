@@ -6,13 +6,15 @@
 //! product. `-e` fills missing fields only where `-o` names them, as in GNU.
 //! Decisions: generated output and parsed rows own shared-budget capacity;
 //! scans and emissions charge work before copying, including suppressed rows.
+//! Lines are bytes, so non-UTF-8 input and CR are kept (see `byte_text`).
 
 use async_trait::async_trait;
 
+use super::byte_text::{find, records};
 use super::{Builtin, Context, resolve_path};
 use crate::error::Result;
 use crate::interpreter::ExecResult;
-use crate::limits::{BudgetedString, BudgetedVec, ExecutionBudget};
+use crate::limits::{BudgetedBytes, BudgetedVec, ExecutionBudget};
 
 /// The join builtin command.
 ///
@@ -31,7 +33,7 @@ enum OutField {
 struct JoinOptions {
     field1: usize,                 // 1-based field number for file1
     field2: usize,                 // 1-based field number for file2
-    separator: Option<char>,       // None: blank runs
+    separator: Option<Vec<u8>>,    // None: blank runs
     unpaired: [bool; 2],           // -a / -v: print unpairable lines of file 1/2
     only_unpaired: bool,           // -v: suppress joined lines
     empty: Option<String>,         // -e: replacement for missing fields
@@ -110,7 +112,8 @@ impl Builtin for Join {
                 opts.field1 = f;
                 opts.field2 = f;
             } else if let Some(val) = p.flag_value_opt("-t") {
-                opts.separator = Some(val.chars().next().unwrap_or('\n'));
+                let c = val.chars().next().unwrap_or('\n');
+                opts.separator = Some(c.to_string().into_bytes());
             } else if let Some(val) = p.flag_value_opt("-a") {
                 let n = try_opt!(parse_file_number(val));
                 opts.unpaired[n - 1] = true;
@@ -169,22 +172,33 @@ impl Builtin for Join {
                 ));
             }
         }
-        let content1 = read_input(&ctx, files[0], ctx.stdin.map(|stdin| &**stdin), budget).await?;
+        let content1 = read_input(&ctx, files[0], ctx.stdin_bytes(), budget).await?;
         let content2 = read_input(&ctx, files[1], None, budget).await?;
 
         let out = join_text(&opts, &content1, &content2, budget)?;
-        let (stdout, _storage) = crate::StreamData::from_budgeted_string(out, budget)?;
+        // The lossy text view of non-UTF-8 output is admitted here as well.
+        let (stdout, _storage) = match budget {
+            Some(budget) => crate::StreamData::from_budgeted_bytes(out, budget)?,
+            None => (out.into_parts().0.into(), Default::default()),
+        };
         Ok(ExecResult::ok(stdout))
     }
 }
 
 fn split_fields<'a>(
-    line: &'a str,
-    sep: Option<char>,
+    line: &'a [u8],
+    sep: Option<&[u8]>,
     budget: Option<&ExecutionBudget>,
-) -> Result<BudgetedVec<&'a str>> {
+) -> Result<BudgetedVec<&'a [u8]>> {
     let mut fields = BudgetedVec::new(budget)?;
-    for field in line.split(|c| sep.map_or(c == ' ' || c == '\t', |sep| c == sep)) {
+    let mut rest = Some(line);
+    while let Some(text) = rest {
+        let end = match sep {
+            Some(sep) => find(text, sep),
+            None => text.iter().position(|b| matches!(b, b' ' | b'\t')),
+        };
+        let field = &text[..end.unwrap_or(text.len())];
+        rest = end.map(|end| &text[end + sep.map_or(1, <[u8]>::len)..]);
         work(budget, 1 + field.len() as u64)?;
         if sep.is_some() || !field.is_empty() {
             fields.try_push(field)?;
@@ -194,8 +208,8 @@ fn split_fields<'a>(
 }
 
 struct Line<'a> {
-    fields: BudgetedVec<&'a str>,
-    key: BudgetedString,
+    fields: BudgetedVec<&'a [u8]>,
+    key: BudgetedBytes,
 }
 
 fn work(budget: Option<&ExecutionBudget>, units: u64) -> Result<()> {
@@ -206,17 +220,17 @@ fn work(budget: Option<&ExecutionBudget>, units: u64) -> Result<()> {
 }
 
 fn parse_lines<'a>(
-    text: &'a str,
+    text: &'a [u8],
     field: usize,
     opts: &JoinOptions,
     budget: Option<&ExecutionBudget>,
 ) -> Result<BudgetedVec<Line<'a>>> {
     let mut lines = BudgetedVec::new(budget)?;
-    for line in text.lines() {
+    for line in records(text, b'\n') {
         work(budget, 1)?;
-        let fields = split_fields(line, opts.separator, budget)?;
-        let source = fields.get(field - 1).copied().unwrap_or("");
-        let mut key = BudgetedString::new(budget)?;
+        let fields = split_fields(line, opts.separator.as_deref(), budget)?;
+        let source = fields.get(field - 1).copied().unwrap_or_default();
+        let mut key = BudgetedBytes::new(budget)?;
         if opts.ignore_case {
             // Preserve contextual Unicode lowercasing (for example final sigma).
             // Unicode mapping expands by at most 3x; reserve another 2x for
@@ -228,9 +242,9 @@ fn parse_lines<'a>(
                 .ok_or_else(|| crate::LimitExceeded::Memory("join: key size overflow".into()))?
                 .max(32);
             let _lower_lease = budget.map(|b| b.lease_bytes(capacity)).transpose()?;
-            key = BudgetedString::try_from_string(source.to_lowercase(), budget)?;
+            key.try_extend_from_slice(&super::byte_text::to_lowercase(source))?;
         } else {
-            key.try_push_str(source)?;
+            key.try_extend_from_slice(source)?;
         }
         lines.try_push(Line { fields, key })?;
     }
@@ -240,13 +254,13 @@ fn parse_lines<'a>(
 // THREAT[TM-DOS-138]: admit every output append and poll synchronous join work.
 fn join_text(
     opts: &JoinOptions,
-    text1: &str,
-    text2: &str,
+    text1: &[u8],
+    text2: &[u8],
     budget: Option<&ExecutionBudget>,
-) -> Result<BudgetedString> {
+) -> Result<BudgetedBytes> {
     let lines1 = parse_lines(text1, opts.field1, opts, budget)?;
     let lines2 = parse_lines(text2, opts.field2, opts, budget)?;
-    let out_sep = opts.separator.unwrap_or(' ');
+    let out_sep = opts.separator.as_deref().unwrap_or(b" ");
     let fields = [opts.field1, opts.field2];
     // `-o auto`: the join field, then every other field of each file's first line.
     let mut auto_format = BudgetedVec::new(budget)?;
@@ -267,24 +281,24 @@ fn join_text(
         .as_deref()
         .or_else(|| opts.auto_format.then_some(&*auto_format));
 
-    let mut out = BudgetedString::new(budget)?;
-    let emit = |out: &mut BudgetedString, l1: Option<&Line>, l2: Option<&Line>| -> Result<()> {
+    let mut out = BudgetedBytes::new(budget)?;
+    let emit = |out: &mut BudgetedBytes, l1: Option<&Line>, l2: Option<&Line>| -> Result<()> {
         work(budget, 1)?;
-        let key = l1.or(l2).map_or("", |l| {
+        let key = l1.or(l2).map_or(&b""[..], |l| {
             let f = if l1.is_some() { fields[0] } else { fields[1] };
-            l.fields.get(f - 1).copied().unwrap_or("")
+            l.fields.get(f - 1).copied().unwrap_or_default()
         });
         let mut first = true;
-        let mut append = |part: &str| -> Result<()> {
+        let mut append = |part: &[u8]| -> Result<()> {
             work(budget, 1 + part.len() as u64)?;
             if !first {
-                out.try_push(out_sep)?;
+                out.try_extend_from_slice(out_sep)?;
             }
             first = false;
-            out.try_push_str(part)?;
+            out.try_extend_from_slice(part)?;
             Ok(())
         };
-        let empty = opts.empty.as_deref().unwrap_or("");
+        let empty = opts.empty.as_deref().unwrap_or("").as_bytes();
         match format {
             Some(format) => {
                 for item in format {
@@ -311,7 +325,7 @@ fn join_text(
                 }
             }
         }
-        out.try_push('\n')?;
+        out.try_push(b'\n')?;
         Ok(())
     };
 
@@ -398,14 +412,14 @@ fn parse_field_number(option: &str, value: &str) -> std::result::Result<usize, S
 async fn read_input(
     ctx: &Context<'_>,
     file: &str,
-    stdin: Option<&str>,
+    stdin: Option<&[u8]>,
     budget: Option<&ExecutionBudget>,
-) -> Result<BudgetedString> {
-    let mut text = BudgetedString::new(budget)?;
+) -> Result<BudgetedBytes> {
+    let mut text = BudgetedBytes::new(budget)?;
     if file == "-" {
-        let stdin = stdin.unwrap_or("");
+        let stdin = stdin.unwrap_or_default();
         work(budget, 1 + stdin.len() as u64)?;
-        text.try_push_str(stdin)?;
+        text.try_extend_from_slice(stdin)?;
     } else {
         let path = resolve_path(ctx.cwd, file);
         let size = usize::try_from(ctx.fs.stat(&path).await?.size)
@@ -415,13 +429,8 @@ async fn read_input(
         let bytes = ctx.fs.read_file(&path).await?;
         ctx.consume_budget_input(bytes.len().saturating_sub(size))?;
         let _extra_lease = ctx.lease_budget_bytes(bytes.capacity().saturating_sub(size))?;
-        for chunk in bytes.utf8_chunks() {
-            work(budget, 1 + chunk.valid().len() as u64)?;
-            text.try_push_str(chunk.valid())?;
-            if !chunk.invalid().is_empty() {
-                text.try_push('\u{fffd}')?;
-            }
-        }
+        work(budget, 1 + bytes.len() as u64)?;
+        text.try_extend_from_slice(&bytes)?;
     }
     Ok(text)
 }
@@ -457,7 +466,7 @@ mod tests {
             &crate::ExecutionLimits::new().max_live_intermediate_bytes((parsed + 23) as u64),
             Arc::new(std::sync::atomic::AtomicBool::new(false)),
         );
-        let error = join_text(&options(), "a 1\na 2\n", "a x\na y\n", Some(&budget)).unwrap_err();
+        let error = join_text(&options(), b"a 1\na 2\n", b"a x\na y\n", Some(&budget)).unwrap_err();
         assert!(error.to_string().contains("live intermediate"), "{error}");
     }
 
@@ -465,8 +474,8 @@ mod tests {
     fn ordinary_join_preserves_contextual_unicode_lowercasing() {
         let mut opts = options();
         opts.ignore_case = true;
-        let out = join_text(&opts, "ΟΣ 1\n", "ος x\n", None).unwrap();
-        assert_eq!(&*out, "ΟΣ 1 x\n");
+        let out = join_text(&opts, "ΟΣ 1\n".as_bytes(), "ος x\n".as_bytes(), None).unwrap();
+        assert_eq!(&*out, "ΟΣ 1 x\n".as_bytes());
     }
 
     #[test]
@@ -475,7 +484,7 @@ mod tests {
             &crate::ExecutionLimits::new().max_work_units(40),
             Arc::new(std::sync::atomic::AtomicBool::new(false)),
         );
-        let error = join_text(&options(), "a 1\na 2\n", "a x\na y\n", Some(&budget)).unwrap_err();
+        let error = join_text(&options(), b"a 1\na 2\n", b"a x\na y\n", Some(&budget)).unwrap_err();
         assert!(error.to_string().contains("work units"), "{error}");
     }
 
@@ -484,14 +493,14 @@ mod tests {
         let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let budget = ExecutionBudget::new(&crate::ExecutionLimits::new(), cancelled.clone());
         cancelled.store(true, std::sync::atomic::Ordering::Relaxed);
-        let error = join_text(&options(), "a 1\n", "a x\n", Some(&budget)).unwrap_err();
+        let error = join_text(&options(), b"a 1\n", b"a x\n", Some(&budget)).unwrap_err();
         assert!(error.to_string().contains("cancel"), "{error}");
         let budget = ExecutionBudget::new(
             &crate::ExecutionLimits::new().timeout(std::time::Duration::ZERO),
             Arc::new(std::sync::atomic::AtomicBool::new(false)),
         );
         std::thread::sleep(std::time::Duration::from_millis(120));
-        let error = join_text(&options(), "a 1\n", "a x\n", Some(&budget)).unwrap_err();
+        let error = join_text(&options(), b"a 1\n", b"a x\n", Some(&budget)).unwrap_err();
         assert!(matches!(
             error,
             crate::Error::ResourceLimit(crate::LimitExceeded::Timeout(_))

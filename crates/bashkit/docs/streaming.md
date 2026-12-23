@@ -90,8 +90,8 @@ It retains output in a successful `ExecResult` as well: use one copy, rather
 than concatenating the callback bytes and final result. Reset host collectors
 between invocations. A syntax error reported as a nonzero shell result keeps
 its output; errors rejected before execution cannot have preceding output.
-The function-depth ceiling of 16 protects the host stack even when a higher
-logical limit is configured.
+The function-depth ceiling of 100 (16 on wasm) protects the host stack even
+when a higher limit is configured. The default is 16.
 
 Nonzero `exit_code` is an ordinary shell result. Sink failure, cancellation and
 resource exhaustion return `Err`. A failed sink stops the engine, including

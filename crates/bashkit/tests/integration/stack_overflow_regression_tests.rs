@@ -227,3 +227,64 @@ async fn nested_compounds_inside_recursion_do_not_overflow() {
         .unwrap();
     assert!(r.stdout.contains("rc="), "stdout: {}", r.stdout);
 }
+
+/// Issue #3192: a host may raise the function depth. The deepest allowed
+/// recursion must neither overflow this test thread's 2 MiB stack while it
+/// runs, nor when a deadline drops the whole nest of futures at the bottom.
+#[tokio::test]
+async fn raised_function_depth_is_safe_up_to_the_ceiling() {
+    let limits = |depth| {
+        ExecutionLimits::new()
+            .max_function_depth(depth)
+            .timeout(std::time::Duration::from_secs(20))
+    };
+    let shapes = [
+        "f() { [ $1 -eq 0 ] && BOTTOM || f $(($1-1)); }; f N",
+        "f() { if true; then while true; do case x in x) if [ $1 -eq 0 ]; then BOTTOM; \
+         else { f $(($1-1)); }; fi;; esac; break; done; fi; }; f N",
+        "f() { [ $1 -eq 0 ] && BOTTOM || f $(($1-1)) | cat; }; f N",
+        "echo 'if [ $n -le 0 ]; then BOTTOM; else n=$((n-1)); . /s; fi' > /s; n=N; . /s",
+    ];
+    for shape in shapes {
+        let script =
+            |n: usize, bottom: &str| shape.replace("BOTTOM", bottom).replace('N', &n.to_string());
+        // `source` shares the counter but words its error differently.
+        let exceeded = |max| match shape.contains(". /s") {
+            true => "source depth exceeded".to_string(),
+            false => format!("function depth exceeded ({max})"),
+        };
+        // 100 frames: levels 99 down to 0.
+        let mut bash = Bash::builder().limits(limits(1_000)).build();
+        let result = bash.exec(&script(99, "echo end")).await.unwrap();
+        assert_eq!(result.stdout.text().unwrap(), "end\n", "{shape}");
+
+        // One more hits the ceiling, however much the host asked for.
+        let mut bash = Bash::builder().limits(limits(1_000)).build();
+        let error = match bash.exec(&script(100, "echo end")).await {
+            Ok(result) => result.stderr.to_string(),
+            Err(error) => error.to_string(),
+        };
+        assert!(error.contains(&exceeded(100)), "{error}");
+
+        // The default stays 16.
+        let mut bash = Bash::new();
+        let error = match bash.exec(&script(16, "echo end")).await {
+            Ok(result) => result.stderr.to_string(),
+            Err(error) => error.to_string(),
+        };
+        assert!(error.contains(&exceeded(16)), "{error}");
+
+        // Cancelled at the bottom.
+        let mut bash = Bash::builder()
+            .limits(limits(100).timeout(std::time::Duration::from_secs(2)))
+            .build();
+        let _ = bash.exec(&script(99, "sleep 30")).await;
+    }
+
+    // Signal handlers mixed in still end in a clean error.
+    let mut bash = Bash::builder().limits(limits(1_000)).build();
+    let mixed = "g() { f; }; trap g USR1; f() { kill -USR1 $$; f; }; f; echo done";
+    if let Ok(result) = bash.exec(mixed).await {
+        assert!(!result.stderr.is_empty());
+    }
+}
