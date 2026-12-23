@@ -14,3 +14,4 @@
 * [C API](c-api.md) - Versioned native C ABI, ownership rules, packaging, and compatibility boundaries.
 * [Node Package](node-package.md) - Native JavaScript bindings and embedded-runtime callback execution across Node, Bun and Deno.
 * [Java Package](java-package.md) - Java binding that runs a wasm32-wasip1 build of bashkit as JVM bytecode, with HTTP and hooks served by Java.
+* [Blood Package](blood-package.md) - Experimental Blood binding over the libbashkit C ABI, its copying C shim, and how CI tests it.

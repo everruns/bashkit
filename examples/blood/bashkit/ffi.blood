@@ -1,0 +1,112 @@
+/// Bindings to `shim.c`, which wraps the `libbashkit` C ABI v1.
+///
+/// Every operation is `priv`: code outside this package reaches the library only through
+/// `bashkit.Bash`. No `std.Unsafe`: handles are opaque pointers Blood never reads, and all data
+/// is copied into buffers Blood owns.
+namespace bashkit
+
+/// The only C ABI version this package speaks.
+priv const ABI_VERSION: u32 = 1
+
+/// `libbashkit` caps an error message at 1024 bytes.
+priv const ERROR_CAP: u64 = 1024
+
+/// Which part of a result to copy. Matches `result_part` in `shim.c`.
+priv const PART_STDOUT: u32 = 1
+priv const PART_STDERR: u32 = 2
+priv const PART_FINAL_ENV: u32 = 3
+
+priv const FLAG_STDOUT_TRUNCATED: u32 = 1
+priv const FLAG_STDERR_TRUNCATED: u32 = 2
+
+/// The native library. Wire `provide { bashkit.Native }` at a program root or in a test.
+///
+/// `shareable`: the library serializes calls on one handle and lets separate handles run in
+/// parallel, and each handle is owned by one linear `Bash`.
+pub shareable extern service Native {
+    priv fn open(
+        use_defaults: u32,
+        config: [u8],
+        mut status: u32,
+        mut err: [u8],
+        mut err_len: std.ffi.CSize,
+    ) -> Option<std.ffi.MutPtr<u8>> = "bashkit_blood_open";
+
+    priv fn free(bash: std.ffi.MutPtr<u8>) = "bashkit_blood_free";
+
+    priv fn execute(
+        bash: std.ffi.MutPtr<u8>,
+        script: [u8],
+        mut status: u32,
+        mut err: [u8],
+        mut err_len: std.ffi.CSize,
+    ) -> Option<std.ffi.MutPtr<u8>> = "bashkit_blood_execute";
+
+    priv fn result_exit_code(result: std.ffi.MutPtr<u8>) -> i32 = "bashkit_blood_result_exit_code";
+
+    priv fn result_flags(result: std.ffi.MutPtr<u8>) -> u32 = "bashkit_blood_result_flags";
+
+    priv fn result_len(result: std.ffi.MutPtr<u8>, part: u32) -> std.ffi.CSize = "bashkit_blood_result_len";
+
+    priv fn result_copy(result: std.ffi.MutPtr<u8>, part: u32, mut out: [u8]) -> std.ffi.CSize = "bashkit_blood_result_copy";
+
+    priv fn result_free(result: std.ffi.MutPtr<u8>) = "bashkit_blood_result_free";
+
+    priv fn read_file(
+        bash: std.ffi.MutPtr<u8>,
+        path: [u8],
+        mut status: u32,
+        mut err: [u8],
+        mut err_len: std.ffi.CSize,
+    ) -> Option<std.ffi.MutPtr<u8>> = "bashkit_blood_read_file";
+
+    priv fn buffer_len(buffer: std.ffi.MutPtr<u8>) -> std.ffi.CSize = "bashkit_blood_buffer_len";
+
+    priv fn buffer_copy(buffer: std.ffi.MutPtr<u8>, mut out: [u8]) -> std.ffi.CSize = "bashkit_blood_buffer_copy";
+
+    priv fn buffer_free(buffer: std.ffi.MutPtr<u8>) = "bashkit_blood_buffer_free";
+
+    priv fn write_file(
+        bash: std.ffi.MutPtr<u8>,
+        path: [u8],
+        content: [u8],
+        mut err: [u8],
+        mut err_len: std.ffi.CSize,
+    ) -> u32 = "bashkit_blood_write_file";
+
+    priv fn mkdir(
+        bash: std.ffi.MutPtr<u8>,
+        path: [u8],
+        recursive: u32,
+        mut err: [u8],
+        mut err_len: std.ffi.CSize,
+    ) -> u32 = "bashkit_blood_mkdir";
+
+    priv fn remove(
+        bash: std.ffi.MutPtr<u8>,
+        path: [u8],
+        recursive: u32,
+        mut err: [u8],
+        mut err_len: std.ffi.CSize,
+    ) -> u32 = "bashkit_blood_remove";
+
+    priv fn mount(
+        bash: std.ffi.MutPtr<u8>,
+        path: [u8],
+        host_root: [u8],
+        writable: u32,
+        mut err: [u8],
+        mut err_len: std.ffi.CSize,
+    ) -> u32 = "bashkit_blood_mount";
+
+    priv fn unmount(
+        bash: std.ffi.MutPtr<u8>,
+        path: [u8],
+        mut err: [u8],
+        mut err_len: std.ffi.CSize,
+    ) -> u32 = "bashkit_blood_unmount";
+
+    priv fn abi_version() -> u32 = "bashkit_blood_abi_version";
+
+    priv fn version(mut out: [u8]) -> std.ffi.CSize = "bashkit_blood_version";
+}

@@ -1,0 +1,46 @@
+/// `bashkit`: a sandboxed bash with a virtual filesystem, run in-process (`namespace bashkit`).
+///
+/// Trust boundary: `ffi` compiles `shim.c` and links the native `libbashkit` shared library, which
+/// runs with the host program's privileges. The scripts it runs are sandboxed; the library is
+/// trusted. Consumers opt in with `Dep { name: "bashkit", allow_ffi: true }` and wire
+/// `provide { bashkit.Native }` at a root.
+Package {
+    name: "bashkit"
+    caps: []
+    test_caps: []
+    ffi: Ffi {
+        symbols: [
+            "bashkit_blood_open",
+            "bashkit_blood_free",
+            "bashkit_blood_execute",
+            "bashkit_blood_result_exit_code",
+            "bashkit_blood_result_flags",
+            "bashkit_blood_result_len",
+            "bashkit_blood_result_copy",
+            "bashkit_blood_result_free",
+            "bashkit_blood_read_file",
+            "bashkit_blood_buffer_len",
+            "bashkit_blood_buffer_copy",
+            "bashkit_blood_buffer_free",
+            "bashkit_blood_write_file",
+            "bashkit_blood_mkdir",
+            "bashkit_blood_remove",
+            "bashkit_blood_mount",
+            "bashkit_blood_unmount",
+            "bashkit_blood_abi_version",
+            "bashkit_blood_version",
+        ]
+        macos: Link {
+            c_sources: ["shim.c"]
+            c_flags: ["-std=c11", "-Wall", "-Wextra", "-O2"]
+            libs: ["bashkit"]
+            ld_flags: ["-L/usr/local/lib", "-Wl,-rpath,/usr/local/lib"]
+        }
+        linux: Link {
+            c_sources: ["shim.c"]
+            c_flags: ["-std=c11", "-Wall", "-Wextra", "-O2"]
+            libs: ["bashkit"]
+            ld_flags: ["-L/usr/local/lib", "-Wl,-rpath,/usr/local/lib"]
+        }
+    }
+}

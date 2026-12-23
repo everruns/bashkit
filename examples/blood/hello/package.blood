@@ -1,0 +1,6 @@
+/// `hello`: runs a sandboxed script from Blood and reads back a file it wrote.
+Package {
+    name: "hello"
+    entry: "hello.main"
+    deps: [Dep { name: "bashkit", allow_ffi: true }]
+}

@@ -1,0 +1,24 @@
+namespace hello
+
+/// Counts words with a script, using files that exist only inside the shell.
+pub fn count_words(text: str) -> str needs { bashkit.Native } fails { bashkit.Error, std.Malformed } {
+    let bash = bashkit.Bash.open()?
+    defer bash.close()
+    bash.write_file("/tmp/in.txt", text)?
+    let out = bash.run("tr ' ' '\\n' < /tmp/in.txt | sort | uniq -c | sort -rn > /tmp/out.txt")?
+    if out.exit_code != 0 { return out.stderr.clone() }
+    bash.read_file("/tmp/out.txt")?.to_str()?
+}
+
+pub fn main() -> u8 {
+    provide { bashkit.Native, std.sys.SystemStdio } {
+        try {
+            std.sys.Stdio.write_out(count_words("blood bash blood")?)?
+            0
+        } catch {
+            bashkit.Error { message, .. } => { std.sys.Stdio.eprintln(message); 1 },
+            std.Malformed { .. } => 1,
+            std.sys.IoError { .. } => 1,
+        }
+    }
+}

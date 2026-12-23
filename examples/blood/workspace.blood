@@ -1,0 +1,2 @@
+/// The `bashkit` package and its example.
+Workspace { members: ["bashkit", "hello"] }

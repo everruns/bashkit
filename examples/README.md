@@ -24,6 +24,12 @@ bash examples/ticket-cli.sh
 `ticket-cli.sh` checks out a pinned `wedow/ticket` commit by default for
 reproducibility/supply-chain safety. Override with `TICKET_REF=<commit>`.
 
+## blood/
+
+Experimental [Blood](https://github.com/anomalyco/blood) package over the
+`libbashkit` C API, with a small program that uses it. See
+[blood/README.md](blood/README.md) for setup.
+
 ## Python
 
 Python examples use [PEP 723](https://peps.python.org/pep-0723/) inline script metadata.
