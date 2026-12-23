@@ -4,11 +4,12 @@
 
 ### Highlights
 
+- **RISC-V support.** `pip install bashkit` now installs a prebuilt native wheel on Linux riscv64 (glibc), built on [RISE](https://riseproject.dev/) RISC-V runners ([#3156](https://github.com/everruns/bashkit/pull/3156), by @luhenry).
 - **Runs without a tokio runtime.** bashkit now runs on WASI and natively under any async executor. `BashBuilder::timer` plugs in the executor's own timer ([#3107](https://github.com/everruns/bashkit/pull/3107), [#3140](https://github.com/everruns/bashkit/pull/3140)).
 - **Script analysis from inside the shell.** Builtins can call `BuiltinContext::analyze` to see which commands a script would dispatch in the live shell, including its current functions and aliases. The answer matches the host's own `Bash::analyze` ([#3153](https://github.com/everruns/bashkit/pull/3153)).
 - **Compatibility checked live against bash.** New compatibility matrices compare bashkit with bash 5.2 and GNU coreutils in CI, over about 2,000 generated cases covering traps, operands, devices, output contexts and `set -u` ([#3160](https://github.com/everruns/bashkit/pull/3160), [#3176](https://github.com/everruns/bashkit/pull/3176)).
 - **Much faster `while read`.** Reading is now linear in the input size: a loop over 40,000 lines went from about 4 s to 0.44 s, close to bash ([#3146](https://github.com/everruns/bashkit/pull/3146)).
-- **New platforms.** PyPI gains a native Linux riscv64 wheel ([#3156](https://github.com/everruns/bashkit/pull/3156)), and an experimental package lets [Blood](https://github.com/anomalyco/blood) programs embed bashkit ([#3195](https://github.com/everruns/bashkit/pull/3195)).
+- **Blood package (experimental).** Programs written in [Blood](https://github.com/anomalyco/blood) can embed bashkit through its C API ([#3195](https://github.com/everruns/bashkit/pull/3195)).
 
 ### Breaking Changes
 
