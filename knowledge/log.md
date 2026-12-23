@@ -1,5 +1,9 @@
 # Bashkit Knowledge Update Log
 
+## 2026-12-23
+
+* **Blood package over the C ABI**: `bindings/blood/bashkit` lets Blood programs embed bashkit through `libbashkit`. A C shim copies every returned view so the Blood side needs no `std.Unsafe`, which Blood refuses to fetched packages. No core or ABI change. See [Blood Package](runtimes/blood-package.md).
+
 ## 2026-12-22
 
 * **Exact `bc`, byte-exact line tools, raisable caps (#3190, #3191, #3192)**: (1) `bc` computed in `f64` and applied `scale` to every result, so `1.5+2.25` printed 3, `2^100` a saturated 64-bit integer, and `scale = 2` was ignored. Numbers are now exact decimals with their own scale (`BigInt` from `bigdecimal`, already linked for `printf`), results are cut off like GNU, and `-l` functions are correct to the last digit; 92 expressions match GNU bc 1.07. New threat TM-DOS-162. (2) `sort`, `uniq`, `paste`, `tac`, `rev`, `join`, `comm`, `nl`, `fold` and `shuf` work on bytes (`builtins/byte_text.rs`). Decoding first had made different invalid lines equal, so `sort -u` and `uniq` dropped data and `comm` reported false matches. `join` and `nl` also keep CR now, and `sort -o FILE FILE` no longer refuses non-UTF-8. `awk` and `sed` warn once when input bytes are replaced; `read` does not, since a loop would repeat it. (3) `ExecutionLimits` gains `max_seq_lines`, `max_seq_output_bytes` and `max_awk_output_bytes` (defaults unchanged; new public fields, so struct literals need `..Default::default()`), and `max_function_depth` can be raised to 100 natively, tested on a 2 MiB stack. (4) Found on the way: a quoted or separate `{name}` before a redirect was taken as bash's `{fd}>` form, so `awk '{print}' < file` failed and `awk '{print}' > out` wrote nothing. The name must now be unquoted and touch the operator. The default browser package grew 13.6 KB gzip, so its caps rose to 3.165 MB gzip / 2.255 MB Brotli.

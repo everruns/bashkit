@@ -192,6 +192,10 @@ major.
 - Undefined `bashkit_*` link symbols: place `-lbashkit` after object inputs on
   Unix and use a header and library from the same release.
 
+## Bindings built on it
+
+- [Blood package](../bindings/blood/README.md), experimental.
+
 ## See also
 
 - [Get started](start.md), choose another Bashkit package or runtime.

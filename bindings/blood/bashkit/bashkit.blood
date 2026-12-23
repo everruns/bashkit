@@ -1,0 +1,200 @@
+/// A sandboxed bash that runs inside your program, on a virtual filesystem.
+///
+/// Shell state (variables, functions, files, the working directory) lives as long as the `Bash`
+/// does. A nonzero exit code is an ordinary `Output`, not a failure: `Error` means the script could
+/// not run or was stopped.
+namespace bashkit
+
+/// Why a call failed.
+@derive(Eq, Show, Copy)
+pub enum ErrorKind {
+    /// The loaded `libbashkit` speaks another C ABI version.
+    IncompatibleLibrary,
+    InvalidArgument,
+    InvalidUtf8,
+    /// The configuration JSON was refused.
+    InvalidConfig,
+    /// The script did not finish, for example because it passed a limit.
+    Execution,
+    /// A virtual filesystem operation failed.
+    Io,
+    Unsupported,
+    Cancelled,
+    Busy,
+    Internal,
+}
+
+@derive(Eq, Show)
+pub struct Error {
+    pub kind: ErrorKind,
+    pub message: str,
+}
+
+/// What one `Bash.run` produced.
+pub struct Output {
+    pub exit_code: i32,
+    /// Exact bytes; a script may print anything.
+    pub stdout: std.bytes.Bytes,
+    pub stderr: str,
+    /// Set when output passed `limits.max_output_bytes` and the rest was dropped.
+    pub stdout_truncated: bool,
+    pub stderr_truncated: bool,
+    /// Final environment as JSON. Empty unless the configuration sets `capture_final_env`.
+    pub final_env_json: str,
+}
+
+/// One isolated shell. Linear: release it once with `Bash.close`, usually `defer bash.close()`.
+pub linear struct Bash {
+    priv ptr: std.ffi.MutPtr<u8>,
+}
+
+/// Opens a shell with the standard limits and an empty in-memory filesystem.
+pub fn Bash.open() -> Bash needs { Native } fails { Error } {
+    open_with(1, "")?
+}
+
+/// Opens a shell from configuration JSON. The fields are listed in the `bashkit-capi` README.
+/// Unknown fields are refused.
+pub fn Bash.open_json(config: str) -> Bash needs { Native } fails { Error } {
+    open_with(0, config)?
+}
+
+/// Releases the shell and its virtual files.
+pub fn Bash.close(move bash: Bash) needs { Native } {
+    let Bash { ptr } = move bash
+    Native.free(ptr)
+}
+
+/// Runs `script` and waits for it. Later calls see the state it leaves behind.
+pub fn Bash.run(mut bash: Bash, script: str) -> Output needs { Native } fails { Error } {
+    let status: u32 = 0
+    let err = std.bytes.Bytes.zeroed(ERROR_CAP)
+    let err_len = std.ffi.CSize.from_u64(0)
+    let .Some(result) = Native.execute(bash.ptr, script, mut status, mut err.slice_mut(0, ERROR_CAP), mut err_len) else {
+        fail error_of(status, err.view_of(), err_len.to_u64())
+    }
+    defer Native.result_free(result)
+    let flags = Native.result_flags(result)
+    Output {
+        exit_code: Native.result_exit_code(result),
+        stdout: result_bytes(result, PART_STDOUT),
+        stderr: result_text(result, PART_STDERR)?,
+        stdout_truncated: flags & FLAG_STDOUT_TRUNCATED != 0,
+        stderr_truncated: flags & FLAG_STDERR_TRUNCATED != 0,
+        final_env_json: result_text(result, PART_FINAL_ENV)?,
+    }
+}
+
+/// Reads a file from the virtual filesystem.
+pub fn Bash.read_file(mut bash: Bash, path: str) -> std.bytes.Bytes needs { Native } fails { Error } {
+    let status: u32 = 0
+    let err = std.bytes.Bytes.zeroed(ERROR_CAP)
+    let err_len = std.ffi.CSize.from_u64(0)
+    let .Some(buffer) = Native.read_file(bash.ptr, path, mut status, mut err.slice_mut(0, ERROR_CAP), mut err_len) else {
+        fail error_of(status, err.view_of(), err_len.to_u64())
+    }
+    defer Native.buffer_free(buffer)
+    let len = Native.buffer_len(buffer).to_u64()
+    let out = std.bytes.Bytes.zeroed(len)
+    if len > 0 { let _ = Native.buffer_copy(buffer, mut out.slice_mut(0, len)) }
+    out
+}
+
+/// Writes a file to the virtual filesystem, replacing what was there.
+pub fn Bash.write_file(mut bash: Bash, path: str, content: [u8]) needs { Native } fails { Error } {
+    let err = std.bytes.Bytes.zeroed(ERROR_CAP)
+    let err_len = std.ffi.CSize.from_u64(0)
+    let status = Native.write_file(bash.ptr, path, content, mut err.slice_mut(0, ERROR_CAP), mut err_len)
+    check(status, err.view_of(), err_len.to_u64())?
+}
+
+/// Creates a directory. `recursive` also creates missing parents.
+pub fn Bash.make_dir(mut bash: Bash, path: str, recursive: bool) needs { Native } fails { Error } {
+    let err = std.bytes.Bytes.zeroed(ERROR_CAP)
+    let err_len = std.ffi.CSize.from_u64(0)
+    let status = Native.mkdir(bash.ptr, path, flag_of(recursive), mut err.slice_mut(0, ERROR_CAP), mut err_len)
+    check(status, err.view_of(), err_len.to_u64())?
+}
+
+/// Removes a file or directory. `recursive` also removes a directory's contents.
+pub fn Bash.remove(mut bash: Bash, path: str, recursive: bool) needs { Native } fails { Error } {
+    let err = std.bytes.Bytes.zeroed(ERROR_CAP)
+    let err_len = std.ffi.CSize.from_u64(0)
+    let status = Native.remove(bash.ptr, path, flag_of(recursive), mut err.slice_mut(0, ERROR_CAP), mut err_len)
+    check(status, err.view_of(), err_len.to_u64())?
+}
+
+/// Exposes the host directory `host_root` at `path`. Refused unless the configuration lists it
+/// under `allowed_mount_paths`.
+pub fn Bash.mount(mut bash: Bash, path: str, host_root: str, writable: bool) needs { Native } fails { Error } {
+    let err = std.bytes.Bytes.zeroed(ERROR_CAP)
+    let err_len = std.ffi.CSize.from_u64(0)
+    let status = Native.mount(bash.ptr, path, host_root, flag_of(writable), mut err.slice_mut(0, ERROR_CAP), mut err_len)
+    check(status, err.view_of(), err_len.to_u64())?
+}
+
+/// Detaches a mounted host directory.
+pub fn Bash.unmount(mut bash: Bash, path: str) needs { Native } fails { Error } {
+    let err = std.bytes.Bytes.zeroed(ERROR_CAP)
+    let err_len = std.ffi.CSize.from_u64(0)
+    let status = Native.unmount(bash.ptr, path, mut err.slice_mut(0, ERROR_CAP), mut err_len)
+    check(status, err.view_of(), err_len.to_u64())?
+}
+
+/// Version of the loaded `libbashkit`, such as `0.24.0`.
+pub fn version() -> str needs { Native } {
+    let out = std.bytes.Bytes.zeroed(64)
+    let n = Native.version(mut out.slice_mut(0, 64)).to_u64()
+    out.to_str_range(0, n) ?? "unknown"
+}
+
+priv fn open_with(use_defaults: u32, config: str) -> Bash needs { Native } fails { Error } {
+    let abi = Native.abi_version()
+    if abi != ABI_VERSION {
+        fail Error { kind: .IncompatibleLibrary, message: "libbashkit has C ABI version $abi, this package needs $ABI_VERSION" }
+    }
+    let status: u32 = 0
+    let err = std.bytes.Bytes.zeroed(ERROR_CAP)
+    let err_len = std.ffi.CSize.from_u64(0)
+    let .Some(ptr) = Native.open(use_defaults, config, mut status, mut err.slice_mut(0, ERROR_CAP), mut err_len) else {
+        fail error_of(status, err.view_of(), err_len.to_u64())
+    }
+    Bash { ptr }
+}
+
+priv fn result_bytes(result: std.ffi.MutPtr<u8>, part: u32) -> std.bytes.Bytes needs { Native } {
+    let len = Native.result_len(result, part).to_u64()
+    let out = std.bytes.Bytes.zeroed(len)
+    if len > 0 { let _ = Native.result_copy(result, part, mut out.slice_mut(0, len)) }
+    out
+}
+
+/// The library guarantees UTF-8 here, so a failure means the two sides disagree.
+priv fn result_text(result: std.ffi.MutPtr<u8>, part: u32) -> str needs { Native } fails { Error } {
+    let bytes = result_bytes(result, part)
+    try { bytes.to_str()? } catch {
+        std.Malformed { .. } => fail Error { kind: .Internal, message: "libbashkit returned text that is not UTF-8" },
+    }
+}
+
+priv fn flag_of(on: bool) -> u32 { if on { 1 } else { 0 } }
+
+priv fn check(status: u32, err: [u8], err_len: u64) fails { Error } {
+    if status != 0 { fail error_of(status, err, err_len) }
+}
+
+priv fn error_of(status: u32, err: [u8], err_len: u64) -> Error {
+    let kind: ErrorKind = match status {
+        1 => .InvalidArgument,
+        2 => .InvalidUtf8,
+        3 => .InvalidConfig,
+        4 => .Execution,
+        5 => .Io,
+        6 => .Unsupported,
+        7 => .Cancelled,
+        8 => .Busy,
+        _ => .Internal,
+    }
+    let message = std.bytes.to_str(err[0..err_len]) ?? "libbashkit error $status"
+    Error { kind, message }
+}

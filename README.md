@@ -642,6 +642,11 @@ try (Bash bash = Bash.builder().build()) {
 
 See [crates/bashkit-java](crates/bashkit-java/README.md) for details.
 
+### Blood
+
+Experimental. A [Blood](https://github.com/anomalyco/blood) package over the
+`libbashkit` C ABI. See [bindings/blood](bindings/blood/README.md).
+
 ### Java (community)
 
 [bashkit4j](https://github.com/tersePrompts/bashkit4j) — Java 17+ binding over

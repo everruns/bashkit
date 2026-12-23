@@ -1,0 +1,109 @@
+/// Tests against the real `libbashkit`; nothing is faked.
+namespace bashkit
+
+priv fn failure_kind(move r: Result<(), Error>) -> Option<ErrorKind> {
+    match move r { .Ok(_) => .None, .Err(e) => .Some(e.kind) }
+}
+
+test "a script returns its output and exit code" {
+    provide { Native } {
+        let bash = Bash.open()?
+        defer bash.close()
+        let out = bash.run("echo hello; echo oops >&2; exit 3")?
+        assert out.exit_code == 3
+        assert out.stdout.to_str()? == "hello\n"
+        assert out.stderr == "oops\n"
+        assert !out.stdout_truncated && !out.stderr_truncated
+    }
+}
+
+test "shell state and files last between runs and stay inside one shell" {
+    provide { Native } {
+        let a = Bash.open()?
+        defer a.close()
+        let b = Bash.open()?
+        defer b.close()
+        let _ = a.run("name=blood; echo secret > /tmp/a.txt")?
+        assert a.run("echo $name")?.stdout.to_str()? == "blood\n"
+        assert b.run("echo \"[$name]\"; test -e /tmp/a.txt || echo absent")?.stdout.to_str()? == "[]\nabsent\n"
+    }
+}
+
+test "bytes survive in both directions" {
+    provide { Native } {
+        let bash = Bash.open()?
+        defer bash.close()
+        bash.write_file("/tmp/raw", b"\x00\xff\n\x80z")?
+        assert bash.read_file("/tmp/raw")?.view_of().eq(b"\x00\xff\n\x80z")
+        assert bash.run("cat /tmp/raw")?.stdout.view_of().eq(b"\x00\xff\n\x80z")
+        bash.write_file("/tmp/empty", b"")?
+        assert bash.read_file("/tmp/empty")?.len() == 0
+        assert bash.run("")?.stdout.len() == 0
+    }
+}
+
+test "directories can be made and removed" {
+    provide { Native } {
+        let bash = Bash.open()?
+        defer bash.close()
+        bash.make_dir("/tmp/x/y", true)?
+        assert bash.run("test -d /tmp/x/y")?.exit_code == 0
+        assert failure_kind(try bash.make_dir("/tmp/p/q", false)) == .Some(.Io)
+        bash.remove("/tmp/x", true)?
+        assert bash.run("test -e /tmp/x")?.exit_code == 1
+    }
+}
+
+test "configuration sets files, environment and the final environment" {
+    provide { Native } {
+        let bash = Bash.open_json("""{"schema_version":1,"cwd":"/work","env":{"WHO":"blood"},"files":{"/work/in.txt":"data"},"capture_final_env":true}""")?
+        defer bash.close()
+        let out = bash.run("cat in.txt; echo \" $WHO\"")?
+        assert out.stdout.to_str()? == "data blood\n"
+        assert out.final_env_json.contains("\"WHO\"")
+    }
+}
+
+test "failures carry a kind and a message" {
+    provide { Native } {
+        for config in ["", "{", """{"schema_version":1,"nope":true}"""] {
+            let refused = match try Bash.open_json(config) {
+                .Ok(opened) => { opened.close(); false },
+                .Err(e) => e.kind == .InvalidConfig && e.message.len() > 0,
+            }
+            assert refused
+        }
+        let bash = Bash.open()?
+        defer bash.close()
+        let missing = match try bash.read_file("/nope") { .Ok(_) => false, .Err(e) => e.kind == .Io && e.message.len() > 0 }
+        assert missing
+        assert bash.run("echo still works")?.exit_code == 0
+    }
+}
+
+test "limits stop a runaway script and cut long output" {
+    provide { Native } {
+        let slow = Bash.open_json("""{"schema_version":1,"limits":{"timeout_ms":200}}""")?
+        defer slow.close()
+        let stopped = match try slow.run("while true; do :; done") { .Ok(_) => false, .Err(e) => e.kind == .Execution }
+        assert stopped
+
+        let small = Bash.open_json("""{"schema_version":1,"limits":{"max_output_bytes":10}}""")?
+        defer small.close()
+        let out = small.run("echo 0123456789abcdef")?
+        assert out.stdout_truncated && out.stdout.len() <= 10
+    }
+}
+
+test "a host directory cannot be mounted without permission" {
+    provide { Native } {
+        let bash = Bash.open()?
+        defer bash.close()
+        assert (try bash.mount("/host", "/tmp", false)).is_err()
+        assert bash.run("test -e /host")?.exit_code == 1
+    }
+}
+
+test "the loaded library reports its version" {
+    provide { Native } { assert version().contains(".") }
+}
