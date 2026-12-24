@@ -384,13 +384,12 @@ jobs:
       # See the Node 20 note in test-js-macos-windows: ava >= 8 needs Node
       # 22.20+, so Node 20 runs the runtime-compat suite instead.
       #
-      # The slim image has no CA certificates, and bashkit's HTTP client cannot
-      # be built without a trust store, so the runner's bundle is mounted.
+      # The slim image has no CA certificates. Keep it that way: this is where
+      # the release binding proves that it falls back to its bundled roots.
       - name: Test bindings (Node 22+ only)
         if: matrix.node != '20'
         run: >
           docker run --rm -v ${{ github.workspace }}:${{ github.workspace }}
-          -v /etc/ssl/certs/ca-certificates.crt:/etc/ssl/certs/ca-certificates.crt:ro
           -w ${{ github.workspace }}/crates/bashkit-js
           --platform ${{ steps.docker.outputs.PLATFORM }}
           ${{ steps.docker.outputs.IMAGE }}

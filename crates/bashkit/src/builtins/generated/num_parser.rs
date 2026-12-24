@@ -360,7 +360,7 @@ fn construct_extended_big_decimal(
             }
         }
     } else if base == Base::Hexadecimal {
-        if scale > u32::MAX.into() {
+        if scale > i64::from(u32::MAX) {
             return Err(ExtendedParserError::NotNumeric);
         }
         let bd = BigDecimal::from_bigint(signed_digits, 0)
