@@ -650,6 +650,11 @@ impl SessionCode<'_> {
         if self.traps.values().any(|action| !action.is_empty()) {
             return true;
         }
+        // Decision: a write through a nameref can reach a prompt variable, and
+        // a loop can point the nameref there; call it code rather than chase it.
+        if !self.namerefs.is_empty() {
+            return true;
+        }
         if ["PS0", "PS1", "PS2", "PS4", "PROMPT_COMMAND"]
             .iter()
             .any(|v| self.prompt_may_run_code(v))
@@ -682,11 +687,6 @@ impl SessionCode<'_> {
     /// Whether prompt variable `name` expands to text that runs a command.
     /// Same lookup order as `$name` (scalar, then element 0, then env).
     fn prompt_may_run_code(&self, name: &str) -> bool {
-        // Decision: a nameref'd prompt variable can point at anything (an
-        // element, `PWD`, another nameref); call it code rather than chase it.
-        if self.namerefs.contains_key(name) {
-            return true;
-        }
         let value = self
             .variables
             .get(name)
@@ -698,6 +698,7 @@ impl SessionCode<'_> {
                 || value.contains('`')
                 || value.contains("<(")
                 || value.contains(">(")
+                || value.contains("@P")
         })
     }
 }
@@ -2183,6 +2184,23 @@ impl Drop for PipelineStageGuard<'_> {
     }
 }
 
+/// See [`Interpreter::refuse_in_argument_text`].
+struct ArgumentText {
+    /// The text held a command or an assignment.
+    refused: bool,
+    /// State to go back to then: `$((y=7))$(cmd)` has already written `y`.
+    undo: Option<Box<ArgumentTextUndo>>,
+}
+
+struct ArgumentTextUndo {
+    shell: SubshellSnapshot,
+    /// `local` takes a `v=x f` binding out of these.
+    tempenv_frames: Vec<TempenvFrame>,
+}
+
+/// Call depth, saved values and "is a function call" of `v=x f`.
+type TempenvFrame = (usize, HashMap<String, Option<String>>, bool);
+
 struct SubshellSnapshot {
     scoped: ScopedState,
     env: Arc<HashMap<String, String>>,
@@ -2309,7 +2327,7 @@ pub struct Interpreter {
     /// below (dynamic unset); `local v` takes the binding over.
     /// The flag marks a function call's scope (an `eval`/`source` one is
     /// never taken over by `local`).
-    tempenv_frames: Vec<(usize, HashMap<String, Option<String>>, bool)>,
+    tempenv_frames: Vec<TempenvFrame>,
     /// The next `expand_word_to_fields` expands a declaration builtin's
     /// operand: `name=value` words are not field-split.
     decl_operand_fields: bool,
@@ -2652,6 +2670,9 @@ pub struct Interpreter {
     /// the first argument field to the command name, never checked the
     /// prefix at all and ran the sentinel as a command.
     pending_failglob: Option<String>,
+    /// `Some` while text from an expanded argument expands again as a key or a
+    /// list (L-ARITH-001).
+    argument_text: Option<ArgumentText>,
     /// Set while prefix assignments (`x=1 cmd`) run: bash stores those
     /// without applying `-i`/`-l`/`-u`.
     assign_raw: bool,
@@ -3233,6 +3254,7 @@ impl Interpreter {
             subscript_warnings: StdMutex::new(String::new()),
             pending_compound_args: Vec::new(),
             pending_failglob: None,
+            argument_text: None,
             assign_raw: false,
         }
     }
@@ -3477,6 +3499,7 @@ impl Interpreter {
             subscript_warnings: StdMutex::new(String::new()),
             pending_compound_args: Vec::new(),
             pending_failglob: None,
+            argument_text: None,
             assign_raw: false,
         }
     }
@@ -3821,6 +3844,7 @@ impl Interpreter {
             }
         }
         self.getopts_char_idx = 0;
+        self.argument_text = None;
         self.clear_pipeline_streams();
         // THREAT[TM-ISO-030]: Cancelled or timed-out executions must not leave
         // background jobs or coprocs alive to be polled by a subsequent exec().
@@ -12233,7 +12257,14 @@ impl Interpreter {
                 // `unset 'm["$k"]'`: an assoc key is word-expanded (quotes
                 // removed); an indexed one is arithmetic (`a[i-1]`, `a[-1]`).
                 let expanded_key = if self.scoped.assoc_arrays.contains_key(&resolved_name) {
-                    Box::pin(self.expand_raw_assoc_key(key)).await?
+                    self.argument_text = Some(self.argument_text(key));
+                    let expanded = Box::pin(self.expand_raw_assoc_key(key)).await;
+                    if self.end_argument_text() {
+                        stderr.push_str(&self.argument_text_diag("unset", arg));
+                        exit_code = 1;
+                        continue;
+                    }
+                    expanded?
                 } else {
                     self.expand_variable_or_literal(key)
                 };
@@ -13386,6 +13417,7 @@ impl Interpreter {
         commands: &[Command],
         is_input: bool,
     ) -> Result<String> {
+        self.refuse_in_argument_text()?;
         if !self.shell_features.has_process_substitution() {
             return Err(crate::error::Error::Execution(
                 "bash: process substitution disabled".to_string(),
@@ -13793,11 +13825,83 @@ impl Interpreter {
         compound_redirect_body!(plain, self, compound, redirects)
     }
 
+    /// L-ARITH-001: a command, or an assignment (`${x:=v}`), in the text of an
+    /// expanded argument is refused. Checked where commands start, not on the
+    /// text: a quoted `'$(x)'` is an ordinary key, and no spelling gets past.
+    /// The builtin that set `argument_text` reports it.
+    fn refuse_in_argument_text(&mut self) -> Result<()> {
+        match &mut self.argument_text {
+            Some(text) => {
+                text.refused = true;
+                Err(crate::error::Error::LineAbort(String::new()))
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// The guard for expanding `text`. While its snapshot lives, a write copies
+    /// the shared maps, so plain text gets none. Refusing does not depend on it.
+    fn argument_text(&self, text: &str) -> ArgumentText {
+        // `$name` and `${name}` can neither run nor assign anything: no snapshot.
+        let plain = |rest: &str| {
+            let is_name = |c: char| c.is_ascii_alphanumeric() || c == '_';
+            match rest.strip_prefix('{') {
+                Some(rest) => rest.trim_start_matches(is_name).starts_with('}'),
+                None => rest.starts_with(is_name),
+            }
+        };
+        let may_refuse =
+            text.contains(['`', '<', '>']) || text.split('$').skip(1).any(|rest| !plain(rest));
+        let undo = may_refuse.then(|| {
+            Box::new(ArgumentTextUndo {
+                shell: self.snapshot_subshell_state(),
+                tempenv_frames: self.tempenv_frames.clone(),
+            })
+        });
+        ArgumentText {
+            refused: false,
+            undo,
+        }
+    }
+
+    /// The text has been expanded and nothing was refused: drop the snapshot
+    /// before the write that follows.
+    fn accept_argument_text(&mut self) {
+        self.argument_text.take_if(|text| !text.refused);
+    }
+
+    /// True when the text was refused. Whatever it did before is undone.
+    fn end_argument_text(&mut self) -> bool {
+        match self.argument_text.take() {
+            Some(text) if text.refused => {
+                if let Some(undo) = text.undo {
+                    self.restore_subshell_state(undo.shell);
+                    self.tempenv_frames = undo.tempenv_frames;
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The report for [`Self::refuse_in_argument_text`].
+    /// THREAT[TM-DOS-130]: echoes a bounded prefix of the argument.
+    fn argument_text_diag(&self, cmd: &str, arg: &str) -> String {
+        let shown: String = arg.chars().take(256).collect();
+        self.diag(format!(
+            "{cmd}: `{shown}': substitution in an argument is not run\n"
+        ))
+    }
+
     fn execute_cmd_subst<'a>(
         &'a mut self,
         commands: &'a [Command],
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String>> + Send + 'a>> {
         Box::pin(async move {
+            if let Err(refused) = self.refuse_in_argument_text() {
+                self.counters.pop_subst();
+                return Err(refused);
+            }
             // Command substitution runs in a subshell: snapshot all
             // mutable state so mutations don't leak to the parent.
             let snapshot = self.snapshot_subshell_state();
@@ -16164,6 +16268,44 @@ mod tests {
 
         assert_eq!(expanded, value);
         assert!(expanded.len() < Interpreter::MAX_EXPANSION_RESULT_BYTES);
+    }
+
+    /// A `declare` with a key or a list in its argument keeps the shared maps
+    /// unshared while it writes: a copy costs as much as all arrays together.
+    #[tokio::test]
+    async fn declared_argument_text_copies_no_arrays() {
+        let mut interp = Interpreter::new(Arc::new(InMemoryFs::new()));
+        let run = async |interp: &mut Interpreter, script: &str| {
+            let ast = Parser::new(script).parse().expect("parses");
+            interp.execute(&ast).await.expect("runs");
+        };
+        run(
+            &mut interp,
+            "l=(); declare -A m; f() { local \"v[$1]=1\"; }",
+        )
+        .await;
+        for script in [
+            "declare -a \"l=(a)\"",
+            "declare -a \"l=(\\$HOME)\"",
+            "declare -A \"m=([a]=\\$HOME)\"",
+            "declare -A \"m+=([b]=\\$HOME [c]=\\${HOME})\"",
+            "declare \"l[1]=a\"",
+            "declare \"m[\\$HOME]=a\"",
+            "declare -a \"new1=(a)\"",
+            "declare \"new2[0]=a\"",
+            "f 1",
+        ] {
+            let before = [
+                Arc::as_ptr(&interp.scoped.arrays).cast::<()>(),
+                Arc::as_ptr(&interp.scoped.assoc_arrays).cast(),
+            ];
+            run(&mut interp, script).await;
+            let after = [
+                Arc::as_ptr(&interp.scoped.arrays).cast(),
+                Arc::as_ptr(&interp.scoped.assoc_arrays).cast(),
+            ];
+            assert_eq!(before, after, "{script} copied the arrays");
+        }
     }
 
     #[test]

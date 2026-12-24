@@ -256,6 +256,123 @@ fn stored_code_is_opaque() {
     ]);
 }
 
+/// Every way to write `PS4` that is no plain assignment. Each script runs
+/// `canary` when it traces, so none may analyze as transparent.
+#[test]
+fn prompt_variable_writes_are_opaque() {
+    let mut failures = Vec::new();
+    for write in [
+        "for PS4 in \"$x\"; do :; done",
+        "set -- \"$x\"; for PS4; do :; done",
+        "select PS4 in \"$x\"; do break; done <<< 1",
+        // `=` and `:=`, wherever a word expands.
+        ": ${PS4=$x}",
+        ": ${PS4:=$x}",
+        "echo \"a${PS4:=$x}\"",
+        "y=${PS4:=$x}",
+        "[[ ${PS4:=$x} ]]",
+        "case ${PS4:=$x} in a) ;; esac",
+        "for y in ${PS4:=$x}; do :; done",
+        "cat <<< ${PS4:=$x}",
+        "cat <<EOF\n${PS4:=$x}\nEOF",
+        "echo hi > /tmp/${PS4:=$x}",
+        "echo ${y:-${PS4:=$x}}",
+        "echo ${w/a/${PS4:=$x}}",
+        "echo ${w#${PS4:=$x}}",
+        "c[${PS4:=$x}]=1",
+        "c=([${PS4:=$x}]=1)",
+        // Namerefs.
+        "declare -n q=PS4; q=$x",
+        "typeset -n q=PS4; q+=$x",
+        "command declare -n \"q=PS4\"; q=$x",
+        "declare +x -n q=PS4; q=$x",
+        "declare -n q=PS4; read -r q <<< \"$x\"",
+        "declare -n q=PS4; : ${q:=$x}",
+        "f() { local -n q=$1; q=$x; }; f PS4",
+        "declare -n q; q=PS4; q=$x",
+        "q=PS4; declare -n q; q=$x",
+        "declare -n q=r; for q in PS4; do q=$x; done",
+        // Computed names and options.
+        "n=PS4; read -r \"$n\" <<< \"$x\"",
+        "n=PS4; read -rp prompt $n <<< \"$x\"",
+        "n='p PS4'; read -r -p $n <<< \"$x\"",
+        "n=PS4; printf -v$n %s \"$x\"",
+        "o=-v; printf \"$o\" PS4 %s \"$x\"",
+        "o='-v PS4'; printf $o %s \"$x\"",
+        "a=\"y PS4=$x\"; command declare z=$a",
+        // `~` is `$HOME`.
+        "HOME=PS4; read ~ <<< \"$x\"",
+        "PWD=PS4; read ~+ <<< \"$x\"",
+        "HOME=PS4; printf -v ~ %s \"$x\"",
+        "HOME=-v; printf ~ PS4 %s \"$x\"",
+        "HOME=\"PS4=$x\"; export ~",
+        "HOME=-n; declare ~ q=PS4; q=$x",
+    ] {
+        for trace in [
+            "set -x",
+            "set -eo xtrace",
+            "o=-x; set $o",
+            "o=x; set -$o",
+            "o=trace; set -o x$o",
+            "o=trace; shopt -so x$o",
+            "HOME=-x; set ~",
+            "set +o xtrace -o xtrace",
+        ] {
+            let script = format!(
+                "x='$(canary)'; w=abc; cd /tmp; declare -A c; unset PS4\n{write}\n{trace}; :"
+            );
+            let mut probe = Probe::new();
+            let (_, hidden) = probe.check(&script);
+            if !probe.fired() {
+                failures.push(format!("{script:?} does not run its payload"));
+            }
+            if !hidden.is_empty() {
+                failures.push(format!("{script:?} ran {hidden:?} unreported"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// `~` is `$HOME`, which the script can set.
+#[test]
+fn commands_behind_a_tilde_are_reported() {
+    assert_no_hidden(&[
+        "HOME=canary; ~",
+        "HOME=canary; ~() { :; }; ~",
+        "HOME=canary; timeout 5 ~",
+        "HOME=canary; command ~",
+        "HOME=canary; trap ~ EXIT",
+        "HOME=-C; compgen ~ canary a",
+        "HOME=-exec; find ~ canary \\;",
+        "HOME=-exec; find /tmp -maxdepth 0 ~ canary \\;",
+        "HOME=';'; find /tmp -maxdepth 0 -exec echo ~ -exec canary \\;",
+    ]);
+}
+
+/// Data that a builtin expands again runs nothing, so a transparent script
+/// stays honest.
+#[test]
+fn expanded_arguments_run_no_command() {
+    for sink in [
+        "unset \"$t\"",
+        "unset \"c[$k]\"",
+        "unset 'c[$(canary)]'",
+        "declare \"$t=1\"",
+        "declare -a \"y=($k)\"",
+        "v=\"([$k]=1)\"; declare -A \"c=$v\"",
+        // Nor does it write a prompt variable.
+        "k='${PS4:=$x}'; unset PS4 \"c[$k]\"; set -x; :",
+        "v='(${PS4:=$x})'; unset PS4; declare -a \"y=$v\"; set -x; :",
+    ] {
+        let mut probe = Probe::new();
+        probe.check(&format!(
+            "x='$(canary)'; declare -A c; k=$x; t=\"c[$k]\"\n{sink}"
+        ));
+        assert!(!probe.fired(), "{sink:?} ran its data");
+    }
+}
+
 #[test]
 fn reparsed_operands_are_walked() {
     assert_no_hidden(&[
@@ -355,8 +472,6 @@ fn associative_array_read_keys_are_walked() {
         "cat <<EOF\nF\nEOF",
         // A read inside the key of a write.
         "c[F]=1",
-        "unset 'c[F]'",
-        "declare 'c[F]=1'",
     ];
     let mut failures = Vec::new();
     let mut check = |context: &str, form: &str, key: &str| {
@@ -385,19 +500,13 @@ fn associative_array_read_keys_are_walked() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// Keys written or removed by the script's own text, with a payload that is
-/// not a plain `$(...)`.
+/// Keys written by the script's own text, with a payload that is not a plain
+/// `$(...)`. In an argument of `declare` or `unset` it does not run, see
+/// `argument_text_security_tests`.
 #[test]
 fn associative_array_write_keys_are_opaque() {
     let setup = "x='$(canary)'; declare -A c=([a]=1)\n";
-    for script in [
-        "c[${x@P}]=1",
-        "c[${x@P}]+=1",
-        "declare 'c[${x@P}]=1'",
-        "declare 'c[${q:=$(canary)}]=1'",
-        "unset 'c[$(canary)]'",
-        "unset 'c[${x@P}]'",
-    ] {
+    for script in ["c[${x@P}]=1", "c[${x@P}]+=1"] {
         let mut probe = Probe::new();
         let (analysis, _) = probe.check(&format!("{setup}{script}"));
         assert!(probe.fired(), "{script:?} no longer runs its payload");
@@ -485,6 +594,14 @@ fn state_from_an_earlier_call_is_opaque() {
         ("ls() { canary; }", "ls; ls() { :; }"),
         ("shopt -s expand_aliases; alias ls=canary", "ls"),
         ("PS4='$(canary)'", "set -x; echo hi"),
+        ("x='$(canary)'; PS4='${x@P}'", "set -x; echo hi"),
+        // The nameref was declared by an earlier call.
+        ("declare -n q=PS4", "q='$(canary)'; set -x; :"),
+        ("declare -n q", "q=PS4; q='$(canary)'; set -x; :"),
+        (
+            "declare -n q=r",
+            "for q in PS4; do q='$(canary)'; done; set -x; :",
+        ),
     ] {
         let mut probe = Probe::new();
         probe.exec(setup);
@@ -545,6 +662,15 @@ fn ordinary_scripts_stay_transparent() {
         "alias; alias -p",
         "command -v jq; builtin echo hi; exec 3>f",
         "set -euo pipefail; set -x; echo hi",
+        "f() { local -n out=$1; out=1; }; f x",
+        "echo $((PS4 + 1)); m[PS1]=x",
+        "read -r \"$name\" < f",
+        "read -rp \"$prompt\" answer; printf \"$fmt\" \"$answer\"",
+        "set -x; read -r a < f; printf '%s' \"$a\"; printf \"a $a\"",
+        "set -- \"$@\"; set +x; printf \"$fmt\" \"$x\"",
+        "for f in a; do : ${HOME:=/root}; done; declare -r y=\"$1\"; set -x",
+        "set +o xtrace; read \"$1\" < f",
+        "find ~ -name '*.rs' -exec wc -l {} \\;; ls ~; sudo cp a ~; find a ~",
         "sort f | uniq -c | head",
         "man ls",
     ] {

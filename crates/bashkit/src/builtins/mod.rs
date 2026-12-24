@@ -1419,10 +1419,13 @@ impl<'a> Context<'a> {
         shell
             .execution_budget
             .consume_work(1 + u64::try_from(script.len() / 1024).unwrap_or(u64::MAX))?;
-        let mut analysis = crate::analysis::analyze_with_limits(
+        // `set -x` in the running script makes a computed write reach `PS4`.
+        let tracing = self.variables.get("SHOPT_x").is_some_and(|v| v == "1");
+        let mut analysis = crate::analysis::analyze_in_shell(
             script,
             limits.max_ast_depth,
             limits.max_parser_operations,
+            tracing,
         )?;
         // THREAT[TM-ESC-032]: same hidden-code check as `Bash::analyze`.
         if shell

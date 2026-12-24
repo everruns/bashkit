@@ -87,6 +87,8 @@ async fn builtin_and_host_agree() {
         ("PS4='+ '", "echo hi", false),
         ("PROMPT_COMMAND=('`id`')", "echo hi", true),
         ("x=1; declare -n PS4=x", "echo hi", true),
+        ("declare -n r=x", "echo hi", true),
+        ("f() { local -n r=$1; r=1; }; f x", "echo hi", false),
         ("", "not_a_builtin_anywhere", true),
     ];
     for (setup, script, opaque) in cases {
@@ -117,6 +119,16 @@ async fn sees_state_the_running_script_created() {
             .expect("exec");
         assert!(out.stdout.starts_with("opaque\n"), "{prelude:?}: {out:?}");
         assert!(take(&slot).expect("parses").is_opaque());
+    }
+
+    // Tracing that is already on runs a `PS4` written under a computed name.
+    for (trace, verdict) in [("set -x", "opaque\n"), ("set -x; set +x", "read :\n")] {
+        let (mut bash, _) = shell();
+        let out = bash
+            .exec(&format!("{trace}; plan 'read \"$n\" <<< a; :'"))
+            .await
+            .expect("exec");
+        assert_eq!(out.stdout, verdict, "{trace}");
     }
 
     // Without that state, the same call is transparent.

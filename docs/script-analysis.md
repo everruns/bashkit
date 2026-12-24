@@ -55,7 +55,9 @@ through:
   (`${x@P}`, `PS4`), and completion callbacks (`compgen -C`)
 - substitutions inside arithmetic and array subscripts (`(( a[$(cmd)] ))`,
   `declare "$name"`)
-- functions and aliases defined by an earlier call on the same instance
+- writes to a variable named at runtime (`read "$name"`, `declare -n ref=$1`) in
+  a script that also uses `set -x`, because the variable could be `PS4`
+- functions, aliases and namerefs defined by an earlier call on the same instance
 - arguments built from variables
 
 The API reports all of these as **unknown**, never as safe, and rolls them into
