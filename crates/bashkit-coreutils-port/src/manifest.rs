@@ -41,6 +41,12 @@
 //! # Host env reads the module is allowed to contain. Each listed name
 //! # folds to "unset" at port time; unlisted reads abort the port.
 //! host_env = ["POSIXLY_CORRECT"]
+//!
+//! # Expressions that must differ from upstream to compile in bashkit.
+//! # An entry that no longer matches does nothing.
+//! [[modules.expr_rewrites]]
+//! from = "scale > u32::MAX.into()"
+//! to = "scale > i64::from(u32::MAX)"
 //! ```
 //!
 //! Action support, current implementation:
@@ -93,6 +99,15 @@ pub struct Module {
     /// not listed aborts the port instead of being vendored silently.
     #[serde(default)]
     pub host_env: Vec<String>,
+    /// Whole expressions replaced at port time, matched by tokens.
+    #[serde(default)]
+    pub expr_rewrites: Vec<ExprRewrite>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ExprRewrite {
+    pub from: String,
+    pub to: String,
 }
 
 #[derive(Debug, Deserialize)]
