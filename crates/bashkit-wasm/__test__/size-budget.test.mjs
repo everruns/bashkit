@@ -25,7 +25,7 @@ test("size: only an explicit compiler feature selects the compiler budget profil
       writeFileSync(join(pkg, "build-info.json"), JSON.stringify({ features: ["terminal", feature] }));
       const compiled = artifactBudget(pkg);
       assert.equal(compiled.profile, "execution-plan");
-      assert.deepEqual(compiled.limits, { ...ordinary.limits, gzip: 3200000, brotli: 2275000 });
+      assert.deepEqual(compiled.limits, { raw: 8300000, gzip: 3300000, brotli: 2350000 });
       const report = { total: { raw: 7900000, gzip: 3175000, brotli: 2260000 } };
       assert.throws(() => checkArtifactBudget(report, ordinary), /gzip/);
       // Main added output metering after this experiment. The default
@@ -53,8 +53,8 @@ test("size: malformed feature identity fails rather than selecting a cap", () =>
 test("size: the artifact CLI enforces the selected build profile", () => {
   withPackage(pkg => {
     const header = Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]);
-    // A valid custom section exceeds the raw cap while compressing easily.
-    const padding = Buffer.alloc(8050001);
+    // A valid custom section exceeds both raw caps while compressing easily.
+    const padding = Buffer.alloc(8300001);
     const leb = [];
     for (let size = padding.length; ; size >>>= 7) {
       leb.push((size & 127) | (size > 127 ? 128 : 0));
@@ -71,7 +71,8 @@ test("size: the artifact CLI enforces the selected build profile", () => {
       writeFileSync(join(pkg, "bashkit_wasm_bg.wasm"), oversized);
       const rejected = spawnSync(process.execPath, command, { encoding: "utf8" });
       assert.notEqual(rejected.status, 0);
-      assert.match(rejected.stderr, /raw: .* exceeds 8050000 byte budget/);
+      const cap = features.length ? 8300000 : 8050000;
+      assert.match(rejected.stderr, new RegExp(`raw: .* exceeds ${cap} byte budget`));
     }
   });
 });

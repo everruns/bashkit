@@ -3,7 +3,7 @@
 ## 2026-12-24
 
 * **Fresh wasm builds broke with wasm-bindgen 0.2.131**: it adds a second `PartialOrd` impl for `i64`, so `scale > u32::MAX.into()` in the vendored uucore number parser no longer infers its type (E0283). The port tool gained `expr_rewrites` in `vendored.toml`, so regeneration keeps the explicit `i64::from`. See [Coreutils Port](runtimes/coreutils-args-port.md).
-* **Execution-plan wasm size cap**: main had 558 bytes of gzip room left. Caps are now 3.200 MB gzip and 2.275 MB Brotli; the default package keeps its caps. See [Browser Package](runtimes/browser-package.md).
+* **Execution-plan wasm size cap**: main had 558 bytes of gzip room left. Caps are now 8.3 MB raw, 3.300 MB gzip and 2.350 MB Brotli; the default package keeps its caps. See [Browser Package](runtimes/browser-package.md).
 * **HTTP without system CA certificates**: in Linux images without `ca-certificates`, every `curl`/`wget`/`http` request failed with "builder error", plain `http://` included. The client now falls back to bundled Mozilla roots when the default store is empty, never when `SSL_CERT_FILE`/`SSL_CERT_DIR` names one, and client build errors include their cause. New threat TM-NET-038. See [HTTP Transport](security/http-transport.md).
 
 ## 2026-12-23
