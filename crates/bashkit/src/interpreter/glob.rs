@@ -177,7 +177,7 @@ impl Interpreter {
 
     /// Parse an extglob pattern-list from pattern string starting after '('.
     /// Returns (alternatives, rest_of_pattern) or None if malformed.
-    fn parse_extglob_pattern_list(pattern: &str) -> Option<(Vec<String>, String)> {
+    pub(super) fn parse_extglob_pattern_list(pattern: &str) -> Option<(Vec<String>, String)> {
         let mut depth = 1;
         let mut end = 0;
         let chars: Vec<char> = pattern.chars().collect();
@@ -243,6 +243,8 @@ impl Interpreter {
         Self::parse_extglob_pattern_list(&tail).is_some()
     }
 
+    const MAX_EXTGLOB_RECURSION: usize = 16;
+
     /// Glob match with explicit options and a fresh step budget.
     pub(crate) fn glob_match_impl(
         &self,
@@ -252,7 +254,16 @@ impl Interpreter {
         depth: usize,
     ) -> bool {
         let steps = std::cell::Cell::new(Self::MAX_GLOB_STEPS);
-        self.glob_match_steps(value, pattern, opts, depth, &steps)
+        let matched = self.glob_match_steps(value, pattern, opts, depth, &steps);
+        if steps.get() == 0 {
+            // Neither "matches" nor "does not" is known.
+            self.refuse_pattern();
+        }
+        matched
+    }
+
+    pub(super) fn refuse_pattern(&self) {
+        self.refuse_expansion("pattern matching step", Self::MAX_GLOB_STEPS);
     }
 
     /// Glob match drawing on a caller-owned step budget, so a loop of
@@ -265,8 +276,11 @@ impl Interpreter {
         depth: usize,
         steps: &std::cell::Cell<usize>,
     ) -> bool {
-        // THREAT[TM-DOS-031]: Bail on excessive recursion depth
+        // THREAT[TM-DOS-031]: Bail on excessive recursion depth. The rest of
+        // the budget goes with it: the answer is unknown, and the caller that
+        // owns the budget reports that.
         if depth >= Self::MAX_GLOB_DEPTH {
+            steps.set(0);
             return false;
         }
         // THREAT[TM-DOS-031]: extglob alternation/repetition backtracks
@@ -278,6 +292,19 @@ impl Interpreter {
         steps.set(steps.get() - 1);
 
         let PatternOpts { nocase, extglob } = opts;
+
+        // `+(...)` over more than a few characters: matching by recursion
+        // spends a level per repetition, so it runs as a regex. Compiling
+        // costs far more than a step and is charged as such.
+        if extglob && value.len() > Self::MAX_EXTGLOB_RECURSION && Self::has_extglob_op(pattern) {
+            steps.set(steps.get().saturating_sub(100));
+            if let Some(re) = super::pattern_regex::whole(pattern, opts) {
+                return re.is_match(value);
+            }
+            if steps.get() == 0 {
+                return false;
+            }
+        }
         // THREAT[TM-DOS-039]: Once the remaining pattern has no closing bracket,
         // every `[` is literal. Cache that state so an unmatched suffix is scanned
         // at most once instead of from every subsequent `[` start.
@@ -495,8 +522,11 @@ impl Interpreter {
         depth: usize,
         steps: &std::cell::Cell<usize>,
     ) -> bool {
-        // THREAT[TM-DOS-031]: Bail on excessive recursion depth
+        // THREAT[TM-DOS-031]: Bail on excessive recursion depth. The rest of
+        // the budget goes with it: the answer is unknown, and the caller that
+        // owns the budget reports that.
         if depth >= Self::MAX_GLOB_DEPTH {
+            steps.set(0);
             return false;
         }
 
@@ -595,10 +625,11 @@ impl Interpreter {
                     .chain(std::iter::once(value.len()))
                     .any(|split| {
                         let (prefix, suffix) = value.split_at(split);
-                        !alts
-                            .iter()
-                            .any(|a| self.glob_match_steps(prefix, a, opts, depth + 1, steps))
-                            && self.glob_match_steps(suffix, rest, opts, depth + 1, steps)
+                        // `rest` first: it rules out most splits cheaply.
+                        self.glob_match_steps(suffix, rest, opts, depth + 1, steps)
+                            && !alts
+                                .iter()
+                                .any(|a| self.glob_match_steps(prefix, a, opts, depth + 1, steps))
                     })
             }
             _ => false,
@@ -1034,7 +1065,8 @@ impl Interpreter {
                     )
                     .await;
                     if next.len() > max_candidates {
-                        break;
+                        self.refuse_expansion("glob candidate", max_candidates);
+                        return Ok(Vec::new());
                     }
                 }
             } else if self.contains_glob_chars(component) || self.contains_extglob(component) {
@@ -1082,20 +1114,13 @@ impl Interpreter {
                         matched.push(entry.name);
                     }
 
-                    // Looks redundant next to the final sort, but is not: `read_dir`
-                    // order is unspecified (`InMemoryFs` iterates a `HashMap`), and
-                    // sorting each level keeps the candidate set ordered so the
-                    // TM-DOS-095 truncation below drops a deterministic tail.
-                    matched.sort();
                     for name in matched {
                         if next.len() >= max_candidates {
-                            break;
+                            self.refuse_expansion("glob candidate", max_candidates);
+                            return Ok(Vec::new());
                         }
                         let output = Self::glob_join_output(out, &name, is_absolute);
                         next.push((vfs_join(dir, &name), output));
-                    }
-                    if next.len() >= max_candidates {
-                        break;
                     }
                 }
             } else {
@@ -1103,9 +1128,6 @@ impl Interpreter {
                 // that must not reach the filesystem or the expanded word.
                 let literal = Self::glob_path_unescape(component);
                 for (dir, out) in &candidates {
-                    if next.len() >= max_candidates {
-                        break;
-                    }
                     let path = crate::fs::normalize_path(&vfs_join(dir, &literal));
                     // Intermediate literals are validated implicitly by the next
                     // `read_dir`; only the final component needs an existence check.
@@ -1127,9 +1149,6 @@ impl Interpreter {
                 }
             }
 
-            if next.len() > max_candidates {
-                next.truncate(max_candidates);
-            }
             if next.is_empty() {
                 return Ok(Vec::new());
             }

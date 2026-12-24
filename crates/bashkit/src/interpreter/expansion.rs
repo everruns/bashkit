@@ -180,6 +180,7 @@ impl Interpreter {
             for v in &elems {
                 let t = Self::transform_value(v, operator);
                 if out.len().saturating_add(t.len() + 1) > Self::MAX_EXPANSION_RESULT_BYTES {
+                    self.refuse_expansion_size();
                     return elems.join(" ");
                 }
                 if !out.is_empty() {
@@ -480,8 +481,18 @@ impl Interpreter {
                     } else {
                         Self::expansion_appended_len(word, part_quoted, &trimmed)
                     };
+                    let escapes = word.has_unquoted_glob && part_quoted;
+                    if leased && !escapes && result.is_empty() {
+                        // The word takes over the output and its charge.
+                        result.try_push_owned(trimmed)?;
+                        continue;
+                    }
                     let output_lease = self.execution_budget.lease_bytes(output_bytes)?;
-                    Self::append_expansion_for_word(&mut result, word, part_quoted, &trimmed)?;
+                    if escapes {
+                        Self::append_expansion_for_word(&mut result, word, part_quoted, &trimmed)?;
+                    } else {
+                        result.try_push_owned(trimmed)?;
+                    }
                     if !leased {
                         substitution_leases.push(output_lease);
                     }
@@ -1587,8 +1598,7 @@ impl Interpreter {
         for group in groups {
             out.extend(self.split_marked_segments(group)?);
             if out.len() > self.limits.max_word_split_fields {
-                out.truncate(self.limits.max_word_split_fields);
-                break;
+                return Err(self.word_split_limit());
             }
         }
         Ok(out)
@@ -1771,8 +1781,7 @@ impl Interpreter {
             }
             out.extend(self.split_marked_segments(segments)?);
             if out.len() > self.limits.max_word_split_fields {
-                out.truncate(self.limits.max_word_split_fields);
-                break;
+                return Err(self.word_split_limit());
             }
         }
         Ok(Some(out))
@@ -2304,7 +2313,7 @@ impl Interpreter {
             .execution_budget
             .consume_work(u64::try_from(operand.len().max(1)).unwrap_or(u64::MAX))
         {
-            self.memory_limit_error.get_or_insert(error);
+            self.refuse(error);
             return String::new();
         }
         self.operand_expand_depth += 1;
@@ -2348,7 +2357,7 @@ impl Interpreter {
                         match expansion {
                             Ok(expanded) => expanded,
                             Err(error) => {
-                                self.memory_limit_error.get_or_insert(error);
+                                self.refuse(error);
                                 return String::new();
                             }
                         }
@@ -2726,6 +2735,7 @@ impl Interpreter {
                     // THREAT[TM-DOS]: same cap as the joined per-element path.
                     total = total.saturating_add(r.len() + 1);
                     if total > Self::MAX_EXPANSION_RESULT_BYTES {
+                        self.refuse_expansion_size();
                         return None;
                     }
                     out.push(r);
@@ -2759,6 +2769,7 @@ impl Interpreter {
                     let r = Self::transform_value(elem, *operator);
                     total = total.saturating_add(r.len() + 1);
                     if total > Self::MAX_EXPANSION_RESULT_BYTES {
+                        self.refuse_expansion_size();
                         return None;
                     }
                     out.push(r);
@@ -3143,10 +3154,8 @@ impl Interpreter {
                     .len()
                     .checked_add(usize::from(i > 0))
                     .and_then(|len| len.checked_add(expanded.len()));
-                let Some(next_len) = next_len else {
-                    return value.to_string();
-                };
-                if next_len > Self::MAX_EXPANSION_RESULT_BYTES {
+                if next_len.is_none_or(|len| len > Self::MAX_EXPANSION_RESULT_BYTES) {
+                    self.refuse_expansion_size();
                     return value.to_string();
                 }
                 if i > 0 {
@@ -3310,6 +3319,18 @@ impl Interpreter {
     /// amplification in global pattern replacement.
     pub(crate) const MAX_EXPANSION_RESULT_BYTES: usize = 10 * 1024 * 1024;
 
+    fn refuse_expansion_size(&self) {
+        self.refuse_expansion("expansion result byte", Self::MAX_EXPANSION_RESULT_BYTES);
+    }
+
+    fn word_split_limit(&self) -> crate::error::Error {
+        crate::limits::LimitExceeded::Memory(format!(
+            "word split field limit ({}) exceeded",
+            self.limits.max_word_split_fields
+        ))
+        .into()
+    }
+
     /// Expand a `#`/`%` pattern operand. Bash removes quotes there even in a
     /// double-quoted word, so `'...'` spans count as quoted (literal) text.
     pub(super) fn expand_pattern_operand(&mut self, operand: &str) -> String {
@@ -3450,10 +3471,16 @@ impl Interpreter {
                 PatternAnchor::End => concat_or_original(&[value, replacement]),
                 PatternAnchor::None => None,
             };
-            return joined.unwrap_or_else(|| value.to_string());
+            return joined.unwrap_or_else(|| {
+                if anchor != PatternAnchor::None {
+                    self.refuse_expansion_size();
+                }
+                value.to_string()
+            });
         }
 
         let Some(ranges) = self.find_pattern_matches(value, pat, anchor, global) else {
+            self.refuse_pattern();
             return value.to_string();
         };
         let mut out = String::new();
@@ -3463,11 +3490,13 @@ impl Interpreter {
             out.push_str(replacement);
             last = end;
             if out.len() > Self::MAX_EXPANSION_RESULT_BYTES {
+                self.refuse_expansion_size();
                 return value.to_string();
             }
         }
         out.push_str(&value[last..]);
         if out.len() > Self::MAX_EXPANSION_RESULT_BYTES {
+            self.refuse_expansion_size();
             return value.to_string();
         }
         out
@@ -3511,7 +3540,7 @@ impl Interpreter {
             });
         }
 
-        if !extglob && let Some(re) = Self::glob_pattern_regex(pat, anchor, nocase) {
+        if !extglob && let Some(re) = pattern_regex::find(pat, anchor, nocase) {
             // THREAT[TM-DOS-127]: the regex crate matches in linear time and
             // the compiled program is size-capped, so a long value or pattern
             // cannot blow up the search.
@@ -3539,6 +3568,13 @@ impl Interpreter {
             nocase,
             ..self.shell_pattern_opts()
         };
+        // The translated pattern runs in linear time per match; bash's own scan
+        // is left for `!(...)` and for values too short to pay for compiling.
+        if value.len() > pattern_regex::MIN_VALUE
+            && let Some(ranges) = pattern_regex::find_longest(value, pat, anchor, global, opts)
+        {
+            return Some(ranges);
+        }
         self.find_pattern_matches_glob(value, pat, anchor, global, opts)
     }
 
@@ -3580,10 +3616,12 @@ impl Interpreter {
                 if calls > MAX_GLOB_MATCH_CALLS {
                     return None;
                 }
+                let matched =
+                    self.glob_match_steps(&value[bounds[s]..bounds[e]], pat, opts, 0, &steps);
                 if steps.get() == 0 {
                     return None;
                 }
-                if self.glob_match_steps(&value[bounds[s]..bounds[e]], pat, opts, 0, &steps) {
+                if matched {
                     found = Some(e);
                     break;
                 }
@@ -3600,141 +3638,6 @@ impl Interpreter {
             }
         }
         Some(ranges)
-    }
-
-    /// Translate a bash glob (with `\\c` escapes) into an anchored-as-needed
-    /// regex. `None` when it does not translate or compile; callers then use
-    /// the glob fallback.
-    fn glob_pattern_regex(pat: &str, anchor: PatternAnchor, nocase: bool) -> Option<regex::Regex> {
-        let chars: Vec<char> = pat.chars().collect();
-        let mut re = String::from("(?s)");
-        if anchor == PatternAnchor::Start {
-            re.push_str("\\A");
-        }
-        re.push_str("(?:");
-        let mut buf = [0u8; 4];
-        let mut i = 0;
-        while i < chars.len() {
-            match chars[i] {
-                '\\' if i + 1 < chars.len() => {
-                    re.push_str(&regex::escape(chars[i + 1].encode_utf8(&mut buf)));
-                    i += 2;
-                }
-                '*' => {
-                    re.push_str(".*");
-                    i += 1;
-                }
-                '?' => {
-                    re.push('.');
-                    i += 1;
-                }
-                '[' => match Self::glob_bracket_regex(&chars, i) {
-                    Some((class, next)) => {
-                        re.push_str(&class);
-                        i = next;
-                    }
-                    None => {
-                        re.push_str("\\[");
-                        i += 1;
-                    }
-                },
-                c => {
-                    re.push_str(&regex::escape(c.encode_utf8(&mut buf)));
-                    i += 1;
-                }
-            }
-        }
-        re.push(')');
-        if anchor == PatternAnchor::End {
-            re.push_str("\\z");
-        }
-        regex::RegexBuilder::new(&re)
-            .case_insensitive(nocase)
-            .size_limit(1 << 20)
-            .dfa_size_limit(1 << 20)
-            .build()
-            .ok()
-    }
-
-    /// `[...]` starting at `start` as a regex class, plus the index after it.
-    fn glob_bracket_regex(chars: &[char], start: usize) -> Option<(String, usize)> {
-        let mut out = String::from("[");
-        let mut i = start + 1;
-        if matches!(chars.get(i), Some('!' | '^')) {
-            out.push('^');
-            i += 1;
-        }
-        let first = i;
-        while i < chars.len() {
-            let c = chars[i];
-            if c == ']' && i > first {
-                out.push(']');
-                return Some((out, i + 1));
-            }
-            if c == '[' && chars.get(i + 1) == Some(&':') {
-                // THREAT[TM-DOS-031]: Scan POSIX class names directly on `chars`
-                // with a bounded window (longest standard class is 6 chars) so
-                // repeated unclosed `[:` sequences cannot cause O(N^3) freezes.
-                let mut end_idx = None;
-                let max_scan = (i + 2 + 16).min(chars.len());
-                let mut k = i + 2;
-                while k + 1 < max_scan {
-                    if chars[k] == ':' && chars[k + 1] == ']' {
-                        end_idx = Some(k);
-                        break;
-                    }
-                    if !chars[k].is_ascii_lowercase() {
-                        break;
-                    }
-                    k += 1;
-                }
-                if let Some(end) = end_idx
-                    && end > i + 2
-                {
-                    out.push_str("[:");
-                    for &ch in &chars[i + 2..end] {
-                        out.push(ch);
-                    }
-                    out.push_str(":]");
-                    i = end + 2;
-                    continue;
-                }
-            }
-            let c = if c == '\\' && i + 1 < chars.len() {
-                i += 1;
-                chars[i]
-            } else {
-                c
-            };
-            // `c-e` range: only an unescaped `-` between two members. A
-            // reversed range (`[z-a]`) matches nothing, as in bash.
-            if chars.get(i + 1) == Some(&'-') && chars.get(i + 2).is_some_and(|n| *n != ']') {
-                let mut j = i + 2;
-                let end = if chars[j] == '\\' && j + 1 < chars.len() {
-                    j += 1;
-                    chars[j]
-                } else {
-                    chars[j]
-                };
-                if c <= end {
-                    Self::push_regex_class_char(&mut out, c);
-                    out.push('-');
-                    Self::push_regex_class_char(&mut out, end);
-                }
-                i = j + 1;
-                continue;
-            }
-            Self::push_regex_class_char(&mut out, c);
-            i += 1;
-        }
-        None
-    }
-
-    fn push_regex_class_char(out: &mut String, c: char) {
-        if matches!(c, '\\' | ']' | '[' | '^' | '-' | '&' | '~') {
-            out.push('\\');
-        }
-        out.push(c);
     }
 
     /// Remove prefix/suffix pattern from value
@@ -3870,10 +3773,9 @@ impl Interpreter {
         value.to_string()
     }
 
-    /// Remove prefix/suffix using glob_match for patterns with brackets or extglob.
-    ///
-    /// THREAT[TM-DOS]: Cap glob_match invocations to prevent O(n^2) CPU
-    /// exhaustion on long strings with bracket/extglob patterns.
+    /// Remove prefix/suffix for patterns with brackets, extglob or several
+    /// stars. Short values are matched directly, longer ones as a regex in
+    /// linear time.
     pub(super) fn remove_pattern_glob(
         &self,
         value: &str,
@@ -3881,51 +3783,60 @@ impl Interpreter {
         prefix: bool,
         longest: bool,
     ) -> String {
-        const MAX_GLOB_MATCH_CALLS: usize = 10_000;
-        let chars: Vec<char> = value.chars().collect();
-        let mut calls = 0usize;
-        let steps = std::cell::Cell::new(Self::MAX_GLOB_STEPS);
         let opts = self.shell_pattern_opts();
-        if prefix {
-            // Try each prefix length; shortest = first match, longest = last match
-            let mut last_match = None;
-            for i in 0..=chars.len() {
-                calls += 1;
-                if calls > MAX_GLOB_MATCH_CALLS {
-                    break;
-                }
-                let candidate: String = chars[..i].iter().collect();
-                if self.glob_match_steps(&candidate, pattern, opts, 0, &steps) {
-                    if !longest {
-                        return chars[i..].iter().collect();
-                    }
-                    last_match = Some(i);
-                }
-            }
-            if let Some(i) = last_match {
-                return chars[i..].iter().collect();
-            }
+        let cut = if value.len() > pattern_regex::MIN_VALUE {
+            pattern_regex::removal_cut(value, pattern, prefix, longest, opts)
         } else {
-            // Suffix removal: try each suffix length
-            let mut last_match = None;
-            for i in (0..=chars.len()).rev() {
-                calls += 1;
-                if calls > MAX_GLOB_MATCH_CALLS {
-                    break;
-                }
-                let candidate: String = chars[i..].iter().collect();
-                if self.glob_match_steps(&candidate, pattern, opts, 0, &steps) {
-                    if !longest {
-                        return chars[..i].iter().collect();
-                    }
-                    last_match = Some(i);
-                }
-            }
-            if let Some(i) = last_match {
-                return chars[..i].iter().collect();
+            None
+        }
+        .or_else(|| self.removal_cut_glob(value, pattern, prefix, longest, opts));
+        match cut {
+            Some(Some(at)) if prefix => value[at..].to_string(),
+            Some(Some(at)) => value[..at].to_string(),
+            Some(None) => value.to_string(),
+            None => {
+                self.refuse_pattern();
+                value.to_string()
             }
         }
-        value.to_string()
+    }
+
+    /// Where the removed part ends (prefix) or starts (suffix):
+    /// `Some(None)` when nothing matches, `None` when the search budget ran
+    /// out. THREAT[TM-DOS]: capped, since each candidate is a scan of its own.
+    fn removal_cut_glob(
+        &self,
+        value: &str,
+        pattern: &str,
+        prefix: bool,
+        longest: bool,
+        opts: glob::PatternOpts,
+    ) -> Option<Option<usize>> {
+        const MAX_GLOB_MATCH_CALLS: usize = 10_000;
+        let steps = std::cell::Cell::new(Self::MAX_GLOB_STEPS);
+        let mut cuts: Vec<usize> = value
+            .char_indices()
+            .map(|(i, _)| i)
+            .chain(std::iter::once(value.len()))
+            .collect();
+        // First match wins: shortest prefix, longest suffix from the left.
+        if prefix == longest {
+            cuts.reverse();
+        }
+        for (calls, at) in cuts.into_iter().enumerate() {
+            if calls >= MAX_GLOB_MATCH_CALLS {
+                return None;
+            }
+            let candidate = if prefix { &value[..at] } else { &value[at..] };
+            let matched = self.glob_match_steps(candidate, pattern, opts, 0, &steps);
+            if steps.get() == 0 {
+                return None;
+            }
+            if matched {
+                return Some(Some(at));
+            }
+        }
+        Some(None)
     }
 }
 

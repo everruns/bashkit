@@ -378,13 +378,17 @@ impl Interpreter {
 
     fn input_stream_from_text(
         &self,
-        content: String,
+        mut content: String,
         newline: bool,
     ) -> Result<(crate::StreamData, InputStorage)> {
         let budget = &self.execution_budget;
+        // Expansion grew the text by doubling; charge the text, not the slack.
+        if content.capacity() / 2 >= content.len() / 2 + 512 {
+            content.shrink_to_fit();
+        }
         let mut text = crate::limits::BudgetedString::try_from_string(content, Some(budget))?;
         if newline {
-            text.try_push('\n')?;
+            text.try_push_last('\n')?;
         }
         budget.consume_input(
             text.len()
@@ -1737,8 +1741,8 @@ impl Interpreter {
                                 self.replace_shell_stdin(buffer_text(buf));
                             }
                             Some(coproc::InputFd::Pipe(end)) => {
-                                self.pipeline_stdin = None;
-                                self.pipe_in = Some(Arc::clone(&end.0));
+                                let pipe = Some(Arc::clone(&end.0));
+                                self.stdin = super::stdin::ShellStdin::new(None, pipe);
                             }
                             None => {}
                         }

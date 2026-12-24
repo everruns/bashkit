@@ -42,6 +42,7 @@
 // with a diagnostic; handler logic failures never disturb the interrupted
 // command (TM-DOS-030), while the first resource-limit trip fails the exec.
 mod arithmetic;
+pub(crate) mod arrays;
 #[macro_use]
 mod command_dispatch;
 #[macro_use]
@@ -55,6 +56,7 @@ mod glob;
 mod grow_stack;
 mod history;
 mod jobs;
+mod pattern_regex;
 pub(crate) mod pipe;
 mod pipeline_admission;
 mod prompt;
@@ -64,6 +66,7 @@ mod redirection;
 #[cfg(feature = "experimental_execution_plan")]
 mod script_plan;
 mod state;
+mod stdin;
 mod time_command;
 mod xtrace;
 
@@ -271,7 +274,7 @@ fn redirect_target_label(word: &Word) -> String {
         .unwrap_or_else(|| word.to_string())
 }
 
-fn compat_bash_versinfo_array() -> HashMap<usize, String> {
+fn compat_bash_versinfo_array() -> arrays::IndexedArray {
     COMPAT_BASH_VERSINFO
         .iter()
         .enumerate()
@@ -418,8 +421,8 @@ pub(crate) struct ShellRef<'a> {
     pub(crate) functions: &'a HashMap<String, FunctionDef>,
     /// Indexed and associative arrays (read-only; prompt variables for
     /// [`SessionCode`]).
-    pub(crate) arrays: &'a HashMap<String, HashMap<usize, String>>,
-    pub(crate) assoc_arrays: &'a HashMap<String, HashMap<String, String>>,
+    pub(crate) arrays: &'a HashMap<String, arrays::IndexedArray>,
+    pub(crate) assoc_arrays: &'a HashMap<String, arrays::AssocArray>,
     /// Call stack frames (read-only, accessed via `call_stack_depth`/`call_stack_frame_name`).
     call_stack: &'a [CallFrame],
     /// Command history (read-only, accessed via `history_entries`).
@@ -633,8 +636,8 @@ pub(crate) struct SessionCode<'a> {
     pub(crate) host_builtins: Option<&'a crate::builtins::BuiltinRegistry>,
     pub(crate) variables: &'a HashMap<String, String>,
     pub(crate) namerefs: &'a HashMap<String, String>,
-    pub(crate) arrays: &'a HashMap<String, HashMap<usize, String>>,
-    pub(crate) assoc_arrays: &'a HashMap<String, HashMap<String, String>>,
+    pub(crate) arrays: &'a HashMap<String, arrays::IndexedArray>,
+    pub(crate) assoc_arrays: &'a HashMap<String, arrays::AssocArray>,
     pub(crate) env: &'a HashMap<String, String>,
 }
 
@@ -963,6 +966,12 @@ async fn feed_endless_device(
     }
     Ok(true)
 }
+
+/// Commands that run another command and leave stdin to it.
+const COMMAND_RUNNERS: &[&str] = &[
+    "eval", "source", ".", "exec", "env", "timeout", "nice", "nohup", "setsid", "stdbuf", "ionice",
+    "flock", "sudo", "time",
+];
 
 fn stdin_demand(name: &str, args: &[String]) -> StdinDemand {
     match name {
@@ -1618,9 +1627,9 @@ struct CallFrame {
     /// True for a shell function frame (where `local` is allowed).
     is_function: bool,
     /// Indexed arrays shadowed by local declarations in this scope.
-    local_arrays: HashMap<String, Option<HashMap<usize, String>>>,
+    local_arrays: HashMap<String, Option<arrays::IndexedArray>>,
     /// Associative arrays shadowed by local declarations in this scope.
-    local_assoc_arrays: HashMap<String, Option<HashMap<String, String>>>,
+    local_assoc_arrays: HashMap<String, Option<arrays::AssocArray>>,
     /// Positional parameters ($1, $2, etc.)
     positional: Vec<String>,
     /// A function or `source` frame: `$0` comes from the nearest frame below
@@ -1924,9 +1933,9 @@ struct ScopedState {
     /// Nameref bindings (`declare -n`): name -> target variable name.
     namerefs: Arc<HashMap<String, String>>,
     /// Indexed arrays: name -> index -> value.
-    arrays: Arc<HashMap<String, HashMap<usize, String>>>,
+    arrays: Arc<HashMap<String, arrays::IndexedArray>>,
     /// Associative arrays (`declare -A`): name -> key -> value.
-    assoc_arrays: Arc<HashMap<String, HashMap<String, String>>>,
+    assoc_arrays: Arc<HashMap<String, arrays::AssocArray>>,
     /// Defined shell functions.
     functions: Arc<HashMap<String, FunctionDef>>,
     /// Definition filenames share storage with source frames. Charge each
@@ -1983,31 +1992,22 @@ type StageSnapshot = (
 /// State held across one pipeline stage (see `enter_pipeline_stage`).
 struct PipelineStageScope {
     saved: Option<StageSnapshot>,
-    prev_stdin: Option<StdinScope>,
-    /// The final stage's `pipe_in` before it read the last pipe: restored
-    /// when the stage ends or its future is dropped, so a cancelled stage
-    /// does not keep the pipe alive.
-    prev_pipe_in: Option<Option<Arc<pipe::Pipe>>>,
+    /// The stdin outside the stage: restored when the stage ends or its
+    /// future is dropped, so a cancelled stage does not keep its pipe alive.
+    prev_stdin: StdinScope,
 }
 
 /// How a nested run (function, compound, `eval`, child shell, sub-command of
 /// a builtin) holds the shell's stdin. See `Interpreter::enter_stdin`.
 ///
-/// Important decision: the shell's stdin is one source made of two parts,
-/// `pipeline_stdin` (bytes already buffered) followed by `pipe_in` (the rest
-/// of a streaming pipe). They are always replaced and restored together: a
-/// body with an input of its own must not fall through to the enclosing
-/// pipe once its own input ends (#3142). A body that inherits the stdin
-/// shares it: what it reads is gone for the caller too, as with fd 0.
+/// A body that inherits the stdin shares it: what it reads is gone for the
+/// caller too, as with fd 0 (see `stdin::ShellStdin`).
 #[must_use]
 pub(crate) enum StdinScope {
     /// The body reads the caller's stdin; nothing to restore.
     Shared,
     /// The body had an input of its own; the caller's comes back afterwards.
-    Own {
-        buffered: Option<crate::StreamData>,
-        pipe: Option<Arc<pipe::Pipe>>,
-    },
+    Own(stdin::ShellStdin),
 }
 
 /// Whether bash runs the EXIT trap of a forked pipeline stage or job when
@@ -2132,6 +2132,8 @@ struct SubshellSnapshot {
     env: Arc<HashMap<String, String>>,
     flags: BashFlags,
     cwd: PathBuf,
+    /// `(exec < f)` leaves the parent's stdin alone.
+    stdin: stdin::ShellStdin,
     memory_budget: crate::limits::MemoryBudget,
     exec_fd_table: HashMap<i32, FdTarget>,
     exec_input_fds: HashSet<i32>,
@@ -2266,7 +2268,7 @@ pub struct Interpreter {
     // THREAT[TM-DOS-060]: Assignment helpers are called from many infallible
     // expansion paths. Remember the first rejected write and fail execution at
     // the next interpreter boundary; never report a dropped assignment as success.
-    memory_limit_error: Option<crate::limits::LimitExceeded>,
+    memory_limit_error: std::sync::OnceLock<crate::limits::LimitExceeded>,
     /// Trace event collector
     trace: crate::trace::TraceCollector,
     /// Execution counters for resource tracking
@@ -2330,12 +2332,8 @@ pub struct Interpreter {
     /// SSH client for ssh/scp/sftp builtins
     #[cfg(feature = "ssh")]
     ssh_client: Option<Arc<crate::builtins::ssh::SshClient>>,
-    /// Stdin inherited from pipeline for compound commands (while read, etc.)
-    /// Each read operation consumes one line, advancing through the data.
-    pipeline_stdin: Option<crate::StreamData>,
-    /// Streaming stdin from a concurrent pipeline stage; read into
-    /// `pipeline_stdin` on demand (see `fill_stdin_from_pipe`).
-    pipe_in: Option<Arc<pipe::Pipe>>,
+    /// This shell's stdin, shared with every context that inherits it.
+    stdin: stdin::ShellStdin,
     /// Stdout pipe of this forked pipeline stage: command boundaries wait
     /// here for room and stop with 141 once the reader is gone.
     pipe_out: Option<Arc<pipe::Pipe>>,
@@ -3061,7 +3059,7 @@ impl Interpreter {
             session_limits: SessionLimits::default(),
             memory_limits: crate::limits::MemoryLimits::default(),
             memory_budget: crate::limits::MemoryBudget::default(),
-            memory_limit_error: None,
+            memory_limit_error: Default::default(),
             trace: crate::trace::TraceCollector::default(),
             counters: ExecutionCounters::new(),
             execution_budget: crate::limits::ExecutionBudget::new(
@@ -3088,8 +3086,7 @@ impl Interpreter {
             git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
-            pipeline_stdin: None,
-            pipe_in: None,
+            stdin: Default::default(),
             pipe_out: None,
             stream_stdout_command: None,
             nofork: Arc::default(),
@@ -3309,7 +3306,7 @@ impl Interpreter {
             session_limits: self.session_limits.clone(),
             memory_limits: self.memory_limits.clone(),
             memory_budget: self.memory_budget.clone(),
-            memory_limit_error: None,
+            memory_limit_error: Default::default(),
             trace: crate::trace::TraceCollector::new(self.trace.mode()),
             counters: self.counters.fork_shared(),
             execution_budget: self.execution_budget.clone(),
@@ -3324,8 +3321,7 @@ impl Interpreter {
             git_client: self.git_client.clone(),
             #[cfg(feature = "ssh")]
             ssh_client: self.ssh_client.clone(),
-            pipeline_stdin: None,
-            pipe_in: None,
+            stdin: Default::default(),
             pipe_out: None,
             stream_stdout_command: None,
             // A job runs no command in place until told so (`spawn_in_background`).
@@ -3462,16 +3458,17 @@ impl Interpreter {
         if !unchanged {
             let mut ps_arr = HashMap::with_capacity(1);
             ps_arr.insert(0, code.to_string());
-            self.arrays_mut().insert("PIPESTATUS".to_string(), ps_arr);
+            self.arrays_mut()
+                .insert("PIPESTATUS".to_string(), ps_arr.into());
         }
     }
 
-    fn arrays_mut(&mut self) -> &mut HashMap<String, HashMap<usize, String>> {
+    fn arrays_mut(&mut self) -> &mut HashMap<String, arrays::IndexedArray> {
         Arc::make_mut(&mut self.scoped.arrays)
     }
 
     #[inline]
-    fn assoc_arrays_mut(&mut self) -> &mut HashMap<String, HashMap<String, String>> {
+    fn assoc_arrays_mut(&mut self) -> &mut HashMap<String, arrays::AssocArray> {
         Arc::make_mut(&mut self.scoped.assoc_arrays)
     }
 
@@ -3513,11 +3510,36 @@ impl Interpreter {
         Arc::make_mut(&mut self.scoped.namerefs)
     }
 
+    /// Record that a limit cut something short: the execution fails with it
+    /// before the next command runs.
+    ///
+    /// Important decision (#3201): a limit is either not reached or loud. No
+    /// helper may return a shortened, unexpanded or unmatched value because
+    /// of a cap without calling this, however deep in `&self` expansion code
+    /// it sits: the script would carry on with wrong data and status 0.
+    fn refuse(&self, limit: crate::limits::LimitExceeded) {
+        // The first one recorded is the cause; later ones follow from it.
+        let _ = self.memory_limit_error.set(limit);
+    }
+
+    /// `refuse` for a cap without a `LimitExceeded` of its own.
+    fn refuse_expansion(&self, what: &str, limit: usize) {
+        self.refuse(crate::limits::LimitExceeded::Memory(format!(
+            "{what} limit ({limit}) exceeded"
+        )));
+    }
+
+    /// Fail if a limit cut the expansion of the command about to run.
+    fn check_refused(&self) -> Result<()> {
+        match self.memory_limit_error.get() {
+            Some(error) => Err(crate::error::Error::ResourceLimit(error.clone())),
+            None => Ok(()),
+        }
+    }
+
     /// Check cancellation and resource failures recorded by read-only expansion.
     fn check_cancelled(&self) -> Result<()> {
-        if let Some(error) = &self.memory_limit_error {
-            return Err(crate::error::Error::ResourceLimit(error.clone()));
-        }
+        self.check_refused()?;
         if self.cancelled.load(Ordering::Relaxed) {
             Err(crate::error::Error::Cancelled)
         } else {
@@ -3539,19 +3561,19 @@ impl Interpreter {
             return;
         }
         let frames = &self.bash_source_stack;
-        let source: HashMap<usize, String> = frames
+        let source: arrays::IndexedArray = frames
             .iter()
             .rev()
             .enumerate()
             .map(|(i, f)| (i, f.file.to_string()))
             .collect();
-        let lineno: HashMap<usize, String> = frames
+        let lineno: arrays::IndexedArray = frames
             .iter()
             .rev()
             .enumerate()
             .map(|(i, f)| (i, f.call_line.to_string()))
             .collect();
-        let funcname: Option<HashMap<usize, String>> =
+        let funcname: Option<arrays::IndexedArray> =
             frames.iter().any(|f| f.is_function).then(|| {
                 frames
                     .iter()
@@ -3697,7 +3719,7 @@ impl Interpreter {
     /// `shopt` options (expand_aliases, extglob, etc.) are intentionally
     /// preserved — they are persistent session configuration.
     pub fn reset_transient_state(&mut self) {
-        self.memory_limit_error = None;
+        self.memory_limit_error.take();
         self.nofork = Arc::default();
         self.nofork_now = false;
         self.traps_mut().clear();
@@ -3737,7 +3759,6 @@ impl Interpreter {
             }
         }
         self.getopts_char_idx = 0;
-        self.pipeline_stdin = None;
         self.clear_pipeline_streams();
         // THREAT[TM-ISO-030]: Cancelled or timed-out executions must not leave
         // background jobs or coprocs alive to be polled by a subsequent exec().
@@ -3750,14 +3771,14 @@ impl Interpreter {
 
     // Called after a host-backed deadline drops the in-flight execution future.
     pub(crate) fn clear_cancelled_execution_state(&mut self) {
-        self.reconcile_cancelled_execution_state(0, 0, 0, None);
+        self.reconcile_cancelled_execution_state(0, 0, 0, Default::default());
         self.clear_pipeline_streams();
         self.close_coprocs();
         self.jobs.lock().clear();
     }
 
     fn clear_pipeline_streams(&mut self) {
-        self.pipe_in = None;
+        self.stdin = Default::default();
         self.pipe_out = None;
         self.builtin_stdin_pipe = None;
         self.builtin_stdin_consumed = None;
@@ -3886,7 +3907,7 @@ impl Interpreter {
     /// or redirect. Must be called after `reset_transient_state`, which clears
     /// it between executions.
     pub(crate) fn set_pipeline_stdin(&mut self, stdin: crate::StreamData) {
-        self.pipeline_stdin = Some(stdin);
+        self.stdin = stdin::ShellStdin::new(Some(stdin), None);
     }
 
     /// Set an environment variable.
@@ -4151,8 +4172,8 @@ impl Interpreter {
                 .map(|(name, attrs)| (name.clone(), attrs.bits()))
                 .collect(),
             namerefs: (*self.scoped.namerefs).clone(),
-            arrays: (*self.scoped.arrays).clone(),
-            assoc_arrays: (*self.scoped.assoc_arrays).clone(),
+            arrays: arrays::plain_indexed(&self.scoped.arrays),
+            assoc_arrays: arrays::plain_assoc(&self.scoped.assoc_arrays),
             cwd: self.cwd.clone(),
             last_exit_code: self.last_exit_code,
             last_bg_pid: self.last_bg_pid.clone(),
@@ -4172,8 +4193,8 @@ impl Interpreter {
         ShellStateView {
             env: (*self.env).clone(),
             variables: (*self.scoped.variables).clone(),
-            arrays: (*self.scoped.arrays).clone(),
-            assoc_arrays: (*self.scoped.assoc_arrays).clone(),
+            arrays: arrays::plain_indexed(&self.scoped.arrays),
+            assoc_arrays: arrays::plain_assoc(&self.scoped.assoc_arrays),
             cwd: self.cwd.clone(),
             last_exit_code: self.last_exit_code,
             aliases: (*self.scoped.aliases).clone(),
@@ -4200,8 +4221,20 @@ impl Interpreter {
         self.scoped.var_attrs = Arc::new(restored_var_attrs);
         self.scoped.namerefs = Arc::new(restored_namerefs);
         self.refresh_shopt_flags();
-        self.scoped.arrays = Arc::new(state.arrays.clone());
-        self.scoped.assoc_arrays = Arc::new(state.assoc_arrays.clone());
+        self.scoped.arrays = Arc::new(
+            state
+                .arrays
+                .iter()
+                .map(|(name, items)| (name.clone(), items.clone().into()))
+                .collect(),
+        );
+        self.scoped.assoc_arrays = Arc::new(
+            state
+                .assoc_arrays
+                .iter()
+                .map(|(name, items)| (name.clone(), items.clone().into()))
+                .collect(),
+        );
         self.cwd = state.cwd.clone();
         self.last_exit_code = state.last_exit_code;
         self.last_bg_pid = state.last_bg_pid.clone();
@@ -4254,8 +4287,8 @@ impl Interpreter {
             .sum();
         self.memory_budget = crate::limits::MemoryBudget::recompute_from_state(
             &self.scoped.variables,
-            &self.scoped.arrays,
-            &self.scoped.assoc_arrays,
+            &state.arrays,
+            &state.assoc_arrays,
             func_count,
             func_bytes,
             Self::is_internal_variable,
@@ -4599,7 +4632,8 @@ impl Interpreter {
             jobs.finish_all().await;
             self.counters.sync_from_shared();
             let emission = async {
-                let (out, err) = jobs.lock().take_finished_output(&self.execution_budget)?;
+                let (mut out, mut err) =
+                    jobs.lock().take_finished_output(&self.execution_budget)?;
                 // Jobs can finish after the final command boundary.
                 if result.is_ok()
                     && self.output_callback.is_some()
@@ -4611,7 +4645,7 @@ impl Interpreter {
                 if self.retain_streamed_output()
                     && let Ok(r) = &mut result
                 {
-                    self.append_output(&mut r.stdout, &mut r.stderr, &out, &err, true)?;
+                    self.append_output(&mut r.stdout, &mut r.stderr, &mut out, &mut err, true)?;
                     r.stdout_truncated |= r.stdout.was_truncated();
                     r.stderr_truncated |= r.stderr.was_truncated();
                 }
@@ -4619,7 +4653,7 @@ impl Interpreter {
             }
             .await;
             jobs.lock().clear();
-            if let Some(error) = &self.memory_limit_error {
+            if let Some(error) = self.memory_limit_error.get() {
                 Err(crate::error::Error::ResourceLimit(error.clone()))
             } else {
                 emission.and(result)
@@ -4906,17 +4940,17 @@ impl Interpreter {
                 && let history::LineWork::Async =
                     self.top_level_line(script, index, Self::command_start_line(command))
             {
-                let (out, err) = self.top_level_line_async(false).await;
-                self.append_output(&mut stdout, &mut stderr, &out, &err, top_level)?;
+                let (mut out, mut err) = self.top_level_line_async(false).await;
+                self.append_output(&mut stdout, &mut stderr, &mut out, &mut err, top_level)?;
             }
             self.check_cancelled()?;
             if let Some(echo) = self.before_body_command(script, index, command, run_exit_trap) {
-                let echo = self.route_verbose_echo(echo).await?;
+                let mut echo = self.route_verbose_echo(echo).await?;
                 self.append_output(
                     &mut stdout,
                     &mut stderr,
-                    &echo.stdout,
-                    &echo.stderr,
+                    &mut echo.stdout,
+                    &mut echo.stderr,
                     top_level,
                 )?;
             }
@@ -4946,8 +4980,14 @@ impl Interpreter {
             if top_level {
                 // Background jobs that finished meanwhile report here, as
                 // bash prints their output while the script continues.
-                let (out, err) = self.take_finished_job_output()?;
-                self.append_output(&mut result.stdout, &mut result.stderr, &out, &err, false)?;
+                let (mut out, mut err) = self.take_finished_job_output()?;
+                self.append_output(
+                    &mut result.stdout,
+                    &mut result.stderr,
+                    &mut out,
+                    &mut err,
+                    false,
+                )?;
             }
             self.reap_coprocs();
             self.check_cancelled()?;
@@ -4971,11 +5011,11 @@ impl Interpreter {
 
             if retain_output && !stdout_truncated {
                 stdout_truncated =
-                    stdout.try_append(&result.stdout, max_stdout, &self.execution_budget)?;
+                    stdout.try_absorb(&mut result.stdout, max_stdout, &self.execution_budget)?;
             }
             if retain_output && !stderr_truncated {
                 stderr_truncated =
-                    stderr.try_append(&result.stderr, max_stderr, &self.execution_budget)?;
+                    stderr.try_absorb(&mut result.stderr, max_stderr, &self.execution_budget)?;
             }
             stdout_truncated |= result.stdout_truncated;
             stderr_truncated |= result.stderr_truncated;
@@ -5079,8 +5119,8 @@ impl Interpreter {
                 .as_ref()
                 .is_some_and(|r| r.interactive && r.reads(view.get()))
         {
-            let (out, err) = self.top_level_line_async(true).await;
-            self.append_output(&mut stdout, &mut stderr, &out, &err, top_level)?;
+            let (mut out, mut err) = self.top_level_line_async(true).await;
+            self.append_output(&mut stdout, &mut stderr, &mut out, &mut err, top_level)?;
         }
 
         // Syntax error after the commands that ran: bash reads and runs a
@@ -5104,7 +5144,7 @@ impl Interpreter {
                 // THREAT[TM-DOS-030]: Propagate interpreter parser limits
                 if let Ok(trap_script) = self.parse_shell_text(&trap_cmd) {
                     let emit_before = self.output_emit_count;
-                    if let Ok(trap_result) =
+                    if let Ok(mut trap_result) =
                         self.execute_command_sequence(&trap_script.commands).await
                     {
                         self.maybe_emit_output(
@@ -5116,8 +5156,8 @@ impl Interpreter {
                         self.append_output(
                             &mut stdout,
                             &mut stderr,
-                            &trap_result.stdout,
-                            &trap_result.stderr,
+                            &mut trap_result.stdout,
+                            &mut trap_result.stderr,
                             top_level,
                         )?;
                         // `exit N` in the handler is the shell's status.
@@ -5727,7 +5767,7 @@ impl Interpreter {
 
     /// Execute a select loop: select var in list; do body; done
     ///
-    /// Reads lines from pipeline_stdin. Each line is treated as the user's
+    /// Reads lines from the shell's stdin. Each line is treated as the user's
     /// menu selection. If the line is a valid number, the variable is set to
     /// the corresponding item; otherwise it is set to empty. REPLY is always
     /// set to the raw input. EOF ends the loop.
@@ -5848,30 +5888,24 @@ impl Interpreter {
                 menu_text.push_str(&ps3);
                 // Output menu to stderr, or straight to the terminal when
                 // the choice is typed there.
-                if self.pipeline_stdin.is_some() || !self.has_terminal() {
+                self.fill_stdin_from_pipe(StdinDemand::Line).await;
+                let has_stdin = self.stdin.is_buffered();
+                if has_stdin || !self.has_terminal() {
                     stderr.try_append(&menu_text, usize::MAX, &self.execution_budget)?;
                 }
 
-                // Read a line from pipeline_stdin
-                let line = if let Some(ref ps) = self.pipeline_stdin {
-                    if ps.is_empty() {
+                let line = if has_stdin {
+                    let data = self.stdin.view().unwrap_or_default();
+                    if data.is_empty() {
                         // EOF: bash prints newline and exits with code 1
                         stdout.push_byte(b'\n');
                         exit_code = 1;
                         break;
                     }
-                    let data = ps.clone();
-                    if let Some(newline_pos) =
-                        data.as_bytes().iter().position(|&byte| byte == b'\n')
-                    {
-                        let line =
-                            String::from_utf8_lossy(&data.as_bytes()[..newline_pos]).into_owned();
-                        self.pipeline_stdin = Some(data.as_bytes()[newline_pos + 1..].into());
-                        line
-                    } else {
-                        self.pipeline_stdin = Some(crate::StreamData::new());
-                        data.text_lossy().into_owned()
-                    }
+                    let bytes = data.as_bytes();
+                    let end = bytes.iter().position(|&b| b == b'\n');
+                    self.stdin.consume_front(end.map_or(bytes.len(), |i| i + 1));
+                    String::from_utf8_lossy(&bytes[..end.unwrap_or(bytes.len())]).into_owned()
                 } else {
                     match self.select_line_from_terminal(&menu_text).await? {
                         Some(line) => line,
@@ -5905,15 +5939,15 @@ impl Interpreter {
 
                 // Execute body
                 let emit_before = self.output_emit_count;
-                let result = self.execute_command_sequence(&select_cmd.body).await?;
+                let mut result = self.execute_command_sequence(&select_cmd.body).await?;
                 self.maybe_emit_output(&result.stdout, &result.stderr, emit_before)
                     .await?;
                 if self.retain_streamed_output() {
                     self.append_output(
                         &mut stdout,
                         &mut stderr,
-                        &result.stdout,
-                        &result.stderr,
+                        &mut result.stdout,
+                        &mut result.stderr,
                         false,
                     )?;
                 }
@@ -6446,7 +6480,7 @@ impl Interpreter {
                         );
                     }
                     self.arrays_mut()
-                        .insert("BASH_REMATCH".to_string(), rematch);
+                        .insert("BASH_REMATCH".to_string(), rematch.into());
                     true
                 } else {
                     self.arrays_mut().remove("BASH_REMATCH");
@@ -6564,8 +6598,14 @@ impl Interpreter {
             };
 
             if matched {
-                let r = self.execute_command_sequence(&case_item.commands).await?;
-                self.append_output(&mut stdout, &mut stderr, &r.stdout, &r.stderr, false)?;
+                let mut r = self.execute_command_sequence(&case_item.commands).await?;
+                self.append_output(
+                    &mut stdout,
+                    &mut stderr,
+                    &mut r.stdout,
+                    &mut r.stderr,
+                    false,
+                )?;
                 exit_code = r.exit_code;
                 if r.control_flow != ControlFlow::None {
                     return Ok(ExecResult {
@@ -7341,14 +7381,9 @@ impl Interpreter {
 
     fn merge_stderr_into_stdout(&self, result: &mut ExecResult) -> Result<()> {
         if !result.stderr.is_empty() {
-            let err = std::mem::take(&mut result.stderr);
-            if result.stdout.is_empty() && !result.stdout.was_truncated() {
-                result.stdout = err;
-            } else {
-                result
-                    .stdout
-                    .try_append(&err, usize::MAX, &self.execution_budget)?;
-            }
+            result
+                .stdout
+                .try_absorb(&mut result.stderr, usize::MAX, &self.execution_budget)?;
         }
         Ok(())
     }
@@ -8085,7 +8120,8 @@ impl Interpreter {
         for (i, code) in pipe_statuses.iter().enumerate() {
             ps_arr.insert(i, code.to_string());
         }
-        self.arrays_mut().insert("PIPESTATUS".to_string(), ps_arr);
+        self.arrays_mut()
+            .insert("PIPESTATUS".to_string(), ps_arr.into());
 
         // pipefail: return rightmost non-zero exit code from pipeline
         if self.is_pipefail()
@@ -8153,8 +8189,8 @@ impl Interpreter {
         &self,
         stdout: &mut crate::StreamData,
         stderr: &mut crate::StreamData,
-        out: &crate::StreamData,
-        err: &crate::StreamData,
+        out: &mut crate::StreamData,
+        err: &mut crate::StreamData,
         capture: bool,
     ) -> Result<()> {
         let (out_limit, err_limit) = if capture {
@@ -8162,8 +8198,8 @@ impl Interpreter {
         } else {
             (usize::MAX, usize::MAX)
         };
-        stdout.try_append(out, out_limit, &self.execution_budget)?;
-        stderr.try_append(err, err_limit, &self.execution_budget)?;
+        stdout.try_absorb(out, out_limit, &self.execution_budget)?;
+        stderr.try_absorb(err, err_limit, &self.execution_budget)?;
         Ok(())
     }
 
@@ -8215,24 +8251,16 @@ impl Interpreter {
                 crate::limits::ExecutionBudgetLease,
                 crate::limits::ExecutionBudgetLease,
             )>::try_with_capacity(Some(&self.execution_budget), producers.len())?;
-        for (k, command) in producers.iter().enumerate() {
-            let inherited_stdin = if k == 0 {
-                stdin.as_ref().or(self.pipeline_stdin.as_ref())
-            } else {
-                None
-            };
-            let fork_storage = self.pipeline_fork_storage(inherited_stdin)?;
+        for command in producers {
+            let fork_storage = self.pipeline_fork_storage()?;
             let pipe = pipe::Pipe::new_admitted(&self.execution_budget)?;
             let mut child = self.fork_for_job();
-            if k == 0 {
-                // First stage reads what this shell would read.
-                child.pipeline_stdin = stdin.clone().or_else(|| self.pipeline_stdin.clone());
-                if stdin.is_none() {
-                    child.pipe_in = self.pipe_in.clone();
-                }
-            } else {
-                child.pipe_in = input.clone();
-            }
+            child.stdin = match (&input, &stdin) {
+                (Some(_), _) => stdin::ShellStdin::new(None, input.clone()),
+                (None, Some(stdin)) => stdin::ShellStdin::new(Some(stdin.clone()), None),
+                // The first stage shares what this shell reads.
+                (None, None) => self.stdin.clone(),
+            };
             let sink = Arc::clone(&pipe);
             child.output_callback = Some(Box::new(move |out, _err| {
                 sink.write(out.as_bytes());
@@ -8270,9 +8298,10 @@ impl Interpreter {
                     result = Err(e);
                 }
                 jobs.finish_all().await;
-                let (out, err) = jobs.lock().take_finished_output(&child.execution_budget)?;
+                let (mut out, mut err) =
+                    jobs.lock().take_finished_output(&child.execution_budget)?;
                 let mut r = result?;
-                child.append_output(&mut r.stdout, &mut r.stderr, &out, &err, false)?;
+                child.append_output(&mut r.stdout, &mut r.stderr, &mut out, &mut err, false)?;
                 // Output not yet sent at a command boundary goes now.
                 let sent = child.output_stream_stdout_bytes;
                 if r.stdout.len() > sent {
@@ -8301,23 +8330,14 @@ impl Interpreter {
         for _ in 0..stages.len() {
             done.try_push(None)?;
         }
-        // The last stage reads the last pipe through `pipe_in`.
         let last_pipe = input.expect("at least one producer");
-        let saved_stdin = self.pipeline_stdin.take();
-        let stage_pipe = Arc::clone(&last_pipe);
+        let stage_stdin = stdin::ShellStdin::new(None, Some(Arc::clone(&last_pipe)));
         let mut read_end = Some(pipe::ReadEnd(last_pipe));
         let mut last_done: Option<Result<ExecResult>> = None;
         {
             let mut last_fut = Box::pin(async {
-                let prev_pipe_in = self.pipe_in.replace(stage_pipe);
-                let (mut scope, stdin) = match self.enter_pipeline_stage(last, None, !lastpipe) {
-                    Ok(entered) => entered,
-                    Err(e) => {
-                        self.pipe_in = prev_pipe_in;
-                        return Err(e);
-                    }
-                };
-                scope.prev_pipe_in = Some(prev_pipe_in);
+                let (mut scope, stdin) = self.enter_pipeline_stage(last, None, !lastpipe)?;
+                scope.prev_stdin = StdinScope::Own(std::mem::replace(&mut self.stdin, stage_stdin));
                 let guard = PipelineStageGuard::new(self, scope);
                 let result = match last {
                     Command::Simple(simple) => {
@@ -8364,7 +8384,6 @@ impl Interpreter {
             .await;
         }
         drop(read_end);
-        self.pipeline_stdin = saved_stdin;
         drop(stages);
 
         let mut results = Vec::with_capacity(done.len() + 1);
@@ -8396,21 +8415,28 @@ impl Interpreter {
     /// down by command dispatch) is shared; anything else replaces the whole
     /// stdin, buffered part and streaming pipe alike. `None` is no input.
     pub(crate) fn enter_stdin(&mut self, stdin: Option<crate::StreamData>) -> StdinScope {
-        if let (Some(given), Some(current)) = (&stdin, &self.pipeline_stdin)
-            && given.is_view_of(current)
-        {
-            return StdinScope::Shared;
+        match stdin {
+            Some(given) if self.stdin.hands_down(&given) => StdinScope::Shared,
+            stdin => self.enter_own_stdin(stdin),
         }
-        self.enter_own_stdin(stdin)
+    }
+
+    /// As `enter_stdin`, for commands run in this shell: `None` keeps its
+    /// stdin.
+    fn enter_given_stdin(&mut self, stdin: Option<crate::StreamData>) -> StdinScope {
+        match stdin {
+            Some(stdin) => self.enter_stdin(Some(stdin)),
+            None => StdinScope::Shared,
+        }
     }
 
     /// Replace the shell's stdin with `stdin` (an input redirect, a here-doc,
     /// the previous pipeline stage's output) until `leave_stdin`.
     pub(crate) fn enter_own_stdin(&mut self, stdin: Option<crate::StreamData>) -> StdinScope {
-        StdinScope::Own {
-            buffered: std::mem::replace(&mut self.pipeline_stdin, stdin),
-            pipe: self.pipe_in.take(),
-        }
+        StdinScope::Own(std::mem::replace(
+            &mut self.stdin,
+            stdin::ShellStdin::new(stdin, None),
+        ))
     }
 
     /// After a command read the shell's stdin (a shared clone): drop what it
@@ -8420,7 +8446,7 @@ impl Interpreter {
     /// counted prefix (`head -n N`). Any other command leaves stdin as it
     /// was: a command that does not read must not eat the loop's input.
     fn consume_inherited_stdin(&mut self, reader: &str, args: &[String], reported: usize) {
-        let Some(ps) = self.pipeline_stdin.as_mut() else {
+        let Some(ps) = self.stdin.view() else {
             return;
         };
         let used = if reported != usize::MAX {
@@ -8450,7 +8476,8 @@ impl Interpreter {
         } else {
             0
         };
-        ps.consume_front(used);
+        drop(ps);
+        self.stdin.consume_front(used);
         // A limit hit here shows at the next budget check.
         let _ = self.execution_budget.consume_input(used);
     }
@@ -8461,42 +8488,62 @@ impl Interpreter {
     /// `consume_inherited_stdin`. Charging all of it to every command made a
     /// loop body's commands cost O(input) each (#3144).
     fn own_stdin_len(&self, stdin: Option<&crate::StreamData>) -> usize {
-        match (stdin, &self.pipeline_stdin) {
-            (Some(given), Some(shell)) if given.is_view_of(shell) => 0,
-            (Some(given), _) => given.len(),
-            (None, _) => 0,
+        stdin
+            .filter(|given| !self.stdin.hands_down(given))
+            .map_or(0, crate::StreamData::len)
+    }
+
+    /// `/usr/bin/cat` reads stdin as `cat` does.
+    fn command_of_path<'n>(&self, name: &'n str) -> &'n str {
+        match name.rsplit_once('/') {
+            Some(("/bin" | "/usr/bin", base)) if self.builtins.contains_key(base) => base,
+            _ => name,
         }
+    }
+
+    /// Whether `name args` reads no stdin itself but runs commands that may:
+    /// they pull what they need from the shared source (#3200). A shell given
+    /// neither a script nor `-c` does read it: that is its script.
+    fn runs_other_commands(&self, name: &str, args: &[String]) -> bool {
+        if COMMAND_RUNNERS.contains(&name) {
+            return true;
+        }
+        if matches!(name, "bash" | "sh") {
+            return Self::parse_shell_args(name, args)
+                .is_ok_and(|(command, script, ..)| command.is_some() || script.is_some());
+        }
+        // A script run by path or found on PATH.
+        !self.builtins.contains_key(name)
+            && !self.has_host_builtin(name)
+            && !is_dispatch_only_builtin(name)
     }
 
     /// `exec < file`: the rest of this shell reads `stdin`.
     pub(crate) fn replace_shell_stdin(&mut self, stdin: crate::StreamData) {
-        self.pipeline_stdin = Some(stdin);
-        self.pipe_in = None;
+        self.stdin = stdin::ShellStdin::new(Some(stdin), None);
     }
 
     pub(crate) fn leave_stdin(&mut self, scope: StdinScope) {
-        if let StdinScope::Own { buffered, pipe } = scope {
-            self.pipeline_stdin = buffered;
-            self.pipe_in = pipe;
+        if let StdinScope::Own(stdin) = scope {
+            self.stdin = stdin;
         }
     }
 
-    /// Before command `name` takes its stdin from a streaming pipe, pull what
-    /// it needs into `pipeline_stdin`: one line for `read`, the requested
-    /// lines/bytes for `head` (then close the pipe so the writer gets
-    /// SIGPIPE), nothing for commands that never read stdin, and everything
-    /// up to end of input otherwise.
-    async fn fill_stdin_from_pipe(&mut self, name: &str, args: &[String]) {
-        let Some(pipe) = self.pipe_in.clone() else {
-            return;
-        };
-        let want = stdin_demand(name, args);
+    /// Before a command takes its stdin from a streaming pipe, buffer what it
+    /// needs: one line for `read`, the requested lines/bytes for `head` (then
+    /// close the pipe so the writer gets SIGPIPE), nothing for commands that
+    /// never read stdin or only run others, and everything up to end of input
+    /// otherwise.
+    async fn fill_stdin_from_pipe(&self, want: StdinDemand) {
         if want == StdinDemand::Nothing {
             return;
         }
-        let mut buf = self.pipeline_stdin.take().unwrap_or_default().into_bytes();
+        let Some(pipe) = self.stdin.pipe() else {
+            return;
+        };
+        let mut filler = self.stdin.filler();
         let mut eof = false;
-        while !want.satisfied(&buf) {
+        while !want.satisfied(&filler.buf) {
             let chunk = if matches!(want, StdinDemand::All | StdinDemand::Bytes(_)) {
                 pipe.read_some().await
             } else {
@@ -8506,16 +8553,17 @@ impl Interpreter {
                 eof = true;
                 break;
             }
-            buf.extend_from_slice(&chunk);
+            filler.buf.extend_from_slice(&chunk);
         }
-        if eof || matches!(want, StdinDemand::All) {
-            self.pipe_in = None;
-        } else if matches!(want, StdinDemand::Lines(_) | StdinDemand::Bytes(_)) {
+        drop(filler);
+        if matches!(want, StdinDemand::Lines(_) | StdinDemand::Bytes(_)) && !eof {
             // `head` exits after its input: the writer sees a closed pipe.
             pipe.close_read();
-            self.pipe_in = None;
+            eof = true;
         }
-        self.pipeline_stdin = Some(buf.into());
+        if eof || want == StdinDemand::All {
+            self.stdin.lock().pipe = None;
+        }
     }
 
     /// Start a pipeline stage: with `subshell`, snapshot state so changes
@@ -8559,21 +8607,16 @@ impl Interpreter {
         }
         let mut scope = PipelineStageScope {
             saved,
-            prev_stdin: None,
-            prev_pipe_in: None,
+            prev_stdin: StdinScope::Shared,
         };
         if matches!(command, Command::Simple(_)) {
             return Ok((scope, stdin));
         }
         // Compound commands, lists, etc. in pipeline: the previous stage's
         // output is the body's whole stdin (inner `read`, `cat` consume it).
-        scope.prev_stdin = Some(match stdin {
-            Some(stdin) => self.enter_own_stdin(Some(stdin)),
-            None => StdinScope::Own {
-                buffered: self.pipeline_stdin.take(),
-                pipe: self.pipe_in.clone(),
-            },
-        });
+        if let Some(stdin) = stdin {
+            scope.prev_stdin = self.enter_own_stdin(Some(stdin));
+        }
         Ok((scope, None))
     }
 
@@ -8582,16 +8625,13 @@ impl Interpreter {
         scope: PipelineStageScope,
         result: Result<ExecResult>,
     ) -> Result<ExecResult> {
-        if let Some(prev) = scope.prev_stdin {
-            self.leave_stdin(prev);
-        }
-        if let Some(prev) = scope.prev_pipe_in {
-            self.pipe_in = prev;
-        }
-        let Some((snap, call_stack, coproc)) = scope.saved else {
+        let PipelineStageScope { saved, prev_stdin } = scope;
+        let Some((snap, call_stack, coproc)) = saved else {
+            self.leave_stdin(prev_stdin);
             return result;
         };
         self.restore_subshell_state(snap);
+        self.leave_stdin(prev_stdin);
         self.leave_nofork_scope();
         self.call_stack = call_stack;
         self.coproc_buffers = coproc;
@@ -8637,6 +8677,8 @@ impl Interpreter {
     ) -> Result<()> {
         let text = describe_command(cmd);
         let emit_before = self.output_emit_count;
+        // `$!` is the `$BASHPID` the job itself sees.
+        let job_pid;
         let finished = if self.concurrent_jobs {
             // THREAT[TM-DOS-122]: cap live jobs.
             // The cap is session-wide (nested jobs share it) and a job is a
@@ -8664,6 +8706,7 @@ impl Interpreter {
                 self.last_exit_code = 1;
                 return Ok(());
             };
+            job_pid = child.bashpid;
             let cmd = cmd.clone();
             let job_diag = self.diag_prefix();
             let mut fut: jobs::JobFuture = Box::pin(async move {
@@ -8680,8 +8723,9 @@ impl Interpreter {
                 }
                 jobs.finish_all().await;
                 let result = result.and_then(|mut r| {
-                    let (out, err) = jobs.lock().take_finished_output(&child.execution_budget)?;
-                    child.append_output(&mut r.stdout, &mut r.stderr, &out, &err, false)?;
+                    let (mut out, mut err) =
+                        jobs.lock().take_finished_output(&child.execution_budget)?;
+                    child.append_output(&mut r.stdout, &mut r.stderr, &mut out, &mut err, false)?;
                     r.stdout.admit_storage(&child.execution_budget)?;
                     r.stderr.admit_storage(&child.execution_budget)?;
                     Ok(r)
@@ -8700,12 +8744,13 @@ impl Interpreter {
             match std::future::poll_fn(|cx| std::task::Poll::Ready(fut.as_mut().poll(cx))).await {
                 std::task::Poll::Ready(result) => Some(result),
                 std::task::Poll::Pending => {
-                    let (_, pid) = self.jobs.lock().spawn_running(text.clone(), fut);
+                    let (_, pid) = self.jobs.lock().spawn_running(job_pid, text.clone(), fut);
                     self.last_bg_pid = Some(pid.to_string());
                     None
                 }
             }
         } else {
+            job_pid = self.jobs.lock().alloc_pid();
             let saved_nofork = std::mem::take(&mut self.nofork);
             self.enter_background_nofork(cmd);
             let result = self.execute_command(cmd).await;
@@ -8713,18 +8758,18 @@ impl Interpreter {
             Some(result?)
         };
 
-        if let Some(result) = finished {
+        if let Some(mut result) = finished {
             self.maybe_emit_output(&result.stdout, &result.stderr, emit_before)
                 .await?;
             // Emit output immediately (background output goes to terminal in real bash)
             self.append_output(
                 parent_stdout,
                 parent_stderr,
-                &result.stdout,
-                &result.stderr,
+                &mut result.stdout,
+                &mut result.stderr,
                 capture,
             )?;
-            let (_, pid) = self.jobs.lock().spawn_finished(text, result);
+            let (_, pid) = self.jobs.lock().spawn_finished(job_pid, text, result);
             self.last_bg_pid = Some(pid.to_string());
         }
 
@@ -8977,11 +9022,11 @@ impl Interpreter {
             self.xtrace_depth += 1;
             self.enter_nofork_scope(&commands, true, 0);
             let mut run = Ok(());
+            // One input for the whole list: `>(read a; cat)` reads on.
+            let stdin_scope = self.enter_own_stdin(stdin_data);
             for cmd in &commands {
-                let stdin_scope = self.enter_own_stdin(stdin_data.clone());
                 let cmd_result = self.execute_command(cmd).await;
-                self.leave_stdin(stdin_scope);
-                let cmd_result = match cmd_result {
+                let mut cmd_result = match cmd_result {
                     Ok(r) => r,
                     Err(e) => {
                         run = Err(e);
@@ -8992,8 +9037,8 @@ impl Interpreter {
                     && let Err(error) = self.append_output(
                         &mut r.stdout,
                         &mut r.stderr,
-                        &cmd_result.stdout,
-                        &cmd_result.stderr,
+                        &mut cmd_result.stdout,
+                        &mut cmd_result.stderr,
                         false,
                     )
                 {
@@ -9013,18 +9058,19 @@ impl Interpreter {
                     ..Default::default()
                 });
                 run = self.run_subshell_exit_trap(&mut ended, None, &[]).await;
-                if let (Ok(r), Ok(ended)) = (result.as_mut(), ended.as_ref())
+                if let (Ok(r), Ok(ended)) = (result.as_mut(), ended.as_mut())
                     && run.is_ok()
                 {
                     run = self.append_output(
                         &mut r.stdout,
                         &mut r.stderr,
-                        &ended.stdout,
-                        &ended.stderr,
+                        &mut ended.stdout,
+                        &mut ended.stderr,
                         false,
                     );
                 }
             }
+            self.leave_stdin(stdin_scope);
             self.restore_subshell_state(*snapshot);
             self.leave_nofork_scope();
             self.last_exit_code = last_exit_code;
@@ -9623,6 +9669,7 @@ impl Interpreter {
         stdin: Option<crate::StreamData>,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<ExecResult>> + Send + 'a>> {
         Box::pin(async move {
+            self.check_refused()?;
             // Split targets and per-command here-doc fds: rare, so the work
             // sits in its own boxed future, off this hot frame (TM-DOS-089).
             if redirection::needs_redirect_prep(name, &command.redirects) {
@@ -9706,6 +9753,7 @@ impl Interpreter {
             } else {
                 (args[skip - 1].as_str(), &args[skip..])
             };
+            let reader = self.command_of_path(reader);
             // A command that reads the streaming pipe itself shares it with
             // the shell instead of taking it: what it does not read stays for
             // the next reader (#3141). Not when it has an input of its own:
@@ -9716,7 +9764,7 @@ impl Interpreter {
                 && !self.scoped.functions.contains_key(name)
                 && (self.is_streaming_host_command(reader) || Self::streams_stdin(reader))
             {
-                self.pipe_in.clone()
+                self.stdin.pipe()
             } else {
                 None
             };
@@ -9817,39 +9865,43 @@ impl Interpreter {
                 None => stdin,
             };
 
-            if stdin.is_none() && self.pipe_in.is_some() && !reads_pipe_itself {
-                Box::pin(self.fill_stdin_from_pipe(reader, reader_args)).await;
+            // A command that only runs others leaves the input to them.
+            let runs_commands = runs_shell_code || self.runs_other_commands(reader, reader_args);
+            let demand = if runs_commands {
+                StdinDemand::Nothing
+            } else {
+                stdin_demand(reader, reader_args)
+            };
+            if stdin.is_none() && !reads_pipe_itself && self.stdin.pipe().is_some() {
+                Box::pin(self.fill_stdin_from_pipe(demand)).await;
             }
 
             // Without an input of its own the command reads the shell's
             // stdin. `read` takes one record; other commands see all that is
             // left (a clone that shares the buffer) and below give up what
             // they read.
-            let inherited = stdin.is_none() && self.pipeline_stdin.is_some();
+            let inherited = stdin.is_none() && self.stdin.is_buffered();
             let stdin = if stdin.is_some() {
                 stdin
-            } else if let Some(ps) = self.pipeline_stdin.as_mut() {
+            } else if reader == "read" {
+                // Consume one record (line, `-d` delimiter, `-n` count,
+                // `\<newline>` continuation) in O(record), not O(rest).
                 // An empty pipe is still stdin at EOF: `printf '' | { wc -l; }`
                 // prints 0, not nothing.
-                if reader == "read" {
-                    // Consume one record (line, `-d` delimiter, `-n` count,
-                    // `\<newline>` continuation) in O(record), not O(rest).
+                self.stdin.lock().buffered.as_mut().map(|ps| {
                     let used = builtins::read_consumed_len(ps.as_bytes(), reader_args);
                     let record = ps.prefix(used);
                     ps.consume_front(used);
-                    Some(record)
-                } else {
-                    Some(ps.clone())
-                }
+                    record
+                })
+            } else if runs_commands {
+                self.stdin.inherited()
             } else {
-                None
+                self.stdin.view()
             };
             // Commands that never read stdin (`echo`, `test`) cannot use it up.
-            let consumer = (inherited
-                && !runs_shell_code
-                && reader != "read"
-                && stdin_demand(reader, reader_args) != StdinDemand::Nothing)
-                .then(|| {
+            let consumer =
+                (inherited && reader != "read" && demand != StdinDemand::Nothing).then(|| {
                     let slot = Arc::new(std::sync::atomic::AtomicUsize::new(usize::MAX));
                     self.builtin_stdin_consumed = Some(Arc::clone(&slot));
                     (slot, reader.to_string(), reader_args.to_vec())
@@ -10730,7 +10782,15 @@ impl Interpreter {
         }
 
         match name {
-            "exec" => Some(Box::pin(self.execute_exec_builtin(args, redirects)).await),
+            "exec" => {
+                // `exec cmd` reads what it is given; a bare `exec < file`
+                // sets this shell's own stdin, which must outlive the command.
+                let runs_command = args.iter().any(|arg| !arg.starts_with('-'));
+                let stdin_scope = self.enter_given_stdin(stdin.filter(|_| runs_command));
+                let result = Box::pin(self.execute_exec_builtin(args, redirects)).await;
+                self.leave_stdin(stdin_scope);
+                Some(result)
+            }
             "local" => Some(
                 self.execute_declaration_builtin(name, declare::DeclKind::Local, args, redirects)
                     .await,
@@ -10749,7 +10809,12 @@ impl Interpreter {
                 .await,
             ),
             "bash" | "sh" => Some(self.execute_shell(name, args, stdin, redirects).await),
-            "source" | "." => Some(Box::pin(self.execute_source(name, args, redirects)).await),
+            "source" | "." => {
+                let stdin_scope = self.enter_given_stdin(stdin);
+                let result = Box::pin(self.execute_source(name, args, redirects)).await;
+                self.leave_stdin(stdin_scope);
+                Some(result)
+            }
             "eval" => Some(Box::pin(self.execute_eval(args, stdin, redirects)).await),
             "command" => Some(Box::pin(self.execute_command_builtin(args, stdin, redirects)).await),
             "builtin" => Some(self.execute_builtin_builtin(args, stdin, redirects).await),
@@ -11665,10 +11730,7 @@ impl Interpreter {
 
         // `eval` runs in this shell: it shares this shell's stdin unless
         // given one of its own (`eval read x < f`, `echo y | eval read x`).
-        let stdin_scope = match stdin {
-            Some(stdin) => self.enter_stdin(Some(stdin)),
-            None => StdinScope::Shared,
-        };
+        let stdin_scope = self.enter_given_stdin(stdin);
 
         // eval runs in the current shell: use execute_script_body (like source),
         // NOT execute(), so it does not fire the EXIT trap. execute() runs the
@@ -12072,8 +12134,7 @@ impl Interpreter {
                         .scoped
                         .arrays
                         .get(&resolved_name)
-                        .and_then(|a| a.keys().max().map(|m| *m as i128 + 1))
-                        .unwrap_or(0);
+                        .map_or(0, |a| a.next_index() as i128);
                     if raw < 0 && top + i128::from(raw) < 0 {
                         // bash: `unset 'a[-9]'` past the start fails.
                         stderr
@@ -12312,30 +12373,31 @@ impl Interpreter {
         let optstring = &args[0];
         let varname = &args[1];
 
-        // Get the arguments to parse (remaining args, or positional params)
-        let parse_args: Vec<String> = if args.len() > 2 {
-            args[2..].to_vec()
-        } else {
-            // Use positional parameters $1, $2, ...
-            self.call_stack
-                .last()
-                .map(|frame| frame.positional.clone())
-                .unwrap_or_default()
-        };
-
         // Get current OPTIND (1-based index into args)
         // OPTIND and OPTARG follow dynamic scope (`local OPTIND` in a
         // function); an empty or unset OPTIND starts over at 1.
         let optind: usize = self.expand_variable("OPTIND").parse().unwrap_or(1);
 
+        // The arguments to parse (the remaining args, or `$1`, `$2`, ...).
+        // One call looks at two of them, so copy those, not the whole list.
+        let (arg_count, current_arg, next_arg) = {
+            let list: &[String] = if args.len() > 2 {
+                &args[2..]
+            } else {
+                self.call_stack.last().map_or(&[], |f| &f.positional[..])
+            };
+            let at = |i: usize| list.get(i).cloned();
+            (list.len(), optind.checked_sub(1).and_then(at), at(optind))
+        };
+
         // Check if we're past the end (bash leaves OPTIND just past the
         // last argument, and OPTARG unset).
-        if optind < 1 || optind > parse_args.len() {
+        let Some(current_arg) = current_arg else {
             self.unset_optarg();
             self.set_getopts_name(varname, "?".to_string());
             self.set_variable(
                 "OPTIND".to_string(),
-                optind.clamp(1, parse_args.len() + 1).to_string(),
+                optind.clamp(1, arg_count + 1).to_string(),
             );
             return Ok(ExecResult {
                 stdout: crate::StreamData::new(),
@@ -12344,9 +12406,7 @@ impl Interpreter {
                 control_flow: crate::interpreter::ControlFlow::None,
                 ..Default::default()
             });
-        }
-
-        let current_arg = &parse_args[optind - 1];
+        };
 
         // Check if this is an option (starts with -)
         if !current_arg.starts_with('-') || current_arg == "-" || current_arg == "--" {
@@ -12407,9 +12467,9 @@ impl Interpreter {
                     self.set_variable("OPTARG".to_string(), arg_val);
                     self.set_variable("OPTIND".to_string(), (optind + 1).to_string());
                     self.getopts_char_idx = 0;
-                } else if optind < parse_args.len() {
+                } else if let Some(value) = next_arg {
                     // Next arg is the argument
-                    self.set_variable("OPTARG".to_string(), parse_args[optind].clone());
+                    self.set_variable("OPTARG".to_string(), value);
                     self.set_variable("OPTIND".to_string(), (optind + 2).to_string());
                     self.getopts_char_idx = 0;
                 } else {
@@ -12749,11 +12809,14 @@ impl Interpreter {
                     let baseline_call_stack_len = self.call_stack.len();
                     let baseline_bash_source_len = self.bash_source_stack.len();
                     let baseline_function_depth = self.counters.function_depth;
+                    // The command may be cancelled inside scopes of its own.
+                    let outer_stdin = self.stdin.clone();
                     let stdin_scope = self.enter_stdin(command.stdin.clone());
                     let timer = self.timer.clone();
                     let exec_future = self.execute_command(&inner_cmd);
                     let outcome = timer.timeout(duration, exec_future).await;
                     self.leave_stdin(stdin_scope);
+                    self.stdin = outer_stdin.clone();
                     match outcome {
                         Ok(Ok(result)) => result,
                         Ok(Err(e)) => return Err(e),
@@ -12762,7 +12825,7 @@ impl Interpreter {
                                 baseline_call_stack_len,
                                 baseline_bash_source_len,
                                 baseline_function_depth,
-                                self.pipeline_stdin.clone(),
+                                outer_stdin,
                             );
                             // Timeout expired.
                             // --preserve-status: in real bash, returns the signal+128 status
@@ -12847,12 +12910,12 @@ impl Interpreter {
                     let stdin_scope = self.enter_stdin(cmd.stdin);
                     let result = self.execute_command(&inner_cmd).await;
                     self.leave_stdin(stdin_scope);
-                    let result = result?;
+                    let mut result = result?;
                     self.append_output(
                         &mut combined_stdout,
                         &mut combined_stderr,
-                        &result.stdout,
-                        &result.stderr,
+                        &mut result.stdout,
+                        &mut result.stderr,
                         false,
                     )?;
                     last_exit_code = result.exit_code;
@@ -12880,12 +12943,12 @@ impl Interpreter {
                     let stdin_scope = self.enter_stdin(cmd.stdin);
                     let result = self.execute_command(&inner_cmd).await;
                     self.leave_stdin(stdin_scope);
-                    let result = result?;
+                    let mut result = result?;
                     self.append_output(
                         &mut combined_stdout,
                         &mut combined_stderr,
-                        &result.stdout,
-                        &result.stderr,
+                        &mut result.stdout,
+                        &mut result.stderr,
                         false,
                     )?;
                     last_exit_code = result.exit_code;
@@ -13001,7 +13064,7 @@ impl Interpreter {
         baseline_call_stack_len: usize,
         baseline_bash_source_len: usize,
         baseline_function_depth: usize,
-        baseline_pipeline_stdin: Option<crate::StreamData>,
+        baseline_stdin: stdin::ShellStdin,
     ) {
         let leaked_call_frames = self
             .call_stack
@@ -13026,7 +13089,7 @@ impl Interpreter {
 
         // Some cancellable paths push call frames or BASH_SOURCE without pushing function depth.
         self.counters.function_depth = baseline_function_depth;
-        self.pipeline_stdin = baseline_pipeline_stdin;
+        self.stdin = baseline_stdin;
 
         self.update_bash_source();
     }
@@ -13208,7 +13271,8 @@ impl Interpreter {
         }
 
         if is_input {
-            let mut stdout = crate::limits::BudgetedBytes::new(Some(&self.execution_budget))?;
+            let mut stdout = crate::StreamData::new();
+            let budget = self.execution_budget.clone();
             // The substituted list runs in a subshell: nothing it changes
             // (variables, cwd, options, `$?`) reaches the parent.
             let snapshot = Box::new(self.snapshot_subshell_state());
@@ -13223,11 +13287,11 @@ impl Interpreter {
             let mut failed = None;
             for cmd in commands {
                 match self.execute_command(cmd).await {
-                    Ok(cmd_result) => {
+                    Ok(mut cmd_result) => {
                         // Process substitution is byte transport, unlike $(...).
                         // Admit capture growth without applying shell-word decoding.
                         if let Err(error) =
-                            stdout.try_extend_from_slice(cmd_result.stdout.as_bytes())
+                            stdout.try_absorb(&mut cmd_result.stdout, usize::MAX, &budget)
                         {
                             failed = Some(error.into());
                             break;
@@ -13252,8 +13316,8 @@ impl Interpreter {
                 });
                 if let Err(e) = self.run_subshell_exit_trap(&mut ended, None, &[]).await {
                     failed = Some(e);
-                } else if let Ok(ended) = ended
-                    && let Err(error) = stdout.try_extend_from_slice(ended.stdout.as_bytes())
+                } else if let Ok(mut ended) = ended
+                    && let Err(error) = stdout.try_absorb(&mut ended.stdout, usize::MAX, &budget)
                 {
                     failed = Some(error.into());
                 }
@@ -13269,12 +13333,9 @@ impl Interpreter {
             // end, so a substitution nested inside sees the number free.
             // One leased stream (valid UTF-8 stored once) that input
             // redirects share instead of copying (#3164).
-            let (stream, storage) =
-                crate::StreamData::from_budgeted_bytes(stdout, &self.execution_budget)?;
-            let stream = stream.with_storage(storage);
             let fd = self.allocate_proc_sub_fd()?;
             self.proc_subs
-                .open(fd, crate::fs::ProcSubData::Input(Arc::new(stream)));
+                .open(fd, crate::fs::ProcSubData::Input(Arc::new(stdout)));
             Ok(format!("/dev/fd/{fd}"))
         } else {
             let fd = self.allocate_proc_sub_fd()?;
@@ -13324,6 +13385,7 @@ impl Interpreter {
             env: self.env.clone(),
             flags: self.flags,
             cwd: self.cwd.clone(),
+            stdin: self.stdin.clone(),
             memory_budget: self.memory_budget.clone(),
             exec_fd_table: self.exec_fd_table.clone(),
             exec_input_fds: self.exec_input_fds.clone(),
@@ -13443,6 +13505,7 @@ impl Interpreter {
         self.env = snap.env;
         self.flags = snap.flags;
         self.cwd = snap.cwd;
+        self.stdin = snap.stdin;
         self.memory_budget = snap.memory_budget;
         self.exec_fd_table = snap.exec_fd_table;
         self.exec_input_fds = snap.exec_input_fds;
@@ -13681,15 +13744,15 @@ impl Interpreter {
             // early, so an error cannot leave the scope current.
             self.enter_nofork_scope(commands, false, 0);
             for cmd in commands {
-                let cmd_result = match self.execute_command(cmd).await {
+                let mut cmd_result = match self.execute_command(cmd).await {
                     Ok(r) => r,
                     Err(e) => {
                         run = Err(e);
                         break;
                     }
                 };
-                if let Err(e) = stdout.try_push_str(&cmd_result.stdout.command_substitution_text())
-                {
+                let text = std::mem::take(&mut cmd_result.stdout).into_command_substitution_text();
+                if let Err(e) = stdout.try_push_owned(text) {
                     run = Err(e.into());
                     break;
                 }
@@ -13981,14 +14044,7 @@ impl Interpreter {
                     .insert(func_def.name.clone(), func_def.clone());
                 Arc::make_mut(&mut self.scoped.function_files).insert(func_def.name.clone(), file);
             }
-            // Preserve the established silent skip at the function-count cap.
-            Err(_)
-                if is_new
-                    && self.memory_budget.function_count
-                        >= self.memory_limits.max_function_count => {}
-            Err(error) => {
-                self.memory_limit_error.get_or_insert(error);
-            }
+            Err(error) => self.refuse(error),
         }
         ExecResult::ok(String::new())
     }
@@ -14224,8 +14280,7 @@ impl Interpreter {
             .scoped
             .arrays
             .get(arr_name)
-            .and_then(|a| a.keys().max().map(|m| m.saturating_add(1) as i128))
-            .unwrap_or(0);
+            .map_or(0, |a| a.next_index() as i128);
         let idx = len + raw_idx as i128;
         if idx < 0 {
             return Err(self.diag(format!("{arr_name}[{key}]: bad array subscript\n")));
@@ -14251,8 +14306,7 @@ impl Interpreter {
             .scoped
             .arrays
             .get(arr_name)
-            .and_then(|a| a.keys().max().map(|m| m.saturating_add(1) as i128))
-            .unwrap_or(0);
+            .map_or(0, |a| a.next_index() as i128);
         let idx = len + raw_idx as i128;
         if idx < 0 {
             self.warn_bad_subscript(arr_name);
@@ -14283,8 +14337,7 @@ impl Interpreter {
                 .scoped
                 .arrays
                 .get(arr_name)
-                .and_then(|a| a.keys().max().map(|m| m.saturating_add(1) as i128))
-                .unwrap_or(0);
+                .map_or(0, |a| a.next_index() as i128);
             (len + raw_idx as i128).max(0) as usize
         } else {
             raw_idx as usize
@@ -14379,7 +14432,7 @@ impl Interpreter {
                 old_value_len,
                 &self.memory_limits,
             ) {
-                self.memory_limit_error.get_or_insert(error);
+                self.refuse(error);
                 return false;
             }
             self.memory_budget.record_variable_insert(
@@ -14577,12 +14630,10 @@ impl Interpreter {
     fn insert_env_checked(&mut self, key: String, value: String) {
         let is_new = !self.env.contains_key(&key);
         if is_new && self.env.len() >= self.memory_limits.max_variable_count {
-            self.memory_limit_error.get_or_insert_with(|| {
-                crate::limits::LimitExceeded::Memory(format!(
-                    "environment variable count limit ({}) exceeded",
-                    self.memory_limits.max_variable_count
-                ))
-            });
+            self.refuse(crate::limits::LimitExceeded::Memory(format!(
+                "environment variable count limit ({}) exceeded",
+                self.memory_limits.max_variable_count
+            )));
             return;
         }
 
@@ -14594,12 +14645,10 @@ impl Interpreter {
             .saturating_add(value.len()))
         .saturating_sub(old_key_len + old_value_len);
         if new_env_bytes > self.memory_limits.max_total_variable_bytes {
-            self.memory_limit_error.get_or_insert_with(|| {
-                crate::limits::LimitExceeded::Memory(format!(
-                    "environment variable byte limit ({}) exceeded",
-                    self.memory_limits.max_total_variable_bytes
-                ))
-            });
+            self.refuse(crate::limits::LimitExceeded::Memory(format!(
+                "environment variable byte limit ({}) exceeded",
+                self.memory_limits.max_total_variable_bytes
+            )));
             return;
         }
 
@@ -14656,7 +14705,7 @@ impl Interpreter {
         false
     }
 
-    fn restore_array_binding(&mut self, name: &str, previous: Option<HashMap<usize, String>>) {
+    fn restore_array_binding(&mut self, name: &str, previous: Option<arrays::IndexedArray>) {
         let (old_entries, old_bytes) = self
             .scoped
             .arrays
@@ -14673,11 +14722,7 @@ impl Interpreter {
         }
     }
 
-    fn restore_assoc_array_binding(
-        &mut self,
-        name: &str,
-        previous: Option<HashMap<String, String>>,
-    ) {
+    fn restore_assoc_array_binding(&mut self, name: &str, previous: Option<arrays::AssocArray>) {
         let (old_entries, old_bytes) = self
             .scoped
             .assoc_arrays
@@ -14706,14 +14751,14 @@ impl Interpreter {
 
     /// Bytes charged for an indexed array's contents. Indexed keys are machine
     /// integers already covered by the entry count, so only values are charged.
-    fn indexed_array_bytes(arr: &HashMap<usize, String>) -> usize {
-        arr.values().map(String::len).sum()
+    fn indexed_array_bytes(arr: &arrays::IndexedArray) -> usize {
+        arr.bytes()
     }
 
     /// Bytes charged for an associative array's contents: keys are
     /// attacker-controlled strings, so they count too.
-    fn assoc_array_bytes(arr: &HashMap<String, String>) -> usize {
-        arr.iter().map(|(k, v)| k.len() + v.len()).sum()
+    fn assoc_array_bytes(arr: &arrays::AssocArray) -> usize {
+        arr.bytes()
     }
 
     /// Charge an array write against the entry count and the shared
@@ -14732,14 +14777,14 @@ impl Interpreter {
             .memory_budget
             .check_array_entries(new_entries, &self.memory_limits)
         {
-            self.memory_limit_error.get_or_insert(error);
+            self.refuse(error);
             return false;
         }
         if let Err(error) =
             self.memory_budget
                 .check_array_bytes(added_bytes, removed_bytes, &self.memory_limits)
         {
-            self.memory_limit_error.get_or_insert(error);
+            self.refuse(error);
             return false;
         }
         self.memory_budget.record_array_insert(new_entries);
@@ -14750,7 +14795,8 @@ impl Interpreter {
 
     /// Insert an array with memory budget checking.
     /// Returns true if the insert succeeded.
-    fn insert_array_checked(&mut self, name: String, arr: HashMap<usize, String>) -> bool {
+    fn insert_array_checked(&mut self, name: String, arr: impl Into<arrays::IndexedArray>) -> bool {
+        let arr = arr.into();
         // An array is never exported (bash): `export P; P=(a)` drops `P`
         // from the environment while keeping the export attribute.
         if self.env.contains_key(&name) {
@@ -14768,14 +14814,14 @@ impl Interpreter {
             .memory_budget
             .check_array_entries(net, &self.memory_limits)
         {
-            self.memory_limit_error.get_or_insert(error);
+            self.refuse(error);
             return false;
         }
         if let Err(error) =
             self.memory_budget
                 .check_array_bytes(new_bytes, old_bytes, &self.memory_limits)
         {
-            self.memory_limit_error.get_or_insert(error);
+            self.refuse(error);
             return false;
         }
         self.memory_budget.array_entries =
@@ -14788,7 +14834,12 @@ impl Interpreter {
     /// Insert an associative array with memory budget checking.
     /// Returns true if the insert succeeded.
     #[allow(dead_code)]
-    fn insert_assoc_array_checked(&mut self, name: String, arr: HashMap<String, String>) -> bool {
+    fn insert_assoc_array_checked(
+        &mut self,
+        name: String,
+        arr: impl Into<arrays::AssocArray>,
+    ) -> bool {
+        let arr = arr.into();
         let new_entries = arr.len();
         let (old_entries, old_bytes) = self
             .scoped
@@ -14801,14 +14852,14 @@ impl Interpreter {
             .memory_budget
             .check_array_entries(net, &self.memory_limits)
         {
-            self.memory_limit_error.get_or_insert(error);
+            self.refuse(error);
             return false;
         }
         if let Err(error) =
             self.memory_budget
                 .check_array_bytes(new_bytes, old_bytes, &self.memory_limits)
         {
-            self.memory_limit_error.get_or_insert(error);
+            self.refuse(error);
             return false;
         }
         self.memory_budget.array_entries =
@@ -15336,7 +15387,7 @@ impl Interpreter {
         // (a nested function/source call tripping depth or fuel) is not a
         // handler logic failure: record it so the `exec` boundary still
         // fails instead of silently stopping the recursion.
-        let trap_result = match result {
+        let mut trap_result = match result {
             Ok(trap_result) => trap_result,
             Err(crate::error::Error::ResourceLimit(limit)) => {
                 self.note_trap_depth_error(limit);
@@ -15350,8 +15401,8 @@ impl Interpreter {
         if let Err(crate::error::Error::ResourceLimit(limit)) = self.append_output(
             stdout,
             stderr,
-            &trap_result.stdout,
-            &trap_result.stderr,
+            &mut trap_result.stdout,
+            &mut trap_result.stderr,
             false,
         ) {
             self.note_trap_depth_error(limit);
@@ -15838,7 +15889,7 @@ mod tests {
         // ordinary request reconciliation remains safe to repeat afterwards.
         assert_eq!(budget.live_bytes_for_test(), 0);
         bash.interpreter.clear_cancelled_execution_state();
-        assert!(bash.interpreter.pipe_in.is_none());
+        assert!(bash.interpreter.stdin.pipe().is_none());
         assert_eq!(budget.live_bytes_for_test(), 0);
     }
 
@@ -15935,15 +15986,23 @@ mod tests {
 
     #[test]
     fn replace_pattern_extglob_budget() {
-        // THREAT[TM-DOS-127]: the extglob fallback stops after its budget and
-        // leaves the value unchanged instead of scanning quadratically.
+        // THREAT[TM-DOS-127]: a long value is matched in linear time (#3201);
+        // what no automaton can do (`!(...)`) stops after its budget, says so,
+        // and leaves the value alone.
         let fs: Arc<dyn FileSystem> = Arc::new(InMemoryFs::new());
         let mut interp = Interpreter::new(Arc::clone(&fs));
         Arc::make_mut(&mut interp.scoped.variables)
             .insert("SHOPT_extglob".to_string(), "1".to_string());
         assert_eq!(interp.replace_pattern("xaab", "+(a)", "-", false), "x-b");
-        let value = format!("{}a", "b".repeat(10_000));
-        assert_eq!(interp.replace_pattern(&value, "+(a)", "-", true), value);
+        let blanks = "b".repeat(10_000);
+        let value = format!("{blanks}a");
+        assert_eq!(
+            interp.replace_pattern(&value, "+(a)", "-", true),
+            format!("{blanks}-")
+        );
+        assert!(interp.check_refused().is_ok());
+        assert_eq!(interp.replace_pattern(&value, "!(b*|a)z", "-", true), value);
+        assert!(interp.check_refused().is_err());
     }
 
     #[test]
@@ -16101,7 +16160,7 @@ mod tests {
             baseline_call_stack_len,
             baseline_bash_source_len,
             baseline_function_depth,
-            None,
+            super::stdin::ShellStdin::default(),
         );
 
         assert_eq!(interp.call_stack.len(), baseline_call_stack_len);

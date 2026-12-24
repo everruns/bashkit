@@ -139,6 +139,7 @@ pub mod join_resource_tests;
 pub mod jq_fuzz_scaffold_tests;
 pub mod jq_value_depth_tests;
 pub mod lazy_fs_tests;
+pub mod limit_sweep_tests;
 pub mod limitations_doc_tests;
 pub mod limitations_evidence_tests;
 pub mod live_mount_tests;

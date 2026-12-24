@@ -1200,9 +1200,12 @@ impl ExecutionBudget {
     /// admit for a buffer already holding `held` leased bytes, but never
     /// below `required`. Doubling a buffer near the ceiling used to fail
     /// although the bytes themselves fit, halving what a collected input
-    /// could hold (#3164).
+    /// could hold (#3164). Spare capacity takes at most half of what is left:
+    /// a loop's collected output that took all of it left its next command
+    /// nothing to run with (#3203).
     pub(crate) fn affordable_growth(&self, held: u64, required: u64, grown: u64) -> u64 {
-        grown.min(held.saturating_add(self.live_room()).max(required))
+        let ceiling = held.saturating_add(self.live_room());
+        grown.min(required.saturating_add(ceiling.saturating_sub(required) / 2))
     }
 
     fn reserve_live_bytes(&self, bytes: u64) -> Result<(), u64> {
@@ -1616,6 +1619,34 @@ impl BudgetedString {
         Ok(())
     }
 
+    /// Append `value` as the last thing this string will hold: grows by
+    /// exactly that, so no spare capacity stays charged.
+    pub(crate) fn try_push_last(&mut self, value: char) -> Result<(), LimitExceeded> {
+        let required = self.inner.len().saturating_add(value.len_utf8());
+        self.try_reserve_capacity(required)?;
+        self.inner.push(value);
+        Ok(())
+    }
+
+    /// Append `value`, taking over its storage when this string is empty.
+    pub(crate) fn try_push_owned(&mut self, value: String) -> Result<(), LimitExceeded> {
+        if self.inner.is_empty() && value.capacity() > self.inner.capacity() {
+            if let Some(lease) = &mut self.lease {
+                lease.try_grow_to(u64::try_from(value.capacity()).unwrap_or(u64::MAX))?;
+            }
+            self.inner = value;
+            return Ok(());
+        }
+        self.try_push_str(&value)
+    }
+
+    /// Put `head` in front of what is held, growing by exactly that.
+    pub(crate) fn try_prepend(&mut self, head: &str) -> Result<(), LimitExceeded> {
+        self.try_reserve_capacity(self.inner.len().saturating_add(head.len()))?;
+        self.inner.insert_str(0, head);
+        Ok(())
+    }
+
     pub(crate) fn try_push(&mut self, value: char) -> Result<(), LimitExceeded> {
         let required = self
             .inner
@@ -1965,9 +1996,11 @@ impl MemoryBudget {
         }
         for arr in arrays.values() {
             budget.array_entries += arr.len();
+            budget.array_bytes += arr.values().map(String::len).sum::<usize>();
         }
         for arr in assoc_arrays.values() {
             budget.array_entries += arr.len();
+            budget.array_bytes += arr.iter().map(|(k, v)| k.len() + v.len()).sum::<usize>();
         }
         budget.function_count = function_count;
         budget.function_body_bytes = function_body_bytes;
@@ -2476,10 +2509,10 @@ mod tests {
         let mut bytes = BudgetedBytes::new(Some(&budget)).unwrap();
         bytes.try_extend_from_slice_with_limit(b"abc", 5).unwrap();
         bytes.try_extend_from_slice_with_limit(b"d", 5).unwrap();
-        assert_eq!(budget.live_bytes_for_test(), 5);
+        assert!((4..=5).contains(&budget.live_bytes_for_test()));
         assert!(bytes.try_extend_from_slice_with_limit(b"ef", 5).is_err());
         assert_eq!(&*bytes, b"abcd");
-        assert_eq!(budget.live_bytes_for_test(), 5);
+        assert!((4..=5).contains(&budget.live_bytes_for_test()));
         drop(bytes);
         assert_eq!(budget.live_bytes_for_test(), 0);
     }

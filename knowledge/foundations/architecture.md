@@ -102,26 +102,47 @@ stdin is handed to every command of a loop body and advanced one record per
 file` quadratic (#3144). A mutation of a shared or advanced buffer copies the
 live part first.
 
+### Array storage
+
+Arrays are copy-on-write (`interpreter/arrays.rs`): a snapshot for a subshell,
+a call frame or a `local` binding is a reference, and indexed arrays are
+ordered, so the next free index and `${a[-1]}` are lookups. Compound assignment
+writes into the live array element by element. `a+=(x)` used to rebuild the
+whole array, which made the ordinary collect-in-a-loop script quadratic (#3202).
+
+### Limits are loud
+
+A limit never shortens data and carries on (#3201). Code that cannot return an
+error where it meets a limit (word expansion, element writes, pattern matching)
+records it with `refuse`, and the interpreter fails the execution before the
+next command runs. `limit_sweep_tests.rs` runs every construct under every limit
+and accepts two outcomes only: the unlimited result, or an error.
+
 ### Shell stdin ownership
 
-The shell's stdin is one source in two parts: `pipeline_stdin` (bytes already
-buffered) followed by `pipe_in` (the rest of a streaming pipe from a concurrent
-stage). Decisions (#3141-#3145):
+The shell's stdin is one source (`interpreter/stdin.rs`, `ShellStdin`): bytes
+already buffered, then the rest of a streaming pipe from a concurrent stage.
+Whoever holds the handle shares that source, as processes share an open file.
+Decisions (#3141-#3145, #3200):
 
 - A body with an input of its own (a compound's `< file`, here-doc or
-  here-string, `exec <`, the previous stage of its pipeline, `>(cmd)`, a
-  builtin plan's sub-command input) replaces both parts and restores both
-  afterwards (`enter_own_stdin`/`leave_stdin`), so it never reads on into the
-  enclosing pipe once its own input ends.
-- A body that inherits stdin (function, `eval`, `bash -c`, a script by path,
-  `timeout`/`env`/`xargs` sub-commands) shares it (`enter_stdin` recognizes the
-  dispatch clone with `StreamData::is_view_of`): what it reads is consumed for
-  the caller too, as with a shared fd 0.
+  here-string, `exec <`, a later stage of a pipeline, `>(cmd)`, a builtin
+  plan's sub-command input) gets a source of its own for as long as it runs
+  (`enter_given_stdin`), so it never reads on into the enclosing pipe once its
+  own input ends.
+- Every other body shares the caller's source: a function, `eval`, `source`,
+  `bash -c`, a script by path, `timeout`/`env`/`xargs` sub-commands, a subshell,
+  a substitution, and the *first stage of a pipeline*. What any of them reads is
+  gone for the next reader. A forked shell gets the same handle, not a copy of
+  the bytes: a copy cannot tell the parent what was read (#3200).
+- A command dispatched with inherited stdin receives a view marked with the
+  source it came from (`StreamData::origin`), so nested dispatch recognizes it
+  as inherited rather than as an input of its own.
 - A command that reads the streaming pipe itself (a host command, `cat`,
-  `grep`, `tr`) gets a clone of `pipe_in`, never takes it, and only when it
+  `grep`, `tr`) gets a clone of the pipe, never takes it, and only when it
   has no input of its own; what it does not read stays for the next reader.
-- After a simple command read inherited stdin, `consume_inherited_stdin` drops
-  what it read: the count a host command reports through `CommandInput`, all
+- After a simple command read inherited stdin, what it read is dropped from the
+  source: the count a host command reports through `CommandInput`, all
   of it for builtins known to read all of stdin with no file operand (`cat`,
   `wc`, `sort`, `tr`, `tee`, `grep` without file, ...), `N` lines/bytes for
   `head`, and nothing for any other command (a command that does not read must
@@ -138,6 +159,10 @@ nested `eval`/`bash -c`/`source`/script bodies); the live-intermediate budget
 bounds it, with an error when exceeded. Only the outermost body's result is
 cut at `max_stdout_bytes`/`max_stderr_bytes`, and the cut is reported in
 `stdout_truncated`/`stderr_truncated` (#3143).
+
+Collecting that output moves it: a group, loop, function or substitution hands
+its stream to the enclosing one with its budget lease (`StreamData::try_absorb`),
+so output is resident and charged once however deeply it is nested (#3203).
 
 Appending valid text extends both owned representations directly. Stream joins
 only inspect split UTF-8 decoding when the appended bytes begin with a

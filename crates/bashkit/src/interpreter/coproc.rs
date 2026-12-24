@@ -156,7 +156,7 @@ impl Interpreter {
                 .exec_fd_table
                 .retain(|_, t| !matches!(t, FdTarget::Coproc(_)));
             if self.concurrent_jobs {
-                child.pipe_in = Some(Arc::clone(&input));
+                child.stdin = super::stdin::ShellStdin::new(None, Some(Arc::clone(&input)));
                 child.pipe_out = Some(Arc::clone(&output));
                 let sink = Arc::clone(&output);
                 child.output_callback = Some(Box::new(move |out, _err| {
@@ -165,8 +165,9 @@ impl Interpreter {
             } else {
                 // Nobody can write before the body has run: stdin is at EOF.
                 input.close_write();
-                child.pipeline_stdin = Some(crate::StreamData::new());
+                child.stdin = super::stdin::ShellStdin::new(Some(crate::StreamData::new()), None);
             }
+            let child_pid = child.bashpid;
             let body = coproc.body.clone();
             let streaming = self.concurrent_jobs;
             let job_diag = self.diag_prefix();
@@ -194,8 +195,9 @@ impl Interpreter {
                 }
                 jobs.finish_all().await;
                 let result = result.and_then(|mut r| {
-                    let (out, err) = jobs.lock().take_finished_output(&child.execution_budget)?;
-                    child.append_output(&mut r.stdout, &mut r.stderr, &out, &err, false)?;
+                    let (mut out, mut err) =
+                        jobs.lock().take_finished_output(&child.execution_budget)?;
+                    child.append_output(&mut r.stdout, &mut r.stderr, &mut out, &mut err, false)?;
                     r.stderr.admit_storage(&child.execution_budget)?;
                     Ok(r)
                 });
@@ -234,11 +236,15 @@ impl Interpreter {
                     if stderr.is_empty() {
                         stderr = std::mem::take(&mut result.stderr);
                     } else {
-                        stderr.try_append(&result.stderr, usize::MAX, &self.execution_budget)?;
+                        stderr.try_absorb(
+                            &mut result.stderr,
+                            usize::MAX,
+                            &self.execution_budget,
+                        )?;
                     }
-                    self.jobs.lock().spawn_finished(text, result)
+                    self.jobs.lock().spawn_finished(child_pid, text, result)
                 }
-                None => self.jobs.lock().spawn_running(text, fut),
+                None => self.jobs.lock().spawn_running(child_pid, text, fut),
             };
 
             self.coproc_buffers.insert(
@@ -253,7 +259,7 @@ impl Interpreter {
             let mut arr = HashMap::new();
             arr.insert(0, read_fd.to_string());
             arr.insert(1, write_fd.to_string());
-            self.arrays_mut().insert(name.clone(), arr);
+            self.arrays_mut().insert(name.clone(), arr.into());
             self.vars_mut()
                 .insert(format!("{name}_PID"), pid.to_string());
             self.last_bg_pid = Some(pid.to_string());

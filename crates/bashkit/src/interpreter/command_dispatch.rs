@@ -156,7 +156,7 @@ macro_rules! list_body {
                 Box::pin($shell.flush_exec_passthrough(&mut result)).await?;
             }
             if $shell.retain_streamed_output() {
-                $shell.append_output(&mut stdout, &mut stderr, &result.stdout, &result.stderr, $route)?;
+                $shell.append_output(&mut stdout, &mut stderr, &mut result.stdout, &mut result.stderr, $route)?;
             }
             exit_code = result.exit_code;
             $shell.last_exit_code = exit_code;
@@ -264,7 +264,7 @@ macro_rules! list_body {
                         Box::pin($shell.flush_exec_passthrough(&mut result)).await?;
                     }
                     if $shell.retain_streamed_output() {
-                        $shell.append_output(&mut stdout, &mut stderr, &result.stdout, &result.stderr, $route)?;
+                        $shell.append_output(&mut stdout, &mut stderr, &mut result.stdout, &mut result.stderr, $route)?;
                     }
                     exit_code = result.exit_code;
                     $shell.last_exit_code = exit_code;

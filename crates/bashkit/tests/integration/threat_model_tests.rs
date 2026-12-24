@@ -6846,26 +6846,17 @@ f
             .session_limits(SessionLimits::unlimited())
             .build();
 
-        let script = r#"
-local arr=(a b c)
-printf "%s\n" "${#arr[@]}"
-f() {
-    local inner=(x y z)
-    printf "%s\n" "${#inner[@]}"
-}
-f
-"#;
-        let result = bash.exec(script).await.unwrap();
-
-        assert_eq!(result.exit_code, 0);
-        let counts: Vec<usize> = result
-            .stdout
-            .lines()
-            .map(|line| line.parse::<usize>().unwrap())
-            .collect();
+        for script in ["local arr=(a b c)", "f() { local inner=(x y z); }; f"] {
+            let error = bash.exec(script).await.unwrap_err();
+            assert!(error.to_string().contains("array entry limit (1)"));
+        }
+        let result = bash.exec("echo ${#arr[@]} ${#inner[@]}").await.unwrap();
         // At most the one budgeted entry is stored, never all three.
-        assert_eq!(counts.len(), 2);
-        assert!(counts.iter().all(|c| *c <= 1), "counts: {counts:?}");
+        assert!(
+            matches!(result.stdout.trim(), "0 0" | "1 0"),
+            "{}",
+            result.stdout
+        );
     }
 
     /// TM-INF-023: bare local declarations must shadow stale global array bindings.
@@ -6948,16 +6939,15 @@ printf "%s %s\n" "${#arr[@]}" "${#extra[@]}"
             .session_limits(SessionLimits::unlimited())
             .build();
 
-        let script = r#"
-arr=(x{1..1000})
-echo "${#arr[@]}"
-unset arr
-declare -a d=("y"{1..1000} z{a,b})
-echo "${#d[@]}"
-"#;
-        let result = bash.exec(script).await.unwrap();
-
-        assert_eq!(result.stdout.trim(), "3\n3");
+        for script in ["arr=(x{1..1000})", "declare -a d=(\"y\"{1..1000} z{a,b})"] {
+            let error = bash.exec(script).await.unwrap_err();
+            assert!(error.to_string().contains("array entry limit (3)"));
+        }
+        let result = bash
+            .exec("echo $((${#arr[@]} + ${#d[@]} <= 3))")
+            .await
+            .unwrap();
+        assert_eq!(result.stdout.trim(), "1");
     }
 
     /// TM-DOS-060: arithmetic writes to array elements are charged to the budget.
@@ -6997,15 +6987,14 @@ f() {
     printf "inside=%s\n" "${#arr[@]}"
 }
 f
-printf "outside=%s:%s\n" "${#arr[@]}" "${arr[*]}"
 "#;
-        let result = bash.exec(script).await.unwrap();
-
-        assert_eq!(result.exit_code, 0);
-        assert_eq!(
-            result.stdout.lines().collect::<Vec<_>>(),
-            vec!["inside=0", "outside=3:a b c"]
-        );
+        let error = bash.exec(script).await.unwrap_err();
+        assert!(error.to_string().contains("array entry limit (3)"));
+        let result = bash
+            .exec(r#"printf "outside=%s:%s\n" "${#arr[@]}" "${arr[*]}""#)
+            .await
+            .unwrap();
+        assert_eq!(result.stdout, "outside=3:a b c\n");
     }
 
     /// TM-DOS-060: saved local associative-array shadows must stay charged.
@@ -7027,15 +7016,14 @@ f() {
     printf "inside=%s\n" "${#map[@]}"
 }
 f
-printf "outside=%s:%s\n" "${#map[@]}" "${map[a]}${map[b]}${map[c]}"
 "#;
-        let result = bash.exec(script).await.unwrap();
-
-        assert_eq!(result.exit_code, 0);
-        assert_eq!(
-            result.stdout.lines().collect::<Vec<_>>(),
-            vec!["inside=0", "outside=3:123"]
-        );
+        let error = bash.exec(script).await.unwrap_err();
+        assert!(error.to_string().contains("array entry limit (3)"));
+        let result = bash
+            .exec(r#"printf "outside=%s:%s\n" "${#map[@]}" "${map[a]}${map[b]}${map[c]}""#)
+            .await
+            .unwrap();
+        assert_eq!(result.stdout, "outside=3:123\n");
     }
 
     /// TM-DOS-060: re-shadowing the same local array in one frame must release
@@ -7190,8 +7178,12 @@ for i in $(seq 1 50); do
 done
 echo "done"
 "#;
-        let result = bash.exec(script).await.unwrap();
-        assert_eq!(result.exit_code, 0);
+        // Refused out loud: a definition that is skipped quietly turns into
+        // "command not found" somewhere else (#3201).
+        let error = bash.exec(script).await.unwrap_err();
+        assert!(error.to_string().contains("function count limit (10)"));
+        let result = bash.exec("func_10; type func_11").await.unwrap();
+        assert_eq!(result.stdout, "10\n");
     }
 
     /// TM-DOS-060: Normal scripts unaffected by default limits.

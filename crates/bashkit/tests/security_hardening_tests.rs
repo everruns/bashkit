@@ -64,10 +64,9 @@ async fn brace_zero_padded_huge_width_does_not_oom() {
     let mut bash = Bash::new();
     let zeros = "0".repeat(5000);
     let script = format!("echo {{{zeros}1..{zeros}5}}");
-    let out = bash.exec(&script).await.unwrap();
-    assert_eq!(out.exit_code, 0);
-    // Width cap refuses expansion and keeps the token literal (small output).
-    assert!(out.stdout.len() < 16 * 1024);
+    // The width cap refuses the expansion out loud (#3201).
+    let error = bash.exec(&script).await.unwrap_err();
+    assert!(error.to_string().contains("brace range width limit"));
 }
 
 #[tokio::test]

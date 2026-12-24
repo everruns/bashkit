@@ -64,7 +64,7 @@ webpki-root-certs = "1.0.10"
 
 # Regex
 regex = "1"
-regex-automata = { version = "0.4", default-features = false, features = ["std", "syntax", "hybrid", "unicode", "perf"] }
+regex-automata = { version = "0.4", default-features = false, features = ["std", "syntax", "hybrid", "unicode", "perf", "nfa-pikevm"] }
 fancy-regex = "0.21"
 
 # Date/Time

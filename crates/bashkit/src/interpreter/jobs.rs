@@ -20,11 +20,15 @@
 //!   `ExecutionLimits::max_background_jobs`; past the cap `&` fails. Jobs share
 //!   the request's execution budget, cancellation token and timeout.
 //! - Virtual PIDs start at [`FIRST_PID`] and never reuse; `$$` stays 1.
+//!   The counter is shared by every table forked from a session (#3199): a
+//!   pipeline stage or job has a job table of its own, but a `$BASHPID` two
+//!   shells share is a wrong answer wherever ids tell shells apart (which one
+//!   owns the EXIT trap, `$!` of a job against its own `$BASHPID`).
 
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex as StdMutex, MutexGuard};
 use std::task::{Context, Poll, Waker};
 
@@ -81,7 +85,8 @@ pub struct JobInfo {
 /// Job table plus the futures of running jobs. Jobs are keyed by PID.
 pub struct JobTable {
     jobs: BTreeMap<usize, Job>,
-    next_pid: u32,
+    /// Shared with every table forked from this one.
+    next_pid: Arc<AtomicU32>,
     running: FuturesUnordered<Running>,
     driver: Option<Waker>,
 }
@@ -95,22 +100,25 @@ impl Default for JobTable {
 impl JobTable {
     /// Create an empty table.
     pub fn new() -> Self {
+        Self::with_pids(Arc::new(AtomicU32::new(FIRST_PID)))
+    }
+
+    fn with_pids(next_pid: Arc<AtomicU32>) -> Self {
         Self {
             jobs: BTreeMap::new(),
-            next_pid: FIRST_PID,
+            next_pid,
             running: FuturesUnordered::new(),
             driver: None,
         }
     }
 
-    /// Allocate a virtual PID (jobs and coprocesses share the sequence).
+    /// Allocate a virtual PID. Every shell, job and coprocess of a session
+    /// draws from the one sequence, whichever table it asks.
     pub fn alloc_pid(&mut self) -> u32 {
-        let pid = self.next_pid;
-        self.next_pid = self.next_pid.saturating_add(1);
-        pid
+        self.next_pid.fetch_add(1, AtomicOrdering::Relaxed)
     }
 
-    fn insert(&mut self, command: String) -> (usize, u32) {
+    fn insert(&mut self, pid: u32, command: String) -> (usize, u32) {
         let number = self
             .jobs
             .values()
@@ -119,7 +127,6 @@ impl JobTable {
             .max()
             .unwrap_or(0)
             + 1;
-        let pid = self.alloc_pid();
         let id = pid as usize;
         self.jobs.insert(
             id,
@@ -138,8 +145,14 @@ impl JobTable {
 
     /// Register a job that already finished (sequential mode, or a job that
     /// completed during its first poll). Its output counts as reported.
-    pub fn spawn_finished(&mut self, command: String, result: ExecResult) -> (usize, u32) {
-        let (id, pid) = self.insert(command);
+    /// `pid` is the `$BASHPID` the job ran with.
+    pub fn spawn_finished(
+        &mut self,
+        pid: u32,
+        command: String,
+        result: ExecResult,
+    ) -> (usize, u32) {
+        let (id, pid) = self.insert(pid, command);
         let exit = result.exit_code;
         if let Some(job) = self.jobs.get_mut(&id) {
             job.result = Some(ExecResult::with_code(String::new(), exit));
@@ -148,9 +161,14 @@ impl JobTable {
         (id, pid)
     }
 
-    /// Register a running job.
-    pub(crate) fn spawn_running(&mut self, command: String, fut: JobFuture) -> (usize, u32) {
-        let (id, pid) = self.insert(command);
+    /// Register a running job under its own `$BASHPID`.
+    pub(crate) fn spawn_running(
+        &mut self,
+        pid: u32,
+        command: String,
+        fut: JobFuture,
+    ) -> (usize, u32) {
+        let (id, pid) = self.insert(pid, command);
         let (handle, reg) = AbortHandle::new_pair();
         if let Some(job) = self.jobs.get_mut(&id) {
             job.abort = Some(handle);
@@ -258,8 +276,8 @@ impl JobTable {
                 continue;
             }
             if let Some(result) = &mut job.result {
-                out.try_append(&std::mem::take(&mut result.stdout), usize::MAX, budget)?;
-                err.try_append(&std::mem::take(&mut result.stderr), usize::MAX, budget)?;
+                out.try_absorb(&mut result.stdout, usize::MAX, budget)?;
+                err.try_absorb(&mut result.stderr, usize::MAX, budget)?;
                 job.reported = true;
             }
         }
@@ -356,20 +374,25 @@ impl Drop for JobSlot {
 
 impl JobControl {
     fn new() -> Self {
-        Self::with_live(Arc::new(AtomicUsize::new(0)))
+        Self::with_table(JobTable::new(), Arc::new(AtomicUsize::new(0)))
     }
 
-    fn with_live(live: Arc<AtomicUsize>) -> Self {
+    fn with_table(table: JobTable, live: Arc<AtomicUsize>) -> Self {
         Self {
-            table: StdMutex::new(JobTable::new()),
+            table: StdMutex::new(table),
             changed: tokio::sync::Notify::new(),
             live,
         }
     }
 
-    /// Empty table for a forked job that shares this session's job cap.
+    /// Empty table for a forked shell that shares this session's job cap and
+    /// PID sequence.
     pub fn fork(&self) -> SharedJobTable {
-        Arc::new(Self::with_live(Arc::clone(&self.live)))
+        let pids = Arc::clone(&self.lock().next_pid);
+        Arc::new(Self::with_table(
+            JobTable::with_pids(pids),
+            Arc::clone(&self.live),
+        ))
     }
 
     /// Claim a slot under `max` live jobs session-wide (TM-DOS-122).
@@ -502,9 +525,13 @@ mod tests {
     async fn jobs_run_concurrently_with_the_foreground() {
         let jobs = new_shared_job_table();
         let start = tokio::time::Instant::now();
-        let (a, pa) = jobs.lock().spawn_running("a".into(), sleeper(100, "a\n"));
-        let (b, _) = jobs.lock().spawn_running("b".into(), sleeper(100, "b\n"));
-        assert_eq!(pa, FIRST_PID);
+        let (a, pa) = jobs
+            .lock()
+            .spawn_running(1001, "a".into(), sleeper(100, "a\n"));
+        let (b, _) = jobs
+            .lock()
+            .spawn_running(1002, "b".into(), sleeper(100, "b\n"));
+        assert_eq!(pa, 1001);
         with_jobs(&jobs, async {
             jobs.wait_until(|t| (t.running_count() == 0).then_some(()))
                 .await;
@@ -515,10 +542,25 @@ mod tests {
         assert_eq!(jobs.lock().reap(b).unwrap().exit_code, 0);
     }
 
+    #[test]
+    fn forked_tables_never_hand_out_the_same_pid() {
+        let jobs = new_shared_job_table();
+        let child = jobs.fork();
+        let grandchild = child.fork();
+        let pids: std::collections::BTreeSet<u32> = [&jobs, &child, &grandchild, &jobs, &child]
+            .iter()
+            .map(|t| t.lock().alloc_pid())
+            .collect();
+        assert_eq!(pids.len(), 5);
+        assert_eq!(pids.first(), Some(&FIRST_PID));
+    }
+
     #[tokio::test]
     async fn kill_aborts_and_reports_signal() {
         let jobs = new_shared_job_table();
-        let (id, _) = jobs.lock().spawn_running("s".into(), sleeper(10_000, ""));
+        let (id, _) = jobs
+            .lock()
+            .spawn_running(1001, "s".into(), sleeper(10_000, ""));
         assert!(jobs.lock().kill(id, 15));
         jobs.finish_all().await;
         assert_eq!(jobs.lock().reap(id).unwrap().exit_code, 143);
@@ -528,15 +570,19 @@ mod tests {
     async fn resolve_specs() {
         let jobs = new_shared_job_table();
         let mut t = jobs.lock();
-        let (a, pa) = t.spawn_finished("a".into(), ExecResult::ok(String::new()));
-        let (b, _) = t.spawn_finished("b".into(), ExecResult::ok(String::new()));
+        let (a, pa) = t.spawn_finished(1001, "a".into(), ExecResult::ok(String::new()));
+        let (b, _) = t.spawn_finished(1002, "b".into(), ExecResult::ok(String::new()));
         // Finished jobs keep their PID for `wait` but leave the job list.
         assert_eq!(t.resolve("%1"), None);
         assert_eq!(t.resolve(&pa.to_string()), Some(a));
         assert_eq!(t.resolve("999"), None);
         drop(t);
-        let (c, _) = jobs.lock().spawn_running("c".into(), sleeper(10_000, ""));
-        let (d, _) = jobs.lock().spawn_running("d".into(), sleeper(10_000, ""));
+        let (c, _) = jobs
+            .lock()
+            .spawn_running(1003, "c".into(), sleeper(10_000, ""));
+        let (d, _) = jobs
+            .lock()
+            .spawn_running(1004, "d".into(), sleeper(10_000, ""));
         let t = jobs.lock();
         assert_eq!(t.resolve("%1"), Some(c));
         assert_eq!(t.resolve("%%"), Some(d));
