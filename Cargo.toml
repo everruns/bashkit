@@ -59,6 +59,8 @@ reqwest = { version = "0.13", default-features = false, features = ["json", "rus
 # No crypto backend selected here: bashkit picks one via its `ring` (default)
 # / `aws-lc-rs` features; other workspace members enable a backend explicitly.
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "logging"] }
+# Mozilla roots for Linux images without CA certificates. Data only.
+webpki-root-certs = "1.0.10"
 
 # Regex
 regex = "1"

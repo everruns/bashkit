@@ -509,6 +509,7 @@ dependencies = [
  "wasm-bindgen-futures",
  "wasmtime",
  "web-time",
+ "webpki-root-certs",
  "zeroize",
 ]
 

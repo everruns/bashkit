@@ -204,6 +204,33 @@ jobs:
         run: pnpm test
         working-directory: crates/bashkit-js
 
+      # Slim images ship no CA certificates, and publish-js.yml tests in one.
+      # The request to github.com proves that the bundled roots verify a real
+      # server; Actions already depends on that host.
+      - name: Run HTTP tests without system CA certificates
+        if: matrix.runtime == 'node' && matrix.version == '22.23.4'
+        run: |
+          cat > "$RUNNER_TEMP/no-certs.sh" <<'EOF'
+          set -euo pipefail
+          mount -t tmpfs none /etc/ssl
+          mount -t tmpfs none /usr/lib/ssl
+          exec setpriv --reuid="$1" --regid="$2" --clear-groups "${@:3}"
+          EOF
+          no_certs() {
+            sudo unshare --mount bash "$RUNNER_TEMP/no-certs.sh" "$(id -u)" "$(id -g)" \
+              env -u SSL_CERT_FILE -u SSL_CERT_DIR PATH="$PATH" HOME="$HOME" "$@"
+          }
+          no_certs ./node_modules/.bin/ava __test__/network.spec.ts
+          no_certs node -e '
+            const { Bash } = require("./wrapper.js");
+            const bash = new Bash({ network: { allow: ["https://github.com"] } });
+            bash.execute("curl -sSf -o /dev/null https://github.com/robots.txt").then((r) => {
+              console.log(r.exitCode, r.stderr);
+              process.exitCode = r.exitCode;
+            });
+          '
+        working-directory: crates/bashkit-js
+
       - name: Run native filesystem interop fixture test (Node 22+ only)
         if: matrix.runtime == 'node' && matrix.version != '20'
         run: pnpm run test:interop
