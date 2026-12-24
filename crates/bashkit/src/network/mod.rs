@@ -83,6 +83,14 @@ mod allowlist;
 #[cfg(feature = "bot-auth")]
 pub mod bot_auth;
 
+#[cfg(all(
+    feature = "http_client",
+    unix,
+    not(target_family = "wasm"),
+    not(target_vendor = "apple"),
+    not(target_os = "android")
+))]
+mod bundled_roots;
 #[cfg(feature = "http_client")]
 mod client;
 

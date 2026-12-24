@@ -939,7 +939,7 @@ impl HttpClient {
 /// a pure-Rust provider ships PQ key exchange or when ring's provider is
 /// removed (a 0.24 break, not a patch).
 #[cfg(not(target_family = "wasm"))]
-fn install_default_crypto_provider() {
+pub(super) fn install_default_crypto_provider() {
     use std::sync::Once;
     static INIT: Once = Once::new();
     INIT.call_once(|| {
@@ -954,37 +954,72 @@ fn install_default_crypto_provider() {
 }
 
 #[cfg(not(target_family = "wasm"))]
-fn build_client(
+pub(super) fn build_client(
     timeout: Duration,
     connect_timeout: Option<Duration>,
     block_private_ips: bool,
 ) -> std::result::Result<Client, String> {
     install_default_crypto_provider();
-    let mut builder = Client::builder()
-        .timeout(timeout)
-        .connect_timeout(connect_timeout.unwrap_or(Duration::from_secs(10)))
-        .user_agent("bashkit/0.1.2")
-        // Disable automatic redirects to prevent allowlist bypass via redirect
-        // Scripts can follow redirects manually if needed
-        .redirect(reqwest::redirect::Policy::none())
-        // Disable automatic decompression to prevent zip bomb attacks
-        // and match real curl behavior (which requires --compressed flag)
-        // With decompression enabled, a 10KB gzip could expand to 10GB
-        .no_gzip()
-        .no_brotli()
-        .no_deflate()
-        // THREAT[TM-NET-033]: Ignore host proxy env vars (HTTP_PROXY, HTTPS_PROXY, ALL_PROXY)
-        // to prevent sandboxed HTTP traffic from being redirected through a host proxy
-        .no_proxy();
+    let builder = || {
+        let mut builder = Client::builder()
+            .timeout(timeout)
+            .connect_timeout(connect_timeout.unwrap_or(Duration::from_secs(10)))
+            .user_agent("bashkit/0.1.2")
+            // Disable automatic redirects to prevent allowlist bypass via redirect
+            // Scripts can follow redirects manually if needed
+            .redirect(reqwest::redirect::Policy::none())
+            // Disable automatic decompression to prevent zip bomb attacks
+            // and match real curl behavior (which requires --compressed flag)
+            // With decompression enabled, a 10KB gzip could expand to 10GB
+            .no_gzip()
+            .no_brotli()
+            .no_deflate()
+            // THREAT[TM-NET-033]: Ignore host proxy env vars (HTTP_PROXY, HTTPS_PROXY, ALL_PROXY)
+            // to prevent sandboxed HTTP traffic from being redirected through a host proxy
+            .no_proxy();
 
-    // THREAT[TM-NET-002 TOCTOU]: install a DNS resolver that filters private IPs
-    // at connect time, so DNS rebinding cannot slip a private address past the
-    // pre-resolve check.
-    if block_private_ips {
-        builder = builder.dns_resolver(Arc::new(PrivateIpFilteringResolver));
+        // THREAT[TM-NET-002 TOCTOU]: install a DNS resolver that filters private IPs
+        // at connect time, so DNS rebinding cannot slip a private address past the
+        // pre-resolve check.
+        if block_private_ips {
+            builder = builder.dns_resolver(Arc::new(PrivateIpFilteringResolver));
+        }
+        builder
+    };
+
+    #[cfg(all(
+        unix,
+        not(target_family = "wasm"),
+        not(target_vendor = "apple"),
+        not(target_os = "android")
+    ))]
+    return super::bundled_roots::build(
+        super::bundled_roots::configured_store(),
+        |roots| match roots {
+            None => builder().build(),
+            Some(roots) => builder().tls_certs_only(roots).build(),
+        },
+    );
+    #[cfg(not(all(
+        unix,
+        not(target_family = "wasm"),
+        not(target_vendor = "apple"),
+        not(target_os = "android")
+    )))]
+    builder().build().map_err(|e| error_with_causes(&e))
+}
+
+/// reqwest prints only "builder error"; the reason is in its source chain.
+#[cfg(not(target_family = "wasm"))]
+pub(super) fn error_with_causes(err: &dyn std::error::Error) -> String {
+    let mut message = err.to_string();
+    let mut source = err.source();
+    while let Some(cause) = source {
+        message.push_str(": ");
+        message.push_str(&cause.to_string());
+        source = cause.source();
     }
-
-    builder.build().map_err(|e| e.to_string())
+    message
 }
 
 #[cfg(test)]

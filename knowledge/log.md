@@ -1,5 +1,9 @@
 # Bashkit Knowledge Update Log
 
+## 2026-12-24
+
+* **HTTP without system CA certificates**: in Linux images without `ca-certificates`, every `curl`/`wget`/`http` request failed with "builder error", plain `http://` included. The client now falls back to bundled Mozilla roots when the default store is empty, never when `SSL_CERT_FILE`/`SSL_CERT_DIR` names one, and client build errors include their cause. New threat TM-NET-038. See [HTTP Transport](security/http-transport.md).
+
 ## 2026-12-23
 
 * **CA bundle in the npm release test container**: 0.25.0 did not reach native npm, because `node:*-slim` has no CA certificates and the first ava test that sends a real HTTP request could not build a client there. `publish-js.yml` mounts the runner's bundle; package bytes are unchanged, so the tag is republished rather than superseded. See [Release Process](operations/release-process.md).

@@ -109,6 +109,17 @@ default:
 
 The execution timeout still ends the whole script, so raise it as well.
 
+## TLS certificates
+
+HTTPS uses the system's certificates. On Linux, `SSL_CERT_FILE` and
+`SSL_CERT_DIR` in the host process's environment select another store.
+
+If a Linux system has no certificates at all, as in `node:slim` and
+`debian:slim`, Bashkit uses the Mozilla root certificates it was built with.
+Install `ca-certificates` in the image to get root updates without upgrading
+Bashkit. If `SSL_CERT_FILE` or `SSL_CERT_DIR` is set but holds no usable
+certificate, requests fail with an error that names the variable.
+
 ## curl data options
 
 Repeated `-d`/`--data`, `--data-raw`, `--data-binary`, and
