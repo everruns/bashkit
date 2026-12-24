@@ -15,7 +15,7 @@ macOS, `/bin/bash` 3.2 is unsuitable) and Node 22+.
   Brotli-11 bytes for the actual JS + WASM load graph, SHA-256 identities, and
   WASM code/data/other sections. `--check` applies `size-budget.json`, with about
   4-5% headroom above the selected shipping profile. The opt-in execution-plan
-  build uses the gzip override in `size-budget-execution-plan.json`, selected
+  build uses the overrides in `size-budget-execution-plan.json`, selected
   from its explicit build-info features; normal package caps stay unchanged.
   Review new measurements
   before deliberately raising a budget. No wall-clock threshold in CI.
