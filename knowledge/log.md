@@ -1,5 +1,10 @@
 # Bashkit Knowledge Update Log
 
+## 2026-12-24
+
+* **Fresh wasm builds broke with wasm-bindgen 0.2.131**: it adds a second `PartialOrd` impl for `i64`, so `scale > u32::MAX.into()` in the vendored uucore number parser no longer infers its type (E0283). The port tool gained `expr_rewrites` in `vendored.toml`, so regeneration keeps the explicit `i64::from`. See [Coreutils Port](runtimes/coreutils-args-port.md).
+* **Execution-plan wasm size cap**: main had 558 bytes of gzip room left. Caps are now 3.200 MB gzip and 2.275 MB Brotli; the default package keeps its caps. See [Browser Package](runtimes/browser-package.md).
+
 ## 2026-12-23
 
 * **CA bundle in the npm release test container**: 0.25.0 did not reach native npm, because `node:*-slim` has no CA certificates and the first ava test that sends a real HTTP request could not build a client there. `publish-js.yml` mounts the runner's bundle; package bytes are unchanged, so the tag is republished rather than superseded. See [Release Process](operations/release-process.md).

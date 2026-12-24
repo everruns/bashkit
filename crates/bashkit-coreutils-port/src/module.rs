@@ -167,12 +167,14 @@ fn port_file(
     // vendored library has no `ctx`, so an `std::env::var*` call left in
     // the body would let the host environment steer sandboxed scripts.
     let env_folded = fold_host_env(&mut parsed, module, rel_path)?;
+    let exprs_rewritten = rewrite_exprs(&mut parsed, module)?;
 
     let body_text = if needs_rewrite(module)
         || stripped_test_items
         || stripped_doc_attrs
         || folded
         || env_folded
+        || exprs_rewritten
     {
         apply_substitutions(&mut parsed, module, fluent)?;
         prettyplease::unparse(&parsed)
@@ -188,6 +190,43 @@ fn port_file(
     }
     std::fs::write(out, body).with_context(|| format!("write {}", out.display()))?;
     Ok(())
+}
+
+/// Applies the manifest's `expr_rewrites`, comparing expressions by tokens.
+fn rewrite_exprs(file: &mut syn::File, module: &Module) -> Result<bool> {
+    struct Rewriter {
+        rules: Vec<(String, Expr)>,
+        changed: bool,
+    }
+    impl VisitMut for Rewriter {
+        fn visit_expr_mut(&mut self, expr: &mut Expr) {
+            let tokens = expr.to_token_stream().to_string();
+            if let Some((_, to)) = self.rules.iter().find(|(from, _)| *from == tokens) {
+                *expr = to.clone();
+                self.changed = true;
+                return;
+            }
+            visit_mut::visit_expr_mut(self, expr);
+        }
+    }
+
+    if module.expr_rewrites.is_empty() {
+        return Ok(false);
+    }
+    let parse = |text: &str| {
+        syn::parse_str::<Expr>(text).with_context(|| format!("parse expr_rewrites entry `{text}`"))
+    };
+    let rules = module
+        .expr_rewrites
+        .iter()
+        .map(|r| Ok((parse(&r.from)?.to_token_stream().to_string(), parse(&r.to)?)))
+        .collect::<Result<_>>()?;
+    let mut rewriter = Rewriter {
+        rules,
+        changed: false,
+    };
+    rewriter.visit_file_mut(file);
+    Ok(rewriter.changed)
 }
 
 /// Host-process env reads that must never survive into vendored code.
@@ -1631,6 +1670,32 @@ action = "error"
         let err = run(&uutils, "demo", "x", &manifest, &out).unwrap_err();
         let msg = format!("{err:#}");
         assert!(msg.contains("forbidden by manifest"), "got: {msg}");
+    }
+
+    #[test]
+    fn expr_rewrites_replace_whole_expressions_only() {
+        let (_tmp, uutils, manifest, out) = fixture(
+            r#"
+[[modules]]
+name = "demo"
+source = "lib/demo.rs"
+out = "demo.rs"
+
+[[modules.expr_rewrites]]
+from = "a > u32::MAX.into()"
+to = "a > i64::from(u32::MAX)"
+"#,
+            &[(
+                "lib/demo.rs",
+                "fn x(a: i64, b: i64) -> bool { a > u32::MAX.into() || b > u32::MAX.into() }\n",
+            )],
+        );
+        let written = run(&uutils, "demo", "x", &manifest, &out).unwrap();
+        let body = fs::read_to_string(&written[0]).unwrap();
+        assert!(
+            body.contains("a > i64::from(u32::MAX) || b > u32::MAX.into()"),
+            "got: {body}"
+        );
     }
 
     #[test]
