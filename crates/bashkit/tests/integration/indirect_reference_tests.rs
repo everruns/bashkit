@@ -69,3 +69,54 @@ async fn indirect_reference_trailing_text_is_rejected_and_session_recovers() {
     assert_eq!(recovered.stderr, "");
     assert_eq!(recovered.exit_code, 0);
 }
+
+/// L-ARITH-001: an indirect target is data, so `@P` in its key is refused
+/// whatever follows the operator. bash calls all but the first a bad
+/// substitution.
+#[tokio::test]
+async fn indirect_reference_prompt_operator_in_key_never_runs() {
+    for key in [
+        "${x@P}",
+        "${x@P }",
+        "${x@PP}",
+        "${x@P:-b}",
+        "${x@P#z}",
+        "${x@P[0]}",
+        "${x@P$y}",
+        "${x@P\"\"}",
+        "${x[0]@P}",
+        "${x[0]@P }",
+        "${1@P}",
+        "${@@P:1}",
+        "${!n@P}",
+        "${!n@PP}",
+        "${c[a]@P:-b}",
+        "${y:-${x@P }}",
+        "\"${x@P }\"",
+        "$((${x@P }))",
+    ] {
+        for form in ["${!r}", "${!r:-d}", "${!r#a}", "${!r:1}", "${!a[0]}"] {
+            let script = format!(
+                "set -- '$(echo ran >&2)'; x=$1; n=x; declare -A c=([a]=$1)\n\
+                 r='c[{key}]'; a=(\"$r\")\necho \"{form}\""
+            );
+            let result = Bash::new().exec(&script).await.unwrap();
+            assert!(
+                result.stderr.contains("invalid variable name"),
+                "{script}: {}",
+                result.stderr
+            );
+            assert!(!result.stderr.contains("ran\n"), "{script}");
+            assert_eq!(result.exit_code, 1, "{script}");
+        }
+    }
+}
+
+/// `@P` without a `$` before it is a plain key.
+#[tokio::test]
+async fn indirect_reference_key_with_at_sign_is_plain_text() {
+    let script = "declare -A c=([me@Paris]=ok); r='c[me@Paris]'; echo \"${!r}\"";
+    let result = Bash::new().exec(script).await.unwrap();
+    assert_eq!(result.stdout, "ok\n");
+    assert_eq!(result.exit_code, 0);
+}

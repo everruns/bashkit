@@ -290,6 +290,20 @@ impl<'a> Parser<'a> {
         parser.parse_word(input.to_string())
     }
 
+    /// Parse an associative array key kept as source text. Reading an element
+    /// and `analyze` both use this, so they see the same substitutions.
+    pub(crate) fn parse_assoc_key(input: &str, max_depth: usize, max_fuel: usize) -> Word {
+        if input.contains(['"', '\'', '\\', '`'])
+            && let Ok(script) =
+                Parser::with_limits(&format!(": {input}"), max_depth, max_fuel).parse()
+            && let [Command::Simple(cmd)] = script.commands.as_slice()
+            && let [word] = cmd.args.as_slice()
+        {
+            return word.clone();
+        }
+        Self::parse_word_string_with_limits(input, max_depth, max_fuel)
+    }
+
     /// Indirect reparses share request work/cancellation and enclosing depth.
     pub(crate) fn parse_indirect_word(
         input: &str,
@@ -4306,10 +4320,13 @@ impl<'a> Parser<'a> {
                 chars.next(); // consume '['
                 let mut index = String::new();
                 scan_parameter_subscript(chars, |c| index.push(c));
-                // Strip surrounding quotes from index (e.g. "foo" -> foo)
+                // Strip surrounding quotes from index (e.g. "foo" -> foo), but
+                // keep single quotes that hold `$x` or `$(cmd)` as plain text.
                 if index.len() >= 2
                     && ((index.starts_with('"') && index.ends_with('"'))
-                        || (index.starts_with('\'') && index.ends_with('\'')))
+                        || (index.starts_with('\'')
+                            && index.ends_with('\'')
+                            && !index.contains(['$', '`', '\\', '"'])))
                 {
                     index = index[1..index.len() - 1].to_string();
                 }
@@ -4686,21 +4703,8 @@ impl<'a> Parser<'a> {
                     }
                     '@' => {
                         chars.next();
-                        if let Some(&op) = chars.peek() {
-                            chars.next();
-                            if chars.peek() == Some(&'}') {
-                                chars.next();
-                            }
-                            push_part!(WordPart::Transformation {
-                                name: var_name,
-                                operator: op,
-                            });
-                        } else {
-                            if chars.peek() == Some(&'}') {
-                                chars.next();
-                            }
-                            push_part!(WordPart::Variable(var_name));
-                        }
+                        let operator = self.read_brace_operand(chars);
+                        push_part!(transformation_part(var_name, &operator));
                     }
                     '}' => {
                         chars.next();
@@ -5293,6 +5297,24 @@ fn bad_substitution_text(inner: &str) -> String {
     format!("${{{shown}}}")
 }
 
+/// The operator of `${v@op}`: `text` is everything up to the closing brace.
+fn transformation_operator(text: &str) -> Option<char> {
+    let mut chars = text.chars();
+    let op = chars.next()?;
+    (chars.next().is_none() && "QEPAKakuUL".contains(op)).then_some(op)
+}
+
+/// `${name@text}`. Anything but one known operator letter is a bad
+/// substitution (`${x@PP}`, `${x@P:-b}`), as in bash: skipping the extra text
+/// would let `@P` pass checks that look for it (L-ARITH-001).
+#[inline(never)]
+fn transformation_part(name: String, text: &str) -> WordPart {
+    match transformation_operator(text) {
+        Some(operator) => WordPart::Transformation { name, operator },
+        None => WordPart::BadSubstitution(bad_substitution_text(&format!("{name}@{text}"))),
+    }
+}
+
 /// `${!ref@a}`: push the transformation of the variable `ref` names
 /// (`suffix` is `@a`). Out of line so `parse_word`'s frame, which recurses
 /// per `$(...)` level, holds no extra `WordPart`.
@@ -5307,16 +5329,15 @@ fn push_indirect_transformation(
     let Some(op) = suffix.strip_prefix('@') else {
         return false;
     };
-    let mut chars = op.chars();
-    let Some(c) = chars.next() else {
-        return false;
-    };
-    if chars.next().is_some() || !"QEPAKakuUL".contains(c) || var_name.is_empty() {
+    if var_name.is_empty() {
         return false;
     }
+    let Some(operator) = transformation_operator(op) else {
+        return false;
+    };
     parts.push(WordPart::Transformation {
         name: format!("!{var_name}"),
-        operator: c,
+        operator,
     });
     part_quoted.push(quoted);
     true

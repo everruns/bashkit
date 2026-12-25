@@ -428,7 +428,8 @@ impl Interpreter {
             } else {
                 word.quoted
             };
-            match part {
+            let keyed = self.expand_part_assoc_key(part).await?;
+            match keyed.as_deref().unwrap_or(part) {
                 WordPart::BadSubstitution(text) => {
                     return Err(crate::error::Error::LineAbort(
                         self.diag(format!("{text}: bad substitution\n")),
@@ -542,8 +543,9 @@ impl Interpreter {
                         let arr_name = &name[..bracket_pos];
                         // Search for ']' after '[' to avoid panic when malformed
                         // input has ']' before '[' (e.g. null-byte-laden fuzz input).
+                        // The last one: an expanded key may hold a `]`.
                         let index_end = name[bracket_pos..]
-                            .find(']')
+                            .rfind(']')
                             .map(|i| bracket_pos + i)
                             .unwrap_or(name.len());
                         let start = (bracket_pos + 1).min(index_end);
@@ -629,7 +631,9 @@ impl Interpreter {
                         ));
                     }
                     if self.is_nounset() && !suppress_nounset && !is_set && !whole_array {
-                        self.nounset_error = Some(self.diag(format!("{name}: unbound variable\n")));
+                        let shown = self.source_element_name(name);
+                        self.nounset_error =
+                            Some(self.diag(format!("{shown}: unbound variable\n")));
                     }
 
                     if operand.contains("$(") {
@@ -898,6 +902,111 @@ impl Interpreter {
         })
     }
 
+    /// Array name and key when `part` reads one associative array element
+    /// whose key takes a full word expansion (`$((i+1))`, `${w,,}`,
+    /// `$(cmd)`, `$a.$b`); the lookup itself resolves the simpler ones.
+    fn assoc_key_to_expand<'p>(&self, part: &'p WordPart) -> Option<(&'p str, &'p str)> {
+        let (name, key) = match part {
+            WordPart::ArrayAccess { name, index } => (name.as_str(), index.as_str()),
+            WordPart::Length(name)
+            | WordPart::ParameterExpansion { name, .. }
+            | WordPart::Substring { name, .. }
+            | WordPart::Transformation { name, .. } => {
+                let (name, rest) = name.split_once('[')?;
+                (name, rest.strip_suffix(']')?)
+            }
+            _ => return None,
+        };
+        (Self::key_needs_word_expansion(key) && self.is_assoc_array(self.resolve_nameref(name)))
+            .then_some((name, key))
+    }
+
+    /// Whether `key` holds an expansion beyond a lone `$name`, `${name}` or
+    /// `"$name"`. Escaped characters do not count, so a rewritten key
+    /// (see [`Self::expand_part_assoc_key`]) is never expanded again.
+    fn key_needs_word_expansion(key: &str) -> bool {
+        let mut chars = key.chars();
+        let mut expands = false;
+        while let Some(c) = chars.next() {
+            match c {
+                '\\' => {
+                    chars.next();
+                }
+                '$' | '`' => {
+                    expands = true;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        if !expands {
+            return false;
+        }
+        let bare = key
+            .strip_prefix('"')
+            .and_then(|k| k.strip_suffix('"'))
+            .unwrap_or(key);
+        let name = bare.strip_prefix('$').map(|n| {
+            n.strip_prefix('{')
+                .and_then(|n| n.strip_suffix('}'))
+                .unwrap_or(n)
+        });
+        !name.is_some_and(|n| {
+            !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        })
+    }
+
+    /// `part` with its associative array key expanded, or `None` when the
+    /// lookup can take the key as written. Every character of the new key is
+    /// backslash-escaped, so the lookup reads it back as literal text and a
+    /// key such as `@` or `$x` keeps its meaning as data.
+    async fn expand_part_assoc_key(&mut self, part: &WordPart) -> Result<Option<Box<WordPart>>> {
+        if self.assoc_key_to_expand(part).is_none() {
+            return Ok(None);
+        }
+        // Boxed: keeps the expansion frames small (TM-DOS-089).
+        Box::pin(self.rewrite_part_assoc_key(part)).await
+    }
+
+    async fn rewrite_part_assoc_key(&mut self, part: &WordPart) -> Result<Option<Box<WordPart>>> {
+        let Some((array, key)) = self.assoc_key_to_expand(part) else {
+            return Ok(None);
+        };
+        // THREAT[TM-DOS-022]: a key may hold another element with a key of its
+        // own; each level re-parses its text, so the nesting is capped.
+        if self.operand_expand_depth >= self.max_operand_expand_depth() {
+            return Err(crate::error::Error::LineAbort(
+                self.diag("maximum parameter expansion nesting depth exceeded\n"),
+            ));
+        }
+        self.execution_budget.consume_work(key.len() as u64)?;
+        self.operand_expand_depth += 1;
+        let expanded = self.expand_source_assoc_key(key).await;
+        self.operand_expand_depth -= 1;
+        let index: String = expanded?.chars().flat_map(|c| ['\\', c]).collect();
+        let element = format!("{array}[{index}]");
+        self.expanded_element = Some((element.clone(), format!("{array}[{key}]")));
+        let mut part = part.clone();
+        match &mut part {
+            WordPart::ArrayAccess { index: i, .. } => *i = index,
+            WordPart::Length(name)
+            | WordPart::ParameterExpansion { name, .. }
+            | WordPart::Substring { name, .. }
+            | WordPart::Transformation { name, .. } => *name = element,
+            _ => {}
+        }
+        Ok(Some(Box::new(part)))
+    }
+
+    /// `c[key]` as the script wrote it, for diagnostics: undoes the rewrite
+    /// of [`Self::expand_part_assoc_key`].
+    fn source_element_name<'n>(&'n self, name: &'n str) -> &'n str {
+        match &self.expanded_element {
+            Some((expanded, source)) if expanded == name => source,
+            _ => name,
+        }
+    }
+
     /// `${a[$(cmd)]}`: run the substitutions, then read the element. Boxed
     /// so its temporaries stay off `expand_word_inner`'s frame.
     fn array_access_after_subst<'a>(
@@ -936,7 +1045,9 @@ impl Interpreter {
     /// `set -u` for an element that is not set: `a[3]: unbound variable`.
     fn nounset_element(&mut self, name: &str, index: &str) {
         if self.is_nounset() && self.nounset_error.is_none() && !matches!(index, "@" | "*") {
-            self.nounset_error = Some(self.diag(format!("{name}[{index}]: unbound variable\n")));
+            let name = format!("{name}[{index}]");
+            let shown = self.source_element_name(&name);
+            self.nounset_error = Some(self.diag(format!("{shown}: unbound variable\n")));
         }
     }
 
@@ -1279,6 +1390,15 @@ impl Interpreter {
             {
                 return self.expand_word_to_fields(&desugared).await;
             }
+            // `${c[$(cmd)]:-"a b"}` alone: the checks below read the element,
+            // so its key is expanded (once) before them.
+            if let [part] = word.parts.as_slice()
+                && let Some(part) = self.expand_part_assoc_key(part).await?
+            {
+                let mut keyed = word.clone();
+                keyed.parts = vec![*part];
+                return self.expand_word_to_fields(&keyed).await;
+            }
             // Taken at once so nested command substitutions never see it.
             let decl_operand = std::mem::take(&mut self.decl_operand_fields);
             // Check if the word contains only an array expansion or $@/$*
@@ -1600,6 +1720,8 @@ impl Interpreter {
                 }
                 continue;
             }
+            let keyed = self.expand_part_assoc_key(part).await?;
+            let part = keyed.as_deref().unwrap_or(part);
             if !quoted && self.quoted_operand_used(part) {
                 let WordPart::ParameterExpansion { operand, .. } = part else {
                     continue;
@@ -1788,6 +1910,8 @@ impl Interpreter {
         let mut fields: Vec<Vec<(String, bool, bool)>> = vec![Vec::new()];
         for (idx, part) in word.parts.iter().enumerate() {
             let q = part_quoted(idx);
+            let keyed = self.expand_part_assoc_key(part).await?;
+            let part = keyed.as_deref().unwrap_or(part);
             if let Some(elems) = self.part_at_fields(part, q).await? {
                 for (i, elem) in elems.into_iter().enumerate() {
                     if i > 0 {
@@ -2329,6 +2453,11 @@ impl Interpreter {
         Ok(())
     }
 
+    fn max_operand_expand_depth(&self) -> usize {
+        const MAX_OPERAND_EXPAND_DEPTH: usize = 32;
+        self.limits.max_ast_depth.min(MAX_OPERAND_EXPAND_DEPTH)
+    }
+
     pub(super) fn expand_operand(&mut self, operand: &str) -> String {
         let tilde = std::mem::take(&mut self.operand_tilde);
         let repl = std::mem::take(&mut self.operand_replacement);
@@ -2338,9 +2467,7 @@ impl Interpreter {
         // THREAT[TM-DOS-022]: Cap recursive parameter expansion operand parsing
         // (`${a:-${b:-...}}`) to prevent native stack overflow and quadratic
         // re-parsing outside ExecutionBudget.
-        const MAX_OPERAND_EXPAND_DEPTH: usize = 32;
-        let max_depth = self.limits.max_ast_depth.min(MAX_OPERAND_EXPAND_DEPTH);
-        if self.operand_expand_depth >= max_depth {
+        if self.operand_expand_depth >= self.max_operand_expand_depth() {
             self.record_arith_error(
                 "maximum parameter expansion nesting depth exceeded".to_string(),
             );
@@ -2924,10 +3051,7 @@ impl Interpreter {
                     ident(&value[..open])
                         && value.ends_with(']')
                         && value.len() > open + 2
-                        && !value.contains("$(")
-                        && !value.contains('`')
-                        && !value.contains("<(")
-                        && !value.contains(">(")
+                        && !crate::analysis::has_substitution_syntax(&value)
                 }));
         if !valid {
             // THREAT[TM-DOS-130]: echo a bounded prefix of the bad target.
@@ -3269,6 +3393,7 @@ impl Interpreter {
                 if use_default {
                     self.operand_tilde = self.operand_outer_unquoted;
                     let expanded = self.expand_operand(operand);
+                    let name = self.source_element_name(name);
                     let msg = if expanded.is_empty() {
                         self.diag(format!("{}: parameter null or not set\n", name))
                     } else {

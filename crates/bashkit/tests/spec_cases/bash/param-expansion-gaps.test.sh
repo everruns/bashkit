@@ -63,3 +63,16 @@ mapfile -x arr; echo "rc=$?"
 ### expect
 rc=2
 ### end
+
+### transform_operator_must_be_one_letter
+x='$(echo ran)'
+a=(1)
+for e in '${x@P }' '${x@PP}' '${x@P:-b}' '${x@P#z}' '${x@Q:-b}' '${x@Z}' '${x@}' \
+  '${x@"P"}' '${x@$x}' '${x[0]@P }' '${a[@]@QQ}' '${!r@PP}'; do
+  (r=x; eval "echo \"$e\"") 2>&1 | grep -c "bad substitution"
+done | uniq -c | tr -s ' '
+echo "${x@Q}" "${a[@]@Q}"
+### expect
+ 12 1
+'$(echo ran)' '1'
+### end
