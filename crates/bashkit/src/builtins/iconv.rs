@@ -783,9 +783,7 @@ impl Builtin for Iconv {
         for file in &files {
             let input: Vec<u8> = if file == "-" {
                 if ctx.stdin.is_some_and(crate::StreamData::is_closed_stdin) {
-                    unreadable.note(
-                        "iconv: error while reading the input: Bad file descriptor".to_string(),
-                    );
+                    unreadable.note("iconv: error while reading the input: Bad file descriptor");
                     continue;
                 }
                 ctx.stdin_bytes().unwrap_or_default().to_vec()
