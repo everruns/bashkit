@@ -16,7 +16,7 @@ test("size: only an explicit compiler feature selects the compiler budget profil
   withPackage(pkg => {
     const ordinary = artifactBudget(pkg);
     assert.equal(ordinary.profile, "default");
-    assert.equal(ordinary.limits.gzip, 3165000);
+    assert.equal(ordinary.limits.gzip, 3185000);
     for (const features of [[], ["terminal"], ["bashkit/experimental_execution_plan_extra"]]) {
       writeFileSync(join(pkg, "build-info.json"), JSON.stringify({ features }));
       assert.deepEqual(artifactBudget(pkg), ordinary);
