@@ -183,12 +183,14 @@ impl LoopAccumulator {
 
     pub fn append_output(
         &mut self,
-        result: &ExecResult,
+        result: &mut ExecResult,
         budget: &crate::ExecutionBudget,
     ) -> crate::Result<()> {
         if self.retain_output {
-            self.stdout.try_append(&result.stdout, usize::MAX, budget)?;
-            self.stderr.try_append(&result.stderr, usize::MAX, budget)?;
+            self.stdout
+                .try_absorb(&mut result.stdout, usize::MAX, budget)?;
+            self.stderr
+                .try_absorb(&mut result.stderr, usize::MAX, budget)?;
         }
         Ok(())
     }
@@ -200,10 +202,10 @@ impl LoopAccumulator {
     /// `ExecResult` and returns `LoopAction::Exit`.
     pub fn accumulate(
         &mut self,
-        result: ExecResult,
+        mut result: ExecResult,
         budget: &crate::ExecutionBudget,
     ) -> crate::Result<LoopAction> {
-        self.append_output(&result, budget)?;
+        self.append_output(&mut result, budget)?;
         self.exit_code = result.exit_code;
         self.errexit_suppressed = result.errexit_suppressed;
 

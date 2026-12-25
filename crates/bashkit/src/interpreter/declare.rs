@@ -238,7 +238,7 @@ pub(super) fn assoc_keys_bash_order(arr: &HashMap<String, String>) -> Vec<&Strin
 }
 
 /// Format an indexed array body: `([0]="a" [1]="b")`.
-fn format_indexed_body(arr: &HashMap<usize, String>) -> String {
+fn format_indexed_body(arr: &arrays::IndexedArray) -> String {
     let mut idx: Vec<&usize> = arr.keys().collect();
     idx.sort();
     let items: Vec<String> = idx
@@ -931,7 +931,7 @@ impl Interpreter {
                 old_len,
                 &self.memory_limits,
             ) {
-                self.memory_limit_error.get_or_insert(error);
+                self.refuse(error);
                 return Ok(None);
             }
             self.memory_budget.record_variable_insert(
@@ -1339,42 +1339,35 @@ impl Interpreter {
     ) -> Result<()> {
         let attrs = self.var_attrs_get(name);
         if assoc {
-            let mut map: HashMap<String, String> = if append {
-                self.scoped
-                    .assoc_arrays
-                    .get(name)
-                    .cloned()
-                    .unwrap_or_default()
-            } else {
-                HashMap::new()
-            };
-            let old_entries = self.scoped.assoc_arrays.get(name).map_or(0, |a| a.len());
-            let max_entries = old_entries.saturating_add(
-                self.memory_limits
-                    .max_array_entries
-                    .saturating_sub(self.memory_budget.array_entries),
-            );
+            // `A+=(...)` writes to the live array, `A=(...)` replaces it once
+            // built: `A=([d]=${A[a]})` reads the old value, as in bash.
+            let mut fresh = arrays::AssocArray::default();
+            if append {
+                self.remove_scalar_value(name);
+                self.arrays_mut().remove(name);
+            }
             let mut pending_key: Option<String> = None;
             // `A=([k]=v x)`: once the list starts with a subscript, a bare
             // element is an error (bash), not half of a key/value pair.
             let keyed_list = words.first().is_some_and(|w| split_keyed_word(w).is_some());
             for word in words {
-                if map.len() >= max_entries {
-                    break;
-                }
+                self.execution_budget.consume_work(1)?;
                 if let Some((kw, vw, kappend)) = split_keyed_word(word) {
                     let key = self.expand_word(&kw).await?;
                     // Assoc values get no tilde expansion (`[k]=~` is `~`).
                     let val = self.expand_word(&no_tilde_word(&vw)).await?;
                     // `A=([k]=1 [k]+=2)` appends to the value from before the
                     // assignment (none), as bash does; `A+=(...)` to the live one.
-                    let old = if kappend && append {
-                        Some(map.get(&key).cloned().unwrap_or_default())
-                    } else {
-                        None
-                    };
+                    let old = (kappend && append).then(|| {
+                        self.scoped
+                            .assoc_arrays
+                            .get(name)
+                            .and_then(|a| a.get(&key))
+                            .cloned()
+                            .unwrap_or_default()
+                    });
                     let v = self.transform_element(attrs, old.as_deref(), val);
-                    map.insert(key, v);
+                    self.put_assoc_element(name, append, &mut fresh, key, v)?;
                     continue;
                 }
                 if keyed_list {
@@ -1385,40 +1378,31 @@ impl Interpreter {
                     self.queue_subst_stderr(&crate::StreamData::from(msg));
                     continue;
                 }
-                let remaining = max_entries.saturating_sub(map.len()).saturating_mul(2);
-                let fields = self.expand_element_fields(word, remaining).await?;
+                let fields = self.expand_element_fields(word).await?;
                 let (fields, _fields_lease) = fields.into_parts();
                 for field in fields {
                     let field = field.into_inner();
                     match pending_key.take() {
                         Some(k) => {
                             let v = self.transform_element(attrs, None, field);
-                            map.insert(k, v);
+                            self.put_assoc_element(name, append, &mut fresh, k, v)?;
                         }
                         None => pending_key = Some(field),
                     }
                 }
             }
             if let Some(k) = pending_key {
-                map.insert(k, String::new());
+                self.put_assoc_element(name, append, &mut fresh, k, String::new())?;
             }
-            self.remove_scalar_value(name);
-            self.arrays_mut().remove(name);
-            self.insert_assoc_array_checked(name.to_string(), map);
-        } else {
-            let mut map: HashMap<usize, String> = if append {
-                self.promote_scalar_to_indexed(name);
-                self.scoped.arrays.get(name).cloned().unwrap_or_default()
+            if append {
+                // `A+=()` on an unset name still makes it an array.
+                self.assoc_arrays_mut().entry(name.to_string()).or_default();
             } else {
-                HashMap::new()
-            };
-            let old_entries = self.scoped.arrays.get(name).map_or(0, |a| a.len());
-            let max_entries = old_entries.saturating_add(
-                self.memory_limits
-                    .max_array_entries
-                    .saturating_sub(self.memory_budget.array_entries),
-            );
-            let mut next = map.keys().max().map_or(0, |k| k + 1);
+                self.remove_scalar_value(name);
+                self.arrays_mut().remove(name);
+                self.insert_assoc_array_checked(name.to_string(), fresh);
+            }
+        } else {
             // bash expands every element's value first, then evaluates the
             // subscripts in order against the array as it is being built:
             // `a=([0]=1+2 [a[0]]=x)` stores x at 3.
@@ -1429,7 +1413,7 @@ impl Interpreter {
             // THREAT[TM-DOS-114]: duplicate indices still retain every expanded
             // value until subscripts run; lease both payloads and containers.
             let mut items = BudgetedVec::new(Some(&self.execution_budget))?;
-            let mut budget = max_entries.saturating_sub(map.len());
+            let mut field_count = 0usize;
             for word in words {
                 self.execution_budget.consume_work(1)?;
                 // Bash brace-expands indexed elements before spotting
@@ -1439,29 +1423,31 @@ impl Interpreter {
                 if let Some((kw, vw, kappend)) = split_keyed_word(word).filter(|_| !braces) {
                     let key_text = self.expand_array_word(&kw).await?;
                     // `[k]=~:~` tilde-expands like an assignment value.
-                    // `[k]=~:~` tilde-expands like an assignment value.
                     let (vw, _tilde_leases) = self.tilde_assignment_value(&vw)?;
                     let val = self.expand_array_word(&vw).await?;
                     items.try_push(Item::Keyed(key_text, val, kappend))?;
                     continue;
                 }
-                if budget == 0 {
-                    break;
-                }
-                let fields = self.expand_element_fields(word, budget).await?;
-                budget = budget.saturating_sub(fields.len());
+                let fields = self.expand_element_fields(word).await?;
+                // More elements than any array may hold: stop expanding.
+                field_count = field_count.saturating_add(fields.len());
+                self.check_array_literal_len(field_count)?;
                 items.try_push(Item::Fields(fields))?;
             }
             let (items, _items_lease) = items.into_parts();
-            // Only a subscript that names the array needs it live (keeps
-            // the common case free of per-element copies).
-            let mentions_self = items
-                .iter()
-                .any(|i| matches!(i, Item::Keyed(k, ..) if k.contains(name)));
-            if mentions_self && !append {
-                self.insert_array_checked(name.to_string(), HashMap::new());
+            self.assoc_arrays_mut().remove(name);
+            if append {
+                self.promote_scalar_to_indexed(name);
+                self.arrays_mut().entry(name.to_string()).or_default();
+            } else {
+                self.remove_scalar_value(name);
+                self.insert_array_checked(name.to_string(), arrays::IndexedArray::default());
             }
-            'items: for item in items {
+            // Elements go straight into the live array: `a+=(x)` costs one
+            // write, whatever `a` holds (#3202), and a write past the limit
+            // is refused like `a[i]=x` (#3201).
+            let mut next = self.indexed_next(name);
+            for item in items {
                 match item {
                     Item::Keyed(key_text, val, kappend) => {
                         let raw = match self.try_evaluate_arithmetic_with_assign(&key_text) {
@@ -1473,79 +1459,95 @@ impl Interpreter {
                             }
                         };
                         let idx = if raw < 0 {
-                            let len = map.keys().max().map_or(0, |m| m + 1) as i64;
-                            let i = len + raw;
+                            let i = self.indexed_next(name) as i64 + raw;
                             if i < 0 {
-                                return Err(crate::error::Error::LineAbort(self.diag(format!(
-                                    "{name}[{}]: bad array subscript\n",
-                                    &*key_text
-                                ))));
+                                // Reported; the other elements are stored.
+                                let eq = if kappend { "+=" } else { "=" };
+                                let msg = self.diag(format!(
+                                    "[{}]{eq}{}: bad array subscript\n",
+                                    &*key_text, &*val
+                                ));
+                                self.queue_subst_stderr(&crate::StreamData::from(msg));
+                                continue;
                             }
                             i as usize
                         } else {
                             raw as usize
                         };
-                        let old = if kappend {
-                            Some(map.get(&idx).cloned().unwrap_or_default())
-                        } else {
-                            None
-                        };
+                        let old = kappend.then(|| {
+                            self.scoped
+                                .arrays
+                                .get(name)
+                                .and_then(|a| a.get(&idx))
+                                .cloned()
+                                .unwrap_or_default()
+                        });
                         let v = self.transform_element(attrs, old.as_deref(), val.into_inner());
-                        if map.len() >= max_entries && !map.contains_key(&idx) {
-                            break 'items;
-                        }
-                        if mentions_self {
-                            self.set_indexed_element_checked(name, idx, v.clone());
-                        }
-                        map.insert(idx, v);
-                        next = idx + 1;
+                        self.set_indexed_element_checked(name, idx, v);
+                        self.check_refused()?;
+                        next = idx.saturating_add(1);
                     }
                     Item::Fields(fields) => {
                         let (fields, _fields_lease) = fields.into_parts();
                         for field in fields {
-                            let field = field.into_inner();
-                            if map.len() >= max_entries {
-                                break 'items;
-                            }
-                            let v = self.transform_element(attrs, None, field);
-                            if mentions_self {
-                                self.set_indexed_element_checked(name, next, v.clone());
-                            }
-                            map.insert(next, v);
-                            next += 1;
+                            let v = self.transform_element(attrs, None, field.into_inner());
+                            self.set_indexed_element_checked(name, next, v);
+                            self.check_refused()?;
+                            next = next.saturating_add(1);
                         }
                     }
                 }
             }
-            self.remove_scalar_value(name);
-            self.assoc_arrays_mut().remove(name);
-            self.insert_array_checked(name.to_string(), map);
         }
         self.remove_var_attr(name, VarAttrs::NOVALUE);
         Ok(())
     }
 
-    /// Expand one unkeyed compound element into fields: word splitting for
-    /// unquoted expansions (bounded by `limit`), `"${a[@]}"` splats, brace
-    /// expansion and globbing for unquoted literals.
-    async fn expand_element_fields(
+    fn indexed_next(&self, name: &str) -> usize {
+        self.scoped
+            .arrays
+            .get(name)
+            .map_or(0, arrays::IndexedArray::next_index)
+    }
+
+    /// Fail once a compound assignment has more elements than an array may
+    /// hold, before the rest of it is expanded.
+    fn check_array_literal_len(&self, len: usize) -> Result<()> {
+        crate::limits::MemoryBudget::default()
+            .check_array_entries(len, &self.memory_limits)
+            .map_err(crate::error::Error::ResourceLimit)
+    }
+
+    /// One element of `A+=(...)` (stored) or `A=(...)` (collected in `fresh`).
+    fn put_assoc_element(
         &mut self,
-        word: &Word,
-        limit: usize,
-    ) -> Result<BudgetedVec<BudgetedString>> {
+        name: &str,
+        append: bool,
+        fresh: &mut arrays::AssocArray,
+        key: String,
+        value: String,
+    ) -> Result<()> {
+        if append {
+            self.set_assoc_element_checked(name.to_string(), key, value);
+            return self.check_refused();
+        }
+        fresh.insert(key, value);
+        self.check_array_literal_len(fresh.len())
+    }
+
+    /// Expand one unkeyed compound element into fields: word splitting for
+    /// unquoted expansions, `"${a[@]}"` splats, brace
+    /// expansion and globbing for unquoted literals.
+    async fn expand_element_fields(&mut self, word: &Word) -> Result<BudgetedVec<BudgetedString>> {
         // Brace expansion runs first on the unexpanded word, as for command
         // arguments: `a=("x"{1,2})` gives `x1 x2`, `a=('{a,b}')` stays literal.
         let Some(braced) = self.brace_expand_word(word) else {
-            let fields = self.expand_element_word(word, limit).await?;
+            let fields = self.expand_element_word(word).await?;
             return self.lease_array_fields(fields);
         };
         let mut fields = BudgetedVec::new(Some(&self.execution_budget))?;
         for w in &braced {
-            let left = limit.saturating_sub(fields.len());
-            if left == 0 {
-                break;
-            }
-            let expanded = self.expand_element_word(w, left).await?;
+            let expanded = self.expand_element_word(w).await?;
             let leased = self.lease_array_fields(expanded)?;
             let (expanded, _lease) = leased.into_parts();
             for field in expanded {
@@ -1568,7 +1570,7 @@ impl Interpreter {
 
     /// One brace-expanded compound element: splitting, splats, then globbing
     /// for words with unquoted literal text.
-    async fn expand_element_word(&mut self, word: &Word, limit: usize) -> Result<Vec<String>> {
+    async fn expand_element_word(&mut self, word: &Word) -> Result<Vec<String>> {
         let is_unquoted_expansion = !word.quoted
             && word.parts.iter().any(|p| {
                 matches!(
@@ -1594,24 +1596,18 @@ impl Interpreter {
             // `p='*.txt'; a=($p)` holds the matching files.
             let expanded = self.expand_array_word(word).await?;
             let mut fields = Vec::new();
-            for field in self.ifs_split_limited(&expanded, limit)? {
+            for field in self.ifs_split(&expanded)? {
                 match self.expand_glob_item(&field, false).await {
                     Ok(items) => fields.extend(items),
                     Err(pat) => return Err(self.failglob_abort(&pat)),
                 }
-                if fields.len() >= limit {
-                    break;
-                }
             }
-            fields.truncate(limit);
             return Ok(fields);
         }
         // `"${a[@]:1}"`, `"x${a[@]}y"`: a quoted word with an `@` splat
         // keeps one field per element.
         if is_splat || word.quoted && !word.has_unquoted_glob && word_has_at_splat(word) {
-            let mut fields = self.expand_word_to_fields(word).await?;
-            fields.truncate(limit);
-            return Ok(fields);
+            return self.expand_word_to_fields(word).await;
         }
         let value = self.expand_array_word(word).await?;
         let literal_only = word.parts.iter().all(|p| matches!(p, WordPart::Literal(_)));
@@ -1623,15 +1619,13 @@ impl Interpreter {
         if !globbable {
             return Ok(vec![value.into_inner()]);
         }
-        let mut fields = match self
+        match self
             .expand_glob_item(&value, word.quoted && word.has_unquoted_glob)
             .await
         {
-            Ok(items) => items,
-            Err(pat) => return Err(self.failglob_abort(&pat)),
-        };
-        fields.truncate(limit);
-        Ok(fields)
+            Ok(items) => Ok(items),
+            Err(pat) => Err(self.failglob_abort(&pat)),
+        }
     }
 
     /// `shopt -s failglob` with no match in an array literal: bash reports

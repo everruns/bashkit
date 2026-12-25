@@ -60,10 +60,7 @@ impl<'a> ForkStorage<'a> {
 }
 
 impl Interpreter {
-    pub(super) fn pipeline_fork_storage(
-        &self,
-        stdin: Option<&crate::StreamData>,
-    ) -> Result<ExecutionBudgetLease> {
+    pub(super) fn pipeline_fork_storage(&self) -> Result<ExecutionBudgetLease> {
         let mut storage = ForkStorage::new(&self.execution_budget);
         // Fixed heap owners created by the fork. Pipes hold their own lease. The future's
         // actual layout is leased separately before Box::pin.
@@ -74,10 +71,7 @@ impl Interpreter {
                 + size_of::<Arc<pipe::Pipe>>(),
         )?;
         storage.add(self.proc_subs.fork_storage_bytes())?;
-        if let Some(stdin) = stdin {
-            storage.add(stdin.len())?;
-            storage.add(stdin.text_lossy().len())?;
-        }
+        // The first stage's stdin is shared with this shell, not copied.
         storage.path(&self.cwd)?;
         storage.add(self.last_command_name.len())?;
         storage.add(self.prompt_user.len())?;
@@ -101,28 +95,15 @@ impl Interpreter {
                     storage.add(value.len())?;
                 }
             }
-            storage.map::<String, Option<HashMap<usize, String>>>(frame.local_arrays.capacity())?;
-            for (name, values) in &frame.local_arrays {
+            storage.map::<String, Option<arrays::IndexedArray>>(frame.local_arrays.capacity())?;
+            // Array contents are shared with this shell, not copied.
+            for name in frame.local_arrays.keys() {
                 storage.add(name.len())?;
-                if let Some(values) = values {
-                    storage.map::<usize, String>(values.capacity())?;
-                    for value in values.values() {
-                        storage.add(value.len())?;
-                    }
-                }
             }
-            storage.map::<String, Option<HashMap<String, String>>>(
-                frame.local_assoc_arrays.capacity(),
-            )?;
-            for (name, values) in &frame.local_assoc_arrays {
+            storage
+                .map::<String, Option<arrays::AssocArray>>(frame.local_assoc_arrays.capacity())?;
+            for name in frame.local_assoc_arrays.keys() {
                 storage.add(name.len())?;
-                if let Some(values) = values {
-                    storage.map::<String, String>(values.capacity())?;
-                    for (name, value) in values {
-                        storage.add(name.len())?;
-                        storage.add(value.len())?;
-                    }
-                }
             }
         }
         storage.slice::<SourceFrame>(self.bash_source_stack.len())?;

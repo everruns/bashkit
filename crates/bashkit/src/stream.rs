@@ -52,6 +52,8 @@ pub struct StreamData {
     text_start: usize,
     storage: Option<Box<StreamStorage>>,
     truncated: bool,
+    /// The shell stdin this is a view of (`ShellStdin::view`), 0 for none.
+    origin: usize,
 }
 
 // Host-facing stream values can be cloned outside any request. Clones share
@@ -64,6 +66,7 @@ impl Clone for StreamData {
             text_start: self.text_start,
             truncated: self.truncated,
             storage: None,
+            origin: self.origin,
         }
     }
 }
@@ -236,6 +239,7 @@ impl StreamData {
             text_start: 0,
             storage: None,
             truncated: false,
+            origin: 0,
         }
     }
     pub fn as_bytes(&self) -> &[u8] {
@@ -264,12 +268,19 @@ impl StreamData {
     pub fn is_empty(&self) -> bool {
         self.as_bytes().is_empty()
     }
+    pub(crate) fn origin(&self) -> usize {
+        self.origin
+    }
+    pub(crate) fn set_origin(&mut self, origin: usize) {
+        self.origin = origin;
+    }
     pub(crate) fn was_truncated(&self) -> bool {
         self.truncated
     }
 
     /// Whether `self` is a clone of `other` (the same shared buffer at the
     /// same position), not merely equal bytes. Empty streams share nothing.
+    #[cfg(test)]
     pub(crate) fn is_view_of(&self, other: &Self) -> bool {
         match (&self.buffer, &other.buffer) {
             (Some(a), Some(b)) => {
@@ -417,6 +428,61 @@ impl StreamData {
         Ok(self.truncated)
     }
 
+    /// Move `other` behind what is held, without a second copy of it where
+    /// possible: `other` is left empty.
+    ///
+    /// Important decision (#3203): every construct that collects a command's
+    /// output (`{ }`, `if`, a loop, a function's trap, `2>&1`) goes through
+    /// here. Copying instead charged the same bytes once per nesting level,
+    /// so a group held half of what the budget allows and three levels a
+    /// third. Taken over whole when nothing is held yet; a short head (`echo
+    /// title; cat big`) moves in front of the longer tail.
+    pub(crate) fn try_absorb(
+        &mut self,
+        other: &mut Self,
+        limit: usize,
+        budget: &crate::limits::ExecutionBudget,
+    ) -> Result<bool, crate::limits::LimitExceeded> {
+        let mut other = std::mem::take(other);
+        if other.len() > limit.saturating_sub(self.len()) || other.start > 0 {
+            return self.try_append(&other, limit, budget);
+        }
+        if other.is_empty() {
+            self.truncated |= other.truncated;
+            return Ok(self.truncated);
+        }
+        if self.is_empty() {
+            other.truncated |= self.truncated;
+            other.origin = 0;
+            other.admit_storage(budget)?;
+            *self = other;
+            return Ok(self.truncated);
+        }
+        if self.len() < other.len()
+            && self.is_utf8()
+            && other.is_utf8()
+            && other
+                .buffer
+                .as_ref()
+                .is_some_and(|b| Arc::strong_count(b) == 1)
+        {
+            let lease = other.storage.take().and_then(|storage| {
+                let [raw, _text] = *storage;
+                raw
+            });
+            if let Buffer::Utf8(tail) = other.take_buffer() {
+                let mut text = crate::limits::BudgetedString::adopt(tail, lease, budget)?;
+                text.try_prepend(self.text_view())?;
+                let (text, lease) = text.into_parts();
+                let truncated = self.truncated | other.truncated;
+                *self = Self::from_buffer(Buffer::Utf8(text)).with_storage([lease, None]);
+                self.truncated = truncated;
+                return Ok(truncated);
+            }
+        }
+        self.try_append(&other, limit, budget)
+    }
+
     /// Append ordinary stream values. Request accumulators use `try_append`.
     pub(crate) fn append(&mut self, other: &Self) {
         self.truncated |= other.truncated;
@@ -456,6 +522,17 @@ impl StreamData {
         Self::from(bytes[bytes.len().min(start)..].to_vec())
     }
     /// Shell variables cannot contain NUL. This is the command-substitution text boundary.
+    pub(crate) fn into_command_substitution_text(mut self) -> String {
+        if self.is_utf8()
+            && !self.as_bytes().contains(&0)
+            && let Buffer::Utf8(text) = self.take_buffer()
+        {
+            return text;
+        }
+        self.command_substitution_text()
+    }
+
+    /// See `into_command_substitution_text`.
     pub(crate) fn command_substitution_text(&self) -> String {
         let bytes: Vec<u8> = self
             .as_bytes()

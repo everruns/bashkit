@@ -881,7 +881,7 @@ impl Interpreter {
     /// arrays, 1 for a set scalar (element 0), 0 otherwise.
     pub(super) fn indexed_len_for_subscript(&self, name: &str) -> i64 {
         if let Some(arr) = self.scoped.arrays.get(name) {
-            return arr.keys().max().map_or(0, |m| *m as i64 + 1);
+            return arr.next_index() as i64;
         }
         i64::from(self.lookup_regular_variable(name).is_some())
     }

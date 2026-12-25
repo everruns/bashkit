@@ -931,7 +931,12 @@ repo so the next class is found first. See `scripts/compat-matrix/README.md`.
   `devices` (endless devices in every reader), `operands` (every command with
   missing, unreadable, directory, empty, `--` and unknown-option operands) and
   `edges` (every command's `--help`, `--version`, unknown options, empty and
-  closed stdin; compared by status and stream shape).
+  closed stdin; compared by status and stream shape), `subshell-nesting` (a
+  shell inside each kind of forked shell: `$BASHPID`, EXIT trap ownership),
+  `shared-stdin` (what every command leaves of a loop's stdin, by its place in a
+  pipeline and by what feeds the loop). An axis of *nesting* belongs in every
+  matrix about shell state: #3199 and #3200 both hid one level below a context
+  that was already covered.
 - **Compared:** status, stdout, and whether stderr is empty. stderr text is
   locale-dependent (GNU quotes `'x'` in C and `‘x’` in UTF-8), so it is only
   listed by `--wording` for triage.
@@ -947,6 +952,23 @@ repo so the next class is found first. See `scripts/compat-matrix/README.md`.
 - Commands whose host program is a different implementation from the one
   bashkit follows (Info-ZIP zip, mawk, ripgrep and Perl `shasum` wording) and
   host-layout commands are excluded per matrix, with the reason beside them.
+
+## Limit, Budget and Growth Sweeps
+
+The matrices compare small inputs. Three sweeps cover size, with no bash needed
+(#3201-#3203 were all size bugs no small case could show):
+
+- `limit_sweep_tests.rs`, limits: each construct runs under each configurable
+  limit at several values; it must give the unlimited result or an error naming
+  the limit. Pattern matching must answer the same at any length.
+- `limit_sweep_tests.rs`, budget: each construct that collects output must carry
+  about the whole `max_live_intermediate_bytes`, so output copied or charged
+  twice fails.
+- `array_growth_allocation_tests.rs`, growth: four times the steps may allocate
+  about four times the bytes. It counts allocations instead of time, so it does
+  not depend on the machine.
+
+A new construct, limit or loop shape is one more row in the matching list.
 
 ## Oils Spec Pass Rate
 

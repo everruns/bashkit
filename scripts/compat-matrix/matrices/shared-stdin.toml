@@ -1,0 +1,60 @@
+description = "Everything a loop body runs shares the loop's stdin: what a command reads is gone, what it leaves is still there (#3141, #3200)"
+emit_every = 7
+setup = """
+printf '1\\n2\\n3\\n4\\n5\\n' > list
+printf 'echo "s$1"\\n' > quiet.sh
+printf 'read -r x; echo "s$x"\\n' > takes.sh
+q() { echo "q$1"; }
+t() { local x; read -r x; echo "t$x"; }
+"""
+template = "{source}"
+
+[axes]
+# How the list reaches the shell: a live pipe, a finished pipe, a file.
+source = [
+  "seq 1 5 | {holder}",
+  "printf '1\\n2\\n3\\n4\\n5\\n' | {holder}",
+  "for i in 1 2 3 4 5; do echo $i; done | {holder}",
+  "cat list | {holder}",
+  "{holder} < list",
+  "{holder} < <(seq 1 5)",
+  "exec < list; {holder}",
+]
+# Who reads it around the command.
+holder = [
+  "while read -r n; do {place}; done",
+  "{ {place}; echo --; cat; }",
+]
+# Where in the body the command stands.
+place = [
+  "{cmd}",
+  "{cmd} | cat",
+  "{cmd} | tr a-z A-Z | cat",
+  "x=$({cmd}); echo \"[$x]\"",
+  "x=$({cmd} | cat); echo \"[$x]\"",
+  "if {cmd} | grep -q 1; then echo yes; else echo no; fi",
+  "( {cmd} )",
+  "( {cmd} ) | cat",
+  "{ {cmd}; } | cat",
+  "{ {cmd}; {cmd}; } | cat",
+  "cat <({cmd})",
+  "{cmd} </dev/null | cat",
+]
+# Commands that read nothing, one line, or run other shell code.
+cmd = [
+  "q 1",
+  "t",
+  "eval 'echo \"e1\"'",
+  "eval 'read -r x; echo \"e$x\"'",
+  "source ./quiet.sh 1",
+  ". ./takes.sh",
+  "bash quiet.sh 1",
+  "bash takes.sh",
+  "bash -c 'read -r x; echo \"b$x\"'",
+  "env FOO=1 bash takes.sh",
+  "timeout 5 bash takes.sh",
+  "command eval 'read -r x; echo \"c$x\"'",
+  "builtin read -r x",
+  "echo 1",
+  "read -r x",
+]

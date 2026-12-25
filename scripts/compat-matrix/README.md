@@ -32,6 +32,7 @@ Each `matrices/<name>.toml` holds:
 | `compare` | `exact` (default): status, stdout, stderr emptiness. `shape`: status and which streams are empty, for help or version text |
 | `exclude_commands` | Commands left out of `@commands` |
 | `[command_args]` | Arguments a command needs before the axis value (`grep a`) |
+| `emit_every` | Record every Nth matching case (large matrices); the live run still compares all of them |
 | `emit_skip` | Regexes; matching cases are compared but never recorded (timings) |
 
 An axis value of `"@commands"` expands to the commands bashkit provides that
@@ -41,6 +42,12 @@ ship does not change what the gate counts. To cover a new builtin, add it to
 the list and fix or record its gaps. Not yet covered (on CI runners, not in the
 reference set): `xxd`, `hexdump`, `tree`, `uuidgen`, `parallel`, `envsubst`,
 `busybox`, `column`, `/usr/bin/time`.
+
+## What a matrix cannot find
+
+Matrices use small inputs, so they do not see a limit, a cost that grows, or
+memory charged twice. `limit_sweep_tests.rs` and
+`array_growth_allocation_tests.rs` in `crates/bashkit/tests` sweep those.
 
 ## Two gates
 
@@ -71,3 +78,7 @@ reference set): `xxd`, `hexdump`, `tree`, `uuidgen`, `parallel`, `envsubst`,
 Pick a behaviour that should hold everywhere, list the contexts as axes, run
 it, and read the `by <axis>` lines: an axis value that collects most of the
 differences is the class to fix. Fix the class, emit, lower its gaps.
+
+For anything a shell keeps (ids, traps, stdin, descriptors), nest the contexts:
+a subshell inside a subshell, a pipeline inside a loop body. State that is right
+one level down has been wrong two levels down (#3199, #3200).

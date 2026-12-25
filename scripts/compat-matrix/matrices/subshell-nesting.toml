@@ -1,0 +1,36 @@
+description = "A subshell inside another one is a shell of its own: its parent's EXIT trap is not its trap, its $BASHPID is new (#3199)"
+emit_every = 5
+template = "{outer}"
+
+[axes]
+outer = [
+  "{ {body}; } | cat",
+  "( {body} )",
+  "( {body} ) | cat",
+  "( : ); ( {body} ) | cat",
+  "( : ); { {body}; } | cat",
+  "echo x | { {body}; }",
+  "{ {body}; } & wait",
+  "( {body} ) & wait",
+  "x=$({body}); echo \"<$x>\"",
+  "cat <({body})",
+  "( ( {body} ) | cat ) | cat",
+  "f() { {body}; }; f | cat",
+  "coproc { {body}; }; cat <&\"${COPROC[0]}\"; wait",
+]
+body = [
+  "trap 'echo bye' EXIT; {inner}; echo end",
+  "trap 'echo bye' EXIT; ( : ); {inner}; echo end",
+  "trap 'echo outer' EXIT; ( trap 'echo inner' EXIT; {inner} ); echo end",
+  "a=$BASHPID; {inner}; echo end",
+]
+inner = [
+  "y=$(echo a $((BASHPID == a))); echo \"[$y]\"",
+  "( echo a $((BASHPID == a)) )",
+  "{ echo a $((BASHPID == a)); } | cat",
+  "echo a | { cat; echo $((BASHPID == a)); }",
+  "{ echo a $((BASHPID == a)); } & wait",
+  "cat <(echo a $((BASHPID == a)))",
+  "{ { echo a $((BASHPID == a)); } | cat; } | cat",
+  "{ echo $BASHPID > pid; } & wait; [ \"$(cat pid)\" = $! ] && echo same || echo other",
+]

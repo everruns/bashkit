@@ -246,6 +246,11 @@ pass in CI); only divergences and boundaries are recorded here.
 | L-MAKE-002 | make | No built-in implicit rules (as `make -r`), pattern rules do not chain through intermediate files, and `vpath`/`VPATH` are not searched | The sandbox has no compiler for built-in rules to call; chaining and directory search are the next steps if real makefiles need them | `l_make_002_no_builtin_or_chained_rules` |
 | L-MAKE-003 | make | Recipes always run in the sandbox shell one at a time: `SHELL` is ignored, `-j` is accepted but sequential, and `$(MAKE)` fails at MAKELEVEL 4 (`recursive make depth exceeds 4`; GNU has no cap) | Recipes must stay inside the interpreter; each nested make runs on the caller's stack (TM-DOS-126) | `l_make_003_sequential_sandbox_shell` |
 
+Every limit is an error, never a shortened result: brace expansion stops at
+100,000 words (one range or in total), an array at `max_array_entries`, word
+splitting at `max_word_split_fields`, and the command does not run with part of
+its data (`limit_sweep_tests.rs`).
+
 Safety boundaries (enforced, not bugs): printf width/precision caps (10,000;
 `printf "%10239s"` fails, so `bashbox_du_human_rounding` is skipped),
 output buffer caps, getline file-cache cap, shared regex size limit, runtime regex

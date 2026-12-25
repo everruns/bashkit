@@ -313,8 +313,10 @@ The compiler package then had 558 bytes of gzip room, too little for the next
 fix: #3198 measured 8,045,710 raw / 3,188,482 gzip / 2,264,675 Brotli. This
 opt-in profile now has its own raw cap (8.3 MB) and 3-4% room in all
 three, so ordinary fixes do not need a cap change; the default caps stayed.
-Normal packages have 3.165 MB gzip / 2.255 MB Brotli caps; their raw cap
-is 8.05 MB. Both profiles keep all runtime resource limits.
+Normal packages have 3.185 MB gzip / 2.265 MB Brotli caps; their raw cap
+is 8.05 MB. The array, stdin and pattern work for #3199-#3203 measured
+8,007,892 raw / 3,169,790 gzip / 2,250,078 Brotli, 4.8 KB over the previous
+3.165 MB gzip cap. Both profiles keep all runtime resource limits.
 A second Binaryen flatten/rereloop/convergence pass was rejected: it saved about
 10 KB but jq timings regressed in fixed-CPU probes. Execution speed takes
 precedence over that small transfer saving. Tests enforce explicit feature

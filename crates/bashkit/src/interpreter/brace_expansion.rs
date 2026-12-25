@@ -11,10 +11,24 @@ impl Interpreter {
     /// Returns a Vec of expanded strings, or a single-element Vec if no braces
     /// THREAT[TM-DOS-042]: Cap total expansion count to prevent combinatorial OOM.
     pub(super) fn expand_braces(&self, s: &str) -> Vec<String> {
-        const MAX_BRACE_EXPANSION_TOTAL: usize = 100_000;
         let mut count = 0;
         let mut bytes = 0;
-        self.expand_braces_capped(s, &mut count, &mut bytes, MAX_BRACE_EXPANSION_TOTAL, 0)
+        self.expand_braces_capped(
+            s,
+            &mut count,
+            &mut bytes,
+            Self::MAX_BRACE_EXPANSION_TOTAL,
+            0,
+        )
+    }
+
+    /// Words one brace expansion may produce; also the parser's ceiling for
+    /// a single range (`parser::budget`), so a range either fails to parse
+    /// or expands in full.
+    const MAX_BRACE_EXPANSION_TOTAL: usize = 100_000;
+
+    fn refuse_brace_expansion(&self) {
+        self.refuse_expansion("brace expansion", Self::MAX_BRACE_EXPANSION_TOTAL);
     }
 
     /// THREAT[TM-DOS-042]: The combinatorial `count` cap alone is insufficient
@@ -39,6 +53,9 @@ impl Interpreter {
             || *bytes >= Self::MAX_EXPANSION_RESULT_BYTES
             || recursion_depth >= MAX_BRACE_EXPANSION_DEPTH
         {
+            if s.contains('{') && (s.contains(',') || s.contains("..")) {
+                self.refuse_brace_expansion();
+            }
             return vec![s.to_string()];
         }
 
@@ -117,6 +134,7 @@ impl Interpreter {
             let mut results = Vec::new();
             for item in range_result {
                 if *count >= max || *bytes >= Self::MAX_EXPANSION_RESULT_BYTES {
+                    self.refuse_brace_expansion();
                     break;
                 }
                 let expanded = format!("{}{}{}", prefix, item, suffix);
@@ -148,6 +166,7 @@ impl Interpreter {
         let mut results = Vec::new();
         for item in items {
             if *count >= max || *bytes >= Self::MAX_EXPANSION_RESULT_BYTES {
+                self.refuse_brace_expansion();
                 break;
             }
             let expanded = format!("{}{}{}", prefix, item, suffix);
@@ -262,9 +281,6 @@ impl Interpreter {
     /// Try to expand a range like 1..5, a..z, or 1..10..2
     /// THREAT[TM-DOS-041]: Cap range size to prevent OOM from {1..999999999}
     pub(super) fn try_expand_range(&self, content: &str) -> Option<Vec<String>> {
-        /// Maximum number of elements in a brace range expansion
-        const MAX_BRACE_RANGE: u64 = 10_000;
-
         // Check for .. separator: accept {start..end} or {start..end..step}
         let parts: Vec<&str> = content.split("..").collect();
         if parts.len() != 2 && parts.len() != 3 {
@@ -293,8 +309,9 @@ impl Interpreter {
             let abs_step = step.unsigned_abs() as u128;
             let abs_diff = (end_num as i128 - start_num as i128).unsigned_abs();
             let range_size = abs_diff / abs_step + 1;
-            if range_size > MAX_BRACE_RANGE as u128 {
-                return None; // Treat as literal — too large
+            if range_size > Self::MAX_BRACE_EXPANSION_TOTAL as u128 {
+                self.refuse_brace_expansion();
+                return None;
             }
 
             let mut results = Vec::new();
@@ -323,10 +340,12 @@ impl Interpreter {
             const MAX_BRACE_ZERO_PAD_WIDTH: usize = 1024;
             const MAX_BRACE_RANGE_BYTES: u128 = 16 * 1024 * 1024;
             if width > MAX_BRACE_ZERO_PAD_WIDTH {
+                self.refuse_expansion("brace range width", MAX_BRACE_ZERO_PAD_WIDTH);
                 return None;
             }
             let est_item_bytes = width.max(20) as u128;
             if range_size.saturating_mul(est_item_bytes) > MAX_BRACE_RANGE_BYTES {
+                self.refuse_expansion("brace range byte", MAX_BRACE_RANGE_BYTES as usize);
                 return None;
             }
             let mut i = start_num as i128;

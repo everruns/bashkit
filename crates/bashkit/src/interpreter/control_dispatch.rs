@@ -75,7 +75,7 @@ macro_rules! sequence_body {
             $shell.maybe_emit_output(&result.stdout, &result.stderr, emit_before)
                 .await?;
             if $shell.retain_streamed_output() {
-                $shell.append_output(&mut stdout, &mut stderr, &result.stdout, &result.stderr, false)?;
+                $shell.append_output(&mut stdout, &mut stderr, &mut result.stdout, &mut result.stderr, false)?;
             }
             exit_code = result.exit_code;
             $shell.last_exit_code = exit_code;
@@ -198,7 +198,7 @@ macro_rules! arithmetic_for_body {
             // body. Preserve that order in buffered execution too; prepending
             // them to the finished loop moves them ahead of its first output.
             if let Some(debug) = debug.take() {
-                acc.append_output(&ExecResult {
+                acc.append_output(&mut ExecResult {
                     stdout: debug.stdout,
                     stderr: debug.stderr,
                     ..Default::default()
@@ -340,7 +340,7 @@ macro_rules! condition_loop_body {
 
                 // Check $condition (no errexit - conditions are expected to fail)
                 let emit_before_cond = $shell.output_emit_count;
-                let condition_result = control_condition!($kind, $shell, $condition, 0 $(, $prepared)?).await?;
+                let mut condition_result = control_condition!($kind, $shell, $condition, 0 $(, $prepared)?).await?;
                 // Condition commands produce visible output (e.g., `while cat <<EOF; do ... done`)
                 $shell.maybe_emit_output(
                     &condition_result.stdout,
@@ -348,7 +348,7 @@ macro_rules! condition_loop_body {
                     emit_before_cond,
                 )
                 .await?;
-                acc.append_output(&condition_result, &$shell.execution_budget)?;
+                acc.append_output(&mut condition_result, &$shell.execution_budget)?;
                 // `while break; do` leaves the loop from its $condition.
                 if condition_result.control_flow != ControlFlow::None {
                     match acc.accumulate(ExecResult {
@@ -407,8 +407,8 @@ macro_rules! if_body {
         let mut cond_stderr = crate::StreamData::new();
 
         // Execute condition (no errexit checking - conditions are expected to fail)
-        let condition_result = control_condition!($kind, $shell, &$if_cmd.condition, 0 $(, $prepared)?).await?;
-        $shell.append_output(&mut cond_stdout, &mut cond_stderr, &condition_result.stdout, &condition_result.stderr, false)?;
+        let mut condition_result = control_condition!($kind, $shell, &$if_cmd.condition, 0 $(, $prepared)?).await?;
+        $shell.append_output(&mut cond_stdout, &mut cond_stderr, &mut condition_result.stdout, &mut condition_result.stderr, false)?;
         // `exit`/`return`/`break` (or a fatal expansion error) inside the
         // condition ends the `if` with that control flow.
         if condition_result.control_flow != ControlFlow::None {
@@ -424,7 +424,7 @@ macro_rules! if_body {
         if condition_result.exit_code == 0 {
             // Condition succeeded, execute then branch
             let mut result = control_body!($kind, $shell, &$if_cmd.then_branch, 1 $(, $prepared)?).await?;
-            $shell.append_output(&mut cond_stdout, &mut cond_stderr, &result.stdout, &result.stderr, false)?;
+            $shell.append_output(&mut cond_stdout, &mut cond_stderr, &mut result.stdout, &mut result.stderr, false)?;
             result.stdout = cond_stdout;
             result.stderr = cond_stderr;
             return Ok(result);
@@ -432,8 +432,8 @@ macro_rules! if_body {
 
         // Check elif branches
         for (_index, (elif_condition, elif_body)) in $if_cmd.elif_branches.iter().enumerate() {
-            let elif_result = control_condition!($kind, $shell, elif_condition, 2 + _index * 2 $(, $prepared)?).await?;
-            $shell.append_output(&mut cond_stdout, &mut cond_stderr, &elif_result.stdout, &elif_result.stderr, false)?;
+            let mut elif_result = control_condition!($kind, $shell, elif_condition, 2 + _index * 2 $(, $prepared)?).await?;
+            $shell.append_output(&mut cond_stdout, &mut cond_stderr, &mut elif_result.stdout, &mut elif_result.stderr, false)?;
             if elif_result.control_flow != ControlFlow::None {
                 return Ok(ExecResult {
                     stdout: cond_stdout,
@@ -446,7 +446,7 @@ macro_rules! if_body {
 
             if elif_result.exit_code == 0 {
                 let mut result = control_body!($kind, $shell, elif_body, 3 + _index * 2 $(, $prepared)?).await?;
-                $shell.append_output(&mut cond_stdout, &mut cond_stderr, &result.stdout, &result.stderr, false)?;
+                $shell.append_output(&mut cond_stdout, &mut cond_stderr, &mut result.stdout, &mut result.stderr, false)?;
                 result.stdout = cond_stdout;
                 result.stderr = cond_stderr;
                 return Ok(result);
@@ -456,7 +456,7 @@ macro_rules! if_body {
         // Execute else branch if present
         if let Some(else_branch) = &$if_cmd.else_branch {
             let mut result = control_body!($kind, $shell, else_branch, 2 + $if_cmd.elif_branches.len() * 2 $(, $prepared)?).await?;
-            $shell.append_output(&mut cond_stdout, &mut cond_stderr, &result.stdout, &result.stderr, false)?;
+            $shell.append_output(&mut cond_stdout, &mut cond_stderr, &mut result.stdout, &mut result.stderr, false)?;
             result.stdout = cond_stdout;
             result.stderr = cond_stderr;
             return Ok(result);

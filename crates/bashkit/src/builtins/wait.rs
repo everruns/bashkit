@@ -91,9 +91,9 @@ impl Builtin for Wait {
                 Some(id) => {
                     let mut table = jobs.lock();
                     reaped_pid = u32::try_from(id).ok();
-                    if let Some(r) = table.reap(id) {
-                        stdout.try_append(&r.stdout, usize::MAX, budget)?;
-                        stderr.try_append(&r.stderr, usize::MAX, budget)?;
+                    if let Some(mut r) = table.reap(id) {
+                        stdout.try_absorb(&mut r.stdout, usize::MAX, budget)?;
+                        stderr.try_absorb(&mut r.stderr, usize::MAX, budget)?;
                         exit_code = r.exit_code;
                     }
                 }
@@ -104,9 +104,9 @@ impl Builtin for Wait {
                 .await;
             let mut table = jobs.lock();
             for id in table.ids() {
-                if let Some(r) = table.reap(id) {
-                    stdout.try_append(&r.stdout, usize::MAX, budget)?;
-                    stderr.try_append(&r.stderr, usize::MAX, budget)?;
+                if let Some(mut r) = table.reap(id) {
+                    stdout.try_absorb(&mut r.stdout, usize::MAX, budget)?;
+                    stderr.try_absorb(&mut r.stderr, usize::MAX, budget)?;
                 }
             }
         } else {
@@ -132,9 +132,9 @@ impl Builtin for Wait {
                     })
                     .await;
                 match r {
-                    Some(r) => {
-                        stdout.try_append(&r.stdout, usize::MAX, budget)?;
-                        stderr.try_append(&r.stderr, usize::MAX, budget)?;
+                    Some(mut r) => {
+                        stdout.try_absorb(&mut r.stdout, usize::MAX, budget)?;
+                        stderr.try_absorb(&mut r.stderr, usize::MAX, budget)?;
                         exit_code = r.exit_code;
                     }
                     None => exit_code = 127,

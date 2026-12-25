@@ -595,7 +595,8 @@ mod brace_expansion_dos {
     /// TM-DOS-042: Combinatorial blowup `{1..100}{1..100}{1..100}` (= 1M) cannot
     /// allocate more than the runtime cap of 100k strings. Each individual range
     /// passes the static check, so this exercises the runtime cap in
-    /// `expand_braces_capped`.
+    /// `expand_braces_capped`, which fails the command rather than running it
+    /// with the first 100k words (#3201).
     #[tokio::test]
     async fn security_audit_brace_expansion_combinatorial_capped() {
         let limits = ExecutionLimits::new()
@@ -603,21 +604,14 @@ mod brace_expansion_dos {
             .timeout(Duration::from_secs(15));
         let mut bash = Bash::builder().limits(limits).build();
 
-        // Pipe through `wc -w` so we don't materialise the whole expansion in stdout.
-        let result = bash
+        let error = bash
             .exec("echo {1..100}{1..100}{1..100} | wc -w")
             .await
-            .expect("combinatorial expansion must not panic or OOM");
-        let count: usize = result.stdout.trim().parse().unwrap_or(usize::MAX);
-
-        // Hard upper bound: runtime cap is 100k, plus one literal "tail" string
-        // that the loop emits when count >= max.
+            .expect_err("a million words must be refused");
         assert!(
-            count <= 200_000,
-            "combinatorial expansion produced {count} words, expected <= 200000",
+            error.to_string().contains("brace expansion limit (100000)"),
+            "{error}"
         );
-        // And it must produce *something* — sanity check that the call ran.
-        assert!(count > 0, "combinatorial expansion returned no output");
     }
 }
 
