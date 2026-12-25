@@ -208,6 +208,8 @@ class Runner:
         bash = matrix.run_bash(script, case.locale)
         if bash.returncode == -1 or (bash.returncode == 127 and b"command not found" in bash.stderr):
             return None  # no oracle
+        if b"${COPROC[0]}" in bash.stderr and b"Bad file descriptor" in bash.stderr:
+            return None  # bash closed the pipe of a coproc that was already done
         kit = self.bashkit(script)
         if kit is None:
             return "hang", f"nothing after {self.timeout:.0f} s", show(bash)

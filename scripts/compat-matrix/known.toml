@@ -33,5 +33,5 @@ note = "#3213: a fatal expansion error in `bash -c` exits with 127, not 1."
 
 [[known]]
 kind = "output"
-contexts = "(errexit.*exit_trap|exit_trap.*errexit).*(redirect|discard)"
-note = "#3213: when `set -e` ends the shell inside a redirected group, bash runs the EXIT trap with the redirect still in place."
+contexts = "exit_trap.*(redirect|discard)|(redirect|discard).*exit_trap"
+note = "#3213: when `exit` or `set -e` ends the shell inside a redirected group, bash runs the EXIT trap with the redirect still in place."

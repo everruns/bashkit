@@ -11,6 +11,7 @@ import sys
 import tempfile
 import tomllib
 import unittest
+import unittest.mock
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 HERE = REPO / "scripts" / "compat-matrix"
@@ -111,6 +112,14 @@ class FakeBashkit(unittest.TestCase):
         self.assertIsNone(runner.judge(Case("behaviours", "array_literal", ("group",), 3)))
         runner = self.runner('[[ $script == *eval* ]] && { echo "resource limit" >&2; exit 1; }')
         self.assertEqual(runner.judge(Case("behaviours", "array_literal", ("eval",), 3))[0], "limit")
+
+
+class NoOracleTests(unittest.TestCase):
+    def test_bash_losing_its_coproc_is_no_finding(self):
+        runner = search.Runner("/bin/false", space())
+        lost = subprocess.CompletedProcess([], 0, b"", b'x: "${COPROC[0]}": Bad file descriptor\n')
+        with unittest.mock.patch.object(search.matrix, "run_bash", return_value=lost):
+            self.assertIsNone(runner.judge(Case("behaviours", "echo", ("coproc",))))
 
 
 class ReportTests(unittest.TestCase):
