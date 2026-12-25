@@ -191,6 +191,7 @@ pub(super) struct Host {
     pub(super) stdin: Option<String>,
     /// `stdin` lost bytes when it was decoded.
     pub(super) stdin_lossy: bool,
+    pub(super) stdin_usage: Option<(Arc<std::sync::atomic::AtomicUsize>, usize)>,
     pub(super) budget: Option<crate::limits::ExecutionBudget>,
     pub(super) clock: Date,
     pub(super) bridge: Option<Bridge>,
@@ -264,6 +265,10 @@ impl Io {
             return String::new();
         }
         self.stdin_taken = true;
+        // Report the original byte length, even after lossy text decoding.
+        if let Some((slot, bytes)) = self.host.stdin_usage.take() {
+            slot.store(bytes, std::sync::atomic::Ordering::Release);
+        }
         self.host.stdin.take().unwrap_or_default()
     }
 

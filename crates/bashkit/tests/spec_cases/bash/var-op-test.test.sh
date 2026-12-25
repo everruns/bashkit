@@ -137,7 +137,6 @@ hello=x
 
 ### vop_array_assign_default
 # array ${arr[0]=x}
-### skip: TODO ${arr[0]=x} array element default assignment not implemented
 arr=()
 echo ${#arr[@]}
 : ${arr[0]=x}

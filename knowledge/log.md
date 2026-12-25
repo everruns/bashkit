@@ -2,8 +2,15 @@
 
 ## 2026-12-25
 
-* **Nightly differential search (#3214)**: `scripts/compat-matrix/search.py` draws random behaviours in nested contexts at several sizes, compares bashkit with bash and reduces each difference. `compat-search.yml` runs it for 30 minutes a night and keeps the findings in one issue; it never gates. Against the 0.25.0 code it finds all of #3199-#3203 again. See [Testing](operations/testing.md#nightly-differential-search).
+* **Nightly differential search (#3214)**: `scripts/compat-matrix/search.py` draws random behaviours in nested contexts at several sizes, compares bashkit with bash and reduces each difference. `compat-search.yml` runs it for 30 minutes a night and keeps the findings in one issue; it never gates. It replaces the fixed-template `nightly.py` that landed hours earlier with #3219. Against the 0.25.0 code it finds all of #3199-#3203 again. See [Testing](operations/testing.md#nightly-differential-search).
 * **Process substitution lists run like any other list**: the search's first finds. In `<( )` and `>( )` a command on a line of its own lost its status for the next line's `$?`, `set -e` did not stop the list, `>( )` output after a compound command was dropped when streaming, `set -u` errors in `<( )` were not printed, and `$LINENO` counted from the start of the list. A `set -e` inside `$( )` did not stop that list either. New matrix `process-substitution`. The ship checklist now asks for a sweep in three places before a fix ships, and for an issue for every known gap. See [Testing](operations/testing.md#compatibility-matrices).
+* Keep the deprecated Python and JavaScript root imports for existing users. Updated Python examples to use [the scripted module](integrations/scripted-tool-orchestration.md).
+* Re-enabled Bash specs after checking their expectations, including word splitting and parser errors.
+* Closed stdin survives persistent redirects until reopened. Added bounded integer, byte and offset formats for `hexdump -e`. See [Builtins](foundations/builtins.md).
+* Snapshot restore checks every function before replacing shell or VFS state. See [Snapshot History](foundations/snapshot-history.md).
+* `find -exec` shares its input across matches. `awk`, `sed` and byte dumps account for inherited input. `exec &>file` and `exec >&file` persist both redirects. See [Limitations](operations/limitations.md).
+* Array `@A` uses declaration quoting and preserves sparse indices. Indexed `[@]` and `[*]` cannot receive a default assignment. Added `bc` bases 2–16, terse file metadata and GNU tail operand checks. See [Builtins](foundations/builtins.md).
+* Credential matching follows the private-IP policy. Reconciled Git, overlay and variable controls with their implementations and regression tests. See [Threat Model](security/threat-model.md).
 
 ## 2026-12-24
 

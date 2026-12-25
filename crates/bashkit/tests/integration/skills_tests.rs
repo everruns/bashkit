@@ -315,11 +315,7 @@ async fn exec_azure_query_capacity() {
 
 /// vercel deploy.sh — tests: nested function defs, trap, mktemp, tar,
 /// [[ ]] glob matching, grep -o, cut, find, basename, >&2 redirects
-///
-/// BUG: Exit code 2. The script's nested function definitions or
-/// trap/mktemp/tar interactions cause an execution error. Parses fine.
 #[tokio::test]
-#[ignore = "exit code 2 — nested functions/trap/mktemp interaction"]
 async fn exec_vercel_deploy() {
     let script = read_fixture("vercel_deploy.sh");
     let mut bash = bash_with_stubs();

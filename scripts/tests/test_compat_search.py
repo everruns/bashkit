@@ -91,7 +91,7 @@ class FakeBashkit(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         path = pathlib.Path(folder.name) / "bashkit"
         path.write_text(
-            f"#!/usr/bin/env bash\nexport TMPDIR={folder.name}\nscript=${{!#}}\n" + break_when + '\nexec bash -c "$script"\n'
+            f"#!/usr/bin/env bash\ncd {folder.name}\nscript=${{!#}}\n" + break_when + '\nexec bash -c "$script"\n'
         )
         path.chmod(0o755)
         return search.Runner(str(path), space())

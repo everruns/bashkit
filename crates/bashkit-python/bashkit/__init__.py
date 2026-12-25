@@ -106,7 +106,7 @@ _MOVED = {"ScriptedTool": "bashkit.scripted"}
 
 def __getattr__(name: str):
     # Transition shim: ScriptedTool moved to bashkit.scripted.
-    # TODO: remove after one release cycle (see docs/migrating-scripted-tool.md).
+    # Retain for existing callers. New imports use the scripted module.
     if name in _MOVED:
         import importlib
         import warnings

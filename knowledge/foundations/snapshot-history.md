@@ -12,6 +12,14 @@ tags:
 
 # Snapshot History and Deltas
 
+## Function admission on restore
+
+Snapshot restore and checkout reparse every function under the destination
+parser limits and check cumulative function count and body bytes before
+replacing files or shell state (TM-DOS-061). Missing source, parse failure or
+a limit violation rejects the restore. The infallible in-memory
+`restore_shell_state` helper still restores eligible functions individually.
+
 ## Host callbacks on snapshot construction
 
 JS `BashTool.fromSnapshot` and `fromSnapshotKeyed` register the caller's supplied

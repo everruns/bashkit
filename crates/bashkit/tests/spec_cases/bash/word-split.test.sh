@@ -4,7 +4,6 @@
 
 ### ws_ifs_scoped
 # IFS is scoped with local
-### skip: TODO local IFS not checked during word splitting
 IFS=b
 word=abcd
 f() { local IFS=c; echo "$word" | tr "$IFS" '\n' | while read part; do printf '[%s]' "$part"; done; echo; }
@@ -15,7 +14,7 @@ IFS=b
 set -- $word
 echo "$#:$1:$2"
 ### expect
-2:a:d
+2:ab:d
 2:a:cd
 ### end
 
@@ -33,7 +32,6 @@ echo $#
 
 ### ws_word_joining
 # Word splitting with quoted and unquoted parts
-### skip: TODO quoted/unquoted word joining at split boundaries not implemented
 a="1 2"
 b="3 4"
 set -- $a"$b"
@@ -48,7 +46,6 @@ echo "$2"
 
 ### ws_word_joining_complex
 # Complex word splitting with multiple parts
-### skip: TODO quoted/unquoted word joining at split boundaries not implemented
 a="1 2"
 b="3 4"
 c="5 6"
@@ -145,17 +142,16 @@ echo $#
 
 ### ws_elision_nonwhitespace_ifs
 # Non-whitespace IFS char produces empty field
-### skip: TODO non-IFS whitespace in $space not elided correctly with custom IFS
 IFS='_'
 char='_'
 space=' '
 empty=''
 set -- $char; echo $#
-set -- $space; echo "$1"
+set -- $space; echo "[$1]"
 set -- $empty; echo $#
 ### expect
 1
-
+[ ]
 0
 ### end
 
@@ -245,7 +241,6 @@ echo $#
 
 ### ws_empty_literal_not_elided
 # empty literal prevents elision
-### skip: TODO word elision not implemented
 space=" "
 set -- 1 $space"" 2
 echo $#
@@ -265,7 +260,6 @@ echo "$#:$1"
 
 ### ws_default_value_multiple_words
 # default value can yield multiple words
-### skip: TODO word splitting in default values not implemented
 set -- ${undefined:-"2 3" "4 5"}
 echo "$#"
 echo "$1"
@@ -278,7 +272,6 @@ echo "$2"
 
 ### ws_default_value_part_joining
 # default value with part joining
-### skip: TODO word splitting in default values not implemented
 set -- 1${undefined:-"2 3" "4 5"}6
 echo "$#"
 echo "$1"
@@ -431,7 +424,6 @@ b c
 
 ### ws_unicode_in_ifs
 # Unicode in IFS
-### skip: TODO bash does byte-level IFS splitting for multibyte chars; bashkit uses char-level
 x=çx IFS=ç
 set -- $x
 echo "$#"
@@ -444,7 +436,6 @@ printf "<%s>\n" "$@"
 
 ### ws_default_value_ifs_unquoted
 # Default value with unquoted IFS char
-### skip: TODO word splitting in default values not implemented
 IFS=_
 set -- ${v:-AxBxC}
 echo "$#:$1"
@@ -462,7 +453,6 @@ for a in "$@"; do echo "[$a]"; done
 
 ### ws_empty_string_both_sides
 # ""$A"" - empty string on both sides
-### skip: TODO quoted empty string prevents elision at word split boundaries
 A="   abc   def   "
 set -- ""$A""
 echo "$#"

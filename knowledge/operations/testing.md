@@ -848,12 +848,10 @@ Imported 2026-10-07: 1,753 (script, stdout) pairs extracted, kept only those
 whose recorded stdout matched host bash 5.2 under `LANG=C.UTF-8`, and whose
 expectation is representable in the spec format (1,044 cases).
 
-- 624 pass in Bashkit and run in both the spec suite and the bash comparison gate.
-- 420 are `### skip: TODO bashbox corpus gap` — Bashkit's stdout or exit status
-  differs from real bash. These are bugs, not intentional divergences: fixing
-  one means deleting its `skip` line (the comparison gate then guards it).
-  Clusters: `declare`/`local`/attributes, `sort` and `xargs` flags, arithmetic on
-  arrays, `declare -f`/`type` printing, named fds, ERR trap, `printf`, `tr`.
+The original 420 compatibility skips have been retired. Four cases still
+carry explicit skips for control characters in filenames, non-UTF-8 word
+data and the printf width limit. Check the current directives in
+`spec_cases/bash/bashbox-*.test.sh` for the exact cases.
 
 Do not re-import over existing files; fix cases in place. If an intentional
 divergence is found, switch the case to `### bash_diff` with a canonical `L-*`
@@ -934,8 +932,9 @@ repo so the next class is found first. See `scripts/compat-matrix/README.md`.
   closed stdin; compared by status and stream shape), `subshell-nesting` (a
   shell inside each kind of forked shell: `$BASHPID`, EXIT trap ownership),
   `shared-stdin` (what every command leaves of a loop's stdin, by its place in a
-  pipeline and by what feeds the loop), `process-substitution` (a `<( )` or
-  `>( )` list as a shell: `$?`, `set -e`, `set -u`, traps, stderr). An axis of *nesting* belongs in every
+  pipeline and by what feeds the loop, including `find -exec`),
+  `process-substitution` (a `<( )` or `>( )` list as a shell: `$?`, `set -e`,
+  `set -u`, traps, stderr). An axis of *nesting* belongs in every
   matrix about shell state: #3199 and #3200 both hid one level below a context
   that was already covered.
 - **Compared:** status, stdout, and whether stderr is empty. stderr text is
@@ -989,6 +988,8 @@ compared live with bash and reduced to the smallest script that still differs.
 - Check of the search itself: against the 0.25.0 code it finds all of
   #3199-#3203 again. A report from outside that it could not have drawn means
   `search.toml` lacks a line.
+- Scripts run without a setup `$(...)`: one consumes the first subshell id and
+  hides EXIT trap inheritance (#3199).
 
 ## Oils Spec Pass Rate
 

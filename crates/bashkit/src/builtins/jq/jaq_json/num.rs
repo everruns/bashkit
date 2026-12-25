@@ -55,7 +55,6 @@ impl Num {
 
     /// Try to parse a decimal string to a [`Self::Float`], else return NaN.
     pub fn from_dec_str(n: &str) -> Self {
-        // TODO: changed to NaN!
         n.parse().map_or(Self::Float(f64::NAN), Self::Float)
     }
 
@@ -521,4 +520,10 @@ fn jq_format_f64_matches_jq() {
     for (x, want) in cases {
         assert_eq!(jq_format_f64(*x), *want, "{x}");
     }
+}
+
+// BASHKIT PATCH: invalid decimals must never silently become zero.
+#[test]
+fn invalid_decimal_is_nan() {
+    assert!(matches!(Num::from_dec_str("bad"), Num::Float(v) if v.is_nan()));
 }

@@ -1,6 +1,6 @@
 //! bc builtin - arbitrary-precision calculator
 //!
-//! Supports scale, basic arithmetic (+, -, *, /, %, ^), comparisons,
+//! Supports ibase and obase (2 through 16), scale, basic arithmetic (+, -, *, /, %, ^), comparisons,
 //! `sqrt`, `length`, `scale` and the -l math library functions (s, c, a, l, e).
 //!
 //! Decision (#3190): numbers are exact decimals that carry their own scale,
@@ -208,20 +208,34 @@ impl Num {
         Self::integer(u8::from(b))
     }
 
-    fn parse(text: &str) -> BcResult<Self> {
+    fn parse(text: &str, state: &BcState) -> BcResult<Self> {
         let bad = || BcError::from(format!("parse error: {text}"));
         let (int, frac) = text.split_once('.').unwrap_or((text, ""));
         if int.len() + frac.len() > BC_MAX_DIGITS {
             return Err(too_large());
         }
-        let all = format!("{int}{frac}");
-        if all.is_empty() || !all.bytes().all(|b| b.is_ascii_digit()) {
+        let scale = frac.len();
+        let len = int.len() + scale;
+        state.charge(len, len)?;
+        // A lone digit always has its face value (ibase=A resets to ten).
+        // In longer numbers bc clamps each digit to the current base.
+        let base = state.ibase;
+        let mut digits = Vec::with_capacity(len);
+        for c in int.chars().chain(frac.chars()) {
+            let d = c.to_digit(36).ok_or_else(bad)?;
+            if text.len() == 1 {
+                return Ok(Self::integer(d));
+            }
+            digits.push(d.min(base - 1) as u8);
+        }
+        if digits.is_empty() {
             return Err(bad());
         }
-        Ok(Self {
-            int: all.parse().map_err(|_| bad())?,
-            scale: frac.len(),
-        })
+        let mut int = BigInt::from_radix_be(Sign::Plus, &digits, base).ok_or_else(bad)?;
+        if base != 10 && scale != 0 {
+            int = int * pow10(scale) / BigInt::from(base).pow(scale as u32);
+        }
+        Ok(Self { int, scale })
     }
 
     fn is_zero(&self) -> bool {
@@ -255,16 +269,30 @@ impl Num {
     }
 
     /// bc prints no zero before the point, and plain `0` for any zero.
-    fn format(&self) -> String {
+    fn format(&self, base: u32) -> String {
         if self.is_zero() {
             return "0".to_string();
         }
-        let mut text = self.int.magnitude().to_string();
-        if self.scale > 0 {
-            if text.len() < self.scale {
-                text.insert_str(0, &"0".repeat(self.scale - text.len()));
+        let mut scale = self.scale;
+        let mut n = self.int.magnitude().clone();
+        if base != 10 && scale != 0 {
+            // Use the fewest fractional digits that preserve decimal precision.
+            let denominator = pow10(scale).into_parts().1;
+            scale = (scale as f64 / f64::from(base).log10()).ceil() as usize;
+            let mut factor = bigdecimal::num_bigint::BigUint::from(base).pow(scale as u32);
+            if factor < denominator {
+                factor *= base;
+                scale += 1;
             }
-            text.insert(text.len() - self.scale, '.');
+            n = n * factor / denominator;
+        }
+        let mut text = n.to_str_radix(base);
+        text.make_ascii_uppercase();
+        if scale > 0 {
+            if text.len() < scale {
+                text.insert_str(0, &"0".repeat(scale - text.len()));
+            }
+            text.insert(text.len() - scale, '.');
         }
         if self.int.sign() == Sign::Minus {
             text.insert(0, '-');
@@ -278,6 +306,8 @@ fn too_large() -> BcError {
 }
 
 struct BcState {
+    ibase: u32,
+    obase: u32,
     scale: usize,
     variables: std::collections::HashMap<String, Num>,
     variable_bytes: usize,
@@ -287,6 +317,8 @@ struct BcState {
 impl BcState {
     fn new(default_scale: usize, budget: Option<ExecutionBudget>) -> Self {
         Self {
+            ibase: 10,
+            obase: 10,
             scale: default_scale,
             variables: std::collections::HashMap::new(),
             variable_bytes: 0,
@@ -324,12 +356,24 @@ impl BcState {
 
         // Expression - evaluate and return result
         let val = self.evaluate_expr(stmt)?;
-        let size = digits(&val.int);
+        let size = digits(&val.int).max(val.scale);
         self.charge(size, size)?;
-        Ok(Some(val.format()))
+        Ok(Some(val.format(self.obase)))
     }
 
     fn assign(&mut self, name: &str, val: Num) -> BcResult<()> {
+        if matches!(name, "ibase" | "obase") {
+            let base = u32::try_from(val.at_scale(0))
+                .ok()
+                .filter(|n| (2..=16).contains(n))
+                .ok_or_else(|| BcError::from(format!("{name} must be between 2 and 16")))?;
+            if name == "ibase" {
+                self.ibase = base;
+            } else {
+                self.obase = base;
+            }
+            return Ok(());
+        }
         if name == "scale" {
             let val = val.at_scale(0);
             if val.sign() == Sign::Minus {
@@ -356,7 +400,7 @@ impl BcState {
     }
 
     fn evaluate_expr(&self, expr: &str) -> BcResult<Num> {
-        let tokens = tokenize(expr)?;
+        let tokens = tokenize(expr, self)?;
         let mut parser = ExprParser::new(&tokens, self);
         let val = parser.parse_comparison()?;
         if parser.pos < tokens.len() {
@@ -657,7 +701,7 @@ enum Token {
     Ge,
 }
 
-fn tokenize(expr: &str) -> BcResult<Vec<Token>> {
+fn tokenize(expr: &str, state: &BcState) -> BcResult<Vec<Token>> {
     let mut tokens = Vec::new();
     let chars: Vec<char> = expr.chars().collect();
     let mut i = 0;
@@ -665,15 +709,19 @@ fn tokenize(expr: &str) -> BcResult<Vec<Token>> {
     while i < chars.len() {
         match chars[i] {
             ' ' | '\t' | '\r' => i += 1,
-            '0'..='9' | '.' => {
+            '0'..='9' | 'A'..='Z' | '.' => {
                 let start = i;
-                while i < chars.len() && (chars[i].is_ascii_digit() || chars[i] == '.') {
+                while i < chars.len()
+                    && (chars[i].is_ascii_digit()
+                        || chars[i].is_ascii_uppercase()
+                        || chars[i] == '.')
+                {
                     i += 1;
                 }
                 let num_str: String = chars[start..i].iter().collect();
-                tokens.push(Token::Number(Num::parse(&num_str)?));
+                tokens.push(Token::Number(Num::parse(&num_str, state)?));
             }
-            'a'..='z' | 'A'..='Z' | '_' => {
+            'a'..='z' | '_' => {
                 let start = i;
                 while i < chars.len() && (chars[i].is_ascii_alphanumeric() || chars[i] == '_') {
                     i += 1;
@@ -880,6 +928,12 @@ impl<'a> ExprParser<'a> {
                         _ => return Err("missing )".into()),
                     }
                     return self.call_function(&name, arg);
+                }
+                if name == "ibase" {
+                    return Ok(Num::integer(self.state.ibase));
+                }
+                if name == "obase" {
+                    return Ok(Num::integer(self.state.obase));
                 }
                 // Variable lookup
                 if name == "scale" {

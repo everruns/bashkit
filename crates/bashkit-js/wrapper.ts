@@ -2896,7 +2896,7 @@ import {
 } from "./scripted.js";
 
 // Transition aliases: ScriptedTool moved to `@everruns/bashkit/scripted`.
-// TODO: remove after one release cycle (see docs/migrating-scripted-tool.md).
+// Retain for existing callers. New imports use the scripted module.
 
 /** @deprecated Import `ScriptedTool` from `@everruns/bashkit/scripted`. */
 export const ScriptedTool = ScriptedToolClass;

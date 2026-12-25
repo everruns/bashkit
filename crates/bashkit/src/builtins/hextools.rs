@@ -38,7 +38,7 @@ pub struct Xxd;
 
 /// The hexdump builtin - display file contents in hex.
 ///
-/// Usage: hexdump [-C] [-n LENGTH] [-s OFFSET] [FILE...]
+/// Usage: hexdump [-C | -e FORMAT] [-v] [-n LENGTH] [-s OFFSET] [FILE...]
 ///
 /// Options:
 ///   -C         Canonical hex+ASCII display
@@ -777,7 +777,11 @@ impl Xxd {
 
 // --- Hexdump implementation ---
 
+mod format;
+
 struct HexdumpOptions {
+    layout: Option<format::Format>,
+    verbose: bool,
     canonical: bool,
     length: Option<usize>,
     offset: usize,
@@ -787,6 +791,8 @@ fn parse_hexdump_args(
     args: &[String],
 ) -> std::result::Result<(HexdumpOptions, Vec<String>), String> {
     let mut opts = HexdumpOptions {
+        layout: None,
+        verbose: false,
         canonical: false,
         length: None,
         offset: 0,
@@ -797,6 +803,16 @@ fn parse_hexdump_args(
     while !p.is_done() {
         if p.flag("-C") {
             opts.canonical = true;
+        } else if p.flag("-v") {
+            opts.verbose = true;
+        } else if let Some(val) = p.flag_value("-e", "hexdump")? {
+            if opts.layout.is_some() {
+                return Err("hexdump: multiple -e formats are unsupported".into());
+            }
+            opts.layout = Some(
+                format::Format::parse(val)
+                    .ok_or_else(|| "hexdump: invalid or unsupported format".to_string())?,
+            );
         } else if let Some(val) = p.flag_value("-n", "hexdump")? {
             opts.length = Some(
                 val.parse()
@@ -817,6 +833,9 @@ fn parse_hexdump_args(
         }
     }
 
+    if opts.canonical && opts.layout.is_some() {
+        return Err("hexdump: combining -C and -e is unsupported".into());
+    }
     Ok((opts, files))
 }
 
@@ -918,7 +937,7 @@ impl Hexdump {
     async fn run(&self, ctx: Context<'_>, errors: &mut super::OperandErrors) -> Result<ExecResult> {
         if let Some(r) = super::check_help_version(
             ctx.args,
-            "Usage: hexdump [OPTION]... [FILE]...\nDisplay file contents in hexadecimal.\n\n  -C\tcanonical hex+ASCII display\n  -n LENGTH\tinterpret only LENGTH bytes\n  -s OFFSET\tskip OFFSET bytes from beginning\n  --help\tdisplay this help and exit\n  --version\toutput version information and exit\n",
+            "Usage: hexdump [OPTION]... [FILE]...\nDisplay file contents in hexadecimal.\n\n  -C\tcanonical hex+ASCII display\n  -e FORMAT\tformat integer, byte and offset fields\n  -v\tshow repeated rows with -e\n  -n LENGTH\tinterpret only LENGTH bytes\n  -s OFFSET\tskip OFFSET bytes from beginning\n  --help\tdisplay this help and exit\n  --version\toutput version information and exit\n",
             Some("hexdump (bashkit) 0.1"),
         ) {
             return Ok(r);
@@ -942,6 +961,23 @@ impl Hexdump {
             Ok(data) => data,
             Err(failure) => return Ok(*failure),
         };
+        if let Some(layout) = opts.layout {
+            let input = data.get(opts.offset..).unwrap_or_default();
+            let input = &input[..opts.length.unwrap_or(input.len()).min(input.len())];
+            let budget = ctx
+                .execution_budget()
+                .map(|b| {
+                    b.try_with(Clone::clone)
+                        .map_err(|_| crate::Error::Cancelled)
+                })
+                .transpose()?;
+            return Ok(ExecResult::ok(layout.dump(
+                input,
+                opts.offset,
+                opts.verbose,
+                budget.as_ref(),
+            )?));
+        }
         let output = hexdump_dump(&data, &opts);
 
         Ok(ExecResult::ok(output))

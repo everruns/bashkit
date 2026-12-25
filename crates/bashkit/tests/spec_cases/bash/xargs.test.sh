@@ -13,7 +13,6 @@ f1 f2 f3
 ### end
 
 ### xargs_replace_string
-### skip: xargs -I produces empty output at interpreter level
 # xargs -I for replacement
 printf "a\nb\n" | xargs -I{} echo "item: {}"
 ### expect

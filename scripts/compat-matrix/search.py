@@ -154,10 +154,11 @@ class Runner:
         self.lock = threading.Lock()
 
     def bashkit(self, script: str):
-        prelude = 'cd "$(mktemp -d)" || exit 99\n'
+        # Every launch has a file system of its own. No `cd "$(mktemp -d)"`: a
+        # `$( )` before the script takes the first subshell id and hides #3199.
         try:
             return subprocess.run(
-                [self.binary, *FLAGS, "-c", prelude + script],
+                [self.binary, *FLAGS, "-c", script],
                 capture_output=True, timeout=self.timeout, stdin=subprocess.DEVNULL,
             )
         except subprocess.TimeoutExpired:

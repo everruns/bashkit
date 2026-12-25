@@ -487,27 +487,11 @@ let bash = Bash::builder()
 // curl https://evil.com              → blocked (exit 7)
 ```
 
-**Domain Allowlist (TM-NET-015, TM-NET-016):**
+**URL matching (TM-NET-015, TM-NET-016)**
 
-For simpler domain-level control, `allow_domain()` permits all traffic to a domain
-regardless of scheme, port, or path. This is the virtual equivalent of SNI-based
-egress filtering, the same approach used by production sandbox environments.
-
-```rust,ignore
-use bashkit::{Bash, NetworkAllowlist};
-
-// Domain-level: any scheme, port, or path to these hosts
-let allowlist = NetworkAllowlist::new()
-    .allow_domain("api.example.com")
-    .allow_domain("cdn.example.com");
-
-// Both of these are allowed:
-// curl https://api.example.com/v1/data
-// curl http://api.example.com:8080/health
-```
-
-Trade-off: domain rules intentionally skip scheme and port enforcement. Use URL
-patterns (`allow()`) when you need tighter control. Both can be combined.
+`NetworkAllowlist::allow("https://api.example.com/")` permits paths on
+that exact host over HTTPS on port 443. HTTP and non-default ports require
+separate URL patterns. A path in the pattern further restricts requests.
 
 **No Wildcard Subdomains (TM-NET-017):**
 
@@ -889,20 +873,24 @@ to the virtual filesystem.
 
 | Threat | Attack Example | Mitigation | Status |
 |--------|---------------|------------|--------|
-| Large repo clone (TM-GIT-006) | Clone huge repository | FS size limits | PLANNED (Phase 2) |
+| Large repo clone (TM-GIT-006) | Clone huge repository | Budgeted VFS copy, no remote download | MITIGATED |
 | Many git objects (TM-GIT-007) | Millions of objects | `max_file_count` FS limit | MITIGATED |
 | Deep history (TM-GIT-008) | Very long commit log | Log limit parameter | MITIGATED |
 | Large pack files (TM-GIT-009) | Huge .git/objects/pack | `max_file_size` FS limit | MITIGATED |
 
-**Remote Operations (Phase 2):**
+**Virtual remote operations**
+
+The Git builtin checks HTTPS URLs against the configured allowlist on
+clone, push, fetch and pull. Even an allowed remote performs no network I/O.
+See `git_remote_security_tests.rs` and `git_integration_tests.rs`.
 
 | Threat | Attack Example | Mitigation | Status |
 |--------|---------------|------------|--------|
-| Unauthorized clone (TM-GIT-001) | `git clone evil.com` | Remote URL allowlist | PLANNED |
-| Push to unauthorized (TM-GIT-010) | `git push evil.com` | Remote URL allowlist | PLANNED |
-| Fetch from unauthorized (TM-GIT-011) | `git fetch evil.com` | Remote URL allowlist | PLANNED |
-| SSH key access (TM-GIT-012) | Use host SSH keys | HTTPS only (no SSH) | PLANNED |
-| Git protocol bypass (TM-GIT-013) | Use `git://` protocol | HTTPS only | PLANNED |
+| Unauthorized clone (TM-GIT-001) | `git clone evil.com` | Remote URL allowlist | MITIGATED |
+| Push to unauthorized (TM-GIT-010) | `git push evil.com` | Remote URL allowlist | MITIGATED |
+| Fetch from unauthorized (TM-GIT-011) | `git fetch evil.com` | Remote URL allowlist | MITIGATED |
+| SSH key access (TM-GIT-012) | Use host SSH keys | HTTPS only (no SSH) | MITIGATED |
+| Git protocol bypass (TM-GIT-013) | Use `git://` protocol | HTTPS only | MITIGATED |
 | Branch name injection (TM-GIT-014) | `git branch ../../config` | Validate branch names | **MITIGATED** |
 | Terminal-escape injection via git metadata (TM-GIT-015) | Control chars in config/author/commit echoed by `git config`/`git log` | Control characters stripped on output | **MITIGATED** |
 

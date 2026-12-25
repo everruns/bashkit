@@ -592,6 +592,14 @@ impl Interpreter {
                 }
                 RedirectKind::DupInput => {
                     let target = self.expand_word(&redirect.target).await?;
+                    if target == "-" && high_fd.is_none() {
+                        set_stdin_slot(
+                            &mut stdin,
+                            Some(crate::StreamData::closed_stdin()),
+                            [None, None, None],
+                        );
+                        continue;
+                    }
                     if target.is_empty() && high_fd.is_none() {
                         // `<&${C[0]}` after the coproc was reaped: an error,
                         // not a read of the shell's stdin.
@@ -1713,7 +1721,9 @@ impl Interpreter {
                     // `N>&-` and `N<&-` both close fd N. For 1 and 2 the
                     // entry stays so a later write reports a closed
                     // descriptor instead of reaching the caller.
-                    if matches!(n, 1 | 2) {
+                    if n == 0 {
+                        self.replace_shell_stdin(crate::StreamData::closed_stdin());
+                    } else if matches!(n, 1 | 2) {
                         self.ensure_persistent_fd_capacity(n)?;
                         self.exec_fd_table.insert(n, FdTarget::Closed);
                     } else if n >= 3 {
@@ -1722,12 +1732,10 @@ impl Interpreter {
                     return Ok(None);
                 }
                 let Ok(m) = target.parse::<i32>() else {
-                    if redirect.kind == RedirectKind::DupInput {
+                    if redirect.kind == RedirectKind::DupInput || n != 1 {
                         return Ok(Some(ambiguous_redirect_error(&self.diag_prefix(), &target)));
                     }
-                    // WTF: `exec >&file` (bash: `exec &>file`) is not
-                    // implemented; it is ignored.
-                    return Ok(None);
+                    return self.open_persistent_output(1, target, false, true).await;
                 };
                 if !self.fd_is_open(m) {
                     return Ok(Some(bad_fd_error(&self.diag_prefix(), &target)));
@@ -1765,51 +1773,72 @@ impl Interpreter {
                     }
                 }
             }
-            RedirectKind::Output | RedirectKind::Clobber | RedirectKind::Append => {
-                let n = fd.unwrap_or(1);
-                let append = redirect.kind == RedirectKind::Append;
-                let target_path = self.expand_word(&redirect.target).await?;
-                let path = self.resolve_path(&target_path);
-                self.ensure_persistent_fd_capacity(n)?;
-                let entry = if let Some(target_fd) = self.fd_alias(&path) {
-                    self.exec_fd_alias_target(target_fd)
-                } else if is_dev_null(&path) {
-                    FdTarget::DevNull
-                } else if crate::fs::proc_sub_fd(&path).is_some_and(|fd| self.proc_subs.is_open(fd))
-                {
-                    // WTF: `exec 3> >(cmd)` would need `cmd` to outlive the
-                    // `exec` and read fd 3 as it is written; it runs right
-                    // after the `exec` instead (no input), so later writes to
-                    // fd 3 are dropped rather than failing on the closed fd.
-                    FdTarget::DevNull
-                } else {
-                    // Truncate (or create) the file on open, like real
-                    // `exec >file`; a failed open leaves the fd as it was.
-                    let opened = if append {
-                        self.fs.append_file(&path, b"").await
-                    } else {
-                        self.fs.write_file(&path, b"").await
-                    };
-                    if let Err(e) = opened {
-                        return Ok(Some(ExecResult::err(
-                            self.diag(format!("{target_path}: {}\n", io_error_reason(&e))),
-                            1,
-                        )));
-                    }
-                    if append {
-                        FdTarget::AppendFile(path, target_path)
-                    } else {
-                        FdTarget::WriteFile(path, target_path)
-                    }
-                };
-                if n >= 3 {
-                    self.close_fd(n);
-                }
-                self.exec_fd_table.insert(n, entry);
+            RedirectKind::Output
+            | RedirectKind::Clobber
+            | RedirectKind::Append
+            | RedirectKind::OutputBoth => {
+                let target = self.expand_word(&redirect.target).await?;
+                return self
+                    .open_persistent_output(
+                        fd.unwrap_or(1),
+                        target,
+                        redirect.kind == RedirectKind::Append,
+                        redirect.kind == RedirectKind::OutputBoth,
+                    )
+                    .await;
             }
-            // WTF: `exec &>file` is not implemented; it is ignored.
-            RedirectKind::OutputBoth => {}
         }
+        Ok(None)
+    }
+
+    // Both spellings of &> open once, then duplicate stdout onto stderr.
+    // Do not change either descriptor if opening the destination fails.
+    async fn open_persistent_output(
+        &mut self,
+        n: i32,
+        target_path: String,
+        append: bool,
+        both: bool,
+    ) -> Result<Option<ExecResult>> {
+        let path = self.resolve_path(&target_path);
+        self.ensure_persistent_fd_capacity(n)?;
+        let entry = if let Some(target_fd) = self.fd_alias(&path) {
+            self.exec_fd_alias_target(target_fd)
+        } else if is_dev_null(&path) {
+            FdTarget::DevNull
+        } else if crate::fs::proc_sub_fd(&path).is_some_and(|fd| self.proc_subs.is_open(fd)) {
+            // WTF: `exec 3> >(cmd)` would need `cmd` to outlive the
+            // `exec` and read fd 3 as it is written; it runs right
+            // after the `exec` instead (no input), so later writes to
+            // fd 3 are dropped rather than failing on the closed fd.
+            FdTarget::DevNull
+        } else {
+            // Truncate (or create) the file on open, like real
+            // `exec >file`; a failed open leaves the fd as it was.
+            let opened = if append {
+                self.fs.append_file(&path, b"").await
+            } else {
+                self.fs.write_file(&path, b"").await
+            };
+            if let Err(e) = opened {
+                return Ok(Some(ExecResult::err(
+                    self.diag(format!("{target_path}: {}\n", io_error_reason(&e))),
+                    1,
+                )));
+            }
+            if append {
+                FdTarget::AppendFile(path, target_path)
+            } else {
+                FdTarget::WriteFile(path, target_path)
+            }
+        };
+        if n >= 3 {
+            self.close_fd(n);
+        }
+        if both {
+            self.exec_fd_table.insert(2, entry.clone());
+        }
+        self.exec_fd_table.insert(n, entry);
         Ok(None)
     }
 }

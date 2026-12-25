@@ -42,7 +42,6 @@ status=2
 
 ### parse_lbrace_needs_space
 # { needs a space after it
-### skip: TODO parser does not require space after '{'
 bash -c '{ls; }' 2>/dev/null
 echo status=$?
 ### expect
@@ -51,11 +50,10 @@ status=2
 
 ### parse_invalid_for_var
 # Invalid for loop variable name
-### skip: TODO bashkit returns exit 2 (parse error) but real bash returns exit 1 (runtime error)
 bash -c 'for i.j in a b c; do echo hi; done' 2>/dev/null
 echo status=$?
 ### expect
-status=2
+status=1
 ### end
 
 ### parse_bad_var_name_not_assignment
@@ -84,7 +82,6 @@ error
 
 ### parse_misplaced_parens
 # misplaced parentheses are a syntax error
-### skip: TODO parser does not reject misplaced parentheses
 bash -c 'echo a(b)' 2>/dev/null
 echo status=$?
 ### expect
@@ -117,7 +114,6 @@ status=2
 
 ### parse_empty_double_bracket
 # empty clause in [[
-### skip: TODO [[ || true ]] not rejected as parse error
 bash -c '[[ || true ]]' 2>/dev/null
 echo status=$?
 ### expect

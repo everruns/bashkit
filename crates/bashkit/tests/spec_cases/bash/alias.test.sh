@@ -79,7 +79,6 @@ status=1
 
 ### alias_with_variable
 # Alias with variable expansion at use-time
-### skip: TODO lexer loses single-quote context in mid-word tokens (echo_x='echo $x' expands $x at parse time)
 shopt -s expand_aliases
 x=early
 alias echo_x='echo $x'

@@ -192,3 +192,25 @@ printf '%s\n' '4*a(1)' 'e(1)' 'l(10)' 's(1)' 'c(1)' 'e(-2)' 'a(-3)' 's(100)' | b
 -1.24904577239825442582
 -.50636564110975879365
 ### end
+
+### bc_input_base
+echo 'ibase=2;101;19;A;.1;10.01;ibase=A;ibase;ibase=16;FF' | bc
+### expect
+5
+3
+10
+.5
+2.25
+10
+255
+### end
+
+### bc_output_base
+echo 'obase=16;255;10.5;0.50;-10.00;obase=2;.1' | bc
+### expect
+FF
+A.8
+.80
+-A.00
+.0001
+### end
