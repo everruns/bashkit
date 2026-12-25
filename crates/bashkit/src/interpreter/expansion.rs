@@ -150,8 +150,31 @@ impl Interpreter {
         }
     }
 
+    // Bash prints the whole array with declare -p quoting, including holes.
+    fn array_assignment(&self, name: &str) -> Option<String> {
+        let base = name
+            .strip_suffix("[@]")
+            .or_else(|| name.strip_suffix("[*]"))?;
+        let base = self.resolve_nameref(base);
+        if !self.scoped.arrays.contains_key(base) && !self.scoped.assoc_arrays.contains_key(base) {
+            return None;
+        }
+        let mut line = self.format_declare_line(base)?;
+        line.pop(); // listing newline
+        if line.len() > Self::MAX_EXPANSION_RESULT_BYTES {
+            self.refuse_expansion_size();
+            line.clear();
+        }
+        Some(line)
+    }
+
     /// Apply a `${var@operator}` transformation.
     pub(super) fn apply_transformation(&self, name: &str, operator: char) -> String {
+        if operator == 'A'
+            && let Some(line) = self.array_assignment(name)
+        {
+            return line;
+        }
         // `${v@a}`: the variable's attribute letters, the same ones
         // `declare -p` prints. A subscript picks the array, a nameref its
         // target, and `${a[@]@a}` repeats the letters once per element.
@@ -591,6 +614,20 @@ impl Interpreter {
 
                     // `${e[*]#x}` of an empty array is not an error (bash).
                     let whole_array = name.ends_with("[@]") || name.ends_with("[*]");
+                    // Indexed @ and * select a list, not an assignment slot.
+                    // For associative arrays they are valid literal keys.
+                    if whole_array
+                        && matches!(operator, ParameterOp::AssignDefault)
+                        && (!is_set || (*colon_variant && value.is_empty()))
+                        && !self
+                            .scoped
+                            .assoc_arrays
+                            .contains_key(self.resolve_nameref(&name[..name.len() - 3]))
+                    {
+                        return Err(crate::error::Error::LineAbort(
+                            self.diag(format!("{name}: bad array subscript\n")),
+                        ));
+                    }
                     if self.is_nounset() && !suppress_nounset && !is_set && !whole_array {
                         self.nounset_error = Some(self.diag(format!("{name}: unbound variable\n")));
                     }
@@ -2741,6 +2778,14 @@ impl Interpreter {
                     out.push(r);
                 }
                 (name, out)
+            }
+            // Quoted @ gives three arguments. Keep spaces inside the assignment.
+            WordPart::Transformation {
+                name,
+                operator: 'A',
+            } if name.ends_with("[@]") => {
+                let line = self.array_assignment(name)?;
+                (name, line.splitn(3, ' ').map(str::to_owned).collect())
             }
             // `"${a[@]@a}"`: the attribute letters once per element.
             WordPart::Transformation {

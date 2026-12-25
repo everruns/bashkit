@@ -39,3 +39,24 @@ cat err.txt
 ### expect
 ls: cannot access '/nope': No such file or directory
 ### end
+
+### exec_both_redirects_truncate_and_persist
+echo stale >log
+( exec &>log; echo first; echo second >&2 )
+echo outside
+cat log
+### expect
+outside
+first
+second
+### end
+
+### exec_dup_filename_redirects_both
+( target=log; exec >&"$target"; echo one; ls /nope )
+echo outside
+cat log
+### expect
+outside
+one
+ls: cannot access '/nope': No such file or directory
+### end

@@ -454,6 +454,19 @@ exits 1; the vendored uucore formatter's `show_error!` messages are
 collected per call (`format_support::collect_diagnostics`, capped) and
 mapped to bash's wording.
 
+### Numeric bases and file metadata
+
+`bc` accepts `ibase` and `obase` from 2 through 16. Unsupported bases fail.
+A single digit keeps its face value. Longer constants clamp digits to the
+input base and retain one decimal place per fractional input digit. Output
+uses enough base digits to represent the decimal scale (TM-DOS-162).
+
+`stat -t` emits GNU's 16 fields. The VFS supplies owner, mode, size, creation
+and modification times. Device and inode fields use zero, link count one,
+access and change times use mtime, and the I/O block size is 4096.
+An explicit format takes precedence. The historical `tail -NUM` form accepts
+one input file.
+
 ### Execution Plans (Sub-Command Delegation)
 
 Builtins cannot access the interpreter directly. When a builtin needs to run
@@ -472,6 +485,12 @@ command, cwd }` (temporarily switching cwd when set), feeds the `ExecResult`
 back through `next(Some(..))`, and stops at `PlanStep::Done`. The driver owns
 everything it needs (`Arc<dyn FileSystem>`, cwd, budget capability) so it is
 `'static` and outlives the borrowed `Context`.
+
+The `find` driver shares one stdin cursor across individual and batched
+`-exec` and `-execdir` steps. A redirect on `find` scopes that cursor to the
+driver. The input of `xargs` remains separate from its children.
+`awk` and `sed` report the original byte count when loading inherited input,
+including when decoding changes its length.
 
 Each `SubCommand` carries optional command-scoped `assignments`
 (`VAR=value cmd ...`), which the interpreter applies as the inner command's
@@ -860,3 +879,14 @@ validation remain layered controls.
 
 See [Threat Model](../security/threat-model.md) for TM-DOS-007/008/096/102 and
 TM-INJ-010.
+
+## Hexdump format units
+
+`hexdump -e` accepts one layout of quoted units with optional repetition
+and byte counts, such as `4/1 "%02x " "\n"`. Use `-v` to retain duplicate
+rows. Each unit can include a single integer conversion (little endian),
+a character or printable byte (`%c`, `%_p`), or an offset (`%_ax`, `%_ad`,
+`%_ao`). Width is capped at 1,024, repetition at 4,096, and each layout
+at 128 units and 64 KiB of input per block. Output grows through the request
+budget. Multiple layouts, floating point, strings, final offsets and color
+directives remain unsupported.

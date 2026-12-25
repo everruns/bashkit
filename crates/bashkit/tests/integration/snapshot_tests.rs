@@ -446,13 +446,16 @@ async fn snapshot_restore_counts_source_bytes_against_function_limit() {
     let bytes = rewritten.to_bytes().unwrap();
     let limits = MemoryLimits::new().max_function_body_bytes(256);
     let mut restored = Bash::builder().memory_limits(limits).build();
-    restored.restore_snapshot(&bytes).unwrap();
-
-    let result = restored
-        .exec("type large_source >/dev/null 2>&1; echo $?")
+    restored
+        .exec("keep() { cat /tmp/kept; }; echo original > /tmp/kept")
         .await
         .unwrap();
-    assert_eq!(result.stdout, "1\n");
+    let error = restored.restore_snapshot(&bytes).unwrap_err();
+    assert!(
+        error.to_string().contains("function body byte limit"),
+        "{error}"
+    );
+    assert_eq!(restored.exec("keep").await.unwrap().stdout, "original\n");
 }
 
 #[tokio::test]
@@ -463,13 +466,16 @@ async fn snapshot_restore_enforces_function_limits() {
 
     let limits = MemoryLimits::new().max_function_count(1);
     let mut restored = Bash::builder().memory_limits(limits).build();
-    restored.restore_snapshot(&bytes).unwrap();
-
-    let result = restored
-        .exec("type a >/dev/null 2>&1; echo $?; type b >/dev/null 2>&1; echo $?")
+    restored
+        .exec("keep() { cat /tmp/kept; }; echo original > /tmp/kept")
         .await
         .unwrap();
-    assert_eq!(result.stdout, "0\n1\n");
+    let error = restored.restore_snapshot(&bytes).unwrap_err();
+    assert!(
+        error.to_string().contains("function count limit"),
+        "{error}"
+    );
+    assert_eq!(restored.exec("keep").await.unwrap().stdout, "original\n");
 }
 
 #[tokio::test]
@@ -491,13 +497,16 @@ async fn snapshot_restore_enforces_parser_limits() {
 
     let limits = ExecutionLimits::new().max_ast_depth(5);
     let mut restored = Bash::builder().limits(limits).build();
-    restored.restore_snapshot(&bytes).unwrap();
-
-    let result = restored
-        .exec("type shallow >/dev/null 2>&1; echo $?; type deep >/dev/null 2>&1; echo $?")
+    restored
+        .exec("keep() { cat /tmp/kept; }; echo original > /tmp/kept")
         .await
         .unwrap();
-    assert_eq!(result.stdout, "0\n1\n");
+    let error = restored.restore_snapshot(&bytes).unwrap_err();
+    assert!(
+        error.to_string().contains("failed to parse function"),
+        "{error}"
+    );
+    assert_eq!(restored.exec("keep").await.unwrap().stdout, "original\n");
 }
 
 #[tokio::test]

@@ -144,7 +144,7 @@ at subsystem or descendant boundaries; exhaustion poisons that request. Separate
 | TM-DOS-150 | Embedded runtime VFS read storage | File reads and directory listings materialize host storage while the VM is suspended | Reserve against the remaining runtime memory and shared input and live-byte budgets before allocating, meter the returned value, and require bounded-read support from the backend | **MITIGATED** |
 | TM-DOS-113 | Deep Agents direct VFS traversal/result amplification | Dense matching files or broad recursive searches bypass shell execution limits and amplify into host objects | Mandatory grep count (1,000) and matched-byte (100 KB) caps; line scans stream instead of materializing `splitlines()`; every direct walk carries a per-operation deadline, 10,000-file and 10 MB traversal budget, and a cancellation flag the async workers set. Budgets are per-operation by design: nothing is retained once an operation returns, so a session-lifetime counter would only drain and eventually fail a healthy session | **MITIGATED** |
 | TM-DOS-034 | TOCTOU in append_file | Concurrent appends between read-lock and write-lock bypass size checks | Single write lock for entire read-check-write | **FIXED** |
-| TM-DOS-035 | OverlayFs limit check upper-only | `check_write_limits()` ignores lower layer usage, allowing combined usage to exceed limits | `OverlayFs::check_write_limits` now uses `compute_usage()` (combined upper + lower minus overrides); upper layer is type-fixed to `InMemoryFs` so its own limits are bypassable but irrelevant | **MITIGATED** |
+| TM-DOS-035 | OverlayFs limit check upper-only | `check_write_limits()` ignores lower layer usage, allowing combined usage to exceed limits | `OverlayFs::check_write_limits` now uses `compute_usage()` (combined upper + lower minus overrides); the upper layer also enforces its configured limits | **MITIGATED** |
 | TM-DOS-036 | OverlayFs usage double-count | `compute_usage()` double-counts overwritten/whited-out files | `compute_usage()` subtracts shadowed lower files when the upper layer carries an override or whiteout | **MITIGATED** |
 | TM-DOS-037 | OverlayFs chmod CoW bypass | `chmod` copy-on-write writes to unlimited upper layer, bypassing overlay limits | `chmod`'s file/directory CoW path checks `check_write_limits()` and `check_dir_count()` before promoting to upper | **MITIGATED** |
 | TM-DOS-038 | OverlayFs incomplete recursive whiteout | `rm -r /dir` only whiteouts directory, not children; lower layer files remain visible | `OverlayFs::remove(recursive=true)` stages a bounded set of lower-layer descendant whiteouts before mutating either layer; `is_whiteout()` also checks ancestor whiteouts | **MITIGATED** |
@@ -152,7 +152,7 @@ at subsystem or descendant boundaries; exhaustion poisons that request. Separate
 | TM-DOS-040 | Integer truncation on 32-bit | `u64 as usize` casts in network/Python extension silently truncate on 32-bit, bypassing size checks | All `u64`-to-`usize` size-check casts in `network/client.rs` (Content-Length checks) and `bashkit-python/src/lib.rs` (limits propagation) use `usize::try_from(...).unwrap_or(usize::MAX)` so over-`usize` values fail safe instead of wrapping | **MITIGATED** |
 | TM-DOS-160 | Java binding root has no filesystem quotas | A script fills the default in-memory root of `com.everruns:bashkit` until the JVM runs out of heap | The guest's `ZeroRoot` enforces `FsLimits` on every mutation with Bashkit's own checks: the profile's on the default root, only the explicitly set ones on a caller-supplied root. Every path is validated (reads, copy sources, removes), one lock spans each check and its mutation, symlinks are checked at their stored relative target, directory renames validate every moved path, and a snapshot is checked whole before restore (`FsLimitsTest`) | **MITIGATED** |
 | TM-DOS-161 | Java JDK transport starts a client per connect timeout | A script varies `--connect-timeout` so the JDK transport builds up to 600 `HttpClient`s, each with its own selector thread | Connect timeouts round down to one of nine buckets, one client each (`NetworkTest.connectTimeoutsShareClients`) | **MITIGATED** |
-| TM-DOS-162 | `bc` big-number exhaustion | `9^9^9`, `e(999999)`, `((((...`, or a stored huge number printed or copied many times: exact decimals (#3190) make a tiny script ask for unbounded digits, memory or native stack | `builtins/limits.rs` caps digits per number (100,000, checked before a power or shift is computed), `scale` (1,024), nesting (100), variable bytes and output bytes (10 MB each); each operation charges the request work budget by the product of its operand sizes first (`bc_bounds_untrusted_input`) | **MITIGATED** |
+| TM-DOS-162 | `bc` big-number exhaustion | `9^9^9`, `e(999999)`, `((((...`, or a stored huge number printed or copied many times: exact decimals (#3190) make a tiny script ask for unbounded digits, memory or native stack | `builtins/limits.rs` caps digits per number (100,000, checked before a power or shift is computed), `scale` (1,024), nesting (100), variable bytes and output bytes (10 MB each); base conversions and arithmetic charge the request work budget by the product of its operand sizes first (`bc_bounds_untrusted_input`) | **MITIGATED** |
 
 > **Scope of the FS quotas above (TM-DOS-005/006/010, `max_file_size` /
 > `max_file_count` / `max_total_bytes`)**: these are enforced by the
@@ -286,7 +286,7 @@ on default 2 MiB test threads (TM-DOS-044).
 | TM-DOS-058 | Single-builtin unbounded output | `seq 1 1000000` produces 1M lines despite command limit; single builtin call generates unbounded output (see also #648) | `seq` and `awk` stop with an error at `max_seq_lines`, `max_seq_output_bytes` and `max_awk_output_bytes`. `ExecutionLimits::max_stdout_bytes` and `max_stderr_bytes` truncate the output `execute()` returns (defaults set in `ExecutionLimits::new()`), reported in `stdout_truncated`/`stderr_truncated`; see #648. Output still on its way to a redirect, a variable or a nested body's caller is bounded by `max_live_intermediate_bytes` instead, an error when exceeded, never a silently shortened file (#3143). A host-requested `Execution::output_file` tee writes into the VFS instead, bounded by its own byte cap and `FsLimits` (`max_file_size`, `max_total_bytes`), never host memory | **MITIGATED** |
 | TM-DOS-059 | Parameter expansion replacement bomb | `${x//a/$(printf 'b%.0s' {1..1000})}` on large `x` amplifies output multiplicatively (10K × 1K = 10MB); `env NAME=VAL cmd` bypassed variable/env limits, and `$_` tracking could brick recovery commands once near `max_total_variable_bytes` | `max_total_variable_bytes` + `max_stdout_bytes`; `execute_env_command` enforces `insert_env_checked`/`insert_variable_checked` (and resets/restores variable budgets cleanly); `set_underscore_best_effort` clears `$_` instead of setting `memory_limit_error` so `echo`/`unset` always recover | **MITIGATED** |
 | TM-DOS-060 | Sparse array huge-index allocation | `arr[999999999]=x` could allocate ~1B empty slots if arrays are Vec-backed; negative indices could cause OOB | HashMap-based arrays; `max_array_entries` caps total entries | **MITIGATED** |
-| TM-DOS-061 | Snapshot function restore bypasses parser/function limits | Crafted snapshot restores functions exceeding the tenant's parser depth or function memory budget | Restored function source re-parsed with current `ExecutionLimits`; function memory budget re-applied before insertion | **MITIGATED** |
+| TM-DOS-061 | Snapshot function restore bypasses parser/function limits | Crafted snapshot restores functions exceeding the tenant's parser depth or function memory budget | Restored function source re-parsed with current `ExecutionLimits`; function count and body bytes checked before VFS or shell replacement. Snapshot restore fails if any function cannot be admitted | **MITIGATED** |
 | TM-DOS-062 | jq file binding amplification | Repeated `--rawfile` / `--slurpfile` bindings to one max-sized VFS file multiply retained jq globals and `$ARGS.named` values without consuming more VFS quota | `MAX_FILE_VAR_REQUESTS` caps binding count; `MAX_FILE_VAR_BYTES` counts cumulative file bytes per binding before retaining globals | **MITIGATED** |
 | TM-DOS-063 | Persistent fd exhaustion | `exec N>/tmp/f` across many `N` values, or `cmd {v}>/tmp/f` in a loop (bash keeps `{var}` fds open), grows `exec_fd_table`/coproc fd buffers for the session | `ExecutionLimits::max_file_descriptors` (default 1024) caps persistent custom descriptors; reused fds and standard 0/1/2 don't count. A command's own `N<<E` / `N<<<w` (N >= 3) fd takes a slot for that command only and a refused open closes the ones it already opened (`here_doc_fds_count_against_fd_cap_and_close`). A `coproc` needs two free slots and also takes a background-job slot (TM-DOS-122); its pipes hold at most 4 KiB plus one command's output before the writer waits | **MITIGATED** |
 | TM-DOS-109 | Silent truncation at builtin caps | A builtin that stops at a resource cap but exits 0 with no diagnostic (awk loops/recursion/getline caps, `seq`, `yes`, `numfmt`, `history`), or an awk `sprintf` expression that reports a format cap yet returns an empty value, gives scripts and agents incomplete output as success (#2446, #2456, like sed #1005) | Reaching a builtin cap is never silent: `builtins::limits::cap_exceeded` keeps the partial output, writes `<cmd>: <what> limit (<N>) exceeded; output truncated` and exits 1; awk caps and formatting errors are gawk-style fatal errors (`awk: fatal: ...`, exit 2, END skipped). Regression tests: `builtin_cap_security_tests` | **MITIGATED** |
@@ -396,7 +396,7 @@ for ownership scope, limit exceptions, tests and the unwind requirement.
 | TM-FS-019 | Java filesystem widens the sandbox to embedder storage | `fileSystem(path)` in the Java binding gives the guest any `java.nio` filesystem as `/`, and routes every file operation to it | The default root is a private in-memory filesystem. A caller-supplied root is the embedder's to scope (an in-memory filesystem, or a dedicated directory with no links out of it), and gets only the filesystem limits the embedder sets (TM-DOS-160) | **ACCEPTED** (embedder-scoped, opt-in) |
 | TM-FS-020 | Java `username` escapes a caller-supplied root | `username("../../x")` made the Java binding create `<root>/home/../../x` outside the root | `username` must be one path segment: no `/`, `\`, NUL, `.` or `..` (`BashTest.usernameStaysUnderTheRoot`) | **MITIGATED** |
 
-**Current Risk**: MEDIUM - Two open escape vectors (TM-ESC-012, TM-ESC-013) need remediation
+**Current Risk**: The public VFS write paths and overlay upper layer now enforce configured quotas (TM-ESC-012, TM-ESC-013).
 
 **Implementation**: `fs/memory.rs` - `normalize_path()` function
 - Collapses `..` components at path boundaries
@@ -1029,8 +1029,8 @@ matches literal host strings exactly, never resolved IPs; no DNS lookup.
 | TM-NET-005 | Port scanning | `curl http://internal:$port` | Port must match allowlist | **MITIGATED** |
 | TM-NET-006 | Protocol downgrade | HTTPS → HTTP | Scheme must match | **MITIGATED** |
 | TM-NET-007 | Subdomain bypass | `evil.example.com` | Exact host match | **MITIGATED** |
-| TM-NET-015 | Domain allowlist scheme bypass | `allow_domain()` permits both http and https | By design; use URL patterns for scheme control | **BY DESIGN** |
-| TM-NET-016 | Domain allowlist port bypass | `allow_domain()` permits any port | By design; use URL patterns for port control | **BY DESIGN** |
+| TM-NET-015 | Domain allowlist scheme bypass | Changing HTTPS to HTTP | URL patterns require the same scheme | **MITIGATED** |
+| TM-NET-016 | Domain allowlist port bypass | Changing the destination port | URL patterns require the same effective port | **MITIGATED** |
 | TM-NET-017 | Wildcard subdomain exfiltration | `curl https://$SECRET.example.com` | Wildcards not supported; exact domain match only | **MITIGATED** |
 
 **Current Risk**: LOW - Strict allowlist enforcement
@@ -1075,7 +1075,7 @@ secret to the script. See [Credential Injection](credential-injection.md).
 | ID | Threat | Attack Vector | Mitigation | Status |
 |----|--------|--------------|------------|--------|
 | TM-NET-024 | Real credential exposed to script | Script reads an env var to recover the secret | Injection mode never puts the secret in the script environment; placeholder mode exposes only a random opaque placeholder, replaced on the wire | **MITIGATED** |
-| TM-NET-025 | Injected credential exfiltrated to unapproved host | Script sends the credential/placeholder to an attacker host | Injection scoped to allowlist `scheme+host+port+path-prefix` patterns; placeholder substitution only fires for matching destinations, and the allowlist blocks unapproved hosts | **MITIGATED** |
+| TM-NET-025 | Injected credential exfiltrated to unapproved host | Script sends the credential/placeholder to an attacker host | Literal private addresses require explicit network opt-in. Injection scoped to allowlist `scheme+host+port+path-prefix` patterns; placeholder substitution only fires for matching destinations, and the allowlist blocks unapproved hosts | **MITIGATED** |
 | TM-NET-026 | `Authorization` header spoofing | Script sets a competing same-name header to impersonate a credential | Overwrite semantics, injected headers replace script-set same-name headers before dispatch | **MITIGATED** |
 | TM-NET-027 | Injected credential leak in errors/traces | Credential value surfaces in an error message or trace log | Values redacted on all error paths (extends TM-INF-015); traces show `[CREDENTIAL]` / `[CREDENTIAL_PLACEHOLDER]`; the `Credential` `Debug` impl redacts header values. Tested by `test_credential_debug_redacts` and `test_placeholder_does_not_leak_raw_credential` | **MITIGATED** |
 | TM-NET-037 | Java host code sees injected credentials | A custom Java `HttpTransport` receives requests with credentials injected, and `beforeHttp` hooks see them | By design: transports and hooks are embedder code, like `HttpTransport` and `before_http` in Rust. The default transport sends a request only to the URL the grants allowed | **ACCEPTED** |
@@ -1175,23 +1175,13 @@ SNI filtering inspects the `server_name` extension in the TLS client-hello, whic
 client must send in cleartext before encryption begins. This works for all TLS traffic
 regardless of protocol. Since bashkit controls the HTTP layer and provides no raw socket
 access, literal host matching in the allowlist achieves equivalent coverage, every
-outbound connection goes through the `HttpClient`, which checks the hostname against the
-allowlist before any network I/O occurs.
+outbound connection goes through the `HttpClient`, wh**URL matching (TM-NET-015, TM-NET-016)**
 
-**Domain allowlist vs URL patterns:**
+`NetworkAllowlist::allow("https://api.example.com/")` permits paths on
+that exact host over HTTPS on port 443. HTTP and non-default ports require
+separate URL patterns. A path in the pattern further restricts requests.
 
-The `allow_domain()` API provides a simpler interface when callers only need domain-level
-control:
-
-| Capability | `allow_domain()` | `allow()` (URL pattern) |
-|------------|-------------------|-------------------------|
-| Scheme enforcement | No (any scheme) | Yes (exact match) |
-| Port enforcement | No (any port) | Yes (exact match) |
-| Path restriction | No (any path) | Yes (prefix match) |
-| Simplicity | High | Medium |
-
-Callers requiring scheme or port enforcement should use URL patterns (`allow()`) instead
-of domain rules. Both rule types can be combined on the same allowlist; a URL is permitted
+ a URL is permitted
 if it matches **either** a domain rule or a URL pattern.
 
 **Wildcard subdomains:**
@@ -1313,7 +1303,7 @@ security threats related to git operations and their mitigations.
 
 | ID | Threat | Attack Vector | Mitigation | Status |
 |----|--------|--------------|------------|--------|
-| TM-GIT-001 | Unauthorized clone | `git clone https://evil.com/repo` | Remote URL allowlist (Phase 2) | **PLANNED** |
+| TM-GIT-001 | Unauthorized clone | `git clone https://evil.com/repo` | Remote URL allowlist | **MITIGATED** |
 | TM-GIT-002 | Host identity leak | Commit reveals real name/email | Configurable virtual identity | **MITIGATED** |
 | TM-GIT-003 | Host git config access | Read ~/.gitconfig | No host filesystem access | **MITIGATED** |
 | TM-GIT-004 | Credential theft | Access git credential store | No host filesystem access | **MITIGATED** |
@@ -1326,22 +1316,25 @@ is built from configurable `self.config` values, never read from host `~/.gitcon
 
 | ID | Threat | Attack Vector | Mitigation | Status |
 |----|--------|--------------|------------|--------|
-| TM-GIT-006 | Large repo clone | Clone huge repository | FS size limits + response limit (Phase 2) | **PLANNED** |
+| TM-GIT-006 | Large repo clone | Clone huge repository | Budgeted local copy under VFS limits. Virtual remotes download no objects | **MITIGATED** |
 | TM-GIT-007 | Many git objects | Create millions of git objects | `max_file_count` FS limit | **MITIGATED** |
 | TM-GIT-008 | Deep history | Very long commit history | Log limit parameter | **MITIGATED** |
 | TM-GIT-009 | Large pack files | Huge .git/objects/pack | `max_file_size` FS limit | **MITIGATED** |
 
 **Current Risk**: LOW - Filesystem limits apply to all git operations
 
-#### 8.3 Remote Operations (Phase 2)
+#### 8.3 Virtual remote operations
+
+The Git builtin checks HTTPS URLs against the configured allowlist on
+clone, push, fetch and pull. Even an allowed remote performs no network I/O.
+See `git_remote_security_tests.rs` and `git_integration_tests.rs`.
 
 | ID | Threat | Attack Vector | Mitigation | Status |
 |----|--------|--------------|------------|--------|
-| TM-GIT-010 | Push to unauthorized remote | `git push evil.com` | Remote URL allowlist | **PLANNED** |
-| TM-GIT-011 | Fetch from unauthorized remote | `git fetch evil.com` | Remote URL allowlist | **PLANNED** |
-| TM-GIT-012 | SSH key access | Use host SSH keys | HTTPS only (no SSH) | **PLANNED** |
-| TM-GIT-013 | Git protocol bypass | Use git:// protocol | HTTPS only | **PLANNED** |
-
+| TM-GIT-010 | Push to unauthorized remote | `git push evil.com` | Remote URL allowlist | **MITIGATED** |
+| TM-GIT-011 | Fetch from unauthorized remote | `git fetch evil.com` | Remote URL allowlist | **MITIGATED** |
+| TM-GIT-012 | SSH key access | Use host SSH keys | HTTPS only (no SSH) | **MITIGATED** |
+| TM-GIT-013 | Git protocol bypass | Use git:// protocol | HTTPS only | **MITIGATED** |
 | TM-GIT-014 | Branch name path injection | `branch_create(name="../../config")` overwrites `.git/config` via `Path::join()` | `git/client.rs::validate_ref_name` rejects refs containing `..`, leading `/`, control chars, or other path-injection patterns before any `Path::join` | **MITIGATED** |
 | TM-GIT-015 | Terminal-escape/control-char injection via stored git metadata | Config values, author names, and commit messages are echoed back by `git config`/`git log`; embedded control characters could inject terminal escapes into agent-visible output | Values sanitized to strip control characters on output (`git/client.rs` config read + `format_log`) | **MITIGATED** |
 
@@ -1616,7 +1609,7 @@ This section maps former vulnerability IDs to the new threat ID scheme and track
 | ~~TM-INJ-014~~ | ~~`local` bypasses `is_internal_variable()`~~ | ~~Internal prefix injection in function scope~~ | ~~Add `is_internal_variable()` check~~ (**FIXED**) |
 | ~~TM-INJ-015~~ | ~~`export` bypasses `is_internal_variable()`~~ | ~~Internal prefix injection via export~~ | ~~Add `is_internal_variable()` check~~ (**FIXED**) |
 | ~~TM-INJ-016~~ | ~~`_ARRAY_READ_` prefix not in `is_internal_variable()`~~ | ~~Arbitrary array creation/overwrite via marker injection~~ | ~~Add `_ARRAY_READ_` prefix to `is_internal_variable()`~~ (**FIXED**) |
-| TM-INF-017 | `set` and `declare -p` leak internal markers | Internal state disclosure (_NAMEREF_, _READONLY_, _UPPER_, _LOWER_) | Filter `is_internal_variable()` names from output |
+| TM-INF-017 | `set` and `declare -p` leak internal markers | Internal state disclosure (_NAMEREF_, _READONLY_, _UPPER_, _LOWER_) | Filter hidden names from output (verified by `security_audit_pocs::internal_variable_leak`, **MITIGATED**) |
 | TM-INF-018 | `date` exposes host clock or timezone | Timezone fingerprinting, timing correlation | `date` consults only virtual `ctx.env["TZ"]`: unset, empty, invalid, POSIX-rule, and path-style values resolve to UTC; valid static IANA zones select parsing/display rules, and `-u` displays UTC. Timezone-naive `touch -t` stamps are UTC so `date -r` cannot reveal host-local conversion. printf `%(fmt)T` shares `date`'s clock and `TZ` policy (`Date::strftime`), so it cannot bypass either. `fixed_epoch(N)` freezes the instant; `epoch_offset(N)` shifts the real clock (mutually exclusive, last call wins). Without the `tzdata` feature there is no IANA database, so `date` reports that it cannot honour a named zone and exits 1 rather than silently formatting in UTC; the diagnostic omits the `TZ` value, which may itself be path-shaped. The fail-closed direction is unchanged in both builds: host timezone state is never consulted. Regression/security coverage: `date_timezone_tests`, `date_timezone_no_tzdata_tests`, GNU-date differentials, `fileops.test::touch_t_sets_file_mtime`, and `tm_inf_018_date`. | **MITIGATED** |
 | ~~TM-DOS-041~~ | ~~Brace expansion `{N..M}` unbounded range~~ | ~~OOM via `{1..999999999}`~~ | `MAX_STATIC_BRACE_RANGE = 100_000` parser-time check (`parser/budget.rs`, `BraceRangeTooLarge`); the runtime check uses the same 100,000 cap and fails the execution; it treated ranges over 10,000 as literal text (#3201) (**FIXED**) |
 | ~~TM-DOS-042~~ | ~~Brace expansion combinatorial explosion~~ | ~~OOM/stack overflow via `{1..100}{1..100}{1..100}` (1M strings) or `{a,b}{a,b}...` (deep recursion)~~ | `expand_braces` caps total emitted strings (`MAX_BRACE_EXPANSION_TOTAL = 100_000`). The count cap alone was insufficient for comma-lists: it is only charged on recursion *return*, so the first DFS path descended one frame per group with the count still zero and stack-overflowed. Now also bounds recursion depth and cumulative output bytes (`MAX_EXPANSION_RESULT_BYTES`) and exceeding any of them fails the execution, with no partial result (**FIXED**) |
@@ -1751,7 +1744,7 @@ storage; a custom backend's reported read size remains a trusted contract.
 | Path normalization | TM-ESC-001, TM-ESC-033, TM-INJ-005 | `fs/mod.rs`, `fs/realfs.rs` | Yes |
 | VFS-only symlink following, 40-link cap | TM-ESC-002, TM-DOS-011 | `fs/follow.rs` | Yes |
 | Network allowlist | TM-INF-010, TM-NET-001 to TM-NET-007 | `network/allowlist.rs` | Yes |
-| Domain allowlist | TM-NET-015, TM-NET-016, TM-NET-017 | `network/allowlist.rs` | Planned |
+| URL scheme, host and port matching | TM-NET-015, TM-NET-016, TM-NET-017 | `network/allowlist.rs` | Yes |
 | Sandboxed eval/bash/sh, no exec | TM-ESC-005 to TM-ESC-008, TM-ESC-015, TM-INJ-003 | `interpreter/mod.rs` | Yes |
 | Fail-point testing | All controls | `security_failpoint_tests.rs` | Yes |
 | Builtin panic catching | TM-INT-001, TM-INT-002, TM-INT-006 | `interpreter/mod.rs` | Yes |
@@ -1771,7 +1764,7 @@ storage; a custom backend's reported read size remains a trusted contract.
 | Builtin panic catching | TM-INT-001, TM-UNI-001, TM-UNI-002, TM-UNI-015, TM-UNI-016, TM-UNI-017 | `interpreter/mod.rs` | Yes (catch_unwind) |
 | Reviewed competitor fixtures | TM-INF-032 | `tests/fixtures/competitor-regressions/`, `competitor_regression_tests.rs` | Yes |
 
-### Open Controls (From 2026-03 Security Audit)
+### Controls (From 2026-03 Security Audit)
 
 | Finding | Threat IDs | Required Control | Status |
 |---------|------------|------------------|--------|
@@ -1786,10 +1779,10 @@ storage; a custom backend's reported read size remains a trusted contract.
 | Git branch name validation | TM-GIT-014 | `validate_ref_name` rejects `..`, control chars, leading `/`, trailing `.lock` | **MITIGATED** |
 | GIL release in execute_sync | TM-PY-025 | `Python::allow_threads()` around every `rt.block_on` in `bashkit-python/src/lib.rs` | **MITIGATED** |
 | TOCTOU fix in append_file | TM-DOS-034 | Single write lock for read-check-write | **DONE** |
-| OverlayFs combined limit accounting | TM-DOS-035, TM-DOS-036 | Use combined usage for limit checks, subtract overrides | **NEEDED** |
-| OverlayFs chmod CoW limits | TM-DOS-037 | Route copy-on-write through `check_write_limits()` | **NEEDED** |
-| OverlayFs recursive whiteout | TM-DOS-038 | Check ancestor whiteouts in `is_whiteout()` | **NEEDED** |
-| VFS-wide path validation | TM-DOS-039 | `validate_path()` in all path-accepting methods | **NEEDED** |
+| OverlayFs combined limit accounting | TM-DOS-035, TM-DOS-036 | Use combined usage for limit checks, subtract overrides | **MITIGATED** |
+| OverlayFs chmod CoW limits | TM-DOS-037 | Route copy-on-write through `check_write_limits()` | **MITIGATED** |
+| OverlayFs recursive whiteout | TM-DOS-038 | Check ancestor whiteouts in `is_whiteout()` | **MITIGATED** |
+| VFS-wide path validation | TM-DOS-039 | `validate_path()` in all path-accepting methods | **MITIGATED** |
 | Custom builtin preservation | TM-ESC-014 | Clone builtins instead of `std::mem::take` | **DONE** |
 | Python config preservation on reset | TM-PY-026 | `PyBash::reset` and `BashTool::reset` rebuild via `replace_live_bash_with_builder` | **MITIGATED** |
 | JSON conversion depth limit | TM-PY-027 | `MAX_NESTING_DEPTH = 64` in `json_to_py_inner` / `py_to_json_inner` | **MITIGATED** |
@@ -1797,13 +1790,13 @@ storage; a custom backend's reported read size remains a trusted contract.
 | Error message sanitization gaps | TM-INF-016 | Consistent Display format, wrap external errors | **DONE** |
 | 32-bit integer safety | TM-DOS-040 | `usize::try_from()` for `u64` casts in `network/client.rs` and `bashkit-python/src/lib.rs` | **MITIGATED** |
 
-### Open Controls (From 2026-03 Deep Audit)
+### Controls (From 2026-03 Deep Audit)
 
 | Finding | Threat IDs | Required Control | Status |
 |---------|------------|------------------|--------|
-| Internal prefix injection via builtins | TM-INJ-012 to TM-INJ-015 | Add `is_internal_variable()` check to `declare`, `readonly`, `local`, `export` | **NEEDED** |
-| Missing `_ARRAY_READ_` in prefix guard | TM-INJ-016 | Add prefix to `is_internal_variable()` | **NEEDED** |
-| Internal marker info leak | TM-INF-017 | Filter internal vars from `set` and `declare -p` output | **NEEDED** |
+| Internal prefix injection via builtins | TM-INJ-012 to TM-INJ-015 | Add `is_internal_variable()` check to `declare`, `readonly`, `local`, `export` | **MITIGATED** |
+| Missing `_ARRAY_READ_` in prefix guard | TM-INJ-016 | Add prefix to `is_internal_variable()` | **MITIGATED** |
+| Internal marker info leak | TM-INF-017 | Filter internal vars from `set` and `declare -p` output | **MITIGATED** |
 | Brace expansion DoS | TM-DOS-041, TM-DOS-042 | Cap range size and total expansion count | **MITIGATED** |
 | Arithmetic overflow in side-effect operations | TM-DOS-043 | Use wrapping arithmetic for compound assignment and prefix/postfix increment/decrement | **MITIGATED** |
 | Lexer stack overflow | TM-DOS-044 | Depth tracking in `read_command_subst_into` (lexer) + interpreter call-depth counter | **MITIGATED** |

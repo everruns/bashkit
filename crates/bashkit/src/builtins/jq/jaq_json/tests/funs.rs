@@ -22,16 +22,11 @@ yields!(fromjson_nint, r#""-1" | fromjson"#, -1);
 
 #[test]
 fn has() {
-    /* TODO: reenable these tests
-    let err = Error::Index(Val::Null, Val::Int(0));
-    fail(json!(null), "has(0)", err);
-    let err = Error::Index(Val::Int(0), Val::Null);
-    fail(json!(0), "has([][0])", err);
-    let err = Error::Index(Val::Int(0), Val::Int(1));
-    fail(json!(0), "has(1)", err);
-    let err = Error::Index(Val::Str("a".to_string().into()), Val::Int(0));
-    fail(json!("a"), "has(0)", err);
-    */
+    // BASHKIT PATCH: null has no keys. Check the errors visible to jq catch.
+    give(json!(null), "has(0)", json!(false));
+    give(json!(0), "try has([][0]) catch .", json!("Cannot index number with null"));
+    give(json!(0), "try has(1) catch .", json!("Cannot index number with number"));
+    give(json!("a"), "try has(0) catch .", json!("Cannot index string with number"));
 
     give(json!([0, null]), "has(0)", json!(true));
     give(json!([0, null]), "has(1)", json!(true));

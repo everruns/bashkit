@@ -175,6 +175,25 @@ fn parse_args(cmd: &str, args: &[String]) -> std::result::Result<Options, ExecRe
                     && !num.is_empty()
                     && num.bytes().all(|b| b.is_ascii_digit()) =>
             {
+                // GNU tail accepts the historical form only as its first
+                // argument, followed by at most one file (optionally after --).
+                let rest = &args[i + 1..];
+                let operands = if rest.first().is_some_and(|s| s == "--") {
+                    &rest[1..]
+                } else {
+                    rest
+                };
+                if cmd == "tail"
+                    && (i != 0
+                        || operands.len() > 1
+                        || (rest.len() == operands.len()
+                            && rest.first().is_some_and(|s| s.starts_with('-') && s != "-")))
+                {
+                    return Err(ExecResult::err(
+                        format!("tail: option used in invalid context -- {}\n", &num[..1]),
+                        1,
+                    ));
+                }
                 normalized.push(format!("-n{num}"));
             }
             _ => normalized.push(arg.clone()),

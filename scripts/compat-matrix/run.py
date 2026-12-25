@@ -47,6 +47,8 @@ TIMEOUT = 30
 # Host bash runs with bashkit's sandbox identity, as the bash-oracle does, so
 # a difference is behaviour, not who the shell thinks it is.
 BASE_ENV = {
+    # pr prints file timestamps in the sandbox default timezone.
+    "TZ": "UTC",
     "HOME": "/home/sandbox",
     "USER": "sandbox",
     "TERM": "dumb",
@@ -110,10 +112,10 @@ def expand(matrix: dict, commands: list[str]) -> list[tuple[str, str, dict]]:
     return cases
 
 
-def run_bashkit(binary: str, script: str) -> subprocess.CompletedProcess:
+def run_bashkit(binary: str, script: str, *, fresh_dir: bool = True) -> subprocess.CompletedProcess:
     # The VFS starts in /home/user whatever the process cwd is; give every
     # case a fresh directory there.
-    prelude = 'cd "$(mktemp -d)" || exit 99\n'
+    prelude = 'cd "$(mktemp -d)" || exit 99\n' if fresh_dir else ''
     try:
         return subprocess.run(
             [binary, "--no-stdin", "-c", prelude + script],

@@ -54,6 +54,8 @@ pub struct StreamData {
     truncated: bool,
     /// The shell stdin this is a view of (`ShellStdin::view`), 0 for none.
     origin: usize,
+    // A closed fd 0 reports EBADF on read. Empty input reports EOF.
+    closed_input: bool,
 }
 
 // Host-facing stream values can be cloned outside any request. Clones share
@@ -67,6 +69,7 @@ impl Clone for StreamData {
             truncated: self.truncated,
             storage: None,
             origin: self.origin,
+            closed_input: self.closed_input,
         }
     }
 }
@@ -240,8 +243,20 @@ impl StreamData {
             storage: None,
             truncated: false,
             origin: 0,
+            closed_input: false,
         }
     }
+    pub(crate) fn closed_stdin() -> Self {
+        Self {
+            closed_input: true,
+            ..Self::new()
+        }
+    }
+
+    pub(crate) fn is_closed_stdin(&self) -> bool {
+        self.closed_input
+    }
+
     pub fn as_bytes(&self) -> &[u8] {
         self.buffer
             .as_deref()
@@ -513,6 +528,9 @@ impl StreamData {
         self.buffer_mut().extend(&[byte], text);
     }
     pub(crate) fn prefix(&self, limit: usize) -> Self {
+        if self.closed_input {
+            return self.clone();
+        }
         let bytes = self.as_bytes();
         Self::from(bytes[..bytes.len().min(limit)].to_vec())
     }

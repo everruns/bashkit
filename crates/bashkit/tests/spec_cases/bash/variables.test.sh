@@ -798,3 +798,28 @@ set -u
 ### expect
 stat: 1
 ### end
+
+### var_transform_assign_arrays
+a=([2]="x y" [5]=z)
+printf '<%s>\n' "${a[@]@A}" "${a[*]@A}"
+declare -A m=([k]=v)
+echo "${m[@]@A}"
+a=()
+echo "${a[@]@A}"
+### expect
+<declare>
+<-a>
+<a=([2]="x y" [5]="z")>
+<declare -a a=([2]="x y" [5]="z")>
+declare -A m=([k]="v" )
+declare -a a=()
+### end
+
+### indexed_array_default_assignment_aborts_redirect
+set -u
+e=()
+cat <<< "${e[@]:=d}"
+echo reached
+### expect
+reached
+### end

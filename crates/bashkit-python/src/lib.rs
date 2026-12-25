@@ -7793,7 +7793,7 @@ struct PyToolEntry {
 ///
 /// Example:
 ///     ```python
-///     from bashkit import ScriptedTool
+///     from bashkit.scripted import ScriptedTool
 ///
 ///     def get_user(params, stdin=None):
 ///         return '{"id": 1, "name": "Alice"}'

@@ -439,7 +439,7 @@ pub(crate) struct ShellRef<'a> {
     pub(crate) stdout_pipe: Option<Arc<pipe::Pipe>>,
     /// Stdin of a streaming filter stage (see `Context::stdin_stream`).
     pub(crate) stdin_pipe: Option<Arc<pipe::Pipe>>,
-    /// Set by a host command to the number of `stdin` bytes it read, so the
+    /// Set by a host command or builtin to the number of `stdin` bytes it read, so the
     /// shell keeps the rest for the next reader.
     pub(crate) stdin_consumed: Option<Arc<std::sync::atomic::AtomicUsize>>,
     pub(crate) stderr_pipe: Option<Arc<pipe::Pipe>>,
@@ -970,7 +970,7 @@ async fn feed_endless_device(
 /// Commands that run another command and leave stdin to it.
 const COMMAND_RUNNERS: &[&str] = &[
     "eval", "source", ".", "exec", "env", "timeout", "nice", "nohup", "setsid", "stdbuf", "ionice",
-    "flock", "sudo", "time",
+    "flock", "sudo", "time", "find",
 ];
 
 fn stdin_demand(name: &str, args: &[String]) -> StdinDemand {
@@ -1072,6 +1072,61 @@ fn stdin_reader(name: &str, args: &[String]) -> usize {
     }
 }
 
+// Only readers without a file operand see EBADF. Keep the check after
+// argument hooks, and leave commands with their own input parser (sed)
+// to report the error at the point they actually open stdin.
+fn closed_input_status(name: &str, args: &[String]) -> Option<i32> {
+    if args
+        .iter()
+        .any(|a| matches!(a.as_str(), "--help" | "--version"))
+    {
+        return None;
+    }
+    let reads = match name {
+        "grep" | "egrep" | "fgrep" => return consumes_all_stdin(name, args).then_some(2),
+        "sort" => return (stdin_demand(name, args) != StdinDemand::Nothing).then_some(2),
+        "cat" | "tac" | "wc" | "rev" | "head" | "tail" | "od" | "cksum" | "md5sum" | "sha1sum"
+        | "sha256sum" | "sha512sum" => !matches!(
+            stdin_demand(name, args),
+            StdinDemand::Nothing | StdinDemand::Bytes(0) | StdinDemand::Lines(0)
+        ),
+        "read" | "tr" => true,
+        "shuf"
+            if args.iter().any(|a| {
+                a == "-e" || a == "--echo" || a.starts_with("-i") || a.starts_with("--input-range")
+            }) =>
+        {
+            false
+        }
+        "b2sum" | "base32" | "base64" | "bzip2" | "cut" | "expand" | "factor" | "fmt" | "fold"
+        | "gunzip" | "gzip" | "nl" | "numfmt" | "paste" | "pr" | "sha224sum" | "sha384sum"
+        | "shuf" | "split" | "sum" | "tsort" | "unexpand" | "uniq" => {
+            let valued: &[&str] = match name {
+                "cut" => &[
+                    "-c",
+                    "-b",
+                    "-d",
+                    "-f",
+                    "--characters",
+                    "--bytes",
+                    "--fields",
+                    "--delimiter",
+                ],
+                "expand" | "unexpand" => &["-t", "--tabs"],
+                "base32" | "base64" | "fold" | "fmt" => &["-w", "--width", "--wrap"],
+                "paste" => &["-d", "--delimiters"],
+                "shuf" => &["-n", "-o", "--head-count", "--output"],
+                "split" => &["-l", "-n", "-b", "--lines", "--bytes"],
+                "uniq" => &["-f", "-s", "-w"],
+                _ => &[],
+            };
+            file_operand_demand(args, valued) != StdinDemand::Nothing
+        }
+        _ => false,
+    };
+    reads.then_some(1)
+}
+
 /// Builtins that read all of stdin when they run this way: filters with no
 /// file operand (`-` is stdin), `tr`, and `tee` (its operands are outputs).
 /// Conservative: an option value that looks like an operand (`sort -k 2`)
@@ -1090,8 +1145,9 @@ fn consumes_all_stdin(name: &str, args: &[String]) -> bool {
     match name {
         "tr" | "tee" => true,
         "cat" | "tac" | "rev" | "wc" | "sort" | "uniq" | "nl" | "base64" | "md5sum" | "sha1sum"
-        | "sha256sum" | "sha512sum" | "cksum" | "od" | "xxd" | "hexdump" | "fold" | "expand"
-        | "unexpand" | "strings" => no_file_operand(args),
+        | "sha256sum" | "sha512sum" | "cksum" | "fold" | "expand" | "unexpand" | "strings" => {
+            no_file_operand(args)
+        }
         "grep" | "egrep" | "fgrep" => {
             // The first operand is the pattern unless `-e`/`-f` gave one.
             let mut has_pattern = false;
@@ -2351,7 +2407,7 @@ pub struct Interpreter {
     builtin_stdout_pipe: Option<Arc<pipe::Pipe>>,
     /// Input pipe handed to a streaming filter's `Context` (taken at dispatch).
     builtin_stdin_pipe: Option<Arc<pipe::Pipe>>,
-    /// Where a host command reports how many bytes of the inherited stdin
+    /// Where a host command or builtin reports how many bytes of the inherited stdin
     /// it read (taken at dispatch, see `consume_inherited_stdin`).
     builtin_stdin_consumed: Option<Arc<std::sync::atomic::AtomicUsize>>,
     /// `$BASH_SUBSHELL`: subshell nesting (`( )`, `$( )`, pipeline stages, jobs).
@@ -4204,6 +4260,43 @@ impl Interpreter {
 
     /// Restore shell state from a snapshot.
     pub fn restore_shell_state(&mut self, state: &ShellState) {
+        // The infallible in-memory API historically restores eligible functions.
+        let functions = self.restored_functions(state).flatten().collect();
+        self.apply_shell_state(state, functions);
+    }
+
+    // THREAT[TM-DOS-061]: Reparse source under the receiving shell's limits.
+    // Snapshot restore collects the entire result before touching the VFS.
+    pub(crate) fn restored_functions<'a>(
+        &'a self,
+        state: &'a ShellState,
+    ) -> impl Iterator<Item = Result<(String, FunctionDef)>> + 'a {
+        let mut budget = crate::limits::MemoryBudget::default();
+        let mut functions: Vec<_> = state.functions.iter().collect();
+        functions.sort_unstable_by_key(|(name, _)| *name);
+        functions.into_iter().map(move |(name, function)| {
+            let source = function.source.as_deref().ok_or_else(|| {
+                crate::Error::Internal(format!("snapshot function '{name}' missing source"))
+            })?;
+            let parsed = deserialize_function_from_source_with_limits(
+                name,
+                source,
+                self.limits.max_ast_depth,
+                self.limits.max_parser_operations,
+            )
+            .map_err(crate::Error::Internal)?;
+            let bytes = function_storage_bytes(&parsed);
+            budget.check_function_insert(bytes, true, 0, &self.memory_limits)?;
+            budget.record_function_insert(bytes, true, 0);
+            Ok((name.clone(), parsed))
+        })
+    }
+
+    pub(crate) fn apply_shell_state(
+        &mut self,
+        state: &ShellState,
+        restored_functions: HashMap<String, FunctionDef>,
+    ) {
         self.env = Arc::new(state.env.clone());
         let mut restored_variables = state.variables.clone();
         let mut restored_var_attrs: HashMap<String, VarAttrs> = state
@@ -4238,37 +4331,6 @@ impl Interpreter {
         self.cwd = state.cwd.clone();
         self.last_exit_code = state.last_exit_code;
         self.last_bg_pid = state.last_bg_pid.clone();
-        // THREAT[TM-DOS-061]: Re-parse and budget-check restored functions so
-        // snapshots cannot bypass parser/memory limits via serialized AST.
-        let mut restored_functions = HashMap::new();
-        let mut function_memory_budget = crate::limits::MemoryBudget::default();
-        let mut function_names = state.functions.keys().cloned().collect::<Vec<_>>();
-        function_names.sort_unstable();
-        for name in function_names {
-            let Some(snapshot_func) = state.functions.get(&name) else {
-                continue;
-            };
-            let Some(source) = snapshot_func.source.as_deref() else {
-                continue;
-            };
-            let Ok(parsed_func) = deserialize_function_from_source_with_limits(
-                &name,
-                source,
-                self.limits.max_ast_depth,
-                self.limits.max_parser_operations,
-            ) else {
-                continue;
-            };
-            let body_bytes = function_storage_bytes(&parsed_func);
-            if function_memory_budget
-                .check_function_insert(body_bytes, true, 0, &self.memory_limits)
-                .is_err()
-            {
-                continue;
-            }
-            function_memory_budget.record_function_insert(body_bytes, true, 0);
-            restored_functions.insert(name, parsed_func);
-        }
         self.scoped.functions = Arc::new(restored_functions);
         // ShellState persists function source, but has no definition filenames.
         // Discard old metadata together with the replaced function map.
@@ -8451,6 +8513,12 @@ impl Interpreter {
         };
         let used = if reported != usize::MAX {
             reported
+        } else if matches!(reader, "od" | "xxd" | "hexdump") {
+            match stdin_demand(reader, args) {
+                StdinDemand::Bytes(n) => n.min(ps.len()),
+                StdinDemand::All => ps.len(),
+                _ => 0,
+            }
         } else if consumes_all_stdin(reader, args) {
             ps.len()
         } else if reader == "head" {
@@ -10371,6 +10439,21 @@ impl Interpreter {
                 self.execution_budget.consume_work(100)?;
             }
 
+            let closed_status = if bundled && stdin.is_some_and(crate::StreamData::is_closed_stdin)
+            {
+                closed_input_status(name, args)
+            } else {
+                None
+            };
+            // wc, od and bzip2 still emit their counts, offset or stream trailer.
+            if let Some(code) = closed_status
+                && !matches!(name, "wc" | "od" | "bzip2")
+            {
+                let result = ExecResult::err(format!("{name}: -: Bad file descriptor\n"), code);
+                let result = self.apply_redirections(result, redirects).await?;
+                return self.apply_after_tool(name, result);
+            }
+
             self.test_v_probe(name, args);
             // Check for execution plan first
             {
@@ -10436,8 +10519,22 @@ impl Interpreter {
 
                 match plan_result {
                     Ok(Ok(Some(plan))) => {
-                        let result = self.execute_builtin_plan(plan, redirects).await?;
-                        return self.apply_after_tool(name, result);
+                        // Give the entire driver one input source. All find -exec
+                        // steps share its cursor, including when find has its own
+                        // redirect. Non-runners such as xargs consume their own
+                        // input and start their children with empty stdin.
+                        let scope = matches!(plan, builtins::ExecutionPlan::Driver(_)).then(|| {
+                            if COMMAND_RUNNERS.contains(&name) {
+                                self.enter_stdin(stdin.cloned())
+                            } else {
+                                self.enter_own_stdin(None)
+                            }
+                        });
+                        let result = self.execute_builtin_plan(plan, redirects).await;
+                        if let Some(scope) = scope {
+                            self.leave_stdin(scope);
+                        }
+                        return self.apply_after_tool(name, result?);
                     }
                     Ok(Ok(None)) => { /* fall through to normal execute() */ }
                     Ok(Err(e)) => return Err(e),
@@ -10594,6 +10691,14 @@ impl Interpreter {
                     1,
                 ),
             };
+            if let Some(code) = closed_status
+                && result.exit_code == 0
+            {
+                result.exit_code = code;
+                result
+                    .stderr
+                    .push_str(&format!("{name}: -: Bad file descriptor\n"));
+            }
             // Before `/dev/stderr` operand data is appended and before any
             // redirect or streaming emission sees the text.
             // Keep rewritten byte/text storage charged until redirects and
@@ -12863,7 +12968,7 @@ impl Interpreter {
                                 _ => unreachable!(),
                             };
                             let inner_cmd = subcommand_to_command(&command);
-                            let stdin_scope = self.enter_stdin(command.stdin);
+                            let stdin_scope = self.enter_given_stdin(command.stdin);
                             let saved_cwd = cwd.map(|dir| std::mem::replace(&mut self.cwd, dir));
                             // Captured output goes to the driver only.
                             let saved_callback = if capture {

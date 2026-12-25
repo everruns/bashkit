@@ -306,6 +306,10 @@ Besides the meter, a few `BASHKIT PATCH` hunks make values behave like jq
 - `defs.jq`: `nan`/`infinite` without dividing by zero (and the jaq-std
   filters built on them), `gamma` as log-gamma.
 
+The vendor tests exercise `has` on null and incompatible operands through
+`try ... catch`, and enforce the NaN fallback for malformed decimals. Object
+comparison compares all sorted keys before looking at any value.
+
 ## Syncing upstream
 
 Part of the [maintenance](../operations/maintenance.md) pass:

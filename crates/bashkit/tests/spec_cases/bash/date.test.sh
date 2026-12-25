@@ -191,11 +191,9 @@ skip
 ### end
 
 ### date_timezone
-### skip: timezone abbreviation format varies
-# Timezone abbreviation
-date +%Z | grep -qE '^[A-Z]{3,4}$' && echo "valid"
+TZ=UTC date +%Z
 ### expect
-valid
+UTC
 ### end
 
 ### date_nanoseconds

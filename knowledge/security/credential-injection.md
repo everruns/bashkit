@@ -16,6 +16,11 @@ tags:
 ## Status
 Implemented
 
+Credential rules match the network policy's private-IP setting. A rule for a
+literal private address only matches with explicit `block_private_ips(false)`.
+The rule still requires a matching scheme, host, port and path, and grants no
+network permission on its own. The same checks apply to placeholders.
+
 ## Problem
 
 AI agents generate scripts that call external APIs. Passing secrets as env

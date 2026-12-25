@@ -1037,12 +1037,10 @@ impl Ord for Val {
                         l.sort_by_key(|(k, _v)| *k);
                         r.sort_by_key(|(k, _v)| *k);
                     }
-                    // TODO: make this nicer
-                    let kl = l.iter().map(|(k, _v)| k);
-                    let kr = r.iter().map(|(k, _v)| k);
-                    let vl = l.iter().map(|(_k, v)| v);
-                    let vr = r.iter().map(|(_k, v)| v);
-                    kl.cmp(kr).then_with(|| vl.cmp(vr))
+                    // BASHKIT PATCH: jq compares the entire key sequence
+                    // before any values, unlike lexicographic pair ordering.
+                    l.iter().map(|(k, _)| k).cmp(r.iter().map(|(k, _)| k))
+                        .then_with(|| l.iter().map(|(_, v)| v).cmp(r.iter().map(|(_, v)| v)))
                 }
             },
 
