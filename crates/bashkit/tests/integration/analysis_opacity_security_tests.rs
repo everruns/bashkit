@@ -281,6 +281,11 @@ fn prompt_variable_writes_are_opaque() {
         "echo ${w#${PS4:=$x}}",
         "c[${PS4:=$x}]=1",
         "c=([${PS4:=$x}]=1)",
+        "r=PS4; c[${!r:=$x}]=1",
+        "r=PS4; c[\"${!r=$x}\"]+=1",
+        "r=PS4; c=([${!r:=$x}]=1)",
+        "r=PS4; echo ${c[${!r:=$x}]}",
+        "r=PS4; [[ -v c[${!r:=$x}] ]]",
         // Namerefs.
         "declare -n q=PS4; q=$x",
         "typeset -n q=PS4; q+=$x",

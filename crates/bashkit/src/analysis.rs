@@ -559,6 +559,7 @@ impl Walker {
             self.check_variable_target(&assignment.name);
             if let Some(index) = &assignment.index {
                 self.check_arithmetic(index);
+                self.walk_key(index, ctx);
             }
         }
 
