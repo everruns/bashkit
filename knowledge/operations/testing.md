@@ -934,7 +934,8 @@ repo so the next class is found first. See `scripts/compat-matrix/README.md`.
   closed stdin; compared by status and stream shape), `subshell-nesting` (a
   shell inside each kind of forked shell: `$BASHPID`, EXIT trap ownership),
   `shared-stdin` (what every command leaves of a loop's stdin, by its place in a
-  pipeline and by what feeds the loop). An axis of *nesting* belongs in every
+  pipeline and by what feeds the loop), `process-substitution` (a `<( )` or
+  `>( )` list as a shell: `$?`, `set -e`, `set -u`, traps, stderr). An axis of *nesting* belongs in every
   matrix about shell state: #3199 and #3200 both hid one level below a context
   that was already covered.
 - **Compared:** status, stdout, and whether stderr is empty. stderr text is
@@ -969,6 +970,25 @@ The matrices compare small inputs. Three sweeps cover size, with no bash needed
   not depend on the machine.
 
 A new construct, limit or loop shape is one more row in the matching list.
+
+## Nightly Differential Search
+
+The matrices and sweeps cover combinations somebody thought of.
+`scripts/compat-matrix/search.py` (`just compat-search`) draws random ones: a
+behaviour, up to four nested contexts, a size and a locale from `search.toml`,
+compared live with bash and reduced to the smallest script that still differs.
+
+- `.github/workflows/compat-search.yml` runs it nightly for 30 minutes on
+  Ubuntu 24.04. The run id is the seed, so each night draws other scripts and a
+  finding can be replayed.
+- **It never gates.** It is a workflow of its own because a release needs green
+  Nightly runs. Findings go to one GitHub issue, edited in place by
+  `scripts/compat-matrix/issue.sh`; only that job has `issues: write`.
+- **A finding ends in a matrix.** Fix the class and add it to a matrix, which
+  does gate. One that stays gets an issue and an entry in `known.toml`.
+- Check of the search itself: against the 0.25.0 code it finds all of
+  #3199-#3203 again. A report from outside that it could not have drawn means
+  `search.toml` lacks a line.
 
 ## Oils Spec Pass Rate
 

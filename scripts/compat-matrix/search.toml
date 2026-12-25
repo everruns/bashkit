@@ -1,0 +1,153 @@
+# What the nightly search (`search.py`) combines. `{body}` is what a context
+# holds, `{qbody}` the same as one quoted word, `{d}` the depth (for names that
+# must not clash), `{n}` the input size.
+#
+# A report from outside that the search could not have produced means a line is
+# missing here: add it with the fix.
+
+sizes = [1, 3, 30, 5000, 100000]
+max_depth = 4
+
+# Contexts: a shell, a scope or a state the body runs in. `pipes = false`:
+# the text does not end in a command whose output can be piped on.
+[contexts]
+group = "{\n{body}\n}"
+subshell = "(\n{body}\n)"
+first_stage = "{\n{body}\n} | cat"
+last_stage = "seq 1 5 | {\n{body}\n}"
+subshell_stage = "(\n{body}\n) | cat"
+function = "f{d}() {\n{body}\n}\nf{d}"
+function_stage = "f{d}() {\n{body}\n}\nf{d} | cat"
+eval = "eval {qbody}"
+eval_stage = "eval {qbody} | cat"
+bash_c = "bash -c {qbody}"
+bash_c_stage = "bash -c {qbody} | cat"
+source = "printf '%s\\n' {qbody} > s{d}.sh\n. ./s{d}.sh"
+substitution = "v{d}=$(\n{body}\n)\necho \"[$v{d}]\""
+process_substitution = "cat <(\n{body}\n)"
+here_string = "cat <<< \"$(\n{body}\n)\""
+for = "for i{d} in 1 2; do\n{body}\ndone"
+while_pipe = "seq 1 6 | while read -r r{d}; do\necho \"r$r{d}\"\n{body}\ndone"
+while_file = "seq 1 6 > l{d}\nwhile read -r r{d}; do\necho \"r$r{d}\"\n{body}\ndone < l{d}"
+if = "if true; then\n{body}\nfi"
+if_condition = "if\n{body}\nthen echo yes; else echo no; fi"
+case = "case x in x)\n{body}\n;; esac"
+redirect = "{\n{body}\n} > o{d}\ncat o{d}"
+discard = "{\n{body}\necho more\n} > /dev/null\necho \"d $?\""
+
+[contexts.background]
+text = "{\n{body}\n} &\nwait"
+pipes = false
+[contexts.coproc]
+text = "coproc {\n{body}\n}\ncat <&\"${COPROC[0]}\"\nwait"
+pipes = false
+[contexts.exit_trap]
+text = "trap 'echo bye{d}' EXIT\n{body}"
+pipes = false
+[contexts.errexit]
+text = "set -e\n{body}\necho after{d}"
+pipes = false
+[contexts.pipefail]
+text = "set -o pipefail\n{body}\necho after{d} $?"
+pipes = false
+
+# Behaviours: what is observed. `sized`: uses `{n}`; `max`: its largest size.
+# `avoid`: contexts in which bash itself never ends (a coproc's input stays open,
+# a loop's input is set anew every time).
+[behaviours]
+echo = "echo hello"
+fail = "false\necho \"st $?\""
+last_status = "false"
+exit = "echo before\nexit 3\necho never"
+unbound = "set -u\necho \"$nope\"\necho never"
+own_id = "p=$BASHPID\n( if [ \"$BASHPID\" = \"$p\" ]; then echo same; else echo new; fi )"
+inner_subst = "x=$(echo a)\necho \"[$x]\""
+inner_trap = "( trap 'echo inner' EXIT; echo in )\necho out"
+variable_after = "v=1\n( v=2 )\nv+=3\necho \"$v\""
+positional = "set -- a b c\nshift\necho \"$# $1\""
+
+[behaviours.array_literal]
+text = "a=($(seq 1 {n}))\necho \"${#a[@]} ${a[-1]}\""
+sized = true
+[behaviours.array_append]
+text = "mapfile -t a < <(seq 1 {n})\na+=(x y)\necho \"${#a[@]} ${a[-1]}\""
+sized = true
+[behaviours.local_array]
+text = "g() { local a=($(seq 1 {n}) z); echo \"${#a[@]} ${a[-1]}\"; }\ng"
+sized = true
+[behaviours.assoc_literal]
+text = "declare -A m=($(seq 1 {n}))\nk=(\"${!m[@]}\")\necho \"${#k[@]}\""
+sized = true
+max = 5000
+[behaviours.brace_range]
+text = "set -- {1..{n}}\necho \"$# ${!#}\""
+sized = true
+[behaviours.word_split]
+text = "s=$(seq 1 {n})\nset -- $s\necho \"$# ${!#}\""
+sized = true
+[behaviours.for_words]
+text = "n=0\nfor w in $(seq 1 {n}); do n=$((n + 1)); done\necho \"$n $w\""
+sized = true
+max = 5000
+[behaviours.long_pattern]
+text = "s=$(printf '7%.0s' $(seq 1 {n}))\n[[ $s == +([0-9]) ]] && echo yes || echo no\n[[ ${s}x == +([0-9]) ]] && echo yes || echo no"
+sized = true
+max = 5000
+[behaviours.long_replace]
+text = "s=$(seq 1 {n})\nt=${s//[0-9]/ab}\nu=${s##*[!0-9]}\necho \"${#s} ${#t} $u\""
+sized = true
+max = 5000
+[behaviours.long_split_read]
+text = "IFS=, read -ra a <<< \"$(seq -s, 1 {n})\"\necho \"${#a[@]} ${a[-1]}\""
+sized = true
+[behaviours.many_lines]
+text = "for ((i = 0; i < {n}; i++)); do echo \"line $i\"; done | tail -n 1"
+sized = true
+max = 5000
+[behaviours.line_count]
+text = "seq 1 {n}"
+sized = true
+max = 5000
+[behaviours.glob_count]
+text = "mkdir g\nfor ((i = 0; i < {n}; i++)); do : > g/$i; done\nset -- g/*\necho $#"
+sized = true
+max = 30
+
+[behaviours.read]
+text = "read -r x\necho \"got $x\""
+avoid = ["coproc"]
+[behaviours.read_twice]
+text = "read -r x\nread -r y\necho \"got $x $y\""
+avoid = ["coproc"]
+[behaviours.read_rest]
+text = "cat"
+avoid = ["coproc"]
+[behaviours.head_one]
+text = "head -n 1"
+avoid = ["coproc"]
+[behaviours.exec_input]
+text = "printf 'a\\nb\\n' > in\nexec < in\nread -r x\necho \"got $x\""
+avoid = ["while_file", "while_pipe"]
+
+# Behaviours that print megabytes. The whole script is piped into `wc -c`, and
+# the plain command shows whether the size itself is over the limit.
+# `avoid`: loops ask for several times the size, and a variable (substitutions)
+# and a file (`redirect`) have limits of their own.
+[volume]
+avoid = ["for", "while_pipe", "while_file", "substitution", "here_string", "redirect"]
+megabytes = [1, 14, 24]
+text = "head -c {n}000000 /dev/zero | tr '\\0' x\n:"
+
+# Loops timed at two sizes.
+[growth]
+steps = [2000, 8000]
+append = "a=()\nfor ((i = 0; i < {n}; i++)); do a+=(\"$i\"); done\necho ${#a[@]}"
+assoc_append = "declare -A m\nfor ((i = 0; i < {n}; i++)); do m+=([k$i]=x); done\necho ${#m[@]}"
+last_element = "mapfile -t a < <(seq 1 {n})\nfor ((i = 0; i < {n}; i++)); do x=${a[-1]}; done\necho $x"
+queue = "mapfile -t a < <(seq 1 {n})\nwhile ((${#a[@]})); do unset 'a[-1]'; done\necho ${#a[@]}"
+string_append = "s=\nfor ((i = 0; i < {n}; i++)); do s+=x; done\necho ${#s}"
+read_loop = "seq 1 {n} > f\nn=0\nwhile read -r l; do n=$((n + 1)); done < f\necho $n"
+shift_loop = "set -- $(seq 1 {n})\nn=0\nwhile (($#)); do shift; n=$((n + 1)); done\necho $n"
+print_loop = "for ((i = 0; i < {n}; i++)); do echo $i; done | tail -n 1"
+substring = "s=$(seq -s '' 1 {n})\nfor ((i = 0; i < {n}; i++)); do c=${s:0:1}; done\necho $c"
+call_loop = "g() { local v=$1; }\nmapfile -t a < <(seq 1 {n})\nfor ((i = 0; i < {n}; i++)); do g $i; done\necho ${#a[@]}"

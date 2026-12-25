@@ -1,0 +1,92 @@
+# Nightly differential search: random scripts, compared with real bash.
+#
+# Its own workflow, not a job of nightly.yml: a release needs green Nightly
+# runs, and a finding of a random search must not block one. The search ends
+# green with findings too; they go to one issue (scripts/compat-matrix/issue.sh).
+name: Compatibility search
+
+on:
+  schedule:
+    # 5 AM UTC daily (after nightly at 4 AM)
+    - cron: '0 5 * * *'
+  # A short run when the search itself changes, to show that it still works.
+  pull_request:
+    paths:
+      - 'scripts/compat-matrix/search.*'
+      - 'scripts/compat-matrix/known.toml'
+      - '.github/workflows/compat-search.yml'
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: How long to search
+        default: '30'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: compat-search-${{ github.ref }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  search:
+    name: Search
+    # Pinned like the matrices: bash 5.2.21 and coreutils 9.4 are the reference.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@9522411a9bce8484da960823fc2f46e52f981f71 # 1.100.0
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Build CLI
+        run: cargo build --release -p bashkit-cli
+
+      # The run id is the seed, so every night draws other scripts and any of
+      # them can be drawn again with --replay.
+      - name: Search
+        env:
+          MINUTES: ${{ inputs.minutes || (github.event_name == 'pull_request' && '2' || '30') }}
+        run: |
+          python3 scripts/compat-matrix/search.py --bashkit target/release/bashkit \
+            --minutes "$MINUTES" --seed "$GITHUB_RUN_ID" --report compat-search.md
+          head -c 900000 compat-search.md >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: compat-search
+          path: compat-search.md
+
+  report:
+    name: Report
+    needs: search
+    # A trial run from a branch must not touch the tracker.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: compat-search
+
+      - name: Update the findings issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: scripts/compat-matrix/issue.sh compat-search.md "$GITHUB_REPOSITORY" "$RUN_URL"

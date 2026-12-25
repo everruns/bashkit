@@ -29,6 +29,11 @@ included.
 - Compare changed Bash behavior against real Bash. Smoke-test changed CLI
   commands and interpreter examples through `just run` or `just run-script`.
   Invoke changed tool interfaces end to end.
+- For a bug fix, test the same behaviour in three more places before calling the
+  class fixed: one context deeper (a subshell in a subshell, a function in a
+  pipeline in a loop), at a limit, and at four times the input size. Add what you
+  swept to the [matrices or sweeps](../../../knowledge/operations/testing.md#compatibility-matrices),
+  so that CI repeats it.
 - Review the design for dead code, duplication, unnecessary abstraction,
   premature generalization, and weak boundaries. Keep errors typed where
   callers need to act on them.
@@ -69,6 +74,9 @@ for targeted runs. Preserve the existing tests, audit policy, and hooks.
    [commit and PR rules](../../../AGENTS.md#commits-and-prs).
 2. Use `Closes #N` or `Fixes #N` only when every task in the issue is complete.
    Use `Part of #N` and list the remaining work for partial fixes.
+   File an issue for every known gap the PR leaves open and link it from the
+   PR. A follow-up that lives only in notes, a chat or a code comment is lost.
+   Report security gaps privately instead ([SECURITY.md](../../../SECURITY.md)).
 3. Wait in bounded intervals for CI, diagnose failures, and resolve review
    findings. Squash-merge after all required checks pass and CI is green.
 4. Verify the PR actually merged and report its URL.

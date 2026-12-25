@@ -1,0 +1,37 @@
+# Findings of `search.py` that are accepted or already filed, so that they are
+# not reported again. An entry needs a reason or an issue, and goes away with it.
+# `contexts` is a regular expression searched in the nesting (`outer > inner`);
+# without `behaviour` or `kind` an entry covers all of them.
+
+[[known]]
+behaviour = "volume"
+kind = "limit"
+contexts = "process_substitution.*process_substitution"
+note = "Each level holds its own output until its reader ends, so two levels are two live copies."
+
+[[known]]
+behaviour = "volume"
+kind = "limit"
+contexts = "(discard|process_substitution|stage).*(stage|process_substitution)"
+note = "#3215: `cat` after a buffered producer holds the input and its own copy."
+
+[[known]]
+kind = "output"
+contexts = "pipefail.*(last_stage|while_pipe)"
+note = "A race in bash: whether `seq` gets SIGPIPE depends on when the reader ends. Bashkit always says 141."
+
+[[known]]
+kind = "output"
+contexts = "(last_stage|while_pipe|while_file).*background"
+note = "#3217: a background job in a loop or a stage reads its stdin in bash, and nothing here."
+
+[[known]]
+behaviour = "unbound"
+kind = "output"
+contexts = "bash_c"
+note = "#3213: a fatal expansion error in `bash -c` exits with 127, not 1."
+
+[[known]]
+kind = "output"
+contexts = "(errexit.*exit_trap|exit_trap.*errexit).*(redirect|discard)"
+note = "#3213: when `set -e` ends the shell inside a redirected group, bash runs the EXIT trap with the redirect still in place."

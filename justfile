@@ -272,6 +272,13 @@ compat-matrix *ARGS:
     cargo build -q -p bashkit-cli
     python3 scripts/compat-matrix/run.py {{ARGS}}
 
+# Differential search: random behaviours in nested contexts at several sizes,
+# live against the host bash, each mismatch reduced. Runs nightly for 30
+# minutes; here for one (--minutes N, --seed S, --replay SEED:N).
+compat-search *ARGS:
+    cargo build -q -p bashkit-cli
+    python3 scripts/compat-matrix/search.py {{ARGS}}
+
 # Oils spec pass rate: the upstream Oils spec suite (bash column, fetched at a
 # pinned commit) through bashkit and real bash. Saves JSON/Markdown under
 # scripts/oils-spec/results/ and refreshes /benches data. Ad-hoc subsets:
