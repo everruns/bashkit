@@ -45,8 +45,17 @@ A
 *
 ### end
 
+### hexdump_invalid_integer_size_and_conversion
+printf A | hexdump -e '1/3 "%x"' 2>/dev/null; echo $?
+printf A | hexdump -e '1/1 "%z"' 2>/dev/null; echo $?
+### expect
+1
+1
+### end
+
 ### hexdump_rejects_invalid_dimensions
-printf A | hexdump -e '9999999999/1 "%x"' 2>/dev/null; echo $?
+### bash_diff: Bashkit caps repetitions at 4096 and rejects explicit zero sizes. util-linux accepts both.
+printf A | hexdump -e '4097/1 "%x"' 2>/dev/null; echo $?
 printf A | hexdump -e '1/0 "%x"' 2>/dev/null; echo $?
 ### expect
 1
