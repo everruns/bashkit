@@ -9020,7 +9020,12 @@ impl Interpreter {
             self.bash_subshell += 1;
             self.enter_subshell_pid();
             self.xtrace_depth += 1;
+            self.enter_subshell_err_scope();
+            self.enter_subshell_debug_scope();
             self.enter_nofork_scope(&commands, true, 0);
+            // The output joins the command's result, which is sent to the
+            // caller once. A list that sent its own would hide what follows it.
+            let saved_callback = self.output_callback.take();
             let mut run = Ok(());
             // One input for the whole list: `>(read a; cat)` reads on.
             let stdin_scope = self.enter_own_stdin(stdin_data);
@@ -9045,10 +9050,7 @@ impl Interpreter {
                     run = Err(error);
                     break;
                 }
-                if matches!(
-                    cmd_result.control_flow,
-                    ControlFlow::Exit(_) | ControlFlow::Abort
-                ) {
+                if self.proc_sub_list_ends(&cmd_result) {
                     break;
                 }
             }
@@ -9070,6 +9072,7 @@ impl Interpreter {
                     );
                 }
             }
+            self.output_callback = saved_callback;
             self.leave_stdin(stdin_scope);
             self.restore_subshell_state(*snapshot);
             self.leave_nofork_scope();
@@ -9077,6 +9080,14 @@ impl Interpreter {
             run?;
         }
         Ok(())
+    }
+
+    /// Record `$?` of a command of a `<( )` or `>( )` list, and say whether
+    /// the list ends there: `exit`, a fatal error, or `set -e`.
+    fn proc_sub_list_ends(&mut self, done: &ExecResult) -> bool {
+        self.last_exit_code = done.exit_code;
+        matches!(done.control_flow, ControlFlow::Exit(_) | ControlFlow::Abort)
+            || (self.errexit_active() && done.exit_code != 0 && !done.errexit_suppressed)
     }
 
     /// Restore saved variable values (used for prefix assignment cleanup).
@@ -13280,6 +13291,12 @@ impl Interpreter {
             self.bash_subshell += 1;
             self.enter_subshell_pid();
             self.xtrace_depth += 1;
+            self.enter_subshell_err_scope();
+            self.enter_subshell_debug_scope();
+            // Its stdout is captured; its stderr goes to the caller's fd 2,
+            // and what the outer command queued stays out of its redirects.
+            let saved_merge = std::mem::replace(&mut self.merge_stderr, false);
+            let held_stderr = self.hold_subst_stderr();
             self.enter_nofork_scope(commands, true, 0);
             // Input substitutions still collect into /dev/fd. Live producer
             // bytes must stay in that capture instead of reaching outer sinks.
@@ -13296,10 +13313,8 @@ impl Interpreter {
                             failed = Some(error.into());
                             break;
                         }
-                        if matches!(
-                            cmd_result.control_flow,
-                            ControlFlow::Exit(_) | ControlFlow::Abort
-                        ) {
+                        self.queue_subst_stderr(&cmd_result.stderr);
+                        if self.proc_sub_list_ends(&cmd_result) {
                             break;
                         }
                     }
@@ -13316,12 +13331,15 @@ impl Interpreter {
                 });
                 if let Err(e) = self.run_subshell_exit_trap(&mut ended, None, &[]).await {
                     failed = Some(e);
-                } else if let Ok(mut ended) = ended
-                    && let Err(error) = stdout.try_absorb(&mut ended.stdout, usize::MAX, &budget)
-                {
-                    failed = Some(error.into());
+                } else if let Ok(mut ended) = ended {
+                    self.queue_subst_stderr(&ended.stderr);
+                    if let Err(error) = stdout.try_absorb(&mut ended.stdout, usize::MAX, &budget) {
+                        failed = Some(error.into());
+                    }
                 }
             }
+            self.release_held_subst_stderr(held_stderr);
+            self.merge_stderr = saved_merge;
             self.output_callback = saved_callback;
             self.restore_subshell_state(*snapshot);
             self.leave_nofork_scope();
@@ -13766,8 +13784,8 @@ impl Interpreter {
                 ) {
                     break;
                 }
-                if inherit_errexit
-                    && self.errexit_active()
+                // Also when the list itself said `set -e`.
+                if self.errexit_active()
                     && cmd_result.exit_code != 0
                     && !cmd_result.errexit_suppressed
                 {
