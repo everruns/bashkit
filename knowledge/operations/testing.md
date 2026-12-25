@@ -848,12 +848,10 @@ Imported 2026-10-07: 1,753 (script, stdout) pairs extracted, kept only those
 whose recorded stdout matched host bash 5.2 under `LANG=C.UTF-8`, and whose
 expectation is representable in the spec format (1,044 cases).
 
-- 624 pass in Bashkit and run in both the spec suite and the bash comparison gate.
-- 420 are `### skip: TODO bashbox corpus gap` — Bashkit's stdout or exit status
-  differs from real bash. These are bugs, not intentional divergences: fixing
-  one means deleting its `skip` line (the comparison gate then guards it).
-  Clusters: `declare`/`local`/attributes, `sort` and `xargs` flags, arithmetic on
-  arrays, `declare -f`/`type` printing, named fds, ERR trap, `printf`, `tr`.
+The original 420 compatibility skips have been retired. Four cases still
+carry explicit skips for control characters in filenames, non-UTF-8 word
+data and the printf width limit. Check the current directives in
+`spec_cases/bash/bashbox-*.test.sh` for the exact cases.
 
 Do not re-import over existing files; fix cases in place. If an intentional
 divergence is found, switch the case to `### bash_diff` with a canonical `L-*`
@@ -914,6 +912,22 @@ process substitution, parameter expansion errors.
   representing a documented gap stays a gap rather than being deleted, so the
   corpus keeps measuring it (see [limitations](limitations.md)).
 
+## Nightly shell comparisons
+
+The read-only Nightly workflow runs `scripts/compat-matrix/nightly.py`.
+Replay with `--seed RUN_ID`. Fixed boundary cases accompany random scripts
+nested up to three levels in C and C.UTF-8. The summary groups mismatches
+by behaviour, locale and failure type, and reduces each representative by
+removing wrappers and trying smaller input sizes. The timing sample uses
+median wall time at 2,000 and 8,000 appends. Investigate growth above 9×.
+Run against an original 0.25.0 binary with `--bashkit PATH --samples 3
+--seed 31415` to reproduce trap inheritance, shared stdin, silent array
+truncation, inconsistent redirect accounting and costly appends. Avoid a setup
+command substitution here because it consumes the first subshell ID. When a
+redirect hits a limit, repeat it without the trailing no-op to distinguish
+real limits from double charging.
+Promote confirmed cases into the compatibility matrices after fixing them.
+
 ## Compatibility Matrices
 
 `scripts/compat-matrix/run.py` (`just compat-matrix`) is matrix differential
@@ -934,7 +948,7 @@ repo so the next class is found first. See `scripts/compat-matrix/README.md`.
   closed stdin; compared by status and stream shape), `subshell-nesting` (a
   shell inside each kind of forked shell: `$BASHPID`, EXIT trap ownership),
   `shared-stdin` (what every command leaves of a loop's stdin, by its place in a
-  pipeline and by what feeds the loop). An axis of *nesting* belongs in every
+  pipeline and by what feeds the loop, including `find -exec`). An axis of *nesting* belongs in every
   matrix about shell state: #3199 and #3200 both hid one level below a context
   that was already covered.
 - **Compared:** status, stdout, and whether stderr is empty. stderr text is

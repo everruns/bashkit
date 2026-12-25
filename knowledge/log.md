@@ -1,5 +1,15 @@
 # Bashkit Knowledge Update Log
 
+## 2026-12-25
+
+* Keep the deprecated Python and JavaScript root imports for existing users. Updated Python examples to use [the scripted module](integrations/scripted-tool-orchestration.md).
+* Re-enabled Bash specs after checking their expectations, including word splitting and parser errors. The [nightly shell comparisons](operations/testing.md) report nested script differences with a replay seed.
+* Closed stdin survives persistent redirects until reopened. Added bounded integer, byte and offset formats for `hexdump -e`. See [Builtins](foundations/builtins.md).
+* Snapshot restore checks every function before replacing shell or VFS state. See [Snapshot History](foundations/snapshot-history.md).
+* `find -exec` shares its input across matches. `awk`, `sed` and byte dumps account for inherited input. `exec &>file` and `exec >&file` persist both redirects. See [Limitations](operations/limitations.md).
+* Array `@A` uses declaration quoting and preserves sparse indices. Indexed `[@]` and `[*]` cannot receive a default assignment. Added `bc` bases 2–16, terse file metadata and GNU tail operand checks. See [Builtins](foundations/builtins.md).
+* Credential matching follows the private-IP policy. Reconciled Git, overlay and variable controls with their implementations and regression tests. See [Threat Model](security/threat-model.md).
+
 ## 2026-12-24
 
 * **Fresh wasm builds broke with wasm-bindgen 0.2.131**: it adds a second `PartialOrd` impl for `i64`, so `scale > u32::MAX.into()` in the vendored uucore number parser no longer infers its type (E0283). The port tool gained `expr_rewrites` in `vendored.toml`, so regeneration keeps the explicit `i64::from`. See [Coreutils Port](runtimes/coreutils-args-port.md).

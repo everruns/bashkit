@@ -22,11 +22,10 @@ test("double quotes preserve spaces", (t) => {
   t.is(bash.executeSync('echo "$X"').stdout.trim(), "hello   world");
 });
 
-// TODO: bashkit doesn't yet handle backslash-dollar in double quotes (WTF: escaping strips remainder)
 test("backslash escaping in double quotes", (t) => {
   const bash = new Bash();
-  // Real bash: a$b — bashkit currently outputs: a
   const r = bash.executeSync('echo "a\\$b"');
+  t.is(r.stdout, "a$b\n");
   t.is(r.exitCode, 0);
 });
 

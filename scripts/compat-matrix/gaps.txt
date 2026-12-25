@@ -1,8 +1,8 @@
 # <matrix> <most cases allowed to differ from bash>
 devices 0
-edges 40
+edges 0
 exit-trap 0
-nounset 2
+nounset 0
 operands 0
 output-contexts 0
 shared-stdin 0

@@ -53,6 +53,7 @@ cmd = [
   "bash -c 'read -r x; echo \"b$x\"'",
   "env FOO=1 bash takes.sh",
   "timeout 5 bash takes.sh",
+  "find list -exec bash takes.sh \\;",
   "command eval 'read -r x; echo \"c$x\"'",
   "builtin read -r x",
   "echo 1",

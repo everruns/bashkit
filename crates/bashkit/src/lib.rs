@@ -3937,6 +3937,13 @@ impl BashBuilder {
             .entry("mcpfs".to_string())
             .or_insert_with(|| Box::new(mcpfs::McpfsBuiltin::new(Arc::clone(&mcp_registry))));
 
+        // Credential matching follows the same explicit private-IP opt-in
+        // as the transport. A rule cannot grant network access.
+        #[cfg(feature = "http_client")]
+        let block_private_ips = self
+            .network_allowlist
+            .as_ref()
+            .is_none_or(NetworkAllowlist::is_blocking_private_ips);
         let mut result = Self::build_with_fs(
             fs,
             mountable,
@@ -4018,7 +4025,7 @@ impl BashBuilder {
         if let Some(policy) = self.credential_policy
             && !policy.is_empty()
         {
-            hooks_before_http.push(policy.into_hook());
+            hooks_before_http.push(policy.into_hook(block_private_ips));
         }
         #[cfg(feature = "http_client")]
         hooks_before_http.extend(self.hooks_before_http);

@@ -367,6 +367,11 @@ impl Awk {
             cwd: ctx.cwd.clone(),
             env,
             stdin: ctx.stdin.map(|s| s.text_lossy().into_owned()),
+            stdin_usage: ctx
+                .shell
+                .as_ref()
+                .and_then(|s| s.stdin_consumed.clone())
+                .zip(ctx.stdin.map(crate::StreamData::len)),
             stdin_lossy: ctx.stdin.is_some_and(|s| s.text().is_err()),
             budget: ctx
                 .execution_budget()

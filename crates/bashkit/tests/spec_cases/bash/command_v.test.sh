@@ -29,16 +29,17 @@ exit=1
 ### end
 
 ### command_v_searches_path
-### skip: VFS-only test — real bash doesn't have /scripts on disk
 # command -v finds executable scripts on PATH
-mkdir -p /scripts
-echo '#!/bin/bash' > /scripts/myscript
-chmod +x /scripts/myscript
-export PATH="/scripts:$PATH"
-command -v myscript
-echo "exit=$?"
+mkdir -p scripts
+echo '#!/bin/bash' > scripts/myscript
+chmod +x scripts/myscript
+export PATH="$PWD/scripts:$PATH"
+found=$(command -v myscript)
+status=$?
+echo "${found#"$PWD/"}"
+echo "exit=$status"
 ### expect
-/scripts/myscript
+scripts/myscript
 exit=0
 ### end
 
@@ -50,13 +51,13 @@ echo is a shell builtin
 ### end
 
 ### command_V_path_script
-### skip: VFS-only test — real bash doesn't have /scripts on disk
 # command -V shows full path for scripts on PATH
-mkdir -p /scripts
-echo '#!/bin/bash' > /scripts/pathcmd
-chmod +x /scripts/pathcmd
-export PATH="/scripts:$PATH"
-command -V pathcmd
+mkdir -p scripts
+echo '#!/bin/bash' > scripts/pathcmd
+chmod +x scripts/pathcmd
+export PATH="$PWD/scripts:$PATH"
+found=$(command -V pathcmd)
+echo "${found/"$PWD/"/}"
 ### expect
-pathcmd is /scripts/pathcmd
+pathcmd is scripts/pathcmd
 ### end

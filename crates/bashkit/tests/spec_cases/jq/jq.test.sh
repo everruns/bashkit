@@ -482,7 +482,6 @@ echo '5' | jq 'if . > 3 then "big" else "small" end'
 ### end
 
 ### jq_alternative
-### skip: jaq errors on .foo applied to null instead of returning null for //
 echo 'null' | jq '.foo // "default"'
 ### expect
 "default"

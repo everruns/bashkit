@@ -374,6 +374,18 @@ impl Builtin for Sed {
         let mut fatal_read: Option<usize> = None;
         for (index, name) in names.iter().enumerate() {
             let content = if name == "-" || opts.files.is_empty() {
+                if ctx.stdin.is_some_and(crate::StreamData::is_closed_stdin) {
+                    return Ok(ExecResult::err(
+                        "sed: read error on stdin: Bad file descriptor\n",
+                        4,
+                    ));
+                }
+                if let Some(slot) = ctx.shell.as_ref().and_then(|s| s.stdin_consumed.as_ref()) {
+                    slot.store(
+                        ctx.stdin.map_or(0, crate::StreamData::len),
+                        std::sync::atomic::Ordering::Release,
+                    );
+                }
                 replaced |= ctx.stdin.is_some_and(|s| s.text().is_err());
                 ctx.stdin.map(ToString::to_string).unwrap_or_default()
             } else {

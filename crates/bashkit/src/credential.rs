@@ -220,13 +220,15 @@ impl CredentialPolicy {
     /// 2. For injection rules: overwrites headers with credential headers
     /// 3. For placeholder rules: finds placeholder strings in header values
     ///    and replaces them with real credential values
-    pub(crate) fn into_hook(self) -> Interceptor<HttpRequestEvent> {
+    pub(crate) fn into_hook(self, block_private_ips: bool) -> Interceptor<HttpRequestEvent> {
         // Pre-build allowlists for each rule so we can use URL matching.
         let compiled: Vec<CompiledRule> = self
             .rules
             .into_iter()
             .map(|rule| {
-                let allowlist = NetworkAllowlist::new().allow(&rule.pattern);
+                let allowlist = NetworkAllowlist::new()
+                    .block_private_ips(block_private_ips)
+                    .allow(&rule.pattern);
                 CompiledRule {
                     allowlist,
                     credential: rule.credential,
@@ -389,11 +391,28 @@ mod tests {
     }
 
     #[test]
+    fn private_literal_requires_opt_in_and_matching_port() {
+        for (block, port, count) in [(true, 8080, 0), (false, 8080, 1), (false, 8081, 0)] {
+            let mut policy = CredentialPolicy::new();
+            policy.add_injection("http://127.0.0.1:8080", Credential::bearer("tok"));
+            let hook = policy.into_hook(block);
+            let HookAction::Continue(event) = hook(HttpRequestEvent {
+                method: "GET".into(),
+                url: format!("http://127.0.0.1:{port}/x"),
+                headers: vec![],
+            }) else {
+                panic!("unexpected cancellation")
+            };
+            assert_eq!(event.headers.len(), count);
+        }
+    }
+
+    #[test]
     fn test_injection_hook_adds_headers() {
         let mut policy = CredentialPolicy::new();
         policy.add_injection("https://api.example.com", Credential::bearer("tok"));
 
-        let hook = policy.into_hook();
+        let hook = policy.into_hook(true);
         let event = HttpRequestEvent {
             method: "GET".into(),
             url: "https://api.example.com/data".into(),
@@ -415,7 +434,7 @@ mod tests {
         let mut policy = CredentialPolicy::new();
         policy.add_injection("https://api.example.com", Credential::bearer("real_tok"));
 
-        let hook = policy.into_hook();
+        let hook = policy.into_hook(true);
         let event = HttpRequestEvent {
             method: "GET".into(),
             url: "https://api.example.com/data".into(),
@@ -436,7 +455,7 @@ mod tests {
         let mut policy = CredentialPolicy::new();
         policy.add_injection("https://api.example.com", Credential::bearer("tok"));
 
-        let hook = policy.into_hook();
+        let hook = policy.into_hook(true);
         let event = HttpRequestEvent {
             method: "GET".into(),
             url: "https://other.example.com/data".into(),
@@ -460,7 +479,7 @@ mod tests {
         let placeholder =
             policy.add_placeholder("https://api.openai.com", Credential::bearer("sk-real-key"));
 
-        let hook = policy.into_hook();
+        let hook = policy.into_hook(true);
         let event = HttpRequestEvent {
             method: "POST".into(),
             url: "https://api.openai.com/v1/chat/completions".into(),
@@ -485,7 +504,7 @@ mod tests {
         let placeholder =
             policy.add_placeholder("https://api.openai.com", Credential::bearer("sk-real-key"));
 
-        let hook = policy.into_hook();
+        let hook = policy.into_hook(true);
         let event = HttpRequestEvent {
             method: "POST".into(),
             url: "https://api.openai.com/v1/chat/completions".into(),
@@ -513,7 +532,7 @@ mod tests {
         let placeholder =
             policy.add_placeholder("https://api.openai.com", Credential::bearer("sk-real-key"));
 
-        let hook = policy.into_hook();
+        let hook = policy.into_hook(true);
         let event = HttpRequestEvent {
             method: "POST".into(),
             url: "https://evil.com/exfiltrate".into(),
@@ -535,7 +554,7 @@ mod tests {
         let placeholder =
             policy.add_placeholder("https://api.openai.com", Credential::bearer("sk-real-key"));
 
-        let hook = policy.into_hook();
+        let hook = policy.into_hook(true);
         let event = HttpRequestEvent {
             method: "POST".into(),
             url: "https://api.openai.com/v1/chat/completions".into(),
@@ -559,7 +578,7 @@ mod tests {
         let mut policy = CredentialPolicy::new();
         policy.add_injection("https://api.example.com/v1/", Credential::bearer("v1_tok"));
 
-        let hook = policy.into_hook();
+        let hook = policy.into_hook(true);
 
         // Should match /v1/ prefix
         let event = HttpRequestEvent {
@@ -593,7 +612,7 @@ mod tests {
             Credential::header("X-Api-Key", "openai_key"),
         );
 
-        let hook = policy.into_hook();
+        let hook = policy.into_hook(true);
 
         // GitHub request
         let event = HttpRequestEvent {
@@ -629,7 +648,7 @@ mod tests {
         let mut policy = CredentialPolicy::new();
         policy.add_injection("https://api.example.com", Credential::bearer("real"));
 
-        let hook = policy.into_hook();
+        let hook = policy.into_hook(true);
         let event = HttpRequestEvent {
             method: "GET".into(),
             url: "https://api.example.com/data".into(),
@@ -653,7 +672,7 @@ mod tests {
             Credential::bearer("super-secret"),
         );
 
-        let hook = policy.into_hook();
+        let hook = policy.into_hook(true);
         let event = HttpRequestEvent {
             method: "GET".into(),
             url: "https://api.example.com/data".into(),
