@@ -3874,6 +3874,7 @@ impl<'a> Parser<'a> {
                 let is_input = matches!(self.current_token, Some(tokens::Token::ProcessSubIn));
                 // Span end of the `<(` / `>(` token is exactly the start of the body.
                 let body_start_offset = self.current_span.end.offset;
+                let body_line = self.current_span.end.line;
                 let mut depth = 1;
                 let mut body_end_offset = 0;
                 // Find the end the way `$(...)` does (quote/case/heredoc
@@ -3939,28 +3940,12 @@ impl<'a> Parser<'a> {
                 // source slice instead of cloning it so nested `<(...)` cannot retain
                 // repeated near-full-size String bodies; charge body bytes because the
                 // child lexer must rescan whitespace/comments that produce no tokens.
-                if self.current_depth >= self.max_depth {
-                    return Err(Error::parse(format!(
-                        "AST nesting too deep ({} levels, max {})",
-                        self.current_depth + 1,
-                        self.max_depth
-                    )));
-                }
                 let inner_result = {
                     let cmd_src = self
                         .input
                         .get(body_start_offset..body_end_offset)
                         .unwrap_or("");
-                    let mut inner_parser = Parser::with_limits_and_timeout(
-                        cmd_src,
-                        self.max_depth,
-                        self.fuel.get(),
-                        self.timeout,
-                    );
-                    inner_parser.execution_budget = self.execution_budget.clone();
-                    inner_parser.current_depth = self.current_depth + 1;
-                    inner_parser.started_at = self.started_at;
-                    inner_parser.set_skip_backtick_defer(self.lexer.skip_backtick_defer());
+                    let mut inner_parser = self.nested_parser(cmd_src, body_line)?;
                     let mut commands = Vec::new();
                     let result = inner_parser
                         .parse_script_into(&mut commands)
@@ -4043,13 +4028,14 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// Parser for a `$(...)` body, on the heap: one lives per nesting level
-    /// while the inner script parses, so keeping it out of `parse_word`'s
-    /// frame leaves room for deep nesting (TM-DOS-044).
+    /// Parser for a `$(...)` or `<(...)` body that starts on `line`. On the
+    /// heap: one lives per nesting level while the inner script parses, so
+    /// keeping it out of `parse_word`'s frame leaves room for deep nesting
+    /// (TM-DOS-044).
     // THREAT[TM-DOS-021]: Propagate parent parser limits to child parser
     // to prevent depth limit bypass via nested command substitution.
     #[inline(never)]
-    fn nested_parser<'b>(&self, src: &'b str) -> Result<Box<Parser<'b>>> {
+    fn nested_parser<'b>(&self, src: &'b str, line: usize) -> Result<Box<Parser<'b>>> {
         if self.current_depth >= self.max_depth {
             return Err(Error::parse(format!(
                 "AST nesting too deep ({} levels, max {})",
@@ -4068,9 +4054,9 @@ impl<'a> Parser<'a> {
         parser.execution_budget = self.execution_budget.clone();
         parser.set_options(self.options.clone());
         parser.set_skip_backtick_defer(self.lexer.skip_backtick_defer());
-        // `$( )` spans count from the outer word's line, so `$LINENO` and
-        // error line numbers inside it match bash.
-        let shift = self.current_span.start.line.saturating_sub(1);
+        // Spans count from the outer script's line, so `$LINENO` and error
+        // line numbers inside the body match bash.
+        let shift = line.saturating_sub(1);
         if shift > 0 {
             parser.lexer.shift_lines(shift);
             parser.current_span.start.line += shift;
@@ -4876,17 +4862,18 @@ impl<'a> Parser<'a> {
                         // permission gate as a real command name. Keep the part
                         // so the word stays non-literal, and remember the error so
                         // `parse_script` can reject the script like bash does.
-                        let nested_result = match self.nested_parser(&cmd_str) {
-                            Ok(mut parser) => {
-                                let res = parser.parse_inner();
-                                // THREAT[TM-DOS-024]: Charge parent parser for
-                                // fuel consumed inside `$(...)` so sibling
-                                // substitutions cannot each get a fresh budget.
-                                self.fuel.set(parser.fuel.get());
-                                res
-                            }
-                            Err(err) => Err(err),
-                        };
+                        let nested_result =
+                            match self.nested_parser(&cmd_str, self.current_span.start.line) {
+                                Ok(mut parser) => {
+                                    let res = parser.parse_inner();
+                                    // THREAT[TM-DOS-024]: Charge parent parser for
+                                    // fuel consumed inside `$(...)` so sibling
+                                    // substitutions cannot each get a fresh budget.
+                                    self.fuel.set(parser.fuel.get());
+                                    res
+                                }
+                                Err(err) => Err(err),
+                            };
                         match nested_result {
                             Ok(script) => {
                                 push_part!(WordPart::CommandSubstitution(script.commands));
@@ -6466,7 +6453,7 @@ mod tests {
         let mut parent =
             Parser::with_limits_and_timeout("echo ok", 10, 1000, Some(Duration::from_millis(1)));
         parent.started_at = Instant::now() - Duration::from_secs(1);
-        let mut child = parent.nested_parser("echo ok").unwrap();
+        let mut child = parent.nested_parser("echo ok", 1).unwrap();
         assert!(matches!(
             child.parse_inner(),
             Err(Error::ResourceLimit(LimitExceeded::ParserTimeout(_)))

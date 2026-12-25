@@ -352,16 +352,3 @@ jobs:
         run: |
           cargo test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan' || '' }}" --release -p bashkit --features typescript --test integration \
             -- ts_tenant_stress
-
-  shell-differential:
-    name: Nested shell differential search
-    runs-on: ubuntu-latest
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@9522411a9bce8484da960823fc2f46e52f981f71 # 1.100.0
-      - run: cargo build --locked --release -p bashkit-cli --no-default-features
-      - name: Compare nested scripts with GNU bash
-        run: python3 scripts/compat-matrix/nightly.py --seed "$GITHUB_RUN_ID" >> "$GITHUB_STEP_SUMMARY"

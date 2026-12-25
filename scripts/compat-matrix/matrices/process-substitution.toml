@@ -1,0 +1,34 @@
+description = "A `<( )`, `>( )` or `$( )` list is a shell like any other: $?, set -e, set -u, traps, options and stderr work in it"
+emit_every = 2
+template = "{outer}\necho \"after $?\""
+
+[axes]
+outer = [
+  "cat <({list})",
+  "( {list} ) | cat",
+  "x=$(cat <({list})); echo \"[$x]\"",
+  "x=$({list}); echo \"[$x]\"",
+  "cat <(cat <({list}))",
+  "while read -r l; do echo \"<$l>\"; done < <({list})",
+  "mapfile -t a < <({list}); echo \"${#a[@]}\"",
+  "f() { cat <({list}); }; f",
+  ": > >({list}); wait",
+  "cat <({list}) 2>/dev/null",
+]
+list = [
+  "false\necho \"st $?\"",
+  "false; echo \"st $?\"",
+  "(exit 3)\necho \"st $?\"\necho \"st $?\"",
+  "true | false\necho \"st $?\"",
+  "set -e\nfalse\necho no",
+  "set -e\nfalse || echo yes\nif false; then :; fi\necho end",
+  "set -u\necho \"$nope\"\necho no",
+  "set -o pipefail\nfalse | true\necho \"st $?\"",
+  "trap 'echo err' ERR\nfalse\necho end",
+  "trap 'echo \"bye $?\"' EXIT\nfalse",
+  "ls /nope\necho \"st $?\"",
+  "ls /nope 2>&1 | wc -l",
+  "exit 4\necho no",
+  "echo $((LINENO > 0))\necho end",
+  "shopt -s extglob\ncase abc in a*) echo yes;; esac",
+]

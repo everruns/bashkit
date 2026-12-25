@@ -912,22 +912,6 @@ process substitution, parameter expansion errors.
   representing a documented gap stays a gap rather than being deleted, so the
   corpus keeps measuring it (see [limitations](limitations.md)).
 
-## Nightly shell comparisons
-
-The read-only Nightly workflow runs `scripts/compat-matrix/nightly.py`.
-Replay with `--seed RUN_ID`. Fixed boundary cases accompany random scripts
-nested up to three levels in C and C.UTF-8. The summary groups mismatches
-by behaviour, locale and failure type, and reduces each representative by
-removing wrappers and trying smaller input sizes. The timing sample uses
-median wall time at 2,000 and 8,000 appends. Investigate growth above 9×.
-Run against an original 0.25.0 binary with `--bashkit PATH --samples 3
---seed 31415` to reproduce trap inheritance, shared stdin, silent array
-truncation, inconsistent redirect accounting and costly appends. Avoid a setup
-command substitution here because it consumes the first subshell ID. When a
-redirect hits a limit, repeat it without the trailing no-op to distinguish
-real limits from double charging.
-Promote confirmed cases into the compatibility matrices after fixing them.
-
 ## Compatibility Matrices
 
 `scripts/compat-matrix/run.py` (`just compat-matrix`) is matrix differential
@@ -948,7 +932,9 @@ repo so the next class is found first. See `scripts/compat-matrix/README.md`.
   closed stdin; compared by status and stream shape), `subshell-nesting` (a
   shell inside each kind of forked shell: `$BASHPID`, EXIT trap ownership),
   `shared-stdin` (what every command leaves of a loop's stdin, by its place in a
-  pipeline and by what feeds the loop, including `find -exec`). An axis of *nesting* belongs in every
+  pipeline and by what feeds the loop, including `find -exec`),
+  `process-substitution` (a `<( )` or `>( )` list as a shell: `$?`, `set -e`,
+  `set -u`, traps, stderr). An axis of *nesting* belongs in every
   matrix about shell state: #3199 and #3200 both hid one level below a context
   that was already covered.
 - **Compared:** status, stdout, and whether stderr is empty. stderr text is
@@ -983,6 +969,27 @@ The matrices compare small inputs. Three sweeps cover size, with no bash needed
   not depend on the machine.
 
 A new construct, limit or loop shape is one more row in the matching list.
+
+## Nightly Differential Search
+
+The matrices and sweeps cover combinations somebody thought of.
+`scripts/compat-matrix/search.py` (`just compat-search`) draws random ones: a
+behaviour, up to four nested contexts, a size and a locale from `search.toml`,
+compared live with bash and reduced to the smallest script that still differs.
+
+- `.github/workflows/compat-search.yml` runs it nightly for 30 minutes on
+  Ubuntu 24.04. The run id is the seed, so each night draws other scripts and a
+  finding can be replayed.
+- **It never gates.** It is a workflow of its own because a release needs green
+  Nightly runs. Findings go to one GitHub issue, edited in place by
+  `scripts/compat-matrix/issue.sh`; only that job has `issues: write`.
+- **A finding ends in a matrix.** Fix the class and add it to a matrix, which
+  does gate. One that stays gets an issue and an entry in `known.toml`.
+- Check of the search itself: against the 0.25.0 code it finds all of
+  #3199-#3203 again. A report from outside that it could not have drawn means
+  `search.toml` lacks a line.
+- Scripts run without a setup `$(...)`: one consumes the first subshell id and
+  hides EXIT trap inheritance (#3199).
 
 ## Oils Spec Pass Rate
 

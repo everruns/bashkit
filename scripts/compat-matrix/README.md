@@ -49,6 +49,38 @@ Matrices use small inputs, so they do not see a limit, a cost that grows, or
 memory charged twice. `limit_sweep_tests.rs` and
 `array_growth_allocation_tests.rs` in `crates/bashkit/tests` sweep those.
 
+A matrix also compares only the combinations somebody wrote down. The search
+looks for the others.
+
+## Nightly search
+
+`search.py` draws a behaviour, up to four nested contexts and a size from
+`search.toml`, runs the script in bashkit and in the host bash, and reduces
+every difference to its smallest script. It reports four kinds of finding: a
+different result, a limit met only because of the context, a cost that grows
+faster than the input, and no answer in time.
+
+```bash
+just compat-search                       # one minute, a new seed
+just compat-search --minutes 10 --seed 7
+just compat-search --replay 7:1234       # one drawn script, reduced again
+```
+
+`compat-search.yml` runs it for 30 minutes every night on Ubuntu 24.04. The run
+stays green with findings: a random search must not turn a PR or a release red.
+`issue.sh` keeps them in one GitHub issue, "Nightly differential search:
+findings", which it edits in place and leaves alone when there are none.
+
+For each finding:
+
+1. Fix the class, not the one script.
+2. Add the class to a matrix. That is what stops it from coming back.
+3. If it stays, file an issue and add an entry to `known.toml` with its number.
+
+When somebody outside reports a difference, check whether `search.toml` could
+have produced it. If not, a context or behaviour is missing: add the line with
+the fix.
+
 ## Two gates
 
 - **Spec cases.** `--emit crates/bashkit/tests/spec_cases/bash` writes every

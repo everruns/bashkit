@@ -282,6 +282,12 @@ See [Vendored jaq-json](../runtimes/jaq-json-vendor.md).
 - Git-sourced dependencies still resolve
 - No orphaned CI quarantines - `grep -rn continue-on-error .github/workflows/`; each hit must cite its tracking issue, and the issue must still be open
 
+#### Differential Search Findings
+
+Read the open issue "Nightly differential search: findings". Fix each class, add
+it to a matrix, and close the issue when its list is done. See
+[Nightly Differential Search](testing.md#nightly-differential-search).
+
 #### Workflow Credential Audit
 
 Run-level green is not the same as a safe workflow definition. Audit

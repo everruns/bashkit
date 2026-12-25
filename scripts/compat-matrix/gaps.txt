@@ -5,5 +5,6 @@ exit-trap 0
 nounset 0
 operands 0
 output-contexts 0
+process-substitution 0
 shared-stdin 0
 subshell-nesting 0
