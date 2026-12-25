@@ -1106,7 +1106,7 @@ Bashkit includes comprehensive security tests:
 - **Network security tests** exercise allowlists, timeouts, and response limits. [Network tests][network_tests]
 - **Builtin error tests** check diagnostics in `tests/integration/builtin_error_security_tests.rs`.
 - **Logging tests** check redaction in `tests/logging_security_tests.rs`.
-- **Script analysis tests** check that every dispatched command is reported or the script is opaque (`TM-ESC-032`) in `tests/integration/analysis_opacity_security_tests.rs`.
+- **Script analysis tests** check that every dispatched command is reported or the script is opaque (`TM-ESC-032`) in `tests/integration/analysis_opacity_security_tests.rs`, and `tests/integration/analysis_differential_tests.rs` compares generated scripts with what they really ran.
 - **Embedded runtime tests** cover Python, CPython, TypeScript and SQLite in `tests/integration/{python,cpython,typescript,sqlite}_security_tests.rs`.
 - **Git Security**: `tests/integration/git_security_tests.rs` + `tests/integration/git_remote_security_tests.rs`
 - **Audit PoC Tests**: `tests/integration/security_audit_pocs.rs` - 2026-03 deep audit findings
