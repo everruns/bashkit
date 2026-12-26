@@ -311,3 +311,70 @@ date -r ./file.txt +%Y | grep -qE '^[0-9]{4}$' && echo "valid"
 ### expect
 valid
 ### end
+
+### date_calendar_months
+# Months and years are calendar units, not 30 and 365 days
+date -d '2026-03-15 + 1 month' +%F
+date -d '2026-03-15 - 1 month' +%F
+date -d '2026-01-15 + 14 months' +%F
+date -d '2024-12-22 + 1 year' +%F
+date -d '2026-12-22 - 10 years' +%F
+### expect
+2026-04-15
+2026-02-15
+2027-03-15
+2025-12-22
+2016-12-22
+### end
+
+### date_calendar_month_overflow
+# A day the target month lacks carries over into the next month
+date -d '2026-01-31 + 1 month' +%F
+date -d '2024-02-29 + 1 year' +%F
+### expect
+2026-03-03
+2025-03-01
+### end
+
+### date_modifier_sign_without_space
+date -d '2026-12-22 +10 days' +%F
+date -d '2026-12-22 -10 days' +%F
+date -d '2026-12-22 +2weeks' +%F
+date -d '2026-12-22 10 days ago' +%F
+date -d '2026-12-22 10:00 3 hours' '+%F %H:%M'
+### expect
+2027-01-01
+2026-12-12
+2027-01-05
+2026-12-12
+2026-12-22 13:00
+### end
+
+### date_several_modifiers
+# The last day of a month
+date -d '2026-02-01 +1 month -1 day' +%F
+date -d '2026-12-22 1 year 2 months ago +3 hours' '+%F %H:%M'
+### expect
+2026-02-28
+2027-10-22 03:00
+### end
+
+### date_calendar_units_keep_wall_clock
+export TZ=America/New_York
+date -d '2026-03-07 12:00 1 day' '+%F %T %z'
+date -d '2026-03-07 12:00 24 hours' '+%F %T %z'
+date -d '2026-02-08 02:30 1 month' '+%F %T %z'
+date -d '2026-01-31 23:00 -0800 + 1 month' '+%F %T %z'
+### expect
+2026-03-08 12:00:00 -0400
+2026-03-08 13:00:00 -0400
+2026-03-08 03:30:00 -0400
+2026-03-04 02:00:00 -0500
+### end
+
+### date_signed_offset_after_time_is_invalid
+### bash_diff: GNU date reads `+2` here as a UTC offset and `days` as one day
+date -d '2026-12-22 10:00 +2 days' +%F
+### exit_code: 1
+### expect
+### end
