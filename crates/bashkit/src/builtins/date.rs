@@ -17,8 +17,6 @@ use chrono::{
     DateTime, Datelike, Duration, FixedOffset, LocalResult, NaiveDate, NaiveDateTime, TimeZone,
     Utc, Weekday,
 };
-#[cfg(feature = "tzdata")]
-use chrono_tz::Tz;
 
 use super::{Builtin, Context, resolve_path};
 use crate::error::Result;
@@ -75,11 +73,126 @@ pub struct Date {
 /// this build reports that it cannot honour the request and `date` exits 1.
 /// The fail-closed direction is unchanged: host timezone state is still never
 /// consulted, and nothing resolves to a host-local zone.
-#[derive(Clone, Copy)]
 enum SandboxTimezone {
     Utc,
     #[cfg(feature = "tzdata")]
-    Iana(Tz),
+    Iana(iana::Zone),
+}
+
+/// Named zones: jiff reads the data of jiff-tzdb, behind chrono's `TimeZone`, so
+/// the rest of this file deals in chrono alone.
+#[cfg(feature = "tzdata")]
+mod iana {
+    use chrono::{FixedOffset, LocalResult, NaiveDate, NaiveDateTime, NaiveTime, Offset};
+    use jiff::Timestamp;
+    use jiff::tz::{AmbiguousOffset, Offset as JiffOffset, TimeZone};
+    use std::cell::RefCell;
+    use std::fmt;
+
+    thread_local! {
+        /// The zone named last. Parsing one takes about 10 microseconds, and awk
+        /// may call `strftime` for every line of a file.
+        static LAST: RefCell<Option<Zone>> = const { RefCell::new(None) };
+    }
+
+    #[derive(Clone)]
+    pub(super) struct Zone(TimeZone);
+
+    /// What a zone observes at one instant. Displays as the abbreviation (`%Z`).
+    #[derive(Clone)]
+    pub(super) struct ZoneOffset {
+        zone: Zone,
+        fixed: FixedOffset,
+        abbreviation: String,
+    }
+
+    impl Zone {
+        /// THREAT[TM-INF-018]: the data comes from the binary. Never look a name
+        /// up in a jiff `TimeZoneDatabase`, which may be the host's.
+        ///
+        /// Names are case-sensitive, as in a zoneinfo directory, but `get`
+        /// ignores case, hence the comparison.
+        pub(super) fn named(name: &str) -> Option<Self> {
+            LAST.with_borrow_mut(|last| {
+                if last.as_ref().and_then(|zone| zone.0.iana_name()) != Some(name) {
+                    let (_, tzif) = jiff_tzdb::get(name).filter(|(found, _)| *found == name)?;
+                    *last = Some(Self(TimeZone::tzif(name, tzif).ok()?));
+                }
+                last.clone()
+            })
+        }
+
+        fn offset_at(&self, seconds: i64) -> ZoneOffset {
+            let info = self.0.to_offset_info(timestamp(seconds));
+            ZoneOffset {
+                zone: self.clone(),
+                // No zone is a day or more away from UTC, chrono's limit.
+                fixed: FixedOffset::east_opt(info.offset().seconds()).unwrap_or(chrono::Utc.fix()),
+                abbreviation: info.abbreviation().to_string(),
+            }
+        }
+    }
+
+    /// chrono's years reach +/-262143 and jiff's +/-9999. A virtual clock beyond
+    /// that gets the offset that the zone has at jiff's limit.
+    fn timestamp(seconds: i64) -> Timestamp {
+        Timestamp::from_second(seconds).unwrap_or(if seconds < 0 {
+            Timestamp::MIN
+        } else {
+            Timestamp::MAX
+        })
+    }
+
+    impl chrono::TimeZone for Zone {
+        type Offset = ZoneOffset;
+
+        fn from_offset(offset: &ZoneOffset) -> Self {
+            offset.zone.clone()
+        }
+
+        fn offset_from_local_date(&self, local: &NaiveDate) -> LocalResult<ZoneOffset> {
+            self.offset_from_local_datetime(&local.and_time(NaiveTime::MIN))
+        }
+
+        fn offset_from_local_datetime(&self, local: &NaiveDateTime) -> LocalResult<ZoneOffset> {
+            let wall = local.and_utc().timestamp();
+            let at = |offset: JiffOffset| self.offset_at(wall - i64::from(offset.seconds()));
+            let civil = JiffOffset::UTC.to_datetime(timestamp(wall));
+            match self.0.to_ambiguous_timestamp(civil).offset() {
+                AmbiguousOffset::Unambiguous { offset } => LocalResult::Single(at(offset)),
+                AmbiguousOffset::Gap { .. } => LocalResult::None,
+                AmbiguousOffset::Fold { before, after } => {
+                    LocalResult::Ambiguous(at(before), at(after))
+                }
+            }
+        }
+
+        fn offset_from_utc_date(&self, utc: &NaiveDate) -> ZoneOffset {
+            self.offset_from_utc_datetime(&utc.and_time(NaiveTime::MIN))
+        }
+
+        fn offset_from_utc_datetime(&self, utc: &NaiveDateTime) -> ZoneOffset {
+            self.offset_at(utc.and_utc().timestamp())
+        }
+    }
+
+    impl Offset for ZoneOffset {
+        fn fix(&self) -> FixedOffset {
+            self.fixed
+        }
+    }
+
+    impl fmt::Display for ZoneOffset {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str(&self.abbreviation)
+        }
+    }
+
+    impl fmt::Debug for ZoneOffset {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str(&self.abbreviation)
+        }
+    }
 }
 
 impl SandboxTimezone {
@@ -107,7 +220,7 @@ impl SandboxTimezone {
             // An unrecognised name still resolves to UTC rather than erroring:
             // GNU `date` accepts anything here, and that leniency predates the
             // feature split.
-            Ok(value.parse::<Tz>().map(Self::Iana).unwrap_or(Self::Utc))
+            Ok(iana::Zone::named(value).map_or(Self::Utc, Self::Iana))
         }
         #[cfg(not(feature = "tzdata"))]
         {
@@ -124,7 +237,7 @@ impl SandboxTimezone {
     }
 
     fn local_to_utc(
-        self,
+        &self,
         dt: NaiveDateTime,
         original: &str,
     ) -> std::result::Result<DateTime<Utc>, String> {
@@ -138,22 +251,22 @@ impl SandboxTimezone {
 
         match local {
             LocalResult::Single(value) => Ok(value),
-            // The first value is the earlier instant. This deterministic policy
-            // matches chrono-tz ordering for a repeated wall time.
+            // A repeated wall time deterministically means the earlier instant,
+            // which is the first value.
             LocalResult::Ambiguous(earlier, _) => Ok(earlier),
             LocalResult::None => Err(format!("date: invalid date '{}'", original)),
         }
     }
 
-    fn format(self, dt: &DateTime<Utc>, format: &str) -> String {
+    fn format(&self, dt: &DateTime<Utc>, format: &str) -> String {
         match self {
             Self::Utc => dt.format(format).to_string(),
             #[cfg(feature = "tzdata")]
-            Self::Iana(tz) => dt.with_timezone(&tz).format(format).to_string(),
+            Self::Iana(tz) => dt.with_timezone(tz).format(format).to_string(),
         }
     }
 
-    fn naive_local(self, dt: &DateTime<Utc>) -> Option<NaiveDateTime> {
+    fn naive_local(&self, dt: &DateTime<Utc>) -> Option<NaiveDateTime> {
         match self {
             Self::Utc => Some(dt.naive_utc()),
             #[cfg(feature = "tzdata")]
@@ -161,14 +274,14 @@ impl SandboxTimezone {
             // naive_local/date_naive panic if the zone pushes it past them.
             Self::Iana(tz) => dt
                 .naive_utc()
-                .checked_add_offset(dt.with_timezone(&tz).offset().fix()),
+                .checked_add_offset(dt.with_timezone(tz).offset().fix()),
         }
     }
 
     /// `dt` moved by calendar months and days: the wall clock stays, also
     /// across a DST change. A wall time that a DST change skips moves on by
     /// the skipped hour, as in GNU.
-    fn shift_calendar(self, dt: &DateTime<Utc>, months: i64, days: i64) -> Option<DateTime<Utc>> {
+    fn shift_calendar(&self, dt: &DateTime<Utc>, months: i64, days: i64) -> Option<DateTime<Utc>> {
         let wall = shift_wall(self.naive_local(dt)?, months, days)?;
         self.local_to_utc(wall, "").ok().or_else(|| {
             let day = Duration::days(1);
@@ -227,7 +340,7 @@ impl Shift {
     }
 
     /// `base` shifted in the zone its date was written in, else in `timezone`.
-    fn apply(self, base: BaseDate, timezone: SandboxTimezone) -> Option<DateTime<Utc>> {
+    fn apply(self, base: BaseDate, timezone: &SandboxTimezone) -> Option<DateTime<Utc>> {
         let BaseDate { instant, zone } = base;
         let moved = if self.months == 0 && self.days == 0 {
             instant
@@ -323,7 +436,7 @@ impl Date {
         s: &str,
     ) -> std::result::Result<DateTime<Utc>, String> {
         let timezone = SandboxTimezone::from_env(tz)?;
-        parse_date_string(s, self.now(), timezone)
+        parse_date_string(s, self.now(), &timezone)
     }
 
     /// C `mktime`: local broken-down time `[year, month, day, hour, min,
@@ -397,7 +510,7 @@ fn strip_surrounding_quotes(s: &str) -> &str {
 fn parse_base_date(
     s: &str,
     now: DateTime<Utc>,
-    timezone: SandboxTimezone,
+    timezone: &SandboxTimezone,
 ) -> std::result::Result<BaseDate, String> {
     let lower = s.to_lowercase();
 
@@ -541,7 +654,7 @@ fn parse_base_date(
 fn parse_date_string(
     s: &str,
     now: DateTime<Utc>,
-    timezone: SandboxTimezone,
+    timezone: &SandboxTimezone,
 ) -> std::result::Result<DateTime<Utc>, String> {
     let s = strip_surrounding_quotes(s.trim());
     let out_of_range = || format!("date out of range: '{}'", s);
@@ -631,12 +744,12 @@ fn translate_gnu_format(format: &str) -> String {
 }
 
 /// Format an RFC 2822 date string from a UTC datetime.
-fn format_rfc2822(dt: &DateTime<Utc>, timezone: SandboxTimezone) -> String {
+fn format_rfc2822(dt: &DateTime<Utc>, timezone: &SandboxTimezone) -> String {
     timezone.format(dt, "%a, %d %b %Y %H:%M:%S %z")
 }
 
 /// Format an ISO 8601 date string.
-fn format_iso8601(dt: &DateTime<Utc>, timezone: SandboxTimezone, precision: &str) -> String {
+fn format_iso8601(dt: &DateTime<Utc>, timezone: &SandboxTimezone, precision: &str) -> String {
     match precision {
         "hours" => timezone.format(dt, "%Y-%m-%dT%H%:z"),
         "minutes" => timezone.format(dt, "%Y-%m-%dT%H:%M%:z"),
@@ -720,9 +833,9 @@ impl Builtin for Date {
             Err(message) => return Ok(ExecResult::err(format!("{message}\n"), 1)),
         };
         let display_timezone = if utc {
-            SandboxTimezone::Utc
+            &SandboxTimezone::Utc
         } else {
-            selected_timezone
+            &selected_timezone
         };
 
         // Get the datetime to format
@@ -747,7 +860,7 @@ impl Builtin for Date {
                 }
             }
         } else if let Some(ref ds) = date_str {
-            dt_utc = match parse_date_string(ds, now, selected_timezone) {
+            dt_utc = match parse_date_string(ds, now, &selected_timezone) {
                 Ok(dt) => dt,
                 Err(e) => return Ok(ExecResult::err(format!("{}\n", e), 1)),
             };
@@ -1178,6 +1291,15 @@ mod tests {
         assert_eq!(date.len(), 10);
     }
 
+    /// An update of jiff-tzdb that jiff cannot read would turn zones into UTC.
+    #[cfg(feature = "tzdata")]
+    #[test]
+    fn every_bundled_zone_is_readable() {
+        for name in jiff_tzdb::available() {
+            assert!(iana::Zone::named(name).is_some(), "{name}");
+        }
+    }
+
     #[cfg(feature = "tzdata")]
     #[test]
     fn weekday_timezone_conversion_checks_range() {
@@ -1185,8 +1307,8 @@ mod tests {
             (DateTime::<Utc>::MAX_UTC, "Etc/GMT-14"),
             (DateTime::<Utc>::MIN_UTC, "Etc/GMT+12"),
         ] {
-            let tz = SandboxTimezone::Iana(tz.parse().unwrap());
-            assert!(parse_date_string("monday", now, tz).is_err());
+            let tz = SandboxTimezone::Iana(iana::Zone::named(tz).unwrap());
+            assert!(parse_date_string("monday", now, &tz).is_err());
         }
     }
 
@@ -1198,7 +1320,7 @@ mod tests {
             parse_date_string(
                 &format!("next {}", max.weekday()),
                 max,
-                SandboxTimezone::Utc
+                &SandboxTimezone::Utc
             )
             .is_err()
         );
@@ -1206,7 +1328,7 @@ mod tests {
             parse_date_string(
                 &format!("last {}", min.weekday()),
                 min,
-                SandboxTimezone::Utc
+                &SandboxTimezone::Utc
             )
             .is_err()
         );
@@ -1224,7 +1346,7 @@ mod tests {
             ("next mon", "2026-10-12"),
             ("last  Fri", "2026-10-02"),
         ] {
-            let dt = parse_date_string(input, now, SandboxTimezone::Utc).unwrap();
+            let dt = parse_date_string(input, now, &SandboxTimezone::Utc).unwrap();
             assert_eq!(
                 dt.format("%F %T").to_string(),
                 format!("{expected} 00:00:00"),
@@ -1232,7 +1354,7 @@ mod tests {
             );
         }
         assert_eq!(
-            parse_date_string("today", now, SandboxTimezone::Utc),
+            parse_date_string("today", now, &SandboxTimezone::Utc),
             Ok(now)
         );
     }
@@ -1252,7 +1374,7 @@ mod tests {
             ("yesterday", "2026-12-30"),
             ("tomorrow -1 year", "2026-01-01"),
         ] {
-            let dt = parse_date_string(input, now, SandboxTimezone::Utc).unwrap();
+            let dt = parse_date_string(input, now, &SandboxTimezone::Utc).unwrap();
             assert_eq!(
                 dt.format("%F %T").to_string(),
                 format!("{expected} 12:00:00"),
