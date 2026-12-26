@@ -97,9 +97,8 @@ transport: reach the network from a custom builtin that calls the app's own
 
 Absent for size rather than capability: `tzdata` and `iconv_charsets` (the
 `iconv` code page tables; `iconv` then supports UTF-8, ASCII, Latin-1 and
-UTF-16 only and refuses other charsets with exit 1). chrono-tz's compiled IANA
-database is the largest single artifact in the dependency tree (911 KB of this
-package's binary), so this package omits it. `date` then **fails loudly** on a
+UTF-16 only and refuses other charsets with exit 1). `tzdata` compiles the
+whole IANA database in, so this package omits it. `date` then **fails loudly** on a
 named `TZ=` zone — a diagnostic on stderr and exit 1 — instead of formatting in
 UTC and handing back a wrong time that looks right. `TZ=UTC`, unset, and empty
 are unaffected. Embedders who need named zones should build their own wasm
