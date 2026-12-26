@@ -614,6 +614,10 @@ impl Interpreter {
                         ));
                     }
 
+                    if matches!(operator, ParameterOp::AssignDefault) {
+                        self.refuse_in_argument_text()?;
+                    }
+
                     // `${e[*]#x}` of an empty array is not an error (bash).
                     let whole_array = name.ends_with("[@]") || name.ends_with("[*]");
                     // Indexed @ and * select a list, not an assignment slot.

@@ -947,13 +947,26 @@ impl Interpreter {
             return Ok(None);
         }
 
+        // A key, or a list in a string, is text from an expanded argument.
+        let is_list = |v: &str| {
+            (opts.on.indexed || opts.on.assoc)
+                && v.starts_with('(')
+                && v.ends_with(')')
+                && kind != DeclKind::Readonly
+        };
+        let argument_text = match (&value, &subscript) {
+            (Some(DeclValue::Str(_)), Some(key)) => Some(self.argument_text(key)),
+            (Some(DeclValue::Str(v)), None) if is_list(v) => Some(self.argument_text(v)),
+            _ => None,
+        };
+        let mut new_local = false;
         if make_local && !self.is_local_in_current_frame(name) {
             if self.is_var_readonly(name) {
                 return Ok(Some(
                     self.diag(format!("{cmd}: {name}: readonly variable\n")),
                 ));
             }
-            self.make_local(name);
+            new_local = self.make_local(name);
         }
 
         // THREAT[TM-INJ-019/020/021]: refuse to change readonly variables and
@@ -992,6 +1005,8 @@ impl Interpreter {
             }
             return Ok(Some(msg));
         }
+
+        self.argument_text = argument_text;
 
         // Shape: create or convert to the requested array type.
         if want_assoc && kind_now != VarKind::Assoc {
@@ -1037,22 +1052,33 @@ impl Interpreter {
                 self.assign_array_words(name, &words, append, assoc).await?;
             }
             Some(DeclValue::Str(v)) => {
-                if let Some(sub) = subscript {
-                    self.assign_element(name, &sub, v, append).await?;
-                } else if (opts.on.indexed || opts.on.assoc)
-                    && v.starts_with('(')
-                    && v.ends_with(')')
-                    && kind != DeclKind::Readonly
-                {
+                let assigned = if let Some(sub) = subscript {
+                    self.assign_element(name, &sub, v, append).await
+                } else if is_list(&v) {
                     // `declare -a x='(a b)'` re-parses the string as a list.
-                    let words = self.parse_compound_text(name, &v)?;
                     let assoc = self.var_kind(name) == VarKind::Assoc;
-                    self.assign_array_words(name, &words, append, assoc).await?;
-                } else if append {
-                    self.append_scalar(name, v);
+                    match self.parse_compound_text(name, &v) {
+                        Ok(words) => self.assign_array_words(name, &words, append, assoc).await,
+                        Err(e) => Err(e),
+                    }
                 } else {
-                    self.set_variable(name.to_string(), v);
+                    if append {
+                        self.append_scalar(name, v);
+                    } else {
+                        self.set_variable(name.to_string(), v);
+                    }
+                    Ok(())
+                };
+                if self.end_argument_text() {
+                    if new_local && let Some(frame) = self.call_stack.last_mut() {
+                        // The caller's binding is back; it is not shadowed.
+                        frame.saved_vars.remove(name);
+                        frame.local_arrays.remove(name);
+                        frame.local_assoc_arrays.remove(name);
+                    }
+                    return Ok(Some(self.argument_text_diag(cmd, arg)));
                 }
+                assigned?;
             }
         }
 
@@ -1231,6 +1257,7 @@ impl Interpreter {
         if self.var_kind(name) == VarKind::Assoc {
             // A quoted key arrives as source text (`a["k"]=v`).
             let key = self.expand_raw_assoc_key(sub).await?;
+            self.accept_argument_text();
             let old = if append {
                 self.scoped
                     .assoc_arrays
@@ -1256,6 +1283,7 @@ impl Interpreter {
             let idx = self
                 .indexed_write_subscript(name, sub)
                 .map_err(crate::error::Error::LineAbort)?;
+            self.accept_argument_text();
             let old = if append {
                 Some(
                     self.scoped
@@ -1394,6 +1422,8 @@ impl Interpreter {
             if let Some(k) = pending_key {
                 self.put_assoc_element(name, append, &mut fresh, k, String::new())?;
             }
+            // Everything has been expanded. Until here, `A+=(...)` can still be undone.
+            self.accept_argument_text();
             if append {
                 // `A+=()` on an unset name still makes it an array.
                 self.assoc_arrays_mut().entry(name.to_string()).or_default();
@@ -1435,6 +1465,7 @@ impl Interpreter {
                 items.try_push(Item::Fields(fields))?;
             }
             let (items, _items_lease) = items.into_parts();
+            self.accept_argument_text();
             self.assoc_arrays_mut().remove(name);
             if append {
                 self.promote_scalar_to_indexed(name);

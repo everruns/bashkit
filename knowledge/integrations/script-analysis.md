@@ -57,7 +57,8 @@ opaque (`is_opaque()`). It cannot name what a script computes, so it flags:
   or from a command, `-f progfile`)
 - code stored as data: `trap ACTION SIG` (any action but `-`/empty), `alias
   NAME=…`, writes to prompt variables (`PS0`/`PS1`/`PS2`/`PS4`/`PROMPT_COMMAND`
-  by assignment, `declare`, `read`, `printf -v`, …), `${x@P}`, and
+  by assignment, `declare`, `read`, `printf -v`, `for`/`select`, `${PS4:=…}`,
+  `declare -n ref=PS4`, …), `${x@P}`, and
   `compgen`/`complete -C`/`-F`, `mapfile -C` callbacks
 - text the interpreter reparses: parameter-expansion operands
   (`${x:-$(cmd)}`, `${x/a/$(cmd)}`) and the subscript of an array read
@@ -68,9 +69,16 @@ opaque (`is_opaque()`). It cannot name what a script computes, so it flags:
   dynamic, because the subscript is evaluated arithmetically and bashkit runs
   `$(…)` in it
 - (`Bash::analyze` only) state from an earlier call on the same instance: a
-  function or (with `expand_aliases`) an alias defined before, a prompt
-  variable holding `$(…)`, a pending trap, or a command name that is no
+  function or (with `expand_aliases`) an alias defined before, a nameref, a
+  prompt variable holding `$(…)`, a pending trap, or a command name that is no
   builtin and so can only resolve to a script file through `PATH`
+- a script that may trace (`set -x`, `set $opts`) and also writes a variable it
+  does not name (a nameref, `read "$v"`, `printf "$opt" …`): it could be `PS4`.
+  Without tracing such a write runs nothing, so `local -n out=$1` alone stays
+  transparent. `read -p "$prompt" a` and `printf "$fmt"` count as such writes.
+  For `BuiltinContext::analyze` a shell that is tracing already may trace
+- `~` as a whole word where an option, a name or a command could be: it is
+  `$HOME`, which the script can set
 - arguments built from variables, `rm "$target"` (reported as `null`)
 
 Wrappers are **resolved**, not flagged. `builtin`, `command`, `exec`, `env`,
@@ -168,8 +176,9 @@ falling back to a stateless analysis that would miss session code.
 
 Decision (2026-12): only host code could call `analyze()`, so a `tools plan`
 builtin had to analyze in a fresh shell and could disagree with the host gate
-on the live one. A prompt variable that is a nameref (`declare -n PS4=x`) is
-treated as hidden code in both paths, instead of following the reference.
+on the live one. A nameref left by an earlier call is treated as hidden code in
+both paths, instead of following the reference: `for ref in PS4` can point it
+at a prompt variable.
 
 ### `ScriptAnalysis`
 

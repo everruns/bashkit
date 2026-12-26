@@ -178,8 +178,8 @@ pub struct ScriptAnalysis {
     /// `bash`/`sh`, a script file by path, `make`, an `awk` program that runs
     /// commands, a `trap` action, an `alias` definition, a prompt variable
     /// (`PS4`) or `${x@P}`, a `compgen -C`/`-F` callback, or (from
-    /// [`Bash::analyze`](crate::Bash::analyze)) a function or alias defined
-    /// by an earlier call. The payload's commands are not in `commands`.
+    /// [`Bash::analyze`](crate::Bash::analyze)) a function, alias or nameref
+    /// defined by an earlier call. The payload's commands are not in `commands`.
     pub has_interpreter_reentry: bool,
     /// Node budget hit — `commands` and `redirects` are incomplete.
     pub truncated: bool,
@@ -250,9 +250,19 @@ pub fn analyze_with_limits(
     max_depth: usize,
     max_fuel: usize,
 ) -> Result<ScriptAnalysis> {
+    analyze_in_shell(script, max_depth, max_fuel, false)
+}
+
+/// [`analyze_with_limits`] for a shell that may already be `tracing`.
+pub(crate) fn analyze_in_shell(
+    script: &str,
+    max_depth: usize,
+    max_fuel: usize,
+    tracing: bool,
+) -> Result<ScriptAnalysis> {
     reject_reserved_control_bytes(script)?;
     let ast = Parser::with_limits(script, max_depth, max_fuel).parse()?;
-    let analysis = analyze_ast_with_limits(&ast, max_depth, max_fuel);
+    let analysis = analyze_ast_with_limits(&ast, max_depth, max_fuel, tracing);
     validate_command_names(script, &analysis)?;
     Ok(analysis)
 }
@@ -331,16 +341,26 @@ pub(crate) fn analyze_ast(script: &Script) -> ScriptAnalysis {
         script,
         crate::parser::DEFAULT_MAX_AST_DEPTH,
         crate::parser::DEFAULT_MAX_PARSER_OPERATIONS,
+        false,
     )
 }
 
-fn analyze_ast_with_limits(script: &Script, max_depth: usize, max_fuel: usize) -> ScriptAnalysis {
+fn analyze_ast_with_limits(
+    script: &Script,
+    max_depth: usize,
+    max_fuel: usize,
+    tracing: bool,
+) -> ScriptAnalysis {
     let mut walker = Walker {
+        may_trace: tracing,
         max_depth,
         max_fuel,
         ..Walker::default()
     };
     walker.walk_commands(&script.commands, CommandPlacement::Direct);
+    if walker.computed_write && walker.may_trace {
+        walker.out.has_interpreter_reentry = true;
+    }
     walker.out
 }
 
@@ -389,6 +409,12 @@ struct Walker {
     max_fuel: usize,
     /// Nesting of operand reparses; bounded like the parser's own depth.
     operand_depth: usize,
+    /// Writes a variable whose name is computed (`read "$v"`, a nameref), so
+    /// possibly `PS4`. That runs code only while tracing, so these two make a
+    /// script opaque together: `local -n out=$1` alone stays transparent.
+    computed_write: bool,
+    /// May turn tracing on (`set -x`, `set $opts`).
+    may_trace: bool,
 }
 
 impl Walker {
@@ -447,6 +473,7 @@ impl Walker {
                 }
             }
             CompoundCommand::For(cmd) => {
+                self.check_variable_target(&cmd.variable);
                 if let Some(words) = &cmd.words {
                     self.walk_words(words, ctx);
                 }
@@ -474,6 +501,7 @@ impl Walker {
                 }
             }
             CompoundCommand::Select(cmd) => {
+                self.check_variable_target(&cmd.variable);
                 self.walk_words(&cmd.words, ctx);
                 self.walk_commands(&cmd.body, ctx);
             }
@@ -519,7 +547,7 @@ impl Walker {
         // An assignment-only command (`FOO=1`) parses as a simple command whose
         // name word is empty. That is not a dynamic command — nothing is hidden
         // — so it reports `None` without setting the dynamic flag.
-        let mut name = literal_word(&simple.name);
+        let mut name = Arg::from_word(&simple.name).literal;
         let empty_name = name.as_deref() == Some("");
         if empty_name {
             name = None;
@@ -531,17 +559,18 @@ impl Walker {
             self.check_variable_target(&assignment.name);
             if let Some(index) = &assignment.index {
                 self.check_arithmetic(index);
+                self.walk_key(index, ctx);
             }
         }
 
-        let args: Vec<Arg> = simple.args.iter().map(Arg::from_word).collect();
         self.out.commands.push(AnalyzedCommand {
             name: name.clone(),
-            args: args.iter().map(|a| a.literal.clone()).collect(),
+            args: simple.args.iter().map(literal_word).collect(),
             context: ctx,
             assignments: simple.assignments.iter().map(|a| a.name.clone()).collect(),
         });
         if let Some(name) = &name {
+            let args: Vec<Arg> = simple.args.iter().map(Arg::from_word).collect();
             self.inspect_command(name, &args, ctx, 0);
         }
 
@@ -624,6 +653,9 @@ impl Walker {
                 } => {
                     self.walk_element_key(name, ctx);
                     self.walk_operand(operand, ctx);
+                    if matches!(operator, ParameterOp::AssignDefault) {
+                        self.check_variable_target(name);
+                    }
                     if let ParameterOp::ReplaceFirst {
                         pattern,
                         replacement,
@@ -691,9 +723,12 @@ const PROMPT_VARIABLES: &[&str] = &["PS0", "PS1", "PS2", "PS4", "PROMPT_COMMAND"
 const DECLARATION_BUILTINS: &[&str] = &["declare", "typeset", "local", "export", "readonly"];
 
 /// One argument, as analysis sees it before expansion.
+#[derive(Clone)]
 struct Arg {
-    /// Full text when every part is literal.
+    /// Full text when it is known.
     literal: Option<String>,
+    /// Text to report: `~` is shown as written.
+    shown: Option<String>,
     /// Leading literal text, up to the first expansion.
     prefix: String,
     /// Unquoted expansion: may split into any number of words.
@@ -704,10 +739,20 @@ struct Arg {
 
 impl Arg {
     fn from_word(word: &Word) -> Self {
-        let literal = literal_word(word);
+        let shown = literal_word(word);
+        let literal = shown.clone();
         let mut prefix = String::new();
         let mut splits = false;
         let mut compound_name = None;
+        // `~` is `$HOME`, which the script can set: `HOME=PS4; read ~`.
+        let tilde = matches!(shown.as_deref(), Some("~" | "~+" | "~-"));
+        if tilde && unquoted_text(word, |text| text.starts_with('~')) {
+            return Self {
+                shown,
+                splits: false,
+                ..Self::unknown()
+            };
+        }
         if literal.is_none() {
             // Only the literal run before the first expansion is a prefix.
             prefix = word
@@ -733,6 +778,7 @@ impl Arg {
         }
         Self {
             literal,
+            shown,
             prefix,
             splits,
             compound_name,
@@ -740,8 +786,10 @@ impl Arg {
     }
 
     fn lit(text: impl Into<String>) -> Self {
+        let text = text.into();
         Self {
-            literal: Some(text.into()),
+            literal: Some(text.clone()),
+            shown: Some(text),
             prefix: String::new(),
             splits: false,
             compound_name: None,
@@ -751,10 +799,16 @@ impl Arg {
     fn unknown() -> Self {
         Self {
             literal: None,
+            shown: None,
             prefix: String::new(),
             splits: true,
             compound_name: None,
         }
+    }
+
+    /// Computed, and could expand to an option.
+    fn may_be_option(&self) -> bool {
+        self.literal.is_none() && (self.prefix.is_empty() || self.prefix.starts_with('-'))
     }
 
     fn is(&self, text: &str) -> bool {
@@ -772,6 +826,15 @@ enum Wrapped {
     Unknown,
 }
 
+/// Whether `test` holds for an unquoted literal piece of `word`.
+fn unquoted_text(word: &Word, test: impl Fn(&str) -> bool) -> bool {
+    (!word.quoted || word.has_unquoted_glob)
+        && word.parts.iter().enumerate().any(|(i, part)| {
+            let quoted = word.part_quoted.get(i).copied().unwrap_or(false);
+            matches!(part, WordPart::Literal(t) if !quoted && test(t))
+        })
+}
+
 impl Walker {
     /// Checks that depend on what a command does with its arguments: wrappers,
     /// command runners, and builtins that turn data back into code.
@@ -786,6 +849,7 @@ impl Walker {
         if is_interpreter_reentry(Some(name)) {
             self.out.has_interpreter_reentry = true;
         }
+        self.inspect_tracing(name, args, depth > 0);
         match name {
             "trap" => self.inspect_trap(args),
             "alias" => {
@@ -849,7 +913,7 @@ impl Walker {
                         }
                         self.out.commands.push(AnalyzedCommand {
                             name: inner.clone(),
-                            args: rest.iter().map(|a| a.literal.clone()).collect(),
+                            args: rest.iter().map(|a| a.shown.clone()).collect(),
                             context: ctx,
                             assignments: Vec::new(),
                         });
@@ -948,13 +1012,7 @@ impl Walker {
                         }
                         Some(_) => {
                             return vec![Wrapped::Command {
-                                argv: vec![
-                                    Arg {
-                                        literal: arg.literal.clone(),
-                                        ..Arg::unknown()
-                                    },
-                                    Arg::lit("--help"),
-                                ],
+                                argv: vec![arg.clone(), Arg::lit("--help")],
                                 from_source: true,
                             }];
                         }
@@ -1015,6 +1073,38 @@ impl Walker {
                 None => {}
             }
         }
+    }
+
+    /// Records what decides whether tracing could run a `PS4` that the script
+    /// writes without naming it. `getopts` is no such write: one option letter
+    /// is too short to hold code.
+    fn inspect_tracing(&mut self, name: &str, args: &[Arg], wrapped: bool) {
+        let computed_write = match name {
+            "set" | "shopt" => {
+                self.may_trace |= may_enable_xtrace(name, args);
+                false
+            }
+            "read" => args.iter().any(|a| a.literal.is_none()),
+            // `printf "$o" …` with `-v PS4` in `$o`.
+            "printf" => args.first().is_some_and(Arg::may_be_option),
+            n if DECLARATION_BUILTINS.contains(&n) => {
+                let nameref = args
+                    .iter()
+                    .map_while(|a| a.literal.as_deref().filter(|t| t.starts_with(['-', '+'])))
+                    .any(|options| options.contains('n'));
+                if nameref {
+                    for arg in args.iter().filter_map(|a| a.literal.as_deref()) {
+                        if let Some((_, target)) = arg.split_once('=') {
+                            self.check_variable_target(target);
+                        }
+                    }
+                }
+                // `command declare a=$x` splits `$x`: more names.
+                nameref || (wrapped && args.iter().any(|a| a.splits))
+            }
+            _ => false,
+        };
+        self.computed_write |= computed_write;
     }
 
     /// `declare`/`local`/…: each operand names a variable, possibly with an
@@ -1083,8 +1173,12 @@ impl Walker {
 
     /// Arithmetic text the interpreter reparses at runtime; a substitution in
     /// it runs a command this AST does not retain. (A bare `$` is a variable
-    /// reference, not a dispatch.)
+    /// reference, not a dispatch.) `${PS4…}` in it may assign.
     fn check_arithmetic(&mut self, expr: &str) {
+        let mut references = expr.split("${").skip(1);
+        if references.any(|r| PROMPT_VARIABLES.iter().any(|name| r.starts_with(name))) {
+            self.out.has_interpreter_reentry = true;
+        }
         if has_substitution_syntax(expr) {
             self.out.has_command_substitution = true;
             self.out.has_dynamic_commands = true;
@@ -1167,6 +1261,21 @@ impl Walker {
             self.out.has_interpreter_reentry = true;
         }
     }
+}
+
+/// True when `set`/`shopt` with these arguments could turn on `set -x`. Any
+/// computed argument could: `set -o x$t`.
+fn may_enable_xtrace(name: &str, args: &[Arg]) -> bool {
+    if matches!(args, [sign, option] if sign.is("+o") && option.is("xtrace")) {
+        return false;
+    }
+    args.iter()
+        // `set -- "$@"` sets positional parameters.
+        .take_while(|a| name != "set" || !a.is("--"))
+        .any(|a| match a.literal.as_deref() {
+            Some(text) => text == "xtrace" || (text.starts_with('-') && text.contains('x')),
+            None => true,
+        })
 }
 
 /// True when an awk program pipes to or from a command (`print | "cmd"`,
@@ -1253,20 +1362,11 @@ fn prefix_command(args: &[Arg], start: usize) -> Vec<Wrapped> {
                 return vec![Wrapped::Unknown];
             }
             vec![Wrapped::Command {
-                argv: rest.iter().map(clone_arg).collect(),
+                argv: rest.to_vec(),
                 from_source: true,
             }]
         }
         _ => Vec::new(),
-    }
-}
-
-fn clone_arg(arg: &Arg) -> Arg {
-    Arg {
-        literal: arg.literal.clone(),
-        prefix: arg.prefix.clone(),
-        splits: arg.splits,
-        compound_name: arg.compound_name.clone(),
     }
 }
 
@@ -1314,7 +1414,7 @@ fn via_parser(
         return Vec::new();
     }
     let mut out: Vec<Arg> = if is_suffix {
-        args[start..].iter().map(clone_arg).collect()
+        args[start..].to_vec()
     } else {
         argv.iter().map(|t| Arg::lit(t.clone())).collect()
     };
@@ -1346,10 +1446,18 @@ fn via_parser(
 /// and the `{} +` batch form).
 fn find_exec_commands(args: &[Arg]) -> Vec<Wrapped> {
     let terminator = |a: &Arg| a.is(";") || a.is(r"\;") || a.is("+");
+    // `find ~ -name x`: even as `-exec`, `~` would run `-name`.
+    let starts_at_home = args
+        .first()
+        .is_some_and(|a| a.shown.as_deref() == Some("~"))
+        && args
+            .get(1)
+            .is_none_or(|a| a.literal.as_deref().is_some_and(|t| t.starts_with('-')));
     // A computed argument could itself be `-exec` when a terminator follows,
     // or split into a whole action when unquoted.
     if args
         .iter()
+        .skip(usize::from(starts_at_home))
         .any(|a| a.literal.is_none() && (a.splits || args.iter().any(terminator)))
     {
         return vec![Wrapped::Unknown];
@@ -1374,7 +1482,7 @@ fn find_exec_commands(args: &[Arg]) -> Vec<Wrapped> {
             .map(|a| match a.literal.as_deref() {
                 // The path find substitutes for `{}`.
                 Some(text) if text.contains("{}") => Arg::unknown(),
-                _ => clone_arg(a),
+                _ => a.clone(),
             })
             .collect();
         if !argv.is_empty() {

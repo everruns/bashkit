@@ -478,6 +478,15 @@ and `mount_points_are_normalized_when_the_table_is_built`.
 never an external process. `bash -c "cmd"` / `bash script.sh` run in-process with shared
 resource limits and VFS; `bash --version` returns Bashkit version, never real bash info.
 
+**Text in builtin arguments** (TM-ESC-032, L-ARITH-003): `unset` and `declare` expand the key or
+list in an argument that has already been expanded. While they do, the interpreter refuses any
+command or assignment at the point where it would start (`refuse_in_argument_text`), so data
+such as `k='$(cmd)'; unset "m[$k]"` runs nothing, however it is spelled. The operand is undone,
+including a local it created. `analyze()` treats a write to a prompt variable as code:
+assignments, builtins, `for`/`select`, `${PS4:=…}`, namerefs, and, in a script that may trace,
+computed names. Regression tests:
+`argument_text_security_tests`, `analysis_opacity_security_tests::{prompt_variable_writes_are_opaque, expanded_arguments_run_no_command}`.
+
 **Script Execution by Path** (TM-ESC-006): scripts run by absolute/relative path or `$PATH`
 search stay within the virtual interpreter, no OS subprocess. File must exist in VFS with
 execute permission (mode & 0o111); exit 127 missing / 126 non-executable; a shebang naming a
