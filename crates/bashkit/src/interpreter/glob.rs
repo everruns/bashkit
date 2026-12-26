@@ -81,7 +81,7 @@ impl Interpreter {
     }
 
     /// Unescaped `@(`, `?(`, `*(`, `+(` or `!(` anywhere in `s`.
-    fn has_extglob_op(s: &str) -> bool {
+    pub(crate) fn has_extglob_op(s: &str) -> bool {
         let mut escaped = false;
         let mut chars = s.chars().peekable();
         while let Some(ch) = chars.next() {

@@ -1557,7 +1557,7 @@ impl Interpreter {
 
     /// `name=` / `name+=` / `name[i]=` at the start of a word: the
     /// assignment-looking argument whose value is not field-split.
-    pub(super) fn is_assignment_prefix(s: &str) -> bool {
+    pub(crate) fn is_assignment_prefix(s: &str) -> bool {
         let Some(eq) = s.find('=') else {
             return false;
         };

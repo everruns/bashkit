@@ -59,7 +59,9 @@ opaque (`is_opaque()`). It cannot name what a script computes, so it flags:
   NAME=…`, writes to prompt variables (`PS0`/`PS1`/`PS2`/`PS4`/`PROMPT_COMMAND`
   by assignment, `declare`, `read`, `printf -v`, `for`/`select`, `${PS4:=…}`,
   `declare -n ref=PS4`, …), `${x@P}`, and
-  `compgen`/`complete -C`/`-F`, `mapfile -C` callbacks
+  `compgen`/`complete -C`/`-F`, `mapfile -C` callbacks, a `compgen`/`complete`
+  `-W` list that holds a substitution or is computed, and `fc -s`/`-e` (runs
+  history)
 - text the interpreter reparses: parameter-expansion operands
   (`${x:-$(cmd)}`, `${x/a/$(cmd)}`) and the subscript of an array read
   (`${m[$(cmd)]:-d}`, `${#m[$(cmd)]}`) are parsed and walked like any word;
@@ -121,6 +123,21 @@ exist cannot run, unless a `CommandResolver` is installed, see below),
 which fires with the **resolved** command name at execution time. Recommended
 pattern: `analyze()` for the pre-execution UX decision, `before_tool` for the
 enforcement backstop.
+
+Words are expanded before they are inspected, because expansion decides where
+the wrapped command starts:
+
+- **Braces** go through the interpreter's own expander
+  (`brace_expand_word_capped`), so `timeout {5,rm} f` reports `rm` and
+  `rm {-rf,/d}` reports the arguments `-rf` and `/d`. One analysis expands at
+  most 4096 words and 1 MiB; a word past that counts as computed.
+- **Globs** become file names, which the script can create
+  (`: > ./-exec; find . -exe? cmd ';'`), so a glob counts as computed wherever
+  an argument is inspected. It is still reported as written in `args`. For
+  `find` only a pattern whose literal ends fit an action or a terminator
+  counts: `find src/* … -exec` stays transparent, `find * … -exec` does not.
+- A redirect target that expands to several words or holds a glob has
+  `path == null`.
 
 ### `CommandResolver` and the enumerable-name assumption
 
@@ -288,6 +305,15 @@ allowlist is the boundary.
   function rebinding), reserved-control-byte and malformed literal-boundary
   analysis rejection, and the
   `before_tool` backstop pairing.
+- `crates/bashkit/tests/integration/analysis_differential_tests.rs`, the
+  generated guard that looks for gaps nobody has reported: it analyzes and runs
+  about 11,000 scripts (every command runner with each argument respelled,
+  every expansion in every word position, all bash spec cases) and fails on a
+  dispatched command that is neither named nor opaque. It also fails when a
+  builtin starts to return an `ExecutionPlan` without being listed. Add new
+  syntax and builtins to its tables.
+- `Walker::walk_word_parts` matches every `WordPart` without a wildcard, so a
+  new kind of expansion does not compile until analysis handles it.
 - `crates/bashkit/tests/integration/builtin_analyze_tests.rs`,
   `BuiltinContext::analyze`: parity with `Bash::analyze` across session
   state, state created by the running script, limits, budget charge, and

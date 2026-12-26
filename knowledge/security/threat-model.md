@@ -487,6 +487,12 @@ assignments, builtins, `for`/`select`, `${PS4:=…}`, namerefs, and, in a script
 computed names. Regression tests:
 `argument_text_security_tests`, `analysis_opacity_security_tests::{prompt_variable_writes_are_opaque, expanded_arguments_run_no_command}`.
 
+**Words that expand before a command sees them** (TM-ESC-032): brace expansion and globs can add
+the option or the name that makes a command run another one (`timeout {5,cmd}`, `find . -exe? cmd ';'`).
+`analyze()` brace-expands arguments with the interpreter's own expander, bounded per analysis
+(TM-DOS-022), and treats a glob as computed. `compgen -W` lists and `fc -s` count as code. The
+generated tests in `analysis_differential_tests` compare `analyze()` with what really ran.
+
 **Script Execution by Path** (TM-ESC-006): scripts run by absolute/relative path or `$PATH`
 search stay within the virtual interpreter, no OS subprocess. File must exist in VFS with
 execute permission (mode & 0o111); exit 127 missing / 126 non-executable; a shebang naming a

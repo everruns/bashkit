@@ -282,6 +282,10 @@ assert_eq!(command.literal_args(), None);              // not all args are liter
 Partial reconstruction is deliberately not offered: `"/tmp/$name.txt"` reports
 `None`, not `"/tmp/"`. A half-expanded path reads like a path but is not one.
 
+Brace expansion is applied first, so `rm {-rf,/data}` reports the arguments
+`-rf` and `/data`. A glob argument (`*.txt`) is reported as written, while a
+redirect target with a glob has no path.
+
 ## Command placement
 
 Commands inside substitutions and function bodies are walked, not skipped,
