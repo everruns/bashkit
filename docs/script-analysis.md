@@ -42,6 +42,10 @@ analysis.commands[0].args[1]     # "/tmp/fixed"
 Partial reconstruction is deliberately not offered: `"/tmp/$name.txt"` reports
 `None`, not `"/tmp/"`. A half-expanded path reads like a path but is not one.
 
+Brace expansion is applied first, so `rm {-rf,/data}` reports the arguments
+`-rf` and `/data`. A glob argument (`*.txt`) is reported as written, while a
+redirect target with a glob has no path.
+
 ## Analysis is advisory, not a boundary
 
 A script's real behavior is only knowable at runtime. Static analysis cannot see
@@ -52,7 +56,11 @@ through:
   script run by path (`./build.sh`), `make`, and `awk` programs that run
   commands, including behind a wrapper (`builtin eval`, `sudo sh -c`)
 - code stored as data, `trap` actions, alias definitions, prompt strings
-  (`${x@P}`, `PS4`), and completion callbacks (`compgen -C`)
+  (`${x@P}`, `PS4`), and completion callbacks and word
+  lists (`compgen -C`, `compgen -W '$(cmd)'`)
+- an earlier command run again from the history (`fc -s`)
+- a glob where a command runner looks for an option (`find . -exe? cmd ';'`),
+  because a file name could complete it
 - substitutions inside arithmetic and array subscripts (`(( a[$(cmd)] ))`,
   `declare "$name"`)
 - writes to a variable named at runtime (`read "$name"`, `declare -n ref=$1`) in

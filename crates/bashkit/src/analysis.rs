@@ -20,6 +20,8 @@
 //! like a bare `echo`.
 
 use crate::error::Result;
+use crate::interpreter::Interpreter;
+use crate::interpreter::brace_expansion::BraceBudget;
 use crate::parser::Parser;
 use crate::parser::{
     AssignmentValue, Command, CommandList, CompoundCommand, ParameterOp, Redirect, RedirectKind,
@@ -415,7 +417,15 @@ struct Walker {
     computed_write: bool,
     /// May turn tracing on (`set -x`, `set $opts`).
     may_trace: bool,
+    /// Words and bytes brace expansion has produced so far.
+    brace_words: usize,
+    brace_bytes: usize,
 }
+
+/// THREAT[TM-DOS-022]: brace expansion multiplies text (`{1..9999}`), so one
+/// analysis expands at most this much. A word past it counts as computed.
+const MAX_BRACE_WORDS: usize = 4096;
+const MAX_BRACE_BYTES: usize = 1024 * 1024;
 
 impl Walker {
     /// Returns false once the node budget is spent.
@@ -547,7 +557,9 @@ impl Walker {
         // An assignment-only command (`FOO=1`) parses as a simple command whose
         // name word is empty. That is not a dynamic command — nothing is hidden
         // — so it reports `None` without setting the dynamic flag.
-        let mut name = Arg::from_word(&simple.name).literal;
+        let word = Arg::from_word(&simple.name);
+        // A command name is not globbed.
+        let mut name = if word.glob { word.shown } else { word.literal };
         let empty_name = name.as_deref() == Some("");
         if empty_name {
             name = None;
@@ -563,14 +575,14 @@ impl Walker {
             }
         }
 
+        let args = self.argument_words(&simple.args);
         self.out.commands.push(AnalyzedCommand {
             name: name.clone(),
-            args: simple.args.iter().map(literal_word).collect(),
+            args: args.iter().map(|a| a.shown.clone()).collect(),
             context: ctx,
             assignments: simple.assignments.iter().map(|a| a.name.clone()).collect(),
         });
         if let Some(name) = &name {
-            let args: Vec<Arg> = simple.args.iter().map(Arg::from_word).collect();
             self.inspect_command(name, &args, ctx, 0);
         }
 
@@ -603,11 +615,67 @@ impl Walker {
             if !self.budget() {
                 return;
             }
-            self.out.redirects.push(AnalyzedRedirect {
-                path: literal_word(&redirect.target),
-                mode,
-            });
+            // `> {,f}` opens `f`, and a glob opens what it matches.
+            let path = match self
+                .argument_words(std::slice::from_ref(&redirect.target))
+                .as_slice()
+            {
+                [target] if !target.glob => target.shown.clone(),
+                _ => None,
+            };
+            self.out.redirects.push(AnalyzedRedirect { path, mode });
         }
+    }
+
+    /// The arguments `words` give a command: brace expansion adds and removes
+    /// words before anything else runs, so `timeout {5,rm} f` runs `rm`.
+    ///
+    /// THREAT[TM-ESC-032]: uses the interpreter's own expander, like the
+    /// wrappers use the builtins' own parsers.
+    fn argument_words(&mut self, words: &[Word]) -> Vec<Arg> {
+        let mut args = Vec::with_capacity(words.len());
+        for word in words {
+            if !word
+                .parts
+                .iter()
+                .any(|p| matches!(p, WordPart::Literal(t) if t.contains('{')))
+            {
+                args.push(Arg::from_word(word));
+                continue;
+            }
+            let mut budget = BraceBudget::new(
+                MAX_BRACE_WORDS.saturating_sub(self.brace_words),
+                MAX_BRACE_BYTES.saturating_sub(self.brace_bytes),
+            );
+            // Only literal text takes part, so a copy need not carry the code
+            // in the other parts (`{1..999}$(…)`); it was walked already.
+            let mut outline = word.clone();
+            for part in &mut outline.parts {
+                if !matches!(
+                    part,
+                    WordPart::Literal(_) | WordPart::CompoundAssignment { .. }
+                ) {
+                    *part = WordPart::Variable(String::new());
+                }
+            }
+            let expanded = Interpreter::brace_expand_word_within(&outline, &mut budget);
+            if budget.refused.is_some() {
+                self.brace_words = MAX_BRACE_WORDS;
+                args.push(Arg::unknown());
+                continue;
+            }
+            let Some(expanded) = expanded else {
+                args.push(Arg::from_word(word));
+                continue;
+            };
+            self.brace_words += expanded.len();
+            for word in &expanded {
+                let arg = Arg::from_word(word);
+                self.brace_bytes += arg.shown.as_ref().map_or(0, String::len);
+                args.push(arg);
+            }
+        }
+        args
     }
 
     fn walk_words(&mut self, words: &[Word], ctx: CommandPlacement) {
@@ -704,7 +772,14 @@ impl Walker {
                         self.out.has_interpreter_reentry = true;
                     }
                 }
-                _ => {}
+                // No wildcard: a new kind of word part must not compile until
+                // somebody decides here whether it can run a command.
+                WordPart::Literal(_)
+                | WordPart::Variable(_)
+                | WordPart::ArrayLength(_)
+                | WordPart::ArrayIndices { .. }
+                | WordPart::PrefixMatch { .. }
+                | WordPart::BadSubstitution(_) => {}
             }
         }
     }
@@ -727,12 +802,15 @@ const DECLARATION_BUILTINS: &[&str] = &["declare", "typeset", "local", "export",
 struct Arg {
     /// Full text when it is known.
     literal: Option<String>,
-    /// Text to report: `~` is shown as written.
+    /// Text to report: `~` and a glob are shown as written.
     shown: Option<String>,
     /// Leading literal text, up to the first expansion.
     prefix: String,
     /// Unquoted expansion: may split into any number of words.
     splits: bool,
+    /// Unquoted glob: becomes the names of any number of matching files,
+    /// which the script can create (`: > ./-exec; find / -exe? …`).
+    glob: bool,
     /// Name of a compound assignment argument (`declare -a x=(…)`).
     compound_name: Option<String>,
 }
@@ -750,6 +828,18 @@ impl Arg {
             return Self {
                 shown,
                 splits: false,
+                ..Self::unknown()
+            };
+        }
+        let glob = word_globs(word);
+        if glob && let Some(text) = &shown {
+            let end = text
+                .find(['*', '?', '[', '@', '!', '+'])
+                .unwrap_or(text.len());
+            return Self {
+                prefix: text[..end].to_owned(),
+                shown,
+                glob,
                 ..Self::unknown()
             };
         }
@@ -780,7 +870,8 @@ impl Arg {
             literal,
             shown,
             prefix,
-            splits,
+            splits: splits || glob,
+            glob,
             compound_name,
         }
     }
@@ -792,6 +883,7 @@ impl Arg {
             shown: Some(text),
             prefix: String::new(),
             splits: false,
+            glob: false,
             compound_name: None,
         }
     }
@@ -802,6 +894,7 @@ impl Arg {
             shown: None,
             prefix: String::new(),
             splits: true,
+            glob: false,
             compound_name: None,
         }
     }
@@ -814,6 +907,28 @@ impl Arg {
     fn is(&self, text: &str) -> bool {
         self.literal.as_deref() == Some(text)
     }
+
+    /// Whether one of the words this becomes could be `text`. A glob becomes
+    /// itself or matching names, so its literal ends must fit: `src/*` and
+    /// `*.rs` are never `-exec`.
+    fn may_be(&self, text: &str) -> bool {
+        if let Some(literal) = &self.literal {
+            return literal == text;
+        }
+        if !self.glob {
+            return true;
+        }
+        let Some(pattern) = &self.shown else {
+            return true;
+        };
+        let suffix = pattern
+            .rfind(['*', '?', ']', ')'])
+            .map_or("", |end| &pattern[end + 1..]);
+        // `shopt -s nocaseglob` matches either case.
+        let text = text.to_ascii_lowercase();
+        text.starts_with(&self.prefix.to_ascii_lowercase())
+            && text.ends_with(&suffix.to_ascii_lowercase())
+    }
 }
 
 /// A command another command runs, found by [`Walker::wrapped_commands`].
@@ -824,6 +939,36 @@ enum Wrapped {
     Command { argv: Vec<Arg>, from_source: bool },
     /// Runs something analysis cannot name.
     Unknown,
+}
+
+/// `-W` of `compgen` and `complete`, alone or in an option cluster.
+fn is_word_list(arg: &Arg) -> bool {
+    match arg.literal.as_deref() {
+        Some(text) => text.starts_with('-') && text.contains('W'),
+        None => arg.may_be_option(),
+    }
+}
+
+/// Whether pathname expansion may replace `word`. `name[1]` counts: it is a
+/// pattern to every command but the declaration builtins.
+fn word_globs(word: &Word) -> bool {
+    unquoted_text(word, |text| {
+        let mut open = false;
+        let mut chars = text.chars();
+        while let Some(ch) = chars.next() {
+            match ch {
+                '\\' => {
+                    chars.next();
+                }
+                '*' | '?' => return true,
+                '[' => open = true,
+                ']' if open => return true,
+                _ => {}
+            }
+        }
+        // Across parts (`[$x]`) the closing bracket may be elsewhere.
+        (open && word.parts.len() > 1) || Interpreter::has_extglob_op(text)
+    })
 }
 
 /// Whether `test` holds for an unquoted literal piece of `word`.
@@ -862,7 +1007,20 @@ impl Walker {
                 }
             }
             // `-C cmd` / `-F func` run code for each completion.
-            "compgen" | "complete" => self.flag_option_letters(args, &['C', 'F']),
+            // `-W list` is expanded like a double-quoted string.
+            "compgen" | "complete" => {
+                self.flag_option_letters(args, &['C', 'F']);
+                for text in args.iter().filter_map(|a| a.literal.as_deref()) {
+                    if has_substitution_syntax(text) || text.contains("@P") {
+                        self.out.has_interpreter_reentry = true;
+                    }
+                }
+                if args.iter().any(|a| a.literal.is_none()) && args.iter().any(is_word_list) {
+                    self.out.has_interpreter_reentry = true;
+                }
+            }
+            // `-s` and `-e -` run a command from the history again.
+            "fc" => self.flag_option_letters(args, &['s', 'e']),
             // `-C callback` runs code every `-c` lines.
             "mapfile" | "readarray" => {
                 self.flag_option_letters(args, &['C']);
@@ -1115,7 +1273,12 @@ impl Walker {
                 self.check_variable_target(name);
                 continue;
             }
-            match &arg.literal {
+            // `declare a[1]=x`: an assignment operand is not globbed.
+            let assignment = arg
+                .shown
+                .as_ref()
+                .filter(|t| arg.glob && Interpreter::is_assignment_prefix(t));
+            match arg.literal.as_ref().or(assignment) {
                 Some(text) if text.starts_with('-') || text.starts_with('+') => {}
                 Some(text) => {
                     let name = text.split_once('=').map_or(text.as_str(), |(n, _)| n);
@@ -1442,10 +1605,13 @@ fn via_parser(
     }]
 }
 
+const FIND_ACTIONS: &[&str] = &["-exec", "-execdir", "-ok", "-okdir"];
+const FIND_TERMINATORS: &[&str] = &[";", r"\;", "+"];
+
 /// Commands `find … -exec CMD … ;` runs (also `-execdir`, `-ok`, `-okdir`,
 /// and the `{} +` batch form).
 fn find_exec_commands(args: &[Arg]) -> Vec<Wrapped> {
-    let terminator = |a: &Arg| a.is(";") || a.is(r"\;") || a.is("+");
+    let terminator = |a: &Arg| FIND_TERMINATORS.iter().any(|t| a.is(t));
     // `find ~ -name x`: even as `-exec`, `~` would run `-name`.
     let starts_at_home = args
         .first()
@@ -1454,21 +1620,25 @@ fn find_exec_commands(args: &[Arg]) -> Vec<Wrapped> {
             .get(1)
             .is_none_or(|a| a.literal.as_deref().is_some_and(|t| t.starts_with('-')));
     // A computed argument could itself be `-exec` when a terminator follows,
-    // or split into a whole action when unquoted.
+    // or split into a whole action when unquoted. A glob splits only into
+    // names that fit its pattern.
+    let may_act = |a: &Arg| {
+        FIND_ACTIONS
+            .iter()
+            .chain(FIND_TERMINATORS)
+            .any(|t| a.may_be(t))
+    };
     if args
         .iter()
         .skip(usize::from(starts_at_home))
-        .any(|a| a.literal.is_none() && (a.splits || args.iter().any(terminator)))
+        .any(|a| a.literal.is_none() && may_act(a) && (a.splits || args.iter().any(terminator)))
     {
         return vec![Wrapped::Unknown];
     }
     let mut out = Vec::new();
     let mut i = 0;
     while i < args.len() {
-        if !matches!(
-            args[i].literal.as_deref(),
-            Some("-exec" | "-execdir" | "-ok" | "-okdir")
-        ) {
+        if !FIND_ACTIONS.iter().any(|t| args[i].is(t)) {
             i += 1;
             continue;
         }

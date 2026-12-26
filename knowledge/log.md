@@ -1,5 +1,9 @@
 # Bashkit Knowledge Update Log
 
+## 2026-12-26
+
+* **Threat**: TM-ESC-032 hardened. `analyze()` read brace and glob expansion in arguments as literal text, so `timeout {5,cmd}`, `trap {cmd,EXIT}` and `find . -exe? cmd ';'` ran `cmd` while transparent; so did `compgen -W '$(cmd)'` and `fc -s`. Arguments are now brace-expanded with the interpreter's own expander and globs count as computed. `analysis_differential_tests` generates scripts, runs them and compares, to catch the next gap in CI. See [Script Analysis](integrations/script-analysis.md).
+
 ## 2026-12-25
 
 * **Threat**: TM-ESC-032 and L-ARITH-001 hardened. (1) `unset "m[$k]"`, `declare "m[$k]=1"` and `declare -a "x=$v"` expanded their already expanded argument again and ran a `$(…)` that sat in the data. The interpreter now refuses a command or an assignment while it expands such text, at the point where the command would start, so quoted keys (`"m['$k']"`) keep working and no spelling has to be recognized. The operand is undone, a new local included. (2) `analyze()` missed writes to `PS4` by `for`/`select`, `${PS4:=…}`, namerefs, `~` and computed names. Computed names count only in a script that may trace. See [Script Analysis](integrations/script-analysis.md).

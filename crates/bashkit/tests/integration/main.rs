@@ -18,6 +18,7 @@
 
 pub mod agent_skills_publication_tests;
 pub mod allexport_tests;
+pub mod analysis_differential_tests;
 pub mod archive_bzip2_tests;
 pub mod argument_text_security_tests;
 pub mod arithmetic_fuzz_scaffold_tests;

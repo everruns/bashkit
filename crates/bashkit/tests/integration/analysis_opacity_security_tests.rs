@@ -719,3 +719,114 @@ fn deep_wrapper_chains_are_bounded() {
     assert!(analysis.is_opaque());
     assert!(analysis.commands.len() <= 4096);
 }
+
+/// Brace expansion adds words before a command sees them, so analysis reports
+/// the words that come out, not the text in the script.
+#[test]
+fn brace_words_are_reported_expanded() {
+    let bash = Bash::new();
+    let args = |script: &str| {
+        let analysis = bash.analyze(script).expect("parses");
+        assert!(!analysis.is_opaque(), "{script:?}: {analysis:?}");
+        analysis.commands[0].args.clone()
+    };
+    let lit = |words: &[&str]| -> Vec<Option<String>> {
+        words.iter().map(|w| Some((*w).to_string())).collect()
+    };
+    assert_eq!(args("rm {-rf,/data}"), lit(&["-rf", "/data"]));
+    assert_eq!(
+        args("touch f{1..3}.txt"),
+        lit(&["f1.txt", "f2.txt", "f3.txt"])
+    );
+    assert_eq!(args("cat {,/etc/passwd}"), lit(&["/etc/passwd"]));
+    assert_eq!(args("cp f{,.bak}"), lit(&["f", "f.bak"]));
+    assert_eq!(args("echo a$x{1,2}"), vec![None, None]);
+    // Quoted or not a list: literal, as at runtime.
+    assert_eq!(args("echo '{a,b}' {a} {}"), lit(&["{a,b}", "{a}", "{}"]));
+
+    let analysis = bash.analyze("timeout {5,rm} -rf /data").expect("parses");
+    assert!(analysis.command_names().contains(&"rm"), "{analysis:?}");
+}
+
+#[test]
+fn redirect_targets_that_expand_are_not_reported_as_written() {
+    let bash = Bash::new();
+    let path = |script: &str| {
+        bash.analyze(script).expect("parses").redirects[0]
+            .path
+            .clone()
+    };
+    assert_eq!(path("echo > {,/data/f}").as_deref(), Some("/data/f"));
+    assert_eq!(path("echo > {a,b}"), None);
+    assert_eq!(path("echo > /data/*"), None);
+    assert_eq!(path("echo > '/data/*'").as_deref(), Some("/data/*"));
+}
+
+/// A glob can become `-exec` or a command name only if its pattern fits.
+#[test]
+fn globs_in_command_runners() {
+    let bash = Bash::new();
+    let opaque = |script: &str| bash.analyze(script).expect("parses").is_opaque();
+    for script in [
+        r"find . -exe? canary \;",
+        r"find * -exec ls {} \;",
+        r"find . -exec ls ? -exec canary \;",
+        "timeout ? canary",
+        "xargs -? 1 canary",
+        "env -? canary",
+        "compgen -? canary x",
+        "shopt -s extglob\nfind . @(-exec) canary ';'",
+        "shopt -s nocaseglob\nfind . -EXE? canary ';'",
+    ] {
+        assert!(opaque(script), "{script:?}");
+    }
+    for script in [
+        r"find src/* -name x -exec grep foo {} \;",
+        r"find . -name *.rs -exec grep foo {} \;",
+        r"find {src,tests} -type f -exec wc -l {} +",
+        "timeout 5 grep foo *.txt",
+        "xargs grep foo src/*",
+        "awk '{print $1}' *.txt",
+        "declare a[1]=x; unset a[1]",
+        "mkdir -p {a,b}/{c,d}",
+        "cat *.txt",
+    ] {
+        assert!(!opaque(script), "{script:?}");
+    }
+}
+
+/// `fc -s` runs an earlier command, which the script does not contain.
+#[test]
+fn history_rerun_is_opaque() {
+    let mut probe = Probe::new();
+    probe.exec("canary");
+    let (analysis, hidden) = probe.check("fc -s canary");
+    assert!(probe.fired(), "fc -s must run canary");
+    assert!(analysis.expect("parses").is_opaque());
+    assert!(hidden.is_empty());
+    let bash = Bash::new();
+    assert!(!bash.analyze("fc -l").expect("parses").is_opaque());
+}
+
+/// TM-DOS-022: brace expansion multiplies text, so analysis bounds it.
+#[test]
+fn brace_expansion_in_analysis_is_bounded() {
+    let bash = Bash::new();
+    let started = std::time::Instant::now();
+    for script in [
+        "echo {1..9999}".to_string(),
+        format!("echo {}", "{1..9999} ".repeat(20_000)),
+        format!("echo {}", "{a,b}".repeat(20_000)),
+        format!("echo {{1..4000}}{}", "x".repeat(400_000)),
+        format!("echo {{1..4000}}$(echo {})", "y ".repeat(100_000)),
+    ] {
+        let analysis = bash.analyze(&script).expect("parses");
+        let args = &analysis.commands.last().expect("echo").args;
+        assert!(args.len() <= 4096 + 20_000, "{} args", args.len());
+        // Harmless for `echo`; for a wrapper the command is unknown.
+        assert!(!analysis.has_dynamic_commands);
+    }
+    let analysis = bash.analyze("timeout {1..9999} ls").expect("parses");
+    assert!(analysis.is_opaque());
+    assert!(started.elapsed() < Duration::from_secs(20));
+}

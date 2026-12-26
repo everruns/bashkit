@@ -47,7 +47,7 @@ pub(crate) mod arrays;
 mod command_dispatch;
 #[macro_use]
 mod control_dispatch;
-mod brace_expansion;
+pub(crate) mod brace_expansion;
 mod completion;
 mod coproc;
 mod declare;
@@ -16310,31 +16310,35 @@ mod tests {
 
     #[test]
     fn test_try_expand_range_alpha_large_step_does_not_loop() {
-        let fs: Arc<dyn FileSystem> = Arc::new(InMemoryFs::new());
-        let interp = Interpreter::new(Arc::clone(&fs));
         assert_eq!(
-            interp.try_expand_range("a..z..256"),
+            Interpreter::try_expand_range(
+                "a..z..256",
+                &mut brace_expansion::BraceBudget::runtime()
+            ),
             Some(vec!["a".to_string()])
         );
         assert_eq!(
-            interp.try_expand_range("z..a..-256"),
+            Interpreter::try_expand_range(
+                "z..a..-256",
+                &mut brace_expansion::BraceBudget::runtime()
+            ),
             Some(vec!["z".to_string()])
         );
     }
 
     #[test]
     fn test_try_expand_range_numeric_large_step_does_not_overflow() {
-        let fs: Arc<dyn FileSystem> = Arc::new(InMemoryFs::new());
-        let interp = Interpreter::new(Arc::clone(&fs));
-
         assert_eq!(
-            interp
-                .try_expand_range("9223372036854775802..9223372036854775807..9223372036854775807"),
+            Interpreter::try_expand_range(
+                "9223372036854775802..9223372036854775807..9223372036854775807",
+                &mut brace_expansion::BraceBudget::runtime()
+            ),
             Some(vec!["9223372036854775802".to_string()])
         );
         assert_eq!(
-            interp.try_expand_range(
-                "-9223372036854775803..-9223372036854775808..-9223372036854775808"
+            Interpreter::try_expand_range(
+                "-9223372036854775803..-9223372036854775808..-9223372036854775808",
+                &mut brace_expansion::BraceBudget::runtime()
             ),
             Some(vec!["-9223372036854775803".to_string()])
         );
