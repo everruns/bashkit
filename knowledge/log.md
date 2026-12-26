@@ -1,5 +1,9 @@
 # Bashkit Knowledge Update Log
 
+## 2026-12-26
+
+* **Named zones from jiff instead of chrono-tz**: `date`, `printf '%(...)T'`, `touch -d`, `find -newermt` and awk read zones from `jiff-tzdb` through jiff, so chrono-tz and the RUSTSEC-2026-0555 exception are gone. `bashkit -c 'echo hi'` needs 2.0 instead of 2.5 ms of processor time, because chrono-tz's tables held 28,500 pointers to correct at every start. Zone rules move from IANA 2025b to 2026f. See [Gate rather than reimplement](operations/dependencies.md#gate-rather-than-reimplement).
+
 ## 2026-12-25
 
 * **Nightly differential search (#3214)**: `scripts/compat-matrix/search.py` draws random behaviours in nested contexts at several sizes, compares bashkit with bash and reduces each difference. `compat-search.yml` runs it for 30 minutes a night and keeps the findings in one issue; it never gates. It replaces the fixed-template `nightly.py` that landed hours earlier with #3219. Against the 0.25.0 code it finds all of #3199-#3203 again. See [Testing](operations/testing.md#nightly-differential-search).

@@ -44,6 +44,12 @@ updates:
         update-types:
           - "version-update:semver-major"
           - "version-update:semver-minor"
+      # jaq-std and the monty-types fork are on jiff 0.2, so 1.x would link a
+      # second jiff. Drop this once both have moved. jiff-tzdb, the zone data,
+      # is not held back.
+      - dependency-name: "jiff"
+        update-types:
+          - "version-update:semver-major"
       # monty/monty-types are not used from crates.io: bashkit embeds patched
       # forks (crates/bashkit-monty, crates/bashkit-monty-types) that add a
       # per-VM memory probe and a checkpoint hook. A registry bump would not
@@ -70,7 +76,6 @@ updates:
       - dependency-name: "hashbrown"
       - dependency-name: "itertools"
       - dependency-name: "itoa"
-      - dependency-name: "jiff"
       - dependency-name: "jiter"
       - dependency-name: "libm"
       - dependency-name: "memchr"
@@ -169,6 +174,11 @@ updates:
       # carries for turso_core (#3152). The "/" entry already ignores it;
       # the ignore is per-entry. Keep in step with the "/" entry.
       - dependency-name: "branches"
+
+      # jiff's major version, likewise. Keep in step with the "/" entry.
+      - dependency-name: "jiff"
+        update-types:
+          - "version-update:semver-major"
 
   # The remaining cargo workspaces. Each has its own lockfile, so neither the
   # "/" entry nor the fuzz entry above reaches them.

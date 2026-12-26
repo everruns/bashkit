@@ -298,3 +298,104 @@ async fn weekday_midnight_observes_dst_rules() {
     assert_eq!(result.exit_code, 1);
     assert!(result.stdout.is_empty());
 }
+
+/// A compiled zone file (RFC 8536) with one offset, seven hours east of UTC.
+fn host_zone_file() -> Vec<u8> {
+    let mut block = b"TZif2".to_vec();
+    block.extend([0; 15]);
+    for count in [0u32, 0, 0, 0, 1, 5] {
+        block.extend(count.to_be_bytes());
+    }
+    block.extend((7 * 3600i32).to_be_bytes());
+    block.extend(b"\0\0HOST\0");
+    [&block[..], &block, b"\nHOST-7\n"].concat()
+}
+
+/// THREAT[TM-INF-018]: named zones come from the data in the binary, whatever
+/// zoneinfo the host has. In a child process, because `TZDIR` belongs to the
+/// whole process.
+#[test]
+fn host_zoneinfo_is_never_read() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("Europe")).unwrap();
+    for name in ["Europe/Berlin", "Europe/Host_Only"] {
+        std::fs::write(dir.path().join(name), host_zone_file()).unwrap();
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "--nocapture"])
+        .arg("date_timezone_tests::host_zoneinfo_is_never_read_child")
+        .env("TZDIR", dir.path())
+        .env("TZ", "Europe/Host_Only")
+        .env("BASHKIT_DATE_TZDIR_CHILD", "1")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "{stdout}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[tokio::test]
+async fn host_zoneinfo_is_never_read_child() {
+    if std::env::var_os("BASHKIT_DATE_TZDIR_CHILD").is_none() {
+        return;
+    }
+    for (tz, expected) in [
+        (None, "10:40 UTC +0000\n"),
+        (Some("Europe/Berlin"), "11:40 CET +0100\n"),
+        (Some("Europe/Host_Only"), "10:40 UTC +0000\n"),
+    ] {
+        let result = fixed_date(tz, "date '+%H:%M %Z %z'").await;
+        assert_eq!(result.stdout, expected, "TZ={tz:?}");
+    }
+}
+
+#[tokio::test]
+async fn zone_names_are_case_sensitive_and_must_exist() {
+    for tz in [
+        "europe/berlin",
+        "EUROPE/BERLIN",
+        "etc/gmt-5",
+        "Etc/Unknown",
+        "posixrules",
+    ] {
+        let result = fixed_date(Some(tz), "date '+%H:%M %Z %z'").await;
+        assert_eq!(result.stdout, "10:40 UTC +0000\n", "TZ={tz}");
+    }
+}
+
+/// The zone used last is remembered, which must not show.
+#[tokio::test]
+async fn zones_can_alternate_in_one_script() {
+    let result = fixed_date(
+        None,
+        "for z in Europe/Berlin Asia/Tokyo Europe/Berlin europe/berlin Asia/Tokyo; do
+             TZ=$z date '+%H:%M %Z'
+         done",
+    )
+    .await;
+    assert_eq!(
+        result.stdout,
+        "11:40 CET\n19:40 JST\n11:40 CET\n10:40 UTC\n19:40 JST\n"
+    );
+}
+
+#[tokio::test]
+async fn zones_cover_history_the_far_future_and_the_clock_extremes() {
+    for (epoch, expected) in [
+        // Local mean time has seconds in its offset.
+        (-5_364_662_400i64, "1799-12-31 19:03:58 LMT -0456\n"),
+        (-880_218_000, "1942-02-09 03:00:00 EWT -0400\n"),
+        (3_550_000_000, "2082-06-29 19:06:40 EDT -0400\n"),
+        (4_118_000_000, "2100-06-29 20:53:20 EDT -0400\n"),
+        // Years that chrono can print and jiff cannot reach.
+        (300_000_000_000, "+11476-08-15 00:20:00 EST -0500\n"),
+        (-400_000_000_000, "-10706-07-03 03:57:18 LMT -0456\n"),
+    ] {
+        let script = format!("date -d @{epoch} '+%Y-%m-%d %H:%M:%S %Z %z'");
+        let result = fixed_date(Some("America/New_York"), &script).await;
+        assert_eq!(result.stdout, expected, "{epoch}");
+    }
+}

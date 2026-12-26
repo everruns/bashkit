@@ -372,11 +372,6 @@ criteria = "safe-to-deploy"
 version = "0.4.46"
 criteria = "safe-to-deploy"
 
-[[exemptions.chrono-tz]]
-version = "0.10.4"
-criteria = "safe-to-deploy"
-notes = "Static IANA TZDB tables; reviewed for host I/O, process execution, and unsafe code."
-
 [[exemptions.ciborium]]
 version = "0.2.2"
 criteria = "safe-to-run"
@@ -1141,6 +1136,11 @@ criteria = "safe-to-deploy"
 version = "0.1.8"
 criteria = "safe-to-deploy"
 
+[[exemptions.jiff-tzdb]]
+version = "1.0.0"
+criteria = "safe-to-deploy"
+notes = "IANA zone data and a lookup by name; no unsafe code, no I/O, no dependencies, no build script."
+
 [[exemptions.jiff-tzdb-platform]]
 version = "0.1.3"
 criteria = "safe-to-deploy"
@@ -1574,7 +1574,7 @@ criteria = "safe-to-deploy"
 [[exemptions.phf]]
 version = "0.12.1"
 criteria = "safe-to-deploy"
-notes = "Compile-time perfect-hash runtime used by chrono-tz; no unsafe code."
+notes = "Compile-time perfect-hash runtime used by strum; no unsafe code."
 
 [[exemptions.phf]]
 version = "0.13.1"

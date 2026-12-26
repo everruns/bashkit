@@ -40,18 +40,20 @@ set -uo pipefail
 # condition in "Suppressed advisories" in knowledge/security/threat-model.md.
 # The cargo list must also match the `[advisories] ignore` list in deny.toml.
 #
-# RUSTSEC-2026-0543 and RUSTSEC-2026-0555 classify chrono and chrono-tz as
-# unmaintained across every published version. No patched upgrade exists.
-# Keep current clock/timezone behavior while these crates remain. Recheck
-# at each release via cargo-deny and this lockfile audit; remove the exceptions
-# once the crates leave the dependency graph or resume maintenance.
+# RUSTSEC-2026-0543 classifies chrono as unmaintained across every published
+# version. No patched upgrade exists. Keep current clock behavior while the
+# crate remains. Recheck at each release via cargo-deny and this lockfile audit;
+# remove the exception once it leaves the dependency graph or resumes
+# maintenance.
+#
+# The RUSTSEC-2026-0555 (chrono-tz) exception was retired when named zones moved
+# to jiff and chrono-tz left every lockfile.
 #
 # The earlier RUSTSEC-2023-0071 (rsa Marvin Attack, TM-CRY-002) exception was
 # retired once RustSec marked `>= 0.10.0` patched and Cargo.lock resolved `rsa`
 # 0.10.0.
 IGNORED_ADVISORIES=(
     RUSTSEC-2026-0543
-    RUSTSEC-2026-0555
 )
 
 # npm advisories, by GHSA/CVE id. Same bar as the cargo list above: every
