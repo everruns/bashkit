@@ -90,6 +90,29 @@ async fn matches_gnu_date_for_timezone_sensitive_inputs() {
 }
 
 #[tokio::test]
+async fn matches_gnu_date_for_relative_units() {
+    for tz in ["UTC", "America/New_York", "Australia/Sydney"] {
+        for input in [
+            "2026-01-31 +1 month",
+            "2026-03-31 -1 month",
+            "2024-02-29 + 1 year",
+            "2026-02-01 +1 month -1 day",
+            "2026-02-01 1 month 1 day ago",
+            "2026-12-22 -3 weeks ago",
+            "2026-03-07 12:00 1 day",
+            "2026-03-07 12:00 24 hours",
+            "2026-03-07 02:30 1 day",
+            "2026-09-04 02:30 1 month",
+            "2026-02-28 23:00 UTC 1 month",
+            "2026-01-31 23:00 -0800 1 month 2 hours",
+            "2026-12-22 +1 blursday",
+        ] {
+            assert_gnu_match(tz, &["-d", input, "+%s %F %T %z"]).await;
+        }
+    }
+}
+
+#[tokio::test]
 async fn matches_gnu_date_for_weekdays() {
     let Some(program) = gnu_date() else {
         eprintln!("skip: GNU date is not installed");

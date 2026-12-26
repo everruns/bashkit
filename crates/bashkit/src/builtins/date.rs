@@ -14,7 +14,8 @@ use super::arg_parser::OptArg;
 use chrono::Offset;
 use chrono::format::{Item, StrftimeItems};
 use chrono::{
-    DateTime, Datelike, Duration, LocalResult, NaiveDate, NaiveDateTime, TimeZone, Utc, Weekday,
+    DateTime, Datelike, Duration, FixedOffset, LocalResult, NaiveDate, NaiveDateTime, TimeZone,
+    Utc, Weekday,
 };
 #[cfg(feature = "tzdata")]
 use chrono_tz::Tz;
@@ -152,16 +153,116 @@ impl SandboxTimezone {
         }
     }
 
-    fn date_naive(self, dt: &DateTime<Utc>) -> Option<NaiveDate> {
+    fn naive_local(self, dt: &DateTime<Utc>) -> Option<NaiveDateTime> {
         match self {
-            Self::Utc => Some(dt.date_naive()),
+            Self::Utc => Some(dt.naive_utc()),
             #[cfg(feature = "tzdata")]
             // A host-supplied virtual clock can reach chrono's extrema;
             // naive_local/date_naive panic if the zone pushes it past them.
             Self::Iana(tz) => dt
                 .naive_utc()
-                .checked_add_offset(dt.with_timezone(&tz).offset().fix())
-                .map(|local| local.date()),
+                .checked_add_offset(dt.with_timezone(&tz).offset().fix()),
+        }
+    }
+
+    /// `dt` moved by calendar months and days: the wall clock stays, also
+    /// across a DST change. A wall time that a DST change skips moves on by
+    /// the skipped hour, as in GNU.
+    fn shift_calendar(self, dt: &DateTime<Utc>, months: i64, days: i64) -> Option<DateTime<Utc>> {
+        let wall = shift_wall(self.naive_local(dt)?, months, days)?;
+        self.local_to_utc(wall, "").ok().or_else(|| {
+            let day = Duration::days(1);
+            self.local_to_utc(wall.checked_sub_signed(day)?, "")
+                .ok()?
+                .checked_add_signed(day)
+        })
+    }
+}
+
+/// Add months, then days, to a wall time. A day past the end of the target
+/// month carries over (January 31 + 1 month is March 3), as in GNU.
+fn shift_wall(wall: NaiveDateTime, months: i64, days: i64) -> Option<NaiveDateTime> {
+    let month = (i64::from(wall.year()) * 12 + i64::from(wall.month0())).checked_add(months)?;
+    let first = NaiveDate::from_ymd_opt(
+        i32::try_from(month.div_euclid(12)).ok()?,
+        u32::try_from(month.rem_euclid(12)).ok()? + 1,
+        1,
+    )?;
+    let days = Duration::try_days(i64::from(wall.day0()).checked_add(days)?)?;
+    Some(first.checked_add_signed(days)?.and_time(wall.time()))
+}
+
+/// A relative date (`+1 month -1 day`): calendar months and days, then
+/// elapsed time.
+#[derive(Clone, Copy)]
+struct Shift {
+    months: i64,
+    days: i64,
+    time: Duration,
+}
+
+impl Shift {
+    const NONE: Self = Self {
+        months: 0,
+        days: 0,
+        time: Duration::zero(),
+    };
+
+    /// `None` when `unit` is not a unit (`next monday`) or `n` overflows, so
+    /// callers report an error instead of panicking on inputs like
+    /// `date -d "30000000000000000 years"`.
+    fn add(mut self, n: i64, unit: &str) -> Option<Self> {
+        let calendar = |field: i64, scale: i64| field.checked_add(n.checked_mul(scale)?);
+        match unit {
+            "second" => self.time = self.time.checked_add(&Duration::try_seconds(n)?)?,
+            "minute" => self.time = self.time.checked_add(&Duration::try_minutes(n)?)?,
+            "hour" => self.time = self.time.checked_add(&Duration::try_hours(n)?)?,
+            "day" => self.days = calendar(self.days, 1)?,
+            "week" => self.days = calendar(self.days, 7)?,
+            "month" => self.months = calendar(self.months, 1)?,
+            "year" => self.months = calendar(self.months, 12)?,
+            _ => return None,
+        }
+        Some(self)
+    }
+
+    /// `base` shifted in the zone its date was written in, else in `timezone`.
+    fn apply(self, base: BaseDate, timezone: SandboxTimezone) -> Option<DateTime<Utc>> {
+        let BaseDate { instant, zone } = base;
+        let moved = if self.months == 0 && self.days == 0 {
+            instant
+        } else if let Some(zone) = zone {
+            let wall = instant.naive_utc().checked_add_offset(zone)?;
+            shift_wall(wall, self.months, self.days)?
+                .checked_sub_offset(zone)?
+                .and_utc()
+        } else {
+            timezone.shift_calendar(&instant, self.months, self.days)?
+        };
+        moved.checked_add_signed(self.time)
+    }
+}
+
+/// A parsed date and the UTC offset it was written with, if any.
+struct BaseDate {
+    instant: DateTime<Utc>,
+    zone: Option<FixedOffset>,
+}
+
+impl From<DateTime<Utc>> for BaseDate {
+    fn from(instant: DateTime<Utc>) -> Self {
+        Self {
+            instant,
+            zone: None,
+        }
+    }
+}
+
+impl From<DateTime<FixedOffset>> for BaseDate {
+    fn from(dt: DateTime<FixedOffset>) -> Self {
+        Self {
+            instant: dt.with_timezone(&Utc),
+            zone: Some(*dt.offset()),
         }
     }
 }
@@ -297,7 +398,7 @@ fn parse_base_date(
     s: &str,
     now: DateTime<Utc>,
     timezone: SandboxTimezone,
-) -> std::result::Result<DateTime<Utc>, String> {
+) -> std::result::Result<BaseDate, String> {
     let lower = s.to_lowercase();
 
     // Epoch timestamp: @1234567890
@@ -306,21 +407,25 @@ fn parse_base_date(
             .trim()
             .parse()
             .map_err(|_| format!("invalid date '{}'", s))?;
-        return DateTime::from_timestamp(ts, 0).ok_or_else(|| format!("invalid date '{}'", s));
+        return DateTime::from_timestamp(ts, 0)
+            .map(BaseDate::from)
+            .ok_or_else(|| format!("invalid date '{}'", s));
     }
 
-    // Special words
-    match lower.as_str() {
-        "now" | "today" => return Ok(now),
-        "yesterday" => return Ok(now - Duration::days(1)),
-        "tomorrow" => return Ok(now + Duration::days(1)),
-        _ => {}
-    }
-
-    // Relative: "N unit(s) ago" or "+N unit(s)" or "-N unit(s)"
-    if let Some(duration) = parse_relative_date(&lower) {
-        return now
-            .checked_add_signed(duration)
+    // Special words, "next unit" and "last unit"
+    let shift = match lower.as_str() {
+        "now" | "today" => Some(Shift::NONE),
+        "yesterday" => Shift::NONE.add(-1, "day"),
+        "tomorrow" => Shift::NONE.add(1, "day"),
+        _ => [("next ", 1), ("last ", -1)].iter().find_map(|(word, n)| {
+            let unit = lower.strip_prefix(word)?.trim().trim_end_matches('s');
+            Shift::NONE.add(*n, unit)
+        }),
+    };
+    if let Some(shift) = shift {
+        return shift
+            .apply(now.into(), timezone)
+            .map(BaseDate::from)
             .ok_or_else(|| format!("date out of range: '{}'", s));
     }
 
@@ -351,16 +456,16 @@ fn parse_base_date(
         });
     if let Some(dt) = naive {
         return if utc {
-            Ok(dt.and_utc())
+            Ok(dt.and_utc().fixed_offset().into())
         } else {
-            timezone.local_to_utc(dt, s)
+            timezone.local_to_utc(dt, s).map(BaseDate::from)
         };
     }
     if let Some(dt) = ISO
         .iter()
         .find_map(|f| DateTime::parse_from_str(s, &format!("{f} %#z")).ok())
     {
-        return Ok(dt.with_timezone(&Utc));
+        return Ok(dt.into());
     }
 
     // Try "Mon DD, YYYY" format
@@ -368,25 +473,25 @@ fn parse_base_date(
         let dt = d
             .and_hms_opt(0, 0, 0)
             .ok_or_else(|| format!("invalid date '{}'", s))?;
-        return timezone.local_to_utc(dt, s);
+        return timezone.local_to_utc(dt, s).map(BaseDate::from);
     }
 
     // Try RFC 2822: "Mon, 06 Apr 2026 12:00:00 +0000"
     // GNU date ignores incorrect day-of-week, so if strict parsing fails we
     // strip the DOW prefix and retry — chrono validates DOW strictly.
     if let Ok(dt) = DateTime::parse_from_rfc2822(s) {
-        return Ok(dt.with_timezone(&Utc));
+        return Ok(dt.into());
     }
     if let Some((_, rest)) = s.split_once(", ") {
         // Parse the date/time/tz portion directly, bypassing DOW validation.
         if let Ok(dt) = DateTime::parse_from_str(rest.trim(), "%d %b %Y %H:%M:%S %z") {
-            return Ok(dt.with_timezone(&Utc));
+            return Ok(dt.into());
         }
     }
 
     // Try RFC 3339 / ISO 8601 with timezone: "2024-01-15T12:00:00+00:00"
     if let Ok(dt) = DateTime::parse_from_rfc3339(s) {
-        return Ok(dt.with_timezone(&Utc));
+        return Ok(dt.into());
     }
 
     // Day of week: "monday", "next fri", "last tuesday", at midnight. As in
@@ -399,7 +504,8 @@ fn parse_base_date(
         });
     if let Ok(day) = day.parse::<Weekday>() {
         let today = timezone
-            .date_naive(&now)
+            .naive_local(&now)
+            .map(|local| local.date())
             .ok_or_else(|| format!("date out of range: '{}'", s))?;
         let ahead = i64::from(day.days_since(today.weekday()));
         let days = match which {
@@ -413,7 +519,7 @@ fn parse_base_date(
             .checked_add_signed(Duration::days(days))
             .and_then(|d| d.and_hms_opt(0, 0, 0))
             .ok_or_else(|| format!("date out of range: '{}'", s))?;
-        return timezone.local_to_utc(midnight, s);
+        return timezone.local_to_utc(midnight, s).map(BaseDate::from);
     }
 
     Err(format!("date: invalid date '{}'", s))
@@ -427,99 +533,59 @@ fn parse_base_date(
 ///   "N weeks ago", "N months ago", "N years ago", "N hours ago",
 ///   "@EPOCH", "YYYY-MM-DD[ HH:MM[:SS[.frac]]][ UTC|+HHMM]"
 ///
-/// Supports compound expressions (base ± modifier):
-///   "2024-01-15 + 30 days", "yesterday - 2 hours",
-///   "@1700000000 + 1 week", "2024-01-15 - 1 month"
+/// Supports compound expressions (base and any number of modifiers):
+///   "2024-01-15 + 30 days", "2024-01-15 +30 days", "yesterday - 2 hours",
+///   "@1700000000 + 1 week", "2024-02-01 +1 month -1 day"
+///
+/// Days, weeks, months and years are calendar units in the zone of the base.
 fn parse_date_string(
     s: &str,
     now: DateTime<Utc>,
     timezone: SandboxTimezone,
 ) -> std::result::Result<DateTime<Utc>, String> {
     let s = strip_surrounding_quotes(s.trim());
+    let out_of_range = || format!("date out of range: '{}'", s);
 
-    // Try compound expression: <base> [+-] <N unit(s)>
-    // Match patterns like "2024-01-15 + 30 days" or "yesterday - 2 hours"
-    // Use a regex that splits on ` + ` or ` - ` followed by a number and unit
-    let re_compound =
-        regex::Regex::new(r"^(.+?)\s+([+-])\s+(\d+)\s+(second|minute|hour|day|week|month|year)s?$")
-            .ok();
+    // `[+-]N unit[s] [ago]`; the sign may stand apart from the number.
+    const ITEM: &str =
+        r"([+-]?)(\s*)([0-9]+)\s*(second|minute|hour|day|week|month|year)s?(\s+ago)?";
+    let lower = s.to_ascii_lowercase();
+    let modifiers = regex::Regex::new(&format!(r"^(.*?)((?:(?:^|\s+){ITEM})+)$"))
+        .ok()
+        .and_then(|re| re.captures(&lower)?.get(2));
+    let items = regex::Regex::new(&format!(r"(?:^|\s+){ITEM}")).ok();
+    let (Some(modifiers), Some(items)) = (modifiers, items) else {
+        return parse_base_date(s, now, timezone).map(|base| base.instant);
+    };
 
-    if let Some(ref re) = re_compound {
-        let lower = s.to_lowercase();
-        if let Some(caps) = re.captures(&lower)
-            && let Some(base_match) = caps.get(1)
-        {
-            let sign = if &caps[2] == "-" { -1i64 } else { 1i64 };
-            let n: i64 = caps[3].parse().unwrap_or(0);
-            let unit = &caps[4];
-
-            // Use original case for base string to handle epoch (@N)
-            // and ISO dates correctly.
-            let orig_base = s[..base_match.end()].trim();
-            if let Ok(base_dt) = parse_base_date(orig_base, now, timezone) {
-                let offset = unit_duration(
-                    unit,
-                    sign.checked_mul(n)
-                        .ok_or_else(|| format!("date out of range: '{}'", s))?,
-                )
-                .ok_or_else(|| format!("date out of range: '{}'", s))?;
-                return base_dt
-                    .checked_add_signed(offset)
-                    .ok_or_else(|| format!("date out of range: '{}'", s));
-            }
+    // The original case, for ISO dates with `T` and `Z`.
+    let base = s[..modifiers.start()].trim();
+    let base = if base.is_empty() {
+        now.into()
+    } else {
+        let parsed = parse_base_date(base, now, timezone)
+            .map_err(|_| format!("date: invalid date '{}'", s))?;
+        // GNU reads the `+2` of `10:00 +2 days` as a UTC offset. Refuse it
+        // rather than print another time than GNU does.
+        let reads_as_zone = parsed.zone.is_none()
+            && base.contains(':')
+            && items
+                .captures(modifiers.as_str())
+                .is_some_and(|first| !first[1].is_empty() && first[2].is_empty());
+        if reads_as_zone {
+            return Err(format!("date: invalid date '{}'", s));
         }
-    }
+        parsed
+    };
 
-    parse_base_date(s, now, timezone)
-}
-
-/// Parse relative date expressions like "30 days ago", "+2 weeks", "-1 month"
-fn parse_relative_date(s: &str) -> Option<Duration> {
-    // "N unit(s) ago"
-    let re_ago =
-        regex::Regex::new(r"^(\d+)\s+(second|minute|hour|day|week|month|year)s?\s+ago$").ok()?;
-    if let Some(caps) = re_ago.captures(s) {
-        let n: i64 = caps[1].parse().ok()?;
-        return unit_duration(&caps[2], n.checked_neg()?);
+    let mut shift = Shift::NONE;
+    for item in items.captures_iter(modifiers.as_str()) {
+        let n: i64 = item[3].parse().map_err(|_| out_of_range())?;
+        let negative = (&item[1] == "-") != item.get(5).is_some();
+        let n = if negative { -n } else { n };
+        shift = shift.add(n, &item[4]).ok_or_else(out_of_range)?;
     }
-
-    // "+N unit(s)" or "-N unit(s)" or "N unit(s)"
-    let re_rel =
-        regex::Regex::new(r"^([+-]?)(\d+)\s+(second|minute|hour|day|week|month|year)s?$").ok()?;
-    if let Some(caps) = re_rel.captures(s) {
-        let sign = if &caps[1] == "-" { -1i64 } else { 1i64 };
-        let n: i64 = caps[2].parse().ok()?;
-        return unit_duration(&caps[3], sign.checked_mul(n)?);
-    }
-
-    // "next unit" / "last unit"
-    if let Some(unit) = s.strip_prefix("next ") {
-        let unit = unit.trim().trim_end_matches('s');
-        return unit_duration(unit, 1);
-    }
-    if let Some(unit) = s.strip_prefix("last ") {
-        let unit = unit.trim().trim_end_matches('s');
-        return unit_duration(unit, -1);
-    }
-
-    None
-}
-
-// Returns None when the requested offset overflows i64 (the multiply) or the
-// chrono Duration range, so callers can report "date out of range" instead of
-// panicking on inputs like `date -d "30000000000000000 years"`.
-fn unit_duration(unit: &str, n: i64) -> Option<Duration> {
-    match unit {
-        "second" => Duration::try_seconds(n),
-        "minute" => Duration::try_minutes(n),
-        "hour" => Duration::try_hours(n),
-        "day" => Duration::try_days(n),
-        "week" => Duration::try_weeks(n),
-        "month" => n.checked_mul(30).and_then(Duration::try_days), // Approximate
-        "year" => n.checked_mul(365).and_then(Duration::try_days), // Approximate
-        // Not a unit (`next monday`): an invalid date, not a zero offset.
-        _ => None,
-    }
+    shift.apply(base, timezone).ok_or_else(out_of_range)
 }
 
 /// Translate GNU `%N` and `%1N`..`%9N` to chrono's validated fractional-second
@@ -996,7 +1062,7 @@ mod tests {
     }
 
     /// Relative offsets that overflow i64 or the chrono range must report an
-    /// error, not panic (e.g. `n * 365` in unit_duration, then base + offset).
+    /// error, not panic (e.g. the years scaled to months, then base + offset).
     #[tokio::test]
     async fn test_date_d_relative_overflow_no_panic() {
         for spec in [
@@ -1171,6 +1237,30 @@ mod tests {
         );
     }
 
+    /// From Thursday 2026-12-31 12:00 UTC; expected dates match GNU date.
+    #[test]
+    fn test_date_d_calendar_units_from_now() {
+        let now = DateTime::from_timestamp(1_798_718_400, 0).unwrap();
+        for (input, expected) in [
+            ("1 month ago", "2026-12-01"),
+            ("6 months ago", "2026-07-01"),
+            ("+2 months", "2027-03-03"),
+            ("next month", "2027-01-31"),
+            ("last month", "2026-12-01"),
+            ("1 year ago", "2025-12-31"),
+            ("next year", "2027-12-31"),
+            ("yesterday", "2026-12-30"),
+            ("tomorrow -1 year", "2026-01-01"),
+        ] {
+            let dt = parse_date_string(input, now, SandboxTimezone::Utc).unwrap();
+            assert_eq!(
+                dt.format("%F %T").to_string(),
+                format!("{expected} 12:00:00"),
+                "{input}"
+            );
+        }
+    }
+
     /// `next <word>` used to read an unknown word as a zero offset and
     /// print the current time.
     #[tokio::test]
@@ -1212,7 +1302,6 @@ mod tests {
     async fn test_date_d_compound_date_minus_months() {
         let result = run_date(&["-d", "2024-03-15 - 2 months", "+%Y-%m-%d"]).await;
         assert_eq!(result.exit_code, 0);
-        // 2 months ≈ 60 days, so 2024-03-15 - 60 days = 2024-01-15
         let date = result.stdout.trim();
         assert_eq!(date.len(), 10);
         assert!(date.starts_with("2024-01"));
