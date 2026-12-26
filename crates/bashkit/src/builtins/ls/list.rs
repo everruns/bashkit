@@ -37,6 +37,9 @@ const LS_SUPPORTED_IDS: &[&str] = &[
     "1",              // -1
     "recursive",      // -R
     "t",              // -t
+    "S",              // -S
+    "X",              // -X
+    "reverse",        // -r
     "classify",       // -F / --classify
     "C",              // -C
     "directory",      // -d / --directory
@@ -49,6 +52,15 @@ const LS_SUPPORTED_IDS: &[&str] = &[
     "help",
 ];
 
+/// Sort key; clap keeps the last of `-t`, `-S` and `-X`.
+#[derive(Clone, Copy)]
+pub(super) enum SortKey {
+    Name,
+    Time,
+    Size,
+    Extension,
+}
+
 /// Options for ls command
 pub(super) struct LsOptions {
     pub(super) long: bool,
@@ -56,7 +68,8 @@ pub(super) struct LsOptions {
     pub(super) human: bool,
     pub(super) one_per_line: bool,
     pub(super) recursive: bool,
-    pub(super) sort_by_time: bool,
+    pub(super) sort: SortKey,
+    pub(super) reverse: bool,
     pub(super) classify: bool,
     pub(super) columns: bool,
     pub(super) directory: bool,
@@ -67,9 +80,30 @@ pub(super) struct LsOptions {
     pub(super) output_limit: usize,
 }
 
+impl LsOptions {
+    /// Listing order of two entries: newest, largest or by extension first,
+    /// then by name. `-r` reverses all of it.
+    fn compare(
+        &self,
+        a: (&str, &crate::fs::Metadata),
+        b: (&str, &crate::fs::Metadata),
+    ) -> std::cmp::Ordering {
+        // From the last dot on, so names without one come first.
+        let extension = |name: &str| name.rfind('.').map(|dot| name[dot..].to_string());
+        let by_key = match self.sort {
+            SortKey::Name => std::cmp::Ordering::Equal,
+            SortKey::Time => b.1.modified.cmp(&a.1.modified),
+            SortKey::Size => b.1.size.cmp(&a.1.size),
+            SortKey::Extension => extension(a.0).cmp(&extension(b.0)),
+        };
+        let order = by_key.then_with(|| a.0.cmp(b.0));
+        if self.reverse { order.reverse() } else { order }
+    }
+}
+
 /// The ls builtin - list directory contents.
 ///
-/// Usage: ls [-l] [-a] [-h] [-1] [-R] [-t] [-F] [-C] [-d] [PATH...]
+/// Usage: ls [-l] [-a] [-h] [-1] [-R] [-t] [-S] [-X] [-r] [-F] [-C] [-d] [PATH...]
 ///
 /// Options:
 ///   -l   Use long listing format
@@ -79,6 +113,9 @@ pub(super) struct LsOptions {
 ///   -1   One entry per line
 ///   -R   List subdirectories recursively
 ///   -t   Sort by modification time, newest first
+///   -S   Sort by size, largest first
+///   -X   Sort by extension
+///   -r   Reverse the order
 ///   -F   Append indicator (/ for dirs, * for executables, @ for symlinks, | for FIFOs)
 ///   -C   List entries in columns (multi-column output)
 ///   -d   List directories themselves, not their contents
@@ -164,7 +201,16 @@ impl Builtin for Ls {
             human: matches.get_flag("human-readable"),
             one_per_line: matches.get_flag("1"),
             recursive: matches.get_flag("recursive"),
-            sort_by_time: matches.get_flag("t"),
+            sort: if matches.get_flag("t") {
+                SortKey::Time
+            } else if matches.get_flag("S") {
+                SortKey::Size
+            } else if matches.get_flag("X") {
+                SortKey::Extension
+            } else {
+                SortKey::Name
+            },
+            reverse: matches.get_flag("reverse"),
             classify,
             columns: matches.get_flag("C"),
             directory: matches.get_flag("directory"),
@@ -195,9 +241,9 @@ impl Builtin for Ls {
 
         // Separate file and directory arguments (like real ls)
         let mut file_args: Vec<(&str, std::path::PathBuf, crate::fs::Metadata)> = Vec::new();
-        let mut dir_args: Vec<(usize, &str, std::path::PathBuf)> = Vec::new();
+        let mut dir_args: Vec<(&str, std::path::PathBuf, crate::fs::Metadata)> = Vec::new();
 
-        for (i, path_str) in paths.iter().enumerate() {
+        for path_str in &paths {
             let path = resolve_path(ctx.cwd, path_str);
 
             // lstat: a dangling link still lists as itself.
@@ -243,14 +289,13 @@ impl Builtin for Ls {
             if !metadata.file_type.is_dir() || opts.directory {
                 file_args.push((path_str, path, metadata));
             } else {
-                dir_args.push((i, path_str, path));
+                dir_args.push((path_str, path, metadata));
             }
         }
 
-        // Sort file arguments by time if -t, preserving original paths
-        if opts.sort_by_time {
-            file_args.sort_by_key(|entry| std::cmp::Reverse(entry.2.modified));
-        }
+        // Operands are listed in sort order too, not as given
+        file_args.sort_by(|a, b| opts.compare((a.0, &a.2), (b.0, &b.2)));
+        dir_args.sort_by(|a, b| opts.compare((a.0, &a.2), (b.0, &b.2)));
 
         // Output file arguments first (preserving path as given by user)
         if opts.long {
@@ -296,7 +341,7 @@ impl Builtin for Ls {
 
         // Then output directory listings
         let mut listings = WalkCache::new(opts.recursive).skip_hidden(!opts.all);
-        for (i, (_, path_str, path)) in dir_args.iter().enumerate() {
+        for (i, (path_str, path, _)) in dir_args.iter().enumerate() {
             if let Err(e) = list_directory(
                 &ctx,
                 &mut listings,
@@ -359,13 +404,7 @@ async fn list_directory(
 
     // Sort entries
     let mut sorted_entries = entries;
-    if opts.sort_by_time {
-        // Sort by modification time, newest first
-        sorted_entries.sort_by_key(|entry| std::cmp::Reverse(entry.metadata.modified));
-    } else {
-        // Sort alphabetically
-        sorted_entries.sort_by(|a, b| a.name.cmp(&b.name));
-    }
+    sorted_entries.sort_by(|a, b| opts.compare((&a.name, &a.metadata), (&b.name, &b.metadata)));
 
     // Filter hidden files unless -a
     let filtered: Vec<_> = sorted_entries
