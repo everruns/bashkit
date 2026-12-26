@@ -16,7 +16,7 @@ test("size: only an explicit compiler feature selects the compiler budget profil
   withPackage(pkg => {
     const ordinary = artifactBudget(pkg);
     assert.equal(ordinary.profile, "default");
-    assert.equal(ordinary.limits.gzip, 3185000);
+    assert.equal(ordinary.limits.gzip, 3260000);
     for (const features of [[], ["terminal"], ["bashkit/experimental_execution_plan_extra"]]) {
       writeFileSync(join(pkg, "build-info.json"), JSON.stringify({ features }));
       assert.deepEqual(artifactBudget(pkg), ordinary);
@@ -26,7 +26,7 @@ test("size: only an explicit compiler feature selects the compiler budget profil
       const compiled = artifactBudget(pkg);
       assert.equal(compiled.profile, "execution-plan");
       assert.deepEqual(compiled.limits, { raw: 8300000, gzip: 3300000, brotli: 2350000 });
-      const report = { total: { raw: 7900000, gzip: 3200000, brotli: 2280000 } };
+      const report = { total: { raw: 7900000, gzip: 3280000, brotli: 2335000 } };
       assert.throws(() => checkArtifactBudget(report, ordinary), /gzip/);
       // Main added output metering after this experiment. The default
       // package retains its limits; only the optional compiler gets extra room.
@@ -71,7 +71,7 @@ test("size: the artifact CLI enforces the selected build profile", () => {
       writeFileSync(join(pkg, "bashkit_wasm_bg.wasm"), oversized);
       const rejected = spawnSync(process.execPath, command, { encoding: "utf8" });
       assert.notEqual(rejected.status, 0);
-      const cap = features.length ? 8300000 : 8050000;
+      const cap = features.length ? 8300000 : 8250000;
       assert.match(rejected.stderr, new RegExp(`raw: .* exceeds ${cap} byte budget`));
     }
   });

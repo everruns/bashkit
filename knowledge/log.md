@@ -2,6 +2,7 @@
 
 ## 2026-12-26
 
+* **Default wasm size cap**: three small merges (#3225, #3222, #3223) passed one by one and together went 1.2 KB over the raw cap. Caps are now 8.25 MB raw, 3.260 MB gzip and 2.320 MB Brotli, about 2.4% room. See [Browser Package](runtimes/browser-package.md).
 * **Threat**: TM-ESC-032 hardened. `analyze()` read brace and glob expansion in arguments as literal text, so `timeout {5,cmd}`, `trap {cmd,EXIT}` and `find . -exe? cmd ';'` ran `cmd` while transparent; so did `compgen -W '$(cmd)'` and `fc -s`. Arguments are now brace-expanded with the interpreter's own expander and globs count as computed. `analysis_differential_tests` generates scripts, runs them and compares, to catch the next gap in CI. See [Script Analysis](integrations/script-analysis.md).
 
 ## 2026-12-25
