@@ -158,17 +158,110 @@ ls: option(s) not yet implemented in bashkit: group-directories-first
 exit=2
 ### end
 
-### ls_composite_unsupported_then_supported
-### bash_diff: -lr (long + reverse) — uu_ls treats -r as --reverse, which
-### bash_diff: bashkit doesn't render yet. The unsupported-flag check
-### bash_diff: fires before the listing runs.
+### ls_reverse
 mkdir -p /tmp/lscomp
-echo x > /tmp/lscomp/a.txt
-ls -lr /tmp/lscomp 2>&1
-echo "exit=$?"
+touch /tmp/lscomp/a.txt /tmp/lscomp/b.txt /tmp/lscomp/c.txt
+ls -r /tmp/lscomp
+ls -lr /tmp/lscomp | grep -v "^total" | awk '{print $NF}'
 ### expect
-ls: option(s) not yet implemented in bashkit: reverse
-exit=2
+c.txt
+b.txt
+a.txt
+c.txt
+b.txt
+a.txt
+### end
+
+### ls_sort_by_size
+mkdir -p /tmp/lssize
+printf 1 > /tmp/lssize/small
+printf 1234567890 > /tmp/lssize/big
+printf 12345 > /tmp/lssize/mid2
+printf 12345 > /tmp/lssize/mid1
+ls -S /tmp/lssize
+echo --
+ls -Sr /tmp/lssize
+### expect
+big
+mid1
+mid2
+small
+--
+small
+mid2
+mid1
+big
+### end
+
+### ls_sort_by_time_reversed
+mkdir -p /tmp/lsltr
+touch -d '2026-01-02' /tmp/lsltr/middle
+touch -d '2026-01-01' /tmp/lsltr/oldest
+touch -d '2026-01-03' /tmp/lsltr/newest /tmp/lsltr/also-newest
+ls -tr /tmp/lsltr
+echo --
+ls -t /tmp/lsltr
+echo --
+ls -ltr /tmp/lsltr | tail -n 1 | awk '{print $NF}'
+### expect
+oldest
+middle
+newest
+also-newest
+--
+also-newest
+newest
+middle
+oldest
+--
+also-newest
+### end
+
+### ls_sort_by_extension
+mkdir -p /tmp/lsext
+touch /tmp/lsext/b.txt /tmp/lsext/a.txt /tmp/lsext/z.c /tmp/lsext/Makefile /tmp/lsext/x.tar.gz /tmp/lsext/dot.
+ls -X /tmp/lsext
+### expect
+Makefile
+dot.
+z.c
+x.tar.gz
+a.txt
+b.txt
+### end
+
+### ls_last_sort_option_wins
+mkdir -p /tmp/lslast
+printf 123 > /tmp/lslast/a.z
+printf 1 > /tmp/lslast/b.y
+ls -SX /tmp/lslast
+ls -XS /tmp/lslast
+### expect
+b.y
+a.z
+a.z
+b.y
+### end
+
+### ls_operands_are_sorted
+mkdir -p /tmp/lsops/d1 /tmp/lsops/d2
+cd /tmp/lsops
+printf 1 > x
+printf 123 > y
+ls y x
+ls -S x y
+ls -r d1 d2 x y
+### expect
+x
+y
+y
+x
+y
+x
+
+d2:
+
+d1:
 ### end
 
 ### ls_unknown_flag_rejected
