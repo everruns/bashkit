@@ -689,10 +689,13 @@ import {
 - `clearCancel()`
 - `reset()`
 - `addBuiltin(name, callback)` / `removeBuiltin(name)`, register/unregister persistent JS builtins
+- `addCommand(name, callback)`, register a streaming command that reads and writes chunks
+- `setEnv(key, value)`
 - `snapshot(options?)` / `snapshotKeyed(key, options?)`
 - `restoreSnapshot(data, options?)` / `restoreSnapshotKeyed(data, key)`
 - `Bash.fromSnapshot(data, options?)` / `Bash.fromSnapshotKeyed(data, key)`
-- Direct VFS helpers: `readFile`, `writeFile`, `appendFile`, `mkdir`, `remove`, `exists`, `stat`, `readDir`, `ls`, `glob`, `mount`, `unmount`, `fs`
+- `commit(options?)` / `checkout(...)` / `capabilities()`, snapshot history (see [Snapshotting](https://github.com/everruns/bashkit/blob/main/docs/snapshotting.md))
+- Direct VFS helpers: `readFile`, `writeFile`, `appendFile`, `mkdir`, `remove`, `exists`, `stat`, `lstat`, `chmod`, `symlink`, `readLink`, `readDir`, `ls`, `glob`, `mount`, `unmount`, `fs`
 - `shellState()`, lightweight inspection snapshot (variables, env, cwd, arrays, aliases, traps)
 - `analyze(script)`, static, pre-execution introspection (see [Script Analysis](#script-analysis))
 
@@ -727,7 +730,8 @@ import {
 - `cwd?: string`, initial working directory (avoids a leading `cd`)
 - `env?: Record<string, string>`, initial environment variables (avoids an `export` prelude)
 - `maxCommands?: number`
-- `maxLoopIterations?: number`
+- `maxLoopIterations?: number`, per loop
+- `maxTotalLoopIterations?: number`, over all loops of a call
 - `maxExecCalls?: number`, session-wide cap on `execute*()` calls per instance (default 1,000; snapshots carry the count, `reset()` clears it)
 - `maxSessionCommands?: number`, session-wide cap on commands across calls (default 100,000)
 - `maxMemory?: number`
@@ -735,7 +739,10 @@ import {
 - `timeoutMs?: number`, execution timeout; also the limit of each embedded Python, TypeScript and SQLite run (default 30 s)
 - `files?: Record<string, string | (() => string) | (() => Promise<string>)>`
 - `mounts?: Array<{ path: string; root: string; writable?: boolean }>`
+- `allowedMountPaths?: string[]`, host path prefixes that mounts may use
 - `python?: boolean`
+- `pythonImports?: boolean`, let embedded Python import local `.py` files
+- `sqlite?: boolean`, opt into embedded SQLite
 - `externalFunctions?: string[]`, Python host function names
 - `externalHandler?: ExternalHandler`, sync/async Python dispatcher `(name, args, kwargs, { signal })`
 - `typescript?: boolean`, opt into embedded TypeScript (`ts`/`node`/`deno`/`bun`)
@@ -743,6 +750,9 @@ import {
 - `typescriptExternalHandler?: TypeScriptExternalHandler`, dispatcher `(name, args, { signal })`
 
 - `customBuiltins?: Record<string, (ctx: BuiltinContext) => string | Promise<string>>`, JS callbacks registered as bash builtins (see [Custom Builtins](#custom-builtins))
+- `commands?: Record<string, CommandCallback>`, streaming commands, as with `addCommand`
+- `mcp?: McpMountConfig[]`, MCP servers mounted as files (see [MCP Servers as Files](#mcp-servers-as-files))
+- `profile?: ExecutionProfileName`, preset of the limits above
 - `network?: NetworkOptions`, outbound HTTP configuration (see [Network](#network))
 
 Host calls require asynchronous `execute()`. See the [host function guide](../../docs/start-node.md#python-and-typescript-host-functions) for JSON values, caller context, cancellation and reentry rules.
@@ -788,12 +798,16 @@ Returned by `analyze(script)`.
 
 ## Platform Support
 
-| OS      | Architecture            |
-| ------- | ----------------------- |
-| macOS   | `x86_64`, `aarch64`     |
-| Linux   | `x86_64`, `aarch64`     |
-| Windows | `x86_64`                |
-| WASM    | `wasm32-wasip1-threads` |
+| OS      | Architecture        |
+| ------- | ------------------- |
+| macOS   | `x86_64`, `aarch64` |
+| Linux   | `x86_64`, `aarch64` |
+| Windows | `x86_64`            |
+
+This package is a native addon, so it does not load in browsers or edge
+runtimes. Use
+[`@everruns/bashkit-wasm`](https://www.npmjs.com/package/@everruns/bashkit-wasm)
+there.
 
 ## How It Works
 

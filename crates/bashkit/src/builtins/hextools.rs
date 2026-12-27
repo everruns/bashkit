@@ -66,6 +66,8 @@ struct OdOptions {
     width: Option<usize>,
     big_endian: bool,
     show_duplicates: bool,
+    /// `-S N`: print NUL-terminated strings of at least N characters instead.
+    strings: Option<usize>,
 }
 
 #[derive(Clone, Copy)]
@@ -213,6 +215,21 @@ fn parse_od_num(s: &str, what: &str) -> std::result::Result<usize, String> {
     value.checked_mul(mult).ok_or_else(err)
 }
 
+/// What GNU assumes after a `-w`, `--width` or `--strings` that ends its
+/// word. The value of these is optional and never the next word, but the uutils
+/// parser takes that one, so `od -w FILE` failed on the file name.
+fn od_implied_value(arg: &str) -> Option<&'static str> {
+    match arg {
+        "--width" => return Some("=32"),
+        "--strings" => return Some("=3"),
+        _ => {}
+    }
+    let flags = arg.strip_prefix('-')?.strip_suffix('w')?;
+    // A letter that takes a value makes the rest of the word that value.
+    let plain = |c: char| c.is_ascii_alphabetic() && !"AjNStw".contains(c);
+    flags.chars().all(plain).then_some("32")
+}
+
 /// Translate clap-parsed `od` matches into the local rendering struct.
 fn od_options_from_matches(
     matches: &clap::ArgMatches,
@@ -225,7 +242,11 @@ fn od_options_from_matches(
         width: None,
         big_endian: false,
         show_duplicates: matches.get_flag("output-duplicates"),
+        strings: None,
     };
+    if matches.get_flag("traditional") {
+        return Err("od: option '--traditional' is not supported in bashkit".to_string());
+    }
 
     if let Some(radix) = string_value(matches, "address-radix") {
         opts.addr_radix = match radix.as_str() {
@@ -274,6 +295,12 @@ fn od_options_from_matches(
     ordered.sort_by_key(|(idx, _)| *idx);
     for (_, ty) in &ordered {
         opts.specs.extend(parse_od_type(ty)?);
+    }
+    if let Some(s) = string_value(matches, "strings") {
+        if !opts.specs.is_empty() {
+            return Err("od: no type may be specified when dumping strings".to_string());
+        }
+        opts.strings = Some(parse_od_num(&s, "-S")?);
     }
     if opts.specs.is_empty() {
         opts.specs.push(OdSpec {
@@ -376,6 +403,50 @@ fn od_spaces(output: &mut BudgetedString, mut count: usize) -> Result<()> {
         count -= n;
     }
     Ok(())
+}
+
+/// `od -S N`: every run of at least N printable characters that a NUL (or the
+/// end given by `-N`) closes, after its offset. As in GNU, a run that ends at
+/// the end of the input itself is not printed.
+fn od_strings(
+    data: &[u8],
+    min: usize,
+    opts: &OdOptions,
+    budget: Option<&ExecutionBudget>,
+) -> Result<String> {
+    let all = data.get(opts.skip..).unwrap_or(&[]);
+    let limit = opts.count.filter(|n| *n <= all.len());
+    let data = &all[..limit.unwrap_or(all.len())];
+    if let Some(budget) = budget {
+        budget.consume_work(data.len() as u64)?;
+    }
+    // THREAT[TM-DOS-103]: lease capacity before fallible allocation.
+    let mut output = BudgetedString::new(budget)?;
+    let mut start = 0;
+    while start < data.len() {
+        let run = data[start..]
+            .iter()
+            .take_while(|b| (0x20..0x7f).contains(*b))
+            .count();
+        let end = start + run;
+        let closed = match data.get(end) {
+            Some(b) => *b == 0,
+            None => limit.is_some(),
+        };
+        if closed && run >= min {
+            let addr = format_od_addr(opts.skip + start, opts.addr_radix);
+            if !addr.is_empty() {
+                output.try_push_str(&addr)?;
+                output.try_push(' ')?;
+            }
+            for &b in &data[start..end] {
+                output.try_push(b as char)?;
+            }
+            output.try_push('\n')?;
+        }
+        start = end + 1;
+    }
+    Ok(output.into_inner())
 }
 
 fn od_dump(data: &[u8], opts: &OdOptions, budget: Option<&ExecutionBudget>) -> Result<String> {
@@ -499,8 +570,15 @@ impl Od {
     async fn run(&self, ctx: Context<'_>, errors: &mut super::OperandErrors) -> Result<ExecResult> {
         use std::ffi::OsString;
 
+        let mut operands_only = false;
         let argv: Vec<OsString> = std::iter::once(OsString::from("od"))
-            .chain(ctx.args.iter().map(OsString::from))
+            .chain(ctx.args.iter().map(|arg| {
+                operands_only |= arg == "--";
+                match od_implied_value(arg) {
+                    Some(value) if !operands_only => OsString::from(format!("{arg}{value}")),
+                    _ => OsString::from(arg),
+                }
+            }))
             .collect();
 
         let matches = match od_cmd().try_get_matches_from(argv) {
@@ -535,7 +613,10 @@ impl Od {
                     .map_err(|_| crate::Error::Cancelled)
             })
             .transpose()?;
-        let output = od_dump(&data, &opts, budget.as_ref())?;
+        let output = match opts.strings {
+            Some(min) => od_strings(&data, min, &opts, budget.as_ref())?,
+            None => od_dump(&data, &opts, budget.as_ref())?,
+        };
 
         Ok(ExecResult::ok(output))
     }

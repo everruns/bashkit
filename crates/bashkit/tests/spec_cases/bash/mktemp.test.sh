@@ -46,3 +46,16 @@ mktemp --no-such-flag 2>/dev/null; echo "exit=$?"
 ### expect
 exit=1
 ### end
+
+### mktemp_bare_tmpdir_with_template
+# --tmpdir without a value still puts TEMPLATE in $TMPDIR or /tmp
+unset TMPDIR; mkdir -p /tmp/y
+case $(mktemp -u --tmpdir fooXXXX) in /tmp/foo????) echo ok;; *) echo bad;; esac
+case $(TMPDIR=/tmp/y mktemp -u --tmpdir fooXXXX) in /tmp/y/foo????) echo ok;; *) echo bad;; esac
+mktemp -u --tmpdir /a/fooXXXX 2>&1; echo "rc=$?"
+### expect
+ok
+ok
+mktemp: invalid template, '/a/fooXXXX'; with --tmpdir, it may not be absolute
+rc=1
+### end

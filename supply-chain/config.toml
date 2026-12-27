@@ -1124,16 +1124,32 @@ criteria = "safe-to-deploy"
 version = "0.2.35"
 criteria = "safe-to-deploy"
 
+[[exemptions.jiff]]
+version = "0.2.46"
+criteria = "safe-to-deploy"
+
 [[exemptions.jiff-core]]
 version = "0.1.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.jiff-core]]
+version = "0.1.8"
 criteria = "safe-to-deploy"
 
 [[exemptions.jiff-static]]
 version = "0.2.35"
 criteria = "safe-to-deploy"
 
+[[exemptions.jiff-static]]
+version = "0.2.46"
+criteria = "safe-to-deploy"
+
 [[exemptions.jiff-tzdb]]
 version = "0.1.8"
+criteria = "safe-to-deploy"
+
+[[exemptions.jiff-tzdb]]
+version = "0.1.10"
 criteria = "safe-to-deploy"
 
 [[exemptions.jiff-tzdb]]
@@ -1965,6 +1981,10 @@ criteria = "safe-to-deploy"
 version = "0.66.2"
 criteria = "safe-to-deploy"
 
+[[exemptions.russh]]
+version = "0.67.1"
+criteria = "safe-to-deploy"
+
 [[exemptions.russh-cryptovec]]
 version = "0.62.0"
 criteria = "safe-to-deploy"
@@ -2723,6 +2743,10 @@ criteria = "safe-to-deploy"
 
 [[exemptions.windows-link]]
 version = "0.2.1"
+criteria = "safe-to-deploy"
+
+[[exemptions.windows-link]]
+version = "0.101.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.windows-numerics]]

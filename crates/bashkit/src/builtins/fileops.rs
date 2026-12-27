@@ -1517,9 +1517,12 @@ impl Builtin for Mktemp {
 
         let fail = |msg: String| ExecResult::err(if quiet { String::new() } else { msg }, 1);
 
+        // A bare `--tmpdir` has no value to get, but still asks for the
+        // directory: without this the file landed in the current one.
+        let tmpdir_given =
+            matches.value_source("tmpdir") == Some(clap::parser::ValueSource::CommandLine);
         // GNU: no TEMPLATE implies --tmpdir; -t prefers $TMPDIR over -p.
-        let use_dest_dir =
-            template_arg.is_none() || p_value.is_some() || tmpdir_value.is_some() || use_t;
+        let use_dest_dir = template_arg.is_none() || p_value.is_some() || tmpdir_given || use_t;
         let template = template_arg.unwrap_or_else(|| "tmp.XXXXXXXXXX".to_string());
         if suffix_arg.as_deref().is_some_and(|s| s.contains('/')) {
             return Ok(fail(format!(

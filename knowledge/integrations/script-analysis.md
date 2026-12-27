@@ -128,7 +128,7 @@ Words are expanded before they are inspected, because expansion decides where
 the wrapped command starts:
 
 - **Braces** go through the interpreter's own expander
-  (`brace_expand_word_capped`), so `timeout {5,rm} f` reports `rm` and
+  (`brace_expand_word_within`), so `timeout {5,rm} f` reports `rm` and
   `rm {-rf,/d}` reports the arguments `-rf` and `/d`. One analysis expands at
   most 4096 words and 1 MiB; a word past that counts as computed.
 - **Globs** become file names, which the script can create

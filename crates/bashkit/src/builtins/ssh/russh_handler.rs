@@ -155,10 +155,8 @@ impl RusshHandler {
         // russh's own inactivity timer stays off: it closes the connection
         // without saying why, which is indistinguishable from a finished
         // command. `collect` applies the idle timeout instead.
-        let config = russh::client::Config {
-            inactivity_timeout: None,
-            ..<_>::default()
-        };
+        let mut config = russh::client::Config::default();
+        config.inactivity_timeout = None;
 
         let handler = ClientHandler {
             host: target.host.clone(),

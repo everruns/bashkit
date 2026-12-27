@@ -177,7 +177,10 @@ fn parse_input_range(raw: &str) -> std::result::Result<RangeInclusive<u64>, Stri
     let Some((from, to)) = raw.split_once('-') else {
         return Err(invalid());
     };
-    let parse = |bound: &str| match bound.parse::<u64>() {
+    // GNU reads each bound with strtoumax, which skips blanks before a number,
+    // so `-i "$(wc -l < f)-9"` works where `wc` pads its count.
+    let blanks = [' ', '\t', '\n', '\r', '\x0b', '\x0c'];
+    let parse = |bound: &str| match bound.trim_start_matches(blanks).parse::<u64>() {
         Ok(n) => Ok(n),
         Err(e) if *e.kind() == std::num::IntErrorKind::PosOverflow => Err(format!(
             "shuf: invalid input range: '{raw}': Value too large to be stored in data type\n"

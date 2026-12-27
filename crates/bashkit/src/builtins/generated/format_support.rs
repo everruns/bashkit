@@ -74,21 +74,10 @@ pub fn strip_errno(err: &std::io::Error) -> String {
 
 /// Stand-in for `uucore::quoting_style::QuotingStyle`, carrying only the
 /// styles the vendored `format` module actually names.
-///
-/// Upstream renamed the `C_NO_QUOTES` associated constant to an `Escape`
-/// variant; both map to uucore's `CQuoter` with `CQuotesEnforce::None` and
-/// both are what `--quoting-style=escape` selects, so the rename carries no
-/// behaviour change. Both spellings live here during the window where the
-/// pinned `generated/format/` still says `C_NO_QUOTES` while the drift run
-/// regenerates it against an upstream HEAD that says `Escape` — a shim that
-/// only knew one of them would fail the drift build. Drop `C_NO_QUOTES` once
-/// the pin has moved past the rename.
 #[allow(non_camel_case_types)]
 #[derive(Clone, Copy, Debug)]
 pub enum QuotingStyle {
-    /// Upstream's pre-rename `QuotingStyle::C_NO_QUOTES`.
-    C_NO_QUOTES,
-    /// Upstream's post-rename `QuotingStyle::Escape`. Same escaping.
+    /// uucore's `CQuoter` without quotes, `--quoting-style=escape`.
     Escape,
     SHELL_ESCAPE,
 }
@@ -133,7 +122,7 @@ pub fn locale_aware_escape_name(input: &OsStr, style: QuotingStyle) -> OsString 
         // No C escaping: the escaped value is only ever a matching key and
         // the text bashkit discards, never user-visible output (printf
         // reports the raw argument, as bash does).
-        QuotingStyle::C_NO_QUOTES | QuotingStyle::Escape => input.to_os_string(),
+        QuotingStyle::Escape => input.to_os_string(),
         QuotingStyle::SHELL_ESCAPE => shell_quote(&input.to_string_lossy()).into(),
     }
 }
@@ -289,22 +278,6 @@ mod tests {
         }
     }
 
-    /// Upstream renamed `C_NO_QUOTES` to the `Escape` variant; both select
-    /// uucore's `CQuoter` with `CQuotesEnforce::None`, and both are what
-    /// `--quoting-style=escape` resolves to. Pin the equivalence so the two
-    /// spellings cannot drift apart while both are live.
-    #[test]
-    fn escape_and_c_no_quotes_escape_identically() {
-        for input in ["", "abc", "a\tb", "a b", "quote'd", "\u{1b}[0m"] {
-            let os = OsStr::new(input);
-            assert_eq!(
-                locale_aware_escape_name(os, QuotingStyle::C_NO_QUOTES),
-                locale_aware_escape_name(os, QuotingStyle::Escape),
-                "styles disagree on {input:?}" // debug-ok: assert-failure message
-            );
-        }
-    }
-
     /// `locale_aware_shell_escape` is upstream's shorthand, not a second
     /// implementation: it must agree with the style it delegates to.
     #[test]
@@ -349,7 +322,6 @@ mod tests {
         );
         for name in named {
             let style = match name {
-                "C_NO_QUOTES" => QuotingStyle::C_NO_QUOTES,
                 "Escape" => QuotingStyle::Escape,
                 "SHELL_ESCAPE" => QuotingStyle::SHELL_ESCAPE,
                 other => panic!("generated code names unknown QuotingStyle::{other}"),

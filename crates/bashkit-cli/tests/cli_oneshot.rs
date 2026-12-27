@@ -1299,8 +1299,11 @@ fn jq_recursive_filters_stop_without_host_abort_or_hang() {
         }
         let out = child.wait_with_output().expect("collect bashkit output");
         assert_ne!(code(&out), 0, "filter: {filter}");
+        // A stalled runner reports the outer limit of the same deadline (#3227).
         assert!(
-            stderr(&out).contains("jq: "),
+            ["jq: ", "execution timeout (1s)"]
+                .iter()
+                .any(|message| stderr(&out).contains(message)),
             "filter: {filter}; stderr: {}",
             stderr(&out)
         );

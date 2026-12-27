@@ -258,6 +258,13 @@ The remaining work is performance, all in safe code with fixed bounds: `CharClas
 Source safety review of the delta, not a full crate review.
 '''
 
+[[audits.fancy-regex]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "0.21.0 -> 0.22.0"
+importable = false
+notes = 'Reviewed delta 0.21.0->0.22.0: Oniguruma-mode octal escapes (\0, \101, [\044-\047]; \12 stays a backreference while that many groups are open); optimizer merges adjacent identical backrefs/subroutine calls (\1\1\1 -> \1{3}, \g<1>\g<1>? -> \g<1>{1,2}) and builds seek-pattern approximations as normalized Expr trees with node-count-bounded inlining. Fixes a semantics bug: a repeated capture group around an optional, (b?)+ / (x?){1,}, is no longer folded to (b*), so (b?)+ on bb reports b for group 1; a repeated group whose content is itself repeated is not folded when a conditional observes it. No unsafe added, no dependency, no build script, no ambient capability.'
+
 [[audits.fastrand]]
 who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"
@@ -315,6 +322,12 @@ who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"
 delta = "1.11.0 -> 1.11.1"
 notes = "Reviewed multiple Connection close header handling, tokenized TE trailers, HTTP1 flush before yield, HTTP2 minimal capacity reservation after body chunk. Header terminator fast path matches parser acceptance; borrow changes preserve pointer/length invariants. No new destination."
+
+[[audits.hyper-rustls]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "0.27.9 -> 0.27.11"
+notes = "Read the delta: constructors that rely on the process-wide crypto provider are marked deprecated; the rest is lints, lifetimes and tests. No unsafe code or behavior change."
 
 [[audits.icu_collator]]
 who = "Mykhailo Chalyi <mike@chaliy.name>"
@@ -443,6 +456,13 @@ criteria = "safe-to-deploy"
 delta = "1.2.2 -> 1.2.3"
 notes = "Reviewed shared registration state, Unix listener readiness rearming and BSD selector wakeups. kevent points to live event or null with zero output count; WASI fcntl uses owned socket. No new destinations or unchecked lengths."
 
+[[audits.mio]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "1.2.3 -> 1.2.6"
+importable = false
+notes = "Reviewed delta 1.2.3->1.2.6. Windows NamedPipe is rewritten (17 unsafe lines added, 24 removed): each overlapped operation is a boxed, repr(C) Op handed to the kernel only after the call was accepted and reclaimed once in its completion callback; cancelled operations are recognized by address and dropped there; set_len uses the byte count the kernel reports, bounded by the reserved buffer. Unix: the length of a Unix socket address is clamped to sun_path, and abstract names starting with a null byte are no longer cut by one byte. The rest is cfg gating for Emscripten, QNX and Haiku. No dependency, build-script or new ambient capability."
+
 [[audits.napi]]
 who = "Mykhailo Chalyi <mykhailo.chalyi-contractor@procore.com>"
 criteria = "safe-to-deploy"
@@ -535,6 +555,13 @@ criteria = "safe-to-deploy"
 delta = "3.16.3 -> 3.17.0"
 notes = "Reviewed delta 3.16.3->3.17.0: release-mode refactor for per-env teardown and cancellation at env teardown; AbortSignal ref leak (#3764/#3773), JsDeferred reject (#3768) and serde_json integer-range (#3747) fixes; PathLike inputs, #[napi(copy)], #[napi(disposable)]. +195 unsafe in the owned/thread-checked JS-handle paths; no new process, filesystem or network surface."
 
+[[audits.napi]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "3.17.0 -> 3.18.0"
+importable = false
+notes = "Reviewed delta 3.17.0->3.18.0: AbortSignal listens with addEventListener instead of assigning onabort, checks that the signal really aborted, and holds no reference into its stack while JavaScript runs; native-borrow scopes for async arguments. A hosted Tokio event loop for Emscripten adds most of the new unsafe and is compiled only for that target behind cfg(napi_unstable_emscripten_tokio). No new process, filesystem or network surface."
+
 [[audits.napi-build]]
 who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"
@@ -559,6 +586,12 @@ criteria = "safe-to-deploy"
 delta = "2.6.0 -> 2.7.0"
 importable = false
 notes = "Reviewed the complete published delta: src/lib.rs and src/wasi.rs only, no build script (this crate is the build-script helper). src/lib.rs adds a public SetupOptions struct (new(), wasi_stack_size(u32)) and setup_with(SetupOptions), which validates the requested size before target dispatch: zero and non-16-multiples panic with a message naming SetupOptions::wasi_stack_size. src/wasi.rs adds DEFAULT_WASI_STACK_SIZE = 64_000_000 and WASI_STACK_ALIGNMENT = 16, resolves the stack size as NAPI_WASI_STACK_SIZE env > SetupOptions::wasi_stack_size > default (empty env treated as unset), validates the env value is a u32 multiple of 16, and emits cargo:rustc-link-arg=-zstack-size=<n>; the new tests cover the default, empty-env fallback, precedence, accepted boundaries and the rejection cases. Unsafe stays at 0 occurrences, the crate only prints cargo directives, and its filesystem and Command::new counts are unchanged."
+
+[[audits.napi-build]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "2.7.0 -> 2.8.0"
+notes = "Reviewed delta 2.7.0->2.8.0: wasm32-unknown-emscripten target support (#3781) and an emnapi 2.0.0-rc.1 dependency update (#3799). Build-script only; it already sets linker and include paths, and this adds no new ambient capability."
 
 [[audits.napi-derive]]
 who = "Mykhailo Chalyi <mykhailo.chalyi-contractor@procore.com>"
@@ -619,6 +652,12 @@ who = "Bashkit maintenance review"
 criteria = "safe-to-deploy"
 delta = "3.7.2 -> 3.8.0"
 notes = "Reviewed delta 3.7.2->3.8.0: codegen for #[napi(copy)] and #[napi(disposable)]; stops fabricating &'static method receivers via Box::leak (#3760)."
+
+[[audits.napi-derive]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "3.8.0 -> 3.9.0"
+notes = "Reviewed delta 3.8.0->3.9.0: matching codegen for napi 3.18.0 (abort listener and deferral fixes); proc-macro only, emits no runtime authority of its own."
 
 [[audits.napi-derive-backend]]
 who = "Mykhailo Chalyi <mykhailo.chalyi-contractor@procore.com>"
@@ -887,6 +926,18 @@ criteria = "safe-to-deploy"
 delta = "0.23.48 -> 0.23.49"
 notes = "Reviewed delta 0.23.48->0.23.49: TLS 1.3 client key-share selection now sends the preferred post-quantum group plus the preferred classical group, with the new ClientConfig::kx_selector/KeyShareSelector API; no unsafe change."
 
+[[audits.rustls-native-certs]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "0.8.4 -> 0.8.5"
+notes = "Read the delta: files that several names in a certificate directory point to are loaded once, compared by device and inode. Same directories and environment variables as before, no new unsafe code."
+
+[[audits.rustls-pki-types]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "1.15.1 -> 1.16.0"
+notes = "Read the delta: a trailing dot is dropped when a DnsName is made, and a name whose last label is a hexadecimal number is refused, so it cannot pass for an IPv4 address. Adds one from_utf8_unchecked, on a str with an ASCII byte trimmed from its end, which keeps it valid UTF-8. No new dependency or capability."
+
 [[audits.rustls-webpki]]
 who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"
@@ -904,6 +955,12 @@ who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"
 delta = "0.103.15 -> 0.103.16"
 notes = "Reviewed complete runtime delta (the RUSTSEC-2026-0382 fix): path building now rejects any leaf, intermediate or trust anchor whose SPKI matches a static distrust list of eight emSign G3 SPKIs, surfaced as the new fail-closed Error::CertDistrusted. The distrust data is include_bytes! of DER SPKI blobs under src/data/distrusted. No unsafe code, no new dependencies, MSRV unchanged, and no change to signature verification or input bounds."
+
+[[audits.rustls-webpki]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "0.103.16 -> 0.103.17"
+notes = "Read the delta: adds a parser for the embedded SCT list and accessors for it, all bounds-checked reads over untrusted::Reader. Path building, signature checks and name constraints are unchanged. No unsafe code, build script or new capability."
 
 [[audits.serde_json]]
 who = "Mykhailo Chalyi <mike@chaliy.name>"
@@ -972,11 +1029,23 @@ criteria = "safe-to-deploy"
 delta = "2.0.20 -> 2.0.21"
 notes = "Source change is the docs html_root_url bump; the MSRV moves to 1.77. No runtime behaviour, unsafe, or ambient access changes."
 
+[[audits.thiserror]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "2.0.21 -> 2.0.24"
+notes = "Reviewed delta 2.0.21->2.0.24: format-argument parsing fixes -- stop inferring a bound from an invalid format arg (#466), support field shorthand after a colon (#467), accept whitespace in a format spec (#468). proc-macro parsing only; no unsafe, no dependency, no build script."
+
 [[audits.thiserror-impl]]
 who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"
 delta = "2.0.20 -> 2.0.21"
 notes = "Tracks turbofish depth when scanning display attribute tokens so a `>` inside a turbofish is not mistaken for the end of a generic argument list. Proc-macro parsing only, no new unsafe or ambient access."
+
+[[audits.thiserror-impl]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "2.0.21 -> 2.0.24"
+notes = "Reviewed delta 2.0.21->2.0.24: the codegen half of the thiserror 2.0.24 format-argument parsing fixes (#466/#467/#468); proc-macro only."
 
 [[audits.tinyvec]]
 who = "Mykhailo Chalyi <mike@chaliy.name>"
@@ -1007,11 +1076,24 @@ criteria = "safe-to-deploy"
 delta = "1.54.1 -> 1.54.2"
 notes = "Reviewed delta 1.54.1->1.54.2: runtime aborts when dropping a caught panic payload panics (#8869); panicking join wakers and LocalSet wake_by_val are handled in the task harness (#8867). Two added unsafe blocks are inside the waker fix."
 
+[[audits.tokio]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "1.54.2 -> 1.55.0"
+importable = false
+notes = "Reviewed the changelog and every added unsafe block of 1.54.2->1.55.0. `full` no longer enables parking_lot (this tree does not enable it either). New unsafe outside the I/O shims: hand-written waker vtables for the runtime handle and for JoinSet entries, both strong-count pairs over Arc::as_ptr pointers; a oneshot take_task helper and SetOnce::get_mut, both behind the existing state checks; read_line builds its String after validating the appended bytes. unix::Permissions adds fchmod on a socket the caller owns. Windows bindings are generated in-tree instead of coming from windows-sys. No new dependency besides windows-link and no new ambient capability."
+
 [[audits.tokio-rustls]]
 who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"
 delta = "0.26.4 -> 0.26.5"
 notes = "Reviewed bounded loop reading multiple immediately available TLS records, preserving buffer limits and wake/pending behavior. No new unsafe or network destination."
+
+[[audits.tokio-rustls]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "0.26.5 -> 0.26.6"
+notes = "Read the delta: an I/O error met after some plaintext was read is kept for the next read, where it was dropped before. No unsafe code or new dependency."
 
 [[audits.tokio-test]]
 who = "Mykhailo Chalyi <mike@chaliy.name>"
@@ -1179,6 +1261,12 @@ criteria = "safe-to-deploy"
 delta = "1.24.1 -> 1.26.0"
 notes = "Reviewed serde adapter using existing UUID visitor and timestamp precision clamp to 12 bits. Existing random/clock source paths unchanged; no new unsafe or ambient access."
 
+[[audits.want]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "0.3.1 -> 0.3.2"
+notes = "Read the delta: adds Taker::unwant, a state change on the existing atomic. No new unsafe code or dependency."
+
 [[audits.wasm-bindgen]]
 who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"
@@ -1220,6 +1308,12 @@ who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"
 delta = "1.0.9 -> 1.0.10"
 notes = "Reviewed complete delta (the RUSTSEC-2026-0383 fix): the bundled emSign ECC Root CA - G3 trust anchor is dropped from TLS_SERVER_ROOT_CERTS and nothing else in src/lib.rs changes. Package MSRV moves 1.70 -> 1.71, still below the pinned toolchain. Data-only change: no code, no unsafe, no new dependencies."
+
+[[audits.webpki-root-certs]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "1.0.10 -> 1.0.12"
+notes = "Reviewed delta 1.0.10->1.0.12: root-store data only -- tracks CCADB removals (Buypass C2/C3, DigiCert Trusted Root G4, QuoVadis 1G3/3G3, Certigna Root CA, and eMudhra emSign C1/C3). Removes trust anchors; adds none. No code, no unsafe, no dependency."
 
 [[audits.wnaf]]
 who = "Mykhailo Chalyi <mike@chaliy.name>"
