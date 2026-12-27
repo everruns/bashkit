@@ -54,8 +54,8 @@ lives there, next to the pin, so it cannot drift away from what it explains.
   sandbox's virtual stdout, which is never a terminal.
 - **`futures-util` with `default-features = false`.** Bashkit uses `StreamExt`,
   `FutureExt`, and `select`/`pin_mut!` only.
-- **`chrono-tz` behind the `tzdata` feature** (on by default). Worth 911 KB of
-  the browser wasm binary. See
+- **The zone database (`jiff-tzdb`) behind the `tzdata` feature** (on by
+  default). See
   [Gate rather than reimplement](#gate-rather-than-reimplement).
 - **`encoding_rs` behind the `iconv_charsets` feature** (on by default, listed
   by `bashkit-cli` and `bashkit-capi`, absent from `bashkit-wasm`). Gives
@@ -189,9 +189,9 @@ edits there is no few-plain-lines fallback: a dependency table is one entry per
 line, so the comment block is the whole window, and one note cannot cover the
 entries around it.
 
-This exists for the nine crates the forks share with bashkit's own crates
-(`chrono`, `fancy-regex`, `getrandom`, `indexmap`, `num-bigint`, `num-traits`,
-`serde`, `sha1`, `sha2`). They are declared twice, once in a fork and once in
+This exists for the ten crates the forks share with bashkit's own crates
+(`chrono`, `fancy-regex`, `getrandom`, `indexmap`, `jiff`, `num-bigint`,
+`num-traits`, `serde`, `sha1`, `sha2`). They are declared twice, once in a fork and once in
 the workspace, and Dependabot deliberately does not ignore them — bashkit has
 to be able to move them and to receive their advisories. But a proposal for one
 edits the fork manifest as well, so a strict fork-equals-upstream rule made
@@ -497,20 +497,35 @@ worth keeping so the question does not get re-litigated from scratch.
 Where a dependency is large but its domain is not something to reimplement, the
 lever is a feature gate rather than an in-house rewrite.
 
-`chrono-tz` is the worked example. It backs three lines of `builtins/date.rs`
-(`TZ=` parsing) and is the largest single artifact in the tree — an 18.6 MB
-rlib of compiled IANA tables that costs **911 KB (9.7%)** of the release
-`wasm32-unknown-unknown` browser binary, 9,361,014 → 8,450,035 bytes.
+The IANA zone database is the worked example. It backs `TZ=` in
+`builtins/date.rs`. As `chrono-tz` it was the largest single artifact in the
+tree, an 18.6 MB rlib of compiled tables that cost **911 KB (9.7%)** of the
+release `wasm32-unknown-unknown` browser binary, 9,361,014 → 8,450,035 bytes.
 
 That number is the contrast with the `idna_adapter` pin above, and the reason
 the two are justified differently: ICU's tables are reachable only through code
-paths LTO can prove dead, so they cost 15 KB; chrono-tz's are reached from a
-`FromStr` over the whole zone table, so the linker must keep them. Whether a
+paths LTO can prove dead, so they cost 15 KB; chrono-tz's were reached from a
+`FromStr` over the whole zone table, so the linker had to keep them. Whether a
 large data dependency actually ships depends on how it is reached, which is why
 the rule is to measure rather than reason from source size. Timezone rules are emphatically not a
 reimplementation target, so it sits behind the **`tzdata`** feature, on by
 default and listed explicitly by `bashkit-cli` and `bashkit-capi`, and
 deliberately absent from `bashkit-wasm`.
+
+`jiff-tzdb` and `jiff` replaced `chrono-tz` (archived, RUSTSEC-2026-0555).
+`jiff-tzdb` is the database as one block of TZif bytes, 0.2 MB, and jiff parses
+a zone when a script names it. chrono-tz's tables held about 28,500 pointers,
+which the dynamic linker had to correct at every start of a
+position-independent binary, for scripts without `TZ` as well. Two rules come
+with it:
+
+- `date` hands the bytes from `jiff_tzdb::get` to `TimeZone::tzif` and never
+  asks a jiff `TimeZoneDatabase` (`TM-INF-018`; `host_zoneinfo_is_never_read`
+  covers it).
+- bashkit depends on `jiff-tzdb` 1 itself, because jiff 0.2 only takes 0.1.x,
+  which has had no release since 1.0.0. So `jiff` can stay on the version of
+  jaq-std while Dependabot moves the zone rules. The `jiff-tzdb` 0.1.x in some
+  lockfiles is jaq-std's.
 
 Turning it off narrows the closed timezone set of `TM-INF-018` to UTC alone.
 `date` then **reports that it cannot honour a named zone and exits 1**, rather

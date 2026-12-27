@@ -1,6 +1,6 @@
 //! `date` timezone behavior when the `tzdata` feature is off.
 //!
-//! Without chrono-tz there is no IANA database, so a named zone cannot be
+//! Without the feature there is no IANA database, so a named zone cannot be
 //! resolved. `date` says so and exits 1 rather than quietly formatting in UTC:
 //! a wrong timestamp that looks right is worse than a refusal.
 //!

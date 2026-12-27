@@ -74,7 +74,11 @@ fancy-regex = "0.21"
 # binding is dead weight for JS hosts and an unresolvable import for non-JS wasm
 # embedders. Re-enabled by the bashkit `wasm_js` feature for the JS packages.
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
-chrono-tz = "0.10"
+# Named time zones only (bashkit's `tzdata`). jiff-tzdb is the IANA database as
+# plain data and jiff reads it, so new zone rules are a jiff-tzdb update alone.
+# jiff stays on 0.2, the version of jaq-std and monty-types, to link it once.
+jiff = { version = "0.2", default-features = false, features = ["std"] }
+jiff-tzdb = "1"
 encoding_rs = "0.8"
 # In-process terminal screen model (terminal feature)
 vt100 = "0.18"
