@@ -21,7 +21,6 @@ use super::{Builtin, Context};
 use crate::error::Result;
 use crate::fs::vfs_join;
 use crate::interpreter::ExecResult;
-use crate::limits::ExecutionLimits;
 
 pub struct Shuf;
 
@@ -201,10 +200,7 @@ enum ShufInput {
 }
 
 fn shuf_output_limit(ctx: &Context<'_>, output_to_file: bool) -> usize {
-    let exec_limit = ctx
-        .execution_extension::<ExecutionLimits>()
-        .and_then(|limits| limits.try_with(|limits| limits.max_stdout_bytes).ok())
-        .unwrap_or_else(|| ExecutionLimits::default().max_stdout_bytes);
+    let exec_limit = ctx.render_limit();
 
     if !output_to_file {
         return exec_limit;

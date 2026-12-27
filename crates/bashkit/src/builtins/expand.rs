@@ -9,12 +9,11 @@
 use async_trait::async_trait;
 
 use super::arg_parser::{OptArg, gnu_getopt};
-use super::limits::{
-    EXPAND_MAX_OUTPUT_BYTES as MAX_OUTPUT_BYTES, EXPAND_MAX_TAB_STOP as MAX_TAB_STOP,
-};
+use super::limits::EXPAND_MAX_TAB_STOP as MAX_TAB_STOP;
 use super::{Builtin, BuiltinHelper, Context, resolve_path};
 use crate::error::Result;
 use crate::interpreter::ExecResult;
+use crate::limits::BudgetedString;
 
 /// Parsed tab stops (GNU `tab_list` + `extend_size` + `increment_size`).
 #[derive(Default, Debug)]
@@ -191,6 +190,9 @@ impl Builtin for Expand {
     }
 }
 
+/// Expanded text is handed to the budgeted output in pieces of this size.
+const FLUSH_BYTES: usize = 16 * 1024;
+
 impl Expand {
     async fn run(&self, ctx: Context<'_>, errors: &mut super::OperandErrors) -> Result<ExecResult> {
         if let Some(r) = Self::check_help(
@@ -242,24 +244,30 @@ impl Expand {
             Err(e) => return Ok(*e),
         };
 
-        let too_big = || Self::err(format!("output exceeds byte limit ({MAX_OUTPUT_BYTES})"), 1);
-        let mut output = String::new();
+        // THREAT[TM-DOS-058]: a tab may become `EXPAND_MAX_TAB_STOP` spaces, so
+        // output is charged to the live-memory budget before it is allocated.
+        // No fixed cap: it cut ordinary files at 1 MiB (#3229).
+        let budget = ctx
+            .execution_budget()
+            .map(|budget| budget.try_with(Clone::clone))
+            .transpose()
+            .map_err(|_| crate::Error::Cancelled)?;
+        let mut output = BudgetedString::new(budget.as_ref())?;
+        let mut pending = String::new();
         let mut col = 0usize;
         let mut idx = 0usize;
         let mut convert = true;
         for ch in input.chars() {
+            if pending.len() >= FLUSH_BYTES {
+                output.try_push_str(&pending)?;
+                pending.clear();
+            }
             if convert && ch == '\t' {
                 let next = stops.next(col, &mut idx).unwrap_or(col + 1);
                 let spaces = next - col;
-                if output.len().saturating_add(spaces) > MAX_OUTPUT_BYTES {
-                    return Ok(too_big());
-                }
-                output.extend(std::iter::repeat_n(' ', spaces));
+                pending.extend(std::iter::repeat_n(' ', spaces));
                 col = next;
                 continue;
-            }
-            if output.len() >= MAX_OUTPUT_BYTES {
-                return Ok(too_big());
             }
             match ch {
                 '\n' => {
@@ -277,10 +285,11 @@ impl Expand {
                 }
                 _ => {}
             }
-            output.push(ch);
+            pending.push(ch);
         }
+        output.try_push_str(&pending)?;
 
-        Ok(ExecResult::ok(output))
+        Ok(ExecResult::ok(output.into_inner()))
     }
 }
 
@@ -514,13 +523,26 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_expand_rejects_output_amplification_over_cap() {
-        let input = "\t".repeat((MAX_OUTPUT_BYTES / MAX_TAB_STOP) + 1);
-        let result = run_expand(&["-t", &MAX_TAB_STOP.to_string()], Some(&input)).await;
-        assert_eq!(result.exit_code, 1);
-        assert_eq!(
-            result.stderr,
-            format!("expand: output exceeds byte limit ({MAX_OUTPUT_BYTES})\n")
+    async fn test_expand_output_past_one_mebibyte_is_whole() {
+        // #3229: a fixed 1 MiB cap refused this and returned nothing.
+        let line = "a\tb\n";
+        let result = run_expand(&[], Some(&line.repeat(200_000))).await;
+        assert_eq!(result.exit_code, 0);
+        assert_eq!(result.stdout.len(), "a       b\n".len() * 200_000);
+    }
+
+    #[tokio::test]
+    async fn test_expand_amplification_stops_at_the_memory_budget() {
+        // THREAT[TM-DOS-058]: 4,000 tabs ask for 40 MB of spaces. The live
+        // budget stops the script, as it does for any other command.
+        let mut bash = crate::Bash::new();
+        let error = bash
+            .exec("printf '\\t%.0s' {1..4000} > f; expand -t 10000 f > out; echo went on")
+            .await
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("live intermediate"),
+            "unexpected error: {error}"
         );
     }
 

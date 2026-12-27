@@ -2,7 +2,7 @@
 //! ZapCode TypeScript, JQ, SQLite, and Monty.
 
 #[allow(unused_imports)]
-use bashkit::{Bash, ExecutionLimits};
+use bashkit::Bash;
 #[allow(unused_imports)]
 use std::time::{Duration, Instant};
 
@@ -125,11 +125,10 @@ mod jq_hardening {
 
     #[tokio::test]
     async fn jq_stderr_accumulation_is_capped() {
-        let mut bash = Bash::builder()
-            .limits(ExecutionLimits::new().max_stdout_bytes(4096))
-            .build();
+        // 10 MB, past the default cap of a quarter of the live budget.
+        let mut bash = Bash::new();
         let out = bash
-            .exec(r#"jq -n -j 'range(500) | ("X" * 100) | stderr | ""'"#)
+            .exec(r#"jq -n -j 'range(100) | ("X" * 100000) | stderr | ""'"#)
             .await
             .unwrap();
         assert_ne!(

@@ -66,6 +66,17 @@ inner_trap = "( trap 'echo inner' EXIT; echo in )\necho out"
 variable_after = "v=1\n( v=2 )\nv+=3\necho \"$v\""
 positional = "set -- a b c\nshift\necho \"$# $1\""
 
+icon_data = "v=$(printf 'a\\ \U000F0131 b\uE000')\nprintf '%s\\n' \"$v\" | { read x y; echo \"$x|$y\"; }\necho {x,\uF8FF}\U000F0000 $v"
+missing_option_file = "xargs -a nope echo hi\necho \"st $?\"\ngrep -f nope nope\necho \"st $?\""
+error_midway = "printf '1K\\nx\\n' | numfmt --from=si\necho \"st $?\""
+
+[behaviours.sed_loop]
+text = "seq -s, 1 {n} | sed ':a;s/,/;/;ta' | cksum"
+sized = true
+max = 5000
+[behaviours.head_all]
+text = "seq 1 {n} | head -n {n} | tail -n 1"
+sized = true
 [behaviours.array_literal]
 text = "a=($(seq 1 {n}))\necho \"${#a[@]} ${a[-1]}\""
 sized = true
@@ -148,6 +159,8 @@ queue = "mapfile -t a < <(seq 1 {n})\nwhile ((${#a[@]})); do unset 'a[-1]'; done
 string_append = "s=\nfor ((i = 0; i < {n}; i++)); do s+=x; done\necho ${#s}"
 read_loop = "seq 1 {n} > f\nn=0\nwhile read -r l; do n=$((n + 1)); done < f\necho $n"
 shift_loop = "set -- $(seq 1 {n})\nn=0\nwhile (($#)); do shift; n=$((n + 1)); done\necho $n"
+head_lines = "s=$(seq 1 {n})\nfor i in 1 2 3; do s=$s$s; done\necho \"$s\" | head -n 1000000 | tail -n 1"
+awk_append = "seq 1 {n} | awk '{ s = s $0 } END { print length(s) }'"
 print_loop = "for ((i = 0; i < {n}; i++)); do echo $i; done | tail -n 1"
 substring = "s=$(seq -s '' 1 {n})\nfor ((i = 0; i < {n}; i++)); do c=${s:0:1}; done\necho $c"
 call_loop = "g() { local v=$1; }\nmapfile -t a < <(seq 1 {n})\nfor ((i = 0; i < {n}; i++)); do g $i; done\necho ${#a[@]}"

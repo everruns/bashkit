@@ -324,7 +324,7 @@ pub(super) enum SedRegex {
 }
 
 /// Backtracking step cap for the fancy-regex fallback.
-const FANCY_BACKTRACK_LIMIT: usize = 1_000_000;
+pub(super) const FANCY_BACKTRACK_LIMIT: usize = 1_000_000;
 
 /// One match with its capture group spans (byte offsets into the subject).
 pub(super) struct MatchSpan {
@@ -396,19 +396,27 @@ impl SedRegex {
         }
     }
 
-    pub(super) fn is_match(&self, text: &str) -> bool {
+    /// `Err` when the search gave up at the backtracking limit: neither a
+    /// match nor "no match", so the caller must not go on as if it were one.
+    pub(super) fn is_match(&self, text: &str) -> std::result::Result<bool, SearchGaveUp> {
         match self {
-            SedRegex::Standard(re) => re.is_match(text),
-            SedRegex::Fancy(re) => re.is_match(text).unwrap_or(false),
+            SedRegex::Standard(re) => Ok(re.is_match(text)),
+            SedRegex::Fancy(re) => re.is_match(text).map_err(|_| SearchGaveUp),
         }
     }
 
-    /// All non-overlapping matches, with capture spans.
-    pub(super) fn matches(&self, text: &str) -> Vec<MatchSpan> {
+    /// The first `most` non-overlapping matches, with capture spans. A loop
+    /// such as `:a;s/,/;/;ta` uses one per step: finding them all each time
+    /// cost the square of the number of matches.
+    pub(super) fn matches(
+        &self,
+        text: &str,
+        most: usize,
+    ) -> std::result::Result<Vec<MatchSpan>, SearchGaveUp> {
         let mut spans = Vec::new();
         match self {
             SedRegex::Standard(re) => {
-                for caps in re.captures_iter(text) {
+                for caps in re.captures_iter(text).take(most) {
                     let whole = match caps.get(0) {
                         Some(m) => m,
                         None => continue,
@@ -423,7 +431,8 @@ impl SedRegex {
                 }
             }
             SedRegex::Fancy(re) => {
-                for caps in re.captures_iter(text).flatten() {
+                for caps in re.captures_iter(text).take(most) {
+                    let caps = caps.map_err(|_| SearchGaveUp)?;
                     let whole = match caps.get(0) {
                         Some(m) => m,
                         None => continue,
@@ -438,6 +447,10 @@ impl SedRegex {
                 }
             }
         }
-        spans
+        Ok(spans)
     }
 }
+
+/// A search stopped at the backtracking limit ([`FANCY_BACKTRACK_LIMIT`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct SearchGaveUp;

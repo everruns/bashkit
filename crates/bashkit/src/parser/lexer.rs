@@ -1288,54 +1288,23 @@ impl<'a> Lexer<'a> {
                             if self.take_dquote_dollar(&mut word) {
                                 continue;
                             }
-                            if let Some(nc) = self.peek_char() {
-                                if nc == '{' {
-                                    word.push(nc);
-                                    self.advance();
-                                    while let Some(bc) = self.peek_char() {
-                                        word.push(bc);
-                                        self.advance();
-                                        if bc == '}' {
-                                            break;
-                                        }
-                                    }
-                                } else if nc == '(' {
-                                    word.push(nc);
-                                    self.advance();
-                                    let mut depth = 1;
-                                    while let Some(pc) = self.peek_char() {
-                                        word.push(pc);
-                                        self.advance();
-                                        if pc == '(' {
-                                            depth += 1;
-                                        } else if pc == ')' {
-                                            depth -= 1;
-                                            if depth == 0 {
-                                                break;
-                                            }
-                                        }
-                                    }
-                                } else if nc.is_ascii_alphanumeric()
-                                    || nc == '_'
-                                    || matches!(nc, '?' | '#' | '@' | '*' | '!' | '$' | '-')
-                                {
-                                    word.push(nc);
-                                    self.advance();
-                                    if nc.is_ascii_alphabetic() || nc == '_' {
-                                        while let Some(vc) = self.peek_char() {
-                                            if vc.is_ascii_alphanumeric() || vc == '_' {
-                                                word.push(vc);
-                                                self.advance();
-                                            } else {
-                                                break;
-                                            }
-                                        }
-                                    }
+                            // As in `"..."`: read `$(...)`/`${...}` whole so
+                            // quotes inside them keep their own meaning.
+                            if self.peek_char() == Some('(') {
+                                word.push('(');
+                                self.advance();
+                                self.read_command_subst_into(&mut word);
+                            } else if self.peek_char() == Some('{') {
+                                word.push('{');
+                                self.advance();
+                                if let Err(msg) = self.read_param_expansion_into(&mut word) {
+                                    return Some(Token::Error(msg));
                                 }
                             }
                             continue;
                         }
-                        word.push(c);
+                        // A marker byte is data here too (#3231).
+                        push_literal_char(&mut word, c);
                         self.advance();
                     }
                     if !closed {

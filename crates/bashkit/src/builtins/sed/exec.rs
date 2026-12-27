@@ -38,7 +38,7 @@
 
 use std::collections::HashMap;
 
-use super::pattern::SedRegex;
+use super::pattern::{FANCY_BACKTRACK_LIMIT, SearchGaveUp, SedRegex};
 use super::script::{Addr, CaseOp, EndAddr, Kind, Program, RepPart, StartAddr, Subst};
 use crate::builtins::limits::SED_MAX_CYCLE_STEPS;
 use crate::limits::{BudgetedString, ExecutionBudget, LimitExceeded};
@@ -132,6 +132,13 @@ struct RangeState {
     start_spent: bool,
 }
 
+/// A file named by `r`/`R`. A missing one is ignored, as in GNU sed.
+pub(super) enum ReadFile {
+    Text(String),
+    /// It exists but cannot be read (a directory): fatal once it is used.
+    Failed(String),
+}
+
 enum Append {
     Text(String),
     File(String),
@@ -153,7 +160,7 @@ enum Cycle {
 pub(super) struct Machine<'a> {
     prog: &'a Program,
     names: &'a [String],
-    read_files: &'a HashMap<String, String>,
+    read_files: &'a HashMap<String, ReadFile>,
     quiet: bool,
     default_line_len: usize,
     sep: char,
@@ -174,7 +181,8 @@ pub(super) struct Machine<'a> {
     read_cursor: HashMap<String, usize>,
     last_regex: Option<std::sync::Arc<SedRegex>>,
     pub(super) exit_code: Option<i32>,
-    warned: bool,
+    /// A cap ended the run: the output is cut short.
+    pub(super) stopped: bool,
     /// `q` terminates the line it printed even when the input line had no
     /// terminator, unlike falling off the end of input. `Q`, which prints
     /// nothing, does not.
@@ -205,7 +213,7 @@ impl<'a> Machine<'a> {
     pub(super) fn new(
         prog: &'a Program,
         names: &'a [String],
-        read_files: &'a HashMap<String, String>,
+        read_files: &'a HashMap<String, ReadFile>,
         quiet: bool,
         line_len: usize,
         sep: char,
@@ -237,7 +245,7 @@ impl<'a> Machine<'a> {
             read_cursor: HashMap::new(),
             last_regex: None,
             exit_code: None,
-            warned: false,
+            stopped: false,
             flush_newline_on_quit: false,
             lines: &[],
             cursor: 0,
@@ -263,7 +271,7 @@ impl<'a> Machine<'a> {
         if self.out.error.is_none() {
             self.out.error = Some(error);
         }
-        self.warned = true;
+        self.stopped = true;
         Cycle::Break
     }
 
@@ -326,7 +334,7 @@ impl<'a> Machine<'a> {
             if restart {
                 restarts += 1;
                 if restarts > SED_MAX_CYCLE_STEPS {
-                    self.warn_loop_limit();
+                    self.stop_at_loop_limit();
                     break;
                 }
                 if self.cursor != restart_cursor {
@@ -388,6 +396,9 @@ impl<'a> Machine<'a> {
                 step_cursor = self.cursor;
                 steps = 0;
             }
+            if self.stopped {
+                return Cycle::Break;
+            }
             if let Some(budget) = &self.execution_budget
                 && let Err(error) = budget.check().and_then(|()| budget.consume_work(1))
             {
@@ -395,14 +406,20 @@ impl<'a> Machine<'a> {
             }
             steps += 1;
             if steps > SED_MAX_CYCLE_STEPS {
-                self.warn_loop_limit();
-                break;
+                self.stop_at_loop_limit();
+                return Cycle::Break;
             }
 
             let cmd = &cmds[pc];
             let (matched, range_ended) = match &cmd.addr {
                 None => (true, false),
-                Some(addr) => self.address_matches(pc, addr),
+                Some(addr) => match self.address_matches(pc, addr) {
+                    Ok(matched) => matched,
+                    Err(SearchGaveUp) => {
+                        self.stop_at_backtrack_limit();
+                        return Cycle::Break;
+                    }
+                },
             };
             let apply = if cmd.negate { !matched } else { matched };
 
@@ -640,7 +657,15 @@ impl<'a> Machine<'a> {
                     self.out.raw(&text);
                 }
                 Kind::ReadFile(name) => self.appends.push(Append::File(name.clone())),
-                Kind::ReadLine(name) => self.appends.push(Append::FileLine(name.clone())),
+                Kind::ReadLine(name) => {
+                    // GNU reads the line here and ends before the pattern
+                    // space is printed; `r` reads only after that.
+                    if let Some(ReadFile::Failed(reason)) = self.read_files.get(name) {
+                        self.read_failed(name, reason);
+                        return Cycle::Break;
+                    }
+                    self.appends.push(Append::FileLine(name.clone()));
+                }
                 Kind::WriteFile(name) => {
                     let nl = self.ps_had_newline;
                     let mut handles = WriteHandles {
@@ -696,19 +721,42 @@ impl<'a> Machine<'a> {
             pc += 1;
         }
 
+        if self.stopped {
+            return Cycle::Break;
+        }
         Cycle::Auto
     }
 
-    fn warn_loop_limit(&mut self) {
-        if self.warned {
-            return;
-        }
-        self.warned = true;
-        self.stderr.push_str(&format!(
-            "sed: warning: branch/label loop limit ({SED_MAX_CYCLE_STEPS}) reached on line {}; \
-             output may be truncated\n",
-            self.line_no
+    /// Decision (#3228, #2446): a cap ends the run with status 1. Lines
+    /// finished before it stay in the output; the half-processed one is not
+    /// printed, and `-i` leaves the file as it was, because a cut result that
+    /// looks complete is worse than none.
+    fn stop_at_loop_limit(&mut self) {
+        let line = self.line_no;
+        self.stop(format!(
+            "branch/label loop limit ({SED_MAX_CYCLE_STEPS}) exceeded on line {line}"
         ));
+    }
+
+    fn stop_at_backtrack_limit(&mut self) {
+        let line = self.line_no;
+        self.stop(format!(
+            "regex backtracking limit ({FANCY_BACKTRACK_LIMIT}) exceeded on line {line}"
+        ));
+    }
+
+    fn read_failed(&mut self, name: &str, reason: &str) {
+        self.stderr
+            .push_str(&format!("sed: read error on {name}: {reason}\n"));
+        self.exit_code = Some(4);
+        self.stopped = true;
+    }
+
+    fn stop(&mut self, why: String) {
+        self.stderr
+            .push_str(&format!("sed: {why}; output truncated\n"));
+        self.exit_code = Some(1);
+        self.stopped = true;
     }
 
     fn read_next(&mut self) -> bool {
@@ -726,7 +774,7 @@ impl<'a> Machine<'a> {
                     if self.out.error.is_none() {
                         self.out.error = Some(error);
                     }
-                    self.warned = true;
+                    self.stopped = true;
                     return false;
                 }
             },
@@ -741,14 +789,14 @@ impl<'a> Machine<'a> {
             if self.out.error.is_none() {
                 self.out.error = Some(error);
             }
-            self.warned = true;
+            self.stopped = true;
             return false;
         }
         if let Err(error) = self.set_ps(&text) {
             if self.out.error.is_none() {
                 self.out.error = Some(error);
             }
-            self.warned = true;
+            self.stopped = true;
             return false;
         }
         self.ps_had_newline = had_newline;
@@ -800,8 +848,13 @@ impl<'a> Machine<'a> {
                     self.out.raw(&text);
                 }
                 Append::File(name) => {
-                    let Some(content) = self.read_files.get(&name) else {
-                        continue;
+                    let content = match self.read_files.get(&name) {
+                        Some(ReadFile::Text(content)) => content,
+                        Some(ReadFile::Failed(reason)) => {
+                            self.read_failed(&name, reason);
+                            return;
+                        }
+                        None => continue,
                     };
                     if content.is_empty() {
                         continue;
@@ -812,8 +865,10 @@ impl<'a> Machine<'a> {
                     }
                 }
                 Append::FileLine(name) => {
-                    let Some(content) = self.read_files.get(&name) else {
-                        continue;
+                    let content = match self.read_files.get(&name) {
+                        Some(ReadFile::Text(content)) => content,
+                        // `R` has stopped the script on a file that failed.
+                        Some(ReadFile::Failed(_)) | None => continue,
                     };
                     let offset = self.read_cursor.entry(name.clone()).or_insert(0);
                     if *offset >= content.len() {
@@ -852,14 +907,19 @@ impl<'a> Machine<'a> {
         }
     }
 
+    /// Whether an address regex matches; no regex at all never does.
+    fn regex_matches(&self, re: Option<std::sync::Arc<SedRegex>>) -> Result<bool, SearchGaveUp> {
+        re.map_or(Ok(false), |re| re.is_match(&self.ps))
+    }
+
     fn is_last_line(&self) -> bool {
         self.cursor >= self.lines.len()
     }
 
     /// Returns `(selected, range_just_closed)`.
-    fn address_matches(&mut self, pc: usize, addr: &Addr) -> (bool, bool) {
+    fn address_matches(&mut self, pc: usize, addr: &Addr) -> Result<(bool, bool), SearchGaveUp> {
         let Some(end) = &addr.end else {
-            return (self.start_matches(&addr.start), false);
+            return Ok((self.start_matches(&addr.start)?, false));
         };
 
         let state = self.range[pc].clone();
@@ -876,7 +936,7 @@ impl<'a> Machine<'a> {
                 EndAddr::Last => (self.is_last_line(), true),
                 EndAddr::Regex(re) => {
                     let re = self.resolve(re);
-                    (re.is_some_and(|re| re.is_match(&self.ps)), true)
+                    (self.regex_matches(re)?, true)
                 }
             };
             if closed {
@@ -891,7 +951,7 @@ impl<'a> Machine<'a> {
                 };
             }
             if selected || !matches!(end, EndAddr::Plus(_) | EndAddr::Multiple(_)) {
-                return (selected, selected && closed);
+                return Ok((selected, selected && closed));
             }
             // Fall through and retest the start address on this line.
         }
@@ -902,10 +962,10 @@ impl<'a> Machine<'a> {
             // A numeric start opens on the first line at or past it, once.
             StartAddr::Line(n) => !state.start_spent && self.line_no >= *n,
             StartAddr::Zero => !state.start_spent,
-            other => self.start_matches(other),
+            other => self.start_matches(other)?,
         };
         if !starts {
-            return (false, false);
+            return Ok((false, false));
         }
         if one_shot {
             self.range[pc].start_spent = true;
@@ -926,10 +986,10 @@ impl<'a> Machine<'a> {
         if let Some(e) = end_line
             && e <= self.line_no
         {
-            return (true, true);
+            return Ok((true, true));
         }
         if matches!(end, EndAddr::Last) && self.is_last_line() {
-            return (true, true);
+            return Ok((true, true));
         }
         // Running off the end of input does NOT close a range: GNU only fires
         // `c` when the end address actually matched, so `sed '1,5c\Z'` over two
@@ -939,8 +999,8 @@ impl<'a> Machine<'a> {
             && matches!(addr.start, StartAddr::Zero)
         {
             let re = self.resolve(re);
-            if re.is_some_and(|re| re.is_match(&self.ps)) {
-                return (true, true);
+            if self.regex_matches(re)? {
+                return Ok((true, true));
             }
         }
 
@@ -949,11 +1009,11 @@ impl<'a> Machine<'a> {
             end_line,
             start_spent: one_shot,
         };
-        (true, false)
+        Ok((true, false))
     }
 
-    fn start_matches(&mut self, start: &StartAddr) -> bool {
-        match start {
+    fn start_matches(&mut self, start: &StartAddr) -> Result<bool, SearchGaveUp> {
+        Ok(match start {
             StartAddr::Line(n) => self.line_no == *n,
             // `0` is only legal as the start of `0,/re/`, which
             // `address_matches` handles before reaching here; the parser
@@ -971,9 +1031,9 @@ impl<'a> Machine<'a> {
             }
             StartAddr::Regex(re) => {
                 let re = self.resolve(re);
-                re.is_some_and(|re| re.is_match(&self.ps))
+                self.regex_matches(re)?
             }
-        }
+        })
     }
 
     // ----- substitution ----------------------------------------------------
@@ -982,7 +1042,15 @@ impl<'a> Machine<'a> {
         let Some(re) = self.resolve(&subst.re) else {
             return Ok(());
         };
-        let spans = re.matches(&self.ps);
+        let most = if subst.global {
+            usize::MAX
+        } else {
+            subst.occurrence
+        };
+        let Ok(spans) = re.matches(&self.ps, most) else {
+            self.stop_at_backtrack_limit();
+            return Ok(());
+        };
         if spans.len() < subst.occurrence {
             return Ok(());
         }
@@ -1189,7 +1257,7 @@ mod tests {
         // The empty file map must outlive the machine; a `&'static` empty
         // map is the simplest owner. Lazily leaked once per test process.
         use std::sync::OnceLock;
-        static EMPTY: OnceLock<HashMap<String, String>> = OnceLock::new();
+        static EMPTY: OnceLock<HashMap<String, ReadFile>> = OnceLock::new();
         let files = EMPTY.get_or_init(HashMap::new);
         Machine::new(prog, &[], files, true, 0, '\n', budget)
     }

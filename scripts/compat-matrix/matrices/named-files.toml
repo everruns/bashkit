@@ -1,0 +1,46 @@
+description = "A file named by an option or a script, not as a plain operand, that cannot be read (#3230)"
+setup = "printf 'b\\na\\n' > a.txt; printf '1+1\\n' > sum.bc; mkdir d"
+template = "{ {cmd}; } < /dev/null; echo \"rc=$?\""
+
+# `operands.toml` sweeps `cmd FILE`. These readers were outside it and went on
+# with no data and status 0.
+[axes]
+f = ["nope", "nope/x", "a.txt/x", "d", "a.txt"]
+cmd = [
+  "xargs -a {f} echo hi",
+  "xargs --arg-file={f} -n1 echo",
+  "xargs -0 -a {f} echo hi",
+  "xargs -r -a {f} echo hi",
+  "xargs -a {f} echo hi | cat",
+  "bc sum.bc {f} 2> /dev/null",
+  "grep -f {f} a.txt",
+  "grep a --exclude-from={f} a.txt",
+  "sed -f {f} a.txt 2> /dev/null",
+  "sed 'r {f}' a.txt",
+  "sed '1R {f}' a.txt",
+  "sort -o out {f}",
+  "sort --files0-from={f} 2> /dev/null",
+  "sort -c {f}",
+  "wc --files0-from={f} 2> /dev/null",
+  "paste a.txt {f}",
+  "join a.txt {f} 2> /dev/null",
+  "touch -r {f} new",
+  "test a.txt -nt {f}",
+  "cmp a.txt {f}",
+  "diff -q a.txt {f}",
+  "tee {f} < sum.bc",
+  "split -l1 {f}",
+  "head -n1 -q {f} a.txt",
+  "source {f} 2> /dev/null",
+  "bash {f} 2> /dev/null",
+  "mapfile x < {f}",
+  "read x < {f}",
+  "while read -r l; do echo \"$l\"; done < {f}",
+  "x=$(< {f})",
+  "ln {f} new",
+  "link {f} new",
+  "realpath {f} > /dev/null",
+  "readlink -f {f} > /dev/null",
+  "realpath -e {f} > /dev/null",
+  "realpath -m {f} > /dev/null",
+]

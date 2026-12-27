@@ -2,9 +2,12 @@
 devices 0
 edges 0
 exit-trap 0
+named-files 4
 nounset 0
 operands 0
 output-contexts 0
+partial-output 0
 process-substitution 0
 shared-stdin 0
+special-chars 0
 subshell-nesting 0

@@ -22,10 +22,9 @@
 
 use async_trait::async_trait;
 use bzip2::Compression as BzCompression;
-use bzip2::read::BzDecoder;
+use bzip2::read::MultiBzDecoder;
 use bzip2::write::BzEncoder;
 use flate2::Compression;
-use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use std::collections::HashSet;
 use std::io::{Read, Write};
@@ -134,6 +133,19 @@ fn read_with_limit<R: Read>(
     budget: Option<&crate::limits::ExecutionBudget>,
 ) -> std::io::Result<BudgetedBytes> {
     let mut output = BudgetedBytes::new(budget).map_err(std::io::Error::other)?;
+    read_into(&mut reader, &mut output, compressed_size, max_size)?;
+    Ok(output)
+}
+
+/// [`read_with_limit`], appending: the limits count everything in `output`,
+/// so a stream of many members is held to the same total. After an error
+/// `output` holds what was decoded before it.
+fn read_into(
+    reader: &mut impl Read,
+    output: &mut BudgetedBytes,
+    compressed_size: usize,
+    max_size: u64,
+) -> std::io::Result<()> {
     let mut buffer = [0u8; 8192];
 
     loop {
@@ -168,7 +180,70 @@ fn read_with_limit<R: Read>(
             .map_err(std::io::Error::other)?;
     }
 
-    Ok(output)
+    Ok(())
+}
+
+fn report_gzip_end(name: &str, end: &GzipEnd, errors: &mut super::OperandErrors) {
+    match end {
+        GzipEnd::Complete => {}
+        GzipEnd::TrailingGarbage => errors.warn(format!(
+            "gzip: {name}: decompression OK, trailing garbage ignored"
+        )),
+        GzipEnd::Failed(why) => errors.note(format!("gzip: {name}: {why}")),
+    }
+}
+
+/// How a gzip stream ended.
+#[derive(Debug, PartialEq, Eq)]
+enum GzipEnd {
+    Complete,
+    /// Bytes that are no gzip member follow: gzip warns (status 2).
+    TrailingGarbage,
+    /// The data is damaged or cut short; the output is what came before.
+    Failed(String),
+}
+
+/// Decompress every member of `input`. A gzip file may be several joined
+/// together (`cat a.gz b.gz`, `gzip -c a b`); reading only the first one
+/// loses the rest without a word. `Err` is a limit, not bad data.
+fn gunzip_members(
+    input: &[u8],
+    max_size: u64,
+    budget: Option<&crate::limits::ExecutionBudget>,
+) -> std::io::Result<(BudgetedBytes, GzipEnd)> {
+    let mut output = BudgetedBytes::new(budget).map_err(std::io::Error::other)?;
+    let mut rest = input;
+    let mut first = true;
+    loop {
+        if !first {
+            // Tapes and block devices pad with zeros; gzip skips them.
+            if rest.iter().all(|&b| b == 0) {
+                return Ok((output, GzipEnd::Complete));
+            }
+            if !rest.starts_with(&[0x1f, 0x8b]) {
+                return Ok((output, GzipEnd::TrailingGarbage));
+            }
+        }
+        if let Some(budget) = budget {
+            budget.consume_work(1).map_err(std::io::Error::other)?;
+        }
+        first = false;
+        // The `bufread` decoder takes exactly one member from `rest`.
+        let mut decoder = flate2::bufread::GzDecoder::new(&mut rest);
+        match read_into(&mut decoder, &mut output, input.len(), max_size) {
+            Ok(()) => {}
+            Err(error) => {
+                let why = match error.kind() {
+                    std::io::ErrorKind::UnexpectedEof => "unexpected end of file".to_string(),
+                    std::io::ErrorKind::InvalidInput | std::io::ErrorKind::InvalidData => {
+                        error.to_string()
+                    }
+                    _ => return Err(error),
+                };
+                return Ok((output, GzipEnd::Failed(why)));
+            }
+        }
+    }
 }
 
 fn compress_bytes(
@@ -215,11 +290,16 @@ fn decompress_bytes(
 ) -> Result<BudgetedBytes> {
     let decoded = match compression {
         ArchiveCompression::None => return compress_bytes(compression, input, command, budget),
-        ArchiveCompression::Gzip => {
-            read_with_limit(GzDecoder::new(input), input.len(), max_size, budget)
-        }
+        ArchiveCompression::Gzip => match gunzip_members(input, max_size, budget) {
+            Ok((_, GzipEnd::Failed(why))) => {
+                Err(std::io::Error::new(std::io::ErrorKind::InvalidData, why))
+            }
+            Ok((output, _)) => Ok(output),
+            Err(error) => Err(error),
+        },
+        // `MultiBzDecoder`: `cat a.bz2 b.bz2` is one stream, too.
         ArchiveCompression::Bzip2 => {
-            read_with_limit(BzDecoder::new(input), input.len(), max_size, budget)
+            read_with_limit(MultiBzDecoder::new(input), input.len(), max_size, budget)
         }
     };
     decoded.map_err(|error| archive_io_error(command, error))
@@ -1572,21 +1652,17 @@ impl Builtin for Gzip {
         if files.is_empty() {
             if let Some(stdin) = ctx.stdin {
                 if decompress {
-                    let compressed_size = stdin.len();
-                    let decoder = GzDecoder::new(stdin.as_bytes());
-                    match with_execution_budget(&ctx, |budget| {
-                        read_with_limit(decoder, compressed_size, max_size, budget)
+                    let (output, end) = with_execution_budget(&ctx, |budget| {
+                        gunzip_members(stdin.as_bytes(), max_size, budget)
                             .map_err(|error| archive_io_error("gzip: stdin", error))
-                    }) {
-                        Ok(output) => {
-                            let (output, _lease) = output.into_parts();
-                            return Ok(ExecResult {
-                                stdout: output.into(),
-                                ..Default::default()
-                            });
-                        }
-                        Err(e) => return Ok(ExecResult::err(format!("gzip: stdin: {}\n", e), 1)),
-                    }
+                    })?;
+                    let (output, _lease) = output.into_parts();
+                    let mut errors = super::OperandErrors::default();
+                    report_gzip_end("stdin", &end, &mut errors);
+                    return Ok(errors.finish(ExecResult {
+                        stdout: output.into(),
+                        ..Default::default()
+                    }));
                 } else {
                     let sink = budgeted_bytes(&ctx)?;
                     let mut encoder = GzEncoder::new(sink, level);
@@ -1647,12 +1723,11 @@ impl Builtin for Gzip {
                 let data = ctx.fs.read_file(&path).await?;
                 ctx.consume_budget_input(data.len())?;
                 let _input_lease = ctx.lease_budget_bytes(data.len())?;
-                let compressed_size = data.len();
-                let decoder = GzDecoder::new(data.as_slice());
-                let output = with_execution_budget(&ctx, |budget| {
-                    read_with_limit(decoder, compressed_size, max_size, budget)
+                let (output, end) = with_execution_budget(&ctx, |budget| {
+                    gunzip_members(&data, max_size, budget)
                         .map_err(|error| archive_io_error(&format!("gzip: {file}"), error))
                 })?;
+                report_gzip_end(file, &end, &mut errors);
                 ctx.consume_budget_input(output.len())?;
                 ctx.consume_budget_work(
                     u64::try_from(output.len().div_ceil(64)).unwrap_or(u64::MAX),
@@ -1660,6 +1735,10 @@ impl Builtin for Gzip {
 
                 if to_stdout {
                     stdout_data.try_extend_from_slice(&output)?;
+                    continue;
+                }
+                // A damaged file is kept and its cut output is not written.
+                if matches!(end, GzipEnd::Failed(_)) {
                     continue;
                 }
                 ctx.fs.write_file(&output_path, &output).await?;

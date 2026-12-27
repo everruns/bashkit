@@ -28,6 +28,8 @@
 //! - THREAT[TM-DOS-023]: every compiled program uses the shared regex size
 //!   limits; intervals above RE_DUP_MAX (32767) are rejected up front.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use super::awk::regex::AwkRegex;
 use super::search_common::{FANCY_BACKTRACK_LIMIT, REGEX_DFA_SIZE_LIMIT, REGEX_SIZE_LIMIT};
 
@@ -592,16 +594,29 @@ pub(crate) enum PatternMatcher {
     /// POSIX leftmost-longest (BRE/ERE/fixed strings).
     Posix(Box<AwkRegex>),
     /// Backtracking: back-references and `-P`.
-    Fancy(fancy_regex::Regex),
+    Fancy {
+        re: fancy_regex::Regex,
+        /// A search gave up at the backtracking limit. The answer it gave
+        /// ("no match") is wrong, so the caller has to stop with an error.
+        gave_up: AtomicBool,
+    },
     /// No patterns at all (`-f /dev/null`): nothing matches.
     Nothing,
 }
 
 impl PatternMatcher {
+    /// Whether a search stopped at the backtracking limit.
+    pub(crate) fn gave_up(&self) -> bool {
+        matches!(self, PatternMatcher::Fancy { gave_up, .. } if gave_up.load(Ordering::Relaxed))
+    }
+
     pub(crate) fn is_match(&self, s: &str) -> bool {
         match self {
             PatternMatcher::Posix(re) => re.is_match(s),
-            PatternMatcher::Fancy(re) => re.is_match(s).unwrap_or(false),
+            PatternMatcher::Fancy { re, gave_up } => re.is_match(s).unwrap_or_else(|_| {
+                gave_up.store(true, Ordering::Relaxed);
+                false
+            }),
             PatternMatcher::Nothing => false,
         }
     }
@@ -611,10 +626,12 @@ impl PatternMatcher {
     pub(crate) fn find_at(&self, s: &str, start: usize) -> Option<(usize, usize)> {
         match self {
             PatternMatcher::Posix(re) => re.find_at(s, start),
-            PatternMatcher::Fancy(re) => re
+            PatternMatcher::Fancy { re, gave_up } => re
                 .find_from_pos(s, start)
-                .ok()
-                .flatten()
+                .unwrap_or_else(|_| {
+                    gave_up.store(true, Ordering::Relaxed);
+                    None
+                })
                 .map(|m| (m.start(), m.end())),
             PatternMatcher::Nothing => None,
         }
@@ -726,7 +743,11 @@ pub(crate) fn compile(
             .backtrack_limit(FANCY_BACKTRACK_LIMIT)
             .build()
             .map_err(|e| fancy_error(&e))?;
-        return Ok((PatternMatcher::Fancy(re), warnings));
+        let matcher = PatternMatcher::Fancy {
+            re,
+            gave_up: AtomicBool::new(false),
+        };
+        return Ok((matcher, warnings));
     }
     AwkRegex::from_translated(full, true)
         .map(|re| (PatternMatcher::Posix(Box::new(re)), warnings))

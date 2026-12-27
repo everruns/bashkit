@@ -157,8 +157,9 @@ async fn yaml_duplicate_keys_and_lossy_numbers_fail_closed() {
 
 #[tokio::test]
 async fn rendered_output_obeys_execution_limit() {
-    let mut bash = fuzz_bash(64);
-    let result = bash.exec("yq -n '[range(0; 100)]'").await.unwrap();
+    // One string past the default cap, a quarter of the live budget.
+    let mut bash = Bash::new();
+    let result = bash.exec("yq -n '\"x\" * 9000000'").await.unwrap();
 
     assert_ne!(result.exit_code, 0);
     assert!(result.stderr.contains("output limit exceeded"));

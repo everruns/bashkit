@@ -31,15 +31,14 @@ use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use super::search_common::build_regex_opts;
 use super::{Builtin, Context, read_text_file, resolve_path};
 use crate::error::{Error, Result};
 use crate::fs::vfs_join;
 use crate::interpreter::ExecResult;
-use crate::limits::ExecutionLimits;
 
 // Ignore files are repository input. Keep parsing/matching bounded so a large
 // ignore file cannot force unbounded regex compilation or per-path scans.
@@ -395,7 +394,37 @@ struct RgTypeGlob {
 
 enum RgMatcher {
     Rust(Regex),
-    Fancy(fancy_regex::Regex),
+    Fancy(RgFancy),
+}
+
+/// `-P`: a backtracking search can give up at its step limit.
+struct RgFancy {
+    regex: fancy_regex::Regex,
+    /// A search gave up since the flag was last taken. The callers below see
+    /// "no match", which is wrong, so the input's result must be discarded.
+    gave_up: AtomicBool,
+}
+
+impl RgFancy {
+    fn note<T>(&self, found: std::result::Result<T, fancy_regex::Error>) -> Option<T> {
+        if found.is_err() {
+            self.gave_up.store(true, Ordering::Relaxed);
+        }
+        found.ok()
+    }
+
+    fn matches<'r, 't>(
+        &'r self,
+        text: &'t str,
+    ) -> impl Iterator<Item = fancy_regex::Match<'t>> + use<'r, 't> {
+        self.regex.find_iter(text).map_while(|mat| self.note(mat))
+    }
+
+    fn replacen(&self, text: &str, limit: usize, replacement: &str) -> String {
+        self.note(self.regex.try_replacen(text, limit, replacement))
+            .unwrap_or_default()
+            .into_owned()
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -460,10 +489,18 @@ fn replacement_output_exceeds_cap(
 }
 
 impl RgMatcher {
+    /// Whether a search gave up since the last call.
+    fn take_gave_up(&self) -> bool {
+        match self {
+            Self::Rust(_) => false,
+            Self::Fancy(fancy) => fancy.gave_up.swap(false, Ordering::Relaxed),
+        }
+    }
+
     fn is_match(&self, text: &str) -> bool {
         match self {
             Self::Rust(regex) => regex.is_match(text),
-            Self::Fancy(regex) => regex.is_match(text).unwrap_or(false),
+            Self::Fancy(fancy) => fancy.note(fancy.regex.is_match(text)).unwrap_or(false),
         }
     }
 
@@ -474,11 +511,14 @@ impl RgMatcher {
                 start: mat.start(),
                 end: mat.end(),
             }),
-            Self::Fancy(regex) => regex.find(text).ok().flatten().map(|mat| RgMatch {
-                text: mat.as_str(),
-                start: mat.start(),
-                end: mat.end(),
-            }),
+            Self::Fancy(fancy) => fancy
+                .note(fancy.regex.find(text))
+                .flatten()
+                .map(|mat| RgMatch {
+                    text: mat.as_str(),
+                    start: mat.start(),
+                    end: mat.end(),
+                }),
         }
     }
 
@@ -497,8 +537,8 @@ impl RgMatcher {
                     }
                 }
             }
-            Self::Fancy(regex) => {
-                for mat in regex.find_iter(text).flatten() {
+            Self::Fancy(fancy) => {
+                for mat in fancy.matches(text) {
                     if !f(RgMatch {
                         text: mat.as_str(),
                         start: mat.start(),
@@ -514,7 +554,7 @@ impl RgMatcher {
     fn count_matches(&self, text: &str) -> usize {
         match self {
             Self::Rust(regex) => regex.find_iter(text).count(),
-            Self::Fancy(regex) => regex.find_iter(text).flatten().count(),
+            Self::Fancy(fancy) => fancy.matches(text).count(),
         }
     }
 
@@ -529,7 +569,7 @@ impl RgMatcher {
         }
         match self {
             Self::Rust(regex) => regex.replace_all(text, replacement).into_owned(),
-            Self::Fancy(regex) => regex.replace_all(text, replacement).into_owned(),
+            Self::Fancy(fancy) => fancy.replacen(text, 0, replacement),
         }
     }
 
@@ -539,7 +579,7 @@ impl RgMatcher {
         }
         match self {
             Self::Rust(regex) => regex.replace(text, replacement).into_owned(),
-            Self::Fancy(regex) => regex.replacen(text, 1, replacement).into_owned(),
+            Self::Fancy(fancy) => fancy.replacen(text, 1, replacement),
         }
     }
 
@@ -1459,9 +1499,14 @@ impl RgOptions {
                 .dot_matches_new_line(self.multiline && self.multiline_dotall)
                 .delegate_size_limit(super::search_common::REGEX_SIZE_LIMIT)
                 .delegate_dfa_size_limit(super::search_common::REGEX_DFA_SIZE_LIMIT)
-                .backtrack_limit(1_000_000)
+                .backtrack_limit(super::search_common::FANCY_BACKTRACK_LIMIT)
                 .build()
-                .map(RgMatcher::Fancy)
+                .map(|regex| {
+                    RgMatcher::Fancy(RgFancy {
+                        regex,
+                        gave_up: AtomicBool::new(false),
+                    })
+                })
                 .map_err(|e| Error::Execution(format!("rg: invalid pattern: {}", e)));
         }
         RegexBuilder::new(&combined)
@@ -2891,7 +2936,8 @@ fn rg_search_bytes(
         return Ok(content.to_vec());
     }
 
-    let mut decoder = flate2::read::GzDecoder::new(content);
+    // Joined gzip files are one stream, as for `gzip -dc`.
+    let mut decoder = flate2::read::MultiGzDecoder::new(content);
     let mut decompressed = Vec::new();
     let mut chunk = [0u8; 8192];
 
@@ -4430,18 +4476,34 @@ struct RgPrefix<'a> {
 const RG_ANSI_RESET: &str = "\x1b[0m";
 const RG_COLOR_MATCH_EXTRA_BYTES_LIMIT: usize = 64 * 1024;
 
+/// Where rendering stops: one byte past what may be returned, so a cut shows
+/// (see [`finish_rg_output`]).
 fn rg_output_limit(ctx: &Context<'_>) -> usize {
-    ctx.execution_extension::<ExecutionLimits>()
-        .and_then(|limits| {
-            limits
-                .try_with(|limits| limits.max_stdout_bytes.saturating_add(1))
-                .ok()
-        })
-        .unwrap_or_else(|| {
-            ExecutionLimits::default()
-                .max_stdout_bytes
-                .saturating_add(1)
-        })
+    ctx.render_limit().saturating_add(1)
+}
+
+/// The result for `output` rendered under `limit`. Reaching the limit is an
+/// error, never a silently shorter result.
+fn finish_rg_output(
+    mut output: String,
+    mut stderr: String,
+    exit_code: i32,
+    limit: usize,
+) -> ExecResult {
+    let max = limit.saturating_sub(1);
+    let cut = output.len() > max;
+    if cut {
+        truncate_rg_output(&mut output, max);
+        stderr.push_str(&format!(
+            "rg: output byte limit ({max}) exceeded; output truncated\n"
+        ));
+    }
+    ExecResult {
+        stdout: output.into(),
+        stderr: stderr.into(),
+        exit_code: if cut { 2 } else { exit_code },
+        ..Default::default()
+    }
 }
 
 fn truncate_rg_output(output: &mut String, limit: usize) {
@@ -5714,11 +5776,12 @@ impl Builtin for Rg {
                 }
                 output
             };
-            return Ok(ExecResult {
-                stdout: output.into(),
-                exit_code: if found_files { 0 } else { 1 },
-                ..Default::default()
-            });
+            return Ok(finish_rg_output(
+                output,
+                String::new(),
+                i32::from(!found_files),
+                output_limit,
+            ));
         }
         if let Err(result) = load_rg_pattern_files(
             &*ctx.fs,
@@ -5823,8 +5886,6 @@ impl Builtin for Rg {
             append_rg_stats(&mut output, &stats, bytes_printed);
         }
 
-        truncate_rg_output(&mut output, output_limit);
-
         let exit_code = if had_errors {
             2
         } else if any_match {
@@ -5832,12 +5893,7 @@ impl Builtin for Rg {
         } else {
             1
         };
-        Ok(ExecResult {
-            stdout: output.into(),
-            stderr: stderr.into(),
-            exit_code,
-            ..Default::default()
-        })
+        Ok(finish_rg_output(output, stderr, exit_code, output_limit))
     }
 }
 
@@ -5870,9 +5926,24 @@ struct RgSearch<'a> {
 impl RgSearch<'_> {
     /// Search one input now (nothing once a result is decided).
     fn push(&mut self, input: RgInput) {
-        if self.done.is_none() {
-            self.done = self.search(&input);
+        if self.done.is_some() {
+            return;
         }
+        let (mark, any_match) = (self.output.len(), self.any_match);
+        let done = self.search(&input);
+        if self.regex.take_gave_up() {
+            // As rg on a PCRE2 match limit: this input is an error (exit
+            // status 2), the others are still searched.
+            self.output.truncate(mark);
+            self.any_match = any_match;
+            self.error(&format!(
+                "rg: {}: regex backtracking limit ({}) exceeded\n",
+                input.display,
+                super::search_common::FANCY_BACKTRACK_LIMIT
+            ));
+            return;
+        }
+        self.done = done;
     }
 
     fn error(&mut self, stderr: &str) {

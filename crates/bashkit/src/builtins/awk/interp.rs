@@ -1020,6 +1020,53 @@ impl Interp {
 
     // ----- expressions -----
 
+    /// `s = s a b` as a statement: append to the variable in place. Building
+    /// the new value apart and storing it copies all of `s` each time, which
+    /// made collecting input line by line quadratic. `false` when `e` has any
+    /// other form; nothing was evaluated then.
+    pub(super) async fn append_in_place(&mut self, e: &Expr) -> R<bool> {
+        let Expr::Assign(target, None, rhs) = e else {
+            return Ok(false);
+        };
+        let (Expr::Var(var), Expr::Concat(..)) = (&**target, ungroup(rhs)) else {
+            return Ok(false);
+        };
+        if matches!(var, VarRef::Global(i) if *i < special::COUNT)
+            || !matches!(self.cell(*var), Cell::Val(Value::Str(_)))
+        {
+            return Ok(false);
+        }
+        // The left spine of the concatenation, last part first.
+        let mut parts = Vec::new();
+        let mut left = ungroup(rhs);
+        while let Expr::Concat(a, b) = left {
+            if !cannot_assign(b, 16) {
+                return Ok(false);
+            }
+            parts.push(&**b);
+            left = ungroup(a);
+        }
+        if !matches!(left, Expr::Var(v) if v == var) {
+            return Ok(false);
+        }
+        let mut tail = String::new();
+        for part in parts.into_iter().rev() {
+            let value = self.eval(part).await?;
+            tail.push_str(&self.to_str(&value));
+            self.string_fits(tail.len())?;
+        }
+        let held = match self.cell(*var) {
+            Cell::Val(value) => value.heap_bytes(),
+            Cell::Arr(_) => 0,
+        };
+        self.string_fits(held + tail.len())?;
+        if let Cell::Val(Value::Str(text)) = self.cell_mut(*var) {
+            text.push_str(&tail);
+            self.mem_bytes += tail.len();
+        }
+        Ok(true)
+    }
+
     /// Evaluate; leaves are handled inline, the rest through a boxed future.
     pub(super) async fn eval(&mut self, e: &Expr) -> R<Value> {
         match e {
@@ -1292,7 +1339,9 @@ impl Interp {
         }
         match &s.kind {
             StmtKind::Expr(e) => Box::pin(async move {
-                self.eval(e).await?;
+                if !Box::pin(self.append_in_place(e)).await? {
+                    self.eval(e).await?;
+                }
                 Ok(Flow::Normal)
             }),
             StmtKind::Print(args, dest) => Box::pin(async move {
@@ -1665,6 +1714,33 @@ impl Interp {
         // fatal error (gawk closes its files on exit too).
         self.close_all().await;
         if self.fatal { 2 } else { self.exit_code }
+    }
+}
+
+/// `e` without the parentheses around it.
+fn ungroup(mut e: &Expr) -> &Expr {
+    while let Expr::Group(inner) = e {
+        e = inner;
+    }
+    e
+}
+
+/// Does evaluating `e` surely leave every variable as it was? Deeply nested
+/// expressions count as "no".
+fn cannot_assign(e: &Expr, depth: usize) -> bool {
+    let Some(depth) = depth.checked_sub(1) else {
+        return false;
+    };
+    match e {
+        Expr::Num(_) | Expr::Str(_) | Expr::Regex(_) | Expr::Var(_) => true,
+        Expr::Field(e) | Expr::Neg(e) | Expr::Plus(e) | Expr::Not(e) | Expr::Group(e) => {
+            cannot_assign(e, depth)
+        }
+        Expr::Elem(_, groups) => groups.iter().flatten().all(|e| cannot_assign(e, depth)),
+        Expr::Binary(_, a, b) | Expr::Cmp(_, a, b) | Expr::Concat(a, b) => {
+            cannot_assign(a, depth) && cannot_assign(b, depth)
+        }
+        _ => false,
     }
 }
 
