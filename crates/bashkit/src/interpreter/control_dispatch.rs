@@ -231,7 +231,7 @@ macro_rules! for_body {
                 // Brace expansion runs first, on the unexpanded word.
                 let braced = $shell.brace_expand_word(w0);
                 for w in braced.as_deref().unwrap_or(std::slice::from_ref(w0)) {
-                    let fields = $shell.expand_word_to_fields(w).await?;
+                    let (fields, escaped) = $shell.expand_word_to_glob_fields(w).await?;
 
                     // Quoted words skip brace/glob expansion — unless the
                     // word has unquoted glob chars (e.g. `"$var"*.ext`)
@@ -243,7 +243,7 @@ macro_rules! for_body {
                     for expanded in fields {
                         for item in [expanded] {
                             match $shell
-                                .expand_glob_item(&item, w.quoted && w.has_unquoted_glob)
+                                .expand_glob_item(&item, escaped)
                                 .await
                             {
                                 Ok(items) => vals.extend(items),

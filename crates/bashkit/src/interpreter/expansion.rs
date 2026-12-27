@@ -124,6 +124,9 @@ impl Interpreter {
         }
         if let Some(arr) = self.scoped.assoc_arrays.get(arr_name) {
             let key = self.expand_variable_or_literal(index);
+            if key.is_empty() {
+                self.warn_bad_subscript(name);
+            }
             return arr.get(&key).cloned();
         }
         if let Some(arr) = self.scoped.arrays.get(arr_name) {
@@ -374,7 +377,10 @@ impl Interpreter {
     /// carries escapes for its quoted literals from the lexer and for its
     /// quoted expansions from `append_expansion_for_word`.
     pub(super) async fn expand_pattern_word(&mut self, word: &Word) -> Result<String> {
-        let expanded = Box::pin(self.expand_word_inner(word, None)).await?;
+        self.pattern_word = true;
+        let expanded = Box::pin(self.expand_word_inner(word, None)).await;
+        self.pattern_word = false;
+        let expanded = expanded?;
         if word.quoted && !word.has_unquoted_glob {
             Ok(Self::quote_expansion_for_quoted_glob(&expanded))
         } else {
@@ -414,6 +420,8 @@ impl Interpreter {
                 leased.then_some(&self.execution_budget),
             )?);
         }
+        // Taken at once, so a word nested in this one never sees it.
+        let in_pattern = std::mem::take(&mut self.pattern_word);
         let mut result = BudgetedString::new(leased.then_some(&self.execution_budget))?;
         // Unleased words retain substitution charges until consumed. Leased
         // words own their buffer charge, so temporary output charges end at copy.
@@ -428,7 +436,9 @@ impl Interpreter {
             } else {
                 word.quoted
             };
-            let keyed = self.expand_part_assoc_key(part).await?;
+            let keyed = self
+                .prepare_part(part, part_quoted, true, in_pattern)
+                .await?;
             match keyed.as_deref().unwrap_or(part) {
                 WordPart::BadSubstitution(text) => {
                     return Err(crate::error::Error::LineAbort(
@@ -522,15 +532,11 @@ impl Interpreter {
                     }
                 }
                 WordPart::ArithmeticExpansion(expr) => {
-                    let expanded_expr = if expr.contains("$(") || expr.contains('`') {
-                        // Boxed: keeps expand_word's frame small (TM-DOS-089).
-                        Box::pin(self.expand_command_subs_in_arithmetic(expr)).await?
-                    } else {
-                        expr.to_string()
-                    };
-                    let value = self
-                        .try_evaluate_arithmetic_with_assign(&expanded_expr)
-                        .map_err(|msg| crate::error::Error::LineAbort(self.arith_diag("", &msg)))?;
+                    let value = match self.eval_arith_source(expr).await? {
+                        Some(value) => value,
+                        None => self.try_evaluate_arithmetic_with_assign(expr),
+                    }
+                    .map_err(|msg| crate::error::Error::LineAbort(self.arith_diag("", &msg)))?;
                     Self::append_expansion_for_word(
                         &mut result,
                         word,
@@ -603,6 +609,9 @@ impl Interpreter {
                     );
 
                     let (is_set, value) = self.resolve_param_expansion_name(name);
+                    if !is_set {
+                        self.warn_empty_assoc_key(name);
+                    }
 
                     // `${1:=x}`, `${@=x}`: only variables can be assigned.
                     if matches!(operator, ParameterOp::AssignDefault)
@@ -640,24 +649,11 @@ impl Interpreter {
                             Some(self.diag(format!("{shown}: unbound variable\n")));
                     }
 
-                    if operand.contains("$(") {
-                        // Boxed: keeps this frame small for deep `$(...)` nesting
-                        // (TM-DOS-089).
-                        Box::pin(self.prefetch_operand_substs(
-                            operator,
-                            operand,
-                            *colon_variant,
-                            is_set,
-                            &value,
-                        ))
-                        .await?;
-                    } else {
-                        self.operand_substs.clear();
-                    }
                     // Delegate to sync helper to avoid bloating the async state
                     // machine with Vec<String> locals (causes stack overflow at
                     // depth 32 in debug builds — see stack_overflow_regression_tests).
                     self.operand_outer_unquoted = !part_quoted;
+                    self.operand_in_pattern = in_pattern && !part_quoted;
                     let colon_variant = self.star_colon_variant(
                         name,
                         &value,
@@ -676,12 +672,7 @@ impl Interpreter {
                     Self::append_expansion_for_word(&mut result, word, part_quoted, &expanded)?;
                 }
                 WordPart::ArrayAccess { name, index } => {
-                    // `${a[$(cmd)]}` in the source: the substitution runs
-                    // first (source text, not data: L-ARITH-001 is about
-                    // values read into arithmetic).
-                    let value = if index.contains("$(") && !self.is_assoc_array(name) {
-                        self.array_access_after_subst(name, index).await?
-                    } else if arith_has_side_effect(index)
+                    let value = if arith_has_side_effect(index)
                         && !self.is_assoc_array(name)
                         && !self.scoped.namerefs.contains_key(name)
                     {
@@ -910,29 +901,38 @@ impl Interpreter {
     /// whose key takes a full word expansion (`$((i+1))`, `${w,,}`,
     /// `$(cmd)`, `$a.$b`); the lookup itself resolves the simpler ones.
     fn assoc_key_to_expand<'p>(&self, part: &'p WordPart) -> Option<(&'p str, &'p str)> {
-        let (name, key) = match part {
-            WordPart::ArrayAccess { name, index } => (name.as_str(), index.as_str()),
+        let (name, key) = Self::part_element(part)?;
+        (Self::key_needs_word_expansion(key) && self.is_assoc_array(self.resolve_nameref(name)))
+            .then_some((name, key))
+    }
+
+    /// Array name and subscript of a part that reads `name[subscript]`.
+    fn part_element(part: &WordPart) -> Option<(&str, &str)> {
+        match part {
+            WordPart::ArrayAccess { name, index } => Some((name.as_str(), index.as_str())),
             WordPart::Length(name)
             | WordPart::ParameterExpansion { name, .. }
             | WordPart::Substring { name, .. }
             | WordPart::Transformation { name, .. } => {
                 let (name, rest) = name.split_once('[')?;
-                (name, rest.strip_suffix(']')?)
+                Some((name, rest.strip_suffix(']')?))
             }
-            _ => return None,
-        };
-        (Self::key_needs_word_expansion(key) && self.is_assoc_array(self.resolve_nameref(name)))
-            .then_some((name, key))
+            _ => None,
+        }
     }
 
     /// Whether `key` holds an expansion beyond a lone `$name`, `${name}` or
     /// `"$name"`. Escaped characters do not count, so a rewritten key
-    /// (see [`Self::expand_part_assoc_key`]) is never expanded again.
+    /// (see [`Self::prepare_part`]) is never expanded again.
     fn key_needs_word_expansion(key: &str) -> bool {
         let mut chars = key.chars();
         let mut expands = false;
+        let mut in_dq = false;
         while let Some(c) = chars.next() {
             match c {
+                '"' => in_dq = !in_dq,
+                // Plain text inside `"..."`, unlike outside.
+                '\'' | '\\' if in_dq => return true,
                 '\\' => {
                     chars.next();
                 }
@@ -960,50 +960,450 @@ impl Interpreter {
         })
     }
 
-    /// `part` with its associative array key expanded, or `None` when the
-    /// lookup can take the key as written. Every character of the new key is
-    /// backslash-escaped, so the lookup reads it back as literal text and a
-    /// key such as `@` or `$x` keeps its meaning as data.
-    async fn expand_part_assoc_key(&mut self, part: &WordPart) -> Result<Option<Box<WordPart>>> {
-        if self.assoc_key_to_expand(part).is_none() {
+    /// `part` with what it holds inside its own text expanded, or `None` when
+    /// the plain lookup can take the part as written.
+    ///
+    /// One expander: a key, subscript, offset or operand is itself a word or
+    /// arithmetic, so each is expanded here by [`Self::expand_word`] before
+    /// the part is read. The sync readers below then only see literal text,
+    /// numbers and prepared operands; they never grow an expander of their
+    /// own (#3221).
+    ///
+    /// - An associative key comes back with every character
+    ///   backslash-escaped, so `@` or `$x` keeps its meaning as data.
+    /// - A subscript or offset comes back as its number.
+    /// - An operand comes back as the name of an entry in
+    ///   `prepared_operands`, only when the operator uses it.
+    ///
+    /// All three are left alone by a second call. `whole` is false where the
+    /// caller makes fields of the operand itself; then only element-wise
+    /// operators have theirs prepared.
+    async fn prepare_part(
+        &mut self,
+        part: &WordPart,
+        quoted: bool,
+        whole: bool,
+        in_pattern: bool,
+    ) -> Result<Option<Box<WordPart>>> {
+        if self.assoc_key_to_expand(part).is_none()
+            && !self.part_has_arith_words(part)
+            && !self.part_has_operand_words(part, whole)
+        {
             return Ok(None);
         }
         // Boxed: keeps the expansion frames small (TM-DOS-089).
-        Box::pin(self.rewrite_part_assoc_key(part)).await
+        Box::pin(self.rewrite_part(part, quoted, whole, in_pattern)).await
     }
 
-    async fn rewrite_part_assoc_key(&mut self, part: &WordPart) -> Result<Option<Box<WordPart>>> {
-        let Some((array, key)) = self.assoc_key_to_expand(part) else {
-            return Ok(None);
+    /// Whether a subscript, offset or length of `part` needs word expansion
+    /// before it is evaluated.
+    fn part_has_arith_words(&self, part: &WordPart) -> bool {
+        if let WordPart::Substring { offset, length, .. } = part
+            && (self.arith_needs_words(offset)
+                || length.as_deref().is_some_and(|l| self.arith_needs_words(l)))
+        {
+            return true;
+        }
+        Self::part_element(part).is_some_and(|(name, key)| {
+            key.contains(['$', '`'])
+                && !self.is_assoc_array(self.resolve_nameref(name))
+                && self.arith_needs_words(key)
+        })
+    }
+
+    fn part_has_operand_words(&self, part: &WordPart, whole: bool) -> bool {
+        let WordPart::ParameterExpansion {
+            name,
+            operator,
+            operand,
+            colon_variant,
+        } = part
+        else {
+            return false;
         };
-        // THREAT[TM-DOS-022]: a key may hold another element with a key of its
-        // own; each level re-parses its text, so the nesting is capped.
+        if !whole && !Self::is_elementwise_op(operator) {
+            return false;
+        }
+        let expands = |text: &str| {
+            text.contains("${") || text.contains("$(") || (self.is_nounset() && text.contains('$'))
+        };
+        match operator {
+            ParameterOp::ReplaceFirst {
+                pattern,
+                replacement,
+            }
+            | ParameterOp::ReplaceAll {
+                pattern,
+                replacement,
+            } => expands(pattern) || expands(replacement),
+            _ if !expands(operand) => false,
+            // An unused default never runs.
+            ParameterOp::UseDefault
+            | ParameterOp::AssignDefault
+            | ParameterOp::Error
+            | ParameterOp::UseReplacement => {
+                let (is_set, value) = self.resolve_param_expansion_name(name);
+                let unset_or_null = !is_set || (*colon_variant && value.is_empty());
+                matches!(operator, ParameterOp::UseReplacement) != unset_or_null
+            }
+            _ => true,
+        }
+    }
+
+    async fn rewrite_part(
+        &mut self,
+        part: &WordPart,
+        quoted: bool,
+        whole: bool,
+        in_pattern: bool,
+    ) -> Result<Option<Box<WordPart>>> {
+        // THREAT[TM-DOS-022]: a key or operand may hold another one; each
+        // level re-parses its text, so the nesting is capped.
         if self.operand_expand_depth >= self.max_operand_expand_depth() {
             return Err(crate::error::Error::LineAbort(
                 self.diag("maximum parameter expansion nesting depth exceeded\n"),
             ));
         }
-        self.execution_budget.consume_work(key.len() as u64)?;
         self.operand_expand_depth += 1;
-        let expanded = self.expand_source_assoc_key(key).await;
+        let rewritten = self
+            .rewrite_part_inner(part, quoted, whole, in_pattern)
+            .await;
         self.operand_expand_depth -= 1;
-        let index: String = expanded?.chars().flat_map(|c| ['\\', c]).collect();
-        let element = format!("{array}[{index}]");
-        self.expanded_element = Some((element.clone(), format!("{array}[{key}]")));
-        let mut part = part.clone();
-        match &mut part {
-            WordPart::ArrayAccess { index: i, .. } => *i = index,
-            WordPart::Length(name)
-            | WordPart::ParameterExpansion { name, .. }
-            | WordPart::Substring { name, .. }
-            | WordPart::Transformation { name, .. } => *name = element,
+        rewritten.map(|part| Some(Box::new(part)))
+    }
+
+    async fn rewrite_part_inner(
+        &mut self,
+        part: &WordPart,
+        quoted: bool,
+        whole: bool,
+        in_pattern: bool,
+    ) -> Result<WordPart> {
+        let mut out = part.clone();
+        if let Some((array, key)) = Self::part_element(part) {
+            let index = if self.assoc_key_to_expand(part).is_some() {
+                self.execution_budget.consume_work(key.len() as u64)?;
+                let key = self.expand_source_assoc_key(key).await?;
+                Some(escape_assoc_key(&key))
+            } else if !self.is_assoc_array(self.resolve_nameref(array)) {
+                self.arith_source_number(key).await?
+            } else {
+                None
+            };
+            if let Some(index) = index {
+                let element = format!("{array}[{index}]");
+                self.expanded_element = Some((element.clone(), format!("{array}[{key}]")));
+                match &mut out {
+                    WordPart::ArrayAccess { index: i, .. } => *i = index,
+                    WordPart::Length(name)
+                    | WordPart::ParameterExpansion { name, .. }
+                    | WordPart::Substring { name, .. }
+                    | WordPart::Transformation { name, .. } => *name = element,
+                    _ => {}
+                }
+            }
+        }
+        let expands_operand = self.part_has_operand_words(&out, whole);
+        match &mut out {
+            WordPart::Substring { offset, length, .. } => {
+                if let Some(number) = self.arith_source_number(offset).await? {
+                    *offset = number;
+                }
+                if let Some(length) = length
+                    && let Some(number) = self.arith_source_number(length).await?
+                {
+                    *length = number;
+                }
+            }
+            WordPart::ParameterExpansion {
+                operator, operand, ..
+            } if expands_operand => {
+                let mut prepared = Vec::new();
+                // bash reads patterns and replacements as unquoted text, also
+                // inside an outer `"..."`.
+                match operator {
+                    ParameterOp::ReplaceFirst {
+                        pattern,
+                        replacement,
+                    }
+                    | ParameterOp::ReplaceAll {
+                        pattern,
+                        replacement,
+                    } => {
+                        // The anchor stays in the text, for `expand_replace_pattern`.
+                        let anchor = usize::from(pattern.starts_with(['#', '%']));
+                        let raw = Self::single_quotes_as_quoted(&pattern[anchor..]).into_owned();
+                        self.pattern_word = true;
+                        let reference = self.prepare_operand(&raw, false, &mut prepared).await?;
+                        pattern.replace_range(anchor.., &reference);
+                        let raw = Self::single_quotes_as_quoted(replacement).into_owned();
+                        *replacement = self.prepare_operand(&raw, false, &mut prepared).await?;
+                    }
+                    ParameterOp::UseDefault
+                    | ParameterOp::AssignDefault
+                    | ParameterOp::Error
+                    | ParameterOp::UseReplacement => {
+                        let raw = Self::default_operand(operand, !quoted).into_owned();
+                        self.pattern_word = in_pattern && !quoted;
+                        *operand = self.prepare_operand(&raw, quoted, &mut prepared).await?;
+                    }
+                    _ => {
+                        let raw = Self::single_quotes_as_quoted(operand).into_owned();
+                        self.pattern_word = true;
+                        *operand = self.prepare_operand(&raw, false, &mut prepared).await?;
+                    }
+                }
+                // Set last: expanding an operand may prepare others.
+                self.prepared_operands = prepared;
+            }
             _ => {}
         }
-        Ok(Some(Box::new(part)))
+        Ok(out)
+    }
+
+    /// Parse one operand, expand every expansion in it as a word of its own,
+    /// and add it to `prepared`. Returns the text that names the entry.
+    async fn prepare_operand(
+        &mut self,
+        operand: &str,
+        quoted: bool,
+        prepared: &mut Vec<PreparedOperand>,
+    ) -> Result<String> {
+        // A default in a `case` pattern: what it holds is pattern text too.
+        let in_pattern = std::mem::take(&mut self.pattern_word);
+        if operand.is_empty() {
+            return Ok(String::new());
+        }
+        self.execution_budget.consume_work(operand.len() as u64)?;
+        let (word, quote_mark, force_quoted) = Self::parse_marked_operand(
+            operand,
+            self.limits.max_ast_depth,
+            self.limits.max_parser_operations,
+        );
+        let mut parts = Vec::with_capacity(word.parts.len());
+        let mut leases = Vec::new();
+        let mut in_marked = false;
+        for part in word.parts {
+            if let WordPart::Literal(text) = part {
+                let marks = quote_mark.map_or(0, |m| text.matches(m).count());
+                in_marked ^= marks % 2 == 1;
+                parts.push(OperandPart::Literal(text));
+                continue;
+            }
+            let single = Word {
+                parts: vec![part],
+                quoted: quoted || in_marked || force_quoted,
+                has_unquoted_glob: false,
+                part_quoted: Vec::new(),
+                raw: None,
+            };
+            self.pattern_word = in_pattern && !single.quoted;
+            let value = self.expand_word(&single).await;
+            self.pattern_word = false;
+            let value = value?;
+            leases.push(self.execution_budget.lease_bytes(value.len())?);
+            parts.push(OperandPart::Value(value));
+        }
+        self.operand_serial = self.operand_serial.wrapping_add(1);
+        let name = format!("\u{1}operand:{}", self.operand_serial);
+        prepared.push(PreparedOperand {
+            name: name.clone(),
+            parts: Arc::new(parts),
+            quote_mark,
+            force_quoted,
+            _leases: leases,
+        });
+        Ok(name)
+    }
+
+    /// Whether arithmetic text from the script holds more than the sync
+    /// evaluator's `$name`, `${name}` and `$1`: any other expansion, or an
+    /// associative key that is not plain text.
+    pub(super) fn arith_needs_words(&self, expr: &str) -> bool {
+        if expr.contains('`') || expr.contains("$(") {
+            return true;
+        }
+        Self::has_braced_operator(expr)
+            || (!self.scoped.assoc_arrays.is_empty()
+                && expr.contains('[')
+                && expr.contains(['$', '\'', '"', '\\']))
+    }
+
+    /// `${...}` that holds more than a name.
+    fn has_braced_operator(text: &str) -> bool {
+        text.split("${").skip(1).any(|rest| {
+            let name = rest.split_once('}').map_or(rest, |(name, _)| name);
+            !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        })
+    }
+
+    /// Whether an associative key in `expr` holds such an expansion.
+    pub(super) fn arith_has_word_key(&self, expr: &str) -> bool {
+        !self.scoped.assoc_arrays.is_empty()
+            && expr.len() <= Self::MAX_ARITHMETIC_EXPANSION_BYTES
+            && expr.match_indices('[').any(|(open, _)| {
+                let name = expr[..open]
+                    .rfind(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                    .map_or(&expr[..open], |at| &expr[at + 1..open]);
+                self.is_assoc_array(self.resolve_nameref(name))
+                    && crate::parser::parameter_subscript_end(expr, open)
+                        .is_some_and(|end| Self::has_braced_operator(&expr[open..end]))
+            })
+    }
+
+    /// Evaluate arithmetic that is the script's own text, or `None` when
+    /// [`Self::arith_needs_words`] says that the sync evaluator can take it.
+    /// Expansions run once, as words; the values they give are never expanded
+    /// again (L-ARITH-001). Never pass a value here.
+    pub(super) async fn eval_arith_source(
+        &mut self,
+        expr: &str,
+    ) -> Result<Option<std::result::Result<i64, String>>> {
+        if !self.arith_needs_words(expr) {
+            return Ok(None);
+        }
+        // Boxed: keeps the callers' frames small (TM-DOS-089).
+        let text = Box::pin(self.expand_arith_source(expr)).await?;
+        let (value, writes) = self.arith_eval_unexpanded(&text);
+        self.apply_arith_writes(writes);
+        Ok(Some(value.map_err(|m| {
+            format!("{}: {m}", arithmetic::diag_echo(text.trim()))
+        })))
+    }
+
+    /// [`Self::eval_arith_source`] as text for a sync reader: the number, 0
+    /// after an error (which ends the line).
+    pub(super) async fn arith_source_number(&mut self, expr: &str) -> Result<Option<String>> {
+        Ok(match self.eval_arith_source(expr).await? {
+            None => None,
+            Some(Ok(value)) => Some(value.to_string()),
+            Some(Err(message)) => {
+                self.record_arith_error(message);
+                Some("0".to_string())
+            }
+        })
+    }
+
+    async fn expand_arith_source(&mut self, expr: &str) -> Result<String> {
+        // THREAT[TM-DOS-022]: `$((...))` and `${...}` nest through here.
+        if self.operand_expand_depth >= self.max_operand_expand_depth() {
+            return Err(crate::error::Error::LineAbort(
+                self.arith_diag("", "expression recursion level exceeded"),
+            ));
+        }
+        self.execution_budget.consume_work(expr.len() as u64)?;
+        self.operand_expand_depth += 1;
+        let expanded = self.expand_arith_source_inner(expr).await;
+        self.operand_expand_depth -= 1;
+        let expanded = expanded?;
+        if expanded.len() > Self::MAX_ARITHMETIC_EXPANSION_BYTES {
+            return Err(crate::error::Error::LineAbort(
+                self.arith_diag("", "expression too long"),
+            ));
+        }
+        Ok(expanded)
+    }
+
+    async fn expand_arith_source_inner(&mut self, expr: &str) -> Result<String> {
+        let mut out = String::with_capacity(expr.len());
+        // THREAT[TM-DOS-115]: a value is charged while it is part of `out`.
+        let mut leases = Vec::new();
+        let mut at = 0;
+        while let Some(c) = expr[at..].chars().next() {
+            if c.is_ascii_alphabetic() || c == '_' {
+                let len = expr[at..]
+                    .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                    .unwrap_or(expr.len() - at);
+                let name = &expr[at..at + len];
+                out.push_str(name);
+                at += len;
+                let open = at + (expr[at..].len() - expr[at..].trim_start().len());
+                if !expr[open..].starts_with('[')
+                    || !self.is_assoc_array(self.resolve_nameref(name))
+                {
+                    continue;
+                }
+                // Charged per scan: `c[c[c[` never closes.
+                self.execution_budget
+                    .consume_work((expr.len() - open) as u64)?;
+                if let Some(end) = crate::parser::parameter_subscript_end(expr, open) {
+                    let key = &expr[open + 1..end - 1];
+                    if key.contains(['$', '`', '\'', '"', '\\']) {
+                        let key = self.expand_source_assoc_key(key).await?;
+                        leases.push(self.execution_budget.lease_bytes(2 * key.len())?);
+                        out.push('[');
+                        out.push_str(&escape_assoc_key(&key));
+                        out.push(']');
+                    } else {
+                        out.push_str(&expr[open..end]);
+                    }
+                    at = end;
+                }
+            } else if c == '$' || c == '`' {
+                let len = crate::parser::expansion_len(&expr[at..]);
+                let source = &expr[at..at + len];
+                at += len;
+                if source == "$" {
+                    out.push('$');
+                    continue;
+                }
+                let word = self.arith_expansion_word(source);
+                let value = self.expand_word(&word).await?;
+                leases.push(self.execution_budget.lease_bytes(value.len())?);
+                out.push_str(&value);
+            } else {
+                // Double quotes are dropped: `"$x"` is `$x`.
+                if c != '"' {
+                    out.push(c);
+                }
+                at += c.len_utf8();
+            }
+        }
+        Ok(out)
+    }
+
+    /// One `$...` or `` `...` `` inside arithmetic as a quoted word.
+    fn arith_expansion_word(&self, source: &str) -> Word {
+        let parts = match source.strip_prefix('`') {
+            // `\``, `\\` and `\$` lose their backslash.
+            Some(body) => {
+                let mut command = String::new();
+                let mut chars = body.strip_suffix('`').unwrap_or(body).chars().peekable();
+                while let Some(c) = chars.next() {
+                    match chars.peek() {
+                        Some(&n @ ('`' | '\\' | '$')) if c == '\\' => {
+                            command.push(n);
+                            chars.next();
+                        }
+                        _ => command.push(c),
+                    }
+                }
+                let commands = self
+                    .parse_shell_text(&command)
+                    .map(|script| script.commands)
+                    .unwrap_or_default();
+                vec![WordPart::CommandSubstitution(commands)]
+            }
+            None => {
+                Parser::parse_word_string_with_limits(
+                    source,
+                    self.limits.max_ast_depth,
+                    self.limits.max_parser_operations,
+                )
+                .parts
+            }
+        };
+        Word {
+            parts,
+            quoted: true,
+            has_unquoted_glob: false,
+            part_quoted: Vec::new(),
+            raw: None,
+        }
     }
 
     /// `c[key]` as the script wrote it, for diagnostics: undoes the rewrite
-    /// of [`Self::expand_part_assoc_key`].
+    /// of [`Self::prepare_part`].
     fn source_element_name<'n>(&'n self, name: &'n str) -> &'n str {
         match &self.expanded_element {
             Some((expanded, source)) if expanded == name => source,
@@ -1011,18 +1411,16 @@ impl Interpreter {
         }
     }
 
-    /// `${a[$(cmd)]}`: run the substitutions, then read the element. Boxed
-    /// so its temporaries stay off `expand_word_inner`'s frame.
-    fn array_access_after_subst<'a>(
-        &'a mut self,
-        name: &'a str,
-        index: &'a str,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Option<String>>> + Send + 'a>>
-    {
-        Box::pin(async move {
-            let index = self.expand_command_subs_in_arithmetic(index).await?;
-            Ok(self.array_element(name, &index))
-        })
+    /// `${c[$empty]:-d}`: bash reports the empty key and goes on.
+    #[inline(never)]
+    fn warn_empty_assoc_key(&self, element: &str) {
+        if let Some((array, key)) = element.split_once('[')
+            && self.is_assoc_array(self.resolve_nameref(array))
+            && let Some(key) = key.strip_suffix(']')
+            && self.expand_variable_or_literal(key).is_empty()
+        {
+            self.warn_bad_subscript(array);
+        }
     }
 
     /// `set -u`: `${#v}` / `${v:1}` of an unset name is fatal, and so is
@@ -1378,6 +1776,22 @@ impl Interpreter {
         Ok((Cow::Owned(out), leases))
     }
 
+    /// [`Self::expand_word_to_fields`] for a word whose fields are globbed
+    /// next, plus whether a backslash in them quotes the next character: it
+    /// does for a word with quoted text (`"$x"*`), and for one whose operand
+    /// has some (`${v:-"*"}`), so that text matches literally.
+    pub(super) async fn expand_word_to_glob_fields(
+        &mut self,
+        word: &Word,
+    ) -> Result<(Vec<String>, bool)> {
+        self.fields_for_glob = true;
+        self.glob_fields_escaped = false;
+        let fields = self.expand_word_to_fields(word).await;
+        self.fields_for_glob = false;
+        let escaped = std::mem::take(&mut self.glob_fields_escaped);
+        Ok((fields?, escaped || word.quoted && word.has_unquoted_glob))
+    }
+
     /// Expand a word to multiple fields (for array iteration and command args)
     /// Returns Vec<String> where array expansions like "${arr[@]}" produce multiple fields.
     /// "${arr[*]}" in quoted context joins elements into a single field (bash behavior).
@@ -1389,18 +1803,22 @@ impl Interpreter {
         word: &'a Word,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Vec<String>>> + Send + 'a>> {
         Box::pin(async move {
+            // Taken at once, so words nested in this one never see it.
+            let for_glob = std::mem::take(&mut self.fields_for_glob);
             if Self::has_indirect_part(word)
                 && let Some(desugared) = self.desugar_indirect(word)?
             {
+                self.fields_for_glob = for_glob;
                 return self.expand_word_to_fields(&desugared).await;
             }
             // `${c[$(cmd)]:-"a b"}` alone: the checks below read the element,
             // so its key is expanded (once) before them.
             if let [part] = word.parts.as_slice()
-                && let Some(part) = self.expand_part_assoc_key(part).await?
+                && let Some(part) = self.prepare_part(part, word.quoted, false, false).await?
             {
                 let mut keyed = word.clone();
                 keyed.parts = vec![*part];
+                self.fields_for_glob = for_glob;
                 return self.expand_word_to_fields(&keyed).await;
             }
             // Taken at once so nested command substitutions never see it.
@@ -1517,7 +1935,7 @@ impl Interpreter {
             let has_mixed_part_quotes =
                 word.part_quoted.iter().any(|q| *q) && word.part_quoted.iter().any(|q| !*q);
             if has_mixed_part_quotes {
-                return self.split_word_segments(word).await;
+                return self.split_word_segments(word, for_glob).await;
             }
 
             // For other words, expand to a single field then apply IFS word splitting
@@ -1543,7 +1961,7 @@ impl Interpreter {
             // (`${w}:b` with IFS=:) and quoted text inside an operand
             // (`${v:-"a b"}`) stay whole.
             if has_expansion && (word.parts.len() > 1 || self.quoted_operand_used(&word.parts[0])) {
-                return self.split_word_segments(word).await;
+                return self.split_word_segments(word, for_glob).await;
             }
 
             let expanded = self.expand_word_inner(word, None).await?;
@@ -1654,7 +2072,7 @@ impl Interpreter {
             ParameterOp::UseReplacement => true,
             _ => return false,
         };
-        if !operand.contains('"') {
+        if !operand.contains(['"', '\\']) {
             return false;
         }
         let (is_set, value) = self.resolve_param_expansion_name(name);
@@ -1666,7 +2084,15 @@ impl Interpreter {
     /// protected, unquoted expansion results split, and the fields they
     /// make join the text around them (`1${u:-"2 3" "4 5"}6` gives
     /// `12 3` and `4 56`).
-    async fn split_word_segments(&mut self, word: &Word) -> Result<Vec<String>> {
+    ///
+    /// `for_glob`: the fields are globbed next, so quoted operand text is
+    /// escaped (see [`Self::expand_word_to_glob_fields`]).
+    async fn split_word_segments(&mut self, word: &Word, for_glob: bool) -> Result<Vec<String>> {
+        let escape = for_glob
+            && !word.has_unquoted_glob
+            && word.parts.iter().enumerate().any(|(idx, part)| {
+                !Self::part_is_quoted(word, idx) && self.quoted_operand_used(part)
+            });
         let ifs_null = matches!(self.scoped.variables.get("IFS"), Some(v) if v.is_empty());
         // A null IFS never splits, but unquoted `$@`/`$*` still yield one
         // field per parameter: each starts a new group of segments.
@@ -1724,7 +2150,7 @@ impl Interpreter {
                 }
                 continue;
             }
-            let keyed = self.expand_part_assoc_key(part).await?;
+            let keyed = self.prepare_part(part, quoted, false, false).await?;
             let part = keyed.as_deref().unwrap_or(part);
             if !quoted && self.quoted_operand_used(part) {
                 let WordPart::ParameterExpansion { operand, .. } = part else {
@@ -1741,6 +2167,15 @@ impl Interpreter {
                                 .await?
                         }
                     };
+                    let segment = if escape {
+                        (
+                            Self::escape_glob_segment(&segment.0, q),
+                            segment.1,
+                            segment.2,
+                        )
+                    } else {
+                        segment
+                    };
                     if let Some(group) = groups.last_mut() {
                         group.push(segment);
                     }
@@ -1750,10 +2185,21 @@ impl Interpreter {
             let segment = self
                 .mixed_word_segment(word, idx, part, quoted, &mut tilde_leases)
                 .await?;
+            let segment = if escape {
+                (
+                    Self::escape_glob_segment(&segment.0, quoted),
+                    segment.1,
+                    segment.2,
+                )
+            } else {
+                segment
+            };
             if let Some(group) = groups.last_mut() {
                 group.push(segment);
             }
         }
+        // Set last: the expansions above glob words of their own.
+        self.glob_fields_escaped = escape;
         if groups.len() == 1 {
             return self.split_marked_segments(groups.pop().unwrap_or_default());
         }
@@ -1765,6 +2211,15 @@ impl Interpreter {
             }
         }
         Ok(out)
+    }
+
+    /// Text of a field where a backslash quotes the next character.
+    fn escape_glob_segment(text: &str, quoted: bool) -> String {
+        if quoted {
+            Self::quote_expansion_for_quoted_glob(text)
+        } else {
+            text.replace('\\', "\\\\")
+        }
     }
 
     /// One part of a mixed-quote word as `(value, protected, keeps_empty)`:
@@ -1914,7 +2369,7 @@ impl Interpreter {
         let mut fields: Vec<Vec<(String, bool, bool)>> = vec![Vec::new()];
         for (idx, part) in word.parts.iter().enumerate() {
             let q = part_quoted(idx);
-            let keyed = self.expand_part_assoc_key(part).await?;
+            let keyed = self.prepare_part(part, q, false, false).await?;
             let part = keyed.as_deref().unwrap_or(part);
             if let Some(elems) = self.part_at_fields(part, q).await? {
                 for (i, elem) in elems.into_iter().enumerate() {
@@ -2048,7 +2503,7 @@ impl Interpreter {
     /// (and all of it, inside an outer `"..."`) are quoted parts.
     fn operand_word(&self, operand: &str, outer_quoted: bool) -> Word {
         let (parsed, quote_mark, force_quoted) = Self::parse_marked_operand(
-            operand,
+            &Self::default_operand(operand, !outer_quoted),
             self.limits.max_ast_depth,
             self.limits.max_parser_operations,
         );
@@ -2075,14 +2530,7 @@ impl Interpreter {
                         part_quoted.push(outer_quoted || in_marked || force_quoted);
                     }
                 }
-                mut other => {
-                    // A nested `${b:-"x y"}` keeps its own quotes.
-                    if let (Some(m), WordPart::ParameterExpansion { operand: inner, .. }) =
-                        (quote_mark, &mut other)
-                        && inner.contains(m)
-                    {
-                        *inner = inner.replace(m, "\"");
-                    }
+                other => {
                     parts.push(other);
                     part_quoted.push(outer_quoted || in_marked || force_quoted);
                 }
@@ -2098,7 +2546,7 @@ impl Interpreter {
     }
 
     /// Expansion parts whose unquoted result undergoes IFS field splitting.
-    fn is_field_split_expansion(part: &WordPart) -> bool {
+    pub(super) fn is_field_split_expansion(part: &WordPart) -> bool {
         matches!(
             part,
             WordPart::Variable(_)
@@ -2409,72 +2857,20 @@ impl Interpreter {
         Ok(fields)
     }
 
-    /// Expand an operand string from a parameter expansion (sync, lazy).
-    /// Only called when the operand is actually needed, providing lazy evaluation.
-    /// `${x:-$(cmd)}`: run the operand's command substitutions before the
-    /// sync operand expansion, only when the operator uses the operand (so
-    /// an unused default never runs). Outputs queue in `operand_substs`.
-    async fn prefetch_operand_substs(
-        &mut self,
-        operator: &ParameterOp,
-        operand: &str,
-        colon_variant: bool,
-        is_set: bool,
-        value: &str,
-    ) -> Result<()> {
-        self.operand_substs.clear();
-        if !operand.contains("$(") {
-            return Ok(());
-        }
-        let unset_or_null = !is_set || (colon_variant && value.is_empty());
-        let uses_operand = match operator {
-            ParameterOp::UseDefault | ParameterOp::AssignDefault | ParameterOp::Error => {
-                unset_or_null
-            }
-            ParameterOp::UseReplacement => !unset_or_null,
-            _ => false,
-        };
-        if !uses_operand {
-            return Ok(());
-        }
-        let (word, _, _) = Self::parse_marked_operand(
-            operand,
-            self.limits.max_ast_depth,
-            self.limits.max_parser_operations,
-        );
-        for part in &word.parts {
-            if let WordPart::CommandSubstitution(commands) = part {
-                // THREAT[TM-DOS-088]: same depth accounting as word `$(...)`.
-                if self.counters.push_subst(&self.limits).is_err() {
-                    return Err(crate::error::Error::Execution(
-                        "maximum command substitution depth exceeded".to_string(),
-                    ));
-                }
-                let out = self.execute_cmd_subst(commands).await?;
-                self.operand_substs.push_back(out);
-            }
-        }
-        Ok(())
-    }
-
     fn max_operand_expand_depth(&self) -> usize {
         const MAX_OPERAND_EXPAND_DEPTH: usize = 32;
         self.limits.max_ast_depth.min(MAX_OPERAND_EXPAND_DEPTH)
     }
 
+    /// The value of an operand. `$name` and literal text are read here; any
+    /// other expansion was expanded by [`Self::prepare_operand`], and the
+    /// operand then names its entry.
     pub(super) fn expand_operand(&mut self, operand: &str) -> String {
         let tilde = std::mem::take(&mut self.operand_tilde);
+        // Text that no pattern match reads: quoted characters need no escape.
         let repl = std::mem::take(&mut self.operand_replacement);
+        let plain = std::mem::take(&mut self.operand_text) || repl;
         if operand.is_empty() {
-            return String::new();
-        }
-        // THREAT[TM-DOS-022]: Cap recursive parameter expansion operand parsing
-        // (`${a:-${b:-...}}`) to prevent native stack overflow and quadratic
-        // re-parsing outside ExecutionBudget.
-        if self.operand_expand_depth >= self.max_operand_expand_depth() {
-            self.record_arith_error(
-                "maximum parameter expansion nesting depth exceeded".to_string(),
-            );
             return String::new();
         }
         if let Err(error) = self
@@ -2484,13 +2880,16 @@ impl Interpreter {
             self.refuse(error);
             return String::new();
         }
-        self.operand_expand_depth += 1;
-        let expanded = self.expand_operand_inner(operand, tilde, repl);
-        self.operand_expand_depth -= 1;
-        expanded
-    }
-
-    fn expand_operand_inner(&mut self, operand: &str, tilde: bool, repl: bool) -> String {
+        if operand.starts_with('\u{1}')
+            && let Some(prepared) = self.prepared_operands.iter().find(|p| p.name == operand)
+        {
+            let (parts, mark, forced) = (
+                prepared.parts.clone(),
+                prepared.quote_mark,
+                prepared.force_quoted,
+            );
+            return self.join_operand(&parts, mark, forced, tilde, repl, plain);
+        }
         // Strip quotes from operand before parsing.
         // For pattern-removal operators, quoted glob chars must stay literal.
         // Track stripped double-quoted spans with a marker that cannot be
@@ -2502,128 +2901,90 @@ impl Interpreter {
             self.limits.max_ast_depth,
             self.limits.max_parser_operations,
         );
+        let parts: Vec<OperandPart> = word
+            .parts
+            .into_iter()
+            .filter_map(|part| match part {
+                WordPart::Literal(text) => Some(OperandPart::Literal(text)),
+                WordPart::Variable(name) => Some(OperandPart::Value(self.expand_variable(&name))),
+                // Never reached from a word: `prepare_part` ran first.
+                _ => None,
+            })
+            .collect();
+        self.join_operand(&parts, quote_mark, force_quoted, tilde, repl, plain)
+    }
+
+    /// Join an operand's literal text and values, with quoted text kept out
+    /// of pattern matching.
+    fn join_operand(
+        &mut self,
+        parts: &[OperandPart],
+        quote_mark: Option<char>,
+        force_quoted: bool,
+        tilde: bool,
+        repl: bool,
+        plain: bool,
+    ) -> String {
         let mut result = String::new();
         let mut operand_leases = Vec::new();
         let mut in_marked = false;
-        for (idx, part) in word.parts.iter().enumerate() {
-            match part {
-                WordPart::Literal(s) => {
-                    // `${x:-~}`, `${x#~/}`: a leading unquoted `~`.
-                    let tilde_expanded = if tilde && idx == 0 && !force_quoted {
-                        let seg_end = quote_mark.and_then(|m| s.find(m)).unwrap_or(s.len());
-                        let continues = seg_end < s.len() || word.parts.len() > 1;
-                        let expansion = (|| {
-                            let Some(mut expanded) =
-                                self.tilde_expand_literal(&s[..seg_end], &[0], false, continues)?
-                            else {
-                                return Ok(None);
-                            };
-                            expanded.try_push_str(&s[seg_end..])?;
-                            operand_leases.push(self.execution_budget.lease_bytes(expanded.len())?);
-                            Ok::<_, crate::limits::LimitExceeded>(Some(expanded))
-                        })();
-                        match expansion {
-                            Ok(expanded) => expanded,
-                            Err(error) => {
-                                self.refuse(error);
-                                return String::new();
-                            }
-                        }
-                    } else {
-                        None
+        for (idx, part) in parts.iter().enumerate() {
+            let s = match part {
+                OperandPart::Literal(s) => s,
+                OperandPart::Value(value) => {
+                    Self::push_operand_expansion(
+                        &mut result,
+                        value,
+                        !plain && (in_marked || force_quoted),
+                    );
+                    continue;
+                }
+            };
+            // `${x:-~}`, `${x#~/}`: a leading unquoted `~`.
+            let tilde_expanded = if tilde && idx == 0 && !force_quoted {
+                let seg_end = quote_mark.and_then(|m| s.find(m)).unwrap_or(s.len());
+                let continues = seg_end < s.len() || parts.len() > 1;
+                let expansion = (|| {
+                    let Some(mut expanded) =
+                        self.tilde_expand_literal(&s[..seg_end], &[0], false, continues)?
+                    else {
+                        return Ok(None);
                     };
-                    let text = tilde_expanded.as_deref().unwrap_or(s);
-                    if repl {
-                        Self::push_replacement_literal(
-                            &mut result,
-                            text,
-                            quote_mark,
-                            &mut in_marked,
-                            force_quoted,
-                        );
-                    } else {
-                        Self::push_marked_literal(
-                            &mut result,
-                            text,
-                            quote_mark,
-                            &mut in_marked,
-                            force_quoted,
-                        );
+                    expanded.try_push_str(&s[seg_end..])?;
+                    operand_leases.push(self.execution_budget.lease_bytes(expanded.len())?);
+                    Ok::<_, crate::limits::LimitExceeded>(Some(expanded))
+                })();
+                match expansion {
+                    Ok(expanded) => expanded,
+                    Err(error) => {
+                        self.refuse(error);
+                        return String::new();
                     }
                 }
-                WordPart::Variable(name) => {
-                    let expanded = self.expand_variable(name);
-                    Self::push_operand_expansion(
-                        &mut result,
-                        &expanded,
-                        !repl && (in_marked || force_quoted),
-                    );
-                }
-                WordPart::ArithmeticExpansion(expr) => {
-                    let val = self.evaluate_arithmetic_with_assign(expr).to_string();
-                    Self::push_operand_expansion(
-                        &mut result,
-                        &val,
-                        !repl && (in_marked || force_quoted),
-                    );
-                }
-                WordPart::ParameterExpansion {
-                    name,
-                    operator,
-                    operand: inner_operand,
-                    colon_variant,
-                } => {
-                    let (is_set, value) = self.resolve_param_expansion_name(name);
-                    // The nested operand still holds this level's quote
-                    // marks: give it back its `"` (`${a:-${b:-"1 2"}}`).
-                    let restored;
-                    let inner_operand = match quote_mark {
-                        Some(m) if inner_operand.contains(m) => {
-                            restored = inner_operand.replace(m, "\"");
-                            &restored
-                        }
-                        _ => inner_operand,
-                    };
-                    let expanded = self.apply_parameter_op(
-                        &value,
-                        name,
-                        operator,
-                        inner_operand,
-                        *colon_variant,
-                        is_set,
-                    );
-                    Self::push_operand_expansion(
-                        &mut result,
-                        &expanded,
-                        !repl && (in_marked || force_quoted),
-                    );
-                }
-                WordPart::Length(name) => {
-                    let value = self.shell_length(&self.expand_variable(name)).to_string();
-                    Self::push_operand_expansion(
-                        &mut result,
-                        &value,
-                        !repl && (in_marked || force_quoted),
-                    );
-                }
-                // Run ahead by `prefetch_operand_substs` (default-family
-                // operators only); other operators leave the queue empty.
-                WordPart::CommandSubstitution(_) => {
-                    if let Some(out) = self.operand_substs.pop_front() {
-                        Self::push_operand_expansion(
-                            &mut result,
-                            &out,
-                            !repl && (in_marked || force_quoted),
-                        );
-                    }
-                }
-                // `${x:-${(m)y}}`: abandons the line like a top-level one.
-                // The line-abort slot is shared with arithmetic errors.
-                WordPart::BadSubstitution(text) => {
-                    self.record_arith_error(format!("{text}: bad substitution"));
-                }
-                // TODO: process substitution in sync operand expansion
-                _ => {}
+            } else {
+                None
+            };
+            let text = tilde_expanded.as_deref().unwrap_or(s);
+            if repl {
+                Self::push_replacement_literal(
+                    &mut result,
+                    text,
+                    quote_mark,
+                    &mut in_marked,
+                    force_quoted,
+                );
+            } else if plain {
+                result.extend(text.chars().filter(|&c| Some(c) != quote_mark));
+                let marks = quote_mark.map_or(0, |m| text.matches(m).count());
+                in_marked ^= marks % 2 == 1;
+            } else {
+                Self::push_marked_literal(
+                    &mut result,
+                    text,
+                    quote_mark,
+                    &mut in_marked,
+                    force_quoted,
+                );
             }
         }
         result
@@ -2647,31 +3008,28 @@ impl Interpreter {
         quote_mark: Option<char>,
     ) -> (String, usize) {
         let mut result = String::with_capacity(operand.len());
-        let chars: Vec<char> = operand.chars().collect();
         let mut unescaped_quotes = 0;
-        let mut i = 0;
-        while i < chars.len() {
-            if chars[i] == '\x00' && i + 1 < chars.len() {
+        let mut at = 0;
+        while let Some(c) = operand[at..].chars().next() {
+            let next = operand[at + c.len_utf8()..].chars().next();
+            let kept = match (c, next) {
                 // NUL sentinel: next char is literal (from lexer escape processing)
-                result.push(chars[i]);
-                result.push(chars[i + 1]);
-                i += 2;
-            } else if chars[i] == '\\' && i + 1 < chars.len() && chars[i + 1] == '"' {
+                ('\x00', Some(n)) => 1 + n.len_utf8(),
                 // Escaped double quote \" → literal " (keep both for parse_word)
-                result.push(chars[i]);
-                result.push(chars[i + 1]);
-                i += 2;
-            } else if chars[i] == '"' {
-                // Unescaped double quote: skip it (strip the quote character).
-                unescaped_quotes += 1;
-                if let Some(quote_mark) = quote_mark {
-                    result.push(quote_mark);
+                ('\\', Some('"')) => 2,
+                // `${...}` and `$(...)` have quotes of their own.
+                ('$', Some('{' | '(')) => crate::parser::expansion_len(&operand[at..]),
+                ('"', _) => {
+                    // Unescaped double quote: skip it (strip the quote character).
+                    unescaped_quotes += 1;
+                    result.extend(quote_mark);
+                    at += 1;
+                    continue;
                 }
-                i += 1;
-            } else {
-                result.push(chars[i]);
-                i += 1;
-            }
+                _ => c.len_utf8(),
+            };
+            result.push_str(&operand[at..at + kept]);
+            at += kept;
         }
         (result, unescaped_quotes)
     }
@@ -3369,16 +3727,14 @@ impl Interpreter {
         match operator {
             ParameterOp::UseDefault => {
                 if use_default {
-                    self.operand_tilde = self.operand_outer_unquoted;
-                    self.expand_operand(operand)
+                    self.expand_default_operand(operand)
                 } else {
                     value.to_string()
                 }
             }
             ParameterOp::AssignDefault => {
                 if use_default {
-                    self.operand_tilde = self.operand_outer_unquoted;
-                    let expanded = self.expand_operand(operand);
+                    let expanded = self.expand_default_operand(operand);
                     self.set_parameter_expansion_target(name, expanded.clone());
                     expanded
                 } else {
@@ -3387,16 +3743,14 @@ impl Interpreter {
             }
             ParameterOp::UseReplacement => {
                 if use_replacement {
-                    self.operand_tilde = self.operand_outer_unquoted;
-                    self.expand_operand(operand)
+                    self.expand_default_operand(operand)
                 } else {
                     String::new()
                 }
             }
             ParameterOp::Error => {
                 if use_default {
-                    self.operand_tilde = self.operand_outer_unquoted;
-                    let expanded = self.expand_operand(operand);
+                    let expanded = self.expand_default_operand(operand);
                     let name = self.source_element_name(name);
                     let msg = if expanded.is_empty() {
                         self.diag(format!("{}: parameter null or not set\n", name))
@@ -3505,6 +3859,62 @@ impl Interpreter {
         .into()
     }
 
+    /// Expand the operand of `-`, `=`, `?` or `+`.
+    fn expand_default_operand(&mut self, operand: &str) -> String {
+        let unquoted = self.operand_outer_unquoted;
+        self.operand_tilde = unquoted;
+        self.operand_text = !std::mem::take(&mut self.operand_in_pattern);
+        self.expand_operand(&Self::default_operand(operand, unquoted))
+    }
+
+    /// The operand of `-`, `=`, `?` or `+`. Outside double quotes a
+    /// backslash quotes the next character (`${v:-a\ b}` is one word); it
+    /// becomes a `"..."` span like the other quotes. Inside them it does so
+    /// in the operand's own quotes (`"${v:-"a\ b"}"`), as in bash.
+    fn default_operand(operand: &str, unquoted: bool) -> std::borrow::Cow<'_, str> {
+        if !operand.contains('\\') && !(unquoted && operand.contains('\'')) {
+            return std::borrow::Cow::Borrowed(operand);
+        }
+        let operand = &*if unquoted {
+            Self::single_quotes_as_quoted(operand)
+        } else {
+            std::borrow::Cow::Borrowed(operand)
+        };
+        let mut out = String::with_capacity(operand.len() + 8);
+        let mut in_dq = false;
+        let mut at = 0;
+        while let Some(c) = operand[at..].chars().next() {
+            let next = operand[at + c.len_utf8()..].chars().next();
+            let mut kept = c.len_utf8();
+            match (c, next) {
+                ('$', Some('{' | '(')) => kept = crate::parser::expansion_len(&operand[at..]),
+                ('\x00', Some(n)) => kept += n.len_utf8(),
+                ('\\', Some(mut n)) => {
+                    kept += n.len_utf8();
+                    if n == '\x00'
+                        && let Some(marked) = operand[at + kept..].chars().next()
+                    {
+                        // A quote-marker byte keeps its sentinel.
+                        n = marked;
+                        kept += n.len_utf8();
+                    }
+                    if in_dq != unquoted {
+                        out.push_str(if unquoted { "\"\x00" } else { "\x00" });
+                        out.push(n);
+                        out.extend(unquoted.then_some('"'));
+                        at += kept;
+                        continue;
+                    }
+                }
+                ('"', _) => in_dq = !in_dq,
+                _ => {}
+            }
+            out.push_str(&operand[at..at + kept]);
+            at += kept;
+        }
+        std::borrow::Cow::Owned(out)
+    }
+
     /// Expand a `#`/`%` pattern operand. Bash removes quotes there even in a
     /// double-quoted word, so `'...'` spans count as quoted (literal) text.
     pub(super) fn expand_pattern_operand(&mut self, operand: &str) -> String {
@@ -3553,6 +3963,13 @@ impl Interpreter {
         let mut in_dq = false;
         while let Some(c) = chars.next() {
             match c {
+                // `${...}` and `$(...)` have quotes of their own.
+                '$' if chars.as_str().starts_with(['{', '(']) => {
+                    let rest = &operand[operand.len() - chars.as_str().len() - 1..];
+                    let (nested, rest) = rest.split_at(crate::parser::expansion_len(rest));
+                    out.push_str(nested);
+                    chars = rest.chars();
+                }
                 '\x00' | '\\' => {
                     out.push(c);
                     if let Some(n) = chars.next() {
@@ -4012,6 +4429,29 @@ impl Interpreter {
         }
         Some(None)
     }
+}
+
+/// Every character backslash-escaped, so key readers take it as plain text.
+fn escape_assoc_key(key: &str) -> String {
+    key.chars().flat_map(|c| ['\\', c]).collect()
+}
+
+/// A piece of an operand whose expansions have run.
+pub(super) enum OperandPart {
+    /// Text from the script, with quote marks (see `parse_marked_operand`).
+    Literal(String),
+    /// What an expansion gave.
+    Value(String),
+}
+
+/// An operand expanded ahead of the sync code that applies the operator.
+pub(super) struct PreparedOperand {
+    /// The text that stands for this operand in the rewritten part.
+    name: String,
+    parts: Arc<Vec<OperandPart>>,
+    quote_mark: Option<char>,
+    force_quoted: bool,
+    _leases: Vec<crate::limits::ExecutionBudgetLease>,
 }
 
 /// Whether arithmetic text assigns: `b=2`, `i+=1`, `i++`, `--i`.

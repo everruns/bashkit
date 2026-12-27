@@ -341,10 +341,13 @@ source touches word text (`x<(true)`, `<(true)x`, `2<(true)`, `x=<(true)`)
 joins that word or assignment value (`Parser::join_adjacent_word`, by span
 adjacency), as bash reads it as one word.
 
-**Substitutions in `${x:-...}` operands.** Operand expansion is sync, so the
-`$(...)` parts of a `:-`/`:=`/`:?`/`:+` operand run ahead in
-`prefetch_operand_substs` (async) and are consumed in order. They run only
-when the operator uses the operand, so an unused default never executes.
+**Text nested in an expansion.** The parser keeps a key, subscript, offset,
+pattern, replacement or default as source text. `Interpreter::prepare_part`
+(async) expands it with the word expander before the sync code reads the
+part, once, and an unused default never runs. The sync readers take only
+`$name`, literal text, numbers and prepared operands: teach a new form to
+`expand_word`, not to them (#3221). Arithmetic text goes through
+`eval_arith_source` in the same way.
 `${x:-$(echo })}`: the lexer and `read_brace_operand` let a substitution own
 its braces.
 

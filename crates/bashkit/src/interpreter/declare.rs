@@ -1324,11 +1324,12 @@ impl Interpreter {
             // `a[$(cmd)]=v`: run the substitutions first (boxed: keeps
             // this future small on the assignment path).
             let expanded;
-            let sub = if sub.contains("$(") || sub.contains('`') {
-                expanded = Box::pin(self.expand_command_subs_in_arithmetic(sub)).await?;
-                expanded.as_str()
-            } else {
-                sub
+            let sub = match self.arith_source_number(sub).await? {
+                Some(number) => {
+                    expanded = number;
+                    expanded.as_str()
+                }
+                None => sub,
             };
             let idx = self
                 .indexed_write_subscript(name, sub)
@@ -1652,17 +1653,8 @@ impl Interpreter {
     /// One brace-expanded compound element: splitting, splats, then globbing
     /// for words with unquoted literal text.
     async fn expand_element_word(&mut self, word: &Word) -> Result<Vec<String>> {
-        let is_unquoted_expansion = !word.quoted
-            && word.parts.iter().any(|p| {
-                matches!(
-                    p,
-                    WordPart::Variable(_)
-                        | WordPart::CommandSubstitution(_)
-                        | WordPart::ArithmeticExpansion(_)
-                        | WordPart::ParameterExpansion { .. }
-                        | WordPart::ArrayAccess { .. }
-                )
-            });
+        let is_unquoted_expansion =
+            !word.quoted && word.parts.iter().any(Self::is_field_split_expansion);
         let is_splat = word.quoted
             && word.parts.len() == 1
             && matches!(
@@ -1673,12 +1665,13 @@ impl Interpreter {
                 && word.parts.len() == 1
                 && matches!(&word.parts[0], WordPart::Variable(n) if n == "@");
         if is_unquoted_expansion {
-            // Split fields are pathname-expanded like command words:
+            // Split and pathname-expanded like command words:
             // `p='*.txt'; a=($p)` holds the matching files.
-            let expanded = self.expand_array_word(word).await?;
+            let (split, escaped) = self.expand_word_to_glob_fields(word).await?;
+            let split = self.lease_array_fields(split)?;
             let mut fields = Vec::new();
-            for field in self.ifs_split(&expanded)? {
-                match self.expand_glob_item(&field, false).await {
+            for field in split.iter() {
+                match self.expand_glob_item(field, escaped).await {
                     Ok(items) => fields.extend(items),
                     Err(pat) => return Err(self.failglob_abort(&pat)),
                 }
