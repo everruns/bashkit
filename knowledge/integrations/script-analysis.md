@@ -73,7 +73,8 @@ opaque (`is_opaque()`). It cannot name what a script computes, so it flags:
   dynamic, because the subscript is evaluated arithmetically and bashkit runs
   `$(…)` in it
 - (`Bash::analyze` only) state from an earlier call on the same instance: a
-  function or (with `expand_aliases`) an alias defined before, a nameref, a
+  function or an alias defined before (an alias if `expand_aliases` is on or the
+  script calls `shopt`; one of a keyword always counts then), a nameref, a
   prompt variable holding `$(…)`, a pending trap, or a command name that is no
   builtin and so can only resolve to a script file through `PATH`
 - a script that may trace (`set -x`, `set $opts`) and also writes a variable it
