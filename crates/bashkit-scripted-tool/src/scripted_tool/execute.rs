@@ -502,6 +502,23 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_scripted_tool_enforces_loop_and_input_limits() {
+        let build = |limits| ScriptedTool::builder("bounded").limits(limits).build();
+
+        let loops = build(ExecutionLimits::new().max_total_loop_iterations(5));
+        let single = ToolRequest::new("for a in 1 2 3; do :; done");
+        assert_eq!(loops.execute(single).await.exit_code, 0);
+        let nested = ToolRequest::new("for a in 1 2 3; do for b in 1 2 3; do :; done; done");
+        assert_ne!(loops.execute(nested).await.exit_code, 0);
+
+        let input = build(ExecutionLimits::new().max_input_bytes(10));
+        let fits = ToolRequest::new("echo 12345");
+        assert_eq!(input.execute(fits).await.exit_code, 0);
+        let long = ToolRequest::new("echo 123456");
+        assert_ne!(input.execute(long).await.exit_code, 0);
+    }
+
+    #[tokio::test]
     async fn test_scripted_tool_execute_with_status_honors_timeout_ms() {
         let tool = ScriptedTool::builder("timeout_status_test")
             .async_tool_fn(

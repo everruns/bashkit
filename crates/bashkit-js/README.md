@@ -736,6 +736,8 @@ import {
 - `maxSessionCommands?: number`, session-wide cap on commands across calls (default 100,000)
 - `maxMemory?: number`
 - `maxInputBytes?: number`
+- `fsLimits?: FsLimits`, filesystem quotas over the profile's: `maxTotalBytes`, `maxFileSize`, `maxFileCount`, `maxDirCount`, `maxPathDepth`, `maxFilenameLength`, `maxPathLength`
+- `readonlyFilesystem?: boolean`, deny every change after `files` and `mounts` are applied
 - `timeoutMs?: number`, execution timeout; also the limit of each embedded Python, TypeScript and SQLite run (default 30 s)
 - `files?: Record<string, string | (() => string) | (() => Promise<string>)>`
 - `mounts?: Array<{ path: string; root: string; writable?: boolean }>`

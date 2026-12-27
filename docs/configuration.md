@@ -191,7 +191,17 @@ deadline counts as a timeout.
 ## Other bindings
 
 The Python and JavaScript bindings take the same options as constructor
-arguments rather than a builder. For example, in JavaScript:
+arguments rather than a builder. These limits have the same meaning in all
+three:
+
+| Limit | Rust | Python | Node |
+|-------|------|--------|------|
+| Iterations over all loops of a call | `ExecutionLimits::max_total_loop_iterations` | `max_total_loop_iterations=` | `maxTotalLoopIterations` |
+| Script size in bytes | `ExecutionLimits::max_input_bytes` | `max_input_bytes=` | `maxInputBytes` |
+| Filesystem quotas | `BashBuilder::filesystem_limits` | `fs_limits=` | `fsLimits` |
+| Read-only filesystem | `BashBuilder::readonly_filesystem` | `readonly_filesystem=` | `readonlyFilesystem` |
+
+For example, in JavaScript:
 
 ```typescript
 import { Bash, ExecutionProfile } from "@everruns/bashkit";

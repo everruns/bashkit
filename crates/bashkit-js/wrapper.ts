@@ -73,7 +73,8 @@ const nativeCommandWrite: (
   output: unknown,
   bytes: Uint8Array,
 ) => Promise<void> = native.__commandWrite;
-const nativeCreateFileSystem: () => any = native.__createFileSystem;
+const nativeCreateFileSystem: (fsLimits?: FsLimits) => any =
+  native.__createFileSystem;
 const nativeRealFileSystem: (
   hostPath: string,
   writable?: boolean,
@@ -224,6 +225,25 @@ export interface BuiltinContext {
 export type BuiltinCallback = (ctx: BuiltinContext) => string | Promise<string>;
 
 /**
+ * Quotas for the built-in in-memory filesystem ({@link BashOptions.fsLimits}).
+ *
+ * The same set as the Python binding's `fs_limits=`.
+ */
+export interface FsLimits {
+  /** Bytes over all files. */
+  maxTotalBytes?: number;
+  /** Bytes in one file. */
+  maxFileSize?: number;
+  maxFileCount?: number;
+  maxDirCount?: number;
+  maxPathDepth?: number;
+  /** Bytes in one path component. */
+  maxFilenameLength?: number;
+  /** Bytes in a whole path. */
+  maxPathLength?: number;
+}
+
+/**
  * Options for creating a Bash or BashTool instance.
  */
 export interface BashOptions extends RuntimeFunctionOptions {
@@ -346,6 +366,24 @@ export interface BashOptions extends RuntimeFunctionOptions {
    * resolve under one of these prefixes; otherwise the call is rejected.
    */
   allowedMountPaths?: string[];
+  /**
+   * Quotas for the built-in filesystem, over the profile's.
+   *
+   * Names left out keep the profile's value. Unknown names and values that
+   * are not non-negative integers throw a `TypeError`.
+   *
+   * @example
+   * ```typescript
+   * const bash = new Bash({ fsLimits: { maxFileCount: 50_000 } });
+   * ```
+   */
+  fsLimits?: FsLimits;
+  /**
+   * Deny all filesystem mutations after `files` and `mounts` are applied.
+   *
+   * Covers scripts and the host-side write helpers alike.
+   */
+  readonlyFilesystem?: boolean;
   /**
    * Enable embedded Python execution (`python`/`python3` builtins).
    *
@@ -662,6 +700,35 @@ function resolveFilesSync(
   return resolved;
 }
 
+const FS_LIMIT_KEYS = [
+  "maxTotalBytes",
+  "maxFileSize",
+  "maxFileCount",
+  "maxDirCount",
+  "maxPathDepth",
+  "maxFilenameLength",
+  "maxPathLength",
+] as const satisfies readonly (keyof FsLimits)[];
+
+/** Refuse a misspelled or malformed quota: ignoring it would drop a bound. */
+function checkedFsLimits(limits?: FsLimits): FsLimits | undefined {
+  if (limits === undefined) return undefined;
+  if (typeof limits !== "object" || limits === null || Array.isArray(limits)) {
+    throw new TypeError("fsLimits must be an object");
+  }
+  for (const [key, value] of Object.entries(limits)) {
+    if (!(FS_LIMIT_KEYS as readonly string[]).includes(key)) {
+      throw new TypeError(
+        `unknown fsLimits key ${JSON.stringify(key)}; expected one of ${FS_LIMIT_KEYS.join(", ")}`,
+      );
+    }
+    if (value !== undefined && !(Number.isSafeInteger(value) && value >= 0)) {
+      throw new TypeError(`fsLimits.${key} must be a non-negative integer`);
+    }
+  }
+  return limits;
+}
+
 function toNativeOptions(
   options?: BashOptions,
   resolvedFiles?: Record<string, string>,
@@ -689,6 +756,8 @@ function toNativeOptions(
       writable: m.writable,
     })),
     allowedMountPaths: options?.allowedMountPaths,
+    fsLimits: checkedFsLimits(options?.fsLimits),
+    readonlyFilesystem: options?.readonlyFilesystem,
     python: options?.python,
     pythonImports: options?.pythonImports,
     externalFunctions: options?.externalFunctions,
@@ -1107,8 +1176,9 @@ export class FileSystem {
   }
   private external?: unknown;
 
-  constructor() {
-    this.native = nativeCreateFileSystem();
+  /** An empty in-memory filesystem; `fsLimits` sets quotas over the defaults. */
+  constructor(options?: { fsLimits?: FsLimits }) {
+    this.native = nativeCreateFileSystem(checkedFsLimits(options?.fsLimits));
   }
 
   static fromNative(nativeFs: any, owner?: object): FileSystem {

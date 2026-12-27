@@ -2,6 +2,10 @@
   "schema_version": 1,
   "capabilities": {
     "execution_limits": "Host-configurable execution resource limits",
+    "total_loop_limit": "Cap on iterations over all loops of one execution",
+    "input_size_limit": "Cap on the script size of one execution",
+    "filesystem_limits": "Quotas for the built-in filesystem",
+    "readonly_filesystem": "Filesystem that scripts can read and not change",
     "cancellation": "Host-triggered cancellation of in-flight execution",
     "deadlines": "Execution deadlines or timeouts",
     "output_caps": "Bounded stdout and stderr with truncation reporting",
@@ -27,9 +31,13 @@
   "surfaces": {
     "rust_bash": {
       "label": "Rust BashBuilder",
-      "supported": ["execution_limits", "cancellation", "deadlines", "output_caps", "cwd", "env", "runtime_env", "stdin", "custom_builtins", "host_call_suspension", "network_policy", "transport_hooks", "virtual_filesystem", "mounts", "snapshots", "runtime_python", "runtime_typescript", "runtime_sqlite", "interactive_terminal", "host_functions_python", "host_functions_typescript"],
+      "supported": ["execution_limits", "total_loop_limit", "input_size_limit", "filesystem_limits", "readonly_filesystem", "cancellation", "deadlines", "output_caps", "cwd", "env", "runtime_env", "stdin", "custom_builtins", "host_call_suspension", "network_policy", "transport_hooks", "virtual_filesystem", "mounts", "snapshots", "runtime_python", "runtime_typescript", "runtime_sqlite", "interactive_terminal", "host_functions_python", "host_functions_typescript"],
       "evidence": {
         "execution_limits": ["crates/bashkit/tests/integration/blackbox_security_tests.rs#max_commands_resets_per_exec"],
+        "total_loop_limit": ["crates/bashkit/tests/integration/threat_model_tests.rs#threat_nested_loop_multiplication_blocked"],
+        "input_size_limit": ["crates/bashkit/tests/integration/threat_model_tests.rs#misconfig_huge_fuel_still_bounded_by_input"],
+        "filesystem_limits": ["crates/bashkit/tests/security_hardening_tests.rs#proc_sub_output_buffer_is_capped"],
+        "readonly_filesystem": ["crates/bashkit/tests/realfs_tests.rs#readonly_filesystem_blocks_copy_from_mount_to_tmp"],
         "cancellation": ["crates/bashkit/tests/integration/cancellation_tests.rs#cancel_aborts_execution"],
         "deadlines": ["crates/bashkit/tests/integration/blackbox_security_tests.rs#timeout_builtin_cannot_override_execution_timeout"],
         "output_caps": ["crates/bashkit/tests/integration/output_truncation_tests.rs#stdout_truncation"],
@@ -57,9 +65,13 @@
     },
     "rust_bash_tool": {
       "label": "Rust BashTool",
-      "supported": ["execution_limits", "deadlines", "output_caps", "cwd", "env", "custom_builtins", "network_policy", "transport_hooks", "virtual_filesystem", "mounts", "runtime_python", "runtime_typescript", "runtime_sqlite", "host_functions_python", "host_functions_typescript"],
+      "supported": ["execution_limits", "total_loop_limit", "input_size_limit", "filesystem_limits", "readonly_filesystem", "deadlines", "output_caps", "cwd", "env", "custom_builtins", "network_policy", "transport_hooks", "virtual_filesystem", "mounts", "runtime_python", "runtime_typescript", "runtime_sqlite", "host_functions_python", "host_functions_typescript"],
       "evidence": {
         "execution_limits": ["crates/bashkit/src/tool.rs#test_execution_forwards_limits_and_output_caps"],
+        "total_loop_limit": ["crates/bashkit/src/tool.rs#test_execution_enforces_each_configured_limit"],
+        "input_size_limit": ["crates/bashkit/src/tool.rs#test_execution_enforces_each_configured_limit"],
+        "filesystem_limits": ["crates/bashkit/src/tool.rs#test_execution_enforces_each_configured_limit"],
+        "readonly_filesystem": ["crates/bashkit/src/tool.rs#test_execution_enforces_each_configured_limit"],
         "deadlines": ["crates/bashkit/src/tool.rs#test_tool_execute_timeout"],
         "output_caps": ["crates/bashkit/src/tool.rs#test_execution_forwards_limits_and_output_caps"],
         "cwd": ["crates/bashkit/src/tool.rs#test_tool_cwd_sets_starting_directory"],
@@ -87,9 +99,11 @@
     },
     "rust_scripted_tool": {
       "label": "Rust ScriptedTool",
-      "supported": ["execution_limits", "deadlines", "output_caps", "env", "stdin", "tool_callbacks"],
+      "supported": ["execution_limits", "total_loop_limit", "input_size_limit", "deadlines", "output_caps", "env", "stdin", "tool_callbacks"],
       "evidence": {
         "execution_limits": ["crates/bashkit-scripted-tool/src/scripted_tool/execute.rs#test_scripted_tool_forwards_limits_and_output_caps"],
+        "total_loop_limit": ["crates/bashkit-scripted-tool/src/scripted_tool/execute.rs#test_scripted_tool_enforces_loop_and_input_limits"],
+        "input_size_limit": ["crates/bashkit-scripted-tool/src/scripted_tool/execute.rs#test_scripted_tool_enforces_loop_and_input_limits"],
         "deadlines": ["crates/bashkit-scripted-tool/src/scripted_tool/execute.rs#test_scripted_tool_execute_honors_timeout_ms"],
         "output_caps": ["crates/bashkit-scripted-tool/src/scripted_tool/execute.rs#test_scripted_tool_forwards_limits_and_output_caps"],
         "env": ["crates/bashkit-scripted-tool/src/scripted_tool/mod.rs#test_execute_with_env"],
@@ -97,6 +111,8 @@
         "tool_callbacks": ["crates/bashkit-scripted-tool/src/scripted_tool/mod.rs#test_execute_single_tool"]
       },
       "unsupported": {
+        "filesystem_limits": "ScriptedTool keeps its logic-only filesystem internal; there is no host-visible VFS to bound.",
+        "readonly_filesystem": "ScriptedTool keeps its logic-only filesystem internal; there is no host-visible VFS to protect.",
         "runtime_env": "Each execution uses a fresh logic-only shell; env is configured before the run.",
         "cancellation": "No cancellation handle is exposed; per-call timeout_ms is the abort boundary.",
         "cwd": "ScriptedTool intentionally uses a logic-only shell without filesystem-backed cwd configuration.",
@@ -117,9 +133,10 @@
     },
     "cli": {
       "label": "CLI",
-      "supported": ["execution_limits", "deadlines", "output_caps", "stdin", "network_policy", "virtual_filesystem", "mounts", "runtime_python", "runtime_sqlite"],
+      "supported": ["execution_limits", "total_loop_limit", "deadlines", "output_caps", "stdin", "network_policy", "virtual_filesystem", "mounts", "runtime_python", "runtime_sqlite"],
       "evidence": {
         "execution_limits": ["crates/bashkit-cli/tests/cli_oneshot.rs#max_commands_flag_is_enforced"],
+        "total_loop_limit": ["crates/bashkit-cli/tests/cli_oneshot.rs#max_total_loop_iterations_flag_is_enforced"],
         "deadlines": ["crates/bashkit-cli/tests/cli_oneshot.rs#timeout_flag_is_enforced"],
         "output_caps": ["crates/bashkit-cli/tests/cli_oneshot.rs#stdout_is_capped_at_the_default_limit"],
         "stdin": ["crates/bashkit-cli/tests/cli_oneshot.rs#piped_stdin_reaches_the_script"],
@@ -130,6 +147,9 @@
         "runtime_sqlite": ["crates/bashkit-cli/tests/cli_oneshot.rs#sqlite_is_enabled_by_default"]
       },
       "unsupported": {
+        "input_size_limit": "No flag; the selected profile's script size limit applies.",
+        "filesystem_limits": "No flag; the selected profile's filesystem quotas apply.",
+        "readonly_filesystem": "No flag; host mounts are read-only unless mounted read-write.",
         "runtime_env": "The CLI owns the shell lifecycle end to end and exposes no post-construction host API.",
         "cancellation": "No programmatic cancellation API exists at the process boundary.",
         "cwd": "The CLI exposes no initial virtual-cwd flag.",
@@ -147,9 +167,13 @@
     },
     "python": {
       "label": "Python",
-      "supported": ["execution_limits", "cancellation", "deadlines", "output_caps", "cwd", "env", "runtime_env", "custom_builtins", "tool_callbacks", "network_policy", "virtual_filesystem", "mounts", "snapshots", "runtime_python", "runtime_typescript", "runtime_sqlite", "interactive_terminal", "host_functions_python", "host_functions_typescript"],
+      "supported": ["execution_limits", "total_loop_limit", "input_size_limit", "filesystem_limits", "readonly_filesystem", "cancellation", "deadlines", "output_caps", "cwd", "env", "runtime_env", "custom_builtins", "tool_callbacks", "network_policy", "virtual_filesystem", "mounts", "snapshots", "runtime_python", "runtime_typescript", "runtime_sqlite", "interactive_terminal", "host_functions_python", "host_functions_typescript"],
       "evidence": {
         "execution_limits": ["crates/bashkit-python/tests/_bashkit_categories.py#test_max_commands_limits_execution"],
+        "total_loop_limit": ["crates/bashkit-python/tests/test_limit_options.py#test_max_total_loop_iterations_counts_nested_loops_together"],
+        "input_size_limit": ["crates/bashkit-python/tests/test_limit_options.py#test_max_input_bytes_refuses_a_longer_script"],
+        "filesystem_limits": ["crates/bashkit-python/tests/test_fs_limits.py#test_bash_fs_limits_lower_a_quota"],
+        "readonly_filesystem": ["crates/bashkit-python/tests/test_ai_adapters.py#test_bashtool_readonly_filesystem_blocks_copy_to_tmp"],
         "cancellation": ["crates/bashkit-python/tests/_bashkit_categories.py#test_bash_cancel_after_reset_still_works"],
         "deadlines": ["crates/bashkit-python/tests/test_ai_adapters.py#test_bash_timeout_seconds_aborts_long_command"],
         "output_caps": ["crates/bashkit-python/tests/_bashkit_categories.py#test_output_is_capped_and_reports_truncation"],
@@ -177,9 +201,13 @@
     },
     "napi": {
       "label": "NAPI JavaScript",
-      "supported": ["execution_limits", "cancellation", "deadlines", "output_caps", "cwd", "env", "runtime_env", "custom_builtins", "tool_callbacks", "network_policy", "virtual_filesystem", "mounts", "snapshots", "runtime_python", "runtime_sqlite", "interactive_terminal", "host_functions_python", "host_functions_typescript", "runtime_typescript"],
+      "supported": ["execution_limits", "total_loop_limit", "input_size_limit", "filesystem_limits", "readonly_filesystem", "cancellation", "deadlines", "output_caps", "cwd", "env", "runtime_env", "custom_builtins", "tool_callbacks", "network_policy", "virtual_filesystem", "mounts", "snapshots", "runtime_python", "runtime_sqlite", "interactive_terminal", "host_functions_python", "host_functions_typescript", "runtime_typescript"],
       "evidence": {
         "execution_limits": ["crates/bashkit-js/__test__/security.spec.ts#WB: command limit is enforced"],
+        "total_loop_limit": ["crates/bashkit-js/__test__/limit-options.spec.ts#maxTotalLoopIterations: counts nested loops together on every build path"],
+        "input_size_limit": ["crates/bashkit-js/__test__/limit-options.spec.ts#maxInputBytes: a longer script is refused on every build path"],
+        "filesystem_limits": ["crates/bashkit-js/__test__/limit-options.spec.ts#fsLimits: a lower file size quota is enforced on every build path"],
+        "readonly_filesystem": ["crates/bashkit-js/__test__/limit-options.spec.ts#readonlyFilesystem: scripts read seed files and change nothing"],
         "cancellation": ["crates/bashkit-js/__test__/basic.spec.ts#Bash: cancel works after reset"],
         "deadlines": ["crates/bashkit-js/__test__/ai-adapters.spec.ts#timeoutMs option propagates to interpreter"],
         "output_caps": ["crates/bashkit-js/__test__/security.spec.ts#WB: stdout truncation flag on large output"],
@@ -225,6 +253,10 @@
         "interactive_terminal": ["crates/bashkit-wasm/__test__/terminal.test.mjs#terminal: vi edits a VFS file"]
       },
       "unsupported": {
+        "total_loop_limit": "The slim wasm options expose only per-loop, command, memory and time limits; the default total applies.",
+        "input_size_limit": "The slim wasm options expose no script size limit; the default applies.",
+        "filesystem_limits": "The slim wasm options expose no filesystem quotas; the defaults apply.",
+        "readonly_filesystem": "The slim wasm options expose no read-only switch.",
         "runtime_env": "The slim wasm package exposes no post-construction host mutation API; env is construction-only.",
         "stdin": "execute() accepts only a command string; pipelines still provide builtin stdin.",
         "host_call_suspension": "Browser custom builtins await JavaScript callbacks directly; no request and resume handle is exposed.",
@@ -237,9 +269,11 @@
     },
     "c_abi": {
       "label": "C ABI",
-      "supported": ["execution_limits", "deadlines", "output_caps", "cwd", "env", "virtual_filesystem", "runtime_python", "runtime_typescript", "host_functions_python", "host_functions_typescript", "cancellation", "mounts"],
+      "supported": ["execution_limits", "input_size_limit", "readonly_filesystem", "deadlines", "output_caps", "cwd", "env", "virtual_filesystem", "runtime_python", "runtime_typescript", "host_functions_python", "host_functions_typescript", "cancellation", "mounts"],
       "evidence": {
         "execution_limits": ["crates/bashkit-capi/tests/abi.rs#configures_environment_files_limits_and_final_environment"],
+        "input_size_limit": ["crates/bashkit-capi/tests/abi.rs#rejects_oversized_script_before_utf8_validation"],
+        "readonly_filesystem": ["crates/bashkit-capi/tests/abi.rs#readonly_filesystem_refuses_script_writes"],
         "deadlines": ["crates/bashkit-capi/tests/abi.rs#configured_deadline_aborts_execution"],
         "output_caps": ["crates/bashkit-capi/tests/abi.rs#reports_output_truncation_flags"],
         "cwd": ["crates/bashkit-capi/tests/abi.rs#configures_environment_files_limits_and_final_environment"],
@@ -253,6 +287,8 @@
         "mounts": ["crates/bashkit-capi/tests/abi.rs#runtime_mount_and_unmount_round_trip"]
       },
       "unsupported": {
+        "total_loop_limit": "C ABI v1 configures commands, input, output and time; the profile's loop limits apply.",
+        "filesystem_limits": "C ABI v1 has no quota fields; the profile's filesystem quotas apply.",
         "runtime_env": "The C ABI exposes no post-construction configuration surface.",
         "stdin": "ABI v1 execute accepts script bytes only.",
         "custom_builtins": "ABI v1 has no callback registration table.",

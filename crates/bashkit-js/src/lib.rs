@@ -27,8 +27,9 @@ use bashkit::tool::VERSION;
 use bashkit::{
     Bash as RustBash, BashTool as RustBashTool, Builtin, BuiltinContext, BuiltinRegistry,
     Credential, ExecResult as RustExecResult, ExecutionLimits, FileSystem as BashFileSystem,
-    FileType, InMemoryFs, LazyFs, Metadata, NetworkAllowlist, OutputCallback, PosixFs, ReadOnlyFs,
-    RealFs, RealFsMode, SnapshotOptions as RustSnapshotOptions, Tool, ToolRequest, async_trait,
+    FileType, FsLimits, InMemoryFs, LazyFs, Metadata, NetworkAllowlist, OutputCallback, PosixFs,
+    ReadOnlyFs, RealFs, RealFsMode, SnapshotOptions as RustSnapshotOptions, Tool, ToolRequest,
+    async_trait,
 };
 use bashkit::{
     CapabilityFingerprint as RustCapabilityFingerprint, CheckoutPolicy as RustCheckoutPolicy,
@@ -247,8 +248,14 @@ pub struct NativeFileSystemState {
 }
 
 impl NativeFileSystemState {
-    fn new() -> Self {
-        Self::from_static(Arc::new(InMemoryFs::new()))
+    fn new(fs_limits: Option<&JsFsLimits>) -> Self {
+        let fs = match fs_limits {
+            Some(overrides) => {
+                InMemoryFs::with_limits(build_fs_limits(&FsLimits::default(), overrides))
+            }
+            None => InMemoryFs::new(),
+        };
+        Self::from_static(Arc::new(fs))
     }
 
     fn from_static(fs: Arc<dyn BashFileSystem>) -> Self {
@@ -593,7 +600,7 @@ impl NativeFileSystemState {
 
 impl Default for NativeFileSystemState {
     fn default() -> Self {
-        Self::new()
+        Self::new(None)
     }
 }
 
@@ -634,8 +641,8 @@ pub fn command_write<'env>(
 }
 
 #[napi(js_name = "__createFileSystem")]
-pub fn create_file_system() -> External<NativeFileSystemState> {
-    External::new(NativeFileSystemState::new())
+pub fn create_file_system(fs_limits: Option<JsFsLimits>) -> External<NativeFileSystemState> {
+    External::new(NativeFileSystemState::new(fs_limits.as_ref()))
 }
 
 #[napi(js_name = "__realFileSystem")]
@@ -1404,6 +1411,21 @@ fn apply_network_options(
     builder
 }
 
+/// `fsLimits`: quotas for the built-in filesystem, the same set as the Python
+/// binding's `fs_limits=`. The wrapper refuses unknown names and values that
+/// are not non-negative integers before they get here.
+#[napi(object, js_name = "FsLimits")]
+#[derive(Clone)]
+pub struct JsFsLimits {
+    pub max_total_bytes: Option<f64>,
+    pub max_file_size: Option<f64>,
+    pub max_file_count: Option<f64>,
+    pub max_dir_count: Option<f64>,
+    pub max_path_depth: Option<f64>,
+    pub max_filename_length: Option<f64>,
+    pub max_path_length: Option<f64>,
+}
+
 /// Options for creating a Bash or BashTool instance.
 #[napi(object)]
 pub struct BashOptions {
@@ -1452,6 +1474,10 @@ pub struct BashOptions {
     ///
     /// Required to use `mounts` or runtime `mount()` APIs.
     pub allowed_mount_paths: Option<Vec<String>>,
+    /// Quotas for the built-in filesystem over the profile's.
+    pub fs_limits: Option<JsFsLimits>,
+    /// Deny all filesystem mutations after `files` and `mounts` are applied.
+    pub readonly_filesystem: Option<bool>,
     /// Enable embedded Python execution (`python`/`python3` builtins).
     pub python: Option<bool>,
     /// Let `import` load local `.py` modules from the virtual filesystem
@@ -1655,6 +1681,8 @@ fn default_opts() -> BashOptions {
         files: None,
         mounts: None,
         allowed_mount_paths: None,
+        fs_limits: None,
+        readonly_filesystem: None,
         python: None,
         python_imports: None,
         external_functions: None,
@@ -1739,6 +1767,8 @@ struct SharedState {
     files: Option<HashMap<String, String>>,
     mounts: Option<Vec<MountConfig>>,
     allowed_mount_paths: Option<Vec<String>>,
+    fs_limits: Option<JsFsLimits>,
+    readonly_filesystem: Option<bool>,
     python: bool,
     /// VFS module imports for embedded Python (see `BashOptions::python_imports`).
     python_imports: bool,
@@ -4263,6 +4293,34 @@ fn build_limits(state: &SharedState) -> ExecutionLimits {
     limits
 }
 
+/// Layer `fsLimits` over `base` (the profile's quotas, or the defaults for a
+/// standalone `FileSystem`). Omitted names keep the base value.
+fn build_fs_limits(base: &FsLimits, overrides: &JsFsLimits) -> FsLimits {
+    let mut limits = base.clone();
+    if let Some(v) = overrides.max_total_bytes {
+        limits.max_total_bytes = v as u64;
+    }
+    if let Some(v) = overrides.max_file_size {
+        limits.max_file_size = v as u64;
+    }
+    if let Some(v) = overrides.max_file_count {
+        limits.max_file_count = v as u64;
+    }
+    if let Some(v) = overrides.max_dir_count {
+        limits.max_dir_count = v as u64;
+    }
+    if let Some(v) = overrides.max_path_depth {
+        limits.max_path_depth = v as usize;
+    }
+    if let Some(v) = overrides.max_filename_length {
+        limits.max_filename_length = v as usize;
+    }
+    if let Some(v) = overrides.max_path_length {
+        limits.max_path_length = v as usize;
+    }
+    limits
+}
+
 fn derive_sqlite_limits(state: &SharedState) -> bashkit::SqliteLimits {
     let mut limits = core_profile(state).sqlite_limits().clone();
     if let Some(ms) = state.timeout_ms {
@@ -4335,6 +4393,15 @@ fn build_bash_from_state(state: &SharedState) -> RustBash {
 
     builder = builder.limits(build_limits(state));
     builder = apply_session_limits(builder, state);
+    if let Some(ref overrides) = state.fs_limits {
+        builder =
+            builder.filesystem_limits(build_fs_limits(profile.filesystem_limits(), overrides));
+    }
+    // Left out keeps the profile's setting; the builder applies it after the
+    // seed files and mounts, so those still land.
+    if let Some(readonly) = state.readonly_filesystem {
+        builder = builder.readonly_filesystem(readonly);
+    }
 
     if let Some(max_mem) = state.max_memory {
         builder = builder.max_memory(max_mem as usize);
@@ -4549,6 +4616,8 @@ fn shared_state_from_opts(opts: BashOptions) -> napi::Result<SharedState> {
         files: opts.files.clone(),
         mounts: mounts.clone(),
         allowed_mount_paths: allowed_mount_paths.clone(),
+        fs_limits: opts.fs_limits.clone(),
+        readonly_filesystem: opts.readonly_filesystem,
         python: py,
         python_imports: py_imports,
         typescript: ts,
@@ -4612,6 +4681,8 @@ fn shared_state_from_opts(opts: BashOptions) -> napi::Result<SharedState> {
         files: opts.files,
         mounts,
         allowed_mount_paths,
+        fs_limits: opts.fs_limits,
+        readonly_filesystem: opts.readonly_filesystem,
         python: py,
         python_imports: py_imports,
         typescript: ts,
