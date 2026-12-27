@@ -78,6 +78,7 @@ async fn run_with(limits: ExecutionLimits, script: &str) -> bashkit::ExecResult 
 }
 
 /// The execution deadline, reported by `exec` instead of by the command.
+#[cfg(feature = "jq")]
 pub(crate) fn assert_outer_timeout(error: &bashkit::Error, what: &str) {
     assert!(
         matches!(
