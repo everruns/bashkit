@@ -45,7 +45,7 @@ chrono = { version = "0.4", features = ["serde"] }
 # check would reject. 0.21 is a semantics fix release for backreferences inside
 # repeated capture groups, which Monty's `re` reaches. Drop the marker when
 # upstream Monty reaches 0.21.
-fancy-regex = { version = "0.21.0" }
+fancy-regex = { version = "0.22.0" }
 # bashkit fork: same, aligned with the workspace's 0.4. This does not drop
 # 0.3 from the graph (ahash, fastbloom and rand_core still pull it); it stops
 # Dependabot re-proposing a fork edit the drift check would reject. Drop the
