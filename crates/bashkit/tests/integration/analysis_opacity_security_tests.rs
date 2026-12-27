@@ -312,6 +312,11 @@ fn prompt_variable_writes_are_opaque() {
         "HOME=-v; printf ~ PS4 %s \"$x\"",
         "HOME=\"PS4=$x\"; export ~",
         "HOME=-n; declare ~ q=PS4; q=$x",
+        // Names that come from a file.
+        "echo \"PS4=$x\" > .env; dotenv",
+        "echo \"PS4=$x\" > e; command dotenv -o -f e",
+        "echo \"S4=$x\" > e; dotenv --prefix P e",
+        "echo \"PS4=$x\" > -p; dotenv -o -f -p",
     ] {
         for trace in [
             "set -x",
@@ -353,6 +358,28 @@ fn commands_behind_a_tilde_are_reported() {
         "HOME=-exec; find /tmp -maxdepth 0 ~ canary \\;",
         "HOME=';'; find /tmp -maxdepth 0 -exec echo ~ -exec canary \\;",
     ]);
+}
+
+/// `env` can set `PS4` for one command, as `PS4=… cmd` does.
+#[test]
+fn prompt_variables_set_by_env_are_opaque() {
+    for env in [
+        "env PS4='$(canary)' ls",
+        "env -i -- A=1 PS4='$(canary)' ls",
+        "env env PS4='$(canary)' ls",
+        "timeout 5 env PS4='$(canary)' ls",
+        "xargs env PS4='$(canary)' ls <<< /",
+        "find / -maxdepth 0 -exec env PS4='$(canary)' ls {} \\;",
+    ] {
+        let mut probe = Probe::new();
+        let (_, hidden) = probe.check(&format!("set -x; {env}"));
+        assert!(probe.fired(), "{env}: payload did not run");
+        assert!(hidden.is_empty(), "{env} ran {hidden:?} unreported");
+    }
+    for script in ["set -x; env FOO=1 ls PS4=a", "env PS4=a", "dotenv; ls"] {
+        let analysis = bashkit::analysis::analyze(script).expect("parses");
+        assert!(!analysis.is_opaque(), "{script}: {analysis:?}");
+    }
 }
 
 /// Data that a builtin expands again runs nothing, so a transparent script
