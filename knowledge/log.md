@@ -1,5 +1,10 @@
 # Bashkit Knowledge Update Log
 
+
+## 2026-12-27
+
+* **rust-dependencies group: tokio, russh, fancy-regex, jiff, napi and thiserror, with their vet records**: Dependabot's group bump cannot go green alone -- `Audit` runs `cargo vet --locked` and Dependabot cannot write `supply-chain/`, so the new versions need records in the same change. Where a crate is already reached through a delta-audit chain (`fancy-regex`, `mio`, `napi`, `napi-build`, `napi-derive`, `thiserror`, `thiserror-impl`, `tokio`, `webpki-root-certs`) this adds a role-signed delta; where it is covered by a bare exemption (`jiff`, `jiff-core`, `jiff-static`, `jiff-tzdb`, `russh`, `windows-link`) it adds the next exemption. `russh` 0.67 made `client::Config` and `server::Config` `#[non_exhaustive]`, so two struct-literal call sites now mutate a `Default`. `fancy-regex` 0.22 stops folding a repeated capture group around an optional, `(b?)+`: it now reports the last iteration, as `(b*)+` did not. Every workspace lockfile moves with the root (`Cargo.toml` `fancy-regex "0.21" -> "0.22"` and `russh "0.66" -> "0.67"`), and `branches` stays on the 0.4 line the `turso_core` shim needs. See [Dependency Policy](operations/dependencies.md).
+
 ## 2026-12-26
 
 * **Default wasm size cap**: three small merges (#3225, #3222, #3223) passed one by one and together went 1.2 KB over the raw cap. Caps are now 8.25 MB raw, 3.260 MB gzip and 2.320 MB Brotli, about 2.4% room. See [Browser Package](runtimes/browser-package.md).

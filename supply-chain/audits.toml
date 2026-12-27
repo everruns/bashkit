@@ -258,6 +258,13 @@ The remaining work is performance, all in safe code with fixed bounds: `CharClas
 Source safety review of the delta, not a full crate review.
 '''
 
+[[audits.fancy-regex]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "0.21.0 -> 0.22.0"
+importable = false
+notes = 'Reviewed delta 0.21.0->0.22.0: Oniguruma-mode octal escapes (\0, \101, [\044-\047]; \12 stays a backreference while that many groups are open); optimizer merges adjacent identical backrefs/subroutine calls (\1\1\1 -> \1{3}, \g<1>\g<1>? -> \g<1>{1,2}) and builds seek-pattern approximations as normalized Expr trees with node-count-bounded inlining. Fixes a semantics bug: a repeated capture group around an optional, (b?)+ / (x?){1,}, is no longer folded to (b*), so (b?)+ on bb reports b for group 1; a repeated group whose content is itself repeated is not folded when a conditional observes it. No unsafe added, no dependency, no build script, no ambient capability.'
+
 [[audits.fastrand]]
 who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"
@@ -443,6 +450,12 @@ criteria = "safe-to-deploy"
 delta = "1.2.2 -> 1.2.3"
 notes = "Reviewed shared registration state, Unix listener readiness rearming and BSD selector wakeups. kevent points to live event or null with zero output count; WASI fcntl uses owned socket. No new destinations or unchecked lengths."
 
+[[audits.mio]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "1.2.3 -> 1.2.6"
+notes = "Reviewed delta 1.2.3->1.2.6: epoll/kqueue selector bookkeeping and Windows overlapped-I/O fixes; no new unsafe outside the existing syscall shims, no dependency or build-script change, no new ambient capability beyond the sockets it already opens."
+
 [[audits.napi]]
 who = "Mykhailo Chalyi <mykhailo.chalyi-contractor@procore.com>"
 criteria = "safe-to-deploy"
@@ -535,6 +548,12 @@ criteria = "safe-to-deploy"
 delta = "3.16.3 -> 3.17.0"
 notes = "Reviewed delta 3.16.3->3.17.0: release-mode refactor for per-env teardown and cancellation at env teardown; AbortSignal ref leak (#3764/#3773), JsDeferred reject (#3768) and serde_json integer-range (#3747) fixes; PathLike inputs, #[napi(copy)], #[napi(disposable)]. +195 unsafe in the owned/thread-checked JS-handle paths; no new process, filesystem or network surface."
 
+[[audits.napi]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "3.17.0 -> 3.18.0"
+notes = "Reviewed delta 3.17.0->3.18.0: listen for abort via addEventListener instead of onabort (#3804) and thread-safe-function deferral fixes; +unsafe confined to the existing owned/thread-checked JS-handle paths. No new process, filesystem or network surface."
+
 [[audits.napi-build]]
 who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"
@@ -559,6 +578,12 @@ criteria = "safe-to-deploy"
 delta = "2.6.0 -> 2.7.0"
 importable = false
 notes = "Reviewed the complete published delta: src/lib.rs and src/wasi.rs only, no build script (this crate is the build-script helper). src/lib.rs adds a public SetupOptions struct (new(), wasi_stack_size(u32)) and setup_with(SetupOptions), which validates the requested size before target dispatch: zero and non-16-multiples panic with a message naming SetupOptions::wasi_stack_size. src/wasi.rs adds DEFAULT_WASI_STACK_SIZE = 64_000_000 and WASI_STACK_ALIGNMENT = 16, resolves the stack size as NAPI_WASI_STACK_SIZE env > SetupOptions::wasi_stack_size > default (empty env treated as unset), validates the env value is a u32 multiple of 16, and emits cargo:rustc-link-arg=-zstack-size=<n>; the new tests cover the default, empty-env fallback, precedence, accepted boundaries and the rejection cases. Unsafe stays at 0 occurrences, the crate only prints cargo directives, and its filesystem and Command::new counts are unchanged."
+
+[[audits.napi-build]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "2.7.0 -> 2.8.0"
+notes = "Reviewed delta 2.7.0->2.8.0: wasm32-unknown-emscripten target support (#3781) and an emnapi 2.0.0-rc.1 dependency update (#3799). Build-script only; it already sets linker and include paths, and this adds no new ambient capability."
 
 [[audits.napi-derive]]
 who = "Mykhailo Chalyi <mykhailo.chalyi-contractor@procore.com>"
@@ -619,6 +644,12 @@ who = "Bashkit maintenance review"
 criteria = "safe-to-deploy"
 delta = "3.7.2 -> 3.8.0"
 notes = "Reviewed delta 3.7.2->3.8.0: codegen for #[napi(copy)] and #[napi(disposable)]; stops fabricating &'static method receivers via Box::leak (#3760)."
+
+[[audits.napi-derive]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "3.8.0 -> 3.9.0"
+notes = "Reviewed delta 3.8.0->3.9.0: matching codegen for napi 3.18.0 (abort listener and deferral fixes); proc-macro only, emits no runtime authority of its own."
 
 [[audits.napi-derive-backend]]
 who = "Mykhailo Chalyi <mykhailo.chalyi-contractor@procore.com>"
@@ -972,11 +1003,23 @@ criteria = "safe-to-deploy"
 delta = "2.0.20 -> 2.0.21"
 notes = "Source change is the docs html_root_url bump; the MSRV moves to 1.77. No runtime behaviour, unsafe, or ambient access changes."
 
+[[audits.thiserror]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "2.0.21 -> 2.0.24"
+notes = "Reviewed delta 2.0.21->2.0.24: format-argument parsing fixes -- stop inferring a bound from an invalid format arg (#466), support field shorthand after a colon (#467), accept whitespace in a format spec (#468). proc-macro parsing only; no unsafe, no dependency, no build script."
+
 [[audits.thiserror-impl]]
 who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"
 delta = "2.0.20 -> 2.0.21"
 notes = "Tracks turbofish depth when scanning display attribute tokens so a `>` inside a turbofish is not mistaken for the end of a generic argument list. Proc-macro parsing only, no new unsafe or ambient access."
+
+[[audits.thiserror-impl]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "2.0.21 -> 2.0.24"
+notes = "Reviewed delta 2.0.21->2.0.24: the codegen half of the thiserror 2.0.24 format-argument parsing fixes (#466/#467/#468); proc-macro only."
 
 [[audits.tinyvec]]
 who = "Mykhailo Chalyi <mike@chaliy.name>"
@@ -1006,6 +1049,12 @@ who = "Bashkit maintenance review"
 criteria = "safe-to-deploy"
 delta = "1.54.1 -> 1.54.2"
 notes = "Reviewed delta 1.54.1->1.54.2: runtime aborts when dropping a caught panic payload panics (#8869); panicking join wakers and LocalSet wake_by_val are handled in the task harness (#8867). Two added unsafe blocks are inside the waker fix."
+
+[[audits.tokio]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "1.54.2 -> 1.55.0"
+notes = "Reviewed delta 1.54.2->1.55.0: `full` no longer enables parking_lot (#8745, MSRV 1.95 only when re-enabled -- this tree does not enable it); select! #[cfg] branch support, TcpListener::take_error, unix::Permissions/mode_t, RwLock owned blocking guards, SetOnce::get_mut, Interval::deadline, wasm32-wasip3 and Emscripten net support; read_line only validates appended bytes, driver wakeups coalesced, Windows bindings moved to windows-bindgen (#8850). No new unsafe outside the existing io/driver shims; no new process or filesystem authority."
 
 [[audits.tokio-rustls]]
 who = "Mykhailo Chalyi <mike@chaliy.name>"
@@ -1220,6 +1269,12 @@ who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"
 delta = "1.0.9 -> 1.0.10"
 notes = "Reviewed complete delta (the RUSTSEC-2026-0383 fix): the bundled emSign ECC Root CA - G3 trust anchor is dropped from TLS_SERVER_ROOT_CERTS and nothing else in src/lib.rs changes. Package MSRV moves 1.70 -> 1.71, still below the pinned toolchain. Data-only change: no code, no unsafe, no new dependencies."
+
+[[audits.webpki-root-certs]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "1.0.10 -> 1.0.12"
+notes = "Reviewed delta 1.0.10->1.0.12: root-store data only -- tracks CCADB removals (Buypass C2/C3, DigiCert Trusted Root G4, QuoVadis 1G3/3G3, Certigna Root CA, and eMudhra emSign C1/C3). Removes trust anchors; adds none. No code, no unsafe, no dependency."
 
 [[audits.wnaf]]
 who = "Mykhailo Chalyi <mike@chaliy.name>"
