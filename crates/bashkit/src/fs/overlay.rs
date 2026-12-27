@@ -179,8 +179,9 @@ pub struct OverlayFs {
     upper: InMemoryFs,
     /// Paths that have been deleted (whiteouts)
     whiteouts: RwLock<HashSet<PathBuf>>,
-    // Serialize deletes so they cannot concurrently spend the whiteout budget.
-    remove_lock: tokio::sync::Mutex<()>,
+    // TM-DOS-035: Hold across admission, copy-up and accounting, including rename
+    // rollback. Readers need no guard. Nested mutations use the locked helpers.
+    mutation_lock: tokio::sync::Mutex<()>,
     /// Combined limits for the overlay view
     limits: FsLimits,
     // Tracks lower-layer usage that is hidden by upper overrides or whiteouts.
@@ -307,7 +308,7 @@ impl OverlayFs {
                 InMemoryFs::empty_with_limits(limits.clone())
             },
             whiteouts: RwLock::new(HashSet::new()),
-            remove_lock: tokio::sync::Mutex::new(()),
+            mutation_lock: tokio::sync::Mutex::new(()),
             limits,
             lower_hidden: RwLock::new(FsUsage::default()),
             lower_hidden_paths: RwLock::new(HashSet::new()),
@@ -691,178 +692,23 @@ impl FileSystem for OverlayFs {
     }
 
     async fn write_file(&self, path: &Path, content: &[u8]) -> Result<()> {
-        // THREAT[TM-DOS-012, TM-DOS-013, TM-DOS-015]: Validate path before use
-        self.limits
-            .validate_path(path)
-            .map_err(|e| IoError::new(ErrorKind::InvalidInput, e.to_string()))?;
-
-        let path = Self::normalize_path(path);
-
-        // Check limits before writing
-        self.check_write_limits(content.len())?;
-
-        // Track whether lower file becomes newly hidden by this write.
-        // If the path is not already in upper AND not already whited out,
-        // then writing to upper will newly shadow the lower entry.
-        let already_in_upper = self.upper.exists(&path).await.unwrap_or(false);
-        let already_whited = self.is_whiteout(&path);
-        let lower_exists = self.lower.exists(&path).await.unwrap_or(false);
-
-        // Remove any whiteout for this path (upper override takes over hiding)
-        self.remove_whiteout(&path);
-
-        // Ensure parent directory exists in upper
-        if let Some(parent) = path.parent()
-            && !self.upper.exists(parent).await.unwrap_or(false)
-        {
-            // Copy parent directory structure from lower if it exists
-            if self.lower.exists(parent).await.unwrap_or(false) {
-                self.upper.mkdir(parent, true).await?;
-            } else {
-                return Err(IoError::new(ErrorKind::NotFound, "parent directory not found").into());
-            }
-        }
-
-        // Write to upper
-        self.upper.write_file(&path, content).await?;
-
-        // If this write newly hides a lower file (not previously hidden by
-        // upper override or whiteout), record the hidden lower contribution.
-        if lower_exists
-            && !already_in_upper
-            && !already_whited
-            && let Ok(meta) = self.lower.stat(&path).await
-        {
-            match meta.file_type {
-                FileType::File => self.hide_lower_file(&path, meta.size),
-                FileType::Directory => self.hide_lower_dir(&path),
-                _ => {}
-            }
-        }
-
-        Ok(())
+        let _guard = self.mutation_lock.lock().await;
+        self.write_file_locked(path, content).await
     }
 
     async fn append_file(&self, path: &Path, content: &[u8]) -> Result<()> {
-        // THREAT[TM-DOS-012, TM-DOS-013, TM-DOS-015]: Validate path before use
-        self.limits
-            .validate_path(path)
-            .map_err(|e| IoError::new(ErrorKind::InvalidInput, e.to_string()))?;
-
-        let path = Self::normalize_path(path);
-
-        // Check for whiteout
-        if self.is_whiteout(&path) {
-            return Err(IoError::new(ErrorKind::NotFound, "file not found").into());
-        }
-
-        // If file exists in upper, append there
-        if self.upper.exists(&path).await.unwrap_or(false) {
-            // Check limits for appended content
-            self.check_write_limits(content.len())?;
-            return self.upper.append_file(&path, content).await;
-        }
-
-        // If file exists in lower, copy-on-write
-        if self.lower.exists(&path).await.unwrap_or(false) {
-            let lower_meta = self.lower.stat(&path).await?;
-
-            // Check limits from metadata before reading lower content.
-            self.check_write_limits_u64(lower_meta.size.saturating_add(content.len() as u64))?;
-            let existing = self.lower.read_file(&path).await?;
-
-            // Keep enforcing against actual bytes in case a custom lower reports stale metadata.
-            self.check_write_limits(existing.len() + content.len())?;
-
-            // Ensure parent exists in upper
-            if let Some(parent) = path.parent()
-                && !self.upper.exists(parent).await.unwrap_or(false)
-            {
-                self.upper.mkdir(parent, true).await?;
-            }
-
-            // Copy existing content and append new content
-            let mut combined = existing;
-            combined.extend_from_slice(content);
-            self.upper.write_file(&path, &combined).await?;
-
-            // Lower file is now hidden by the upper copy
-            self.hide_lower_file(&path, lower_meta.size);
-            return Ok(());
-        }
-
-        // Create new file in upper
-        self.check_write_limits(content.len())?;
-        self.upper.write_file(&path, content).await
+        let _guard = self.mutation_lock.lock().await;
+        self.append_file_locked(path, content).await
     }
 
     async fn mkdir(&self, path: &Path, recursive: bool) -> Result<()> {
-        // THREAT[TM-DOS-012, TM-DOS-013, TM-DOS-015]: Validate path before use
-        self.limits
-            .validate_path(path)
-            .map_err(|e| IoError::new(ErrorKind::InvalidInput, e.to_string()))?;
-
-        let path = Self::normalize_path(path);
-
-        // THREAT[TM-DOS-037]: Check directory count limits before creating
-        let dirs_to_create = self.count_missing_upper_dirs(&path, true).await?;
-        self.check_dir_limits(dirs_to_create)?;
-
-        // A lower-only parent is a real existing directory, even when mkdir
-        // is nonrecursive. Charge its copy-up before changing the namespace.
-        self.ensure_upper_parent(&path, recursive).await?;
-        self.upper.mkdir(&path, recursive).await?;
-        self.remove_whiteout(&path);
-        Ok(())
+        let _guard = self.mutation_lock.lock().await;
+        self.mkdir_locked(path, recursive).await
     }
 
     async fn remove(&self, path: &Path, recursive: bool) -> Result<()> {
-        super::reject_empty_path(path)?;
-        // THREAT[TM-DOS-039]: Validate path before use
-        self.limits
-            .validate_path(path)
-            .map_err(|e| IoError::new(ErrorKind::InvalidInput, e.to_string()))?;
-        let path = Self::normalize_path(path);
-
-        let _remove_guard = self.remove_lock.lock().await;
-        let in_upper = self.upper.exists(&path).await.unwrap_or(false);
-        let in_lower = !self.is_whiteout(&path) && self.lower.exists(&path).await.unwrap_or(false);
-
-        if !in_upper && !in_lower {
-            return Err(IoError::new(ErrorKind::NotFound, "not found").into());
-        }
-
-        let lower_metadata = if in_lower {
-            Some(self.lower.stat(&path).await?)
-        } else {
-            None
-        };
-        let staged = if recursive
-            && lower_metadata
-                .as_ref()
-                .is_some_and(|meta| meta.file_type.is_dir())
-        {
-            self.stage_recursive_delete(&path).await?
-        } else {
-            Vec::new()
-        };
-
-        if in_upper {
-            self.upper.remove(&path, recursive).await?;
-        }
-
-        if let Some(meta) = lower_metadata {
-            if !in_upper {
-                self.hide_lower_entry(&path, &meta);
-            }
-            for (child, metadata) in staged {
-                self.hide_lower_entry(&child, &metadata);
-                self.add_whiteout(&child);
-            }
-            self.add_whiteout(&path);
-        }
-
-        Ok(())
+        let _guard = self.mutation_lock.lock().await;
+        self.remove_locked(path, recursive).await
     }
 
     async fn stat(&self, path: &Path) -> Result<Metadata> {
@@ -946,6 +792,7 @@ impl FileSystem for OverlayFs {
     }
 
     async fn rename(&self, from: &Path, to: &Path) -> Result<()> {
+        let _guard = self.mutation_lock.lock().await;
         super::reject_empty_path(from)?;
         super::reject_empty_path(to)?;
         // THREAT[TM-DOS-039]: Validate both paths before use
@@ -1038,31 +885,31 @@ impl FileSystem for OverlayFs {
             let hidden_paths_before = self.lower_hidden_paths.read().unwrap().clone();
             let destination_exists = self.exists(&to).await?;
             let result: Result<()> = async {
-                self.remove(&from, true).await?;
+                self.remove_locked(&from, true).await?;
                 if destination_exists {
-                    self.remove(&to, true).await?;
+                    self.remove_locked(&to, true).await?;
                 }
                 for entry in captured {
                     match entry {
                         CapturedEntry::Directory(path, mode) => {
                             let path = vfs_join(&to, path);
-                            self.mkdir(&path, true).await?;
-                            self.chmod(&path, mode).await?;
+                            self.mkdir_locked(&path, true).await?;
+                            self.chmod_locked(&path, mode).await?;
                         }
                         CapturedEntry::File(path, content, mode) => {
                             let path = vfs_join(&to, path);
-                            self.write_file(&path, &content).await?;
-                            self.chmod(&path, mode).await?;
+                            self.write_file_locked(&path, &content).await?;
+                            self.chmod_locked(&path, mode).await?;
                         }
                         CapturedEntry::Symlink(path, target, mode) => {
                             let path = vfs_join(&to, path);
-                            self.symlink(&target, &path).await?;
-                            self.chmod(&path, mode).await?;
+                            self.symlink_locked(&target, &path).await?;
+                            self.chmod_locked(&path, mode).await?;
                         }
                         CapturedEntry::Fifo(path, content, mode) => {
                             let path = vfs_join(&to, path);
                             self.mkfifo(&path, mode).await?;
-                            self.append_file(&path, &content).await?;
+                            self.append_file_locked(&path, &content).await?;
                         }
                     }
                 }
@@ -1088,21 +935,22 @@ impl FileSystem for OverlayFs {
             self.remove_whiteout(&to);
             self.ensure_upper_parent(&to, false).await?;
             self.upper.symlink(&target, &to).await?;
-            self.remove(&from, false).await?;
+            self.remove_locked(&from, false).await?;
             return Ok(());
         }
 
         // Regular file: read content and write to new location. A rename
         // keeps the inode's mode (`sed -i` relies on it for scripts).
         let content = self.read_file(&from).await?;
-        self.write_file(&to, &content).await?;
-        self.chmod(&to, meta.mode).await?;
-        self.remove(&from, false).await?;
+        self.write_file_locked(&to, &content).await?;
+        self.chmod_locked(&to, meta.mode).await?;
+        self.remove_locked(&from, false).await?;
 
         Ok(())
     }
 
     async fn copy(&self, from: &Path, to: &Path) -> Result<()> {
+        let _guard = self.mutation_lock.lock().await;
         // THREAT[TM-DOS-039]: Validate both paths before use
         self.limits
             .validate_path(from)
@@ -1125,26 +973,12 @@ impl FileSystem for OverlayFs {
 
         // Regular file
         let content = self.read_file(&from).await?;
-        self.write_file(&to, &content).await
+        self.write_file_locked(&to, &content).await
     }
 
     async fn symlink(&self, target: &Path, link: &Path) -> Result<()> {
-        // THREAT[TM-DOS-045]: Validate path and enforce limits like other write methods
-        self.limits
-            .validate_path(link)
-            .map_err(|e| IoError::new(ErrorKind::InvalidInput, e.to_string()))?;
-
-        let link = Self::normalize_path(link);
-
-        // Check write limits (symlinks count toward file count)
-        self.check_write_limits(0)?;
-
-        // Remove any whiteout
-        self.remove_whiteout(&link);
-
-        // Create symlink in upper
-        self.ensure_upper_parent(&link, false).await?;
-        self.upper.symlink(target, &link).await
+        let _guard = self.mutation_lock.lock().await;
+        self.symlink_locked(target, link).await
     }
 
     async fn read_link(&self, path: &Path) -> Result<PathBuf> {
@@ -1169,6 +1003,211 @@ impl FileSystem for OverlayFs {
     }
 
     async fn chmod(&self, path: &Path, mode: u32) -> Result<()> {
+        let _guard = self.mutation_lock.lock().await;
+        self.chmod_locked(path, mode).await
+    }
+
+    async fn set_modified_time(&self, path: &Path, time: SystemTime) -> Result<()> {
+        let _guard = self.mutation_lock.lock().await;
+        self.set_modified_time_locked(path, time).await
+    }
+}
+
+impl OverlayFs {
+    async fn write_file_locked(&self, path: &Path, content: &[u8]) -> Result<()> {
+        // THREAT[TM-DOS-012, TM-DOS-013, TM-DOS-015]: Validate path before use
+        self.limits
+            .validate_path(path)
+            .map_err(|e| IoError::new(ErrorKind::InvalidInput, e.to_string()))?;
+
+        let path = Self::normalize_path(path);
+
+        // Check limits before writing
+        self.check_write_limits(content.len())?;
+
+        // Track whether lower file becomes newly hidden by this write.
+        // If the path is not already in upper AND not already whited out,
+        // then writing to upper will newly shadow the lower entry.
+        let already_in_upper = self.upper.exists(&path).await.unwrap_or(false);
+        let already_whited = self.is_whiteout(&path);
+        let lower_exists = self.lower.exists(&path).await.unwrap_or(false);
+
+        // Remove any whiteout for this path (upper override takes over hiding)
+        self.remove_whiteout(&path);
+
+        // Ensure parent directory exists in upper
+        if let Some(parent) = path.parent()
+            && !self.upper.exists(parent).await.unwrap_or(false)
+        {
+            // Copy parent directory structure from lower if it exists
+            if self.lower.exists(parent).await.unwrap_or(false) {
+                self.upper.mkdir(parent, true).await?;
+            } else {
+                return Err(IoError::new(ErrorKind::NotFound, "parent directory not found").into());
+            }
+        }
+
+        // Write to upper
+        self.upper.write_file(&path, content).await?;
+
+        // If this write newly hides a lower file (not previously hidden by
+        // upper override or whiteout), record the hidden lower contribution.
+        if lower_exists
+            && !already_in_upper
+            && !already_whited
+            && let Ok(meta) = self.lower.stat(&path).await
+        {
+            match meta.file_type {
+                FileType::File => self.hide_lower_file(&path, meta.size),
+                FileType::Directory => self.hide_lower_dir(&path),
+                _ => {}
+            }
+        }
+
+        Ok(())
+    }
+
+    async fn append_file_locked(&self, path: &Path, content: &[u8]) -> Result<()> {
+        // THREAT[TM-DOS-012, TM-DOS-013, TM-DOS-015]: Validate path before use
+        self.limits
+            .validate_path(path)
+            .map_err(|e| IoError::new(ErrorKind::InvalidInput, e.to_string()))?;
+
+        let path = Self::normalize_path(path);
+
+        // Check for whiteout
+        if self.is_whiteout(&path) {
+            return Err(IoError::new(ErrorKind::NotFound, "file not found").into());
+        }
+
+        // If file exists in upper, append there
+        if self.upper.exists(&path).await.unwrap_or(false) {
+            // Check limits for appended content
+            self.check_write_limits(content.len())?;
+            return self.upper.append_file(&path, content).await;
+        }
+
+        // If file exists in lower, copy-on-write
+        if self.lower.exists(&path).await.unwrap_or(false) {
+            let lower_meta = self.lower.stat(&path).await?;
+
+            // Check limits from metadata before reading lower content.
+            self.check_write_limits_u64(lower_meta.size.saturating_add(content.len() as u64))?;
+            let existing = self.lower.read_file(&path).await?;
+
+            // Keep enforcing against actual bytes in case a custom lower reports stale metadata.
+            self.check_write_limits(existing.len() + content.len())?;
+
+            // Ensure parent exists in upper
+            if let Some(parent) = path.parent()
+                && !self.upper.exists(parent).await.unwrap_or(false)
+            {
+                self.upper.mkdir(parent, true).await?;
+            }
+
+            // Copy existing content and append new content
+            let mut combined = existing;
+            combined.extend_from_slice(content);
+            self.upper.write_file(&path, &combined).await?;
+
+            // Lower file is now hidden by the upper copy
+            self.hide_lower_file(&path, lower_meta.size);
+            return Ok(());
+        }
+
+        // Create new file in upper
+        self.check_write_limits(content.len())?;
+        self.upper.write_file(&path, content).await
+    }
+
+    async fn mkdir_locked(&self, path: &Path, recursive: bool) -> Result<()> {
+        // THREAT[TM-DOS-012, TM-DOS-013, TM-DOS-015]: Validate path before use
+        self.limits
+            .validate_path(path)
+            .map_err(|e| IoError::new(ErrorKind::InvalidInput, e.to_string()))?;
+
+        let path = Self::normalize_path(path);
+
+        // THREAT[TM-DOS-037]: Check directory count limits before creating
+        let dirs_to_create = self.count_missing_upper_dirs(&path, true).await?;
+        self.check_dir_limits(dirs_to_create)?;
+
+        // A lower-only parent is a real existing directory, even when mkdir
+        // is nonrecursive. Charge its copy-up before changing the namespace.
+        self.ensure_upper_parent(&path, recursive).await?;
+        self.upper.mkdir(&path, recursive).await?;
+        self.remove_whiteout(&path);
+        Ok(())
+    }
+
+    async fn remove_locked(&self, path: &Path, recursive: bool) -> Result<()> {
+        super::reject_empty_path(path)?;
+        // THREAT[TM-DOS-039]: Validate path before use
+        self.limits
+            .validate_path(path)
+            .map_err(|e| IoError::new(ErrorKind::InvalidInput, e.to_string()))?;
+        let path = Self::normalize_path(path);
+
+        let in_upper = self.upper.exists(&path).await.unwrap_or(false);
+        let in_lower = !self.is_whiteout(&path) && self.lower.exists(&path).await.unwrap_or(false);
+
+        if !in_upper && !in_lower {
+            return Err(IoError::new(ErrorKind::NotFound, "not found").into());
+        }
+
+        let lower_metadata = if in_lower {
+            Some(self.lower.stat(&path).await?)
+        } else {
+            None
+        };
+        let staged = if recursive
+            && lower_metadata
+                .as_ref()
+                .is_some_and(|meta| meta.file_type.is_dir())
+        {
+            self.stage_recursive_delete(&path).await?
+        } else {
+            Vec::new()
+        };
+
+        if in_upper {
+            self.upper.remove(&path, recursive).await?;
+        }
+
+        if let Some(meta) = lower_metadata {
+            if !in_upper {
+                self.hide_lower_entry(&path, &meta);
+            }
+            for (child, metadata) in staged {
+                self.hide_lower_entry(&child, &metadata);
+                self.add_whiteout(&child);
+            }
+            self.add_whiteout(&path);
+        }
+
+        Ok(())
+    }
+
+    async fn symlink_locked(&self, target: &Path, link: &Path) -> Result<()> {
+        // THREAT[TM-DOS-045]: Validate path and enforce limits like other write methods
+        self.limits
+            .validate_path(link)
+            .map_err(|e| IoError::new(ErrorKind::InvalidInput, e.to_string()))?;
+
+        let link = Self::normalize_path(link);
+
+        // Check write limits (symlinks count toward file count)
+        self.check_write_limits(0)?;
+
+        // Remove any whiteout
+        self.remove_whiteout(&link);
+
+        // Create symlink in upper
+        self.ensure_upper_parent(&link, false).await?;
+        self.upper.symlink(target, &link).await
+    }
+
+    async fn chmod_locked(&self, path: &Path, mode: u32) -> Result<()> {
         // THREAT[TM-DOS-039]: Validate path before use
         self.limits
             .validate_path(path)
@@ -1219,7 +1258,7 @@ impl FileSystem for OverlayFs {
         Err(IoError::new(ErrorKind::NotFound, "not found").into())
     }
 
-    async fn set_modified_time(&self, path: &Path, time: SystemTime) -> Result<()> {
+    async fn set_modified_time_locked(&self, path: &Path, time: SystemTime) -> Result<()> {
         self.limits
             .validate_path(path)
             .map_err(|e| IoError::new(ErrorKind::InvalidInput, e.to_string()))?;
@@ -1368,6 +1407,8 @@ mod tests {
         }
 
         async fn exists(&self, path: &Path) -> Result<bool> {
+            // Model a lower layer whose lookup suspends between admission and commit.
+            tokio::task::yield_now().await;
             self.inner.exists(path).await
         }
 
@@ -1393,6 +1434,29 @@ mod tests {
 
         async fn set_modified_time(&self, path: &Path, time: SystemTime) -> Result<()> {
             self.inner.set_modified_time(path, time).await
+        }
+    }
+
+    #[tokio::test]
+    async fn concurrent_writes_share_combined_quota() {
+        for (size, remaining) in [(15, 20), (15, 15), (60, 60)] {
+            let lower = Arc::new(InMemoryFs::new());
+            lower
+                .write_file(Path::new("/base"), &[0; 80])
+                .await
+                .unwrap();
+            let overlay = OverlayFs::with_limits(
+                Arc::new(ReadTrackingFs::new(lower)),
+                FsLimits::new().max_total_bytes(80 + remaining),
+            );
+            overlay.mkdir(Path::new("/nested"), false).await.unwrap();
+            let data = vec![1; size];
+            let (a, b) = tokio::join!(
+                overlay.write_file(Path::new("/nested/a"), &data),
+                overlay.write_file(Path::new("/nested/b"), &data),
+            );
+            assert_ne!(a.is_ok(), b.is_ok());
+            assert_eq!(overlay.usage().total_bytes, 80 + size as u64);
         }
     }
 

@@ -110,13 +110,18 @@ of nesting to prevent stack overflow on self-referential scripts.
 
 ## Resource limits
 
-`SqliteLimits` caps every resource the engine can use to push back against
-malicious or runaway SQL. Defaults:
+`SqliteLimits` bounds script size, database size, query results, and rendered
+output. Turso evaluates expressions before returning rows to Bashkit. Its
+internal allocations can exceed the result limits. For untrusted SQL, run
+Bashkit in a memory-limited worker process or leave SQLite disabled.
 
 | Limit                  | Default       |
 |------------------------|---------------|
 | `max_script_bytes`     | 4 MiB         |
 | `max_rows_per_query`   | 1,000,000     |
+| `max_value_bytes`      | 8 MiB         |
+| `max_result_bytes`     | 8 MiB         |
+| `max_output_bytes`     | 32 MiB        |
 | `max_db_bytes`         | 256 MiB       |
 | `max_duration`         | 30 s          |
 | `max_statements`       | 10,000        |

@@ -15,7 +15,7 @@ Every `Bash::exec*` call owns one `ExecutionBudget` and one revocable capability
 lease. The budget is the lifecycle authority for parser/interpreter work, embedded
 runtimes, network transport, and host callbacks. The lease gates host facilities
 that can be retained as handles, including extension values, custom-builtin VFS
-views, host-call brokers, and callback context. A subsystem must not create a fresh
+views and HTTP clients, host-call brokers, and callback context. A subsystem must not create a fresh
 budget/lease or retain usable request authority after the call returns.
 
 ## State machine
@@ -45,7 +45,10 @@ distinct identities.
 - Expose request facilities only through `ExecutionCapability<T>` or a scoped facade.
   Retained handles return the fixed `execution capability revoked` error after lease
   revocation. `BuiltinRegistry::insert_trusted` is the explicit session-lived host
-  VFS escape hatch; ordinary custom builtins remain request-scoped.
+  VFS and HTTP escape hatch. Ordinary custom builtins receive the same scoped HTTP
+  client for planning and execution. Revocation drops pending request futures and
+  blocks new dispatches. A transport may already have sent a request when the
+  execution ends, so revocation cannot undo remote effects.
 - Revoke before restoring the interpreter's extension slot. Cleanup drains only
   request-created capability cells (bounded by extension types and execution command
   limits), is idempotent, and reports sanitized status/counts rather than lock or

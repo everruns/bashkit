@@ -622,7 +622,7 @@ impl BuiltinRegistry {
 
     /// Register a builtin with intentionally unscoped host-facility access.
     ///
-    /// This is for trusted host integrations whose retained VFS handle is
+    /// This is for trusted host integrations whose retained VFS and HTTP handles are
     /// deliberately session-scoped. Prefer [`insert`](Self::insert), whose
     /// handles are revoked at the end of every execution.
     pub fn insert_trusted(&self, name: impl Into<String>, builtin: Arc<dyn Builtin>) {
@@ -1143,7 +1143,8 @@ pub struct Context<'a> {
 
     /// HTTP client for network operations (curl, wget).
     ///
-    /// Only available when the `network` feature is enabled and
+    /// For scoped builtins, retained handles expire when the execution ends.
+    /// Only available when the `http_client` feature is enabled and
     /// a [`NetworkAllowlist`](crate::NetworkAllowlist) is configured via
     /// [`BashBuilder::network`](crate::BashBuilder::network).
     #[cfg(feature = "http_client")]

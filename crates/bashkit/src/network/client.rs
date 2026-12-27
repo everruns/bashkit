@@ -153,9 +153,10 @@ impl HttpLimits {
 /// - Configurable timeouts to prevent hanging
 /// - No automatic redirect following (to prevent allowlist bypass)
 pub struct HttpClient {
+    scope: Option<Arc<crate::execution_capability::ExecutionScope>>,
     #[cfg(not(target_family = "wasm"))]
-    client: OnceLock<std::result::Result<Client, String>>,
-    allowlist: NetworkAllowlist,
+    client: Arc<OnceLock<std::result::Result<Client, String>>>,
+    allowlist: Arc<NetworkAllowlist>,
     default_timeout: Duration,
     /// Maximum response body size in bytes
     max_response_bytes: usize,
@@ -163,11 +164,11 @@ pub struct HttpClient {
     transport: Option<Arc<dyn HttpTransport>>,
     /// Optional bot-auth config for transparent request signing
     #[cfg(feature = "bot-auth")]
-    bot_auth: Option<super::bot_auth::BotAuthConfig>,
+    bot_auth: Option<Arc<super::bot_auth::BotAuthConfig>>,
     /// Interceptor hooks fired before each HTTP request
-    before_http: Vec<crate::hooks::Interceptor<crate::hooks::HttpRequestEvent>>,
+    before_http: Arc<[crate::hooks::Interceptor<crate::hooks::HttpRequestEvent>]>,
     /// Interceptor hooks fired after each HTTP response
-    after_http: Vec<crate::hooks::Interceptor<crate::hooks::HttpResponseEvent>>,
+    after_http: Arc<[crate::hooks::Interceptor<crate::hooks::HttpResponseEvent>]>,
 }
 
 /// HTTP request method
@@ -231,6 +232,36 @@ impl Response {
 }
 
 impl HttpClient {
+    // TM-ISO-027: share the connection pool and policy but bind every clone
+    // handed to a scoped builtin to this execution, including pending I/O.
+    pub(crate) fn scoped(
+        &self,
+        scope: Arc<crate::execution_capability::ExecutionScope>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            scope: Some(scope),
+            #[cfg(not(target_family = "wasm"))]
+            client: self.client.clone(),
+            allowlist: self.allowlist.clone(),
+            default_timeout: self.default_timeout,
+            max_response_bytes: self.max_response_bytes,
+            transport: self.transport.clone(),
+            #[cfg(feature = "bot-auth")]
+            bot_auth: self.bot_auth.clone(),
+            before_http: self.before_http.clone(),
+            after_http: self.after_http.clone(),
+        })
+    }
+
+    fn check_scope(&self) -> Result<()> {
+        if let Some(scope) = &self.scope {
+            scope
+                .ensure_active()
+                .map_err(|err| Error::Network(err.to_string()))?;
+        }
+        Ok(())
+    }
+
     /// Create a new HTTP client with the given allowlist.
     ///
     /// Uses default security settings:
@@ -265,15 +296,16 @@ impl HttpClient {
     ) -> Self {
         Self {
             #[cfg(not(target_family = "wasm"))]
-            client: OnceLock::new(),
-            allowlist,
+            client: Arc::new(OnceLock::new()),
+            scope: None,
+            allowlist: Arc::new(allowlist),
             default_timeout: timeout,
             max_response_bytes,
             transport: None,
             #[cfg(feature = "bot-auth")]
             bot_auth: None,
-            before_http: Vec::new(),
-            after_http: Vec::new(),
+            before_http: Arc::default(),
+            after_http: Arc::default(),
         }
     }
 
@@ -294,7 +326,7 @@ impl HttpClient {
     /// Signing failures are non-blocking — the request is sent unsigned.
     #[cfg(feature = "bot-auth")]
     pub fn set_bot_auth(&mut self, config: super::bot_auth::BotAuthConfig) {
-        self.bot_auth = Some(config);
+        self.bot_auth = Some(Arc::new(config));
     }
 
     /// Produce bot-auth signing headers for the given request.
@@ -333,7 +365,7 @@ impl HttpClient {
         &mut self,
         hooks: Vec<crate::hooks::Interceptor<crate::hooks::HttpRequestEvent>>,
     ) {
-        self.before_http = hooks;
+        self.before_http = hooks.into();
     }
 
     /// Set `after_http` interceptor hooks.
@@ -344,7 +376,7 @@ impl HttpClient {
         &mut self,
         hooks: Vec<crate::hooks::Interceptor<crate::hooks::HttpResponseEvent>>,
     ) {
-        self.after_http = hooks;
+        self.after_http = hooks.into();
     }
 
     /// Fire `before_http` hooks. Returns the (possibly modified) event,
@@ -357,7 +389,7 @@ impl HttpClient {
             return Some(event);
         }
         let mut current = event;
-        for hook in &self.before_http {
+        for hook in self.before_http.iter() {
             match hook(current) {
                 crate::hooks::HookAction::Continue(e) => current = e,
                 crate::hooks::HookAction::Cancel(_) => return None,
@@ -372,7 +404,7 @@ impl HttpClient {
             return;
         }
         let mut current = event;
-        for hook in &self.after_http {
+        for hook in self.after_http.iter() {
             match hook(current) {
                 crate::hooks::HookAction::Continue(e) => current = e,
                 crate::hooks::HookAction::Cancel(_) => return,
@@ -685,6 +717,25 @@ impl HttpClient {
         timeout: Option<Duration>,
         connect_timeout: Option<Duration>,
     ) -> Result<Response> {
+        let request = self.dispatch(method, url, body, headers, timeout, connect_timeout);
+        match &self.scope {
+            Some(scope) => scope
+                .run(request)
+                .await
+                .map_err(|err| Error::Network(err.to_string()))?,
+            None => request.await,
+        }
+    }
+
+    async fn dispatch(
+        &self,
+        method: Method,
+        url: &str,
+        body: Option<&[u8]>,
+        headers: &[(String, String)],
+        timeout: Option<Duration>,
+        connect_timeout: Option<Duration>,
+    ) -> Result<Response> {
         // Check allowlist + private IP policy BEFORE making any network request.
         self.enforce_url_security(url).await?;
         let initial_url = Self::canonicalize_dispatch_url(url)?;
@@ -718,6 +769,7 @@ impl HttpClient {
             validate_header(name, value)?;
         }
 
+        self.check_scope()?;
         // Fire before_http hooks — may modify URL/headers or cancel the request
         let (url, headers) = if !self.before_http.is_empty() {
             let event = crate::hooks::HttpRequestEvent {
@@ -747,6 +799,7 @@ impl HttpClient {
         let canonical_url = Self::canonicalize_dispatch_url(&url)?;
         let url: &str = &canonical_url;
 
+        self.check_scope()?;
         // Compute bot-auth signing headers (transparent, non-blocking)
         #[cfg(feature = "bot-auth")]
         let signing_headers = self.bot_auth_headers(method, url);
@@ -777,6 +830,7 @@ impl HttpClient {
             };
             // The deadline is enforced here regardless of whether the
             // transport honors `timeout` itself.
+            self.check_scope()?;
             let response =
                 crate::time_compat::timeout(request_timeout, transport.execute(transport_request))
                     .await
@@ -792,6 +846,7 @@ impl HttpClient {
                     self.max_response_bytes
                 )));
             }
+            self.check_scope()?;
             self.fire_after_http(crate::hooks::HttpResponseEvent {
                 url: url.to_string(),
                 status: response.status,
@@ -865,6 +920,7 @@ impl HttpClient {
         }
 
         // Send request
+        self.check_scope()?;
         let response = request.send().await.map_err(|e| {
             // Check if this was a timeout error
             if e.is_timeout() {
@@ -883,6 +939,7 @@ impl HttpClient {
             .collect();
 
         // Fire after_http hooks
+        self.check_scope()?;
         self.fire_after_http(crate::hooks::HttpResponseEvent {
             url: url.to_string(),
             status,
@@ -1470,6 +1527,25 @@ mod tests {
             .await;
         assert!(result.is_err());
         assert!(result.unwrap_err().to_string().contains("access denied"));
+    }
+
+    #[tokio::test]
+    async fn scoped_http_revocation_cancels_pending_transport() {
+        let scope = crate::execution_capability::ExecutionScope::new();
+        let mut client = HttpClient::new(NetworkAllowlist::allow_all());
+        client.set_transport(Arc::new(SlowTransport {
+            delay: StdDuration::from_secs(30),
+        }));
+        let scoped = client.scoped(scope.clone());
+        let request = scoped.get("https://93.184.216.34/");
+        tokio::pin!(request);
+        assert!(futures_util::poll!(&mut request).is_pending());
+        scope.revoke(0);
+        let err = tokio::time::timeout(StdDuration::from_secs(1), request)
+            .await
+            .expect("revocation must wake pending I/O")
+            .unwrap_err();
+        assert!(err.to_string().contains("execution capability revoked"));
     }
 
     #[tokio::test]

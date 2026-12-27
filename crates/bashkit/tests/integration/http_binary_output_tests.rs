@@ -192,3 +192,42 @@ async fn downloaded_gzip_archive_can_be_extracted() {
     assert_eq!(result.exit_code, 0, "{}", result.stderr);
     assert_eq!(result.stdout.as_bytes(), payload);
 }
+
+#[tokio::test]
+async fn retained_http_client_expires_with_execution() {
+    use bashkit::{Builtin, BuiltinContext, ExecResult, HttpClient};
+    use std::sync::Mutex;
+
+    struct Retain(Arc<Mutex<Option<Arc<HttpClient>>>>);
+
+    #[async_trait]
+    impl Builtin for Retain {
+        async fn execute(&self, ctx: BuiltinContext<'_>) -> bashkit::Result<ExecResult> {
+            let client = ctx.http_client.unwrap();
+            let response = client.get(URL).await?;
+            *self.0.lock().unwrap() = Some(client.clone());
+            Ok(ExecResult::ok(response.body))
+        }
+    }
+
+    let retained = Arc::new(Mutex::new(None));
+    let mut bash = Bash::builder()
+        .network(NetworkAllowlist::allow_all())
+        .http_transport(Arc::new(FixtureTransport {
+            body: b"live".to_vec(),
+            headers: vec![],
+            status: 200,
+        }))
+        .builtin("retain", Box::new(Retain(retained.clone())))
+        .build();
+    for script in ["retain", "( ( retain ) )", "retain; retain; retain; retain"] {
+        let result = bash.exec(script).await.unwrap();
+        assert_eq!(
+            result.stdout,
+            "live".repeat(script.matches("retain").count())
+        );
+        let client = retained.lock().unwrap().take().unwrap();
+        let error = client.get(URL).await.unwrap_err();
+        assert!(error.to_string().contains("execution capability revoked"));
+    }
+}
