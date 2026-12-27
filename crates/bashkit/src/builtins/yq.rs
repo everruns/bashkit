@@ -55,7 +55,17 @@ struct Args {
     indent: u8,
 }
 
-pub struct Yq;
+#[derive(Clone, Copy, Default)]
+pub struct Yq {
+    jq: Jq,
+}
+
+impl Yq {
+    /// yq that runs its filters with `jq`.
+    pub fn with_jq(jq: Jq) -> Self {
+        Self { jq }
+    }
+}
 
 #[async_trait]
 impl Builtin for Yq {
@@ -145,7 +155,8 @@ impl Builtin for Yq {
             None
         };
 
-        let jq_result = Jq
+        let jq_result = self
+            .jq
             .execute(Context {
                 args: &jq_args,
                 env: ctx.env,
