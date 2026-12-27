@@ -937,7 +937,9 @@ repo so the next class is found first. See `scripts/compat-matrix/README.md`.
   `set -u`, traps, stderr), `special-chars` (characters an implementation might
   reserve for itself, as data in every construct: #3231), `named-files` (a file
   named by an option or a script rather than as an operand: #3230),
-  `partial-output` (an error in the middle of the input: earlier results stay
+  `nested-expansion` (every kind of expansion inside every place that holds
+  one) and `nested-expansion-deep` (two levels, and values that look like
+  syntax: #3221), `partial-output` (an error in the middle of the input: earlier results stay
   and the status says so). An axis of *nesting* belongs in every
   matrix about shell state: #3199 and #3200 both hid one level below a context
   that was already covered.

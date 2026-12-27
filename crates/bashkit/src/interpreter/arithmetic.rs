@@ -106,6 +106,8 @@ fn tokenize(src: &str) -> std::result::Result<Vec<(Tok, usize)>, (String, usize)
                 let mut end = None;
                 while k < bytes.len() {
                     match bytes[k] {
+                        // An expanded key: every character is escaped.
+                        b'\\' => k += 1,
                         b'[' => depth += 1,
                         b']' => {
                             depth -= 1;
@@ -783,7 +785,11 @@ impl<'a, 'b> ArithEval<'a, 'b> {
             return Ok(Some(LValue { name, key: None }));
         };
         if self.interp.is_assoc_array(&name) {
-            let key = strip_subscript_quotes(&sub).to_string();
+            let key = if sub.contains('\\') {
+                Interpreter::unescape_pattern_literal(&sub)
+            } else {
+                strip_subscript_quotes(&sub).to_string()
+            };
             return Ok(Some(LValue {
                 name,
                 key: Some(key),

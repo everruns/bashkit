@@ -3,6 +3,8 @@ devices 0
 edges 0
 exit-trap 0
 named-files 4
+nested-expansion 1
+nested-expansion-deep 1
 nounset 0
 operands 0
 output-contexts 0

@@ -2488,9 +2488,14 @@ pub struct Interpreter {
     output_stream_stderr_bytes: usize,
     /// Pending nounset (set -u) error message, consumed by execute_command.
     nounset_error: Option<String>,
-    /// Outputs of the `$(...)` parts of a `${x:-...}`-family operand, run
-    /// ahead (async) and consumed in order by the sync `expand_operand`.
-    operand_substs: std::collections::VecDeque<String>,
+    /// Operands of the word part being read, expanded ahead (async) for the
+    /// sync `expand_operand` (see `prepare_part`).
+    prepared_operands: Vec<expansion::PreparedOperand>,
+    /// See `expand_word_to_glob_fields`.
+    fields_for_glob: bool,
+    glob_fields_escaped: bool,
+    /// Names the entries of `prepared_operands`; never reused.
+    operand_serial: u64,
     /// PIPESTATUS: exit codes of the last pipeline's commands
     pipestatus: Vec<i32>,
     /// THREAT[TM-DOS-023]: Bounded cache for repeated `[[ value =~ pattern ]]` evaluations.
@@ -2642,6 +2647,14 @@ pub struct Interpreter {
     /// The next `expand_operand` call expands a `${x/pat/rep}` replacement
     /// (literal text, not a pattern; consumed by it).
     operand_replacement: bool,
+    /// Like `operand_replacement`, for an operand of `-`, `=`, `?` or `+`
+    /// whose text is the result, not a pattern.
+    operand_text: bool,
+    /// The next word to expand is a pattern (`case` item, `[[ == ]]`).
+    pattern_word: bool,
+    /// The operand of `-`, `=`, `?` or `+` to expand is unquoted text in
+    /// such a word, so its own quoted characters must match literally.
+    operand_in_pattern: bool,
     /// Active function calls and `source`s: `return` is valid only when > 0.
     return_depth: usize,
     /// The last `[[ ]]` leaf was an invalid `=~` regex (status 2 if it
@@ -3210,7 +3223,10 @@ impl Interpreter {
             output_stream_stdout_bytes: 0,
             output_stream_stderr_bytes: 0,
             nounset_error: None,
-            operand_substs: std::collections::VecDeque::new(),
+            prepared_operands: Vec::new(),
+            fields_for_glob: false,
+            glob_fields_escaped: false,
+            operand_serial: 0,
             pipestatus: Vec::new(),
             regex_cache: RuntimeRegexCache::default(),
             history: Vec::new(),
@@ -3264,6 +3280,9 @@ impl Interpreter {
             expanded_element: None,
             operand_outer_unquoted: false,
             operand_replacement: false,
+            operand_text: false,
+            pattern_word: false,
+            operand_in_pattern: false,
             return_depth: 0,
             cond_regex_error: false,
             cond_stderr: String::new(),
@@ -3452,7 +3471,10 @@ impl Interpreter {
             output_stream_stdout_bytes: 0,
             output_stream_stderr_bytes: 0,
             nounset_error: None,
-            operand_substs: std::collections::VecDeque::new(),
+            prepared_operands: Vec::new(),
+            fields_for_glob: false,
+            glob_fields_escaped: false,
+            operand_serial: 0,
             pipestatus: Vec::new(),
             regex_cache: RuntimeRegexCache::default(),
             history: Vec::new(),
@@ -3509,6 +3531,9 @@ impl Interpreter {
             expanded_element: None,
             operand_outer_unquoted: false,
             operand_replacement: false,
+            operand_text: false,
+            pattern_word: false,
+            operand_in_pattern: false,
             return_depth: self.return_depth,
             cond_regex_error: false,
             cond_stderr: String::new(),
@@ -5941,16 +5966,13 @@ impl Interpreter {
             // Brace expansion runs first, on the unexpanded word.
             let braced = self.brace_expand_word(w0);
             for w in braced.as_deref().unwrap_or(std::slice::from_ref(w0)) {
-                let fields = self.expand_word_to_fields(w).await?;
+                let (fields, escaped) = self.expand_word_to_glob_fields(w).await?;
                 if w.quoted && !w.has_unquoted_glob {
                     values.extend(fields);
                 } else {
                     for expanded in fields {
                         for item in [expanded] {
-                            match self
-                                .expand_glob_item(&item, w.quoted && w.has_unquoted_glob)
-                                .await
-                            {
+                            match self.expand_glob_item(&item, escaped).await {
                                 Ok(items) => values.extend(items),
                                 Err(pat) => {
                                     self.last_exit_code = 1;
@@ -6611,11 +6633,7 @@ impl Interpreter {
     }
 
     async fn execute_arithmetic_command(&mut self, expr: &str, raw: &str) -> Result<ExecResult> {
-        let expr = if expr.contains("$(") || expr.contains('`') {
-            Box::pin(self.expand_command_subs_in_arithmetic(expr)).await?
-        } else {
-            expr.to_string()
-        };
+        let expanded = self.eval_arith_source(expr).await?;
         if self.is_xtrace_enabled() {
             // bash: `(( a = 42 ))` traces as `+ ((  a = 42  ))`, the
             // source text between one space inside each paren pair.
@@ -6625,7 +6643,11 @@ impl Interpreter {
         // `$(...)` stderr belongs to this command, so `(( ... )) 2>f`
         // redirects it (as `[[ ]]` does).
         let subst_stderr = std::mem::take(&mut self.subst_stderr);
-        let mut result = match self.try_evaluate_arithmetic_with_assign(&expr) {
+        let value = match expanded {
+            Some(value) => value,
+            None => self.try_evaluate_arithmetic_with_assign(expr),
+        };
+        let mut result = match value {
             Ok(v) => ExecResult {
                 exit_code: if v != 0 { 0 } else { 1 },
                 ..Default::default()
@@ -6642,16 +6664,14 @@ impl Interpreter {
         Ok(result)
     }
 
-    /// A `for ((init; cond; step))` expression with its `$(...)` run, each
-    /// time it is evaluated, as `((...))` does.
+    /// A `for ((init; cond; step))` expression with its expansions run, each
+    /// time it is evaluated, as `((...))` does: its number, or the text when
+    /// it has none.
     async fn arith_for_expr<'e>(&mut self, expr: &'e str) -> Result<std::borrow::Cow<'e, str>> {
-        if expr.contains("$(") || expr.contains('`') {
-            Ok(Box::pin(self.expand_command_subs_in_arithmetic(expr))
-                .await?
-                .into())
-        } else {
-            Ok(expr.into())
-        }
+        Ok(match self.arith_source_number(expr).await? {
+            Some(number) => number.into(),
+            None => expr.into(),
+        })
     }
 
     /// Execute arithmetic expression with side effects (assignments, ++, --)
@@ -9697,7 +9717,7 @@ impl Interpreter {
                 for word in braced.as_deref().unwrap_or(std::slice::from_ref(word0)) {
                     // Use field expansion so "${arr[@]}" produces multiple args
                     self.decl_operand_fields = decl;
-                    let fields = self.expand_word_to_fields(word).await?;
+                    let (fields, escaped) = self.expand_word_to_glob_fields(word).await?;
 
                     // Skip brace and glob expansion for quoted words — unless the
                     // word has unquoted glob chars (e.g. `"$var"*.ext`) in which case
@@ -9717,10 +9737,7 @@ impl Interpreter {
                     // For each field, apply glob expansion
                     for expanded in fields {
                         for item in [expanded] {
-                            match self
-                                .expand_glob_item(&item, word.quoted && word.has_unquoted_glob)
-                                .await
-                            {
+                            match self.expand_glob_item(&item, escaped).await {
                                 Ok(items) => args.extend(items),
                                 Err(pat) => {
                                     // THREAT[TM-INJ-027]: report out of band;
@@ -12204,7 +12221,24 @@ impl Interpreter {
         }
         let mut last_val = 0i64;
         for arg in args {
-            match self.try_evaluate_arithmetic_with_assign(arg) {
+            // `let 'c[${w,,}]++'`: bash expands a key in the argument. The
+            // text may be data, so nothing in it runs (L-ARITH-001); one with
+            // a plain `$(` or backtick stays literal.
+            let mut value = None;
+            if !arg.contains('`') && !arg.contains("$(") && self.arith_has_word_key(arg) {
+                self.argument_text = Some(self.argument_text(arg));
+                let evaluated = self.eval_arith_source(arg).await;
+                if self.end_argument_text() {
+                    let result = ExecResult::err(self.argument_text_diag("let", arg), 1);
+                    return self.redirect_result(result, redirects).await;
+                }
+                value = evaluated?;
+            }
+            let value = match value {
+                Some(value) => value,
+                None => self.try_evaluate_arithmetic_with_assign(arg),
+            };
+            match value {
                 Ok(v) => last_val = v,
                 Err(_) if self.has_arith_unbound() => {
                     let msg = self.take_arith_unbound().unwrap_or_default();
@@ -15162,86 +15196,6 @@ impl Interpreter {
             }
         }
         current
-    }
-
-    /// Expand command substitutions `$(...)` within an arithmetic expression string.
-    /// Parses the expr, executes any embedded command subs, and replaces them with output.
-    async fn expand_command_subs_in_arithmetic(&mut self, expr: &str) -> Result<String> {
-        let mut result = String::new();
-        let mut chars = expr.chars().peekable();
-        while let Some(ch) = chars.next() {
-            if ch == '`' {
-                // `` `cmd` ``: the old-style form of `$(cmd)`; `\``, `\\`
-                // and `\$` lose their backslash.
-                let mut cmd = String::new();
-                while let Some(c) = chars.next() {
-                    match c {
-                        '`' => break,
-                        '\\' if matches!(chars.peek(), Some('`' | '\\' | '$')) => {
-                            cmd.extend(chars.next());
-                        }
-                        _ => cmd.push(c),
-                    }
-                }
-                let out = match self.parse_shell_text(&cmd) {
-                    Ok(script) if self.counters.push_subst(&self.limits).is_ok() => {
-                        self.execute_cmd_subst(&script.commands).await?
-                    }
-                    _ => String::new(),
-                };
-                result.push_str(if out.is_empty() { "0" } else { &out });
-                continue;
-            }
-            if ch == '$' && chars.peek() == Some(&'(') {
-                // Check it's not $(( ... )) (arithmetic)
-                let remaining: String = chars.clone().collect();
-                if remaining.starts_with("((") {
-                    // $(( ... )) — keep as-is for arithmetic eval
-                    result.push('$');
-                    continue;
-                }
-                // $( ... ) — command substitution, find matching close paren
-                chars.next(); // consume '('
-                let mut depth = 1i32;
-                let mut cmd = String::new();
-                for c in chars.by_ref() {
-                    if c == '(' {
-                        depth += 1;
-                        cmd.push(c);
-                    } else if c == ')' {
-                        depth -= 1;
-                        if depth == 0 {
-                            break;
-                        }
-                        cmd.push(c);
-                    } else {
-                        cmd.push(c);
-                    }
-                }
-                // Execute the command and substitute in a subshell context:
-                // save/restore mutable state so mutations don't leak.
-                match self.parse_shell_text(&cmd) {
-                    Ok(script) => {
-                        if self.counters.push_subst(&self.limits).is_err() {
-                            result.push('0');
-                        } else {
-                            // Same subshell semantics as `$(...)` in words,
-                            // including the `$(<file)` shorthand.
-                            let trimmed = self.execute_cmd_subst(&script.commands).await?;
-                            if trimmed.is_empty() {
-                                result.push('0');
-                            } else {
-                                result.push_str(&trimmed);
-                            }
-                        }
-                    }
-                    Err(_) => result.push('0'),
-                }
-            } else {
-                result.push(ch);
-            }
-        }
-        Ok(result)
     }
 
     /// Get the separator for `[*]` array joins: first char of IFS, or space if IFS unset.
