@@ -1,0 +1,41 @@
+description = "A background job reads its shell's stdin only when something around it gave the shell an input (#3217)"
+emit_every = 2
+setup = """
+seq 1 6 > l
+"""
+template = "f() { {job} & wait; }\n{source}\necho end"
+
+[axes]
+source = [
+  "{place} < l",
+  "seq 1 6 | {place}",
+  "{place} <<< here",
+  "{place} < <(seq 1 6)",
+  "{place} <<X\ndoc\nX",
+  "exec < l; {place}",
+  "exec 3< l; {place} <&3",
+  "exec < l; {place} 2>&1",
+  "{ :; } < l; {place} < l",
+  "x=$({place} < l); echo \"[$x]\"",
+]
+place = [
+  "{ {job} & wait; }",
+  "( {job} & wait )",
+  "f",
+  "{ f; }",
+  "eval '{job} & wait'",
+  "if true; then {job} & wait; fi",
+  "for i in 1; do {job} & wait; done",
+  "while read -r r; do echo \"r$r\"; {job} & wait; done",
+  "{ { {job} & wait; }; cat; }",
+  "{ ( {job} & wait ); cat; }",
+  "{ {job} & wait; {job} & wait; }",
+]
+job = [
+  "cat",
+  "{ read -r x; echo \"got $x\"; }",
+  "( read -r x; echo \"got $x\" )",
+  "{ cat | tr 1-3 a-c; }",
+  "cat < /dev/null",
+  "{ x=$(cat); echo \"$x\"; }",
+]

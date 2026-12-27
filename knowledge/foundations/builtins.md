@@ -370,6 +370,13 @@ Internal builtins that need interpreter state receive it via `Context.shell`:
   run in the child. The handler sees the subshell's status, its output follows
   the body's and honors the stage's redirects, and `exit N` in it sets the
   status. Bash-verified cases: `spec_cases/bash/exit-trap-subshells.test.sh`.
+- The EXIT trap runs where the shell ends, so the redirects of the command
+  that ended it still apply (`{ exit 3; } > f`, #3213). `ShellEnding` holds
+  bash's exceptions: `bash -c` and substitutions undo redirects first, except
+  those around a function that ends the shell.
+- `set -e` is ignored in a condition, also in the shells that start inside it.
+  bash forgets the condition only in a pipeline stage or job that is itself
+  `eval` or `source` (`forget_condition`, #3220).
 - ERR fires in `execute_command`, after the failing command itself, for
   the commands bash fires it for: simple commands (function calls and
   `eval` included), multi-command pipelines, `( )`, `[[ ]]` and `(( ))`.

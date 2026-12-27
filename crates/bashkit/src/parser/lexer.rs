@@ -826,6 +826,13 @@ impl<'a> Lexer<'a> {
             // N<&M or N<&- - duplicate input fd
             consume(self, 2);
 
+            // `N<&$fd`, and `N<&M-` (moves M): the word is read later.
+            let digits = self.lookahead().take_while(|c| c.is_ascii_digit()).count();
+            let next = self.lookahead().nth(digits);
+            if (digits == 0) != (next == Some('-')) {
+                return Some(Token::DupFdInWord(fd));
+            }
+
             // Read the target fd number or '-'
             let mut target_str = String::new();
             while let Some(c) = self.peek_char() {

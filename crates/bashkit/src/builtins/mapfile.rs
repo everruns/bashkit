@@ -6,9 +6,9 @@
 //! Like bash, reject them as destinations rather than refunding their entries
 //! as user-array capacity when clearing the destination.
 //!
-//! Decision: `-u FD` other than 0 and the `-C`/`-c` callback are rejected with
-//! status 2 instead of being ignored; reading the wrong input silently would
-//! be worse than a clear error (see L-MAPFILE-001 in operations/limitations).
+//! Decision: the `-C`/`-c` callback is rejected with status 2 instead of being
+//! ignored (see L-MAPFILE-001 in operations/limitations). `-u FD` is resolved
+//! by the interpreter, which hands over what that fd holds as stdin.
 
 use async_trait::async_trait;
 
@@ -25,6 +25,7 @@ use crate::interpreter::ExecResult;
 /// - `-O ORIGIN` — start at index ORIGIN and keep existing elements
 /// - `-s COUNT` — skip the first COUNT records
 /// - `-t` — strip the delimiter from each record
+/// - `-u FD` — read from FD instead of stdin
 /// - Default array name is `MAPFILE`
 pub struct Mapfile;
 
@@ -83,8 +84,14 @@ fn parse_opts(args: &[String]) -> std::result::Result<Opts, String> {
                         'n' => o.count = parse_count(c, &value)?,
                         'O' => o.origin = Some(parse_count(c, &value)?),
                         's' => o.skip = parse_count(c, &value)?,
-                        'u' if value.trim() == "0" => {}
-                        'u' => return Err(format!("-u {value}: only fd 0 is supported")),
+                        // The interpreter hands over what fd N holds.
+                        'u' => {
+                            if value.trim().parse::<u32>().is_err() {
+                                return Err(format!(
+                                    "{value}: invalid file descriptor specification"
+                                ));
+                            }
+                        }
                         _ => return Err(format!("-{c}: callbacks are not supported")),
                     }
                 }
@@ -96,6 +103,12 @@ fn parse_opts(args: &[String]) -> std::result::Result<Opts, String> {
         o.name = name.clone();
     }
     Ok(o)
+}
+
+/// How many lines `mapfile ARGS` reads, when that is limited (`-n`).
+pub(crate) fn record_count(args: &[String]) -> Option<usize> {
+    let opts = parse_opts(args).ok()?;
+    (opts.count > 0 && opts.delim == '\n').then(|| opts.skip.saturating_add(opts.count))
 }
 
 #[async_trait]

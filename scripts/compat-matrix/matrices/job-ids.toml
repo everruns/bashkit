@@ -1,0 +1,39 @@
+description = "`$!` names the last `&`, `<( )`, `>( )` or coproc, and `wait` gives its status, also after it ended (#3216)"
+setup = """
+s4() { return 4; }
+"""
+template = "{place}"
+
+[axes]
+place = [
+  "{start}; {ask}",
+  "f() { {start}; }; f; {ask}",
+  "( {start}; {ask} )",
+  "{ {start}; {ask}; } | cat",
+  "x=$({start}; {ask}); echo \"[$x]\"",
+  "eval '{start}'; {ask}",
+  "for i in 1 2; do {start}; done; {ask}",
+  "(exit 9) & {start}; {ask}",
+  "{start}; p=$!; cat <(exit 5); wait $p; echo \"p$?\"; {ask}",
+]
+start = [
+  "cat <(exit 4)",
+  "cat <(echo a; exit 4)",
+  "cat <(s4)",
+  "cat <(exit 3) <(exit 4)",
+  ": > >(exit 4)",
+  "echo in > >(cat; exit 4); wait $!",
+  "mapfile -t a < <(echo x; exit 4)",
+  "while read -r l; do echo \"$l\"; done < <(echo x; exit 4)",
+  "exec 3< <(echo a; exit 4); cat <&3",
+  "(exit 4) & :",
+  "{ sleep 0.01; exit 4; } & :",
+]
+ask = [
+  "wait $!; echo $?",
+  "wait $!; echo $?; wait $!; echo $?",
+  "wait; echo $?",
+  "if wait $!; then echo y; else echo n; fi",
+  "[ -n \"$!\" ] && echo \"${!+set}\"",
+  "echo \"${!:+set}\"",
+]

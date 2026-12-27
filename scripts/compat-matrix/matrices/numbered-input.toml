@@ -1,0 +1,45 @@
+description = "An input fd (`3< f`, `3<&0`, `{fd}<`) is one open file: every shell that has it shares the read position"
+emit_every = 4
+setup = """
+seq 1 9 > l
+seq 21 29 > m
+echo 'read -r x <&3; echo "s$x"' > takes.sh
+f() { local x; read -r x <&3; echo "f$x"; }
+"""
+template = "{open}"
+
+[axes]
+open = [
+  "exec 3< l; {who}; {rest}",
+  "{ {who}; {rest}; } 3< l",
+  "{ {who}; {rest}; } 3<> l",
+  "{ {who}; {rest}; } 3<<< \"$(cat l)\"",
+  "exec 3< <(seq 1 9); {who}; {rest}",
+  "exec 5< l 3<&5 5<&-; {who}; {rest}",
+  "{ exec 3<&0; {who}; echo \"rest $(cat | tr '\\n' ' ')\"; } < l",
+  "g() { {who}; {rest}; }; g 3< l",
+  "while read -r -u 3 n; do echo \"n$n\"; {who}; done 3< l",
+  "exec 3< l; { {who}; {rest}; } 3< m; {who}",
+]
+rest = ["echo \"rest $(cat <&3 | tr '\\n' ' ')\""]
+who = [
+  "{read}",
+  "{ {read}; } | cat",
+  "( {read} )",
+  "( {read} ) | cat",
+  "x=$({read}); echo \"[$x]\"",
+  "{ {read}; } & wait",
+  "{ { {read}; } & wait; } | cat",
+  "cat <({read})",
+  "eval '{read}'",
+]
+read = [
+  "read -r a <&3; echo \"a$a\"",
+  "read -r -u 3 a; echo \"a$a\"",
+  "f",
+  "f | cat",
+  "bash takes.sh",
+  "mapfile -t -n 2 -u 3 a; echo \"${a[*]}\"",
+  "{ read -r a; read -r b; echo \"$a$b\"; } <&3",
+  "read -n 1 a <&3; echo \"a$a\"",
+]

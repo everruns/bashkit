@@ -1,0 +1,45 @@
+description = "An EXIT trap runs with the redirects of the command that ended the shell still in place (#3213)"
+emit_every = 2
+setup = """
+echo L > in
+echo 'exit 3' > leave
+"""
+template = "{shell}\necho \"rc $?\"; for i in out out2; do [ -e $i ] && sed \"s/^/$i:/\" $i; done; true"
+
+[axes]
+shell = [
+  "cat > t <<'X'\n{trap}\n{end}\necho after\nX\nbash t",
+  "bash -c '{trap}\n{end}\necho after'",
+  "bash <<'X'\n{trap}\n{end}\necho after\nX",
+  "( {trap}\n{end}\necho after )",
+  "x=$( {trap}\n{end}\necho after ); echo \"[$x]\"",
+  "{ {trap}\n{end}\necho after\n} | cat",
+  "{ {trap}\n{end}\necho after\n} & wait $!",
+  "cat <( {trap}\n{end}\necho after )",
+]
+trap = [
+  "trap \"echo bye\" EXIT",
+  "trap \"echo bye >&2\" EXIT",
+  "trap \"echo bye; exit 5\" EXIT",
+  "trap \"echo bye\" EXIT; f() { exit 3; }",
+  "set -e; trap \"echo bye\" EXIT; f() { false; echo no; }",
+]
+end = [
+  "{ exit 3; } > out",
+  "{ exit 3; } 2> out",
+  "{ exit 3; } > out 2>&1",
+  "{ { exit 3; } > out2; } > out",
+  "( exit 3 ) > out",
+  "exit 3 > out",
+  "f > out",
+  "{ f; } > out",
+  "eval \"exit 3\" > out",
+  ". ./leave > out",
+  "for i in 1; do exit 3; done > out",
+  "while exit 3; do :; done > out",
+  "if { exit 3; } > out; then :; fi",
+  "{ false; } > out",
+  "false > out",
+  "{ exit 3; } < in",
+  "{ exit 3; } | cat > out",
+]

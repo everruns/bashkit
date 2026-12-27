@@ -357,48 +357,24 @@ async fn cumulative_aggregate_survives_replace() {
 }
 
 #[tokio::test]
-/// The DupInput target duplication itself is charged: with a 16B payload
-/// (32B retained), a 47B aggregate cap admits the 15B script plus the source
-/// fd (47B total) but the `4<&3` clone (79B) trips `InputBytes`. Controls
-/// prove the script text and source fd fit on their own.
-async fn dup_target_duplication_charges() {
-    // Control 1: source fd alone fits (7B script + 32B retained = 39B).
-    let mut bash = Bash::builder()
-        .limits(ExecutionLimits::new().max_aggregate_input_bytes(39))
-        .build();
-    bash.fs()
-        .write_file(Path::new("/big"), b"sixteen-bytesxx")
-        .await
-        .unwrap();
-    assert!(bash.exec(": 3</big").await.is_ok());
-    // Control 2: source plus dup fits under a 79B cap.
-    let mut bash = Bash::builder()
-        .limits(ExecutionLimits::new().max_aggregate_input_bytes(79))
-        .build();
-    bash.fs()
-        .write_file(Path::new("/big"), b"sixteen-bytesxx")
-        .await
-        .unwrap();
-    assert!(bash.exec(": 3</big 4<&3").await.is_ok());
-    // The duplication itself trips: script (15B) + source (32B) fits 47B,
-    // the target clone (+32B = 79B) does not.
-    let mut bash = Bash::builder()
-        .limits(ExecutionLimits::new().max_aggregate_input_bytes(47))
-        .build();
-    bash.fs()
-        .write_file(Path::new("/big"), b"sixteen-bytesxx")
-        .await
-        .unwrap();
-    let result = bash.exec(": 3</big 4<&3").await;
-    assert!(
-        matches!(
-            result,
-            Err(Error::ResourceLimit(LimitExceeded::ExecutionBudget(
-                ExecutionBudgetExceeded::InputBytes { .. }
-            )))
-        ),
-        "target duplication should trip InputBytes, got {result:?}"
-    );
+/// `4<&3` is the same open file, not a copy: with a 15B script and 30B
+/// retained for the source fd, 47B of aggregate input also admit the
+/// duplicate, and it costs no live memory. A second `4</big` is charged.
+async fn dup_target_shares_the_open_file() {
+    for (script, ok) in [(": 3</big 4<&3", true), (": 3</big 4</big", false)] {
+        for limits in [
+            ExecutionLimits::new().max_aggregate_input_bytes(47),
+            ExecutionLimits::new().max_live_intermediate_bytes(20),
+        ] {
+            let mut bash = Bash::builder().limits(limits).build();
+            bash.fs()
+                .write_file(Path::new("/big"), b"sixteen-bytesxx")
+                .await
+                .unwrap();
+            let result = bash.exec(script).await;
+            assert_eq!(result.is_ok(), ok, "{script}");
+        }
+    }
 }
 
 #[tokio::test]
@@ -475,13 +451,12 @@ async fn large_numbered_heredoc_stays_bounded() {
 }
 
 #[tokio::test]
-/// Stdin-clone live overlap: `cat 3</a <&3 4</b` simultaneously owns three
-/// 32B buffers (fd-3 entry, stdin clone, fd-4 entry; ASCII is held once), so
-/// 95B trips `LiveBytes` on the third admission. 120B (three buffers plus the
-/// command's small working leases, 115B measured) succeeds: no buffer is
-/// held twice (#3164).
+/// Live overlap: during `cat 3</a <&3 4</b` both files are open, and `cat`
+/// holds what it reads and what it prints (four 32B buffers plus its small
+/// working leases, 147B measured). `<&3` adds no copy of its own (#3164).
+/// 95B does not even fit the files and the output.
 async fn stdin_clone_live_overlap() {
-    for (cap, ok) in [(120_u64, true), (95, false)] {
+    for (cap, ok) in [(150_u64, true), (95, false)] {
         let mut bash = Bash::builder()
             .limits(ExecutionLimits::new().max_live_intermediate_bytes(cap))
             .build();

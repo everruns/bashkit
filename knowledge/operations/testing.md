@@ -940,7 +940,9 @@ repo so the next class is found first. See `scripts/compat-matrix/README.md`.
   `nested-expansion` (every kind of expansion inside every place that holds
   one) and `nested-expansion-deep` (two levels, and values that look like
   syntax: #3221), `partial-output` (an error in the middle of the input: earlier results stay
-  and the status says so). An axis of *nesting* belongs in every
+  and the status says so), `numbered-input`, `job-stdin` and `script-on-stdin`
+  (who shares a read position: #3217, #3213), `job-ids` (`$!` and `wait`: #3216),
+  `errexit` (#3220), `exit-trap-redirect` and `shell-start` (#3213). An axis of *nesting* belongs in every
   matrix about shell state: #3199 and #3200 both hid one level below a context
   that was already covered.
 - **Compared:** status, stdout, and whether stderr is empty. stderr text is

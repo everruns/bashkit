@@ -11,8 +11,8 @@
 //!   therefore works line by line, and `tr`-style bodies that read to EOF
 //!   finish once the write end is closed.
 //! - Descriptors: `${NAME[1]}` is an `exec_fd_table` entry
-//!   ([`FdTarget::Coproc`]), `${NAME[0]}` an [`InputFd::Pipe`] in
-//!   `coproc_buffers`. Both hold the pipe end behind an `Arc`, so dups
+//!   ([`FdTarget::Coproc`]), `${NAME[0]}` an [`InputFd`] in
+//!   `input_fds`. Both hold the pipe end behind an `Arc`, so dups
 //!   (`exec 5>&${C[1]}`) and subshell snapshots share it and the end closes
 //!   (EOF for the coproc, SIGPIPE for its writes) when the last copy goes.
 //!   The coproc's own fork never sees its write end, or another coproc's.
@@ -36,21 +36,52 @@
 
 use super::*;
 
-/// A readable descriptor (`exec 3<file`, a here-doc, a coproc's output).
+/// A readable descriptor (`exec 3<file`, `cmd 3<<E`, `3<&0`, a coproc's
+/// output): an open file description. A copy (`4<&3`, a subshell, a job, a
+/// pipeline stage) shares the source, so a line read through one is gone for
+/// all.
 #[derive(Clone)]
-pub(super) enum InputFd {
-    /// Remaining lines, stored reversed so `pop()` yields the first.
-    Lines(Vec<String>),
-    /// Read end of a coproc's stdout pipe.
-    Pipe(Arc<pipe::ReadEnd>),
+pub(super) struct InputFd {
+    pub(super) source: super::stdin::ShellStdin,
+    /// Holds a coproc's stdout pipe open for reading.
+    end: Option<Arc<pipe::ReadEnd>>,
+    /// Live-bytes leases of what was opened.
+    storage: Option<Arc<redirection::InputStorage>>,
 }
 
 impl InputFd {
-    pub(super) fn pipe(&self) -> Option<&Arc<pipe::Pipe>> {
-        match self {
-            Self::Pipe(end) => Some(&end.0),
-            Self::Lines(_) => None,
+    pub(super) fn new(data: crate::StreamData, storage: redirection::InputStorage) -> Self {
+        Self {
+            source: super::stdin::ShellStdin::new(Some(data), None),
+            end: None,
+            storage: Some(Arc::new(storage)),
         }
+    }
+
+    /// `N<&0`.
+    pub(super) fn sharing(source: super::stdin::ShellStdin) -> Self {
+        Self {
+            source,
+            end: None,
+            storage: None,
+        }
+    }
+
+    fn reading(pipe: Arc<pipe::Pipe>) -> Self {
+        Self {
+            source: super::stdin::ShellStdin::new(None, Some(Arc::clone(&pipe))),
+            end: Some(Arc::new(pipe::ReadEnd(pipe))),
+            storage: None,
+        }
+    }
+
+    /// Whether the live-bytes budget holds what this fd has.
+    pub(super) fn is_leased(&self) -> bool {
+        self.storage.is_some()
+    }
+
+    pub(super) fn pipe(&self) -> Option<&Arc<pipe::Pipe>> {
+        self.end.as_ref().map(|end| &end.0)
     }
 }
 
@@ -81,28 +112,6 @@ impl CoprocWriter {
 /// the coproc reads, or the coproc exits).
 pub(super) async fn coproc_backpressure(w: &CoprocWriter) {
     Box::pin(w.pipe().writable()).await;
-}
-
-/// Read what a command with `demand` needs from a coproc's output pipe.
-/// Line-wise demands leave the rest in the pipe.
-pub(super) async fn read_coproc_input(
-    pipe: Arc<pipe::Pipe>,
-    demand: StdinDemand,
-) -> crate::StreamData {
-    let mut buf = Vec::new();
-    let mut meter = DemandMeter::new(demand);
-    while !meter.satisfied(&buf) {
-        let chunk = if matches!(demand, StdinDemand::All | StdinDemand::Bytes(_)) {
-            pipe.read_some().await
-        } else {
-            pipe.read_line_chunk().await
-        };
-        if chunk.is_empty() {
-            break;
-        }
-        buf.extend_from_slice(&chunk);
-    }
-    buf.into()
 }
 
 /// The simple command a coproc body consists of (`cat`, `{ cat; }`).
@@ -156,6 +165,7 @@ impl Interpreter {
             child
                 .exec_fd_table
                 .retain(|_, t| !matches!(t, FdTarget::Coproc(_)));
+            child.job_stdin = super::stdin::JobStdin::Given;
             if self.concurrent_jobs {
                 child.stdin = super::stdin::ShellStdin::new(None, Some(Arc::clone(&input)));
                 child.pipe_out = Some(Arc::clone(&output));
@@ -248,10 +258,8 @@ impl Interpreter {
                 None => self.jobs.lock().spawn_running(child_pid, text, fut),
             };
 
-            self.coproc_buffers.insert(
-                read_fd,
-                InputFd::Pipe(Arc::new(pipe::ReadEnd(Arc::clone(&output)))),
-            );
+            self.input_fds
+                .insert(read_fd, InputFd::reading(Arc::clone(&output)));
             self.exec_fd_table.insert(
                 write_fd,
                 FdTarget::Coproc(CoprocWriter(Arc::new(pipe::WriteEnd(Arc::clone(&input))))),
@@ -362,12 +370,12 @@ impl Interpreter {
 
     fn drop_coproc(&mut self, c: CoprocEntry) {
         if self
-            .coproc_buffers
+            .input_fds
             .get(&c.read_fd)
             .and_then(InputFd::pipe)
             .is_some_and(|p| Arc::ptr_eq(p, &c.output))
         {
-            self.coproc_buffers.remove(&c.read_fd);
+            self.input_fds.remove(&c.read_fd);
         }
         if matches!(self.exec_fd_table.get(&c.write_fd),
             Some(FdTarget::Coproc(w)) if Arc::ptr_eq(w.pipe(), &c.input))
@@ -378,9 +386,27 @@ impl Interpreter {
         self.vars_mut().remove(&format!("{}_PID", c.name));
     }
 
-    /// `read -u FD` on a readable fd: the line it reads, or the coproc pipe
-    /// to read it from.
-    pub(super) fn read_u_source(&mut self, args: &[String]) -> Option<ReadSource> {
+    /// The readable fds a forked shell inherits: all but the read ends
+    /// `coproc` itself opened, which bash closes in its children.
+    pub(super) fn inherited_input_fds(&self) -> HashMap<i32, InputFd> {
+        let mut fds = self.input_fds.clone();
+        for coproc in &self.coprocs {
+            if fds
+                .get(&coproc.read_fd)
+                .and_then(InputFd::pipe)
+                .is_some_and(|pipe| Arc::ptr_eq(pipe, &coproc.output))
+            {
+                fds.remove(&coproc.read_fd);
+            }
+        }
+        fds
+    }
+
+    /// `read -u N` / `mapfile -u N` with N >= 3: that number.
+    pub(super) fn u_option_fd(reader: &str, args: &[String]) -> Option<i32> {
+        if !matches!(reader, "read" | "mapfile" | "readarray") {
+            return None;
+        }
         let mut iter = args.iter();
         let fd = loop {
             let arg = iter.next()?;
@@ -393,19 +419,41 @@ impl Interpreter {
                 break fd;
             }
         };
-        match self.coproc_buffers.get_mut(&fd)? {
-            InputFd::Lines(buf) => Some(ReadSource::Ready(
-                buf.pop().map(|l| format!("{l}\n")).unwrap_or_default(),
-            )),
-            InputFd::Pipe(end) => Some(ReadSource::Pipe(Arc::clone(&end.0))),
+        (fd > 2).then_some(fd)
+    }
+
+    /// `cat /dev/fd/3`: what is left of the open fd 3 is that file while the
+    /// command runs (it closes with its process substitutions).
+    pub(super) fn open_fd_operands(&mut self, args: &[String]) {
+        if self.input_fds.is_empty() {
+            return;
+        }
+        for arg in args.iter().filter(|arg| arg.starts_with("/dev/fd/")) {
+            if let Some(n) = self.fd_alias(Path::new(arg))
+                && let Some(view) = self.input_fds.get(&n).and_then(|fd| fd.source.view())
+            {
+                self.proc_subs
+                    .open(n, crate::fs::ProcSubData::Input(Arc::new(view)));
+            }
         }
     }
-}
 
-/// Where `read -u FD` takes its input from.
-pub(super) enum ReadSource {
-    /// Already available (empty at end of input).
-    Ready(String),
-    /// A coproc's output pipe.
-    Pipe(Arc<pipe::Pipe>),
+    /// What a command takes from a readable fd: as much as it reads (`read`
+    /// one record, `head -n 2` two lines, `cat` the rest, `true` nothing).
+    pub(super) async fn take_input(
+        &self,
+        source: &super::stdin::ShellStdin,
+        demand: StdinDemand,
+        read_args: Option<&[String]>,
+    ) -> Option<crate::StreamData> {
+        source.fill(demand, false).await;
+        source.take(|bytes| match (read_args, demand) {
+            (_, StdinDemand::Nothing) => 0,
+            (Some(args), _) => builtins::read_consumed_len(bytes, args),
+            (None, StdinDemand::All) => bytes.len(),
+            (None, StdinDemand::Bytes(n)) => n.min(bytes.len()),
+            (None, StdinDemand::Line) => lines_len(bytes, 1),
+            (None, StdinDemand::Lines(n)) => lines_len(bytes, n),
+        })
+    }
 }

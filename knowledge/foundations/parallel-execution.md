@@ -73,6 +73,11 @@ and lastpipe; unit fixtures cover shared admission and lease/slot cleanup.
 
 ## Coprocesses
 
+`$!` names the last `&`, `<( )`, `>( )` or coproc. `JobTable::ended` keeps the
+status of ended substitutions and of jobs already waited for, so `wait PID`
+answers as often as it is asked; a plain `wait` drops them, as bash does
+(#3216).
+
 `coproc [NAME] cmd` is a background job whose stdin and stdout are two
 bounded in-process pipes (`interpreter/coproc.rs`, the same `pipe::Pipe` as
 pipeline stages).
@@ -83,8 +88,8 @@ pipeline stages).
   the coproc (or SIGPIPE for its writes). The coproc's own fork drops every
   coproc write end it would inherit (bash leaks other coprocs' fds there).
 - The body is polled with the foreground, so it runs whenever the shell
-  blocks: reading `${NAME[0]}` (a `read` pulls one line, other commands read
-  to end of input), writing past the pipe's 4 KiB (the writer waits), `wait`.
+  blocks: reading `${NAME[0]}` (each command pulls what it needs: `read` one
+  record, `cat` to end of input), writing past the pipe's 4 KiB (the writer waits), `wait`.
   Request/response loops work line by line. A lone `cat`/`tr`/`grep` body
   streams like a pipeline stage; other bodies see each command's output at
   its end.

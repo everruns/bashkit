@@ -1,0 +1,50 @@
+description = "`set -e` in a condition is ignored, except in a shell of its own that starts again: `eval` and `source` as a pipeline stage or job (#3220)"
+emit_every = 4
+setup = """
+echo 'false; echo a' > s
+f() { false; echo a; }
+g() { eval 'false; echo a'; }
+"""
+template = "set -e\n{condition}\necho \"end $?\""
+
+[axes]
+condition = [
+  "if {stage}; then echo y; else echo n; fi",
+  "if ! {stage}; then echo y; else echo n; fi",
+  "while {stage}; do echo b; break; done",
+  "until {stage}; do echo b; break; done",
+  "{stage} || echo n",
+  "{stage} && echo y",
+  "! {stage}",
+  "{stage}",
+  "if x=$({stage}); then echo \"[$x]\"; fi",
+  "if ( {stage} ); then echo y; fi",
+  "h() { {stage}; }; if h; then echo y; fi",
+  "set -o pipefail; if {stage}; then echo y; else echo n; fi",
+  "shopt -s lastpipe; if {stage}; then echo y; else echo n; fi",
+  "trap 'echo err' ERR; if {stage}; then echo y; fi",
+  "trap 'echo bye' EXIT; if {stage}; then echo y; fi",
+]
+stage = [
+  "{body}",
+  "{body} | cat",
+  ": | {body}",
+  ": | {body} | cat",
+  "( {body} ) | cat",
+  "{ {body}; } | cat",
+  "{ {body} & wait $!; }",
+  "cat <({body})",
+]
+body = [
+  "eval 'false; echo a'",
+  "command eval 'false; echo a'",
+  "eval 'eval \"false; echo a\"'",
+  "eval '(false; echo a)'",
+  "eval f",
+  ". ./s",
+  "source ./s",
+  "f",
+  "g",
+  "{ false; echo a; }",
+  "(false; echo a)",
+]

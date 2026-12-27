@@ -1,0 +1,45 @@
+description = "How a shell is started decides where its script comes from, `$0`, `$@` and its status after an expansion error (#3213)"
+template = "{start}\necho \"rc $?\""
+
+[axes]
+start = [
+  "bash -c '{script}'",
+  "bash -c '{script}' name a b",
+  "bash -c '( {script}\n)'",
+  "bash -c '{ {script}\n} | cat'",
+  "echo '{script}' > t; bash t a b",
+  "echo '{script}' | bash",
+  "echo '{script}' | bash -s a b",
+  "echo '{script}' | bash -s -- -a b",
+  "echo '{script}' | bash -e -s a",
+  "echo '{script}' | bash /dev/stdin a b",
+  "echo '{script}' | bash /dev/fd/0 a b",
+  "bash /dev/stdin <<< '{script}'",
+  "exec 3< <(echo '{script}'); bash /dev/fd/3 a",
+  "echo '{script}' > t; chmod +x t; ./t a b",
+  "echo '#!/bin/bash -e\n{script}' > t; chmod +x t; PATH=$PWD:$PATH; t a",
+  "echo '{script}' > t; chmod +x t; if ./t; then echo y; else echo n; fi",
+  "echo '{script}' > t; if bash t; then echo y; else echo n; fi",
+  "shopt -s expand_aliases\nalias echo='echo alias'\nbash -c '{script}'",
+  "bash <(echo '{script}') a",
+  "echo '{script}' | { . /dev/stdin; }",
+  "f() { . /dev/stdin; }; echo '{script}' | f a",
+  "exec 3< <(echo '{script}'); . /dev/fd/3",
+]
+script = [
+  "echo \"$# ${1-none}\"",
+  "case $0 in *.case.sh | bash) echo self;; *) echo \"${0##*/}\" | tr -d 0-9;; esac",
+  "read x; echo \"[$x]\"\nline two\necho end",
+  "set -u; echo $nope; echo after",
+  "echo ${v?msg}; echo after",
+  "echo ${v:?msg}; echo after",
+  "set -- 1; shift; echo ${1?gone}",
+  "readonly r=1; r=2; echo after",
+  "echo $((1/0)); echo after",
+  "exit 6",
+  "false",
+  "set -e; false; echo no",
+  "echo $LINENO\nif",
+  "if",
+  "cat",
+]

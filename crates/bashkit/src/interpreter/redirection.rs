@@ -57,7 +57,7 @@ fn redirect_target_may_split(redirect: &Redirect) -> bool {
 }
 
 // Read admission, any excess backend capacity, and cached text travel together.
-type InputStorage = [Option<crate::limits::ExecutionBudgetLease>; 3];
+pub(super) type InputStorage = [Option<crate::limits::ExecutionBudgetLease>; 3];
 type StdinSlot = Option<(crate::StreamData, InputStorage)>;
 
 /// Assign the stdin slot, dropping any previous buffer and its clone lease
@@ -76,32 +76,24 @@ pub(crate) struct StdinSetup {
     /// (bounded buffer): a streaming reader may take it as a live stream
     /// instead (#3159).
     pub endless: Option<crate::fs::EndlessDevice>,
+    /// Stdin is this open fd (`<&3`), shared with the commands it runs
+    /// (`InputUse::share`).
+    pub(super) shared: Option<coproc::InputFd>,
 }
 
-/// Numbered-fd table with replace semantics: re-redirecting an fd drops the
-/// superseded buffer — and its live-bytes lease — instead of piling clones.
-/// Aggregate input consumption stays cumulative.
-type OwnFdEntry = (i32, crate::StreamData, InputStorage);
-
-fn replace_own_fd(
-    own_fds: &mut Vec<OwnFdEntry>,
-    fd: i32,
-    data: crate::StreamData,
-    lease: InputStorage,
-) {
-    if let Some(slot) = own_fds.iter_mut().find(|(existing, _, _)| *existing == fd) {
-        *slot = (fd, data, lease);
-    } else {
-        own_fds.push((fd, data, lease));
-    }
+/// `redirects` without those that set stdin.
+pub(super) fn without_stdin(redirects: &[Redirect]) -> Vec<Redirect> {
+    redirects
+        .iter()
+        .filter(|r| r.fd.unwrap_or(0) != 0 || r.fd_var.is_some() || !redirect_reads(r.kind))
+        .cloned()
+        .collect()
 }
 
-/// `N<<EOF` / `N<<<word` with N >= 3: a readable fd for the command's body.
-fn high_fd_here(redirect: &Redirect) -> bool {
-    matches!(
-        redirect.kind,
-        RedirectKind::HereDoc | RedirectKind::HereDocStrip | RedirectKind::HereString
-    ) && redirect.fd_var.is_none()
+/// `N<file`, `N<<EOF`, `N<&M` with N >= 3: a readable fd for the command.
+fn opens_input_fd(redirect: &Redirect) -> bool {
+    redirect_reads(redirect.kind)
+        && redirect.fd_var.is_none()
         && redirect.fd.is_some_and(|fd| fd >= 3)
 }
 
@@ -109,16 +101,16 @@ fn high_fd_here(redirect: &Redirect) -> bool {
 type BoxedFuture<'a, T> =
     std::pin::Pin<Box<dyn std::future::Future<Output = Result<T>> + Send + 'a>>;
 
-/// Readable fds a command's here-documents opened, and what they replaced.
-pub(super) struct HereFdScope {
+/// Readable fds a command's redirects opened, and what they replaced.
+pub(super) struct InputFdScope {
     saved: Vec<(i32, Option<coproc::InputFd>)>,
 }
 
 /// Whether a simple command's redirects need resolving before it runs:
-/// a target that may split, `1<&M`, or (except for `exec`) a here-doc fd.
+/// a target that may split, `1<&M`, or (except for `exec`) a readable fd.
 pub(super) fn needs_redirect_prep(name: &str, redirects: &[Redirect]) -> bool {
     redirects.iter().any(|r| {
-        redirect_target_may_split(r) || output_dup_input(r) || (name != "exec" && high_fd_here(r))
+        redirect_target_may_split(r) || output_dup_input(r) || (name != "exec" && opens_input_fd(r))
     })
 }
 
@@ -130,57 +122,126 @@ fn output_dup_input(redirect: &Redirect) -> bool {
 }
 
 impl Interpreter {
-    /// Open the `N<<EOF` / `N<<<w` (N >= 3) fds of `redirects` for the
-    /// command's duration, so a function, script or group body reads them
-    /// with `<&N` (`f 3<<E`, `read_from_fd.py 8 8<<EOF`). Returns the scope
-    /// to close and the redirects left to apply, or `None` when there are
-    /// none.
-    pub(super) fn open_here_fds<'a>(
+    /// Open the readable fds of `redirects` (`3<file`, `8<<EOF`, `4<&3`) for
+    /// the command's duration, so whatever it runs reads them with `<&N` or
+    /// `read -u N`. Returns the scope to close and the redirects left to
+    /// apply, or `None` when there are none.
+    pub(super) fn open_input_fds<'a>(
         &'a mut self,
         redirects: &'a [Redirect],
-    ) -> BoxedFuture<'a, Option<(HereFdScope, Vec<Redirect>)>> {
+    ) -> BoxedFuture<'a, Option<(InputFdScope, Vec<Redirect>)>> {
         Box::pin(async move {
-            if !redirects.iter().any(high_fd_here) {
+            if !redirects.iter().any(opens_input_fd) {
                 return Ok(None);
             }
-            let mut saved = Vec::new();
+            let mut saved: Vec<(i32, Option<coproc::InputFd>)> = Vec::new();
+            // Only what the fd was before the command is kept: `3<a 3<b`
+            // drops the first file with its lease.
+            let mut save = |fd: i32, previous| {
+                if saved.iter().all(|(n, _)| *n != fd) {
+                    saved.push((fd, previous));
+                }
+            };
             let mut remaining = Vec::with_capacity(redirects.len());
             for redirect in redirects {
-                let Some(fd) = redirect.fd.filter(|_| high_fd_here(redirect)) else {
+                let Some(fd) = redirect.fd.filter(|_| opens_input_fd(redirect)) else {
                     remaining.push(redirect.clone());
                     continue;
                 };
-                // A failure closes what this command already opened.
-                let opened = match self.expand_word(&redirect.target).await {
-                    Ok(content) => self.ensure_persistent_fd_capacity(fd).map(|()| content),
-                    Err(e) => Err(e),
-                };
-                let mut content = match opened {
-                    Ok(content) => content,
+                match self.open_input_fd(fd, redirect).await {
+                    Ok(Some(input)) => {
+                        save(fd, self.input_fds.insert(fd, input));
+                        // `3<>f` is open for writing too.
+                        if redirect.kind == RedirectKind::ReadWrite {
+                            remaining.push(Redirect {
+                                kind: RedirectKind::Append,
+                                ..redirect.clone()
+                            });
+                        }
+                    }
+                    // `3<&-` closes it; `3<&1` is `3>&1`.
+                    Ok(None) => {
+                        save(fd, self.input_fds.remove(&fd));
+                        remaining.push(Redirect {
+                            kind: RedirectKind::DupOutput,
+                            ..redirect.clone()
+                        });
+                    }
+                    // A failure closes what this command already opened.
                     Err(e) => {
-                        self.close_here_fds(HereFdScope { saved });
+                        self.close_input_fds(InputFdScope { saved });
                         return Err(e);
                     }
-                };
-                if redirect.kind == RedirectKind::HereString {
-                    content.push('\n');
                 }
-                let lines = coproc::InputFd::Lines(reversed_lines(&content));
-                saved.push((fd, self.coproc_buffers.insert(fd, lines)));
             }
-            Ok(Some((HereFdScope { saved }, remaining)))
+            Ok(Some((InputFdScope { saved }, remaining)))
         })
     }
 
-    /// Close the fds `open_here_fds` opened, restoring what they shadowed.
-    pub(super) fn close_here_fds(&mut self, scope: HereFdScope) {
+    /// Open `redirect` for reading as fd `fd` (>= 3). `None`: it does not
+    /// name something to read (`3<&-`, `3<&1`).
+    async fn open_input_fd(
+        &mut self,
+        fd: i32,
+        redirect: &Redirect,
+    ) -> Result<Option<coproc::InputFd>> {
+        self.ensure_persistent_fd_capacity(fd)?;
+        if redirect.kind == RedirectKind::DupInput {
+            let target = self.expand_word(&redirect.target).await?;
+            return Ok(target.parse().ok().and_then(|m| self.input_fd(m)));
+        }
+        // The script's own text is already counted as input; only its live
+        // copy is charged here.
+        if matches!(
+            redirect.kind,
+            RedirectKind::HereDoc | RedirectKind::HereDocStrip | RedirectKind::HereString
+        ) {
+            let mut text = self.expand_word(&redirect.target).await?;
+            self.input_redirect_nounset()?;
+            if redirect.kind == RedirectKind::HereString {
+                text.push('\n');
+            }
+            let budget = &self.execution_budget;
+            let text = crate::limits::BudgetedString::try_from_string(text, Some(budget))?;
+            let (stream, [bytes, text]) =
+                crate::StreamData::from_budgeted_string(text, Some(budget))?;
+            return Ok(Some(coproc::InputFd::new(stream, [bytes, text, None])));
+        }
+        let as_stdin = Redirect {
+            fd: None,
+            ..redirect.clone()
+        };
+        let setup = self
+            .process_input_redirections(
+                None,
+                std::slice::from_ref(&as_stdin),
+                InputUse::of(StdinDemand::Nothing),
+            )
+            .await?;
+        Ok(Some(match setup.stdin {
+            Some(data) => coproc::InputFd::new(data, setup.stdin_lease),
+            // `3</dev/stdin`.
+            None => coproc::InputFd::sharing(self.stdin.clone()),
+        }))
+    }
+
+    /// Fd `m` open for reading; 0 is the shell's stdin.
+    fn input_fd(&self, m: i32) -> Option<coproc::InputFd> {
+        match m {
+            0 => Some(coproc::InputFd::sharing(self.stdin.clone())),
+            _ => self.input_fds.get(&m).cloned(),
+        }
+    }
+
+    /// Close the fds `open_input_fds` opened, restoring what they shadowed.
+    pub(super) fn close_input_fds(&mut self, scope: InputFdScope) {
         for (fd, previous) in scope.saved.into_iter().rev() {
             match previous {
                 Some(buf) => {
-                    self.coproc_buffers.insert(fd, buf);
+                    self.input_fds.insert(fd, buf);
                 }
                 None => {
-                    self.coproc_buffers.remove(&fd);
+                    self.input_fds.remove(&fd);
                 }
             }
         }
@@ -396,16 +457,6 @@ impl Interpreter {
         Ok((stream, [bytes, text, None]))
     }
 
-    fn clone_input_stream(
-        &self,
-        content: &crate::StreamData,
-    ) -> Result<(crate::StreamData, InputStorage)> {
-        self.execution_budget
-            .consume_input(content.retained_len())?;
-        let (stream, [bytes, text]) = content.try_clone_budgeted(&self.execution_budget)?;
-        Ok((stream, [bytes, text, None]))
-    }
-
     /// `set -u` in an input redirect (`< $f`, `<<< $x`, a here-document):
     /// bash fails that command (status 1) and goes on, where an unset name
     /// in an argument or an output redirect ends the script (#3168).
@@ -416,21 +467,20 @@ impl Interpreter {
         }
     }
 
-    /// Process input redirections (< file, <<< string). `demand` is how
-    /// much the command reads, for stdin taken from a coproc's pipe.
+    /// Process input redirections (< file, <<< string). `input` is how the
+    /// command uses an open fd it takes as its stdin.
     pub(super) async fn process_input_redirections(
         &mut self,
         existing_stdin: Option<crate::StreamData>,
         redirects: &[Redirect],
-        demand: StdinDemand,
-        high_fd_stdin: HighFdStdin,
+        input: InputUse<'_>,
     ) -> crate::error::Result<StdinSetup> {
+        let demand = input.demand;
         // Stdin slot: a budgeted clone's live lease travels with the buffer
         // so replacing stdin drops both together; the surviving lease is
         // handed to the caller with stdin.
         let mut stdin: StdinSlot = existing_stdin.map(|data| (data, [None, None, None]));
-        // Readable fds this command's own redirects open (`4<<E <&4`).
-        let mut own_fds: Vec<OwnFdEntry> = Vec::new();
+        let mut shared = None;
 
         // The redirect that last sets stdin, and the endless device it named.
         let last_stdin = redirects.iter().rposition(|r| {
@@ -447,7 +497,9 @@ impl Interpreter {
         });
         let mut endless = None;
         for (index, redirect) in redirects.iter().enumerate() {
-            // Fd N >= 1 for an input-side redirect (`3<f`, `4<<<w`, `5<>f`).
+            // Fd N >= 1 for an input-side redirect (`3<f`, `4<<<w`, `5<>f`):
+            // only opened here, to report what cannot be. Where a command
+            // reads it, `open_input_fds` has taken it.
             let high_fd = redirect.fd.filter(|&fd| fd != 0);
             match redirect.kind {
                 RedirectKind::ReadWrite => {
@@ -475,11 +527,8 @@ impl Interpreter {
                             }
                         }
                     };
-                    match high_fd {
-                        Some(fd) => {
-                            replace_own_fd(&mut own_fds, fd, content, storage);
-                        }
-                        None => set_stdin_slot(&mut stdin, Some(content), storage),
+                    if high_fd.is_none() {
+                        set_stdin_slot(&mut stdin, Some(content), storage);
                     }
                 }
                 RedirectKind::Input => {
@@ -497,6 +546,13 @@ impl Interpreter {
                     // Handle /dev/null at interpreter level - cannot be bypassed
                     if self.fd_alias(&path) == Some(0) {
                         // `< /dev/stdin` re-reads the current stdin: no-op.
+                    } else if let Some(fd) =
+                        self.fd_alias(&path).and_then(|n| self.input_fds.get(&n))
+                    {
+                        let fd = fd.clone();
+                        let content =
+                            Box::pin(self.take_input(&fd.source, demand, input.read_args)).await;
+                        set_stdin_slot(&mut stdin, content, [None, None, None]);
                     } else if is_dev_null(&path) {
                         set_stdin_slot(
                             &mut stdin,
@@ -527,27 +583,7 @@ impl Interpreter {
                         }
                         match Box::pin(self.read_input_stream(&path, false)).await {
                             Ok((content, storage)) => {
-                                // WTF: on a compound `3<file` also feeds
-                                // stdin; loops like `while read -u 3 ...;
-                                // done 3<file` rely on it until per-command
-                                // fds are modelled. A simple command reads
-                                // fd N only as `read -u N` (`cat 3<f` reads
-                                // its own stdin, as bash).
-                                let feeds = match (high_fd, high_fd_stdin) {
-                                    (None, _) | (_, HighFdStdin::Any) => true,
-                                    (Some(fd), HighFdStdin::Fd(u)) => fd == u,
-                                    (Some(_), HighFdStdin::Never) => false,
-                                };
-                                if let Some(fd) = high_fd {
-                                    if feeds {
-                                        let (copy, copy_storage) =
-                                            self.clone_input_stream(&content)?;
-                                        replace_own_fd(&mut own_fds, fd, copy, copy_storage);
-                                        set_stdin_slot(&mut stdin, Some(content), storage);
-                                    } else {
-                                        replace_own_fd(&mut own_fds, fd, content, storage);
-                                    }
-                                } else {
+                                if high_fd.is_none() {
                                     set_stdin_slot(&mut stdin, Some(content), storage);
                                 }
                             }
@@ -567,11 +603,8 @@ impl Interpreter {
                     let content = self.expand_word(&redirect.target).await?;
                     self.input_redirect_nounset()?;
                     let (content, storage) = self.input_stream_from_text(content, true)?;
-                    match high_fd {
-                        Some(fd) => {
-                            replace_own_fd(&mut own_fds, fd, content, storage);
-                        }
-                        None => set_stdin_slot(&mut stdin, Some(content), storage),
+                    if high_fd.is_none() {
+                        set_stdin_slot(&mut stdin, Some(content), storage);
                     }
                 }
                 RedirectKind::HereDoc | RedirectKind::HereDocStrip => {
@@ -580,11 +613,8 @@ impl Interpreter {
                     let content = self.expand_word(&redirect.target).await?;
                     self.input_redirect_nounset()?;
                     let (content, storage) = self.input_stream_from_text(content, false)?;
-                    match high_fd {
-                        Some(fd) => {
-                            replace_own_fd(&mut own_fds, fd, content, storage);
-                        }
-                        None => set_stdin_slot(&mut stdin, Some(content), storage),
+                    if high_fd.is_none() {
+                        set_stdin_slot(&mut stdin, Some(content), storage);
                     }
                 }
                 RedirectKind::DupInput => {
@@ -611,57 +641,29 @@ impl Interpreter {
                     let Ok(src) = target.parse::<i32>() else {
                         continue;
                     };
-                    // `<&4` after this command's own `4<<E`: the clone below is
-                    // charged before allocation.
-                    if let Some((_, content, _)) =
-                        own_fds.iter().rev().find(|(fd, _, _)| *fd == src)
-                    {
-                        let (content, lease) = self.clone_input_stream(content)?;
-                        match high_fd {
-                            Some(fd) => replace_own_fd(&mut own_fds, fd, content, lease),
-                            None => set_stdin_slot(&mut stdin, Some(content), lease),
-                        }
+                    if high_fd.is_some() || src == 0 {
                         continue;
                     }
-                    if high_fd.is_some() {
-                        continue;
-                    }
-                    // <&FD on a readable fd: its next line, or what the
-                    // command reads of a coproc's output.
-                    match self.coproc_buffers.get_mut(&src) {
-                        Some(coproc::InputFd::Lines(buf)) => {
-                            // As much as the command reads: `read` a line,
-                            // `cat` the rest, `true` nothing.
-                            let take = match demand {
-                                StdinDemand::Nothing => 0,
-                                StdinDemand::Line => 1,
-                                StdinDemand::Lines(n) => n,
-                                StdinDemand::Bytes(_) | StdinDemand::All => buf.len(),
-                            };
-                            let mut text = String::new();
-                            for _ in 0..take.min(buf.len()) {
-                                if let Some(line) = buf.pop() {
-                                    text.push_str(&line);
-                                    text.push('\n');
-                                }
+                    // `<&3` on a readable fd: that fd for the commands it
+                    // runs, or what this one reads of it.
+                    match self.input_fds.get(&src).cloned() {
+                        Some(fd) if input.share => shared = Some((index, fd)),
+                        Some(fd) => {
+                            let mut content =
+                                Box::pin(self.take_input(&fd.source, demand, input.read_args))
+                                    .await;
+                            // A part is a copy; all that was left is the
+                            // buffer the open fd still has a lease for.
+                            if let Some(content) = &mut content
+                                && !(fd.is_leased() && fd.source.is_drained())
+                            {
+                                content.admit_storage(&self.execution_budget)?;
                             }
-                            let (content, storage) = self.input_stream_from_text(text, false)?;
-                            set_stdin_slot(&mut stdin, Some(content), storage);
-                        }
-                        Some(coproc::InputFd::Pipe(end)) => {
-                            let pipe = Arc::clone(&end.0);
-                            set_stdin_slot(
-                                &mut stdin,
-                                Some(Box::pin(coproc::read_coproc_input(pipe, demand)).await),
-                                [None, None, None],
-                            );
+                            set_stdin_slot(&mut stdin, content, [None, None, None]);
                         }
                         // `<&5` with fd 5 never opened (or closed): bash
                         // reports it and does not run the command.
-                        None if src >= 3
-                            && !self.exec_fd_table.contains_key(&src)
-                            && !self.exec_input_fds.contains(&src) =>
-                        {
+                        None if src >= 3 && !self.exec_fd_table.contains_key(&src) => {
                             return Err(crate::error::Error::CommandFailure(
                                 self.redirect_error(&target, "Bad file descriptor"),
                             ));
@@ -684,6 +686,8 @@ impl Interpreter {
             stdin,
             stdin_lease,
             endless,
+            // Unless a later redirect set stdin (`<&3 <f`).
+            shared: shared.and_then(|(at, fd)| (last_stdin == Some(at)).then_some(fd)),
         })
     }
 
@@ -1399,9 +1403,9 @@ pub(super) fn has_high_fd_file_redirect(redirects: &[Redirect]) -> bool {
 //
 // Important decisions:
 // - The shell's descriptors are virtual, per interpreter (tenant isolation):
-//   output fds live in `exec_fd_table`, readable fds in `coproc_buffers`
-//   (remaining lines, or a coproc's output pipe: `coproc.rs`), and dups of
-//   stdin in `exec_input_fds`. No host fd is ever touched.
+//   output fds live in `exec_fd_table`, readable fds in `input_fds`
+//   (`coproc.rs`: open file descriptions that copies and subshells share).
+//   No host fd is ever touched.
 // - `{var}>file` allocates the lowest free fd >= 10 (bash's
 //   `fcntl(F_DUPFD, 10)`) and stores it in `var`. bash never undoes a
 //   `{var}` redirection, so on any command (not just `exec`) the fd stays
@@ -1470,25 +1474,10 @@ fn ambiguous_redirect_error(prefix: &str, word: &str) -> ExecResult {
     ExecResult::err(format!("{prefix}{word}: ambiguous redirect\n"), 1)
 }
 
-/// Remaining coproc-buffer lines (stored reversed) as stdin text.
-fn buffer_text(lines: &[String]) -> crate::StreamData {
-    let mut text = String::new();
-    for line in lines.iter().rev() {
-        text.push_str(line);
-        text.push('\n');
-    }
-    text.into()
-}
-
 /// `set -C`: `>` may not truncate an existing file. A pipe (FIFO, process
 /// substitution) is not truncated, so it stays writable.
 fn clobber_protected(meta: crate::fs::Metadata) -> bool {
     meta.file_type != crate::fs::FileType::Fifo
-}
-
-/// Lines of `text`, reversed so `pop()` yields the first.
-fn reversed_lines(text: &str) -> Vec<String> {
-    text.lines().rev().map(str::to_string).collect()
 }
 
 impl Interpreter {
@@ -1507,15 +1496,13 @@ impl Interpreter {
         }
         (0..=2).contains(&fd)
             || self.exec_fd_table.contains_key(&fd)
-            || self.coproc_buffers.contains_key(&fd)
-            || self.exec_input_fds.contains(&fd)
+            || self.input_fds.contains_key(&fd)
             || self.fd_redirect_scope.contains(&fd)
     }
 
     fn close_fd(&mut self, fd: i32) {
         self.exec_fd_table.remove(&fd);
-        self.coproc_buffers.remove(&fd);
-        self.exec_input_fds.remove(&fd);
+        self.input_fds.remove(&fd);
     }
 
     /// `N>&M` / `N<&M` for N >= 3: N becomes a copy of M.
@@ -1525,17 +1512,13 @@ impl Interpreter {
         }
         let out = (matches!(m, 1 | 2) || self.exec_fd_table.contains_key(&m))
             .then(|| self.exec_fd_alias_target(m));
-        let buf = self.coproc_buffers.get(&m).cloned();
-        let input = m == 0 || self.exec_input_fds.contains(&m);
+        let input = self.input_fd(m);
         self.close_fd(n);
         if let Some(target) = out {
             self.exec_fd_table.insert(n, target);
         }
-        if let Some(buf) = buf {
-            self.coproc_buffers.insert(n, buf);
-        }
-        if input {
-            self.exec_input_fds.insert(n);
+        if let Some(input) = input {
+            self.input_fds.insert(n, input);
         }
     }
 
@@ -1645,8 +1628,10 @@ impl Interpreter {
                         Some(n) => {
                             self.ensure_persistent_fd_capacity(n)?;
                             self.close_fd(n);
-                            self.coproc_buffers
-                                .insert(n, coproc::InputFd::Lines(Vec::new()));
+                            self.input_fds.insert(
+                                n,
+                                coproc::InputFd::new(Default::default(), [None, None, None]),
+                            );
                             if read_write {
                                 self.exec_fd_table.insert(n, FdTarget::DevNull);
                             }
@@ -1661,8 +1646,12 @@ impl Interpreter {
                         1,
                     )));
                 }
-                let content = match self.fs.read_file(&path).await {
+                let (content, storage) = match Box::pin(self.read_input_stream(&path, false)).await
+                {
                     Ok(c) => c,
+                    Err(e @ (crate::Error::ResourceLimit(_) | crate::Error::Cancelled)) => {
+                        return Err(e);
+                    }
                     Err(e) => {
                         return Ok(Some(ExecResult::err(
                             self.diag(format!("{target_path}: {}\n", io_error_reason(&e))),
@@ -1670,35 +1659,39 @@ impl Interpreter {
                         )));
                     }
                 };
-                let text = decode_file_bytes_for_path(&path, &content);
                 match fd {
                     Some(n) => {
                         self.ensure_persistent_fd_capacity(n)?;
                         self.close_fd(n);
-                        self.coproc_buffers
-                            .insert(n, coproc::InputFd::Lines(reversed_lines(&text)));
+                        self.input_fds
+                            .insert(n, coproc::InputFd::new(content, storage));
                         if read_write {
                             self.exec_fd_table
                                 .insert(n, FdTarget::AppendFile(path, target_path));
                         }
                     }
                     // exec < file: redirect stdin for subsequent commands
-                    None => self.replace_shell_stdin(text.into()),
+                    None => {
+                        let [a, b, _] = storage;
+                        self.replace_shell_stdin(content.with_storage([a, b]));
+                    }
                 }
             }
             RedirectKind::HereString | RedirectKind::HereDoc | RedirectKind::HereDocStrip => {
-                let mut content = self.expand_word(&redirect.target).await?;
-                if redirect.kind == RedirectKind::HereString {
-                    content.push('\n');
-                }
+                let content = self.expand_word(&redirect.target).await?;
+                let newline = redirect.kind == RedirectKind::HereString;
+                let (content, storage) = self.input_stream_from_text(content, newline)?;
                 match fd {
                     Some(n) => {
                         self.ensure_persistent_fd_capacity(n)?;
                         self.close_fd(n);
-                        self.coproc_buffers
-                            .insert(n, coproc::InputFd::Lines(reversed_lines(&content)));
+                        self.input_fds
+                            .insert(n, coproc::InputFd::new(content, storage));
                     }
-                    None => self.replace_shell_stdin(content.into()),
+                    None => {
+                        let [a, b, _] = storage;
+                        self.replace_shell_stdin(content.with_storage([a, b]));
+                    }
                 }
             }
             RedirectKind::DupInput | RedirectKind::DupOutput => {
@@ -1739,17 +1732,9 @@ impl Interpreter {
                 }
                 match n {
                     0 => {
-                        // `exec <&N`: stdin reads what is left of fd N
-                        // (a coproc's output: as commands read it).
-                        match self.coproc_buffers.get(&m) {
-                            Some(coproc::InputFd::Lines(buf)) => {
-                                self.replace_shell_stdin(buffer_text(buf));
-                            }
-                            Some(coproc::InputFd::Pipe(end)) => {
-                                let pipe = Some(Arc::clone(&end.0));
-                                self.stdin = super::stdin::ShellStdin::new(None, pipe);
-                            }
-                            None => {}
+                        // `exec <&N`: stdin is what is left of fd N.
+                        if let Some(input) = self.input_fd(m) {
+                            self.stdin = input.source;
                         }
                     }
                     1 | 2 => {
@@ -2062,7 +2047,7 @@ mod input_admission_tests {
         let redirect = ordinary_input(RedirectKind::ReadWrite);
         let result = bash
             .interpreter
-            .process_input_redirections(None, &[redirect], StdinDemand::All, HighFdStdin::Never)
+            .process_input_redirections(None, &[redirect], InputUse::of(StdinDemand::All))
             .await;
         assert!(matches!(result, Err(crate::Error::ResourceLimit(_))));
         assert_eq!(loads.load(std::sync::atomic::Ordering::Relaxed), 0);
@@ -2087,7 +2072,7 @@ mod input_admission_tests {
             let redirect = ordinary_input(kind);
             let result = bash
                 .interpreter
-                .process_input_redirections(None, &[redirect], StdinDemand::All, HighFdStdin::Never)
+                .process_input_redirections(None, &[redirect], InputUse::of(StdinDemand::All))
                 .await;
             assert!(
                 matches!(result, Err(crate::Error::Cancelled)),
@@ -2193,7 +2178,7 @@ mod input_admission_tests {
     }
 
     #[test]
-    fn input_admission_text_and_clone_hold_one_copy_of_valid_text() {
+    fn input_admission_text_holds_one_copy_of_valid_text() {
         for newline in [false, true] {
             let mut bash = crate::Bash::new();
             bash.interpreter.begin_execution_budget();
@@ -2207,19 +2192,8 @@ mod input_admission_tests {
                 b"a".as_slice()
             };
             assert_eq!(stream.as_bytes(), expected);
-            let original_live = bash.interpreter.execution_budget.live_bytes_for_test();
-            assert!(original_live >= expected.len() as u64);
-            let (copy, copy_storage) = bash.interpreter.clone_input_stream(&stream).unwrap();
-            assert_eq!(copy, stream);
-            assert_eq!(
-                bash.interpreter.execution_budget.live_bytes_for_test(),
-                original_live + expected.len() as u64
-            );
-            drop((copy, copy_storage));
-            assert_eq!(
-                bash.interpreter.execution_budget.live_bytes_for_test(),
-                original_live
-            );
+            let live = bash.interpreter.execution_budget.live_bytes_for_test();
+            assert!(live >= expected.len() as u64);
             drop((stream, storage));
             assert_eq!(bash.interpreter.execution_budget.live_bytes_for_test(), 0);
         }
@@ -2233,7 +2207,7 @@ mod input_admission_tests {
         let redirect = ordinary_input(RedirectKind::Input);
         let setup = bash
             .interpreter
-            .process_input_redirections(None, &[redirect], StdinDemand::All, HighFdStdin::Never)
+            .process_input_redirections(None, &[redirect], InputUse::of(StdinDemand::All))
             .await
             .unwrap();
         assert_eq!(setup.stdin.as_ref().unwrap().as_bytes(), b"ab");
