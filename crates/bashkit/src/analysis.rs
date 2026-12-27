@@ -1342,6 +1342,10 @@ impl Walker {
         if references.any(|r| PROMPT_VARIABLES.iter().any(|name| r.starts_with(name))) {
             self.out.has_interpreter_reentry = true;
         }
+        // `${!r}`: the target is a runtime name, as in a word.
+        if expr.contains("${!") {
+            self.out.has_dynamic_commands = true;
+        }
         if has_substitution_syntax(expr) {
             self.out.has_command_substitution = true;
             self.out.has_dynamic_commands = true;

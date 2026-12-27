@@ -1978,8 +1978,6 @@ impl<'a> Lexer<'a> {
                 }
                 '"' => {
                     word.push('"');
-                    // Nested `${` depth inside this span; bare braces are literal.
-                    let mut inner = 0usize;
                     let mut closed = false;
                     while let Some(q) = self.peek_char() {
                         self.advance();
@@ -1989,20 +1987,43 @@ impl<'a> Lexer<'a> {
                                 break;
                             }
                             '\\' => {
-                                word.push('\\');
-                                if let Some(n) = self.peek_char() {
-                                    self.advance();
-                                    push_literal_char(word, n);
+                                match self.advance() {
+                                    // The character itself, quoted.
+                                    Some(n @ ('$' | '`' | '"' | '\\')) => {
+                                        word.push('\x00');
+                                        word.push(n);
+                                    }
+                                    Some('\n') => {}
+                                    Some(n) => {
+                                        word.push('\\');
+                                        push_literal_char(word, n);
+                                    }
+                                    None => word.push('\\'),
                                 }
                                 continue;
                             }
+
                             '$' if self.peek_char() == Some('{') => {
                                 self.advance();
                                 word.push_str("${");
-                                inner += 1;
+                                self.read_nested_param_expansion(word, depth + 1)?;
                                 continue;
                             }
-                            '}' if inner > 0 => inner -= 1,
+                            // The substitution owns its quotes and braces.
+                            '$' if self.peek_char() == Some('(') => {
+                                self.advance();
+                                word.push_str("$(");
+                                if !self.read_command_subst_body(word) {
+                                    return Err("unterminated command substitution".to_string());
+                                }
+                                continue;
+                            }
+                            '`' => {
+                                self.unread_char('`');
+                                self.read_dquote_backtick_into(word);
+                                continue;
+                            }
+                            // Bare braces are literal.
                             '{' | '}' => word.push('\x00'),
                             _ => {}
                         }
@@ -2039,6 +2060,10 @@ impl<'a> Lexer<'a> {
                     if !self.read_command_subst_body(word) {
                         return Err("unterminated command substitution".to_string());
                     }
+                }
+                '`' => {
+                    self.unread_char('`');
+                    self.read_backtick_into(word)?;
                 }
                 '}' => {
                     word.push('}');
@@ -2705,7 +2730,21 @@ impl<'a> Lexer<'a> {
     /// THREAT[TM-DOS-045]: track nested `${...}` iteratively. This lexer runs
     /// before parser fuel is checked, so recursion here can overflow the host stack.
     fn read_param_expansion_into(&mut self, content: &mut String) -> Result<(), String> {
-        let mut depth = 1usize;
+        self.read_nested_param_expansion(content, 1)
+    }
+
+    /// [`Self::read_param_expansion_into`] at `open` levels of `${`. It
+    /// recurses only for `"${...}"` inside an operand's own quotes, whose
+    /// quotes nest again; `max_subst_depth` caps that (TM-DOS-045).
+    fn read_nested_param_expansion(
+        &mut self,
+        content: &mut String,
+        open: usize,
+    ) -> Result<(), String> {
+        if open > self.max_subst_depth {
+            return Err("parameter expansion nesting too deep".to_string());
+        }
+        let mut depth = open;
         // Subscript text is handed to arithmetic (`${a[i+1]}`) or associative
         // key expansion (`${m[k]}`), which resolve quoting themselves and have
         // their own handling of marker bytes, so it is copied verbatim and
@@ -2735,7 +2774,7 @@ impl<'a> Lexer<'a> {
                     depth -= 1;
                     self.advance();
                     content.push('}');
-                    if depth == 0 {
+                    if depth < open {
                         break;
                     }
                 }
@@ -2745,7 +2784,6 @@ impl<'a> Lexer<'a> {
                     // (`"${v-"}"}"` is `}`) unless they belong to a nested `${`.
                     content.push('"');
                     self.advance();
-                    let mut inner = 0usize;
                     while let Some(q) = self.peek_char() {
                         self.advance();
                         match q {
@@ -2753,21 +2791,33 @@ impl<'a> Lexer<'a> {
                                 content.push('"');
                                 break;
                             }
-                            '\\' => {
-                                content.push('\\');
-                                if let Some(n) = self.peek_char() {
-                                    self.advance();
+                            '\\' => match self.advance() {
+                                // The character itself, quoted.
+                                Some(n @ ('$' | '`' | '"' | '\\')) => {
+                                    content.push('\x00');
+                                    content.push(n);
+                                }
+                                Some('\n') => {}
+                                Some(n) => {
+                                    content.push('\\');
                                     push_literal_char(content, n);
                                 }
-                            }
+                                None => content.push('\\'),
+                            },
                             '$' if self.peek_char() == Some('{') => {
                                 self.advance();
                                 content.push_str("${");
-                                inner += 1;
+                                self.read_nested_param_expansion(content, depth + 1)?;
                             }
-                            '}' if inner > 0 => {
-                                inner -= 1;
-                                content.push('}');
+                            // The substitution owns its quotes and braces.
+                            '$' if self.peek_char() == Some('(') => {
+                                self.advance();
+                                content.push_str("$(");
+                                self.read_command_subst_into(content);
+                            }
+                            '`' => {
+                                self.unread_char('`');
+                                self.read_dquote_backtick_into(content);
                             }
                             '{' | '}' => {
                                 content.push('\x00');
@@ -2859,6 +2909,7 @@ impl<'a> Lexer<'a> {
                         content.push('\\');
                     }
                 }
+                '`' => self.read_dquote_backtick_into(content),
                 '$' => {
                     content.push('$');
                     self.advance();

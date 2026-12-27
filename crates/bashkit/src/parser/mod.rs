@@ -3210,7 +3210,11 @@ impl<'a> Parser<'a> {
         let mut target = if quoted {
             Word::quoted_literal(content.clone())
         } else {
-            self.parse_word(heredoc_body_escapes(&content))
+            // A body expands as inside double quotes.
+            let mut body = self.parse_word(heredoc_body_escapes(&content));
+            body.quoted = true;
+            body.part_quoted = Vec::new();
+            body
         };
         target.raw = Some(content);
 
@@ -4117,14 +4121,7 @@ impl<'a> Parser<'a> {
             // Check for array length ${#arr[@]} or ${#arr[*]}
             if chars.peek() == Some(&'[') {
                 chars.next(); // consume '['
-                let mut index = String::new();
-                while let Some(&c) = chars.peek() {
-                    if c == ']' {
-                        chars.next();
-                        break;
-                    }
-                    index.push(chars.next().unwrap());
-                }
+                let index = read_subscript(chars);
                 // Consume closing }
                 if chars.peek() == Some(&'}') {
                     chars.next();
@@ -4175,14 +4172,7 @@ impl<'a> Parser<'a> {
             // Check for array indices ${!arr[@]} or ${!arr[*]}
             if chars.peek() == Some(&'[') {
                 chars.next(); // consume '['
-                let mut index = String::new();
-                while let Some(&c) = chars.peek() {
-                    if c == ']' {
-                        chars.next();
-                        break;
-                    }
-                    index.push(chars.next().unwrap());
-                }
+                let index = read_subscript(chars);
                 if chars.peek() == Some(&'}') {
                     chars.next();
                     if index == "@" || index == "*" {
@@ -4318,18 +4308,7 @@ impl<'a> Parser<'a> {
             let had_subscript = chars.peek() == Some(&'[');
             if chars.peek() == Some(&'[') {
                 chars.next(); // consume '['
-                let mut index = String::new();
-                scan_parameter_subscript(chars, |c| index.push(c));
-                // Strip surrounding quotes from index (e.g. "foo" -> foo), but
-                // keep single quotes that hold `$x` or `$(cmd)` as plain text.
-                if index.len() >= 2
-                    && ((index.starts_with('"') && index.ends_with('"'))
-                        || (index.starts_with('\'')
-                            && index.ends_with('\'')
-                            && !index.contains(['$', '`', '\\', '"'])))
-                {
-                    index = index[1..index.len() - 1].to_string();
-                }
+                let index = read_subscript(chars);
                 // After ], check for operators on array subscripts
                 if let Some(&next_c) = chars.peek() {
                     if next_c == ':' {
@@ -4562,6 +4541,10 @@ impl<'a> Parser<'a> {
                                 }
                                 continue;
                             }
+                            if ch == '$' {
+                                self.copy_nested_expansion(chars, &mut pattern);
+                                continue;
+                            }
                             if ch == '"' {
                                 in_dq = !in_dq;
                             } else if !in_dq && (ch == '/' || ch == '}') {
@@ -4593,6 +4576,10 @@ impl<'a> Parser<'a> {
                                     if let Some(n) = chars.next() {
                                         repl.push(n);
                                     }
+                                    continue;
+                                }
+                                if ch == '$' {
+                                    self.copy_nested_expansion(chars, &mut repl);
                                     continue;
                                 }
                                 if ch == '"' {
@@ -4941,6 +4928,25 @@ impl<'a> Parser<'a> {
         )
     }
 
+    /// Copy one `$`, with all of the `${...}` or `$(...)` that it starts: the
+    /// `/`, `}` and quotes in there are not the enclosing operand's.
+    fn copy_nested_expansion(
+        &self,
+        chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
+        out: &mut String,
+    ) {
+        out.extend(chars.next());
+        match chars.peek() {
+            Some('(') => copy_paren_expansion(chars, out),
+            Some('{') => {
+                out.extend(chars.next());
+                out.push_str(&self.read_brace_operand(chars));
+                out.push('}');
+            }
+            _ => {}
+        }
+    }
+
     /// Read operand for brace expansion (everything until closing brace)
     fn read_brace_operand(&self, chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> String {
         let mut operand = String::new();
@@ -4956,14 +4962,7 @@ impl<'a> Parser<'a> {
                 operand.push(chars.next().unwrap());
                 if chars.peek() == Some(&'(') {
                     // `${x:-$(echo })}`: the substitution owns its braces.
-                    operand.push(chars.next().unwrap());
-                    let mut scanner = subst_scan::SubstScanner::new();
-                    for n in chars.by_ref() {
-                        operand.push(n);
-                        if scanner.feed(n) == subst_scan::Step::Close {
-                            break;
-                        }
-                    }
+                    copy_paren_expansion(chars, &mut operand);
                 }
             } else if c == '{' {
                 depth += 1;
@@ -5204,6 +5203,114 @@ fn scan_parameter_subscript(
         emit(c);
     }
     None
+}
+
+/// The text of a subscript, after its `[` was consumed, without surrounding
+/// quotes (`"foo"` is `foo`). Single quotes that hold `$x` or `$(cmd)` as
+/// plain text are kept.
+fn read_subscript(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> String {
+    let mut index = String::new();
+    scan_parameter_subscript(chars, |c| index.push(c));
+    if index.len() >= 2
+        && ((index.starts_with('"')
+            && index.ends_with('"')
+            && !index[1..index.len() - 1].contains(['\'', '\\', '"']))
+            || (index.starts_with('\'')
+                && index.ends_with('\'')
+                && !index.contains(['$', '`', '\\', '"'])))
+    {
+        index = index[1..index.len() - 1].to_string();
+    }
+    index
+}
+
+/// Copy the rest of `$(...)` or `$((...))`, after its `$` was copied.
+fn copy_paren_expansion(chars: &mut impl Iterator<Item = char>, out: &mut String) {
+    let Some(open) = chars.next() else { return };
+    out.push(open);
+    let mut arithmetic = false;
+    let mut depth = 1usize;
+    let mut scanner = subst_scan::SubstScanner::new();
+    for (i, c) in chars.by_ref().enumerate() {
+        out.push(c);
+        if i == 0 && c == '(' {
+            arithmetic = true;
+        }
+        if arithmetic {
+            // `<<` and `#` mean nothing special here.
+            match c {
+                '(' => depth += 1,
+                ')' => depth -= 1,
+                _ => {}
+            }
+            if depth == 0 {
+                break;
+            }
+        } else if scanner.feed(c) == subst_scan::Step::Close {
+            break;
+        }
+    }
+}
+
+/// Byte length of the expansion that `text` starts with (`$x`, `${...}`,
+/// `$(...)`, `$((...))`, `$'...'` or a backtick pair); 1 for a lone `$`.
+pub(crate) fn expansion_len(text: &str) -> usize {
+    let mut chars = text.chars().peekable();
+    let mut used = String::new();
+    used.extend(chars.next());
+    if used == "`" {
+        while let Some(c) = chars.next() {
+            used.push(c);
+            match c {
+                '`' => break,
+                '\\' => used.extend(chars.next()),
+                _ => {}
+            }
+        }
+        return used.len();
+    }
+    match chars.peek() {
+        Some('(') => copy_paren_expansion(&mut chars, &mut used),
+        Some('{') => {
+            let mut depth = 0usize;
+            while let Some(c) = chars.next() {
+                used.push(c);
+                match c {
+                    '\x00' | '\\' => used.extend(chars.next()),
+                    '$' if chars.peek() == Some(&'(') => {
+                        copy_paren_expansion(&mut chars, &mut used);
+                    }
+                    '{' => depth += 1,
+                    '}' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Some('\'') => {
+            used.extend(chars.next());
+            while let Some(c) = chars.next() {
+                used.push(c);
+                match c {
+                    '\'' => break,
+                    '\\' => used.extend(chars.next()),
+                    _ => {}
+                }
+            }
+        }
+        Some(c) if c.is_ascii_alphabetic() || *c == '_' => {
+            while let Some(c) = chars.next_if(|c| c.is_ascii_alphanumeric() || *c == '_') {
+                used.push(c);
+            }
+        }
+        Some('?' | '#' | '@' | '*' | '!' | '$' | '-' | '0'..='9') => used.extend(chars.next()),
+        _ => {}
+    }
+    used.len()
 }
 
 pub(crate) fn parameter_subscript_end(value: &str, open: usize) -> Option<usize> {
@@ -5584,7 +5691,42 @@ fn split_arith_for_parts(body: &str) -> Vec<String> {
 /// surrounding blanks trimmed and double quotes removed (bash treats
 /// `(( ... ))` like `let "..."`).
 pub(crate) fn arith_exec_text(raw: &str) -> String {
-    raw.trim().chars().filter(|&c| c != '"').collect()
+    let mut rest = raw.trim();
+    let mut out = String::with_capacity(rest.len());
+    while let Some(at) = rest.find(['"', '$', '`']) {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        if let Some(unquoted) = rest.strip_prefix('"') {
+            rest = unquoted;
+            continue;
+        }
+        // An expansion keeps its own quotes: `(( $(wc -c <<<"a  b") ))`.
+        let (expansion, after) = rest.split_at(expansion_len(rest));
+        out.push_str(expansion);
+        rest = after;
+    }
+    out + rest
+}
+
+/// `` `cmd` `` is command substitution, as `$(cmd)`; inside it `\``, `\$` and
+/// `\\` lose their backslash. The opening backtick was consumed.
+fn backtick_as_subst(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, out: &mut String) {
+    out.push_str("$(");
+    // `` `(cmd)` `` must not read as `$((`.
+    if chars.peek() == Some(&'(') {
+        out.push(' ');
+    }
+    while let Some(ch) = chars.next() {
+        match ch {
+            '`' => break,
+            '\\' if matches!(chars.peek(), Some('`' | '$' | '\\')) => out.extend(chars.next()),
+            '\\' if chars.peek() == Some(&'\n') => {
+                chars.next();
+            }
+            _ => out.push(ch),
+        }
+    }
+    out.push(')');
 }
 
 /// Backslash handling in an unquoted heredoc body, as in double quotes but
@@ -5630,6 +5772,10 @@ fn heredoc_body_escapes(content: &str) -> String {
                         chars.next();
                         continue;
                     }
+                    if open == '{' && ch == '`' {
+                        backtick_as_subst(&mut chars, &mut out);
+                        continue;
+                    }
                     // In `${u:-text}` the text is this body's own data;
                     // `$(...)` is parsed again as a script and escapes it there.
                     if open == '{' && matches!(ch, '\u{1e}' | '\u{1f}') {
@@ -5650,24 +5796,7 @@ fn heredoc_body_escapes(content: &str) -> String {
                     }
                 }
             }
-            // `cmd` is command substitution, as `$(cmd)`; inside it `\``,
-            // `\$` and `\\` lose their backslash.
-            '`' => {
-                out.push_str("$(");
-                while let Some(ch) = chars.next() {
-                    match ch {
-                        '`' => break,
-                        '\\' if matches!(chars.peek(), Some('`' | '$' | '\\')) => {
-                            out.push(chars.next().unwrap_or_default());
-                        }
-                        '\\' if chars.peek() == Some(&'\n') => {
-                            chars.next();
-                        }
-                        _ => out.push(ch),
-                    }
-                }
-                out.push(')');
-            }
+            '`' => backtick_as_subst(&mut chars, &mut out),
             '\u{1e}' | '\u{1f}' => {
                 out.push('\x00');
                 out.push(c);

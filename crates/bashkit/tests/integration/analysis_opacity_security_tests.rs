@@ -492,10 +492,7 @@ fn associative_array_read_keys_are_walked() {
     };
     for form in forms {
         for key in keys {
-            // `${#c[KEY]}` ends its key at the first `]`.
-            if !(form.starts_with("${#") && key.contains(']')) {
-                check("echo F", form, key);
-            }
+            check("echo F", form, key);
         }
         for context in contexts {
             check(context, form, "$(canary)");
