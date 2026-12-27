@@ -311,7 +311,7 @@ impl Interpreter {
     /// A target written with a trailing slash names a directory, so an
     /// output redirect to it fails without creating anything. `resolve_path`
     /// drops the slash, so the check has to run on the word as written.
-    fn rejects_directory_target(&self, target: &str, result: &mut ExecResult) -> bool {
+    pub(super) fn rejects_directory_target(&self, target: &str, result: &mut ExecResult) -> bool {
         if !target.ends_with('/') {
             return false;
         }
@@ -323,7 +323,7 @@ impl Interpreter {
 
     /// `$0: line N: PATH: reason` — the shape bash uses for a redirection
     /// that could not be opened.
-    fn redirect_error(&self, path: &str, reason: &str) -> String {
+    pub(super) fn redirect_error(&self, path: &str, reason: &str) -> String {
         self.diag(format!("{path}: {reason}\n"))
     }
 
@@ -691,375 +691,10 @@ impl Interpreter {
         })
     }
 
-    /// Apply output redirections to command output
-    pub(super) async fn apply_redirections(
-        &mut self,
-        mut result: ExecResult,
-        redirects: &[Redirect],
-    ) -> Result<ExecResult> {
-        if let Some(stderr) = self.disabled_redirect_error(redirects) {
-            result.stdout = crate::StreamData::new();
-            result.stderr = stderr.into();
-            result.exit_code = 1;
-            return Ok(result);
-        }
-
-        // Skip the fd-table path when there are no DupOutput redirects mixed
-        // with file redirects — the simple single-pass logic is sufficient and
-        // avoids any behavioural delta for the common case.
-        let has_dup_output = redirects.iter().any(|r| r.kind == RedirectKind::DupOutput);
-        let has_file_redirect = redirects.iter().any(|r| {
-            matches!(
-                r.kind,
-                RedirectKind::Output
-                    | RedirectKind::Clobber
-                    | RedirectKind::Append
-                    | RedirectKind::OutputBoth
-            )
-        });
-
-        // `>&N` with fd N not open: bash reports it and does not run the
-        // command, so none of its output may show.
-        for redirect in redirects {
-            // Side-effect-free targets only (`>&3`, `>&$fd`): the word is
-            // expanded again when the redirect is applied.
-            if redirect.kind != RedirectKind::DupOutput
-                || !redirect
-                    .target
-                    .parts
-                    .iter()
-                    .all(|p| matches!(p, WordPart::Literal(_) | WordPart::Variable(_)))
-            {
-                continue;
-            }
-            let target = self.expand_word(&redirect.target).await?;
-            if let Ok(fd) = target.parse::<i32>()
-                && fd >= 3
-                && !self.fd_is_open(fd)
-                && !redirects
-                    .iter()
-                    .any(|r| r.fd == Some(fd) && !matches!(r.kind, RedirectKind::DupOutput))
-            {
-                self.clear_pending_fd_redirect_state();
-                result.stdout = crate::StreamData::new();
-                result.stderr = self.diag(format!("{target}: Bad file descriptor\n")).into();
-                result.exit_code = 1;
-                return Ok(result);
-            }
-        }
-
-        // `N>&-` among other redirects (`2>&1 1>&-`) depends on their order,
-        // which only the fd-table path tracks.
-        let has_close = redirects.len() > 1
-            && redirects.iter().any(|r| {
-                r.kind == RedirectKind::DupOutput
-                    && matches!(r.target.parts.as_slice(), [WordPart::Literal(t)] if t == "-")
-            });
-
-        // `N>file` (N>=3) opens fd N without touching stdout; only the
-        // fd-table path keeps fd N separate from fd 1.
-        if (has_dup_output && has_file_redirect)
-            || has_close
-            || has_high_fd_file_redirect(redirects)
-        {
-            return self.apply_redirections_fd_table(result, redirects).await;
-        }
-
-        // --- Fast path: no mixed dup+file redirects ---
-        for redirect in redirects {
-            match redirect.kind {
-                RedirectKind::Output | RedirectKind::Clobber => {
-                    let target_path = self.expand_word(&redirect.target).await?;
-                    if self.rejects_directory_target(&target_path, &mut result) {
-                        return Ok(result);
-                    }
-                    let path = self.resolve_path(&target_path);
-                    if let Some(target_fd) = self.fd_alias(&path) {
-                        self.dup_output_fast(&mut result, redirect.fd.unwrap_or(1), target_fd)
-                            .await?;
-                    } else if is_dev_null(&path) {
-                        match redirect.fd {
-                            Some(2) => result.stderr = crate::StreamData::new(),
-                            _ => result.stdout = crate::StreamData::new(),
-                        }
-                    } else {
-                        if redirect.kind == RedirectKind::Output
-                            && self.scoped.variables.get("SHOPT_C").map(|v| v.as_str()) == Some("1")
-                            && self.fs.stat(&path).await.is_ok_and(clobber_protected)
-                        {
-                            result.stdout = crate::StreamData::new();
-                            result.stderr = self
-                                .redirect_error(&target_path, "cannot overwrite existing file")
-                                .into();
-                            result.exit_code = 1;
-                            return Ok(result);
-                        }
-                        match redirect.fd {
-                            Some(2) => {
-                                if let Err(e) =
-                                    self.fs.write_file(&path, result.stderr.as_bytes()).await
-                                {
-                                    result.stderr = self
-                                        .redirect_error(&target_path, &io_error_reason(&e))
-                                        .into();
-                                    result.exit_code = 1;
-                                    return Ok(result);
-                                }
-                                result.stderr = crate::StreamData::new();
-                            }
-                            _ => {
-                                if let Err(e) =
-                                    self.fs.write_file(&path, result.stdout.as_bytes()).await
-                                {
-                                    result.stdout = crate::StreamData::new();
-                                    result.stderr = self
-                                        .redirect_error(&target_path, &io_error_reason(&e))
-                                        .into();
-                                    result.exit_code = 1;
-                                    return Ok(result);
-                                }
-                                result.stdout = crate::StreamData::new();
-                            }
-                        }
-                    }
-                }
-                // `<>` on stdin is input only (see process_input_redirections).
-                RedirectKind::ReadWrite if matches!(redirect.fd, None | Some(0)) => {}
-                // WTF: `1<>file` appends instead of writing at offset 0.
-                RedirectKind::Append | RedirectKind::ReadWrite => {
-                    let target_path = self.expand_word(&redirect.target).await?;
-                    if self.rejects_directory_target(&target_path, &mut result) {
-                        return Ok(result);
-                    }
-                    let path = self.resolve_path(&target_path);
-                    if let Some(target_fd) = self.fd_alias(&path) {
-                        self.dup_output_fast(&mut result, redirect.fd.unwrap_or(1), target_fd)
-                            .await?;
-                    } else if is_dev_null(&path) {
-                        match redirect.fd {
-                            Some(2) => result.stderr = crate::StreamData::new(),
-                            _ => result.stdout = crate::StreamData::new(),
-                        }
-                    } else {
-                        match redirect.fd {
-                            Some(2) => {
-                                if let Err(e) =
-                                    self.fs.append_file(&path, result.stderr.as_bytes()).await
-                                {
-                                    result.stderr = self
-                                        .redirect_error(&target_path, &io_error_reason(&e))
-                                        .into();
-                                    result.exit_code = 1;
-                                    return Ok(result);
-                                }
-                                result.stderr = crate::StreamData::new();
-                            }
-                            _ => {
-                                if let Err(e) =
-                                    self.fs.append_file(&path, result.stdout.as_bytes()).await
-                                {
-                                    result.stdout = crate::StreamData::new();
-                                    result.stderr = self
-                                        .redirect_error(&target_path, &io_error_reason(&e))
-                                        .into();
-                                    result.exit_code = 1;
-                                    return Ok(result);
-                                }
-                                result.stdout = crate::StreamData::new();
-                            }
-                        }
-                    }
-                }
-                RedirectKind::OutputBoth => {
-                    let target_path = self.expand_word(&redirect.target).await?;
-                    if !self.output_both_fast(&mut result, &target_path).await? {
-                        return Ok(result);
-                    }
-                }
-                RedirectKind::DupOutput => {
-                    let target = self.expand_word(&redirect.target).await?;
-                    let src_fd = redirect.fd.unwrap_or(1);
-                    match DupTarget::parse(&target) {
-                        DupTarget::Fd(target_fd) => {
-                            self.dup_output_fast(&mut result, src_fd, target_fd).await?;
-                        }
-                        DupTarget::Close => self.close_output_fast(&mut result, src_fd),
-                        // `>&file` / `1>&file`: bash's spelling of `&>file`.
-                        DupTarget::File if src_fd == 1 => {
-                            if !self.output_both_fast(&mut result, &target).await? {
-                                return Ok(result);
-                            }
-                        }
-                        DupTarget::File => {
-                            self.ambiguous_dup_target(&mut result, &target);
-                            return Ok(result);
-                        }
-                    }
-                }
-                RedirectKind::Input
-                | RedirectKind::HereString
-                | RedirectKind::HereDoc
-                | RedirectKind::HereDocStrip => {}
-                RedirectKind::DupInput => {}
-            }
-        }
-
-        Ok(result)
-    }
-
-    /// `&>file` on the fast path: both streams go to the file. Returns
-    /// false when the file could not be opened (the command's output is
-    /// dropped and the error reported, as bash never runs it).
-    async fn output_both_fast(
-        &mut self,
-        result: &mut ExecResult,
-        target_path: &str,
-    ) -> Result<bool> {
-        let path = self.resolve_path(target_path);
-        if let Some(target_fd) = self.fd_alias(&path) {
-            // `&> /dev/fd/N` == `>&N 2>&N`, resolved against the
-            // original descriptors.
-            if target_fd == 2 {
-                let mut combined = std::mem::take(&mut result.stdout);
-                combined.append(&result.stderr);
-                result.stderr = combined;
-            } else {
-                self.dup_output_fast(result, 1, target_fd).await?;
-                self.dup_output_fast(result, 2, target_fd).await?;
-            }
-        } else if is_dev_null(&path) {
-            result.stdout = crate::StreamData::new();
-            result.stderr = crate::StreamData::new();
-        } else if self.clobber_refused(&path).await {
-            result.stdout = crate::StreamData::new();
-            result.stderr = self
-                .redirect_error(target_path, "cannot overwrite existing file")
-                .into();
-            result.exit_code = 1;
-            return Ok(false);
-        } else {
-            let mut combined = result.stdout.as_bytes().to_vec();
-            combined.extend_from_slice(result.stderr.as_bytes());
-            if let Err(e) = self.fs.write_file(&path, &combined).await {
-                result.stdout = crate::StreamData::new();
-                result.stderr = self
-                    .redirect_error(target_path, &io_error_reason(&e))
-                    .into();
-                result.exit_code = 1;
-                return Ok(false);
-            }
-            result.stdout = crate::StreamData::new();
-            result.stderr = crate::StreamData::new();
-        }
-        Ok(true)
-    }
-
     /// `set -C`: `&>file` (like `>file`) may not truncate an existing file.
-    async fn clobber_refused(&self, path: &Path) -> bool {
+    pub(super) async fn clobber_refused(&self, path: &Path) -> bool {
         self.scoped.variables.get("SHOPT_C").map(String::as_str) == Some("1")
             && self.fs.stat(path).await.is_ok_and(clobber_protected)
-    }
-
-    /// `N>&-` on the fast path: fd N is closed for the command. Writes to
-    /// a closed stderr vanish; output to a closed stdout fails the command
-    /// with a write error, as in bash.
-    // WTF: bash names the writing command (`echo: write error`); the
-    // redirect is applied after the command ran, so the name is not known.
-    fn close_output_fast(&self, result: &mut ExecResult, src_fd: i32) {
-        match src_fd {
-            1 if !result.stdout.is_empty() => {
-                result.stdout = crate::StreamData::new();
-                result
-                    .stderr
-                    .append(&crate::StreamData::from(self.closed_stdout_error()));
-                result.exit_code = 1;
-            }
-            2 => result.stderr = crate::StreamData::new(),
-            // Nothing written to stdout; closing fd 3+ for one command
-            // routes nothing.
-            _ => {}
-        }
-    }
-
-    fn closed_stdout_error(&self) -> String {
-        self.diag("write error: Bad file descriptor\n")
-    }
-
-    /// `N>&word` with N other than 1 and a word that is neither a number
-    /// nor `-`: bash refuses it without running the command.
-    fn ambiguous_dup_target(&self, result: &mut ExecResult, word: &str) {
-        result.stdout = crate::StreamData::new();
-        result.stderr = self.redirect_error(word, "ambiguous redirect").into();
-        result.exit_code = 1;
-    }
-
-    /// `src_fd>&target_fd` on the fast (single-pass) redirect path.
-    async fn dup_output_fast(
-        &mut self,
-        result: &mut ExecResult,
-        src_fd: i32,
-        target_fd: i32,
-    ) -> Result<()> {
-        // Check exec_fd_table for persistent fd targets. Fd 1 and 2 are the
-        // current streams here: `exec >log` is applied where the shell's
-        // own output leaves (top level), so `$(cmd 2>&1)` still captures.
-        if target_fd >= 3
-            && let Some(fd_target) = self.exec_fd_table.get(&target_fd).cloned()
-        {
-            let data = if src_fd == 2 {
-                std::mem::take(&mut result.stderr)
-            } else {
-                std::mem::take(&mut result.stdout)
-            };
-            // A saved copy of the original stream (`exec 3>&1 >log`) skips
-            // the `exec` routing of fd 1/2.
-            let passthrough = match &fd_target {
-                FdTarget::Stdout => self.exec_fd_table.contains_key(&1),
-                FdTarget::Stderr => self.exec_fd_table.contains_key(&2),
-                _ => false,
-            };
-            match &fd_target {
-                FdTarget::Stdout if passthrough => self.exec_passthrough.0.append(&data),
-                FdTarget::Stderr if passthrough => self.exec_passthrough.1.append(&data),
-                FdTarget::Stdout => result.stdout.append(&data),
-                FdTarget::Stderr => result.stderr.append(&data),
-                // A closed descriptor accepts nothing.
-                FdTarget::DevNull | FdTarget::Closed => {}
-                FdTarget::WriteFile(path, _) | FdTarget::AppendFile(path, _) => {
-                    self.fs.append_file(path, data.as_bytes()).await?;
-                }
-                FdTarget::Coproc(w) => {
-                    w.write(data.as_bytes());
-                    coproc::coproc_backpressure(w).await;
-                }
-            }
-        } else {
-            match (src_fd, target_fd) {
-                (2, 1) => {
-                    result.stdout.append(&result.stderr);
-                    result.stderr = crate::StreamData::new();
-                }
-                (1, 2) => {
-                    result.stderr.append(&result.stdout);
-                    result.stdout = crate::StreamData::new();
-                }
-                (src, dst) if dst >= 3 => {
-                    let data = if src == 2 {
-                        std::mem::take(&mut result.stderr)
-                    } else {
-                        std::mem::take(&mut result.stdout)
-                    };
-                    if self.pending_fd_capture_depth > 0 {
-                        // Move content to pending_fd_output for compound
-                        // redirect routing (e.g. `echo msg 1>&3` inside
-                        // `{ ... } 3>&1 >file`).
-                        self.append_pending_fd_output(dst, &data);
-                    }
-                }
-                _ => {}
-            }
-        }
-        Ok(())
     }
 
     pub(super) fn disabled_redirect_error(&self, redirects: &[Redirect]) -> Option<String> {
@@ -1089,243 +724,8 @@ impl Interpreter {
         }
         None
     }
-
-    /// Apply redirections using an fd-table model for correct left-to-right
-    /// ordering when DupOutput and file redirects are mixed (e.g. `2>&1 >file`).
-    pub(super) async fn apply_redirections_fd_table(
-        &mut self,
-        mut result: ExecResult,
-        redirects: &[Redirect],
-    ) -> Result<ExecResult> {
-        // Build fd table: fd1 = stdout pipe, fd2 = stderr pipe
-        let mut fd1 = FdTarget::Stdout;
-        let mut fd2 = FdTarget::Stderr;
-        self.pending_fd_targets.clear();
-
-        for redirect in redirects {
-            match redirect.kind {
-                RedirectKind::Output | RedirectKind::Clobber => {
-                    let target_path = self.expand_word(&redirect.target).await?;
-                    if self.rejects_directory_target(&target_path, &mut result) {
-                        return Ok(result);
-                    }
-                    let path = self.resolve_path(&target_path);
-                    if let Some(target_fd) = self.fd_alias(&path) {
-                        let src_fd = redirect.fd.unwrap_or(1);
-                        self.dup_output_fd_table(src_fd, target_fd, &mut fd1, &mut fd2);
-                        continue;
-                    }
-
-                    if matches!(
-                        redirect.kind,
-                        RedirectKind::Output | RedirectKind::OutputBoth
-                    ) && self.scoped.variables.get("SHOPT_C").map(|v| v.as_str()) == Some("1")
-                        && !is_dev_null(&path)
-                        && self.fs.stat(&path).await.is_ok_and(clobber_protected)
-                    {
-                        result.stdout = crate::StreamData::new();
-                        result.stderr = self
-                            .redirect_error(&target_path, "cannot overwrite existing file")
-                            .into();
-                        result.exit_code = 1;
-                        self.clear_pending_fd_redirect_state();
-                        return Ok(result);
-                    }
-
-                    let target = if is_dev_null(&path) {
-                        FdTarget::DevNull
-                    } else {
-                        FdTarget::WriteFile(path, target_path)
-                    };
-                    match redirect.fd {
-                        Some(2) => fd2 = target,
-                        Some(n) if n >= 3 => self.pending_fd_targets.push((n, target)),
-                        _ => fd1 = target,
-                    }
-                }
-                RedirectKind::ReadWrite if matches!(redirect.fd, None | Some(0)) => {}
-                RedirectKind::Append | RedirectKind::ReadWrite => {
-                    let target_path = self.expand_word(&redirect.target).await?;
-                    if self.rejects_directory_target(&target_path, &mut result) {
-                        return Ok(result);
-                    }
-                    let path = self.resolve_path(&target_path);
-                    if let Some(target_fd) = self.fd_alias(&path) {
-                        let src_fd = redirect.fd.unwrap_or(1);
-                        self.dup_output_fd_table(src_fd, target_fd, &mut fd1, &mut fd2);
-                        continue;
-                    }
-                    let target = if is_dev_null(&path) {
-                        FdTarget::DevNull
-                    } else {
-                        FdTarget::AppendFile(path, target_path)
-                    };
-                    match redirect.fd {
-                        Some(2) => fd2 = target,
-                        Some(n) if n >= 3 => self.pending_fd_targets.push((n, target)),
-                        _ => fd1 = target,
-                    }
-                }
-                RedirectKind::OutputBoth => {
-                    let target_path = self.expand_word(&redirect.target).await?;
-                    let path = self.resolve_path(&target_path);
-                    if let Some(target_fd) = self.fd_alias(&path) {
-                        self.dup_output_fd_table(1, target_fd, &mut fd1, &mut fd2);
-                        self.dup_output_fd_table(2, 1, &mut fd1, &mut fd2);
-                        continue;
-                    }
-                    if self.clobber_refused(&path).await {
-                        result.stdout = crate::StreamData::new();
-                        result.stderr = self
-                            .redirect_error(&target_path, "cannot overwrite existing file")
-                            .into();
-                        result.exit_code = 1;
-                        self.clear_pending_fd_redirect_state();
-                        return Ok(result);
-                    }
-                    let target = if is_dev_null(&path) {
-                        FdTarget::DevNull
-                    } else {
-                        FdTarget::WriteFile(path, target_path)
-                    };
-                    fd1 = target.clone();
-                    fd2 = target;
-                }
-                RedirectKind::DupOutput => {
-                    let target = self.expand_word(&redirect.target).await?;
-                    let src_fd = redirect.fd.unwrap_or(1);
-                    match DupTarget::parse(&target) {
-                        DupTarget::Fd(target_fd) => {
-                            self.dup_output_fd_table(src_fd, target_fd, &mut fd1, &mut fd2);
-                        }
-                        DupTarget::Close => match src_fd {
-                            1 => fd1 = FdTarget::Closed,
-                            2 => fd2 = FdTarget::Closed,
-                            n => self.pending_fd_targets.push((n, FdTarget::Closed)),
-                        },
-                        // `>&file`: both streams to the file, like `&>file`.
-                        DupTarget::File if src_fd == 1 => {
-                            if target.ends_with('/') {
-                                self.clear_pending_fd_redirect_state();
-                                self.rejects_directory_target(&target, &mut result);
-                                return Ok(result);
-                            }
-                            let path = self.resolve_path(&target);
-                            let file = if is_dev_null(&path) {
-                                FdTarget::DevNull
-                            } else {
-                                FdTarget::WriteFile(path, target)
-                            };
-                            fd1 = file.clone();
-                            fd2 = file;
-                        }
-                        DupTarget::File => {
-                            self.clear_pending_fd_redirect_state();
-                            self.ambiguous_dup_target(&mut result, &target);
-                            return Ok(result);
-                        }
-                    }
-                }
-                RedirectKind::Input
-                | RedirectKind::HereString
-                | RedirectKind::HereDoc
-                | RedirectKind::HereDocStrip
-                | RedirectKind::DupInput => {}
-            }
-        }
-
-        // Route stdout/stderr/fd3+ to their targets (non-async to avoid state machine bloat)
-        let orig_stdout = std::mem::take(&mut result.stdout);
-        let mut orig_stderr = std::mem::take(&mut result.stderr);
-        if matches!(fd1, FdTarget::Closed) && !orig_stdout.is_empty() {
-            // Writing to the closed stdout fails; the report goes to fd 2.
-            let mut report = crate::StreamData::from(self.closed_stdout_error());
-            report.append(&orig_stderr);
-            orig_stderr = report;
-            result.exit_code = 1;
-        }
-        let (new_stdout, mut new_stderr, file_writes) = route_fd_table_content(
-            &orig_stdout,
-            &orig_stderr,
-            &fd1,
-            &fd2,
-            &self.pending_fd_targets,
-            &self.pending_fd_output,
-        );
-        // A coproc fed past its pipe's capacity drains first.
-        for target in [&fd1, &fd2]
-            .into_iter()
-            .chain(self.pending_fd_targets.iter().map(|(_, t)| t))
-        {
-            if let FdTarget::Coproc(w) = target {
-                coproc::coproc_backpressure(w).await;
-            }
-        }
-        self.clear_pending_fd_redirect_state();
-
-        // Write files
-        for (path, (content, is_append, display_path)) in &file_writes {
-            let write_result = if *is_append {
-                self.fs.append_file(path, content.as_bytes()).await
-            } else {
-                self.fs.write_file(path, content.as_bytes()).await
-            };
-            if let Err(e) = write_result {
-                new_stderr = self
-                    .redirect_error(display_path, &io_error_reason(&e))
-                    .into();
-                result.exit_code = 1;
-                result.stdout = new_stdout;
-                result.stderr = new_stderr;
-                return Ok(result);
-            }
-        }
-
-        result.stdout = new_stdout;
-        result.stderr = new_stderr;
-        Ok(result)
-    }
-
-    /// `src_fd>&target_fd` on the fd-table redirect path.
-    fn dup_output_fd_table(
-        &mut self,
-        src_fd: i32,
-        target_fd: i32,
-        fd1: &mut FdTarget,
-        fd2: &mut FdTarget,
-    ) {
-        // Look up exec_fd_table for persistent fd targets (fd 1/2: see
-        // `dup_output_fast`).
-        if target_fd >= 3
-            && let Some(exec_target) = self.exec_fd_table.get(&target_fd).cloned()
-        {
-            match src_fd {
-                2 => *fd2 = exec_target,
-                _ => *fd1 = exec_target,
-            }
-        } else {
-            // Resolve target from current fd table state
-            let resolved = match target_fd {
-                1 => Some(fd1.clone()),
-                2 => Some(fd2.clone()),
-                _ => None,
-            };
-            if let Some(target) = resolved {
-                match src_fd {
-                    1 => *fd1 = target,
-                    2 => *fd2 = target,
-                    n if n >= 3 => {
-                        // Store fd3+ target for routing pending_fd_output later
-                        self.pending_fd_targets.push((n, target));
-                    }
-                    _ => {}
-                }
-            }
-        }
-    }
 }
 
-/// Whether any redirect opens a file on fd 3 or above (`3>f`, `9>>lock`).
 /// Whether `redirects` leave fd 1 and fd 2 writing to the same place
 /// (`2>&1`, `>f 2>&1`, `&>f`, `>&f`), worked out in order on the words as
 /// written. `None` when none of them touches fd 1 or 2 (the caller's state
@@ -1386,18 +786,6 @@ pub(super) fn stdout_stderr_joined(redirects: &[Redirect]) -> Option<bool> {
     touched.then(|| fds[0] == fds[1] && fds[0] != Dest::Unknown)
 }
 
-pub(super) fn has_high_fd_file_redirect(redirects: &[Redirect]) -> bool {
-    redirects.iter().any(|r| {
-        matches!(
-            r.kind,
-            RedirectKind::Output
-                | RedirectKind::Clobber
-                | RedirectKind::Append
-                | RedirectKind::ReadWrite
-        ) && r.fd.is_some_and(|fd| fd >= 3)
-    })
-}
-
 // ---------------------------------------------------------------------------
 // Persistent descriptors: `exec` redirections and `{var}` named fds.
 //
@@ -1411,9 +799,7 @@ pub(super) fn has_high_fd_file_redirect(redirects: &[Redirect]) -> bool {
 //   `{var}` redirection, so on any command (not just `exec`) the fd stays
 //   open: it is applied here persistently and removed from the command's own
 //   redirect list.
-// - `>&N` / `<&N` with N closed is `bash: N: Bad file descriptor` (status 1),
-//   unless an enclosing command's redirections provide N
-//   (`fd_redirect_scope`), whose routing the pending-fd machinery handles.
+// - `>&N` / `<&N` with N closed is `bash: N: Bad file descriptor` (status 1).
 // - `N<>file` reads the file and appends writes to it. WTF: the shared
 //   read/write offset is not modelled; bash writes at the current offset
 //   (overwriting from the start of an existing file).
@@ -1424,22 +810,8 @@ const NAMED_FD_BASE: i32 = 10;
 /// First coproc read fd; coproc pairs are handed out downward from here.
 pub(super) const COPROC_FIRST_FD: i32 = 63;
 
-/// Record the fds (>= 3) a command's own redirections open, so commands
-/// running inside it may use them (`f 3>&1`, `{ ...; } 3>log`).
-pub(super) fn push_redirect_scope_fds(scope: &mut Vec<i32>, redirects: &[Redirect]) {
-    for r in redirects {
-        if let Some(fd) = r.fd
-            && fd >= 3
-            && r.fd_var.is_none()
-            && !matches!(r.target.parts.as_slice(), [WordPart::Literal(t)] if t == "-")
-        {
-            scope.push(fd);
-        }
-    }
-}
-
 /// What the word of `N>&word` names once expanded.
-enum DupTarget {
+pub(super) enum DupTarget {
     /// A descriptor number: duplicate it.
     Fd(i32),
     /// `-`: close fd N.
@@ -1449,7 +821,7 @@ enum DupTarget {
 }
 
 impl DupTarget {
-    fn parse(word: &str) -> Self {
+    pub(super) fn parse(word: &str) -> Self {
         // `N>&M-` moves M: for one command that is a plain dup of M (the
         // close only lasts as long as the command).
         let word = match word.strip_suffix('-') {
@@ -1488,8 +860,7 @@ impl Interpreter {
         dev_fd_alias(path).filter(|&fd| fd < 3 || !self.proc_subs.is_open(fd))
     }
 
-    /// Whether `fd` is open in this shell (or provided by an enclosing
-    /// command's redirections).
+    /// Whether `fd` is open in this shell.
     pub(super) fn fd_is_open(&self, fd: i32) -> bool {
         if matches!(self.exec_fd_table.get(&fd), Some(FdTarget::Closed)) {
             return false;
@@ -1497,7 +868,6 @@ impl Interpreter {
         (0..=2).contains(&fd)
             || self.exec_fd_table.contains_key(&fd)
             || self.input_fds.contains_key(&fd)
-            || self.fd_redirect_scope.contains(&fd)
     }
 
     fn close_fd(&mut self, fd: i32) {
@@ -1788,12 +1158,14 @@ impl Interpreter {
             self.exec_fd_alias_target(target_fd)
         } else if is_dev_null(&path) {
             FdTarget::DevNull
-        } else if crate::fs::proc_sub_fd(&path).is_some_and(|fd| self.proc_subs.is_open(fd)) {
-            // WTF: `exec 3> >(cmd)` would need `cmd` to outlive the
-            // `exec` and read fd 3 as it is written; it runs right
-            // after the `exec` instead (no input), so later writes to
-            // fd 3 are dropped rather than failing on the closed fd.
-            FdTarget::DevNull
+        } else if let Some(substitution) =
+            crate::fs::proc_sub_fd(&path).and_then(|fd| self.take_deferred_proc_sub(fd))
+        {
+            // `exec 3> >(cmd)`: `cmd` reads fd 3 as it is written.
+            match self.start_output_substitution(substitution).await {
+                Ok(writer) => FdTarget::Coproc(writer),
+                Err(stderr) => return Ok(Some(ExecResult::err(stderr, 1))),
+            }
         } else {
             // Truncate (or create) the file on open, like real
             // `exec >file`; a failed open leaves the fd as it was.
@@ -1849,14 +1221,20 @@ impl Interpreter {
         let mut fds = HashMap::from([(1, Route::Stdout), (2, Route::Stderr)]);
         for (fd, target) in &self.exec_fd_table {
             let route = match target {
-                FdTarget::Stdout => Route::Stdout,
-                FdTarget::Stderr => Route::Stderr,
                 FdTarget::WriteFile(path, _) | FdTarget::AppendFile(path, _) => {
                     Route::file(fs.clone(), path.clone(), &self.execution_budget)?
                 }
                 FdTarget::DevNull => Route::Discard,
                 FdTarget::Closed => Route::Closed,
                 FdTarget::Coproc(writer) => Route::Pipe(writer.pipe().clone()),
+                FdTarget::Scope(scope, stream) => match self.returned_stream(target) {
+                    Some(output::Stream::Out) => Route::Stdout,
+                    Some(output::Stream::Err) => Route::Stderr,
+                    None => match output::live_target(target) {
+                        Some(FdTarget::Scope(scope, stream)) => Route::Scope(scope, stream),
+                        _ => Route::Scope(Arc::clone(scope), *stream),
+                    },
+                },
             };
             fds.insert(*fd, route);
         }

@@ -173,6 +173,28 @@ The same handle serves every other place where shells share an input:
 code path (`execute_shell_unredirected`). A new piece of shell state that a
 child shell must not see is reset there, once.
 
+### Output ownership
+
+A command returns its output as a value. `interpreter/output.rs` decides where
+that text goes; nothing else applies fd 1 or 2.
+
+- Whoever takes returned text (the caller of `exec()`, `$( )`, a stage, a
+  group with `> f`) is an `OutputScope`.
+- `exec_fd_table` holds only what differs: fd 1 or 2 after `exec`, and fds from
+  3 up. A command's own output is routed through it once, when that command
+  ends. Text a function or group returns was routed by the commands inside.
+- A copy of fd 1 or 2 (`exec 3>&1`, a job's output) is `FdTarget::Scope`: it
+  names the scope it was made in. A write from further in waits there, on the
+  live-bytes budget, until a command of that scope ends.
+- Redirects of anything that runs commands open once, before those run
+  (`in_output_region`).
+
+A new construct that runs commands and takes their output needs
+`begin_capture`/`end_capture`; one that redirects them needs
+`in_output_region`. Applying a redirect to the text afterwards is the bug class
+of #3250. The matrices `exec-output`, `saved-output`, `late-jobs` and
+`exec-substitution` cover every place that holds commands.
+
 Output a command writes is collected without `max_stdout_bytes` while it is
 on its way to a redirect, a variable or the caller (host-command capture,
 nested `eval`/`bash -c`/`source`/script bodies); the live-intermediate budget

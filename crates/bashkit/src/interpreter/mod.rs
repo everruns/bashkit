@@ -56,6 +56,7 @@ mod glob;
 mod grow_stack;
 mod history;
 mod jobs;
+pub(crate) mod output;
 mod pattern_regex;
 pub(crate) mod pipe;
 mod pipeline_admission;
@@ -2056,12 +2057,6 @@ struct ScopedState {
 /// (`Arc::make_mut`). For substitutions that don't mutate state at all (the
 /// common case — `$(echo $x)`, command queries) this saves an entire deep
 /// HashMap clone per substitution.
-/// What `enter_output_region` changed, for `leave_output_region`.
-struct OutputRegion {
-    callback: Option<OutputCallback>,
-    merge: bool,
-}
-
 /// Results gathered while a pipeline runs (see `execute_pipeline`).
 #[derive(Default)]
 struct PipelineAcc {
@@ -2079,6 +2074,8 @@ type StageSnapshot = (SubshellSnapshot, Vec<CallFrame>);
 
 /// State held across one pipeline stage (see `enter_pipeline_stage`).
 struct PipelineStageScope {
+    /// Its stdout is the next stage's input, not this shell's.
+    piped: bool,
     saved: Option<StageSnapshot>,
     /// The stdin outside the stage: restored when the stage ends or its
     /// future is dropped, so a cancelled stage does not keep its pipe alive.
@@ -2200,6 +2197,12 @@ impl<'a> PipelineStageGuard<'a> {
         {
             result = Err(e);
         }
+        if self.scope.as_ref().is_some_and(|scope| scope.piped)
+            && let Ok(r) = &mut result
+            && let Err(e) = self.interpreter.end_capture(r).await
+        {
+            result = Err(e);
+        }
         let scope = self.scope.take().expect("active pipeline scope");
         self.interpreter.exit_pipeline_stage(scope, result)
     }
@@ -2241,6 +2244,7 @@ struct SubshellSnapshot {
     stdin: stdin::ShellStdin,
     job_stdin: stdin::JobStdin,
     memory_budget: crate::limits::MemoryBudget,
+    scope: Arc<output::OutputScope>,
     exec_fd_table: HashMap<i32, FdTarget>,
     input_fds: HashMap<i32, coproc::InputFd>,
     random_state: u32,
@@ -2309,6 +2313,7 @@ struct ProcSubMark {
 struct DeferredProcSub {
     /// The id `$!` already names it by.
     pid: u32,
+    fd: i32,
     input: crate::fs::ProcSubBuffer,
     commands: Vec<Command>,
 }
@@ -2466,10 +2471,6 @@ pub struct Interpreter {
     /// a function or a sourced script, so it needs to tell the two apart from
     /// a plain top-level command.
     source_depth: usize,
-    /// Bytes already accumulated by the command sequence that is running, as
-    /// of the command about to run. A redirect `exec` installs applies from
-    /// there on, so these mark where routing starts.
-    sequence_accum: (usize, usize),
     /// Inside a redirect region where fd 2 and fd 1 end up at the same place
     /// (`{ ...; } 2>&1`, `f &>log`, `bash -c ... 2>&1`): each command's
     /// stderr joins stdout as it finishes, so the two keep their order.
@@ -2481,17 +2482,10 @@ pub struct Interpreter {
     temp_path: bool,
     /// `ShellRef::set_vars` for the running `test`/`[` call.
     test_set_vars: Vec<String>,
-    /// `sequence_accum` as it was when `exec` last installed a target for
-    /// fd 1 or 2: output written before that keeps going to the caller.
-    exec_install_mark: (usize, usize),
     /// Set by the top-level loop when the command it runs is a `;`/`&&`
-    /// list: `execute_list` then routes each element's output through the
-    /// `exec` fd table as it finishes, so `exec 2>&1; cmd1; cmd2` sends
-    /// `cmd1`'s stderr out before `cmd2` runs (not at the end of the line).
-    route_top_list: bool,
-    /// Lengths of the stdout/stderr a routed top-level list returned: the
-    /// top-level loop routes only what was appended after them.
-    top_list_routed: Option<(usize, usize)>,
+    /// list: what `execute_list` gathers then counts against the output
+    /// limits of the caller.
+    top_level_list: bool,
     /// Name of the last simple command run, for a diagnostic raised after it
     /// returned: a write to a closed descriptor is reported at the subshell
     /// boundary, where the offending command is no longer in hand.
@@ -2616,30 +2610,17 @@ pub struct Interpreter {
     input_fds: HashMap<i32, coproc::InputFd>,
     /// Live coprocs of this shell, for cleanup (`coproc.rs`). Not forked.
     coprocs: Vec<coproc::CoprocEntry>,
-    /// Persistent fd output table set by `exec N>/path` redirections.
-    /// Maps fd number to its output target. Used by `>&N` redirections;
-    /// entries for fd 1 and 2 (`exec >log 2>&1`) route the shell's own
-    /// output at each top-level command (`route_exec_output`).
+    /// Output fds that differ from what the running commands return: fd 1
+    /// and 2 after `exec >log`, and every open fd from 3 up (`output.rs`).
     exec_fd_table: HashMap<i32, FdTarget>,
-    /// Fds (>= 3) that the redirections of the commands currently executing
-    /// (a function called as `f 3>&1`, `{ ...; } 3>file`) make available to
-    /// their bodies. Routing of those is done by the pending-fd machinery;
-    /// this only keeps `>&3` inside them from being a bad descriptor.
-    fd_redirect_scope: Vec<i32>,
-    /// Output written to a saved copy of the original stdout/stderr
-    /// (`exec 3>&1 >log; echo hi >&3`) while fd 1/2 are redirected by
-    /// `exec`. It skips that routing and goes straight to the caller.
-    exec_passthrough: (crate::StreamData, crate::StreamData),
-    /// Temporary buffer for fd3+ output during compound body execution.
-    /// Populated by `1>&N` (N>=3) in apply_redirections, consumed by
-    /// apply_redirections_fd_table for compound redirect routing.
-    pending_fd_output: HashMap<i32, crate::StreamData>,
-    /// Fd3+ targets from compound redirect processing (e.g. `3>&1` maps fd3→Stdout).
-    /// Populated during apply_redirections_fd_table redirect loop, consumed during routing.
-    pending_fd_targets: Vec<(i32, FdTarget)>,
-    /// Depth counter for compound execution contexts that need fd3+ buffering.
-    /// Only when >0 should `1>&N` (N>=3) output be captured in pending_fd_output.
-    pending_fd_capture_depth: usize,
+    /// Who takes the text that commands return (`output.rs`).
+    scope: Arc<output::OutputScope>,
+    /// The command that just ended has sent its output where fd 1 and 2
+    /// point (it ran a function, a script or other commands).
+    output_routed: bool,
+    /// The shell's own stderr (xtrace) while `exec 2>log` is in effect,
+    /// until the next command routes it.
+    own_stderr: crate::StreamData,
     /// Cancellation token: when set to `true`, execution aborts at the next
     /// command boundary with `Error::Cancelled`.
     cancelled: Arc<AtomicBool>,
@@ -3264,13 +3245,10 @@ impl Interpreter {
             lineno_unset: false,
             source_depth: 0,
             last_command_name: String::new(),
-            sequence_accum: (0, 0),
             merge_stderr: false,
+            top_level_list: false,
             temp_path: false,
             test_set_vars: Vec::new(),
-            exec_install_mark: (0, 0),
-            route_top_list: false,
-            top_list_routed: None,
             #[cfg(feature = "http_client")]
             http_client: None,
             #[cfg(feature = "git")]
@@ -3323,11 +3301,9 @@ impl Interpreter {
             input_fds: HashMap::new(),
             coprocs: Vec::new(),
             exec_fd_table: HashMap::new(),
-            fd_redirect_scope: Vec::new(),
-            exec_passthrough: Default::default(),
-            pending_fd_output: HashMap::new(),
-            pending_fd_targets: Vec::new(),
-            pending_fd_capture_depth: 0,
+            scope: output::OutputScope::new([None, None]),
+            output_routed: false,
+            own_stderr: Default::default(),
             cancelled: Arc::new(AtomicBool::new(false)),
             hooks: Arc::new(crate::hooks::Hooks::default()),
             in_trap: false,
@@ -3481,13 +3457,10 @@ impl Interpreter {
             scoped: self.scoped.clone(),
             source_depth: self.source_depth,
             last_command_name: self.last_command_name.clone(),
-            sequence_accum: self.sequence_accum,
             merge_stderr: false,
+            top_level_list: false,
             temp_path: false,
             test_set_vars: Vec::new(),
-            exec_install_mark: self.exec_install_mark,
-            route_top_list: false,
-            top_list_routed: None,
             flags: self.flags,
             cwd: self.cwd.clone(),
             last_exit_code: self.last_exit_code,
@@ -3572,11 +3545,9 @@ impl Interpreter {
             input_fds: self.inherited_input_fds(),
             coprocs: Vec::new(),
             exec_fd_table: self.exec_fd_table.clone(),
-            fd_redirect_scope: self.fd_redirect_scope.clone(),
-            exec_passthrough: Default::default(),
-            pending_fd_output: HashMap::new(),
-            pending_fd_targets: Vec::new(),
-            pending_fd_capture_depth: 0,
+            scope: Arc::clone(&self.scope),
+            output_routed: false,
+            own_stderr: Default::default(),
             cancelled: Arc::clone(&self.cancelled),
             hooks: Arc::clone(&self.hooks),
             in_trap: false,
@@ -3956,7 +3927,8 @@ impl Interpreter {
         self.operand_expand_depth = 0;
         self.expanded_element = None;
         self.close_proc_sub_fds();
-        self.clear_pending_fd_redirect_state();
+        self.own_stderr = Default::default();
+        self.output_routed = false;
         // Top-level timeouts drop the interpreter future at await points, so
         // BASH_SOURCE cleanup after script execution may not run. Reset both
         // the private stack and public array before reusing the Bash instance.
@@ -3995,29 +3967,6 @@ impl Interpreter {
         self.builtin_stdin_consumed = None;
         self.builtin_stdout_pipe = None;
         self.stream_stdout_command = None;
-    }
-
-    fn clear_pending_fd_redirect_state(&mut self) {
-        self.pending_fd_output.clear();
-        self.pending_fd_targets.clear();
-        self.pending_fd_capture_depth = 0;
-    }
-
-    fn append_pending_fd_output(&mut self, fd: i32, data: &crate::StreamData) {
-        if data.is_empty() {
-            return;
-        }
-        let used: usize = self
-            .pending_fd_output
-            .values()
-            .map(crate::StreamData::len)
-            .sum();
-        let remaining = self.limits.max_stdout_bytes.saturating_sub(used);
-        if remaining == 0 {
-            return;
-        }
-        let entry = self.pending_fd_output.entry(fd).or_default();
-        entry.append(&data.prefix(remaining));
     }
 
     /// Name `$0` expands to when no real script or function frame is active.
@@ -4704,28 +4653,6 @@ impl Interpreter {
             if self.output_emit_count != emit_count_before {
                 return Ok(false);
             }
-            // `exec >log` / `exec 2>/dev/null`: the shell's own output is routed
-            // at the top-level command (`route_exec_output`), not streamed. A
-            // pipeline stage's sink is a pipe, never the caller.
-            let (stdout, stderr) = if self.pipe_out.is_none() {
-                let empty = crate::StreamData::new();
-                (
-                    if self.exec_fd_table.contains_key(&1) {
-                        empty.clone()
-                    } else {
-                        stdout.clone()
-                    },
-                    if self.exec_fd_table.contains_key(&2) {
-                        empty
-                    } else {
-                        stderr.clone()
-                    },
-                )
-            } else {
-                (stdout.clone(), stderr.clone())
-            };
-            let (stdout, stderr) = (&stdout, &stderr);
-
             let stdout_remaining = self
                 .limits
                 .max_stdout_bytes
@@ -4846,11 +4773,21 @@ impl Interpreter {
             // every job and delivers output not yet reported. Coprocs first
             // lose the shell's ends, as when a script exits.
             self.close_coprocs();
+            self.close_substitution_fds();
             jobs.finish_all().await;
             self.counters.sync_from_shared();
             let emission = async {
                 let (mut out, mut err) =
                     jobs.lock().take_finished_output(&self.execution_budget)?;
+                let mut late = ExecResult::default();
+                self.take_late_output(&mut late)?;
+                self.append_output(
+                    &mut out,
+                    &mut err,
+                    &mut late.stdout,
+                    &mut late.stderr,
+                    false,
+                )?;
                 // Jobs can finish after the final command boundary.
                 if result.is_ok()
                     && self.output_callback.is_some()
@@ -5097,19 +5034,13 @@ impl Interpreter {
                 stderr: echo,
                 ..ExecResult::default()
             };
-            let emitted = (
-                self.output_stream_stdout_bytes,
-                self.output_stream_stderr_bytes,
-            );
-            self.route_exec_output(&mut result, emitted, (0, 0), None)
-                .await?;
+            self.route_own_output(&mut result, None).await?;
             if self.merge_stderr {
                 self.merge_stderr_into_stdout(&mut result)?;
             }
             let emit_before = self.output_emit_count;
             self.maybe_emit_output(&result.stdout, &result.stderr, emit_before)
                 .await?;
-            Box::pin(self.flush_exec_passthrough(&mut result)).await?;
             Ok(result)
         })
     }
@@ -5225,12 +5156,7 @@ impl Interpreter {
                 )?;
             }
             let emit_before = self.output_emit_count;
-            let emitted_before = (
-                self.output_stream_stdout_bytes,
-                self.output_stream_stderr_bytes,
-            );
-            self.route_top_list = top_level && matches!(command, Command::List(_));
-            self.top_list_routed = None;
+            self.top_level_list = top_level && matches!(command, Command::List(_));
             #[cfg(feature = "experimental_execution_plan")]
             let result = self
                 .execute_command_with_program(
@@ -5244,12 +5170,12 @@ impl Interpreter {
                 .await;
             #[cfg(not(feature = "experimental_execution_plan"))]
             let result = self.execute_command(command).await;
-            self.route_top_list = false;
-            let list_routed = self.top_list_routed.take();
+            self.top_level_list = false;
             let mut result = result?;
             if top_level {
                 // Background jobs that finished meanwhile report here, as
                 // bash prints their output while the script continues.
+                self.take_late_output(&mut result)?;
                 let (mut out, mut err) = self.take_finished_job_output()?;
                 self.append_output(
                     &mut result.stdout,
@@ -5261,23 +5187,11 @@ impl Interpreter {
             }
             self.reap_coprocs();
             self.check_cancelled()?;
-            if top_level {
-                self.route_exec_output(
-                    &mut result,
-                    emitted_before,
-                    list_routed.unwrap_or((0, 0)),
-                    Self::command_name(command),
-                )
-                .await?;
-            }
             if self.merge_stderr {
                 self.merge_stderr_into_stdout(&mut result)?;
             }
             self.maybe_emit_output(&result.stdout, &result.stderr, emit_before)
                 .await?;
-            if top_level {
-                Box::pin(self.flush_exec_passthrough(&mut result)).await?;
-            }
 
             if retain_output && !stdout_truncated {
                 stdout_truncated =
@@ -5501,7 +5415,11 @@ impl Interpreter {
         let Command::Simple(c) = command else {
             return None;
         };
-        match c.name.parts.first()? {
+        Self::simple_command_name(c)
+    }
+
+    fn simple_command_name(command: &SimpleCommand) -> Option<&str> {
+        match command.name.parts.first()? {
             WordPart::Literal(name) => Some(name.as_str()),
             _ => None,
         }
@@ -5602,7 +5520,9 @@ impl Interpreter {
                 Command::Simple(simple) => {
                     // One Result local (not `?` + a second ExecResult copy):
                     // this frame repeats per `$(...)` nesting level.
-                    let result = self.execute_simple_command(simple, None).await;
+                    let mut result = self.execute_simple_command(simple, None).await;
+                    self.settle_own_output(&mut result, Self::command_name(command))
+                        .await;
                     if let Ok(r) = &result {
                         self.set_simple_pipestatus(r.exit_code);
                     }
@@ -5634,12 +5554,8 @@ impl Interpreter {
                 }
                 Command::Pipeline(pipeline) => self.execute_pipeline(pipeline).await,
                 Command::List(list) => {
-                    let route = std::mem::take(&mut self.route_top_list);
-                    let result = self.execute_list(list, route).await;
-                    if route && let Ok(r) = &result {
-                        self.top_list_routed = Some((r.stdout.len(), r.stderr.len()));
-                    }
-                    result
+                    let top_level = std::mem::take(&mut self.top_level_list);
+                    self.execute_list(list, top_level).await
                 }
                 Command::Compound(compound, redirects) => {
                     // Substitutions in its words or redirects (`for x in
@@ -5732,10 +5648,23 @@ impl Interpreter {
             .map(|mut w| std::mem::take(&mut *w))
             .unwrap_or_default();
         if !warnings.is_empty() {
-            self.queue_subst_stderr(&warnings.into());
+            self.queue_shell_stderr(&warnings.into());
         }
         let queued = std::mem::take(&mut self.subst_stderr);
         self.settle_subst_stderr(queued, result);
+    }
+
+    /// The pending `$(...)` stderr, for a command that adds it to its own
+    /// result. When that result is still to go through fd 2, the text, which
+    /// has been, waits in the scope instead.
+    fn take_subst_stderr(&mut self) -> Result<crate::StreamData> {
+        let queued = std::mem::take(&mut self.subst_stderr);
+        if !self.routes_own_output() {
+            return Ok(queued);
+        }
+        self.scope
+            .push(output::Stream::Err, &queued, &self.execution_budget)?;
+        Ok(crate::StreamData::new())
     }
 
     /// Set the pending `$(...)` stderr aside while an inner command or
@@ -5943,10 +5872,6 @@ impl Interpreter {
                 self.enter_subshell_debug_scope();
                 let saved_exit = self.last_exit_code;
 
-                let emitted_before = (
-                    self.output_stream_stdout_bytes,
-                    self.output_stream_stderr_bytes,
-                );
                 let body_emit = self.output_emit_count;
                 // A subshell is outside any loop: `(continue)` only warns.
                 let saved_loop_depth = std::mem::replace(&mut self.loop_depth, 0);
@@ -5954,17 +5879,6 @@ impl Interpreter {
                 self.loop_depth = saved_loop_depth;
                 // Left here, before anything can return early.
                 self.leave_nofork_scope();
-                // An `exec` redirect set inside the subshell applies to the
-                // subshell's own output. It has to be routed here, while the
-                // subshell's fd table is still current: the outermost loop
-                // sees the parent's table, restored just below. What the
-                // subshell wrote before the `exec` stays with the caller.
-                let keep_floor = self.exec_install_mark;
-                if let Ok(ref mut res) = result {
-                    self.route_exec_output(res, emitted_before, keep_floor, None)
-                        .await?;
-                }
-
                 // Fire EXIT trap set inside the subshell before restoring parent state
                 self.run_subshell_exit_trap(&mut result, Some(body_emit), &[])
                     .await?;
@@ -6034,6 +5948,11 @@ impl Interpreter {
                 // Only the three kinds above are routed here.
                 _ => Ok(ExecResult::default()),
             };
+            let mut r = r;
+            if !matches!(compound, CompoundCommand::Case(_)) {
+                // `[[ ]]` and `(( ))` run nothing: a report is their own.
+                self.settle_own_output(&mut r, None).await;
+            }
             DebugTrapOutput::prepend_opt(debug, r)
         })
     }
@@ -6350,7 +6269,7 @@ impl Interpreter {
         self.last_exit_code = exit_code;
         // `$(...)` stderr from the operands belongs to this command, so a
         // redirect on it (`[[ $(f) ]] 2>log`) catches it.
-        let subst_stderr = std::mem::take(&mut self.subst_stderr);
+        let subst_stderr = self.take_subst_stderr()?;
 
         Ok(ExecResult {
             stdout: crate::StreamData::new(),
@@ -6786,7 +6705,7 @@ impl Interpreter {
         }
         // `$(...)` stderr belongs to this command, so `(( ... )) 2>f`
         // redirects it (as `[[ ]]` does).
-        let subst_stderr = std::mem::take(&mut self.subst_stderr);
+        let subst_stderr = self.take_subst_stderr()?;
         let value = match expanded {
             Some(value) => value,
             None => self.try_evaluate_arithmetic_with_assign(expr),
@@ -7314,10 +7233,22 @@ impl Interpreter {
         stdin: Option<crate::StreamData>,
         redirects: &[Redirect],
     ) -> Result<ExecResult> {
-        let result = self
-            .execute_shell_unredirected(shell_name, args, None, stdin, redirects)
-            .await?;
-        self.apply_redirections(result, redirects).await
+        self.run_child_shell(shell_name, args, None, stdin, redirects)
+            .await
+    }
+
+    /// [`Self::execute_shell_unredirected`] inside its redirects.
+    fn run_child_shell<'a>(
+        &'a mut self,
+        shell_name: &'a str,
+        args: &'a [String],
+        script_text: Option<&'a str>,
+        stdin: Option<crate::StreamData>,
+        redirects: &'a [Redirect],
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<ExecResult>> + Send + 'a>> {
+        self.in_output_region(redirects, move |shell, _| {
+            Box::pin(shell.execute_shell_unredirected(shell_name, args, script_text, stdin))
+        })
     }
 
     /// The script in `bash /dev/fd/3` or `. /dev/stdin`: all that is left of
@@ -7346,7 +7277,6 @@ impl Interpreter {
         args: &[String],
         script_text: Option<&str>,
         stdin: Option<crate::StreamData>,
-        redirects: &[Redirect],
     ) -> Result<ExecResult> {
         // Parse arguments — Err means early-return result (--version, --help, errors)
         let (command_string, script_file, script_args, noexec, mut shell_opts) =
@@ -7568,10 +7498,6 @@ impl Interpreter {
             0
         };
         self.push_nofork_scope(target, 0);
-        // Output the `bash` command's own redirects will route must not stream
-        // from the child first (`bash -c 'echo x >&2' 2>/dev/null` printed x),
-        // as for functions and compounds.
-        let region = self.enter_output_region(redirects);
         // The warning is the child's first output, so a streaming caller sees
         // it before anything the child prints.
         if let Some(ref warning) = shlvl_warning {
@@ -7692,7 +7618,6 @@ impl Interpreter {
         self.update_bash_source();
 
         self.leave_stdin(stdin_scope);
-        self.leave_output_region(region);
 
         self.pop_call_frame();
 
@@ -7710,6 +7635,7 @@ impl Interpreter {
                     exec_result.stderr =
                         crate::StreamData::from(warning + &exec_result.stderr.text_lossy());
                 }
+                self.output_routed = true;
                 Ok(exec_result)
             }
             Err(e) => Err(e),
@@ -7725,31 +7651,6 @@ impl Interpreter {
         Ok(())
     }
 
-    /// Enter the body of a command whose `redirects` route output: its
-    /// output must not stream before they apply (the callback is held), and
-    /// when they leave fd 1 and fd 2 at one place stderr merges in order
-    /// (see `merge_stderr`). Undo with `leave_output_region`.
-    fn enter_output_region(&mut self, redirects: &[Redirect]) -> OutputRegion {
-        let callback = if Self::has_output_redirect(redirects) {
-            self.output_callback.take()
-        } else {
-            None
-        };
-        let merge = self.merge_stderr;
-        if let Some(joined) = redirection::stdout_stderr_joined(redirects) {
-            self.merge_stderr = joined;
-        }
-        OutputRegion { callback, merge }
-    }
-
-    fn leave_output_region(&mut self, region: OutputRegion) {
-        if let Some(cb) = region.callback {
-            self.output_callback = Some(cb);
-        }
-        self.merge_stderr = region.merge;
-    }
-
-    /// Whether `redirects` route any output (anything but stdin-side ones).
     fn has_output_redirect(redirects: &[Redirect]) -> bool {
         redirects.iter().any(|r| {
             !matches!(
@@ -8120,10 +8021,6 @@ impl Interpreter {
 /// destination before stdout is redirected to the file.
 #[derive(Clone, Debug)]
 enum FdTarget {
-    /// The original stdout pipe (terminal / command-substitution capture).
-    Stdout,
-    /// The original stderr pipe.
-    Stderr,
     /// Write (truncate) to a file.
     WriteFile(PathBuf, String),
     /// Append to a file.
@@ -8132,111 +8029,10 @@ enum FdTarget {
     DevNull,
     /// Closed by `exec N>&-`: a write to it fails.
     Closed,
-    /// A coproc's stdin pipe (`${NAME[1]}`).
+    /// A coproc's stdin pipe (`${NAME[1]}`), or that of `exec > >(cmd)`.
     Coproc(coproc::CoprocWriter),
-}
-
-/// Route fd1/fd2/fd3+ content to their targets. Extracted from the async
-/// `apply_redirections_fd_table` to keep these locals out of the async state machine.
-#[inline(never)]
-fn route_fd_table_content(
-    orig_stdout: &crate::StreamData,
-    orig_stderr: &crate::StreamData,
-    fd1: &FdTarget,
-    fd2: &FdTarget,
-    extra_fd_targets: &[(i32, FdTarget)],
-    pending: &HashMap<i32, crate::StreamData>,
-) -> (
-    crate::StreamData,
-    crate::StreamData,
-    std::collections::HashMap<PathBuf, (crate::StreamData, bool, String)>,
-) {
-    let mut new_stdout = crate::StreamData::new();
-    let mut new_stderr = crate::StreamData::new();
-    let mut file_writes: std::collections::HashMap<PathBuf, (crate::StreamData, bool, String)> =
-        std::collections::HashMap::new();
-
-    let route = |data: &crate::StreamData,
-                 target: &FdTarget,
-                 fw: &mut std::collections::HashMap<PathBuf, (crate::StreamData, bool, String)>,
-                 out: &mut crate::StreamData,
-                 err: &mut crate::StreamData| match target {
-        FdTarget::Stdout => {
-            if !data.is_empty() {
-                out.append(data);
-            }
-        }
-        FdTarget::Stderr => {
-            if !data.is_empty() {
-                err.append(data);
-            }
-        }
-        // A closed descriptor accepts nothing.
-        FdTarget::DevNull | FdTarget::Closed => {}
-        FdTarget::Coproc(w) => w.write(data.as_bytes()),
-        FdTarget::WriteFile(p, d) => {
-            let entry = fw
-                .entry(p.clone())
-                .or_insert_with(|| (crate::StreamData::new(), false, d.clone()));
-            if !data.is_empty() {
-                entry.0.append(data);
-            }
-        }
-        FdTarget::AppendFile(p, d) => {
-            let entry = fw
-                .entry(p.clone())
-                .or_insert_with(|| (crate::StreamData::new(), true, d.clone()));
-            if !data.is_empty() {
-                entry.0.append(data);
-            }
-        }
-    };
-
-    route(
-        orig_stdout,
-        fd1,
-        &mut file_writes,
-        &mut new_stdout,
-        &mut new_stderr,
-    );
-    route(
-        orig_stderr,
-        fd2,
-        &mut file_writes,
-        &mut new_stdout,
-        &mut new_stderr,
-    );
-
-    // `N>file` creates (or truncates) the file even when nothing writes to
-    // fd N.
-    for (_, target) in extra_fd_targets {
-        route(
-            &crate::StreamData::new(),
-            target,
-            &mut file_writes,
-            &mut new_stdout,
-            &mut new_stderr,
-        );
-    }
-
-    // Route pending fd3+ output
-    for (fd_num, data) in pending {
-        let target = extra_fd_targets
-            .iter()
-            .find(|(n, _)| n == fd_num)
-            .map(|(_, t)| t);
-        if let Some(target) = target {
-            route(
-                data,
-                target,
-                &mut file_writes,
-                &mut new_stdout,
-                &mut new_stderr,
-            );
-        }
-    }
-
-    (new_stdout, new_stderr, file_writes)
+    /// A copy of fd 1 or 2 as they were in a scope (`exec 3>&1`).
+    Scope(Arc<output::OutputScope>, output::Stream),
 }
 
 impl Interpreter {
@@ -8375,25 +8171,24 @@ impl Interpreter {
                 } else {
                     self.output_callback.take()
                 };
-                let result = match self.enter_pipeline_stage(command, stdin_data.take(), subshell) {
-                    Ok((scope, stdin)) => {
-                        let guard = PipelineStageGuard::new(self, scope);
-                        let result = match command {
-                            Command::Simple(simple) => {
-                                guard
-                                    .interpreter
-                                    .execute_simple_command(simple, stdin)
-                                    .await
-                            }
-                            _ => {
-                                guard.interpreter.err_trap_skip_stage = count > 1;
-                                guard.interpreter.execute_command(command).await
-                            }
-                        };
-                        guard.complete(command, result).await
-                    }
-                    Err(e) => Err(e),
-                };
+                let result =
+                    match self.enter_pipeline_stage(command, stdin_data.take(), subshell, !is_last)
+                    {
+                        Ok((scope, stdin)) => {
+                            let guard = PipelineStageGuard::new(self, scope);
+                            let result = match command {
+                                Command::Simple(simple) => {
+                                    guard.interpreter.execute_stage_command(simple, stdin).await
+                                }
+                                _ => {
+                                    guard.interpreter.err_trap_skip_stage = count > 1;
+                                    guard.interpreter.execute_command(command).await
+                                }
+                            };
+                            guard.complete(command, result).await
+                        }
+                        Err(e) => Err(e),
+                    };
                 if let Some(cb) = saved_callback {
                     self.output_callback = Some(cb);
                 }
@@ -8609,8 +8404,6 @@ impl Interpreter {
         self.output_callback.is_none()
             || self.pipe_out.is_some()
             || self.execution_output().is_none()
-            || !self.exec_fd_table.is_empty()
-            || self.pending_fd_capture_depth > 0
     }
 
     fn is_streaming_host_command(&self, name: &str) -> bool {
@@ -8667,6 +8460,7 @@ impl Interpreter {
                 sink.write(out.as_bytes());
             }));
             child.pipe_out = Some(Arc::clone(&pipe));
+            child.begin_capture();
             child.forget_condition(command);
             // The pipeline as a whole fires ERR, not its stages.
             child.err_trap_skip_stage = true;
@@ -8702,11 +8496,13 @@ impl Interpreter {
                 {
                     result = Err(e);
                 }
+                child.close_shell_fds();
                 jobs.finish_all().await;
                 let (mut out, mut err) =
                     jobs.lock().take_finished_output(&child.execution_budget)?;
                 let mut r = result?;
                 child.append_output(&mut r.stdout, &mut r.stderr, &mut out, &mut err, false)?;
+                child.end_capture(&mut r).await?;
                 // Output not yet sent at a command boundary goes now.
                 let sent = child.output_stream_stdout_bytes;
                 if r.stdout.len() > sent {
@@ -8741,15 +8537,12 @@ impl Interpreter {
         let mut last_done: Option<Result<ExecResult>> = None;
         {
             let mut last_fut = Box::pin(async {
-                let (mut scope, stdin) = self.enter_pipeline_stage(last, None, !lastpipe)?;
+                let (mut scope, stdin) = self.enter_pipeline_stage(last, None, !lastpipe, false)?;
                 scope.prev_stdin = StdinScope::Own(std::mem::replace(&mut self.stdin, stage_stdin));
                 let guard = PipelineStageGuard::new(self, scope);
                 let result = match last {
                     Command::Simple(simple) => {
-                        guard
-                            .interpreter
-                            .execute_simple_command(simple, stdin)
-                            .await
+                        guard.interpreter.execute_stage_command(simple, stdin).await
                     }
                     _ => {
                         guard.interpreter.err_trap_skip_stage = true;
@@ -8943,6 +8736,7 @@ impl Interpreter {
         command: &Command,
         stdin: Option<crate::StreamData>,
         subshell: bool,
+        piped: bool,
     ) -> Result<(PipelineStageScope, Option<crate::StreamData>)> {
         if matches!(command, Command::Simple(_)) {
             self.execution_budget.consume_work(1)?;
@@ -8967,9 +8761,13 @@ impl Interpreter {
             self.job_stdin = stdin::JobStdin::of_stage(command);
             self.ending = self.ending.forked();
             self.forget_condition(command);
+            if piped {
+                self.begin_capture();
+            }
         }
         let mut scope = PipelineStageScope {
             saved,
+            piped,
             prev_stdin: StdinScope::Shared,
         };
         // The previous stage's output is the whole stdin of everything in the
@@ -8986,7 +8784,9 @@ impl Interpreter {
         scope: PipelineStageScope,
         result: Result<ExecResult>,
     ) -> Result<ExecResult> {
-        let PipelineStageScope { saved, prev_stdin } = scope;
+        let PipelineStageScope {
+            saved, prev_stdin, ..
+        } = scope;
         let Some((snap, call_stack)) = saved else {
             self.leave_stdin(prev_stdin);
             return result;
@@ -9069,10 +8869,13 @@ impl Interpreter {
             job_pid = child.bashpid;
             child.stdin = self.stdin_for_job();
             child.forget_condition(cmd);
+            let writer =
+                self.connect_job_output(&mut child, Self::redirects_stdout(command_redirects(cmd)));
             let cmd = cmd.clone();
             let job_diag = self.diag_prefix();
             let mut fut: jobs::JobFuture = Box::pin(async move {
                 let _slot = slot;
+                let _writer = writer;
                 child.enter_background_nofork(&cmd);
                 let jobs = Arc::clone(&child.jobs);
                 let mut result = jobs::with_jobs(&jobs, child.execute_command(&cmd)).await;
@@ -9083,16 +8886,7 @@ impl Interpreter {
                 {
                     result = Err(e);
                 }
-                jobs.finish_all().await;
-                let result = result.and_then(|mut r| {
-                    let (mut out, mut err) =
-                        jobs.lock().take_finished_output(&child.execution_budget)?;
-                    child.append_output(&mut r.stdout, &mut r.stderr, &mut out, &mut err, false)?;
-                    r.stdout.admit_storage(&child.execution_budget)?;
-                    r.stderr.admit_storage(&child.execution_budget)?;
-                    Ok(r)
-                });
-                match result {
+                let mut r = match result {
                     Ok(mut r) => {
                         if let ControlFlow::Exit(code) = r.control_flow {
                             r.exit_code = code;
@@ -9101,7 +8895,14 @@ impl Interpreter {
                         r
                     }
                     Err(e) => ExecResult::err(format!("{job_diag}{e}\n"), 1),
-                }
+                };
+                let status = r.exit_code;
+                // It writes to the descriptors it was started with. When
+                // that fails there is nobody left to tell.
+                let _ = child.finish_job_output(&mut r).await;
+                child.close_shell_fds();
+                jobs.finish_all().await;
+                ExecResult::with_code(String::new(), status)
             });
             match std::future::poll_fn(|cx| std::task::Poll::Ready(fut.as_mut().poll(cx))).await {
                 std::task::Poll::Ready(result) => Some(result),
@@ -9127,6 +8928,7 @@ impl Interpreter {
         };
 
         if let Some(mut result) = finished {
+            self.take_late_output(&mut result)?;
             self.maybe_emit_output(&result.stdout, &result.stderr, emit_before)
                 .await?;
             // Emit output immediately (background output goes to terminal in real bash)
@@ -9156,8 +8958,7 @@ impl Interpreter {
 
     /// Execute a command list (cmd1 && cmd2 || cmd3)
     #[allow(unused_assignments)] // control_flow may be set but overwritten
-    /// `route`: this list is a top-level command; route each element's output
-    /// through the `exec` fd table as it finishes (see `route_top_list`).
+    /// `route`: this list is a top-level command (see `top_level_list`).
     async fn execute_list(&mut self, list: &CommandList, route: bool) -> Result<ExecResult> {
         list_body!(plain, self, list, route)
     }
@@ -9381,6 +9182,7 @@ impl Interpreter {
             pid,
             input: buf,
             commands,
+            ..
         } in deferred
         {
             let bytes = std::mem::take(&mut *buf.lock().unwrap_or_else(|e| e.into_inner()));
@@ -9522,7 +9324,17 @@ impl Interpreter {
     /// command's own redirections apply.
     fn queue_xtrace_line(&mut self, prefix: &str, body: &str) {
         let line = format!("{prefix}{body}\n");
-        self.queue_subst_stderr(&line.into());
+        self.queue_shell_stderr(&line.into());
+    }
+
+    /// Queue a message of this shell itself. `queue_subst_stderr` is for text
+    /// that has been through fd 2 already.
+    fn queue_shell_stderr(&mut self, message: &crate::StreamData) {
+        if self.exec_fd_table.contains_key(&2) {
+            self.own_stderr.append(message);
+        } else {
+            self.queue_subst_stderr(message);
+        }
     }
 
     /// Trace a simple command's expanded words (`+ echo 'a b'`). Boxed for
@@ -9897,6 +9709,9 @@ impl Interpreter {
 
             let result = if assign_stderr.is_empty() {
                 result
+            } else if self.output_routed && self.exec_fd_table.contains_key(&2) {
+                self.queue_shell_stderr(&assign_stderr.into());
+                result
             } else {
                 result.map(|mut r| {
                     let mut stderr: crate::StreamData = assign_stderr.into();
@@ -9908,8 +9723,19 @@ impl Interpreter {
 
             let mut result = result;
 
+            // The lists of `>( )` route what they write; the command's own
+            // output goes before that.
+            let settle = self.deferred_proc_subs.len() > deferred_proc_sub_start.deferred
+                && self.routes_own_output();
+            if settle {
+                let name = Self::simple_command_name(command);
+                Box::pin(self.settle_own_output(&mut result, name)).await;
+            }
             self.run_deferred_proc_subs_from(deferred_proc_sub_start, &mut result)
                 .await?;
+            if settle {
+                self.output_routed = true;
+            }
 
             result
         })
@@ -10098,18 +9924,21 @@ impl Interpreter {
                     .execute_dispatched_command(name, args, &command, stdin)
                     .await;
             }
-            // Fds this command's redirects open stay valid inside it
-            // (`f 3>&1` where `f` writes `>&3`).
-            let scope_len = self.fd_redirect_scope.len();
-            redirection::push_redirect_scope_fds(&mut self.fd_redirect_scope, &command.redirects);
             // Stderr of this command's own `$(...)` words: claimed here so a
             // function body cannot route it through the call's redirects.
             let held = self.hold_subst_stderr();
             let mut result = self
                 .execute_dispatched_command_inner(name, args, command, stdin)
                 .await;
-            self.fd_redirect_scope.truncate(scope_len);
-            self.settle_held_subst_stderr(held, &mut result);
+            if !self.output_routed && self.routes_own_output() && result.is_ok() {
+                // The command's own output has yet to go through fd 2; this
+                // has been.
+                let held = self.take_held_subst_stderr(held);
+                self.scope
+                    .push(output::Stream::Err, &held, &self.execution_budget)?;
+            } else {
+                self.settle_held_subst_stderr(held, &mut result);
+            }
             result
         })
     }
@@ -10138,6 +9967,11 @@ impl Interpreter {
             } else {
                 None
             };
+            if self.has_late_output()
+                && let Some(out) = self.builtin_stdout_pipe.clone()
+            {
+                self.stream_late_output(&out).await?;
+            }
             let explicit_input = command.redirects.iter().any(|r| {
                 r.fd.unwrap_or(0) == 0
                     && matches!(
@@ -10416,9 +10250,6 @@ impl Interpreter {
         args: &[String],
         redirects: &[Redirect],
     ) -> Result<ExecResult> {
-        // Whatever the enclosing sequence has written so far belongs to the
-        // caller; only what follows this `exec` goes to its target.
-        self.exec_install_mark = self.sequence_accum;
         // Options: `-c` (empty env) and `-l` (login) change nothing here;
         // `-a NAME` names argv[0]; `--` ends them.
         let mut args = args;
@@ -10470,18 +10301,24 @@ impl Interpreter {
                 ..result
             });
         }
+        if !redirects.is_empty() {
+            self.write_queued_stderr().await?;
+        }
         for redirect in redirects {
             if let Some(err) = self.apply_persistent_redirect(redirect).await? {
                 return Ok(err);
             }
         }
-        // fd 1/2 pointed back at the original streams (`exec 1>&3`) is no
-        // redirect at all.
-        if matches!(self.exec_fd_table.get(&1), Some(FdTarget::Stdout)) {
-            self.exec_fd_table.remove(&1);
-        }
-        if matches!(self.exec_fd_table.get(&2), Some(FdTarget::Stderr)) {
-            self.exec_fd_table.remove(&2);
+        // fd 1/2 pointed back at what they were (`exec 1>&3`) is no redirect
+        // at all.
+        for (fd, stream) in [(1, output::Stream::Out), (2, output::Stream::Err)] {
+            if self
+                .exec_fd_table
+                .get(&fd)
+                .is_some_and(|target| self.returned_stream(target) == Some(stream))
+            {
+                self.exec_fd_table.remove(&fd);
+            }
         }
         // Every redirect was applied to the shell above (and validated
         // there): re-applying them to `exec`'s empty output would check
@@ -10489,125 +10326,16 @@ impl Interpreter {
         Ok(ExecResult::default())
     }
 
-    /// Target for `exec N>&M` / `exec N>/dev/fd/M`.
-    /// Send a top-level command's output where `exec` pointed fd 1 and 2
-    /// (`exec >log 2>&1`). Output a sub-call already streamed to the caller
-    /// (before the `exec` ran) stays; the rest goes to the target.
-    // WTF: routing happens per top-level command (per element of a
-    // top-level `;`/`&&` list), not per write: output written earlier in the
-    // same compound command (`{ echo a; exec >log; }`) before `exec >log`
-    // ran, and not streamed, also goes to the log.
-    async fn route_exec_output(
-        &mut self,
-        result: &mut ExecResult,
-        emitted_before: (usize, usize),
-        keep_floor: (usize, usize),
-        command_name: Option<&str>,
-    ) -> Result<()> {
-        if !self.exec_fd_table.contains_key(&1) && !self.exec_fd_table.contains_key(&2) {
-            return Ok(());
-        }
-        // Bytes to leave with the caller: what a streaming caller already saw,
-        // or what was written before the `exec` installed its target.
-        let streamed_out = (self.output_stream_stdout_bytes - emitted_before.0).max(keep_floor.0);
-        let streamed_err = (self.output_stream_stderr_bytes - emitted_before.1).max(keep_floor.1);
-        let take = |data: &mut crate::StreamData, keep: usize| {
-            let keep = keep.min(data.len());
-            let rest = crate::StreamData::from(&data.as_bytes()[keep..]);
-            *data = data.prefix(keep);
-            rest
-        };
-        let mut moved = Vec::new();
-        if let Some(target) = self.exec_fd_table.get(&1).cloned() {
-            moved.push((take(&mut result.stdout, streamed_out), target));
-        }
-        if let Some(target) = self.exec_fd_table.get(&2).cloned() {
-            moved.push((take(&mut result.stderr, streamed_err), target));
-        }
-        let mut write_failed = false;
-        for (data, target) in moved {
-            if data.is_empty() {
-                continue;
-            }
-            match target {
-                FdTarget::Stdout => result.stdout.append(&data),
-                FdTarget::Stderr => result.stderr.append(&data),
-                FdTarget::DevNull => {}
-                FdTarget::Closed => write_failed = true,
-                FdTarget::WriteFile(path, _) | FdTarget::AppendFile(path, _) => {
-                    self.fs.append_file(&path, data.as_bytes()).await?;
-                }
-                FdTarget::Coproc(ref w) => {
-                    w.write(data.as_bytes());
-                    coproc::coproc_backpressure(w).await;
-                }
-            }
-        }
-        if write_failed {
-            // bash: the write fails and the command reports it, naming itself.
-            let who = command_name.unwrap_or(&self.last_command_name);
-            let who = if who.is_empty() {
-                String::new()
-            } else {
-                format!("{who}: ")
-            };
-            let msg = self.diag(format!("{who}write error: Bad file descriptor\n"));
-            if !matches!(self.exec_fd_table.get(&2), Some(FdTarget::Closed)) {
-                result
-                    .stderr
-                    .append(&crate::StreamData::from(msg.as_bytes()));
-            }
-            result.exit_code = 1;
-            self.last_exit_code = 1;
-        }
-        Ok(())
-    }
-
-    /// Hand output written to a saved original stdout/stderr (`>&3` after
-    /// `exec 3>&1 >log`) to the caller, unrouted.
-    async fn flush_exec_passthrough(&mut self, result: &mut ExecResult) -> Result<()> {
-        let (out, err) = std::mem::take(&mut self.exec_passthrough);
-        if out.is_empty() && err.is_empty() {
-            return Ok(());
-        }
-        // Saved original descriptors bypass persistent redirects, but must
-        // still use the request's awaited, capped byte-output pumps.
-        if self.output_callback.is_some()
-            && let Some(output) = self.execution_output().filter(|_| self.pipe_out.is_none())
-        {
-            self.execution_budget
-                .run(output.stdout.write_bounded(out.as_bytes()))
-                .await??;
-            self.execution_budget
-                .run(output.stderr.write_bounded(err.as_bytes()))
-                .await??;
-        }
-        if let Some(cb) = self.output_callback.as_mut() {
-            cb(&out, &err);
-            self.output_emit_count += 1;
-            self.output_stream_stdout_bytes += out.len();
-            self.output_stream_stderr_bytes += err.len();
-        }
-        result.stdout.append(&out);
-        result.stderr.append(&err);
-        Ok(())
-    }
-
+    /// What `exec N>&M` copies: where fd M points now.
     fn exec_fd_alias_target(&self, target_fd: i32) -> FdTarget {
-        // `exec 3>&1` copies where fd 1 points now (a file after `exec >log`).
-        if let Some(target) = self.exec_fd_table.get(&target_fd)
-            && matches!(target_fd, 1 | 2)
-        {
-            target.clone()
-        } else if target_fd == 1 {
-            FdTarget::Stdout
-        } else if target_fd == 2 {
-            FdTarget::Stderr
-        } else {
-            self.exec_fd_table
+        match target_fd {
+            1 => self.stream_target(output::Stream::Out),
+            2 => self.stream_target(output::Stream::Err),
+            _ => self
+                .exec_fd_table
                 .get(&target_fd)
                 .cloned()
-                .unwrap_or(FdTarget::Stdout)
+                .unwrap_or(FdTarget::DevNull),
         }
     }
 
@@ -11114,19 +10842,26 @@ impl Interpreter {
             self.apply_builtin_side_effects(&mut result).await?;
 
             let result = if let Some(io) = utility_io {
+                self.output_routed = true;
                 io.complete(name, result).await?
             } else if streaming_command {
+                self.output_routed = true;
                 result
             } else {
                 // `exit 3 > out`: the EXIT handler writes to `out` too.
                 if name == "exit" && !redirects.is_empty() {
-                    let mut ended = Ok(result);
-                    let region = self.enter_output_region(redirects);
-                    self.run_exit_trap_in_place(&mut ended, false).await;
-                    self.leave_output_region(region);
-                    result = ended?;
+                    match self.enter_mixed_region(redirects).await? {
+                        Ok(region) => {
+                            let mut ended = Ok(result);
+                            self.run_exit_trap_in_place(&mut ended, false).await;
+                            let output = self.leave_output_region(region, &mut ended);
+                            self.write_region_output(ended?, output).await?
+                        }
+                        Err(failed) => failed,
+                    }
+                } else {
+                    self.apply_redirections(result, redirects).await?
                 }
-                self.apply_redirections(result, redirects).await?
             };
             let result = self.apply_after_tool(name, result);
             drop(diagnostic_storage);
@@ -11297,11 +11032,20 @@ impl Interpreter {
             "bash" | "sh" => Some(self.execute_shell(name, args, stdin, redirects).await),
             "source" | "." => {
                 let stdin_scope = self.enter_given_stdin(stdin);
-                let result = Box::pin(self.execute_source(name, args, redirects)).await;
+                let result = self
+                    .in_output_region(redirects, move |shell, _| {
+                        Box::pin(shell.execute_source(name, args, redirects))
+                    })
+                    .await;
                 self.leave_stdin(stdin_scope);
                 Some(result)
             }
-            "eval" => Some(Box::pin(self.execute_eval(args, stdin, redirects)).await),
+            "eval" => Some(
+                self.in_output_region(redirects, move |shell, _| {
+                    Box::pin(shell.execute_eval(args, stdin, redirects))
+                })
+                .await,
+            ),
             "command" => Some(Box::pin(self.execute_command_builtin(args, stdin, redirects)).await),
             "builtin" => Some(self.execute_builtin_builtin(args, stdin, redirects).await),
             "declare" | "typeset" => Some(
@@ -11376,8 +11120,14 @@ impl Interpreter {
             && !self.posix_special_builtin(name)
         {
             return Box::pin(async move {
-                self.execute_function_call(name, &func_def, args, stdin, &command.redirects)
-                    .await
+                self.in_output_region(&command.redirects, move |shell, _| {
+                    Box::pin(async move {
+                        shell
+                            .execute_function_call(name, &func_def, args, stdin, &command.redirects)
+                            .await
+                    })
+                })
+                .await
             });
         }
         self.dispatch_non_function(name, command, args, stdin)
@@ -11769,15 +11519,8 @@ impl Interpreter {
         // goes through the same code: a second copy of the state to reset
         // once missed the caller's `if` (`set -e` did nothing in the script),
         // its aliases and its jobs.
-        let result = Box::pin(self.execute_shell_unredirected(
-            &shell_name,
-            &argv,
-            Some(content),
-            stdin,
-            redirects,
-        ))
-        .await?;
-        self.apply_redirections(result, redirects).await
+        self.run_child_shell(&shell_name, &argv, Some(content), stdin, redirects)
+            .await
     }
 
     /// Execute `source` / `.` - read and execute commands from a file in current shell.
@@ -11803,9 +11546,7 @@ impl Interpreter {
                     "{name}: -{c}: invalid option\n\
                      {name}: usage: {name} filename [arguments]\n"
                 ));
-                return self
-                    .redirect_result(ExecResult::err(msg, 2), redirects)
-                    .await;
+                return Ok(ExecResult::err(msg, 2));
             }
             _ => args,
         };
@@ -11816,9 +11557,7 @@ impl Interpreter {
                     "{name}: filename argument required\n\
                      {name}: usage: {name} filename [arguments]\n"
                 ));
-                return self
-                    .redirect_result(ExecResult::err(msg, 2), redirects)
-                    .await;
+                return Ok(ExecResult::err(msg, 2));
             }
         };
 
@@ -11834,7 +11573,7 @@ impl Interpreter {
                 Err(e) => {
                     let reason = crate::error::io_error_reason(&e);
                     let result = ExecResult::err(self.diag(format!("{filename}: {reason}\n")), 1);
-                    return self.redirect_result(result, redirects).await;
+                    return Ok(result);
                 }
             }
         } else {
@@ -11886,7 +11625,7 @@ impl Interpreter {
                         self.diag(format!("{filename}: No such file or directory\n")),
                         1,
                     );
-                    return self.redirect_result(result, redirects).await;
+                    return Ok(result);
                 }
             }
         };
@@ -11901,7 +11640,7 @@ impl Interpreter {
                     Ok(script) => script,
                     Err(report) => {
                         let result = ExecResult::err(report, 2);
-                        return self.redirect_result(result, redirects).await;
+                        return Ok(result);
                     }
                 }
             }
@@ -11964,7 +11703,6 @@ impl Interpreter {
         let emit_before = self.output_emit_count;
         self.xtrace_depth += 1;
         let tempenv_pushed = self.push_pending_tempenv(false);
-        let region = self.enter_output_region(redirects);
         // THREAT[TM-DOS-020]: Box the sourced-body execution so a source /
         // trap recursion cycle cannot grow the parent future with each
         // nesting level; the shared depth charge above then trips first.
@@ -11974,7 +11712,6 @@ impl Interpreter {
             self.run_exit_trap_in_place(&mut exec_result, false).await;
         }
         self.ending.errexit_unwinds = unwinds;
-        self.leave_output_region(region);
         if tempenv_pushed {
             self.tempenv_frames.pop();
         }
@@ -12019,8 +11756,7 @@ impl Interpreter {
             }
         }
 
-        // Apply redirections
-        result = self.apply_redirections(result, redirects).await?;
+        self.output_routed = true;
         Ok(result)
     }
 
@@ -12045,7 +11781,7 @@ impl Interpreter {
                     ),
                     2,
                 );
-                return self.redirect_result(result, redirects).await;
+                return Ok(result);
             }
             _ => args,
         };
@@ -12066,7 +11802,7 @@ impl Interpreter {
                     Ok(script) => script,
                     Err(report) => {
                         let result = ExecResult::err(report, 2);
-                        return self.redirect_result(result, redirects).await;
+                        return Ok(result);
                     }
                 }
             }
@@ -12109,7 +11845,6 @@ impl Interpreter {
         );
         let tempenv_pushed = self.push_pending_tempenv(false);
         self.xtrace_depth += 1;
-        let region = self.enter_output_region(redirects);
         // Boxed so each eval level keeps a small frame on the polling stack.
         let unwinds = self.enter_redirected_call(redirects);
         let mut result = Box::pin(self.execute_script_body(&script, false, true)).await;
@@ -12122,14 +11857,13 @@ impl Interpreter {
         if tempenv_pushed {
             self.tempenv_frames.pop();
         }
-        self.leave_output_region(region);
         self.xtrace_depth -= 1;
         self.line_base = saved_line_base;
         self.leave_stdin(stdin_scope);
         let mut result = result?;
         Self::end_abort_at_boundary(&mut result);
 
-        result = self.apply_redirections(result, redirects).await?;
+        self.output_routed = true;
         Ok(result)
     }
 
@@ -12304,19 +12038,6 @@ impl Interpreter {
         // the caller too) or reads its own input (`f < file`, `cmd | f`).
         let stdin_scope = self.enter_stdin(stdin);
 
-        // `f 3>file`: writes to fd 3 inside the body route to the file.
-        let capture_pending_fd = redirection::has_high_fd_file_redirect(redirects);
-        if capture_pending_fd {
-            if self.pending_fd_capture_depth == 0 {
-                self.clear_pending_fd_redirect_state();
-            }
-            self.pending_fd_capture_depth += 1;
-        }
-
-        // Output the call's redirects will route must not stream from the
-        // body first (`f > out` printed `out` too), as for compounds.
-        let region = self.enter_output_region(redirects);
-
         // Execute function body. Always restore call state even on error.
         // The body starts outside any loop (bash resets `loop_level`).
         let saved_loop_depth = std::mem::replace(&mut self.loop_depth, 0);
@@ -12360,14 +12081,6 @@ impl Interpreter {
         self.leave_function_traps(saved_traps);
         self.line_base = saved_line_base;
         self.loop_depth = saved_loop_depth;
-        self.leave_output_region(region);
-        if capture_pending_fd {
-            self.pending_fd_capture_depth = self.pending_fd_capture_depth.saturating_sub(1);
-            if result.is_err() {
-                self.clear_pending_fd_redirect_state();
-            }
-        }
-
         self.leave_stdin(stdin_scope);
 
         // Interpreter metadata entries are never charged, but a script may
@@ -12407,7 +12120,8 @@ impl Interpreter {
         // from inside the function must not prevent the caller's set -e from
         // firing on the function's non-zero exit code.
         result.errexit_suppressed = false;
-        self.apply_redirections(result, redirects).await
+        self.output_routed = true;
+        Ok(result)
     }
 
     /// Execute the `let` builtin — evaluate arithmetic expressions.
@@ -13210,17 +12924,19 @@ impl Interpreter {
         Box::pin(async move {
             // Output a redirect routes must not stream first
             // (`env sh -c ... >&2`, `make 2>&1`, `find -exec ... > out`).
-            let region = self.enter_output_region(redirects);
-            let result = self.execute_builtin_plan_inner(plan, redirects).await;
-            self.leave_output_region(region);
-            result
+            let region = match self.enter_mixed_region(redirects).await? {
+                Ok(region) => region,
+                Err(failed) => return Ok(failed),
+            };
+            let mut result = self.execute_builtin_plan_inner(plan).await;
+            let output = self.leave_output_region(region, &mut result);
+            self.write_region_output(result?, output).await
         })
     }
 
     async fn execute_builtin_plan_inner(
         &mut self,
         plan: builtins::ExecutionPlan,
-        redirects: &[Redirect],
     ) -> Result<ExecResult> {
         let result = match plan {
             builtins::ExecutionPlan::Timeout {
@@ -13292,15 +13008,11 @@ impl Interpreter {
                             let stdin_scope = self.enter_given_stdin(command.stdin);
                             let saved_cwd = cwd.map(|dir| std::mem::replace(&mut self.cwd, dir));
                             // Captured output goes to the driver only.
-                            let saved_callback = if capture {
-                                self.output_callback.take()
-                            } else {
-                                None
-                            };
+                            let captured = capture.then(|| self.enter_capture());
                             let emit_before = self.output_emit_count;
-                            let result = self.execute_command(&inner_cmd).await;
-                            if saved_callback.is_some() {
-                                self.output_callback = saved_callback;
+                            let mut result = self.execute_command(&inner_cmd).await;
+                            if let Some(captured) = captured {
+                                self.leave_capture(captured, &mut result).await;
                             } else if let Ok(r) = &result {
                                 // A command that did not stream its own
                                 // output (`xargs -t echo`) streams it now,
@@ -13396,7 +13108,7 @@ impl Interpreter {
             }
         };
 
-        self.apply_redirections(result, redirects).await
+        Ok(result)
     }
 
     /// `env [-i] [-u NAME] [-C DIR] [NAME=VALUE]... CMD`: run CMD like a
@@ -13720,6 +13432,7 @@ impl Interpreter {
             // Input substitutions still collect into /dev/fd. Live producer
             // bytes must stay in that capture instead of reaching outer sinks.
             let saved_callback = self.output_callback.take();
+            self.begin_capture();
             let mut failed = None;
             for cmd in commands {
                 match self.execute_command(cmd).await {
@@ -13758,6 +13471,15 @@ impl Interpreter {
                     }
                 }
             }
+            if failed.is_none() {
+                let mut late = ExecResult::default();
+                if let Err(e) = self.end_capture(&mut late).await {
+                    failed = Some(e);
+                } else if let Err(e) = stdout.try_absorb(&mut late.stdout, usize::MAX, &budget) {
+                    failed = Some(e.into());
+                }
+                self.queue_subst_stderr(&late.stderr);
+            }
             self.release_held_subst_stderr(held_stderr);
             self.merge_stderr = saved_merge;
             self.output_callback = saved_callback;
@@ -13783,6 +13505,7 @@ impl Interpreter {
                 .open(fd, crate::fs::ProcSubData::Output(Arc::clone(&buf)));
             self.deferred_proc_subs.push(DeferredProcSub {
                 pid,
+                fd,
                 input: buf,
                 commands: commands.to_vec(),
             });
@@ -13833,6 +13556,7 @@ impl Interpreter {
             job_stdin: self.job_stdin,
             memory_budget: self.memory_budget.clone(),
             exec_fd_table: self.exec_fd_table.clone(),
+            scope: Arc::clone(&self.scope),
             input_fds: self.input_fds.clone(),
             random_state: self.random_state.load(Ordering::Relaxed),
             getopts_char_idx: self.getopts_char_idx,
@@ -14034,6 +13758,7 @@ impl Interpreter {
         self.job_stdin = snap.job_stdin;
         self.memory_budget = snap.memory_budget;
         self.exec_fd_table = snap.exec_fd_table;
+        self.scope = snap.scope;
         self.input_fds = snap.input_fds;
         self.random_state
             .store(snap.random_state, Ordering::Relaxed);
@@ -14119,6 +13844,19 @@ impl Interpreter {
         Ok(result)
     }
 
+    /// A stage that is a simple command. Boxed: see `execute_pipeline`.
+    fn execute_stage_command<'a>(
+        &'a mut self,
+        command: &'a SimpleCommand,
+        stdin: Option<crate::StreamData>,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<ExecResult>> + Send + 'a>> {
+        Box::pin(async move {
+            let mut result = self.execute_simple_command(command, stdin).await;
+            self.settle_own_output(&mut result, None).await;
+            result
+        })
+    }
+
     /// Match `$(<file)`: a lone simple command with no name, arguments or
     /// assignments and a single stdin (`<`) redirect. Returns its redirects.
     fn cmd_subst_file_read(commands: &[Command]) -> Option<&[Redirect]> {
@@ -14180,13 +13918,8 @@ impl Interpreter {
                     .execute_compound_with_redirects(compound, &remaining)
                     .await;
             }
-            let scope_len = self.fd_redirect_scope.len();
-            redirection::push_redirect_scope_fds(&mut self.fd_redirect_scope, redirects);
-            let result = self
-                .execute_compound_with_redirects_inner(compound, redirects)
-                .await;
-            self.fd_redirect_scope.truncate(scope_len);
-            result
+            self.execute_compound_with_redirects_inner(compound, redirects)
+                .await
         })
     }
 
@@ -14320,7 +14053,7 @@ impl Interpreter {
                     }
                     Err(crate::error::Error::CommandFailure(msg)) => {
                         // `$(< missing)` reports like bash.
-                        self.queue_subst_stderr(&msg.into());
+                        self.queue_shell_stderr(&msg.into());
                         self.last_exit_code = 1;
                     }
                     Err(e) => return Err(e),
@@ -14341,6 +14074,7 @@ impl Interpreter {
             // Captured output must not reach the streaming callback: compound
             // commands (`case`, `{ }`, `if`) emit through it as they run.
             let saved_callback = self.output_callback.take();
+            self.begin_capture();
             let mut run: Result<()> = Ok(());
             // Entered and left around the loop alone, which never returns
             // early, so an error cannot leave the scope current.
@@ -14394,6 +14128,10 @@ impl Interpreter {
                 stdout.try_push_str(&trap_result.stdout.command_substitution_text())?;
                 self.queue_subst_stderr(&trap_result.stderr);
             }
+            let mut late = ExecResult::default();
+            self.end_capture(&mut late).await?;
+            stdout.try_push_owned(late.stdout.into_command_substitution_text())?;
+            self.queue_subst_stderr(&late.stderr);
             self.release_held_subst_stderr(held_stderr);
             self.restore_subshell_state(snapshot);
             self.merge_stderr = saved_merge;

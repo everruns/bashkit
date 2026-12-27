@@ -11,9 +11,14 @@
 //! - Spawning polls the job once right away. A job that never blocks (`echo
 //!   hi &`) finishes inside that poll, so its output lands in order, as it
 //!   did when jobs ran synchronously. Only jobs that block run concurrently.
-//! - Output of a job that finishes later is delivered at the next reap
-//!   point: `wait`, a top-level command boundary, or the end of `exec()`
-//!   (which waits for every job, like a pipe reader waiting for EOF).
+//! - A job writes its output itself, to what fd 1 and 2 of its shell were
+//!   when it started (`output.rs`). Output that goes back to the caller is
+//!   delivered at the next `wait`, top-level command boundary, or the end of
+//!   `exec()` (which waits for every job, like a pipe reader waiting for EOF).
+//!   A job's result carries text only when it ended in an error.
+//! - The command of `exec > >(cmd)` is an unlisted job (`substitutions`): not
+//!   in `jobs`, but `$!`, `wait PID` and `kill PID` know it, and the job cap
+//!   counts it.
 //! - `kill` drops the job's future (immediate, even mid-`sleep`); the job
 //!   reports 128 + signal (143 for TERM).
 //! - THREAT[TM-DOS-122]: live jobs are capped by
@@ -94,6 +99,11 @@ pub struct JobTable {
     /// it is asked, but they are not jobs: `jobs` and `wait -n` do not see
     /// them, and a plain `wait` drops them.
     ended: VecDeque<(u32, i32)>,
+    /// Process substitutions still running (`exec > >(cmd)`), by PID, with
+    /// the signal each was killed with. Not jobs either (see `ended`).
+    substitutions: BTreeMap<usize, (AbortHandle, Option<i32>)>,
+    /// What was started last, as `$!` names it.
+    last: usize,
 }
 
 /// THREAT[TM-DOS-122]: statuses kept for `wait PID` after the process
@@ -119,6 +129,8 @@ impl JobTable {
             running: FuturesUnordered::new(),
             driver: None,
             ended: VecDeque::new(),
+            substitutions: BTreeMap::new(),
+            last: 0,
         }
     }
 
@@ -161,6 +173,7 @@ impl JobTable {
             .unwrap_or(0)
             + 1;
         let id = pid as usize;
+        self.last = id;
         self.jobs.insert(
             id,
             Job {
@@ -215,6 +228,31 @@ impl JobTable {
         (id, pid)
     }
 
+    /// Run a process substitution beside the shell. Its status ends up in
+    /// `ended`.
+    pub(crate) fn spawn_substitution(&mut self, pid: u32, fut: JobFuture) {
+        let id = pid as usize;
+        let (handle, reg) = AbortHandle::new_pair();
+        self.substitutions.insert(id, (handle, None));
+        self.last = id;
+        let fut = Abortable::new(fut, reg);
+        self.running
+            .push(Box::pin(async move { (id, fut.await.ok()) }));
+        if let Some(w) = self.driver.take() {
+            w.wake();
+        }
+    }
+
+    /// Whether `pid` is a process substitution that has not ended.
+    pub(crate) fn substitution_runs(&self, pid: &str) -> bool {
+        pid.parse()
+            .is_ok_and(|id| self.substitutions.contains_key(&id))
+    }
+
+    pub(crate) fn last_substitution_runs(&self) -> bool {
+        self.substitutions.contains_key(&self.last)
+    }
+
     /// Number of jobs still running.
     pub fn running_count(&self) -> usize {
         self.jobs.values().filter(|j| j.result.is_none()).count()
@@ -260,10 +298,18 @@ impl JobTable {
             .iter()
             .find(|(_, j)| j.pid == pid)
             .map(|(id, _)| *id)
+            .or_else(|| self.substitution_runs(spec).then_some(pid as usize))
     }
 
     /// Kill a running job with `signal`. Returns false if it already ended.
     pub fn kill(&mut self, id: usize, signal: i32) -> bool {
+        if let Some((handle, killed)) = self.substitutions.get_mut(&id) {
+            if !matches!(signal, 0 | 17..=23 | 28) {
+                handle.abort();
+                *killed = Some(signal);
+            }
+            return true;
+        }
         let Some(job) = self.jobs.get_mut(&id) else {
             return false;
         };
@@ -359,12 +405,24 @@ impl JobTable {
                 handle.abort();
             }
         }
+        for (handle, _) in self.substitutions.values() {
+            handle.abort();
+        }
         self.jobs.clear();
+        self.substitutions.clear();
         self.ended.clear();
         self.running = FuturesUnordered::new();
     }
 
     fn finish(&mut self, id: usize, result: Option<ExecResult>) {
+        if let Some((_, killed)) = self.substitutions.remove(&id) {
+            let status = match (result, killed) {
+                (Some(r), None) => r.exit_code,
+                (_, signal) => 128 + signal.unwrap_or(15),
+            };
+            self.record_status(id as u32, status);
+            return;
+        }
         if let Some(job) = self.jobs.get_mut(&id) {
             job.abort = None;
             job.result = Some(match (result, job.killed) {
@@ -475,7 +533,8 @@ impl JobControl {
     /// Drive every running job to completion (end of `exec()`).
     pub async fn finish_all(self: &Arc<Self>) {
         let driver = self.driver();
-        let all_done = self.wait_until(|t| (t.running_count() == 0).then_some(()));
+        let all_done = self
+            .wait_until(|t| (t.running_count() == 0 && t.substitutions.is_empty()).then_some(()));
         tokio::pin!(all_done);
         tokio::pin!(driver);
         std::future::poll_fn(|cx| {

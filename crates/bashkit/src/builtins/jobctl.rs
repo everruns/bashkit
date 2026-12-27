@@ -169,7 +169,8 @@ impl Builtin for Kill {
                 let running = table
                     .list()
                     .iter()
-                    .any(|j| j.pid as usize == id && j.state == JobState::Running);
+                    .any(|j| j.pid as usize == id && j.state == JobState::Running)
+                    || table.substitution_runs(target);
                 if signal != 0 && running {
                     table.kill(id, signal);
                 }

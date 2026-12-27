@@ -66,7 +66,6 @@ macro_rules! sequence_body {
         for (_index, command) in $commands.iter().enumerate() {
             sequence_yield!($kind, $shell);
             let emit_before = $shell.output_emit_count;
-            $shell.sequence_accum = (stdout.len(), stderr.len());
             let mut result = list_command!($kind, $shell, command, _index $(, $prepared)?).await?;
             if $shell.merge_stderr {
                 $shell.merge_stderr_into_stdout(&mut result)?;
@@ -514,42 +513,23 @@ macro_rules! compound_redirect_body {
                 None => stdin.map(|stdin| $shell.enter_own_stdin(Some(stdin))),
             };
 
-            // Suspend output callback while output $redirects are active
-            // so that maybe_emit_output inside the $compound body does not
-            // leak output that will be redirected (e.g. `{ cmd; } 2>/dev/null`).
-            let region = $shell.enter_output_region($redirects);
-
-            let has_dup_output = $redirects.iter().any(|r| r.kind == RedirectKind::DupOutput);
-            let has_file_redirect = $redirects.iter().any(|r| {
-                matches!(
-                    r.kind,
-                    RedirectKind::Output
-                        | RedirectKind::Clobber
-                        | RedirectKind::Append
-                        | RedirectKind::OutputBoth
-                )
-            });
-            let capture_pending_fd = (has_dup_output && has_file_redirect)
-                || redirection::has_high_fd_file_redirect($redirects);
-            if capture_pending_fd {
-                if $shell.pending_fd_capture_depth == 0 {
-                    $shell.clear_pending_fd_redirect_state();
+            let region = match $shell.enter_output_region($redirects).await {
+                Ok(Ok(region)) => region,
+                failed => {
+                    if let Some(scope) = stdin_scope {
+                        $shell.leave_stdin(scope);
+                    }
+                    $shell.output_routed = false;
+                    return Ok(failed?.err().unwrap_or_default());
                 }
-                $shell.pending_fd_capture_depth += 1;
-            }
+            };
+
             let mut result = control_compound!($kind, $shell, $compound $(, $prepared)?).await;
             if !$redirects.is_empty() {
                 let fails = !matches!($compound, CompoundCommand::Subshell(_));
                 $shell.run_exit_trap_in_place(&mut result, fails).await;
             }
-            if capture_pending_fd {
-                $shell.pending_fd_capture_depth = $shell.pending_fd_capture_depth.saturating_sub(1);
-                if result.is_err() {
-                    $shell.clear_pending_fd_redirect_state();
-                }
-            }
-            // Restore callback before applying redirections
-            $shell.leave_output_region(region);
+            let output = $shell.leave_output_region(region, &mut result);
             if let Some(scope) = stdin_scope {
                 $shell.leave_stdin(scope);
             }
@@ -560,7 +540,9 @@ macro_rules! compound_redirect_body {
                 if let Some(line) = end_line {
                     $shell.current_line = line;
                 }
-                $shell.apply_redirections(result, $redirects).await
+                let result = $shell.write_region_output(result, output).await;
+                $shell.output_routed = false;
+                result
             }
         })
     }};
@@ -589,14 +571,8 @@ impl Interpreter {
         prepared: script_plan::PreparedControl<'a, 'a>,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<ExecResult>> + Send + 'a>> {
         Box::pin(async move {
-            // Prepared compounds have no own redirects, but retain the same
-            // lexical fd-scope boundary as the ordinary compound wrapper.
-            let scope_len = self.fd_redirect_scope.len();
             let shell = &mut *self;
-            let result =
-                compound_redirect_body!(prepared, shell, compound, redirects, prepared).await;
-            self.fd_redirect_scope.truncate(scope_len);
-            result
+            compound_redirect_body!(prepared, shell, compound, redirects, prepared).await
         })
     }
 

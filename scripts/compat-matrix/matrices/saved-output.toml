@@ -1,0 +1,39 @@
+description = "A saved copy of fd 1 or 2 (`exec 3>&1`, `3>&1` on a group) leads to where that fd pointed when it was copied (#3250)"
+emit_every = 3
+template = "{save}\necho \"[$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]\""
+
+[axes]
+save = [
+  "exec 3>&1; {place}",
+  "exec 3>&1 > log; {place}; exec >&3",
+  "exec 3>&2 2>&1; {place}",
+  "{ {place}; } 3>&1",
+  "{ {place}; } 3>&1 > log",
+  "h() { {place}; }; h 3>&1 > log",
+  "( {place} ) 3>&1 | sed s/^/o/",
+  "y=$( { {place}; } 3>&1 ); echo \"y[$y]\"",
+  "exec 5>&1; exec 3>&5 5>&-; {place}",
+]
+place = [
+  "{write}",
+  "{ {write}; } > g",
+  "( {write} ) > g",
+  "x=$({write}); echo \"x[$x]\"",
+  "x=$( { {write}; } > g ); echo \"x[$x]\"",
+  "{ {write}; } | sed s/^/p/",
+  "{ {write}; } & wait $!",
+  "x=$( { {write}; } & wait $! ); echo \"x[$x]\"",
+  "k() { {write}; }; k > g",
+  "eval '{write}' > g",
+  "for i in 1 2; do {write}; done > g",
+  "cat <({write})",
+]
+write = [
+  "echo a >&3",
+  "echo a >&3; echo b",
+  "echo a; echo b >&3; echo c",
+  "{ echo a; echo b >&3; } >&3",
+  "seq 3 >&3",
+  "echo a 2>&1 >&3 | cat",
+  "printf 'a\\n' | cat >&3",
+]

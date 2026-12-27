@@ -1,0 +1,35 @@
+description = "`exec > >(cmd)`: cmd reads the descriptor for as long as it is open (#3250)"
+template = "{place}\nsleep 0.05\necho \"end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]\""
+
+[axes]
+place = [
+  "exec 8>&1 {open}; {write}; exec >&8 {close}; wait $!",
+  "( exec {open}; {write} )",
+  "( exec {open}; {write} ) > g",
+  "x=$(exec {open}; {write}); echo \"x[$x]\"",
+  "{ exec {open}; {write}; } | cat",
+  "{ exec {open}; {write}; } & wait",
+  "bash -c 'exec {open}; {write}'",
+  "exec 8>&1; f() { exec {open}; {write}; }; f; exec >&8 {close}; wait",
+]
+open = [
+  "> >(sed s/^/p/) 4>&1",
+  "3>&1 > >(cat) 4>&1",
+  "4> >(sed s/^/p/)",
+  "4> >(while read -r l; do echo \"r$l\"; done)",
+  "4> >(cat > g)",
+  "4> >(cat; echo tail)",
+  "4> >(tee log)",
+  "4> >(sed s/^/a/ > >(sed s/^/b/))",
+  "4> >(cat) 5>&4",
+]
+write = [
+  "echo a >&4",
+  "echo a >&4; echo b >&4",
+  "(echo s >&4); { echo g; } >&4",
+  "echo j >&4 & wait $!",
+  "seq 100 >&4",
+  "echo a | cat >&4",
+  ":",
+]
+close = ["4>&- 5>&-"]

@@ -942,7 +942,9 @@ repo so the next class is found first. See `scripts/compat-matrix/README.md`.
   syntax: #3221), `partial-output` (an error in the middle of the input: earlier results stay
   and the status says so), `numbered-input`, `job-stdin` and `script-on-stdin`
   (who shares a read position: #3217, #3213), `job-ids` (`$!` and `wait`: #3216),
-  `errexit` (#3220), `exit-trap-redirect` and `shell-start` (#3213). An axis of *nesting* belongs in every
+  `errexit` (#3220), `exit-trap-redirect` and `shell-start` (#3213),
+  `exec-output`, `saved-output`, `late-jobs` and `exec-substitution` (where
+  output goes once fd 1 or 2 is changed or copied: #3250). An axis of *nesting* belongs in every
   matrix about shell state: #3199 and #3200 both hid one level below a context
   that was already covered.
 - **Compared:** status, stdout, and whether stderr is empty. stderr text is

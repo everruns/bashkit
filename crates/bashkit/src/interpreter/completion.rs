@@ -659,10 +659,13 @@ impl Interpreter {
         args: &[String],
         redirects: &[Redirect],
     ) -> Result<ExecResult> {
-        let region = self.enter_output_region(redirects);
+        let region = match self.enter_mixed_region(redirects).await? {
+            Ok(region) => region,
+            Err(failed) => return Ok(failed),
+        };
         let emit_before = self.output_emit_count;
         self.completion_state().streamed = (0, 0);
-        let result = self.compgen_builtin(args).await;
+        let mut result = self.compgen_builtin(args).await;
         // A completion function streamed its own output (and the warning
         // before it): stream the rest after it.
         if let Ok(r) = &result
@@ -674,9 +677,8 @@ impl Interpreter {
             let count = self.output_emit_count;
             self.maybe_emit_output(&out, &err, count).await?;
         }
-        self.leave_output_region(region);
-        let result = result?;
-        self.redirect_result(result, redirects).await
+        let output = self.leave_output_region(region, &mut result);
+        self.write_region_output(result?, output).await
     }
 
     async fn compgen_builtin(&mut self, args: &[String]) -> Result<ExecResult> {
@@ -746,9 +748,9 @@ impl Interpreter {
         if let Some(cmd) = &spec.command {
             let warn = self.diag("compgen: warning: -C option may not work as you expect\n");
             let text = format!("{cmd} compgen {} ''", shell_quote(&word));
-            let saved_cb = self.output_callback.take();
-            let r = Box::pin(self.run_completion_text(&text)).await;
-            self.output_callback = saved_cb;
+            let capture = self.enter_capture();
+            let mut r = Box::pin(self.run_completion_text(&text)).await;
+            self.leave_capture(capture, &mut r).await;
             let r = r?;
             stderr.push_str(&warn);
             stderr.push_str(&r.stderr.text_lossy());

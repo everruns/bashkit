@@ -718,8 +718,8 @@ impl Interpreter {
             let Program::List { list, children } = program.program else {
                 unreachable!()
             };
-            let route = std::mem::take(&mut self.route_top_list);
-            let result = self
+            let route = std::mem::take(&mut self.top_level_list);
+            return self
                 .execute_prepared_list(
                     list,
                     route,
@@ -729,10 +729,6 @@ impl Interpreter {
                     },
                 )
                 .await;
-            if route && let Ok(r) = &result {
-                self.top_list_routed = Some((r.stdout.len(), r.stderr.len()));
-            }
-            return result;
         };
         // Loop stack is bounded by the admitted compiler depth, and restored on
         // every error. No interpreter scope survives this borrowed plan.
@@ -779,7 +775,9 @@ impl Interpreter {
                         self.last_exit_code = status;
                     }
                     Instruction::Assign(simple) => {
-                        let result = self.execute_simple_command(simple, None).await?;
+                        let mut result = self.execute_simple_command(simple, None).await;
+                        self.settle_own_output(&mut result, None).await;
+                        let result = result?;
                         if !result.stdout.is_empty()
                             || !result.stderr.is_empty()
                             || result.control_flow != ControlFlow::None

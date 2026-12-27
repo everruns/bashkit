@@ -82,7 +82,7 @@ state on dropped futures. Async output emission stays boxed to respect the
 existing native debug-build stack budget. Live execution yields every 64
 commands for fairness; buffered synchronous APIs retain their single-poll model.
 
-Background output remains buffered until completion. Jobs finishing after the
+A background job hands over its output after each of its commands. Jobs finishing after the
 last top-level command drain into live stdout/stderr before execution writers
 close, including scripts with no explicit `wait`. Job cleanup runs even if that
 delivery fails; explicit live execution does not copy delivered job bytes into
@@ -146,7 +146,7 @@ Sources: [builtin context and traits](../../crates/bashkit/src/builtins/mod.rs),
 | --- | --- | --- |
 | Final pipeline stage | `execute_streaming_stages` marks only producer commands with `stream_stdout_command`. `execute_dispatched_command_inner` supplies streaming stdin only when a builtin stdout pipe is present. A final simple filter therefore generally reaches `fill_stdin_from_pipe` and waits for EOF; `absorb_stage` keeps its returned stdout. A final compound loop can already stream through the observer. | Route every stage through descriptor-backed readers/writers, including the last stage's output destination. Add a test that observes a final filter's first output while its producer is still running. |
 | Generic stdin collection | `fill_stdin_from_pipe` drains `StdinDemand::All` before dispatch. Internal streaming filters bypass it selectively; `Context::stdin_to_end` explicitly collects for buffered options. Unknown/custom commands have no public incremental reader. | Give handlers a reader at dispatch and let the implementation consume on demand. Whole-input utilities explicitly request bounded capture or spill; replacing name-based exceptions must not make `read` overconsume input. |
-| Process substitution | `expand_process_substitution` runs `<(...)` to completion into a `String`, then registers `ProcSubData::Input`. `>(...)` stores bytes in a shared `Vec` and queues `deferred_proc_subs` for later execution. Neither is a live pipe. | Use concurrently scheduled substitution tasks and shared descriptor endpoints in both directions. Preserve subshell isolation, fd ownership, EOF, cancellation and byte fidelity. Keep `$(...)` as a separate, explicitly budgeted capture boundary. |
+| Process substitution | `expand_process_substitution` runs `<(...)` to completion into a `String`, then registers `ProcSubData::Input`. `>(...)` stores bytes in a shared `Vec` and queues `deferred_proc_subs` for later execution. Neither is a live pipe. Only after `exec` (`exec > >(cmd)`) does `cmd` run as a job on a pipe. | Use concurrently scheduled substitution tasks and shared descriptor endpoints in both directions. Preserve subshell isolation, fd ownership, EOF, cancellation and byte fidelity. Keep `$(...)` as a separate, explicitly budgeted capture boundary. |
 | Accumulated result output | `set_output_callback` explicitly retains output in `ExecResult`; pipeline/list/loop accumulators and finished-job output can also retain data. Output caps limit retained output but do not turn the observer into flow control. | Separate delivery from capture at the execution API and audit every accumulator. Offer a sink-only mode with status/side effects and explicit capture metadata; retain bounded capture where the caller needs a final value. |
 
 All interpreter symbols above are in
