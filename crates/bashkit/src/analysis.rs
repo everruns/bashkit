@@ -518,7 +518,10 @@ impl Walker {
             CompoundCommand::Subshell(commands) | CompoundCommand::BraceGroup(commands) => {
                 self.walk_commands(commands, ctx)
             }
-            CompoundCommand::Arithmetic(expr) => self.check_arithmetic(expr),
+            // Without its `"`, as it runs: `(( $"(cmd)" ))`.
+            CompoundCommand::Arithmetic(expr) => {
+                self.check_arithmetic(&crate::parser::arith_exec_text(expr))
+            }
             CompoundCommand::Time(cmd) => {
                 if let Some(format) = &cmd.format {
                     self.walk_word_parts(format, ctx);
@@ -694,7 +697,7 @@ impl Walker {
         } else {
             CommandPlacement::Substitution
         };
-        for part in &word.parts {
+        for (idx, part) in word.parts.iter().enumerate() {
             match part {
                 WordPart::CommandSubstitution(commands) => {
                     self.out.has_command_substitution = true;
@@ -720,7 +723,8 @@ impl Walker {
                     ..
                 } => {
                     self.walk_element_key(name, ctx);
-                    self.walk_operand(operand, ctx);
+                    let quoted = Interpreter::part_is_quoted(word, idx);
+                    self.walk_operand(operator, operand, quoted, ctx);
                     if matches!(operator, ParameterOp::AssignDefault) {
                         self.check_variable_target(name);
                     }
@@ -733,18 +737,20 @@ impl Walker {
                         replacement,
                     } = operator
                     {
-                        self.walk_operand(pattern, ctx);
-                        self.walk_operand(replacement, ctx);
+                        // The anchor is not part of the pattern's text.
+                        let pattern = pattern.strip_prefix(['#', '%']).unwrap_or(pattern);
+                        self.walk_operand(operator, pattern, quoted, ctx);
+                        self.walk_operand(operator, replacement, quoted, ctx);
                     }
                 }
                 WordPart::IndirectExpansion { operand, .. } => {
-                    self.walk_operand(operand, ctx);
+                    self.walk_reparsed(operand, Parser::parse_word_string_with_limits, ctx);
                     // The indirection target is a runtime name; with a
                     // subscript it is evaluated arithmetically.
                     self.out.has_dynamic_commands = true;
                 }
                 WordPart::IndirectSuffix { suffix, .. } => {
-                    self.walk_operand(suffix, ctx);
+                    self.walk_reparsed(suffix, Parser::parse_word_string_with_limits, ctx);
                     self.out.has_dynamic_commands = true;
                 }
                 // Subscripts and offsets are arithmetic.
@@ -1352,9 +1358,19 @@ impl Walker {
         }
     }
 
-    /// Parse an operand the interpreter reparses (`${x:-…}`) and walk it.
-    fn walk_operand(&mut self, operand: &str, ctx: CommandPlacement) {
-        self.walk_reparsed(operand, Parser::parse_word_string_with_limits, ctx);
+    /// Walk an operand (`${x:-…}`) as the interpreter reads it, which is not
+    /// how it is written: `${s/b/'$'\'${PS4=$x}''}` assigns.
+    fn walk_operand(
+        &mut self,
+        operator: &ParameterOp,
+        operand: &str,
+        quoted: bool,
+        ctx: CommandPlacement,
+    ) {
+        let parse = |text: &str, max_depth, max_fuel| {
+            Interpreter::operand_as_expanded(operator, text, quoted, max_depth, max_fuel)
+        };
+        self.walk_reparsed(operand, parse, ctx);
     }
 
     /// The key in a part's name (`c[$(cmd)]` in `${c[$(cmd)]:-d}`).
@@ -1374,7 +1390,7 @@ impl Walker {
     fn walk_reparsed(
         &mut self,
         text: &str,
-        parse: fn(&str, usize, usize) -> Word,
+        parse: impl Fn(&str, usize, usize) -> Word,
         ctx: CommandPlacement,
     ) {
         if !text.contains(['$', '`', '<', '>']) {

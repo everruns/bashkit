@@ -1486,7 +1486,7 @@ impl Interpreter {
     /// Whether part `idx` of `word` is quoted. Per-part flags count only
     /// in a mixed word (some part quoted); otherwise the word's own
     /// quoting applies to every part.
-    pub(super) fn part_is_quoted(word: &Word, idx: usize) -> bool {
+    pub(crate) fn part_is_quoted(word: &Word, idx: usize) -> bool {
         if word.part_quoted.iter().any(|q| *q) {
             word.part_quoted.get(idx).copied().unwrap_or(false)
         } else {
@@ -2499,14 +2499,48 @@ impl Interpreter {
         }))
     }
 
-    /// A `${x-word}` operand as a word of its own: its double-quoted spans
-    /// (and all of it, inside an outer `"..."`) are quoted parts.
+    /// A `${x-word}` operand as a word of its own.
     fn operand_word(&self, operand: &str, outer_quoted: bool) -> Word {
-        let (parsed, quote_mark, force_quoted) = Self::parse_marked_operand(
+        Self::marked_word(
             &Self::default_operand(operand, !outer_quoted),
+            outer_quoted,
             self.limits.max_ast_depth,
             self.limits.max_parser_operations,
-        );
+        )
+    }
+
+    /// An operand as it expands, for `analyze`, which must see the commands
+    /// in it (TM-ESC-032). They are not those of the text as written: quotes
+    /// change before it is parsed. `quoted`: the `${...}` is inside `"..."`.
+    pub(crate) fn operand_as_expanded(
+        operator: &ParameterOp,
+        operand: &str,
+        quoted: bool,
+        max_depth: usize,
+        max_fuel: usize,
+    ) -> Word {
+        match operator {
+            ParameterOp::UseDefault
+            | ParameterOp::AssignDefault
+            | ParameterOp::Error
+            | ParameterOp::UseReplacement => {
+                let text = Self::default_operand(operand, !quoted);
+                Self::marked_word(&text, quoted, max_depth, max_fuel)
+            }
+            // Patterns and replacements read as unquoted text everywhere.
+            _ => {
+                let text = Self::single_quotes_as_quoted(operand);
+                Self::marked_word(&text, false, max_depth, max_fuel)
+            }
+        }
+    }
+
+    /// An operand whose quotes are ready for [`Self::parse_marked_operand`]:
+    /// its double-quoted spans (and all of it, inside an outer `"..."`)
+    /// become quoted parts.
+    fn marked_word(operand: &str, outer_quoted: bool, max_depth: usize, max_fuel: usize) -> Word {
+        let (parsed, quote_mark, force_quoted) =
+            Self::parse_marked_operand(operand, max_depth, max_fuel);
         let mut parts = Vec::new();
         let mut part_quoted = Vec::new();
         let mut in_marked = false;
