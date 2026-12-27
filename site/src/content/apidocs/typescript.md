@@ -899,8 +899,10 @@ Create a new BashTool instance from a HMAC-protected snapshot.
 ### Constructor
 
 ```typescript
-new FileSystem(): FileSystem
+new FileSystem(options?: { fsLimits?: FsLimits }): FileSystem
 ```
+
+An empty in-memory filesystem; `fsLimits` sets quotas over the defaults.
 
 ### `appendFile`
 
@@ -1410,6 +1412,12 @@ Options for creating a Bash or BashTool instance.
 
   String values are mounted immediately. Function values are called on
   first read and the result is cached.
+- **`fsLimits?`** — `FsLimits`
+
+  Quotas for the built-in filesystem, over the profile's.
+
+  Names left out keep the profile's value. Unknown names and values that
+  are not non-negative integers throw a `TypeError`.
 - **`hostname?`** — `string`
 - **`maxCommands?`** — `number`
 - **`maxExecCalls?`** — `number`
@@ -1475,6 +1483,11 @@ Options for creating a Bash or BashTool instance.
   stdin, then exported `PYTHONPATH`). Off by default; requires
   `python: true`. Bundled modules cannot be shadowed, and per-run caps
   bound module count, size and searches.
+- **`readonlyFilesystem?`** — `boolean`
+
+  Deny all filesystem mutations after `files` and `mounts` are applied.
+
+  Covers scripts and the host-side write helpers alike.
 - **`sqlite?`** — `boolean`
 
   Enable the embedded SQLite builtin (`sqlite`/`sqlite3`).
@@ -1662,6 +1675,30 @@ Standalone filesystem handle for direct VFS operations and native addon interop.
 
 - **`allowedMountPaths`** — `string[]`
 - **`writable?`** — `boolean`
+
+## FsLimits
+
+Quotas for the built-in in-memory filesystem (`BashOptions.fsLimits`).
+
+The same set as the Python binding's `fs_limits=`.
+
+### Fields
+
+- **`maxDirCount?`** — `number`
+- **`maxFileCount?`** — `number`
+- **`maxFilenameLength?`** — `number`
+
+  Bytes in one path component.
+- **`maxFileSize?`** — `number`
+
+  Bytes in one file.
+- **`maxPathDepth?`** — `number`
+- **`maxPathLength?`** — `number`
+
+  Bytes in a whole path.
+- **`maxTotalBytes?`** — `number`
+
+  Bytes over all files.
 
 ## HostFunctionContext
 
@@ -2557,6 +2594,12 @@ Options for configuring the bash tool adapter.
 - **`files?`** — `Record<string, string>`
 
   Pre-populate VFS files. Keys are absolute paths, values are file contents.
+- **`fsLimits?`** — `FsLimits`
+
+  Quotas for the built-in filesystem, over the profile's.
+
+  Names left out keep the profile's value. Unknown names and values that
+  are not non-negative integers throw a `TypeError`.
 - **`hostname?`** — `string`
 - **`maxCommands?`** — `number`
 - **`maxExecCalls?`** — `number`
@@ -2628,6 +2671,11 @@ Options for configuring the bash tool adapter.
   stdin, then exported `PYTHONPATH`). Off by default; requires
   `python: true`. Bundled modules cannot be shadowed, and per-run caps
   bound module count, size and searches.
+- **`readonlyFilesystem?`** — `boolean`
+
+  Deny all filesystem mutations after `files` and `mounts` are applied.
+
+  Covers scripts and the host-side write helpers alike.
 - **`sanitizeOutput?`** — `boolean`
 
   Wrap tool output in XML boundary markers (default: false).
@@ -2816,6 +2864,12 @@ Options for configuring the bash tool adapter.
 - **`files?`** — `Record<string, string>`
 
   Pre-populate VFS files. Keys are absolute paths, values are file contents.
+- **`fsLimits?`** — `FsLimits`
+
+  Quotas for the built-in filesystem, over the profile's.
+
+  Names left out keep the profile's value. Unknown names and values that
+  are not non-negative integers throw a `TypeError`.
 - **`hostname?`** — `string`
 - **`maxCommands?`** — `number`
 - **`maxExecCalls?`** — `number`
@@ -2887,6 +2941,11 @@ Options for configuring the bash tool adapter.
   stdin, then exported `PYTHONPATH`). Off by default; requires
   `python: true`. Bundled modules cannot be shadowed, and per-run caps
   bound module count, size and searches.
+- **`readonlyFilesystem?`** — `boolean`
+
+  Deny all filesystem mutations after `files` and `mounts` are applied.
+
+  Covers scripts and the host-side write helpers alike.
 - **`sanitizeOutput?`** — `boolean`
 
   Wrap tool output in XML boundary markers (default: false).
@@ -3056,6 +3115,12 @@ Options for configuring the bash tool adapter.
 - **`files?`** — `Record<string, string>`
 
   Pre-populate VFS files. Keys are absolute paths, values are file contents.
+- **`fsLimits?`** — `FsLimits`
+
+  Quotas for the built-in filesystem, over the profile's.
+
+  Names left out keep the profile's value. Unknown names and values that
+  are not non-negative integers throw a `TypeError`.
 - **`hostname?`** — `string`
 - **`maxCommands?`** — `number`
 - **`maxExecCalls?`** — `number`
@@ -3121,6 +3186,11 @@ Options for configuring the bash tool adapter.
   stdin, then exported `PYTHONPATH`). Off by default; requires
   `python: true`. Bundled modules cannot be shadowed, and per-run caps
   bound module count, size and searches.
+- **`readonlyFilesystem?`** — `boolean`
+
+  Deny all filesystem mutations after `files` and `mounts` are applied.
+
+  Covers scripts and the host-side write helpers alike.
 - **`sqlite?`** — `boolean`
 
   Enable the embedded SQLite builtin (`sqlite`/`sqlite3`).
