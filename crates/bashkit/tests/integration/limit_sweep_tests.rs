@@ -282,3 +282,158 @@ async fn every_construct_carries_the_whole_live_byte_limit() {
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
+
+/// A command's own cap is as loud as an interpreter limit (#3228, #3229): with
+/// the limits a library host gets by default, output past 1 MiB is whole, or
+/// the command fails. `ls`, `rg` and others stopped at 1 MiB with status 0, and
+/// the CLI's larger limits hid it.
+#[tokio::test]
+async fn command_output_past_one_mebibyte_is_whole_or_an_error() {
+    // `f` is 1.6 MB: 20,000 lines of 80 bytes with a tab and a space in each.
+    // `j` is the same data as JSON, and `d` a folder of 6,000 long names.
+    const SETUP: &str = r#"
+        awk 'BEGIN { for (i = 0; i < 40; i++) x = x "x"
+                     for (i = 0; i < 20000; i++) printf "%06d\t%s y%s\n", i, x, substr(x, 1, 30) }' > f
+        awk 'BEGIN { print "["
+                     while ((getline l < "f") > 0) { gsub(/\t/, " ", l); printf "%s\"%s\"", c, l; c = ",\n" }
+                     print "]" }' > j
+    "#;
+    const COMMANDS: &[&str] = &[
+        "cat f",
+        "tac f",
+        "rev f",
+        "nl f",
+        "sort -r f",
+        "sort -u f",
+        "uniq f",
+        "uniq -c f",
+        "head -n 19999 f",
+        "tail -n 19999 f",
+        "head -c 1500000 f",
+        "tail -c 1500000 f",
+        "cut -f2 f",
+        "cut -c1-70 f",
+        "tr x z < f",
+        "fold -w 20 f",
+        "fmt f",
+        "expand f",
+        "expand -t 40 f",
+        "unexpand -a f",
+        "paste f f",
+        "paste -s f",
+        "column -t f",
+        "sed 's/y/z/' f",
+        "sed -n p f",
+        "sed 'r /dev/null' f",
+        "awk '{ print $2, $1 }' f",
+        "awk '{ s = s $0 } END { print s }' f",
+        "grep x f",
+        "grep -n y f",
+        "grep -v z f",
+        "grep -o 'x*' f",
+        "rg x f",
+        "rg -n y f",
+        "rg -v z f",
+        "rg --passthru y f",
+        "rg --json x f",
+        "xargs -n 3 echo < f",
+        "tee g < f",
+        "comm f f",
+        "join f f",
+        "diff f /dev/null",
+        "od -c f",
+        "xxd f",
+        "hexdump -C f",
+        "strings f",
+        "base64 f",
+        "base32 f",
+        "basenc --base16 f",
+        "base64 f | base64 -d",
+        "gzip -c f | gzip -dc",
+        "bzip2 -c f | bzip2 -dc",
+        "shuf --random-source=f f | sort",
+        "split -b 100000 --filter=cat f",
+        "iconv -f utf-8 -t utf-16 f",
+        "printf '%s\\n' \"$(cat f)\"",
+        "echo \"$(cat f)\"",
+        "seq -w 1 200000",
+        "seq 1 200000 | factor",
+        "seq 1 200000 | numfmt --to=si",
+        "jq . j",
+        "jq -c '.[]' j",
+        "yq . j",
+        "ls d",
+        "ls -l d",
+        "ls -R d",
+        "find d",
+        "find d -name 'n*' -printf '%p %s\\n'",
+        "tree d",
+        "rg --files d",
+        "rg -c . d",
+        "du -a d | sort",
+        "stat -c '%n %s' d/*",
+        "wc -c d/*",
+        "file d/*",
+        "ls -d d/*",
+        "cat -A f",
+        "pr -t f",
+        "tsort f",
+        "dd if=f bs=64k",
+        "sha256sum d/*",
+        "md5sum d/*",
+        "bc < n",
+    ];
+    async fn shell(limits: ExecutionLimits) -> Bash {
+        let mut shell = with_execution(limits);
+        let fs = shell.fs();
+        let dir = std::path::Path::new("/home/sandbox");
+        fs.mkdir(&dir.join("d"), true).await.unwrap();
+        for i in 0..6_000 {
+            let name = format!("d/n{i:04}{}", "-".repeat(200));
+            fs.write_file(&dir.join(name), b"1\n").await.unwrap();
+        }
+        let numbers = "123456789 * 987654321\n".repeat(60_000);
+        fs.write_file(&dir.join("n"), numbers.as_bytes())
+            .await
+            .unwrap();
+        let setup = shell
+            .exec(&format!("cd /home/sandbox\n{SETUP}"))
+            .await
+            .unwrap();
+        assert_eq!(setup.exit_code, 0, "{}", setup.stderr);
+        shell
+    }
+    let mut free = shell(
+        ExecutionLimits::new()
+            .max_stdout_bytes(100_000_000)
+            .max_live_intermediate_bytes(1_000_000_000)
+            .max_aggregate_input_bytes(1_000_000_000)
+            .max_word_split_bytes(100_000_000)
+            .max_commands(1_000_000),
+    )
+    .await;
+    let mut default = shell(ExecutionLimits::new()).await;
+
+    let mut silent = Vec::new();
+    let mut whole = 0;
+    for command in COMMANDS {
+        // Into a file: what a script prints itself has its own limit.
+        let script = format!("{command} > out 2> /dev/null; echo $?; cksum < out");
+        let want = free.exec(&script).await.unwrap().stdout;
+        match default.exec(&script).await {
+            Err(_) => {}
+            Ok(r) if r.stdout == want => whole += 1,
+            Ok(r) if !r.stdout.lines().any(|line| line == "0") => {}
+            Ok(r) => silent.push(format!(
+                "{script}\n   got {:?}, without the limit {want:?}",
+                r.stdout
+            )),
+        }
+    }
+    assert!(whole > COMMANDS.len() / 2, "only {whole} runs were whole");
+    assert!(
+        silent.is_empty(),
+        "cut with status 0:\n{}",
+        silent.join("\n")
+    );
+}

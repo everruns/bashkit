@@ -162,7 +162,7 @@ impl Builtin for Tree {
         let budget = TreeBudget {
             max_visited_entries: limits.max_commands.min(DEFAULT_TREE_MAX_VISITED_ENTRIES),
             visited_entries: 0,
-            max_output_bytes: limits.max_stdout_bytes,
+            max_output_bytes: ctx.render_limit(),
         };
         let mut state = TreeState {
             counts: TreeCounts { dirs: 0, files: 0 },
@@ -552,13 +552,18 @@ mod tests {
     async fn test_tree_output_budget_exceeded() {
         let fs = Arc::new(InMemoryFs::new()) as Arc<dyn FileSystem>;
         fs.mkdir(Path::new("/wide"), true).await.unwrap();
-        fs.write_file(Path::new("/wide/long-name.txt"), b"x")
+        let name = "x".repeat(220);
+        fs.write_file(&Path::new("/wide").join(name), b"x")
             .await
             .unwrap();
 
         let mut bash = crate::Bash::builder()
             .fs(fs)
-            .limits(ExecutionLimits::new().max_stdout_bytes(12))
+            .limits(
+                ExecutionLimits::new()
+                    .max_stdout_bytes(12)
+                    .max_live_intermediate_bytes(800),
+            )
             .build();
         let result = bash.exec("tree /wide").await.expect("tree failed");
 

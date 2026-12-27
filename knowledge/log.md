@@ -1,5 +1,9 @@
 # Bashkit Knowledge Update Log
 
+## 2026-12-27
+
+* **Bug classes behind #3228-#3231**: (1) A cap or a failed search is an error, never a result: `sed` loops, backtracking in `sed`, `grep -P` and `rg`, `expand`, and `rg`/`ls`, which stopped at 1 MiB with status 0 under library defaults. The seven commands that render their own output share `Context::render_limit()`. (2) A file that cannot be read is an error when an option or a script names it too: `xargs -a`, `bc`, `sed r`/`R`, `sort --random-source`, `bash DIR`, and `realpath`/`readlink -f` below a missing folder. (3) An error in the middle keeps the results before it, as GNU does: `numfmt`, `base64`, `base32`, `basenc`, `bc`, `xargs`, `paste`, joined and damaged `gzip` input. (4) No character is reserved: `read`, brace expansion, `$"..."`, here-doc `${...}` and `declare` marked quoting or placeholders with characters that are valid data. `declare` let data forge its mark (`declare -a a=(1) "x=$v"`). They now carry offsets or typed values beside the text. (5) Linear cost: `head -n` on a pipe and `s = s $0` in awk were quadratic. New guards: matrices `special-chars`, `named-files` and `partial-output`, a time growth sweep and a default-limits output sweep. See [Testing](operations/testing.md#limit-budget-and-growth-sweeps).
+
 ## 2026-12-26
 
 * **Default wasm size cap**: three small merges (#3225, #3222, #3223) passed one by one and together went 1.2 KB over the raw cap. Caps are now 8.25 MB raw, 3.260 MB gzip and 2.320 MB Brotli, about 2.4% room. See [Browser Package](runtimes/browser-package.md).

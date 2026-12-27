@@ -160,10 +160,51 @@ async fn grouped_command_nesting_depth_is_capped() {
 }
 
 #[tokio::test]
-async fn branch_loop_limit_emits_a_warning() {
-    let result = run_sed(&[":loop; s/a/aa/; /a\\{2000\\}/!b loop"], Some("a\n")).await;
-    assert!(result.stderr.contains("loop limit"), "{}", result.stderr);
-    assert_eq!(result.exit_code, 0);
+async fn a_loop_past_the_limit_is_an_error() {
+    // #3228: the half-processed line used to be printed with status 0.
+    let result = run_sed(&["2{:loop; b loop}"], Some("a\nb\nc\n")).await;
+    assert_eq!(
+        result.stderr,
+        "sed: branch/label loop limit (100000) exceeded on line 2; output truncated\n"
+    );
+    assert_eq!(result.stdout, "a\n");
+    assert_eq!(result.exit_code, 1);
+}
+
+#[tokio::test]
+async fn a_loop_over_a_long_line_finishes() {
+    // One replacement takes three steps; the old limit stopped after 333.
+    let r = run_sed(&[":a;s/x/y/;ta"], Some(&("x".repeat(5000) + "\n"))).await;
+    assert_eq!((r.exit_code, r.stderr.to_string()), (0, String::new()));
+    assert_eq!(r.stdout, "y".repeat(5000) + "\n");
+}
+
+#[tokio::test]
+async fn a_cut_result_is_not_written_in_place() {
+    for (script, message) in [
+        (":a;ba", "loop limit"),
+        (r"/^\(a*\)*\1$/d", "backtracking limit"),
+        (r"s/^\(a*\)*\1$/x/", "backtracking limit"),
+        ("r /", "Is a directory"),
+    ] {
+        let fs = Arc::new(InMemoryFs::new());
+        let text = "a".repeat(40) + "b\n";
+        let path = std::path::Path::new("/f");
+        fs.write_file(path, text.as_bytes()).await.unwrap();
+        let r = run_with(fs.clone(), &["-i", script, "/f"], None).await;
+        assert_ne!(r.exit_code, 0, "{script}");
+        assert!(r.stderr.contains(message), "{script}: {}", r.stderr);
+        assert_eq!(fs.read_file(path).await.unwrap(), text.as_bytes());
+    }
+}
+
+#[tokio::test]
+async fn a_missing_r_file_is_ignored_and_a_directory_is_not() {
+    assert_eq!(out(&["r /nope"], "a\n").await, "a\n");
+    let r = run_sed(&["r /"], Some("a\nb\n")).await;
+    assert_eq!(r.stdout, "a\n");
+    assert_eq!(r.stderr, "sed: read error on /: Is a directory\n");
+    assert_eq!(r.exit_code, 4);
 }
 
 #[tokio::test]
@@ -388,7 +429,7 @@ async fn back_references_beyond_the_group_count_are_rejected() {
 #[tokio::test]
 async fn a_non_progressing_delete_restart_loop_terminates() {
     let result = run_sed(&["G;D"], Some("a\nb\n")).await;
-    assert_eq!(result.exit_code, 0);
+    assert_eq!(result.exit_code, 1);
     assert!(result.stderr.contains("loop limit"), "{}", result.stderr);
     // A `D` loop that does make progress still terminates on its own.
     let progressing = run_sed(&["-s", "1,2!h;2,+1G;2,$D"], Some("abc\nABC\n")).await;
@@ -877,6 +918,6 @@ async fn loops_that_read_input_are_not_capped() {
     assert_eq!(r.stdout, "x\ny\n");
     assert_eq!(r.stderr, "");
     // A loop that reads nothing is still stopped.
-    let r = run_sed(&[":a;s/^/x/;ta"], Some("a\n")).await;
+    let r = run_sed(&[":a;ba"], Some("a\n")).await;
     assert!(r.stderr.contains("loop limit"), "{}", r.stderr);
 }

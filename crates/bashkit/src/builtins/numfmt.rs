@@ -483,6 +483,14 @@ fn apply_printf_format(
     Ok(apply_padding(&result, padding))
 }
 
+/// GNU stops at the first number it cannot convert (status 2); the lines
+/// converted before it are already written.
+fn conversion_failed(output: String, message: String) -> ExecResult {
+    let mut result = ExecResult::err(message, 2);
+    result.stdout = output.into();
+    result
+}
+
 #[async_trait]
 impl Builtin for Numfmt {
     async fn execute(&self, ctx: Context<'_>) -> Result<ExecResult> {
@@ -517,7 +525,7 @@ impl Builtin for Numfmt {
                             output.push_str(&converted);
                             output.push('\n');
                         }
-                        Err(e) => return Ok(ExecResult::err(e, 2)),
+                        Err(e) => return Ok(conversion_failed(output, e)),
                     }
                 }
             }
@@ -537,7 +545,7 @@ impl Builtin for Numfmt {
                         output.push_str(&converted);
                         output.push('\n');
                     }
-                    Err(e) => return Ok(ExecResult::err(e, 2)),
+                    Err(e) => return Ok(conversion_failed(output, e)),
                 }
             }
         }

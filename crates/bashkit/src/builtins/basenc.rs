@@ -1,8 +1,9 @@
 //! base32 and basenc builtins - RFC 4648 encodings
 //!
 //! Decision: base32/base16 are a few lines each, so they are implemented here
-//! rather than pulling in an encoding crate; base64 variants reuse the
-//! `base64` crate the `base64` builtin already depends on.
+//! rather than pulling in an encoding crate; base64 variants are encoded by the
+//! `base64` crate. Decoding is our own for all of them, `base64` included: GNU
+//! writes what it decoded before a bad character, a crate returns only an error.
 
 use async_trait::async_trait;
 use base64::Engine;
@@ -11,11 +12,13 @@ use super::{Builtin, Context};
 use crate::error::Result;
 use crate::interpreter::ExecResult;
 
+const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const B64URL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 const B32: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 const B32HEX: &[u8; 32] = b"0123456789ABCDEFGHIJKLMNOPQRSTUV";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Encoding {
+pub(super) enum Encoding {
     Base64,
     Base64Url,
     Base32,
@@ -33,21 +36,63 @@ fn encode(enc: Encoding, data: &[u8]) -> String {
     }
 }
 
-fn decode(enc: Encoding, text: &[u8]) -> Option<Vec<u8>> {
-    match enc {
-        Encoding::Base64 => base64::engine::general_purpose::STANDARD.decode(text).ok(),
-        Encoding::Base64Url => base64::engine::general_purpose::URL_SAFE.decode(text).ok(),
-        Encoding::Base32 => base32_decode(text, B32),
-        Encoding::Base32Hex => base32_decode(text, B32HEX),
-        Encoding::Base16 => {
-            if !text.len().is_multiple_of(2) {
-                return None;
-            }
-            text.chunks(2)
-                .map(|p| u8::from_str_radix(std::str::from_utf8(p).ok()?, 16).ok())
-                .collect()
+/// Decode `text` (blanks already removed). Returns the bytes and whether all
+/// of it was valid: like GNU, everything before the bad spot is kept.
+pub(super) fn decode(enc: Encoding, text: &[u8]) -> (Vec<u8>, bool) {
+    let digit = |c: u8| match enc {
+        Encoding::Base64 => B64.iter().position(|&a| a == c),
+        Encoding::Base64Url => B64URL.iter().position(|&a| a == c),
+        Encoding::Base32 => B32.iter().position(|&a| a == c.to_ascii_uppercase()),
+        Encoding::Base32Hex => B32HEX.iter().position(|&a| a == c.to_ascii_uppercase()),
+        Encoding::Base16 => (c as char).to_digit(16).map(|d| d as usize),
+    };
+    let mut values = [None::<u8>; 256];
+    for c in 0..=u8::MAX {
+        values[usize::from(c)] = digit(c).and_then(|v| u8::try_from(v).ok());
+    }
+    // Characters per group, bits per character, and how many characters a
+    // padded last group may hold.
+    let (group, bits, padded): (usize, usize, &[usize]) = match enc {
+        Encoding::Base64 | Encoding::Base64Url => (4, 6, &[2, 3]),
+        Encoding::Base32 | Encoding::Base32Hex => (8, 5, &[2, 4, 5, 7]),
+        Encoding::Base16 => (2, 4, &[]),
+    };
+    let mut out = Vec::with_capacity(text.len() * bits / 8);
+    for chunk in text.chunks(group) {
+        let digits = chunk
+            .iter()
+            .map_while(|&c| values[usize::from(c)])
+            .collect::<Vec<u8>>();
+        let count = digits.len();
+        let valid = chunk.len() == group
+            && (count == group
+                || (padded.contains(&count) && chunk[count..].iter().all(|&c| c == b'=')));
+        // GNU base32 decodes a group cut short by the end of input not at
+        // all; base64 decodes what is there.
+        let keep = valid || chunk.len() == group || bits == 6;
+        if keep {
+            let word = digits
+                .iter()
+                .fold(0u64, |acc, &d| (acc << bits) | u64::from(d))
+                << (64 - count * bits).min(63);
+            out.extend_from_slice(&word.to_be_bytes()[..count * bits / 8]);
+        }
+        if !valid {
+            return (out, false);
         }
     }
+    (out, true)
+}
+
+/// [`decode`] as a command's result: the decoded prefix, then an error.
+pub(super) fn decode_result(name: &str, enc: Encoding, text: &[u8]) -> ExecResult {
+    let (bytes, valid) = decode(enc, text);
+    let mut result = ExecResult::ok_bytes(bytes);
+    if !valid {
+        result.stderr = format!("{name}: invalid input\n").into();
+        result.exit_code = 1;
+    }
+    result
 }
 
 fn base32_encode(data: &[u8], alphabet: &[u8; 32]) -> String {
@@ -67,34 +112,6 @@ fn base32_encode(data: &[u8], alphabet: &[u8; 32]) -> String {
         }
     }
     out
-}
-
-fn base32_decode(text: &[u8], alphabet: &[u8; 32]) -> Option<Vec<u8>> {
-    if !text.len().is_multiple_of(8) {
-        return None;
-    }
-    let mut out = Vec::with_capacity(text.len() / 8 * 5);
-    for chunk in text.chunks(8) {
-        let pad = chunk.iter().rev().take_while(|&&c| c == b'=').count();
-        let bytes = match pad {
-            0 => 5,
-            1 => 4,
-            3 => 3,
-            4 => 2,
-            6 => 1,
-            _ => return None,
-        };
-        let mut bits = 0u64;
-        for &c in &chunk[..8 - pad] {
-            let v = alphabet.iter().position(|&a| a == c.to_ascii_uppercase())?;
-            bits = (bits << 5) | v as u64;
-        }
-        bits <<= 5 * pad as u64;
-        for i in 0..bytes {
-            out.push((bits >> (32 - i * 8)) as u8);
-        }
-    }
-    Some(out)
 }
 
 fn wrap_lines(encoded: &str, wrap: usize) -> String {
@@ -220,10 +237,7 @@ async fn run(ctx: Context<'_>, name: &str, fixed: Option<Encoding>) -> Result<Ex
             .into_iter()
             .filter(|b| !b.is_ascii_whitespace() && (!ignore_garbage || alphabet_ok(b)))
             .collect();
-        return Ok(match decode(enc, &cleaned) {
-            Some(bytes) => ExecResult::ok_bytes(bytes),
-            None => ExecResult::err(format!("{name}: invalid input\n"), 1),
-        });
+        return Ok(decode_result(name, enc, &cleaned));
     }
     Ok(ExecResult::ok(wrap_lines(&encode(enc, &input), wrap)))
 }
@@ -279,25 +293,25 @@ mod tests {
         ];
         for (plain, enc) in cases {
             assert_eq!(base32_encode(plain.as_bytes(), B32), enc);
-            assert_eq!(
-                base32_decode(enc.as_bytes(), B32).unwrap(),
-                plain.as_bytes()
-            );
+            assert_eq!(decode(Encoding::Base32, enc.as_bytes()).0, plain.as_bytes());
         }
         assert_eq!(base32_encode(b"foobar", B32HEX), "CPNMUOJ1E8======");
     }
 
     #[test]
     fn base32_rejects_bad_input() {
-        assert!(base32_decode(b"MY=====", B32).is_none());
-        assert!(base32_decode(b"M1======", B32).is_none());
-        assert!(base32_decode(b"MY==M===", B32).is_none());
+        assert!(!decode(Encoding::Base32, b"MY=====").1);
+        assert!(!decode(Encoding::Base32, b"M1======").1);
+        assert!(!decode(Encoding::Base32, b"MY==M===").1);
     }
 
     #[test]
     fn base16_round_trip() {
         assert_eq!(encode(Encoding::Base16, b"\x00\xffA"), "00FF41");
-        assert_eq!(decode(Encoding::Base16, b"00ff41").unwrap(), b"\x00\xffA");
-        assert!(decode(Encoding::Base16, b"0").is_none());
+        assert_eq!(
+            decode(Encoding::Base16, b"00ff41"),
+            (b"\x00\xffA".to_vec(), true)
+        );
+        assert_eq!(decode(Encoding::Base16, b"0"), (Vec::new(), false));
     }
 }

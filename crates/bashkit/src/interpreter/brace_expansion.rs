@@ -236,19 +236,32 @@ impl Interpreter {
         if !has_brace {
             return None;
         }
+        // What each placeholder in `text` stands for.
+        let mut slots: Vec<BraceSlot> = Vec::new();
+        let mut reserved: HashMap<char, char> = HashMap::new();
         let mut text = String::new();
         for (i, part) in word.parts.iter().enumerate() {
             match part {
                 WordPart::Literal(t) if !quoted_at(i) => {
                     for ch in t.chars() {
-                        if is_brace_placeholder(ch) {
-                            // Cannot encode this word; leave it unexpanded.
-                            return None;
+                        if !is_brace_placeholder(ch) {
+                            text.push(ch);
+                            continue;
                         }
-                        text.push(ch);
+                        // The script's own text may hold a reserved character
+                        // (icon fonts use this range): carry it as a slot too.
+                        let mark = match reserved.get(&ch) {
+                            Some(mark) => *mark,
+                            None => {
+                                let mark = add_slot(&mut slots, BraceSlot::Char(ch), budget)?;
+                                reserved.insert(ch, mark);
+                                mark
+                            }
+                        };
+                        text.push(mark);
                     }
                 }
-                _ => text.push(placeholder_for(i)?),
+                _ => text.push(add_slot(&mut slots, BraceSlot::Part(i), budget)?),
             }
         }
         let expanded = Self::expand_braces_capped(&text, budget, 0);
@@ -266,7 +279,10 @@ impl Interpreter {
             let mut part_quoted = Vec::new();
             let mut lit = String::new();
             for ch in item.chars() {
-                if let Some(i) = placeholder_index(ch) {
+                let slot = placeholder_index(ch).and_then(|i| slots.get(i));
+                if let Some(BraceSlot::Char(own)) = slot {
+                    lit.push(*own);
+                } else if let Some(&BraceSlot::Part(i)) = slot {
                     if !lit.is_empty() {
                         parts.push(WordPart::Literal(std::mem::take(&mut lit)));
                         part_quoted.push(false);
@@ -466,17 +482,32 @@ impl Interpreter {
     }
 }
 
-/// Opaque word part `i` is carried as `BASE + 1 + i`.
+/// Slot `i` is carried through the text expansion as `BASE + 1 + i`.
 const BRACE_PLACEHOLDER_BASE: u32 = 0xF0000;
-/// Words with more parts than this are not brace-expanded.
+/// Words with more slots than this are refused with a message.
 const BRACE_MAX_PARTS: u32 = 0xFFF0;
 
-fn is_brace_placeholder(ch: char) -> bool {
-    (BRACE_PLACEHOLDER_BASE..=BRACE_PLACEHOLDER_BASE + BRACE_MAX_PARTS).contains(&(ch as u32))
+/// What a placeholder stands for while brace expansion works on plain text.
+enum BraceSlot {
+    /// Word part with this index: quoted text, `$x`, `$(cmd)`.
+    Part(usize),
+    /// A character of the word itself that lies in the placeholder range.
+    Char(char),
 }
 
-fn placeholder_for(i: usize) -> Option<char> {
-    let i = u32::try_from(i).ok().filter(|i| *i < BRACE_MAX_PARTS)?;
+fn is_brace_placeholder(ch: char) -> bool {
+    placeholder_index(ch).is_some()
+}
+
+fn add_slot(slots: &mut Vec<BraceSlot>, slot: BraceSlot, budget: &mut BraceBudget) -> Option<char> {
+    let i = u32::try_from(slots.len())
+        .ok()
+        .filter(|i| *i < BRACE_MAX_PARTS);
+    let Some(i) = i else {
+        budget.refused = Some(("brace word part", BRACE_MAX_PARTS as usize));
+        return None;
+    };
+    slots.push(slot);
     char::from_u32(BRACE_PLACEHOLDER_BASE + 1 + i)
 }
 

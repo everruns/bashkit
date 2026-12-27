@@ -1279,6 +1279,17 @@ impl Builtin for Ln {
                 ));
                 continue;
             }
+            // Linking to it anyway would claim a hard link that no system
+            // makes, so the script would go on as if it had one.
+            if !symbolic
+                && let Ok(meta) = ctx.fs.stat(&vfs_join(ctx.cwd, target)).await
+                && meta.file_type.is_dir()
+            {
+                errors.push_str(&format!(
+                    "ln: {target}: hard link not allowed for directory\n"
+                ));
+                continue;
+            }
             let (link_name, link_path) = if into_dir {
                 let base = target
                     .trim_end_matches('/')

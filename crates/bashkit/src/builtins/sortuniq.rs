@@ -716,6 +716,7 @@ impl Builtin for Sort {
         let mut tab: Option<char> = None;
         let mut key_specs: Vec<KeySpec> = Vec::new();
         let mut output_file: Option<String> = None;
+        let mut random_source: Option<String> = None;
         let mut zero_terminated = false;
         let mut files: Vec<String> = Vec::new();
 
@@ -845,6 +846,7 @@ impl Builtin for Sort {
                     "numeric-sort" => gkey.numeric = true,
                     "output" => output_file = Some(value),
                     "random-sort" => gkey.random = true,
+                    "random-source" => random_source = Some(value),
                     "reverse" => gkey.reverse = true,
                     "sort" => {
                         // Unambiguous prefixes are accepted, like `--sort=num`.
@@ -949,6 +951,23 @@ impl Builtin for Sort {
             stable,
             random: std::collections::hash_map::RandomState::new(),
         };
+
+        // The order of `-R` is random either way, but a source that cannot be
+        // read is an error, not a sort without it.
+        if let Some(source) = random_source.as_deref()
+            && cfg.keys.iter().any(|k| k.opts.random)
+            && let Err(e) = ctx
+                .fs
+                .read_file(&super::resolve_path(ctx.cwd, source))
+                .await
+        {
+            let reason = crate::error::io_error_reason(&e);
+            return Ok(sort_err(if reason == "Is a directory" {
+                format!("sort: '{source}': read error: {reason}\n")
+            } else {
+                format!("sort: open failed: {source}: {reason}\n")
+            }));
+        }
 
         if files.is_empty() {
             files.push("-".to_string());

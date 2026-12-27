@@ -117,7 +117,7 @@ realpath /home/user/./file.txt
 ### realpath_dotdot
 # realpath resolves parent directory references
 ### bash_diff
-realpath /home/user/docs/../file.txt
+mkdir -p /home/user/docs; realpath /home/user/docs/../file.txt
 ### expect
 /home/user/file.txt
 ### end

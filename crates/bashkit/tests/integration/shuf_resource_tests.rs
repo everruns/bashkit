@@ -18,10 +18,10 @@ async fn shuf_range_head_count_does_not_materialize_full_range() {
 
 #[tokio::test]
 async fn shuf_repeat_head_count_is_checked_before_output_allocation() {
-    let limits = ExecutionLimits::new().max_stdout_bytes(16);
-    let mut bash = Bash::builder().limits(limits).build();
+    // 2 GB of output: refused by the count, before a line is drawn.
+    let mut bash = Bash::builder().build();
 
-    let result = bash.exec("shuf -r -e x -n 50").await.unwrap();
+    let result = bash.exec("shuf -r -e x -n 1000000000").await.unwrap();
 
     assert_eq!(result.exit_code, 1);
     assert!(!result.stdout_truncated);

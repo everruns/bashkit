@@ -66,16 +66,11 @@ pub(crate) const CURL_MAX_REQUEST_BODY_BYTES: usize = 10_000_000;
 
 /// expand/unexpand: max accepted tab stop width.
 pub(crate) const EXPAND_MAX_TAB_STOP: usize = 10_000;
-/// expand: max output bytes per invocation before interpreter-level truncation.
-pub(crate) const EXPAND_MAX_OUTPUT_BYTES: usize = 1_048_576;
 
 /// dirs/pushd/popd: max entries on the directory stack.
 pub(crate) const DIRSTACK_MAX_SIZE: usize = 4096;
 /// dirs/pushd/popd: max UTF-8 bytes per restored directory-stack entry.
 pub(crate) const DIRSTACK_MAX_ENTRY_BYTES: usize = 4096;
-
-/// find: total stdout cap for default and `-printf` output.
-pub(crate) const FIND_MAX_OUTPUT_BYTES: usize = 1_048_576;
 
 /// mktemp: max name-collision retries before giving up.
 pub(crate) const MKTEMP_MAX_ATTEMPTS: usize = 64;
@@ -97,7 +92,9 @@ pub(crate) const SED_MAX_GROUP_NESTING_DEPTH: usize = 128;
 
 /// sed: max instructions executed for one input line, bounding `b`/`t` loops.
 /// THREAT[TM-DOS]: sed scripts are untrusted text and `:a;ba` never terminates.
-pub(crate) const SED_MAX_CYCLE_STEPS: usize = 1_000;
+/// `:a;s/x/y/;ta` takes three per replacement, so this has to clear a long
+/// line by a wide margin (#3228); work and time budgets bound the cost.
+pub(crate) const SED_MAX_CYCLE_STEPS: usize = 100_000;
 
 /// sleep: max sleep duration when `exec` has no deadline to end it.
 pub(crate) const SLEEP_MAX_SECONDS: f64 = 60.0;

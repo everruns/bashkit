@@ -12,7 +12,6 @@ use crate::StreamData;
 use crate::builtins::atomic_write::{AtomicFailpoints, atomic_replace};
 use crate::error::Result;
 use crate::interpreter::ExecResult;
-use crate::limits::ExecutionLimits;
 
 const MAX_DEPTH: usize = 100;
 const MAX_DOCUMENTS: usize = 4096;
@@ -137,12 +136,7 @@ impl Builtin for Yq {
         }
         jq_args.push(args.filter.clone());
 
-        let max_output = match ctx.execution_extension::<ExecutionLimits>() {
-            Some(limits) => limits
-                .try_with(|limits| limits.max_stdout_bytes)
-                .map_err(|_| crate::Error::Cancelled)?,
-            None => ExecutionLimits::default().max_stdout_bytes,
-        };
+        let max_output = ctx.render_limit();
         let fs = ctx.fs.clone();
         let cwd = ctx.cwd.clone();
         let inplace_path = if args.inplace {

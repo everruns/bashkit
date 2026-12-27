@@ -347,7 +347,7 @@ mod jq {
     async fn shared_structure_cannot_expand_on_output() {
         // 2^40 leaves in memory as 40 shared nodes.
         let r = run("jq -nc 'reduce range(40) as $i (1; [., .])'").await;
-        assert_eq!(r.stderr, "jq: output limit exceeded (1048576 bytes)\n");
+        assert_eq!(r.stderr, "jq: output limit exceeded (8000000 bytes)\n");
         assert_eq!(r.exit_code, 5);
     }
 

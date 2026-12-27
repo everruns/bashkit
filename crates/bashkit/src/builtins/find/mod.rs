@@ -44,7 +44,6 @@ use async_trait::async_trait;
 
 use parse::{Cmp, Expr, Follow, Identity, NewerRef, Options, PermKind, TimeField};
 
-use super::limits::FIND_MAX_OUTPUT_BYTES;
 use super::walk_cache::WalkCache;
 use super::{
     Builtin, Context, Date, ExecutionPlan, PlanDriver, PlanStep, SubCommand, fnmatch,
@@ -664,7 +663,7 @@ impl FindRun {
             stderr: StreamData::new(),
             out_files,
             own_bytes: 0,
-            output_cap: FIND_MAX_OUTPUT_BYTES,
+            output_cap: ctx.render_limit(),
             failed: false,
         })
     }

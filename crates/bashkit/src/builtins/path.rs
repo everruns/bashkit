@@ -234,18 +234,29 @@ impl Builtin for Realpath {
 
         // Decision: realpath shares readlink -f's symlink walk, so a symlink
         // anywhere in the path resolves (`/l/c` with /l -> /a/b gives
-        // /a/b/c). Existence: -e requires the final path; -E (upstream
-        // default) and -m require nothing here, same as before.
+        // /a/b/c), and its existence rules per mode.
         let fs = ctx.fs.as_ref();
-        let canonical = |arg: &str| {
+        let mode = if canonicalize_existing {
+            ReadlinkMode::CanonicalizeExisting
+        } else if strip || matches.get_flag("canonicalize-missing") {
+            ReadlinkMode::CanonicalizeMissing
+        } else {
+            ReadlinkMode::Canonicalize
+        };
+        let canonical = async |arg: &str| -> std::result::Result<PathBuf, String> {
             let resolved = super::resolve_path(ctx.cwd, arg);
-            async move {
-                if strip {
-                    Some(resolved)
-                } else {
-                    follow_readlink_symlinks(fs, resolved).await
+            let found = if strip {
+                match missing_part(fs, ctx.cwd, arg, &resolved, mode).await {
+                    Some(problem) => Err(problem),
+                    None => Ok(resolved),
                 }
-            }
+            } else {
+                canonicalize_readlink_path(fs, ctx.cwd, arg, mode).await
+            };
+            found.map_err(|problem| {
+                let name = if arg.is_empty() { "''" } else { arg };
+                format!("realpath: {name}: {problem}\n")
+            })
         };
 
         let separator = if zero { '\0' } else { '\n' };
@@ -259,9 +270,7 @@ impl Builtin for Realpath {
         let resolve_base =
             async |base: &Option<String>| -> std::result::Result<Option<PathBuf>, String> {
                 match base {
-                    Some(b) => canonical(b).await.map(Some).ok_or_else(|| {
-                        format!("realpath: {b}: Too many levels of symbolic links\n")
-                    }),
+                    Some(b) => canonical(b).await.map(Some),
                     None => Ok(None),
                 }
             };
@@ -279,23 +288,16 @@ impl Builtin for Realpath {
             matches!((&rel_to, &rel_base), (Some(to), Some(base)) if !to.starts_with(base));
 
         for arg in &files {
-            let Some(resolved) = canonical(arg).await else {
-                failed = true;
-                if !quiet {
-                    errors.push_str(&format!(
-                        "realpath: {arg}: Too many levels of symbolic links\n"
-                    ));
+            let resolved = match canonical(arg).await {
+                Ok(resolved) => resolved,
+                Err(message) => {
+                    failed = true;
+                    if !quiet {
+                        errors.push_str(&message);
+                    }
+                    continue;
                 }
-                continue;
             };
-
-            if canonicalize_existing && !ctx.fs.exists(&resolved).await.unwrap_or(false) {
-                failed = true;
-                if !quiet {
-                    errors.push_str(&format!("realpath: {arg}: No such file or directory\n"));
-                }
-                continue;
-            }
 
             let printed = match (&rel_to, &rel_base) {
                 _ if all_absolute => resolved,
@@ -441,7 +443,7 @@ impl Builtin for Readlink {
                 ReadlinkMode::Canonicalize
                 | ReadlinkMode::CanonicalizeMissing
                 | ReadlinkMode::CanonicalizeExisting => {
-                    if let Some(canonical) =
+                    if let Ok(canonical) =
                         canonicalize_readlink_path(ctx.fs.as_ref(), ctx.cwd, file, mode).await
                     {
                         output.push_str(&canonical.to_string_lossy());
@@ -491,33 +493,84 @@ fn readlink_path_within_limits(fs: &dyn crate::fs::FileSystem, path: &Path) -> b
         && crate::fs::FsLimits::default().validate_path(path).is_ok()
 }
 
+/// The canonical form of `file`, or why it has none, in GNU's words.
 async fn canonicalize_readlink_path(
     fs: &dyn crate::fs::FileSystem,
     cwd: &Path,
     file: &str,
     mode: ReadlinkMode,
-) -> Option<std::path::PathBuf> {
-    let canonical = follow_readlink_symlinks(fs, super::resolve_path(cwd, file)).await?;
-
-    match mode {
-        ReadlinkMode::CanonicalizeMissing => Some(canonical),
-        ReadlinkMode::Canonicalize => {
-            let parent = canonical
-                .parent()
-                .filter(|p| !p.as_os_str().is_empty())
-                .unwrap_or_else(|| Path::new("/"));
-            fs.exists(parent)
-                .await
-                .unwrap_or(false)
-                .then_some(canonical)
-        }
-        ReadlinkMode::CanonicalizeExisting => fs
-            .exists(&canonical)
-            .await
-            .unwrap_or(false)
-            .then_some(canonical),
-        ReadlinkMode::Raw => None,
+) -> std::result::Result<PathBuf, &'static str> {
+    let canonical = follow_readlink_symlinks(fs, super::resolve_path(cwd, file))
+        .await
+        .ok_or("Too many levels of symbolic links")?;
+    match missing_part(fs, cwd, file, &canonical, mode).await {
+        Some(problem) => Err(problem),
+        None => Ok(canonical),
     }
+}
+
+/// What `mode` needs to exist on the way to `canonical` and does not. `-m`
+/// needs nothing, `-e` the path itself, and the default everything but the
+/// last component.
+///
+/// `file` is read as typed, because `canonical` no longer shows a `..` that
+/// leaves something which is not a directory, or a trailing slash after a file.
+async fn missing_part(
+    fs: &dyn crate::fs::FileSystem,
+    cwd: &Path,
+    file: &str,
+    canonical: &Path,
+    mode: ReadlinkMode,
+) -> Option<&'static str> {
+    if file.is_empty() {
+        return Some(NOT_FOUND);
+    }
+    if mode == ReadlinkMode::CanonicalizeMissing {
+        return None;
+    }
+    for (at, _) in file.match_indices("/..") {
+        let rest = &file[at + 3..];
+        if at > 0 && (rest.is_empty() || rest.starts_with('/')) {
+            let left = super::resolve_path(cwd, &file[..at]);
+            let left = follow_readlink_symlinks(fs, left).await?;
+            if let Some(problem) = not_a_directory(fs, &left).await {
+                return Some(problem);
+            }
+        }
+    }
+    let problem = match canonical.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => not_a_directory(fs, parent).await,
+        _ => None,
+    };
+    if problem.is_some() {
+        return problem;
+    }
+    if mode != ReadlinkMode::CanonicalizeExisting && !file.ends_with('/') {
+        return None;
+    }
+    match fs.stat(canonical).await {
+        Ok(meta) if file.ends_with('/') && !meta.file_type.is_dir() => Some(NOT_A_DIRECTORY),
+        Err(_) if mode == ReadlinkMode::CanonicalizeExisting => Some(NOT_FOUND),
+        _ => None,
+    }
+}
+
+const NOT_FOUND: &str = "No such file or directory";
+const NOT_A_DIRECTORY: &str = "Not a directory";
+
+/// Why `path` cannot be entered, if so. The nearest part that exists decides
+/// between the two messages, as the kernel's walk from the left does.
+async fn not_a_directory(fs: &dyn crate::fs::FileSystem, path: &Path) -> Option<&'static str> {
+    for (up, part) in path.ancestors().enumerate() {
+        if let Ok(meta) = fs.stat(part).await {
+            return match (meta.file_type.is_dir(), up) {
+                (true, 0) => None,
+                (true, _) => Some(NOT_FOUND),
+                (false, _) => Some(NOT_A_DIRECTORY),
+            };
+        }
+    }
+    Some(NOT_FOUND)
 }
 
 async fn follow_readlink_symlinks(
@@ -994,9 +1047,74 @@ mod tests {
             ),
         ];
         for (args, expected) in cases {
+            let args = &[&["-m"], *args].concat();
             let result = run_realpath_with_fs(args, fs.clone()).await;
             assert_eq!(result.stdout, *expected, "{args:?}"); // debug-ok: test assertion
         }
+    }
+
+    #[tokio::test]
+    async fn test_realpath_and_readlink_need_the_parent_to_exist() {
+        // Both printed a path that cannot exist, with status 0. Recorded from
+        // coreutils 9.4; readlink fails on the same operands without a message.
+        const MISSING: Option<&str> = Some("No such file or directory");
+        const NOT_DIR: Option<&str> = Some("Not a directory");
+        let cases: &[(&str, &str, Option<&str>, Option<&str>)] = &[
+            // operand, canonical form, problem by default, problem with -e
+            ("/nope", "/nope", None, MISSING),
+            ("/nope/", "/nope", None, MISSING),
+            ("/nope/x", "/nope/x", MISSING, MISSING),
+            ("/f", "/f", None, None),
+            ("/f/", "/f", NOT_DIR, NOT_DIR),
+            ("/f/x", "/f/x", NOT_DIR, NOT_DIR),
+            ("/f/x/y", "/f/x/y", NOT_DIR, NOT_DIR),
+            ("/f/..", "/", NOT_DIR, NOT_DIR),
+            ("/d/", "/d", None, None),
+            ("/d/..", "/", None, None),
+            ("/d/nope/..", "/d", MISSING, MISSING),
+            ("/dangling", "/nope/x", MISSING, MISSING),
+            ("/", "/", None, None),
+        ];
+        let fs = Arc::new(InMemoryFs::new()) as Arc<dyn FileSystem>;
+        fs.write_file(Path::new("/f"), b"").await.unwrap();
+        fs.mkdir(Path::new("/d"), false).await.unwrap();
+        fs.symlink(Path::new("nope/x"), Path::new("/dangling"))
+            .await
+            .unwrap();
+        for (operand, canonical, by_default, existing) in cases {
+            for (flag, problem) in [("-f", by_default), ("-e", existing), ("-m", &None)] {
+                let realpath_args = if flag == "-f" {
+                    vec![*operand]
+                } else {
+                    vec![flag, operand]
+                };
+                let path = run_realpath_with_fs(&realpath_args, fs.clone()).await;
+                let link = run_readlink_with_fs(&[flag, operand], fs.clone()).await;
+                assert_eq!(link.stdout, path.stdout, "{flag} {operand}");
+                assert_eq!(link.exit_code, path.exit_code, "{flag} {operand}");
+                assert_eq!(link.stderr, "", "{flag} {operand}");
+                match problem {
+                    None => assert_eq!(path.stdout, format!("{canonical}\n"), "{flag} {operand}"),
+                    Some(problem) => assert_eq!(
+                        (path.exit_code, path.stderr.to_string()),
+                        (1, format!("realpath: {operand}: {problem}\n")),
+                        "{flag} {operand}"
+                    ),
+                }
+            }
+        }
+        assert_eq!(run_realpath_with_fs(&[""], fs.clone()).await.exit_code, 1);
+        assert_eq!(
+            run_readlink_with_fs(&["-f", ""], fs.clone())
+                .await
+                .exit_code,
+            1
+        );
+        let base = run_realpath_with_fs(&["--relative-to=/nope/z", "/f"], fs).await;
+        assert_eq!(
+            base.stderr,
+            "realpath: /nope/z: No such file or directory\n"
+        );
     }
 
     #[tokio::test]

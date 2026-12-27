@@ -934,7 +934,11 @@ repo so the next class is found first. See `scripts/compat-matrix/README.md`.
   `shared-stdin` (what every command leaves of a loop's stdin, by its place in a
   pipeline and by what feeds the loop, including `find -exec`),
   `process-substitution` (a `<( )` or `>( )` list as a shell: `$?`, `set -e`,
-  `set -u`, traps, stderr). An axis of *nesting* belongs in every
+  `set -u`, traps, stderr), `special-chars` (characters an implementation might
+  reserve for itself, as data in every construct: #3231), `named-files` (a file
+  named by an option or a script rather than as an operand: #3230),
+  `partial-output` (an error in the middle of the input: earlier results stay
+  and the status says so). An axis of *nesting* belongs in every
   matrix about shell state: #3199 and #3200 both hid one level below a context
   that was already covered.
 - **Compared:** status, stdout, and whether stderr is empty. stderr text is
@@ -955,7 +959,7 @@ repo so the next class is found first. See `scripts/compat-matrix/README.md`.
 
 ## Limit, Budget and Growth Sweeps
 
-The matrices compare small inputs. Three sweeps cover size, with no bash needed
+The matrices compare small inputs. Five sweeps cover size, with no bash needed
 (#3201-#3203 were all size bugs no small case could show):
 
 - `limit_sweep_tests.rs`, limits: each construct runs under each configurable
@@ -967,6 +971,12 @@ The matrices compare small inputs. Three sweeps cover size, with no bash needed
 - `array_growth_allocation_tests.rs`, growth: four times the steps may allocate
   about four times the bytes. It counts allocations instead of time, so it does
   not depend on the machine.
+- `limit_sweep_tests.rs`, commands: 80 commands print more than 1 MiB under the
+  library's **default** limits; each gives all of it or fails. The CLI raises the
+  limits, so a check through the CLI alone misses a library default (#3229).
+- `growth_sweep_tests.rs`, time: filters and builders at one size and at four
+  times that size, failing when the time grows like the square (`head -n` on a
+  pipe did).
 
 A new construct, limit or loop shape is one more row in the matching list.
 

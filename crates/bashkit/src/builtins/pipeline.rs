@@ -561,19 +561,30 @@ impl XargsOptions {
 }
 
 /// Read the item source: `-a FILE` (or `-a -` for stdin) or stdin.
-async fn xargs_input(ctx: &Context<'_>, opts: &XargsOptions) -> String {
-    match opts.arg_file.as_deref() {
+async fn xargs_input(
+    ctx: &Context<'_>,
+    opts: &XargsOptions,
+) -> std::result::Result<String, Box<ExecResult>> {
+    Ok(match opts.arg_file.as_deref() {
         None | Some("-") => ctx.stdin.map(|s| s.to_string()).unwrap_or_default(),
         Some(file) => {
             let path = resolve_path(ctx.cwd, file);
-            // A directory or unreadable file yields no items, as GNU's
-            // read error leaves the input empty.
             match ctx.fs.read_file(&path).await {
                 Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
-                Err(_) => String::new(),
+                Err(e) => {
+                    let reason = crate::error::io_error_reason(&e);
+                    // GNU opens a directory and reads no items from it. Any
+                    // other failure stops before a command runs (#3230).
+                    if reason != "Is a directory" {
+                        return Err(Box::new(xargs_err(format!(
+                            "Cannot open input file '{file}': {reason}"
+                        ))));
+                    }
+                    String::new()
+                }
             }
         }
-    }
+    })
 }
 
 /// Runs the planned commands in order, GNU-style: `-t` echoes each command
@@ -648,6 +659,11 @@ impl super::PlanDriver for XargsRun {
             if self.status == 0 {
                 self.status = 1;
             }
+            // After a command has streamed, `Done`'s output is not shown.
+            return Ok(super::PlanStep::Emit {
+                stdout: crate::StreamData::new(),
+                stderr: err,
+            });
         }
         Ok(super::PlanStep::Done(ExecResult {
             stdout: std::mem::take(&mut self.stdout),
@@ -675,7 +691,10 @@ impl Builtin for Xargs {
             Err(e) => return Ok(e),
         };
 
-        let input = xargs_input(&ctx, &opts).await;
+        let input = match xargs_input(&ctx, &opts).await {
+            Ok(input) => input,
+            Err(e) => return Ok(*e),
+        };
         let plan = build_xargs_plan(&opts, &input);
         let commands = opts.subcommands(plan.commands);
 
@@ -711,7 +730,9 @@ impl Builtin for Xargs {
             Err(_) => return Ok(None), // Let execute() handle the error
         };
 
-        let input = xargs_input(ctx, &opts).await;
+        let Ok(input) = xargs_input(ctx, &opts).await else {
+            return Ok(None); // Let execute() handle the error
+        };
         let plan = build_xargs_plan(&opts, &input);
         let commands = opts.subcommands(plan.commands);
         if !opts.verbose && plan.error.is_none() && commands.is_empty() {

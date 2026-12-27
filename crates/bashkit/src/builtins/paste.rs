@@ -113,6 +113,14 @@ impl<'a> Inputs<'a> {
     }
 }
 
+async fn is_directory(ctx: &Context<'_>, file: &str) -> bool {
+    let path = super::resolve_path(ctx.cwd, file);
+    ctx.fs
+        .stat(&path)
+        .await
+        .is_ok_and(|meta| meta.file_type.is_dir())
+}
+
 #[async_trait]
 impl Builtin for Paste {
     async fn execute(&self, ctx: Context<'_>) -> Result<ExecResult> {
@@ -132,6 +140,7 @@ impl Builtin for Paste {
         }
         let sep = if opts.zero_terminated { b'\0' } else { b'\n' };
 
+        let mut errors = super::OperandErrors::default();
         // `None` is the shared stdin.
         let mut texts = Vec::new();
         for file in &files {
@@ -141,6 +150,14 @@ impl Builtin for Paste {
             }
             match read_operand(&*ctx.fs, ctx.cwd, file, "paste").await {
                 Ok(text) => texts.push(Some(text)),
+                // As GNU: a directory opens and then has nothing to read, and
+                // `-s` handles one file at a time, so the rest still print. In
+                // parallel every file is opened before the first line.
+                Err(e) if is_directory(&ctx, file).await => {
+                    errors.add(*e);
+                    texts.push(Some(crate::StreamData::default()));
+                }
+                Err(e) if opts.serial => errors.add(*e),
                 Err(e) => return Ok(*e),
             }
         }
@@ -197,7 +214,7 @@ impl Builtin for Paste {
             }
         }
 
-        Ok(ExecResult::ok_bytes(output))
+        Ok(errors.finish(ExecResult::ok_bytes(output)))
     }
 }
 

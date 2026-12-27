@@ -926,7 +926,14 @@ async fn scan_input(
                 break;
             }
             let record = record.strip_suffix(&[term]).unwrap_or(record);
+            let mark = out.len();
             scan.feed(sh, record, out);
+            if sh.matcher.gave_up() {
+                // GNU grep stops here with status 2: this line is neither
+                // selected nor rejected.
+                out.truncate(mark);
+                break;
+            }
         }
         if let Some(s) = stream
             && !out.is_empty()
@@ -935,6 +942,13 @@ async fn scan_input(
                 return Ok((scan.nlines, true));
             }
             out.clear();
+        }
+        if sh.matcher.gave_up() {
+            errors.push_str(&super::cap_diagnostic(
+                format!("grep: {name}: exceeded PCRE's backtracking limit\n"),
+                1024,
+            ));
+            return Ok((scan.nlines, false));
         }
     }
     let n = scan.finish(sh, out, errors);
@@ -1166,6 +1180,10 @@ impl Builtin for Grep {
             if gone {
                 return Ok(ExecResult::err(errors, 141));
             }
+            if matcher.gave_up() {
+                read_failed = true;
+                break;
+            }
             if n > 0 {
                 any_match = true;
                 if opts.quiet {
@@ -1179,7 +1197,7 @@ impl Builtin for Grep {
         // stops at the first match without reaching the bad operand.
         // Bashkit reads operands lazily in order, so a later bad operand is
         // never reached; an earlier one already printed its message.
-        let exit_code = if opts.quiet && any_match {
+        let exit_code = if opts.quiet && any_match && !matcher.gave_up() {
             0
         } else if read_failed {
             2
@@ -1293,6 +1311,9 @@ async fn scan_file(
     size_hint: Option<u64>,
 ) -> Result<(usize, bool)> {
     ctx.consume_budget_work(1)?;
+    if sh.matcher.gave_up() {
+        return Ok((0, false));
+    }
     // A recursive walk already has the size from the directory listing; a
     // `stat` per file would double the round trips on remote backends.
     let size = match size_hint {
@@ -1344,7 +1365,7 @@ async fn scan_recursive(
     let opts = sh.opts;
     let root = crate::fs::normalize_path(root);
     let mut selected = 0usize;
-    if !matches!(sh.matcher, PatternMatcher::Fancy(_))
+    if !matches!(sh.matcher, PatternMatcher::Fancy { .. })
         && let Some(found) = try_indexed_search(ctx, opts, &root).await?
     {
         for path in found.paths.iter() {
@@ -3052,23 +3073,37 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_grep_perl_catastrophic_backtrack_is_bounded() {
-        // TM-DOS-025: a classic catastrophic-backtracking pattern against a
-        // long non-matching line must terminate (backtrack-limit -> "no match")
-        // rather than hang the sandbox.
-        let haystack = format!("{}!", "a".repeat(40));
-        let result = run_grep(&["-P", r"(a+)+$"], Some(&haystack)).await.unwrap();
-        assert_eq!(result.exit_code, 1);
-        assert_eq!(result.stdout, "");
-    }
-
-    #[tokio::test]
-    async fn test_grep_bre_backreference_backtracking_is_bounded() {
-        // TM-DOS-025: BRE back-references run on the backtracking engine;
-        // a pathological pattern must still terminate.
-        let haystack = format!("{}!", "a".repeat(40));
-        let result = run_grep(&[r"\(a*\)*\1b$"], Some(&haystack)).await.unwrap();
-        assert_eq!(result.exit_code, 1);
+    async fn test_grep_backtracking_limit_is_an_error() {
+        // TM-DOS-025: catastrophic backtracking must terminate, and giving up
+        // is not "no match": GNU stops with this message and status 2. `-v`
+        // printed the line and `-c` counted 0 as if the search had finished.
+        let input = format!("ab\n{}!\nab\n", "a".repeat(40));
+        for args in [
+            &["-P", r"(a*)*\1c$|b"][..],
+            &["-vP", r"(a*)*\1c$|b"],
+            &["-oP", r"(a*)*\1c$|b"],
+            &["-cP", r"(a*)*\1c$"],
+            &["-LP", r"(a*)*\1c$"],
+            // BRE back-references run on the backtracking engine, too.
+            &[r"\(a*\)*\1b$"],
+        ] {
+            let r = run_grep(args, Some(&input)).await.unwrap();
+            assert_eq!(r.exit_code, 2, "{args:?}"); // debug-ok: assert-failure message
+            assert_eq!(
+                r.stderr, "grep: (standard input): exceeded PCRE's backtracking limit\n",
+                "{args:?}" // debug-ok: assert-failure message
+            );
+            assert!(!r.stdout.contains('!'), "{args:?}"); // debug-ok: assert-failure message
+        }
+        // What was selected before the limit stays, as in GNU grep.
+        let r = run_grep(&["-P", r"(a*)*\1c$|b"], Some(&input))
+            .await
+            .unwrap();
+        assert_eq!(r.stdout, "ab\n");
+        let r = run_grep(&["-qP", r"(a*)*\1c$|b"], Some(&input))
+            .await
+            .unwrap();
+        assert_eq!((r.exit_code, r.stderr.to_string()), (0, String::new()));
     }
 
     #[tokio::test]
