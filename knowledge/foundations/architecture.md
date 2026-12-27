@@ -153,6 +153,26 @@ Decisions (#3141-#3145, #3200):
   part of inherited stdin they consume afterwards, not for the whole rest of
   the shell's stdin on every command.
 
+The same handle serves every other place where shells share an input:
+
+- A numbered input fd (`3< f`, `3<&0`, `{fd}<`, a coproc's output) is an
+  `InputFd` around such a source. A copy (`4<&3`, a job, a stage, a child
+  shell) shares the read position. A command's own `3< f` opens it for the
+  whole command (`open_input_fds`), a compound included, and gives back what
+  it shadowed.
+- A background job reads its shell's stdin only when something around it gave
+  the shell an input (`JobStdin`, bash's `stdin_redir`); otherwise it reads
+  nothing (#3217).
+- A script on stdin (`curl ... | bash`) is parsed whole, but before each line
+  runs, that line is taken off the source (`StdinScript`). What a command reads
+  from there is data: running goes on after it, on a later command of the same
+  parse when the data ends where one starts, else with a new parse of the
+  rest. Data must never run as commands (`shared_shell_state_tests.rs`).
+
+`bash FILE`, `bash -c`, a script on stdin and a script run by path are one
+code path (`execute_shell_unredirected`). A new piece of shell state that a
+child shell must not see is reset there, once.
+
 Output a command writes is collected without `max_stdout_bytes` while it is
 on its way to a redirect, a variable or the caller (host-command capture,
 nested `eval`/`bash -c`/`source`/script bodies); the live-intermediate budget

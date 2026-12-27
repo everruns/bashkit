@@ -186,6 +186,7 @@ mod sed_fuzz_scaffold_tests;
 mod sed_inplace_policy_tests;
 mod sed_resource_tests;
 pub mod set_e_and_or_tests;
+mod shared_shell_state_tests;
 pub mod shlvl_tests;
 pub mod shuf_resource_tests;
 pub mod signal_trap_depth_tests;

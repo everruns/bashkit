@@ -236,6 +236,7 @@ pub(crate) use ls::{fnmatch, glob_match};
 pub use make::Make;
 pub use man::Man;
 pub use mapfile::Mapfile;
+pub(crate) use mapfile::record_count as mapfile_record_count;
 #[cfg(all(feature = "markkit", not(target_family = "wasm")))]
 pub use markkit::Markkit;
 pub use mkfifo::Mkfifo;

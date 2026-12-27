@@ -1,0 +1,49 @@
+description = "A script that comes from stdin (`curl ... | bash`) shares it with its commands: what they read is data, not the next command (#3213)"
+emit_every = 12
+template = "cat > s <<'QQ'\n{before}\n{read}\nd1\nd2\n{after}\nQQ\n{run}\necho \"rc $?\""
+
+[axes]
+run = [
+  "cat s | bash",
+  "cat s | bash -s a b",
+  "cat s | bash -e",
+  "cat s | bash /dev/stdin",
+  "cat s | { bash; cat; }",
+  "cat s | env A=1 bash",
+  "x=$(cat s | bash); echo \"$x\"",
+  "echo 'cat s | bash' > t; bash t",
+]
+before = [
+  "x=0",
+  "# comment\n",
+  "f() {\n  read -r x\n  echo \"f$x\"\n}",
+  "set -v",
+  "trap 'echo bye; cat' EXIT",
+  "shopt -s expand_aliases; alias d2='echo alias'",
+]
+read = [
+  "read -r x; read -r y; echo \"$x$y\"",
+  "read -r x",
+  "mapfile -t -n 2 a; echo \"${a[*]}\"",
+  "while read -r x; do echo \"w$x\"; [ \"$x\" = d2 ] && break; done",
+  "( read -r x; echo \"$x\" )",
+  "{ read -r x; echo \"$x\"; } | cat",
+  "x=$(read -r y; echo \"$y\")",
+  "eval 'read -r x'",
+  "bash -c 'read -r x; echo \"b$x\"'",
+  "cat",
+  "cat | sed 's/^/p/'",
+  "x=$(cat)",
+  "read -r x < /dev/null",
+  "echo quiet",
+  "if read -r x; then\nread -r y\necho \"$y\"\nfi",
+  "exec bash",
+]
+after = [
+  "echo \"end $LINENO\"",
+  "nosuch 2>/dev/null; exit 3",
+  "\n# note\necho \"it's $x\"",
+  "g() { echo g; }\ng",
+  "read -r z\nif [\necho \"$z\"",
+  "if",
+]

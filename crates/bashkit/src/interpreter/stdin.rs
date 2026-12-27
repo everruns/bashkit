@@ -16,7 +16,9 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use super::pipe::Pipe;
+use super::{DemandMeter, StdinDemand};
 use crate::StreamData;
+use crate::parser::{Command, CompoundCommand, Redirect, RedirectKind};
 
 #[derive(Default)]
 pub(super) struct Source {
@@ -28,6 +30,53 @@ pub(super) struct Source {
 /// A handle on a stdin source; clones share it.
 #[derive(Clone, Default)]
 pub(crate) struct ShellStdin(Arc<Mutex<Source>>);
+
+/// Whether a background job reads its shell's stdin or gets an empty one.
+///
+/// Important decision: this follows bash's `stdin_redir` flag, not a rule one
+/// would make up. Without job control `cmd &` reads `/dev/null`, unless
+/// something around it gave the shell an input: a control structure with a
+/// redirect of fd 0, `( ) < f`, a later pipeline stage, a coproc body. The
+/// flag is sticky: a control structure with redirects sets or clears it, and
+/// it keeps that value afterwards (`{ :; } 2>&1; cat &` reads nothing). Only
+/// `( )` gives the old value back. Functions, `eval` and `source` pass the
+/// caller's on, also when they have an input redirect themselves; a child
+/// `bash` starts without.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum JobStdin {
+    #[default]
+    Empty,
+    Given,
+    /// The next command is `( )` as a later pipeline stage: `Given` inside.
+    SubshellStage,
+}
+
+impl JobStdin {
+    /// In a pipeline stage that reads a pipe.
+    pub(super) fn of_stage(command: &Command) -> Self {
+        match command {
+            Command::Compound(CompoundCommand::Subshell(_), _) => Self::SubshellStage,
+            _ => Self::Given,
+        }
+    }
+
+    pub(super) fn of_redirects(redirects: &[Redirect]) -> Self {
+        let stdin = redirects.iter().any(|r| {
+            r.fd_var.is_none()
+                && matches!(r.fd, None | Some(0))
+                && matches!(
+                    r.kind,
+                    RedirectKind::Input
+                        | RedirectKind::ReadWrite
+                        | RedirectKind::HereDoc
+                        | RedirectKind::HereDocStrip
+                        | RedirectKind::HereString
+                        | RedirectKind::DupInput
+                )
+        });
+        if stdin { Self::Given } else { Self::Empty }
+    }
+}
 
 impl ShellStdin {
     pub(super) fn new(buffered: Option<StreamData>, pipe: Option<Arc<Pipe>>) -> Self {
@@ -45,6 +94,13 @@ impl ShellStdin {
 
     pub(super) fn is_buffered(&self) -> bool {
         self.lock().buffered.is_some()
+    }
+
+    pub(super) fn is_drained(&self) -> bool {
+        self.lock()
+            .buffered
+            .as_ref()
+            .is_none_or(StreamData::is_empty)
     }
 
     pub(super) fn pipe(&self) -> Option<Arc<Pipe>> {
@@ -78,9 +134,80 @@ impl ShellStdin {
         stdin.origin() == self.id()
     }
 
+    pub(super) fn is_same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    pub(super) fn buffered_len(&self) -> usize {
+        self.lock().buffered.as_ref().map_or(0, StreamData::len)
+    }
+
+    /// Drop as much of the front as `used` says.
+    pub(super) fn advance(&self, used: impl FnOnce(&[u8]) -> usize) {
+        if let Some(data) = self.lock().buffered.as_mut() {
+            let used = used(data.as_bytes());
+            data.consume_front(used);
+        }
+    }
+
     pub(super) fn consume_front(&self, n: usize) {
         if let Some(data) = self.lock().buffered.as_mut() {
             data.consume_front(n);
+        }
+    }
+
+    /// What `used` picks from the buffered part, taken off its front. `None`:
+    /// no input was ever given.
+    pub(super) fn take(&self, used: impl FnOnce(&[u8]) -> usize) -> Option<StreamData> {
+        self.lock().buffered.as_mut().map(|data| {
+            let used = used(data.as_bytes());
+            if used >= data.len() {
+                // All of it: hand the buffer over instead of a copy.
+                // Its spare room would count against the live-bytes budget.
+                let mut taken = std::mem::take(data).into_bytes();
+                taken.shrink_to_fit();
+                return taken.into();
+            }
+            let taken = data.prefix(used);
+            data.consume_front(used);
+            taken
+        })
+    }
+
+    /// Before a command reads: buffer what it needs of the streaming pipe,
+    /// one line for `read`, the requested lines/bytes for `head`, nothing for
+    /// commands that never read stdin or only run others, and everything up
+    /// to end of input otherwise. `head_closes`: `head` exits after its
+    /// input, so the writer sees a closed pipe (SIGPIPE).
+    pub(super) async fn fill(&self, want: StdinDemand, head_closes: bool) {
+        if want == StdinDemand::Nothing {
+            return;
+        }
+        let Some(pipe) = self.pipe() else {
+            return;
+        };
+        let mut filler = self.filler();
+        let mut eof = false;
+        let mut meter = DemandMeter::new(want);
+        while !meter.satisfied(&filler.buf) {
+            let chunk = if matches!(want, StdinDemand::All | StdinDemand::Bytes(_)) {
+                pipe.read_some().await
+            } else {
+                pipe.read_line_chunk().await
+            };
+            if chunk.is_empty() {
+                eof = true;
+                break;
+            }
+            filler.buf.extend_from_slice(&chunk);
+        }
+        drop(filler);
+        if head_closes && matches!(want, StdinDemand::Lines(_) | StdinDemand::Bytes(_)) && !eof {
+            pipe.close_read();
+            eof = true;
+        }
+        if eof || want == StdinDemand::All {
+            self.lock().pipe = None;
         }
     }
 
@@ -99,7 +226,13 @@ pub(super) struct Filler<'a> {
 
 impl Drop for Filler<'_> {
     fn drop(&mut self) {
-        self.stdin.lock().buffered = Some(std::mem::take(&mut self.buf).into());
+        let mut buf = std::mem::take(&mut self.buf);
+        let mut source = self.stdin.lock();
+        // Another holder may have filled the source meanwhile.
+        if let Some(later) = source.buffered.take() {
+            buf.extend_from_slice(later.as_bytes());
+        }
+        source.buffered = Some(buf.into());
     }
 }
 
@@ -123,6 +256,18 @@ mod tests {
         assert!(stdin.hands_down(&view.clone()));
         assert!(!other.hands_down(&view));
         assert!(!stdin.hands_down(&StreamData::new()));
+    }
+
+    #[test]
+    fn two_fillers_keep_all_bytes() {
+        let stdin = ShellStdin::new(Some("a".into()), None);
+        let mut first = stdin.filler();
+        let mut second = stdin.filler();
+        first.buf.extend_from_slice(b"b");
+        second.buf.extend_from_slice(b"c");
+        drop(first);
+        drop(second);
+        assert_eq!(stdin.view().unwrap().as_bytes().len(), 3);
     }
 
     #[test]

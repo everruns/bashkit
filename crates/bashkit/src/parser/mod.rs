@@ -982,6 +982,19 @@ impl<'a> Parser<'a> {
                         });
                     }
                 }
+                Some(tokens::Token::DupFdInWord(fd)) => {
+                    let fd = *fd;
+                    self.advance();
+                    if let Ok(target) = self.expect_word() {
+                        redirects.push(Redirect {
+                            fd: Some(fd),
+                            fd_var: None,
+                            kind: RedirectKind::DupInput,
+                            target,
+                            heredoc_delim: None,
+                        });
+                    }
+                }
                 Some(tokens::Token::DupInput) => {
                     self.advance();
                     if let Ok(target) = self.expect_word() {
@@ -3395,6 +3408,7 @@ impl<'a> Parser<'a> {
                     | tokens::Token::DupFdWord(_)
                     | tokens::Token::DupInput
                     | tokens::Token::DupFdIn(..)
+                    | tokens::Token::DupFdInWord(_)
                     | tokens::Token::DupFdClose(_)
                     | tokens::Token::RedirectFdIn(_)
                     | tokens::Token::RedirectReadWrite
@@ -3764,6 +3778,18 @@ impl<'a> Parser<'a> {
                     fd: Some(fd),
                     fd_var: None,
                     kind: RedirectKind::DupOutput,
+                    target,
+                    heredoc_delim: None,
+                });
+            }
+            Some(tokens::Token::DupFdInWord(fd)) => {
+                let fd = *fd;
+                self.advance();
+                let target = self.expect_word()?;
+                redirects.push(Redirect {
+                    fd: Some(fd),
+                    fd_var: None,
+                    kind: RedirectKind::DupInput,
                     target,
                     heredoc_delim: None,
                 });
@@ -4144,7 +4170,7 @@ impl<'a> Parser<'a> {
                     push_part!(WordPart::Length(var_name));
                 }
             }
-        } else if chars.peek() == Some(&'!') {
+        } else if chars.peek() == Some(&'!') && !names_last_job(chars) {
             // Check for ${!arr[@]} or ${!arr[*]} - array indices
             // or ${!var} - indirect expansion
             chars.next(); // consume '!'
@@ -4293,10 +4319,10 @@ impl<'a> Parser<'a> {
             }
 
             // Handle special parameters: ${@...}, ${*...}, ${-...},
-            // ${?...}, ${$...}
+            // ${?...}, ${$...}, ${!...}
             if var_name.is_empty()
                 && let Some(&c) = chars.peek()
-                && matches!(c, '@' | '*' | '-' | '?' | '$' | '#')
+                && matches!(c, '@' | '*' | '-' | '?' | '$' | '#' | '!')
             {
                 var_name.push(chars.next().unwrap());
             }
@@ -5203,6 +5229,15 @@ fn scan_parameter_subscript(
         emit(c);
     }
     None
+}
+
+/// `${!}`, `${!-x}`, `${!:0:2}`: nothing or an operator follows the `!`, so this is
+/// `$!` itself and not an indirect expansion.
+fn names_last_job(chars: &std::iter::Peekable<std::str::Chars<'_>>) -> bool {
+    matches!(
+        chars.clone().nth(1),
+        Some('}' | '-' | ':' | '=' | '+' | '?' | '%' | '/' | '^' | ',')
+    )
 }
 
 /// The text of a subscript, after its `[` was consumed, without surrounding

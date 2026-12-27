@@ -45,6 +45,43 @@ pub(crate) struct BashHistory {
     pub(crate) pending_truncate: bool,
 }
 
+/// The command that follows the data a command read, when `script` has it as
+/// such, and the number of data lines. `before` and `left` are the bytes
+/// left of the script `source` then and now, `lines` the lines run so far.
+fn command_after_data(
+    script: &Script,
+    source: &str,
+    before: usize,
+    left: usize,
+    lines: usize,
+) -> Option<(usize, usize)> {
+    // Their line numbers are part of these already.
+    if script.trailing_error.is_some()
+        || script
+            .commands
+            .iter()
+            .any(|c| matches!(c, crate::parser::Command::Function(_)))
+    {
+        return None;
+    }
+    let at = source.len().checked_sub(left)?;
+    let data = source.get(source.len().checked_sub(before)?..at)?;
+    if !data.ends_with('\n') {
+        return None;
+    }
+    let skipped = data.bytes().filter(|&b| b == b'\n').count();
+    let line = lines + skipped + 1;
+    let next = script
+        .command_starts
+        .partition_point(|&(offset, _)| offset < at);
+    let previous_end = script.command_end_lines.get(next.checked_sub(1)?)?;
+    let starts_there = script
+        .command_starts
+        .get(next)
+        .is_none_or(|start| start.1 >= line);
+    (*previous_end < line && starts_there).then_some((next, skipped))
+}
+
 /// The shell's own input, read command line by command line.
 pub(crate) struct LineReader {
     /// The script being read (identity only, never dereferenced).
@@ -56,6 +93,48 @@ pub(crate) struct LineReader {
     last_line: usize,
     /// `bash -i` reading stdin: prompts and PROMPT_COMMAND.
     pub(crate) interactive: bool,
+    /// The script comes from the shell's stdin, which its commands read too.
+    pub(super) stdin: Option<StdinScript>,
+}
+
+/// Where a shell is in the script on its stdin (`curl ... | bash`).
+///
+/// Important decision: the whole script is parsed at once, but its commands
+/// see the stdin bash leaves them, which is everything after the line being
+/// run. If one of them reads from it (`read answer`, `cat`), those lines are
+/// data: they are cut out of the script, and what follows is parsed again.
+/// Running them as commands would execute text that was never meant as code.
+/// Usually what follows is a command the first parse found too, and running
+/// goes on there: parsing the rest for each `read` would be quadratic.
+pub(super) struct StdinScript {
+    /// Lines of the script taken off stdin so far.
+    lines: usize,
+    /// What was left of stdin then.
+    left: usize,
+    source: super::stdin::ShellStdin,
+    /// The script is stdin byte for byte, so `left` also counts back from
+    /// its end (not so after invalid UTF-8).
+    exact: bool,
+}
+
+impl StdinScript {
+    pub(super) fn new(source: super::stdin::ShellStdin, script: &str) -> Self {
+        let left = source.buffered_len();
+        Self {
+            lines: 0,
+            left,
+            source,
+            exact: left == script.len(),
+        }
+    }
+}
+
+/// How a script on stdin goes on after a command read from it.
+pub(super) enum MovedScript {
+    /// At this command of the script as parsed.
+    At(usize),
+    /// With this text from this byte offset and line.
+    Text(Arc<str>, usize, usize),
 }
 
 impl LineReader {
@@ -66,6 +145,7 @@ impl LineReader {
             line_starts: Vec::new(),
             last_line: 0,
             interactive,
+            stdin: None,
         }
     }
 
@@ -77,6 +157,15 @@ impl LineReader {
     pub(super) fn retarget(&mut self, from: &Script, to: &Script) {
         if self.reads(from) {
             self.script_addr = to as *const Script as usize;
+        }
+    }
+
+    /// The reader of `script` while its commands share its input.
+    fn stdin_script(&mut self, script: &Script) -> Option<&mut StdinScript> {
+        if self.reads(script) {
+            self.stdin.as_mut()
+        } else {
+            None
         }
     }
 
@@ -195,6 +284,84 @@ impl Interpreter {
         } else {
             LineWork::None
         }
+    }
+
+    /// Before command `index` of `script` runs: take the line it is on, with
+    /// all the lines its commands span, off a stdin that holds the script.
+    #[inline(never)]
+    pub(super) fn take_script_line(&mut self, script: &Script, index: usize) {
+        let Some(on_stdin) = self
+            .line_reader
+            .as_mut()
+            .and_then(|reader| reader.stdin_script(script))
+        else {
+            return;
+        };
+        let mut lines = 0;
+        for at in index..script.commands.len() {
+            let start = script.command_starts.get(at).map_or(0, |start| start.1);
+            if at > index && start > lines {
+                break;
+            }
+            lines = script.command_end_lines.get(at).copied().unwrap_or(start);
+        }
+        if lines <= on_stdin.lines {
+            return;
+        }
+        let new = lines - on_stdin.lines;
+        on_stdin.lines = lines;
+        let mut left = 0;
+        on_stdin.source.advance(|bytes| {
+            let taken = super::lines_len(bytes, new);
+            left = bytes.len() - taken;
+            taken
+        });
+        on_stdin.left = left;
+    }
+
+    /// Before the next line of a script on stdin is run: how the script goes
+    /// on when a command read from that stdin, or `exec < f` replaced it.
+    pub(super) fn moved_script_rest<'a>(
+        &'a mut self,
+        script: &'a Script,
+        parsed_with: &'a crate::parser::ParseOptions,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Option<MovedScript>> + Send + 'a>> {
+        Box::pin(async move {
+            let stdin = self.stdin.clone();
+            let now = self.parse_options();
+            let reader = self.line_reader.as_mut()?;
+            let text = Arc::clone(&reader.source);
+            let on_stdin = reader.stdin_script(script)?;
+            let same = on_stdin.source.is_same(&stdin);
+            if same && stdin.buffered_len() == on_stdin.left {
+                return None;
+            }
+            stdin.fill(super::StdinDemand::All, false).await;
+            let left = stdin.buffered_len();
+            let before = std::mem::replace(&mut on_stdin.left, left);
+            on_stdin.source = stdin.clone();
+            let lines = on_stdin.lines;
+            if same
+                && on_stdin.exact
+                && now == *parsed_with
+                && let Some((index, skipped)) =
+                    command_after_data(script, &text, before, left, lines)
+            {
+                on_stdin.lines += skipped;
+                self.line_base -= isize::try_from(skipped).unwrap_or(0);
+                return Some(MovedScript::At(index));
+            }
+            let done = super::lines_len(text.as_bytes(), lines);
+            let mut source = text.get(..done)?.to_string();
+            source.push_str(&stdin.view().unwrap_or_default().text_lossy());
+            let source: Arc<str> = source.into();
+            if let Some(on_stdin) = &mut reader.stdin {
+                on_stdin.exact = source.len() == done + left;
+            }
+            reader.source = Arc::clone(&source);
+            reader.line_starts.clear();
+            Some(MovedScript::Text(source, done, lines + 1))
+        })
     }
 
     /// Add one line to the history (bash `add_history`), then stifle to

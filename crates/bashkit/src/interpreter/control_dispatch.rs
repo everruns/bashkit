@@ -96,7 +96,9 @@ macro_rules! sequence_body {
             // result.errexit_suppressed (e.g. AND-OR lists).
             let suppress = result.errexit_suppressed;
             if $check_errexit && $shell.errexit_active() && exit_code != 0 && !suppress {
+                $shell.ending.unwinds &= !$shell.ending.in_function;
                 $shell.errexit_fired = true;
+                // A function that ends the shell does so with all redirects.
                 return Ok(ExecResult {
                     stdout,
                     stderr,
@@ -482,11 +484,15 @@ macro_rules! compound_redirect_body {
                 $shell.current_line = line;
             }
             // Process input redirections before executing $compound.
-            // WTF: a coproc fd as a $compound's stdin (`while read l; do
-            // ...; done <&${C[0]}`) is read to end of input up front, not
-            // line by line as the loop runs.
             let stdin_setup = match $shell
-                .process_input_redirections(None, $redirects, StdinDemand::All, HighFdStdin::Any)
+                .process_input_redirections(
+                    None,
+                    $redirects,
+                    InputUse {
+                        share: true,
+                        ..InputUse::of(StdinDemand::All)
+                    },
+                )
                 .await
             {
                 Ok(s) => s,
@@ -500,7 +506,13 @@ macro_rules! compound_redirect_body {
             let stdin = stdin_setup.stdin;
             // An input of its own replaces the whole stdin: the body must
             // not read on into the enclosing pipe once it is used up.
-            let stdin_scope = stdin.map(|stdin| $shell.enter_own_stdin(Some(stdin)));
+            let stdin_scope = match stdin_setup.shared {
+                Some(fd) => Some(StdinScope::Own(std::mem::replace(
+                    &mut $shell.stdin,
+                    fd.source.clone(),
+                ))),
+                None => stdin.map(|stdin| $shell.enter_own_stdin(Some(stdin))),
+            };
 
             // Suspend output callback while output $redirects are active
             // so that maybe_emit_output inside the $compound body does not
@@ -525,7 +537,11 @@ macro_rules! compound_redirect_body {
                 }
                 $shell.pending_fd_capture_depth += 1;
             }
-            let result = control_compound!($kind, $shell, $compound $(, $prepared)?).await;
+            let mut result = control_compound!($kind, $shell, $compound $(, $prepared)?).await;
+            if !$redirects.is_empty() {
+                let fails = !matches!($compound, CompoundCommand::Subshell(_));
+                $shell.run_exit_trap_in_place(&mut result, fails).await;
+            }
             if capture_pending_fd {
                 $shell.pending_fd_capture_depth = $shell.pending_fd_capture_depth.saturating_sub(1);
                 if result.is_err() {

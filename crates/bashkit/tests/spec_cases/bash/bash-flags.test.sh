@@ -32,11 +32,10 @@ hello
 
 ### bash_u_nounset
 # bash -u enables nounset checking
-### bash_diff
 bash -u -c 'echo $UNDEFINED_VAR_XYZ' 2>/dev/null
 echo "exit:$?"
 ### expect
-exit:1
+exit:127
 ### end
 
 ### bash_o_errexit
@@ -57,11 +56,10 @@ exit:1
 
 ### bash_o_nounset
 # bash -o nounset enables nounset
-### bash_diff
 bash -o nounset -c 'echo $UNDEFINED_XYZ' 2>/dev/null
 echo "exit:$?"
 ### expect
-exit:1
+exit:127
 ### end
 
 ### bash_combined_eu

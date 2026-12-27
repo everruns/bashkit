@@ -59,7 +59,7 @@ pub struct StreamData {
 }
 
 // Host-facing stream values can be cloned outside any request. Clones share
-// the buffer; use try_clone_budgeted for a separately admitted copy.
+// the buffer.
 impl Clone for StreamData {
     fn clone(&self) -> Self {
         Self {
@@ -167,27 +167,6 @@ impl StreamData {
         Ok((Self::from_parts(bytes, Some(text)), storage))
     }
 
-    /// Copy both representations through the existing capacity-owning builders.
-    pub(crate) fn try_clone_budgeted(
-        &self,
-        budget: &crate::limits::ExecutionBudget,
-    ) -> Result<(Self, StreamStorage), crate::limits::LimitExceeded> {
-        budget.consume_work(1 + self.retained_len().div_ceil(1024) as u64)?;
-        let mut bytes = crate::limits::BudgetedBytes::new(Some(budget))?;
-        bytes.try_extend_from_slice(self.as_bytes())?;
-        let (bytes, byte_storage) = bytes.into_parts();
-        if self.is_utf8() {
-            return Ok((Self::from_parts(bytes, None), [byte_storage, None]));
-        }
-        let mut text = crate::limits::BudgetedString::new(Some(budget))?;
-        text.try_push_str(self.text_view())?;
-        let (text, text_storage) = text.into_parts();
-        Ok((
-            Self::from_parts(bytes, Some(text)),
-            [byte_storage, text_storage],
-        ))
-    }
-
     /// Whether the live bytes are stored as valid UTF-8 (their own view).
     fn is_utf8(&self) -> bool {
         self.buffer
@@ -275,11 +254,6 @@ impl StreamData {
         self.as_bytes().len()
     }
 
-    /// Live bytes retained by this buffer: the raw bytes plus the decoded
-    /// text kept alongside them.
-    pub(crate) fn retained_len(&self) -> usize {
-        self.len().saturating_add(self.text_view().len())
-    }
     pub fn is_empty(&self) -> bool {
         self.as_bytes().is_empty()
     }
@@ -872,27 +846,6 @@ mod tests {
         assert!(budget.live_bytes_for_test() >= 8);
         drop((stream, raw, text));
         assert_eq!(budget.live_bytes_for_test(), 0);
-    }
-
-    #[test]
-    fn budgeted_clone_exact_boundary_and_refund() {
-        for (limit, succeeds) in [(1, false), (2, true)] {
-            let budget = crate::limits::ExecutionBudget::new(
-                &crate::ExecutionLimits::new().max_live_intermediate_bytes(limit),
-                std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            );
-            let source = StreamData::from("ab");
-            let result = source.try_clone_budgeted(&budget);
-            if succeeds {
-                let (copy, storage) = result.unwrap();
-                assert_eq!(copy, source);
-                assert_eq!(budget.live_bytes_for_test(), 2);
-                drop((copy, storage));
-            } else {
-                assert!(result.is_err());
-            }
-            assert_eq!(budget.live_bytes_for_test(), 0);
-        }
     }
 
     #[test]

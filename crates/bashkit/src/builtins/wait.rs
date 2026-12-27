@@ -95,6 +95,9 @@ impl Builtin for Wait {
                         stdout.try_absorb(&mut r.stdout, usize::MAX, budget)?;
                         stderr.try_absorb(&mut r.stderr, usize::MAX, budget)?;
                         exit_code = r.exit_code;
+                        if let Some(pid) = reaped_pid {
+                            table.record_status(pid, exit_code);
+                        }
                     }
                 }
                 None => exit_code = 127,
@@ -109,8 +112,14 @@ impl Builtin for Wait {
                     stderr.try_absorb(&mut r.stderr, usize::MAX, budget)?;
                 }
             }
+            // As in bash, nothing is left to ask about after that.
+            table.forget_statuses();
         } else {
             for spec in ids {
+                if let Some(status) = jobs.lock().ended_status(spec) {
+                    exit_code = status;
+                    continue;
+                }
                 let Some(id) = jobs.lock().resolve(spec) else {
                     let msg = if spec.starts_with('%') {
                         format!("bash: wait: {spec}: no such job\n")
@@ -136,6 +145,9 @@ impl Builtin for Wait {
                         stdout.try_absorb(&mut r.stdout, usize::MAX, budget)?;
                         stderr.try_absorb(&mut r.stderr, usize::MAX, budget)?;
                         exit_code = r.exit_code;
+                        if let Ok(pid) = u32::try_from(id) {
+                            jobs.lock().record_status(pid, exit_code);
+                        }
                     }
                     None => exit_code = 127,
                 }

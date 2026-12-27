@@ -25,7 +25,7 @@
 //!   shells share is a wrong answer wherever ids tell shells apart (which one
 //!   owns the EXIT trap, `$!` of a job against its own `$BASHPID`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering as AtomicOrdering};
@@ -89,7 +89,16 @@ pub struct JobTable {
     next_pid: Arc<AtomicU32>,
     running: FuturesUnordered<Running>,
     driver: Option<Waker>,
+    /// Exit statuses of ended process substitutions and of jobs already
+    /// waited for, oldest first. bash keeps them for `wait PID`, as often as
+    /// it is asked, but they are not jobs: `jobs` and `wait -n` do not see
+    /// them, and a plain `wait` drops them.
+    ended: VecDeque<(u32, i32)>,
 }
+
+/// THREAT[TM-DOS-122]: statuses kept for `wait PID` after the process
+/// ended (bash keeps as many as `ulimit -u` allows processes).
+const MAX_ENDED: usize = 1024;
 
 impl Default for JobTable {
     fn default() -> Self {
@@ -109,7 +118,31 @@ impl JobTable {
             next_pid,
             running: FuturesUnordered::new(),
             driver: None,
+            ended: VecDeque::new(),
         }
+    }
+
+    /// A process substitution or a job waited for by `pid` ended with
+    /// `status`.
+    pub(crate) fn record_status(&mut self, pid: u32, status: i32) {
+        if self.ended.len() == MAX_ENDED {
+            self.ended.pop_front();
+        }
+        self.ended.push_back((pid, status));
+    }
+
+    pub(crate) fn forget_statuses(&mut self) {
+        self.ended.clear();
+    }
+
+    /// The status `wait PID` returns for one of those.
+    pub(crate) fn ended_status(&self, pid: &str) -> Option<i32> {
+        let pid: u32 = pid.parse().ok()?;
+        self.ended
+            .iter()
+            .rev()
+            .find(|(ended, _)| *ended == pid)
+            .map(|(_, status)| *status)
     }
 
     /// Allocate a virtual PID. Every shell, job and coprocess of a session
@@ -327,6 +360,7 @@ impl JobTable {
             }
         }
         self.jobs.clear();
+        self.ended.clear();
         self.running = FuturesUnordered::new();
     }
 
