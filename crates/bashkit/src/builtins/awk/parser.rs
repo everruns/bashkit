@@ -76,6 +76,8 @@ pub(super) struct Parser<'a> {
     /// Source labels for statement locations.
     sources: &'a [Source],
     loc_index: HashMap<(usize, u32), u32>,
+    /// Where `loc` last counted lines: (source start, position, line).
+    counted: (usize, usize, u32),
     /// Calls seen before their function's definition: (func id, offset).
     pending_calls: Vec<(u32, usize)>,
 }
@@ -111,6 +113,7 @@ impl<'a> Parser<'a> {
             loop_depth: 0,
             sources,
             loc_index: HashMap::new(),
+            counted: (0, 0, 1),
             pending_calls: Vec::new(),
         }
     }
@@ -211,11 +214,18 @@ impl<'a> Parser<'a> {
             .rposition(|s| s.start <= pos)
             .unwrap_or(0);
         let start = self.sources.get(si).map_or(0, |s| s.start);
-        let line = self.src[start..pos.min(self.src.len())]
-            .bytes()
-            .filter(|&b| b == b'\n')
-            .count() as u32
-            + 1;
+        // Go on from the last statement: counting from the start each time
+        // takes quadratic time.
+        let end = pos.min(self.src.len());
+        let (from, line) = match self.counted {
+            (source, at, line) if source == start && at <= end => (at, line),
+            _ => (start, 1),
+        };
+        let newlines = self.src.as_bytes()[from..end]
+            .iter()
+            .filter(|&&b| b == b'\n');
+        let line = line + newlines.count() as u32;
+        self.counted = (start, end, line);
         if let Some(&i) = self.loc_index.get(&(si, line)) {
             return i;
         }
@@ -782,7 +792,10 @@ impl<'a> Parser<'a> {
                 Some(match kind {
                     Tok::Gt => Redirect::File(target),
                     Tok::Append => Redirect::Append(target),
-                    _ => Redirect::Pipe(target),
+                    _ => {
+                        self.prog.may_run_commands = true;
+                        Redirect::Pipe(target)
+                    }
                 })
             }
             Tok::PipeAmp => return self.err("coprocesses (|&) are not supported"),
@@ -957,6 +970,7 @@ impl<'a> Parser<'a> {
             self.chain()?;
             self.advance()?;
             let var = self.parse_getline_var()?;
+            self.prog.may_run_commands = true;
             l = Expr::Getline(GetlineSrc::Cmd(Box::new(l)), var);
         }
         if self.tok == Tok::PipeAmp {
@@ -1341,6 +1355,7 @@ impl<'a> Parser<'a> {
                 }
                 let v = Expr::Var(self.var(&name));
                 let args = self.parse_args()?;
+                self.prog.may_run_commands = true;
                 Ok(Expr::Indirect(Box::new(v), args))
             }
             Tok::Builtin(name) => {
@@ -1348,6 +1363,7 @@ impl<'a> Parser<'a> {
                 let Some(bi) = Bi::from_name(&name) else {
                     return self.syntax();
                 };
+                self.prog.may_run_commands |= bi == Bi::System;
                 let args = if self.tok == Tok::LParen {
                     self.parse_args()?
                 } else if bi == Bi::Length {

@@ -287,6 +287,9 @@ pub(super) struct Program {
     /// Statement locations: (source label, line number).
     pub(super) locs: Vec<(String, u32)>,
     pub(super) ranges: usize,
+    /// Holds `system()`, a pipe to or from a command, or an indirect call,
+    /// which can reach `system`. `analyze` reads it (TM-ESC-032).
+    pub(super) may_run_commands: bool,
 }
 
 /// Special variables, in global slot order.
