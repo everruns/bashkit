@@ -1,0 +1,44 @@
+description = "Characters a shell might reserve for itself, as data in every construct (#3231)"
+setup = "u=; one=1"
+template = "{use}\necho \"rc=$?\""
+
+# Any character can be the script's own data. An implementation that marks
+# quoting or placeholders inside the text loses or changes the one it picked.
+[axes]
+c = [
+  "é",
+  "\u001E",
+  "\u001F",
+  "\uE000",
+  "\uE00F",
+  "\uF8FF",
+  "\uFDD0",
+  "\uFFFD",
+  "\U000F0000",
+  "\U000F0001",
+  "\U000F0024",
+  "\U000FFFEF",
+  "\U000FFFFD",
+  "\U0010FFFD",
+]
+use = [
+  "printf '%s\\n' 'a{c}b' | { read v; echo \"$v\"; }",
+  "printf '%s\\n' 'a\\ {c}b c' | { read v w; echo \"$v|$w\"; }",
+  "printf '%s\\n' 'a{c}b' | { IFS={c} read v w; echo \"$v|$w\"; }",
+  "printf '%s\\n' 'a\\:{c}:c{c}' | { IFS=: read v w; echo \"$v|$w\"; }",
+  "read -ra a <<< '{c} b{c}'; echo \"${#a[@]}:${a[0]}:${a[1]}\"",
+  "echo {a,{c}}b {c}{1,2} \"{c}\"{a,b} {c}{a,b}$one'{c}'",
+  "echo \"${u:-a{c}b}\" ${u:-'a{c} b'} \"${u:-\"a{c}\"}\" ${one:+{c}}",
+  "v=a{c}b{c}c; echo \"${v#*{c}}\" \"${v%{c}*}\" \"${v/{c}/-}\" \"${v//{c}/\"-\"}\" \"${v//b/{c}}\"",
+  "v=a{c}b; [[ $v == a\"{c}\"b ]] && echo 1; [[ $v =~ a({c})b ]] && echo \"${BASH_REMATCH[1]}\"; case $v in *{c}*) echo 3;; esac",
+  "declare -a a=(1 {c}) x=\"{c}0{c}\" 'y={c}'; echo \"${a[*]}|$x|$y\"",
+  "declare -A m=([{c}]=1 [a{c}]=2); k={c}; echo \"${m[$k]}${m[a{c}]}\"",
+  "v='a{c} b{c}'; for i in $v; do echo \"$i\"; done; IFS={c}; set -- $v; echo $#",
+  "cat <<E\na{c}b ${u:-{c}} ${u:-\"{c}\"} $(echo {c})\nE",
+  "v=$(cat <<E\n${u:-{c}}\nE\n); echo \"$v\"",
+  "printf '%s\\n' $'a{c}b' $\"a{c}b\" $\"${u:-{c}}$(echo {c})\"",
+  "eval 'echo a{c}b \"a{c}b\"'; bash -c 'echo \"$1\"' _ {c}",
+  "printf '{c}\\nb\\n' | { mapfile -t a; echo \"${a[0]}\"; }",
+  "echo a{c}b | sed 's/{c}/[&]/'; echo a{c}b | grep -o {c}; echo a{c}b | awk -F{c} '{print $2 FS}'",
+  "printf \"'a{c} b' {c}\\n\" | xargs -n1 echo",
+]

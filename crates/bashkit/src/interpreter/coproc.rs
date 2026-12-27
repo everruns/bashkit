@@ -90,7 +90,8 @@ pub(super) async fn read_coproc_input(
     demand: StdinDemand,
 ) -> crate::StreamData {
     let mut buf = Vec::new();
-    while !demand.satisfied(&buf) {
+    let mut meter = DemandMeter::new(demand);
+    while !meter.satisfied(&buf) {
         let chunk = if matches!(demand, StdinDemand::All | StdinDemand::Bytes(_)) {
             pipe.read_some().await
         } else {

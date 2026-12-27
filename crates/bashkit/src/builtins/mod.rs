@@ -1455,6 +1455,20 @@ impl<'a> Context<'a> {
             .unwrap_or_default()
     }
 
+    /// Most bytes a builtin may render into one buffer that is not itself
+    /// charged to the live-memory budget.
+    ///
+    /// Decision (#3229): not `max_stdout_bytes`. That bounds what the script's
+    /// caller captures, and a builtin cannot tell whether its output goes
+    /// there or into a file or pipe, where a cut would lose data. The
+    /// interpreter cuts captured output itself and says so.
+    pub(crate) fn render_limit(&self) -> usize {
+        let limits = self.execution_limits();
+        usize::try_from(limits.max_live_intermediate_bytes / 4)
+            .unwrap_or(usize::MAX)
+            .max(limits.max_stdout_bytes)
+    }
+
     /// Aggregate budget shared by this request's commands and runtimes.
     pub fn execution_budget(
         &self,

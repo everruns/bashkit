@@ -46,24 +46,50 @@ impl Builtin for Bc {
             return Ok(r);
         }
         let mut math_lib = false;
-        let mut expr_args: Vec<&str> = Vec::new();
-
+        let mut operands: Vec<&str> = Vec::new();
+        let mut options = true;
         for arg in ctx.args {
             match arg.as_str() {
-                "-l" => math_lib = true,
-                _ => expr_args.push(arg),
+                "--" if options => options = false,
+                "-l" | "--mathlib" if options => math_lib = true,
+                // Nothing to silence, warn about or prompt for here.
+                "-q" | "--quiet" | "-s" | "--standard" | "-w" | "--warn" | "-i"
+                | "--interactive"
+                    if options => {}
+                _ => operands.push(arg),
             }
         }
 
-        // bc reads from stdin primarily
-        let input = if let Some(stdin) = ctx.stdin {
-            stdin.to_string()
-        } else if !expr_args.is_empty() {
-            // Some agents pass expression as argument
-            expr_args.join(" ")
-        } else {
-            return Ok(ExecResult::ok(String::new()));
-        };
+        // GNU runs each FILE in order, then standard input.
+        let mut sources: Vec<(&str, String)> = Vec::new();
+        let mut unavailable = None;
+        for &name in &operands {
+            match ctx.fs.read_file(&super::resolve_path(ctx.cwd, name)).await {
+                Ok(bytes) => {
+                    ctx.consume_budget_input(bytes.len())?;
+                    sources.push((name, String::from_utf8_lossy(&bytes).into_owned()));
+                }
+                // Some agents pass the expression itself (`bc "1+2"`).
+                Err(_) if sources.is_empty() && ctx.stdin.is_none() && is_expression(name) => {
+                    sources.push((STDIN_NAME, operands.join(" ")));
+                    break;
+                }
+                Err(e) => {
+                    let reason = crate::error::io_error_reason(&e);
+                    unavailable = Some(if reason == "Is a directory" {
+                        format!("bc: {name}: {reason}\n")
+                    } else {
+                        format!("File {name} is unavailable.\n")
+                    });
+                    break;
+                }
+            }
+        }
+        if unavailable.is_none()
+            && let Some(stdin) = ctx.stdin
+        {
+            sources.push((STDIN_NAME, stdin.to_string()));
+        }
 
         let default_scale = if math_lib { 20 } else { 0 };
         let budget = ctx
@@ -77,44 +103,75 @@ impl Builtin for Bc {
         let mut state = BcState::new(default_scale, budget);
         let line_length = output_line_length(ctx.env.get("BC_LINE_LENGTH"));
         let mut output = String::new();
+        // Like GNU, a statement that fails is reported and the next line runs;
+        // only a missing file or one of our own caps fails the command.
+        let mut stderr = String::new();
+        let mut exit_code = 0;
 
-        // Split input into statements by newlines and semicolons
-        for line in input.lines() {
-            let line = line.trim();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-
-            for stmt in line.split(';') {
-                let stmt = stmt.trim();
-                if stmt.is_empty() {
+        'run: for (name, input) in &sources {
+            for (index, line) in input.lines().enumerate() {
+                let line = line.trim();
+                if line.is_empty() || line.starts_with('#') {
                     continue;
                 }
+                // bc quits when it reads `quit`, before it runs that line.
+                if line.split(';').any(|stmt| stmt.trim() == "quit") {
+                    unavailable = None;
+                    break 'run;
+                }
 
-                match state.execute_statement(stmt) {
-                    Ok(Some(val)) => {
-                        push_wrapped(&mut output, &val, line_length);
-                        // THREAT[TM-DOS-162]: one short name can print a
-                        // huge number again and again.
-                        if output.len() > BC_MAX_OUTPUT_BYTES {
-                            return Ok(cap_exceeded(
-                                "bc",
-                                output,
-                                "output byte",
-                                BC_MAX_OUTPUT_BYTES,
-                            ));
-                        }
+                for stmt in line.split(';') {
+                    let stmt = stmt.trim();
+                    if stmt.is_empty() {
+                        continue;
                     }
-                    Ok(None) => {} // assignment, no output
-                    Err(BcError::Limit(e)) => return Err(e),
-                    Err(BcError::Message(e)) => {
-                        return Ok(ExecResult::err(format!("(standard_in) 1: {}\n", e), 1));
+                    if stmt == "halt" {
+                        unavailable = None;
+                        break 'run;
+                    }
+
+                    match state.execute_statement(stmt) {
+                        Ok(Some(val)) => {
+                            push_wrapped(&mut output, &val, line_length);
+                            // THREAT[TM-DOS-162]: one short name can print a
+                            // huge number again and again.
+                            if output.len() > BC_MAX_OUTPUT_BYTES {
+                                let mut result =
+                                    cap_exceeded("bc", output, "output byte", BC_MAX_OUTPUT_BYTES);
+                                stderr.push_str(&result.stderr.text_lossy());
+                                result.stderr = stderr.into();
+                                return Ok(result);
+                            }
+                        }
+                        Ok(None) => {} // assignment, no output
+                        Err(BcError::Limit(e)) => return Err(e),
+                        Err(BcError::Message(e)) => {
+                            if stderr.len() < MAX_DIAGNOSTIC_BYTES {
+                                stderr.push_str(&format!("{name} {}: {e}\n", index + 1));
+                            }
+                            break;
+                        }
+                        Err(BcError::Cap(e)) => {
+                            stderr.push_str(&format!("{name} {}: {e}\n", index + 1));
+                            unavailable = None;
+                            exit_code = 1;
+                            break 'run;
+                        }
                     }
                 }
             }
         }
+        if let Some(message) = unavailable {
+            stderr.push_str(&message);
+            exit_code = 1;
+        }
 
-        Ok(ExecResult::ok(output))
+        Ok(ExecResult {
+            stdout: output.into(),
+            stderr: stderr.into(),
+            exit_code,
+            ..Default::default()
+        })
     }
 
     fn llm_hint(&self) -> Option<&'static str> {
@@ -122,9 +179,27 @@ impl Builtin for Bc {
     }
 }
 
-/// Why a statement failed: a bc diagnostic, or the request budget ran out.
+/// What GNU calls standard input in diagnostics.
+const STDIN_NAME: &str = "(standard_in)";
+
+/// Error text kept per run; a script of bad lines is one message per line.
+const MAX_DIAGNOSTIC_BYTES: usize = 4096;
+
+/// Does an operand that names no file read as an expression (`1+2`,
+/// `scale=2;...`, `sqrt(2)`) rather than as a mistyped file name?
+fn is_expression(operand: &str) -> bool {
+    let text = operand.trim_start();
+    text.starts_with(|c: char| c.is_ascii_digit() || "(.-+".contains(c))
+        && !text.starts_with("./")
+        && !text.starts_with("..")
+        || text.contains(['=', '('])
+}
+
+/// Why a statement failed: a bc diagnostic, one of bashkit's own caps, or the
+/// request budget ran out.
 enum BcError {
     Message(String),
+    Cap(String),
     Limit(crate::Error),
 }
 
@@ -302,7 +377,9 @@ impl Num {
 }
 
 fn too_large() -> BcError {
-    format!("number too large: maximum is {BC_MAX_DIGITS} digits").into()
+    BcError::Cap(format!(
+        "number too large: maximum is {BC_MAX_DIGITS} digits"
+    ))
 }
 
 struct BcState {
@@ -366,7 +443,7 @@ impl BcState {
             let base = u32::try_from(val.at_scale(0))
                 .ok()
                 .filter(|n| (2..=16).contains(n))
-                .ok_or_else(|| BcError::from(format!("{name} must be between 2 and 16")))?;
+                .ok_or_else(|| BcError::Cap(format!("{name} must be between 2 and 16")))?;
             if name == "ibase" {
                 self.ibase = base;
             } else {
@@ -383,7 +460,7 @@ impl BcState {
                 .ok()
                 .filter(|v| *v <= BC_MAX_SCALE)
                 .ok_or_else(|| {
-                    BcError::from(format!("scale too large: maximum is {BC_MAX_SCALE}"))
+                    BcError::Cap(format!("scale too large: maximum is {BC_MAX_SCALE}"))
                 })?;
             return Ok(());
         }
@@ -392,7 +469,7 @@ impl BcState {
         let old = self.variables.get(name).map_or(0, |n| size(name, n));
         let total = self.variable_bytes - old + size(name, &val);
         if total > BC_MAX_VARIABLE_BYTES {
-            return Err("variables use too much memory".into());
+            return Err(BcError::Cap("variables use too much memory".to_string()));
         }
         self.variable_bytes = total;
         self.variables.insert(name.to_string(), val);
@@ -823,7 +900,7 @@ impl<'a> ExprParser<'a> {
     // THREAT[TM-DOS-162]: `((((...` and `----...` recurse on the native stack.
     fn nested<T>(&mut self, f: impl FnOnce(&mut Self) -> BcResult<T>) -> BcResult<T> {
         if self.depth >= BC_MAX_NESTING {
-            return Err("expression nested too deeply".into());
+            return Err(BcError::Cap("expression nested too deeply".to_string()));
         }
         self.depth += 1;
         let result = f(self);
@@ -1139,10 +1216,45 @@ mod tests {
     // ==================== errors ====================
 
     #[tokio::test]
-    async fn bc_divide_by_zero() {
-        let result = run_bc("1/0\n", &[]).await;
+    async fn bc_errors_keep_the_other_results() {
+        // GNU reports the statement, runs the next line and exits 0; the
+        // results before the error used to be dropped.
+        let result = run_bc("1+1\n1/0\n2+\n4\n", &[]).await;
+        assert_eq!(result.stdout, "2\n4\n");
+        assert_eq!(
+            result.stderr,
+            "(standard_in) 2: divide by zero\n(standard_in) 3: parse error\n"
+        );
+        assert_eq!(result.exit_code, 0);
+        // One of our own caps ends the run and fails it.
+        let result = run_bc("1\n9^999999999\n2\n", &[]).await;
+        assert_eq!(result.stdout, "1\n");
         assert_eq!(result.exit_code, 1);
-        assert!(result.stderr.contains("divide by zero"));
+    }
+
+    #[tokio::test]
+    async fn bc_quit_and_halt_end_the_run() {
+        assert_eq!(run_bc("1\nquit\n2\n", &[]).await.stdout, "1\n");
+        assert_eq!(run_bc("1;halt;2\n3\n", &[]).await.stdout, "1\n");
+    }
+
+    #[tokio::test]
+    async fn bc_reads_files_then_stdin() {
+        let mut bash = crate::Bash::new();
+        let r = bash
+            .exec("echo '1+1' > a; echo 'x=5' > b; echo 'x*2' | bc a b; bc a </dev/null")
+            .await
+            .unwrap();
+        assert_eq!(r.stdout, "2\n10\n2\n");
+        // A missing file printed nothing and exited 0.
+        let r = bash.exec("bc a nope b </dev/null").await.unwrap();
+        assert_eq!(r.stdout, "2\n");
+        assert_eq!(r.stderr, "File nope is unavailable.\n");
+        assert_eq!(r.exit_code, 1);
+        let r = bash.exec("bc nope").await.unwrap();
+        assert_eq!(r.exit_code, 1);
+        let r = bash.exec("bc '1+2'; bc 'scale=1; 1/2'").await.unwrap();
+        assert_eq!(r.stdout, "3\n.5\n");
     }
 
     #[tokio::test]

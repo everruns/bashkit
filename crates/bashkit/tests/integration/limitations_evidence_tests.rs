@@ -63,6 +63,22 @@ async fn l_fs_002_no_permission_enforcement() {
     assert_eq!(result.stdout, "secret\n");
 }
 
+/// L-FS-008: a directory as an input redirect fails before the command runs.
+#[tokio::test]
+async fn l_fs_008_directory_as_input_is_an_error() {
+    let mut bash = Bash::new();
+    for script in [
+        "mapfile x < /tmp",
+        "while read -r l; do echo no; done < /tmp",
+        "x=$(< /tmp)",
+    ] {
+        let result = bash.exec(script).await.unwrap();
+        assert_eq!(result.exit_code, 1, "{script}");
+        assert_eq!(result.stdout, "", "{script}");
+        assert!(result.stderr.contains("/tmp: Is a directory"), "{script}");
+    }
+}
+
 /// L-NET-001: no raw sockets — bash's `/dev/tcp/HOST/PORT` pseudo-device
 /// does not exist; redirecting to it fails instead of opening a socket.
 #[tokio::test]

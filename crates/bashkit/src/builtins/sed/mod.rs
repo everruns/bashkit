@@ -30,7 +30,7 @@ use std::path::PathBuf;
 
 use async_trait::async_trait;
 
-use exec::{InputLine, Machine};
+use exec::{InputLine, Machine, ReadFile};
 
 use super::atomic_write::{AtomicFailpoints, atomic_replace};
 use super::{Builtin, Context};
@@ -339,8 +339,8 @@ impl Builtin for Sed {
         let sep = if opts.null_data { '\0' } else { '\n' };
 
         // `r`/`R` operands are read up front; a missing file is silently ignored
-        // exactly as in GNU sed.
-        let mut read_files: HashMap<String, String> = HashMap::new();
+        // exactly as in GNU sed, but one that exists and cannot be read is not.
+        let mut read_files: HashMap<String, ReadFile> = HashMap::new();
         for name in &program.read_files {
             if read_files.contains_key(name) {
                 continue;
@@ -351,10 +351,16 @@ impl Builtin for Sed {
                 let path = resolve(ctx.cwd, name);
                 match ctx.fs.read_file(&path).await {
                     Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
-                    Err(_) => continue,
+                    Err(e) => {
+                        let reason = crate::error::io_error_reason(&e);
+                        if reason == "Is a directory" {
+                            read_files.insert(name.clone(), ReadFile::Failed(reason.to_string()));
+                        }
+                        continue;
+                    }
                 }
             };
-            read_files.insert(name.clone(), text);
+            read_files.insert(name.clone(), ReadFile::Text(text));
         }
 
         // Gather input. Text is Unicode here (L-STREAM-001); say so when bytes
@@ -494,7 +500,9 @@ impl Builtin for Sed {
                 Ok(produced) => produced,
                 Err(error) => return Ok(ExecResult::err(format!("sed: {error}\n"), 1)),
             };
-            if in_place {
+            if in_place && machine.stopped {
+                // A cap or a read error cut the result short: keep the file.
+            } else if in_place {
                 edits.push((index, name.to_string(), produced));
             } else {
                 stdout.push_str(&produced);
@@ -566,9 +574,7 @@ impl Builtin for Sed {
             }
         }
 
-        if stderr.len() > 1024 {
-            stderr.truncate(1024);
-        }
+        let stderr = super::cap_diagnostic(stderr, 1024);
         Ok(ExecResult {
             stdout: stdout.into(),
             stderr: stderr.into(),

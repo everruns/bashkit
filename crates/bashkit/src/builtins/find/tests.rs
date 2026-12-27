@@ -2,7 +2,6 @@
 
 use super::Find;
 use crate::builtins::Ls;
-use crate::builtins::limits::FIND_MAX_OUTPUT_BYTES;
 use crate::builtins::{Builtin, Context};
 
 use std::collections::HashMap;
@@ -20,6 +19,9 @@ async fn create_test_ctx() -> (Arc<InMemoryFs>, PathBuf, HashMap<String, String>
 
     (fs, cwd, variables)
 }
+
+/// `Context::render_limit` under the default limits.
+const FIND_MAX_OUTPUT_BYTES: usize = 8_000_000;
 
 #[tokio::test]
 async fn test_find_current_dir() {

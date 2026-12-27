@@ -99,11 +99,11 @@ echo "scale=4; sqrt(2)" | bc
 ### end
 
 ### bc_divide_by_zero
-### bash_diff: VFS bc returns exit 1 on divide by zero; real bc returns exit 0 with stderr
-### exit_code: 1
-# bc divide by zero error
-echo "1/0" | bc
+# reported on stderr, and the statements after it still run
+printf '1/0\n3\n' | bc 2>/dev/null; echo "rc=$?"
 ### expect
+3
+rc=0
 ### end
 
 ### bc_literals_keep_their_digits

@@ -106,6 +106,38 @@ fn default_format(
     Some((first_width.max(last_width), prec))
 }
 
+/// Why GNU `seq -f FORMAT` refuses `format`: it needs exactly one
+/// floating-point directive. Without this check `-f x` printed `x` per number.
+fn format_problem(format: &str) -> Option<String> {
+    let mut directives = 0;
+    let mut rest = format;
+    while let Some(at) = rest.find('%') {
+        rest = &rest[at + 1..];
+        if let Some(after) = rest.strip_prefix('%') {
+            rest = after;
+            continue;
+        }
+        directives += 1;
+        if directives > 1 {
+            return Some(format!("'{format}' has too many % directives"));
+        }
+        rest = rest.trim_start_matches(['-', '+', '#', '0', ' ', '\'']);
+        rest = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+        if let Some(precision) = rest.strip_prefix('.') {
+            rest = precision.trim_start_matches(|c: char| c.is_ascii_digit());
+        }
+        rest = rest.strip_prefix('L').unwrap_or(rest);
+        let Some(conversion) = rest.chars().next() else {
+            return Some(format!("'{format}' ends in %"));
+        };
+        if !"efgaEFGA".contains(conversion) {
+            return Some(format!("'{format}' has unknown %{conversion} directive"));
+        }
+        rest = &rest[conversion.len_utf8()..];
+    }
+    (directives == 0).then(|| format!("'{format}' has no % directive"))
+}
+
 fn invalid_arg(arg: &str) -> ExecResult {
     ExecResult::err(
         format!(
@@ -214,6 +246,9 @@ impl Builtin for Seq {
                     _ => return Ok(super::invalid_option("seq", &format!("-{c}"), 1)),
                 }
             }
+        }
+        if let Some(problem) = format.as_deref().and_then(format_problem) {
+            return Ok(ExecResult::err(format!("seq: format {problem}\n"), 1));
         }
         if format.is_some() && equal_width {
             return Ok(ExecResult::err(

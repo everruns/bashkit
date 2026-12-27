@@ -20,8 +20,62 @@ use super::*;
 use crate::limits::BudgetedVec;
 
 /// Marks the placeholder that stands for a compound argument (`a=(...)`).
-/// A private-use character, so ordinary text never contains it.
+/// A script's own operand may start with this character too: such a value is
+/// parked beside the compound ones (see [`ParkedOperand`]), so a value that
+/// looks like a placeholder always is one.
 pub(super) const COMPOUND_MARK: char = '\u{F8FF}';
+
+/// What a placeholder operand stands for.
+#[derive(Clone)]
+pub(super) enum ParkedOperand {
+    /// The element words of `a=(...)`.
+    Compound(Vec<Word>),
+    /// A plain value that starts with [`COMPOUND_MARK`] itself.
+    Plain(String),
+}
+
+/// The index a placeholder value (`<mark>N<mark>`) names.
+fn parked_index(value: &str) -> Option<usize> {
+    value
+        .strip_prefix(COMPOUND_MARK)?
+        .strip_suffix(COMPOUND_MARK)?
+        .parse()
+        .ok()
+}
+
+/// Replace a real value that starts with [`COMPOUND_MARK`] by a placeholder.
+pub(super) fn park_marked_values(args: &mut [String], parked: &mut Vec<ParkedOperand>) {
+    for arg in args {
+        if let Some(eq) = operand_eq_pos(arg)
+            && arg[eq + 1..].starts_with(COMPOUND_MARK)
+        {
+            let value = arg.split_off(eq + 1);
+            arg.push_str(&format!("{COMPOUND_MARK}{}{COMPOUND_MARK}", parked.len()));
+            parked.push(ParkedOperand::Plain(value));
+        }
+    }
+}
+
+/// The `name=` or `name+=` and the element words of a compound placeholder.
+pub(super) fn compound_operand<'a>(
+    arg: &'a str,
+    parked: &'a [ParkedOperand],
+) -> Option<(&'a str, &'a [Word])> {
+    let eq = operand_eq_pos(arg)?;
+    match parked.get(parked_index(&arg[eq + 1..])?)? {
+        ParkedOperand::Compound(words) => Some((&arg[..=eq], words)),
+        ParkedOperand::Plain(_) => None,
+    }
+}
+
+/// The operand as the script wrote it, when its value was parked as plain.
+pub(super) fn unpark_plain(arg: &str, parked: &[ParkedOperand]) -> Option<String> {
+    let eq = operand_eq_pos(arg)?;
+    match parked.get(parked_index(&arg[eq + 1..])?)? {
+        ParkedOperand::Plain(value) => Some(format!("{}{value}", &arg[..=eq])),
+        ParkedOperand::Compound(_) => None,
+    }
+}
 
 /// Which builtin is running the declaration engine.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -569,7 +623,7 @@ impl Interpreter {
         cmd: &str,
         kind: DeclKind,
         args: &[String],
-        compounds: Vec<Vec<Word>>,
+        compounds: Vec<ParkedOperand>,
     ) -> Result<ExecResult> {
         // Options: only before the first operand.
         let mut opts = DeclOpts::default();
@@ -628,11 +682,8 @@ impl Interpreter {
             // `name=(...)` operands were already assigned as globals.
             for arg in names {
                 if let Some(eq) = operand_eq_pos(arg)
-                    && let Some(words) = arg[eq + 1..]
-                        .strip_prefix(COMPOUND_MARK)
-                        .and_then(|r| r.strip_suffix(COMPOUND_MARK))
-                        .and_then(|n| n.parse::<usize>().ok())
-                        .and_then(|n| compounds.get(n))
+                    && let Some(ParkedOperand::Compound(words)) =
+                        parked_index(&arg[eq + 1..]).and_then(|n| compounds.get(n))
                 {
                     let (lhs, append) = match arg[..eq].strip_suffix('+') {
                         Some(l) => (l, true),
@@ -797,7 +848,7 @@ impl Interpreter {
         kind: DeclKind,
         opts: &DeclOpts,
         arg: &str,
-        compounds: &[Vec<Word>],
+        compounds: &[ParkedOperand],
     ) -> Result<Option<String>> {
         // Split NAME[=VALUE] / NAME+=VALUE.
         let (lhs, value, append) = match operand_eq_pos(arg) {
@@ -808,13 +859,9 @@ impl Interpreter {
                     None => (lhs, false),
                 };
                 let raw = &arg[eq + 1..];
-                let value = match raw
-                    .strip_prefix(COMPOUND_MARK)
-                    .and_then(|r| r.strip_suffix(COMPOUND_MARK))
-                    .and_then(|n| n.parse::<usize>().ok())
-                    .and_then(|n| compounds.get(n))
-                {
-                    Some(words) => DeclValue::Compound(words.clone()),
+                let value = match parked_index(raw).and_then(|n| compounds.get(n)) {
+                    Some(ParkedOperand::Compound(words)) => DeclValue::Compound(words.clone()),
+                    Some(ParkedOperand::Plain(value)) => DeclValue::Str(value.clone()),
                     None => DeclValue::Str(raw.to_string()),
                 };
                 (lhs, Some(value), append)
@@ -822,6 +869,9 @@ impl Interpreter {
             None => (arg, None, false),
         };
         let display_arg = || -> String {
+            if let Some(plain) = unpark_plain(arg, compounds) {
+                return plain;
+            }
             match operand_eq_pos(arg) {
                 Some(eq) if arg[eq + 1..].starts_with(COMPOUND_MARK) => {
                     format!("{}(...)", &arg[..=eq])

@@ -933,15 +933,37 @@ enum StdinDemand {
     All,
 }
 
-impl StdinDemand {
-    fn satisfied(self, buf: &[u8]) -> bool {
-        match self {
-            Self::Nothing => true,
-            Self::Line => buf.contains(&b'\n'),
-            Self::Lines(n) => buf.iter().filter(|&&b| b == b'\n').count() >= n,
-            Self::Bytes(n) => buf.len() >= n,
-            Self::All => false,
+/// Whether a growing buffer meets a [`StdinDemand`] yet. Each byte is looked
+/// at once: recounting the whole buffer per chunk made `head -n N` on a pipe
+/// quadratic.
+struct DemandMeter {
+    want: StdinDemand,
+    scanned: usize,
+    lines: usize,
+}
+
+impl DemandMeter {
+    fn new(want: StdinDemand) -> Self {
+        Self {
+            want,
+            scanned: 0,
+            lines: 0,
         }
+    }
+
+    /// `buf` is the same buffer as in the last call, with bytes appended.
+    fn satisfied(&mut self, buf: &[u8]) -> bool {
+        let lines = match self.want {
+            StdinDemand::Nothing => return true,
+            StdinDemand::All => return false,
+            StdinDemand::Bytes(n) => return buf.len() >= n,
+            StdinDemand::Line => 1,
+            StdinDemand::Lines(n) => n,
+        };
+        let new = buf.get(self.scanned..).unwrap_or_default();
+        self.lines += new.iter().filter(|&&b| b == b'\n').count();
+        self.scanned = buf.len();
+        self.lines >= lines
     }
 }
 
@@ -2657,7 +2679,7 @@ pub struct Interpreter {
     subscript_warnings: StdMutex<String>,
     /// Element words of `name=(...)` arguments of the command being run;
     /// see `declare::COMPOUND_MARK`.
-    pending_compound_args: Vec<Vec<Word>>,
+    pending_compound_args: Vec<declare::ParkedOperand>,
     /// THREAT[TM-INJ-027]: `failglob` refused the command being expanded:
     /// the rendered `no match: <pattern>` diagnostic, waiting for the
     /// dispatch site.
@@ -7148,10 +7170,16 @@ impl Interpreter {
             let path = self.resolve_path(file);
             match self.fs.read_file(&path).await {
                 Ok(content) => decode_file_bytes_for_path(&path, &content),
-                Err(_) => {
+                Err(e) => {
+                    // Only a file that is not there has status 127.
+                    let reason = crate::error::io_error_reason(&e);
+                    let missing = matches!(
+                        &e,
+                        crate::Error::Io(io) if io.kind() == std::io::ErrorKind::NotFound
+                    );
                     return Ok(ExecResult::err(
-                        format!("{}: {}: No such file or directory\n", shell_name, file),
-                        127,
+                        format!("{shell_name}: {file}: {reason}\n"),
+                        if missing { 127 } else { 126 },
                     ));
                 }
             }
@@ -8641,7 +8669,8 @@ impl Interpreter {
         };
         let mut filler = self.stdin.filler();
         let mut eof = false;
-        while !want.satisfied(&filler.buf) {
+        let mut meter = DemandMeter::new(want);
+        while !meter.satisfied(&filler.buf) {
             let chunk = if matches!(want, StdinDemand::All | StdinDemand::Bytes(_)) {
                 pipe.read_some().await
             } else {
@@ -9262,31 +9291,29 @@ impl Interpreter {
             let mut after = Vec::new();
             for arg in args {
                 body.push(' ');
+                let plain = declare::unpark_plain(arg, &self.pending_compound_args);
+                let arg = plain.as_ref().unwrap_or(arg);
                 // `declare -a a=(1 2)` operand placeholder: bash traces the
                 // array assignment first (`+ a=('1' '2')`), then the
                 // declaration as `declare -a a`.
-                if arg.contains(declare::COMPOUND_MARK) {
-                    let lhs = arg.split(declare::COMPOUND_MARK).next().unwrap_or(arg);
-                    let name = lhs.trim_end_matches('=').trim_end_matches('+');
-                    let idx: Option<usize> = arg
-                        .split(declare::COMPOUND_MARK)
-                        .nth(1)
-                        .and_then(|i| i.parse().ok());
-                    if let Some(elems) = idx.and_then(|i| self.pending_compound_args.get(i)) {
-                        let shown: Vec<String> = elems
-                            .iter()
-                            .map(|w| {
-                                let text = crate::parser::word_text(w);
-                                if w.parts.iter().all(|p| matches!(p, WordPart::Literal(_))) {
-                                    format!("'{}'", text.replace('\'', "'\\''"))
-                                } else {
-                                    text
-                                }
-                            })
-                            .collect();
-                        self.queue_xtrace_line(&prefix, &format!("{lhs}({})", shown.join(" ")));
-                    }
-                    body.push_str(name);
+                if let Some((lhs, elems)) =
+                    declare::compound_operand(arg, &self.pending_compound_args)
+                {
+                    let name = lhs.trim_end_matches('=').trim_end_matches('+').to_string();
+                    let shown: Vec<String> = elems
+                        .iter()
+                        .map(|w| {
+                            let text = crate::parser::word_text(w);
+                            if w.parts.iter().all(|p| matches!(p, WordPart::Literal(_))) {
+                                format!("'{}'", text.replace('\'', "'\\''"))
+                            } else {
+                                text
+                            }
+                        })
+                        .collect();
+                    let line = format!("{lhs}({})", shown.join(" "));
+                    self.queue_xtrace_line(&prefix, &line);
+                    body.push_str(&name);
                 } else {
                     body.push_str(&xtrace::quote_word(arg));
                     // `readonly x=3` / `export x=3`: bash then traces the
@@ -9639,7 +9666,7 @@ impl Interpreter {
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Vec<String>>> + Send + 'a>> {
         Box::pin(async move {
             let mut args: Vec<String> = Vec::new();
-            let mut compounds: Vec<Vec<Word>> = Vec::new();
+            let mut compounds: Vec<declare::ParkedOperand> = Vec::new();
             for word0 in &command.args {
                 // `name=(...)` operand of a declaration builtin: the builtin
                 // expands the elements; pass a placeholder naming them.
@@ -9658,12 +9685,13 @@ impl Interpreter {
                             compounds.len(),
                             m = declare::COMPOUND_MARK
                         ));
-                        compounds.push(elements.clone());
+                        compounds.push(declare::ParkedOperand::Compound(elements.clone()));
                     } else {
                         args.push(word0.to_string());
                     }
                     continue;
                 }
+                let first = args.len();
                 // Brace expansion runs first, on the unexpanded word.
                 let braced = self.brace_expand_word(word0);
                 for word in braced.as_deref().unwrap_or(std::slice::from_ref(word0)) {
@@ -9705,6 +9733,9 @@ impl Interpreter {
                             }
                         }
                     }
+                }
+                if decl {
+                    declare::park_marked_values(&mut args[first..], &mut compounds);
                 }
             }
             self.pending_compound_args = compounds;
@@ -9883,11 +9914,10 @@ impl Interpreter {
             // Track $_ (last argument of previous command, from already-expanded args)
             if let Some(last) = args.last() {
                 // `declare a=(1 2)`: the operand placeholder stands for `a`.
-                let last = if last.contains(declare::COMPOUND_MARK) {
-                    let name = last.split('=').next().unwrap_or(last);
-                    name.trim_end_matches('+').to_string()
-                } else {
-                    last.clone()
+                let parked = &self.pending_compound_args;
+                let last = match declare::compound_operand(last, parked) {
+                    Some((lhs, _)) => lhs.trim_end_matches('=').trim_end_matches('+').to_string(),
+                    None => declare::unpark_plain(last, parked).unwrap_or_else(|| last.clone()),
                 };
                 self.set_underscore_best_effort(last);
             } else {
@@ -11636,11 +11666,9 @@ impl Interpreter {
             let path = self.resolve_path(filename);
             match self.fs.read_file(&path).await {
                 Ok(c) => decode_file_bytes_for_path(&path, &c),
-                Err(_) => {
-                    let result = ExecResult::err(
-                        self.diag(format!("{filename}: No such file or directory\n")),
-                        1,
-                    );
+                Err(e) => {
+                    let reason = crate::error::io_error_reason(&e);
+                    let result = ExecResult::err(self.diag(format!("{filename}: {reason}\n")), 1);
                     return self.redirect_result(result, redirects).await;
                 }
             }

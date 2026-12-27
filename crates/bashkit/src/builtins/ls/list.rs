@@ -15,6 +15,7 @@ use std::path::Path;
 
 use crate::builtins::clap_env::apply_env_defaults;
 use crate::builtins::generated::ls_args::LS_ENV_DEFAULTS;
+use crate::builtins::limits::cap_exceeded;
 use crate::builtins::walk_cache::WalkCache;
 use crate::builtins::{Builtin, Context, resolve_path};
 use crate::error::Result;
@@ -74,9 +75,8 @@ pub(super) struct LsOptions {
     pub(super) columns: bool,
     pub(super) directory: bool,
     pub(super) quoting: QuotingStyle,
-    /// Stop generating once output passes this (`max_stdout_bytes` + 1):
-    /// the rest would be cut anyway, so `ls -R` over millions of files holds
-    /// at most this much (TM-DOS-140).
+    /// Stop generating once output passes this, so `ls -R` over millions of
+    /// files holds at most this much (TM-DOS-140), and report the cut.
     pub(super) output_limit: usize,
 }
 
@@ -215,11 +215,7 @@ impl Builtin for Ls {
             columns: matches.get_flag("C"),
             directory: matches.get_flag("directory"),
             quoting,
-            output_limit: ctx
-                .execution_extension::<crate::limits::ExecutionLimits>()
-                .and_then(|limits| limits.try_with(|limits| limits.max_stdout_bytes).ok())
-                .unwrap_or_else(|| crate::limits::ExecutionLimits::default().max_stdout_bytes)
-                .saturating_add(1),
+            output_limit: ctx.render_limit(),
         };
 
         // PATHS holds OsString values; convert to owned strings for the
@@ -364,6 +360,7 @@ impl Builtin for Ls {
                 end -= 1;
             }
             output.truncate(end);
+            return Ok(errors.finish(cap_exceeded("ls", output, "output byte", opts.output_limit)));
         }
         Ok(errors.finish(ExecResult::ok(output)))
     }

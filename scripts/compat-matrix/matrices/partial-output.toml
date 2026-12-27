@@ -1,0 +1,41 @@
+description = "An error in the middle of the input: the results before it are kept and the status says so"
+setup = "printf 'a\\n' | gzip -n > a.gz; printf 'b\\n' | gzip -n > b.gz; printf 'a\\n' | bzip2 > a.bz2"
+template = "{ctx}"
+
+[axes]
+ctx = [
+  "{p}; echo \"rc=$?\"",
+  "{p} > out; echo \"rc=$?\"; od -c out",
+  "x=$({p}); echo \"rc=$?\"; echo \"[$x]\"",
+  "f() { {p}; }; f | cat; echo \"rc=${PIPESTATUS[0]}\"",
+]
+p = [
+  "printf '1K\\nx\\n2K\\n' | numfmt --from=si",
+  "numfmt --from=si 1K x 2K",
+  "printf '1+1\\n1/0\\n4\\n' | bc",
+  "printf '1+1\\n2+\\n4\\n' | bc",
+  "printf '1\\nquit\\n2\\n' | bc",
+  "printf 'aGVsbG8*aGk=' | base64 -d",
+  "printf 'aGVsbG8' | base64 -d",
+  "printf 'aGVsbA==aGk=' | base64 -d",
+  "printf 'aGVsbG9=' | base64 -d",
+  "printf 'NBSWY3DP*' | base32 -d",
+  "printf 'NBSWY3DPNBS*AAAA' | base32 -d",
+  "printf 'NBSWY3D' | base32 -d",
+  "printf 'NBSQ====NBSWY3DP' | base32 -d",
+  "printf '6162zz63' | basenc -d --base16",
+  "printf '616' | basenc -d --base16",
+  "cat a.gz b.gz | gzip -dc",
+  "cat a.gz b.gz | gunzip",
+  "{ cat a.gz; echo junk; } | gzip -dc",
+  "{ cat a.gz; printf '\\0\\0\\0'; } | gzip -dc",
+  "{ cat a.gz; head -c 12 b.gz; } | gzip -dc",
+  "cat a.bz2 a.bz2 | bzip2 -dc",
+  "printf \"a b 'c\\n\" | xargs -n1 echo",
+  "printf 'a\\nb\\n' | sed 'r /'",
+  "seq -f x 1 2",
+  "seq -f '%d' 1 2",
+  "seq -f '%g%g' 1 2",
+  "seq -f '%% %.1f' 1 2",
+  "sort -R --random-source=nope < /dev/null",
+]

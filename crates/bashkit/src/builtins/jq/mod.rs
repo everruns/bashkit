@@ -310,16 +310,13 @@ async fn run_jq(ctx: Context<'_>, parsed: JqArgs<'_>) -> Result<ExecResult> {
     // async execution timeout cannot preempt. Unbounded generators
     // (`jq -n 'repeat(1)'`, `range(0;1e18)`) would grow `output` without limit
     // (OOM) or spin forever producing no output (hang). Cap accumulated output
-    // bytes against the caller's stdout limit and check the wall-clock deadline
+    // bytes against the render limit and check the wall-clock deadline
     // periodically so a runaway filter aborts instead of wedging the host.
     //
     // THREAT[TM-DOS-110]: Non-emitting filters also poll through value
     // operations, and recursive defs poll through InputDataRef::clone. This
     // closes the gap where neither output nor values change (#2465).
-    let max_output_bytes = ctx
-        .execution_extension::<ExecutionLimits>()
-        .and_then(|limits| limits.try_with(|limits| limits.max_stdout_bytes).ok())
-        .unwrap_or_else(|| ExecutionLimits::default().max_stdout_bytes);
+    let max_output_bytes = ctx.render_limit();
     let deadline = ctx.execution_extension::<ExecutionDeadline>();
     let mut values_emitted: usize = 0;
 

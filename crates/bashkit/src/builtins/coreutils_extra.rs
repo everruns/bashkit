@@ -185,6 +185,12 @@ impl Builtin for Link {
                 1,
             ));
         }
+        if matches!(ctx.fs.stat(&from_path).await, Ok(m) if m.file_type.is_dir()) {
+            return Ok(ExecResult::err(
+                format!("link: cannot create link '{to}' to '{from}': Operation not permitted\n"),
+                1,
+            ));
+        }
         if ctx.fs.lstat(&to_path).await.is_ok() {
             return Ok(ExecResult::err(
                 format!("link: cannot create link '{to}' to '{from}': File exists\n"),

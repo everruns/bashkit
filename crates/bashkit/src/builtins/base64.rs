@@ -104,10 +104,11 @@ impl Builtin for Base64 {
                     }
                 })
                 .collect();
-            match base64::engine::general_purpose::STANDARD.decode(&cleaned) {
-                Ok(bytes) => Ok(ExecResult::ok_bytes(bytes)),
-                Err(e) => Ok(Self::err(format!("invalid input: {e}"), 1)),
-            }
+            Ok(super::basenc::decode_result(
+                "base64",
+                super::basenc::Encoding::Base64,
+                &cleaned,
+            ))
         } else {
             // Encode exact input bytes, including trailing newlines.
             let encoded = base64::engine::general_purpose::STANDARD.encode(input);

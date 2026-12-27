@@ -5630,6 +5630,11 @@ fn heredoc_body_escapes(content: &str) -> String {
                         chars.next();
                         continue;
                     }
+                    // In `${u:-text}` the text is this body's own data;
+                    // `$(...)` is parsed again as a script and escapes it there.
+                    if open == '{' && matches!(ch, '\u{1e}' | '\u{1f}') {
+                        out.push('\x00');
+                    }
                     out.push(ch);
                     if ch == '\\' {
                         if let Some(n) = chars.next() {
