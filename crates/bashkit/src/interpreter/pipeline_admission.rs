@@ -120,7 +120,6 @@ impl Interpreter {
             }
         }
         storage.map::<i32, coproc::InputFd>(self.input_fds.capacity())?;
-        storage.slice::<i32>(self.fd_redirect_scope.len())?;
         if let Some(completion) = &self.completion {
             storage.add(size_of::<completion::CompletionState>())?;
             completion.fork_storage(&mut storage)?;

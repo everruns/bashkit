@@ -1,0 +1,32 @@
+description = "A background job writes to the descriptors it was started with, also after the command around it has ended (#3250)"
+template = "{place}\nwait; sleep 0.05\necho \"end [$(cat g 2>/dev/null)]\""
+
+[axes]
+place = [
+  "{job}",
+  "{ {job} } > g",
+  "( {job} )",
+  "( {job} ) > g",
+  "x=$({job} ); echo \"x[$x]\"",
+  "x=$({job} echo first); echo \"x[$x]\"",
+  "{ {job} echo first; } | cat",
+  "echo in | { cat; {job} }",
+  "f() { {job} }; f > g; echo after",
+  "f() { {job} }; x=$(f); echo \"x[$x]\"",
+  "exec 3>&1 > g; {job} exec >&3 3>&-",
+  "exec 3>&1; { {job} } > g; {job} exec 3>&-",
+  "bash -c '{job} wait'",
+  "eval '{job}' > g",
+  "for i in 1; do {job} done > g",
+  "{ { {job} } > g; } | cat; echo after",
+  "cat <({job} )",
+]
+job = [
+  "{ sleep 0.01; echo j; } &",
+  "(sleep 0.01; echo j) &",
+  "{ sleep 0.01; echo j; echo e >&2; } 2>&1 &",
+  "{ { sleep 0.01; echo j; } & } &",
+  "{ sleep 0.01; seq 2; } | sed s/^/s/ &",
+  "{ sleep 0.01; echo j; } > h & wait; cat h;",
+  "{ sleep 0.01; seq 1500 | tail -n 2; } &",
+]

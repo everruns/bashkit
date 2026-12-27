@@ -256,10 +256,8 @@ async fn concurrent_interpreters_keep_their_own_fd_63() {
 }
 
 #[tokio::test]
-async fn exec_onto_output_substitution_does_not_abort() {
-    // bash prints "kept" via cat; Bashkit drops it (limitations.md) but must
-    // not fail the script on the closed fd.
-    let r = run("exec 3> >(cat); echo kept >&3; exec 3>&-; echo after").await;
-    assert!(r.stdout.ends_with("after\n"), "{}", r.stdout);
+async fn exec_onto_output_substitution_feeds_it() {
+    let r = run("exec 3> >(cat); echo kept >&3; exec 3>&-; wait $!; echo after").await;
+    assert_eq!(r.stdout, "kept\nafter\n");
     assert_eq!(r.exit_code, 0);
 }

@@ -165,6 +165,9 @@ impl Interpreter {
             child
                 .exec_fd_table
                 .retain(|_, t| !matches!(t, FdTarget::Coproc(_)));
+            // Its stderr is this shell's fd 2; its stdout is the pipe.
+            self.connect_job_output(&mut child, true);
+            child.begin_capture();
             child.job_stdin = super::stdin::JobStdin::Given;
             if self.concurrent_jobs {
                 child.stdin = super::stdin::ShellStdin::new(None, Some(Arc::clone(&input)));
@@ -204,11 +207,14 @@ impl Interpreter {
                 {
                     result = Err(e);
                 }
+                child.close_shell_fds();
                 jobs.finish_all().await;
+                if let Ok(r) = &mut result
+                    && let Err(e) = child.end_capture(r).await
+                {
+                    result = Err(e);
+                }
                 let result = result.and_then(|mut r| {
-                    let (mut out, mut err) =
-                        jobs.lock().take_finished_output(&child.execution_budget)?;
-                    child.append_output(&mut r.stdout, &mut r.stderr, &mut out, &mut err, false)?;
                     r.stderr.admit_storage(&child.execution_budget)?;
                     Ok(r)
                 });
@@ -384,6 +390,97 @@ impl Interpreter {
         }
         self.arrays_mut().remove(&c.name);
         self.vars_mut().remove(&format!("{}_PID", c.name));
+    }
+
+    /// The `>(cmd)` that `/dev/fd/N` names in the redirects of `exec`.
+    pub(super) fn take_deferred_proc_sub(&mut self, fd: i32) -> Option<DeferredProcSub> {
+        let at = self.deferred_proc_subs.iter().rposition(|s| s.fd == fd)?;
+        Some(self.deferred_proc_subs.remove(at))
+    }
+
+    /// Run the `cmd` of `exec > >(cmd)` beside this shell, reading what is
+    /// written to the returned descriptor. It writes where fd 1 and 2 point
+    /// now, each command when it ends: a lone `cat` or `tee` once its input
+    /// has ended. The error is what an `exec` that fails reports.
+    pub(super) async fn start_output_substitution(
+        &mut self,
+        substitution: DeferredProcSub,
+    ) -> std::result::Result<CoprocWriter, String> {
+        let DeferredProcSub { pid, commands, .. } = substitution;
+        if !self.concurrent_jobs {
+            // It would have to run after commands that are not known yet.
+            return Err(self.diag("exec: >(command) needs concurrent jobs, which are off\n"));
+        }
+        let mut stderr = String::new();
+        let Some((mut child, slot)) = self.fork_for_coproc(&mut stderr) else {
+            return Err(stderr);
+        };
+        // bash leaves the write ends of earlier substitutions open in this
+        // one, so that closing them does not end those. Not copied.
+        child
+            .exec_fd_table
+            .retain(|_, t| !matches!(t, FdTarget::Coproc(_)));
+        let writer = self.connect_job_output(&mut child, false);
+        child.bashpid = pid;
+        child.ending = ShellEnding::SUBSTITUTION;
+        child.xtrace_depth += 1;
+        let input = pipe::Pipe::new();
+        child.job_stdin = super::stdin::JobStdin::Given;
+        child.stdin = super::stdin::ShellStdin::new(None, Some(Arc::clone(&input)));
+        let read_end = pipe::ReadEnd(Arc::clone(&input));
+        let job_diag = self.diag_prefix();
+        let fut: jobs::JobFuture = Box::pin(async move {
+            let _slot = slot;
+            let _writer = writer;
+            let _read_end = read_end;
+            let jobs = Arc::clone(&child.jobs);
+            let mut result = jobs::with_jobs(&jobs, child.run_substitution_list(&commands)).await;
+            if let Err(e) = child.run_subshell_exit_trap(&mut result, None, &[]).await {
+                result = Err(e);
+            }
+            let mut r = match result {
+                Ok(r) => r,
+                Err(e) => ExecResult::err(format!("{job_diag}{e}\n"), 1),
+            };
+            let status = match r.control_flow {
+                ControlFlow::Exit(code) | ControlFlow::Return(code) => code,
+                _ => r.exit_code,
+            };
+            let _ = child.finish_job_output(&mut r).await;
+            child.close_shell_fds();
+            jobs.finish_all().await;
+            ExecResult::with_code(String::new(), status)
+        });
+        self.jobs.lock().spawn_substitution(pid, fut);
+        Ok(CoprocWriter(Arc::new(pipe::WriteEnd(input))))
+    }
+
+    /// The list of a `>( )`, up to where it ends.
+    async fn run_substitution_list(&mut self, commands: &[Command]) -> Result<ExecResult> {
+        let mut all = ExecResult::default();
+        for cmd in commands {
+            let mut done = self.execute_command(cmd).await?;
+            self.append_output(
+                &mut all.stdout,
+                &mut all.stderr,
+                &mut done.stdout,
+                &mut done.stderr,
+                false,
+            )?;
+            all.exit_code = done.exit_code;
+            if self.proc_sub_list_ends(&done) {
+                all.control_flow = done.control_flow;
+                break;
+            }
+        }
+        Ok(all)
+    }
+
+    /// End of `exec()`: what `exec > >(cmd)` started sees the end of its
+    /// input. Like jobs, it is scoped to the call, so the descriptor goes.
+    pub(super) fn close_substitution_fds(&mut self) {
+        self.exec_fd_table
+            .retain(|_, t| !matches!(t, FdTarget::Coproc(_)));
     }
 
     /// The readable fds a forked shell inherits: all but the read ends

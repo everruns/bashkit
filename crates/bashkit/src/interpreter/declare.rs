@@ -1454,7 +1454,7 @@ impl Interpreter {
                     let msg = self.diag(format!(
                         "{name}: {text}: must use subscript when assigning associative array\n"
                     ));
-                    self.queue_subst_stderr(&crate::StreamData::from(msg));
+                    self.queue_shell_stderr(&crate::StreamData::from(msg));
                     continue;
                 }
                 let fields = self.expand_element_fields(word).await?;
@@ -1549,7 +1549,7 @@ impl Interpreter {
                                     "[{}]{eq}{}: bad array subscript\n",
                                     &*key_text, &*val
                                 ));
-                                self.queue_subst_stderr(&crate::StreamData::from(msg));
+                                self.queue_shell_stderr(&crate::StreamData::from(msg));
                                 continue;
                             }
                             i as usize

@@ -685,12 +685,10 @@ Hello, World!
 ### end
 
 ### redirect_stderr_to_stdout
-### bash_diff: bashkit captures stderr to stdout; real bash sends >&2 to terminal
-# 2>&1 redirect
+# left to right: fd 1 goes to stderr first, so 2>&1 copies stderr
 echo "out"; echo "err" >&2 2>&1
 ### expect
 out
-err
 ### end
 
 ### command_substitution_with_error

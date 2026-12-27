@@ -1,0 +1,48 @@
+description = "`exec > file` moves the output of the shell that runs it, from there on, whatever that shell is part of (#3250)"
+emit_every = 3
+setup = """
+f() { echo f; echo fe >&2; }
+"""
+template = "{place}\necho back; echo berr >&2\necho \"[$(cat log 2>/dev/null)] [$(cat g 2>/dev/null)]\""
+
+[axes]
+place = [
+  "exec 8>&1 9>&2; {exec}; {cmd}; exec >&8 2>&9",
+  "( {exec}; {cmd} )",
+  "( {exec}; {cmd} ) > g",
+  "( {exec}; {cmd} ) 2>&1 | cat",
+  "x=$({exec}; {cmd}); echo \"x[$x]\"",
+  "x=$( ({exec}; {cmd}); echo in ); echo \"x[$x]\"",
+  "{ {exec}; {cmd}; } | cat",
+  "echo first | { cat; {exec}; {cmd}; }",
+  "{ {exec}; {cmd}; } & wait",
+  "{ {exec}; {cmd}; } > g & wait",
+  "exec 8>&1 9>&2; { {exec}; {cmd}; } > g; {cmd}; exec >&8 2>&9",
+  "exec 8>&1 9>&2; h() { {exec}; {cmd}; }; h > g; exec >&8 2>&9",
+  "h() ( {exec}; {cmd} ); h; h",
+  "cat <({exec}; {cmd}); wait $!",
+  "exec 8>&1 9>&2; eval '{exec}; {cmd}'; exec >&8 2>&9",
+  "exec 8>&1 9>&2; for i in 1 2; do {exec}; {cmd}; done; exec >&8 2>&9",
+]
+exec = [
+  "exec > log",
+  "exec >> log",
+  "exec 2> log",
+  "exec > log 2>&1",
+  "exec 2>&1 > log",
+  "exec &> log",
+  "exec 5> log 1>&5",
+  "exec > /dev/null",
+  "exec > g; exec > log",
+]
+cmd = [
+  "echo a; echo e >&2",
+  "f",
+  "f 2>&1",
+  "echo a | cat; ls nope 2>&1 | wc -l",
+  "{ echo a; echo b >&2; } 2>&1",
+  "echo a > h; cat h",
+  "x=$(echo sub; echo se >&2); echo \"$x\"",
+  "(echo s); { echo j; } & wait $!",
+  "{ echo a; echo b >&2; } 2>&1 >&2",
+]

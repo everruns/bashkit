@@ -103,8 +103,12 @@ impl Builtin for Wait {
                 None => exit_code = 127,
             }
         } else if ids.is_empty() {
-            jobs.wait_until(|t| (t.running_count() == 0).then_some(()))
-                .await;
+            // As in bash, the last process substitution is waited for when
+            // `$!` still names it, others are not.
+            jobs.wait_until(|t| {
+                (t.running_count() == 0 && !t.last_substitution_runs()).then_some(())
+            })
+            .await;
             let mut table = jobs.lock();
             for id in table.ids() {
                 if let Some(mut r) = table.reap(id) {
@@ -116,6 +120,8 @@ impl Builtin for Wait {
             table.forget_statuses();
         } else {
             for spec in ids {
+                jobs.wait_until(|t| (!t.substitution_runs(spec)).then_some(()))
+                    .await;
                 if let Some(status) = jobs.lock().ended_status(spec) {
                     exit_code = status;
                     continue;

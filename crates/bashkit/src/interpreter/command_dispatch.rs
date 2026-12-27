@@ -76,7 +76,15 @@ macro_rules! command_future {
             let result = $body;
             let mut result = result;
             $shell.settle_pending_subst_stderr(&mut result);
+            // A command that failed without a result has routed nothing.
+            let unrouted = result.is_err();
             let mut result = $shell.abort_line_on_error(result);
+            if (unrouted || !$shell.own_stderr.is_empty())
+                && $shell.routes_own_output()
+                && let Ok(r) = &mut result
+            {
+                $shell.route_rest(r, unrouted).await?;
+            }
             if err_armed
                 && let Ok(r) = &mut result
                 && r.exit_code != 0
@@ -124,11 +132,6 @@ macro_rules! list_body {
             exit_code_from_conditional_context = false;
         } else {
             let emit_before = $shell.output_emit_count;
-            let emitted_before = (
-                $shell.output_stream_stdout_bytes,
-                $shell.output_stream_stderr_bytes,
-            );
-            $shell.sequence_accum = (0, 0);
             // A non-final `&&`/`||` element runs with errexit ignored.
             let conditional = $list
                 .rest
@@ -138,23 +141,11 @@ macro_rules! list_body {
             let result = list_command!($kind, $shell, &$list.first, 0 $(, $commands)?).await;
             $shell.condition_sequence_depth -= usize::from(conditional);
             let mut result = result?;
-            if $route {
-                Box::pin($shell.route_exec_output(
-                    &mut result,
-                    emitted_before,
-                    (0, 0),
-                    Self::command_name(&$list.first),
-                ))
-                .await?;
-            }
             if $shell.merge_stderr {
                 $shell.merge_stderr_into_stdout(&mut result)?;
             }
             $shell.maybe_emit_output(&result.stdout, &result.stderr, emit_before)
                 .await?;
-            if $route {
-                Box::pin($shell.flush_exec_passthrough(&mut result)).await?;
-            }
             if $shell.retain_streamed_output() {
                 $shell.append_output(&mut stdout, &mut stderr, &mut result.stdout, &mut result.stderr, $route)?;
             }
@@ -232,11 +223,6 @@ macro_rules! list_body {
                     exit_code_from_conditional_context = false;
                 } else {
                     let emit_before = $shell.output_emit_count;
-                    let emitted_before = (
-                        $shell.output_stream_stdout_bytes,
-                        $shell.output_stream_stderr_bytes,
-                    );
-                    $shell.sequence_accum = (stdout.len(), stderr.len());
                     let followed_by_conditional_op =
                         $list.rest.get(i + 1).is_some_and(|(op, cmd)| {
                             !Self::is_empty_sentinel(cmd)
@@ -246,23 +232,11 @@ macro_rules! list_body {
                     let result = list_command!($kind, $shell, cmd, i + 1 $(, $commands)?).await;
                     $shell.condition_sequence_depth -= usize::from(followed_by_conditional_op);
                     let mut result = result?;
-                    if $route {
-                        Box::pin($shell.route_exec_output(
-                            &mut result,
-                            emitted_before,
-                            (0, 0),
-                            Self::command_name(cmd),
-                        ))
-                        .await?;
-                    }
                     if $shell.merge_stderr {
                         $shell.merge_stderr_into_stdout(&mut result)?;
                     }
                     $shell.maybe_emit_output(&result.stdout, &result.stderr, emit_before)
                         .await?;
-                    if $route {
-                        Box::pin($shell.flush_exec_passthrough(&mut result)).await?;
-                    }
                     if $shell.retain_streamed_output() {
                         $shell.append_output(&mut stdout, &mut stderr, &mut result.stdout, &mut result.stderr, $route)?;
                     }

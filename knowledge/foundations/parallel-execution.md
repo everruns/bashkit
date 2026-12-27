@@ -35,9 +35,13 @@ Implemented
   in-process `Terminal`, and needs no `Send + 'static` runtime handle.
 - At spawn the job is polled once. A job that never blocks finishes right
   there, so `echo a & echo b` keeps bash's usual order.
-- Output of a job that finishes later is captured and delivered at `wait`, at
-  each top-level command boundary, and at the end of `exec()`. Streams are
-  not interleaved byte by byte.
+- A job writes its output to what fd 1 and 2 of its shell were when it
+  started, after each of its commands: `{ cmd & } > f` reaches `f`, and `$( )`
+  waits for jobs that hold its stdout. Output that goes to the caller is
+  delivered at `wait`, at each top-level command boundary, and at the end of
+  `exec()`. See [output ownership](architecture.md#output-ownership).
+- The command of `exec > >(cmd)` runs as an unlisted job on a pipe. The shell's
+  end closes with the shell (or with `exec()`), and the job is waited for.
 - `exec()` waits for every job (`finish_all`) before returning; nothing
   outlives the call. Within an interactive session this means a job started
   at one prompt finishes before the next prompt.

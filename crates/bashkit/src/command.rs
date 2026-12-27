@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use crate::interpreter::output::{OutputScope, Stream};
 use crate::interpreter::pipe::{PIPE_CAPACITY, Pipe};
 use crate::{
     Builtin, BuiltinContext, Error, ExecResult, ExecutionBudget, FileSystem, Result, StreamData,
@@ -138,6 +139,8 @@ pub(crate) enum CommandRoute {
     Pipe(Arc<Pipe>),
     Discard,
     Closed,
+    /// A saved copy of an outer fd 1 or 2 (`exec 3>&1; x=$(cmd >&3)`).
+    Scope(Arc<OutputScope>, Stream),
 }
 
 impl CommandRoute {
@@ -164,6 +167,7 @@ enum Destination {
     Closed,
     Pipe(Arc<Pipe>),
     Capture(Arc<Mutex<Capture>>),
+    Scope(Arc<OutputScope>, Stream),
 }
 
 /// An async output destination. Clones share ordering and request lifetime.
@@ -193,6 +197,9 @@ impl CommandOutput {
                     .await??;
             }
             Destination::Discard => {}
+            Destination::Scope(scope, stream) => {
+                scope.push(*stream, &StreamData::from(bytes), &self.budget)?;
+            }
             // Fixed text, not `from_raw_os_error(9)`: errno 9 is EBADF only on
             // unix (Windows renders a host message), and bash prints no errno.
             Destination::Closed => return Err(std::io::Error::other("Bad file descriptor").into()),
@@ -276,6 +283,7 @@ impl CommandIo {
             CommandRoute::Pipe(pipe) => Destination::Pipe(pipe.clone()),
             CommandRoute::Discard => Destination::Discard,
             CommandRoute::Closed => Destination::Closed,
+            CommandRoute::Scope(scope, stream) => Destination::Scope(scope.clone(), *stream),
         };
         let (stdout, stderr) = match ctx.shell.as_ref().and_then(|s| s.command_routes.as_ref()) {
             Some([out, err]) => (resolve(out), resolve(err)),

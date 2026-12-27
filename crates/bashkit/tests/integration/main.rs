@@ -164,6 +164,7 @@ pub mod prompt_resource_tests;
 pub mod analysis_opacity_security_tests;
 #[cfg(feature = "mcpfs")]
 pub mod mcpfs_tests;
+mod output_descriptor_tests;
 #[cfg(unix)]
 pub mod proptest_differential;
 pub mod python_integration_tests;
