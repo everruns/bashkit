@@ -1,0 +1,41 @@
+description = "Every kind of expansion inside every place that holds one (#3221)"
+emit_every = 4
+setup = '''
+declare -A c=([a]=low [b]=5 ["x y"]=7); a=(a b); w=A; k=b; i=1; v=ab5ab; two=2; ref=v; unset q
+'''
+template = "{use}; echo \"rc=$?\""
+
+# `use` is the place, `x` the expansion in it. A second, weaker expander behind
+# one of the places drops or misreads what the word expander knows.
+[axes]
+x = [
+  "$k", "${k}", "${a[1]}", "${a[$i]}", "${a[i]}", "${c[b]}", "${c[$k]}", "${c[${a[1]}]}",
+  "${c[${w,,}]}", "${c[$(echo b)]}", "${#c[b]}", "${#c[${a[1]}]}", "${#c[${w,,}]}", "${#a[@]}",
+  "${#v}", "${v:2:1}", "${v:$i:1}", "${v:i+1:1}", "${v#ab}", "${v%%5*}", "${v/ab/5}",
+  "${v//ab}", "${w,,}", "${w,}", "${k^^}", "${!ref}", "${q:-5}", "${q-$two}", "${k:+5}",
+  "${q:-${c[${w,,}]}}", "${q:-${q:-$(echo 5)}}", "$(echo 5)", "`echo 5`", "$((i+1))",
+  "$(( c[b] ))", "$(( ${c[${a[1]}]} ))", "$(( ${#v} ))", "${k@Q}", "${a[@]:1:1}", "${a[*]}", "$#", "${1:-5}",
+]
+use = [
+  "echo \"[{x}]\"",
+  "echo {x}",
+  "echo \"${q:-{x}}\" ${q:-{x}}",
+  "echo \"${q:-\"{x}\"}\" ${q:-\"p {x}\"}",
+  "echo \"${v:+{x}}\"",
+  "echo \"${q:={x}}\" \"$q\"",
+  "(echo \"${q:?{x}}\") 2>/dev/null",
+  "echo \"${v#{x}}\" \"${v%%{x}*}\" ${v#\"{x}\"}",
+  "echo \"${v/{x}/-}\" \"${v//{x}}\" \"${v/a/{x}}\"",
+  "echo \"${c[{x}]}\" \"${#c[{x}]}\" \"${c[{x}]:-no}\"",
+  "c[{x}]=new; echo \"${!c[*]}\" \"${#c[@]}\"",
+  "echo \"$(( {x} + 1 ))\" 2>/dev/null",
+  "echo \"$(( c[{x}] + 1 ))\"",
+  "(( c[{x}]++ )); echo \"${c[a]} ${c[b]} ${#c[@]}\"",
+  "echo \"${q:-$(( c[{x}] + 1 ))}\"",
+  "[[ {x} == [a-z5]* ]] && echo \"y\"",
+  "[[ c[{x}] -eq 5 ]] && echo y",
+  "case {x} in low|5|b) echo m;; esac",
+  "for z in {x}; do echo \"$z\"; done",
+  "cat <<< \"{x}\"; cat <<E1\n${q:-{x}} $(( c[{x}] ))\nE1\ntrue",
+  "z={x}; echo \"$z\"; z=(p{x} {x}); echo \"${#z[@]}:${z[*]}\"",
+]

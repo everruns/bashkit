@@ -217,16 +217,13 @@ impl Interpreter {
                 let mut words = Vec::new();
                 let braced = self.brace_expand_word(&word);
                 for part in braced.as_deref().unwrap_or(std::slice::from_ref(&word)) {
-                    let fields = self.expand_word_to_fields(part).await?;
+                    let (fields, escaped) = self.expand_word_to_glob_fields(part).await?;
                     if part.quoted && !part.has_unquoted_glob {
                         words.extend(fields);
                         continue;
                     }
                     for field in fields {
-                        match self
-                            .expand_glob_item(&field, part.quoted && part.has_unquoted_glob)
-                            .await
-                        {
+                        match self.expand_glob_item(&field, escaped).await {
                             Ok(items) => words.extend(items),
                             Err(pat) => {
                                 return Ok(Err(ExecResult::err(

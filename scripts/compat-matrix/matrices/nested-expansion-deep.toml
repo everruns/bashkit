@@ -1,0 +1,23 @@
+description = "Expansions two levels deep, and values that look like syntax (#3221)"
+emit_every = 9
+setup = '''
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+'''
+template = "{use}; echo \"rc=$?\""
+
+# `use` holds `mid`, which holds `x`.
+[axes]
+x = [
+  "$k", "${a[$i]}", "${c[${w,,}]}", "$(echo \"b\")", "`echo b`", "\"$sp\"", "$sp", "$br", "$cu", "$dl",
+  "$sq", "$st", "$bs", "$at", "$sl", "$cmd", "$dq", "'$k'", "x\\ y", "${v:$i:1}", "${v##*/}", "$((i+1))",
+]
+mid = [
+  "${q:-{x}}", "${q:-\"{x}\"}", "${c[{x}]}", "${c[{x}]:-none}", "${v/{x}/Z}", "${v/b/{x}}", "${v#*{x}}",
+  "$(echo \"{x}\")", "${#c[{x}]}", "${k:+{x}{x}}", "${c[\"{x}\"]}",
+]
+use = [
+  "echo {mid}", "echo \"[{mid}]\"", "echo \"${q:-{mid}}\"", "echo ${q:-\"{mid} \" {mid}}",
+  "echo \"${v%%{mid}*}\"", "echo \"${v//a/{mid}}\"", "echo \"${c[{mid}]:-no}\"",
+  "cat <<E1\n[${q:-{mid}}]\nE1\ntrue",
+]
