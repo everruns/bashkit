@@ -312,9 +312,12 @@ The #3190-#3192 fixes (exact `bc` decimals, byte-based line tools) added
 The compiler package then had 558 bytes of gzip room, too little for the next
 fix: #3198 measured 8,045,710 raw / 3,188,482 gzip / 2,264,675 Brotli. This
 opt-in profile now has its own raw cap (8.3 MB) and 3-4% room in all
-three, so ordinary fixes do not need a cap change; the default caps stayed.
-Normal packages have 3.185 MB gzip / 2.265 MB Brotli caps; their raw cap
-is 8.05 MB. The array, stdin and pattern work for #3199-#3203 measured
+three, so ordinary fixes do not need a cap change; the default caps stayed then.
+The same thing then happened to the default package: #3225, #3222 and #3223
+each fitted alone, and together measured 8,051,179 raw / 3,185,927 gzip /
+2,265,271 Brotli, a few KB over all three caps. Normal packages now have
+8.25 MB raw / 3.260 MB gzip / 2.320 MB Brotli caps, about 2.4% room, so
+ordinary fixes no longer turn main red. The array, stdin and pattern work for #3199-#3203 measured
 8,007,892 raw / 3,169,790 gzip / 2,250,078 Brotli, 4.8 KB over the previous
 3.165 MB gzip cap. Both profiles keep all runtime resource limits.
 A second Binaryen flatten/rereloop/convergence pass was rejected: it saved about
@@ -324,7 +327,7 @@ selection and every limit in both profiles.
 
 CI and publication run the same bounded GNU Bash regression sample and raw /
 gzip / Brotli size budgets under `crates/bashkit-wasm/bench/`, in addition to
-all package integration tests. The default package gzip ceiling is 3,165,000
+all package integration tests. The default package gzip ceiling is 3,260,000
 bytes, including compound-output memory accounting; the optional compiler
 profile uses the separately enforced allowances above.
 VFS read admission callbacks compile into builds with embedded Python or
