@@ -972,6 +972,11 @@ A new construct, limit or loop shape is one more row in the matching list.
 
 ## Nightly Differential Search
 
+Two security sweeps use library fixtures. `concurrent_writes_share_combined_quota`
+checks nested overlay writes at the combined byte limit and at four times the
+payload size. `retained_http_client_expires_with_execution` checks HTTP access
+after a direct call, nested subshells and four calls in one execution.
+
 The matrices and sweeps cover combinations somebody thought of.
 `scripts/compat-matrix/search.py` (`just compat-search`) draws random ones: a
 behaviour, up to four nested contexts, a size and a locale from `search.toml`,

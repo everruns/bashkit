@@ -10496,9 +10496,20 @@ impl Interpreter {
             }
 
             self.test_v_probe(name, args);
+            // The plan and execution callbacks must see the same lease.
+            let execution_extensions = self.current_execution_extensions();
+            #[cfg(feature = "http_client")]
+            let http_client = self.http_client.as_ref().map(|client| {
+                if access != crate::builtins::BuiltinAccess::TrustedHost
+                    && let Some(scope) = execution_extensions.scope()
+                {
+                    return client.scoped(scope);
+                }
+                Arc::clone(client)
+            });
             // Check for execution plan first
             {
-                let execution_extensions = self.current_execution_extensions();
+                let execution_extensions = execution_extensions.clone();
                 let fs = self.builtin_file_system(access, &execution_extensions);
                 let shell_ref = ShellRef {
                     builtins: &self.builtins,
@@ -10542,7 +10553,7 @@ impl Interpreter {
                     fs,
                     stdin,
                     #[cfg(feature = "http_client")]
-                    http_client: self.http_client.as_ref(),
+                    http_client: http_client.as_ref(),
                     #[cfg(feature = "git")]
                     git_client: self.git_client.as_deref(),
                     #[cfg(feature = "ssh")]
@@ -10590,7 +10601,6 @@ impl Interpreter {
                 }
             }
 
-            let execution_extensions = self.current_execution_extensions();
             let fs = self.builtin_file_system(access, &execution_extensions);
             // /dev/stdin, /dev/stdout, /dev/stderr as file operands.
             let (fs, std_capture) = if crate::fs::args_name_std_stream(args) {
@@ -10677,7 +10687,7 @@ impl Interpreter {
                 fs,
                 stdin,
                 #[cfg(feature = "http_client")]
-                http_client: self.http_client.as_ref(),
+                http_client: http_client.as_ref(),
                 #[cfg(feature = "git")]
                 git_client: self.git_client.as_deref(),
                 #[cfg(feature = "ssh")]
