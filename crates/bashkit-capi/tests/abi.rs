@@ -307,6 +307,27 @@ fn rejects_oversized_script_before_utf8_validation() {
 }
 
 #[test]
+fn readonly_filesystem_refuses_script_writes() {
+    unsafe {
+        let config = br#"{"schema_version":1,"readonly_filesystem":true}"#;
+        let mut bash = ptr::null_mut();
+        let mut error = ptr::null_mut();
+        assert_eq!(
+            bashkit_create_json(bytes(config), &mut bash, &mut error),
+            BashkitStatus::Ok
+        );
+        let mut result = ptr::null_mut();
+        assert_eq!(
+            bashkit_execute(bash, bytes(b"echo x > /tmp/a"), &mut result, &mut error),
+            BashkitStatus::Ok
+        );
+        assert_ne!(bashkit_result_exit_code(result), 0);
+        bashkit_result_free(result);
+        bashkit_free(bash);
+    }
+}
+
+#[test]
 fn rejects_unknown_config_fields_and_versions() {
     unsafe {
         for (config, expected) in [

@@ -22,6 +22,10 @@ A dash means the feature is intentionally unsupported and has a recorded reason 
 | Capability | Rust BashBuilder | Rust BashTool | Rust ScriptedTool | CLI | Python | NAPI JavaScript | Browser WASM | C ABI |
 |---|---|---|---|---|---|---|---|---|
 | Host-configurable execution resource limits | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Cap on iterations over all loops of one execution | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — | — |
+| Cap on the script size of one execution | ✅ | ✅ | ✅ | — | ✅ | ✅ | — | ✅ |
+| Quotas for the built-in filesystem | ✅ | ✅ | — | — | ✅ | ✅ | — | — |
+| Filesystem that scripts can read and not change | ✅ | ✅ | — | — | ✅ | ✅ | — | ✅ |
 | Host-triggered cancellation of in-flight execution | ✅ | — | — | — | ✅ | ✅ | ✅ | ✅ |
 | Execution deadlines or timeouts | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Bounded stdout and stderr with truncation reporting | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -62,6 +66,8 @@ A dash means the feature is intentionally unsupported and has a recorded reason 
 
 ### Rust ScriptedTool
 
+- `filesystem_limits`: ScriptedTool keeps its logic-only filesystem internal; there is no host-visible VFS to bound.
+- `readonly_filesystem`: ScriptedTool keeps its logic-only filesystem internal; there is no host-visible VFS to protect.
 - `runtime_env`: Each execution uses a fresh logic-only shell; env is configured before the run.
 - `cancellation`: No cancellation handle is exposed; per-call timeout_ms is the abort boundary.
 - `cwd`: ScriptedTool intentionally uses a logic-only shell without filesystem-backed cwd configuration.
@@ -81,6 +87,9 @@ A dash means the feature is intentionally unsupported and has a recorded reason 
 
 ### CLI
 
+- `input_size_limit`: No flag; the selected profile's script size limit applies.
+- `filesystem_limits`: No flag; the selected profile's filesystem quotas apply.
+- `readonly_filesystem`: No flag; host mounts are read-only unless mounted read-write.
 - `runtime_env`: The CLI owns the shell lifecycle end to end and exposes no post-construction host API.
 - `cancellation`: No programmatic cancellation API exists at the process boundary.
 - `cwd`: The CLI exposes no initial virtual-cwd flag.
@@ -109,6 +118,10 @@ A dash means the feature is intentionally unsupported and has a recorded reason 
 
 ### Browser WASM
 
+- `total_loop_limit`: The slim wasm options expose only per-loop, command, memory and time limits; the default total applies.
+- `input_size_limit`: The slim wasm options expose no script size limit; the default applies.
+- `filesystem_limits`: The slim wasm options expose no filesystem quotas; the defaults apply.
+- `readonly_filesystem`: The slim wasm options expose no read-only switch.
 - `runtime_env`: The slim wasm package exposes no post-construction host mutation API; env is construction-only.
 - `stdin`: execute() accepts only a command string; pipelines still provide builtin stdin.
 - `host_call_suspension`: Browser custom builtins await JavaScript callbacks directly; no request and resume handle is exposed.
@@ -120,6 +133,8 @@ A dash means the feature is intentionally unsupported and has a recorded reason 
 
 ### C ABI
 
+- `total_loop_limit`: C ABI v1 configures commands, input, output and time; the profile's loop limits apply.
+- `filesystem_limits`: C ABI v1 has no quota fields; the profile's filesystem quotas apply.
 - `runtime_env`: The C ABI exposes no post-construction configuration surface.
 - `stdin`: ABI v1 execute accepts script bytes only.
 - `custom_builtins`: ABI v1 has no callback registration table.

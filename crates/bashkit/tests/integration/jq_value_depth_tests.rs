@@ -62,9 +62,16 @@ fn lifecycle_traversals_child() {
             format!("{prefix}$a | contains($b)"),
             "reduce range(60) as $i ([]; [.,.]) | tobytes | length".into(),
         ] {
-            let result = bash.exec(&format!("jq -n '{filter}'")).await.unwrap();
-            assert_eq!(result.exit_code, 5, "{filter}: {}", result.stderr);
-            assert_eq!(result.stderr, "jq: execution timed out\n", "{filter}");
+            // A stalled runner reports the outer limit of the same deadline (#3227).
+            match bash.exec(&format!("jq -n '{filter}'")).await {
+                Ok(result) => {
+                    assert_eq!(result.exit_code, 5, "{filter}: {}", result.stderr);
+                    assert_eq!(result.stderr, "jq: execution timed out\n", "{filter}");
+                }
+                Err(error) => {
+                    crate::memory_growth_security_tests::assert_outer_timeout(&error, &filter);
+                }
+            }
             let recovered = bash.exec("jq -n '1 + 1'").await.unwrap();
             assert_eq!(recovered.stdout, "2\n");
             assert!(recovered.stderr.is_empty());

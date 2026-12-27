@@ -360,6 +360,7 @@ fn relative_from(path: &Path, dir: &Path) -> PathBuf {
 ///   -f    canonicalize: follow symlinks, resolve `.`/`..`; all but last component must exist
 ///   -m    canonicalize-missing: like -f but no component needs to exist
 ///   -e    canonicalize-existing: like -f but all components must exist
+///   -v    say why a FILE failed (GNU is silent without it)
 ///   (no flag) print symlink target without canonicalization
 pub struct Readlink;
 
@@ -416,57 +417,68 @@ impl Builtin for Readlink {
             ));
         }
 
+        // -q, -s and -v override each other, so this is false after `-v -q`.
+        let verbose = matches.get_flag("verbose");
         let mut output = String::new();
-        let mut exit_code = 0;
+        let mut errors = String::new();
         let total_files = files.len();
+        let mut exit_code = 0;
 
         for (idx, file) in files.iter().enumerate() {
             let resolved = super::resolve_path(ctx.cwd, file);
             let is_last = idx + 1 == total_files;
             let needs_terminator = !(suppress_terminator && is_last);
 
-            match mode {
-                ReadlinkMode::Raw => {
-                    // No flag: read symlink target
-                    match ctx.fs.read_link(&resolved).await {
-                        Ok(target) => {
-                            output.push_str(&target.to_string_lossy());
-                            if needs_terminator {
-                                output.push(terminator);
-                            }
-                        }
-                        Err(_) => {
-                            exit_code = 1;
-                        }
+            let fs = ctx.fs.as_ref();
+            let found = if mode == ReadlinkMode::Raw {
+                match fs.read_link(&resolved).await {
+                    Ok(target) => Ok(target),
+                    Err(_) => Err(why_not_a_link(fs, file, &resolved).await),
+                }
+            } else {
+                canonicalize_readlink_path(fs, ctx.cwd, file, mode).await
+            };
+            match found {
+                Ok(path) => {
+                    output.push_str(&path.to_string_lossy());
+                    if needs_terminator {
+                        output.push(terminator);
                     }
                 }
-                ReadlinkMode::Canonicalize
-                | ReadlinkMode::CanonicalizeMissing
-                | ReadlinkMode::CanonicalizeExisting => {
-                    if let Ok(canonical) =
-                        canonicalize_readlink_path(ctx.fs.as_ref(), ctx.cwd, file, mode).await
-                    {
-                        output.push_str(&canonical.to_string_lossy());
-                        if needs_terminator {
-                            output.push(terminator);
-                        }
-                    } else {
-                        exit_code = 1;
+                Err(problem) => {
+                    exit_code = 1;
+                    if verbose {
+                        let name = if file.is_empty() { "''" } else { file };
+                        errors.push_str(&format!("readlink: {name}: {problem}\n"));
                     }
                 }
             }
         }
 
-        if exit_code != 0 && output.is_empty() {
-            Ok(ExecResult::err(String::new(), exit_code))
-        } else if exit_code != 0 {
-            // Some files succeeded, some failed
-            let mut result = ExecResult::with_code(output, exit_code);
-            result.exit_code = exit_code;
-            Ok(result)
-        } else {
-            Ok(ExecResult::ok(output))
-        }
+        Ok(ExecResult {
+            stdout: output.into(),
+            stderr: errors.into(),
+            exit_code,
+            ..Default::default()
+        })
+    }
+}
+
+/// Why `readlink FILE` found no link to read, in GNU's words.
+async fn why_not_a_link(
+    fs: &dyn crate::fs::FileSystem,
+    file: &str,
+    resolved: &Path,
+) -> &'static str {
+    if file.is_empty() {
+        return NOT_FOUND;
+    }
+    if fs.stat(resolved).await.is_ok() {
+        return "Invalid argument";
+    }
+    match resolved.parent() {
+        Some(parent) => not_a_directory(fs, parent).await.unwrap_or(NOT_FOUND),
+        None => NOT_FOUND,
     }
 }
 

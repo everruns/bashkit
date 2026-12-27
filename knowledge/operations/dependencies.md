@@ -82,7 +82,7 @@ edits. See [Python Builtin](../runtimes/python-builtin.md#monty-15-embedding-for
 
 Monty 1.6.0–1.7.0 and `monty-types` 1.6.0–1.7.0 require Rust 1.98. Keep the 1.5.0
 fork base while Bashkit supports Rust 1.96. The upstream checker still
-reports new releases and advisories. The 2026-12-08 maintenance check
+reports new releases and advisories. The 2026-12-27 maintenance check
 found no open advisories for the 1.5.0 base.
 
 `scripts/check_monty_fork.py` (CI lint job, `just check-monty-fork`) diffs both

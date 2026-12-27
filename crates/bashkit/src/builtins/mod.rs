@@ -2570,6 +2570,83 @@ mod tests {
         );
     }
 
+    /// A ported parser accepts every uutils option, so an option that the
+    /// builtin never looks at would be ignored without a word: `od -S`
+    /// dumped octal and `readlink -v` said nothing. Each option must be read,
+    /// or refused, by name in the builtin's source, or be listed here with
+    /// the reason why ignoring it is right.
+    #[test]
+    fn every_ported_option_is_read_or_refused() {
+        const IGNORED: &[(&str, &str, &str)] = &[
+            ("cat", "ignored-u", "GNU ignores -u too"),
+            (
+                "readlink",
+                "silent",
+                "errors are silent unless -v, which it overrides",
+            ),
+            ("od", "help", "clap prints the help itself"),
+            ("realpath", "logical", "both walks agree, L-FS-001"),
+            ("realpath", "physical", "both walks agree, L-FS-001"),
+        ];
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/builtins");
+        let commands: &[(&str, clap::Command, &str)] = &[
+            ("cat", generated::cat_args::cat_command(), "cat.rs"),
+            (
+                "mktemp",
+                generated::mktemp_args::mktemp_command(),
+                "fileops.rs",
+            ),
+            ("od", generated::od_args::od_command(), "hextools.rs"),
+            (
+                "readlink",
+                generated::readlink_args::readlink_command(),
+                "path.rs",
+            ),
+            (
+                "realpath",
+                generated::realpath_args::realpath_command(),
+                "path.rs",
+            ),
+            ("shuf", generated::shuf_args::shuf_command(), "shuf.rs"),
+            ("stat", generated::stat_args::stat_command(), "inspect.rs"),
+            ("tac", generated::tac_args::tac_command(), "textrev.rs"),
+            ("tee", generated::tee_args::tee_command(), "pipeline.rs"),
+            (
+                "truncate",
+                generated::truncate_args::truncate_command(),
+                "truncate.rs",
+            ),
+        ];
+        // `ls` refuses every id outside `LS_SUPPORTED_IDS` at run time.
+        let ports = std::fs::read_dir(src.join("generated"))
+            .expect("read generated dir")
+            .filter(|e| {
+                let name = e.as_ref().unwrap().file_name();
+                name.to_string_lossy().ends_with("_args.rs")
+            })
+            .count();
+        assert_eq!(ports, commands.len() + 1, "add the new port to this test");
+
+        let mut silent = Vec::new();
+        for (name, command, file) in commands {
+            let text = std::fs::read_to_string(src.join(file)).expect("read builtin source");
+            let text = text.split("#[cfg(test)]\nmod tests").next().unwrap_or("");
+            for arg in command.get_arguments() {
+                let id = arg.get_id().as_str();
+                let read = text.contains(&format!("\"{id}\""));
+                let excused = IGNORED.iter().any(|(n, i, _)| n == name && *i == id);
+                if read == excused {
+                    silent.push(format!("{name}: {id}"));
+                }
+            }
+        }
+        assert!(
+            silent.is_empty(),
+            "options parsed but never read (or excused although read): {}",
+            silent.join(", ")
+        );
+    }
+
     /// TM-INF-024, module-mode half.
     ///
     /// `no_clap_env_in_generated_parsers` covers the args-mode hole

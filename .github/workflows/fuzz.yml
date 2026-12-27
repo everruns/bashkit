@@ -59,7 +59,7 @@ jobs:
       # On the nightly, not the pinned stable default: an unpinned source
       # build on a pinned toolchain breaks when upstream raises its MSRV.
       - name: Install cargo-fuzz
-        uses: taiki-e/cache-cargo-install-action@9ee83daaa7b96a6fab930949ecf1122bba04a389 # v3
+        uses: taiki-e/cache-cargo-install-action@ff732f58f8cb7e73ed886cac63425e7da167a519 # v3
         env:
           RUSTUP_TOOLCHAIN: nightly-2026-10-30
         with:

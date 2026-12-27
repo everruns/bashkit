@@ -77,6 +77,18 @@ async fn run_with(limits: ExecutionLimits, script: &str) -> bashkit::ExecResult 
         .unwrap()
 }
 
+/// The execution deadline, reported by `exec` instead of by the command.
+#[cfg(feature = "jq")]
+pub(crate) fn assert_outer_timeout(error: &bashkit::Error, what: &str) {
+    assert!(
+        matches!(
+            error,
+            bashkit::Error::ResourceLimit(bashkit::LimitExceeded::Timeout(_))
+        ),
+        "{what}: {error:?}"
+    );
+}
+
 const STRING_CAP: &str = "awk: fatal: string size limit (16777216 bytes) exceeded\n";
 
 fn assert_fatal(r: &bashkit::ExecResult, stderr: &str, what: &str) {
@@ -353,6 +365,9 @@ mod jq {
 
     /// A loop that never emits used to spin (and grow evaluator state)
     /// until the host died; value operations now poll the deadline.
+    /// jq notices the deadline itself, but `exec` ends the script 100 ms later
+    /// (`ExecutionBudget::DEADLINE_GRACE`), and a runner that stalls that long
+    /// reports the outer limit instead (#3227). Both are the same deadline.
     #[tokio::test]
     async fn non_emitting_loop_stops_at_the_timeout() {
         let limits = ExecutionLimits::new().timeout(std::time::Duration::from_millis(300));
@@ -362,9 +377,16 @@ mod jq {
             "last(range(1e15))",
         ] {
             let script = format!("jq -n '{filter}'; echo rc=$?");
-            let r = run_with(limits.clone(), &script).await;
-            assert_eq!(r.stderr, "jq: execution timed out\n", "{filter}");
-            assert_eq!(r.stdout, "rc=5\n", "{filter}");
+            let mut bash = Bash::builder().limits(limits.clone()).build();
+            match bash.exec(&script).await {
+                Ok(r) => {
+                    assert_eq!(r.stderr, "jq: execution timed out\n", "{filter}");
+                    assert_eq!(r.stdout, "rc=5\n", "{filter}");
+                }
+                Err(error) => assert_outer_timeout(&error, filter),
+            }
+            let after = bash.exec("jq -n '1 + 1'").await.unwrap();
+            assert_eq!(after.stdout, "2\n", "usable after {filter}");
         }
     }
 

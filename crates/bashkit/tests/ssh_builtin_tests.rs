@@ -449,10 +449,9 @@ mod russh_transport {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let key = PrivateKey::from(Ed25519Keypair::from_seed(&[7; 32]));
-        let config = Arc::new(russh::server::Config {
-            keys: vec![key],
-            ..Default::default()
-        });
+        let mut config = russh::server::Config::default();
+        config.keys = vec![key];
+        let config = Arc::new(config);
         tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
                 let config = config.clone();

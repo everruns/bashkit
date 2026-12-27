@@ -589,6 +589,8 @@ class Bash:
         mcp: list[McpMountConfig] | None = None,
         python_imports: bool = False,
         fs_limits: FsLimits | None = None,
+        max_total_loop_iterations: int | None = None,
+        max_input_bytes: int | None = None,
     ) -> None:
         """Create a new Bash interpreter.
 
@@ -642,6 +644,11 @@ class Bash:
                 callbacks run on the caller's active asyncio loop for
                 ``await execute()`` and on a private loop for
                 ``execute_sync()``.
+            max_total_loop_iterations: Cap on iterations over all loops of
+                one ``execute()`` call; ``max_loop_iterations`` bounds each
+                loop on its own.
+            max_input_bytes: Largest script one ``execute()`` call accepts,
+                in UTF-8 bytes. A longer one fails before it is parsed.
             max_exec_calls: Session-wide cap on ``execute()`` calls (default
                 1,000). Counts across calls, so a tenant cannot dodge per-call
                 limits by splitting work; snapshots carry the count and
@@ -962,6 +969,8 @@ class Bash:
         max_session_commands: int | None = None,
         python_imports: bool = False,
         fs_limits: FsLimits | None = None,
+        max_total_loop_iterations: int | None = None,
+        max_input_bytes: int | None = None,
     ) -> Bash:
         """Create a new ``Bash`` from snapshot bytes and optional constructor kwargs."""
         ...
@@ -993,6 +1002,8 @@ class Bash:
         max_session_commands: int | None = None,
         python_imports: bool = False,
         fs_limits: FsLimits | None = None,
+        max_total_loop_iterations: int | None = None,
+        max_input_bytes: int | None = None,
     ) -> Bash:
         """Create a new ``Bash`` from HMAC-protected snapshot bytes."""
         ...
@@ -1310,6 +1321,8 @@ class BashTool:
         mcp: list[McpMountConfig] | None = None,
         python_imports: bool = False,
         fs_limits: FsLimits | None = None,
+        max_total_loop_iterations: int | None = None,
+        max_input_bytes: int | None = None,
     ) -> None:
         """Create a new BashTool.
 
@@ -1341,6 +1354,11 @@ class BashTool:
                 either. Async callbacks run on the caller's active asyncio
                 loop for ``await execute()`` and on a private loop for
                 ``execute_sync()``.
+            max_total_loop_iterations: Cap on iterations over all loops of
+                one ``execute()`` call; ``max_loop_iterations`` bounds each
+                loop on its own.
+            max_input_bytes: Largest script one ``execute()`` call accepts,
+                in UTF-8 bytes. A longer one fails before it is parsed.
             max_exec_calls: Session-wide cap on ``execute()`` calls (default
                 1,000). Counts across calls, so a tenant cannot dodge per-call
                 limits by splitting work; snapshots carry the count and
@@ -1689,6 +1707,8 @@ class BashTool:
         max_session_commands: int | None = None,
         python_imports: bool = False,
         fs_limits: FsLimits | None = None,
+        max_total_loop_iterations: int | None = None,
+        max_input_bytes: int | None = None,
     ) -> BashTool:
         """Create a new ``BashTool`` from snapshot bytes and optional constructor kwargs."""
         ...
@@ -1722,6 +1742,8 @@ class BashTool:
         max_session_commands: int | None = None,
         python_imports: bool = False,
         fs_limits: FsLimits | None = None,
+        max_total_loop_iterations: int | None = None,
+        max_input_bytes: int | None = None,
     ) -> BashTool:
         """Create a new ``BashTool`` from HMAC-protected snapshot bytes."""
         ...

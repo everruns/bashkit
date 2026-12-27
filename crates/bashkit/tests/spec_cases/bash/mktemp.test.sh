@@ -46,3 +46,16 @@ mktemp --no-such-flag 2>/dev/null; echo "exit=$?"
 ### expect
 exit=1
 ### end
+
+### mktemp_bare_tmpdir_with_template
+# --tmpdir without a value still puts TEMPLATE where a plain mktemp goes
+unset TMPDIR; mkdir -p /tmp/y
+f=$(mktemp -u --tmpdir fooXXXX); d=$(dirname "$(mktemp -u)")
+case $f in "$d"/foo????) echo ok;; *) echo bad;; esac
+case $(TMPDIR=/tmp/y mktemp -u --tmpdir fooXXXX) in /tmp/y/foo????) echo ok;; *) echo bad;; esac
+mktemp -u --tmpdir /a/fooXXXX 2>/dev/null; echo "rc=$?"
+### expect
+ok
+ok
+rc=1
+### end

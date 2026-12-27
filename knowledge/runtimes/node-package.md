@@ -75,6 +75,14 @@ registered, so the case reports a missing abort instead of a slow start. On the
 Rosetta lane a first embedded-runtime call alone cost 3.7s, well past the 2s
 budget that failed there; `HOST_TIMEOUT_MS` is kept far clear of it.
 
+## Published files
+
+The package holds native addons only. Up to 0.25.0 its `browser` entry named a
+WASI build whose publish job was switched off, so bundlers resolved the package
+to a file it did not contain. Browser and edge users take the
+[Browser Package](browser-package.md). `package-entries.spec.ts` checks that
+every entry point is built and listed in `files`.
+
 ## Host runtime security
 
 Build/release jobs use Node 24.22.1 and general CI uses 22.23.4, the patched

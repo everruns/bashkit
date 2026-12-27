@@ -68,3 +68,14 @@ shuf -e a b c -n 99999999999999999999999 | wc -l
 ### expect
 3
 ### end
+
+### shuf_range_skips_blanks_before_a_bound
+# GNU reads both bounds with strtoumax; blanks after a number are an error
+shuf -i ' 1- 3' | sort | tr '\n' ' '; echo
+shuf -i '1 -3' 2>/dev/null; echo "rc=$?"
+shuf -i '1-3 ' 2>/dev/null; echo "rc=$?"
+### expect
+1 2 3 
+rc=1
+rc=1
+### end

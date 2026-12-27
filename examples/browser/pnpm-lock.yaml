@@ -13,8 +13,8 @@ importers:
   .:
     dependencies:
       '@everruns/bashkit-wasm':
-        specifier: 0.17.1
-        version: 0.17.1
+        specifier: 0.25.0
+        version: 0.25.0
     devDependencies:
       vite:
         specifier: 8.4.6
@@ -22,8 +22,8 @@ importers:
 
 packages:
 
-  '@everruns/bashkit-wasm@0.17.1':
-    resolution: {integrity: sha512-wAtZR7OOC/EqVik6WOXOiXfP1Zwm41XjNtCVtKQ33X47PpQCuy/qT4prJNcwnWk5cnNQwnXJyiCfND6mnIO1aA==}
+  '@everruns/bashkit-wasm@0.25.0':
+    resolution: {integrity: sha512-u/V/6FXaxB8Re27f0F8OS+XEE43b57OHT+O0QK2V3yb0qWSvNlBJEmx58j4/Ie2hK7Seu8a5vdl9xNt4ht+ghA==}
 
   '@oxc-project/types@0.164.0':
     resolution: {integrity: sha512-1JjEcP70HexWwqyVcprAljkmeuPuX455ayiUrqnbXEt3NeN/N0+qxCkln3Gywccyd625TfmrqY3nwoLyKO6r6g==}
@@ -304,7 +304,7 @@ packages:
 
 snapshots:
 
-  '@everruns/bashkit-wasm@0.17.1': {}
+  '@everruns/bashkit-wasm@0.25.0': {}
 
   '@oxc-project/types@0.164.0': {}
 

@@ -85,11 +85,6 @@ jobs:
           - host: windows-latest
             target: x86_64-pc-windows-msvc
             build: pnpm exec napi build --platform --release --target x86_64-pc-windows-msvc && pnpm run build:cjs && pnpm run build:ts
-          # TODO: WASM disabled — tokio "full" features (from bashkit core) are
-          # unsupported on wasm32. Needs architectural fix to gate tokio features.
-          # - host: ubuntu-latest
-          #   target: wasm32-wasip1-threads
-          #   build: pnpm exec napi build --platform --release --target wasm32-wasip1-threads && pnpm run build:cjs && pnpm run build:ts
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -141,7 +136,6 @@ jobs:
           name: js-bindings-${{ matrix.settings.target }}
           path: |
             crates/bashkit-js/bashkit.*.node
-            crates/bashkit-js/bashkit.*.wasm
           if-no-files-found: error
 
       # Upload generated JS stubs from one build (they're identical across targets)
@@ -151,7 +145,6 @@ jobs:
         with:
           name: js-stubs
           path: |
-            crates/bashkit-js/browser.js
             crates/bashkit-js/index.cjs
             crates/bashkit-js/index.d.ts
             crates/bashkit-js/index.d.cts
@@ -171,10 +164,6 @@ jobs:
             crates/bashkit-js/openai.d.ts
             crates/bashkit-js/ai.js
             crates/bashkit-js/ai.d.ts
-            crates/bashkit-js/bashkit.wasi.cjs
-            crates/bashkit-js/bashkit.wasi-browser.js
-            crates/bashkit-js/wasi-worker.mjs
-            crates/bashkit-js/wasi-worker-browser.mjs
           if-no-files-found: error
 
   # ============================================================================
@@ -442,45 +431,6 @@ jobs:
           sh -c "node examples/openai_tool.mjs && node examples/vercel_ai_tool.mjs && node examples/langchain_agent.mjs"
 
   # ============================================================================
-  # Test WASI target — disabled until tokio feature gating is resolved
-  # TODO: Re-enable when bashkit core gates tokio "full" behind a feature flag
-  # ============================================================================
-  # test-js-wasi:
-  #   name: Test WASI target
-  #   needs: [build-js]
-  #   runs-on: ubuntu-latest
-  #   steps:
-  #     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-  #     - name: Setup pnpm
-  #       uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-  #       with:
-  #         version: 10.33.0
-  #     - name: Setup node
-  #       uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
-  #       with:
-  #         node-version: 24
-  #         cache: pnpm
-  #         cache-dependency-path: crates/bashkit-js/pnpm-lock.yaml
-  #     - name: Install dependencies
-  #       run: pnpm install --frozen-lockfile --cpu wasm32
-  #       working-directory: crates/bashkit-js
-  #     - name: Download native binding
-  #       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-  #       with:
-  #         name: js-bindings-wasm32-wasip1-threads
-  #         path: crates/bashkit-js
-  #     - name: Download JS stubs
-  #       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-  #       with:
-  #         name: js-stubs
-  #         path: crates/bashkit-js
-  #     - name: Test bindings
-  #       run: pnpm test
-  #       env:
-  #         NAPI_RS_FORCE_WASI: 1
-  #       working-directory: crates/bashkit-js
-
-  # ============================================================================
   # Publish to npm
   # ============================================================================
   release-js:
@@ -550,7 +500,7 @@ jobs:
           path: crates/bashkit-js
 
       - name: List package contents
-        run: ls -lh bashkit.*.node bashkit.*.wasm 2>/dev/null || true
+        run: ls -lh bashkit.*.node 2>/dev/null || true
         working-directory: crates/bashkit-js
 
       - name: Determine npm dist-tag

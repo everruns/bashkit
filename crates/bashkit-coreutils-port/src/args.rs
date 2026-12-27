@@ -99,6 +99,7 @@ pub fn run(uutils_dir: &Path, util: &str, rev: &str) -> Result<String> {
     let mut uu_app = find_fn(&file, "uu_app")
         .expect("uu_app presence already verified in source resolution above")
         .clone();
+    drop_unported_feature_lets(&mut uu_app);
     let bare_name_consts = collect_option_constants(&file, &uu_app);
     if options_mod.is_none() && bare_name_consts.is_empty() {
         bail!(
@@ -719,6 +720,49 @@ impl<'ast> syn::visit::Visit<'ast> for IdentCollector {
         }
         syn::visit::visit_path(self, path);
     }
+}
+
+/// Cargo features of a uutils crate that add arguments GNU does not have.
+/// Important decision: an allowlist. A gate this port does not know keeps its
+/// statement, so the body check aborts and a person decides.
+const UNPORTED_FEATURES: &[&str] = &["json"];
+
+/// Remove `#[cfg(feature = "json")] let cmd = cmd.arg(...);` statements, as if
+/// uutils was built without the feature. What is left of
+/// `let cmd = <chain>; [gated]; cmd` is folded back to `<chain>`.
+fn drop_unported_feature_lets(uu_app: &mut ItemFn) {
+    let stmts = &mut uu_app.block.stmts;
+    let before = stmts.len();
+    stmts.retain(|stmt| {
+        !matches!(stmt, Stmt::Local(local) if local.attrs.iter().any(is_unported_feature_gate))
+    });
+    if stmts.len() == before {
+        return;
+    }
+    if let [Stmt::Local(local), Stmt::Expr(Expr::Path(tail), None)] = stmts.as_slice()
+        && let Ok(ident) = plain_let_ident(local)
+        && tail.path.is_ident(ident)
+        && let Some(init) = &local.init
+        && init.diverge.is_none()
+    {
+        let chain = (*init.expr).clone();
+        *stmts = vec![Stmt::Expr(chain, None)];
+    }
+}
+
+fn is_unported_feature_gate(attr: &syn::Attribute) -> bool {
+    if !attr.path().is_ident("cfg") {
+        return false;
+    }
+    let Ok(gate) = attr.parse_args::<syn::MetaNameValue>() else {
+        return false;
+    };
+    gate.path.is_ident("feature")
+        && matches!(
+            &gate.value,
+            Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(name), .. })
+                if UNPORTED_FEATURES.contains(&name.value().as_str())
+        )
 }
 
 // THREAT[TM-INF-025]: args-mode consumes third-party Rust from uutils.
@@ -2493,6 +2537,50 @@ pub fn uu_app() -> clap::Command {
         let err = run(&uutils, "cat", "poc").unwrap_err();
         let msg = format!("{err:#}");
         assert!(msg.contains("found 3 statements"), "got: {msg}");
+    }
+
+    /// Upstream `ls` and `stat` grew a `json` cargo feature that adds
+    /// `--output-format=json` in a gated `let` of its own.
+    fn feature_gated_fixture(gate: &str) -> Result<String> {
+        let source = format!(
+            r#"
+mod options {{
+    pub static FILE: &str = "file";
+}}
+
+pub fn uu_app() -> clap::Command {{
+    let cmd = Command::new("cat").arg(Arg::new(options::FILE));
+    {gate}
+    let cmd = cmd.arg(uucore::json::output_format_arg(translate!("cat-help-json")));
+    cmd
+}}
+"#
+        );
+        let (_tmp, uutils) = fixture(&[
+            ("src/uu/cat/src/cat.rs", source.as_str()),
+            ("src/uu/cat/locales/en-US.ftl", ""),
+        ]);
+        run(&uutils, "cat", "poc")
+    }
+
+    #[test]
+    fn drops_the_json_feature_argument() {
+        let body = feature_gated_fixture(r#"#[cfg(feature = "json")]"#).unwrap();
+        assert!(body.contains("Command::new(\"cat\")"), "got: {body}");
+        assert!(!body.contains("json"), "got: {body}");
+        assert!(!body.contains("let cmd"), "got: {body}");
+    }
+
+    #[test]
+    fn keeps_other_gates_for_the_body_check() {
+        for gate in [
+            "",
+            r#"#[cfg(feature = "selinux")]"#,
+            r#"#[cfg(not(feature = "json"))]"#,
+            r#"#[cfg(any(unix, feature = "json"))]"#,
+        ] {
+            assert!(feature_gated_fixture(gate).is_err(), "gate: {gate}");
+        }
     }
 
     /// Regression: upstream od grew

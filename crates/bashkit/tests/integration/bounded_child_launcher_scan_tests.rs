@@ -154,3 +154,28 @@ fn cli_spawning_tests_redirect_the_child_coverage_profile() {
         offenders.join("\n")
     );
 }
+
+const PROFILE_CHILD: &str = "BASHKIT_TEST_PROFILE_CHILD";
+
+/// The scan above cannot prove that the variable survives the launcher's shell
+/// and its `exec`, so a real bounded child checks its own environment.
+#[test]
+fn bounded_cli_child_profile_points_outside_the_merge_set() {
+    super::bounded_child::run(
+        "bounded child profile path",
+        PROFILE_CHILD,
+        "bounded_child_launcher_scan_tests::bounded_child_sees_the_throwaway_profile_path",
+    );
+}
+
+#[test]
+fn bounded_child_sees_the_throwaway_profile_path() {
+    if !super::bounded_child::is_child(PROFILE_CHILD) {
+        return;
+    }
+    let path = std::env::var("LLVM_PROFILE_FILE").expect("the launcher sets a profile path");
+    assert!(
+        path.contains("bashkit-child-profraws-"),
+        "child writes its profile to {path}"
+    );
+}

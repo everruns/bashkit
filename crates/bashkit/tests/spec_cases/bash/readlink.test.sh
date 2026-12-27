@@ -51,3 +51,25 @@ echo "exit=$?"
 ### expect
 exit=1
 ### end
+
+### readlink_verbose_says_why
+# Silent by default; -v reports, and the last of -q, -s and -v wins
+mkdir -p /tmp/rl && cd /tmp/rl && touch f && ln -sf f l
+readlink f nope; echo "rc=$?"
+readlink -v l f nope f/x '' 2>&1; echo "rc=$?"
+readlink -q -v nope 2>&1; readlink -v -s nope 2>&1; echo "rc=$?"
+readlink -ve l nope 2>&1; echo "rc=$?"
+### expect
+rc=1
+f
+readlink: f: Invalid argument
+readlink: nope: No such file or directory
+readlink: f/x: Not a directory
+readlink: '': No such file or directory
+rc=1
+readlink: nope: No such file or directory
+rc=1
+/tmp/rl/f
+readlink: nope: No such file or directory
+rc=1
+### end

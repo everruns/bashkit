@@ -88,7 +88,9 @@ bash = Bash(
     cwd="/home/agent",
     env={"LANG": "en_US.UTF-8"},
     max_commands=1000,
-    max_loop_iterations=10000,
+    max_loop_iterations=10000,  # per loop
+    max_total_loop_iterations=100_000,  # over all loops of a call
+    max_input_bytes=1_000_000,  # largest script
     max_memory=10 * 1024 * 1024,
     timeout_seconds=30,
     max_exec_calls=20_000,  # session-wide execute() cap (default 1,000)
@@ -764,9 +766,13 @@ also tee combined output to a VFS file:
 - `from_snapshot(data: bytes, **kwargs) -> Bash`
 - `from_snapshot_keyed(data: bytes, key: bytes, **kwargs) -> Bash`
 - constructor kwarg: `network={"allow": [...], "block_private_ips": True, "timeout_seconds": 30}` or `network={"allow_all": True}`, optionally with `credentials=[...]` and `credential_placeholders=[...]`
-- `mount(vfs_path: str, fs: FileSystem)`
+- `commit(...)` / `checkout(...)` / `capabilities()`, snapshot history (see [Snapshotting](https://github.com/everruns/bashkit/blob/main/docs/snapshotting.md))
+- `add_command(name, callback)`, register a streaming command that reads and writes chunks
+- `set_env(key: str, value: str)`
+- `shell_state() -> ShellState`
+- `mount(vfs_path: str, fs: FileSystem, *, read_only: bool = False)`
 - `unmount(vfs_path: str)`
-- Direct VFS helpers: `read_file`, `write_file`, `append_file`, `mkdir`, `remove`, `exists`, `stat`, `read_dir`, `ls`, `glob`, `copy`, `rename`, `symlink`, `chmod`, `read_link`
+- Direct VFS helpers: `read_file`, `write_file`, `append_file`, `mkdir`, `remove`, `exists`, `stat`, `read_dir`, `ls`, `glob`, `symlink`, `chmod`, `read_link`; `fs()` returns the [FileSystem](#filesystem), which adds `copy` and `rename`
 - `analyze(script: str) -> ScriptAnalysis`, static, pre-execution introspection (see [Script Analysis](#script-analysis))
 
 ### BashTool

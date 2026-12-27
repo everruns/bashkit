@@ -153,7 +153,8 @@ examples: `crates/bashkit-python/examples/`.
 `BashTool` wraps the Rust `Bash` interpreter with `Arc<Mutex<>>` for thread
 safety. Constructor kwargs: `username`, `hostname`, `cwd` (initial working
 directory), `env` (initial environment variables), `max_commands`,
-`max_loop_iterations`, `readonly_filesystem`, `files` (initial files; values
+`max_loop_iterations`, `max_total_loop_iterations`, `max_input_bytes`,
+`readonly_filesystem`, `files` (initial files; values
 may be eager strings or lazy sync callables), `network`, `custom_builtins`,
 `fs_limits` (filesystem quotas over the profile's, the `FsLimits` field names:
 `max_total_bytes`, `max_file_size`, `max_file_count`, `max_dir_count`,

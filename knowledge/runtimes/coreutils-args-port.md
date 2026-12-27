@@ -69,7 +69,11 @@ codegen**, not by depending on `uu_*` crates at runtime.
    unsafe blocks, or a destructuring/let-else binding, is rejected before
    any generated Rust is written. This keeps third-party uutils source from
    smuggling arbitrary executable statements into `<util>_command()`
-   (TM-INF-025).
+   (TM-INF-025). One rewrite runs first: a `let` behind
+   `#[cfg(feature = "json")]`, as in upstream `ls` and `stat` since late 2026,
+   is dropped, because bashkit does not port that feature. The list
+   (`UNPORTED_FEATURES` in `args.rs`) names features one by one, so an unknown
+   gate still aborts.
 5. Emits `crates/bashkit/src/builtins/generated/<util>_args.rs` with a clean
    `pub fn <util>_command() -> clap::Command`.
 
@@ -453,7 +457,8 @@ Worked example (2026-10): upstream renamed
 `locale_aware_shell_escape` as a `%q` shorthand. Both are pure renames —
 `Escape` and `C_NO_QUOTES` both select `CQuoter` with
 `CQuotesEnforce::None`, and both are what `--quoting-style=escape`
-resolves to — so the shim maps them to one arm.
+resolves to — so the shim mapped them to one arm. `C_NO_QUOTES` was
+dropped on 2026-12-27, once the pin (`14beb1ecb`) had moved past it.
 
 #### Shim refuses upstream behaviour bash does not have
 
