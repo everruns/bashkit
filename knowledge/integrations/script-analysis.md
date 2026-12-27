@@ -77,7 +77,12 @@ opaque (`is_opaque()`). It cannot name what a script computes, so it flags:
   function or an alias defined before (an alias if `expand_aliases` is on or the
   script calls `shopt`; one of a keyword always counts then), a nameref, a
   prompt variable holding `$(…)`, a pending trap, or a command name that is no
-  builtin and so can only resolve to a script file through `PATH`
+  builtin and so can only resolve to a script file through `PATH`. A function
+  of this name in the script explains the call only if it is surely defined by
+  then (`Walker::reached_functions`): not for `command f`, `exec f`, or
+  `f; f() { …; }`, a definition in an `if`, a subshell or another function,
+  after a command on the same line for calls on later lines (an error abandons the line), or if
+  the script has `unset f`
 - a script that may trace (`set -x`, `set $opts`) and also writes a variable it
   does not name (a nameref, `read "$v"`, `printf "$opt" …`, `dotenv`): it could be `PS4`.
   Without tracing such a write runs nothing, so `local -n out=$1` alone stays

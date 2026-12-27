@@ -696,6 +696,63 @@ fn wrapper_and_carrier_combinations() {
     assert_no_hidden(&refs);
 }
 
+/// `/tmp/f` runs when no function `f` is defined at that point, so a
+/// definition somewhere in the script does not explain a call of `f`.
+#[test]
+fn calls_that_may_miss_their_function_are_opaque() {
+    let setup = "mkdir -p /tmp; echo canary > /tmp/f; chmod +x /tmp/f; PATH=/tmp:$PATH";
+    for script in [
+        "f() { :; }; command f",
+        "f() { :; }; env command -p f",
+        "f() { :; }; exec f",
+        "f; f() { :; }",
+        "g() { f; }; g; f() { :; }",
+        "if false; then f() { :; }; fi; f",
+        "for i in; do f() { :; }; done; f",
+        "case a in b) f() { :; } ;; esac; f",
+        "false && f() { :; }; f",
+        "true || f() { :; }; f",
+        "(f() { :; }); f",
+        "x=$(f() { :; }); f",
+        "f() { :; } | cat; f",
+        "f() { :; } & wait; f",
+        "{ f() { :; }; } < /nofile; f",
+        "g() { f() { :; }; }; f",
+        "f() { :; }; unset -f f; f",
+        "f() { :; }; unset f; f",
+        "f() { :; }; n=f; unset -f \"$n\"; f",
+        "g() { unset -f f; }; f() { :; }; g; f",
+        // An error abandons its line, not the next one.
+        "echo $((1/0)); f() { :; }\nf",
+        "g() { f; }\necho $((1/0)); f() { :; }\ng",
+        "g() { f; }; echo $((1/0)); f() { :; }\ng",
+        "readonly q=1\ng() { f; }; q=2; f() { :; }\ng",
+        "g() { :; }\n:; g() { f; }; echo $((1/0)); f() { :; }\ng",
+        // This definition fails: `f$x` is no valid name.
+        "mv /tmp/f '/tmp/f$x'\nf$x() { :; }\n'f$x'",
+        // The key splits, so `unset` gets `f` too.
+        "f() { :; }; i='0] f x'; unset a[$i]; f",
+    ] {
+        let mut probe = Probe::new();
+        probe.exec(setup);
+        let (_, hidden) = probe.check(script);
+        assert!(probe.fired(), "{script}: payload did not run");
+        assert!(hidden.is_empty(), "{script} ran {hidden:?} unreported");
+    }
+    for script in [
+        "f() { ls; }; f",
+        "main() { helper; }; helper() { ls; }; main \"$@\"",
+        "f() { [ \"$1\" = 0 ] || f 0; unset x; f 0; }; f 1",
+        "x=1; f() { :; }; f && f; f | cat; x=$(f)",
+        "a() { :; }\na\nb() { a; }\nb\nif b; then a; fi",
+        "f() { :; }; unset v \"a[$i]\"; unset -v \"$n\"; f",
+        "ls() { command ls -l; }; ls",
+    ] {
+        let analysis = Bash::new().analyze(script).expect("parses");
+        assert!(!analysis.is_opaque(), "{script}: {analysis:?}");
+    }
+}
+
 #[test]
 fn state_from_an_earlier_call_is_opaque() {
     for (setup, script) in [
@@ -715,6 +772,10 @@ fn state_from_an_earlier_call_is_opaque() {
         ("alias coproc=canary", "shopt -s expand_aliases\ncoproc ls"),
         ("alias {x}=canary", "shopt -s expand_aliases\n{x}>/dev/null"),
         ("alias f='canary; g'", "shopt -s expand_aliases\nf() { :; }"),
+        (
+            "alias f='canary; g'",
+            "shopt -s expand_aliases\nif :; then f() { :; }; fi",
+        ),
         ("PS4='$(canary)'", "set -x; echo hi"),
         ("x='$(canary)'; PS4='${x@P}'", "set -x; echo hi"),
         // The nameref was declared by an earlier call.

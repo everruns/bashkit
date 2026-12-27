@@ -1470,7 +1470,7 @@ impl<'a> Context<'a> {
             .consume_work(1 + u64::try_from(script.len() / 1024).unwrap_or(u64::MAX))?;
         // `set -x` in the running script makes a computed write reach `PS4`.
         let tracing = self.variables.get("SHOPT_x").is_some_and(|v| v == "1");
-        let mut analysis = crate::analysis::analyze_in_shell(
+        let (mut analysis, functions) = crate::analysis::analyze_in_shell(
             script,
             limits.max_ast_depth,
             limits.max_parser_operations,
@@ -1479,7 +1479,7 @@ impl<'a> Context<'a> {
         // THREAT[TM-ESC-032]: same hidden-code check as `Bash::analyze`.
         if shell
             .session_code(self.variables, self.env)
-            .hides_code(&analysis.command_names(), &analysis.functions)
+            .hides_code(&analysis, &functions)
         {
             analysis.has_interpreter_reentry = true;
         }
