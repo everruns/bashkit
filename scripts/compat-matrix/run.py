@@ -166,6 +166,28 @@ def evaluate(binary, locale, case):
     return name, script, run_bashkit(binary, script), bash, bound
 
 
+FATAL_STATUS = "the host gate runs `bash -c`, where a fatal expansion error is 127; a script's is 1"
+
+
+def fatal_status_differs(script: str, locale: str) -> bool:
+    """Whether `bash -c`, which the host parity gate (`bash_comparison_tests`)
+    runs, prints or returns something else than the script file recorded here."""
+    recorded = run_bash(script, locale)
+    with tempfile.TemporaryDirectory() as work:
+        try:
+            inline = subprocess.run(
+                ["bash", "-c", script], cwd=work, capture_output=True,
+                timeout=TIMEOUT, stdin=subprocess.DEVNULL,
+                env=dict(BASE_ENV, LC_ALL=locale),
+            )
+        except subprocess.TimeoutExpired:
+            return False
+    # Only the known difference is marked; any other must fail the gate.
+    if recorded.returncode == 1 and inline.returncode == 127:
+        return recorded.stdout == inline.stdout
+    return recorded.stdout.replace(b"rc 1\n", b"rc 127\n") == inline.stdout != recorded.stdout
+
+
 def spec_case(prefix: str, name: str, script: str, bash, locale: str, skip: list[str], binary: str) -> str | None:
     """A bash-verified spec case for a matching result, or None."""
     if any(re.search(p, script) for p in skip):
@@ -192,6 +214,8 @@ def spec_case(prefix: str, name: str, script: str, bash, locale: str, skip: list
     lines = [f"### {prefix}_{name}"[:120], body]
     if bash.returncode:
         lines.append(f"### exit_code: {bash.returncode}")
+    if fatal_status_differs(body, locale):
+        lines.append(f"### bash_diff: {FATAL_STATUS}")
     lines += ["### expect", text.rstrip("\n"), "### end", ""]
     return "\n".join(lines)
 

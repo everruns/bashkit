@@ -2628,6 +2628,7 @@ rc 0
 { f() { . /dev/stdin; }; echo 'set -u; echo $nope; echo after' | f a
 echo "rc $?"
 } 2>&1
+### bash_diff: the host gate runs `bash -c`, where a fatal expansion error is 127; a script's is 1
 ### expect
 /dev/stdin: line 1: nope: unbound variable
 rc 1
@@ -2637,6 +2638,7 @@ rc 1
 { f() { . /dev/stdin; }; echo 'echo ${v?msg}; echo after' | f a
 echo "rc $?"
 } 2>&1
+### bash_diff: the host gate runs `bash -c`, where a fatal expansion error is 127; a script's is 1
 ### expect
 /dev/stdin: line 1: v: msg
 rc 1
@@ -2646,6 +2648,7 @@ rc 1
 { f() { . /dev/stdin; }; echo 'echo ${v:?msg}; echo after' | f a
 echo "rc $?"
 } 2>&1
+### bash_diff: the host gate runs `bash -c`, where a fatal expansion error is 127; a script's is 1
 ### expect
 /dev/stdin: line 1: v: msg
 rc 1
@@ -2655,6 +2658,7 @@ rc 1
 { f() { . /dev/stdin; }; echo 'set -- 1; shift; echo ${1?gone}' | f a
 echo "rc $?"
 } 2>&1
+### bash_diff: the host gate runs `bash -c`, where a fatal expansion error is 127; a script's is 1
 ### expect
 /dev/stdin: line 1: 1: gone
 rc 1
@@ -2756,6 +2760,7 @@ rc 0
 echo "rc $?"
 } 2>&1
 ### exit_code: 1
+### bash_diff: the host gate runs `bash -c`, where a fatal expansion error is 127; a script's is 1
 ### expect
 /dev/fd/3: line 1: nope: unbound variable
 ### end
@@ -2765,6 +2770,7 @@ echo "rc $?"
 echo "rc $?"
 } 2>&1
 ### exit_code: 1
+### bash_diff: the host gate runs `bash -c`, where a fatal expansion error is 127; a script's is 1
 ### expect
 /dev/fd/3: line 1: v: msg
 ### end
@@ -2774,6 +2780,7 @@ echo "rc $?"
 echo "rc $?"
 } 2>&1
 ### exit_code: 1
+### bash_diff: the host gate runs `bash -c`, where a fatal expansion error is 127; a script's is 1
 ### expect
 /dev/fd/3: line 1: v: msg
 ### end
@@ -2783,6 +2790,7 @@ echo "rc $?"
 echo "rc $?"
 } 2>&1
 ### exit_code: 1
+### bash_diff: the host gate runs `bash -c`, where a fatal expansion error is 127; a script's is 1
 ### expect
 /dev/fd/3: line 1: 1: gone
 ### end
