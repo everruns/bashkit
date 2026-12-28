@@ -3,6 +3,8 @@
 //! Provides a real SSH transport backed by the `russh` crate.
 //! Used automatically when no custom [`SshHandler`] is set.
 
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -113,6 +115,7 @@ fn keys_match(server_key: &str, trusted_key: &str) -> bool {
 ///
 /// Supports password and private key authentication.
 /// SCP/SFTP are implemented via remote commands (`cat`, `base64`).
+#[derive(Clone)]
 pub struct RusshHandler {
     /// THREAT[TM-SSH-005]: bounds connect, handshake and authentication.
     timeout: Duration,
@@ -330,9 +333,8 @@ fn command_output(stdout: Vec<u8>, stderr: Vec<u8>, end: ChannelEnd) -> SshOutpu
     }
 }
 
-#[async_trait]
-impl SshHandler for RusshHandler {
-    async fn exec(
+impl RusshHandler {
+    async fn run_exec(
         &self,
         target: &SshTarget,
         command: &str,
@@ -353,7 +355,7 @@ impl SshHandler for RusshHandler {
         Ok(command_output(stdout, stderr, end))
     }
 
-    async fn shell(&self, target: &SshTarget) -> std::result::Result<SshOutput, String> {
+    async fn run_shell(&self, target: &SshTarget) -> std::result::Result<SshOutput, String> {
         let session = self.connect(target).await?;
 
         let channel = session
@@ -386,6 +388,35 @@ impl SshHandler for RusshHandler {
             end => end,
         };
         Ok(command_output(stdout, stderr, end))
+    }
+}
+
+type Reply = Pin<Box<dyn Future<Output = std::result::Result<SshOutput, String>> + Send>>;
+
+/// Important decision: these two own their arguments and return a boxed
+/// future, so rustc proves that russh's futures are `Send` in a place without
+/// lifetimes and can reuse the answer. Proving it in the trait methods, once
+/// per set of borrows, took 15 of the 94 seconds of a crate build.
+fn exec_owned(handler: RusshHandler, target: SshTarget, command: String) -> Reply {
+    Box::pin(async move { handler.run_exec(&target, &command).await })
+}
+
+fn shell_owned(handler: RusshHandler, target: SshTarget) -> Reply {
+    Box::pin(async move { handler.run_shell(&target).await })
+}
+
+#[async_trait]
+impl SshHandler for RusshHandler {
+    async fn exec(
+        &self,
+        target: &SshTarget,
+        command: &str,
+    ) -> std::result::Result<SshOutput, String> {
+        exec_owned(self.clone(), target.clone(), command.to_string()).await
+    }
+
+    async fn shell(&self, target: &SshTarget) -> std::result::Result<SshOutput, String> {
+        shell_owned(self.clone(), target.clone()).await
     }
 
     async fn upload(

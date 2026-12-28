@@ -1,5 +1,7 @@
 description = "A background job writes to the descriptors it was started with, also after the command around it has ended (#3250)"
 template = "{place}\nwait; sleep 0.05\necho \"end [$(cat g 2>/dev/null)]\""
+# The sleeps order a job and the script; on a busy runner real ones are too short.
+emit_paused_time = true
 
 [axes]
 place = [

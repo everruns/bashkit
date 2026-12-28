@@ -48,6 +48,9 @@ jobs:
         uses: dtolnay/rust-toolchain@9522411a9bce8484da960823fc2f46e52f981f71 # 1.100.0
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: js-linux
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -146,6 +149,9 @@ jobs:
         uses: dtolnay/rust-toolchain@9522411a9bce8484da960823fc2f46e52f981f71 # 1.100.0
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: js-linux
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -303,6 +309,12 @@ jobs:
   callback-platforms:
     name: Runtime callbacks (${{ matrix.name }}) (${{ matrix.execution_plan && 'execution-plan' || 'interpreter' }})
     runs-on: ${{ matrix.os }}
+    # Optimized as a release but without LTO, which took most of up to 20
+    # minutes here. The Linux jobs above build the real release profile, and
+    # publish-js.yml runs the tests on the artifacts it ships.
+    env:
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
     strategy:
       fail-fast: false
       matrix:
@@ -343,6 +355,7 @@ jobs:
           # and an OS, and a restored arm64 `target/` must not reach the x64
           # build.
           prefix-key: v0-rust-${{ matrix.target || 'host' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 10.33.0

@@ -140,8 +140,6 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@9522411a9bce8484da960823fc2f46e52f981f71 # 1.100.0
 
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-
       # Built from source against the pinned toolchain, so the tool version is
       # pinned too: an unpinned tool resolves to the newest release, and
       # cargo-geiger 0.14.0 raised its MSRV to 1.97 on the day it shipped,
@@ -231,10 +229,6 @@ jobs:
       - name: Install Rust nightly with rust-src for build-std
         run: rustup toolchain install nightly-2026-10-30 --profile minimal --component rust-src
 
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          cache-on-failure: true
-
       # ASAN runs the Rust test suite, including the `rg` and `jq`
       # differential tests.
       - name: Install pinned ripgrep for differential tests
@@ -312,10 +306,6 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@9522411a9bce8484da960823fc2f46e52f981f71 # 1.100.0
 
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          cache-on-failure: true
-
       - name: Run stress soak
         env:
           BASHKIT_STRESS_ROUNDS: "300"
@@ -341,10 +331,6 @@ jobs:
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@9522411a9bce8484da960823fc2f46e52f981f71 # 1.100.0
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          cache-on-failure: true
 
       - name: Run stress soak
         env:

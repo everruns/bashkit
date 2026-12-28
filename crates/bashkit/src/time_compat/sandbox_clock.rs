@@ -77,8 +77,8 @@ impl WallClock {
 ///
 /// Under a fixed epoch all files would get the same time, and `make`, `test
 /// -nt` and `find -newer` could not tell which was written last. Each file
-/// time is therefore one nanosecond later than the one before, within the
-/// fixed second. Clones share the count, so the order holds across the
+/// time is therefore one tick later than the one before, within the fixed
+/// second. Clones share the count, so the order holds across the
 /// filesystem layers of one `Bash`.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct SandboxClock {
@@ -86,7 +86,9 @@ pub(crate) struct SandboxClock {
     file_ticks: Arc<AtomicU64>,
 }
 
-const LAST_TICK: u64 = 999_999_999;
+/// The step of `SystemTime` on Windows, where a smaller one is lost.
+const TICK_NANOS: u64 = 100;
+const LAST_TICK: u64 = 999_999_999 / TICK_NANOS;
 
 impl SandboxClock {
     pub(crate) fn new(wall: WallClock) -> Self {
@@ -110,7 +112,8 @@ impl SandboxClock {
             .file_ticks
             .fetch_add(1, Ordering::Relaxed)
             .min(LAST_TICK);
-        now.checked_add(Duration::from_nanos(tick)).unwrap_or(now)
+        now.checked_add(Duration::from_nanos(tick * TICK_NANOS))
+            .unwrap_or(now)
     }
 }
 

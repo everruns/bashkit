@@ -3,6 +3,7 @@
 # expected output recorded from GNU bash. Regenerate, do not edit.
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open0_sed_s_p_4_1__write0_echo_a_4__close0_4_5
+### paused_time
 exec 8>&1 > >(sed s/^/p/) 4>&1; echo a >&4; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -12,6 +13,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open0_sed_s_p_4_1__write1_echo_a_4_echo_b_4__close0_
+### paused_time
 exec 8>&1 > >(sed s/^/p/) 4>&1; echo a >&4; echo b >&4; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -22,6 +24,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open0_sed_s_p_4_1__write2_echo_s_4_echo_g_4__close0_
+### paused_time
 exec 8>&1 > >(sed s/^/p/) 4>&1; (echo s >&4); { echo g; } >&4; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -32,6 +35,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open0_sed_s_p_4_1__write3_echo_j_4_wait__close0_4_5
+### paused_time
 exec 8>&1 > >(sed s/^/p/) 4>&1; echo j >&4 & wait $!; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -41,6 +45,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open0_sed_s_p_4_1__write4_seq_100_4__close0_4_5
+### paused_time
 exec 8>&1 > >(sed s/^/p/) 4>&1; seq 100 >&4; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -149,6 +154,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open0_sed_s_p_4_1__write5_echo_a_cat_4__close0_4_5
+### paused_time
 exec 8>&1 > >(sed s/^/p/) 4>&1; echo a | cat >&4; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -158,6 +164,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open0_sed_s_p_4_1__write6___close0_4_5
+### paused_time
 exec 8>&1 > >(sed s/^/p/) 4>&1; :; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -166,6 +173,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open1_3_1_cat_4_1__write0_echo_a_4__close0_4_5
+### paused_time
 exec 8>&1 3>&1 > >(cat) 4>&1; echo a >&4; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -175,6 +183,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open1_3_1_cat_4_1__write1_echo_a_4_echo_b_4__close0_
+### paused_time
 exec 8>&1 3>&1 > >(cat) 4>&1; echo a >&4; echo b >&4; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -185,6 +194,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open1_3_1_cat_4_1__write2_echo_s_4_echo_g_4__close0_
+### paused_time
 exec 8>&1 3>&1 > >(cat) 4>&1; (echo s >&4); { echo g; } >&4; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -195,6 +205,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open1_3_1_cat_4_1__write3_echo_j_4_wait__close0_4_5
+### paused_time
 exec 8>&1 3>&1 > >(cat) 4>&1; echo j >&4 & wait $!; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -204,6 +215,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open1_3_1_cat_4_1__write4_seq_100_4__close0_4_5
+### paused_time
 exec 8>&1 3>&1 > >(cat) 4>&1; seq 100 >&4; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -312,6 +324,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open1_3_1_cat_4_1__write5_echo_a_cat_4__close0_4_5
+### paused_time
 exec 8>&1 3>&1 > >(cat) 4>&1; echo a | cat >&4; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -321,6 +334,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open1_3_1_cat_4_1__write6___close0_4_5
+### paused_time
 exec 8>&1 3>&1 > >(cat) 4>&1; :; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -329,6 +343,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open2_4_sed_s_p__write0_echo_a_4__close0_4_5
+### paused_time
 exec 8>&1 4> >(sed s/^/p/); echo a >&4; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -338,6 +353,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open2_4_sed_s_p__write1_echo_a_4_echo_b_4__close0_4_
+### paused_time
 exec 8>&1 4> >(sed s/^/p/); echo a >&4; echo b >&4; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -348,6 +364,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open2_4_sed_s_p__write2_echo_s_4_echo_g_4__close0_4_
+### paused_time
 exec 8>&1 4> >(sed s/^/p/); (echo s >&4); { echo g; } >&4; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -358,6 +375,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open2_4_sed_s_p__write3_echo_j_4_wait__close0_4_5
+### paused_time
 exec 8>&1 4> >(sed s/^/p/); echo j >&4 & wait $!; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -367,6 +385,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open2_4_sed_s_p__write4_seq_100_4__close0_4_5
+### paused_time
 exec 8>&1 4> >(sed s/^/p/); seq 100 >&4; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -475,6 +494,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open2_4_sed_s_p__write5_echo_a_cat_4__close0_4_5
+### paused_time
 exec 8>&1 4> >(sed s/^/p/); echo a | cat >&4; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -484,6 +504,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open2_4_sed_s_p__write6___close0_4_5
+### paused_time
 exec 8>&1 4> >(sed s/^/p/); :; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -492,6 +513,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open3_4_while_read_r_l_do_echo_r_l_done__write0_echo
+### paused_time
 exec 8>&1 4> >(while read -r l; do echo "r$l"; done); echo a >&4; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -501,6 +523,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open3_4_while_read_r_l_do_echo_r_l_done__write1_echo
+### paused_time
 exec 8>&1 4> >(while read -r l; do echo "r$l"; done); echo a >&4; echo b >&4; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -511,6 +534,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open3_4_while_read_r_l_do_echo_r_l_done__write2_echo
+### paused_time
 exec 8>&1 4> >(while read -r l; do echo "r$l"; done); (echo s >&4); { echo g; } >&4; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -521,6 +545,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open3_4_while_read_r_l_do_echo_r_l_done__write3_echo
+### paused_time
 exec 8>&1 4> >(while read -r l; do echo "r$l"; done); echo j >&4 & wait $!; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -530,6 +555,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open3_4_while_read_r_l_do_echo_r_l_done__write4_seq_
+### paused_time
 exec 8>&1 4> >(while read -r l; do echo "r$l"; done); seq 100 >&4; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -638,6 +664,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open3_4_while_read_r_l_do_echo_r_l_done__write5_echo
+### paused_time
 exec 8>&1 4> >(while read -r l; do echo "r$l"; done); echo a | cat >&4; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -647,6 +674,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open3_4_while_read_r_l_do_echo_r_l_done__write6___cl
+### paused_time
 exec 8>&1 4> >(while read -r l; do echo "r$l"; done); :; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -655,6 +683,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open4_4_cat_g__write0_echo_a_4__close0_4_5
+### paused_time
 exec 8>&1 4> >(cat > g); echo a >&4; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -663,6 +692,7 @@ end [a] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open4_4_cat_g__write1_echo_a_4_echo_b_4__close0_4_5
+### paused_time
 exec 8>&1 4> >(cat > g); echo a >&4; echo b >&4; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -672,6 +702,7 @@ b] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open4_4_cat_g__write2_echo_s_4_echo_g_4__close0_4_5
+### paused_time
 exec 8>&1 4> >(cat > g); (echo s >&4); { echo g; } >&4; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -681,6 +712,7 @@ g] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open4_4_cat_g__write3_echo_j_4_wait__close0_4_5
+### paused_time
 exec 8>&1 4> >(cat > g); echo j >&4 & wait $!; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -689,6 +721,7 @@ end [j] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open4_4_cat_g__write4_seq_100_4__close0_4_5
+### paused_time
 exec 8>&1 4> >(cat > g); seq 100 >&4; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -796,6 +829,7 @@ end [1
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open4_4_cat_g__write5_echo_a_cat_4__close0_4_5
+### paused_time
 exec 8>&1 4> >(cat > g); echo a | cat >&4; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -804,6 +838,7 @@ end [a] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open4_4_cat_g__write6___close0_4_5
+### paused_time
 exec 8>&1 4> >(cat > g); :; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -812,6 +847,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open5_4_cat_echo_tail__write0_echo_a_4__close0_4_5
+### paused_time
 exec 8>&1 4> >(cat; echo tail); echo a >&4; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -822,6 +858,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open5_4_cat_echo_tail__write1_echo_a_4_echo_b_4__clo
+### paused_time
 exec 8>&1 4> >(cat; echo tail); echo a >&4; echo b >&4; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -833,6 +870,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open5_4_cat_echo_tail__write2_echo_s_4_echo_g_4__clo
+### paused_time
 exec 8>&1 4> >(cat; echo tail); (echo s >&4); { echo g; } >&4; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -844,6 +882,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open5_4_cat_echo_tail__write3_echo_j_4_wait__close0_
+### paused_time
 exec 8>&1 4> >(cat; echo tail); echo j >&4 & wait $!; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -854,6 +893,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open5_4_cat_echo_tail__write4_seq_100_4__close0_4_5
+### paused_time
 exec 8>&1 4> >(cat; echo tail); seq 100 >&4; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -963,6 +1003,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open5_4_cat_echo_tail__write5_echo_a_cat_4__close0_4
+### paused_time
 exec 8>&1 4> >(cat; echo tail); echo a | cat >&4; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -973,6 +1014,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open5_4_cat_echo_tail__write6___close0_4_5
+### paused_time
 exec 8>&1 4> >(cat; echo tail); :; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -982,6 +1024,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open6_4_tee_log__write0_echo_a_4__close0_4_5
+### paused_time
 exec 8>&1 4> >(tee log); echo a >&4; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -991,6 +1034,7 @@ end [] [a]
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open6_4_tee_log__write1_echo_a_4_echo_b_4__close0_4_
+### paused_time
 exec 8>&1 4> >(tee log); echo a >&4; echo b >&4; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -1002,6 +1046,7 @@ b]
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open6_4_tee_log__write2_echo_s_4_echo_g_4__close0_4_
+### paused_time
 exec 8>&1 4> >(tee log); (echo s >&4); { echo g; } >&4; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -1013,6 +1058,7 @@ g]
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open6_4_tee_log__write3_echo_j_4_wait__close0_4_5
+### paused_time
 exec 8>&1 4> >(tee log); echo j >&4 & wait $!; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -1022,6 +1068,7 @@ end [] [j]
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open6_4_tee_log__write4_seq_100_4__close0_4_5
+### paused_time
 exec 8>&1 4> >(tee log); seq 100 >&4; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -1229,6 +1276,7 @@ end [] [1
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open6_4_tee_log__write5_echo_a_cat_4__close0_4_5
+### paused_time
 exec 8>&1 4> >(tee log); echo a | cat >&4; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -1238,6 +1286,7 @@ end [] [a]
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open6_4_tee_log__write6___close0_4_5
+### paused_time
 exec 8>&1 4> >(tee log); :; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -1246,6 +1295,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open7_4_sed_s_a_sed_s_b__write0_echo_a_4__close0_4_5
+### paused_time
 exec 8>&1 4> >(sed s/^/a/ > >(sed s/^/b/)); echo a >&4; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -1255,6 +1305,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open7_4_sed_s_a_sed_s_b__write1_echo_a_4_echo_b_4__c
+### paused_time
 exec 8>&1 4> >(sed s/^/a/ > >(sed s/^/b/)); echo a >&4; echo b >&4; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -1265,6 +1316,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open7_4_sed_s_a_sed_s_b__write2_echo_s_4_echo_g_4__c
+### paused_time
 exec 8>&1 4> >(sed s/^/a/ > >(sed s/^/b/)); (echo s >&4); { echo g; } >&4; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -1275,6 +1327,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open7_4_sed_s_a_sed_s_b__write3_echo_j_4_wait__close
+### paused_time
 exec 8>&1 4> >(sed s/^/a/ > >(sed s/^/b/)); echo j >&4 & wait $!; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -1284,6 +1337,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open7_4_sed_s_a_sed_s_b__write4_seq_100_4__close0_4_
+### paused_time
 exec 8>&1 4> >(sed s/^/a/ > >(sed s/^/b/)); seq 100 >&4; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -1392,6 +1446,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open7_4_sed_s_a_sed_s_b__write5_echo_a_cat_4__close0
+### paused_time
 exec 8>&1 4> >(sed s/^/a/ > >(sed s/^/b/)); echo a | cat >&4; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -1401,6 +1456,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open7_4_sed_s_a_sed_s_b__write6___close0_4_5
+### paused_time
 exec 8>&1 4> >(sed s/^/a/ > >(sed s/^/b/)); :; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -1409,6 +1465,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open8_4_cat_5_4__write0_echo_a_4__close0_4_5
+### paused_time
 exec 8>&1 4> >(cat) 5>&4; echo a >&4; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -1418,6 +1475,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open8_4_cat_5_4__write1_echo_a_4_echo_b_4__close0_4_
+### paused_time
 exec 8>&1 4> >(cat) 5>&4; echo a >&4; echo b >&4; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -1428,6 +1486,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open8_4_cat_5_4__write2_echo_s_4_echo_g_4__close0_4_
+### paused_time
 exec 8>&1 4> >(cat) 5>&4; (echo s >&4); { echo g; } >&4; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -1438,6 +1497,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open8_4_cat_5_4__write3_echo_j_4_wait__close0_4_5
+### paused_time
 exec 8>&1 4> >(cat) 5>&4; echo j >&4 & wait $!; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -1447,6 +1507,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open8_4_cat_5_4__write4_seq_100_4__close0_4_5
+### paused_time
 exec 8>&1 4> >(cat) 5>&4; seq 100 >&4; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -1555,6 +1616,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open8_4_cat_5_4__write5_echo_a_cat_4__close0_4_5
+### paused_time
 exec 8>&1 4> >(cat) 5>&4; echo a | cat >&4; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -1564,6 +1626,7 @@ end [] []
 ### end
 
 ### exec_substitution_place0_exec_8_1_open_write_exec_8_close_wait__open8_4_cat_5_4__write6___close0_4_5
+### paused_time
 exec 8>&1 4> >(cat) 5>&4; :; exec >&8 4>&- 5>&-; wait $!
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -1572,6 +1635,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open0_sed_s_p_4_1__write0_echo_a_4__close0_4_5
+### paused_time
 ( exec > >(sed s/^/p/) 4>&1; echo a >&4 )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -1581,6 +1645,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open0_sed_s_p_4_1__write1_echo_a_4_echo_b_4__close0_4_5
+### paused_time
 ( exec > >(sed s/^/p/) 4>&1; echo a >&4; echo b >&4 )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -1591,6 +1656,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open0_sed_s_p_4_1__write2_echo_s_4_echo_g_4__close0_4_5
+### paused_time
 ( exec > >(sed s/^/p/) 4>&1; (echo s >&4); { echo g; } >&4 )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -1601,6 +1667,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open0_sed_s_p_4_1__write3_echo_j_4_wait__close0_4_5
+### paused_time
 ( exec > >(sed s/^/p/) 4>&1; echo j >&4 & wait $! )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -1610,6 +1677,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open0_sed_s_p_4_1__write4_seq_100_4__close0_4_5
+### paused_time
 ( exec > >(sed s/^/p/) 4>&1; seq 100 >&4 )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -1718,6 +1786,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open0_sed_s_p_4_1__write5_echo_a_cat_4__close0_4_5
+### paused_time
 ( exec > >(sed s/^/p/) 4>&1; echo a | cat >&4 )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -1727,6 +1796,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open0_sed_s_p_4_1__write6___close0_4_5
+### paused_time
 ( exec > >(sed s/^/p/) 4>&1; : )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -1735,6 +1805,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open1_3_1_cat_4_1__write0_echo_a_4__close0_4_5
+### paused_time
 ( exec 3>&1 > >(cat) 4>&1; echo a >&4 )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -1744,6 +1815,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open1_3_1_cat_4_1__write1_echo_a_4_echo_b_4__close0_4_5
+### paused_time
 ( exec 3>&1 > >(cat) 4>&1; echo a >&4; echo b >&4 )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -1754,6 +1826,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open1_3_1_cat_4_1__write2_echo_s_4_echo_g_4__close0_4_5
+### paused_time
 ( exec 3>&1 > >(cat) 4>&1; (echo s >&4); { echo g; } >&4 )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -1764,6 +1837,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open1_3_1_cat_4_1__write3_echo_j_4_wait__close0_4_5
+### paused_time
 ( exec 3>&1 > >(cat) 4>&1; echo j >&4 & wait $! )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -1773,6 +1847,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open1_3_1_cat_4_1__write4_seq_100_4__close0_4_5
+### paused_time
 ( exec 3>&1 > >(cat) 4>&1; seq 100 >&4 )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -1881,6 +1956,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open1_3_1_cat_4_1__write5_echo_a_cat_4__close0_4_5
+### paused_time
 ( exec 3>&1 > >(cat) 4>&1; echo a | cat >&4 )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -1890,6 +1966,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open1_3_1_cat_4_1__write6___close0_4_5
+### paused_time
 ( exec 3>&1 > >(cat) 4>&1; : )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -1898,6 +1975,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open2_4_sed_s_p__write0_echo_a_4__close0_4_5
+### paused_time
 ( exec 4> >(sed s/^/p/); echo a >&4 )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -1907,6 +1985,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open2_4_sed_s_p__write1_echo_a_4_echo_b_4__close0_4_5
+### paused_time
 ( exec 4> >(sed s/^/p/); echo a >&4; echo b >&4 )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -1917,6 +1996,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open2_4_sed_s_p__write2_echo_s_4_echo_g_4__close0_4_5
+### paused_time
 ( exec 4> >(sed s/^/p/); (echo s >&4); { echo g; } >&4 )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -1927,6 +2007,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open2_4_sed_s_p__write3_echo_j_4_wait__close0_4_5
+### paused_time
 ( exec 4> >(sed s/^/p/); echo j >&4 & wait $! )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -1936,6 +2017,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open2_4_sed_s_p__write4_seq_100_4__close0_4_5
+### paused_time
 ( exec 4> >(sed s/^/p/); seq 100 >&4 )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -2044,6 +2126,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open2_4_sed_s_p__write5_echo_a_cat_4__close0_4_5
+### paused_time
 ( exec 4> >(sed s/^/p/); echo a | cat >&4 )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -2053,6 +2136,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open2_4_sed_s_p__write6___close0_4_5
+### paused_time
 ( exec 4> >(sed s/^/p/); : )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -2061,6 +2145,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open3_4_while_read_r_l_do_echo_r_l_done__write0_echo_a_4__close0_4_5
+### paused_time
 ( exec 4> >(while read -r l; do echo "r$l"; done); echo a >&4 )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -2070,6 +2155,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open3_4_while_read_r_l_do_echo_r_l_done__write1_echo_a_4_echo_b_4__close0_
+### paused_time
 ( exec 4> >(while read -r l; do echo "r$l"; done); echo a >&4; echo b >&4 )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -2080,6 +2166,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open3_4_while_read_r_l_do_echo_r_l_done__write2_echo_s_4_echo_g_4__close0_
+### paused_time
 ( exec 4> >(while read -r l; do echo "r$l"; done); (echo s >&4); { echo g; } >&4 )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -2090,6 +2177,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open3_4_while_read_r_l_do_echo_r_l_done__write3_echo_j_4_wait__close0_4_5
+### paused_time
 ( exec 4> >(while read -r l; do echo "r$l"; done); echo j >&4 & wait $! )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -2099,6 +2187,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open3_4_while_read_r_l_do_echo_r_l_done__write4_seq_100_4__close0_4_5
+### paused_time
 ( exec 4> >(while read -r l; do echo "r$l"; done); seq 100 >&4 )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -2207,6 +2296,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open3_4_while_read_r_l_do_echo_r_l_done__write5_echo_a_cat_4__close0_4_5
+### paused_time
 ( exec 4> >(while read -r l; do echo "r$l"; done); echo a | cat >&4 )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -2216,6 +2306,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open3_4_while_read_r_l_do_echo_r_l_done__write6___close0_4_5
+### paused_time
 ( exec 4> >(while read -r l; do echo "r$l"; done); : )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -2224,6 +2315,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open4_4_cat_g__write0_echo_a_4__close0_4_5
+### paused_time
 ( exec 4> >(cat > g); echo a >&4 )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -2232,6 +2324,7 @@ end [a] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open4_4_cat_g__write1_echo_a_4_echo_b_4__close0_4_5
+### paused_time
 ( exec 4> >(cat > g); echo a >&4; echo b >&4 )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -2241,6 +2334,7 @@ b] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open4_4_cat_g__write2_echo_s_4_echo_g_4__close0_4_5
+### paused_time
 ( exec 4> >(cat > g); (echo s >&4); { echo g; } >&4 )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -2250,6 +2344,7 @@ g] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open4_4_cat_g__write3_echo_j_4_wait__close0_4_5
+### paused_time
 ( exec 4> >(cat > g); echo j >&4 & wait $! )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -2258,6 +2353,7 @@ end [j] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open4_4_cat_g__write4_seq_100_4__close0_4_5
+### paused_time
 ( exec 4> >(cat > g); seq 100 >&4 )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -2365,6 +2461,7 @@ end [1
 ### end
 
 ### exec_substitution_place1_exec_open_write__open4_4_cat_g__write5_echo_a_cat_4__close0_4_5
+### paused_time
 ( exec 4> >(cat > g); echo a | cat >&4 )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -2373,6 +2470,7 @@ end [a] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open4_4_cat_g__write6___close0_4_5
+### paused_time
 ( exec 4> >(cat > g); : )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -2381,6 +2479,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open5_4_cat_echo_tail__write0_echo_a_4__close0_4_5
+### paused_time
 ( exec 4> >(cat; echo tail); echo a >&4 )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -2391,6 +2490,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open5_4_cat_echo_tail__write1_echo_a_4_echo_b_4__close0_4_5
+### paused_time
 ( exec 4> >(cat; echo tail); echo a >&4; echo b >&4 )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -2402,6 +2502,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open5_4_cat_echo_tail__write2_echo_s_4_echo_g_4__close0_4_5
+### paused_time
 ( exec 4> >(cat; echo tail); (echo s >&4); { echo g; } >&4 )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -2413,6 +2514,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open5_4_cat_echo_tail__write3_echo_j_4_wait__close0_4_5
+### paused_time
 ( exec 4> >(cat; echo tail); echo j >&4 & wait $! )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -2423,6 +2525,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open5_4_cat_echo_tail__write4_seq_100_4__close0_4_5
+### paused_time
 ( exec 4> >(cat; echo tail); seq 100 >&4 )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -2532,6 +2635,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open5_4_cat_echo_tail__write5_echo_a_cat_4__close0_4_5
+### paused_time
 ( exec 4> >(cat; echo tail); echo a | cat >&4 )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -2542,6 +2646,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open5_4_cat_echo_tail__write6___close0_4_5
+### paused_time
 ( exec 4> >(cat; echo tail); : )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -2551,6 +2656,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open6_4_tee_log__write0_echo_a_4__close0_4_5
+### paused_time
 ( exec 4> >(tee log); echo a >&4 )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -2560,6 +2666,7 @@ end [] [a]
 ### end
 
 ### exec_substitution_place1_exec_open_write__open6_4_tee_log__write1_echo_a_4_echo_b_4__close0_4_5
+### paused_time
 ( exec 4> >(tee log); echo a >&4; echo b >&4 )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -2571,6 +2678,7 @@ b]
 ### end
 
 ### exec_substitution_place1_exec_open_write__open6_4_tee_log__write2_echo_s_4_echo_g_4__close0_4_5
+### paused_time
 ( exec 4> >(tee log); (echo s >&4); { echo g; } >&4 )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -2582,6 +2690,7 @@ g]
 ### end
 
 ### exec_substitution_place1_exec_open_write__open6_4_tee_log__write3_echo_j_4_wait__close0_4_5
+### paused_time
 ( exec 4> >(tee log); echo j >&4 & wait $! )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -2591,6 +2700,7 @@ end [] [j]
 ### end
 
 ### exec_substitution_place1_exec_open_write__open6_4_tee_log__write4_seq_100_4__close0_4_5
+### paused_time
 ( exec 4> >(tee log); seq 100 >&4 )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -2798,6 +2908,7 @@ end [] [1
 ### end
 
 ### exec_substitution_place1_exec_open_write__open6_4_tee_log__write5_echo_a_cat_4__close0_4_5
+### paused_time
 ( exec 4> >(tee log); echo a | cat >&4 )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -2807,6 +2918,7 @@ end [] [a]
 ### end
 
 ### exec_substitution_place1_exec_open_write__open6_4_tee_log__write6___close0_4_5
+### paused_time
 ( exec 4> >(tee log); : )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -2815,6 +2927,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open7_4_sed_s_a_sed_s_b__write0_echo_a_4__close0_4_5
+### paused_time
 ( exec 4> >(sed s/^/a/ > >(sed s/^/b/)); echo a >&4 )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -2824,6 +2937,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open7_4_sed_s_a_sed_s_b__write1_echo_a_4_echo_b_4__close0_4_5
+### paused_time
 ( exec 4> >(sed s/^/a/ > >(sed s/^/b/)); echo a >&4; echo b >&4 )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -2834,6 +2948,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open7_4_sed_s_a_sed_s_b__write2_echo_s_4_echo_g_4__close0_4_5
+### paused_time
 ( exec 4> >(sed s/^/a/ > >(sed s/^/b/)); (echo s >&4); { echo g; } >&4 )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -2844,6 +2959,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open7_4_sed_s_a_sed_s_b__write3_echo_j_4_wait__close0_4_5
+### paused_time
 ( exec 4> >(sed s/^/a/ > >(sed s/^/b/)); echo j >&4 & wait $! )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -2853,6 +2969,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open7_4_sed_s_a_sed_s_b__write4_seq_100_4__close0_4_5
+### paused_time
 ( exec 4> >(sed s/^/a/ > >(sed s/^/b/)); seq 100 >&4 )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -2961,6 +3078,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open7_4_sed_s_a_sed_s_b__write5_echo_a_cat_4__close0_4_5
+### paused_time
 ( exec 4> >(sed s/^/a/ > >(sed s/^/b/)); echo a | cat >&4 )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -2970,6 +3088,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open7_4_sed_s_a_sed_s_b__write6___close0_4_5
+### paused_time
 ( exec 4> >(sed s/^/a/ > >(sed s/^/b/)); : )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -2978,6 +3097,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open8_4_cat_5_4__write0_echo_a_4__close0_4_5
+### paused_time
 ( exec 4> >(cat) 5>&4; echo a >&4 )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -2987,6 +3107,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open8_4_cat_5_4__write1_echo_a_4_echo_b_4__close0_4_5
+### paused_time
 ( exec 4> >(cat) 5>&4; echo a >&4; echo b >&4 )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -2997,6 +3118,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open8_4_cat_5_4__write2_echo_s_4_echo_g_4__close0_4_5
+### paused_time
 ( exec 4> >(cat) 5>&4; (echo s >&4); { echo g; } >&4 )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -3007,6 +3129,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open8_4_cat_5_4__write3_echo_j_4_wait__close0_4_5
+### paused_time
 ( exec 4> >(cat) 5>&4; echo j >&4 & wait $! )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -3016,6 +3139,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open8_4_cat_5_4__write4_seq_100_4__close0_4_5
+### paused_time
 ( exec 4> >(cat) 5>&4; seq 100 >&4 )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -3124,6 +3248,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open8_4_cat_5_4__write5_echo_a_cat_4__close0_4_5
+### paused_time
 ( exec 4> >(cat) 5>&4; echo a | cat >&4 )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -3133,6 +3258,7 @@ end [] []
 ### end
 
 ### exec_substitution_place1_exec_open_write__open8_4_cat_5_4__write6___close0_4_5
+### paused_time
 ( exec 4> >(cat) 5>&4; : )
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -3141,6 +3267,7 @@ end [] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open0_sed_s_p_4_1__write0_echo_a_4__close0_4_5
+### paused_time
 ( exec > >(sed s/^/p/) 4>&1; echo a >&4 ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -3149,6 +3276,7 @@ end [pa] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open0_sed_s_p_4_1__write1_echo_a_4_echo_b_4__close0_4_5
+### paused_time
 ( exec > >(sed s/^/p/) 4>&1; echo a >&4; echo b >&4 ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -3158,6 +3286,7 @@ pb] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open0_sed_s_p_4_1__write2_echo_s_4_echo_g_4__close0_4_5
+### paused_time
 ( exec > >(sed s/^/p/) 4>&1; (echo s >&4); { echo g; } >&4 ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -3167,6 +3296,7 @@ pg] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open0_sed_s_p_4_1__write3_echo_j_4_wait__close0_4_5
+### paused_time
 ( exec > >(sed s/^/p/) 4>&1; echo j >&4 & wait $! ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -3175,6 +3305,7 @@ end [pj] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open0_sed_s_p_4_1__write4_seq_100_4__close0_4_5
+### paused_time
 ( exec > >(sed s/^/p/) 4>&1; seq 100 >&4 ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -3282,6 +3413,7 @@ p100] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open0_sed_s_p_4_1__write5_echo_a_cat_4__close0_4_5
+### paused_time
 ( exec > >(sed s/^/p/) 4>&1; echo a | cat >&4 ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -3290,6 +3422,7 @@ end [pa] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open0_sed_s_p_4_1__write6___close0_4_5
+### paused_time
 ( exec > >(sed s/^/p/) 4>&1; : ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -3298,6 +3431,7 @@ end [] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open1_3_1_cat_4_1__write0_echo_a_4__close0_4_5
+### paused_time
 ( exec 3>&1 > >(cat) 4>&1; echo a >&4 ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -3306,6 +3440,7 @@ end [a] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open1_3_1_cat_4_1__write1_echo_a_4_echo_b_4__close0_4_5
+### paused_time
 ( exec 3>&1 > >(cat) 4>&1; echo a >&4; echo b >&4 ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -3315,6 +3450,7 @@ b] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open1_3_1_cat_4_1__write2_echo_s_4_echo_g_4__close0_4_5
+### paused_time
 ( exec 3>&1 > >(cat) 4>&1; (echo s >&4); { echo g; } >&4 ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -3324,6 +3460,7 @@ g] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open1_3_1_cat_4_1__write3_echo_j_4_wait__close0_4_5
+### paused_time
 ( exec 3>&1 > >(cat) 4>&1; echo j >&4 & wait $! ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -3332,6 +3469,7 @@ end [j] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open1_3_1_cat_4_1__write4_seq_100_4__close0_4_5
+### paused_time
 ( exec 3>&1 > >(cat) 4>&1; seq 100 >&4 ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -3439,6 +3577,7 @@ end [1
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open1_3_1_cat_4_1__write5_echo_a_cat_4__close0_4_5
+### paused_time
 ( exec 3>&1 > >(cat) 4>&1; echo a | cat >&4 ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -3447,6 +3586,7 @@ end [a] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open1_3_1_cat_4_1__write6___close0_4_5
+### paused_time
 ( exec 3>&1 > >(cat) 4>&1; : ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -3455,6 +3595,7 @@ end [] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open2_4_sed_s_p__write0_echo_a_4__close0_4_5
+### paused_time
 ( exec 4> >(sed s/^/p/); echo a >&4 ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -3463,6 +3604,7 @@ end [pa] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open2_4_sed_s_p__write1_echo_a_4_echo_b_4__close0_4_5
+### paused_time
 ( exec 4> >(sed s/^/p/); echo a >&4; echo b >&4 ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -3472,6 +3614,7 @@ pb] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open2_4_sed_s_p__write2_echo_s_4_echo_g_4__close0_4_5
+### paused_time
 ( exec 4> >(sed s/^/p/); (echo s >&4); { echo g; } >&4 ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -3481,6 +3624,7 @@ pg] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open2_4_sed_s_p__write3_echo_j_4_wait__close0_4_5
+### paused_time
 ( exec 4> >(sed s/^/p/); echo j >&4 & wait $! ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -3489,6 +3633,7 @@ end [pj] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open2_4_sed_s_p__write4_seq_100_4__close0_4_5
+### paused_time
 ( exec 4> >(sed s/^/p/); seq 100 >&4 ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -3596,6 +3741,7 @@ p100] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open2_4_sed_s_p__write5_echo_a_cat_4__close0_4_5
+### paused_time
 ( exec 4> >(sed s/^/p/); echo a | cat >&4 ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -3604,6 +3750,7 @@ end [pa] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open2_4_sed_s_p__write6___close0_4_5
+### paused_time
 ( exec 4> >(sed s/^/p/); : ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -3612,6 +3759,7 @@ end [] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open3_4_while_read_r_l_do_echo_r_l_done__write0_echo_a_4__close0_4_5
+### paused_time
 ( exec 4> >(while read -r l; do echo "r$l"; done); echo a >&4 ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -3620,6 +3768,7 @@ end [ra] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open3_4_while_read_r_l_do_echo_r_l_done__write1_echo_a_4_echo_b_4__close
+### paused_time
 ( exec 4> >(while read -r l; do echo "r$l"; done); echo a >&4; echo b >&4 ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -3629,6 +3778,7 @@ rb] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open3_4_while_read_r_l_do_echo_r_l_done__write2_echo_s_4_echo_g_4__close
+### paused_time
 ( exec 4> >(while read -r l; do echo "r$l"; done); (echo s >&4); { echo g; } >&4 ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -3638,6 +3788,7 @@ rg] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open3_4_while_read_r_l_do_echo_r_l_done__write3_echo_j_4_wait__close0_4_
+### paused_time
 ( exec 4> >(while read -r l; do echo "r$l"; done); echo j >&4 & wait $! ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -3646,6 +3797,7 @@ end [rj] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open3_4_while_read_r_l_do_echo_r_l_done__write4_seq_100_4__close0_4_5
+### paused_time
 ( exec 4> >(while read -r l; do echo "r$l"; done); seq 100 >&4 ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -3753,6 +3905,7 @@ r100] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open3_4_while_read_r_l_do_echo_r_l_done__write5_echo_a_cat_4__close0_4_5
+### paused_time
 ( exec 4> >(while read -r l; do echo "r$l"; done); echo a | cat >&4 ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -3761,6 +3914,7 @@ end [ra] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open3_4_while_read_r_l_do_echo_r_l_done__write6___close0_4_5
+### paused_time
 ( exec 4> >(while read -r l; do echo "r$l"; done); : ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -3769,6 +3923,7 @@ end [] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open4_4_cat_g__write0_echo_a_4__close0_4_5
+### paused_time
 ( exec 4> >(cat > g); echo a >&4 ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -3777,6 +3932,7 @@ end [a] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open4_4_cat_g__write1_echo_a_4_echo_b_4__close0_4_5
+### paused_time
 ( exec 4> >(cat > g); echo a >&4; echo b >&4 ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -3786,6 +3942,7 @@ b] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open4_4_cat_g__write2_echo_s_4_echo_g_4__close0_4_5
+### paused_time
 ( exec 4> >(cat > g); (echo s >&4); { echo g; } >&4 ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -3795,6 +3952,7 @@ g] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open4_4_cat_g__write3_echo_j_4_wait__close0_4_5
+### paused_time
 ( exec 4> >(cat > g); echo j >&4 & wait $! ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -3803,6 +3961,7 @@ end [j] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open4_4_cat_g__write4_seq_100_4__close0_4_5
+### paused_time
 ( exec 4> >(cat > g); seq 100 >&4 ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -3910,6 +4069,7 @@ end [1
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open4_4_cat_g__write5_echo_a_cat_4__close0_4_5
+### paused_time
 ( exec 4> >(cat > g); echo a | cat >&4 ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -3918,6 +4078,7 @@ end [a] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open4_4_cat_g__write6___close0_4_5
+### paused_time
 ( exec 4> >(cat > g); : ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -3926,6 +4087,7 @@ end [] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open5_4_cat_echo_tail__write0_echo_a_4__close0_4_5
+### paused_time
 ( exec 4> >(cat; echo tail); echo a >&4 ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -3935,6 +4097,7 @@ tail] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open5_4_cat_echo_tail__write1_echo_a_4_echo_b_4__close0_4_5
+### paused_time
 ( exec 4> >(cat; echo tail); echo a >&4; echo b >&4 ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -3945,6 +4108,7 @@ tail] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open5_4_cat_echo_tail__write2_echo_s_4_echo_g_4__close0_4_5
+### paused_time
 ( exec 4> >(cat; echo tail); (echo s >&4); { echo g; } >&4 ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -3955,6 +4119,7 @@ tail] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open5_4_cat_echo_tail__write3_echo_j_4_wait__close0_4_5
+### paused_time
 ( exec 4> >(cat; echo tail); echo j >&4 & wait $! ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -3964,6 +4129,7 @@ tail] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open5_4_cat_echo_tail__write4_seq_100_4__close0_4_5
+### paused_time
 ( exec 4> >(cat; echo tail); seq 100 >&4 ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -4072,6 +4238,7 @@ tail] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open5_4_cat_echo_tail__write5_echo_a_cat_4__close0_4_5
+### paused_time
 ( exec 4> >(cat; echo tail); echo a | cat >&4 ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -4081,6 +4248,7 @@ tail] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open5_4_cat_echo_tail__write6___close0_4_5
+### paused_time
 ( exec 4> >(cat; echo tail); : ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -4089,6 +4257,7 @@ end [tail] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open6_4_tee_log__write0_echo_a_4__close0_4_5
+### paused_time
 ( exec 4> >(tee log); echo a >&4 ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -4097,6 +4266,7 @@ end [a] [a]
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open6_4_tee_log__write1_echo_a_4_echo_b_4__close0_4_5
+### paused_time
 ( exec 4> >(tee log); echo a >&4; echo b >&4 ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -4107,6 +4277,7 @@ b]
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open6_4_tee_log__write2_echo_s_4_echo_g_4__close0_4_5
+### paused_time
 ( exec 4> >(tee log); (echo s >&4); { echo g; } >&4 ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -4117,6 +4288,7 @@ g]
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open6_4_tee_log__write3_echo_j_4_wait__close0_4_5
+### paused_time
 ( exec 4> >(tee log); echo j >&4 & wait $! ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -4125,6 +4297,7 @@ end [j] [j]
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open6_4_tee_log__write4_seq_100_4__close0_4_5
+### paused_time
 ( exec 4> >(tee log); seq 100 >&4 ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -4331,6 +4504,7 @@ end [1
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open6_4_tee_log__write5_echo_a_cat_4__close0_4_5
+### paused_time
 ( exec 4> >(tee log); echo a | cat >&4 ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -4339,6 +4513,7 @@ end [a] [a]
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open6_4_tee_log__write6___close0_4_5
+### paused_time
 ( exec 4> >(tee log); : ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -4347,6 +4522,7 @@ end [] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open7_4_sed_s_a_sed_s_b__write0_echo_a_4__close0_4_5
+### paused_time
 ( exec 4> >(sed s/^/a/ > >(sed s/^/b/)); echo a >&4 ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -4355,6 +4531,7 @@ end [baa] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open7_4_sed_s_a_sed_s_b__write1_echo_a_4_echo_b_4__close0_4_5
+### paused_time
 ( exec 4> >(sed s/^/a/ > >(sed s/^/b/)); echo a >&4; echo b >&4 ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -4364,6 +4541,7 @@ bab] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open7_4_sed_s_a_sed_s_b__write2_echo_s_4_echo_g_4__close0_4_5
+### paused_time
 ( exec 4> >(sed s/^/a/ > >(sed s/^/b/)); (echo s >&4); { echo g; } >&4 ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -4373,6 +4551,7 @@ bag] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open7_4_sed_s_a_sed_s_b__write3_echo_j_4_wait__close0_4_5
+### paused_time
 ( exec 4> >(sed s/^/a/ > >(sed s/^/b/)); echo j >&4 & wait $! ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -4381,6 +4560,7 @@ end [baj] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open7_4_sed_s_a_sed_s_b__write4_seq_100_4__close0_4_5
+### paused_time
 ( exec 4> >(sed s/^/a/ > >(sed s/^/b/)); seq 100 >&4 ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -4488,6 +4668,7 @@ ba100] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open7_4_sed_s_a_sed_s_b__write5_echo_a_cat_4__close0_4_5
+### paused_time
 ( exec 4> >(sed s/^/a/ > >(sed s/^/b/)); echo a | cat >&4 ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -4496,6 +4677,7 @@ end [baa] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open7_4_sed_s_a_sed_s_b__write6___close0_4_5
+### paused_time
 ( exec 4> >(sed s/^/a/ > >(sed s/^/b/)); : ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -4504,6 +4686,7 @@ end [] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open8_4_cat_5_4__write0_echo_a_4__close0_4_5
+### paused_time
 ( exec 4> >(cat) 5>&4; echo a >&4 ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -4512,6 +4695,7 @@ end [a] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open8_4_cat_5_4__write1_echo_a_4_echo_b_4__close0_4_5
+### paused_time
 ( exec 4> >(cat) 5>&4; echo a >&4; echo b >&4 ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -4521,6 +4705,7 @@ b] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open8_4_cat_5_4__write2_echo_s_4_echo_g_4__close0_4_5
+### paused_time
 ( exec 4> >(cat) 5>&4; (echo s >&4); { echo g; } >&4 ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -4530,6 +4715,7 @@ g] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open8_4_cat_5_4__write3_echo_j_4_wait__close0_4_5
+### paused_time
 ( exec 4> >(cat) 5>&4; echo j >&4 & wait $! ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -4538,6 +4724,7 @@ end [j] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open8_4_cat_5_4__write4_seq_100_4__close0_4_5
+### paused_time
 ( exec 4> >(cat) 5>&4; seq 100 >&4 ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -4645,6 +4832,7 @@ end [1
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open8_4_cat_5_4__write5_echo_a_cat_4__close0_4_5
+### paused_time
 ( exec 4> >(cat) 5>&4; echo a | cat >&4 ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -4653,6 +4841,7 @@ end [a] []
 ### end
 
 ### exec_substitution_place2_exec_open_write_g__open8_4_cat_5_4__write6___close0_4_5
+### paused_time
 ( exec 4> >(cat) 5>&4; : ) > g
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -4661,6 +4850,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open0_sed_s_p_4_1__write0_echo_a_4__close0_4_5
+### paused_time
 x=$(exec > >(sed s/^/p/) 4>&1; echo a >&4); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -4670,6 +4860,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open0_sed_s_p_4_1__write1_echo_a_4_echo_b_4__close0_4_5
+### paused_time
 x=$(exec > >(sed s/^/p/) 4>&1; echo a >&4; echo b >&4); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -4680,6 +4871,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open0_sed_s_p_4_1__write2_echo_s_4_echo_g_4__close0_4_5
+### paused_time
 x=$(exec > >(sed s/^/p/) 4>&1; (echo s >&4); { echo g; } >&4); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -4690,6 +4882,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open0_sed_s_p_4_1__write3_echo_j_4_wait__close0_4_5
+### paused_time
 x=$(exec > >(sed s/^/p/) 4>&1; echo j >&4 & wait $!); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -4699,6 +4892,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open0_sed_s_p_4_1__write4_seq_100_4__close0_4_5
+### paused_time
 x=$(exec > >(sed s/^/p/) 4>&1; seq 100 >&4); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -4807,6 +5001,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open0_sed_s_p_4_1__write5_echo_a_cat_4__close0_4_5
+### paused_time
 x=$(exec > >(sed s/^/p/) 4>&1; echo a | cat >&4); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -4816,6 +5011,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open0_sed_s_p_4_1__write6___close0_4_5
+### paused_time
 x=$(exec > >(sed s/^/p/) 4>&1; :); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -4825,6 +5021,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open1_3_1_cat_4_1__write0_echo_a_4__close0_4_5
+### paused_time
 x=$(exec 3>&1 > >(cat) 4>&1; echo a >&4); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -4834,6 +5031,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open1_3_1_cat_4_1__write1_echo_a_4_echo_b_4__close0_4_5
+### paused_time
 x=$(exec 3>&1 > >(cat) 4>&1; echo a >&4; echo b >&4); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -4844,6 +5042,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open1_3_1_cat_4_1__write2_echo_s_4_echo_g_4__close0_4_5
+### paused_time
 x=$(exec 3>&1 > >(cat) 4>&1; (echo s >&4); { echo g; } >&4); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -4854,6 +5053,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open1_3_1_cat_4_1__write3_echo_j_4_wait__close0_4_5
+### paused_time
 x=$(exec 3>&1 > >(cat) 4>&1; echo j >&4 & wait $!); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -4863,6 +5063,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open1_3_1_cat_4_1__write4_seq_100_4__close0_4_5
+### paused_time
 x=$(exec 3>&1 > >(cat) 4>&1; seq 100 >&4); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -4971,6 +5172,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open1_3_1_cat_4_1__write5_echo_a_cat_4__close0_4_5
+### paused_time
 x=$(exec 3>&1 > >(cat) 4>&1; echo a | cat >&4); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -4980,6 +5182,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open1_3_1_cat_4_1__write6___close0_4_5
+### paused_time
 x=$(exec 3>&1 > >(cat) 4>&1; :); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -4989,6 +5192,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open2_4_sed_s_p__write0_echo_a_4__close0_4_5
+### paused_time
 x=$(exec 4> >(sed s/^/p/); echo a >&4); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -4998,6 +5202,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open2_4_sed_s_p__write1_echo_a_4_echo_b_4__close0_4_5
+### paused_time
 x=$(exec 4> >(sed s/^/p/); echo a >&4; echo b >&4); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -5008,6 +5213,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open2_4_sed_s_p__write2_echo_s_4_echo_g_4__close0_4_5
+### paused_time
 x=$(exec 4> >(sed s/^/p/); (echo s >&4); { echo g; } >&4); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -5018,6 +5224,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open2_4_sed_s_p__write3_echo_j_4_wait__close0_4_5
+### paused_time
 x=$(exec 4> >(sed s/^/p/); echo j >&4 & wait $!); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -5027,6 +5234,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open2_4_sed_s_p__write4_seq_100_4__close0_4_5
+### paused_time
 x=$(exec 4> >(sed s/^/p/); seq 100 >&4); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -5135,6 +5343,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open2_4_sed_s_p__write5_echo_a_cat_4__close0_4_5
+### paused_time
 x=$(exec 4> >(sed s/^/p/); echo a | cat >&4); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -5144,6 +5353,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open2_4_sed_s_p__write6___close0_4_5
+### paused_time
 x=$(exec 4> >(sed s/^/p/); :); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -5153,6 +5363,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open3_4_while_read_r_l_do_echo_r_l_done__write0_echo_a_4__close
+### paused_time
 x=$(exec 4> >(while read -r l; do echo "r$l"; done); echo a >&4); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -5162,6 +5373,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open3_4_while_read_r_l_do_echo_r_l_done__write1_echo_a_4_echo_b
+### paused_time
 x=$(exec 4> >(while read -r l; do echo "r$l"; done); echo a >&4; echo b >&4); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -5172,6 +5384,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open3_4_while_read_r_l_do_echo_r_l_done__write2_echo_s_4_echo_g
+### paused_time
 x=$(exec 4> >(while read -r l; do echo "r$l"; done); (echo s >&4); { echo g; } >&4); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -5182,6 +5395,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open3_4_while_read_r_l_do_echo_r_l_done__write3_echo_j_4_wait__
+### paused_time
 x=$(exec 4> >(while read -r l; do echo "r$l"; done); echo j >&4 & wait $!); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -5191,6 +5405,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open3_4_while_read_r_l_do_echo_r_l_done__write4_seq_100_4__clos
+### paused_time
 x=$(exec 4> >(while read -r l; do echo "r$l"; done); seq 100 >&4); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -5299,6 +5514,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open3_4_while_read_r_l_do_echo_r_l_done__write5_echo_a_cat_4__c
+### paused_time
 x=$(exec 4> >(while read -r l; do echo "r$l"; done); echo a | cat >&4); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -5308,6 +5524,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open3_4_while_read_r_l_do_echo_r_l_done__write6___close0_4_5
+### paused_time
 x=$(exec 4> >(while read -r l; do echo "r$l"; done); :); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -5317,6 +5534,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open4_4_cat_g__write0_echo_a_4__close0_4_5
+### paused_time
 x=$(exec 4> >(cat > g); echo a >&4); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -5326,6 +5544,7 @@ end [a] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open4_4_cat_g__write1_echo_a_4_echo_b_4__close0_4_5
+### paused_time
 x=$(exec 4> >(cat > g); echo a >&4; echo b >&4); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -5336,6 +5555,7 @@ b] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open4_4_cat_g__write2_echo_s_4_echo_g_4__close0_4_5
+### paused_time
 x=$(exec 4> >(cat > g); (echo s >&4); { echo g; } >&4); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -5346,6 +5566,7 @@ g] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open4_4_cat_g__write3_echo_j_4_wait__close0_4_5
+### paused_time
 x=$(exec 4> >(cat > g); echo j >&4 & wait $!); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -5355,6 +5576,7 @@ end [j] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open4_4_cat_g__write4_seq_100_4__close0_4_5
+### paused_time
 x=$(exec 4> >(cat > g); seq 100 >&4); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -5463,6 +5685,7 @@ end [1
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open4_4_cat_g__write5_echo_a_cat_4__close0_4_5
+### paused_time
 x=$(exec 4> >(cat > g); echo a | cat >&4); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -5472,6 +5695,7 @@ end [a] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open4_4_cat_g__write6___close0_4_5
+### paused_time
 x=$(exec 4> >(cat > g); :); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -5481,6 +5705,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open5_4_cat_echo_tail__write0_echo_a_4__close0_4_5
+### paused_time
 x=$(exec 4> >(cat; echo tail); echo a >&4); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -5491,6 +5716,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open5_4_cat_echo_tail__write1_echo_a_4_echo_b_4__close0_4_5
+### paused_time
 x=$(exec 4> >(cat; echo tail); echo a >&4; echo b >&4); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -5502,6 +5728,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open5_4_cat_echo_tail__write2_echo_s_4_echo_g_4__close0_4_5
+### paused_time
 x=$(exec 4> >(cat; echo tail); (echo s >&4); { echo g; } >&4); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -5513,6 +5740,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open5_4_cat_echo_tail__write3_echo_j_4_wait__close0_4_5
+### paused_time
 x=$(exec 4> >(cat; echo tail); echo j >&4 & wait $!); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -5523,6 +5751,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open5_4_cat_echo_tail__write4_seq_100_4__close0_4_5
+### paused_time
 x=$(exec 4> >(cat; echo tail); seq 100 >&4); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -5632,6 +5861,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open5_4_cat_echo_tail__write5_echo_a_cat_4__close0_4_5
+### paused_time
 x=$(exec 4> >(cat; echo tail); echo a | cat >&4); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -5642,6 +5872,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open5_4_cat_echo_tail__write6___close0_4_5
+### paused_time
 x=$(exec 4> >(cat; echo tail); :); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -5651,6 +5882,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open6_4_tee_log__write0_echo_a_4__close0_4_5
+### paused_time
 x=$(exec 4> >(tee log); echo a >&4); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -5660,6 +5892,7 @@ end [] [a]
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open6_4_tee_log__write1_echo_a_4_echo_b_4__close0_4_5
+### paused_time
 x=$(exec 4> >(tee log); echo a >&4; echo b >&4); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -5671,6 +5904,7 @@ b]
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open6_4_tee_log__write2_echo_s_4_echo_g_4__close0_4_5
+### paused_time
 x=$(exec 4> >(tee log); (echo s >&4); { echo g; } >&4); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -5682,6 +5916,7 @@ g]
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open6_4_tee_log__write3_echo_j_4_wait__close0_4_5
+### paused_time
 x=$(exec 4> >(tee log); echo j >&4 & wait $!); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -5691,6 +5926,7 @@ end [] [j]
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open6_4_tee_log__write4_seq_100_4__close0_4_5
+### paused_time
 x=$(exec 4> >(tee log); seq 100 >&4); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -5898,6 +6134,7 @@ end [] [1
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open6_4_tee_log__write5_echo_a_cat_4__close0_4_5
+### paused_time
 x=$(exec 4> >(tee log); echo a | cat >&4); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -5907,6 +6144,7 @@ end [] [a]
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open6_4_tee_log__write6___close0_4_5
+### paused_time
 x=$(exec 4> >(tee log); :); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -5916,6 +6154,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open7_4_sed_s_a_sed_s_b__write0_echo_a_4__close0_4_5
+### paused_time
 x=$(exec 4> >(sed s/^/a/ > >(sed s/^/b/)); echo a >&4); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -5925,6 +6164,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open7_4_sed_s_a_sed_s_b__write1_echo_a_4_echo_b_4__close0_4_5
+### paused_time
 x=$(exec 4> >(sed s/^/a/ > >(sed s/^/b/)); echo a >&4; echo b >&4); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -5935,6 +6175,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open7_4_sed_s_a_sed_s_b__write2_echo_s_4_echo_g_4__close0_4_5
+### paused_time
 x=$(exec 4> >(sed s/^/a/ > >(sed s/^/b/)); (echo s >&4); { echo g; } >&4); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -5945,6 +6186,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open7_4_sed_s_a_sed_s_b__write3_echo_j_4_wait__close0_4_5
+### paused_time
 x=$(exec 4> >(sed s/^/a/ > >(sed s/^/b/)); echo j >&4 & wait $!); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -5954,6 +6196,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open7_4_sed_s_a_sed_s_b__write4_seq_100_4__close0_4_5
+### paused_time
 x=$(exec 4> >(sed s/^/a/ > >(sed s/^/b/)); seq 100 >&4); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -6062,6 +6305,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open7_4_sed_s_a_sed_s_b__write5_echo_a_cat_4__close0_4_5
+### paused_time
 x=$(exec 4> >(sed s/^/a/ > >(sed s/^/b/)); echo a | cat >&4); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -6071,6 +6315,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open7_4_sed_s_a_sed_s_b__write6___close0_4_5
+### paused_time
 x=$(exec 4> >(sed s/^/a/ > >(sed s/^/b/)); :); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -6080,6 +6325,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open8_4_cat_5_4__write0_echo_a_4__close0_4_5
+### paused_time
 x=$(exec 4> >(cat) 5>&4; echo a >&4); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -6089,6 +6335,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open8_4_cat_5_4__write1_echo_a_4_echo_b_4__close0_4_5
+### paused_time
 x=$(exec 4> >(cat) 5>&4; echo a >&4; echo b >&4); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -6099,6 +6346,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open8_4_cat_5_4__write2_echo_s_4_echo_g_4__close0_4_5
+### paused_time
 x=$(exec 4> >(cat) 5>&4; (echo s >&4); { echo g; } >&4); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -6109,6 +6357,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open8_4_cat_5_4__write3_echo_j_4_wait__close0_4_5
+### paused_time
 x=$(exec 4> >(cat) 5>&4; echo j >&4 & wait $!); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -6118,6 +6367,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open8_4_cat_5_4__write4_seq_100_4__close0_4_5
+### paused_time
 x=$(exec 4> >(cat) 5>&4; seq 100 >&4); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -6226,6 +6476,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open8_4_cat_5_4__write5_echo_a_cat_4__close0_4_5
+### paused_time
 x=$(exec 4> >(cat) 5>&4; echo a | cat >&4); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -6235,6 +6486,7 @@ end [] []
 ### end
 
 ### exec_substitution_place3_x_exec_open_write_echo_x_x__open8_4_cat_5_4__write6___close0_4_5
+### paused_time
 x=$(exec 4> >(cat) 5>&4; :); echo "x[$x]"
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -6244,6 +6496,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open0_sed_s_p_4_1__write0_echo_a_4__close0_4_5
+### paused_time
 { exec > >(sed s/^/p/) 4>&1; echo a >&4; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -6253,6 +6506,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open0_sed_s_p_4_1__write1_echo_a_4_echo_b_4__close0_4_5
+### paused_time
 { exec > >(sed s/^/p/) 4>&1; echo a >&4; echo b >&4; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -6263,6 +6517,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open0_sed_s_p_4_1__write2_echo_s_4_echo_g_4__close0_4_5
+### paused_time
 { exec > >(sed s/^/p/) 4>&1; (echo s >&4); { echo g; } >&4; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -6273,6 +6528,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open0_sed_s_p_4_1__write3_echo_j_4_wait__close0_4_5
+### paused_time
 { exec > >(sed s/^/p/) 4>&1; echo j >&4 & wait $!; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -6282,6 +6538,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open0_sed_s_p_4_1__write4_seq_100_4__close0_4_5
+### paused_time
 { exec > >(sed s/^/p/) 4>&1; seq 100 >&4; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -6390,6 +6647,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open0_sed_s_p_4_1__write5_echo_a_cat_4__close0_4_5
+### paused_time
 { exec > >(sed s/^/p/) 4>&1; echo a | cat >&4; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -6399,6 +6657,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open0_sed_s_p_4_1__write6___close0_4_5
+### paused_time
 { exec > >(sed s/^/p/) 4>&1; :; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -6407,6 +6666,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open1_3_1_cat_4_1__write0_echo_a_4__close0_4_5
+### paused_time
 { exec 3>&1 > >(cat) 4>&1; echo a >&4; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -6416,6 +6676,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open1_3_1_cat_4_1__write1_echo_a_4_echo_b_4__close0_4_5
+### paused_time
 { exec 3>&1 > >(cat) 4>&1; echo a >&4; echo b >&4; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -6426,6 +6687,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open1_3_1_cat_4_1__write2_echo_s_4_echo_g_4__close0_4_5
+### paused_time
 { exec 3>&1 > >(cat) 4>&1; (echo s >&4); { echo g; } >&4; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -6436,6 +6698,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open1_3_1_cat_4_1__write3_echo_j_4_wait__close0_4_5
+### paused_time
 { exec 3>&1 > >(cat) 4>&1; echo j >&4 & wait $!; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -6445,6 +6708,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open1_3_1_cat_4_1__write4_seq_100_4__close0_4_5
+### paused_time
 { exec 3>&1 > >(cat) 4>&1; seq 100 >&4; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -6553,6 +6817,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open1_3_1_cat_4_1__write5_echo_a_cat_4__close0_4_5
+### paused_time
 { exec 3>&1 > >(cat) 4>&1; echo a | cat >&4; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -6562,6 +6827,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open1_3_1_cat_4_1__write6___close0_4_5
+### paused_time
 { exec 3>&1 > >(cat) 4>&1; :; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -6570,6 +6836,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open2_4_sed_s_p__write0_echo_a_4__close0_4_5
+### paused_time
 { exec 4> >(sed s/^/p/); echo a >&4; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -6579,6 +6846,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open2_4_sed_s_p__write1_echo_a_4_echo_b_4__close0_4_5
+### paused_time
 { exec 4> >(sed s/^/p/); echo a >&4; echo b >&4; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -6589,6 +6857,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open2_4_sed_s_p__write2_echo_s_4_echo_g_4__close0_4_5
+### paused_time
 { exec 4> >(sed s/^/p/); (echo s >&4); { echo g; } >&4; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -6599,6 +6868,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open2_4_sed_s_p__write3_echo_j_4_wait__close0_4_5
+### paused_time
 { exec 4> >(sed s/^/p/); echo j >&4 & wait $!; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -6608,6 +6878,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open2_4_sed_s_p__write4_seq_100_4__close0_4_5
+### paused_time
 { exec 4> >(sed s/^/p/); seq 100 >&4; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -6716,6 +6987,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open2_4_sed_s_p__write5_echo_a_cat_4__close0_4_5
+### paused_time
 { exec 4> >(sed s/^/p/); echo a | cat >&4; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -6725,6 +6997,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open2_4_sed_s_p__write6___close0_4_5
+### paused_time
 { exec 4> >(sed s/^/p/); :; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -6733,6 +7006,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open3_4_while_read_r_l_do_echo_r_l_done__write0_echo_a_4__close0_4_5
+### paused_time
 { exec 4> >(while read -r l; do echo "r$l"; done); echo a >&4; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -6742,6 +7016,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open3_4_while_read_r_l_do_echo_r_l_done__write1_echo_a_4_echo_b_4__clo
+### paused_time
 { exec 4> >(while read -r l; do echo "r$l"; done); echo a >&4; echo b >&4; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -6752,6 +7027,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open3_4_while_read_r_l_do_echo_r_l_done__write2_echo_s_4_echo_g_4__clo
+### paused_time
 { exec 4> >(while read -r l; do echo "r$l"; done); (echo s >&4); { echo g; } >&4; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -6762,6 +7038,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open3_4_while_read_r_l_do_echo_r_l_done__write3_echo_j_4_wait__close0_
+### paused_time
 { exec 4> >(while read -r l; do echo "r$l"; done); echo j >&4 & wait $!; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -6771,6 +7048,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open3_4_while_read_r_l_do_echo_r_l_done__write4_seq_100_4__close0_4_5
+### paused_time
 { exec 4> >(while read -r l; do echo "r$l"; done); seq 100 >&4; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -6879,6 +7157,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open3_4_while_read_r_l_do_echo_r_l_done__write5_echo_a_cat_4__close0_4
+### paused_time
 { exec 4> >(while read -r l; do echo "r$l"; done); echo a | cat >&4; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -6888,6 +7167,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open3_4_while_read_r_l_do_echo_r_l_done__write6___close0_4_5
+### paused_time
 { exec 4> >(while read -r l; do echo "r$l"; done); :; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -6896,6 +7176,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open4_4_cat_g__write0_echo_a_4__close0_4_5
+### paused_time
 { exec 4> >(cat > g); echo a >&4; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -6904,6 +7185,7 @@ end [a] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open4_4_cat_g__write1_echo_a_4_echo_b_4__close0_4_5
+### paused_time
 { exec 4> >(cat > g); echo a >&4; echo b >&4; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -6913,6 +7195,7 @@ b] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open4_4_cat_g__write2_echo_s_4_echo_g_4__close0_4_5
+### paused_time
 { exec 4> >(cat > g); (echo s >&4); { echo g; } >&4; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -6922,6 +7205,7 @@ g] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open4_4_cat_g__write3_echo_j_4_wait__close0_4_5
+### paused_time
 { exec 4> >(cat > g); echo j >&4 & wait $!; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -6930,6 +7214,7 @@ end [j] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open4_4_cat_g__write4_seq_100_4__close0_4_5
+### paused_time
 { exec 4> >(cat > g); seq 100 >&4; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -7037,6 +7322,7 @@ end [1
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open4_4_cat_g__write5_echo_a_cat_4__close0_4_5
+### paused_time
 { exec 4> >(cat > g); echo a | cat >&4; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -7045,6 +7331,7 @@ end [a] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open4_4_cat_g__write6___close0_4_5
+### paused_time
 { exec 4> >(cat > g); :; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -7053,6 +7340,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open5_4_cat_echo_tail__write0_echo_a_4__close0_4_5
+### paused_time
 { exec 4> >(cat; echo tail); echo a >&4; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -7063,6 +7351,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open5_4_cat_echo_tail__write1_echo_a_4_echo_b_4__close0_4_5
+### paused_time
 { exec 4> >(cat; echo tail); echo a >&4; echo b >&4; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -7074,6 +7363,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open5_4_cat_echo_tail__write2_echo_s_4_echo_g_4__close0_4_5
+### paused_time
 { exec 4> >(cat; echo tail); (echo s >&4); { echo g; } >&4; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -7085,6 +7375,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open5_4_cat_echo_tail__write3_echo_j_4_wait__close0_4_5
+### paused_time
 { exec 4> >(cat; echo tail); echo j >&4 & wait $!; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -7095,6 +7386,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open5_4_cat_echo_tail__write4_seq_100_4__close0_4_5
+### paused_time
 { exec 4> >(cat; echo tail); seq 100 >&4; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -7204,6 +7496,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open5_4_cat_echo_tail__write5_echo_a_cat_4__close0_4_5
+### paused_time
 { exec 4> >(cat; echo tail); echo a | cat >&4; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -7214,6 +7507,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open5_4_cat_echo_tail__write6___close0_4_5
+### paused_time
 { exec 4> >(cat; echo tail); :; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -7223,6 +7517,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open6_4_tee_log__write0_echo_a_4__close0_4_5
+### paused_time
 { exec 4> >(tee log); echo a >&4; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -7232,6 +7527,7 @@ end [] [a]
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open6_4_tee_log__write1_echo_a_4_echo_b_4__close0_4_5
+### paused_time
 { exec 4> >(tee log); echo a >&4; echo b >&4; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -7243,6 +7539,7 @@ b]
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open6_4_tee_log__write2_echo_s_4_echo_g_4__close0_4_5
+### paused_time
 { exec 4> >(tee log); (echo s >&4); { echo g; } >&4; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -7254,6 +7551,7 @@ g]
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open6_4_tee_log__write3_echo_j_4_wait__close0_4_5
+### paused_time
 { exec 4> >(tee log); echo j >&4 & wait $!; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -7263,6 +7561,7 @@ end [] [j]
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open6_4_tee_log__write4_seq_100_4__close0_4_5
+### paused_time
 { exec 4> >(tee log); seq 100 >&4; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -7470,6 +7769,7 @@ end [] [1
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open6_4_tee_log__write5_echo_a_cat_4__close0_4_5
+### paused_time
 { exec 4> >(tee log); echo a | cat >&4; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -7479,6 +7779,7 @@ end [] [a]
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open6_4_tee_log__write6___close0_4_5
+### paused_time
 { exec 4> >(tee log); :; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -7487,6 +7788,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open7_4_sed_s_a_sed_s_b__write0_echo_a_4__close0_4_5
+### paused_time
 { exec 4> >(sed s/^/a/ > >(sed s/^/b/)); echo a >&4; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -7496,6 +7798,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open7_4_sed_s_a_sed_s_b__write1_echo_a_4_echo_b_4__close0_4_5
+### paused_time
 { exec 4> >(sed s/^/a/ > >(sed s/^/b/)); echo a >&4; echo b >&4; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -7506,6 +7809,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open7_4_sed_s_a_sed_s_b__write2_echo_s_4_echo_g_4__close0_4_5
+### paused_time
 { exec 4> >(sed s/^/a/ > >(sed s/^/b/)); (echo s >&4); { echo g; } >&4; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -7516,6 +7820,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open7_4_sed_s_a_sed_s_b__write3_echo_j_4_wait__close0_4_5
+### paused_time
 { exec 4> >(sed s/^/a/ > >(sed s/^/b/)); echo j >&4 & wait $!; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -7525,6 +7830,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open7_4_sed_s_a_sed_s_b__write4_seq_100_4__close0_4_5
+### paused_time
 { exec 4> >(sed s/^/a/ > >(sed s/^/b/)); seq 100 >&4; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -7633,6 +7939,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open7_4_sed_s_a_sed_s_b__write5_echo_a_cat_4__close0_4_5
+### paused_time
 { exec 4> >(sed s/^/a/ > >(sed s/^/b/)); echo a | cat >&4; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -7642,6 +7949,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open7_4_sed_s_a_sed_s_b__write6___close0_4_5
+### paused_time
 { exec 4> >(sed s/^/a/ > >(sed s/^/b/)); :; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -7650,6 +7958,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open8_4_cat_5_4__write0_echo_a_4__close0_4_5
+### paused_time
 { exec 4> >(cat) 5>&4; echo a >&4; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -7659,6 +7968,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open8_4_cat_5_4__write1_echo_a_4_echo_b_4__close0_4_5
+### paused_time
 { exec 4> >(cat) 5>&4; echo a >&4; echo b >&4; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -7669,6 +7979,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open8_4_cat_5_4__write2_echo_s_4_echo_g_4__close0_4_5
+### paused_time
 { exec 4> >(cat) 5>&4; (echo s >&4); { echo g; } >&4; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -7679,6 +7990,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open8_4_cat_5_4__write3_echo_j_4_wait__close0_4_5
+### paused_time
 { exec 4> >(cat) 5>&4; echo j >&4 & wait $!; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -7688,6 +8000,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open8_4_cat_5_4__write4_seq_100_4__close0_4_5
+### paused_time
 { exec 4> >(cat) 5>&4; seq 100 >&4; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -7796,6 +8109,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open8_4_cat_5_4__write5_echo_a_cat_4__close0_4_5
+### paused_time
 { exec 4> >(cat) 5>&4; echo a | cat >&4; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -7805,6 +8119,7 @@ end [] []
 ### end
 
 ### exec_substitution_place4_exec_open_write_cat__open8_4_cat_5_4__write6___close0_4_5
+### paused_time
 { exec 4> >(cat) 5>&4; :; } | cat
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -7813,6 +8128,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open0_sed_s_p_4_1__write0_echo_a_4__close0_4_5
+### paused_time
 { exec > >(sed s/^/p/) 4>&1; echo a >&4; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -7822,6 +8138,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open0_sed_s_p_4_1__write1_echo_a_4_echo_b_4__close0_4_5
+### paused_time
 { exec > >(sed s/^/p/) 4>&1; echo a >&4; echo b >&4; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -7832,6 +8149,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open0_sed_s_p_4_1__write2_echo_s_4_echo_g_4__close0_4_5
+### paused_time
 { exec > >(sed s/^/p/) 4>&1; (echo s >&4); { echo g; } >&4; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -7842,6 +8160,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open0_sed_s_p_4_1__write3_echo_j_4_wait__close0_4_5
+### paused_time
 { exec > >(sed s/^/p/) 4>&1; echo j >&4 & wait $!; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -7851,6 +8170,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open0_sed_s_p_4_1__write4_seq_100_4__close0_4_5
+### paused_time
 { exec > >(sed s/^/p/) 4>&1; seq 100 >&4; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -7959,6 +8279,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open0_sed_s_p_4_1__write5_echo_a_cat_4__close0_4_5
+### paused_time
 { exec > >(sed s/^/p/) 4>&1; echo a | cat >&4; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -7968,6 +8289,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open0_sed_s_p_4_1__write6___close0_4_5
+### paused_time
 { exec > >(sed s/^/p/) 4>&1; :; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -7976,6 +8298,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open1_3_1_cat_4_1__write0_echo_a_4__close0_4_5
+### paused_time
 { exec 3>&1 > >(cat) 4>&1; echo a >&4; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -7985,6 +8308,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open1_3_1_cat_4_1__write1_echo_a_4_echo_b_4__close0_4_5
+### paused_time
 { exec 3>&1 > >(cat) 4>&1; echo a >&4; echo b >&4; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -7995,6 +8319,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open1_3_1_cat_4_1__write2_echo_s_4_echo_g_4__close0_4_5
+### paused_time
 { exec 3>&1 > >(cat) 4>&1; (echo s >&4); { echo g; } >&4; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -8005,6 +8330,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open1_3_1_cat_4_1__write3_echo_j_4_wait__close0_4_5
+### paused_time
 { exec 3>&1 > >(cat) 4>&1; echo j >&4 & wait $!; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -8014,6 +8340,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open1_3_1_cat_4_1__write4_seq_100_4__close0_4_5
+### paused_time
 { exec 3>&1 > >(cat) 4>&1; seq 100 >&4; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -8122,6 +8449,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open1_3_1_cat_4_1__write5_echo_a_cat_4__close0_4_5
+### paused_time
 { exec 3>&1 > >(cat) 4>&1; echo a | cat >&4; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -8131,6 +8459,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open1_3_1_cat_4_1__write6___close0_4_5
+### paused_time
 { exec 3>&1 > >(cat) 4>&1; :; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -8139,6 +8468,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open2_4_sed_s_p__write0_echo_a_4__close0_4_5
+### paused_time
 { exec 4> >(sed s/^/p/); echo a >&4; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -8148,6 +8478,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open2_4_sed_s_p__write1_echo_a_4_echo_b_4__close0_4_5
+### paused_time
 { exec 4> >(sed s/^/p/); echo a >&4; echo b >&4; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -8158,6 +8489,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open2_4_sed_s_p__write2_echo_s_4_echo_g_4__close0_4_5
+### paused_time
 { exec 4> >(sed s/^/p/); (echo s >&4); { echo g; } >&4; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -8168,6 +8500,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open2_4_sed_s_p__write3_echo_j_4_wait__close0_4_5
+### paused_time
 { exec 4> >(sed s/^/p/); echo j >&4 & wait $!; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -8177,6 +8510,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open2_4_sed_s_p__write4_seq_100_4__close0_4_5
+### paused_time
 { exec 4> >(sed s/^/p/); seq 100 >&4; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -8285,6 +8619,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open2_4_sed_s_p__write5_echo_a_cat_4__close0_4_5
+### paused_time
 { exec 4> >(sed s/^/p/); echo a | cat >&4; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -8294,6 +8629,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open2_4_sed_s_p__write6___close0_4_5
+### paused_time
 { exec 4> >(sed s/^/p/); :; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -8302,6 +8638,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open3_4_while_read_r_l_do_echo_r_l_done__write0_echo_a_4__close0_4_5
+### paused_time
 { exec 4> >(while read -r l; do echo "r$l"; done); echo a >&4; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -8311,6 +8648,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open3_4_while_read_r_l_do_echo_r_l_done__write1_echo_a_4_echo_b_4__cl
+### paused_time
 { exec 4> >(while read -r l; do echo "r$l"; done); echo a >&4; echo b >&4; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -8321,6 +8659,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open3_4_while_read_r_l_do_echo_r_l_done__write2_echo_s_4_echo_g_4__cl
+### paused_time
 { exec 4> >(while read -r l; do echo "r$l"; done); (echo s >&4); { echo g; } >&4; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -8331,6 +8670,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open3_4_while_read_r_l_do_echo_r_l_done__write3_echo_j_4_wait__close0
+### paused_time
 { exec 4> >(while read -r l; do echo "r$l"; done); echo j >&4 & wait $!; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -8340,6 +8680,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open3_4_while_read_r_l_do_echo_r_l_done__write4_seq_100_4__close0_4_5
+### paused_time
 { exec 4> >(while read -r l; do echo "r$l"; done); seq 100 >&4; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -8448,6 +8789,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open3_4_while_read_r_l_do_echo_r_l_done__write5_echo_a_cat_4__close0_
+### paused_time
 { exec 4> >(while read -r l; do echo "r$l"; done); echo a | cat >&4; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -8457,6 +8799,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open3_4_while_read_r_l_do_echo_r_l_done__write6___close0_4_5
+### paused_time
 { exec 4> >(while read -r l; do echo "r$l"; done); :; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -8465,6 +8808,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open4_4_cat_g__write0_echo_a_4__close0_4_5
+### paused_time
 { exec 4> >(cat > g); echo a >&4; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -8473,6 +8817,7 @@ end [a] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open4_4_cat_g__write1_echo_a_4_echo_b_4__close0_4_5
+### paused_time
 { exec 4> >(cat > g); echo a >&4; echo b >&4; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -8482,6 +8827,7 @@ b] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open4_4_cat_g__write2_echo_s_4_echo_g_4__close0_4_5
+### paused_time
 { exec 4> >(cat > g); (echo s >&4); { echo g; } >&4; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -8491,6 +8837,7 @@ g] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open4_4_cat_g__write3_echo_j_4_wait__close0_4_5
+### paused_time
 { exec 4> >(cat > g); echo j >&4 & wait $!; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -8499,6 +8846,7 @@ end [j] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open4_4_cat_g__write4_seq_100_4__close0_4_5
+### paused_time
 { exec 4> >(cat > g); seq 100 >&4; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -8606,6 +8954,7 @@ end [1
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open4_4_cat_g__write5_echo_a_cat_4__close0_4_5
+### paused_time
 { exec 4> >(cat > g); echo a | cat >&4; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -8614,6 +8963,7 @@ end [a] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open4_4_cat_g__write6___close0_4_5
+### paused_time
 { exec 4> >(cat > g); :; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -8622,6 +8972,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open5_4_cat_echo_tail__write0_echo_a_4__close0_4_5
+### paused_time
 { exec 4> >(cat; echo tail); echo a >&4; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -8632,6 +8983,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open5_4_cat_echo_tail__write1_echo_a_4_echo_b_4__close0_4_5
+### paused_time
 { exec 4> >(cat; echo tail); echo a >&4; echo b >&4; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -8643,6 +8995,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open5_4_cat_echo_tail__write2_echo_s_4_echo_g_4__close0_4_5
+### paused_time
 { exec 4> >(cat; echo tail); (echo s >&4); { echo g; } >&4; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -8654,6 +9007,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open5_4_cat_echo_tail__write3_echo_j_4_wait__close0_4_5
+### paused_time
 { exec 4> >(cat; echo tail); echo j >&4 & wait $!; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -8664,6 +9018,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open5_4_cat_echo_tail__write4_seq_100_4__close0_4_5
+### paused_time
 { exec 4> >(cat; echo tail); seq 100 >&4; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -8773,6 +9128,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open5_4_cat_echo_tail__write5_echo_a_cat_4__close0_4_5
+### paused_time
 { exec 4> >(cat; echo tail); echo a | cat >&4; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -8783,6 +9139,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open5_4_cat_echo_tail__write6___close0_4_5
+### paused_time
 { exec 4> >(cat; echo tail); :; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -8792,6 +9149,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open6_4_tee_log__write0_echo_a_4__close0_4_5
+### paused_time
 { exec 4> >(tee log); echo a >&4; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -8801,6 +9159,7 @@ end [] [a]
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open6_4_tee_log__write1_echo_a_4_echo_b_4__close0_4_5
+### paused_time
 { exec 4> >(tee log); echo a >&4; echo b >&4; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -8812,6 +9171,7 @@ b]
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open6_4_tee_log__write2_echo_s_4_echo_g_4__close0_4_5
+### paused_time
 { exec 4> >(tee log); (echo s >&4); { echo g; } >&4; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -8823,6 +9183,7 @@ g]
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open6_4_tee_log__write3_echo_j_4_wait__close0_4_5
+### paused_time
 { exec 4> >(tee log); echo j >&4 & wait $!; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -8832,6 +9193,7 @@ end [] [j]
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open6_4_tee_log__write4_seq_100_4__close0_4_5
+### paused_time
 { exec 4> >(tee log); seq 100 >&4; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -9039,6 +9401,7 @@ end [] [1
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open6_4_tee_log__write5_echo_a_cat_4__close0_4_5
+### paused_time
 { exec 4> >(tee log); echo a | cat >&4; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -9048,6 +9411,7 @@ end [] [a]
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open6_4_tee_log__write6___close0_4_5
+### paused_time
 { exec 4> >(tee log); :; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -9056,6 +9420,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open7_4_sed_s_a_sed_s_b__write0_echo_a_4__close0_4_5
+### paused_time
 { exec 4> >(sed s/^/a/ > >(sed s/^/b/)); echo a >&4; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -9065,6 +9430,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open7_4_sed_s_a_sed_s_b__write1_echo_a_4_echo_b_4__close0_4_5
+### paused_time
 { exec 4> >(sed s/^/a/ > >(sed s/^/b/)); echo a >&4; echo b >&4; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -9075,6 +9441,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open7_4_sed_s_a_sed_s_b__write2_echo_s_4_echo_g_4__close0_4_5
+### paused_time
 { exec 4> >(sed s/^/a/ > >(sed s/^/b/)); (echo s >&4); { echo g; } >&4; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -9085,6 +9452,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open7_4_sed_s_a_sed_s_b__write3_echo_j_4_wait__close0_4_5
+### paused_time
 { exec 4> >(sed s/^/a/ > >(sed s/^/b/)); echo j >&4 & wait $!; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -9094,6 +9462,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open7_4_sed_s_a_sed_s_b__write4_seq_100_4__close0_4_5
+### paused_time
 { exec 4> >(sed s/^/a/ > >(sed s/^/b/)); seq 100 >&4; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -9202,6 +9571,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open7_4_sed_s_a_sed_s_b__write5_echo_a_cat_4__close0_4_5
+### paused_time
 { exec 4> >(sed s/^/a/ > >(sed s/^/b/)); echo a | cat >&4; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -9211,6 +9581,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open7_4_sed_s_a_sed_s_b__write6___close0_4_5
+### paused_time
 { exec 4> >(sed s/^/a/ > >(sed s/^/b/)); :; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -9219,6 +9590,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open8_4_cat_5_4__write0_echo_a_4__close0_4_5
+### paused_time
 { exec 4> >(cat) 5>&4; echo a >&4; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -9228,6 +9600,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open8_4_cat_5_4__write1_echo_a_4_echo_b_4__close0_4_5
+### paused_time
 { exec 4> >(cat) 5>&4; echo a >&4; echo b >&4; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -9238,6 +9611,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open8_4_cat_5_4__write2_echo_s_4_echo_g_4__close0_4_5
+### paused_time
 { exec 4> >(cat) 5>&4; (echo s >&4); { echo g; } >&4; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -9248,6 +9622,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open8_4_cat_5_4__write3_echo_j_4_wait__close0_4_5
+### paused_time
 { exec 4> >(cat) 5>&4; echo j >&4 & wait $!; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -9257,6 +9632,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open8_4_cat_5_4__write4_seq_100_4__close0_4_5
+### paused_time
 { exec 4> >(cat) 5>&4; seq 100 >&4; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -9365,6 +9741,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open8_4_cat_5_4__write5_echo_a_cat_4__close0_4_5
+### paused_time
 { exec 4> >(cat) 5>&4; echo a | cat >&4; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -9374,6 +9751,7 @@ end [] []
 ### end
 
 ### exec_substitution_place5_exec_open_write_wait__open8_4_cat_5_4__write6___close0_4_5
+### paused_time
 { exec 4> >(cat) 5>&4; :; } & wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -9382,6 +9760,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open0_sed_s_p_4_1__write0_echo_a_4__close0_4_5
+### paused_time
 bash -c 'exec > >(sed s/^/p/) 4>&1; echo a >&4'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -9391,6 +9770,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open0_sed_s_p_4_1__write1_echo_a_4_echo_b_4__close0_4_5
+### paused_time
 bash -c 'exec > >(sed s/^/p/) 4>&1; echo a >&4; echo b >&4'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -9401,6 +9781,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open0_sed_s_p_4_1__write2_echo_s_4_echo_g_4__close0_4_5
+### paused_time
 bash -c 'exec > >(sed s/^/p/) 4>&1; (echo s >&4); { echo g; } >&4'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -9411,6 +9792,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open0_sed_s_p_4_1__write3_echo_j_4_wait__close0_4_5
+### paused_time
 bash -c 'exec > >(sed s/^/p/) 4>&1; echo j >&4 & wait $!'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -9420,6 +9802,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open0_sed_s_p_4_1__write4_seq_100_4__close0_4_5
+### paused_time
 bash -c 'exec > >(sed s/^/p/) 4>&1; seq 100 >&4'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -9528,6 +9911,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open0_sed_s_p_4_1__write5_echo_a_cat_4__close0_4_5
+### paused_time
 bash -c 'exec > >(sed s/^/p/) 4>&1; echo a | cat >&4'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -9537,6 +9921,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open0_sed_s_p_4_1__write6___close0_4_5
+### paused_time
 bash -c 'exec > >(sed s/^/p/) 4>&1; :'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -9545,6 +9930,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open1_3_1_cat_4_1__write0_echo_a_4__close0_4_5
+### paused_time
 bash -c 'exec 3>&1 > >(cat) 4>&1; echo a >&4'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -9554,6 +9940,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open1_3_1_cat_4_1__write1_echo_a_4_echo_b_4__close0_4_5
+### paused_time
 bash -c 'exec 3>&1 > >(cat) 4>&1; echo a >&4; echo b >&4'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -9564,6 +9951,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open1_3_1_cat_4_1__write2_echo_s_4_echo_g_4__close0_4_5
+### paused_time
 bash -c 'exec 3>&1 > >(cat) 4>&1; (echo s >&4); { echo g; } >&4'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -9574,6 +9962,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open1_3_1_cat_4_1__write3_echo_j_4_wait__close0_4_5
+### paused_time
 bash -c 'exec 3>&1 > >(cat) 4>&1; echo j >&4 & wait $!'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -9583,6 +9972,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open1_3_1_cat_4_1__write4_seq_100_4__close0_4_5
+### paused_time
 bash -c 'exec 3>&1 > >(cat) 4>&1; seq 100 >&4'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -9691,6 +10081,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open1_3_1_cat_4_1__write5_echo_a_cat_4__close0_4_5
+### paused_time
 bash -c 'exec 3>&1 > >(cat) 4>&1; echo a | cat >&4'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -9700,6 +10091,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open1_3_1_cat_4_1__write6___close0_4_5
+### paused_time
 bash -c 'exec 3>&1 > >(cat) 4>&1; :'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -9708,6 +10100,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open2_4_sed_s_p__write0_echo_a_4__close0_4_5
+### paused_time
 bash -c 'exec 4> >(sed s/^/p/); echo a >&4'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -9717,6 +10110,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open2_4_sed_s_p__write1_echo_a_4_echo_b_4__close0_4_5
+### paused_time
 bash -c 'exec 4> >(sed s/^/p/); echo a >&4; echo b >&4'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -9727,6 +10121,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open2_4_sed_s_p__write2_echo_s_4_echo_g_4__close0_4_5
+### paused_time
 bash -c 'exec 4> >(sed s/^/p/); (echo s >&4); { echo g; } >&4'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -9737,6 +10132,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open2_4_sed_s_p__write3_echo_j_4_wait__close0_4_5
+### paused_time
 bash -c 'exec 4> >(sed s/^/p/); echo j >&4 & wait $!'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -9746,6 +10142,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open2_4_sed_s_p__write4_seq_100_4__close0_4_5
+### paused_time
 bash -c 'exec 4> >(sed s/^/p/); seq 100 >&4'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -9854,6 +10251,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open2_4_sed_s_p__write5_echo_a_cat_4__close0_4_5
+### paused_time
 bash -c 'exec 4> >(sed s/^/p/); echo a | cat >&4'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -9863,6 +10261,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open2_4_sed_s_p__write6___close0_4_5
+### paused_time
 bash -c 'exec 4> >(sed s/^/p/); :'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -9871,6 +10270,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open3_4_while_read_r_l_do_echo_r_l_done__write0_echo_a_4__close0_4_
+### paused_time
 bash -c 'exec 4> >(while read -r l; do echo "r$l"; done); echo a >&4'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -9880,6 +10280,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open3_4_while_read_r_l_do_echo_r_l_done__write1_echo_a_4_echo_b_4__
+### paused_time
 bash -c 'exec 4> >(while read -r l; do echo "r$l"; done); echo a >&4; echo b >&4'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -9890,6 +10291,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open3_4_while_read_r_l_do_echo_r_l_done__write2_echo_s_4_echo_g_4__
+### paused_time
 bash -c 'exec 4> >(while read -r l; do echo "r$l"; done); (echo s >&4); { echo g; } >&4'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -9900,6 +10302,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open3_4_while_read_r_l_do_echo_r_l_done__write3_echo_j_4_wait__clos
+### paused_time
 bash -c 'exec 4> >(while read -r l; do echo "r$l"; done); echo j >&4 & wait $!'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -9909,6 +10312,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open3_4_while_read_r_l_do_echo_r_l_done__write4_seq_100_4__close0_4
+### paused_time
 bash -c 'exec 4> >(while read -r l; do echo "r$l"; done); seq 100 >&4'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -10017,6 +10421,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open3_4_while_read_r_l_do_echo_r_l_done__write5_echo_a_cat_4__close
+### paused_time
 bash -c 'exec 4> >(while read -r l; do echo "r$l"; done); echo a | cat >&4'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -10026,6 +10431,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open3_4_while_read_r_l_do_echo_r_l_done__write6___close0_4_5
+### paused_time
 bash -c 'exec 4> >(while read -r l; do echo "r$l"; done); :'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -10034,6 +10440,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open4_4_cat_g__write0_echo_a_4__close0_4_5
+### paused_time
 bash -c 'exec 4> >(cat > g); echo a >&4'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -10042,6 +10449,7 @@ end [a] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open4_4_cat_g__write1_echo_a_4_echo_b_4__close0_4_5
+### paused_time
 bash -c 'exec 4> >(cat > g); echo a >&4; echo b >&4'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -10051,6 +10459,7 @@ b] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open4_4_cat_g__write2_echo_s_4_echo_g_4__close0_4_5
+### paused_time
 bash -c 'exec 4> >(cat > g); (echo s >&4); { echo g; } >&4'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -10060,6 +10469,7 @@ g] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open4_4_cat_g__write3_echo_j_4_wait__close0_4_5
+### paused_time
 bash -c 'exec 4> >(cat > g); echo j >&4 & wait $!'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -10068,6 +10478,7 @@ end [j] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open4_4_cat_g__write4_seq_100_4__close0_4_5
+### paused_time
 bash -c 'exec 4> >(cat > g); seq 100 >&4'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -10175,6 +10586,7 @@ end [1
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open4_4_cat_g__write5_echo_a_cat_4__close0_4_5
+### paused_time
 bash -c 'exec 4> >(cat > g); echo a | cat >&4'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -10183,6 +10595,7 @@ end [a] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open4_4_cat_g__write6___close0_4_5
+### paused_time
 bash -c 'exec 4> >(cat > g); :'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -10191,6 +10604,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open5_4_cat_echo_tail__write0_echo_a_4__close0_4_5
+### paused_time
 bash -c 'exec 4> >(cat; echo tail); echo a >&4'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -10201,6 +10615,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open5_4_cat_echo_tail__write1_echo_a_4_echo_b_4__close0_4_5
+### paused_time
 bash -c 'exec 4> >(cat; echo tail); echo a >&4; echo b >&4'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -10212,6 +10627,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open5_4_cat_echo_tail__write2_echo_s_4_echo_g_4__close0_4_5
+### paused_time
 bash -c 'exec 4> >(cat; echo tail); (echo s >&4); { echo g; } >&4'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -10223,6 +10639,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open5_4_cat_echo_tail__write3_echo_j_4_wait__close0_4_5
+### paused_time
 bash -c 'exec 4> >(cat; echo tail); echo j >&4 & wait $!'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -10233,6 +10650,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open5_4_cat_echo_tail__write4_seq_100_4__close0_4_5
+### paused_time
 bash -c 'exec 4> >(cat; echo tail); seq 100 >&4'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -10342,6 +10760,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open5_4_cat_echo_tail__write5_echo_a_cat_4__close0_4_5
+### paused_time
 bash -c 'exec 4> >(cat; echo tail); echo a | cat >&4'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -10352,6 +10771,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open5_4_cat_echo_tail__write6___close0_4_5
+### paused_time
 bash -c 'exec 4> >(cat; echo tail); :'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -10361,6 +10781,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open6_4_tee_log__write0_echo_a_4__close0_4_5
+### paused_time
 bash -c 'exec 4> >(tee log); echo a >&4'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -10370,6 +10791,7 @@ end [] [a]
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open6_4_tee_log__write1_echo_a_4_echo_b_4__close0_4_5
+### paused_time
 bash -c 'exec 4> >(tee log); echo a >&4; echo b >&4'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -10381,6 +10803,7 @@ b]
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open6_4_tee_log__write2_echo_s_4_echo_g_4__close0_4_5
+### paused_time
 bash -c 'exec 4> >(tee log); (echo s >&4); { echo g; } >&4'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -10392,6 +10815,7 @@ g]
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open6_4_tee_log__write3_echo_j_4_wait__close0_4_5
+### paused_time
 bash -c 'exec 4> >(tee log); echo j >&4 & wait $!'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -10401,6 +10825,7 @@ end [] [j]
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open6_4_tee_log__write4_seq_100_4__close0_4_5
+### paused_time
 bash -c 'exec 4> >(tee log); seq 100 >&4'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -10608,6 +11033,7 @@ end [] [1
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open6_4_tee_log__write5_echo_a_cat_4__close0_4_5
+### paused_time
 bash -c 'exec 4> >(tee log); echo a | cat >&4'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -10617,6 +11043,7 @@ end [] [a]
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open6_4_tee_log__write6___close0_4_5
+### paused_time
 bash -c 'exec 4> >(tee log); :'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -10625,6 +11052,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open7_4_sed_s_a_sed_s_b__write0_echo_a_4__close0_4_5
+### paused_time
 bash -c 'exec 4> >(sed s/^/a/ > >(sed s/^/b/)); echo a >&4'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -10634,6 +11062,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open7_4_sed_s_a_sed_s_b__write1_echo_a_4_echo_b_4__close0_4_5
+### paused_time
 bash -c 'exec 4> >(sed s/^/a/ > >(sed s/^/b/)); echo a >&4; echo b >&4'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -10644,6 +11073,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open7_4_sed_s_a_sed_s_b__write2_echo_s_4_echo_g_4__close0_4_5
+### paused_time
 bash -c 'exec 4> >(sed s/^/a/ > >(sed s/^/b/)); (echo s >&4); { echo g; } >&4'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -10654,6 +11084,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open7_4_sed_s_a_sed_s_b__write3_echo_j_4_wait__close0_4_5
+### paused_time
 bash -c 'exec 4> >(sed s/^/a/ > >(sed s/^/b/)); echo j >&4 & wait $!'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -10663,6 +11094,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open7_4_sed_s_a_sed_s_b__write4_seq_100_4__close0_4_5
+### paused_time
 bash -c 'exec 4> >(sed s/^/a/ > >(sed s/^/b/)); seq 100 >&4'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -10771,6 +11203,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open7_4_sed_s_a_sed_s_b__write5_echo_a_cat_4__close0_4_5
+### paused_time
 bash -c 'exec 4> >(sed s/^/a/ > >(sed s/^/b/)); echo a | cat >&4'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -10780,6 +11213,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open7_4_sed_s_a_sed_s_b__write6___close0_4_5
+### paused_time
 bash -c 'exec 4> >(sed s/^/a/ > >(sed s/^/b/)); :'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -10788,6 +11222,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open8_4_cat_5_4__write0_echo_a_4__close0_4_5
+### paused_time
 bash -c 'exec 4> >(cat) 5>&4; echo a >&4'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -10797,6 +11232,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open8_4_cat_5_4__write1_echo_a_4_echo_b_4__close0_4_5
+### paused_time
 bash -c 'exec 4> >(cat) 5>&4; echo a >&4; echo b >&4'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -10807,6 +11243,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open8_4_cat_5_4__write2_echo_s_4_echo_g_4__close0_4_5
+### paused_time
 bash -c 'exec 4> >(cat) 5>&4; (echo s >&4); { echo g; } >&4'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -10817,6 +11254,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open8_4_cat_5_4__write3_echo_j_4_wait__close0_4_5
+### paused_time
 bash -c 'exec 4> >(cat) 5>&4; echo j >&4 & wait $!'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -10826,6 +11264,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open8_4_cat_5_4__write4_seq_100_4__close0_4_5
+### paused_time
 bash -c 'exec 4> >(cat) 5>&4; seq 100 >&4'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -10934,6 +11373,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open8_4_cat_5_4__write5_echo_a_cat_4__close0_4_5
+### paused_time
 bash -c 'exec 4> >(cat) 5>&4; echo a | cat >&4'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -10943,6 +11383,7 @@ end [] []
 ### end
 
 ### exec_substitution_place6_bash_c_exec_open_write__open8_4_cat_5_4__write6___close0_4_5
+### paused_time
 bash -c 'exec 4> >(cat) 5>&4; :'
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -10951,6 +11392,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open0_sed_s_p_4_1__write0_echo_a_4__close0_4_5
+### paused_time
 exec 8>&1; f() { exec > >(sed s/^/p/) 4>&1; echo a >&4; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -10960,6 +11402,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open0_sed_s_p_4_1__write1_echo_a_4_echo_b_4__clos
+### paused_time
 exec 8>&1; f() { exec > >(sed s/^/p/) 4>&1; echo a >&4; echo b >&4; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -10970,6 +11413,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open0_sed_s_p_4_1__write2_echo_s_4_echo_g_4__clos
+### paused_time
 exec 8>&1; f() { exec > >(sed s/^/p/) 4>&1; (echo s >&4); { echo g; } >&4; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -10980,6 +11424,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open0_sed_s_p_4_1__write3_echo_j_4_wait__close0_4
+### paused_time
 exec 8>&1; f() { exec > >(sed s/^/p/) 4>&1; echo j >&4 & wait $!; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -10989,6 +11434,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open0_sed_s_p_4_1__write4_seq_100_4__close0_4_5
+### paused_time
 exec 8>&1; f() { exec > >(sed s/^/p/) 4>&1; seq 100 >&4; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -11097,6 +11543,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open0_sed_s_p_4_1__write5_echo_a_cat_4__close0_4_
+### paused_time
 exec 8>&1; f() { exec > >(sed s/^/p/) 4>&1; echo a | cat >&4; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -11106,6 +11553,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open0_sed_s_p_4_1__write6___close0_4_5
+### paused_time
 exec 8>&1; f() { exec > >(sed s/^/p/) 4>&1; :; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -11114,6 +11562,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open1_3_1_cat_4_1__write0_echo_a_4__close0_4_5
+### paused_time
 exec 8>&1; f() { exec 3>&1 > >(cat) 4>&1; echo a >&4; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -11123,6 +11572,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open1_3_1_cat_4_1__write1_echo_a_4_echo_b_4__clos
+### paused_time
 exec 8>&1; f() { exec 3>&1 > >(cat) 4>&1; echo a >&4; echo b >&4; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -11133,6 +11583,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open1_3_1_cat_4_1__write2_echo_s_4_echo_g_4__clos
+### paused_time
 exec 8>&1; f() { exec 3>&1 > >(cat) 4>&1; (echo s >&4); { echo g; } >&4; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -11143,6 +11594,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open1_3_1_cat_4_1__write3_echo_j_4_wait__close0_4
+### paused_time
 exec 8>&1; f() { exec 3>&1 > >(cat) 4>&1; echo j >&4 & wait $!; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -11152,6 +11604,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open1_3_1_cat_4_1__write4_seq_100_4__close0_4_5
+### paused_time
 exec 8>&1; f() { exec 3>&1 > >(cat) 4>&1; seq 100 >&4; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -11260,6 +11713,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open1_3_1_cat_4_1__write5_echo_a_cat_4__close0_4_
+### paused_time
 exec 8>&1; f() { exec 3>&1 > >(cat) 4>&1; echo a | cat >&4; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -11269,6 +11723,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open1_3_1_cat_4_1__write6___close0_4_5
+### paused_time
 exec 8>&1; f() { exec 3>&1 > >(cat) 4>&1; :; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -11277,6 +11732,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open2_4_sed_s_p__write0_echo_a_4__close0_4_5
+### paused_time
 exec 8>&1; f() { exec 4> >(sed s/^/p/); echo a >&4; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -11286,6 +11742,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open2_4_sed_s_p__write1_echo_a_4_echo_b_4__close0
+### paused_time
 exec 8>&1; f() { exec 4> >(sed s/^/p/); echo a >&4; echo b >&4; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -11296,6 +11753,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open2_4_sed_s_p__write2_echo_s_4_echo_g_4__close0
+### paused_time
 exec 8>&1; f() { exec 4> >(sed s/^/p/); (echo s >&4); { echo g; } >&4; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -11306,6 +11764,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open2_4_sed_s_p__write3_echo_j_4_wait__close0_4_5
+### paused_time
 exec 8>&1; f() { exec 4> >(sed s/^/p/); echo j >&4 & wait $!; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -11315,6 +11774,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open2_4_sed_s_p__write4_seq_100_4__close0_4_5
+### paused_time
 exec 8>&1; f() { exec 4> >(sed s/^/p/); seq 100 >&4; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -11423,6 +11883,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open2_4_sed_s_p__write5_echo_a_cat_4__close0_4_5
+### paused_time
 exec 8>&1; f() { exec 4> >(sed s/^/p/); echo a | cat >&4; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -11432,6 +11893,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open2_4_sed_s_p__write6___close0_4_5
+### paused_time
 exec 8>&1; f() { exec 4> >(sed s/^/p/); :; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -11440,6 +11902,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open3_4_while_read_r_l_do_echo_r_l_done__write0_e
+### paused_time
 exec 8>&1; f() { exec 4> >(while read -r l; do echo "r$l"; done); echo a >&4; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -11449,6 +11912,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open3_4_while_read_r_l_do_echo_r_l_done__write1_e
+### paused_time
 exec 8>&1; f() { exec 4> >(while read -r l; do echo "r$l"; done); echo a >&4; echo b >&4; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -11459,6 +11923,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open3_4_while_read_r_l_do_echo_r_l_done__write2_e
+### paused_time
 exec 8>&1; f() { exec 4> >(while read -r l; do echo "r$l"; done); (echo s >&4); { echo g; } >&4; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -11469,6 +11934,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open3_4_while_read_r_l_do_echo_r_l_done__write3_e
+### paused_time
 exec 8>&1; f() { exec 4> >(while read -r l; do echo "r$l"; done); echo j >&4 & wait $!; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -11478,6 +11944,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open3_4_while_read_r_l_do_echo_r_l_done__write4_s
+### paused_time
 exec 8>&1; f() { exec 4> >(while read -r l; do echo "r$l"; done); seq 100 >&4; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -11586,6 +12053,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open3_4_while_read_r_l_do_echo_r_l_done__write5_e
+### paused_time
 exec 8>&1; f() { exec 4> >(while read -r l; do echo "r$l"; done); echo a | cat >&4; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -11595,6 +12063,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open3_4_while_read_r_l_do_echo_r_l_done__write6__
+### paused_time
 exec 8>&1; f() { exec 4> >(while read -r l; do echo "r$l"; done); :; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -11603,6 +12072,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open4_4_cat_g__write0_echo_a_4__close0_4_5
+### paused_time
 exec 8>&1; f() { exec 4> >(cat > g); echo a >&4; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -11611,6 +12081,7 @@ end [a] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open4_4_cat_g__write1_echo_a_4_echo_b_4__close0_4
+### paused_time
 exec 8>&1; f() { exec 4> >(cat > g); echo a >&4; echo b >&4; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -11620,6 +12091,7 @@ b] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open4_4_cat_g__write2_echo_s_4_echo_g_4__close0_4
+### paused_time
 exec 8>&1; f() { exec 4> >(cat > g); (echo s >&4); { echo g; } >&4; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -11629,6 +12101,7 @@ g] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open4_4_cat_g__write3_echo_j_4_wait__close0_4_5
+### paused_time
 exec 8>&1; f() { exec 4> >(cat > g); echo j >&4 & wait $!; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -11637,6 +12110,7 @@ end [j] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open4_4_cat_g__write4_seq_100_4__close0_4_5
+### paused_time
 exec 8>&1; f() { exec 4> >(cat > g); seq 100 >&4; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -11744,6 +12218,7 @@ end [1
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open4_4_cat_g__write5_echo_a_cat_4__close0_4_5
+### paused_time
 exec 8>&1; f() { exec 4> >(cat > g); echo a | cat >&4; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -11752,6 +12227,7 @@ end [a] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open4_4_cat_g__write6___close0_4_5
+### paused_time
 exec 8>&1; f() { exec 4> >(cat > g); :; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -11760,6 +12236,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open5_4_cat_echo_tail__write0_echo_a_4__close0_4_
+### paused_time
 exec 8>&1; f() { exec 4> >(cat; echo tail); echo a >&4; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -11770,6 +12247,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open5_4_cat_echo_tail__write1_echo_a_4_echo_b_4__
+### paused_time
 exec 8>&1; f() { exec 4> >(cat; echo tail); echo a >&4; echo b >&4; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -11781,6 +12259,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open5_4_cat_echo_tail__write2_echo_s_4_echo_g_4__
+### paused_time
 exec 8>&1; f() { exec 4> >(cat; echo tail); (echo s >&4); { echo g; } >&4; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -11792,6 +12271,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open5_4_cat_echo_tail__write3_echo_j_4_wait__clos
+### paused_time
 exec 8>&1; f() { exec 4> >(cat; echo tail); echo j >&4 & wait $!; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -11802,6 +12282,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open5_4_cat_echo_tail__write4_seq_100_4__close0_4
+### paused_time
 exec 8>&1; f() { exec 4> >(cat; echo tail); seq 100 >&4; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -11911,6 +12392,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open5_4_cat_echo_tail__write5_echo_a_cat_4__close
+### paused_time
 exec 8>&1; f() { exec 4> >(cat; echo tail); echo a | cat >&4; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -11921,6 +12403,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open5_4_cat_echo_tail__write6___close0_4_5
+### paused_time
 exec 8>&1; f() { exec 4> >(cat; echo tail); :; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -11930,6 +12413,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open6_4_tee_log__write0_echo_a_4__close0_4_5
+### paused_time
 exec 8>&1; f() { exec 4> >(tee log); echo a >&4; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -11939,6 +12423,7 @@ end [] [a]
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open6_4_tee_log__write1_echo_a_4_echo_b_4__close0
+### paused_time
 exec 8>&1; f() { exec 4> >(tee log); echo a >&4; echo b >&4; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -11950,6 +12435,7 @@ b]
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open6_4_tee_log__write2_echo_s_4_echo_g_4__close0
+### paused_time
 exec 8>&1; f() { exec 4> >(tee log); (echo s >&4); { echo g; } >&4; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -11961,6 +12447,7 @@ g]
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open6_4_tee_log__write3_echo_j_4_wait__close0_4_5
+### paused_time
 exec 8>&1; f() { exec 4> >(tee log); echo j >&4 & wait $!; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -11970,6 +12457,7 @@ end [] [j]
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open6_4_tee_log__write4_seq_100_4__close0_4_5
+### paused_time
 exec 8>&1; f() { exec 4> >(tee log); seq 100 >&4; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -12177,6 +12665,7 @@ end [] [1
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open6_4_tee_log__write5_echo_a_cat_4__close0_4_5
+### paused_time
 exec 8>&1; f() { exec 4> >(tee log); echo a | cat >&4; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -12186,6 +12675,7 @@ end [] [a]
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open6_4_tee_log__write6___close0_4_5
+### paused_time
 exec 8>&1; f() { exec 4> >(tee log); :; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -12194,6 +12684,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open7_4_sed_s_a_sed_s_b__write0_echo_a_4__close0_
+### paused_time
 exec 8>&1; f() { exec 4> >(sed s/^/a/ > >(sed s/^/b/)); echo a >&4; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -12203,6 +12694,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open7_4_sed_s_a_sed_s_b__write1_echo_a_4_echo_b_4
+### paused_time
 exec 8>&1; f() { exec 4> >(sed s/^/a/ > >(sed s/^/b/)); echo a >&4; echo b >&4; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -12213,6 +12705,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open7_4_sed_s_a_sed_s_b__write2_echo_s_4_echo_g_4
+### paused_time
 exec 8>&1; f() { exec 4> >(sed s/^/a/ > >(sed s/^/b/)); (echo s >&4); { echo g; } >&4; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -12223,6 +12716,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open7_4_sed_s_a_sed_s_b__write3_echo_j_4_wait__cl
+### paused_time
 exec 8>&1; f() { exec 4> >(sed s/^/a/ > >(sed s/^/b/)); echo j >&4 & wait $!; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -12232,6 +12726,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open7_4_sed_s_a_sed_s_b__write4_seq_100_4__close0
+### paused_time
 exec 8>&1; f() { exec 4> >(sed s/^/a/ > >(sed s/^/b/)); seq 100 >&4; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -12340,6 +12835,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open7_4_sed_s_a_sed_s_b__write5_echo_a_cat_4__clo
+### paused_time
 exec 8>&1; f() { exec 4> >(sed s/^/a/ > >(sed s/^/b/)); echo a | cat >&4; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -12349,6 +12845,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open7_4_sed_s_a_sed_s_b__write6___close0_4_5
+### paused_time
 exec 8>&1; f() { exec 4> >(sed s/^/a/ > >(sed s/^/b/)); :; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -12357,6 +12854,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open8_4_cat_5_4__write0_echo_a_4__close0_4_5
+### paused_time
 exec 8>&1; f() { exec 4> >(cat) 5>&4; echo a >&4; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -12366,6 +12864,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open8_4_cat_5_4__write1_echo_a_4_echo_b_4__close0
+### paused_time
 exec 8>&1; f() { exec 4> >(cat) 5>&4; echo a >&4; echo b >&4; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -12376,6 +12875,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open8_4_cat_5_4__write2_echo_s_4_echo_g_4__close0
+### paused_time
 exec 8>&1; f() { exec 4> >(cat) 5>&4; (echo s >&4); { echo g; } >&4; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -12386,6 +12886,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open8_4_cat_5_4__write3_echo_j_4_wait__close0_4_5
+### paused_time
 exec 8>&1; f() { exec 4> >(cat) 5>&4; echo j >&4 & wait $!; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -12395,6 +12896,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open8_4_cat_5_4__write4_seq_100_4__close0_4_5
+### paused_time
 exec 8>&1; f() { exec 4> >(cat) 5>&4; seq 100 >&4; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -12503,6 +13005,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open8_4_cat_5_4__write5_echo_a_cat_4__close0_4_5
+### paused_time
 exec 8>&1; f() { exec 4> >(cat) 5>&4; echo a | cat >&4; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
@@ -12512,6 +13015,7 @@ end [] []
 ### end
 
 ### exec_substitution_place7_exec_8_1_f_exec_open_write_f_exec_8_clos__open8_4_cat_5_4__write6___close0_4_5
+### paused_time
 exec 8>&1; f() { exec 4> >(cat) 5>&4; :; }; f; exec >&8 4>&- 5>&-; wait
 sleep 0.05
 echo "end [$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"

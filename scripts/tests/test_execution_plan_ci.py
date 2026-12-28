@@ -1,6 +1,8 @@
 """Guard against feature-on CI that merely compiles or omits security paths."""
 from pathlib import Path
 import importlib.util
+import re
+import subprocess
 import tomllib
 import unittest
 import yaml
@@ -39,7 +41,8 @@ class ExecutionPlanCI(unittest.TestCase):
         for line in commands.splitlines():
             if 'cargo test ' in line:
                 self.assertIn('experimental_execution_plan', line)
-        for suite in ['--workspace --lib --bins --tests', '--doc', 'security_failpoint_tests',
+        for suite in ['--workspace --lib --bins $(python3 scripts/ci-test-targets.py)',
+                      '--workspace --test integration --test cli_oneshot', '--doc', 'security_failpoint_tests',
                       'proptest_security', '--lib --test security_failpoint_tests']:
             self.assertIn(suite, commands)
         self.assertEqual(modes(jobs['fuzz-check']), {False, True})
@@ -47,6 +50,49 @@ class ExecutionPlanCI(unittest.TestCase):
                             for s in jobs['fuzz-check']['steps']))
         self.assertIn('test', jobs['check']['needs'])
         self.assertIn('fuzz-check', jobs['check']['needs'])
+
+    def test_every_test_step_runs_in_exactly_one_suite(self):
+        """A step with a misspelt or missing suite would never run, or run seven times."""
+        for name, axis in {'test': 'suite', 'examples': 'part'}.items():
+            job = yaml.safe_load((ROOT / '.github/workflows/ci.yml').read_text())['jobs'][name]
+            values = set(job['strategy']['matrix'][axis])
+            used = set()
+            for step in job['steps']:
+                if 'cargo ' not in str(step.get('run', '')):
+                    continue
+                with self.subTest(job=name, step=step['name']):
+                    match = re.match(rf"matrix\.{axis} == '([\w-]+)'", step.get('if', ''))
+                    self.assertIsNotNone(match)
+                    self.assertIn(match[1], values)
+                    used.add(match[1])
+            self.assertEqual(used, values)
+
+    def test_workspace_suite_runs_every_other_test_target(self):
+        listed = subprocess.run(['python3', 'scripts/ci-test-targets.py'], cwd=ROOT, check=True,
+                                capture_output=True, text=True).stdout.split()
+        files = {path.stem for path in ROOT.glob('crates/*/tests/*.rs')}
+        # `tool_registry_tests` needs features and has the scripted tool step.
+        self.assertEqual(files - set(listed), {'tool_registry_tests', 'cli_oneshot'})
+        self.assertNotIn('integration', listed)
+
+    def test_fuzz_shards_cover_every_target_once(self):
+        job = yaml.safe_load((ROOT / '.github/workflows/ci.yml').read_text())['jobs']['fuzz-check']
+        self.assertEqual({fuzz.shard_of(row) for row in fuzz.matrix()},
+                         set(job['strategy']['matrix']['shard']))
+
+    def test_pull_requests_do_not_save_build_caches(self):
+        """One round of caches is close to the 10 GB of the repository; caches of
+        pull requests, which only they can read, pushed out those of main."""
+        for workflow in ROOT.glob('.github/workflows/*.yml'):
+            data = yaml.safe_load(workflow.read_text())
+            if 'pull_request' not in (data.get(True) or {}):
+                continue
+            for name, job in data['jobs'].items():
+                for step in job.get('steps', []):
+                    if step.get('uses', '').startswith('Swatinem/rust-cache@'):
+                        with self.subTest(workflow=workflow.name, job=name):
+                            self.assertEqual(step.get('with', {}).get('save-if'),
+                                             "${{ github.ref == 'refs/heads/main' }}")
 
     def test_cargo_fuzz_features_use_one_comma_separated_option(self):
         workflow = (ROOT / '.github/workflows/ci.yml').read_text()

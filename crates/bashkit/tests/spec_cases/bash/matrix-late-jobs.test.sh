@@ -3,6 +3,7 @@
 # expected output recorded from GNU bash. Regenerate, do not edit.
 
 ### late_jobs_place0_job__job0_sleep_0_01_echo_j
+### paused_time
 { sleep 0.01; echo j; } &
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -12,6 +13,7 @@ end []
 ### end
 
 ### late_jobs_place0_job__job1_sleep_0_01_echo_j
+### paused_time
 (sleep 0.01; echo j) &
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -21,6 +23,7 @@ end []
 ### end
 
 ### late_jobs_place0_job__job2_sleep_0_01_echo_j_echo_e_2_2_1
+### paused_time
 { sleep 0.01; echo j; echo e >&2; } 2>&1 &
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -31,6 +34,7 @@ end []
 ### end
 
 ### late_jobs_place0_job__job3_sleep_0_01_echo_j
+### paused_time
 { { sleep 0.01; echo j; } & } &
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -40,6 +44,7 @@ end []
 ### end
 
 ### late_jobs_place0_job__job4_sleep_0_01_seq_2_sed_s_s
+### paused_time
 { sleep 0.01; seq 2; } | sed s/^/s/ &
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -50,6 +55,7 @@ end []
 ### end
 
 ### late_jobs_place0_job__job5_sleep_0_01_echo_j_h_wait_cat_h
+### paused_time
 { sleep 0.01; echo j; } > h & wait; cat h;
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -59,6 +65,7 @@ end []
 ### end
 
 ### late_jobs_place0_job__job6_sleep_0_01_seq_1500_tail_n_2
+### paused_time
 { sleep 0.01; seq 1500 | tail -n 2; } &
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -69,6 +76,7 @@ end []
 ### end
 
 ### late_jobs_place1_job_g__job0_sleep_0_01_echo_j
+### paused_time
 { { sleep 0.01; echo j; } & } > g
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -77,6 +85,7 @@ end [j]
 ### end
 
 ### late_jobs_place1_job_g__job1_sleep_0_01_echo_j
+### paused_time
 { (sleep 0.01; echo j) & } > g
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -85,6 +94,7 @@ end [j]
 ### end
 
 ### late_jobs_place1_job_g__job2_sleep_0_01_echo_j_echo_e_2_2_1
+### paused_time
 { { sleep 0.01; echo j; echo e >&2; } 2>&1 & } > g
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -94,6 +104,7 @@ e]
 ### end
 
 ### late_jobs_place1_job_g__job3_sleep_0_01_echo_j
+### paused_time
 { { { sleep 0.01; echo j; } & } & } > g
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -102,6 +113,7 @@ end [j]
 ### end
 
 ### late_jobs_place1_job_g__job4_sleep_0_01_seq_2_sed_s_s
+### paused_time
 { { sleep 0.01; seq 2; } | sed s/^/s/ & } > g
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -111,6 +123,7 @@ s2]
 ### end
 
 ### late_jobs_place1_job_g__job5_sleep_0_01_echo_j_h_wait_cat_h
+### paused_time
 { { sleep 0.01; echo j; } > h & wait; cat h; } > g
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -119,6 +132,7 @@ end [j]
 ### end
 
 ### late_jobs_place1_job_g__job6_sleep_0_01_seq_1500_tail_n_2
+### paused_time
 { { sleep 0.01; seq 1500 | tail -n 2; } & } > g
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -128,6 +142,7 @@ end [1499
 ### end
 
 ### late_jobs_place2_job__job0_sleep_0_01_echo_j
+### paused_time
 ( { sleep 0.01; echo j; } & )
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -137,6 +152,7 @@ end []
 ### end
 
 ### late_jobs_place2_job__job1_sleep_0_01_echo_j
+### paused_time
 ( (sleep 0.01; echo j) & )
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -146,6 +162,7 @@ end []
 ### end
 
 ### late_jobs_place2_job__job2_sleep_0_01_echo_j_echo_e_2_2_1
+### paused_time
 ( { sleep 0.01; echo j; echo e >&2; } 2>&1 & )
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -156,6 +173,7 @@ end []
 ### end
 
 ### late_jobs_place2_job__job3_sleep_0_01_echo_j
+### paused_time
 ( { { sleep 0.01; echo j; } & } & )
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -165,6 +183,7 @@ end []
 ### end
 
 ### late_jobs_place2_job__job4_sleep_0_01_seq_2_sed_s_s
+### paused_time
 ( { sleep 0.01; seq 2; } | sed s/^/s/ & )
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -175,6 +194,7 @@ end []
 ### end
 
 ### late_jobs_place2_job__job5_sleep_0_01_echo_j_h_wait_cat_h
+### paused_time
 ( { sleep 0.01; echo j; } > h & wait; cat h; )
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -184,6 +204,7 @@ end []
 ### end
 
 ### late_jobs_place2_job__job6_sleep_0_01_seq_1500_tail_n_2
+### paused_time
 ( { sleep 0.01; seq 1500 | tail -n 2; } & )
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -194,6 +215,7 @@ end []
 ### end
 
 ### late_jobs_place3_job_g__job0_sleep_0_01_echo_j
+### paused_time
 ( { sleep 0.01; echo j; } & ) > g
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -202,6 +224,7 @@ end [j]
 ### end
 
 ### late_jobs_place3_job_g__job1_sleep_0_01_echo_j
+### paused_time
 ( (sleep 0.01; echo j) & ) > g
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -210,6 +233,7 @@ end [j]
 ### end
 
 ### late_jobs_place3_job_g__job2_sleep_0_01_echo_j_echo_e_2_2_1
+### paused_time
 ( { sleep 0.01; echo j; echo e >&2; } 2>&1 & ) > g
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -219,6 +243,7 @@ e]
 ### end
 
 ### late_jobs_place3_job_g__job3_sleep_0_01_echo_j
+### paused_time
 ( { { sleep 0.01; echo j; } & } & ) > g
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -227,6 +252,7 @@ end [j]
 ### end
 
 ### late_jobs_place3_job_g__job4_sleep_0_01_seq_2_sed_s_s
+### paused_time
 ( { sleep 0.01; seq 2; } | sed s/^/s/ & ) > g
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -236,6 +262,7 @@ s2]
 ### end
 
 ### late_jobs_place3_job_g__job5_sleep_0_01_echo_j_h_wait_cat_h
+### paused_time
 ( { sleep 0.01; echo j; } > h & wait; cat h; ) > g
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -244,6 +271,7 @@ end [j]
 ### end
 
 ### late_jobs_place3_job_g__job6_sleep_0_01_seq_1500_tail_n_2
+### paused_time
 ( { sleep 0.01; seq 1500 | tail -n 2; } & ) > g
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -253,6 +281,7 @@ end [1499
 ### end
 
 ### late_jobs_place4_x_job_echo_x_x__job0_sleep_0_01_echo_j
+### paused_time
 x=$({ sleep 0.01; echo j; } & ); echo "x[$x]"
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -262,6 +291,7 @@ end []
 ### end
 
 ### late_jobs_place4_x_job_echo_x_x__job1_sleep_0_01_echo_j
+### paused_time
 x=$((sleep 0.01; echo j) & ); echo "x[$x]"
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -271,6 +301,7 @@ end []
 ### end
 
 ### late_jobs_place4_x_job_echo_x_x__job2_sleep_0_01_echo_j_echo_e_2_2_1
+### paused_time
 x=$({ sleep 0.01; echo j; echo e >&2; } 2>&1 & ); echo "x[$x]"
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -281,6 +312,7 @@ end []
 ### end
 
 ### late_jobs_place4_x_job_echo_x_x__job3_sleep_0_01_echo_j
+### paused_time
 x=$({ { sleep 0.01; echo j; } & } & ); echo "x[$x]"
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -290,6 +322,7 @@ end []
 ### end
 
 ### late_jobs_place4_x_job_echo_x_x__job4_sleep_0_01_seq_2_sed_s_s
+### paused_time
 x=$({ sleep 0.01; seq 2; } | sed s/^/s/ & ); echo "x[$x]"
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -300,6 +333,7 @@ end []
 ### end
 
 ### late_jobs_place4_x_job_echo_x_x__job5_sleep_0_01_echo_j_h_wait_cat_h
+### paused_time
 x=$({ sleep 0.01; echo j; } > h & wait; cat h; ); echo "x[$x]"
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -309,6 +343,7 @@ end []
 ### end
 
 ### late_jobs_place4_x_job_echo_x_x__job6_sleep_0_01_seq_1500_tail_n_2
+### paused_time
 x=$({ sleep 0.01; seq 1500 | tail -n 2; } & ); echo "x[$x]"
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -319,6 +354,7 @@ end []
 ### end
 
 ### late_jobs_place5_x_job_echo_first_echo_x_x__job0_sleep_0_01_echo_j
+### paused_time
 x=$({ sleep 0.01; echo j; } & echo first); echo "x[$x]"
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -329,6 +365,7 @@ end []
 ### end
 
 ### late_jobs_place5_x_job_echo_first_echo_x_x__job1_sleep_0_01_echo_j
+### paused_time
 x=$((sleep 0.01; echo j) & echo first); echo "x[$x]"
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -339,6 +376,7 @@ end []
 ### end
 
 ### late_jobs_place5_x_job_echo_first_echo_x_x__job2_sleep_0_01_echo_j_echo_e_2_2_1
+### paused_time
 x=$({ sleep 0.01; echo j; echo e >&2; } 2>&1 & echo first); echo "x[$x]"
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -350,6 +388,7 @@ end []
 ### end
 
 ### late_jobs_place5_x_job_echo_first_echo_x_x__job3_sleep_0_01_echo_j
+### paused_time
 x=$({ { sleep 0.01; echo j; } & } & echo first); echo "x[$x]"
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -360,6 +399,7 @@ end []
 ### end
 
 ### late_jobs_place5_x_job_echo_first_echo_x_x__job4_sleep_0_01_seq_2_sed_s_s
+### paused_time
 x=$({ sleep 0.01; seq 2; } | sed s/^/s/ & echo first); echo "x[$x]"
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -371,6 +411,7 @@ end []
 ### end
 
 ### late_jobs_place5_x_job_echo_first_echo_x_x__job5_sleep_0_01_echo_j_h_wait_cat_h
+### paused_time
 x=$({ sleep 0.01; echo j; } > h & wait; cat h; echo first); echo "x[$x]"
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -381,6 +422,7 @@ end []
 ### end
 
 ### late_jobs_place5_x_job_echo_first_echo_x_x__job6_sleep_0_01_seq_1500_tail_n_2
+### paused_time
 x=$({ sleep 0.01; seq 1500 | tail -n 2; } & echo first); echo "x[$x]"
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -392,6 +434,7 @@ end []
 ### end
 
 ### late_jobs_place6_job_echo_first_cat__job0_sleep_0_01_echo_j
+### paused_time
 { { sleep 0.01; echo j; } & echo first; } | cat
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -402,6 +445,7 @@ end []
 ### end
 
 ### late_jobs_place6_job_echo_first_cat__job1_sleep_0_01_echo_j
+### paused_time
 { (sleep 0.01; echo j) & echo first; } | cat
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -412,6 +456,7 @@ end []
 ### end
 
 ### late_jobs_place6_job_echo_first_cat__job2_sleep_0_01_echo_j_echo_e_2_2_1
+### paused_time
 { { sleep 0.01; echo j; echo e >&2; } 2>&1 & echo first; } | cat
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -423,6 +468,7 @@ end []
 ### end
 
 ### late_jobs_place6_job_echo_first_cat__job3_sleep_0_01_echo_j
+### paused_time
 { { { sleep 0.01; echo j; } & } & echo first; } | cat
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -433,6 +479,7 @@ end []
 ### end
 
 ### late_jobs_place6_job_echo_first_cat__job4_sleep_0_01_seq_2_sed_s_s
+### paused_time
 { { sleep 0.01; seq 2; } | sed s/^/s/ & echo first; } | cat
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -444,6 +491,7 @@ end []
 ### end
 
 ### late_jobs_place6_job_echo_first_cat__job5_sleep_0_01_echo_j_h_wait_cat_h
+### paused_time
 { { sleep 0.01; echo j; } > h & wait; cat h; echo first; } | cat
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -454,6 +502,7 @@ end []
 ### end
 
 ### late_jobs_place6_job_echo_first_cat__job6_sleep_0_01_seq_1500_tail_n_2
+### paused_time
 { { sleep 0.01; seq 1500 | tail -n 2; } & echo first; } | cat
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -465,6 +514,7 @@ end []
 ### end
 
 ### late_jobs_place7_echo_in_cat_job__job0_sleep_0_01_echo_j
+### paused_time
 echo in | { cat; { sleep 0.01; echo j; } & }
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -475,6 +525,7 @@ end []
 ### end
 
 ### late_jobs_place7_echo_in_cat_job__job1_sleep_0_01_echo_j
+### paused_time
 echo in | { cat; (sleep 0.01; echo j) & }
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -485,6 +536,7 @@ end []
 ### end
 
 ### late_jobs_place7_echo_in_cat_job__job2_sleep_0_01_echo_j_echo_e_2_2_1
+### paused_time
 echo in | { cat; { sleep 0.01; echo j; echo e >&2; } 2>&1 & }
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -496,6 +548,7 @@ end []
 ### end
 
 ### late_jobs_place7_echo_in_cat_job__job3_sleep_0_01_echo_j
+### paused_time
 echo in | { cat; { { sleep 0.01; echo j; } & } & }
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -506,6 +559,7 @@ end []
 ### end
 
 ### late_jobs_place7_echo_in_cat_job__job4_sleep_0_01_seq_2_sed_s_s
+### paused_time
 echo in | { cat; { sleep 0.01; seq 2; } | sed s/^/s/ & }
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -517,6 +571,7 @@ end []
 ### end
 
 ### late_jobs_place7_echo_in_cat_job__job5_sleep_0_01_echo_j_h_wait_cat_h
+### paused_time
 echo in | { cat; { sleep 0.01; echo j; } > h & wait; cat h; }
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -527,6 +582,7 @@ end []
 ### end
 
 ### late_jobs_place7_echo_in_cat_job__job6_sleep_0_01_seq_1500_tail_n_2
+### paused_time
 echo in | { cat; { sleep 0.01; seq 1500 | tail -n 2; } & }
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -538,6 +594,7 @@ end []
 ### end
 
 ### late_jobs_place8_f_job_f_g_echo_after__job0_sleep_0_01_echo_j
+### paused_time
 f() { { sleep 0.01; echo j; } & }; f > g; echo after
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -547,6 +604,7 @@ end [j]
 ### end
 
 ### late_jobs_place8_f_job_f_g_echo_after__job1_sleep_0_01_echo_j
+### paused_time
 f() { (sleep 0.01; echo j) & }; f > g; echo after
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -556,6 +614,7 @@ end [j]
 ### end
 
 ### late_jobs_place8_f_job_f_g_echo_after__job2_sleep_0_01_echo_j_echo_e_2_2_1
+### paused_time
 f() { { sleep 0.01; echo j; echo e >&2; } 2>&1 & }; f > g; echo after
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -566,6 +625,7 @@ e]
 ### end
 
 ### late_jobs_place8_f_job_f_g_echo_after__job3_sleep_0_01_echo_j
+### paused_time
 f() { { { sleep 0.01; echo j; } & } & }; f > g; echo after
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -575,6 +635,7 @@ end [j]
 ### end
 
 ### late_jobs_place8_f_job_f_g_echo_after__job4_sleep_0_01_seq_2_sed_s_s
+### paused_time
 f() { { sleep 0.01; seq 2; } | sed s/^/s/ & }; f > g; echo after
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -585,6 +646,7 @@ s2]
 ### end
 
 ### late_jobs_place8_f_job_f_g_echo_after__job5_sleep_0_01_echo_j_h_wait_cat_h
+### paused_time
 f() { { sleep 0.01; echo j; } > h & wait; cat h; }; f > g; echo after
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -594,6 +656,7 @@ end [j]
 ### end
 
 ### late_jobs_place8_f_job_f_g_echo_after__job6_sleep_0_01_seq_1500_tail_n_2
+### paused_time
 f() { { sleep 0.01; seq 1500 | tail -n 2; } & }; f > g; echo after
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -604,6 +667,7 @@ end [1499
 ### end
 
 ### late_jobs_place9_f_job_x_f_echo_x_x__job0_sleep_0_01_echo_j
+### paused_time
 f() { { sleep 0.01; echo j; } & }; x=$(f); echo "x[$x]"
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -613,6 +677,7 @@ end []
 ### end
 
 ### late_jobs_place9_f_job_x_f_echo_x_x__job1_sleep_0_01_echo_j
+### paused_time
 f() { (sleep 0.01; echo j) & }; x=$(f); echo "x[$x]"
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -622,6 +687,7 @@ end []
 ### end
 
 ### late_jobs_place9_f_job_x_f_echo_x_x__job2_sleep_0_01_echo_j_echo_e_2_2_1
+### paused_time
 f() { { sleep 0.01; echo j; echo e >&2; } 2>&1 & }; x=$(f); echo "x[$x]"
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -632,6 +698,7 @@ end []
 ### end
 
 ### late_jobs_place9_f_job_x_f_echo_x_x__job3_sleep_0_01_echo_j
+### paused_time
 f() { { { sleep 0.01; echo j; } & } & }; x=$(f); echo "x[$x]"
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -641,6 +708,7 @@ end []
 ### end
 
 ### late_jobs_place9_f_job_x_f_echo_x_x__job4_sleep_0_01_seq_2_sed_s_s
+### paused_time
 f() { { sleep 0.01; seq 2; } | sed s/^/s/ & }; x=$(f); echo "x[$x]"
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -651,6 +719,7 @@ end []
 ### end
 
 ### late_jobs_place9_f_job_x_f_echo_x_x__job5_sleep_0_01_echo_j_h_wait_cat_h
+### paused_time
 f() { { sleep 0.01; echo j; } > h & wait; cat h; }; x=$(f); echo "x[$x]"
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -660,6 +729,7 @@ end []
 ### end
 
 ### late_jobs_place9_f_job_x_f_echo_x_x__job6_sleep_0_01_seq_1500_tail_n_2
+### paused_time
 f() { { sleep 0.01; seq 1500 | tail -n 2; } & }; x=$(f); echo "x[$x]"
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -670,6 +740,7 @@ end []
 ### end
 
 ### late_jobs_place10_exec_3_1_g_job_exec_3_3__job0_sleep_0_01_echo_j
+### paused_time
 exec 3>&1 > g; { sleep 0.01; echo j; } & exec >&3 3>&-
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -678,6 +749,7 @@ end [j]
 ### end
 
 ### late_jobs_place10_exec_3_1_g_job_exec_3_3__job1_sleep_0_01_echo_j
+### paused_time
 exec 3>&1 > g; (sleep 0.01; echo j) & exec >&3 3>&-
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -686,6 +758,7 @@ end [j]
 ### end
 
 ### late_jobs_place10_exec_3_1_g_job_exec_3_3__job2_sleep_0_01_echo_j_echo_e_2_2_1
+### paused_time
 exec 3>&1 > g; { sleep 0.01; echo j; echo e >&2; } 2>&1 & exec >&3 3>&-
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -695,6 +768,7 @@ e]
 ### end
 
 ### late_jobs_place10_exec_3_1_g_job_exec_3_3__job3_sleep_0_01_echo_j
+### paused_time
 exec 3>&1 > g; { { sleep 0.01; echo j; } & } & exec >&3 3>&-
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -703,6 +777,7 @@ end [j]
 ### end
 
 ### late_jobs_place10_exec_3_1_g_job_exec_3_3__job4_sleep_0_01_seq_2_sed_s_s
+### paused_time
 exec 3>&1 > g; { sleep 0.01; seq 2; } | sed s/^/s/ & exec >&3 3>&-
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -712,6 +787,7 @@ s2]
 ### end
 
 ### late_jobs_place10_exec_3_1_g_job_exec_3_3__job5_sleep_0_01_echo_j_h_wait_cat_h
+### paused_time
 exec 3>&1 > g; { sleep 0.01; echo j; } > h & wait; cat h; exec >&3 3>&-
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -720,6 +796,7 @@ end [j]
 ### end
 
 ### late_jobs_place10_exec_3_1_g_job_exec_3_3__job6_sleep_0_01_seq_1500_tail_n_2
+### paused_time
 exec 3>&1 > g; { sleep 0.01; seq 1500 | tail -n 2; } & exec >&3 3>&-
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -729,6 +806,7 @@ end [1499
 ### end
 
 ### late_jobs_place11_exec_3_1_job_g_job_exec_3__job0_sleep_0_01_echo_j
+### paused_time
 exec 3>&1; { { sleep 0.01; echo j; } & } > g; { sleep 0.01; echo j; } & exec 3>&-
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -738,6 +816,7 @@ end [j]
 ### end
 
 ### late_jobs_place11_exec_3_1_job_g_job_exec_3__job1_sleep_0_01_echo_j
+### paused_time
 exec 3>&1; { (sleep 0.01; echo j) & } > g; (sleep 0.01; echo j) & exec 3>&-
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -747,6 +826,7 @@ end [j]
 ### end
 
 ### late_jobs_place11_exec_3_1_job_g_job_exec_3__job2_sleep_0_01_echo_j_echo_e_2_2_1
+### paused_time
 exec 3>&1; { { sleep 0.01; echo j; echo e >&2; } 2>&1 & } > g; { sleep 0.01; echo j; echo e >&2; } 2>&1 & exec 3>&-
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -758,6 +838,7 @@ e]
 ### end
 
 ### late_jobs_place11_exec_3_1_job_g_job_exec_3__job3_sleep_0_01_echo_j
+### paused_time
 exec 3>&1; { { { sleep 0.01; echo j; } & } & } > g; { { sleep 0.01; echo j; } & } & exec 3>&-
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -767,6 +848,7 @@ end [j]
 ### end
 
 ### late_jobs_place11_exec_3_1_job_g_job_exec_3__job4_sleep_0_01_seq_2_sed_s_s
+### paused_time
 exec 3>&1; { { sleep 0.01; seq 2; } | sed s/^/s/ & } > g; { sleep 0.01; seq 2; } | sed s/^/s/ & exec 3>&-
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -778,6 +860,7 @@ s2]
 ### end
 
 ### late_jobs_place11_exec_3_1_job_g_job_exec_3__job5_sleep_0_01_echo_j_h_wait_cat_h
+### paused_time
 exec 3>&1; { { sleep 0.01; echo j; } > h & wait; cat h; } > g; { sleep 0.01; echo j; } > h & wait; cat h; exec 3>&-
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -787,6 +870,7 @@ end [j]
 ### end
 
 ### late_jobs_place11_exec_3_1_job_g_job_exec_3__job6_sleep_0_01_seq_1500_tail_n_2
+### paused_time
 exec 3>&1; { { sleep 0.01; seq 1500 | tail -n 2; } & } > g; { sleep 0.01; seq 1500 | tail -n 2; } & exec 3>&-
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -798,6 +882,7 @@ end [1499
 ### end
 
 ### late_jobs_place12_bash_c_job_wait__job0_sleep_0_01_echo_j
+### paused_time
 bash -c '{ sleep 0.01; echo j; } & wait'
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -807,6 +892,7 @@ end []
 ### end
 
 ### late_jobs_place12_bash_c_job_wait__job1_sleep_0_01_echo_j
+### paused_time
 bash -c '(sleep 0.01; echo j) & wait'
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -816,6 +902,7 @@ end []
 ### end
 
 ### late_jobs_place12_bash_c_job_wait__job2_sleep_0_01_echo_j_echo_e_2_2_1
+### paused_time
 bash -c '{ sleep 0.01; echo j; echo e >&2; } 2>&1 & wait'
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -826,6 +913,7 @@ end []
 ### end
 
 ### late_jobs_place12_bash_c_job_wait__job3_sleep_0_01_echo_j
+### paused_time
 bash -c '{ { sleep 0.01; echo j; } & } & wait'
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -835,6 +923,7 @@ end []
 ### end
 
 ### late_jobs_place12_bash_c_job_wait__job4_sleep_0_01_seq_2_sed_s_s
+### paused_time
 bash -c '{ sleep 0.01; seq 2; } | sed s/^/s/ & wait'
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -845,6 +934,7 @@ end []
 ### end
 
 ### late_jobs_place12_bash_c_job_wait__job5_sleep_0_01_echo_j_h_wait_cat_h
+### paused_time
 bash -c '{ sleep 0.01; echo j; } > h & wait; cat h; wait'
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -854,6 +944,7 @@ end []
 ### end
 
 ### late_jobs_place12_bash_c_job_wait__job6_sleep_0_01_seq_1500_tail_n_2
+### paused_time
 bash -c '{ sleep 0.01; seq 1500 | tail -n 2; } & wait'
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -864,6 +955,7 @@ end []
 ### end
 
 ### late_jobs_place13_eval_job_g__job0_sleep_0_01_echo_j
+### paused_time
 eval '{ sleep 0.01; echo j; } &' > g
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -872,6 +964,7 @@ end [j]
 ### end
 
 ### late_jobs_place13_eval_job_g__job1_sleep_0_01_echo_j
+### paused_time
 eval '(sleep 0.01; echo j) &' > g
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -880,6 +973,7 @@ end [j]
 ### end
 
 ### late_jobs_place13_eval_job_g__job2_sleep_0_01_echo_j_echo_e_2_2_1
+### paused_time
 eval '{ sleep 0.01; echo j; echo e >&2; } 2>&1 &' > g
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -889,6 +983,7 @@ e]
 ### end
 
 ### late_jobs_place13_eval_job_g__job3_sleep_0_01_echo_j
+### paused_time
 eval '{ { sleep 0.01; echo j; } & } &' > g
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -897,6 +992,7 @@ end [j]
 ### end
 
 ### late_jobs_place13_eval_job_g__job4_sleep_0_01_seq_2_sed_s_s
+### paused_time
 eval '{ sleep 0.01; seq 2; } | sed s/^/s/ &' > g
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -906,6 +1002,7 @@ s2]
 ### end
 
 ### late_jobs_place13_eval_job_g__job5_sleep_0_01_echo_j_h_wait_cat_h
+### paused_time
 eval '{ sleep 0.01; echo j; } > h & wait; cat h;' > g
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -914,6 +1011,7 @@ end [j]
 ### end
 
 ### late_jobs_place13_eval_job_g__job6_sleep_0_01_seq_1500_tail_n_2
+### paused_time
 eval '{ sleep 0.01; seq 1500 | tail -n 2; } &' > g
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -923,6 +1021,7 @@ end [1499
 ### end
 
 ### late_jobs_place14_for_i_in_1_do_job_done_g__job0_sleep_0_01_echo_j
+### paused_time
 for i in 1; do { sleep 0.01; echo j; } & done > g
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -931,6 +1030,7 @@ end [j]
 ### end
 
 ### late_jobs_place14_for_i_in_1_do_job_done_g__job1_sleep_0_01_echo_j
+### paused_time
 for i in 1; do (sleep 0.01; echo j) & done > g
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -939,6 +1039,7 @@ end [j]
 ### end
 
 ### late_jobs_place14_for_i_in_1_do_job_done_g__job2_sleep_0_01_echo_j_echo_e_2_2_1
+### paused_time
 for i in 1; do { sleep 0.01; echo j; echo e >&2; } 2>&1 & done > g
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -948,6 +1049,7 @@ e]
 ### end
 
 ### late_jobs_place14_for_i_in_1_do_job_done_g__job3_sleep_0_01_echo_j
+### paused_time
 for i in 1; do { { sleep 0.01; echo j; } & } & done > g
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -956,6 +1058,7 @@ end [j]
 ### end
 
 ### late_jobs_place14_for_i_in_1_do_job_done_g__job4_sleep_0_01_seq_2_sed_s_s
+### paused_time
 for i in 1; do { sleep 0.01; seq 2; } | sed s/^/s/ & done > g
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -965,6 +1068,7 @@ s2]
 ### end
 
 ### late_jobs_place14_for_i_in_1_do_job_done_g__job5_sleep_0_01_echo_j_h_wait_cat_h
+### paused_time
 for i in 1; do { sleep 0.01; echo j; } > h & wait; cat h; done > g
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -973,6 +1077,7 @@ end [j]
 ### end
 
 ### late_jobs_place14_for_i_in_1_do_job_done_g__job6_sleep_0_01_seq_1500_tail_n_2
+### paused_time
 for i in 1; do { sleep 0.01; seq 1500 | tail -n 2; } & done > g
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -982,6 +1087,7 @@ end [1499
 ### end
 
 ### late_jobs_place15_job_g_cat_echo_after__job0_sleep_0_01_echo_j
+### paused_time
 { { { sleep 0.01; echo j; } & } > g; } | cat; echo after
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -991,6 +1097,7 @@ end [j]
 ### end
 
 ### late_jobs_place15_job_g_cat_echo_after__job1_sleep_0_01_echo_j
+### paused_time
 { { (sleep 0.01; echo j) & } > g; } | cat; echo after
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -1000,6 +1107,7 @@ end [j]
 ### end
 
 ### late_jobs_place15_job_g_cat_echo_after__job2_sleep_0_01_echo_j_echo_e_2_2_1
+### paused_time
 { { { sleep 0.01; echo j; echo e >&2; } 2>&1 & } > g; } | cat; echo after
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -1010,6 +1118,7 @@ e]
 ### end
 
 ### late_jobs_place15_job_g_cat_echo_after__job3_sleep_0_01_echo_j
+### paused_time
 { { { { sleep 0.01; echo j; } & } & } > g; } | cat; echo after
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -1019,6 +1128,7 @@ end [j]
 ### end
 
 ### late_jobs_place15_job_g_cat_echo_after__job4_sleep_0_01_seq_2_sed_s_s
+### paused_time
 { { { sleep 0.01; seq 2; } | sed s/^/s/ & } > g; } | cat; echo after
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -1029,6 +1139,7 @@ s2]
 ### end
 
 ### late_jobs_place15_job_g_cat_echo_after__job5_sleep_0_01_echo_j_h_wait_cat_h
+### paused_time
 { { { sleep 0.01; echo j; } > h & wait; cat h; } > g; } | cat; echo after
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -1038,6 +1149,7 @@ end [j]
 ### end
 
 ### late_jobs_place15_job_g_cat_echo_after__job6_sleep_0_01_seq_1500_tail_n_2
+### paused_time
 { { { sleep 0.01; seq 1500 | tail -n 2; } & } > g; } | cat; echo after
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -1048,6 +1160,7 @@ end [1499
 ### end
 
 ### late_jobs_place16_cat_job__job0_sleep_0_01_echo_j
+### paused_time
 cat <({ sleep 0.01; echo j; } & )
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -1057,6 +1170,7 @@ end []
 ### end
 
 ### late_jobs_place16_cat_job__job1_sleep_0_01_echo_j
+### paused_time
 cat <((sleep 0.01; echo j) & )
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -1066,6 +1180,7 @@ end []
 ### end
 
 ### late_jobs_place16_cat_job__job2_sleep_0_01_echo_j_echo_e_2_2_1
+### paused_time
 cat <({ sleep 0.01; echo j; echo e >&2; } 2>&1 & )
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -1076,6 +1191,7 @@ end []
 ### end
 
 ### late_jobs_place16_cat_job__job3_sleep_0_01_echo_j
+### paused_time
 cat <({ { sleep 0.01; echo j; } & } & )
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -1085,6 +1201,7 @@ end []
 ### end
 
 ### late_jobs_place16_cat_job__job4_sleep_0_01_seq_2_sed_s_s
+### paused_time
 cat <({ sleep 0.01; seq 2; } | sed s/^/s/ & )
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -1095,6 +1212,7 @@ end []
 ### end
 
 ### late_jobs_place16_cat_job__job5_sleep_0_01_echo_j_h_wait_cat_h
+### paused_time
 cat <({ sleep 0.01; echo j; } > h & wait; cat h; )
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
@@ -1104,6 +1222,7 @@ end []
 ### end
 
 ### late_jobs_place16_cat_job__job6_sleep_0_01_seq_1500_tail_n_2
+### paused_time
 cat <({ sleep 0.01; seq 1500 | tail -n 2; } & )
 wait; sleep 0.05
 echo "end [$(cat g 2>/dev/null)]"
