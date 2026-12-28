@@ -292,8 +292,8 @@ The more aggressive `opt-level = "z"` was rejected because representative
 arithmetic slowed about 50%, despite a larger download saving.
 
 The opt-in execution-plan build keeps the same optimization passes and has a
-compiler budget profile selected from its build metadata: 3.300 MB gzip and
-2.350 MB Brotli after combining mixed plans with compound-output metering and
+compiler budget profile selected from its build metadata: first 3.300 MB gzip and
+2.350 MB Brotli, after combining mixed plans with compound-output metering and
 shell stdin ownership (#3146 added 3.2 KB Brotli to the compiler bundle; the
 default package stayed under its cap). The #3157-#3159 fixes (subshell EXIT
 traps, per-operand error reporting in about 40 builtins, endless devices)
@@ -318,7 +318,11 @@ each fitted alone, and together measured 8,051,179 raw / 3,185,927 gzip /
 8.25 MB raw / 3.260 MB gzip / 2.320 MB Brotli caps, about 2.4% room, so
 ordinary fixes no longer turn main red. The array, stdin and pattern work for #3199-#3203 measured
 8,007,892 raw / 3,169,790 gzip / 2,250,078 Brotli, 4.8 KB over the previous
-3.165 MB gzip cap. Both profiles keep all runtime resource limits.
+3.165 MB gzip cap. The fixes for #3213, #3242, #3243, #3246, #3251, #3253 and
+#3257 used up that room: the last five measured 8,259,505 raw / 3,279,250 gzip /
+2,330,075 Brotli (compiler profile 8,322,556 / 3,306,336 / 2,348,490), 31 KB of
+gzip more than before them. Caps are now 8.40 MB / 3.340 MB / 2.370 MB, and
+8.45 MB / 3.370 MB / 2.390 MB for the compiler profile, about 1.7% room. Both profiles keep all runtime resource limits.
 A second Binaryen flatten/rereloop/convergence pass was rejected: it saved about
 10 KB but jq timings regressed in fixed-CPU probes. Execution speed takes
 precedence over that small transfer saving. Tests enforce explicit feature
@@ -326,7 +330,7 @@ selection and every limit in both profiles.
 
 CI and publication run the same bounded GNU Bash regression sample and raw /
 gzip / Brotli size budgets under `crates/bashkit-wasm/bench/`, in addition to
-all package integration tests. The default package gzip ceiling is 3,260,000
+all package integration tests. The default package gzip ceiling is 3,340,000
 bytes, including compound-output memory accounting; the optional compiler
 profile uses the separately enforced allowances above.
 VFS read admission callbacks compile into builds with embedded Python or

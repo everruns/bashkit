@@ -16,8 +16,8 @@ use crate::interpreter::ExecResult;
 const UMASK_VAR: &str = "_UMASK";
 const DEFAULT_UMASK: u32 = 0o022;
 
-fn current_umask(ctx: &Context<'_>) -> u32 {
-    ctx.variables
+pub(super) fn current_umask(variables: &std::collections::HashMap<String, String>) -> u32 {
+    variables
         .get(UMASK_VAR)
         .and_then(|v| u32::from_str_radix(v, 8).ok())
         .unwrap_or(DEFAULT_UMASK)
@@ -105,7 +105,7 @@ impl Builtin for Umask {
                 _ => {}
             }
         }
-        let mask = current_umask(&ctx);
+        let mask = current_umask(ctx.variables);
         let Some(v) = value else {
             let shown = if symbolic {
                 symbolic_umask(mask)

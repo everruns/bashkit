@@ -16,12 +16,15 @@
 //! - THREAT[TM-DOS-026]: recursion depth (`MAX_ARITHMETIC_DEPTH`) and fuel
 //!   (`MAX_ARITHMETIC_EXPANSION_FUEL`) are shared by textual dollar expansion,
 //!   subscript evaluation, and recursive variable evaluation. Check before
-//!   expansion; read-only subscript evaluators borrow the same budget.
+//!   expansion. The budget lives in the interpreter: a value read during an
+//!   evaluation can start another one (a nameref to `a[z]`, where `z` is that
+//!   nameref), and that one must continue with what is left.
 //! - Expanded expression/key buffers enforce the byte cap and reserve shared
 //!   live-memory capacity before growth. Each append charges work and checks
 //!   cancellation/deadline, including borrowed scalar substitutions.
 
 use super::*;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 #[cfg(feature = "experimental_execution_plan")]
 pub(super) mod program;
@@ -221,40 +224,58 @@ struct LValue {
 
 type ArithResult<T> = std::result::Result<T, String>;
 
-/// One budget for both textual expansion and recursive expression evaluation.
-struct ArithmeticBudget {
-    depth: usize,
-    fuel: usize,
+/// One budget for textual expansion, recursive expression evaluation, and
+/// every evaluation that starts while another one runs. Atomic only because
+/// the interpreter is `Sync`; evaluation is synchronous.
+#[derive(Default)]
+pub(super) struct ArithmeticBudget {
+    depth: AtomicUsize,
+    fuel: AtomicUsize,
 }
 
 impl ArithmeticBudget {
-    fn new() -> Self {
-        Self {
-            depth: 0,
-            fuel: Interpreter::MAX_ARITHMETIC_EXPANSION_FUEL,
+    /// New fuel, unless an evaluation is running.
+    fn refill(&self) {
+        if self.depth.load(Relaxed) == 0 {
+            self.fuel
+                .store(Interpreter::MAX_ARITHMETIC_EXPANSION_FUEL, Relaxed);
         }
     }
 
-    fn charge(&mut self, src: &str) -> ArithResult<()> {
+    /// Every `enter` that succeeds needs a `leave`.
+    pub(super) fn enter(&self) -> ArithResult<()> {
+        self.refill();
+        if self.depth.load(Relaxed) + 1 >= Interpreter::MAX_ARITHMETIC_DEPTH {
+            return Err("expression recursion level exceeded".to_string());
+        }
+        self.depth.fetch_add(1, Relaxed);
+        Ok(())
+    }
+
+    pub(super) fn leave(&self) {
+        self.depth.fetch_sub(1, Relaxed);
+    }
+
+    fn charge(&self, src: &str) -> ArithResult<()> {
         if src.len() > Interpreter::MAX_ARITHMETIC_EXPANSION_BYTES {
             return Err("expression too long".to_string());
         }
-        let cost = src.len().max(1);
-        self.fuel = self
+        let left = self
             .fuel
-            .checked_sub(cost)
+            .load(Relaxed)
+            .checked_sub(src.len().max(1))
             .ok_or_else(|| "expression recursion level exceeded".to_string())?;
+        self.fuel.store(left, Relaxed);
         Ok(())
     }
 }
 
-/// Writes are evaluator-local; read-only subscript evaluations share only the budget.
-struct ArithEval<'a, 'b> {
+/// Writes are evaluator-local; evaluations share only the budget.
+struct ArithEval<'a> {
     interp: &'a Interpreter,
     overlay: HashMap<(String, Option<String>), String>,
     writes: Vec<ArithWrite>,
     noeval: u32,
-    budget: &'b mut ArithmeticBudget,
 }
 
 struct ArithParser<'s> {
@@ -294,27 +315,23 @@ impl ArithParser<'_> {
     }
 }
 
-impl<'a, 'b> ArithEval<'a, 'b> {
-    fn new(interp: &'a Interpreter, budget: &'b mut ArithmeticBudget) -> Self {
+impl<'a> ArithEval<'a> {
+    fn new(interp: &'a Interpreter) -> Self {
+        interp.arith_budget.refill();
         Self {
             interp,
             overlay: HashMap::new(),
             writes: Vec::new(),
             noeval: 0,
-            budget,
         }
     }
 
     fn enter(&mut self) -> ArithResult<()> {
-        if self.budget.depth + 1 >= Interpreter::MAX_ARITHMETIC_DEPTH {
-            return Err("expression recursion level exceeded".to_string());
-        }
-        self.budget.depth += 1;
-        Ok(())
+        self.interp.arith_budget.enter()
     }
 
     fn leave(&mut self) {
-        self.budget.depth -= 1;
+        self.interp.arith_budget.leave();
     }
 
     /// Evaluate a full expression (already `$`-expanded). Empty -> 0.
@@ -326,7 +343,7 @@ impl<'a, 'b> ArithEval<'a, 'b> {
     }
 
     fn eval_str_inner(&mut self, src: &str) -> ArithResult<i64> {
-        self.budget.charge(src)?;
+        self.interp.arith_budget.charge(src)?;
         if src.trim().is_empty() {
             return Ok(0);
         }
@@ -349,7 +366,7 @@ impl<'a, 'b> ArithEval<'a, 'b> {
         }
         self.enter()?;
         let result = (|| {
-            self.budget.charge(src)?;
+            self.interp.arith_budget.charge(src)?;
             let expanded = self.expand_arith_dollars(src)?;
             self.eval_str(&expanded)
         })();
@@ -895,16 +912,14 @@ impl Interpreter {
     /// Evaluate `expr`, returning the value or an error message, plus the
     /// assignments made (in order, including those before an error).
     pub(super) fn arith_eval(&self, expr: &str) -> (ArithResult<i64>, Vec<ArithWrite>) {
-        let mut budget = ArithmeticBudget::new();
-        let mut ev = ArithEval::new(self, &mut budget);
+        let mut ev = ArithEval::new(self);
         let r = ev.eval_with_dollars(expr);
         (r, ev.writes)
     }
 
     /// Conditional operands have already undergone shell expansion.
     pub(super) fn arith_eval_unexpanded(&self, expr: &str) -> (ArithResult<i64>, Vec<ArithWrite>) {
-        let mut budget = ArithmeticBudget::new();
-        let mut ev = ArithEval::new(self, &mut budget);
+        let mut ev = ArithEval::new(self);
         let result = ev.eval_str(expr);
         (result, ev.writes)
     }
@@ -1010,8 +1025,7 @@ impl Interpreter {
 
     /// Read-only parameter/redirect lookup uses the same guarded expansion path.
     pub(super) fn expand_name_or_array_element(&self, name: &str) -> String {
-        let mut budget = ArithmeticBudget::new();
-        let mut ev = ArithEval::new(self, &mut budget);
+        let mut ev = ArithEval::new(self);
         match ev.expand_name_or_array_element(name) {
             Ok(value) => value.into_inner(),
             Err(msg) => {
@@ -1022,7 +1036,7 @@ impl Interpreter {
     }
 }
 
-impl ArithEval<'_, '_> {
+impl ArithEval<'_> {
     fn new_text(&self) -> ArithResult<BudgetedString> {
         BudgetedString::new(Some(&self.interp.execution_budget)).map_err(|e| e.to_string())
     }
@@ -1111,7 +1125,7 @@ impl ArithEval<'_, '_> {
     }
 
     fn expand_variable_or_literal(&mut self, sub: &str) -> ArithResult<BudgetedString> {
-        self.budget.charge(sub)?;
+        self.interp.arith_budget.charge(sub)?;
         self.interp
             .execution_budget
             .consume_work(sub.len().max(1) as u64)
@@ -1199,8 +1213,7 @@ impl ArithEval<'_, '_> {
                 if inner.matches("$((").count() > 32 {
                     return Err("expression recursion level exceeded".to_string());
                 } else {
-                    let value =
-                        ArithEval::new(self.interp, self.budget).eval_with_dollars(&inner)?;
+                    let value = ArithEval::new(self.interp).eval_with_dollars(&inner)?;
                     Self::append_text(self.interp, &mut result, &value.to_string())?;
                 }
             } else if chars.peek() == Some(&'{') {
@@ -1374,7 +1387,7 @@ impl ArithEval<'_, '_> {
     fn resolve_indexed_array_subscript(&mut self, name: &str, sub: &str) -> ArithResult<usize> {
         // Preserve read-only dollar-subscript behavior: discard child writes,
         // but never refresh depth or fuel on a recursive entry.
-        let raw = ArithEval::new(self.interp, self.budget).eval_with_dollars(sub)?;
+        let raw = ArithEval::new(self.interp).eval_with_dollars(sub)?;
         Ok(self.interp.normalize_indexed_array_subscript(name, raw))
     }
 }
@@ -1420,8 +1433,7 @@ mod tests {
     fn arithmetic_text_cap_and_cancellation_precede_growth() {
         let mut interp = Interpreter::new(Arc::new(crate::InMemoryFs::new()));
         interp.begin_execution_budget();
-        let mut budget = ArithmeticBudget::new();
-        let ev = ArithEval::new(&interp, &mut budget);
+        let ev = ArithEval::new(&interp);
         let mut out = ev.new_text().unwrap();
         let prefix = "é".repeat(32_768);
         ArithEval::append_text(&interp, &mut out, &prefix).unwrap();

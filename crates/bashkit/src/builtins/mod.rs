@@ -35,6 +35,7 @@ mod byte_text;
 mod caller;
 mod cat;
 mod checksum;
+mod chmod;
 mod clap_cache;
 mod clap_env;
 mod clear;
@@ -76,6 +77,7 @@ mod help;
 mod hextools;
 mod http;
 mod iconv;
+mod input_pieces;
 mod inspect;
 mod install;
 mod introspect;
@@ -132,6 +134,7 @@ mod trap;
 mod tree;
 mod truncate;
 mod tsort;
+pub(crate) mod usage;
 mod vars;
 mod verify;
 #[cfg(any(feature = "python", feature = "typescript"))]
@@ -148,7 +151,7 @@ mod zip_cmd;
 
 mod helpers;
 pub(crate) use crate::execution_capability::ExecutionExtensions;
-pub(crate) use helpers::{BuiltinHelper, invalid_option};
+pub(crate) use helpers::{BuiltinHelper, invalid_option, invalid_option_text};
 
 pub(crate) mod limits;
 pub(crate) use limits::MAX_FORMAT_WIDTH;
@@ -184,6 +187,7 @@ pub use bc::Bc;
 pub use caller::Caller;
 pub use cat::Cat;
 pub use checksum::{B2sum, Cksum, Md5sum, Sha1sum, Sha224sum, Sha256sum, Sha384sum, Sha512sum};
+pub use chmod::Chmod;
 pub use clear::Clear;
 pub use cmp::Cmp;
 pub use column::Column;
@@ -209,7 +213,7 @@ pub use factor::Factor;
 pub use fc::Fc;
 #[cfg(all(feature = "fetchkit", not(target_family = "wasm")))]
 pub use fetchkit::Fetchkit;
-pub use fileops::{Chmod, Chown, Cp, Ln, Mkdir, Mktemp, Mv, Rm, Touch};
+pub use fileops::{Chown, Cp, Ln, Mkdir, Mktemp, Mv, Rm, Touch};
 pub use find::Find;
 pub use flow::{Break, Colon, Continue, Exit, False, Return, True};
 pub use fmt::Fmt;
@@ -1225,6 +1229,25 @@ impl std::ops::Deref for CollectedInput {
     }
 }
 
+/// The input of a command that has it to itself. Whatever is in here when the
+/// command ends stays for the next reader.
+#[derive(Clone)]
+pub(crate) struct OwnedStdin(std::sync::Arc<std::sync::Mutex<Option<crate::StreamData>>>);
+
+impl OwnedStdin {
+    pub(crate) fn new(input: crate::StreamData) -> Self {
+        Self(std::sync::Arc::new(std::sync::Mutex::new(Some(input))))
+    }
+
+    pub(crate) fn take(&self) -> Option<crate::StreamData> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).take()
+    }
+
+    fn put(&self, rest: crate::StreamData) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(rest);
+    }
+}
+
 /// Bytes a streaming filter handles per step (one pipe's capacity).
 pub(crate) const STREAM_CHUNK_BYTES: usize = 4 * 1024;
 
@@ -1239,6 +1262,7 @@ pub(crate) struct InputChunks<'c> {
     pos: usize,
     buffered: Option<std::borrow::Cow<'c, [u8]>>,
     buffered_pos: usize,
+    owned: input_pieces::InputPieces,
     budget: Option<crate::ExecutionBudget>,
     input: Option<StdinStream>,
     eof: bool,
@@ -1253,6 +1277,7 @@ impl<'c> InputChunks<'c> {
             pos: 0,
             buffered: ctx.stdin.map(|s| std::borrow::Cow::Borrowed(s.as_bytes())),
             buffered_pos: 0,
+            owned: ctx.take_owned_stdin().unwrap_or_default().into(),
             budget,
             input: ctx.stdin_stream(),
             eof: false,
@@ -1261,10 +1286,17 @@ impl<'c> InputChunks<'c> {
 
     /// Input that is already all in memory (a file's contents).
     pub(crate) fn bytes(ctx: &Context<'c>, bytes: Vec<u8>) -> Result<Self> {
-        let mut input = Self::stdin(ctx)?;
-        input.buffered = Some(std::borrow::Cow::Owned(bytes));
-        input.input = None;
-        Ok(input)
+        let budget = ctx.shell.as_ref().map(|s| s.execution_budget.clone());
+        Ok(Self {
+            buf: crate::limits::BudgetedBytes::new(budget.as_ref())?,
+            pos: 0,
+            buffered: Some(std::borrow::Cow::Owned(bytes)),
+            buffered_pos: 0,
+            owned: Default::default(),
+            budget,
+            input: None,
+            eof: false,
+        })
     }
 
     /// Next piece, or `None` at end of input. `cut(data)` returns how many
@@ -1306,6 +1338,10 @@ impl<'c> InputChunks<'c> {
                 if end == buffered.len() {
                     self.buffered = None;
                 }
+                continue;
+            }
+            if let Some(piece) = self.owned.next() {
+                self.buf.try_extend_from_slice(&piece)?;
                 continue;
             }
             let more = match &self.input {
@@ -1563,9 +1599,35 @@ impl<'a> Context<'a> {
         })
     }
 
+    fn take_owned_stdin(&self) -> Option<crate::StreamData> {
+        self.shell.as_ref()?.stdin_owned.as_ref()?.take()
+    }
+
+    /// Stdin as a value of its own, with its live-bytes lease, for a filter
+    /// that frees it as it reads (`input_pieces`). The shell hands it over to
+    /// the commands in `Interpreter::takes_stdin`, for which `stdin` is then
+    /// empty. A second call finds nothing.
+    pub(crate) fn take_stdin(&self) -> Option<crate::StreamData> {
+        self.take_owned_stdin().or_else(|| self.stdin.cloned())
+    }
+
+    /// Leave the part of stdin that the command did not read.
+    pub(crate) fn return_stdin(&self, rest: crate::StreamData) {
+        if let Some(slot) = self.shell.as_ref().and_then(|s| s.stdin_owned.as_ref()) {
+            slot.put(rest);
+        }
+    }
+
     /// All of stdin, including what is still in a streaming stdin pipe, for
     /// a filter stage that needs its whole input before it can write.
     pub(crate) async fn stdin_to_end(&self) -> Result<CollectedInput> {
+        if let Some(data) = self.take_owned_stdin() {
+            // It holds its own lease.
+            return Ok(CollectedInput {
+                data,
+                _storage: [None, None],
+            });
+        }
         let budget = self.shell.as_ref().map(|s| s.execution_budget.clone());
         let mut all = crate::limits::BudgetedBytes::new(budget.as_ref())?;
         if let Some(stdin) = self.stdin {

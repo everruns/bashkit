@@ -45,39 +45,26 @@ pub(super) struct InputFd {
     pub(super) source: super::stdin::ShellStdin,
     /// Holds a coproc's stdout pipe open for reading.
     end: Option<Arc<pipe::ReadEnd>>,
-    /// Live-bytes leases of what was opened.
-    storage: Option<Arc<redirection::InputStorage>>,
 }
 
 impl InputFd {
-    pub(super) fn new(data: crate::StreamData, storage: redirection::InputStorage) -> Self {
+    pub(super) fn new(data: crate::StreamData) -> Self {
         Self {
             source: super::stdin::ShellStdin::new(Some(data), None),
             end: None,
-            storage: Some(Arc::new(storage)),
         }
     }
 
     /// `N<&0`.
     pub(super) fn sharing(source: super::stdin::ShellStdin) -> Self {
-        Self {
-            source,
-            end: None,
-            storage: None,
-        }
+        Self { source, end: None }
     }
 
     fn reading(pipe: Arc<pipe::Pipe>) -> Self {
         Self {
             source: super::stdin::ShellStdin::new(None, Some(Arc::clone(&pipe))),
             end: Some(Arc::new(pipe::ReadEnd(pipe))),
-            storage: None,
         }
-    }
-
-    /// Whether the live-bytes budget holds what this fd has.
-    pub(super) fn is_leased(&self) -> bool {
-        self.storage.is_some()
     }
 
     pub(super) fn pipe(&self) -> Option<&Arc<pipe::Pipe>> {
@@ -398,10 +385,36 @@ impl Interpreter {
         Some(self.deferred_proc_subs.remove(at))
     }
 
+    /// A command is done, but a job it started still writes to its `>(cmd)`:
+    /// `cmd` goes on beside the shell.
+    pub(super) fn leave_substitution_running<'a>(
+        &'a mut self,
+        mut substitution: DeferredProcSub,
+        result: &'a mut Result<ExecResult>,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send + 'a>> {
+        Box::pin(async move {
+            let Some(sink) = substitution.sink.take() else {
+                return Ok(());
+            };
+            match self.start_output_substitution(substitution).await {
+                Ok(writer) => {
+                    writer.write(&sink.take_collected());
+                    sink.connect(writer);
+                }
+                Err(message) => {
+                    if let Ok(r) = result {
+                        r.stderr.push_str(&message);
+                    }
+                }
+            }
+            Ok(())
+        })
+    }
+
     /// Run the `cmd` of `exec > >(cmd)` beside this shell, reading what is
     /// written to the returned descriptor. It writes where fd 1 and 2 point
-    /// now, each command when it ends: a lone `cat` or `tee` once its input
-    /// has ended. The error is what an `exec` that fails reports.
+    /// now, each command when it ends, and a lone `cat` or `tee` at once
+    /// ([`Self::unbuffered_filter`]). The error is what an `exec` that fails reports.
     pub(super) async fn start_output_substitution(
         &mut self,
         substitution: DeferredProcSub,
@@ -428,13 +441,20 @@ impl Interpreter {
         child.job_stdin = super::stdin::JobStdin::Given;
         child.stdin = super::stdin::ShellStdin::new(None, Some(Arc::clone(&input)));
         let read_end = pipe::ReadEnd(Arc::clone(&input));
+        let write_end = pipe::WriteEnd(Arc::clone(&input));
         let job_diag = self.diag_prefix();
         let fut: jobs::JobFuture = Box::pin(async move {
             let _slot = slot;
             let _writer = writer;
             let _read_end = read_end;
             let jobs = Arc::clone(&child.jobs);
-            let mut result = jobs::with_jobs(&jobs, child.run_substitution_list(&commands)).await;
+            let run = async {
+                match child.unbuffered_filter(&commands).await? {
+                    Some(filter) => child.run_unbuffered_filter(filter, &input).await,
+                    None => child.run_substitution_list(&commands).await,
+                }
+            };
+            let mut result = jobs::with_jobs(&jobs, run).await;
             if let Err(e) = child.run_subshell_exit_trap(&mut result, None, &[]).await {
                 result = Err(e);
             }
@@ -452,7 +472,100 @@ impl Interpreter {
             ExecResult::with_code(String::new(), status)
         });
         self.jobs.lock().spawn_substitution(pid, fut);
-        Ok(CoprocWriter(Arc::new(pipe::WriteEnd(input))))
+        Ok(CoprocWriter(Arc::new(write_end)))
+    }
+
+    /// The lone `cat` or `tee` of a `>( )`, which passes on what it reads at
+    /// once. Its words are expanded here, one time. `None`: run the list as it
+    /// stands.
+    async fn unbuffered_filter(&mut self, commands: &[Command]) -> Result<Option<SimpleCommand>> {
+        let [command] = commands else {
+            return Ok(None);
+        };
+        let Some(simple) = lone_simple_command(command) else {
+            return Ok(None);
+        };
+        let [WordPart::Literal(name)] = simple.name.parts.as_slice() else {
+            return Ok(None);
+        };
+        // A file it redirects to would be opened anew for each piece.
+        let same_outputs = simple.redirects.iter().all(|r| match r.kind {
+            RedirectKind::DupOutput => true,
+            RedirectKind::Output | RedirectKind::Append => {
+                matches!(r.target.parts.as_slice(), [WordPart::Literal(t)] if t == "/dev/null")
+            }
+            _ => false,
+        });
+        if !matches!(name.as_str(), "cat" | "tee")
+            || !same_outputs
+            || !simple.assignments.is_empty()
+            || !self.is_bundled(name)
+            || self.scoped.functions.contains_key(name)
+            || self.scoped.aliases.contains_key(name)
+            || (name == "cat" && !simple.args.is_empty())
+        {
+            return Ok(None);
+        }
+        let mut filter = simple.clone();
+        filter.args.clear();
+        for word in &simple.args {
+            for field in self.expand_word_to_fields(word).await? {
+                filter.args.push(Word::quoted_literal(field));
+            }
+        }
+        Ok(Some(filter))
+    }
+
+    /// Run `filter` on each piece of input as it arrives. The first `tee`
+    /// opens its files, the next ones append.
+    async fn run_unbuffered_filter(
+        &mut self,
+        mut filter: SimpleCommand,
+        input: &pipe::Pipe,
+    ) -> Result<ExecResult> {
+        let is_tee = !filter.args.is_empty()
+            || matches!(filter.name.parts.as_slice(), [WordPart::Literal(n)] if n == "tee");
+        let mut all = ExecResult::default();
+        let mut first = true;
+        // It is one command, however many pieces it reads.
+        let commands = self.counters.commands;
+        loop {
+            let piece = input.read_some().await;
+            let ended = piece.is_empty();
+            if ended && !first {
+                return Ok(all);
+            }
+            self.counters.commands = commands;
+            self.stdin = super::stdin::ShellStdin::new(Some(piece.into()), None);
+            let mut done = self
+                .execute_command(&Command::Simple(filter.clone()))
+                .await?;
+            self.append_output(
+                &mut all.stdout,
+                &mut all.stderr,
+                &mut done.stdout,
+                &mut done.stderr,
+                false,
+            )?;
+            all.exit_code = all.exit_code.max(done.exit_code);
+            if ended {
+                return Ok(all);
+            }
+            if first && is_tee {
+                // A file that would not open has been reported.
+                let mut open = Vec::with_capacity(filter.args.len() + 1);
+                open.push(Word::quoted_literal("-a"));
+                for word in std::mem::take(&mut filter.args) {
+                    let name = word.to_string();
+                    let path = self.resolve_path(&name);
+                    if name.starts_with('-') || self.fs.exists(&path).await.unwrap_or(true) {
+                        open.push(word);
+                    }
+                }
+                filter.args = open;
+            }
+            first = false;
+        }
     }
 
     /// The list of a `>( )`, up to where it ends.

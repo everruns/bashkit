@@ -56,22 +56,10 @@ fn redirect_target_may_split(redirect: &Redirect) -> bool {
     })
 }
 
-// Read admission, any excess backend capacity, and cached text travel together.
-pub(super) type InputStorage = [Option<crate::limits::ExecutionBudgetLease>; 3];
-type StdinSlot = Option<(crate::StreamData, InputStorage)>;
-
-/// Assign the stdin slot, dropping any previous buffer and its clone lease
-/// together, including fresh materializations as well as copies.
-fn set_stdin_slot(slot: &mut StdinSlot, value: Option<crate::StreamData>, lease: InputStorage) {
-    *slot = value.map(|data| (data, lease));
-}
-
-/// Result of input-redirection processing: the stdin buffer plus the
-/// live-bytes leases for both representations.
-/// Callers hold `stdin_lease` for as long as they retain `stdin`.
+/// Result of input-redirection processing. `stdin` holds the live-bytes lease
+/// of its buffers, so what gives up the one gives back the other (#3257).
 pub(crate) struct StdinSetup {
     pub stdin: Option<crate::StreamData>,
-    pub stdin_lease: InputStorage,
     /// Stdin is a `< DEVICE` redirect of an endless device read in full
     /// (bounded buffer): a streaming reader may take it as a live stream
     /// instead (#3159).
@@ -153,10 +141,7 @@ impl Interpreter {
                         save(fd, self.input_fds.insert(fd, input));
                         // `3<>f` is open for writing too.
                         if redirect.kind == RedirectKind::ReadWrite {
-                            remaining.push(Redirect {
-                                kind: RedirectKind::Append,
-                                ..redirect.clone()
-                            });
+                            remaining.push(redirect.clone());
                         }
                     }
                     // `3<&-` closes it; `3<&1` is `3>&1`.
@@ -196,16 +181,23 @@ impl Interpreter {
             redirect.kind,
             RedirectKind::HereDoc | RedirectKind::HereDocStrip | RedirectKind::HereString
         ) {
-            let mut text = self.expand_word(&redirect.target).await?;
+            let here_string = redirect.kind == RedirectKind::HereString;
+            let mut text = if here_string {
+                self.expand_word(&redirect.target).await?
+            } else {
+                self.expand_here_doc(&redirect.target).await?
+            };
             self.input_redirect_nounset()?;
-            if redirect.kind == RedirectKind::HereString {
+            if here_string {
                 text.push('\n');
             }
             let budget = &self.execution_budget;
             let text = crate::limits::BudgetedString::try_from_string(text, Some(budget))?;
             let (stream, [bytes, text]) =
                 crate::StreamData::from_budgeted_string(text, Some(budget))?;
-            return Ok(Some(coproc::InputFd::new(stream, [bytes, text, None])));
+            return Ok(Some(coproc::InputFd::new(
+                stream.with_storage([bytes, text]),
+            )));
         }
         let as_stdin = Redirect {
             fd: None,
@@ -219,7 +211,7 @@ impl Interpreter {
             )
             .await?;
         Ok(Some(match setup.stdin {
-            Some(data) => coproc::InputFd::new(data, setup.stdin_lease),
+            Some(data) => coproc::InputFd::new(data),
             // `3</dev/stdin`.
             None => coproc::InputFd::sharing(self.stdin.clone()),
         }))
@@ -335,7 +327,7 @@ impl Interpreter {
         target: &str,
         high_fd: Option<i32>,
         demand: StdinDemand,
-    ) -> Option<Result<(crate::StreamData, InputStorage)>> {
+    ) -> Option<Result<crate::StreamData>> {
         if high_fd.is_some() || !matches!(demand, StdinDemand::Bytes(_) | StdinDemand::Lines(_)) {
             return None;
         }
@@ -365,23 +357,19 @@ impl Interpreter {
             budget.consume_work(1 + bytes.len().div_ceil(1024) as u64)?;
             let raw = budget.lease_bytes(bytes.len())?;
             let (stream, text) = crate::StreamData::from_admitted_bytes(bytes, budget)?;
-            Ok((stream, [Some(raw), None, text]))
+            Ok(stream.with_storage([Some(raw), text]))
         })())
     }
 
     /// Admit a backend read before loading and retain its capacity through decoding.
     // THREAT[TM-DOS-103]: metadata and device ceilings precede VFS allocation.
-    async fn read_input_stream(
-        &self,
-        path: &Path,
-        create: bool,
-    ) -> Result<(crate::StreamData, InputStorage)> {
+    async fn read_input_stream(&self, path: &Path, create: bool) -> Result<crate::StreamData> {
         let budget = &self.execution_budget;
         // `<(cmd)`: share the substitution's buffer, which holds its own
         // lease, rather than copy it (#3164).
         if let Some(stream) = self.proc_subs.input_stream(path) {
             budget.consume_input(stream.len())?;
-            return Ok((stream, [None, None, None]));
+            return Ok(stream);
         }
         // Open substitution links describe a pipe, not a VFS symlink target.
         // Its owner supplies the buffered size before read_file copies it.
@@ -421,7 +409,7 @@ impl Interpreter {
         let size = reported.max(device).max(buffered.unwrap_or(0));
         budget.consume_input(size)?;
         budget.consume_work(1 + size.div_ceil(1024) as u64)?;
-        let raw = budget.lease_bytes(size)?;
+        let mut raw = budget.lease_bytes(size)?;
         if create {
             // An empty append may load an existing lazy file, so admission
             // must precede opening as well as the subsequent read.
@@ -429,16 +417,16 @@ impl Interpreter {
         }
         let bytes = budget.run(self.fs.read_file(path)).await??;
         budget.consume_input(bytes.len().saturating_sub(size))?;
-        let extra = budget.lease_bytes(bytes.capacity().saturating_sub(size))?;
+        raw.merge(budget.lease_bytes(bytes.capacity().saturating_sub(size))?);
         let (stream, text) = crate::StreamData::from_admitted_bytes(bytes, budget)?;
-        Ok((stream, [Some(raw), Some(extra), text]))
+        Ok(stream.with_storage([Some(raw), text]))
     }
 
     fn input_stream_from_text(
         &self,
         mut content: String,
         newline: bool,
-    ) -> Result<(crate::StreamData, InputStorage)> {
+    ) -> Result<crate::StreamData> {
         let budget = &self.execution_budget;
         // Expansion grew the text by doubling; charge the text, not the slack.
         if content.capacity() / 2 >= content.len() / 2 + 512 {
@@ -453,8 +441,8 @@ impl Interpreter {
                 .checked_mul(2)
                 .ok_or_else(|| LimitExceeded::Memory("input redirection size overflow".into()))?,
         )?;
-        let (stream, [bytes, text]) = crate::StreamData::from_budgeted_string(text, Some(budget))?;
-        Ok((stream, [bytes, text, None]))
+        let (stream, storage) = crate::StreamData::from_budgeted_string(text, Some(budget))?;
+        Ok(stream.with_storage(storage))
     }
 
     /// `set -u` in an input redirect (`< $f`, `<<< $x`, a here-document):
@@ -476,10 +464,7 @@ impl Interpreter {
         input: InputUse<'_>,
     ) -> crate::error::Result<StdinSetup> {
         let demand = input.demand;
-        // Stdin slot: a budgeted clone's live lease travels with the buffer
-        // so replacing stdin drops both together; the surviving lease is
-        // handed to the caller with stdin.
-        let mut stdin: StdinSlot = existing_stdin.map(|data| (data, [None, None, None]));
+        let mut stdin = existing_stdin;
         let mut shared = None;
 
         // The redirect that last sets stdin, and the endless device it named.
@@ -506,8 +491,8 @@ impl Interpreter {
                     // `<>`: open (creating) the file read-write.
                     let target_path = self.expand_word(&redirect.target).await?;
                     let path = self.resolve_path(&target_path);
-                    let (content, storage) = if is_dev_null(&path) {
-                        (crate::StreamData::new(), [None, None, None])
+                    let content = if is_dev_null(&path) {
+                        crate::StreamData::new()
                     } else if !self.shell_features.has_file_redirects() {
                         return Err(crate::error::Error::Execution(
                             self.diag(format!("{}: filesystem redirection disabled", target_path)),
@@ -528,7 +513,7 @@ impl Interpreter {
                         }
                     };
                     if high_fd.is_none() {
-                        set_stdin_slot(&mut stdin, Some(content), storage);
+                        stdin = Some(content);
                     }
                 }
                 RedirectKind::Input => {
@@ -552,13 +537,9 @@ impl Interpreter {
                         let fd = fd.clone();
                         let content =
                             Box::pin(self.take_input(&fd.source, demand, input.read_args)).await;
-                        set_stdin_slot(&mut stdin, content, [None, None, None]);
+                        stdin = content;
                     } else if is_dev_null(&path) {
-                        set_stdin_slot(
-                            &mut stdin,
-                            Some(crate::StreamData::new()),
-                            [None, None, None],
-                        ); // EOF
+                        stdin = Some(crate::StreamData::new()); // EOF
                     } else if !self.shell_features.has_file_redirects() {
                         return Err(crate::error::Error::Execution(
                             self.diag(format!("{}: filesystem redirection disabled", target_path)),
@@ -567,8 +548,8 @@ impl Interpreter {
                         Box::pin(self.endless_device_input(&target_path, high_fd, demand)).await
                     {
                         // `head -c N < /dev/zero`: exactly what is asked (#3159).
-                        let (content, storage) = endless?;
-                        set_stdin_slot(&mut stdin, Some(content), storage);
+                        let content = endless?;
+                        stdin = Some(content);
                     } else {
                         // Lexical check only: no extra VFS round trip for
                         // ordinary files.
@@ -582,9 +563,9 @@ impl Interpreter {
                                     .await;
                         }
                         match Box::pin(self.read_input_stream(&path, false)).await {
-                            Ok((content, storage)) => {
+                            Ok(content) => {
                                 if high_fd.is_none() {
-                                    set_stdin_slot(&mut stdin, Some(content), storage);
+                                    stdin = Some(content);
                                 }
                             }
                             Err(e @ (crate::Error::ResourceLimit(_) | crate::Error::Cancelled)) => {
@@ -602,29 +583,25 @@ impl Interpreter {
                     // <<< string - use the target as stdin content
                     let content = self.expand_word(&redirect.target).await?;
                     self.input_redirect_nounset()?;
-                    let (content, storage) = self.input_stream_from_text(content, true)?;
+                    let content = self.input_stream_from_text(content, true)?;
                     if high_fd.is_none() {
-                        set_stdin_slot(&mut stdin, Some(content), storage);
+                        stdin = Some(content);
                     }
                 }
                 RedirectKind::HereDoc | RedirectKind::HereDocStrip => {
                     // << EOF / <<- EOF - use the heredoc content as stdin;
                     // `3<<EOF` feeds fd 3.
-                    let content = self.expand_word(&redirect.target).await?;
+                    let content = self.expand_here_doc(&redirect.target).await?;
                     self.input_redirect_nounset()?;
-                    let (content, storage) = self.input_stream_from_text(content, false)?;
+                    let content = self.input_stream_from_text(content, false)?;
                     if high_fd.is_none() {
-                        set_stdin_slot(&mut stdin, Some(content), storage);
+                        stdin = Some(content);
                     }
                 }
                 RedirectKind::DupInput => {
                     let target = self.expand_word(&redirect.target).await?;
                     if target == "-" && high_fd.is_none() {
-                        set_stdin_slot(
-                            &mut stdin,
-                            Some(crate::StreamData::closed_stdin()),
-                            [None, None, None],
-                        );
+                        stdin = Some(crate::StreamData::closed_stdin());
                         continue;
                     }
                     if target.is_empty() && high_fd.is_none() {
@@ -652,14 +629,10 @@ impl Interpreter {
                             let mut content =
                                 Box::pin(self.take_input(&fd.source, demand, input.read_args))
                                     .await;
-                            // A part is a copy; all that was left is the
-                            // buffer the open fd still has a lease for.
-                            if let Some(content) = &mut content
-                                && !(fd.is_leased() && fd.source.is_drained())
-                            {
+                            if let Some(content) = &mut content {
                                 content.admit_storage(&self.execution_budget)?;
                             }
-                            set_stdin_slot(&mut stdin, content, [None, None, None]);
+                            stdin = content;
                         }
                         // `<&5` with fd 5 never opened (or closed): bash
                         // reports it and does not run the command.
@@ -677,14 +650,8 @@ impl Interpreter {
             }
         }
 
-        let mut stdin_lease = [None, None, None];
-        let stdin = stdin.map(|(data, lease)| {
-            stdin_lease = lease;
-            data
-        });
         Ok(StdinSetup {
             stdin,
-            stdin_lease,
             endless,
             // Unless a later redirect set stdin (`<&3 <f`).
             shared: shared.and_then(|(at, fd)| (last_stdin == Some(at)).then_some(fd)),
@@ -712,6 +679,7 @@ impl Interpreter {
                         | RedirectKind::Clobber
                         | RedirectKind::Append
                         | RedirectKind::Input
+                        | RedirectKind::ReadWrite
                         | RedirectKind::OutputBoth
                 )
                 && !word_is_literal_dev_null(&redirect.target)
@@ -991,17 +959,35 @@ impl Interpreter {
         match redirect.kind {
             RedirectKind::Input | RedirectKind::ReadWrite => {
                 let target_path = self.expand_word(&redirect.target).await?;
+                if target_path.is_empty() {
+                    return Ok(Some(ExecResult::err(
+                        self.diag(": No such file or directory\n"),
+                        1,
+                    )));
+                }
                 let path = self.resolve_path(&target_path);
                 let read_write = redirect.kind == RedirectKind::ReadWrite;
+                // `exec < /dev/fd/N` is `exec <&N`.
+                if !read_write && let Some(open) = self.fd_alias(&path) {
+                    if fd.unwrap_or(0) == open {
+                        return Ok(None);
+                    }
+                    if self.input_fd(open).is_some() {
+                        let dup = Redirect {
+                            kind: RedirectKind::DupInput,
+                            target: Word::quoted_literal(open.to_string()),
+                            ..redirect.clone()
+                        };
+                        return Box::pin(self.open_persistent_fd(&dup, fd)).await;
+                    }
+                }
                 if is_dev_null(&path) {
                     match fd {
                         Some(n) => {
                             self.ensure_persistent_fd_capacity(n)?;
                             self.close_fd(n);
-                            self.input_fds.insert(
-                                n,
-                                coproc::InputFd::new(Default::default(), [None, None, None]),
-                            );
+                            self.input_fds
+                                .insert(n, coproc::InputFd::new(Default::default()));
                             if read_write {
                                 self.exec_fd_table.insert(n, FdTarget::DevNull);
                             }
@@ -1010,14 +996,18 @@ impl Interpreter {
                     }
                     return Ok(None);
                 }
+                if !self.shell_features.has_file_redirects() {
+                    return Err(crate::error::Error::Execution(
+                        self.diag(format!("{target_path}: filesystem redirection disabled")),
+                    ));
+                }
                 if read_write && let Err(e) = self.fs.append_file(&path, b"").await {
                     return Ok(Some(ExecResult::err(
                         self.diag(format!("{target_path}: {}\n", io_error_reason(&e))),
                         1,
                     )));
                 }
-                let (content, storage) = match Box::pin(self.read_input_stream(&path, false)).await
-                {
+                let content = match Box::pin(self.read_input_stream(&path, false)).await {
                     Ok(c) => c,
                     Err(e @ (crate::Error::ResourceLimit(_) | crate::Error::Cancelled)) => {
                         return Err(e);
@@ -1033,34 +1023,34 @@ impl Interpreter {
                     Some(n) => {
                         self.ensure_persistent_fd_capacity(n)?;
                         self.close_fd(n);
-                        self.input_fds
-                            .insert(n, coproc::InputFd::new(content, storage));
+                        self.input_fds.insert(n, coproc::InputFd::new(content));
                         if read_write {
-                            self.exec_fd_table
-                                .insert(n, FdTarget::AppendFile(path, target_path));
+                            let file = self.read_write_file(n, path, target_path);
+                            self.exec_fd_table.insert(n, FdTarget::File(file));
                         }
                     }
                     // exec < file: redirect stdin for subsequent commands
                     None => {
-                        let [a, b, _] = storage;
-                        self.replace_shell_stdin(content.with_storage([a, b]));
+                        self.replace_shell_stdin(content);
                     }
                 }
             }
             RedirectKind::HereString | RedirectKind::HereDoc | RedirectKind::HereDocStrip => {
-                let content = self.expand_word(&redirect.target).await?;
                 let newline = redirect.kind == RedirectKind::HereString;
-                let (content, storage) = self.input_stream_from_text(content, newline)?;
+                let content = if newline {
+                    self.expand_word(&redirect.target).await?
+                } else {
+                    self.expand_here_doc(&redirect.target).await?
+                };
+                let content = self.input_stream_from_text(content, newline)?;
                 match fd {
                     Some(n) => {
                         self.ensure_persistent_fd_capacity(n)?;
                         self.close_fd(n);
-                        self.input_fds
-                            .insert(n, coproc::InputFd::new(content, storage));
+                        self.input_fds.insert(n, coproc::InputFd::new(content));
                     }
                     None => {
-                        let [a, b, _] = storage;
-                        self.replace_shell_stdin(content.with_storage([a, b]));
+                        self.replace_shell_stdin(content);
                     }
                 }
             }
@@ -1180,11 +1170,7 @@ impl Interpreter {
                     1,
                 )));
             }
-            if append {
-                FdTarget::AppendFile(path, target_path)
-            } else {
-                FdTarget::WriteFile(path, target_path)
-            }
+            FdTarget::File(open_file::OpenFile::new(path, target_path, append))
         };
         if n >= 3 {
             self.close_fd(n);
@@ -1220,25 +1206,28 @@ impl Interpreter {
         use crate::command::CommandRoute as Route;
         let mut fds = HashMap::from([(1, Route::Stdout), (2, Route::Stderr)]);
         for (fd, target) in &self.exec_fd_table {
-            let route = match target {
-                FdTarget::WriteFile(path, _) | FdTarget::AppendFile(path, _) => {
-                    Route::file(fs.clone(), path.clone(), &self.execution_budget)?
+            // Past the scopes that have ended: a job may outlive the group
+            // whose descriptors it writes to.
+            let route = match (self.returned_stream(target), output::live_target(target)) {
+                (Some(output::Stream::Out), _) => Route::Stdout,
+                (Some(output::Stream::Err), _) => Route::Stderr,
+                (None, Some(FdTarget::File(file))) => {
+                    Route::file(fs.clone(), file, &self.execution_budget)?
                 }
-                FdTarget::DevNull => Route::Discard,
-                FdTarget::Closed => Route::Closed,
-                FdTarget::Coproc(writer) => Route::Pipe(writer.pipe().clone()),
-                FdTarget::Scope(scope, stream) => match self.returned_stream(target) {
-                    Some(output::Stream::Out) => Route::Stdout,
-                    Some(output::Stream::Err) => Route::Stderr,
-                    None => match output::live_target(target) {
-                        Some(FdTarget::Scope(scope, stream)) => Route::Scope(scope, stream),
-                        _ => Route::Scope(Arc::clone(scope), *stream),
-                    },
-                },
+                (None, Some(FdTarget::DevNull) | None) => Route::Discard,
+                (None, Some(FdTarget::Closed)) => Route::Closed,
+                (None, Some(FdTarget::Coproc(writer))) => Route::Pipe(writer.pipe().clone()),
+                (None, Some(FdTarget::Substitution(sink))) => sink
+                    .pipe()
+                    .map_or(Route::Discard, |pipe| Route::Pipe(Arc::clone(pipe))),
+                (None, Some(FdTarget::Scope(scope, stream))) => Route::Scope(scope, stream),
             };
             fds.insert(*fd, route);
         }
         for redirect in redirects {
+            // `1<>f` is an output too; `<>f` is not.
+            let read_write =
+                redirect.kind == RedirectKind::ReadWrite && redirect.fd.unwrap_or(0) != 0;
             if !matches!(
                 redirect.kind,
                 RedirectKind::Output
@@ -1246,7 +1235,8 @@ impl Interpreter {
                     | RedirectKind::Append
                     | RedirectKind::OutputBoth
                     | RedirectKind::DupOutput
-            ) {
+            ) && !read_write
+            {
                 continue;
             }
             let source = redirect.fd.unwrap_or(1);
@@ -1291,7 +1281,7 @@ impl Interpreter {
                             self.redirect_error(&target, "cannot overwrite existing file"),
                         ));
                     }
-                    let open = if redirect.kind == RedirectKind::Append {
+                    let open = if read_write || redirect.kind == RedirectKind::Append {
                         fs.append_file(&path, b"").await
                     } else {
                         fs.write_file(&path, b"").await
@@ -1305,7 +1295,13 @@ impl Interpreter {
                         }
                         Err(error) => return Err(error),
                     }
-                    Route::file(fs.clone(), path, &self.execution_budget)?
+                    let file = if read_write {
+                        self.read_write_file(source, path, target)
+                    } else {
+                        let append = redirect.kind == RedirectKind::Append;
+                        open_file::OpenFile::new(path, target, append)
+                    };
+                    Route::file(fs.clone(), file, &self.execution_budget)?
                 }
             };
             if redirect.kind == RedirectKind::OutputBoth {
@@ -1380,7 +1376,7 @@ mod input_admission_tests {
             .open(63, crate::fs::ProcSubData::test_input(b"ab"));
         let path = Path::new("/dev/fd/63");
         assert_eq!(bash.interpreter.fs.stat(path).await.unwrap().size, 0);
-        let (stream, storage) = bash
+        let stream = bash
             .interpreter
             .read_input_stream(path, false)
             .await
@@ -1392,9 +1388,9 @@ mod input_admission_tests {
             stream.is_view_of(&shared),
             "the redirect copied the capture"
         );
-        drop((stream, storage));
+        drop(stream);
         // A second reader sees the same bytes (the fd stays open).
-        let (again, _) = bash
+        let again = bash
             .interpreter
             .read_input_stream(path, false)
             .await
@@ -1503,10 +1499,10 @@ mod input_admission_tests {
                 .read_input_stream(Path::new("/a"), false)
                 .await;
             if succeeds {
-                let (stream, storage) = result.unwrap();
+                let stream = result.unwrap();
                 assert_eq!(stream.as_bytes(), b"ab");
                 assert_eq!(bash.interpreter.execution_budget.live_bytes_for_test(), 2);
-                drop((stream, storage));
+                drop(stream);
             } else {
                 assert!(matches!(result, Err(crate::Error::ResourceLimit(_))));
             }
@@ -1531,10 +1527,10 @@ mod input_admission_tests {
                 .read_input_stream(Path::new("/a"), false)
                 .await;
             if succeeds {
-                let (stream, storage) = result.unwrap();
+                let stream = result.unwrap();
                 assert_eq!(stream.text_lossy(), "\u{fffd}b");
                 assert_eq!(bash.interpreter.execution_budget.live_bytes_for_test(), 6);
-                drop((stream, storage));
+                drop(stream);
             } else {
                 assert!(matches!(result, Err(crate::Error::ResourceLimit(_))));
             }
@@ -1560,7 +1556,7 @@ mod input_admission_tests {
         for newline in [false, true] {
             let mut bash = crate::Bash::new();
             bash.interpreter.begin_execution_budget();
-            let (stream, storage) = bash
+            let stream = bash
                 .interpreter
                 .input_stream_from_text("a".into(), newline)
                 .unwrap();
@@ -1572,7 +1568,7 @@ mod input_admission_tests {
             assert_eq!(stream.as_bytes(), expected);
             let live = bash.interpreter.execution_budget.live_bytes_for_test();
             assert!(live >= expected.len() as u64);
-            drop((stream, storage));
+            drop(stream);
             assert_eq!(bash.interpreter.execution_budget.live_bytes_for_test(), 0);
         }
     }

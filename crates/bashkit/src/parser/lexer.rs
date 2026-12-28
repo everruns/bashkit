@@ -60,6 +60,28 @@ fn push_literal_char(word: &mut String, ch: char) {
     word.push(ch);
 }
 
+/// Whether `text`, read after `${`, is a whole parameter that an operator can
+/// follow: a name, a number, a special character, with a subscript or `!`.
+fn is_parameter(text: &str) -> bool {
+    let text = match text.strip_prefix('!') {
+        Some(rest) if !rest.is_empty() => rest,
+        _ => text,
+    };
+    let name = match text.find('[') {
+        Some(at) if text.ends_with(']') => &text[..at],
+        _ => text,
+    };
+    let mut chars = name.chars();
+    match chars.next() {
+        Some('@' | '*' | '?' | '-' | '$' | '!') => chars.next().is_none(),
+        Some(c) if c.is_ascii_digit() => chars.all(|c| c.is_ascii_digit()),
+        Some(c) if c.is_ascii_alphabetic() || c == '_' => {
+            chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+        }
+        _ => false,
+    }
+}
+
 #[derive(Default)]
 struct ContinuationFlags {
     has_unquoted_expansion: bool,
@@ -157,7 +179,16 @@ pub struct Lexer<'a> {
     /// True while lexing inside `defer_backtick_syntax_error`'s probe parser
     /// so nested backticks do not recursively spawn more probe parsers.
     in_backtick_check: bool,
+    /// Reading a here-document body, where `$'...'` is plain text.
+    here_doc: bool,
+    /// Set where the input ran out inside a construct; see [`Self::unclosed`].
+    unclosed: Option<&'static str>,
 }
+
+/// Error tokens for a construct the input ends in; the parser words them.
+pub(super) const UNCLOSED_BACKTICK: &str = "unterminated backtick substitution";
+pub(super) const UNCLOSED_PARAMETER: &str = "unterminated parameter expansion";
+pub(super) const UNCLOSED_ARITHMETIC: &str = "unterminated arithmetic expansion";
 
 impl<'a> Lexer<'a> {
     /// Create a new lexer for the given input.
@@ -184,7 +215,15 @@ impl<'a> Lexer<'a> {
             extglob_bang: true,
             heredoc_resume: None,
             in_backtick_check: false,
+            here_doc: false,
+            unclosed: None,
         }
+    }
+
+    /// The input ended inside `what`: the token becomes an error. The first
+    /// report is the innermost construct, which is the one bash names.
+    fn unclosed(&mut self, what: &'static str) {
+        self.unclosed.get_or_insert(what);
     }
 
     pub(super) fn set_skip_backtick_defer(&mut self, skip: bool) {
@@ -458,7 +497,14 @@ impl<'a> Lexer<'a> {
         let start = self.position;
         self.raw_buf.clear();
         let after_blank_alias = std::mem::take(&mut self.blank_alias_pending);
-        let token = self.next_token_inner()?;
+        let mut token = self.next_token_inner()?;
+        if let Some(what) = self.unclosed.take()
+            // An open `"` around it is what bash misses first, except for
+            // a backquote.
+            && (what == UNCLOSED_BACKTICK || !matches!(token, Token::Error(_)))
+        {
+            token = Token::Error(what.to_string());
+        }
         // A word is lexed in assignment position after an operator, a
         // reserved word or another assignment, never after a command name.
         self.spaced_subscript = match &token {
@@ -914,7 +960,7 @@ impl<'a> Lexer<'a> {
             }
         }
         if !closed {
-            return Err("unterminated backtick substitution".to_string());
+            return Err(UNCLOSED_BACKTICK.to_string());
         }
         defer_backtick_syntax_error(
             word,
@@ -1357,6 +1403,9 @@ impl<'a> Lexer<'a> {
                                     break;
                                 }
                             }
+                        }
+                        if depth != 0 {
+                            self.unclosed(UNCLOSED_ARITHMETIC);
                         }
                     } else {
                         // Quote/heredoc-aware end of the body (see subst_scan).
@@ -1847,6 +1896,9 @@ impl<'a> Lexer<'a> {
                             }
                         }
                     }
+                    if depth != 0 {
+                        self.unclosed(UNCLOSED_ARITHMETIC);
+                    }
                 } else if !self.read_command_subst_body(content) {
                     return Err("unterminated command substitution".to_string());
                 }
@@ -1917,13 +1969,19 @@ impl<'a> Lexer<'a> {
     /// Field splitting of an unquoted `${x:-'a  b'}` keeps those quoted
     /// spans whole (`Interpreter::split_word_segments`).
     fn read_unquoted_param_body(&mut self, word: &mut String) -> Result<(), String> {
+        self.read_unquoted_operand(word, 1)
+    }
+
+    /// [`Self::read_unquoted_param_body`] at `open` levels of `${`, also for
+    /// the rest of a body after its operator.
+    fn read_unquoted_operand(&mut self, word: &mut String, open: usize) -> Result<(), String> {
         fn push_escaped(word: &mut String, content: &str) {
             for ch in content.chars() {
                 word.push('\x00');
                 word.push(ch);
             }
         }
-        let mut depth = 1usize;
+        let mut depth = open;
         // Inside an array subscript (`${a['k']}`) quotes stay raw: subscript
         // evaluation removes them itself.
         let mut subscript = 0usize;
@@ -1949,7 +2007,12 @@ impl<'a> Lexer<'a> {
                     }
                 }
                 '\\' => match self.peek_char() {
-                    Some(n @ ('{' | '}')) => {
+                    // The character itself. A `\$` left as it is would start
+                    // an expansion when the operand is parsed.
+                    Some(n)
+                        if matches!(n, '{' | '}')
+                            || (subscript == 0 && matches!(n, '$' | '`' | '"')) =>
+                    {
                         self.advance();
                         word.push('\x00');
                         word.push(n);
@@ -2027,7 +2090,7 @@ impl<'a> Lexer<'a> {
                             }
                             '`' => {
                                 self.unread_char('`');
-                                self.read_dquote_backtick_into(word);
+                                self.read_dquote_backtick_into(word, false);
                                 continue;
                             }
                             // Bare braces are literal.
@@ -2075,15 +2138,20 @@ impl<'a> Lexer<'a> {
                 '}' => {
                     word.push('}');
                     depth -= 1;
-                    if depth == 0 {
+                    if depth < open {
                         break;
                     }
                 }
                 // Subscript text stays verbatim for subscript evaluation; see
                 // `read_param_expansion_into`.
                 _ if subscript > 0 => word.push(c),
+                // Only `${` nests: `${v#*{}` ends at its first `}`.
+                '{' => word.push_str("\x00{"),
                 _ => push_literal_char(word, c),
             }
+        }
+        if depth >= open {
+            self.unclosed(UNCLOSED_PARAMETER);
         }
         Ok(())
     }
@@ -2299,6 +2367,9 @@ impl<'a> Lexer<'a> {
             }
             word.push(c);
         }
+        if depth != 0 {
+            self.unclosed("unterminated subscript");
+        }
         word.push_str("))");
     }
 
@@ -2385,23 +2456,26 @@ impl<'a> Lexer<'a> {
     }
 
     /// Read a backquoted command inside double quotes (opening `` ` `` not
-    /// yet consumed) into `content` as `$(...)`.
-    fn read_dquote_backtick_into(&mut self, content: &mut String) {
+    /// yet consumed) into `content` as `$(...)`. `\"` is `"` there, but keeps
+    /// its backslash when the command is in a `${...}`.
+    fn read_dquote_backtick_into(&mut self, content: &mut String, in_operand: bool) {
         self.advance(); // consume opening `
         content.push_str("$(");
         if self.peek_char() == Some('(') {
             content.push(' ');
         }
         let body_start = content.len();
+        let mut closed = false;
         while let Some(c) = self.peek_char() {
             if c == '`' {
                 self.advance();
+                closed = true;
                 break;
             }
             if c == '\\' {
                 self.advance();
                 if let Some(next) = self.peek_char() {
-                    if matches!(next, '$' | '`' | '\\' | '"') {
+                    if matches!(next, '$' | '`' | '\\') || (next == '"' && !in_operand) {
                         content.push(next);
                         self.advance();
                     } else {
@@ -2414,6 +2488,9 @@ impl<'a> Lexer<'a> {
                 content.push(c);
                 self.advance();
             }
+        }
+        if !closed {
+            self.unclosed(UNCLOSED_BACKTICK);
         }
         defer_backtick_syntax_error(
             content,
@@ -2484,7 +2561,7 @@ impl<'a> Lexer<'a> {
                         self.read_param_expansion_into(content)?;
                     }
                 }
-                '`' => self.read_dquote_backtick_into(content),
+                '`' => self.read_dquote_backtick_into(content, false),
                 _ => {
                     push_literal_char(content, ch);
                     self.advance();
@@ -2757,8 +2834,23 @@ impl<'a> Lexer<'a> {
         // their own handling of marker bytes, so it is copied verbatim and
         // `push_literal_char` is applied only to operand text.
         let mut subscript = 0usize;
+        // Where the text after each open `${` begins.
+        let mut starts = vec![content.len()];
         while let Some(c) = self.peek_char() {
+            let start = starts.last().copied().unwrap_or_default();
             match c {
+                // bash reads a pattern and a replacement as unquoted text,
+                // also inside `"..."`: `"${s//\"/\\\"}"`.
+                '#' | '%' | '/' | '^' | ','
+                    if subscript == 0 && is_parameter(&content[start..]) =>
+                {
+                    self.read_unquoted_operand(content, depth)?;
+                    starts.pop();
+                    depth -= 1;
+                    if depth < open {
+                        break;
+                    }
+                }
                 '[' => {
                     subscript += 1;
                     content.push(c);
@@ -2769,15 +2861,16 @@ impl<'a> Lexer<'a> {
                     content.push(c);
                     self.advance();
                 }
+                // Only `${` nests: `"${v-{}"` ends at its first `}`.
                 '{' => {
-                    if depth >= self.max_subst_depth {
-                        return Err("parameter expansion nesting too deep".to_string());
+                    if subscript == 0 {
+                        content.push('\x00');
                     }
-                    depth += 1;
                     content.push(c);
                     self.advance();
                 }
                 '}' => {
+                    starts.pop();
                     depth -= 1;
                     self.advance();
                     content.push('}');
@@ -2824,7 +2917,7 @@ impl<'a> Lexer<'a> {
                             }
                             '`' => {
                                 self.unread_char('`');
-                                self.read_dquote_backtick_into(content);
+                                self.read_dquote_backtick_into(content, true);
                             }
                             '{' | '}' => {
                                 content.push('\x00');
@@ -2838,10 +2931,54 @@ impl<'a> Lexer<'a> {
                     // Bash keeps `'` literal in "${x:-'d'}" but still matches
                     // braces past it: "${x:-'}'}" is `'}'`. NUL-escape braces in
                     // the span so the parser does not close the operand early.
-                    let ansi_c = content.ends_with('$');
+                    let ansi_c = content.ends_with('$') && !self.here_doc;
+                    if self.here_doc && content.ends_with('$') {
+                        content.pop();
+                        content.push_str("\x00$");
+                    }
                     content.push('\'');
                     self.advance();
                     while let Some(q) = self.peek_char() {
+                        // The quotes are text here, so what is between them
+                        // expands as in the rest of the string.
+                        if !ansi_c && subscript == 0 {
+                            match q {
+                                '`' => {
+                                    self.read_dquote_backtick_into(content, true);
+                                    continue;
+                                }
+                                '\\' => {
+                                    self.advance();
+                                    if self.peek_char() == Some('\'') {
+                                        // The quote ends the span.
+                                        content.push('\\');
+                                        continue;
+                                    }
+                                    self.push_dquote_escape(content);
+                                    continue;
+                                }
+                                '$' => {
+                                    self.advance();
+                                    match self.peek_char() {
+                                        Some('{') => {
+                                            self.advance();
+                                            content.push_str("${");
+                                            self.read_nested_param_expansion(content, depth + 1)?;
+                                        }
+                                        Some('(') => {
+                                            self.advance();
+                                            content.push_str("$(");
+                                            self.read_command_subst_into(content);
+                                        }
+                                        // Not the start of `$'...'`.
+                                        Some('\'') => content.push_str("\x00$"),
+                                        _ => content.push('$'),
+                                    }
+                                    continue;
+                                }
+                                _ => {}
+                            }
+                        }
                         self.advance();
                         if matches!(q, '{' | '}') {
                             content.push('\x00');
@@ -2870,53 +3007,27 @@ impl<'a> Lexer<'a> {
                     }
                 }
                 '\\' => {
-                    // Inside ${...} within double quotes, same escape rules apply:
-                    // \", \\, \$, \` produce the escaped char; others keep backslash
                     self.advance();
-                    if let Some(esc) = self.peek_char() {
-                        match esc {
-                            '$' => {
-                                content.push('\x00');
-                                content.push('$');
-                                self.advance();
-                            }
-                            '"' => {
-                                // Use NUL sentinel so strip_operand_quotes()
-                                // can distinguish literal " from quoting "
-                                content.push('\x00');
-                                content.push('"');
-                                self.advance();
-                            }
-                            '\\' | '`' => {
-                                content.push(esc);
-                                self.advance();
-                            }
-                            '}' => {
-                                // \} is a literal } without closing the expansion
-                                // (`"${v-\}}"` is `}`, `"${v#\}}"` strips one).
-                                content.push('\x00');
-                                content.push('}');
-                                self.advance();
-                            }
-                            // Line continuation.
-                            '\n' => {
-                                self.advance();
-                            }
-                            _ => {
-                                content.push('\\');
-                                if subscript > 0 {
-                                    content.push(esc);
-                                } else {
-                                    push_literal_char(content, esc);
-                                }
-                                self.advance();
-                            }
+                    if subscript == 0 {
+                        self.push_dquote_escape(content);
+                        continue;
+                    }
+                    match self.advance() {
+                        Some(n @ ('$' | '"' | '}')) => {
+                            content.push('\x00');
+                            content.push(n);
                         }
-                    } else {
-                        content.push('\\');
+                        Some(n @ ('\\' | '`')) => content.push(n),
+                        // Line continuation.
+                        Some('\n') => {}
+                        Some(n) => {
+                            content.push('\\');
+                            content.push(n);
+                        }
+                        None => content.push('\\'),
                     }
                 }
-                '`' => self.read_dquote_backtick_into(content),
+                '`' => self.read_dquote_backtick_into(content, true),
                 '$' => {
                     content.push('$');
                     self.advance();
@@ -2931,6 +3042,7 @@ impl<'a> Lexer<'a> {
                         depth += 1;
                         content.push('{');
                         self.advance();
+                        starts.push(content.len());
                     }
                 }
                 _ => {
@@ -2943,7 +3055,86 @@ impl<'a> Lexer<'a> {
                 }
             }
         }
+        if depth >= open {
+            self.unclosed(UNCLOSED_PARAMETER);
+        }
         Ok(())
+    }
+
+    /// The text after a backslash in the operand of a double-quoted `${...}`:
+    /// `$`, `` ` ``, `"`, `\` and `}` lose the backslash and stay literal.
+    fn push_dquote_escape(&mut self, content: &mut String) {
+        match self.advance() {
+            Some(n @ ('$' | '`' | '"' | '\\' | '}')) => {
+                content.push('\x00');
+                content.push(n);
+            }
+            // Line continuation.
+            Some('\n') => {}
+            Some('{') => content.push_str("\\\x00{"),
+            Some(n) => {
+                content.push('\\');
+                push_literal_char(content, n);
+            }
+            None => content.push('\\'),
+        }
+    }
+
+    /// Backslash handling in an unquoted heredoc body, as in double quotes
+    /// but without `"`: `\$`, `` \` `` and `\\` become literal characters (NUL
+    /// sentinel for `parse_word`), `\<newline>` joins lines, and any other
+    /// backslash is kept. `${...}` is read as in double quotes, `$(...)` is
+    /// copied for its own parser and backticks become `$(...)`.
+    pub(super) fn heredoc_body_escapes(content: &str, max_subst_depth: usize) -> String {
+        // `\u{1e}`/`\u{1f}` are `parse_word`'s quote-boundary markers, so a
+        // body byte that spells one has to leave here behind the NUL sentinel
+        // or it is read as a marker and dropped. See `push_literal_char`.
+        if !content.contains(['\\', '`', '\u{1e}', '\u{1f}'])
+            && !content.contains("$'")
+            && !content.contains("${")
+        {
+            return content.to_string();
+        }
+        let mut lexer = Lexer::with_max_subst_depth(content, max_subst_depth);
+        lexer.here_doc = true;
+        let mut out = String::with_capacity(content.len());
+        while let Some(c) = lexer.advance() {
+            match c {
+                '\\' => match lexer.peek_char() {
+                    Some(n @ ('$' | '`' | '\\')) => {
+                        lexer.advance();
+                        out.push('\x00');
+                        out.push(n);
+                    }
+                    Some('\n') => {
+                        lexer.advance();
+                    }
+                    _ => out.push('\\'),
+                },
+                '$' => match lexer.peek_char() {
+                    // `$'...'` is not ANSI-C quoting in a here-document.
+                    Some('\'') => out.push_str("\x00$"),
+                    Some('(') => {
+                        lexer.advance();
+                        out.push_str("$(");
+                        lexer.read_command_subst_into(&mut out);
+                    }
+                    Some('{') => {
+                        lexer.advance();
+                        out.push_str("${");
+                        // An open end is left for `parse_word` to judge.
+                        let _ = lexer.read_param_expansion_into(&mut out);
+                    }
+                    _ => out.push('$'),
+                },
+                '`' => super::backtick_as_subst(
+                    &mut std::iter::from_fn(|| lexer.advance()).peekable(),
+                    &mut out,
+                ),
+                _ => push_literal_char(&mut out, c),
+            }
+        }
+        out
     }
 
     /// Check if { is followed by whitespace (brace group start)
@@ -3287,7 +3478,9 @@ impl<'a> Lexer<'a> {
                         break;
                     }
                     if !current_line.is_empty() {
+                        // bash ends the last line itself.
                         content.push_str(&current_line);
+                        content.push('\n');
                     }
                     break;
                 }
