@@ -414,7 +414,10 @@ impl Builtin for Tr {
         // A pipeline stage translates its input as it arrives, so
         // `yes | tr y n | head -1` ends with SIGPIPE. Squeezing looks across
         // piece boundaries, so `-s` reads everything first.
-        if !squeeze && let Some(out) = ctx.stdout_stream() {
+        if !squeeze {
+            let out = ctx.stdout_stream();
+            let budget = ctx.shell.as_ref().map(|s| s.execution_budget.clone());
+            let mut collected = crate::limits::BudgetedBytes::new(budget.as_ref())?;
             let mut input = super::InputChunks::stdin(&ctx)?;
             let cut = |data: &[u8]| {
                 if spec.c_locale {
@@ -430,11 +433,13 @@ impl Builtin for Tr {
                     Ok(output) => output,
                     Err(msg) => return Ok(Self::err(&msg, 1)),
                 };
-                if !output.is_empty() && !out.write(&output).await? {
-                    return Ok(ExecResult::with_code(String::new(), 141));
+                match &out {
+                    Some(out) if output.is_empty() || out.write(&output).await? => {}
+                    Some(_) => return Ok(ExecResult::with_code(String::new(), 141)),
+                    None => collected.try_extend_from_slice(&output)?,
                 }
             }
-            return Ok(ExecResult::ok(String::new()));
+            return Ok(ExecResult::ok_bytes(collected.into_parts().0));
         }
 
         let stdin = ctx.stdin_to_end().await?;

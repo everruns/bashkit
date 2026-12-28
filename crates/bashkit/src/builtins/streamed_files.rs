@@ -89,14 +89,30 @@ impl StreamedFiles {
 
     /// Write what is held.
     pub(crate) async fn flush(&mut self) -> Result<()> {
+        self.flush_and(&[]).await
+    }
+
+    /// Write `data`, the whole input, to every file without holding a copy.
+    /// Nothing was pushed before.
+    pub(crate) async fn write_whole(&mut self, data: &[u8]) -> Result<()> {
+        debug_assert!(self.files.iter().all(|f| f.held.is_empty()));
+        self.flush_and(data).await
+    }
+
+    async fn flush_and(&mut self, whole: &[u8]) -> Result<()> {
         for file in &mut self.files {
-            if file.failed || (file.written && file.held.is_empty()) {
+            if file.failed || (file.written && file.held.is_empty() && whole.is_empty()) {
                 continue;
             }
-            let result = if file.written || file.append {
-                self.fs.append_file(&file.path, &file.held).await
+            let data = if whole.is_empty() {
+                &file.held[..]
             } else {
-                self.fs.write_file(&file.path, &file.held).await
+                whole
+            };
+            let result = if file.written || file.append {
+                self.fs.append_file(&file.path, data).await
+            } else {
+                self.fs.write_file(&file.path, data).await
             };
             file.held = BudgetedBytes::new(self.budget.as_ref())?;
             file.written = true;

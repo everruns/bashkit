@@ -307,10 +307,7 @@ impl Builtin for Cksum {
         let mut files: Vec<&str> = Vec::new();
         for arg in ctx.args {
             if arg.starts_with('-') && arg != "-" && arg != "--" {
-                return Ok(ExecResult::err(
-                    format!("cksum: unrecognized option '{arg}'\n"),
-                    1,
-                ));
+                return Ok(ExecResult::err(super::invalid_option_text("cksum", arg), 1));
             }
             if arg != "--" {
                 files.push(arg);

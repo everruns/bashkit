@@ -33,6 +33,7 @@ use async_trait::async_trait;
 use exec::{Feed, InputLine, Machine, ReadFile};
 
 use super::atomic_write::{AtomicFailpoints, atomic_replace};
+use super::input_pieces::TextPieces;
 use super::streamed_files::StreamedFiles;
 use super::{Builtin, Context, InputChunks};
 use crate::error::Result;
@@ -245,14 +246,43 @@ fn parse_length(value: &str) -> std::result::Result<usize, Box<ExecResult>> {
 }
 
 /// Split input into lines, remembering whether the final line was terminated.
-fn split_lines(content: &str, sep: char, file: usize, mut line: impl FnMut(InputLine)) {
-    for text in content.split_inclusive(sep) {
-        let body = text.strip_suffix(sep);
-        line(InputLine {
-            text: body.unwrap_or(text).to_string(),
-            had_newline: body.is_some(),
+/// Cut `content` into lines, freeing it on the way.
+fn split_lines(mut content: String, sep: char, file: usize, mut out: impl FnMut(InputLine)) {
+    let sep_len = sep.len_utf8();
+    let mut push = |text: String, had_newline| {
+        out(InputLine {
+            text,
+            had_newline,
             file,
         });
+    };
+    // One line, maybe a long one: its text is the buffer.
+    if !content.is_empty()
+        && content
+            .find(sep)
+            .is_none_or(|at| at + sep_len == content.len())
+    {
+        let had_newline = content.ends_with(sep);
+        if had_newline {
+            content.truncate(content.len() - sep_len);
+        }
+        // Room to grow would be charged with the pattern space.
+        content.shrink_to_fit();
+        return push(content, had_newline);
+    }
+    let mut line = String::new();
+    for text in TextPieces::new(vec![content.into()]) {
+        let mut rest = text.as_str();
+        while let Some(at) = rest.find(sep) {
+            line.push_str(&rest[..at]);
+            line.shrink_to_fit();
+            push(std::mem::take(&mut line), true);
+            rest = &rest[at + sep_len..];
+        }
+        line.push_str(rest);
+    }
+    if !line.is_empty() {
+        push(line, false);
     }
 }
 
@@ -282,18 +312,19 @@ impl Builtin for Sed {
         };
 
         let only_stdin = opts.files.iter().all(|f| f == "-") && opts.in_place.is_none();
+        let mut stdin = ctx.take_stdin();
         // Read to the end where stdin is one of several inputs.
-        let mut whole_stdin = None;
-        macro_rules! stdin_text {
-            () => {{
-                if whole_stdin.is_none() {
-                    whole_stdin = Some(ctx.stdin_to_end().await?);
+        let mut live = ctx.stdin_stream().is_some();
+        let mut _collected = None;
+        macro_rules! whole_stdin {
+            () => {
+                if live {
+                    live = false;
+                    let all = ctx.stdin_to_end().await?;
+                    stdin = Some((*all).clone());
+                    _collected = Some(all);
                 }
-                whole_stdin
-                    .as_ref()
-                    .map(|s| s.text_lossy().into_owned())
-                    .unwrap_or_default()
-            }};
+            };
         }
 
         // Assemble the whole script before compiling it: GNU joins every -e and
@@ -307,7 +338,10 @@ impl Builtin for Sed {
                 ScriptSource::Text(text) => script.push_str(text),
                 ScriptSource::File(name) => {
                     if name == "-" {
-                        script.push_str(&stdin_text!());
+                        whole_stdin!();
+                        if let Some(stdin) = &stdin {
+                            script.push_str(&stdin.text_lossy());
+                        }
                         continue;
                     }
                     let path = resolve(ctx.cwd, name);
@@ -350,7 +384,8 @@ impl Builtin for Sed {
                 continue;
             }
             let text = if name == "/dev/stdin" || name == "-" {
-                stdin_text!()
+                whole_stdin!();
+                stdin.as_ref().map(ToString::to_string).unwrap_or_default()
             } else {
                 let path = resolve(ctx.cwd, name);
                 match ctx.fs.read_file(&path).await {
@@ -376,7 +411,13 @@ impl Builtin for Sed {
             opts.files.clone()
         };
         let mut lines: Vec<InputLine> = Vec::new();
+        // The files as they were, for the backups of `-i.bak`.
+        let backups = opts.in_place.as_deref().is_some_and(|s| !s.is_empty());
         let mut raw: Vec<String> = Vec::new();
+        // `q` leaves what it did not read for the next command.
+        let quits = program.quits();
+        let mut unread = None;
+        let mut input_lease = None;
         // GNU reports an unreadable input file, goes on with the rest, and
         // exits 2 at the end.
         let mut read_errors = String::new();
@@ -385,19 +426,20 @@ impl Builtin for Sed {
         let mut feed = None;
         for (index, name) in names.iter().enumerate() {
             let content = if name == "-" || opts.files.is_empty() {
-                if ctx.stdin.is_some_and(crate::StreamData::is_closed_stdin) {
+                if stdin
+                    .as_ref()
+                    .is_some_and(crate::StreamData::is_closed_stdin)
+                {
                     return Ok(ExecResult::err(
                         "sed: read error on stdin: Bad file descriptor\n",
                         4,
                     ));
                 }
-                if let Some(slot) = ctx.shell.as_ref().and_then(|s| s.stdin_consumed.as_ref()) {
-                    slot.store(
-                        ctx.stdin.map_or(0, crate::StreamData::len),
-                        std::sync::atomic::Ordering::Release,
-                    );
-                }
-                if only_stdin && whole_stdin.is_none() && ctx.stdin_stream().is_some() {
+                if live && only_stdin {
+                    if let Some(slot) = ctx.shell.as_ref().and_then(|s| s.stdin_consumed.as_ref()) {
+                        let used = ctx.stdin.map_or(0, crate::StreamData::len);
+                        slot.store(used, std::sync::atomic::Ordering::Release);
+                    }
                     feed = Some(Feed {
                         input: InputChunks::stdin(&ctx)?,
                         out: ctx
@@ -410,9 +452,25 @@ impl Builtin for Sed {
                     });
                     break;
                 }
-                let text = stdin_text!();
-                replaced |= whole_stdin.as_ref().is_some_and(|s| s.text().is_err());
-                text
+                whole_stdin!();
+                let more = names[index + 1..].iter().any(|name| name == "-");
+                let data = if more { stdin.clone() } else { stdin.take() };
+                let data = data.unwrap_or_default();
+                if let Some(slot) = ctx.shell.as_ref().and_then(|s| s.stdin_consumed.as_ref()) {
+                    slot.store(data.len(), std::sync::atomic::Ordering::Release);
+                }
+                replaced |= data.text().is_err();
+                if quits {
+                    unread = Some(data.clone());
+                }
+                match data.into_sole_bytes() {
+                    Ok((bytes, lease)) => {
+                        input_lease = lease;
+                        String::from_utf8(bytes)
+                            .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
+                    }
+                    Err(shared) => shared.to_string(),
+                }
             } else {
                 let path = resolve(ctx.cwd, name);
                 match ctx.fs.read_file(&path).await {
@@ -448,8 +506,12 @@ impl Builtin for Sed {
                     }
                 }
             };
-            split_lines(&content, sep, index, |line| lines.push(line));
-            raw.push(content);
+            raw.push(if backups {
+                content.clone()
+            } else {
+                String::new()
+            });
+            split_lines(content, sep, index, |line| lines.push(line));
         }
 
         // Segment the stream: one segment overall, or one per operand under
@@ -492,6 +554,8 @@ impl Builtin for Sed {
         };
 
         machine.feed = feed;
+        machine.input_lease = input_lease;
+
         let mut stdout = String::new();
         let mut edits: Vec<(usize, String, String)> = Vec::new();
 
@@ -517,6 +581,8 @@ impl Builtin for Sed {
                 // A cap or a read error cut the result short: keep the file.
             } else if in_place {
                 edits.push((index, name.to_string(), produced));
+            } else if stdout.is_empty() {
+                stdout = produced;
             } else {
                 stdout.push_str(&produced);
             }
@@ -529,13 +595,14 @@ impl Builtin for Sed {
             && !replaced
             && names.iter().all(|name| name == "-")
             && names.len() == 1
-            && let Some(stdin) = ctx.stdin
-            && let Some(slot) = ctx.shell.as_ref().and_then(|s| s.stdin_consumed.as_ref())
+            && let Some(mut rest) = unread
         {
-            slot.store(
-                stdin.len().saturating_sub(machine.unread_bytes()),
-                std::sync::atomic::Ordering::Release,
-            );
+            let used = rest.len().saturating_sub(machine.unread_bytes());
+            if let Some(slot) = ctx.shell.as_ref().and_then(|s| s.stdin_consumed.as_ref()) {
+                slot.store(used, std::sync::atomic::Ordering::Release);
+            }
+            rest.consume_front(used);
+            ctx.return_stdin(rest);
         }
 
         if let Some(feed) = machine.feed.take() {

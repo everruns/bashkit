@@ -504,7 +504,7 @@ pub(super) fn closed_input_status(name: &str, args: &[String], bundled: bool) ->
         | "sha256sum" | "sha512sum" | "read" | "tr" | "b2sum" | "base32" | "base64" | "bzip2"
         | "cut" | "expand" | "factor" | "fmt" | "fold" | "gunzip" | "gzip" | "nl" | "numfmt"
         | "paste" | "pr" | "sha224sum" | "sha384sum" | "shuf" | "split" | "sum" | "tsort"
-        | "unexpand" | "uniq" => 1,
+        | "unexpand" | "uniq" | "dd" | "basenc" => 1,
         _ => return None,
     };
     if args

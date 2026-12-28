@@ -500,8 +500,6 @@ macro_rules! compound_redirect_body {
                 }
                 Err(e) => return Err(e),
             };
-            // Keep stdin's byte/text storage admitted through the body.
-            let _stdin_storage = stdin_setup.stdin_lease;
             let stdin = stdin_setup.stdin;
             // An input of its own replaces the whole stdin: the body must
             // not read on into the enclosing pipe once it is used up.

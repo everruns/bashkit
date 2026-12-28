@@ -1307,842 +1307,105 @@ echo "${v//a/${#c[$bs]}}"; echo "rc=$?"
 rc=0
 ### end
 
-### nested_expansion_deep_x12_bs__mid9_k_x_x__use7_cat_e1_q_mid_e1_true
+### nested_expansion_deep_x12_bs__mid9_k_x_x__use6_echo_c_mid_no
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo "${c[${k:+$bs$bs}]:-no}"; echo "rc=$?"
+### expect
+no
+rc=0
+### end
+
+### nested_expansion_deep_x12_bs__mid10_c_x__use7_cat_e1_q_mid_e1_true
 declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
 w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
 
 cat <<E1
-[${q:-${k:+$bs$bs}}]
+[${q:-${c["$bs"]}}]
 E1
 true; echo "rc=$?"
 ### expect
-[\\]
+[bs]
 rc=0
 ### end
 
-### nested_expansion_deep_x13_at__mid0_q_x__use0_echo_mid
+### nested_expansion_deep_x13_at__mid1_q_x__use0_echo_mid
 declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
 w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
 
-echo ${q:-$at}; echo "rc=$?"
+echo ${q:-"$at"}; echo "rc=$?"
 ### expect
 @
 rc=0
 ### end
 
-### nested_expansion_deep_x13_at__mid1_q_x__use1_echo_mid
+### nested_expansion_deep_x13_at__mid2_c_x__use1_echo_mid
 declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
 w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
 
-echo "[${q:-"$at"}]"; echo "rc=$?"
-### expect
-[@]
-rc=0
-### end
-
-### nested_expansion_deep_x13_at__mid2_c_x__use2_echo_q_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo "${q:-${c[$at]}}"; echo "rc=$?"
-### expect
-at
-rc=0
-### end
-
-### nested_expansion_deep_x13_at__mid3_c_x_none__use3_echo_q_mid_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo ${q:-"${c[$at]:-none} " ${c[$at]:-none}}; echo "rc=$?"
-### expect
-at  at
-rc=0
-### end
-
-### nested_expansion_deep_x13_at__mid4_v_x_z__use4_echo_v_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo "${v%%${v/$at/Z}*}"; echo "rc=$?"
-### expect
-
-rc=0
-### end
-
-### nested_expansion_deep_x13_at__mid5_v_b_x__use5_echo_v_a_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo "${v//a/${v/b/$at}}"; echo "rc=$?"
-### expect
-a/@]c}d*e/b]c}d*e
-rc=0
-### end
-
-### nested_expansion_deep_x13_at__mid6_v_x__use6_echo_c_mid_no
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo "${c[${v#*$at}]:-no}"; echo "rc=$?"
-### expect
-no
-rc=0
-### end
-
-### nested_expansion_deep_x13_at__mid7_echo_x__use7_cat_e1_q_mid_e1_true
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-cat <<E1
-[${q:-$(echo "$at")}]
-E1
-true; echo "rc=$?"
-### expect
-[@]
-rc=0
-### end
-
-### nested_expansion_deep_x13_at__mid9_k_x_x__use0_echo_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo ${k:+$at$at}; echo "rc=$?"
-### expect
-@@
-rc=0
-### end
-
-### nested_expansion_deep_x13_at__mid10_c_x__use1_echo_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo "[${c["$at"]}]"; echo "rc=$?"
+echo "[${c[$at]}]"; echo "rc=$?"
 ### expect
 [at]
 rc=0
 ### end
 
-### nested_expansion_deep_x14_sl__mid0_q_x__use2_echo_q_mid
+### nested_expansion_deep_x13_at__mid3_c_x_none__use2_echo_q_mid
 declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
 w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
 
-echo "${q:-${q:-$sl}}"; echo "rc=$?"
+echo "${q:-${c[$at]:-none}}"; echo "rc=$?"
 ### expect
-/
+at
 rc=0
 ### end
 
-### nested_expansion_deep_x14_sl__mid1_q_x__use3_echo_q_mid_mid
+### nested_expansion_deep_x13_at__mid4_v_x_z__use3_echo_q_mid_mid
 declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
 w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
 
-echo ${q:-"${q:-"$sl"} " ${q:-"$sl"}}; echo "rc=$?"
-### expect
-/  /
-rc=0
-### end
-
-### nested_expansion_deep_x14_sl__mid2_c_x__use4_echo_v_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo "${v%%${c[$sl]}*}"; echo "rc=$?"
-### expect
-
-rc=0
-### end
-
-### nested_expansion_deep_x14_sl__mid3_c_x_none__use5_echo_v_a_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo "${v//a/${c[$sl]:-none}}"; echo "rc=$?"
-### expect
-none/b]c}d*e
-rc=0
-### end
-
-### nested_expansion_deep_x14_sl__mid4_v_x_z__use6_echo_c_mid_no
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo "${c[${v/$sl/Z}]:-no}"; echo "rc=$?"
-### expect
-no
-rc=0
-### end
-
-### nested_expansion_deep_x14_sl__mid5_v_b_x__use7_cat_e1_q_mid_e1_true
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-cat <<E1
-[${q:-${v/b/$sl}}]
-E1
-true; echo "rc=$?"
-### expect
-[a//]c}d*e]
-rc=0
-### end
-
-### nested_expansion_deep_x14_sl__mid7_echo_x__use0_echo_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo $(echo "$sl"); echo "rc=$?"
-### expect
-/
-rc=0
-### end
-
-### nested_expansion_deep_x14_sl__mid8_c_x__use1_echo_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo "[${#c[$sl]}]"; echo "rc=$?"
-### expect
-[0]
-rc=0
-### end
-
-### nested_expansion_deep_x14_sl__mid9_k_x_x__use2_echo_q_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo "${q:-${k:+$sl$sl}}"; echo "rc=$?"
-### expect
-//
-rc=0
-### end
-
-### nested_expansion_deep_x14_sl__mid10_c_x__use3_echo_q_mid_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo ${q:-"${c["$sl"]} " ${c["$sl"]}}; echo "rc=$?"
-### expect
- 
-rc=0
-### end
-
-### nested_expansion_deep_x15_cmd__mid0_q_x__use4_echo_v_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo "${v%%${q:-$cmd}*}"; echo "rc=$?"
-### expect
-a/b]c}d*e
-rc=0
-### end
-
-### nested_expansion_deep_x15_cmd__mid1_q_x__use5_echo_v_a_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo "${v//a/${q:-"$cmd"}}"; echo "rc=$?"
-### expect
-$(echo no)/b]c}d*e
-rc=0
-### end
-
-### nested_expansion_deep_x15_cmd__mid2_c_x__use6_echo_c_mid_no
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo "${c[${c[$cmd]}]:-no}"; echo "rc=$?"
-### expect
-no
-rc=0
-### end
-
-### nested_expansion_deep_x15_cmd__mid3_c_x_none__use7_cat_e1_q_mid_e1_true
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-cat <<E1
-[${q:-${c[$cmd]:-none}}]
-E1
-true; echo "rc=$?"
-### expect
-[none]
-rc=0
-### end
-
-### nested_expansion_deep_x15_cmd__mid5_v_b_x__use0_echo_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo ${v/b/$cmd}; echo "rc=$?"
-### expect
-a/$(echo no)]c}d*e
-rc=0
-### end
-
-### nested_expansion_deep_x15_cmd__mid6_v_x__use1_echo_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo "[${v#*$cmd}]"; echo "rc=$?"
-### expect
-[a/b]c}d*e]
-rc=0
-### end
-
-### nested_expansion_deep_x15_cmd__mid7_echo_x__use2_echo_q_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo "${q:-$(echo "$cmd")}"; echo "rc=$?"
-### expect
-$(echo no)
-rc=0
-### end
-
-### nested_expansion_deep_x15_cmd__mid8_c_x__use3_echo_q_mid_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo ${q:-"${#c[$cmd]} " ${#c[$cmd]}}; echo "rc=$?"
-### expect
-0  0
-rc=0
-### end
-
-### nested_expansion_deep_x15_cmd__mid9_k_x_x__use4_echo_v_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo "${v%%${k:+$cmd$cmd}*}"; echo "rc=$?"
-### expect
-a/b]c}d*e
-rc=0
-### end
-
-### nested_expansion_deep_x15_cmd__mid10_c_x__use5_echo_v_a_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo "${v//a/${c["$cmd"]}}"; echo "rc=$?"
-### expect
-/b]c}d*e
-rc=0
-### end
-
-### nested_expansion_deep_x16_dq__mid0_q_x__use6_echo_c_mid_no
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo "${c[${q:-$dq}]:-no}"; echo "rc=$?"
-### expect
-no
-rc=0
-### end
-
-### nested_expansion_deep_x16_dq__mid1_q_x__use7_cat_e1_q_mid_e1_true
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-cat <<E1
-[${q:-${q:-"$dq"}}]
-E1
-true; echo "rc=$?"
-### expect
-["]
-rc=0
-### end
-
-### nested_expansion_deep_x16_dq__mid3_c_x_none__use0_echo_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo ${c[$dq]:-none}; echo "rc=$?"
-### expect
-none
-rc=0
-### end
-
-### nested_expansion_deep_x16_dq__mid4_v_x_z__use1_echo_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo "[${v/$dq/Z}]"; echo "rc=$?"
-### expect
-[a/b]c}d*e]
-rc=0
-### end
-
-### nested_expansion_deep_x16_dq__mid5_v_b_x__use2_echo_q_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo "${q:-${v/b/$dq}}"; echo "rc=$?"
-### expect
-a/"]c}d*e
-rc=0
-### end
-
-### nested_expansion_deep_x16_dq__mid6_v_x__use3_echo_q_mid_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo ${q:-"${v#*$dq} " ${v#*$dq}}; echo "rc=$?"
+echo ${q:-"${v/$at/Z} " ${v/$at/Z}}; echo "rc=$?"
 ### expect
 a/b]c}d*e  a/b]c}d*e
 rc=0
 ### end
 
-### nested_expansion_deep_x16_dq__mid7_echo_x__use4_echo_v_mid
+### nested_expansion_deep_x13_at__mid5_v_b_x__use4_echo_v_mid
 declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
 w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
 
-echo "${v%%$(echo "$dq")*}"; echo "rc=$?"
+echo "${v%%${v/b/$at}*}"; echo "rc=$?"
 ### expect
 a/b]c}d*e
 rc=0
 ### end
 
-### nested_expansion_deep_x16_dq__mid8_c_x__use5_echo_v_a_mid
+### nested_expansion_deep_x13_at__mid6_v_x__use5_echo_v_a_mid
 declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
 w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
 
-echo "${v//a/${#c[$dq]}}"; echo "rc=$?"
-### expect
-0/b]c}d*e
-rc=0
-### end
-
-### nested_expansion_deep_x16_dq__mid9_k_x_x__use6_echo_c_mid_no
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo "${c[${k:+$dq$dq}]:-no}"; echo "rc=$?"
-### expect
-no
-rc=0
-### end
-
-### nested_expansion_deep_x16_dq__mid10_c_x__use7_cat_e1_q_mid_e1_true
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-cat <<E1
-[${q:-${c["$dq"]}}]
-E1
-true; echo "rc=$?"
-### expect
-[]
-rc=0
-### end
-
-### nested_expansion_deep_x17_k__mid1_q_x__use0_echo_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo ${q:-"'$k'"}; echo "rc=$?"
-### expect
-'b'
-rc=0
-### end
-
-### nested_expansion_deep_x17_k__mid2_c_x__use1_echo_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo "[${c['$k']}]"; echo "rc=$?"
-### expect
-[lit]
-rc=0
-### end
-
-### nested_expansion_deep_x17_k__mid3_c_x_none__use2_echo_q_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo "${q:-${c['$k']:-none}}"; echo "rc=$?"
-### expect
-lit
-rc=0
-### end
-
-### nested_expansion_deep_x17_k__mid4_v_x_z__use3_echo_q_mid_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo ${q:-"${v/'$k'/Z} " ${v/'$k'/Z}}; echo "rc=$?"
-### expect
-a/b]c}d*e  a/b]c}d*e
-rc=0
-### end
-
-### nested_expansion_deep_x17_k__mid5_v_b_x__use4_echo_v_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo "${v%%${v/b/'$k'}*}"; echo "rc=$?"
-### expect
-a/b]c}d*e
-rc=0
-### end
-
-### nested_expansion_deep_x17_k__mid6_v_x__use5_echo_v_a_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo "${v//a/${v#*'$k'}}"; echo "rc=$?"
+echo "${v//a/${v#*$at}}"; echo "rc=$?"
 ### expect
 a/b]c}d*e/b]c}d*e
 rc=0
 ### end
 
-### nested_expansion_deep_x17_k__mid7_echo_x__use6_echo_c_mid_no
+### nested_expansion_deep_x13_at__mid7_echo_x__use6_echo_c_mid_no
 declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
 w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
 
-echo "${c[$(echo "'$k'")]:-no}"; echo "rc=$?"
+echo "${c[$(echo "$at")]:-no}"; echo "rc=$?"
 ### expect
-no
+at
 rc=0
 ### end
 
-### nested_expansion_deep_x17_k__mid8_c_x__use7_cat_e1_q_mid_e1_true
+### nested_expansion_deep_x13_at__mid8_c_x__use7_cat_e1_q_mid_e1_true
 declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
 w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
 
 cat <<E1
-[${q:-${#c['$k']}}]
-E1
-true; echo "rc=$?"
-### expect
-[3]
-rc=0
-### end
-
-### nested_expansion_deep_x17_k__mid10_c_x__use0_echo_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo ${c["'$k'"]}; echo "rc=$?"
-### expect
-
-rc=0
-### end
-
-### nested_expansion_deep_x18_x_y__mid0_q_x__use1_echo_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo "[${q:-x\ y}]"; echo "rc=$?"
-### expect
-[x\ y]
-rc=0
-### end
-
-### nested_expansion_deep_x18_x_y__mid1_q_x__use2_echo_q_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo "${q:-${q:-"x\ y"}}"; echo "rc=$?"
-### expect
-x y
-rc=0
-### end
-
-### nested_expansion_deep_x18_x_y__mid2_c_x__use3_echo_q_mid_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo ${q:-"${c[x\ y]} " ${c[x\ y]}}; echo "rc=$?"
-### expect
-7  7
-rc=0
-### end
-
-### nested_expansion_deep_x18_x_y__mid3_c_x_none__use4_echo_v_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo "${v%%${c[x\ y]:-none}*}"; echo "rc=$?"
-### expect
-a/b]c}d*e
-rc=0
-### end
-
-### nested_expansion_deep_x18_x_y__mid4_v_x_z__use5_echo_v_a_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo "${v//a/${v/x\ y/Z}}"; echo "rc=$?"
-### expect
-a/b]c}d*e/b]c}d*e
-rc=0
-### end
-
-### nested_expansion_deep_x18_x_y__mid5_v_b_x__use6_echo_c_mid_no
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo "${c[${v/b/x\ y}]:-no}"; echo "rc=$?"
-### expect
-no
-rc=0
-### end
-
-### nested_expansion_deep_x18_x_y__mid6_v_x__use7_cat_e1_q_mid_e1_true
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-cat <<E1
-[${q:-${v#*x\ y}}]
-E1
-true; echo "rc=$?"
-### expect
-[a/b]c}d*e]
-rc=0
-### end
-
-### nested_expansion_deep_x18_x_y__mid8_c_x__use0_echo_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo ${#c[x\ y]}; echo "rc=$?"
-### expect
-1
-rc=0
-### end
-
-### nested_expansion_deep_x18_x_y__mid9_k_x_x__use1_echo_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo "[${k:+x\ yx\ y}]"; echo "rc=$?"
-### expect
-[x\ yx\ y]
-rc=0
-### end
-
-### nested_expansion_deep_x18_x_y__mid10_c_x__use2_echo_q_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo "${q:-${c["x\ y"]}}"; echo "rc=$?"
-### expect
-
-rc=0
-### end
-
-### nested_expansion_deep_x19_v_i_1__mid0_q_x__use3_echo_q_mid_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo ${q:-"${q:-${v:$i:1}} " ${q:-${v:$i:1}}}; echo "rc=$?"
-### expect
-/  /
-rc=0
-### end
-
-### nested_expansion_deep_x19_v_i_1__mid1_q_x__use4_echo_v_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo "${v%%${q:-"${v:$i:1}"}*}"; echo "rc=$?"
-### expect
-a
-rc=0
-### end
-
-### nested_expansion_deep_x19_v_i_1__mid2_c_x__use5_echo_v_a_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo "${v//a/${c[${v:$i:1}]}}"; echo "rc=$?"
-### expect
-/b]c}d*e
-rc=0
-### end
-
-### nested_expansion_deep_x19_v_i_1__mid3_c_x_none__use6_echo_c_mid_no
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo "${c[${c[${v:$i:1}]:-none}]:-no}"; echo "rc=$?"
-### expect
-no
-rc=0
-### end
-
-### nested_expansion_deep_x19_v_i_1__mid4_v_x_z__use7_cat_e1_q_mid_e1_true
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-cat <<E1
-[${q:-${v/${v:$i:1}/Z}}]
-E1
-true; echo "rc=$?"
-### expect
-[aZb]c}d*e]
-rc=0
-### end
-
-### nested_expansion_deep_x19_v_i_1__mid6_v_x__use0_echo_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo ${v#*${v:$i:1}}; echo "rc=$?"
-### expect
-b]c}d*e
-rc=0
-### end
-
-### nested_expansion_deep_x19_v_i_1__mid7_echo_x__use1_echo_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo "[$(echo "${v:$i:1}")]"; echo "rc=$?"
-### expect
-[/]
-rc=0
-### end
-
-### nested_expansion_deep_x19_v_i_1__mid8_c_x__use2_echo_q_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo "${q:-${#c[${v:$i:1}]}}"; echo "rc=$?"
-### expect
-0
-rc=0
-### end
-
-### nested_expansion_deep_x19_v_i_1__mid9_k_x_x__use3_echo_q_mid_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo ${q:-"${k:+${v:$i:1}${v:$i:1}} " ${k:+${v:$i:1}${v:$i:1}}}; echo "rc=$?"
-### expect
-//  //
-rc=0
-### end
-
-### nested_expansion_deep_x19_v_i_1__mid10_c_x__use4_echo_v_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo "${v%%${c["${v:$i:1}"]}*}"; echo "rc=$?"
-### expect
-
-rc=0
-### end
-
-### nested_expansion_deep_x20_v__mid0_q_x__use5_echo_v_a_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo "${v//a/${q:-${v##*/}}}"; echo "rc=$?"
-### expect
-b]c}d*e/b]c}d*e
-rc=0
-### end
-
-### nested_expansion_deep_x20_v__mid1_q_x__use6_echo_c_mid_no
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo "${c[${q:-"${v##*/}"}]:-no}"; echo "rc=$?"
-### expect
-no
-rc=0
-### end
-
-### nested_expansion_deep_x20_v__mid2_c_x__use7_cat_e1_q_mid_e1_true
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-cat <<E1
-[${q:-${c[${v##*/}]}}]
-E1
-true; echo "rc=$?"
-### expect
-[]
-rc=0
-### end
-
-### nested_expansion_deep_x20_v__mid4_v_x_z__use0_echo_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo ${v/${v##*/}/Z}; echo "rc=$?"
-### expect
-a/Z
-rc=0
-### end
-
-### nested_expansion_deep_x20_v__mid5_v_b_x__use1_echo_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo "[${v/b/${v##*/}}]"; echo "rc=$?"
-### expect
-[a/b]c}d*e]c}d*e]
-rc=0
-### end
-
-### nested_expansion_deep_x20_v__mid6_v_x__use2_echo_q_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo "${q:-${v#*${v##*/}}}"; echo "rc=$?"
-### expect
-
-rc=0
-### end
-
-### nested_expansion_deep_x20_v__mid7_echo_x__use3_echo_q_mid_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo ${q:-"$(echo "${v##*/}") " $(echo "${v##*/}")}; echo "rc=$?"
-### expect
-b]c}d*e  b]c}d*e
-rc=0
-### end
-
-### nested_expansion_deep_x20_v__mid8_c_x__use4_echo_v_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo "${v%%${#c[${v##*/}]}*}"; echo "rc=$?"
-### expect
-a/b]c}d*e
-rc=0
-### end
-
-### nested_expansion_deep_x20_v__mid9_k_x_x__use5_echo_v_a_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo "${v//a/${k:+${v##*/}${v##*/}}}"; echo "rc=$?"
-### expect
-b]c}d*eb]c}d*e/b]c}d*e
-rc=0
-### end
-
-### nested_expansion_deep_x20_v__mid10_c_x__use6_echo_c_mid_no
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo "${c[${c["${v##*/}"]}]:-no}"; echo "rc=$?"
-### expect
-no
-rc=0
-### end
-
-### nested_expansion_deep_x21_i_1__mid0_q_x__use7_cat_e1_q_mid_e1_true
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-cat <<E1
-[${q:-${q:-$((i+1))}}]
+[${q:-${#c[$at]}}]
 E1
 true; echo "rc=$?"
 ### expect
@@ -2150,85 +1413,832 @@ true; echo "rc=$?"
 rc=0
 ### end
 
-### nested_expansion_deep_x21_i_1__mid2_c_x__use0_echo_mid
+### nested_expansion_deep_x13_at__mid10_c_x__use0_echo_mid
 declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
 w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
 
-echo ${c[$((i+1))]}; echo "rc=$?"
+echo ${c["$at"]}; echo "rc=$?"
 ### expect
-
+at
 rc=0
 ### end
 
-### nested_expansion_deep_x21_i_1__mid3_c_x_none__use1_echo_mid
+### nested_expansion_deep_x14_sl__mid0_q_x__use1_echo_mid
 declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
 w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
 
-echo "[${c[$((i+1))]:-none}]"; echo "rc=$?"
+echo "[${q:-$sl}]"; echo "rc=$?"
 ### expect
-[none]
+[/]
 rc=0
 ### end
 
-### nested_expansion_deep_x21_i_1__mid4_v_x_z__use2_echo_q_mid
+### nested_expansion_deep_x14_sl__mid1_q_x__use2_echo_q_mid
 declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
 w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
 
-echo "${q:-${v/$((i+1))/Z}}"; echo "rc=$?"
+echo "${q:-${q:-"$sl"}}"; echo "rc=$?"
+### expect
+/
+rc=0
+### end
+
+### nested_expansion_deep_x14_sl__mid2_c_x__use3_echo_q_mid_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo ${q:-"${c[$sl]} " ${c[$sl]}}; echo "rc=$?"
+### expect
+ 
+rc=0
+### end
+
+### nested_expansion_deep_x14_sl__mid3_c_x_none__use4_echo_v_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo "${v%%${c[$sl]:-none}*}"; echo "rc=$?"
 ### expect
 a/b]c}d*e
 rc=0
 ### end
 
-### nested_expansion_deep_x21_i_1__mid5_v_b_x__use3_echo_q_mid_mid
+### nested_expansion_deep_x14_sl__mid4_v_x_z__use5_echo_v_a_mid
 declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
 w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
 
-echo ${q:-"${v/b/$((i+1))} " ${v/b/$((i+1))}}; echo "rc=$?"
+echo "${v//a/${v/$sl/Z}}"; echo "rc=$?"
 ### expect
-a/2]c}d*e  a/2]c}d*e
+aZb]c}d*e/b]c}d*e
 rc=0
 ### end
 
-### nested_expansion_deep_x21_i_1__mid6_v_x__use4_echo_v_mid
+### nested_expansion_deep_x14_sl__mid5_v_b_x__use6_echo_c_mid_no
 declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
 w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
 
-echo "${v%%${v#*$((i+1))}*}"; echo "rc=$?"
-### expect
-
-rc=0
-### end
-
-### nested_expansion_deep_x21_i_1__mid7_echo_x__use5_echo_v_a_mid
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo "${v//a/$(echo "$((i+1))")}"; echo "rc=$?"
-### expect
-2/b]c}d*e
-rc=0
-### end
-
-### nested_expansion_deep_x21_i_1__mid8_c_x__use6_echo_c_mid_no
-declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
-w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
-
-echo "${c[${#c[$((i+1))]}]:-no}"; echo "rc=$?"
+echo "${c[${v/b/$sl}]:-no}"; echo "rc=$?"
 ### expect
 no
 rc=0
 ### end
 
-### nested_expansion_deep_x21_i_1__mid9_k_x_x__use7_cat_e1_q_mid_e1_true
+### nested_expansion_deep_x14_sl__mid6_v_x__use7_cat_e1_q_mid_e1_true
 declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
 w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
 
 cat <<E1
-[${q:-${k:+$((i+1))$((i+1))}}]
+[${q:-${v#*$sl}}]
 E1
 true; echo "rc=$?"
 ### expect
-[22]
+[b]c}d*e]
+rc=0
+### end
+
+### nested_expansion_deep_x14_sl__mid8_c_x__use0_echo_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo ${#c[$sl]}; echo "rc=$?"
+### expect
+0
+rc=0
+### end
+
+### nested_expansion_deep_x14_sl__mid9_k_x_x__use1_echo_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo "[${k:+$sl$sl}]"; echo "rc=$?"
+### expect
+[//]
+rc=0
+### end
+
+### nested_expansion_deep_x14_sl__mid10_c_x__use2_echo_q_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo "${q:-${c["$sl"]}}"; echo "rc=$?"
+### expect
+
+rc=0
+### end
+
+### nested_expansion_deep_x15_cmd__mid0_q_x__use3_echo_q_mid_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo ${q:-"${q:-$cmd} " ${q:-$cmd}}; echo "rc=$?"
+### expect
+$(echo no)  $(echo no)
+rc=0
+### end
+
+### nested_expansion_deep_x15_cmd__mid1_q_x__use4_echo_v_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo "${v%%${q:-"$cmd"}*}"; echo "rc=$?"
+### expect
+a/b]c}d*e
+rc=0
+### end
+
+### nested_expansion_deep_x15_cmd__mid2_c_x__use5_echo_v_a_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo "${v//a/${c[$cmd]}}"; echo "rc=$?"
+### expect
+/b]c}d*e
+rc=0
+### end
+
+### nested_expansion_deep_x15_cmd__mid3_c_x_none__use6_echo_c_mid_no
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo "${c[${c[$cmd]:-none}]:-no}"; echo "rc=$?"
+### expect
+no
+rc=0
+### end
+
+### nested_expansion_deep_x15_cmd__mid4_v_x_z__use7_cat_e1_q_mid_e1_true
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+cat <<E1
+[${q:-${v/$cmd/Z}}]
+E1
+true; echo "rc=$?"
+### expect
+[a/b]c}d*e]
+rc=0
+### end
+
+### nested_expansion_deep_x15_cmd__mid6_v_x__use0_echo_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo ${v#*$cmd}; echo "rc=$?"
+### expect
+a/b]c}d*e
+rc=0
+### end
+
+### nested_expansion_deep_x15_cmd__mid7_echo_x__use1_echo_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo "[$(echo "$cmd")]"; echo "rc=$?"
+### expect
+[$(echo no)]
+rc=0
+### end
+
+### nested_expansion_deep_x15_cmd__mid8_c_x__use2_echo_q_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo "${q:-${#c[$cmd]}}"; echo "rc=$?"
+### expect
+0
+rc=0
+### end
+
+### nested_expansion_deep_x15_cmd__mid9_k_x_x__use3_echo_q_mid_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo ${q:-"${k:+$cmd$cmd} " ${k:+$cmd$cmd}}; echo "rc=$?"
+### expect
+$(echo no)$(echo no)  $(echo no)$(echo no)
+rc=0
+### end
+
+### nested_expansion_deep_x15_cmd__mid10_c_x__use4_echo_v_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo "${v%%${c["$cmd"]}*}"; echo "rc=$?"
+### expect
+
+rc=0
+### end
+
+### nested_expansion_deep_x16_dq__mid0_q_x__use5_echo_v_a_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo "${v//a/${q:-$dq}}"; echo "rc=$?"
+### expect
+"/b]c}d*e
+rc=0
+### end
+
+### nested_expansion_deep_x16_dq__mid1_q_x__use6_echo_c_mid_no
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo "${c[${q:-"$dq"}]:-no}"; echo "rc=$?"
+### expect
+no
+rc=0
+### end
+
+### nested_expansion_deep_x16_dq__mid2_c_x__use7_cat_e1_q_mid_e1_true
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+cat <<E1
+[${q:-${c[$dq]}}]
+E1
+true; echo "rc=$?"
+### expect
+[]
+rc=0
+### end
+
+### nested_expansion_deep_x16_dq__mid4_v_x_z__use0_echo_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo ${v/$dq/Z}; echo "rc=$?"
+### expect
+a/b]c}d*e
+rc=0
+### end
+
+### nested_expansion_deep_x16_dq__mid5_v_b_x__use1_echo_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo "[${v/b/$dq}]"; echo "rc=$?"
+### expect
+[a/"]c}d*e]
+rc=0
+### end
+
+### nested_expansion_deep_x16_dq__mid6_v_x__use2_echo_q_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo "${q:-${v#*$dq}}"; echo "rc=$?"
+### expect
+a/b]c}d*e
+rc=0
+### end
+
+### nested_expansion_deep_x16_dq__mid7_echo_x__use3_echo_q_mid_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo ${q:-"$(echo "$dq") " $(echo "$dq")}; echo "rc=$?"
+### expect
+"  "
+rc=0
+### end
+
+### nested_expansion_deep_x16_dq__mid8_c_x__use4_echo_v_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo "${v%%${#c[$dq]}*}"; echo "rc=$?"
+### expect
+a/b]c}d*e
+rc=0
+### end
+
+### nested_expansion_deep_x16_dq__mid9_k_x_x__use5_echo_v_a_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo "${v//a/${k:+$dq$dq}}"; echo "rc=$?"
+### expect
+""/b]c}d*e
+rc=0
+### end
+
+### nested_expansion_deep_x16_dq__mid10_c_x__use6_echo_c_mid_no
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo "${c[${c["$dq"]}]:-no}"; echo "rc=$?"
+### expect
+no
+rc=0
+### end
+
+### nested_expansion_deep_x17_k__mid0_q_x__use7_cat_e1_q_mid_e1_true
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+cat <<E1
+[${q:-${q:-'$k'}}]
+E1
+true; echo "rc=$?"
+### expect
+['b']
+rc=0
+### end
+
+### nested_expansion_deep_x17_k__mid2_c_x__use0_echo_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo ${c['$k']}; echo "rc=$?"
+### expect
+lit
+rc=0
+### end
+
+### nested_expansion_deep_x17_k__mid3_c_x_none__use1_echo_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo "[${c['$k']:-none}]"; echo "rc=$?"
+### expect
+[lit]
+rc=0
+### end
+
+### nested_expansion_deep_x17_k__mid4_v_x_z__use2_echo_q_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo "${q:-${v/'$k'/Z}}"; echo "rc=$?"
+### expect
+a/b]c}d*e
+rc=0
+### end
+
+### nested_expansion_deep_x17_k__mid5_v_b_x__use3_echo_q_mid_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo ${q:-"${v/b/'$k'} " ${v/b/'$k'}}; echo "rc=$?"
+### expect
+a/$k]c}d*e  a/$k]c}d*e
+rc=0
+### end
+
+### nested_expansion_deep_x17_k__mid6_v_x__use4_echo_v_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo "${v%%${v#*'$k'}*}"; echo "rc=$?"
+### expect
+
+rc=0
+### end
+
+### nested_expansion_deep_x17_k__mid7_echo_x__use5_echo_v_a_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo "${v//a/$(echo "'$k'")}"; echo "rc=$?"
+### expect
+'b'/b]c}d*e
+rc=0
+### end
+
+### nested_expansion_deep_x17_k__mid8_c_x__use6_echo_c_mid_no
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo "${c[${#c['$k']}]:-no}"; echo "rc=$?"
+### expect
+no
+rc=0
+### end
+
+### nested_expansion_deep_x17_k__mid9_k_x_x__use7_cat_e1_q_mid_e1_true
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+cat <<E1
+[${q:-${k:+'$k''$k'}}]
+E1
+true; echo "rc=$?"
+### expect
+['b''b']
+rc=0
+### end
+
+### nested_expansion_deep_x18_x_y__mid0_q_x__use0_echo_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo ${q:-x\ y}; echo "rc=$?"
+### expect
+x y
+rc=0
+### end
+
+### nested_expansion_deep_x18_x_y__mid1_q_x__use1_echo_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo "[${q:-"x\ y"}]"; echo "rc=$?"
+### expect
+[x y]
+rc=0
+### end
+
+### nested_expansion_deep_x18_x_y__mid2_c_x__use2_echo_q_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo "${q:-${c[x\ y]}}"; echo "rc=$?"
+### expect
+7
+rc=0
+### end
+
+### nested_expansion_deep_x18_x_y__mid3_c_x_none__use3_echo_q_mid_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo ${q:-"${c[x\ y]:-none} " ${c[x\ y]:-none}}; echo "rc=$?"
+### expect
+7  7
+rc=0
+### end
+
+### nested_expansion_deep_x18_x_y__mid4_v_x_z__use4_echo_v_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo "${v%%${v/x\ y/Z}*}"; echo "rc=$?"
+### expect
+
+rc=0
+### end
+
+### nested_expansion_deep_x18_x_y__mid5_v_b_x__use5_echo_v_a_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo "${v//a/${v/b/x\ y}}"; echo "rc=$?"
+### expect
+a/x y]c}d*e/b]c}d*e
+rc=0
+### end
+
+### nested_expansion_deep_x18_x_y__mid6_v_x__use6_echo_c_mid_no
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo "${c[${v#*x\ y}]:-no}"; echo "rc=$?"
+### expect
+no
+rc=0
+### end
+
+### nested_expansion_deep_x18_x_y__mid7_echo_x__use7_cat_e1_q_mid_e1_true
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+cat <<E1
+[${q:-$(echo "x\ y")}]
+E1
+true; echo "rc=$?"
+### expect
+[x\ y]
+rc=0
+### end
+
+### nested_expansion_deep_x18_x_y__mid9_k_x_x__use0_echo_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo ${k:+x\ yx\ y}; echo "rc=$?"
+### expect
+x yx y
+rc=0
+### end
+
+### nested_expansion_deep_x18_x_y__mid10_c_x__use1_echo_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo "[${c["x\ y"]}]"; echo "rc=$?"
+### expect
+[]
+rc=0
+### end
+
+### nested_expansion_deep_x19_v_i_1__mid0_q_x__use2_echo_q_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo "${q:-${q:-${v:$i:1}}}"; echo "rc=$?"
+### expect
+/
+rc=0
+### end
+
+### nested_expansion_deep_x19_v_i_1__mid1_q_x__use3_echo_q_mid_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo ${q:-"${q:-"${v:$i:1}"} " ${q:-"${v:$i:1}"}}; echo "rc=$?"
+### expect
+/  /
+rc=0
+### end
+
+### nested_expansion_deep_x19_v_i_1__mid2_c_x__use4_echo_v_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo "${v%%${c[${v:$i:1}]}*}"; echo "rc=$?"
+### expect
+
+rc=0
+### end
+
+### nested_expansion_deep_x19_v_i_1__mid3_c_x_none__use5_echo_v_a_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo "${v//a/${c[${v:$i:1}]:-none}}"; echo "rc=$?"
+### expect
+none/b]c}d*e
+rc=0
+### end
+
+### nested_expansion_deep_x19_v_i_1__mid4_v_x_z__use6_echo_c_mid_no
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo "${c[${v/${v:$i:1}/Z}]:-no}"; echo "rc=$?"
+### expect
+no
+rc=0
+### end
+
+### nested_expansion_deep_x19_v_i_1__mid5_v_b_x__use7_cat_e1_q_mid_e1_true
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+cat <<E1
+[${q:-${v/b/${v:$i:1}}}]
+E1
+true; echo "rc=$?"
+### expect
+[a//]c}d*e]
+rc=0
+### end
+
+### nested_expansion_deep_x19_v_i_1__mid7_echo_x__use0_echo_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo $(echo "${v:$i:1}"); echo "rc=$?"
+### expect
+/
+rc=0
+### end
+
+### nested_expansion_deep_x19_v_i_1__mid8_c_x__use1_echo_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo "[${#c[${v:$i:1}]}]"; echo "rc=$?"
+### expect
+[0]
+rc=0
+### end
+
+### nested_expansion_deep_x19_v_i_1__mid9_k_x_x__use2_echo_q_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo "${q:-${k:+${v:$i:1}${v:$i:1}}}"; echo "rc=$?"
+### expect
+//
+rc=0
+### end
+
+### nested_expansion_deep_x19_v_i_1__mid10_c_x__use3_echo_q_mid_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo ${q:-"${c["${v:$i:1}"]} " ${c["${v:$i:1}"]}}; echo "rc=$?"
+### expect
+ 
+rc=0
+### end
+
+### nested_expansion_deep_x20_v__mid0_q_x__use4_echo_v_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo "${v%%${q:-${v##*/}}*}"; echo "rc=$?"
+### expect
+a/
+rc=0
+### end
+
+### nested_expansion_deep_x20_v__mid1_q_x__use5_echo_v_a_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo "${v//a/${q:-"${v##*/}"}}"; echo "rc=$?"
+### expect
+b]c}d*e/b]c}d*e
+rc=0
+### end
+
+### nested_expansion_deep_x20_v__mid2_c_x__use6_echo_c_mid_no
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo "${c[${c[${v##*/}]}]:-no}"; echo "rc=$?"
+### expect
+no
+rc=0
+### end
+
+### nested_expansion_deep_x20_v__mid3_c_x_none__use7_cat_e1_q_mid_e1_true
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+cat <<E1
+[${q:-${c[${v##*/}]:-none}}]
+E1
+true; echo "rc=$?"
+### expect
+[none]
+rc=0
+### end
+
+### nested_expansion_deep_x20_v__mid5_v_b_x__use0_echo_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo ${v/b/${v##*/}}; echo "rc=$?"
+### expect
+a/b]c}d*e]c}d*e
+rc=0
+### end
+
+### nested_expansion_deep_x20_v__mid6_v_x__use1_echo_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo "[${v#*${v##*/}}]"; echo "rc=$?"
+### expect
+[]
+rc=0
+### end
+
+### nested_expansion_deep_x20_v__mid7_echo_x__use2_echo_q_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo "${q:-$(echo "${v##*/}")}"; echo "rc=$?"
+### expect
+b]c}d*e
+rc=0
+### end
+
+### nested_expansion_deep_x20_v__mid8_c_x__use3_echo_q_mid_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo ${q:-"${#c[${v##*/}]} " ${#c[${v##*/}]}}; echo "rc=$?"
+### expect
+0  0
+rc=0
+### end
+
+### nested_expansion_deep_x20_v__mid9_k_x_x__use4_echo_v_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo "${v%%${k:+${v##*/}${v##*/}}*}"; echo "rc=$?"
+### expect
+a/b]c}d*e
+rc=0
+### end
+
+### nested_expansion_deep_x20_v__mid10_c_x__use5_echo_v_a_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo "${v//a/${c["${v##*/}"]}}"; echo "rc=$?"
+### expect
+/b]c}d*e
+rc=0
+### end
+
+### nested_expansion_deep_x21_i_1__mid0_q_x__use6_echo_c_mid_no
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo "${c[${q:-$((i+1))}]:-no}"; echo "rc=$?"
+### expect
+no
+rc=0
+### end
+
+### nested_expansion_deep_x21_i_1__mid1_q_x__use7_cat_e1_q_mid_e1_true
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+cat <<E1
+[${q:-${q:-"$((i+1))"}}]
+E1
+true; echo "rc=$?"
+### expect
+[2]
+rc=0
+### end
+
+### nested_expansion_deep_x21_i_1__mid3_c_x_none__use0_echo_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo ${c[$((i+1))]:-none}; echo "rc=$?"
+### expect
+none
+rc=0
+### end
+
+### nested_expansion_deep_x21_i_1__mid4_v_x_z__use1_echo_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo "[${v/$((i+1))/Z}]"; echo "rc=$?"
+### expect
+[a/b]c}d*e]
+rc=0
+### end
+
+### nested_expansion_deep_x21_i_1__mid5_v_b_x__use2_echo_q_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo "${q:-${v/b/$((i+1))}}"; echo "rc=$?"
+### expect
+a/2]c}d*e
+rc=0
+### end
+
+### nested_expansion_deep_x21_i_1__mid6_v_x__use3_echo_q_mid_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo ${q:-"${v#*$((i+1))} " ${v#*$((i+1))}}; echo "rc=$?"
+### expect
+a/b]c}d*e  a/b]c}d*e
+rc=0
+### end
+
+### nested_expansion_deep_x21_i_1__mid7_echo_x__use4_echo_v_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo "${v%%$(echo "$((i+1))")*}"; echo "rc=$?"
+### expect
+a/b]c}d*e
+rc=0
+### end
+
+### nested_expansion_deep_x21_i_1__mid8_c_x__use5_echo_v_a_mid
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo "${v//a/${#c[$((i+1))]}}"; echo "rc=$?"
+### expect
+0/b]c}d*e
+rc=0
+### end
+
+### nested_expansion_deep_x21_i_1__mid9_k_x_x__use6_echo_c_mid_no
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+echo "${c[${k:+$((i+1))$((i+1))}]:-no}"; echo "rc=$?"
+### expect
+no
+rc=0
+### end
+
+### nested_expansion_deep_x21_i_1__mid10_c_x__use7_cat_e1_q_mid_e1_true
+declare -A c=([a]=low [b]=5 ["x y"]=7 ["]"]=br ["}"]=cu ['$k']=lit ["'"]=sq ['*']=st ['\']=bs [@]=at); a=(a b)
+w=A; k=b; i=1; v='a/b]c}d*e'; unset q; sp='x y'; br=']'; cu='}'; dl='$k'; sq="'"; st='*'; bs='\'; at='@'; sl='/'; cmd='$(echo no)'; dq='"'
+
+cat <<E1
+[${q:-${c["$((i+1))"]}}]
+E1
+true; echo "rc=$?"
+### expect
+[]
 rc=0
 ### end

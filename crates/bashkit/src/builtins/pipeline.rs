@@ -961,14 +961,38 @@ impl Builtin for Tee {
 
         let streams = stdout.is_some();
         let mut output = Vec::new();
-        let mut input = InputChunks::stdin(&ctx)?;
-        while let Some(piece) = written.next(&mut input, <[u8]>::len).await? {
+        let mut broken = false;
+        let mut input = if shown.is_empty() && ctx.stdin_stream().is_none() {
+            // All of it is here: the files get it without another copy.
+            let whole = ctx.stdin_to_end().await?;
+            written.write_whole(whole.as_bytes()).await?;
+            match &stdout {
+                Some(out) => {
+                    for piece in whole.as_bytes().chunks(super::STREAM_CHUNK_BYTES) {
+                        if !out.write(piece).await? {
+                            broken = !outlives_stdout;
+                            break;
+                        }
+                    }
+                }
+                None => output = whole.as_bytes().to_vec(),
+            }
+            None
+        } else {
+            Some(InputChunks::stdin(&ctx)?)
+        };
+        if broken {
+            return Ok(super::broken_pipe());
+        }
+        while let Some(input) = &mut input
+            && let Some(piece) = written.next(input, <[u8]>::len).await?
+        {
             if let Some(out) = &stdout
                 && !out.write(&piece).await?
             {
                 if !outlives_stdout {
                     written.flush().await?;
-                    return Ok(ExecResult::with_code(String::new(), 141));
+                    return Ok(super::broken_pipe());
                 }
                 stdout = None;
             }

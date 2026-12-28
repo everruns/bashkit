@@ -132,10 +132,7 @@ impl Builtin for Tsort {
             .filter(|a| *a != "--")
             .collect();
         if let Some(bad) = operands.iter().find(|a| a.starts_with('-') && **a != "-") {
-            return Ok(ExecResult::err(
-                format!("tsort: unrecognized option '{bad}'\n"),
-                1,
-            ));
+            return Ok(ExecResult::err(super::invalid_option_text("tsort", bad), 1));
         }
         if operands.len() > 1 {
             return Ok(ExecResult::err(

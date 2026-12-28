@@ -295,6 +295,13 @@ async fn every_filter_carries_the_whole_live_byte_limit() {
         "{ DATA | cat | FILTER | cat; } > /dev/null",
         "( DATA | FILTER ) | wc -c",
         "p() { DATA; }; { p | FILTER; } > /dev/null",
+        // A redirected file (#3257).
+        "FILTER < /data > /dev/null",
+        "{ FILTER; } < /data > /dev/null",
+        "x() { FILTER < /data; }; x | wc -c",
+        "x() { FILTER; }; x < /data > /dev/null",
+        "exec 3< /data; FILTER <&3 > /dev/null",
+        "exec < /data; FILTER > /dev/null",
     ];
     let filters = [
         "cat",
@@ -352,6 +359,77 @@ async fn every_filter_carries_the_whole_live_byte_limit() {
         }
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// `sed` holds a line close to the limit once, if it does not change it.
+#[tokio::test]
+async fn sed_carries_one_line_as_long_as_the_live_byte_limit() {
+    const LIMIT: usize = 1_000_000;
+    for (script, len) in [
+        ("sed s/a/b/ < /line | wc -c", 850_001),
+        ("{ cat /line | sed s/a/b/; } | wc -c", 850_001),
+        ("{ sed '' < /line; } | wc -c", 850_001),
+        ("sed -n p < /half | wc -c", 400_001),
+        ("sed 's/x/yy/' < /half | wc -c", 400_002),
+        ("sed '$!d' < /tail | wc -c", 850_001),
+    ] {
+        let mut bash =
+            with_execution(ExecutionLimits::new().max_live_intermediate_bytes(LIMIT as u64));
+        for (name, head, line) in [
+            ("/line", "", 850_000),
+            ("/half", "", 400_000),
+            ("/tail", "one\ntwo\n", 850_000),
+        ] {
+            let content = format!("{head}{}\n", "x".repeat(line));
+            bash.fs()
+                .write_file(std::path::Path::new(name), content.as_bytes())
+                .await
+                .unwrap();
+        }
+        let r = bash
+            .exec(script)
+            .await
+            .unwrap_or_else(|e| panic!("{script}: {e}"));
+        assert_eq!(
+            (&*r.stdout, r.exit_code),
+            (&*format!("{len}\n"), 0),
+            "{script} {}",
+            r.stderr
+        );
+    }
+}
+
+/// What a filter that frees its input does not read stays for the next one.
+#[tokio::test]
+async fn filters_that_take_stdin_leave_what_they_do_not_read() {
+    for (script, expected) in [
+        ("{ sed 1q; cat; } <<< $'1\n2\n3'", "1\n2\n3\n"),
+        ("{ sed -n 2q; tr 3 z; } <<< $'1\n2\n3'", "z\n"),
+        ("{ expand /f; cat; } <<< in", "f\nin\n"),
+        ("{ dd bs=1 count=2 status=none; cat; } <<< abcd", "abcd\n"),
+        ("{ tr a b; cat; echo end; } <<< a", "b\nend\n"),
+        ("tr() { echo mine; }; { tr a b; cat; } <<< a", "mine\na\n"),
+        (
+            "while read -r l; do echo \"$l\" | sed s/a/b/; done <<< $'a\na'",
+            "b\nb\n",
+        ),
+        (
+            "while read -r l; do sed s/a/b/; done <<< $'a\na\na'",
+            "b\nb\n",
+        ),
+        ("sed p - - <<< a", "a\na\na\na\n"),
+        ("sed 'r /dev/stdin' /f <<< a", "f\na\n"),
+        ("sed s/a/b/ /dev/stdin <<< a", "b\n"),
+        ("builtin command tr a b <<< a", "b\n"),
+    ] {
+        let mut bash = Bash::new();
+        bash.fs()
+            .write_file(std::path::Path::new("/f"), b"f\n")
+            .await
+            .unwrap();
+        let r = bash.exec(script).await.unwrap();
+        assert_eq!(r.stdout, expected, "{script} {}", r.stderr);
+    }
 }
 
 /// `cat` shares stdin that starts its output; what follows still follows.

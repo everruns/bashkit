@@ -25,19 +25,7 @@ pub(super) fn symbolic_mode(meta: &Metadata) -> String {
         'f' => '-',
         c => c,
     });
-    let mode = meta.mode;
-    for (shift, special, set_char) in [(6u32, 0o4000, 's'), (3, 0o2000, 's'), (0, 0o1000, 't')] {
-        let bits = (mode >> shift) & 7;
-        s.push(if bits & 4 != 0 { 'r' } else { '-' });
-        s.push(if bits & 2 != 0 { 'w' } else { '-' });
-        let x = bits & 1 != 0;
-        s.push(match (mode & special != 0, x) {
-            (true, true) => set_char,
-            (true, false) => set_char.to_ascii_uppercase(),
-            (false, true) => 'x',
-            (false, false) => '-',
-        });
-    }
+    s.push_str(&crate::builtins::chmod::permission_text(meta.mode));
     s
 }
 

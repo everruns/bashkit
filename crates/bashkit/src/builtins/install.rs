@@ -18,7 +18,7 @@ fn parse_mode(mode: &str) -> Option<u32> {
     if !mode.is_empty() && mode.bytes().all(|b| (b'0'..=b'7').contains(&b)) {
         return u32::from_str_radix(mode, 8).ok().filter(|m| *m <= 0o7777);
     }
-    super::fileops::apply_symbolic_mode(mode, 0)
+    super::chmod::apply_mode(mode, 0, false, 0)
 }
 
 #[async_trait]

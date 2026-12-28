@@ -47,7 +47,7 @@ use crate::builtins::limits::SED_MAX_CYCLE_STEPS;
 use crate::builtins::streamed_files::StreamedFiles;
 use crate::builtins::{InputChunks, StdoutStream, cut_records};
 use crate::error::Error;
-use crate::limits::{BudgetedString, ExecutionBudget, LimitExceeded};
+use crate::limits::{BudgetedString, ExecutionBudget, ExecutionBudgetLease, LimitExceeded};
 
 /// One input line plus the two facts the engine needs about it.
 pub(super) struct InputLine {
@@ -94,6 +94,17 @@ impl Sink {
             self.push(self.sep);
         } else {
             self.missing_newline = true;
+        }
+    }
+
+    /// `line`, taking `text` over when it starts the output.
+    fn line_owned(&mut self, text: BudgetedString, had_newline: bool) {
+        self.flush_pending();
+        if self.error.is_none() && self.buf.is_empty() {
+            self.buf = text;
+            self.line("", had_newline);
+        } else {
+            self.line(&text, had_newline);
         }
     }
 
@@ -213,6 +224,8 @@ pub(super) struct Machine<'a> {
 
     // Per-segment state.
     lines: VecDeque<InputLine>,
+    /// For the text in `lines`; shrinks as they are read (#3257).
+    pub(super) input_lease: Option<ExecutionBudgetLease>,
     /// More lines, until its input ends.
     pub(super) feed: Option<Feed<'a>>,
     /// Lines read.
@@ -278,6 +291,7 @@ impl<'a> Machine<'a> {
             stopped: false,
             flush_newline_on_quit: false,
             lines: VecDeque::new(),
+            input_lease: None,
             feed: None,
             cursor: 0,
             line_no: 0,
@@ -336,11 +350,13 @@ impl<'a> Machine<'a> {
         Ok(std::mem::replace(&mut self.ps, fresh))
     }
 
-    /// Replace pattern space, dropping the old charge before taking the new
-    /// one so a same-size rewrite near the limit is not double-counted.
-    fn set_ps(&mut self, text: &str) -> Result<(), LimitExceeded> {
-        self.ps = self.fresh_space()?;
-        self.ps.try_push_str(text)
+    /// The next line, moved out of `lines` with its part of the lease.
+    fn take_line(&mut self) -> Option<InputLine> {
+        let line = self.lines.pop_front()?;
+        if let Some(lease) = &mut self.input_lease {
+            lease.release(line.text.len());
+        }
+        Some(line)
     }
 
     /// Run one input stream and return everything it wrote to stdout.
@@ -401,7 +417,11 @@ impl<'a> Machine<'a> {
                 }
                 Cycle::Auto => {
                     if !self.quiet {
-                        self.out.line(&self.ps, self.ps_had_newline);
+                        // The next cycle reads a new pattern space: hand this
+                        // one over, so that a line as long as the budget
+                        // allows is held once.
+                        let ps = self.take_ps()?;
+                        self.out.line_owned(ps, self.ps_had_newline);
                     }
                     self.flush_appends();
                 }
@@ -602,7 +622,7 @@ impl<'a> Machine<'a> {
                         self.exit_code = Some(0);
                         return Cycle::Auto;
                     }
-                    let Some(line) = self.lines.pop_front() else {
+                    let Some(line) = self.take_line() else {
                         return Cycle::Break;
                     };
                     // GNU joins with the buffer delimiter (NUL under -z).
@@ -862,7 +882,7 @@ impl<'a> Machine<'a> {
         };
         let text = String::from_utf8_lossy(&piece);
         feed.replaced |= text.as_bytes() != &piece[..];
-        super::split_lines(&text, sep, 0, |line| self.lines.push_back(line));
+        super::split_lines(text.into_owned(), sep, 0, |line| self.lines.push_back(line));
         Ok(true)
     }
 
@@ -902,23 +922,10 @@ impl<'a> Machine<'a> {
         if !self.more().await {
             return false;
         }
-        let Some(line) = self.lines.pop_front() else {
+        let Some(line) = self.take_line() else {
             return false;
         };
-        // Admit the line as scratch: it lives until set_ps stores a fresh
-        // charged copy, so its bytes stay charged the whole time. Admission
-        // itself fails closed.
-        let admitted = match &self.execution_budget {
-            Some(budget) => budget
-                .lease_bytes(line.text.len())
-                .and_then(|lease| budget.consume_input(line.text.len()).map(|_| Some(lease))),
-            None => Ok(None),
-        };
-        let stored = match admitted {
-            Ok(_scratch) => self.set_ps(&line.text),
-            Err(error) => Err(error),
-        };
-        if let Err(error) = stored {
+        if let Err(error) = self.start_ps(line.text) {
             self.space_fail(error);
             return false;
         }
@@ -929,6 +936,18 @@ impl<'a> Machine<'a> {
         // Reading a line clears the `t`/`T` flag, as GNU's read_pattern_space does.
         self.sub_made = false;
         true
+    }
+
+    /// Make `text` the pattern space, dropping the old charge before taking
+    /// the new one so a same-size rewrite near the limit is not counted twice.
+    fn start_ps(&mut self, text: String) -> Result<(), LimitExceeded> {
+        self.ps = self.fresh_space()?;
+        if let Some(budget) = &self.execution_budget {
+            budget.consume_input(text.len())?;
+            self.ps = BudgetedString::adopt(text, None, budget)?;
+            return Ok(());
+        }
+        self.ps.try_push_owned(text)
     }
 
     fn label_pc(&self, target: &str) -> usize {

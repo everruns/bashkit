@@ -88,9 +88,9 @@ impl LiveRegion {
         self.held.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn file(&self) -> Option<PathBuf> {
+    fn file(&self) -> Option<open_file::OpenFile> {
         match live_target(&self.targets[0])? {
-            FdTarget::WriteFile(path, _) | FdTarget::AppendFile(path, _) => Some(path),
+            FdTarget::File(file) if file.can_write_again() => Some(file),
             _ => None,
         }
     }
@@ -244,12 +244,16 @@ impl LiveWriter {
                     due = Some(Box::pin(async move { timer.sleep(FLUSH_AFTER).await }));
                 }
             }
-            if let Some(path) = &file
+            if let Some(open) = &file
                 && (chunk.is_none() || self.region.held().stdout.len() >= FLUSH_BYTES)
             {
                 due = None;
                 let data = self.region.held().stdout.clone();
-                if self.fs.append_file(path, data.as_bytes()).await.is_ok() {
+                if open
+                    .write_once(&*self.fs, data.as_bytes(), &self.budget)
+                    .await
+                    .is_ok()
+                {
                     // Only now: a write that is cut off is done again.
                     self.region.held().stdout = crate::StreamData::new();
                 } else {

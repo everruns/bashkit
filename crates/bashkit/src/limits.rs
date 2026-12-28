@@ -1302,6 +1302,23 @@ impl ExecutionBudgetLease {
         Ok(())
     }
 
+    /// Take over what `other` holds.
+    pub(crate) fn merge(&mut self, mut other: Self) {
+        self.bytes = self.bytes.saturating_add(std::mem::take(&mut other.bytes));
+    }
+
+    /// Give back `bytes` of it.
+    pub(crate) fn release(&mut self, bytes: usize) {
+        let bytes = u64::try_from(bytes).unwrap_or(u64::MAX);
+        self.shrink_to(self.bytes.saturating_sub(bytes));
+    }
+
+    /// Give back all but `bytes`, after part of the buffer was freed.
+    pub(crate) fn release_down_to(&mut self, bytes: usize) {
+        let bytes = u64::try_from(bytes).unwrap_or(u64::MAX);
+        self.shrink_to(bytes.min(self.bytes));
+    }
+
     fn shrink_to(&mut self, bytes: u64) {
         debug_assert!(bytes <= self.bytes);
         let released = self.bytes - bytes;
