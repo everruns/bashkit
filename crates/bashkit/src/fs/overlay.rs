@@ -31,7 +31,7 @@
 // while holding lock). This is intentional - corrupted state should not propagate.
 #![allow(clippy::unwrap_used)]
 
-use crate::time_compat::SystemTime;
+use crate::time_compat::{SandboxClock, SystemTime};
 use async_trait::async_trait;
 use std::collections::HashSet;
 use std::io::{Error as IoError, ErrorKind};
@@ -288,25 +288,30 @@ impl OverlayFs {
     /// # }
     /// ```
     pub fn with_limits(lower: Arc<dyn FileSystem>, limits: FsLimits) -> Self {
-        Self::with_upper_layout(lower, limits, false)
+        Self::with_upper_layout(lower, limits, false, SandboxClock::default())
     }
 
     // BashBuilder overlays the shell root, where standard directories and
     // device emulation remain part of the shell contract. Project mounts use
     // the public data-overlay constructor and get no synthetic entries.
-    pub(crate) fn with_shell_layout(lower: Arc<dyn FileSystem>, limits: FsLimits) -> Self {
-        Self::with_upper_layout(lower, limits, true)
+    pub(crate) fn with_shell_layout(
+        lower: Arc<dyn FileSystem>,
+        limits: FsLimits,
+        clock: SandboxClock,
+    ) -> Self {
+        Self::with_upper_layout(lower, limits, true, clock)
     }
 
-    fn with_upper_layout(lower: Arc<dyn FileSystem>, limits: FsLimits, shell: bool) -> Self {
+    fn with_upper_layout(
+        lower: Arc<dyn FileSystem>,
+        limits: FsLimits,
+        shell: bool,
+        clock: SandboxClock,
+    ) -> Self {
         // Mirror limits on upper layer so pre-populated files cannot bypass quotas.
         Self {
             lower,
-            upper: if shell {
-                InMemoryFs::with_limits(limits.clone())
-            } else {
-                InMemoryFs::empty_with_limits(limits.clone())
-            },
+            upper: InMemoryFs::with_layout(limits.clone(), shell, clock),
             whiteouts: RwLock::new(HashSet::new()),
             mutation_lock: tokio::sync::Mutex::new(()),
             limits,

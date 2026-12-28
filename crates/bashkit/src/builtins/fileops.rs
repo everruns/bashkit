@@ -5,7 +5,7 @@
 // conversion would leak process timezone through a later `date -r`.
 
 use super::clap_cache::cached_command;
-use crate::time_compat::SystemTime;
+use crate::time_compat::{SandboxClock, SystemTime, WallClock};
 use async_trait::async_trait;
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use std::io::ErrorKind;
@@ -719,17 +719,17 @@ impl Builtin for Mv {
 /// Usage: touch FILE...
 #[derive(Default)]
 pub struct Touch {
-    clock: super::Date,
+    clock: SandboxClock,
 }
 
 impl Touch {
     /// Touch builtin parsing `-d` dates against `clock` (shared with `date`).
-    pub fn with_clock(clock: super::Date) -> Self {
+    pub(crate) fn with_clock(clock: SandboxClock) -> Self {
         Self { clock }
     }
 }
 
-fn parse_touch_timestamp(raw: &str) -> std::result::Result<SystemTime, String> {
+fn parse_touch_timestamp(raw: &str, clock: WallClock) -> std::result::Result<SystemTime, String> {
     let (main, seconds) = match raw.split_once('.') {
         Some((main, seconds)) => {
             if seconds.len() != 2 || !seconds.chars().all(|ch| ch.is_ascii_digit()) {
@@ -748,7 +748,7 @@ fn parse_touch_timestamp(raw: &str) -> std::result::Result<SystemTime, String> {
     }
 
     let year = match main.len() {
-        8 => crate::time_compat::now_utc().year(),
+        8 => clock.now().year(),
         10 => {
             let yy = main[0..2]
                 .parse::<i32>()
@@ -796,7 +796,8 @@ impl Builtin for Touch {
 
         let fail = |msg: String| Ok(ExecResult::err(msg, 1));
         let mut files = Vec::new();
-        let mut target_time = SystemTime::now();
+        let date = super::Date::with_clock(self.clock.wall());
+        let mut target_time = self.clock.file_time();
         let mut no_create = false;
         let mut reference: Option<String> = None;
         let mut args = ctx.args.iter();
@@ -826,7 +827,7 @@ impl Builtin for Touch {
                         let Some(v) = value() else {
                             return fail("touch: option '--date' requires an argument\n".into());
                         };
-                        match self.clock.parse_date(ctx.env.get("TZ"), &v) {
+                        match date.parse_date(ctx.env.get("TZ"), &v) {
                             Ok(dt) => target_time = crate::time_compat::from_chrono(dt),
                             Err(_) => return fail(format!("touch: invalid date format '{v}'\n")),
                         }
@@ -856,7 +857,7 @@ impl Builtin for Touch {
                         let Some(v) = value() else {
                             return fail("touch: option requires an argument -- 'd'\n".into());
                         };
-                        match self.clock.parse_date(ctx.env.get("TZ"), &v) {
+                        match date.parse_date(ctx.env.get("TZ"), &v) {
                             Ok(dt) => target_time = crate::time_compat::from_chrono(dt),
                             Err(_) => return fail(format!("touch: invalid date format '{v}'\n")),
                         }
@@ -865,7 +866,7 @@ impl Builtin for Touch {
                         let Some(v) = value() else {
                             return fail("touch: option requires an argument -- 't'\n".into());
                         };
-                        match parse_touch_timestamp(&v) {
+                        match parse_touch_timestamp(&v, self.clock.wall()) {
                             Ok(parsed) => target_time = parsed,
                             Err(err) => return fail(err),
                         }

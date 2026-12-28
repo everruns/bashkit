@@ -29,6 +29,7 @@
 //! - Total statement count per invocation at `max_statements` (10k default).
 //! - `.read` recursion depth bounded by `MAX_DOT_READ_DEPTH` (16, hard-coded).
 
+mod clock;
 mod dot_commands;
 mod engine;
 mod formatter;
@@ -49,6 +50,7 @@ use crate::interpreter::ExecResult;
 
 use super::{Builtin, Context, check_help_version, resolve_path};
 use crate::fs::vfs_join;
+use clock::SandboxDialect;
 use dot_commands::{DotError, DotOutcome};
 use engine::{QueryLimits, SqliteEngine};
 use formatter::{OutputMode, OutputOpts, render_bounded};
@@ -454,6 +456,8 @@ impl Builtin for Sqlite {
         let execution_budget = ctx
             .execution_budget()
             .and_then(|budget| budget.try_with(Clone::clone).ok());
+        let tz = ctx.env.get("TZ").cloned();
+        let dialect = Arc::new(SandboxDialect::new(ctx.clock().wall(), tz.clone()));
         let mut remaining_script_bytes = self.limits.max_script_bytes.saturating_sub(script_len);
         let mut remaining_statements = self.limits.max_statements.saturating_sub(stmts.len());
 
@@ -463,7 +467,8 @@ impl Builtin for Sqlite {
         // (transactions can span shell commands).
         match &db_target {
             DbTarget::Memory => {
-                let engine = match SqliteEngine::open_pure_memory(self.limits.max_db_bytes) {
+                let engine = match SqliteEngine::open_pure_memory(self.limits.max_db_bytes, dialect)
+                {
                     Ok(e) => e,
                     Err(msg) => {
                         return Ok(ExecResult::err(format!("sqlite: {}\n", sanitize(&msg)), 1));
@@ -525,6 +530,7 @@ impl Builtin for Sqlite {
                         &ctx.fs,
                         &self.limits,
                         execution_budget.clone(),
+                        dialect,
                     )
                     .await
                     {
@@ -534,7 +540,9 @@ impl Builtin for Sqlite {
                         }
                     }
                 } else {
-                    guard.take().expect("cached engine does not need reopening")
+                    let engine = guard.take().expect("cached engine does not need reopening");
+                    engine.set_time_zone(tz);
+                    engine
                 };
                 // Return the engine to the cache only after persistence succeeds.
                 // If the invocation is cancelled during an await, it drops the engine.
@@ -775,6 +783,7 @@ async fn open_file_engine(
     fs: &Arc<dyn FileSystem>,
     limits: &SqliteLimits,
     execution_budget: Option<crate::limits::ExecutionBudget>,
+    dialect: Arc<SandboxDialect>,
 ) -> std::result::Result<SqliteEngine, String> {
     match backend {
         SqliteBackend::Memory => {
@@ -796,7 +805,7 @@ async fn open_file_engine(
                 }
                 Err(_) => None,
             };
-            SqliteEngine::open_memory(initial.as_deref(), limits.max_db_bytes)
+            SqliteEngine::open_memory(initial.as_deref(), limits.max_db_bytes, dialect)
         }
         SqliteBackend::Vfs => {
             static VFS_OPEN_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -815,7 +824,7 @@ async fn open_file_engine(
                 io_path.clone(),
                 path.to_path_buf(),
             );
-            SqliteEngine::open_vfs(io, &io_path, limits.max_db_bytes)
+            SqliteEngine::open_vfs(io, &io_path, limits.max_db_bytes, dialect)
         }
     }
 }

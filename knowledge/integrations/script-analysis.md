@@ -113,6 +113,11 @@ carrier × context combinations (`no_hidden_dispatch_through_wrappers`).
 Erring toward opaque costs a host one prompt; erring the other way is a
 bypass.
 
+Two later reports needed three things at once (a quote, in an operand, in an
+assignment), which lists that combine two things never drew.
+`analysis_differential_tests::drawn_scripts_hide_nothing` composes them at
+random, several levels deep.
+
 The API reports these as *unknown*, never as *safe*: a command whose name is
 not statically determined has `name == null`, and the script-level
 `has_dynamic_commands` / `has_interpreter_reentry` flags are set. A host that treats "no

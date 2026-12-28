@@ -667,8 +667,8 @@ impl Default for Metadata {
             mode: 0o644,
             uid: 1000,
             gid: 1000,
-            modified: SystemTime::now(),
-            created: SystemTime::now(),
+            modified: SystemTime::now(), // host-state-ok: made by the host
+            created: SystemTime::now(),  // host-state-ok: made by the host
         }
     }
 }

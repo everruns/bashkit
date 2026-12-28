@@ -584,7 +584,8 @@ async fn run_python(
     macro_rules! in_vm {
         ($e:expr) => {{
             let _window = crate::vm_meter::VmWindow::enter(&meter);
-            $e
+            // Monty compiles and runs nested source by native recursion.
+            crate::interpreter::on_evaluator_stack(|| $e)
         }};
     }
     let limits = ResourceLimits::default()
@@ -1375,7 +1376,7 @@ fn map_vfs_error(e: crate::Error, path: &Path) -> ExtFunctionResult {
 
 /// Handle datetime.date.today() using the sandbox virtual clock.
 fn handle_date_today() -> ExtFunctionResult {
-    let now = virtual_now_utc();
+    let now = virtual_utc_now();
     ExtFunctionResult::Return(MontyObject::date(MontyDate {
         year: now.year(),
         month: now.month() as u8,
@@ -1388,7 +1389,7 @@ fn handle_date_today() -> ExtFunctionResult {
 /// If tz is None, returns a naive datetime (no timezone info).
 /// If tz is a TimeZone, returns an aware datetime at that offset.
 fn handle_datetime_now(tz: Option<monty_types::MontyTimeZone>) -> ExtFunctionResult {
-    let base_utc = virtual_now_utc();
+    let base_utc = virtual_utc_now();
 
     if let Some(tz) = tz {
         // Aware datetime at the requested offset
@@ -1423,7 +1424,7 @@ fn handle_datetime_now(tz: Option<monty_types::MontyTimeZone>) -> ExtFunctionRes
     }
 }
 
-fn virtual_now_utc() -> chrono::DateTime<chrono::Utc> {
+fn virtual_utc_now() -> chrono::DateTime<chrono::Utc> {
     chrono::DateTime::<chrono::Utc>::from_timestamp(VIRTUAL_NOW_UNIX_SECS, VIRTUAL_NOW_NANOS)
         .expect("virtual timestamp constant must be valid")
 }

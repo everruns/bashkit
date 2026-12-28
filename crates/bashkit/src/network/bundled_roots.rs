@@ -9,9 +9,10 @@ use reqwest::{Certificate, Client};
 /// set: `SSL_CERT_FILE` counts even when empty, `SSL_CERT_DIR` needs a path.
 pub(super) fn configured_store() -> Option<&'static str> {
     if std::env::var_os("SSL_CERT_FILE").is_some() {
+        // host-state-ok: the host picks its trust store
         return Some("SSL_CERT_FILE");
     }
-    std::env::var_os("SSL_CERT_DIR")
+    std::env::var_os("SSL_CERT_DIR") // host-state-ok: the host picks its trust store
         .filter(|dirs| std::env::split_paths(dirs).any(|dir| !dir.as_os_str().is_empty()))
         .map(|_| "SSL_CERT_DIR")
 }

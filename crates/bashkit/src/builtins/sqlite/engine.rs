@@ -15,14 +15,14 @@
 //! Both expose the same query API. The builtin layer above is agnostic to
 //! which backend is active.
 
+use crate::interpreter::on_evaluator_stack;
 use crate::time_compat::Instant;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use turso_core::{
-    Connection, Database, IO, MemoryIO, Numeric, OpenFlags, SqliteDialect, StepResult, Value,
-};
+use turso_core::{Connection, Database, IO, MemoryIO, Numeric, OpenFlags, StepResult, Value};
 
+use super::clock::SandboxDialect;
 use super::vfs_io::BashkitVfsIO;
 
 /// Shared wall-clock budget for an engine's lifetime. Each `step()` cycle
@@ -171,6 +171,8 @@ pub(super) struct SqliteEngine {
     backend: Backend,
     _db: Arc<Database>,
     conn: Arc<Connection>,
+    /// Holds the clock and time zone of the SQL time functions.
+    dialect: Arc<SandboxDialect>,
     /// Path used to register the database file inside the IO. For
     /// [`Backend::Memory`] this is a unique `:memory:bashkit-N` string so
     /// concurrent engines never share state through turso's process-wide
@@ -197,6 +199,7 @@ impl SqliteEngine {
     pub(super) fn open_memory(
         initial_bytes: Option<&[u8]>,
         max_db_bytes: usize,
+        dialect: Arc<SandboxDialect>,
     ) -> EngineResult<Self> {
         let io: Arc<MemoryIO> = Arc::new(MemoryIO::new());
         let path = unique_memory_path();
@@ -206,30 +209,35 @@ impl SqliteEngine {
             seed_memory_io(&io, &path, bytes).map_err(turso_msg)?;
         }
         let io_dyn: Arc<dyn IO> = io.clone();
-        let db = Database::open_file(io_dyn, &path, Arc::new(SqliteDialect)).map_err(turso_msg)?;
+        let db = Database::open_file(io_dyn, &path, dialect.clone()).map_err(turso_msg)?;
         let conn = db.connect().map_err(turso_msg)?;
         Self::apply_page_limit(&conn, max_db_bytes);
+        dialect.check_stored_sql(&conn).map_err(turso_msg)?;
         Ok(Self {
             backend: Backend::Memory(io),
             _db: db,
             conn,
+            dialect,
             memory_path: Some(path),
         })
     }
 
     /// Open a true `:memory:` database (no file backing, no persistence).
     /// Use this when the caller never intends to extract bytes.
-    pub(super) fn open_pure_memory(max_db_bytes: usize) -> EngineResult<Self> {
+    pub(super) fn open_pure_memory(
+        max_db_bytes: usize,
+        dialect: Arc<SandboxDialect>,
+    ) -> EngineResult<Self> {
         let io: Arc<MemoryIO> = Arc::new(MemoryIO::new());
         let io_dyn: Arc<dyn IO> = io.clone();
-        let db =
-            Database::open_file(io_dyn, ":memory:", Arc::new(SqliteDialect)).map_err(turso_msg)?;
+        let db = Database::open_file(io_dyn, ":memory:", dialect.clone()).map_err(turso_msg)?;
         let conn = db.connect().map_err(turso_msg)?;
         Self::apply_page_limit(&conn, max_db_bytes);
         Ok(Self {
             backend: Backend::Memory(io),
             _db: db,
             conn,
+            dialect,
             memory_path: None,
         })
     }
@@ -241,18 +249,25 @@ impl SqliteEngine {
         io: Arc<BashkitVfsIO>,
         path_in_io: &str,
         max_db_bytes: usize,
+        dialect: Arc<SandboxDialect>,
     ) -> EngineResult<Self> {
         let io_dyn: Arc<dyn IO> = io.clone();
-        let db =
-            Database::open_file(io_dyn, path_in_io, Arc::new(SqliteDialect)).map_err(turso_msg)?;
+        let db = Database::open_file(io_dyn, path_in_io, dialect.clone()).map_err(turso_msg)?;
         let conn = db.connect().map_err(turso_msg)?;
         Self::apply_page_limit(&conn, max_db_bytes);
+        dialect.check_stored_sql(&conn).map_err(turso_msg)?;
         Ok(Self {
             backend: Backend::Vfs(io),
             _db: db,
             conn,
+            dialect,
             memory_path: Some(path_in_io.to_string()),
         })
+    }
+
+    /// The `TZ` for `localtime` from now on.
+    pub(super) fn set_time_zone(&self, tz: Option<String>) {
+        self.dialect.set_time_zone(tz);
     }
 
     /// Execute a single statement, materialising rows up-front so that the
@@ -265,7 +280,19 @@ impl SqliteEngine {
     /// here, which charges the execution budget one unit per
     /// [`PROGRESS_HANDLER_OPS`] VM instructions and interrupts the VDBE when
     /// the deadline or the budget is exhausted.
+    ///
+    /// Turso parses, translates and frees an expression by native recursion,
+    /// up to its own depth limit, which needs more than a worker's stack.
     pub(super) fn execute(
+        &self,
+        sql: &str,
+        deadline: Deadline,
+        limits: QueryLimits,
+    ) -> EngineResult<StatementOutcome> {
+        on_evaluator_stack(|| self.execute_statement(sql, deadline, limits))
+    }
+
+    fn execute_statement(
         &self,
         sql: &str,
         deadline: Deadline,
@@ -275,6 +302,7 @@ impl SqliteEngine {
         // *between* steps. Both are needed: see `PROGRESS_HANDLER_OPS`.
         let (_progress_guard, interrupt_reason) =
             ProgressHandlerGuard::install(&self.conn, deadline, limits.execution_budget.clone());
+        self.dialect.start_statement();
         let mut stmt = self.conn.prepare(sql).map_err(turso_msg)?;
         let mut outcome = StatementOutcome::default();
         for idx in 0..stmt.num_columns() {

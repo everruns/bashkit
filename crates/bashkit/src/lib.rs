@@ -679,6 +679,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
+use time_compat::{SandboxClock, WallClock};
 
 #[cfg(any(feature = "python", feature = "sqlite"))]
 fn env_opt_in_enabled(env: &HashMap<String, String>, key: &str) -> bool {
@@ -972,8 +973,8 @@ impl Default for Bash {
 /// `$HOME` / `~` is a real, writable directory. HOME defaults to
 /// `/home/<username>` (see Interpreter), which `InMemoryFs::new` does not create
 /// on its own. See issue #2128.
-fn inmem_fs_with_home(username: &str, limits: FsLimits) -> InMemoryFs {
-    let fs = InMemoryFs::with_limits(limits);
+fn inmem_fs_with_home(username: &str, limits: FsLimits, clock: SandboxClock) -> InMemoryFs {
+    let fs = InMemoryFs::with_layout(limits, true, clock);
     fs.add_dir(format!("/home/{username}"), 0o755);
     fs
 }
@@ -1456,7 +1457,7 @@ impl Bash {
         let recorded_live = self.interpreter.take_history_recorded_live();
         if let Ok(ref exec_result) = result {
             let cwd = self.interpreter.cwd().to_string_lossy().to_string();
-            let timestamp = crate::time_compat::now_utc().timestamp();
+            let timestamp = self.interpreter.clock().wall().now().timestamp();
             for line in script.lines().filter(|_| !recorded_live) {
                 let trimmed = line.trim();
                 if !trimmed.is_empty() && !trimmed.starts_with('#') {
@@ -1822,6 +1823,7 @@ impl Bash {
     pub fn mount_mcp(&self, vfs_path: impl AsRef<std::path::Path>, mount: McpMount) -> Result<()> {
         let path = normalize_path(vfs_path.as_ref());
         let fs = mount.into_shared_fs(
+            self.interpreter.clock().wall(),
             #[cfg(feature = "http_client")]
             self.interpreter.http_client_arc(),
         );
@@ -2503,10 +2505,16 @@ impl BashBuilder {
         self
     }
 
-    /// Set a fixed Unix epoch for the `date` builtin.
+    /// Set a fixed Unix epoch as the time that scripts see.
     ///
-    /// THREAT[TM-INF-018]: Prevents `date` from leaking real host time.
-    /// When set, `date` returns this fixed time instead of the real clock.
+    /// Everything that tells the time uses it: `date`, `printf '%(fmt)T'`,
+    /// `EPOCHSECONDS`, file times, `git commit`, history, jq's `now`, SQLite's
+    /// `CURRENT_TIMESTAMP` and `python3` (CPython). Scripts run twice print the same.
+    /// Each file written is one nanosecond newer than the one before it, so
+    /// `make`, `-nt` and `find -newer` keep working. A filesystem you supply
+    /// yourself keeps its own times.
+    ///
+    /// THREAT[TM-INF-018]: scripts cannot learn the host's time.
     pub fn fixed_epoch(mut self, epoch: i64) -> Self {
         self.fixed_epoch = Some(epoch);
         self.epoch_offset = None;
@@ -2514,12 +2522,12 @@ impl BashBuilder {
     }
 
     /// Apply a constant offset (in seconds) to the real system clock for
-    /// the `date` builtin. Use this when scripts need time to advance at
+    /// everything that [`fixed_epoch`](Self::fixed_epoch) covers. Use this when scripts need time to advance at
     /// real-clock rate but you want to obscure the absolute wall-clock
     /// time from the sandbox (timing-correlation resistance).
     ///
-    /// THREAT[TM-INF-018]: A non-zero offset prevents `date` from
-    /// exposing the host's exact wall-clock time while still letting
+    /// THREAT[TM-INF-018]: A non-zero offset prevents scripts from
+    /// seeing the host's exact wall-clock time while still letting
     /// time-sensitive scripts observe elapsed-time deltas.
     ///
     /// `fixed_epoch` and `epoch_offset` are mutually exclusive — the
@@ -3849,6 +3857,10 @@ impl BashBuilder {
     /// # }
     /// ```
     pub fn build(self) -> Bash {
+        // THREAT[TM-INF-018]: one clock for the shell and the filesystems made
+        // here. A filesystem from the host keeps the times that it reports.
+        let clock = SandboxClock::new(WallClock::resolve(self.fixed_epoch, self.epoch_offset));
+
         let base_fs: Arc<dyn FileSystem> = if let Some(fs) = self.fs {
             fs
         } else {
@@ -3862,7 +3874,11 @@ impl BashBuilder {
                 .username
                 .as_deref()
                 .unwrap_or(builtins::DEFAULT_USERNAME);
-            Arc::new(inmem_fs_with_home(username, self.filesystem_limits.clone()))
+            Arc::new(inmem_fs_with_home(
+                username,
+                self.filesystem_limits.clone(),
+                clock.clone(),
+            ))
         };
 
         // Layer 1: Apply real filesystem mounts (if any)
@@ -3871,6 +3887,7 @@ impl BashBuilder {
             &self.real_mounts,
             self.mount_path_allowlist.as_deref(),
             base_fs,
+            &clock,
         );
 
         // Layer 1.5: default root filesystem layout (/etc, /proc, /usr/bin).
@@ -3883,6 +3900,7 @@ impl BashBuilder {
                 self.hostname
                     .as_deref()
                     .unwrap_or(builtins::DEFAULT_HOSTNAME),
+                clock.wall(),
             ))
         });
         let base_fs: Arc<dyn FileSystem> = match &rootfs {
@@ -3893,7 +3911,8 @@ impl BashBuilder {
         // Layer 2: If there are mounted text/lazy files, wrap in an OverlayFs
         let has_mounts = !self.mounted_files.is_empty() || !self.mounted_lazy_files.is_empty();
         let base_fs: Arc<dyn FileSystem> = if has_mounts {
-            let overlay = OverlayFs::with_shell_layout(base_fs.clone(), base_fs.limits());
+            let overlay =
+                OverlayFs::with_shell_layout(base_fs.clone(), base_fs.limits(), clock.clone());
             for mf in &self.mounted_files {
                 overlay.upper().add_file(&mf.path, &mf.content, mf.mode);
             }
@@ -3951,8 +3970,7 @@ impl BashBuilder {
             self.env,
             self.username,
             self.hostname,
-            self.fixed_epoch,
-            self.epoch_offset,
+            clock,
             self.cwd,
             self.shell_features,
             self.builtin_filter,
@@ -4068,6 +4086,7 @@ impl BashBuilder {
         real_mounts: &[MountedRealDir],
         mount_allowlist: Option<&[PathBuf]>,
         base_fs: Arc<dyn FileSystem>,
+        clock: &SandboxClock,
     ) -> (Arc<dyn FileSystem>, HostMounts) {
         if real_mounts.is_empty() {
             return (base_fs, HostMounts::default());
@@ -4162,7 +4181,8 @@ impl BashBuilder {
                     // the writable upper layer; `OverlayFs::new` used the
                     // defaults, so a root mount silently raised the quota.
                     let limits = current_fs.limits();
-                    current_fs = Arc::new(OverlayFs::with_shell_layout(real_fs, limits));
+                    current_fs =
+                        Arc::new(OverlayFs::with_shell_layout(real_fs, limits, clock.clone()));
                     host_mounts.mounts.push(HostMount {
                         host_path: canonical_host,
                         vfs_path: PathBuf::from("/"),
@@ -4205,8 +4225,7 @@ impl BashBuilder {
         env: HashMap<String, String>,
         username: Option<String>,
         hostname: Option<String>,
-        fixed_epoch: Option<i64>,
-        epoch_offset: Option<i64>,
+        clock: SandboxClock,
         cwd: Option<PathBuf>,
         shell_features: ShellFeatures,
         builtin_filter: Option<interpreter::BuiltinFilter>,
@@ -4244,8 +4263,7 @@ impl BashBuilder {
             Arc::clone(&fs),
             username.clone(),
             hostname,
-            fixed_epoch,
-            epoch_offset,
+            clock,
             custom_builtins,
             host_builtins,
             shell_features,

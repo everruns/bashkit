@@ -34,6 +34,7 @@ use super::value::{Value, compare};
 use crate::builtins::limits::{
     AWK_MAX_CALL_DEPTH, AWK_MAX_FIELD_INDEX, AWK_MAX_STRING_BYTES, AWK_VARIABLE_OVERHEAD_BYTES,
 };
+use crate::interpreter::GrowStack;
 
 pub(super) type ArrId = usize;
 pub(super) type R<T> = Result<T, Unwind>;
@@ -1115,7 +1116,7 @@ impl Interp {
             Expr::Num(n) => Ok(Value::Num(*n)),
             Expr::Str(s) => Ok(Value::Str(s.clone())),
             Expr::Var(v) => self.get_var(*v),
-            _ => self.eval_boxed(e).await,
+            _ => GrowStack::boxed(self.eval_boxed(e)).await,
         }
     }
 

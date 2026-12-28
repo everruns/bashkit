@@ -21,7 +21,7 @@ use crate::interpreter::ExecResult;
 /// Largest `openssl rand` request (1 MiB).
 pub(crate) const OPENSSL_RAND_MAX_BYTES: usize = 1024 * 1024;
 
-fn random_bytes(n: usize) -> std::result::Result<Vec<u8>, String> {
+pub(crate) fn random_bytes(n: usize) -> std::result::Result<Vec<u8>, String> {
     let mut buf = vec![0u8; n];
     getrandom::fill(&mut buf).map_err(|_| "random source unavailable".to_string())?;
     Ok(buf)

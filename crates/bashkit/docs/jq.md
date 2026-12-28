@@ -139,6 +139,14 @@ inside a filter or parsed by `fromjson`. Exceeding this limit reports
 `try ... catch`. This bounds native-stack use during traversal and cleanup;
 raising the live-memory limit does not raise the nesting limit.
 
+A program nests at most 2,000 levels (200 on WebAssembly); a longer one ends with
+`jq: error: filter nesting limit (2000) exceeded` and exit 3. Each operator in a
+chain is a level, so `[1, 2, 3, ...]` written out holds about 2,000 elements;
+pass larger data as input or with `--argjson`. Recursion goes about 2,000 calls
+deep (64 on WebAssembly) and then reports `jq: error: recursion limit (2000) exceeded`
+with exit 5. A recursive call in tail position has no such limit, unless it
+passes itself a filter that changes with each call, as `f(g | g)` does.
+
 `--stream` produces path events directly from tokens without building a JSON
 tree, sharing ancestor keys. Path, event and container storage obey the same
 memory limit, and scanning checks work, cancellation and timeout limits even

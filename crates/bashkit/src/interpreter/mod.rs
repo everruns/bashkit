@@ -54,6 +54,9 @@ mod declare;
 mod expansion;
 mod glob;
 mod grow_stack;
+#[cfg(feature = "jq")]
+pub(crate) use grow_stack::evaluator_stack_is_low;
+pub(crate) use grow_stack::{GrowStack, on_evaluator_stack};
 mod history;
 mod jobs;
 pub(crate) mod open_file;
@@ -117,6 +120,7 @@ use crate::limits::{
     BudgetedString, ExecutionCounters, ExecutionLimits, HARD_MAX_TRAP_NESTING, LimitExceeded,
     SessionLimits,
 };
+use crate::time_compat::SandboxClock;
 
 /// A single command history entry.
 #[derive(Debug, Clone)]
@@ -445,6 +449,8 @@ pub(crate) struct ShellRef<'a> {
     limits: &'a ExecutionLimits,
     /// Shared job table (read-only, accessed via `jobs`).
     pub(crate) jobs: &'a SharedJobTable,
+    /// The clock this shell shows (see `Context::clock`).
+    pub(crate) clock: &'a SandboxClock,
     /// The timer this shell's sleeps and timeouts wait on.
     pub(crate) timer: &'a crate::time_compat::InstanceTimer,
     /// Typed per-execution extensions for the current `exec*()` call.
@@ -2249,8 +2255,8 @@ pub struct Interpreter {
     bashpid: u32,
     /// `$$`: 1, or in a `bash -c` / `bash FILE` a virtual pid of its own.
     shell_pid: u32,
-    /// The clock `date` shows, for `$EPOCHSECONDS` and `$EPOCHREALTIME`.
-    clock: builtins::Date,
+    /// The clock `date` shows, for everything else that tells the time.
+    clock: SandboxClock,
     /// `$BASHPID` of the shell context that set the EXIT trap. A subshell
     /// inherits the handler for `trap -p` only: it runs the EXIT trap when
     /// it ends only if it set the trap itself (owner == its `bashpid`).
@@ -2319,8 +2325,6 @@ pub struct Interpreter {
     /// user and hostname, never the host's.
     prompt_user: String,
     prompt_host: String,
-    /// The virtual `date` clock, for prompt time escapes (`\t`, `\d`).
-    date_clock: builtins::Date,
     /// `complete`/`compopt`/`bind` state, built on first use (keeps startup
     /// free of it). Per interpreter: never shared between tenants.
     pub(super) completion: Option<Box<completion::CompletionState>>,
@@ -2515,8 +2519,7 @@ impl Interpreter {
             fs,
             None,
             None,
-            None,
-            None,
+            SandboxClock::default(),
             HashMap::new(),
             None,
             ShellFeatures::default(),
@@ -2538,8 +2541,7 @@ impl Interpreter {
         fs: Arc<dyn FileSystem>,
         username: Option<String>,
         hostname: Option<String>,
-        fixed_epoch: Option<i64>,
-        epoch_offset: Option<i64>,
+        clock: SandboxClock,
         custom_builtins: HashMap<String, Box<dyn Builtin>>,
         host_builtins: Option<crate::builtins::BuiltinRegistry>,
         shell_features: ShellFeatures,
@@ -2780,17 +2782,10 @@ impl Interpreter {
         builtins.insert("link".to_string(), Arc::new(builtins::Link::hard()));
         builtins.insert("unlink".to_string(), Arc::new(builtins::Link::unlink()));
 
-        // THREAT[TM-INF-018]: Resolve the virtual clock mode for `date`.
-        // Priority: fixed_epoch > epoch_offset > real clock.
-        // printf's `%(fmt)T` shares the same clock.
-        let clock = if let Some(epoch) = fixed_epoch {
-            use chrono::DateTime;
-            builtins::Date::with_fixed_epoch(DateTime::from_timestamp(epoch, 0).unwrap_or_default())
-        } else if let Some(offset) = epoch_offset {
-            builtins::Date::with_offset_seconds(offset)
-        } else {
-            builtins::Date::new()
-        };
+        // THREAT[TM-INF-018]: the virtual clock of `date`, also for the builtins
+        // that carry a `Date`. Others read it from their `Context`.
+        let sandbox_clock = clock;
+        let clock = builtins::Date::with_clock(sandbox_clock.wall());
         builtins.insert("date".to_string(), Arc::new(clock));
         builtins.insert(
             "printf".to_string(),
@@ -2798,7 +2793,7 @@ impl Interpreter {
         );
         builtins.insert(
             "touch".to_string(),
-            Arc::new(builtins::Touch::with_clock(clock)),
+            Arc::new(builtins::Touch::with_clock(sandbox_clock.clone())),
         );
         builtins.insert("pr".to_string(), Arc::new(builtins::Pr::with_clock(clock)));
         for name in ["complete", "compopt", "bind"] {
@@ -3009,7 +3004,7 @@ impl Interpreter {
             bash_subshell: 0,
             bashpid: 0,
             shell_pid: SHELL_PID,
-            clock,
+            clock: sandbox_clock,
             exit_trap_owner: 0,
             xtrace_depth: 0,
             getopts_char_idx: 0,
@@ -3039,7 +3034,6 @@ impl Interpreter {
             command_number: 0,
             prompt_user: username_val.clone(),
             prompt_host: hostname_val.clone(),
-            date_clock: clock,
             completion: None,
             subst_generation: 0,
             input_fds: HashMap::new(),
@@ -3176,6 +3170,11 @@ impl Interpreter {
         self.concurrent_jobs = enabled;
     }
 
+    /// The clock that scripts see.
+    pub(crate) fn clock(&self) -> &SandboxClock {
+        &self.clock
+    }
+
     /// Wait on `timer` in this shell's sleeps and timeouts.
     pub(crate) fn set_timer(&mut self, timer: crate::time_compat::InstanceTimer) {
         self.timer = timer;
@@ -3259,7 +3258,7 @@ impl Interpreter {
             bash_subshell: self.bash_subshell + 1,
             bashpid: self.jobs.lock().alloc_pid(),
             shell_pid: self.shell_pid,
-            clock: self.clock,
+            clock: self.clock.clone(),
             exit_trap_owner: self.exit_trap_owner,
             xtrace_depth: self.xtrace_depth,
             getopts_char_idx: self.getopts_char_idx,
@@ -3290,7 +3289,6 @@ impl Interpreter {
             command_number: self.command_number,
             prompt_user: self.prompt_user.clone(),
             prompt_host: self.prompt_host.clone(),
-            date_clock: self.date_clock,
             completion: self.completion.clone(),
             subst_generation: self.subst_generation,
             input_fds: self.inherited_input_fds(),
@@ -10587,6 +10585,7 @@ impl Interpreter {
                     history: &self.history,
                     limits: &self.limits,
                     jobs: &self.jobs,
+                    clock: &self.clock,
                     timer: &self.timer,
                     execution_extensions,
                     stdout_pipe: None,
@@ -10724,6 +10723,7 @@ impl Interpreter {
                 history: &self.history,
                 limits: &self.limits,
                 jobs: &self.jobs,
+                clock: &self.clock,
                 timer: &self.timer,
                 execution_extensions,
                 stdout_pipe: self.builtin_stdout_pipe.take(),
@@ -15417,9 +15417,10 @@ impl Interpreter {
                 return Cow::Owned(pid.to_string());
             }
             // THREAT[TM-INF-018]: the clock `date` shows, never the host's.
-            "EPOCHSECONDS" => return Cow::Owned(self.clock.now_epoch().0.to_string()),
+            "EPOCHSECONDS" => return Cow::Owned(self.clock.wall().now().timestamp().to_string()),
             "EPOCHREALTIME" => {
-                let (seconds, nanos) = self.clock.now_epoch();
+                let now = self.clock.wall().now();
+                let (seconds, nanos) = (now.timestamp(), now.timestamp_subsec_nanos());
                 return Cow::Owned(format!("{seconds}.{:06}", nanos / 1000));
             }
             "BASH_ARGV0" => return self.expand_variable_cow("0"),

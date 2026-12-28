@@ -128,6 +128,7 @@ impl LogConfig {
     /// Requires `BASHKIT_UNSAFE_LOGGING=1` environment variable; otherwise this is a no-op.
     pub fn unsafe_disable_redaction(mut self) -> Self {
         if std::env::var("BASHKIT_UNSAFE_LOGGING").as_deref() == Ok("1") {
+            // host-state-ok: a switch for the host
             eprintln!("WARNING: Log redaction disabled — secrets may appear in logs");
             self.redact_sensitive = false;
         } else {
@@ -152,6 +153,7 @@ impl LogConfig {
     /// Requires `BASHKIT_UNSAFE_LOGGING=1` environment variable; otherwise this is a no-op.
     pub fn unsafe_log_scripts(mut self) -> Self {
         if std::env::var("BASHKIT_UNSAFE_LOGGING").as_deref() == Ok("1") {
+            // host-state-ok: a switch for the host
             eprintln!("WARNING: Script content logging enabled — secrets may appear in logs");
             self.log_script_content = true;
         } else {

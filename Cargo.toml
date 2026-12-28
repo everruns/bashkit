@@ -160,6 +160,9 @@ russh = "0.67"
 # "/" update job on every run since 2026-10-19. A deliberate prerelease bump
 # edits this line by hand.
 turso_core = "0.8.3"
+# The AST that a `turso_core` dialect reads and returns. Must be the version that
+# `turso_core` uses.
+turso_parser = "0.8.3"
 # Not used by any bashkit code. Present only to turn ON `branches/std` for the
 # whole graph: `turso_core` depends on `branches` with `default-features = false`,
 # and the resulting no_std path compiles `core::intrinsics::abort()`, which rustc
