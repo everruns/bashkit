@@ -1958,6 +1958,7 @@ struct SubshellSnapshot {
     exec_fd_table: HashMap<i32, FdTarget>,
     input_fds: HashMap<i32, coproc::InputFd>,
     random_state: u32,
+    random_owner: u32,
     getopts_char_idx: usize,
     last_bg_pid: Option<String>,
     seconds_base: (crate::time_compat::Instant, i64),
@@ -2386,6 +2387,8 @@ pub struct Interpreter {
     /// Uses `AtomicU32` for interior mutability so $RANDOM can advance state
     /// in `expand_variable(&self, ...)` while remaining `Send + Sync`.
     random_state: AtomicU32,
+    /// The `bashpid` that seeded `random_state`: another shell seeds its own.
+    random_owner: AtomicU32,
     /// Language features enabled for this shell (see [`ShellFeatures`]).
     shell_features: ShellFeatures,
     /// Hardened profiles intentionally reduce elapsed-time precision.
@@ -3061,6 +3064,7 @@ impl Interpreter {
             deferred_proc_subs: Vec::new(),
             proc_subs,
             random_state: AtomicU32::new(random_seed),
+            random_owner: AtomicU32::new(0),
             shell_features,
             hardened_timing,
             seconds_base: (crate::time_compat::Instant::now(), 0),
@@ -3112,10 +3116,18 @@ impl Interpreter {
         Arc::clone(&self.cancelled)
     }
 
-    /// Start a fresh host-request budget. Internal descendants only clone it.
+    #[cfg(test)]
     pub(crate) fn begin_execution_budget(&mut self) {
-        self.execution_budget =
-            crate::limits::ExecutionBudget::new(&self.limits, Arc::clone(&self.cancelled));
+        self.begin_timed_execution_budget(crate::time_compat::RunTime::start());
+    }
+
+    /// Start a fresh host-request budget. Internal descendants only clone it.
+    pub(crate) fn begin_timed_execution_budget(&mut self, run_time: crate::time_compat::RunTime) {
+        self.execution_budget = crate::limits::ExecutionBudget::timed(
+            &self.limits,
+            Arc::clone(&self.cancelled),
+            run_time,
+        );
     }
 
     /// Re-admit persistent command storage after installing the request guard.
@@ -3314,6 +3326,7 @@ impl Interpreter {
             deferred_proc_subs: Vec::new(),
             proc_subs: job_proc_subs,
             random_state: AtomicU32::new(random_seed),
+            random_owner: AtomicU32::new(self.random_owner.load(Ordering::Relaxed)),
             shell_features: self.shell_features,
             hardened_timing: self.hardened_timing,
             seconds_base: self.seconds_base,
@@ -13577,6 +13590,7 @@ impl Interpreter {
             scope: Arc::clone(&self.scope),
             input_fds: self.input_fds.clone(),
             random_state: self.random_state.load(Ordering::Relaxed),
+            random_owner: self.random_owner.load(Ordering::Relaxed),
             getopts_char_idx: self.getopts_char_idx,
             last_bg_pid: self.last_bg_pid.clone(),
             seconds_base: self.seconds_base,
@@ -13812,6 +13826,8 @@ impl Interpreter {
         self.input_fds = snap.input_fds;
         self.random_state
             .store(snap.random_state, Ordering::Relaxed);
+        self.random_owner
+            .store(snap.random_owner, Ordering::Relaxed);
         self.getopts_char_idx = snap.getopts_char_idx;
         self.last_bg_pid = snap.last_bg_pid;
         self.seconds_base = snap.seconds_base;
@@ -14594,6 +14610,7 @@ impl Interpreter {
         if resolved == "RANDOM" {
             self.random_state
                 .store(value.parse::<u32>().unwrap_or(0), Ordering::Relaxed);
+            self.random_owner.store(self.bashpid, Ordering::Relaxed);
             return;
         }
         let hist_var: Option<&'static str> = match resolved {
@@ -15445,7 +15462,14 @@ impl Interpreter {
             "RANDOM" => {
                 // $RANDOM - LCG matching bash behavior, seeded per-instance.
                 // LCG: state = state * 1103515245 + 12345 (glibc constants)
-                let prev = self.random_state.load(Ordering::Relaxed);
+                let mut prev = self.random_state.load(Ordering::Relaxed);
+                // A subshell has numbers of its own (bash), or every
+                // `$(echo $RANDOM)` in a row would print the same one.
+                if self.random_owner.swap(self.bashpid, Ordering::Relaxed) != self.bashpid {
+                    prev =
+                        (prev ^ self.bashpid.wrapping_mul(0x9e37_79b1)).wrapping_mul(0x85eb_ca6b);
+                    prev ^= prev >> 13;
+                }
                 let next = prev.wrapping_mul(1103515245).wrapping_add(12345);
                 self.random_state.store(next, Ordering::Relaxed);
                 return Cow::Owned(((next >> 16) & 0x7fff).to_string());

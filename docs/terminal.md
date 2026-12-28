@@ -89,6 +89,14 @@ simply send, run, read. `run_until_idle()` is cancellation-safe: wrap it in
 `tokio::time::timeout` to stop waiting on a long command, send Ctrl-C, and call
 it again.
 
+A command's output appears while it runs. A live command (one registered with
+`BashBuilder::command`) shows each write at once; other commands show their
+output when they end, so a loop or a list of commands shows it step by step. To
+draw it as it comes, poll `run_until_idle()` under a short timeout and call
+`take_output()` in between. Two things still wait for a command to end: output
+that a redirected group (`{ ...; } 2>/dev/null`) collects, and any output when
+the builder has an `after_tool` hook, because the hook may change it.
+
 ### Reading results
 
 | Method | Returns |
@@ -126,7 +134,8 @@ assert_eq!(term.activity(), TerminalActivity::Prompt);
 
 Full-screen programs (`vi`, `less`) draw straight to the terminal, so their
 screens are not in the transcript; read them with `screen_text()`. Each record
-keeps up to 64 KiB of output (`output_truncated` says when more was dropped),
+keeps up to 64 KiB of output (`output_truncated` says when more was dropped,
+there or at the session's output limits),
 and untaken records are capped at 1 MiB in total, oldest first.
 
 ### Sending keys

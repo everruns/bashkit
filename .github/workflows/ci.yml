@@ -455,7 +455,7 @@ jobs:
       # so the main "Run tests" step compiles them out entirely.
       - name: Run terminal tests
         run: |
-          cargo test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" -p bashkit --features terminal,git --lib -- terminal:: builtins::vi:: builtins::pager:: builtins::nano::
+          cargo test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" -p bashkit --features terminal,git --lib -- terminal:: interpreter::pipe:: builtins::vi:: builtins::pager:: builtins::nano::
           cargo test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" -p bashkit --features terminal --test integration -- terminal_tests l_term_
           cargo test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" -p bashkit --features terminal --doc terminal
 

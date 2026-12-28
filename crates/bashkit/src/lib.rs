@@ -1069,7 +1069,12 @@ impl Bash {
             positional,
             stdin,
         };
-        self.interpreter.begin_execution_budget();
+        #[cfg(feature = "terminal")]
+        let run_time = time_compat::RunTime::start_with(self.input_wait_clock.clone());
+        #[cfg(not(feature = "terminal"))]
+        let run_time = time_compat::RunTime::start();
+        self.interpreter
+            .begin_timed_execution_budget(run_time.clone());
         // THREAT[TM-ISO-027]: close every request-owned boundary on all exits,
         // including timeout/cancellation and unwinding teardown paths.
         let _budget_completion = if stream_output.is_none() {
@@ -1095,7 +1100,10 @@ impl Bash {
         active_limits.timeout = execution_timeout;
         let _ = extensions.insert(active_limits.clone());
         let _ = extensions.insert(self.interpreter.execution_budget().clone());
-        let _ = extensions.insert(builtins::ExecutionDeadline::new(active_limits.timeout));
+        let _ = extensions.insert(builtins::ExecutionDeadline::new(
+            run_time,
+            active_limits.timeout,
+        ));
         #[cfg(feature = "jq")]
         let _ = extensions.insert(builtins::JqFilterCache::default());
         #[cfg(feature = "python")]
