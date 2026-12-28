@@ -1,0 +1,29 @@
+description = "`${v@op}` and `${!ref@op}` for every operator on every kind of parameter, as fields, inside a word and assigned (#3281)"
+setup = ""
+template = """
+a=(zero 'one x' [5]=$'l\\n'); declare -A m=([0]=m0 [1]='m 1' [k=v]=kv [@]=at ['k v']='q"$') one=([k]=v)
+i=0; k=1; s="it's A"; e=; declare -i n=3; declare -r ro=5; declare -u up=big; declare -a none; declare -i unset_int
+declare -n nr=s na=a; empty=(); p='a\\tb'
+f() { {form}; echo "$?"; }
+f p1 'p 2'; echo end"""
+emit_every = 20
+
+[axes]
+form = [
+  "printf '<%s>' \"${{target}@{op}}\"",
+  "printf '<%s>' ${{target}@{op}}",
+  "v=x${{target}@{op}}; echo \"$v\"",
+  "t='{target}'; printf '<%s>' \"${!t@{op}}\"",
+  "t='{target}'; printf '<%s>' x${!t@{op}}y",
+  "t='{target}'; v=${!t@{op}}; echo \"$v\"",
+  "r=('{target}'); echo \"${!r[0]@{op}}\"",
+]
+target = [
+  "s", "e", "n", "ro", "up", "nr", "a", "m", "na", "none", "unset_int", "nope", "p",
+  "a[1]", "a[-1]", "a[9]", "m[1]", "m[zz]", "m[k v]", "na[1]", "s[0]", "nope[1]",
+  # A key that needs an expansion of its own.
+  "a[$((i+1))]", "a[${k:-0}]", "m[$((i+1))]", "m[${k:-0}]", "m[${z:-k=v}]",
+  "a[@]", "a[*]", "m[@]", "one[@]", "one[*]", "empty[@]", "nope[@]",
+  "@", "*", "1", "9", "#", "?",
+]
+op = ["Q", "E", "P", "A", "K", "k", "a", "u", "U", "L"]

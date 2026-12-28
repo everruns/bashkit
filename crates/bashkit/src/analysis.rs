@@ -753,6 +753,8 @@ impl Walker {
                 WordPart::IndirectSuffix { suffix, .. } => {
                     self.walk_reparsed(suffix, Parser::parse_word_string_with_limits, ctx);
                     self.out.has_dynamic_commands = true;
+                    // `${!r@P}` runs what the value holds, as `${x@P}` does.
+                    self.out.has_interpreter_reentry |= suffix.starts_with("@P");
                 }
                 // Subscripts and offsets are arithmetic.
                 WordPart::ArrayAccess { index, .. } => {

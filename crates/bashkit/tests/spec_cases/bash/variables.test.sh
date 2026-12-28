@@ -823,3 +823,21 @@ echo reached
 ### expect
 reached
 ### end
+
+### transform_expands_a_computed_key_once
+declare -A m=([1]=o); i=0
+v=${m[$((i++ + 1))]@P}; echo "$v $i"
+v="${m[$((i++))]@P}${m[1]@Q}"; echo "$v $i"
+### expect
+o 1
+o'o' 2
+### end
+
+### transform_indirect_target_is_checked
+# `${!t@Q}` refuses what `${!t}` refuses
+t='bad-name'; (echo "${!t@Q}") 2>/dev/null; echo "$?"
+t='a[1]'; a=(x 'y z'); echo "${!t@Q}" "${!t@A}"
+### expect
+1
+'y z' declare -a a='y z'
+### end
