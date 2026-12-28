@@ -297,6 +297,8 @@ pub trait FileSystem: FileSystemExt {
     ///
     /// If the file exists, its contents are replaced. If it doesn't exist,
     /// a new file is created (parent directory must exist).
+    /// A file that exists keeps its permission bits, as with `open(2)` and
+    /// `O_TRUNC`; set-uid, set-gid and sticky bits are dropped.
     /// Replacement is atomic: an error leaves prior contents and usage intact.
     ///
     /// # Errors

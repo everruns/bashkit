@@ -153,3 +153,22 @@ async fn grep_perl_positive_lookahead_is_atomic() {
     assert_eq!(result.stdout, "");
     assert_eq!(result.stderr, "", "no internal error may be reported");
 }
+
+/// TM-DOS-023 (#3253): a `[[ =~ ]]` pattern that is too large ends the run.
+/// Status 2 would send `if` down the "no match" branch without a word.
+#[tokio::test]
+async fn conditional_regex_is_answered_or_an_error() {
+    let mut bash = Bash::new();
+    let result = bash
+        .exec("[[ aaaa/bbbb/ =~ ^([^/]{1,255}/){1,10}$ ]] && echo ${BASH_REMATCH[1]}")
+        .await
+        .unwrap();
+    assert_eq!(result.stdout, "bbbb/\n", "{}", result.stderr);
+    for text in ["aaa", "é"] {
+        let script = format!(
+            "if [[ {text} =~ ^((a{{1,1000}}){{1,1000}}){{1,1000}}$ ]]; then echo y; else echo n; fi"
+        );
+        let error = Bash::new().exec(&script).await.unwrap_err();
+        assert!(error.to_string().contains("regular expression"), "{error}");
+    }
+}

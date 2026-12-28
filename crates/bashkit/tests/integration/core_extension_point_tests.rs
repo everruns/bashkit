@@ -146,6 +146,33 @@ async fn disabled_file_redirects_reject_files_but_keep_dev_null() {
     let read = bash.exec("cat < /etc/passwd").await.unwrap();
     assert_ne!(read.exit_code, 0);
 
+    // Every other way to open a file, `exec` and `<>` included.
+    for script in [
+        "echo x 1<> /tmp/rw",
+        "echo x 3<> /tmp/rw",
+        "{ echo x >&3; } 3<> /tmp/rw",
+        "f() { echo x >&3; }; f 3<> /tmp/rw",
+        "exec 3<> /tmp/rw",
+        "exec < /etc/passwd; cat",
+        "exec 3< /etc/passwd; cat <&3",
+        "exec cat < /etc/passwd",
+        "exec echo x > /tmp/rw",
+    ] {
+        let message = match bash.exec(script).await {
+            Ok(result) => {
+                assert_eq!(result.stdout, "", "{script}");
+                result.stderr.to_string()
+            }
+            Err(error) => error.to_string(),
+        };
+        assert!(
+            message.contains("filesystem redirection disabled"),
+            "{script}: {message}"
+        );
+    }
+    let made = bash.exec("[ -e /tmp/rw ] || echo none").await.unwrap();
+    assert_eq!(made.stdout, "none\n");
+
     let null = bash.exec("echo quiet > /dev/null; echo ok").await.unwrap();
     assert_eq!(null.stdout, "ok\n");
 

@@ -112,7 +112,7 @@ fn factorize(n: u64, out: &mut Vec<u64>) {
     factorize(n / d, out);
 }
 
-fn factor_line(token: &str, out: &mut String, err: &mut String) -> bool {
+fn factor_line(token: &str, exponents: bool, out: &mut String, err: &mut String) -> bool {
     let trimmed = token.strip_prefix('+').unwrap_or(token);
     match trimmed.parse::<u64>() {
         Ok(n) => {
@@ -121,9 +121,15 @@ fn factor_line(token: &str, out: &mut String, err: &mut String) -> bool {
             fs.sort_unstable();
             out.push_str(&n.to_string());
             out.push(':');
-            for f in fs {
-                out.push(' ');
-                out.push_str(&f.to_string());
+            for run in fs.chunk_by(|a, b| a == b) {
+                if exponents && run.len() > 1 {
+                    out.push_str(&format!(" {}^{}", run[0], run.len()));
+                    continue;
+                }
+                for f in run {
+                    out.push(' ');
+                    out.push_str(&f.to_string());
+                }
             }
             out.push('\n');
             true
@@ -152,23 +158,32 @@ impl Builtin for Factor {
         let mut out = String::new();
         let mut err = String::new();
         let mut ok = true;
-        let operands: Vec<&str> = ctx
-            .args
-            .iter()
-            .map(String::as_str)
-            .filter(|a| *a != "--")
-            .collect();
+        let exponents;
+        let operands = match super::arg_parser::gnu_getopt(
+            "factor",
+            ctx.args,
+            "h",
+            &[("exponents", super::arg_parser::OptArg::No, 'h')],
+            true,
+            1,
+        ) {
+            Ok((opts, operands)) => {
+                exponents = !opts.is_empty();
+                operands
+            }
+            Err(failed) => return Ok(failed),
+        };
         if operands.is_empty() {
             let input = ctx
                 .stdin
                 .map(|s| s.text_lossy().into_owned())
                 .unwrap_or_default();
             for token in input.split_whitespace() {
-                ok &= factor_line(token, &mut out, &mut err);
+                ok &= factor_line(token, exponents, &mut out, &mut err);
             }
         } else {
-            for token in operands {
-                ok &= factor_line(token, &mut out, &mut err);
+            for token in &operands {
+                ok &= factor_line(token, exponents, &mut out, &mut err);
             }
         }
         Ok(ExecResult {
@@ -212,8 +227,13 @@ mod tests {
     #[test]
     fn rejects_bad_tokens() {
         let (mut o, mut e) = (String::new(), String::new());
-        assert!(!factor_line("-3", &mut o, &mut e));
-        assert!(!factor_line("99999999999999999999999", &mut o, &mut e));
+        assert!(!factor_line("-3", false, &mut o, &mut e));
+        assert!(!factor_line(
+            "99999999999999999999999",
+            false,
+            &mut o,
+            &mut e
+        ));
         assert!(e.contains("not a valid positive integer"));
         assert!(e.contains("too large"));
     }

@@ -769,7 +769,13 @@ impl FileSystem for MountableFs {
                 to_fs.symlink(&target, &to_resolved).await
             } else {
                 let content = from_fs.read_file(&from_resolved).await?;
-                to_fs.write_file(&to_resolved, &content).await
+                let is_new = to_fs.stat(&to_resolved).await.is_err();
+                to_fs.write_file(&to_resolved, &content).await?;
+                if is_new {
+                    // Not every backend keeps modes; the content is copied.
+                    let _ = to_fs.chmod(&to_resolved, meta.mode & 0o777).await;
+                }
+                Ok(())
             }
         }
     }
@@ -881,6 +887,21 @@ mod tests {
     }
     use super::*;
     use crate::fs::InMemoryFs;
+
+    /// A copy or a move to another mount takes the mode along (#3251).
+    #[tokio::test]
+    async fn modes_cross_mounts() {
+        let fs = MountableFs::new(Arc::new(InMemoryFs::new()));
+        fs.mount("/m", Arc::new(InMemoryFs::new())).unwrap();
+        let file = Path::new("/tmp/f");
+        fs.write_file(file, b"a").await.unwrap();
+        fs.chmod(file, 0o751).await.unwrap();
+        fs.copy(file, Path::new("/m/copy")).await.unwrap();
+        fs.rename(file, Path::new("/m/moved")).await.unwrap();
+        for path in ["/m/copy", "/m/moved"] {
+            assert_eq!(fs.stat(Path::new(path)).await.unwrap().mode, 0o751);
+        }
+    }
 
     #[test]
     fn test_rejects_self_mount() {

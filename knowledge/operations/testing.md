@@ -939,7 +939,8 @@ repo so the next class is found first. See `scripts/compat-matrix/README.md`.
   named by an option or a script rather than as an operand: #3230),
   `nested-expansion` (every kind of expansion inside every place that holds
   one) and `nested-expansion-deep` (two levels, and values that look like
-  syntax: #3221), `partial-output` (an error in the middle of the input: earlier results stay
+  syntax: #3221), `operand-escapes` (quotes, backslashes and `&` in every operand:
+  #3246), `partial-output` (an error in the middle of the input: earlier results stay
   and the status says so), `numbered-input`, `job-stdin` and `script-on-stdin`
   (who shares a read position: #3217, #3213), `job-ids` (`$!` and `wait`: #3216),
   `errexit` (#3220), `exit-trap-redirect` and `shell-start` (#3213),

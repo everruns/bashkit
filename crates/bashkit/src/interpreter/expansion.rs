@@ -477,14 +477,7 @@ impl Interpreter {
                             .last()
                             .map(|f| f.positional.clone())
                             .unwrap_or_default();
-                        let sep = match self.scoped.variables.get("IFS") {
-                            Some(ifs) => ifs
-                                .chars()
-                                .next()
-                                .map(|c| c.to_string())
-                                .unwrap_or_default(),
-                            None => " ".to_string(),
-                        };
+                        let sep = self.star_separator();
                         Self::append_expansion_for_word(
                             &mut result,
                             word,
@@ -509,7 +502,10 @@ impl Interpreter {
                     }
                     // THREAT[TM-DOS-089]: Delegate to Box::pin-ed helper to
                     // prevent stack growth proportional to nesting depth.
-                    let trimmed = self.execute_cmd_subst(commands).await?;
+                    let in_here_doc = std::mem::take(&mut self.in_here_doc);
+                    let trimmed = self.execute_cmd_subst(commands).await;
+                    self.in_here_doc = in_here_doc;
+                    let trimmed = trimmed?;
                     let output_bytes = if leased {
                         trimmed.capacity()
                     } else {
@@ -697,7 +693,7 @@ impl Interpreter {
                 WordPart::ArrayIndices { name, star } => {
                     let keys = self.array_keys(name);
                     let sep = if *star {
-                        self.get_ifs_separator()
+                        self.star_separator()
                     } else {
                         " ".to_string()
                     };
@@ -791,7 +787,7 @@ impl Interpreter {
                 WordPart::PrefixMatch { prefix, star } => {
                     let names = self.prefix_names(prefix);
                     let sep = if *star {
-                        self.get_ifs_separator()
+                        self.star_separator()
                     } else {
                         " ".to_string()
                     };
@@ -1284,7 +1280,7 @@ impl Interpreter {
         })
     }
 
-    async fn expand_arith_source(&mut self, expr: &str) -> Result<String> {
+    pub(super) async fn expand_arith_source(&mut self, expr: &str) -> Result<String> {
         // THREAT[TM-DOS-022]: `$((...))` and `${...}` nest through here.
         if self.operand_expand_depth >= self.max_operand_expand_depth() {
             return Err(crate::error::Error::LineAbort(
@@ -1888,7 +1884,7 @@ impl Interpreter {
                 if let Some((elems, star)) = self.elementwise_fields(&word.parts[0]) {
                     if word.quoted {
                         if star {
-                            return Ok(vec![elems.join(&self.get_ifs_separator())]);
+                            return Ok(vec![elems.join(&self.star_separator())]);
                         }
                         return Ok(elems);
                     }
@@ -1902,7 +1898,7 @@ impl Interpreter {
                 if let Some((names, star)) = self.name_list_part(&word.parts[0]) {
                     if word.quoted {
                         if star {
-                            return Ok(vec![names.join(&self.get_ifs_separator())]);
+                            return Ok(vec![names.join(&self.star_separator())]);
                         }
                         return Ok(names);
                     }
@@ -2577,7 +2573,7 @@ impl Interpreter {
             // Resolve nameref: if arr_name is a nameref, follow it to the target
             let resolved_arr_name = self.resolve_nameref(arr_name);
             let sep = if is_star {
-                self.get_ifs_separator()
+                self.star_separator()
             } else {
                 " ".to_string()
             };
@@ -2620,7 +2616,7 @@ impl Interpreter {
             if let Some(frame) = self.call_stack.last() {
                 let is_set = !frame.positional.is_empty();
                 let sep = if name == "*" {
-                    self.get_ifs_separator()
+                    self.star_separator()
                 } else {
                     " ".to_string()
                 };
@@ -2862,6 +2858,14 @@ impl Interpreter {
         self.limits.max_ast_depth.min(MAX_OPERAND_EXPAND_DEPTH)
     }
 
+    /// The text of a here-document.
+    pub(super) async fn expand_here_doc(&mut self, body: &Word) -> Result<String> {
+        self.in_here_doc = true;
+        let text = self.expand_word(body).await;
+        self.in_here_doc = false;
+        text
+    }
+
     /// The value of an operand. `$name` and literal text are read here; any
     /// other expansion was expanded by [`Self::prepare_operand`], and the
     /// operand then names its entry.
@@ -2926,11 +2930,19 @@ impl Interpreter {
         plain: bool,
     ) -> String {
         let mut result = String::new();
+        // `shopt -s patsub_replacement`, on by default as in bash 5.2.
+        let matches_in_rep =
+            repl && builtins::shopt_on(&self.scoped.variables, "patsub_replacement");
         let mut operand_leases = Vec::new();
         let mut in_marked = false;
         for (idx, part) in parts.iter().enumerate() {
             let s = match part {
                 OperandPart::Literal(s) => s,
+                OperandPart::Value(value) if repl => {
+                    let quoted = in_marked || force_quoted || !matches_in_rep;
+                    Self::push_replacement_text(&mut result, value, quoted);
+                    continue;
+                }
                 OperandPart::Value(value) => {
                     Self::push_operand_expansion(
                         &mut result,
@@ -2965,13 +2977,17 @@ impl Interpreter {
                 None
             };
             let text = tilde_expanded.as_deref().unwrap_or(s);
-            if repl {
+            if repl && tilde_expanded.is_some() {
+                // A directory is not a place for `&`.
+                Self::push_replacement_text(&mut result, text, true);
+            } else if repl {
                 Self::push_replacement_literal(
                     &mut result,
                     text,
                     quote_mark,
                     &mut in_marked,
                     force_quoted,
+                    matches_in_rep,
                 );
             } else if plain {
                 result.extend(text.chars().filter(|&c| Some(c) != quote_mark));
@@ -3104,33 +3120,71 @@ impl Interpreter {
     }
 
     /// Literal text of a `${x/pat/rep}` replacement: it is not a pattern,
-    /// so quoted text stays as is and an unquoted `\c` is `c`.
+    /// so an unquoted `\c` is `c`. An unquoted `&` stands for the match when
+    /// `matches` is set.
     fn push_replacement_literal(
         out: &mut String,
         s: &str,
         quote_mark: Option<char>,
         in_marked: &mut bool,
         force_quoted: bool,
+        matches: bool,
     ) {
+        let mut buf = [0u8; 4];
         let mut chars = s.chars();
         while let Some(ch) = chars.next() {
             if Some(ch) == quote_mark {
                 *in_marked = !*in_marked;
                 continue;
             }
+            let mut quoted = *in_marked || force_quoted || !matches;
+            let mut text = ch;
             if ch == '\\' && !*in_marked && !force_quoted {
+                quoted = true;
                 match chars.next() {
-                    Some(n) if Some(n) == quote_mark => {
-                        out.push('\\');
-                        *in_marked = !*in_marked;
-                    }
-                    Some(n) => out.push(n),
-                    None => out.push('\\'),
+                    Some(n) if Some(n) == quote_mark => *in_marked = !*in_marked,
+                    Some(n) => text = n,
+                    None => {}
                 }
-                continue;
+            }
+            Self::push_replacement_text(out, text.encode_utf8(&mut buf), quoted);
+        }
+    }
+
+    /// Add text to a replacement as [`Self::replace_pattern`] reads it: there
+    /// `&` is the match, and `\&` and `\\` are the characters. A value keeps
+    /// those meanings unless it is quoted, as in bash.
+    fn push_replacement_text(out: &mut String, text: &str, quoted: bool) {
+        if !quoted {
+            out.push_str(text);
+            return;
+        }
+        for ch in text.chars() {
+            if matches!(ch, '&' | '\\') {
+                out.push('\\');
             }
             out.push(ch);
         }
+    }
+
+    /// The text of a replacement around each `&`.
+    fn replacement_pieces(replacement: &str) -> Vec<String> {
+        let mut pieces = vec![String::with_capacity(replacement.len())];
+        let mut chars = replacement.chars().peekable();
+        while let Some(ch) = chars.next() {
+            let ch = match ch {
+                '&' => {
+                    pieces.push(String::new());
+                    continue;
+                }
+                '\\' => chars.next_if(|c| matches!(c, '&' | '\\')).unwrap_or(ch),
+                _ => ch,
+            };
+            if let Some(piece) = pieces.last_mut() {
+                piece.push(ch);
+            }
+        }
+        pieces
     }
 
     pub(super) fn push_operand_expansion(out: &mut String, s: &str, in_marked: bool) {
@@ -3522,7 +3576,7 @@ impl Interpreter {
         if Self::is_multi_substring(name) {
             let items = self.slice_items(name, offset, length)?;
             let sep = if name.ends_with('*') {
-                self.get_ifs_separator()
+                self.star_separator()
             } else {
                 " ".to_string()
             };
@@ -4021,7 +4075,8 @@ impl Interpreter {
 
     /// `${var/pattern/rep}` on an expanded pattern: a leading `#` or `%`
     /// anchors at the start or end, `\\c` is a literal `c`, `*`, `?` and `[...]`
-    /// are globs. Matches are leftmost-longest, as in bash.
+    /// are globs. Matches are leftmost-longest, as in bash. The replacement is
+    /// written as [`Self::push_replacement_text`] does.
     pub(super) fn replace_pattern(
         &self,
         value: &str,
@@ -4040,6 +4095,7 @@ impl Interpreter {
             (PatternAnchor::None, pattern)
         };
 
+        let pieces = Self::replacement_pieces(replacement);
         let concat_or_original = |parts: &[&str]| {
             let mut total_len = 0usize;
             for part in parts {
@@ -4057,6 +4113,7 @@ impl Interpreter {
 
         if pat.is_empty() {
             // ${var/#/rep} prepends, ${var/%/rep} appends.
+            let replacement = &*pieces.concat();
             let joined = match anchor {
                 PatternAnchor::Start => concat_or_original(&[replacement, value]),
                 PatternAnchor::End => concat_or_original(&[value, replacement]),
@@ -4078,7 +4135,17 @@ impl Interpreter {
         let mut last = 0;
         for (start, end) in ranges {
             out.push_str(&value[last..start]);
-            out.push_str(replacement);
+            for (i, piece) in pieces.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(&value[start..end]);
+                }
+                out.push_str(piece);
+                // THREAT[TM-DOS-059]: `&` multiplies the match, so check at
+                // each one.
+                if out.len() > Self::MAX_EXPANSION_RESULT_BYTES {
+                    break;
+                }
+            }
             last = end;
             if out.len() > Self::MAX_EXPANSION_RESULT_BYTES {
                 self.refuse_expansion_size();

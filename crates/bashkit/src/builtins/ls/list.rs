@@ -586,19 +586,7 @@ pub(super) fn format_long_entry(name: &str, metadata: &crate::fs::Metadata, huma
         FileType::File => '-',
     };
 
-    let mode = metadata.mode;
-    let perms = format!(
-        "{}{}{}{}{}{}{}{}{}",
-        if mode & 0o400 != 0 { 'r' } else { '-' },
-        if mode & 0o200 != 0 { 'w' } else { '-' },
-        if mode & 0o100 != 0 { 'x' } else { '-' },
-        if mode & 0o040 != 0 { 'r' } else { '-' },
-        if mode & 0o020 != 0 { 'w' } else { '-' },
-        if mode & 0o010 != 0 { 'x' } else { '-' },
-        if mode & 0o004 != 0 { 'r' } else { '-' },
-        if mode & 0o002 != 0 { 'w' } else { '-' },
-        if mode & 0o001 != 0 { 'x' } else { '-' },
-    );
+    let perms = crate::builtins::chmod::permission_text(metadata.mode);
 
     let size = if human {
         human_readable_size(metadata.size)

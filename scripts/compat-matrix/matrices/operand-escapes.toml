@@ -1,0 +1,37 @@
+description = "Backslashes, quotes, braces and `&` as an operand's own text (#3246)"
+emit_every = 4
+setup = '''
+v='xa\b"c$d{e}&`f'; w=xax; r='<&>'; b='\'; bb='\\'; ba='\&'; q="it's"; HOME='/h&m'; unset u; set -- a 'b\' c
+'''
+template = "{use}; echo \"rc=$?\""
+
+# `text` is read by four sets of rules: unquoted, inside `"..."`, in a
+# here-document, and as a pattern or a replacement, where the outer quotes do
+# not count. Left out: `$b` alone, a value that ends in one backslash, where
+# bash itself disagrees between `case`, `[[ ]]` and `${v#}`. The lexer and the
+# operand readers must agree on which one applies.
+[axes]
+text = [
+  "\\\\", "\\\\\\\\", "\\\\n", "\\n", "\\$d", "\\\\\\$d", "\\\"", "\\\\\\\"", "\\`", "\\}", "\\{", "{", "\\'", "\\&", "\\\\&", "\\\\\\&", "&", "<&>",
+  "'\\'", "'\\\\'", "'}'", "'$d'", "'\"'", "'&'", "\"\\\\\"", "\"\\\"\"", "\"}\"", "\"&\"", "\"'\"", "\"\\$d\"", "$'\\n'",
+  "$r", "\"$r\"", "$bb", "$ba", "$b&", "$q", "$b$r", "`echo '&'`", "$(echo \"}\")", "~", "a\\/b", "x y",
+]
+use = [
+  "echo \"${w//a/{text}}\"",
+  "echo ${w//a/{text}}",
+  "echo \"${w/x/{text}}|${w/%x/{text}}|${w/#/{text}}\"",
+  "z=\"${w//a/{text}}\"; echo \"$z\"; z=${w//a/{text}}; echo \"$z\"",
+  "echo \"${v//{text}/_}\"",
+  "echo ${v//{text}/_}",
+  "echo \"${v#*{text}}|${v%{text}*}|${v##*{text}}\"",
+  "echo ${v#*{text}} ${v%{text}*}",
+  "echo \"${u:-{text}}\"",
+  "echo ${u:-{text}}",
+  "echo \"${w:+p{text}}\" \"${u:={text}}\"; echo \"$u\"",
+  "cat <<E1\n${w//a/{text}}|${v//{text}/_}\nE1\ntrue",
+  "cat <<E1\n${u:-{text}}\nE1\ntrue",
+  "echo \"${@/b/{text}}\"",
+  "f() { local z=\"${1//a/{text}}\"; printf '%s\\n' \"$z\"; }; f axa",
+  "[[ 'x\\' == \"${u:-x{text}}\" ]]",
+  "case $w in x${u:-{text}}*) echo m;; esac",
+]

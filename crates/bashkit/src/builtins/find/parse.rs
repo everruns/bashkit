@@ -357,7 +357,7 @@ fn parse_perm(arg: &str) -> PResult<Expr> {
             .ok()
             .filter(|m| *m <= 0o7777)
     } else {
-        crate::builtins::fileops::apply_symbolic_mode(mode_str, 0)
+        crate::builtins::chmod::apply_mode(mode_str, 0, false, 0)
     };
     match mode {
         Some(mode) => Ok(Expr::Perm { mode, kind }),

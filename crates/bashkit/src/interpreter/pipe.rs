@@ -152,6 +152,11 @@ impl Pipe {
         self.lock().broken
     }
 
+    /// The read end is closed: a write would hit it.
+    pub(crate) fn has_no_reader(&self) -> bool {
+        self.lock().read_closed
+    }
+
     /// Wait until the buffer has room or the reader is gone.
     pub(crate) async fn writable(&self) {
         poll_fn(|cx: &mut Context<'_>| {

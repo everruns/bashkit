@@ -65,7 +65,7 @@ impl Builtin for Wait {
             // Wait for any (listed) job to finish; 127 when none is left.
             let wanted: Option<Vec<usize>> = (!ids.is_empty()).then(|| {
                 let table = jobs.lock();
-                ids.iter().filter_map(|s| table.resolve(s)).collect()
+                ids.iter().filter_map(|s| table.resolve_child(s)).collect()
             });
             let picked = jobs
                 .wait_until(|t| {
@@ -105,10 +105,8 @@ impl Builtin for Wait {
         } else if ids.is_empty() {
             // As in bash, the last process substitution is waited for when
             // `$!` still names it, others are not.
-            jobs.wait_until(|t| {
-                (t.running_count() == 0 && !t.last_substitution_runs()).then_some(())
-            })
-            .await;
+            jobs.wait_until(|t| (!t.own_running() && !t.last_substitution_runs()).then_some(()))
+                .await;
             let mut table = jobs.lock();
             for id in table.ids() {
                 if let Some(mut r) = table.reap(id) {
@@ -126,7 +124,7 @@ impl Builtin for Wait {
                     exit_code = status;
                     continue;
                 }
-                let Some(id) = jobs.lock().resolve(spec) else {
+                let Some(id) = jobs.lock().resolve_child(spec) else {
                     let msg = if spec.starts_with('%') {
                         format!("bash: wait: {spec}: no such job\n")
                     } else if spec.parse::<u32>().is_ok() {
@@ -142,7 +140,7 @@ impl Builtin for Wait {
                     .wait_until(|t| {
                         t.reap(id).map(Some).or_else(|| {
                             // Reaped by someone else meanwhile.
-                            (!t.ids().contains(&id)).then_some(None)
+                            (!t.contains(id)).then_some(None)
                         })
                     })
                     .await;

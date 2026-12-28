@@ -35,6 +35,7 @@
 
 use async_trait::async_trait;
 
+use super::input_pieces::InputPieces;
 use super::{Builtin, BuiltinHelper, Context, resolve_path};
 use crate::error::Result;
 use crate::interpreter::ExecResult;
@@ -464,25 +465,13 @@ impl Converter {
     /// Convert one input file, appending to `out`.
     fn convert(
         &mut self,
-        input: &[u8],
+        mut input: InputPieces,
         out: &mut BudgetedBytes,
         budget: Option<&ExecutionBudget>,
     ) -> Result<std::result::Result<(), ConvertError>> {
         if self.to == Charset::Utf16 && !self.bom_written {
             out.try_extend_from_slice(&[0xFF, 0xFE])?;
             self.bom_written = true;
-        }
-        let mut pos = 0;
-        let mut big_endian = self.from == Charset::Utf16Be;
-        if self.from == Charset::Utf16 && input.len() >= 2 {
-            match (input[0], input[1]) {
-                (0xFF, 0xFE) => pos = 2,
-                (0xFE, 0xFF) => {
-                    pos = 2;
-                    big_endian = true;
-                }
-                _ => {}
-            }
         }
         if let Some(budget) = budget {
             budget.consume_work(input.len() as u64)?;
@@ -491,23 +480,54 @@ impl Converter {
         if let Charset::Other(encoding) = self.from {
             return self.convert_other(encoding, input, out);
         }
-        while pos < input.len() {
-            let (decoded, len) = decode_one(input, pos, self.from, big_endian);
-            match decoded {
-                Decoded::Char(ch) => {
-                    if let Err(e) = self.take(ch, pos, out)? {
-                        return Ok(Err(e));
-                    }
+        // `data` starts at `base` in the input: what the last piece left of a
+        // character, and the piece after it.
+        let mut data = input.next().unwrap_or_default();
+        let (mut base, mut pos) = (0, 0);
+        let mut big_endian = self.from == Charset::Utf16Be;
+        if self.from == Charset::Utf16 {
+            pos = match data.get(..2) {
+                Some([0xFF, 0xFE]) => 2,
+                Some([0xFE, 0xFF]) => {
+                    big_endian = true;
+                    2
                 }
-                Decoded::Invalid if self.skip => self.skipped = true,
-                Decoded::Invalid => return Ok(Err(ConvertError::Illegal(pos))),
-                // `-c` keeps what converted from a file cut mid-character.
-                Decoded::Incomplete if self.skip => self.skipped = true,
-                Decoded::Incomplete => return Ok(Err(ConvertError::Incomplete)),
-            }
-            pos += len;
+                _ => 0,
+            };
         }
-        Ok(Ok(()))
+        loop {
+            while pos < data.len() {
+                let (decoded, len) = decode_one(&data, pos, self.from, big_endian);
+                match decoded {
+                    Decoded::Char(ch) => {
+                        if let Err(e) = self.take(ch, base + pos, out)? {
+                            return Ok(Err(e));
+                        }
+                    }
+                    Decoded::Invalid if self.skip => self.skipped = true,
+                    Decoded::Invalid => return Ok(Err(ConvertError::Illegal(base + pos))),
+                    // The next piece has the rest of it.
+                    Decoded::Incomplete if input.len() > 0 => break,
+                    // `-c` keeps what converted from a file cut mid-character.
+                    Decoded::Incomplete if self.skip => self.skipped = true,
+                    Decoded::Incomplete => return Ok(Err(ConvertError::Incomplete)),
+                }
+                pos += len;
+            }
+            let mut rest = data.split_off(pos);
+            drop(data);
+            let Some(piece) = input.next() else {
+                return Ok(Ok(()));
+            };
+            base += pos;
+            pos = 0;
+            data = if rest.is_empty() {
+                piece
+            } else {
+                rest.extend_from_slice(&piece);
+                rest
+            };
+        }
     }
 
     /// Write one decoded char that started at input byte `pos`.
@@ -533,16 +553,18 @@ impl Converter {
     fn convert_other(
         &mut self,
         encoding: &'static encoding_rs::Encoding,
-        input: &[u8],
+        input: InputPieces,
         out: &mut BudgetedBytes,
     ) -> Result<std::result::Result<(), ConvertError>> {
         use encoding_rs::DecoderResult;
         let mut decoder = encoding.new_decoder_without_bom_handling();
         let mut buf = [0u8; 64];
         let mut char_start = 0;
-        for i in 0..=input.len() {
-            let last = i == input.len();
-            let mut src: &[u8] = if last { &[] } else { &input[i..=i] };
+        let mut bytes = input.flatten();
+        for i in 0.. {
+            let byte = bytes.next();
+            let last = byte.is_none();
+            let mut src = byte.as_slice();
             loop {
                 let (result, read, written) =
                     decoder.decode_to_utf8_without_replacement(src, &mut buf, last);
@@ -572,6 +594,9 @@ impl Converter {
                     }
                 }
                 char_start = consumed;
+            }
+            if last {
+                break;
             }
         }
         Ok(Ok(()))
@@ -781,16 +806,16 @@ impl Builtin for Iconv {
         let mut failure: Option<String> = None;
         let mut unreadable = super::OperandErrors::default();
         for file in &files {
-            let input: Vec<u8> = if file == "-" {
+            let input: InputPieces = if file == "-" {
                 if ctx.stdin.is_some_and(crate::StreamData::is_closed_stdin) {
                     unreadable.note("iconv: error while reading the input: Bad file descriptor");
                     continue;
                 }
-                ctx.stdin_bytes().unwrap_or_default().to_vec()
+                ctx.take_stdin().unwrap_or_default().into()
             } else {
                 let path = resolve_path(ctx.cwd, file);
                 match ctx.fs.read_file(&path).await {
-                    Ok(bytes) => bytes,
+                    Ok(bytes) => bytes.into(),
                     // Reported; the other operands are still converted (#3158).
                     Err(e) => {
                         unreadable.note(format!(
@@ -801,7 +826,7 @@ impl Builtin for Iconv {
                     }
                 }
             };
-            if let Err(e) = converter.convert(&input, &mut out, budget.as_ref())? {
+            if let Err(e) = converter.convert(input, &mut out, budget.as_ref())? {
                 failure = Some(e.message());
                 break;
             }

@@ -1807,204 +1807,206 @@ declare -A c=([a]=low [b]=5 ["x y"]=7); a=(a b); w=A; k=b; i=1; v=ab5ab; two=2; 
 rc=1
 ### end
 
-### nested_expansion_x37_k_q__use20_z_x_echo_z_z_p_x_x_echo_z_z
+### nested_expansion_x37_k_q__use19_cat_x_cat_e1_q_x_c_x_e1_true
 declare -A c=([a]=low [b]=5 ["x y"]=7); a=(a b); w=A; k=b; i=1; v=ab5ab; two=2; ref=v; unset q
 
-z=${k@Q}; echo "$z"; z=(p${k@Q} ${k@Q}); echo "${#z[@]}:${z[*]}"; echo "rc=$?"
-### expect
-'b'
-2:p'b' 'b'
-rc=0
-### end
-
-### nested_expansion_x38_a_1_1__use3_echo_q_x_q_p_x
-declare -A c=([a]=low [b]=5 ["x y"]=7); a=(a b); w=A; k=b; i=1; v=ab5ab; two=2; ref=v; unset q
-
-echo "${q:-"${a[@]:1:1}"}" ${q:-"p ${a[@]:1:1}"}; echo "rc=$?"
-### expect
-b p b
-rc=0
-### end
-
-### nested_expansion_x38_a_1_1__use7_echo_v_x_v_x_v_x
-declare -A c=([a]=low [b]=5 ["x y"]=7); a=(a b); w=A; k=b; i=1; v=ab5ab; two=2; ref=v; unset q
-
-echo "${v#${a[@]:1:1}}" "${v%%${a[@]:1:1}*}" ${v#"${a[@]:1:1}"}; echo "rc=$?"
-### expect
-ab5ab a ab5ab
-rc=0
-### end
-
-### nested_expansion_x38_a_1_1__use11_echo_x_1_2_dev_null
-declare -A c=([a]=low [b]=5 ["x y"]=7); a=(a b); w=A; k=b; i=1; v=ab5ab; two=2; ref=v; unset q
-
-echo "$(( ${a[@]:1:1} + 1 ))" 2>/dev/null; echo "rc=$?"
-### expect
-1
-rc=0
-### end
-
-### nested_expansion_x38_a_1_1__use15_x_a_z5_echo_y
-declare -A c=([a]=low [b]=5 ["x y"]=7); a=(a b); w=A; k=b; i=1; v=ab5ab; two=2; ref=v; unset q
-
-[[ ${a[@]:1:1} == [a-z5]* ]] && echo "y"; echo "rc=$?"
-### expect
-y
-rc=0
-### end
-
-### nested_expansion_x38_a_1_1__use19_cat_x_cat_e1_q_x_c_x_e1_true
-declare -A c=([a]=low [b]=5 ["x y"]=7); a=(a b); w=A; k=b; i=1; v=ab5ab; two=2; ref=v; unset q
-
-cat <<< "${a[@]:1:1}"; cat <<E1
-${q:-${a[@]:1:1}} $(( c[${a[@]:1:1}] ))
+cat <<< "${k@Q}"; cat <<E1
+${q:-${k@Q}} $(( c[${k@Q}] ))
 E1
 true; echo "rc=$?"
 ### expect
-b
-b 5
+'b'
+'b' 0
 rc=0
 ### end
 
-### nested_expansion_x39_a__use2_echo_q_x_q_x
+### nested_expansion_x38_a_1_1__use2_echo_q_x_q_x
 declare -A c=([a]=low [b]=5 ["x y"]=7); a=(a b); w=A; k=b; i=1; v=ab5ab; two=2; ref=v; unset q
 
-echo "${q:-${a[*]}}" ${q:-${a[*]}}; echo "rc=$?"
+echo "${q:-${a[@]:1:1}}" ${q:-${a[@]:1:1}}; echo "rc=$?"
+### expect
+b b
+rc=0
+### end
+
+### nested_expansion_x38_a_1_1__use6_echo_q_x_2_dev_null
+declare -A c=([a]=low [b]=5 ["x y"]=7); a=(a b); w=A; k=b; i=1; v=ab5ab; two=2; ref=v; unset q
+
+(echo "${q:?${a[@]:1:1}}") 2>/dev/null; echo "rc=$?"
+### expect
+rc=1
+### end
+
+### nested_expansion_x38_a_1_1__use10_c_x_new_echo_c_c
+declare -A c=([a]=low [b]=5 ["x y"]=7); a=(a b); w=A; k=b; i=1; v=ab5ab; two=2; ref=v; unset q
+
+c[${a[@]:1:1}]=new; echo "${!c[*]}" "${#c[@]}"; echo "rc=$?"
+### expect
+b a x y 3
+rc=0
+### end
+
+### nested_expansion_x38_a_1_1__use14_echo_q_c_x_1
+declare -A c=([a]=low [b]=5 ["x y"]=7); a=(a b); w=A; k=b; i=1; v=ab5ab; two=2; ref=v; unset q
+
+echo "${q:-$(( c[${a[@]:1:1}] + 1 ))}"; echo "rc=$?"
+### expect
+6
+rc=0
+### end
+
+### nested_expansion_x38_a_1_1__use18_for_z_in_x_do_echo_z_done
+declare -A c=([a]=low [b]=5 ["x y"]=7); a=(a b); w=A; k=b; i=1; v=ab5ab; two=2; ref=v; unset q
+
+for z in ${a[@]:1:1}; do echo "$z"; done; echo "rc=$?"
+### expect
+b
+rc=0
+### end
+
+### nested_expansion_x39_a__use1_echo_x
+declare -A c=([a]=low [b]=5 ["x y"]=7); a=(a b); w=A; k=b; i=1; v=ab5ab; two=2; ref=v; unset q
+
+echo ${a[*]}; echo "rc=$?"
+### expect
+a b
+rc=0
+### end
+
+### nested_expansion_x39_a__use5_echo_q_x_q
+declare -A c=([a]=low [b]=5 ["x y"]=7); a=(a b); w=A; k=b; i=1; v=ab5ab; two=2; ref=v; unset q
+
+echo "${q:=${a[*]}}" "$q"; echo "rc=$?"
 ### expect
 a b a b
 rc=0
 ### end
 
-### nested_expansion_x39_a__use6_echo_q_x_2_dev_null
+### nested_expansion_x39_a__use9_echo_c_x_c_x_c_x_no
 declare -A c=([a]=low [b]=5 ["x y"]=7); a=(a b); w=A; k=b; i=1; v=ab5ab; two=2; ref=v; unset q
 
-(echo "${q:?${a[*]}}") 2>/dev/null; echo "rc=$?"
-### expect
-rc=1
-### end
-
-### nested_expansion_x39_a__use10_c_x_new_echo_c_c
-declare -A c=([a]=low [b]=5 ["x y"]=7); a=(a b); w=A; k=b; i=1; v=ab5ab; two=2; ref=v; unset q
-
-c[${a[*]}]=new; echo "${!c[*]}" "${#c[@]}"; echo "rc=$?"
-### expect
-b a x y a b 4
-rc=0
-### end
-
-### nested_expansion_x39_a__use14_echo_q_c_x_1
-declare -A c=([a]=low [b]=5 ["x y"]=7); a=(a b); w=A; k=b; i=1; v=ab5ab; two=2; ref=v; unset q
-
-echo "${q:-$(( c[${a[*]}] + 1 ))}"; echo "rc=$?"
-### expect
-1
-rc=0
-### end
-
-### nested_expansion_x39_a__use18_for_z_in_x_do_echo_z_done
-declare -A c=([a]=low [b]=5 ["x y"]=7); a=(a b); w=A; k=b; i=1; v=ab5ab; two=2; ref=v; unset q
-
-for z in ${a[*]}; do echo "$z"; done; echo "rc=$?"
-### expect
-a
-b
-rc=0
-### end
-
-### nested_expansion_x40___use1_echo_x
-declare -A c=([a]=low [b]=5 ["x y"]=7); a=(a b); w=A; k=b; i=1; v=ab5ab; two=2; ref=v; unset q
-
-echo $#; echo "rc=$?"
-### expect
-0
-rc=0
-### end
-
-### nested_expansion_x40___use5_echo_q_x_q
-declare -A c=([a]=low [b]=5 ["x y"]=7); a=(a b); w=A; k=b; i=1; v=ab5ab; two=2; ref=v; unset q
-
-echo "${q:=$#}" "$q"; echo "rc=$?"
-### expect
-0 0
-rc=0
-### end
-
-### nested_expansion_x40___use9_echo_c_x_c_x_c_x_no
-declare -A c=([a]=low [b]=5 ["x y"]=7); a=(a b); w=A; k=b; i=1; v=ab5ab; two=2; ref=v; unset q
-
-echo "${c[$#]}" "${#c[$#]}" "${c[$#]:-no}"; echo "rc=$?"
+echo "${c[${a[*]}]}" "${#c[${a[*]}]}" "${c[${a[*]}]:-no}"; echo "rc=$?"
 ### expect
  0 no
 rc=0
 ### end
 
-### nested_expansion_x40___use13_c_x_echo_c_a_c_b_c
+### nested_expansion_x39_a__use13_c_x_echo_c_a_c_b_c
 declare -A c=([a]=low [b]=5 ["x y"]=7); a=(a b); w=A; k=b; i=1; v=ab5ab; two=2; ref=v; unset q
 
-(( c[$#]++ )); echo "${c[a]} ${c[b]} ${#c[@]}"; echo "rc=$?"
+(( c[${a[*]}]++ )); echo "${c[a]} ${c[b]} ${#c[@]}"; echo "rc=$?"
 ### expect
 low 5 4
 rc=0
 ### end
 
-### nested_expansion_x40___use17_case_x_in_low_5_b_echo_m_esac
+### nested_expansion_x39_a__use17_case_x_in_low_5_b_echo_m_esac
 declare -A c=([a]=low [b]=5 ["x y"]=7); a=(a b); w=A; k=b; i=1; v=ab5ab; two=2; ref=v; unset q
 
-case $# in low|5|b) echo m;; esac; echo "rc=$?"
+case ${a[*]} in low|5|b) echo m;; esac; echo "rc=$?"
 ### expect
 rc=0
 ### end
 
-### nested_expansion_x41_1_5__use0_echo_x
+### nested_expansion_x40___use0_echo_x
 declare -A c=([a]=low [b]=5 ["x y"]=7); a=(a b); w=A; k=b; i=1; v=ab5ab; two=2; ref=v; unset q
 
-echo "[${1:-5}]"; echo "rc=$?"
+echo "[$#]"; echo "rc=$?"
 ### expect
-[5]
+[0]
 rc=0
 ### end
 
-### nested_expansion_x41_1_5__use4_echo_v_x
+### nested_expansion_x40___use4_echo_v_x
 declare -A c=([a]=low [b]=5 ["x y"]=7); a=(a b); w=A; k=b; i=1; v=ab5ab; two=2; ref=v; unset q
 
-echo "${v:+${1:-5}}"; echo "rc=$?"
+echo "${v:+$#}"; echo "rc=$?"
 ### expect
-5
+0
 rc=0
 ### end
 
-### nested_expansion_x41_1_5__use8_echo_v_x_v_x_v_a_x
+### nested_expansion_x40___use8_echo_v_x_v_x_v_a_x
 declare -A c=([a]=low [b]=5 ["x y"]=7); a=(a b); w=A; k=b; i=1; v=ab5ab; two=2; ref=v; unset q
 
-echo "${v/${1:-5}/-}" "${v//${1:-5}}" "${v/a/${1:-5}}"; echo "rc=$?"
+echo "${v/$#/-}" "${v//$#}" "${v/a/$#}"; echo "rc=$?"
 ### expect
-ab-ab abab 5b5ab
+ab5ab ab5ab 0b5ab
 rc=0
 ### end
 
-### nested_expansion_x41_1_5__use12_echo_c_x_1
+### nested_expansion_x40___use12_echo_c_x_1
 declare -A c=([a]=low [b]=5 ["x y"]=7); a=(a b); w=A; k=b; i=1; v=ab5ab; two=2; ref=v; unset q
 
-echo "$(( c[${1:-5}] + 1 ))"; echo "rc=$?"
+echo "$(( c[$#] + 1 ))"; echo "rc=$?"
 ### expect
 1
 rc=0
 ### end
 
-### nested_expansion_x41_1_5__use16_c_x_eq_5_echo_y
+### nested_expansion_x40___use16_c_x_eq_5_echo_y
 declare -A c=([a]=low [b]=5 ["x y"]=7); a=(a b); w=A; k=b; i=1; v=ab5ab; two=2; ref=v; unset q
 
-[[ c[${1:-5}] -eq 5 ]] && echo y; echo "rc=$?"
+[[ c[$#] -eq 5 ]] && echo y; echo "rc=$?"
 ### expect
 rc=1
 ### end
 
-### nested_expansion_x41_1_5__use20_z_x_echo_z_z_p_x_x_echo_z_z
+### nested_expansion_x40___use20_z_x_echo_z_z_p_x_x_echo_z_z
 declare -A c=([a]=low [b]=5 ["x y"]=7); a=(a b); w=A; k=b; i=1; v=ab5ab; two=2; ref=v; unset q
 
-z=${1:-5}; echo "$z"; z=(p${1:-5} ${1:-5}); echo "${#z[@]}:${z[*]}"; echo "rc=$?"
+z=$#; echo "$z"; z=(p$# $#); echo "${#z[@]}:${z[*]}"; echo "rc=$?"
+### expect
+0
+2:p0 0
+rc=0
+### end
+
+### nested_expansion_x41_1_5__use3_echo_q_x_q_p_x
+declare -A c=([a]=low [b]=5 ["x y"]=7); a=(a b); w=A; k=b; i=1; v=ab5ab; two=2; ref=v; unset q
+
+echo "${q:-"${1:-5}"}" ${q:-"p ${1:-5}"}; echo "rc=$?"
+### expect
+5 p 5
+rc=0
+### end
+
+### nested_expansion_x41_1_5__use7_echo_v_x_v_x_v_x
+declare -A c=([a]=low [b]=5 ["x y"]=7); a=(a b); w=A; k=b; i=1; v=ab5ab; two=2; ref=v; unset q
+
+echo "${v#${1:-5}}" "${v%%${1:-5}*}" ${v#"${1:-5}"}; echo "rc=$?"
+### expect
+ab5ab ab ab5ab
+rc=0
+### end
+
+### nested_expansion_x41_1_5__use11_echo_x_1_2_dev_null
+declare -A c=([a]=low [b]=5 ["x y"]=7); a=(a b); w=A; k=b; i=1; v=ab5ab; two=2; ref=v; unset q
+
+echo "$(( ${1:-5} + 1 ))" 2>/dev/null; echo "rc=$?"
+### expect
+6
+rc=0
+### end
+
+### nested_expansion_x41_1_5__use15_x_a_z5_echo_y
+declare -A c=([a]=low [b]=5 ["x y"]=7); a=(a b); w=A; k=b; i=1; v=ab5ab; two=2; ref=v; unset q
+
+[[ ${1:-5} == [a-z5]* ]] && echo "y"; echo "rc=$?"
+### expect
+y
+rc=0
+### end
+
+### nested_expansion_x41_1_5__use19_cat_x_cat_e1_q_x_c_x_e1_true
+declare -A c=([a]=low [b]=5 ["x y"]=7); a=(a b); w=A; k=b; i=1; v=ab5ab; two=2; ref=v; unset q
+
+cat <<< "${1:-5}"; cat <<E1
+${q:-${1:-5}} $(( c[${1:-5}] ))
+E1
+true; echo "rc=$?"
 ### expect
 5
-2:p5 5
+5 0
 rc=0
 ### end

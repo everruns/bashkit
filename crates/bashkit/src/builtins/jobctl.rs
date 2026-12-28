@@ -15,7 +15,7 @@ use async_trait::async_trait;
 
 use super::{Builtin, BuiltinSideEffect, Context};
 use crate::error::Result;
-use crate::interpreter::{ExecResult, JobInfo, JobState};
+use crate::interpreter::{ExecResult, JobInfo, JobState, SHELL_PID};
 
 const SIGNALS: &[(&str, i32)] = &[
     ("HUP", 1),
@@ -52,8 +52,6 @@ fn parse_signal(spec: &str) -> Option<i32> {
 pub(crate) fn signal_name(n: i32) -> Option<&'static str> {
     SIGNALS.iter().find(|(_, v)| *v == n).map(|(name, _)| *name)
 }
-
-const SHELL_PID: u32 = 1;
 
 /// The `kill` builtin.
 pub struct Kill;
@@ -154,7 +152,14 @@ impl Builtin for Kill {
         let mut exit_code = 0;
         let mut side_effects = Vec::new();
         for target in targets {
-            if target.parse::<u32>() == Ok(SHELL_PID) {
+            let own_pids = ctx
+                .shell
+                .as_ref()
+                .map_or([SHELL_PID; 3], |s| [SHELL_PID, s.shell_pid, s.bashpid]);
+            if target
+                .parse::<u32>()
+                .is_ok_and(|pid| pid != 0 && own_pids.contains(&pid))
+            {
                 // `kill -SIG $$`: the interpreter runs the trap, or ends the
                 // script with 128 + signal. `-0` only tests for the process.
                 if signal != 0 {
@@ -167,7 +172,7 @@ impl Builtin for Kill {
                 let mut table = jobs.lock();
                 let id = table.resolve(target)?;
                 let running = table
-                    .list()
+                    .list_all()
                     .iter()
                     .any(|j| j.pid as usize == id && j.state == JobState::Running)
                     || table.substitution_runs(target);
@@ -349,7 +354,9 @@ impl Builtin for Disown {
             specs.push("%+");
         }
         for spec in specs {
-            match table.resolve(spec) {
+            // The current job may have ended already.
+            let last_ended = || table.ids().last().copied().filter(|_| spec == "%+");
+            match table.resolve(spec).or_else(last_ended) {
                 Some(id) => {
                     table.disown(id);
                 }
@@ -431,7 +438,7 @@ impl Builtin for Fg {
             .wait_until(|t| {
                 t.reap(id)
                     .map(Some)
-                    .or_else(|| (!t.ids().contains(&id)).then_some(None))
+                    .or_else(|| (!t.contains(id)).then_some(None))
             })
             .await;
         let mut out = crate::StreamData::from(format!("{command}\n"));
@@ -455,7 +462,10 @@ impl Builtin for Fg {
 fn process_rows(ctx: &Context<'_>) -> Vec<(u32, String, String)> {
     let mut rows = vec![(SHELL_PID, "bash".to_string(), "bash".to_string())];
     if let Some(shell) = ctx.shell.as_ref() {
-        for job in shell.jobs().lock().list() {
+        if shell.shell_pid != SHELL_PID {
+            rows.push((shell.shell_pid, "bash".to_string(), "bash".to_string()));
+        }
+        for job in shell.jobs().lock().list_all() {
             if job.state == JobState::Running {
                 let name = job
                     .command
