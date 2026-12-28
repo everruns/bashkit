@@ -1132,6 +1132,81 @@ fn uniq_key(line: &[u8], o: &UniqKeyOpts) -> Vec<u8> {
     }
 }
 
+/// Which lines of a group `uniq` prints.
+enum UniqPrint {
+    /// The first line, as soon as it is there.
+    First,
+    /// Every line of a group with more than one (`-D`).
+    AllDuplicates,
+    /// The first line when the group has ended, because its size matters.
+    Groups {
+        count: bool,
+        /// Print groups of one line, and of more.
+        single: bool,
+        repeated: bool,
+    },
+}
+
+/// `uniq` line by line: adjacent lines with equal keys are a group.
+struct UniqGroups {
+    print: UniqPrint,
+    key_opts: UniqKeyOpts,
+    sep: u8,
+    key: Option<Vec<u8>>,
+    /// First line of the group, where it is printed later, and its size.
+    first: Vec<u8>,
+    n: usize,
+}
+
+impl UniqGroups {
+    fn line(&mut self, line: &[u8], out: &mut Vec<u8>) {
+        let key = uniq_key(line, &self.key_opts);
+        let starts = self.key.as_ref() != Some(&key);
+        if starts {
+            self.end(out);
+            self.key = Some(key);
+        }
+        self.n += 1;
+        match self.print {
+            UniqPrint::First if starts => print_record(line, self.sep, out),
+            UniqPrint::First => {}
+            UniqPrint::AllDuplicates if !starts => {
+                if self.n == 2 {
+                    print_record(&self.first, self.sep, out);
+                }
+                print_record(line, self.sep, out);
+            }
+            _ if starts => {
+                self.first.clear();
+                self.first.extend_from_slice(line);
+            }
+            _ => {}
+        }
+    }
+
+    /// The group is complete.
+    fn end(&mut self, out: &mut Vec<u8>) {
+        if let UniqPrint::Groups {
+            count,
+            single,
+            repeated,
+        } = self.print
+            && ((self.n == 1 && single) || (self.n > 1 && repeated))
+        {
+            if count {
+                out.extend_from_slice(format!("{:>7} ", self.n).as_bytes());
+            }
+            print_record(&self.first, self.sep, out);
+        }
+        self.n = 0;
+    }
+}
+
+fn print_record(line: &[u8], sep: u8, out: &mut Vec<u8>) {
+    out.extend_from_slice(line);
+    out.push(sep);
+}
+
 #[allow(clippy::result_large_err)]
 fn parse_uniq_count(opt: &str, val: &str) -> std::result::Result<usize, ExecResult> {
     val.trim().parse().map_err(|_| {
@@ -1275,6 +1350,46 @@ impl Builtin for Uniq {
             ));
         }
         let sep = if zero_terminated { b'\0' } else { b'\n' };
+        if all_duplicates && count {
+            return Ok(ExecResult::err(
+                "uniq: printing all duplicated lines and repeat counts is meaningless\nTry 'uniq --help' for more information.\n"
+                    .to_string(),
+                1,
+            ));
+        }
+        let print = if all_duplicates {
+            UniqPrint::AllDuplicates
+        } else {
+            match (only_duplicates, only_unique) {
+                (false, false) if !count => UniqPrint::First,
+                (duplicates, unique) => UniqPrint::Groups {
+                    count,
+                    single: !duplicates,
+                    repeated: !unique,
+                },
+            }
+        };
+        let mut groups = UniqGroups {
+            print,
+            key_opts,
+            sep,
+            key: None,
+            first: Vec::new(),
+            n: 0,
+        };
+        let mut output: Vec<u8> = Vec::new();
+        if ctx.stdin_stream().is_some() {
+            let printed = super::filter_live(&ctx, super::cut_records(sep), |piece, out| {
+                records(piece, sep).for_each(|line| groups.line(line, out));
+                true
+            });
+            match printed.await? {
+                Some(rest) => output = rest,
+                None => return Ok(super::broken_pipe()),
+            }
+            groups.end(&mut output);
+            return Ok(ExecResult::ok_bytes(output));
+        }
         let text = match files.first().map(String::as_str) {
             None | Some("-") => ctx.stdin.cloned().unwrap_or_default(),
             Some(file) => match read_operand(&*ctx.fs, ctx.cwd, file, "uniq").await {
@@ -1282,50 +1397,8 @@ impl Builtin for Uniq {
                 Err(e) => return Ok(*e),
             },
         };
-        let lines: Vec<&[u8]> = records(text.as_bytes(), sep).collect();
-
-        // Group adjacent lines with equal keys.
-        let mut groups: Vec<(usize, usize)> = Vec::new(); // (start, len)
-        let mut prev_key: Option<Vec<u8>> = None;
-        for (idx, line) in lines.iter().enumerate() {
-            let key = uniq_key(line, &key_opts);
-            match (&prev_key, groups.last_mut()) {
-                (Some(pk), Some(g)) if *pk == key => g.1 += 1,
-                _ => groups.push((idx, 1)),
-            }
-            prev_key = Some(key);
-        }
-
-        let mut output: Vec<u8> = Vec::new();
-        let mut emit = |line: &[u8], n: usize| {
-            if count {
-                output.extend_from_slice(format!("{:>7} ", n).as_bytes());
-            }
-            output.extend_from_slice(line);
-            output.push(sep);
-        };
-        for &(start, n) in &groups {
-            if all_duplicates {
-                if n > 1 {
-                    for line in &lines[start..start + n] {
-                        emit(line, n);
-                    }
-                }
-                continue;
-            }
-            let keep = if only_duplicates && only_unique {
-                false
-            } else if only_duplicates {
-                n > 1
-            } else if only_unique {
-                n == 1
-            } else {
-                true
-            };
-            if keep {
-                emit(lines[start], n);
-            }
-        }
+        records(text.as_bytes(), sep).for_each(|line| groups.line(line, &mut output));
+        groups.end(&mut output);
 
         if let Some(out) = files.get(1) {
             let path = if out.starts_with('/') {

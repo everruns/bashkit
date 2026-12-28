@@ -207,3 +207,108 @@ test("mcp: timeouts must be positive integers", (t) => {
     });
   }
 });
+
+/** A server that pushes `tick` events until its signal aborts. */
+function events() {
+  const s = server();
+  const state = { aborted: 0, closed: 0, methods: s.methods };
+  const request = async (method: string, params: any): Promise<unknown> => {
+    if (method === "initialize") {
+      return {
+        protocolVersion: "2025-11-25",
+        capabilities: { extensions: { "io.modelcontextprotocol/events": {} } },
+      };
+    }
+    if (method === "events/list") {
+      return {
+        events: [
+          {
+            name: "tick",
+            delivery: ["push"],
+            inputSchema: { type: "object" },
+          },
+        ],
+      };
+    }
+    return s.request(method, params);
+  };
+  async function* stream(
+    _method: string,
+    _params: unknown,
+    { signal }: { signal: AbortSignal },
+  ) {
+    signal.addEventListener("abort", () => state.aborted++);
+    try {
+      yield {
+        method: "notifications/events/active",
+        params: { cursor: "0", heartbeatMs: 15000 },
+      };
+      for (let n = 1; !signal.aborted; n++) {
+        yield {
+          method: "notifications/events/event",
+          params: {
+            eventId: `${n}`,
+            name: "tick",
+            timestamp: "2026-12-28T00:00:00Z",
+            data: { n },
+            cursor: `${n}`,
+          },
+        };
+        // After three events there is nothing more to say.
+        if (n === 3)
+          await new Promise((done) => signal.addEventListener("abort", done));
+      }
+    } finally {
+      state.closed++;
+    }
+  }
+  return { state, request, stream };
+}
+
+test("mcp: events are pushed, and the stream ends with the script", async (t) => {
+  const { state, request, stream } = events();
+  const bash = new Bash({
+    mcp: [
+      { path: "/mcp", single: true, servers: [{ name: "x", request, stream }] },
+    ],
+  });
+  const first = await bash.execute(
+    "/mcp/events/tick/subscribe | jq --unbuffered .data.n | head -n 2",
+  );
+  t.is(first.stdout, "1\n2\n", first.stderr);
+  // Waiting for an event that does not come.
+  const cut = await bash.execute(
+    "timeout 0.3 /mcp/events/tick/subscribe | jq .data.n; echo ${PIPESTATUS[0]}",
+  );
+  t.is(cut.stdout, "1\n2\n3\n124\n", cut.stderr);
+  await new Promise((done) => setTimeout(done, 50));
+  t.deepEqual([state.aborted, state.closed], [2, 2]);
+  t.false(state.methods.includes("events/poll"));
+});
+
+test("mcp: errors from the stream callback", async (t) => {
+  const { request } = events();
+  const stream = () => {
+    throw Object.assign(new Error("no such event"), { code: -32602 });
+  };
+  const bash = new Bash({
+    mcp: [
+      { path: "/mcp", single: true, servers: [{ name: "x", request, stream }] },
+    ],
+  });
+  const r = await bash.execute("timeout 5 /mcp/events/tick/subscribe");
+  t.false([0, 124].includes(r.exitCode));
+  t.regex(r.stderr, /no such event/);
+  t.throws(
+    () =>
+      new Bash({
+        mcp: [
+          {
+            path: "/mcp",
+            servers: [{ name: "x", url: "https://x.invalid", stream }],
+          },
+        ],
+      }),
+    { message: /goes with 'request'/ },
+  );
+});

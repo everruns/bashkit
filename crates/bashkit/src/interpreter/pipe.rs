@@ -32,10 +32,16 @@ struct State {
     pos: usize,
     write_closed: bool,
     read_closed: bool,
+    /// The read end closed with bytes still in the buffer.
+    unread: bool,
     /// A write found the read end closed.
     broken: bool,
+    /// The reader works on what it took and has not asked for more.
+    busy: bool,
     read_waker: Option<Waker>,
     write_waker: Option<Waker>,
+    /// Who waits in [`Pipe::settled`].
+    settled_wakers: Vec<Waker>,
 }
 
 impl State {
@@ -55,7 +61,18 @@ impl State {
         }
     }
 
+    fn is_settled(&self) -> bool {
+        self.read_closed || self.available() == 0 && !self.busy
+    }
+
+    fn wake_settled(&mut self) {
+        if self.is_settled() {
+            self.settled_wakers.drain(..).for_each(Waker::wake);
+        }
+    }
+
     fn take(&mut self, n: usize) -> Vec<u8> {
+        self.busy = true;
         let end = self.pos + n.min(self.available());
         let out = self.buf[self.pos..end].to_vec();
         self.pos = end;
@@ -110,6 +127,8 @@ impl Direct {
 pub(crate) struct Pipe {
     state: Mutex<State>,
     direct: Option<Direct>,
+    /// Its reader is done with everything before a write here goes ahead.
+    before: std::sync::OnceLock<std::sync::Weak<Pipe>>,
     _metadata_storage: Option<crate::limits::ExecutionBudgetLease>,
 }
 
@@ -159,8 +178,35 @@ impl Pipe {
                 ..Default::default()
             }),
             direct: None,
+            before: Default::default(),
             _metadata_storage: Some(storage),
         }))
+    }
+
+    /// Two pipes whose readers see the writes of both in the order in which
+    /// they were made: `echo a >&2; echo b`. Both must be read at all times.
+    pub(crate) fn in_order(self: &Arc<Self>, other: &Arc<Self>) {
+        let _ = self.before.set(Arc::downgrade(other));
+        let _ = other.before.set(Arc::downgrade(self));
+    }
+
+    /// Wait until the reader is done with all that was written: it asks for
+    /// more, or is gone.
+    pub(crate) async fn settled(&self) {
+        poll_fn(|cx| {
+            let mut s = self.lock();
+            if s.is_settled() {
+                return Poll::Ready(());
+            }
+            s.settled_wakers.push(cx.waker().clone());
+            Poll::Pending
+        })
+        .await
+    }
+
+    /// As [`settled`](Self::settled), without waiting.
+    pub(crate) fn is_settled(&self) -> bool {
+        self.lock().is_settled()
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -198,6 +244,11 @@ impl Pipe {
                 }
             }
             return Ok(());
+        }
+        if !data.is_empty()
+            && let Some(before) = self.before.get().and_then(std::sync::Weak::upgrade)
+        {
+            before.settled().await;
         }
         while !data.is_empty() {
             let written = poll_fn(|cx| {
@@ -259,10 +310,51 @@ impl Pipe {
 
     pub(crate) fn close_read(&self) {
         let mut s = self.lock();
+        s.unread |= s.available() > 0;
         s.read_closed = true;
         s.buf.clear();
         s.pos = 0;
+        s.wake_settled();
         s.wake_writer();
+    }
+
+    /// What is buffered now, without waiting.
+    pub(crate) fn take_all(&self) -> Vec<u8> {
+        self.lock().take(usize::MAX)
+    }
+
+    /// Wait until nobody reads any more. For the writing side: it shares the
+    /// writer's waker slot, so do not wait here and in a write at once.
+    pub(crate) async fn read_closed(&self) {
+        poll_fn(|cx: &mut Context<'_>| {
+            let mut s = self.lock();
+            if s.read_closed {
+                Poll::Ready(())
+            } else {
+                s.write_waker = Some(cx.waker().clone());
+                Poll::Pending
+            }
+        })
+        .await
+    }
+
+    /// Wait until the reader took all that was written; `false` when it
+    /// closed the pipe with some of it unread. For the writing side, as
+    /// [`read_closed`](Self::read_closed).
+    #[cfg(feature = "mcpfs")]
+    pub(crate) async fn taken(&self) -> bool {
+        poll_fn(|cx: &mut Context<'_>| {
+            let mut s = self.lock();
+            if s.unread {
+                Poll::Ready(false)
+            } else if s.available() == 0 {
+                Poll::Ready(true)
+            } else {
+                s.write_waker = Some(cx.waker().clone());
+                Poll::Pending
+            }
+        })
+        .await
     }
 
     /// Whether data or the end of input is there.
@@ -284,22 +376,30 @@ impl Pipe {
     }
 
     async fn read_chunk(&self, line: bool) -> Vec<u8> {
-        poll_fn(|cx: &mut Context<'_>| {
-            let mut s = self.lock();
-            let mut n = s.available();
-            if line && let Some(i) = s.buf[s.pos..].iter().position(|&b| b == b'\n') {
-                n = i + 1;
-            }
-            if n > 0 {
-                Poll::Ready(s.take(n))
-            } else if s.write_closed {
-                Poll::Ready(Vec::new())
-            } else {
-                s.read_waker = Some(cx.waker().clone());
-                Poll::Pending
-            }
-        })
-        .await
+        poll_fn(|cx: &mut Context<'_>| self.poll_chunk(cx, line)).await
+    }
+
+    /// See [`read_some`](Self::read_some). Empty at the end of input.
+    pub(crate) fn poll_some(&self, cx: &mut Context<'_>) -> Poll<Vec<u8>> {
+        self.poll_chunk(cx, false)
+    }
+
+    fn poll_chunk(&self, cx: &mut Context<'_>, line: bool) -> Poll<Vec<u8>> {
+        let mut s = self.lock();
+        let mut n = s.available();
+        if line && let Some(i) = s.buf[s.pos..].iter().position(|&b| b == b'\n') {
+            n = i + 1;
+        }
+        if n > 0 {
+            Poll::Ready(s.take(n))
+        } else if s.write_closed {
+            Poll::Ready(Vec::new())
+        } else {
+            s.read_waker = Some(cx.waker().clone());
+            s.busy = false;
+            s.wake_settled();
+            Poll::Pending
+        }
     }
 
     /// Read everything until the writer closes.
@@ -415,6 +515,27 @@ mod tests {
         assert!(p.is_broken());
         // An empty write is not a write.
         assert!(p.write(b""));
+    }
+
+    #[cfg(feature = "mcpfs")]
+    #[tokio::test]
+    async fn the_writer_learns_whether_its_output_was_read() {
+        let waker = futures_util::task::noop_waker();
+        let mut cx = Context::from_waker(&waker);
+        let p = Pipe::new();
+        p.write(b"a\nb\n");
+        let mut taken = Box::pin(p.taken());
+        assert!(taken.as_mut().poll(&mut cx).is_pending());
+        p.read_line_chunk().await;
+        assert!(taken.as_mut().poll(&mut cx).is_pending());
+        p.read_line_chunk().await;
+        assert!(taken.await);
+        let mut closed = Box::pin(p.read_closed());
+        assert!(closed.as_mut().poll(&mut cx).is_pending());
+        p.write(b"c\n");
+        drop(ReadEnd(Arc::clone(&p)));
+        assert!(closed.as_mut().poll(&mut cx).is_ready());
+        assert!(!p.taken().await);
     }
 
     #[tokio::test]

@@ -5,10 +5,12 @@
 //! GNU, unsorted input is reported once a line has no partner. Lines are compared as bytes, so
 //! non-UTF-8 lines only match when they are identical (see `byte_text`).
 
+use std::borrow::Cow;
+
 use async_trait::async_trait;
 
 use super::arg_parser::{OptArg, gnu_getopt};
-use super::byte_text::records;
+use super::byte_text::{LineSource, LiveLines};
 use super::{Builtin, BuiltinHelper, Context, read_operand};
 use crate::error::Result;
 use crate::interpreter::ExecResult;
@@ -47,18 +49,52 @@ struct OrderCheck {
 }
 
 impl OrderCheck {
-    /// Compare line `at` of input `file` with the one before it, at the end
-    /// of the input the last two. False when `--check-order` ends the run.
-    fn advance(&mut self, file: usize, lines: &[&[u8]], at: usize) -> bool {
-        let at = at.min(lines.len().saturating_sub(1));
+    /// Compare the line now read from input `file` with the one before it, at
+    /// the end of the input the last two. False when `--check-order` ends the
+    /// run.
+    fn advance(&mut self, file: usize, side: &Side<'_>) -> bool {
         let on = self.option.unwrap_or(self.unpaired);
-        if at == 0 || !on || self.reported[file] || lines[at - 1] <= lines[at] {
+        if !on || self.reported[file] {
+            return true;
+        }
+        let pair = match &side.line {
+            Some(line) => (side.before[0].as_ref(), Some(line)),
+            None => (side.before[1].as_ref(), side.before[0].as_ref()),
+        };
+        let (Some(before), Some(line)) = pair else {
+            return true;
+        };
+        if before <= line {
             return true;
         }
         self.reported[file] = true;
         self.stderr
             .push_str(&format!("comm: file {} is not in sorted order\n", file + 1));
         self.option != Some(true)
+    }
+}
+
+/// One of the two inputs, a line at a time.
+struct Side<'a> {
+    source: LineSource<'a>,
+    line: Option<Cow<'a, [u8]>>,
+    /// The line before `line`, and the one before that.
+    before: [Option<Cow<'a, [u8]>>; 2],
+}
+
+impl<'a> Side<'a> {
+    async fn new(mut source: LineSource<'a>) -> Result<Self> {
+        Ok(Self {
+            line: source.next().await?,
+            source,
+            before: [None, None],
+        })
+    }
+
+    async fn next(&mut self) -> Result<()> {
+        self.before[1] = self.before[0].take();
+        self.before[0] = std::mem::replace(&mut self.line, self.source.next().await?);
+        Ok(())
     }
 }
 
@@ -133,20 +169,34 @@ impl Builtin for Comm {
         }
         let sep = if opts.zero_terminated { b'\0' } else { b'\n' };
 
+        let mut live = LiveLines::new(&ctx, sep)?;
+        let out = live.as_ref().and_then(|_| ctx.stdout_stream());
         let mut texts = Vec::with_capacity(2);
         for file in &files {
-            let text = if file == "-" {
-                ctx.stdin.cloned().unwrap_or_default()
+            let text = if file == "-" && live.is_some() {
+                None
+            } else if file == "-" {
+                Some(ctx.stdin.cloned().unwrap_or_default())
             } else {
                 match read_operand(&*ctx.fs, ctx.cwd, file, "comm").await {
-                    Ok(text) => text,
+                    Ok(text) => Some(text),
                     Err(e) => return Ok(*e),
                 }
             };
             texts.push(text);
         }
-        let lines1: Vec<&[u8]> = records(texts[0].as_bytes(), sep).collect();
-        let lines2: Vec<&[u8]> = records(texts[1].as_bytes(), sep).collect();
+        let mut sources = texts.iter().map(|text| match text {
+            Some(text) => LineSource::whole(text.as_bytes(), sep),
+            // The other one is a file (`follows_stdin`).
+            None => live.take().map_or(LineSource::whole(b"", sep), |lines| {
+                LineSource::Live(Box::new(lines))
+            }),
+        });
+        let (first, second) = (sources.next(), sources.next());
+        let (Some(first), Some(second)) = (first, second) else {
+            return Ok(Self::err("missing operand", 1));
+        };
+        let mut sides = [Side::new(first).await?, Side::new(second).await?];
 
         let d = &opts.delimiter;
         let prefixes = [
@@ -175,27 +225,35 @@ impl Builtin for Comm {
             reported: [false; 2],
             stderr: String::new(),
         };
-        let (mut i, mut j) = (0, 0);
-        while i < lines1.len() || j < lines2.len() {
-            let ord = match (lines1.get(i), lines2.get(j)) {
+        loop {
+            let ord = match (&sides[0].line, &sides[1].line) {
                 (Some(a), Some(b)) => a.cmp(b),
                 (Some(_), None) => std::cmp::Ordering::Less,
-                _ => std::cmp::Ordering::Greater,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => break,
             };
-            match ord {
-                std::cmp::Ordering::Less => emit(0, lines1[i], &mut output),
-                std::cmp::Ordering::Greater => emit(1, lines2[j], &mut output),
-                std::cmp::Ordering::Equal => emit(2, lines1[i], &mut output),
+            let (col, from) = match ord {
+                std::cmp::Ordering::Less => (0, 0),
+                std::cmp::Ordering::Greater => (1, 1),
+                std::cmp::Ordering::Equal => (2, 0),
+            };
+            emit(
+                col,
+                sides[from].line.as_deref().unwrap_or_default(),
+                &mut output,
+            );
+            if !super::print_live(&out, &mut output).await? {
+                return Ok(super::broken_pipe());
             }
             order.unpaired |= ord.is_ne();
             let mut go_on = true;
             if ord.is_le() {
-                i += 1;
-                go_on = order.advance(0, &lines1, i);
+                sides[0].next().await?;
+                go_on = order.advance(0, &sides[0]);
             }
             if go_on && ord.is_ge() {
-                j += 1;
-                go_on = order.advance(1, &lines2, j);
+                sides[1].next().await?;
+                go_on = order.advance(1, &sides[1]);
             }
             if !go_on {
                 let mut result = ExecResult::ok_bytes(output);

@@ -106,6 +106,14 @@ impl OutputScope {
         Ok(true)
     }
 
+    /// No command of this scope runs any more: end it and take what others
+    /// wrote to it.
+    pub(super) fn end_with_late(&self) -> [crate::StreamData; 2] {
+        let mut late = self.late();
+        late.ended = true;
+        std::mem::take(&mut late.streams)
+    }
+
     /// No command of this scope runs any more.
     fn end(&self) {
         self.late().ended = true;
@@ -142,6 +150,26 @@ pub(super) struct OutputRegion {
     callback: Option<OutputCallback>,
     merge: Option<bool>,
     opened: Option<Box<OpenedRegion>>,
+}
+
+impl OutputRegion {
+    /// Where stdout and stderr of the region go. `None`: it changes neither.
+    pub(super) fn targets(&self) -> Option<[FdTarget; 2]> {
+        let opened = self.opened.as_ref()?;
+        if opened.streams.iter().all(Option::is_none) {
+            return None;
+        }
+        let target = |stream: Stream| match &opened.streams[stream as usize] {
+            Some(target) => target.clone(),
+            None => FdTarget::Scope(Arc::clone(&opened.outer), stream),
+        };
+        Some([target(Stream::Out), target(Stream::Err)])
+    }
+
+    /// Lend out the callback that waits for the end of the region.
+    pub(super) fn callback(&mut self) -> &mut Option<OutputCallback> {
+        &mut self.callback
+    }
 }
 
 struct OpenedRegion {
@@ -211,6 +239,7 @@ impl OpenFds {
     }
 }
 
+pub(super) type Boxed<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
 /// Where a `>(cmd)` in the redirects of a group or function collects text.
 /// `cmd` runs once the command is done, unless a background job it started
 /// may still write (`{ job & } > >(cmd)`): then `cmd` runs beside the shell
@@ -259,8 +288,6 @@ impl DeferredProcSub {
     }
 }
 
-type Boxed<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
-
 impl Interpreter {
     /// Where fd 1 or 2 points now.
     pub(super) fn stream_target(&self, stream: Stream) -> FdTarget {
@@ -280,6 +307,32 @@ impl Interpreter {
             let (own_scope, own_stream) = owner(&self.scope, own);
             own_stream == stream && Arc::ptr_eq(&own_scope, &scope)
         })
+    }
+
+    /// Whether the stdout of `region`, just entered, is the stdout around it
+    /// (`{ ...; } 2>/dev/null`) and nothing else writes there meanwhile.
+    pub(super) fn region_keeps_stdout(&self, region: &OutputRegion) -> bool {
+        let Some(opened) = &region.opened else {
+            return false;
+        };
+        let (outer, stream) = owner(&opened.outer, Stream::Out);
+        let is_outer = |target: &FdTarget| {
+            matches!(live_target(target), Some(FdTarget::Scope(scope, of))
+                if { let (scope, of) = owner(&scope, of); of == stream && Arc::ptr_eq(&scope, &outer) })
+        };
+        let exec_moved_it = opened
+            .saved
+            .iter()
+            .any(|(fd, target)| *fd == 1 && target.is_some())
+            || (opened.streams[Stream::Out as usize].is_none()
+                && self.exec_fd_table.contains_key(&1));
+        !exec_moved_it
+            && region.targets().is_some_and(|[out, _]| is_outer(&out))
+            // `{ echo a; echo b >&3; } 3>&1`: the order must hold.
+            && !self
+                .exec_fd_table
+                .iter()
+                .any(|(fd, target)| *fd > 2 && is_outer(target))
     }
 
     /// Add `data` to `to`. Text that only moves is no second copy and takes
@@ -766,7 +819,7 @@ impl Interpreter {
     }
 
     /// [`Self::write_target`], with the failure of a file in `result`.
-    async fn write_reported(
+    pub(super) async fn write_reported(
         &mut self,
         target: &FdTarget,
         data: &mut crate::StreamData,
@@ -1023,15 +1076,24 @@ impl Interpreter {
             + 'a,
     {
         Box::pin(async move {
-            let region = match self.enter_output_region(redirects).await? {
+            let mut region = match self.enter_output_region(redirects).await? {
                 Ok(region) => region,
                 Err(failed) => return Ok(failed),
             };
             self.output_routed = false;
-            let mut result = run(self, []).await;
+            let live = self.begin_live_region(&mut region);
+            let mut result = match &live {
+                Some(live) => {
+                    let body = run(self, []);
+                    Box::pin(live.run(body)).await
+                }
+                None => run(self, []).await,
+            };
+            let passed_on = self.end_live_region(live, &mut region, &mut result);
             self.settle_own_output(&mut result, None).await;
             let output = self.leave_output_region(region, &mut result);
-            self.write_region_output(result?, output).await
+            let result = self.write_region_output(result?, output).await?;
+            self.end_passed_on(passed_on, result).await
         })
     }
 

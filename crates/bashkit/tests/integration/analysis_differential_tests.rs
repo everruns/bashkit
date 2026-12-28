@@ -725,7 +725,7 @@ fn every_command_runner_is_known_to_analysis() {
         "mod.rs",
         // `xargs` and `watch`.
         "pipeline.rs",
-        // `nohup`, `nice`, `flock`, `sudo`, `busybox`.
+        // `nohup`, `nice`, `flock`, `sudo`, `busybox`, `stdbuf`.
         "sysextra.rs",
         "timeout.rs",
     ]

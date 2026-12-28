@@ -9,8 +9,57 @@ import { createRequire } from "node:module";
 import type { ExecResult } from "./index.cjs";
 
 const require = createRequire(import.meta.url);
+
+// The native binding is in a package of its own per platform, an optional
+// dependency that the package manager picks. Published by publish-js.yml.
+const PLATFORM_PACKAGES: Record<string, string> = {
+  "darwin-arm64": "@everruns/bashkit-darwin-arm64",
+  "darwin-x64": "@everruns/bashkit-darwin-x64",
+  "linux-arm64": "@everruns/bashkit-linux-arm64-gnu",
+  "linux-x64": "@everruns/bashkit-linux-x64-gnu",
+  "win32-x64": "@everruns/bashkit-win32-x64-msvc",
+};
+
+/** @internal What to do when the native binding does not load. */
+export function nativeLoadHint(platform: string, resolves: (name: string) => boolean): string {
+  const name = PLATFORM_PACKAGES[platform];
+  if (!name) {
+    return `@everruns/bashkit has no native binding for ${platform}. Use @everruns/bashkit-wasm there.`;
+  }
+  if (resolves(name)) {
+    return (
+      `@everruns/bashkit could not load the native binding in ${name}.` +
+      (platform.startsWith("linux") ? " It needs glibc, so it does not run on Alpine Linux." : "")
+    );
+  }
+  return (
+    `@everruns/bashkit needs the package ${name}, which is not installed. ` +
+    "It is an optional dependency: install without --omit=optional or --no-optional, " +
+    "and on the system that runs the code, since node_modules from another system has " +
+    "another binding. If a lockfile leaves it out, delete node_modules and the lockfile " +
+    "and install again."
+  );
+}
+
+function loadNative() {
+  try {
+    return require("./index.cjs");
+  } catch (cause) {
+    const resolves = (name: string) => {
+      try {
+        require.resolve(name);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const hint = nativeLoadHint(`${process.platform}-${process.arch}`, resolves);
+    throw Object.assign(new Error(hint), { cause });
+  }
+}
+
 /** @internal Native addon module. */
-export const native = require("./index.cjs");
+export const native = loadNative();
 
 export const MAX_JSON_NESTING_DEPTH = 64;
 

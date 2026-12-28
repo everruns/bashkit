@@ -152,7 +152,20 @@ names. `--mcp-mount PATH` is required (no default). `--mcp-bearer-env
 [NAME=]VAR` injects the token from the host environment; scripts never see it.
 `--mcp-tool-timeout` and `--mcp-resource-timeout` (seconds, default 5) allow
 slower servers; raise `--timeout` with them.
-See the [mcpfs guide](../crates/bashkit/docs/mcpfs.md).
+A server on your own machine (`--mcp http://localhost:3000/mcp`) works unless a
+public one is named beside it.
+
+Servers with the MCP Events extension can be followed live. Ctrl-C ends the
+subscription:
+
+```bash
+bashkit --mcp-mount /mcp --mcp https://ci.example/mcp
+$ cd /mcp/events/deploy.finished
+$ ./subscribe | jq -c .data
+```
+
+See the [mcpfs guide](../crates/bashkit/docs/mcpfs.md), which has a
+[recording](../crates/bashkit/docs/mcpfs.md#events).
 
 ## Interactive shell
 

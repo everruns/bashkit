@@ -67,7 +67,7 @@ fn file_options(name: &str) -> Option<FileOptions> {
         "cksum" | "shasum" => options("al", "", &["algorithm", "length"]),
         "b2sum" => options("l", "", &["length"]),
         "tac" => options("s", "", &["separator"]),
-        "tail" => options("ncs", "", &["lines", "bytes", "pid", "sleep-interval"]),
+        "head" | "tail" => options("ncs", "", &["lines", "bytes", "pid", "sleep-interval"]),
         "sort" => options(
             "kotST",
             "",
@@ -172,6 +172,18 @@ fn file_options(name: &str) -> Option<FileOptions> {
             ],
         ),
         "strings" => options("net", "", &["bytes", "encoding", "radix"]),
+        "od" => options(
+            "AjNtS",
+            "w",
+            &[
+                "address-radix",
+                "skip-bytes",
+                "read-bytes",
+                "format",
+                "strings",
+                "endian",
+            ],
+        ),
         // The operands are the data; without them it comes from stdin.
         "factor" => options("", "", &[]),
         "numfmt" => options(
@@ -281,7 +293,8 @@ fn names_stdin(operand: &str) -> bool {
     operand == "-" || is_stdin_path(operand)
 }
 
-fn is_stdin_path(arg: &str) -> bool {
+/// Whether an argument has stdin's own path in it (`cat /dev/stdin`).
+pub(super) fn is_stdin_path(arg: &str) -> bool {
     ["/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"]
         .iter()
         .any(|path| arg.contains(path))
@@ -329,6 +342,42 @@ fn filter_demand(name: &str, args: &[String]) -> Option<StdinDemand> {
         _ => operands,
     };
     Some(all_if(files.is_empty() || files.contains(&"-")))
+}
+
+/// Whether stdin is the only input of `name args`, so that a filter which
+/// can follow it does. With file operands it takes its input whole.
+pub(super) fn follows_stdin(name: &str, args: &[String]) -> bool {
+    // Files first, then stdin.
+    if name == "bc" {
+        return true;
+    }
+    if name == "dd" {
+        return builtins::dd_follows_stdin(args);
+    }
+    let Some(options) = file_options(name) else {
+        return false;
+    };
+    let parsed = Parsed::new(args, &options);
+    match name {
+        // `-N` leaves the rest to the next reader, `-S` looks back.
+        "od" if parsed.has(&["N", "read-bytes", "S", "strings"]) => false,
+        // Two sorted inputs, read in turns.
+        "comm" | "join" => {
+            parsed.operands.len() == 2 && parsed.operands.iter().filter(|o| **o == "-").count() == 1
+        }
+        "pr" => {
+            let files = || parsed.operands.iter().filter(|o| !o.starts_with('+'));
+            let merges = parsed.has(&["m", "merge"]);
+            files().filter(|o| **o == "-").count() == usize::from(files().count() > 0)
+                && (merges || files().count() < 2)
+        }
+        // Merges files with stdin line by line; `-s` needs all of each.
+        "paste" => {
+            !parsed.has(&["s", "serial"])
+                && (parsed.operands.is_empty() || parsed.operands.contains(&"-"))
+        }
+        _ => matches!(parsed.operands[..], [] | ["-"]),
+    }
 }
 
 /// What `name args` reads from stdin; `None` when that cannot be told.
@@ -407,8 +456,14 @@ pub(super) fn known_demand(name: &str, args: &[String], bundled: bool) -> Option
         }
         // Its files come first, then stdin.
         "bc" => StdinDemand::All,
-        // `mcpfs invoke TOOL -`: the arguments of the call come from stdin.
-        "mcpfs" => all_if(args.iter().any(|a| a == "-" || a == "--stdin-or-empty")),
+        // `mcpfs invoke TOOL -`: the arguments of the call come from stdin. A
+        // `-` before that is a value (`--fields --body -`).
+        "mcpfs" => all_if(
+            matches!(
+                args.last().map(String::as_str),
+                Some("-" | "--stdin-or-empty")
+            ) && !args.iter().any(|a| a == "--fields"),
+        ),
         "dd" => match builtins::dd_stdin_bytes(args) {
             Some(builtins::StdinBytes::First(n)) => StdinDemand::Bytes(n),
             Some(builtins::StdinBytes::All) => StdinDemand::All,

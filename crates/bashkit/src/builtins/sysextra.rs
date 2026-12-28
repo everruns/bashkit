@@ -472,7 +472,8 @@ impl Builtin for Hostid {
     }
 }
 
-/// `nohup`, `nice` and `flock`: run a command unchanged.
+/// `nohup`, `nice`, `flock` and `stdbuf`: run a command unchanged. `stdbuf`
+/// leaves its mode in the environment, as GNU's does for its preloaded library.
 pub struct RunAs {
     kind: RunAsKind,
 }
@@ -484,6 +485,7 @@ enum RunAsKind {
     Flock,
     Sudo,
     Busybox,
+    Stdbuf,
 }
 
 impl RunAs {
@@ -520,8 +522,16 @@ impl RunAs {
         }
     }
 
+    /// `stdbuf -i|-o|-e MODE... COMMAND [ARG]...`
+    pub fn stdbuf() -> Self {
+        Self {
+            kind: RunAsKind::Stdbuf,
+        }
+    }
+
     fn name(&self) -> &'static str {
         match self.kind {
+            RunAsKind::Stdbuf => "stdbuf",
             RunAsKind::Nohup => "nohup",
             RunAsKind::Nice => "nice",
             RunAsKind::Flock => "flock",
@@ -555,6 +565,7 @@ pub(crate) fn runner_wrapped_command(
         "flock" => RunAsKind::Flock,
         "sudo" => RunAsKind::Sudo,
         "busybox" => RunAsKind::Busybox,
+        "stdbuf" => RunAsKind::Stdbuf,
         _ => return Ok(None),
     };
     let mut run = parse_runner(kind, args);
@@ -572,11 +583,12 @@ pub(crate) fn runner_wrapped_command(
 }
 
 /// Names [`runner_wrapped_command`] understands.
-pub(crate) const RUNNER_NAMES: &[&str] = &["nohup", "nice", "flock", "sudo", "busybox"];
+pub(crate) const RUNNER_NAMES: &[&str] = &["nohup", "nice", "flock", "sudo", "busybox", "stdbuf"];
 
 fn parse_runner(kind: RunAsKind, args: &[String]) -> Run {
     match kind {
         RunAsKind::Sudo => parse_sudo(args),
+        RunAsKind::Stdbuf => parse_stdbuf(args),
         RunAsKind::Busybox => match args.split_first() {
             None => Run::Done(ExecResult::err(BUSYBOX_USAGE.to_string(), 1)),
             Some((applet, rest)) => {
@@ -703,6 +715,95 @@ fn parse_runner(kind: RunAsKind, args: &[String]) -> Run {
 
 const BUSYBOX_USAGE: &str = "BusyBox v1.36.1 (bashkit) multi-call binary.\n\nUsage: busybox [function [arguments]...]\n   or: busybox --list\n   or: function [arguments]...\n\n\tBusyBox is a multi-call binary that combines many common Unix\n\tutilities into a single executable.  In bashkit every applet is\n\tthe sandbox's own builtin of the same name.\n";
 
+const STDBUF_USAGE: &str = "Usage: stdbuf OPTION... COMMAND\nRun COMMAND, with modified buffering operations for its standard streams.\n\n  -i, --input=MODE   adjust standard input stream buffering (no effect here)\n  -o, --output=MODE  adjust standard output stream buffering\n  -e, --error=MODE   adjust standard error stream buffering (no effect here)\n      --help         display this help and exit\n      --version      output version information and exit\n\nMODE is L for line buffered, 0 for unbuffered, or a size in bytes, which\nmay end in K, KB, M, MB, G or GB. cat, cut, grep, jq, sed, tr and awk use it;\ncommands that print at the end, such as sort, are not affected.\n";
+
+/// `stdbuf`: `COMMAND` runs in `env` with the modes under the names GNU uses.
+fn parse_stdbuf(args: &[String]) -> Run {
+    let fail = |message: String, hint: bool| {
+        let hint = if hint {
+            "Try 'stdbuf --help' for more information.\n"
+        } else {
+            ""
+        };
+        Run::Done(ExecResult::err(format!("stdbuf: {message}\n{hint}"), 125))
+    };
+    let (options, command) = match super::arg_parser::gnu_getopt(
+        "stdbuf",
+        args,
+        "i:o:e:",
+        &[
+            ("input", super::arg_parser::OptArg::Required, 'i'),
+            ("output", super::arg_parser::OptArg::Required, 'o'),
+            ("error", super::arg_parser::OptArg::Required, 'e'),
+        ],
+        false,
+        125,
+    ) {
+        Ok(parsed) => parsed,
+        Err(result) => return Run::Done(result),
+    };
+    let mut env = Vec::new();
+    for option in options {
+        let value = option.value.unwrap_or_default();
+        // GNU skips spaces before the mode.
+        let mode = value.trim_start();
+        let mode = if mode == "L" {
+            if option.key == 'i' {
+                return fail("line buffering stdin is meaningless".into(), true);
+            }
+            mode.to_string()
+        } else {
+            match stdbuf_size(mode) {
+                Some(size) => size.to_string(),
+                None => return fail(format!("invalid mode '{mode}'"), false),
+            }
+        };
+        let stream = option.key.to_ascii_uppercase();
+        env.push(format!("_STDBUF_{stream}={mode}"));
+    }
+    if command.is_empty() {
+        return fail("missing operand".into(), true);
+    }
+    if env.is_empty() {
+        return fail("you must specify a buffering mode option".into(), true);
+    }
+    // `env` would take it as one more variable.
+    if command[0].contains('=') {
+        return Run::Done(ExecResult::err(
+            format!(
+                "stdbuf: failed to run command '{}': No such file or directory\n",
+                command[0]
+            ),
+            127,
+        ));
+    }
+    env.extend(command);
+    Run::Command("env".to_string(), env)
+}
+
+/// `1024`, `1K` (1024), `1KB` (1000), and the same for M and G.
+fn stdbuf_size(text: &str) -> Option<usize> {
+    let digits = text.bytes().take_while(u8::is_ascii_digit).count();
+    let (number, unit) = text.split_at(digits);
+    let unit: usize = match unit {
+        "" => 1,
+        "K" | "k" | "KiB" => 1 << 10,
+        "KB" | "kB" => 1000,
+        "M" | "MiB" => 1 << 20,
+        "MB" => 1_000_000,
+        "G" | "GiB" => 1 << 30,
+        "GB" => 1_000_000_000,
+        _ => return None,
+    };
+    // `K` alone is one of them.
+    let number = if number.is_empty() && unit > 1 {
+        1
+    } else {
+        number.parse::<usize>().ok()?
+    };
+    number.checked_mul(unit)
+}
+
 /// `sudo`: skip options (identity, environment, prompt and timestamp
 /// options have no meaning with one sandbox user), then run the command.
 /// Leading `VAR=VALUE` operands go through `env`, as sudo sets them for the
@@ -816,6 +917,7 @@ impl Builtin for RunAs {
                 "usage: sudo [-u user] [-E] [-n] [VAR=value] command [arg ...]\n       sudo -s|-i [command]\n       sudo -l | -v | -k\nThe sandbox has a single user; sudo runs the command as is.\n"
             }
             RunAsKind::Busybox => BUSYBOX_USAGE,
+            RunAsKind::Stdbuf => STDBUF_USAGE,
         };
         if self.kind == RunAsKind::Busybox
             && let Some(first) = ctx.args.first()

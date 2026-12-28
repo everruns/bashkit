@@ -205,14 +205,26 @@ impl Builtin for Cut {
 
         let mut errors = OperandErrors::default();
         if files.is_empty() || files.iter().all(|f| f.as_str() == "-") {
-            if let Some(stdin) = ctx.stdin_bytes() {
+            if ctx.stdin_stream().is_some() {
+                let cut = super::cut_records(line_sep);
+                let printed = super::filter_live(&ctx, cut, |piece, out| {
+                    process_input(piece, out);
+                    true
+                });
+                match printed.await? {
+                    Some(rest) => output = rest,
+                    None => return Ok(super::broken_pipe()),
+                }
+            } else if let Some(stdin) = ctx.stdin_bytes() {
                 process_input(stdin, &mut output);
             }
         } else {
+            let mut stdin_read = false;
             for file in &files {
                 if file.as_str() == "-" {
-                    if let Some(stdin) = ctx.stdin_bytes() {
-                        process_input(stdin, &mut output);
+                    // Read to the end the first time; empty after that.
+                    if !std::mem::replace(&mut stdin_read, true) {
+                        process_input(ctx.stdin_to_end().await?.as_bytes(), &mut output);
                     }
                     continue;
                 }
@@ -401,41 +413,34 @@ impl Builtin for Tr {
         };
 
         // A pipeline stage translates its input as it arrives, so
-        // `yes | tr y n | head -1` ends with SIGPIPE. Squeezing looks across
-        // piece boundaries, so `-s` reads everything first.
-        if !squeeze {
-            let out = ctx.stdout_stream();
-            let budget = ctx.shell.as_ref().map(|s| s.execution_budget.clone());
-            let mut collected = crate::limits::BudgetedBytes::new(budget.as_ref())?;
-            let mut input = super::InputChunks::stdin(&ctx)?;
-            let cut = |data: &[u8]| {
-                if spec.c_locale {
-                    data.len()
-                } else {
-                    super::cut_utf8(data)
-                }
-            };
-            while let Some(piece) = input.next(cut).await? {
-                ctx.consume_budget_work(1)?;
-                let piece = ctx.collected_input(piece)?;
-                let output = match spec.apply(&piece) {
-                    Ok(output) => output,
-                    Err(msg) => return Ok(Self::err(&msg, 1)),
-                };
-                match &out {
-                    Some(out) if output.is_empty() || out.write(&output).await? => {}
-                    Some(_) => return Ok(ExecResult::with_code(String::new(), 141)),
-                    None => collected.try_extend_from_slice(&output)?,
-                }
+        // `yes | tr y n | head -1` ends with SIGPIPE.
+        // The last character printed, for `-s` across pieces.
+        let mut last = None;
+        let out = ctx.stdout_stream();
+        let budget = ctx.shell.as_ref().map(|s| s.execution_budget.clone());
+        let mut collected = crate::limits::BudgetedBytes::new(budget.as_ref())?;
+        let mut input = super::InputChunks::stdin(&ctx)?;
+        let cut = |data: &[u8]| {
+            if spec.c_locale {
+                data.len()
+            } else {
+                super::cut_utf8(data)
             }
-            return Ok(ExecResult::ok_bytes(collected.into_parts().0));
+        };
+        while let Some(piece) = input.next(cut).await? {
+            ctx.consume_budget_work(1)?;
+            let piece = ctx.collected_input(piece)?;
+            let output = match spec.apply(&piece, &mut last) {
+                Ok(output) => output,
+                Err(msg) => return Ok(Self::err(&msg, 1)),
+            };
+            match &out {
+                Some(out) if output.is_empty() || out.write(&output).await? => {}
+                Some(_) => return Ok(ExecResult::with_code(String::new(), 141)),
+                None => collected.try_extend_from_slice(&output)?,
+            }
         }
-
-        let stdin = ctx.stdin_to_end().await?;
-        match spec.apply(&stdin) {
-            Ok(output) => Ok(ExecResult::ok_bytes(output)),
-            Err(msg) => Ok(Self::err(&msg, 1)),
-        }
+        Ok(ExecResult::ok_bytes(collected.into_parts().0))
     }
 }
 
@@ -452,8 +457,13 @@ struct TrSpec<'a> {
 }
 
 impl TrSpec<'_> {
-    /// Translate one piece of input; `Err` is a SET diagnostic.
-    fn apply(&self, stdin: &crate::StreamData) -> std::result::Result<Vec<u8>, String> {
+    /// Translate one piece of input; `Err` is a SET diagnostic. `last` is the
+    /// last character of the output so far.
+    fn apply(
+        &self,
+        stdin: &crate::StreamData,
+        last: &mut Option<char>,
+    ) -> std::result::Result<Vec<u8>, String> {
         let (non_flag_args, delete, squeeze, complement) =
             (self.args, self.delete, self.squeeze, self.complement);
         let mut set1 = expand_char_set(&non_flag_args[0])?;
@@ -478,6 +488,7 @@ impl TrSpec<'_> {
                     delete,
                     squeeze,
                     complement,
+                    last,
                 ));
             }
         }
@@ -502,7 +513,7 @@ impl TrSpec<'_> {
                 set1.clone()
             };
             let after_delete: String = stdin.chars().filter(|c| !set1.contains(c)).collect();
-            squeeze_chars(&after_delete, &set2)
+            squeeze_chars(&after_delete, &set2, last)
         } else if delete {
             stdin
                 .chars()
@@ -510,7 +521,7 @@ impl TrSpec<'_> {
                 .collect::<String>()
         } else if squeeze && non_flag_args.len() < 2 {
             // -s with only SET1: squeeze characters in SET1
-            squeeze_chars(stdin, &set1)
+            squeeze_chars(stdin, &set1, last)
         } else {
             let set2 = expand_char_set(&non_flag_args[1])?;
 
@@ -526,7 +537,7 @@ impl TrSpec<'_> {
                 .collect();
 
             if squeeze {
-                squeeze_chars(&translated, &set2)
+                squeeze_chars(&translated, &set2, last)
             } else {
                 translated
             }
@@ -543,6 +554,7 @@ fn translate_bytes(
     delete: bool,
     squeeze: bool,
     complement: bool,
+    last: &mut Option<char>,
 ) -> Vec<u8> {
     let original: Vec<u8> = set1.iter().map(|c| *c as u8).collect();
     let effective: Vec<u8> = if complement {
@@ -578,25 +590,25 @@ fn translate_bytes(
         } else {
             &translated
         };
-        if squeeze && output.last() == Some(&mapped) && squeeze_set.contains(&mapped) {
+        if squeeze && *last == Some(mapped.into()) && squeeze_set.contains(&mapped) {
             continue;
         }
         output.push(mapped);
+        *last = Some(mapped.into());
     }
     output
 }
 
 /// Squeeze repeated consecutive characters that are in the given set
-fn squeeze_chars(s: &str, set: &[char]) -> String {
+fn squeeze_chars(s: &str, set: &[char], last_char: &mut Option<char>) -> String {
     let mut result = String::with_capacity(s.len());
-    let mut last_char: Option<char> = None;
 
     for c in s.chars() {
-        if set.contains(&c) && last_char == Some(c) {
+        if set.contains(&c) && *last_char == Some(c) {
             continue; // skip repeated char in squeeze set
         }
         result.push(c);
-        last_char = Some(c);
+        *last_char = Some(c);
     }
     result
 }

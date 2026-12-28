@@ -107,7 +107,7 @@ host, which passes the token as a credential or supplies an authenticated
 ## Limits
 
 Per mount `McpLimits`, lower than mcpfs because tenants share a process:
-50,000 nodes (mcpfs 262,144), 8 MiB catalog bytes (64 MiB), 256 entries /
+50,000 nodes (mcpfs 262,144), 16 MiB catalog bytes (64 MiB), 256 entries /
 4 MiB resource cache per server (16 MiB). Unchanged from mcpfs: 8 MiB tool
 arguments, 64 KiB help, 120 s discovery timeout (also cut by the `exec` timeout). Tool calls and
 resource reads default to mcpfs's 5 s but are set per mount (`tool_timeout`,
@@ -115,8 +115,60 @@ resource reads default to mcpfs's 5 s but are set per mount (`tool_timeout`,
 `HttpClient` default (at most 600 s) and stay capped by the `exec` deadline. On
 timeout the HTTP client sends `notifications/cancelled`, as rmcp does for
 mcpfs; host clients can through `McpClient::request_with_timeout`. Threats
-TM-MCP-001 to TM-MCP-010 in [Threat Model](../security/threat-model.md);
+TM-MCP-001 to TM-MCP-014 in [Threat Model](../security/threat-model.md);
 behavior differences in [Limitations](../operations/limitations.md) L-MCP-001.
+
+## Events
+
+Approved by the user on 2026-12-27. mcpfs has no events, so this part has no
+parity oracle; names, option grammar and `--help` follow the tools. Code in
+`src/mcpfs/events/`.
+
+Based on SEP-3415 (extension `io.modelcontextprotocol/events`, protocol
+revision 2026-07-28).
+
+- **A subscription is a running command**: `events/<type>/subscribe` prints
+  events as lines of JSON until it is stopped, or what is waiting with
+  `--once`. Rejected: a log file whose creation subscribes (`touch`/`rm`), and
+  one whose reading subscribes. Both hide state, need a writable mount or a
+  background task between `exec` calls, and let one reader disturb another.
+  Logs and cursors are ordinary files the script names.
+- **At least once.** The cursor file moves only when the lines before it have
+  been taken: from a pipe when its reader consumed them, from a held
+  destination (`x=$( )`, a redirect of an enclosing script) when the command
+  ends. The file is replaced by rename. `Seen` (4,096 id hashes) drops repeats
+  after a reconnect.
+- **`cursor` on a line** is where to continue after that line. A poll reply has
+  one cursor for the batch, so only its last line has the new one.
+- **Push if the client can stream, else poll.** `--once` prefers poll, because
+  push does not mark the end of a replay (2 s of silence stand for it).
+  Webhook-only types are listed, with a README that says they cannot be used.
+- **Reader gone.** The loop also waits for its output pipe to close, so that
+  `| head -n 1` ends at once and not at the next event. Commands in between
+  (`| jq | head -n 1`) notice at their next write, as on Linux.
+- **Failures.** An error before the first confirmation ends the command. Later
+  ones are retried with backoff (1 s to 30 s, jitter); eight in a row, without a
+  connection that held 5 s, end it.
+- **Two protocol revisions over HTTP.** Tools keep the 2025-11-25 session of
+  mcpfs. Events exist only in the stateless 2026-07-28 revision, so
+  `initialize` sends one `server/discover` beside it, and `events/*` requests
+  use that revision with its headers (`routing.rs`). A server that speaks only
+  the new revision gets it for everything.
+- **Streaming HTTP** is a second entry to the same policy steps:
+  `HttpClient::post_streaming` after `admit`. A custom `HttpTransport` opts in
+  with `supports_streaming`; `McpClient` has the same pair.
+
+What the pipelines needed: scripts, `timeout`, `env` and `eval` write live as a
+pipeline stage, `jq` answers value by value, `cut`, `tee`, `sed`, `awk` and
+`xargs` read input as it arrives, a redirect on a script (`2>/dev/null`) holds
+nothing back, a tool reads stdin only when its
+arguments ask for it, and `timeout` returns what a stopped command had written
+(`interpreter/timed.rs`), also in the files it had open. The tools buffer stdout as the real ones do, so
+the examples say `jq --unbuffered` in the middle of a pipeline.
+
+**Recording.** `examples/mcp-events/server.py` is a stdlib server for the public
+guide; `record.py` drives the real CLI on a PTY against it and writes
+`site/public/casts/mcp-events.cast`. Record again when the output changes.
 
 ## Parity with mcpfs
 
@@ -140,11 +192,15 @@ behavior differences in [Limitations](../operations/limitations.md) L-MCP-001.
 | Ported upstream unit tests (names, tree, scripts executed under Bashkit, help, budget) | `src/mcpfs/**/tests` |
 | Wire order, HTTP framing (JSON, batch, SSE) | `src/mcpfs/wire.rs`, `src/mcpfs/http.rs` |
 | Parity, laziness, refresh/unmount, live mount, isolation, read-only, invoke paths, limits, argument cap, stuck servers, capabilities, auth, allowlist | `tests/integration/mcpfs_tests.rs` |
+| Events: discovery, cursors, pipelines, reconnects, arguments, hooks, forged lines, hostile descriptors; the built-in client against a real socket and an injected transport | `tests/integration/mcpfs_events_tests.rs` |
+| Live stages, `timeout`, `jq` value by value | `tests/integration/live_pipeline_tests.rs` |
 
-CI: "Run mcpfs tests" step and both examples in the Examples step.
+CI: "Run mcpfs tests" step and the three examples in the Examples step.
 
 ## Host surfaces
 
+- Hooks: `before_mcp_call` also gates `subscribe`, as tool `events/<type>`
+  (a tool name cannot contain `/`); `after_mcp_call` does not see events.
 - Hooks: `before_mcp_call` (rewrite/cancel arguments) and `after_mcp_call`
   (redact/fail results), fired by the `mcpfs` builtin; cancel output is the
   mcpfs error JSON with exit 1.
@@ -153,14 +209,19 @@ CI: "Run mcpfs tests" step and both examples in the Examples step.
 - CLI (`mcpfs` feature): `--mcp [NAME=]URL`, `--mcp-mount PATH`,
   `--mcp-bearer-env [NAME=]VAR`, `--mcp-tool-timeout SECONDS`,
   `--mcp-resource-timeout SECONDS`; URLs join the allowlist, tokens become
-  credentials.
+  credentials. The private-address block is off only when every named server
+  is on a loopback address (and without `--http-allow-all`): the allowlist then
+  holds nothing whose name could be pointed at an internal host.
 - Python `mcp=[...]` and Node `mcp: [...]`, same dict shape
   (`path`, `single`, `servers[{name, url|request, bearer|headers, resources}]`),
   plus `tool_timeout_seconds`/`resource_timeout_seconds` or
   `toolTimeoutMs`/`resourceTimeoutMs`.
   Python `request` is a sync callable; Node `request` runs on the event loop
   through a threadsafe function, so `executeSync()` refuses it (same rule as
-  `FileSystem.lazy()`). `url` servers auto-join the allowlist only when
+  `FileSystem.lazy()`). An optional `stream` pushes events: a sync generator on
+  a thread of its own in Python (at most 32 per client; `yield None` lets it
+  notice that the reader left), an async generator with an `AbortSignal` in
+  Node, pulled one item at a time. `url` servers auto-join the allowlist only when
   `network` is omitted. Mounts survive `reset()` with a fresh catalog.
 
 ## Next steps
@@ -169,6 +230,7 @@ CI: "Run mcpfs tests" step and both examples in the Examples step.
 2. Per-server tool policy and Script Analysis of `mcpfs invoke` targets.
 3. Nightly oracle workflow re-recording goldens from a pinned mcpfs commit.
 4. `Credential::provider` for short-lived tokens.
+5. Push for Python and Node callbacks (they poll now).
 
 ## Decisions (user, 2026-12-09)
 

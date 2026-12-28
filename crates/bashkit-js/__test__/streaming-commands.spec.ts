@@ -36,7 +36,7 @@ for (const [label, create] of [
       return { exitCode: 0 };
     });
     const chunks: Uint8Array[] = [];
-    const result = await shell.execute("produce | copy | grep error", {
+    const result = await shell.execute("produce | copy | grep --line-buffered error", {
       capture: 64,
       async stdout(bytes) {
         chunks.push(bytes);

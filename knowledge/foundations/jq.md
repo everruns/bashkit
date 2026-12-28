@@ -130,6 +130,19 @@ resolves and compiles each uncached filter independently. Benchmark repeated,
 interleaved, distinct, and one-off filters through
 `cargo bench -p bashkit --features jq --bench jq`.
 
+## Filters that wait or go on
+
+jaq evaluates synchronously, so a filter cannot wait for a pipe on the task
+that also runs the pipe's writer. A plain filter is run once per input value.
+A filter that reads its input itself (`-n` with `input`), needs state across
+values (`--stream`, `--seq`) or may print for long (`repeat`, `range`, `def`)
+runs on a thread when its stdout is a live stream (`jq/live.rs`). The thread
+asks the task for input, one piece at a time, and hands over output before each
+wait and at 4096 bytes. An execution has at most 32 such threads; further
+filters, and all on wasm, run once their input is complete. Limits, deadline
+and budget are those of the execution, and a dropped command stops the thread
+at the meter's next poll (TM-DOS-164).
+
 ## Verification
 
 `builtins::jq::tests` covers all 32 controls, newline/tab/CR, adjacent existing

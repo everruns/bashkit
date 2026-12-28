@@ -146,8 +146,8 @@ pipeline stages).
   a record (`grep`, `\n` or `\0` with `-z`) or a UTF-8 character (`tr`).
   `grep` prints matches per piece and stops at `-m`; `tr` translates per
   piece. Options that need the whole input stay buffered and drain the pipe
-  with `Context::stdin_to_end`: `grep -c/-l/-L/-q/-A/-B/-C/-b/-r`,
-  `tr -s` (a squeezed run could straddle two pieces).
+  with `Context::stdin_to_end`: `grep -c/-l/-L/-q/-A/-B/-C/-b/-r`.
+  `tr -s` carries the last character from one piece to the next.
 - From the first stage that runs shell code (loop, group, function, `eval`,
   nested shell), the rest run concurrently (`execute_streaming_stages`, on
   with `concurrent_jobs`). Each non-last stage is a forked interpreter like a

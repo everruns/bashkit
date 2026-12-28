@@ -4,8 +4,9 @@
 # Adapted from https://github.com/pydantic/monty CI JS-building pattern.
 #
 # Auth: npm trusted publishing (GitHub OIDC), no NPM_TOKEN secret.
-#   - npmjs.com @everruns/bashkit > Settings > Trusted publisher:
-#     GitHub Actions, everruns/bashkit, workflow publish-js.yml, no environment
+#   - npmjs.com, @everruns/bashkit and each platform package > Settings >
+#     Trusted publisher: GitHub Actions, everruns/bashkit, workflow
+#     publish-js.yml, no environment. scripts/claim_npm_package.sh sets up a new one
 #   - release-js needs id-token: write; npm >= 11.5.1 exchanges the OIDC token
 #     for a short-lived publish token and attaches provenance automatically
 #   - setup-node has no registry option: it would write an .npmrc carrying a
@@ -252,6 +253,13 @@ jobs:
         run: node --test __test__/runtime-compat/*.test.mjs
         working-directory: crates/bashkit-js
 
+      # Tags up to v0.25.0 have no platform packages.
+      - name: Install the staged packages from a local registry
+        if: hashFiles('crates/bashkit-js/scripts/test-install.mjs') != ''
+        shell: bash
+        run: node scripts/platform-packages.mjs --local && node scripts/test-install.mjs
+        working-directory: crates/bashkit-js
+
       # Use the same reviewed dependency graph as CI; test the downloaded
       # release binding after installation, never a freshly resolved npm build.
       - name: Install example dependencies and link local build
@@ -393,6 +401,13 @@ jobs:
           ${{ steps.docker.outputs.IMAGE }}
           sh -c "node --test __test__/runtime-compat/*.test.mjs"
 
+      # Tags up to v0.25.0 have no platform packages.
+      - name: Install the staged packages from a local registry
+        if: hashFiles('crates/bashkit-js/scripts/test-install.mjs') != ''
+        shell: bash
+        run: node scripts/platform-packages.mjs --local && node scripts/test-install.mjs
+        working-directory: crates/bashkit-js
+
       # Match CI's committed dependency graph, then select the release artifact.
       - name: Install example dependencies and link local build
         working-directory: examples
@@ -499,8 +514,10 @@ jobs:
           name: js-stubs
           path: crates/bashkit-js
 
-      - name: List package contents
-        run: ls -lh bashkit.*.node 2>/dev/null || true
+      # A tag up to v0.25.0 has no platform packages: it ships all bindings in one.
+      - name: Stage one package per platform
+        if: hashFiles('crates/bashkit-js/scripts/platform-packages.mjs') != ''
+        run: node scripts/platform-packages.mjs && ls -lh npm/*
         working-directory: crates/bashkit-js
 
       - name: Determine npm dist-tag
@@ -525,7 +542,9 @@ jobs:
         run: |
           TAG="${{ steps.dist-tag.outputs.tag }}"
           echo "Publishing with dist-tag: $TAG"
-          python3 "$GITHUB_WORKSPACE/scripts/publish_npm.py" --tag "$TAG"
+          # The platform packages go first: @everruns/bashkit depends on them.
+          if [ -d npm ]; then set -- npm/*-* npm/bashkit; fi
+          python3 "$GITHUB_WORKSPACE/scripts/publish_npm.py" --tag "$TAG" "$@"
         working-directory: crates/bashkit-js
 
       - name: Verify npm publish

@@ -561,14 +561,13 @@ async fn command_output_past_one_mebibyte_is_whole_or_an_error() {
         let fs = shell.fs();
         let dir = std::path::Path::new("/home/sandbox");
         fs.mkdir(&dir.join("d"), true).await.unwrap();
+        let written = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
         for i in 0..6_000 {
             let name = format!("d/n{i:04}{}", "-".repeat(200));
-            let path = dir.join(name);
-            fs.write_file(&path, b"1\n").await.unwrap();
-            // `ls -l` prints it, and the two shells may be a minute apart.
-            fs.set_modified_time(&path, std::time::UNIX_EPOCH)
-                .await
-                .unwrap();
+            let file = dir.join(name);
+            fs.write_file(&file, b"1\n").await.unwrap();
+            // The two shells are compared, and `ls -l` prints the minute.
+            fs.set_modified_time(&file, written).await.unwrap();
         }
         let numbers = "123456789 * 987654321\n".repeat(60_000);
         fs.write_file(&dir.join("n"), numbers.as_bytes())

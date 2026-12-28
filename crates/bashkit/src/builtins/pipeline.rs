@@ -2,8 +2,10 @@
 
 use super::clap_cache::cached_command;
 use async_trait::async_trait;
+use std::sync::Arc;
 
-use super::{Builtin, Context, ExecutionPlan, SubCommand, resolve_path};
+use super::streamed_files::StreamedFiles;
+use super::{Builtin, Context, ExecutionPlan, InputChunks, SubCommand, resolve_path};
 use crate::error::Result;
 use crate::interpreter::ExecResult;
 
@@ -283,16 +285,19 @@ fn parse_xargs_args(args: &[String]) -> std::result::Result<XargsOptions, ExecRe
 }
 
 /// Accumulates command lines the way GNU `buildcmd.c` does.
-struct XargsBuilder<'a> {
-    opts: &'a XargsOptions,
+struct XargsBuilder {
+    opts: Arc<XargsOptions>,
     initial_chars: usize,
     cur: Vec<String>,
     cur_chars: usize,
+    /// Complete and not yet taken by the caller.
     commands: Vec<Vec<String>>,
+    /// Commands made so far.
+    made: usize,
 }
 
-impl<'a> XargsBuilder<'a> {
-    fn new(opts: &'a XargsOptions) -> Self {
+impl XargsBuilder {
+    fn new(opts: Arc<XargsOptions>) -> Self {
         let initial_chars = opts.command.iter().map(|a| a.len() + 1).sum();
         Self {
             opts,
@@ -300,6 +305,7 @@ impl<'a> XargsBuilder<'a> {
             cur: Vec::new(),
             cur_chars: initial_chars,
             commands: Vec::new(),
+            made: 0,
         }
     }
 
@@ -307,6 +313,7 @@ impl<'a> XargsBuilder<'a> {
         let mut cmd = self.opts.command.clone();
         cmd.append(&mut self.cur);
         self.commands.push(cmd);
+        self.made += 1;
         self.cur_chars = self.initial_chars;
     }
 
@@ -343,7 +350,201 @@ impl<'a> XargsBuilder<'a> {
             return Err("command too long".to_string());
         }
         self.commands.push(cmd);
+        self.made += 1;
         Ok(())
+    }
+}
+
+/// GNU `read_line` states.
+#[derive(PartialEq, Clone, Copy)]
+enum XargsState {
+    Space,
+    Norm,
+    Quote(char),
+    Backslash,
+}
+
+/// Splits the input into items and the items into command lines. The input
+/// comes in pieces of any size, so `-n`, `-L`, `-I` and `-s` give a command
+/// as soon as its items are there.
+struct XargsParser {
+    builder: XargsBuilder,
+    lineno: usize,
+    state: XargsState,
+    word: String,
+    /// No item of this `read_line` call yet.
+    first: bool,
+    prev: char,
+    /// The `-E` word came: nothing after it counts.
+    ended: bool,
+}
+
+impl XargsParser {
+    fn new(opts: Arc<XargsOptions>) -> std::result::Result<Self, String> {
+        let builder = XargsBuilder::new(opts);
+        // With -I GNU builds each command only once an item arrives, so an
+        // over-long template fails per item and empty input still succeeds.
+        if builder.opts.replace_str.is_none() && builder.initial_chars > builder.opts.max_chars {
+            return Err("argument list too long".to_string());
+        }
+        Ok(Self {
+            builder,
+            lineno: 0,
+            state: XargsState::Space,
+            word: String::new(),
+            first: true,
+            prev: '\0',
+            ended: false,
+        })
+    }
+
+    /// An item is complete: insert (-I) or append, then honour -L.
+    fn take(&mut self, item: String) -> std::result::Result<(), String> {
+        if self.builder.opts.replace_str.is_some() {
+            self.builder.insert(&item)?;
+        } else {
+            self.builder.push(item)?;
+        }
+        if self.builder.opts.max_lines > 0 && self.lineno >= self.builder.opts.max_lines {
+            self.builder.exec();
+            self.lineno = 0;
+        }
+        Ok(())
+    }
+
+    /// The word read so far (a C string: it ends at the first NUL), and
+    /// whether it is the `-E` word.
+    fn take_word(&mut self) -> (String, bool) {
+        let mut word = std::mem::take(&mut self.word);
+        if let Some(nul) = word.find('\0') {
+            word.truncate(nul);
+        }
+        let eof = self.builder.opts.eof_str.as_deref() == Some(word.as_str());
+        (word, eof)
+    }
+
+    fn unmatched(quote: char) -> String {
+        let kind = if quote == '"' { "double" } else { "single" };
+        format!(
+            "unmatched {kind} quote; by default quotes are special to xargs unless you use the -0 option"
+        )
+    }
+
+    fn feed(&mut self, input: &str) -> std::result::Result<(), String> {
+        if let Some(delim) = self.builder.opts.delimiter {
+            // GNU `read_string`: every delimiter ends an item, even empty.
+            let mut rest = input;
+            while let Some((part, after)) = rest.split_once(delim) {
+                self.word.push_str(part);
+                self.lineno += 1;
+                let item = std::mem::take(&mut self.word);
+                self.take(item)?;
+                rest = after;
+            }
+            self.word.push_str(rest);
+            return Ok(());
+        }
+        let is_blank = |c: char| c == ' ' || c == '\t';
+        let is_space = |c: char| is_blank(c) || matches!(c, '\n' | '\r' | '\x0c' | '\x0b');
+        for c in input.chars() {
+            if self.ended {
+                break;
+            }
+            let prev = std::mem::replace(&mut self.prev, c);
+            if self.state == XargsState::Space {
+                if is_space(c) {
+                    continue;
+                }
+                self.state = XargsState::Norm;
+            }
+            match self.state {
+                XargsState::Norm => {
+                    if c == '\n' {
+                        if !is_blank(prev) {
+                            self.lineno += 1;
+                        }
+                        self.state = XargsState::Space;
+                        if self.word.is_empty() {
+                            continue;
+                        }
+                        let (word, eof) = self.take_word();
+                        if eof {
+                            self.ended = true;
+                            break;
+                        }
+                        self.take(word)?;
+                        self.first = true;
+                        continue;
+                    }
+                    if is_space(c) && self.builder.opts.replace_str.is_none() {
+                        let (word, eof) = self.take_word();
+                        if eof {
+                            self.ended = true;
+                            break;
+                        }
+                        // Pushed mid-line: no -L check until the line ends.
+                        self.builder.push(word)?;
+                        self.state = XargsState::Space;
+                        self.first = false;
+                        continue;
+                    }
+                    match c {
+                        '\\' => {
+                            self.state = XargsState::Backslash;
+                            continue;
+                        }
+                        '\'' | '"' => {
+                            self.state = XargsState::Quote(c);
+                            continue;
+                        }
+                        _ => {}
+                    }
+                }
+                XargsState::Quote(q) => {
+                    if c == '\n' {
+                        return Err(Self::unmatched(q));
+                    }
+                    if c == q {
+                        self.state = XargsState::Norm;
+                        continue;
+                    }
+                }
+                XargsState::Backslash => self.state = XargsState::Norm,
+                XargsState::Space => {}
+            }
+            self.word.push(c);
+        }
+        Ok(())
+    }
+
+    /// The input is over: its last item may have no terminator.
+    fn finish(&mut self) -> std::result::Result<(), String> {
+        if self.ended || self.word.is_empty() {
+            return Ok(());
+        }
+        if self.builder.opts.delimiter.is_some() {
+            let item = std::mem::take(&mut self.word);
+            return self.take(item);
+        }
+        if let XargsState::Quote(q) = self.state {
+            return Err(Self::unmatched(q));
+        }
+        let (word, eof) = self.take_word();
+        if self.first && eof {
+            return Ok(());
+        }
+        self.take(word)
+    }
+
+    /// After the last item, or a fatal `error`: GNU runs pending arguments,
+    /// and runs once on empty input unless -r.
+    fn close(&mut self, error: bool) {
+        let b = &mut self.builder;
+        if b.opts.replace_str.is_none()
+            && (!b.cur.is_empty() || (b.made == 0 && !b.opts.no_run_if_empty && !error))
+        {
+            b.exec();
+        }
     }
 }
 
@@ -354,209 +555,60 @@ struct XargsPlan {
     error: Option<String>,
 }
 
-/// Build command lines from parsed options and input bytes.
-fn build_xargs_plan(opts: &XargsOptions, input: &str) -> XargsPlan {
-    let mut b = XargsBuilder::new(opts);
-    let mut error: Option<String> = None;
-    // With -I GNU builds each command only once an item arrives, so an
-    // over-long template fails per item and empty input still succeeds.
-    if opts.replace_str.is_none() && b.initial_chars > opts.max_chars {
-        return XargsPlan {
-            commands: Vec::new(),
-            error: Some("argument list too long".to_string()),
-        };
-    }
-    let replace = opts.replace_str.is_some();
-    let mut lineno = 0usize;
-    // An item is complete: insert (-I) or append, then honour -L.
-    let take = |b: &mut XargsBuilder<'_>,
-                item: String,
-                push: bool,
-                lineno: &mut usize|
-     -> std::result::Result<(), String> {
-        if replace {
-            b.insert(&item)?;
-        } else if push {
-            b.push(item)?;
+/// Build command lines from parsed options and all of the input.
+fn build_xargs_plan(opts: &Arc<XargsOptions>, input: &str) -> XargsPlan {
+    let mut parser = match XargsParser::new(Arc::clone(opts)) {
+        Ok(parser) => parser,
+        Err(e) => {
+            return XargsPlan {
+                commands: Vec::new(),
+                error: Some(e),
+            };
         }
-        if opts.max_lines > 0 && *lineno >= opts.max_lines {
-            b.exec();
-            *lineno = 0;
-        }
-        Ok(())
     };
-
-    let result: std::result::Result<(), String> = (|| {
-        if let Some(delim) = opts.delimiter {
-            // GNU `read_string`: every delimiter ends an item, even empty.
-            let body = input;
-            let mut parts: Vec<&str> = body.split(delim).collect();
-            let last = parts.pop().unwrap_or("");
-            for part in parts {
-                lineno += 1;
-                take(&mut b, part.to_string(), true, &mut lineno)?;
-            }
-            if !last.is_empty() {
-                take(&mut b, last.to_string(), true, &mut lineno)?;
-            }
-            return Ok(());
-        }
-
-        // GNU `read_line` state machine.
-        #[derive(PartialEq, Clone, Copy)]
-        enum St {
-            Space,
-            Norm,
-            Quote(char),
-            Backslash,
-        }
-        let is_eof = |w: &str| opts.eof_str.as_deref() == Some(w);
-        let is_blank = |c: char| c == ' ' || c == '\t';
-        let is_space = |c: char| is_blank(c) || matches!(c, '\n' | '\r' | '\x0c' | '\x0b');
-        // C strings end at the first NUL.
-        let cstr = |w: &str| w.split('\0').next().unwrap_or("").to_string();
-
-        let mut chars = input.chars().peekable();
-        let mut prev_c;
-        let mut c = '\0';
-        'calls: loop {
-            let mut state = St::Space;
-            let mut word = String::new();
-            let mut first = true;
-            loop {
-                prev_c = c;
-                let Some(next) = chars.next() else {
-                    // EOF
-                    if word.is_empty() {
-                        break 'calls;
-                    }
-                    if let St::Quote(q) = state {
-                        let kind = if q == '"' { "double" } else { "single" };
-                        return Err(format!(
-                            "unmatched {kind} quote; by default quotes are special to xargs unless you use the -0 option"
-                        ));
-                    }
-                    let w = cstr(&word);
-                    if first && is_eof(&w) {
-                        break 'calls;
-                    }
-                    take(&mut b, w, true, &mut lineno)?;
-                    break 'calls;
-                };
-                c = next;
-                if state == St::Space {
-                    if is_space(c) {
-                        continue;
-                    }
-                    state = St::Norm;
-                }
-                match state {
-                    St::Norm => {
-                        if c == '\n' {
-                            if !is_blank(prev_c) {
-                                lineno += 1;
-                            }
-                            if word.is_empty() {
-                                state = St::Space;
-                                continue;
-                            }
-                            let w = cstr(&word);
-                            if is_eof(&w) {
-                                break 'calls;
-                            }
-                            take(&mut b, w, true, &mut lineno)?;
-                            continue 'calls;
-                        }
-                        if !replace && is_space(c) {
-                            let w = cstr(&word);
-                            if is_eof(&w) {
-                                break 'calls;
-                            }
-                            // Pushed mid-line: no -L check until the line ends.
-                            b.push(w)?;
-                            word.clear();
-                            state = St::Space;
-                            first = false;
-                            continue;
-                        }
-                        match c {
-                            '\\' => {
-                                state = St::Backslash;
-                                continue;
-                            }
-                            '\'' | '"' => {
-                                state = St::Quote(c);
-                                continue;
-                            }
-                            _ => {}
-                        }
-                    }
-                    St::Quote(q) => {
-                        if c == '\n' {
-                            let kind = if q == '"' { "double" } else { "single" };
-                            return Err(format!(
-                                "unmatched {kind} quote; by default quotes are special to xargs unless you use the -0 option"
-                            ));
-                        }
-                        if c == q {
-                            state = St::Norm;
-                            continue;
-                        }
-                    }
-                    St::Backslash => state = St::Norm,
-                    St::Space => {}
-                }
-                word.push(c);
-            }
-        }
-        Ok(())
-    })();
-    if let Err(e) = result {
-        error = Some(e);
-    }
-
-    // GNU runs pending arguments, and runs once on empty input unless -r.
-    if !replace
-        && (!b.cur.is_empty() || (b.commands.is_empty() && !opts.no_run_if_empty))
-        && (error.is_none() || !b.cur.is_empty())
-    {
-        b.exec();
-    }
+    let error = parser.feed(input).and_then(|()| parser.finish()).err();
+    parser.close(error.is_some());
     XargsPlan {
-        commands: b.commands,
+        commands: parser.builder.commands,
         error,
     }
 }
 
 impl XargsOptions {
-    fn subcommands(&self, commands: Vec<Vec<String>>) -> Vec<SubCommand> {
+    /// The `index`th command line, ready to run.
+    fn subcommand(&self, index: usize, mut cmd: Vec<String>) -> SubCommand {
         // Number of parallel slots for --process-slot-var assignment. `-P 0`
         // ("as many as possible") gives every command a distinct slot; absent
         // `-P`, GNU uses a single slot so the index is always 0.
-        let slot_count = match self.max_procs {
-            Some(0) => commands.len().max(1),
-            Some(n) => n,
-            None => 1,
+        let slot = match self.max_procs {
+            Some(0) => index,
+            Some(n) => index % n,
+            None => 0,
         };
+        SubCommand {
+            name: cmd.remove(0),
+            args: cmd,
+            // GNU xargs gives each command /dev/null as stdin: the items are
+            // already consumed (`printf '' | xargs wc -l` prints 0).
+            stdin: Some(crate::StreamData::new()),
+            assignments: match self.process_slot_var {
+                Some(ref var) => vec![(var.clone(), slot.to_string())],
+                None => Vec::new(),
+            },
+        }
+    }
+
+    fn subcommands(&self, commands: Vec<Vec<String>>) -> Vec<SubCommand> {
         commands
             .into_iter()
             .enumerate()
-            .map(|(idx, mut cmd)| {
-                let name = cmd.remove(0);
-                SubCommand {
-                    name,
-                    args: cmd,
-                    // GNU xargs gives each command /dev/null as stdin: the
-                    // items are already consumed (`printf '' | xargs wc -l`
-                    // prints 0).
-                    stdin: Some(crate::StreamData::new()),
-                    assignments: match self.process_slot_var {
-                        Some(ref var) => vec![(var.clone(), (idx % slot_count).to_string())],
-                        None => Vec::new(),
-                    },
-                }
-            })
+            .map(|(index, cmd)| self.subcommand(index, cmd))
             .collect()
+    }
+
+    /// Whether the items come from stdin.
+    fn reads_stdin(&self) -> bool {
+        matches!(self.arg_file.as_deref(), None | Some("-"))
     }
 }
 
@@ -569,9 +621,9 @@ pub(crate) fn xargs_reads_stdin(args: &[String]) -> bool {
 async fn xargs_input(
     ctx: &Context<'_>,
     opts: &XargsOptions,
-) -> std::result::Result<String, Box<ExecResult>> {
-    Ok(match opts.arg_file.as_deref() {
-        None | Some("-") => ctx.stdin.map(|s| s.to_string()).unwrap_or_default(),
+) -> Result<std::result::Result<String, Box<ExecResult>>> {
+    Ok(Ok(match opts.arg_file.as_deref() {
+        None | Some("-") => ctx.stdin_to_end().await?.to_string(),
         Some(file) => {
             let path = resolve_path(ctx.cwd, file);
             match ctx.fs.read_file(&path).await {
@@ -581,15 +633,15 @@ async fn xargs_input(
                     // GNU opens a directory and reads no items from it. Any
                     // other failure stops before a command runs (#3230).
                     if reason != "Is a directory" {
-                        return Err(Box::new(xargs_err(format!(
+                        return Ok(Err(Box::new(xargs_err(format!(
                             "Cannot open input file '{file}': {reason}"
-                        ))));
+                        )))));
                     }
                     String::new()
                 }
             }
         }
-    })
+    }))
 }
 
 /// Runs the planned commands in order, GNU-style: `-t` echoes each command
@@ -597,12 +649,69 @@ async fn xargs_input(
 /// command exiting 255 stops xargs with status 124.
 struct XargsRun {
     commands: std::collections::VecDeque<SubCommand>,
+    /// Input that is still to come, from a streaming stdin pipe.
+    source: Option<XargsSource>,
     verbose: bool,
     announced: bool,
     error: Option<String>,
     stdout: crate::StreamData,
     stderr: crate::StreamData,
     status: i32,
+}
+
+struct XargsSource {
+    input: InputChunks<'static>,
+    parser: XargsParser,
+    /// Commands taken from the parser.
+    started: usize,
+}
+
+impl XargsRun {
+    fn new(commands: Vec<SubCommand>, verbose: bool) -> Self {
+        Self {
+            commands: commands.into(),
+            source: None,
+            verbose,
+            announced: false,
+            error: None,
+            stdout: crate::StreamData::new(),
+            stderr: crate::StreamData::new(),
+            status: 0,
+        }
+    }
+
+    /// Read until there is a command to run or the input is over.
+    async fn read_commands(&mut self) -> Result<()> {
+        while self.commands.is_empty()
+            && let Some(source) = &mut self.source
+        {
+            let (error, over) = match source.input.next(super::cut_utf8).await? {
+                Some(piece) => {
+                    let error = source.parser.feed(&String::from_utf8_lossy(&piece)).err();
+                    let over = error.is_some() || source.parser.ended;
+                    (error, over)
+                }
+                None => (source.parser.finish().err(), true),
+            };
+            if over {
+                source.parser.close(error.is_some());
+            }
+            for command in std::mem::take(&mut source.parser.builder.commands) {
+                let command = source
+                    .parser
+                    .builder
+                    .opts
+                    .subcommand(source.started, command);
+                source.started += 1;
+                self.commands.push_back(command);
+            }
+            if over {
+                self.source = None;
+                self.error = error;
+            }
+        }
+        Ok(())
+    }
 }
 
 #[async_trait]
@@ -620,6 +729,7 @@ impl super::PlanDriver for XargsRun {
                         .map(|c| c.name)
                         .unwrap_or_default();
                     self.commands.clear();
+                    self.source = None;
                     self.error = Some(format!("{name}: exited with status 255; aborting"));
                     self.status = 124;
                 }
@@ -635,6 +745,7 @@ impl super::PlanDriver for XargsRun {
             }
             self.announced = false;
         }
+        self.read_commands().await?;
         if let Some(cmd) = self.commands.front() {
             if self.verbose && !self.announced {
                 self.announced = true;
@@ -696,7 +807,8 @@ impl Builtin for Xargs {
             Err(e) => return Ok(e),
         };
 
-        let input = match xargs_input(&ctx, &opts).await {
+        let opts = Arc::new(opts);
+        let input = match xargs_input(&ctx, &opts).await? {
             Ok(input) => input,
             Err(e) => return Ok(*e),
         };
@@ -735,7 +847,23 @@ impl Builtin for Xargs {
             Err(_) => return Ok(None), // Let execute() handle the error
         };
 
-        let Ok(input) = xargs_input(ctx, &opts).await else {
+        let opts = Arc::new(opts);
+        if opts.reads_stdin() && ctx.stdin_stream().is_some() {
+            let mut run = XargsRun::new(Vec::new(), opts.verbose);
+            match XargsParser::new(Arc::clone(&opts)) {
+                Ok(parser) => {
+                    run.source = Some(XargsSource {
+                        input: InputChunks::owned_stdin(ctx)?,
+                        parser,
+                        started: 0,
+                    });
+                }
+                Err(e) => run.error = Some(e),
+            }
+            return Ok(Some(ExecutionPlan::Driver(Box::new(run))));
+        }
+
+        let Ok(input) = xargs_input(ctx, &opts).await? else {
             return Ok(None); // Let execute() handle the error
         };
         let plan = build_xargs_plan(&opts, &input);
@@ -746,15 +874,9 @@ impl Builtin for Xargs {
         // Always the driver: it gives xargs's own status (123 when a
         // command failed, 124 and stop on 255), which a batch's
         // last-status would lose.
-        Ok(Some(ExecutionPlan::Driver(Box::new(XargsRun {
-            commands: commands.into(),
-            verbose: opts.verbose,
-            announced: false,
-            error: plan.error,
-            stdout: crate::StreamData::new(),
-            stderr: crate::StreamData::new(),
-            status: 0,
-        }))))
+        let mut run = XargsRun::new(commands, opts.verbose);
+        run.error = plan.error;
+        Ok(Some(ExecutionPlan::Driver(Box::new(run))))
     }
 }
 
@@ -796,11 +918,11 @@ impl Builtin for Tee {
         let append = matches.get_flag("append");
         // There are no signals or file-backed pipe destinations in this VFS.
         let _ = matches.get_flag("ignore-interrupts");
-        let _ = matches.get_flag("ignore-pipe-errors");
-        if let Some(mode @ ("exit" | "exit-nopipe")) = matches
+        let output_error = matches
             .get_one::<String>("output-error")
-            .map(String::as_str)
-        {
+            .map(String::as_str);
+        let outlives_stdout = matches.get_flag("ignore-pipe-errors") || output_error.is_some();
+        if let Some(mode @ ("exit" | "exit-nopipe")) = output_error {
             // L-TEE-001: atomic VFS writes cannot distinguish an open failure
             // before stdin from a later write failure. Refuse before mutation
             // rather than silently treating GNU's exit policy as warn.
@@ -817,34 +939,89 @@ impl Builtin for Tee {
 
         // Bytes, not text: tee is a passthrough and must not rewrite invalid
         // UTF-8 (a Latin-1 CSV, a binary blob) to U+FFFD.
-        let input = ctx.stdin_bytes().unwrap_or_default();
-
-        let mut stderr = String::new();
+        let mut written = StreamedFiles::new(&ctx);
+        let mut stdout = ctx.stdout_stream();
+        // `tee /dev/stderr` shows each line as it passes.
+        let mut shown = Vec::new();
         for file in &files {
             // tee(1): "If a FILE is -, it refers to a file named - ."
             // The codegen output documents the same in `after_help`.
-            let path = resolve_path(ctx.cwd, file);
-
-            let result = if append {
-                ctx.fs.append_file(&path, input).await
-            } else {
-                ctx.fs.write_file(&path, input).await
+            let stream = match file.as_str() {
+                "/dev/stdout" | "/dev/fd/1" => ctx.stdout_stream(),
+                "/dev/stderr" | "/dev/fd/2" => ctx.stderr_stream(),
+                _ => None,
             };
-            // Ordinary I/O failures belong to tee, not the host execution.
-            // Continue other destinations and preserve the binary passthrough.
-            match result {
-                Ok(()) => {}
-                Err(e @ crate::Error::Io(_)) => {
-                    stderr.push_str(&format!(
-                        "tee: {file}: {}\n",
-                        crate::error::io_error_reason(&e)
-                    ));
+            match stream {
+                Some(stream) => shown.push(stream),
+                None => {
+                    written.add(file, resolve_path(ctx.cwd, file), append)?;
                 }
-                Err(e) => return Err(e),
             }
         }
 
-        let mut result = ExecResult::ok_bytes(input.to_vec());
+        let streams = stdout.is_some();
+        let mut output = Vec::new();
+        let mut broken = false;
+        let mut input = if shown.is_empty() && ctx.stdin_stream().is_none() {
+            // All of it is here: the files get it without another copy.
+            let whole = ctx.stdin_to_end().await?;
+            written.write_whole(whole.as_bytes()).await?;
+            match &stdout {
+                Some(out) => {
+                    for piece in whole.as_bytes().chunks(super::STREAM_CHUNK_BYTES) {
+                        if !out.write(piece).await? {
+                            broken = !outlives_stdout;
+                            break;
+                        }
+                    }
+                }
+                None => output = whole.as_bytes().to_vec(),
+            }
+            None
+        } else {
+            Some(InputChunks::stdin(&ctx)?)
+        };
+        if broken {
+            return Ok(super::broken_pipe());
+        }
+        while let Some(input) = &mut input
+            && let Some(piece) = written.next(input, <[u8]>::len).await?
+        {
+            if let Some(out) = &stdout
+                && !out.write(&piece).await?
+            {
+                if !outlives_stdout {
+                    written.flush().await?;
+                    return Ok(super::broken_pipe());
+                }
+                stdout = None;
+            }
+            for out in &shown {
+                out.write(&piece).await?;
+            }
+            for file in 0..files.len() - shown.len() {
+                written.push(file, &piece)?;
+            }
+            if !streams {
+                output.extend_from_slice(&piece);
+            }
+        }
+        written.flush().await?;
+
+        let mut stderr = String::new();
+        for (file, error) in std::mem::take(&mut written.errors) {
+            // Ordinary I/O failures belong to tee, not the host execution.
+            // The other destinations got everything.
+            match error {
+                e @ crate::Error::Io(_) => stderr.push_str(&format!(
+                    "tee: {file}: {}\n",
+                    crate::error::io_error_reason(&e)
+                )),
+                e => return Err(e),
+            }
+        }
+
+        let mut result = ExecResult::ok_bytes(output);
         result.exit_code = i32::from(!stderr.is_empty());
         result.stderr = stderr.into();
         Ok(result)
@@ -1122,7 +1299,7 @@ mod tests {
     fn xargs_plan(args: &[&str], input: &str) -> (Vec<Vec<String>>, Option<String>) {
         let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
         let opts = parse_xargs_args(&args).unwrap_or_else(|e| panic!("{}", e.stderr));
-        let plan = build_xargs_plan(&opts, input);
+        let plan = build_xargs_plan(&Arc::new(opts), input);
         (plan.commands, plan.error)
     }
 
