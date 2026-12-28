@@ -29,9 +29,8 @@ while message=$(ask); do
     reply=$(llm "${chat[@]}" --schema "$reply_shape" -- "$message") || break
     chat=(-c) # from now on, continue this conversation
 
-    # `input` takes the first value: some models now and then answer twice.
-    say=$(jq -nr 'input.say' <<<"$reply")
-    run=$(jq -nr 'input.run' <<<"$reply")
+    say=$(jq -r .say <<<"$reply")
+    run=$(jq -r .run <<<"$reply")
     [[ -n $say ]] && printf '\e[K\e[1;33mbiscuit>\e[0m %s\n' "$(fold -s -w 80 <<<"$say")"
     [[ -n $run ]] || break
 

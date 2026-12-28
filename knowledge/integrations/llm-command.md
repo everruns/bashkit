@@ -41,6 +41,10 @@ only: no binding or `bashkit-cli` flag registers it.
 - **Logs are JSON lines in the VFS** (`logs.jsonl`), not SQLite, so `grep` and
   `jq` read them and no database engine is linked. Attachments are stored by
   hash beside the log, which `-c` needs.
+- **A schema gives one JSON value.** OpenAI models may send a commentary message
+  before the final answer, each of them following the schema. `MessagePhase`
+  separates them, and the last one is the reply. So a reply with a schema is not
+  streamed. Without a schema both messages are kept, with a blank line between.
 - **Schemas without driver support are asked for and checked.** Everruns 0.55
   enforces `response_format` for OpenAI, Mistral and some OpenRouter and Bedrock
   models, but not for Anthropic and Gemini. There the schema goes into the
@@ -69,9 +73,7 @@ tool loop: a script runs commands and pipes their output.
   `examples/demo.txt` and writes the recording in the docs.
 - `examples/chat-agent` is an agent in one bash loop with two in-memory MCP
   servers (mcpfs). Without a key it plays scripted replies, which CI runs. The
-  GIF in its README comes from `--record OUT.cast`. The loop reads only the first
-  JSON value of a reply: GPT-6 Luna sometimes answers a schema twice, and the
-  driver joins both.
+  GIF in its README comes from `--record OUT.cast`.
 
 User documentation: [The llm command](../../docs/llm-command.md). Its Rust examples
 are doc tests of the crate.

@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bashkit::{Bash, ExecResult};
+use bashkit_llm::contracts::execution_phase::ExecutionPhase;
 use bashkit_llm::contracts::{
     AgentLoopError, ChatDriver, LlmCallConfig, LlmCompletionMetadata, LlmContentPart, LlmErrorKind,
     LlmResponseStream, LlmStreamEvent, Message, MessageContent, MessageRole, Provider,
@@ -702,6 +703,27 @@ async fn reasoning_goes_to_stderr() {
         events
     });
     assert_ok(&run(&mut sim(&fake), "llm x 2>&1").await, "answer\n");
+}
+
+/// GPT-5 and later may send a commentary message before the final answer.
+#[tokio::test]
+async fn a_schema_gives_one_value_when_the_model_sends_two_messages() {
+    let fake = Fake::new(|_| {
+        let mut events = vec![Ok(LlmStreamEvent::MessagePhase(ExecutionPhase::Commentary))];
+        events.push(Ok(LlmStreamEvent::TextDelta("{\"a\":\"1\"}".into())));
+        events.push(Ok(LlmStreamEvent::MessagePhase(
+            ExecutionPhase::FinalAnswer,
+        )));
+        events.extend(done(&["{\"a\":", "\"2\"}"], "stop"));
+        events
+    });
+    let mut bash = sim(&fake);
+    let result = run(&mut bash, "llm --schema 'a str' x").await;
+    assert_ok(&result, "{\"a\":\"2\"}\n");
+    assert_ok(&run(&mut bash, "llm logs -r").await, "{\"a\":\"2\"}\n");
+    // Prose keeps both, apart from each other.
+    let both = "{\"a\":\"1\"}\n\n{\"a\":\"2\"}\n";
+    assert_ok(&run(&mut bash, "llm x").await, both);
 }
 
 /// TM-LLM-003: what one shell can spend is bounded, across clones and scripts.
