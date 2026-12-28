@@ -302,7 +302,17 @@ impl Builtin for Nl {
         let mut errors = OperandErrors::default();
         for file in &files {
             if file == "-" {
-                if let Some(stdin) = ctx.stdin_bytes() {
+                if ctx.stdin_stream().is_some() {
+                    let cut = super::cut_records(b'\n');
+                    let printed = super::filter_live(&ctx, cut, |piece, out| {
+                        number_lines(piece, &opts, &mut state, out);
+                        true
+                    });
+                    match printed.await? {
+                        Some(rest) => output.extend(rest),
+                        None => return Ok(super::broken_pipe()),
+                    }
+                } else if let Some(stdin) = ctx.stdin_bytes() {
                     number_lines(stdin, &opts, &mut state, &mut output);
                 }
                 continue;

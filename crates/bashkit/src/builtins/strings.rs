@@ -98,15 +98,20 @@ fn parse_strings_args(
     Ok((opts, files))
 }
 
-fn extract_strings(data: &[u8], opts: &StringsOptions) -> String {
+fn is_printable(byte: u8) -> bool {
+    (0x20..0x7f).contains(&byte) || byte == b'\t'
+}
+
+/// `base`: where `data` starts in the input.
+fn extract_strings(data: &[u8], base: usize, opts: &StringsOptions) -> String {
     let mut output = String::new();
     let mut current = String::new();
     let mut start_offset = 0;
 
     for (i, &byte) in data.iter().enumerate() {
-        if (0x20..0x7f).contains(&byte) || byte == b'\t' {
+        if is_printable(byte) {
             if current.is_empty() {
-                start_offset = i;
+                start_offset = base + i;
             }
             current.push(byte as char);
         } else {
@@ -168,18 +173,36 @@ impl Builtin for Strings {
             Err(e) => return Ok(ExecResult::err(format!("{}\n", e), 1)),
         };
 
+        if ctx.stdin_stream().is_some() {
+            // A string ends at the first byte that is not printable.
+            let cut = |data: &[u8]| {
+                let end = data.iter().rposition(|&b| !is_printable(b));
+                end.map_or(0, |at| at + 1)
+            };
+            let mut offset = 0;
+            let printed = super::filter_live(&ctx, cut, |piece, out| {
+                out.extend_from_slice(extract_strings(piece, offset, &opts).as_bytes());
+                offset += piece.len();
+                true
+            });
+            return Ok(match printed.await? {
+                Some(rest) => ExecResult::ok_bytes(rest),
+                None => super::broken_pipe(),
+            });
+        }
+
         let mut output = String::new();
 
         if files.is_empty() {
             // Read from stdin (treat as bytes)
             if let Some(stdin) = ctx.stdin {
-                output.push_str(&extract_strings(stdin.as_bytes(), &opts));
+                output.push_str(&extract_strings(stdin.as_bytes(), 0, &opts));
             }
         } else {
             for file in &files {
                 if file == "-" {
                     if let Some(stdin) = ctx.stdin {
-                        output.push_str(&extract_strings(stdin.as_bytes(), &opts));
+                        output.push_str(&extract_strings(stdin.as_bytes(), 0, &opts));
                     }
                 } else {
                     let path = if file.starts_with('/') {
@@ -190,7 +213,7 @@ impl Builtin for Strings {
 
                     match ctx.fs.read_file(&path).await {
                         Ok(content) => {
-                            output.push_str(&extract_strings(&content, &opts));
+                            output.push_str(&extract_strings(&content, 0, &opts));
                         }
                         Err(e) => {
                             let reason = crate::error::io_error_reason(&e);

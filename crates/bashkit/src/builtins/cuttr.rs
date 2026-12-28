@@ -205,16 +205,14 @@ impl Builtin for Cut {
         let mut errors = OperandErrors::default();
         if files.is_empty() || files.iter().all(|f| f.as_str() == "-") {
             if ctx.stdin_stream().is_some() {
-                let out = ctx.stdout_stream();
-                let mut input = super::InputChunks::stdin(&ctx)?;
-                while let Some(piece) = input.next(super::cut_records(line_sep)).await? {
-                    process_input(&piece, &mut output);
-                    if let Some(out) = &out
-                        && !output.is_empty()
-                        && !out.write(&std::mem::take(&mut output)).await?
-                    {
-                        return Ok(ExecResult::with_code(String::new(), 141));
-                    }
+                let cut = super::cut_records(line_sep);
+                let printed = super::filter_live(&ctx, cut, |piece, out| {
+                    process_input(piece, out);
+                    true
+                });
+                match printed.await? {
+                    Some(rest) => output = rest,
+                    None => return Ok(super::broken_pipe()),
                 }
             } else if let Some(stdin) = ctx.stdin_bytes() {
                 process_input(stdin, &mut output);

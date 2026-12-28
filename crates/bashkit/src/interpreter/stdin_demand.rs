@@ -67,7 +67,7 @@ fn file_options(name: &str) -> Option<FileOptions> {
         "cksum" | "shasum" => options("al", "", &["algorithm", "length"]),
         "b2sum" => options("l", "", &["length"]),
         "tac" => options("s", "", &["separator"]),
-        "tail" => options("ncs", "", &["lines", "bytes", "pid", "sleep-interval"]),
+        "head" | "tail" => options("ncs", "", &["lines", "bytes", "pid", "sleep-interval"]),
         "sort" => options(
             "kotST",
             "",
@@ -330,6 +330,23 @@ fn filter_demand(name: &str, args: &[String]) -> Option<StdinDemand> {
         _ => operands,
     };
     Some(all_if(files.is_empty() || files.contains(&"-")))
+}
+
+/// Whether stdin is the only input of `name args`, so that a filter which
+/// can follow it does. With file operands it takes its input whole.
+pub(super) fn follows_stdin(name: &str, args: &[String]) -> bool {
+    let Some(options) = file_options(name) else {
+        return false;
+    };
+    let parsed = Parsed::new(args, &options);
+    match name {
+        // Merges files with stdin line by line; `-s` needs all of each.
+        "paste" => {
+            !parsed.has(&["s", "serial"])
+                && (parsed.operands.is_empty() || parsed.operands.contains(&"-"))
+        }
+        _ => matches!(parsed.operands[..], [] | ["-"]),
+    }
 }
 
 /// What `name args` reads from stdin; `None` when that cannot be told.

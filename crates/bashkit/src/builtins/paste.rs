@@ -5,6 +5,8 @@
 //! nothing, as GNU paste does. `\0` in a delimiter list means "no delimiter".
 //! Lines are bytes, so non-UTF-8 input is kept (see `byte_text`).
 
+use std::borrow::Cow;
+
 use async_trait::async_trait;
 
 use super::arg_parser::{OptArg, gnu_getopt};
@@ -94,22 +96,48 @@ struct Inputs<'a> {
     sources: Vec<Source<'a>>,
     stdin: Vec<&'a [u8]>,
     stdin_pos: usize,
+    /// Stdin while it is still arriving, instead of `stdin`.
+    live: Option<LiveLines<'a>>,
+}
+
+struct LiveLines<'a> {
+    input: super::InputChunks<'a>,
+    sep: u8,
+    /// Lines that have arrived and are not used yet.
+    ready: std::collections::VecDeque<Vec<u8>>,
+}
+
+impl LiveLines<'_> {
+    async fn next(&mut self) -> Result<Option<Vec<u8>>> {
+        while self.ready.is_empty() {
+            let Some(piece) = self.input.next(super::cut_records(self.sep)).await? else {
+                return Ok(None);
+            };
+            self.ready
+                .extend(records(&piece, self.sep).map(<[u8]>::to_vec));
+        }
+        Ok(self.ready.pop_front())
+    }
 }
 
 impl<'a> Inputs<'a> {
-    fn next(&mut self, idx: usize) -> Option<&'a [u8]> {
-        match &mut self.sources[idx] {
+    async fn next(&mut self, idx: usize) -> Result<Option<Cow<'a, [u8]>>> {
+        let line = match &mut self.sources[idx] {
             Source::Lines(lines, pos) => {
                 let line = lines.get(*pos).copied();
                 *pos += 1;
                 line
             }
             Source::Stdin => {
+                if let Some(live) = &mut self.live {
+                    return Ok(live.next().await?.map(Cow::Owned));
+                }
                 let line = self.stdin.get(self.stdin_pos).copied();
                 self.stdin_pos += 1;
                 line
             }
-        }
+        };
+        Ok(line.map(Cow::Borrowed))
     }
 }
 
@@ -171,7 +199,16 @@ impl Builtin for Paste {
                 .collect(),
             stdin: records(ctx.stdin_bytes().unwrap_or_default(), sep).collect(),
             stdin_pos: 0,
+            live: match ctx.stdin_stream() {
+                Some(_) => Some(LiveLines {
+                    input: super::InputChunks::stdin(&ctx)?,
+                    sep,
+                    ready: Default::default(),
+                }),
+                None => None,
+            },
         };
+        let out = ctx.stdout_stream();
 
         let delims = &opts.delimiters;
         let n = inputs.sources.len();
@@ -182,13 +219,13 @@ impl Builtin for Paste {
             for idx in 0..n {
                 let mut k = 0;
                 let mut first = true;
-                while let Some(line) = inputs.next(idx) {
+                while let Some(line) = inputs.next(idx).await? {
                     if !first {
                         output.extend_from_slice(delims[k % delims.len()].as_bytes());
                         k += 1;
                     }
                     first = false;
-                    output.extend_from_slice(line);
+                    output.extend_from_slice(&line);
                 }
                 output.push(sep);
             }
@@ -198,9 +235,9 @@ impl Builtin for Paste {
                 let mut line: Vec<u8> = Vec::new();
                 let mut any = false;
                 for idx in 0..n {
-                    if let Some(l) = inputs.next(idx) {
+                    if let Some(l) = inputs.next(idx).await? {
                         any = true;
-                        line.extend_from_slice(l);
+                        line.extend_from_slice(&l);
                     }
                     if idx + 1 < n {
                         line.extend_from_slice(delims[idx % delims.len()].as_bytes());
@@ -211,6 +248,14 @@ impl Builtin for Paste {
                 }
                 output.extend_from_slice(&line);
                 output.push(sep);
+                if inputs.live.is_some()
+                    && let Some(out) = &out
+                {
+                    if !out.write(&output).await? {
+                        return Ok(super::broken_pipe());
+                    }
+                    output.clear();
+                }
             }
         }
 

@@ -1006,7 +1006,13 @@ async fn feed_endless_device(
 /// Filters that answer each line of a streaming stdin pipe as it arrives.
 /// With any other input they return their output whole, which is one write
 /// when it goes to a file on a remote filesystem.
-const LINE_TOOLS: &[&str] = &["cut", "tee", "sed", "awk"];
+const LINE_TOOLS: &[&str] = &[
+    "cut", "tee", "sed", "awk", "head", "tail", "uniq", "nl", "fold", "expand", "unexpand", "rev",
+    "paste", "numfmt", "strings",
+];
+
+/// Of these, the ones that handle file operands on a live stdin themselves.
+const MIXES_FILES_AND_STDIN: &[&str] = &["cut", "tee", "sed", "awk"];
 
 /// Bundled commands that can write stdout as they go.
 fn is_streaming_utility(name: &str) -> bool {
@@ -8135,11 +8141,12 @@ impl Interpreter {
     /// still exits after its first matching record. `jq` answers per value
     /// unless the filter or an option needs more of them.
     ///
-    ///
     /// One that names `/dev/stdin` as an operand opens it as a file, with all
     /// of the input.
     fn streams_stdin(name: &str, args: &[String]) -> bool {
-        (matches!(name, "cat" | "grep" | "tr" | "jq" | "xargs") || LINE_TOOLS.contains(&name))
+        (matches!(name, "cat" | "grep" | "tr" | "jq" | "xargs")
+            || MIXES_FILES_AND_STDIN.contains(&name)
+            || LINE_TOOLS.contains(&name) && stdin_demand::follows_stdin(name, args))
             && !args.iter().any(|a| stdin_demand::is_stdin_path(a))
     }
 

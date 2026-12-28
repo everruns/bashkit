@@ -1343,6 +1343,41 @@ impl<'c> InputChunks<'c> {
     }
 }
 
+/// Run a filter over a live stdin: `step` gets the input in pieces that end
+/// where `cut` says, appends what it prints, and returns false when it needs
+/// no more. Each piece's output goes to stdout as the tool's buffering has
+/// it. Returns output that is still to be printed, or `None` when nobody
+/// reads it any more (the command ends with [`broken_pipe`]).
+pub(crate) async fn filter_live(
+    ctx: &Context<'_>,
+    cut: impl Fn(&[u8]) -> usize,
+    mut step: impl FnMut(&[u8], &mut Vec<u8>) -> bool,
+) -> Result<Option<Vec<u8>>> {
+    let out = ctx.stdout_stream();
+    let mut input = InputChunks::stdin(ctx)?;
+    let mut output = Vec::new();
+    while let Some(piece) = input.next(&cut).await? {
+        let more = step(&piece, &mut output);
+        if let Some(out) = &out
+            && !output.is_empty()
+        {
+            if !out.write(&output).await? {
+                return Ok(None);
+            }
+            output.clear();
+        }
+        if !more {
+            break;
+        }
+    }
+    Ok(Some(output))
+}
+
+/// Status of a filter whose reader is gone (SIGPIPE).
+pub(crate) fn broken_pipe() -> ExecResult {
+    ExecResult::with_code(String::new(), 141)
+}
+
 /// [`InputChunks`] cut after the last `term`-terminated record.
 pub(crate) fn cut_records(term: u8) -> impl Fn(&[u8]) -> usize {
     move |data| data.iter().rposition(|&b| b == term).map_or(0, |p| p + 1)

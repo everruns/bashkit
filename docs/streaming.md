@@ -223,7 +223,9 @@ pass their output on is the same as with the real tools:
 | `grep` | in blocks | `grep --line-buffered` |
 | `jq` | in blocks | `jq --unbuffered` |
 | `awk` | in blocks | `fflush()` or `system()` in the program |
-| `cut`, `tr`, and all of the above | in blocks | `stdbuf -oL COMMAND` |
+| `cut`, `tr`, `head`, `tail -n +N`, `uniq`, `nl`, `fold`, `expand`, `unexpand`, `rev`, `paste`, `numfmt`, `strings` | in blocks | `stdbuf -oL COMMAND` |
+
+`stdbuf -oL` also works for `sed`, `grep`, `jq` and `awk`.
 
 What is left goes out when the command ends. So in a pipeline that follows
 something, name the option in every stage but the last:
@@ -240,9 +242,9 @@ own output is a terminal. When `timeout` stops one of these commands, what it
 still held is lost, as when a process is killed.
 
 `jq` holds back until the end of its input when an option or a filter needs more
-than one value (`-s`, `-n` with `inputs`). `head`, `tail`, `uniq`, `nl`, `fold`
-and similar commands print when they end, also to a terminal and under
-`stdbuf`, where the real ones print line by line.
+than one value (`-s`, `-n` with `inputs`). `comm`, `join`, `pr`, `factor`,
+`bc`, `csplit` and `od` print when they end, also to a terminal and under
+`stdbuf`, where the real ones print as they go.
 
 What needs all input still waits for it: `sort`, `tail`, `wc`, an `END` block,
 `sed -n '$p'`. Redirected files are opened once before execution. Options that collect or

@@ -193,6 +193,86 @@ impl Builtin for Expand {
 /// Expanded text is handed to the budgeted output in pieces of this size.
 const FLUSH_BYTES: usize = 16 * 1024;
 
+/// A piece of input as text, as [`read_inputs`] has the whole.
+fn text_of(piece: &[u8]) -> String {
+    crate::StreamData::from(piece.to_vec()).to_string()
+}
+
+/// Where `expand` is in the current line.
+struct Expansion {
+    col: usize,
+    idx: usize,
+    convert: bool,
+}
+
+impl Default for Expansion {
+    fn default() -> Self {
+        Self {
+            col: 0,
+            idx: 0,
+            convert: true,
+        }
+    }
+}
+
+impl Expansion {
+    fn push(&mut self, ch: char, stops: &TabStops, initial: bool, out: &mut String) {
+        if self.convert && ch == '\t' {
+            let next = stops.next(self.col, &mut self.idx).unwrap_or(self.col + 1);
+            out.extend(std::iter::repeat_n(' ', next - self.col));
+            self.col = next;
+            return;
+        }
+        match ch {
+            '\n' => *self = Self::default(),
+            '\x08' if self.convert => {
+                self.col = self.col.saturating_sub(1);
+                self.idx = self.idx.saturating_sub(1);
+            }
+            _ if self.convert => {
+                self.col += 1;
+                self.convert = !(initial && ch != ' ' && ch != '\t');
+            }
+            _ => {}
+        }
+        out.push(ch);
+    }
+}
+
+/// `expand` of a stdin that is still arriving.
+async fn expand_live(ctx: &Context<'_>, stops: &TabStops, initial: bool) -> Result<ExecResult> {
+    let out = ctx.stdout_stream();
+    let budget = ctx
+        .execution_budget()
+        .map(|budget| budget.try_with(Clone::clone))
+        .transpose()
+        .map_err(|_| crate::Error::Cancelled)?;
+    let mut kept = BudgetedString::new(budget.as_ref())?;
+    let mut input = super::InputChunks::stdin(ctx)?;
+    let mut state = Expansion::default();
+    while let Some(piece) = input.next(super::cut_records(b'\n')).await? {
+        let text = text_of(&piece);
+        let mut chars = text.chars().peekable();
+        let mut pending = String::new();
+        while let Some(ch) = chars.next() {
+            state.push(ch, stops, initial, &mut pending);
+            // THREAT[TM-DOS-058]: a piece of tabs is not expanded at once.
+            if pending.len() < FLUSH_BYTES && chars.peek().is_some() {
+                continue;
+            }
+            match &out {
+                Some(out) if !out.write(pending.as_bytes()).await? => {
+                    return Ok(super::broken_pipe());
+                }
+                Some(_) => {}
+                None => kept.try_push_str(&pending)?,
+            }
+            pending.clear();
+        }
+    }
+    Ok(ExecResult::ok(kept.into_inner()))
+}
+
 impl Expand {
     async fn run(&self, ctx: Context<'_>, errors: &mut super::OperandErrors) -> Result<ExecResult> {
         if let Some(r) = Self::check_help(
@@ -239,6 +319,9 @@ impl Expand {
             return Ok(Self::err(e, 1));
         }
 
+        if ctx.stdin_stream().is_some() {
+            return expand_live(&ctx, &stops, initial).await;
+        }
         let input = match read_inputs::<Self>(&ctx, &files, errors).await {
             Ok(t) => t,
             Err(e) => return Ok(*e),
@@ -254,38 +337,13 @@ impl Expand {
             .map_err(|_| crate::Error::Cancelled)?;
         let mut output = BudgetedString::new(budget.as_ref())?;
         let mut pending = String::new();
-        let mut col = 0usize;
-        let mut idx = 0usize;
-        let mut convert = true;
+        let mut state = Expansion::default();
         for ch in input.chars() {
             if pending.len() >= FLUSH_BYTES {
                 output.try_push_str(&pending)?;
                 pending.clear();
             }
-            if convert && ch == '\t' {
-                let next = stops.next(col, &mut idx).unwrap_or(col + 1);
-                let spaces = next - col;
-                pending.extend(std::iter::repeat_n(' ', spaces));
-                col = next;
-                continue;
-            }
-            match ch {
-                '\n' => {
-                    col = 0;
-                    idx = 0;
-                    convert = true;
-                }
-                '\x08' if convert => {
-                    col = col.saturating_sub(1);
-                    idx = idx.saturating_sub(1);
-                }
-                _ if convert => {
-                    col += 1;
-                    convert = !(initial && ch != ' ' && ch != '\t');
-                }
-                _ => {}
-            }
-            pending.push(ch);
+            state.push(ch, &stops, initial, &mut pending);
         }
         output.try_push_str(&pending)?;
 
@@ -367,6 +425,21 @@ impl Unexpand {
             return Ok(Self::err(e, 1));
         }
 
+        if ctx.stdin_stream().is_some() {
+            let cut = super::cut_records(b'\n');
+            let printed = super::filter_live(&ctx, cut, |piece, out| {
+                let mut text = String::new();
+                for line in text_of(piece).split_inclusive('\n') {
+                    unexpand_line(line, &stops, all, &mut text);
+                }
+                out.extend_from_slice(text.as_bytes());
+                true
+            });
+            return Ok(match printed.await? {
+                Some(rest) => ExecResult::ok_bytes(rest),
+                None => super::broken_pipe(),
+            });
+        }
         let input = match read_inputs::<Self>(&ctx, &files, errors).await {
             Ok(t) => t,
             Err(e) => return Ok(*e),
