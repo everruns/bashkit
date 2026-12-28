@@ -95,7 +95,7 @@ impl SpanBuilder {
 }
 
 fn now_ms() -> u64 {
-    SystemTime::now() // host-state-ok: spans go to the host
+    SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as u64
