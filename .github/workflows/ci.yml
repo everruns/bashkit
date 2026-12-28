@@ -672,8 +672,8 @@ jobs:
       fail-fast: false
       matrix:
         execution_plan: [false, true]
-        # `run` rebuilds bashkit per feature set; `build` has everything else.
-        part: [build, run]
+        # Each part has the builds of a few feature sets, like the test suites.
+        part: [build, run, host]
     env:
       # Full debug info doubled the size of the build and of its cache.
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
@@ -731,11 +731,11 @@ jobs:
 
       # SSH tests
       - name: Run ssh builtin tests (mock handler)
-        if: matrix.part == 'run'
+        if: matrix.part == 'host'
         run: cargo test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" --features ssh -p bashkit --test ssh_builtin_tests
 
       - name: Run ssh supabase.sh example and tests
-        if: matrix.part == 'run'
+        if: matrix.part == 'host'
         run: |
           if nc -z -w 5 supabase.sh 22 2>/dev/null; then
             cargo run --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" --example ssh_supabase --features ssh
@@ -745,13 +745,13 @@ jobs:
           fi
 
       - name: Run realfs bash example
-        if: matrix.part == 'run'
+        if: matrix.part == 'host'
         run: |
           cargo build --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" -p bashkit-cli --features realfs
           bash examples/realfs_mount.sh
 
       - name: Run ticket CLI example
-        if: matrix.part == 'run'
+        if: matrix.part == 'host'
         env:
           TICKET_REF: 194b71a8bbc3771da1ce9f579395937c976bbddc
         run: bash examples/ticket-cli.sh
@@ -864,7 +864,7 @@ jobs:
         execution_plan: [false, true]
         # Groups of feature sets (each is a build of its own), from `SHARDS` in
         # scripts/fuzz-smoke.py; `owned-jq` is the jq targets on owned storage.
-        shard: [core, cpython, python, python-cpython, terminal-sqlite, owned-jq]
+        shard: [core, cpython, python, python-cpython, terminal, sqlite, owned-jq]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

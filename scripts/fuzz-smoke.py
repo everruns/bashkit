@@ -18,7 +18,8 @@ SHARDS = {
     'cpython': ['cpython'],
     'python': ['python', 'typescript'],
     'python-cpython': ['python,cpython'],
-    'terminal-sqlite': ['terminal', 'sqlite'],
+    'terminal': ['terminal'],
+    'sqlite': ['sqlite'],
 }
 OWNED_JQ = 'owned-jq'
 

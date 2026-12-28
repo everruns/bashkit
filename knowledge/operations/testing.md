@@ -51,14 +51,14 @@ for the Python binding. Smoke-test the TypeScript callback example with
 
 ## CI time
 
-Target: under 15 minutes, 20 at most (2026-12-28, down from 37 to 55). Keep to
+Target: under 15 minutes, 20 at most (2026-12-28; it took 37 to 55 before). Keep to
 this when adding a step or a job:
 
 - **Compiling is the cost, not testing.** Each cargo command with a feature set
   of its own rebuilds bashkit and its test binaries, 1 to 5 minutes. `Test` had
   about 25 of them in one job. A step now names its `suite`, and suites are
   parallel jobs; put a new feature set in a short suite or a new one. `Examples`
-  has two parts and `Fuzz build and smoke` has the `SHARDS` of
+  has three parts and `Fuzz build and smoke` has the `SHARDS` of
   `scripts/fuzz-smoke.py`. A runner can be 1.5 times slower than the last one.
 - **Caches share 10 GB.** One round took 18 GB, so four of five jobs found
   nothing, and pull requests pushed out what main had saved. Only main saves,
