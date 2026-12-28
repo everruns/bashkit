@@ -12,6 +12,11 @@
 //!   itself uses. Logs are JSON lines instead of SQLite, so `grep` and `jq`
 //!   work on them.
 
+/// Compiles the examples of the public guide.
+#[cfg(doctest)]
+#[doc = include_str!("../../../docs/llm-command.md")]
+struct Guide;
+
 mod cli;
 mod error;
 mod files;

@@ -68,4 +68,5 @@ tool loop: a script runs commands and pipes their output.
   `cargo run --example record -- ../../site/public/casts/llm-command.cast` runs
   `examples/demo.txt` and writes the recording in the docs.
 
-User documentation: [The llm command](../../docs/llm-command.md).
+User documentation: [The llm command](../../docs/llm-command.md). Its Rust examples
+are doc tests of the crate.

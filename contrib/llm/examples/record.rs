@@ -41,6 +41,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .provider(drivers::anthropic::from_env("anthropic")?)
         .provider(drivers::openai::from_env("openai")?)
         .provider(drivers::gemini::from_env("gemini")?)
+        .default_model("claude-sonnet-5.6")
         .build()?;
     let mut bash = Bash::builder().command("llm", llm).build();
     let recording = Arc::new(Mutex::new(Recording {

@@ -5,7 +5,7 @@ follows the command line of Simon Willison's [llm](https://llm.datasette.io/)
 and calls models through the [Everruns](https://github.com/everruns) drivers.
 
 ```bash
-cat file.py | llm -m claude-sonnet-5.5 "Review this code"
+cat file.py | llm -m claude-sonnet-5.6 "Review this code"
 llm -m gpt-6-luna -s "You are terse" "What is 2+2?"
 ```
 
@@ -34,7 +34,7 @@ use bashkit_llm::{Llm, LlmLimits, drivers};
 let llm = Llm::builder()
     .provider(drivers::anthropic::provider("anthropic", anthropic_key))
     .provider(drivers::openai::provider("openai", openai_key))
-    .default_model("claude-sonnet-5.5")
+    .default_model("claude-sonnet-5.6")
     .alias("fast", "gpt-6-luna")
     .limits(LlmLimits::default().max_calls(Some(50)).max_output_tokens(Some(4096)))
     .on_call(|call| println!("{}: {:?} USD", call.model, call.cost_usd))

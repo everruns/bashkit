@@ -668,6 +668,19 @@ async fn reasoning_goes_to_stderr() {
     assert_eq!(result.stdout, "answer\n");
     assert_eq!(result.stderr, "thinking\n");
     assert_ok(&run(&mut bash, "llm -R x").await, "answer\n");
+    // A model that hides its reasoning sends empty pieces of it.
+    let fake = Fake::new(|_| {
+        let mut events = done(&["answer"], "stop");
+        events.insert(
+            0,
+            Ok(LlmStreamEvent::ReasoningDelta {
+                delta: String::new(),
+                summary: false,
+            }),
+        );
+        events
+    });
+    assert_ok(&run(&mut sim(&fake), "llm x 2>&1").await, "answer\n");
 }
 
 /// TM-LLM-003: what one shell can spend is bounded, across clones and scripts.

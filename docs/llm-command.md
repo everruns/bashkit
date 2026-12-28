@@ -8,7 +8,7 @@ these commands.
 <div data-terminal-recording="/casts/llm-command.cast"></div>
 
 ```bash
-cat file.py | llm -m claude-sonnet-5.5 "Review this code"
+cat file.py | llm -m claude-sonnet-5.6 "Review this code"
 llm -m gpt-6-luna -s "You are terse" "What is 2+2?"
 ```
 
@@ -28,38 +28,185 @@ bashkit = { git = "https://github.com/everruns/bashkit" }
 bashkit-llm = { git = "https://github.com/everruns/bashkit" }
 ```
 
-Then make providers and register the command:
+Then register the command. This is a complete program:
 
-```rust,ignore
+```rust,no_run
 use std::time::Duration;
 use bashkit::{Bash, ExecutionLimits};
-use bashkit_llm::{Llm, LlmLimits, drivers};
+use bashkit_llm::{Llm, drivers};
 
-let llm = Llm::builder()
-    .provider(drivers::anthropic::provider("anthropic", anthropic_key))
-    .provider(drivers::openai::provider("openai", openai_key))
-    .default_model("claude-sonnet-5.5")
-    .alias("fast", "gpt-6-luna")
-    .limits(LlmLimits::default().max_calls(Some(50)))
-    .on_call(|call| meter(call))
-    .build()?;
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // The secret stays in the host. The shell never sees it.
+    let api_key = std::env::var("ANTHROPIC_API_KEY")?;
 
-let mut bash = Bash::builder()
-    .command("llm", llm)
-    .limits(ExecutionLimits::new().timeout(Duration::from_secs(300)))
-    .build();
+    let llm = Llm::builder()
+        .provider(drivers::anthropic::provider("anthropic", api_key))
+        .default_model("claude-sonnet-5.6")
+        .build()?;
+
+    let mut bash = Bash::builder()
+        .command("llm", llm)
+        .limits(ExecutionLimits::new().timeout(Duration::from_secs(300)))
+        .build();
+
+    let result = bash.exec("echo '2+2' | llm -s 'Only the number'").await?;
+    println!("{}", result.stdout);
+    Ok(())
+}
 ```
 
 Raise the shell's own timeout as shown. Its default of 30 seconds covers the
 whole script and is too short for many replies.
 
-To show a reply while the model writes it, run scripts with
-`bash.execute(script).stdout(...)`, see [streaming](streaming.md). `exec()`
-returns the output when the script ends.
-
 Anthropic, OpenAI, Gemini and OpenRouter are included by default. Cargo features
-add `bedrock`, `cloudflare`, `fireworks`, `groq`, `mistral` and `vercel`. Any
-other Everruns `ChatDriver` works through `Provider::new(id, driver)`.
+add `bedrock`, `cloudflare`, `fireworks`, `groq`, `mistral` and `vercel`.
+
+## Use it from the API
+
+### Providers and secrets
+
+`provider(id, api_key)` takes the key as a string, so it can come from any
+secret store. The id is the name that scripts use in `-m id/model`:
+
+```rust,no_run
+use bashkit_llm::{Llm, drivers};
+
+# fn secret(_name: &str) -> String { String::new() }
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+let llm = Llm::builder()
+    .provider(drivers::anthropic::provider("anthropic", secret("anthropic-key")))
+    .provider(drivers::openai::provider("openai", secret("openai-key")))
+    // The same vendor again, with another account and endpoint.
+    .provider(
+        drivers::openai::provider("openai-eu", secret("openai-eu-key"))
+            .base_url("https://eu.api.openai.com/v1"),
+    )
+    .build()?;
+# Ok(())
+# }
+```
+
+If several providers have the same model, the first one serves it. For local
+programs, `drivers::anthropic::from_env("anthropic")` reads the vendor's usual
+variable.
+
+A key that rotates is better looked up for each request. Implement
+`ProviderAuth`:
+
+```rust,no_run
+use bashkit::async_trait;
+use bashkit_llm::contracts::{ProviderAuth, ProviderAuthRequest, Result};
+use bashkit_llm::{Llm, drivers};
+
+struct Vault;
+
+impl Vault {
+    async fn current_key(&self) -> Result<String> {
+        // Ask your secret store here.
+#       Ok(String::new())
+    }
+}
+
+#[async_trait]
+impl ProviderAuth for Vault {
+    async fn headers(&self, _: ProviderAuthRequest<'_>) -> Result<Vec<(String, String)>> {
+        let key = self.current_key().await?;
+        Ok(vec![("x-api-key".into(), key)])
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+# fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
+let llm = Llm::builder()
+    .provider(drivers::anthropic::provider("anthropic", "").auth(Vault))
+    .build()?;
+# Ok(())
+# }
+```
+
+Anthropic takes the key in `x-api-key`. OpenAI and OpenRouter take
+`authorization: Bearer KEY`.
+
+### Limits, allowed models and metering
+
+```rust,no_run
+use bashkit_llm::{Llm, LlmLimits, LlmOutcome, drivers};
+
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+# let api_key = "";
+let llm = Llm::builder()
+    .provider(drivers::anthropic::provider("anthropic", api_key))
+    .allow_models(["claude-sonnet-5.6", "claude-haiku-5.5"])
+    .default_model("claude-sonnet-5.6")
+    .alias("fast", "claude-haiku-5.5")
+    .limits(
+        LlmLimits::default()
+            .max_calls(Some(50))
+            .max_total_tokens(Some(200_000))
+            .max_output_tokens(Some(4096)),
+    )
+    .on_call(|call| {
+        println!("{} {:?} tokens, {:?} USD", call.model, call.output_tokens, call.cost_usd);
+        if let LlmOutcome::Failed(error) = &call.outcome {
+            eprintln!("{error}"); // the full text, which the script does not see
+        }
+    })
+    .build()?;
+
+// A clone shares the counters, so the host can read them later.
+let usage = llm.clone();
+let bash = bashkit::Bash::builder().command("llm", llm).build();
+println!("{} calls, {} tokens", usage.calls_used(), usage.tokens_used());
+# Ok(())
+# }
+```
+
+All limits are listed under [limits and security](#limits-and-security).
+
+### Show replies as they arrive
+
+`exec()` returns the output when the script ends. With `execute()`, a reply
+goes to your writer or callback while the model writes it:
+
+```rust,no_run
+# async fn run(mut bash: bashkit::Bash) -> bashkit::Result<()> {
+bash.execute("llm 'Tell me a story'")
+    .stdout(&mut tokio::io::stdout())
+    .stderr(&mut tokio::io::stderr())
+    .await?;
+# Ok(())
+# }
+```
+
+See [streaming](streaming.md) for callbacks and capture.
+
+### Test without a model
+
+A provider is a `ChatDriver` with a name, so tests can use the simulated one
+from the `everruns-llmsim` crate, or your own:
+
+```rust
+use bashkit::Bash;
+use bashkit_llm::{Llm, Provider};
+use everruns_llmsim::{LlmSimConfig, LlmSimDriver};
+
+# #[tokio::main]
+# async fn main() -> Result<(), Box<dyn std::error::Error>> {
+let driver = LlmSimDriver::new(LlmSimConfig::fixed("Looks good."));
+let llm = Llm::builder()
+    .provider(Provider::new("test", driver))
+    .default_model("llmsim-default")
+    .build()?;
+
+let mut bash = Bash::builder().command("llm", llm).build();
+let result = bash.exec("echo code | llm 'Review this'").await?;
+assert_eq!(result.stdout, "Looks good.\n");
+# Ok(())
+# }
+```
 
 ## Prompts
 
@@ -81,14 +228,14 @@ A failed call exits with status 1 and wrong arguments with 2.
 ## Choose a model
 
 `-m` takes a model id, an alias or `provider/model`. Dots and dashes in a Claude
-version mean the same: `claude-haiku-4.5` is `claude-haiku-4-5`. Models that are
+version mean the same: `claude-haiku-5.5` is `claude-haiku-5-5`. Models that are
 newer than the built-in list work too, by their full id.
 
 ```bash
 llm models                      # what is available
 llm models -q gpt -q mini       # filter
 llm models default gpt-6-luna   # change the default
-llm aliases set quick claude-haiku-4.5
+llm aliases set quick claude-haiku-5.5
 ```
 
 Without `-m`, the command uses `LLM_MODEL`, then the default set by the script,

@@ -518,7 +518,8 @@ async fn receive(
             ))));
         }
         if reasoning {
-            if output.show_reasoning && output.stream_output {
+            // Models that hide their reasoning send empty pieces of it.
+            if output.show_reasoning && output.stream_output && !delta.is_empty() {
                 note(output.ctx, &delta).await?;
                 in_reasoning = true;
             }
