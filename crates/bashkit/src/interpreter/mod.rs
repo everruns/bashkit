@@ -6281,7 +6281,7 @@ impl Interpreter {
             }
 
             // Look for || (lowest precedence), then && — only at current paren depth.
-            // THREAT[TM-DOS-163]: a loop, so a long list does not recurse.
+            // THREAT[TM-DOS-164]: a loop, so a long list does not recurse.
             for (op, decides) in [("||", true), ("&&", false)] {
                 let terms = Self::split_conditional_words(words, op);
                 if terms.len() > 1 {
@@ -11266,7 +11266,7 @@ impl Interpreter {
         // Stdin is leased by its producer; see execute_builtin_arc (#3164).
         let _input_lease = execution_budget.lease_bytes(arg_bytes)?;
 
-        // THREAT[TM-DOS-163]: `command command command ...` recurses once for
+        // THREAT[TM-DOS-164]: `command command command ...` recurses once for
         // each word (`exec` too if a file in `PATH` has its name). The limit
         // is the one of `analyze`.
         let outer_wrappers = self.wrapper_depth;

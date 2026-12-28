@@ -45,6 +45,7 @@ struct Place {
     own_stderr: crate::StreamData,
     proc_subs: usize,
     current_line: usize,
+    wrapper_depth: usize,
     // Words being expanded.
     reentry_depth: usize,
     operand_tilde: bool,
@@ -284,6 +285,7 @@ impl Interpreter {
             own_stderr: self.own_stderr.clone(),
             proc_subs: self.deferred_proc_subs.len(),
             current_line: self.current_line,
+            wrapper_depth: self.wrapper_depth,
             reentry_depth: self.reentry_depth,
             operand_tilde: self.operand_tilde,
             operand_expand_depth: self.operand_expand_depth,
@@ -323,6 +325,7 @@ impl Interpreter {
         self.own_stderr = place.own_stderr;
         self.deferred_proc_subs.truncate(place.proc_subs);
         self.current_line = place.current_line;
+        self.wrapper_depth = place.wrapper_depth;
         self.reentry_depth = place.reentry_depth;
         self.operand_tilde = place.operand_tilde;
         self.operand_expand_depth = place.operand_expand_depth;

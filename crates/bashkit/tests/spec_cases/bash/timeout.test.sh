@@ -89,6 +89,19 @@ echo $?
 124
 ### end
 
+### timeout_cuts_off_nested_prefixes
+# What is cut off inside of a prefix does not count for the commands after it
+printf '#!/bin/bash\nexec sleep 5\n' > /tmp/wait.sh; chmod +x /tmp/wait.sh
+for i in {1..20}; do timeout 0.01 /tmp/wait.sh; done
+command echo command
+builtin echo builtin
+(exec echo exec)
+### expect
+command
+builtin
+exec
+### end
+
 ### timeout_zero
 ### bash_diff: Bashkit timeout 0 times out immediately, real bash runs command with no timeout
 # Timeout of 0 should timeout immediately
