@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from publish_npm import publish
+from publish_npm import publish, require_names
 
 
 class PublishNpmTests(unittest.TestCase):
@@ -87,6 +87,31 @@ class PublishNpmTests(unittest.TestCase):
     def test_permission_failure_is_not_recovered(self):
         with self.assertRaisesRegex(RuntimeError, "publish failed"):
             self.invoke(error="npm error E403 authentication required")
+
+    def test_rerun_accepts_the_same_public_archive_only(self):
+        error = (
+            "npm error code E403\nnpm error 403 Forbidden - PUT https://registry.npmjs.org/x"
+            " - You cannot publish over the previously published versions: 1.2.3."
+        )
+        self.invoke(error=error)
+        with self.assertRaisesRegex(RuntimeError, "integrity"):
+            self.invoke(error=error, remote="sha512-wrong")
+
+    def test_a_missing_package_name_stops_before_any_publish(self):
+        def run(args):
+            missing = args[2] == "@example/two"
+            return subprocess.CompletedProcess(args, 1 if missing else 0, "", "")
+
+        with tempfile.TemporaryDirectory() as root:
+            directories = []
+            for name in ("one", "two"):
+                directory = Path(root, name)
+                directory.mkdir()
+                (directory / "package.json").write_text(json.dumps({"name": f"@example/{name}"}))
+                directories.append(directory)
+            require_names(directories[:1], run=run)
+            with self.assertRaisesRegex(RuntimeError, r"claim_npm_package.sh @example/two$"):
+                require_names(directories, run=run)
 
     def test_missing_public_version_stops_at_bound(self):
         with self.assertRaisesRegex(RuntimeError, "not verified"):
