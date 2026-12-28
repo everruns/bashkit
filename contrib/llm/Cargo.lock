@@ -283,6 +283,7 @@ dependencies = [
  "indexmap",
  "jaq-core",
  "jaq-std",
+ "jiff",
  "md-5",
  "num-bigint",
  "num-traits",
