@@ -11,6 +11,7 @@
 //! /mcp/docs/tools/search_docs      one executable script per tool
 //! /mcp/docs/resources/foo/a/b/c    resource foo://a/b/c
 //! /mcp/docs/skills/demo/SKILL.md   MCP Skills extension
+//! /mcp/docs/events/mail.received/subscribe   MCP Events extension (not in mcpfs)
 //! /mcp/tools, /mcp/resources, ...  merged views across servers
 //! ```
 //!
@@ -42,9 +43,12 @@ mod builtin;
 mod catalog_budget;
 mod client;
 mod discovery;
+mod events;
 mod fs;
 #[cfg(feature = "http_client")]
 mod http;
+#[cfg(feature = "http_client")]
+mod routing;
 mod search;
 #[doc(hidden)]
 pub mod testing;
@@ -56,7 +60,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-pub use client::{McpClient, McpError, PROTOCOL_VERSION};
+pub use client::{McpClient, McpError, McpNotifications, PROTOCOL_VERSION};
 
 pub(crate) use builtin::Mcpfs as McpfsBuiltin;
 

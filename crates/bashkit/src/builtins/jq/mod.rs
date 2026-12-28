@@ -154,6 +154,147 @@ impl Builtin for Jq {
     }
 }
 
+/// What a run needs besides its input.
+struct Setup {
+    bindings: Vec<(String, JqJson)>,
+    args: JqJson,
+    env: JqJson,
+    filter: Arc<filter::CompiledFilter>,
+}
+
+/// State that a streaming run hands from one piece of input to the next.
+#[derive(Default)]
+struct Carry {
+    /// Exit status of the last input processed.
+    status: Option<i32>,
+    /// Lines before this piece, for error locations.
+    lines: usize,
+    /// `halt`, a parse error or a limit ended the command.
+    ended: bool,
+    /// A FILE could not be opened: status 2, unless `halt` sets one.
+    input_failed: bool,
+}
+
+/// Whether `jq` can answer each value as soon as it arrives. Not when the
+/// filter pulls inputs itself, or an option makes one value of them all.
+fn answers_per_value(ctx: &Context<'_>, parsed: &JqArgs<'_>) -> bool {
+    parsed.file_args.is_empty()
+        && parsed.filter_file.is_none()
+        && parsed.file_var_requests.is_empty()
+        && !(parsed.slurp
+            || parsed.null_input
+            || parsed.raw_input
+            || parsed.stream
+            || parsed.seq)
+        // `input`, `inputs`, `input_filename`, `input_line_number`
+        && !parsed.filter.contains("input")
+        && ctx.stdin_stream().is_some()
+        && ctx.stdout_stream().is_some()
+}
+
+/// Finds where the values received so far end: after the last newline outside
+/// strings, arrays and objects. Looks at each byte once.
+#[derive(Default)]
+struct ValueEnds {
+    scanned: usize,
+    end: usize,
+    lines: usize,
+    lines_at_end: usize,
+    depth: usize,
+    in_string: bool,
+    escaped: bool,
+}
+
+impl ValueEnds {
+    fn scan(&mut self, bytes: &[u8]) {
+        for &byte in &bytes[self.scanned..] {
+            self.scanned += 1;
+            self.lines += usize::from(byte == b'\n');
+            if self.in_string {
+                match byte {
+                    _ if self.escaped => self.escaped = false,
+                    b'\\' => self.escaped = true,
+                    b'"' => self.in_string = false,
+                    _ => {}
+                }
+                continue;
+            }
+            match byte {
+                b'"' => self.in_string = true,
+                b'[' | b'{' => self.depth += 1,
+                b']' | b'}' => self.depth = self.depth.saturating_sub(1),
+                b'\n' if self.depth == 0 => {
+                    self.end = self.scanned;
+                    self.lines_at_end = self.lines;
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// `producer | jq FILTER`: print the results of each value as it arrives, so
+/// that `./subscribe | jq .data` shows an event when it happens.
+async fn run_streaming(
+    ctx: &Context<'_>,
+    parsed: &JqArgs<'_>,
+    setup: &Setup,
+) -> Result<ExecResult> {
+    let (Some(input), Some(output)) = (ctx.stdin_stream(), ctx.stdout_stream()) else {
+        return Err(crate::Error::Internal("jq: no live streams".into()));
+    };
+    let budget = ctx.shell.as_ref().map(|s| s.execution_budget.clone());
+    let mut buffered = crate::limits::BudgetedBytes::new(budget.as_ref())?;
+    if let Some(stdin) = ctx.stdin {
+        buffered.try_extend_from_slice(stdin.as_bytes())?;
+    }
+    let mut ends = ValueEnds::default();
+    let mut carry = Carry::default();
+    let mut last = ExecResult::default();
+    let mut stderr = String::new();
+    let mut eof = false;
+    while !eof && !carry.ended {
+        ends.scan(&buffered);
+        if ends.end == 0 {
+            let chunk = input.read().await?;
+            eof = chunk.is_empty();
+            buffered.try_extend_from_slice(&chunk)?;
+            if !eof {
+                continue;
+            }
+            ends.end = buffered.len();
+        }
+        let piece = String::from_utf8_lossy(&buffered[..ends.end]);
+        last = evaluate(
+            ctx,
+            parsed,
+            setup,
+            vec![(None, piece)],
+            String::new(),
+            &mut carry,
+        )?;
+        carry.lines += ends.lines_at_end;
+        let rest = buffered.len() - ends.end;
+        buffered.copy_within(ends.end.., 0);
+        buffered.truncate(rest);
+        ends = ValueEnds::default();
+        stderr.push_str(&last.stderr.text_lossy());
+        if stderr.len() > ctx.render_limit() {
+            return Ok(ExecResult::err(
+                "jq: output limit exceeded\n".to_string(),
+                5,
+            ));
+        }
+        let out = std::mem::take(&mut last.stdout);
+        if !out.is_empty() && !output.write(out.as_bytes()).await? {
+            last.exit_code = 141;
+            break;
+        }
+    }
+    last.stderr = stderr.into();
+    Ok(last)
+}
+
 async fn run_jq(ctx: Context<'_>, parsed: JqArgs<'_>) -> Result<ExecResult> {
     // Resolve --slurpfile / --rawfile bindings BEFORE parsing the filter,
     // so we can fail fast on missing files.
@@ -198,35 +339,6 @@ async fn run_jq(ctx: Context<'_>, parsed: JqArgs<'_>) -> Result<ExecResult> {
 
     // Build $ARGS object. positional: [...], named: {name: val, ...}.
     let args_obj = build_args_obj(&parsed.positional_args, &all_named_args);
-
-    // Read input sources: stdin, or each FILE in order. A file that cannot
-    // be opened is reported like jq (`Could not open file`), skipped, and
-    // turns the final exit status into 2.
-    let mut stderr_out = String::new();
-    let mut input_failed = false;
-    let mut sources: Vec<(Option<&str>, std::borrow::Cow<'_, str>)> = Vec::new();
-    if parsed.file_args.is_empty() {
-        sources.push((None, ctx.stdin.map(|s| s.text_lossy()).unwrap_or_default()));
-    } else {
-        for file_arg in &parsed.file_args {
-            let path = resolve_path(ctx.cwd, file_arg);
-            match ctx.fs.read_file(&path).await {
-                Ok(bytes) => {
-                    let text = String::from_utf8(bytes)
-                        .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
-                    ctx.consume_budget_input(text.len())?;
-                    sources.push((Some(*file_arg), text.into()));
-                }
-                Err(e) => {
-                    input_failed = true;
-                    stderr_out.push_str(&format!(
-                        "jq: error: Could not open file {file_arg}: {}\n",
-                        crate::error::io_error_reason(&e)
-                    ));
-                }
-            }
-        }
-    }
 
     // Build shell env object for the custom `env` filter / $ENV.
     // SECURITY: avoids std::env::set_var() (TM-INF-013) and exposes only
@@ -287,6 +399,75 @@ async fn run_jq(ctx: Context<'_>, parsed: JqArgs<'_>) -> Result<ExecResult> {
         filter
     };
 
+    let setup = Setup {
+        bindings: all_var_bindings,
+        args: args_obj,
+        env: env_obj,
+        filter,
+    };
+    if answers_per_value(&ctx, &parsed) {
+        return run_streaming(&ctx, &parsed, &setup).await;
+    }
+
+    // Read input sources: stdin, or each FILE in order. A file that cannot
+    // be opened is reported like jq (`Could not open file`), skipped, and
+    // turns the final exit status into 2.
+    let mut stderr_out = String::new();
+    let mut input_failed = false;
+    let stdin;
+    let mut sources: Vec<(Option<&str>, std::borrow::Cow<'_, str>)> = Vec::new();
+    if parsed.file_args.is_empty() {
+        // `-n` leaves stdin alone unless the filter asks for it.
+        if !parsed.null_input || filter_text.contains("input") {
+            stdin = ctx.stdin_to_end().await?;
+            sources.push((None, stdin.text_lossy()));
+        }
+    } else {
+        for file_arg in &parsed.file_args {
+            let path = resolve_path(ctx.cwd, file_arg);
+            match ctx.fs.read_file(&path).await {
+                Ok(bytes) => {
+                    let text = String::from_utf8(bytes)
+                        .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
+                    ctx.consume_budget_input(text.len())?;
+                    sources.push((Some(*file_arg), text.into()));
+                }
+                Err(e) => {
+                    input_failed = true;
+                    stderr_out.push_str(&format!(
+                        "jq: error: Could not open file {file_arg}: {}\n",
+                        crate::error::io_error_reason(&e)
+                    ));
+                }
+            }
+        }
+    }
+
+    let mut carry = Carry {
+        input_failed,
+        ..Carry::default()
+    };
+    evaluate(&ctx, &parsed, &setup, sources, stderr_out, &mut carry)
+}
+
+/// Run the filter over `sources`.
+fn evaluate(
+    ctx: &Context<'_>,
+    parsed: &JqArgs<'_>,
+    setup: &Setup,
+    mut sources: Vec<(Option<&str>, std::borrow::Cow<'_, str>)>,
+    mut stderr_out: String,
+    carry: &mut Carry,
+) -> Result<ExecResult> {
+    let Setup {
+        bindings: all_var_bindings,
+        args: args_obj,
+        env: env_obj,
+        filter,
+    } = setup;
+    // Until the normal end below.
+    carry.ended = true;
+    let lines_before = carry.lines;
     // Sources remain buffered by the builtin/VFS contract, but parsing and
     // conversion are driven by input demand, never collected up front.
     if parsed.seq && !parsed.raw_input {
@@ -405,7 +586,7 @@ async fn run_jq(ctx: Context<'_>, parsed: JqArgs<'_>) -> Result<ExecResult> {
     // Exit status follows the last input processed, like jq: 5 after a
     // runtime error, else 0; with `-e`, 1 when the last output was null or
     // false and 4 when nothing was ever output.
-    let mut status: Option<i32> = None;
+    let mut status: Option<i32> = carry.status;
     // `halt`/`halt_error` end the whole command with this code.
     let mut halted: Option<i32> = None;
     messages::take();
@@ -418,8 +599,8 @@ async fn run_jq(ctx: Context<'_>, parsed: JqArgs<'_>) -> Result<ExecResult> {
     // the values the filter actually read is never reported.
     let stream_exhausted = std::cell::Cell::new(false);
     let run_filter = std::panic::AssertUnwindSafe(|| -> Result<Option<ExecResult>> {
-        let env_val = jq_to_val(&env_obj);
-        let args_val = jq_to_val(&args_obj);
+        let env_val = jq_to_val(env_obj);
+        let args_val = jq_to_val(args_obj);
         let pre_var_vals: Vec<Val> = all_var_bindings.iter().map(|(_, v)| jq_to_val(v)).collect();
         let values: Box<dyn Iterator<Item = std::result::Result<Val, input::NormalizeError>> + '_> =
             if parsed.raw_input && parsed.slurp {
@@ -450,14 +631,14 @@ async fn run_jq(ctx: Context<'_>, parsed: JqArgs<'_>) -> Result<ExecResult> {
                             Ok((Val::from(line.to_owned()), i + 1))
                         }))
                     } else if parsed.stream {
-                        Box::new(stream::Parser::new(text, &ctx))
+                        Box::new(stream::Parser::new(text, ctx))
                     } else {
-                        Box::new(input::values(text, &ctx))
+                        Box::new(input::values(text, ctx))
                     };
                     let current = &current;
                     inputs.map(move |value| {
                         value.map(|(value, line)| {
-                            *current.borrow_mut() = (filename.clone(), line);
+                            *current.borrow_mut() = (filename.clone(), line + lines_before);
                             value
                         })
                     })
@@ -717,6 +898,8 @@ async fn run_jq(ctx: Context<'_>, parsed: JqArgs<'_>) -> Result<ExecResult> {
 
     stderr_out.push_str(&messages::take());
     let mut code = status.unwrap_or(if parsed.exit_status { 4 } else { 0 });
+    carry.status = status;
+    carry.ended = halted.is_some() || parse_error.borrow().is_some();
     if let Some(e) = parse_error
         .into_inner()
         .filter(|_| halted.is_none() && (!null_input || stream_exhausted.get()))
@@ -725,7 +908,7 @@ async fn run_jq(ctx: Context<'_>, parsed: JqArgs<'_>) -> Result<ExecResult> {
         stderr_out.push('\n');
         code = 5;
     }
-    if input_failed {
+    if carry.input_failed {
         code = 2;
     }
     if let Some(h) = halted {

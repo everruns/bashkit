@@ -85,7 +85,7 @@ const CANCEL_GRACE: Duration = Duration::from_secs(2);
 /// A request with a deadline. The client enforces it so that it can cancel the
 /// request on the server; the outer timeout covers clients that do not.
 /// THREAT[TM-MCP-004].
-async fn request_within(
+pub(super) async fn request_within(
     session: &Session,
     method: &str,
     params: Value,
@@ -436,10 +436,15 @@ pub(crate) async fn catalog(
         }
     };
     let supported = |name: &str| caps.get(name).is_some_and(|v| !v.is_null());
-    let (resources, skills, tools) = futures_util::future::try_join3(
+    let events = caps
+        .get("extensions")
+        .and_then(|e| e.get(super::events::EXTENSION))
+        .is_some_and(|v| !v.is_null());
+    let (resources, skills, tools, events) = futures_util::future::try_join4(
         discover(supported("resources"), "resources/list", "resources"),
         discover(skill_settings.is_some(), LIST_SKILLS, "skills"),
         discover(supported("tools"), "tools/list", "tools"),
+        discover(events, super::events::LIST, "events"),
     )
     .await?;
     for uri in extra {
@@ -457,6 +462,7 @@ pub(crate) async fn catalog(
         let entry = paths.tool_entry(name, &desc, helper)?;
         paths.insert(vec!["tools".into(), component(name)], entry)?;
     }
+    super::events::project(&mut paths, &events, helper)?;
     Tree::build(paths)
 }
 
@@ -534,6 +540,11 @@ pub(crate) async fn call(
     )
     .await?;
     ensure!(result.is_object(), "expected a tools/call result");
+    // The stateless revision asks the client for input in the result.
+    ensure!(
+        result["resultType"] != "input_required",
+        "the server asked for input, which mounted tools cannot give"
+    );
     let content = result.get("content").cloned().unwrap_or(json!([]));
     let (bytes, status) = if result["isError"] == true {
         (wire::call_tool_result(&result), ToolStatus::Error)

@@ -69,6 +69,7 @@ mod script_plan;
 mod state;
 mod stdin;
 mod time_command;
+pub(crate) mod timed;
 mod xtrace;
 
 #[allow(unused_imports)]
@@ -444,6 +445,8 @@ pub(crate) struct ShellRef<'a> {
     /// shell keeps the rest for the next reader.
     pub(crate) stdin_consumed: Option<Arc<std::sync::atomic::AtomicUsize>>,
     pub(crate) stderr_pipe: Option<Arc<pipe::Pipe>>,
+    /// Without a `stderr_pipe`: takes what a dropped command had written.
+    pub(crate) cut_stderr: Option<timed::Collected>,
     pub(crate) command_routes: Option<[crate::command::CommandRoute; 2]>,
     pub(crate) stdout_stream: Option<crate::command::CommandOutput>,
     /// Enclosing loops in the current function (`break`/`continue`).
@@ -1026,6 +1029,15 @@ fn stdin_demand(name: &str, args: &[String]) -> StdinDemand {
         {
             StdinDemand::Line
         }
+        // A mounted tool in the body of `producer | while read` must not wait
+        // for the producer to end.
+        #[cfg(feature = "mcpfs")]
+        "mcpfs" => match args.last().map(String::as_str) {
+            Some("-" | "--stdin-or-empty") if !args.iter().any(|a| a == "--fields") => {
+                StdinDemand::All
+            }
+            _ => StdinDemand::Nothing,
+        },
         "head" => head_demand(args),
         "mapfile" | "readarray" => {
             builtins::mapfile_record_count(args).map_or(StdinDemand::All, StdinDemand::Lines)
@@ -2506,6 +2518,11 @@ pub struct Interpreter {
     /// Stdout pipe of this forked pipeline stage: command boundaries wait
     /// here for room and stop with 141 once the reader is gone.
     pipe_out: Option<Arc<pipe::Pipe>>,
+    /// `timeout` collects this shell's output: nothing it runs may write to
+    /// the caller's streams (see `timed.rs`).
+    collects_output: bool,
+    /// Where a command that `timeout` drops leaves the stderr it still held.
+    cut_stderr: Option<timed::Collected>,
     /// Address of the stage's own simple command when it is a streaming
     /// builtin (`yes`, `seq`): only that command writes straight into
     /// `pipe_out`, never a command run from its argument expansions.
@@ -3258,6 +3275,8 @@ impl Interpreter {
             job_stdin: Default::default(),
             stdin: Default::default(),
             pipe_out: None,
+            collects_output: false,
+            cut_stderr: None,
             stream_stdout_command: None,
             nofork: Arc::default(),
             nofork_now: false,
@@ -3497,6 +3516,8 @@ impl Interpreter {
             stdin: Default::default(),
             job_stdin: self.job_stdin,
             pipe_out: None,
+            collects_output: false,
+            cut_stderr: None,
             stream_stdout_command: None,
             // A job runs no command in place until told so (`spawn_in_background`).
             nofork: Arc::new(NoforkScope {
@@ -3963,6 +3984,8 @@ impl Interpreter {
     fn clear_pipeline_streams(&mut self) {
         self.stdin = Default::default();
         self.pipe_out = None;
+        self.collects_output = false;
+        self.cut_stderr = None;
         self.builtin_stdin_pipe = None;
         self.builtin_stdin_consumed = None;
         self.builtin_stdout_pipe = None;
@@ -4704,6 +4727,9 @@ impl Interpreter {
             if let Some(ref mut cb) = self.output_callback {
                 if self.pipe_out.is_none() {
                     cb(&stdout_chunk, &stderr_chunk);
+                } else {
+                    // The pipe has the stdout.
+                    cb(&crate::StreamData::new(), &stderr_chunk);
                 }
                 self.output_emit_count += 1;
                 self.output_stream_stdout_bytes += stdout_chunk.len();
@@ -8347,7 +8373,10 @@ impl Interpreter {
             _ => return false,
         };
         !self.is_streaming_host_command(name)
-            && !matches!(name, "eval" | "source" | "." | "bash" | "sh")
+            && !matches!(name, "bash" | "sh")
+            // `env`, `timeout`, `eval`, a script by path or on `$PATH`.
+            // `find` lists its files at once; `-exec` output waits with it.
+            && (name == "find" || !self.runs_other_commands(self.command_of_path(name), &[]))
             && !self.scoped.functions.contains_key(name)
             && !self.scoped.aliases.contains_key(name)
             && !Self::streams_stdout(simple)
@@ -8361,7 +8390,7 @@ impl Interpreter {
         matches!(
             simple.name.parts.as_slice(),
             [WordPart::Literal(name)]
-                if matches!(name.as_str(), "yes" | "seq" | "cat" | "grep" | "tr")
+                if matches!(name.as_str(), "yes" | "seq" | "cat" | "grep" | "tr" | "jq")
         )
     }
 
@@ -8369,9 +8398,10 @@ impl Interpreter {
     /// (`Context::stdin_stream`), so `loop | grep y | head -1` stops early.
     /// They consume incrementally; options such as `tr -s` explicitly collect
     /// budget-owned whole input. Grep summaries can delay output, while -q
-    /// still exits after its first matching record.
+    /// still exits after its first matching record. `jq` answers per value
+    /// unless the filter or an option needs more of them.
     fn streams_stdin(name: &str) -> bool {
-        matches!(name, "cat" | "grep" | "tr")
+        matches!(name, "cat" | "grep" | "tr" | "jq")
     }
 
     fn execution_output(&self) -> Option<Arc<crate::execution::ExecutionOutput>> {
@@ -8460,6 +8490,11 @@ impl Interpreter {
                 sink.write(out.as_bytes());
             }));
             child.pipe_out = Some(Arc::clone(&pipe));
+            // Its stderr is this shell's: live only if this shell is.
+            child.collects_output = self.collects_output || self.output_callback.is_none();
+            if self.output_callback.is_some() {
+                child.cut_stderr = self.cut_stderr.clone();
+            }
             child.begin_capture();
             child.forget_condition(command);
             // The pipeline as a whole fires ERR, not its stages.
@@ -10588,6 +10623,7 @@ impl Interpreter {
                     stdin_pipe: None,
                     stdin_consumed: None,
                     stderr_pipe: None,
+                    cut_stderr: None,
                     command_routes: None,
                     stdout_stream: None,
                     loop_depth: self.loop_depth,
@@ -10666,7 +10702,7 @@ impl Interpreter {
             };
             let streaming_command = builtin.streams_io();
             let streaming_utility = bundled
-                && matches!(name, "yes" | "seq" | "cat" | "grep" | "tr")
+                && matches!(name, "yes" | "seq" | "cat" | "grep" | "tr" | "jq")
                 && self.builtin_stdout_pipe.is_some();
             let routed_output = streaming_command || streaming_utility;
             let command_routes = if routed_output {
@@ -10690,11 +10726,12 @@ impl Interpreter {
             } else {
                 None
             };
-            let stderr_pipe = if routed_output && self.output_callback.is_some() {
-                self.execution_output().map(|o| o.stderr.clone())
-            } else {
-                None
-            };
+            let stderr_pipe =
+                if routed_output && self.output_callback.is_some() && !self.collects_output {
+                    self.execution_output().map(|o| o.stderr.clone())
+                } else {
+                    None
+                };
             let shell_ref = ShellRef {
                 builtins: &self.builtins,
                 host_builtins: self.host_builtins.as_ref(),
@@ -10722,6 +10759,9 @@ impl Interpreter {
                 stdout_pipe: self.builtin_stdout_pipe.take(),
                 stdin_pipe: self.builtin_stdin_pipe.take(),
                 stdin_consumed: self.builtin_stdin_consumed.take(),
+                cut_stderr: (stderr_pipe.is_none() && self.output_callback.is_some())
+                    .then(|| self.cut_stderr.clone())
+                    .flatten(),
                 stderr_pipe,
                 command_routes,
                 stdout_stream: None,
@@ -12944,41 +12984,17 @@ impl Interpreter {
                 preserve_status,
                 command,
             } => {
-                // Build inner command with optional stdin via here-string.
                 let inner_cmd = subcommand_to_command(&command);
-
-                {
-                    let baseline_call_stack_len = self.call_stack.len();
-                    let baseline_bash_source_len = self.bash_source_stack.len();
-                    let baseline_function_depth = self.counters.function_depth;
-                    // The command may be cancelled inside scopes of its own.
-                    let outer_stdin = self.stdin.clone();
-                    let stdin_scope = self.enter_stdin(command.stdin.clone());
-                    let timer = self.timer.clone();
-                    let exec_future = self.execute_command(&inner_cmd);
-                    let outcome = timer.timeout(duration, exec_future).await;
-                    self.leave_stdin(stdin_scope);
-                    self.stdin = outer_stdin.clone();
-                    match outcome {
-                        Ok(Ok(result)) => result,
-                        Ok(Err(e)) => return Err(e),
-                        Err(_) => {
-                            self.reconcile_cancelled_execution_state(
-                                baseline_call_stack_len,
-                                baseline_bash_source_len,
-                                baseline_function_depth,
-                                outer_stdin,
-                            );
-                            // Timeout expired.
-                            // --preserve-status: in real bash, returns the signal+128 status
-                            // of the killed child.  We can't capture that from tokio::timeout,
-                            // so we always use 124 (the standard timeout exit code).
-                            // TODO: propagate child exit status when preserve_status is true
-                            let exit_code = if preserve_status { 137 } else { 124 };
-                            ExecResult::err(String::new(), exit_code)
-                        }
-                    }
+                let (mut result, timed_out) =
+                    Box::pin(self.run_with_timeout(duration, &inner_cmd, command.stdin)).await?;
+                if timed_out {
+                    // --preserve-status: in real bash, returns the signal+128
+                    // status of the killed child, which a dropped future does
+                    // not have.
+                    // TODO: propagate child exit status when preserve_status is true
+                    result.exit_code = if preserve_status { 137 } else { 124 };
                 }
+                result
             }
             builtins::ExecutionPlan::Env {
                 command,

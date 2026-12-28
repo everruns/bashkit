@@ -816,6 +816,10 @@ untrusted; see the [mcpfs guide](./mcpfs.md).
 | Egress bypass (TM-MCP-008) | Mount pointing at an internal URL | Requests go through the instance `HttpClient` allowlist | MITIGATED |
 | Writes into the mount (TM-MCP-009) | `echo x > /mcp/tools/t` | Read-only filesystem | MITIGATED |
 | `mcpfs invoke` on arbitrary paths (TM-MCP-010) | `mcpfs invoke /etc/passwd '{}'` | Only tool nodes of this instance's mounts | MITIGATED |
+| Subscription passes the host gate (TM-MCP-011) | `events/mail.received/subscribe` where tool calls need approval | `before_mcp_call` sees it as `events/<type>` | MITIGATED |
+| Forged control lines (TM-MCP-012) | Event with `"type":"terminated"` or line breaks | One JSON line per event, `type` reserved | MITIGATED |
+| Endless event stream (TM-MCP-013) | Server sends without pause, or one event without end | Backpressure, size and interval bounds, execution budget, `exec` deadline | MITIGATED |
+| Header injection (TM-MCP-014) | `--region $'a\r\nX: 1'` for an argument sent as a header | Token-only names, Base64 values | MITIGATED |
 
 ### SQLite Security (TM-SQL-*)
 

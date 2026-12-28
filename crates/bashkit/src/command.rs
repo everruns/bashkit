@@ -221,6 +221,44 @@ impl CommandOutput {
     }
 }
 
+/// For a command that waits between writes (`mcpfs subscribe`).
+#[cfg(feature = "mcpfs")]
+impl CommandOutput {
+    /// Wait until nobody reads this output any more, as when `head` has its
+    /// lines. Never ends for output that is not a pipe. Not while a write is
+    /// pending: both wait in the same place.
+    pub(crate) async fn closed(&self) {
+        match &self.destination {
+            Destination::Pipe(pipe) => pipe.read_closed().await,
+            _ => std::future::pending().await,
+        }
+    }
+
+    /// Wait until the reader took everything written so far; `false` when it
+    /// left without. Output that is not a pipe is taken at once.
+    pub(crate) async fn taken(&self) -> bool {
+        match &self.destination {
+            Destination::Pipe(pipe) => pipe.taken().await,
+            _ => true,
+        }
+    }
+
+    /// Whether the output reaches its file or reader only when the command
+    /// ends, and is lost if the command is stopped before that.
+    pub(crate) fn held(&self) -> bool {
+        matches!(
+            self.destination,
+            Destination::Capture(_) | Destination::Scope(..)
+        )
+    }
+
+    /// Charge one step of a loop that may write nothing.
+    pub(crate) fn count_work(&self) -> Result<()> {
+        self.budget.check()?;
+        Ok(self.budget.consume_work(1)?)
+    }
+}
+
 // Failure to report an ordinary I/O error through a closed stderr must not
 // abort the shell. Request-budget failures remain fatal during diagnostics.
 async fn write_diagnostic(output: &CommandOutput, bytes: &[u8]) -> Result<()> {
@@ -241,6 +279,7 @@ pub(crate) struct CommandIo {
     pub stderr: CommandOutput,
     out_capture: Arc<Mutex<Capture>>,
     err_capture: Arc<Mutex<Capture>>,
+    cut_stderr: Option<crate::interpreter::timed::Collected>,
 }
 
 impl CommandIo {
@@ -300,6 +339,7 @@ impl CommandIo {
             },
             out_capture,
             err_capture,
+            cut_stderr: ctx.shell.as_ref().and_then(|s| s.cut_stderr.clone()),
         })
     }
 
@@ -350,6 +390,27 @@ impl CommandIo {
             }
         }
         self.collect(result)
+    }
+}
+
+/// `timeout 5 cmd` drops `cmd` before it returns what it wrote to stderr. The
+/// process it stands for would have written it already.
+impl Drop for CommandIo {
+    fn drop(&mut self) {
+        let Some(cut) = &self.cut_stderr else {
+            return;
+        };
+        // Empty after `collect`.
+        let err = self.err_capture.lock().unwrap_or_else(|e| e.into_inner());
+        if !err.bytes.is_empty() {
+            let mut cut = cut.lock().unwrap_or_else(|e| e.into_inner());
+            // Over the memory limit the text is lost; the timeout is reported.
+            let _ = cut.stderr.try_append(
+                &StreamData::from(&err.bytes[..]),
+                usize::MAX,
+                &self.stderr.budget,
+            );
+        }
     }
 }
 

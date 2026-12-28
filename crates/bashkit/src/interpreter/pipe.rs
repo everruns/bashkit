@@ -31,6 +31,8 @@ struct State {
     pos: usize,
     write_closed: bool,
     read_closed: bool,
+    /// The read end closed with bytes still in the buffer.
+    unread: bool,
     /// A write found the read end closed.
     broken: bool,
     read_waker: Option<Waker>,
@@ -174,10 +176,51 @@ impl Pipe {
 
     pub(crate) fn close_read(&self) {
         let mut s = self.lock();
+        s.unread |= s.available() > 0;
         s.read_closed = true;
         s.buf.clear();
         s.pos = 0;
         s.wake_writer();
+    }
+
+    /// What is buffered now, without waiting.
+    pub(crate) fn take_all(&self) -> Vec<u8> {
+        self.lock().take(usize::MAX)
+    }
+
+    /// Wait until nobody reads any more. For the writing side: it shares the
+    /// writer's waker slot, so do not wait here and in a write at once.
+    #[cfg(feature = "mcpfs")]
+    pub(crate) async fn read_closed(&self) {
+        poll_fn(|cx: &mut Context<'_>| {
+            let mut s = self.lock();
+            if s.read_closed {
+                Poll::Ready(())
+            } else {
+                s.write_waker = Some(cx.waker().clone());
+                Poll::Pending
+            }
+        })
+        .await
+    }
+
+    /// Wait until the reader took all that was written; `false` when it
+    /// closed the pipe with some of it unread. For the writing side, as
+    /// [`read_closed`](Self::read_closed).
+    #[cfg(feature = "mcpfs")]
+    pub(crate) async fn taken(&self) -> bool {
+        poll_fn(|cx: &mut Context<'_>| {
+            let mut s = self.lock();
+            if s.unread {
+                Poll::Ready(false)
+            } else if s.available() == 0 {
+                Poll::Ready(true)
+            } else {
+                s.write_waker = Some(cx.waker().clone());
+                Poll::Pending
+            }
+        })
+        .await
     }
 
     /// Wait for data or end of input; returns the available bytes, empty at
@@ -300,6 +343,27 @@ mod tests {
         assert!(p.is_broken());
         // An empty write is not a write.
         assert!(p.write(b""));
+    }
+
+    #[cfg(feature = "mcpfs")]
+    #[tokio::test]
+    async fn the_writer_learns_whether_its_output_was_read() {
+        let waker = futures_util::task::noop_waker();
+        let mut cx = Context::from_waker(&waker);
+        let p = Pipe::new();
+        p.write(b"a\nb\n");
+        let mut taken = Box::pin(p.taken());
+        assert!(taken.as_mut().poll(&mut cx).is_pending());
+        p.read_line_chunk().await;
+        assert!(taken.as_mut().poll(&mut cx).is_pending());
+        p.read_line_chunk().await;
+        assert!(taken.await);
+        let mut closed = Box::pin(p.read_closed());
+        assert!(closed.as_mut().poll(&mut cx).is_pending());
+        p.write(b"c\n");
+        drop(ReadEnd(Arc::clone(&p)));
+        assert!(closed.as_mut().poll(&mut cx).is_ready());
+        assert!(!p.taken().await);
     }
 
     #[tokio::test]

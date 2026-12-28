@@ -209,10 +209,13 @@ before growing. A very long line can therefore fail the memory budget even
 when pipe queues remain within 4 KiB; disabling capture does not disable these
 resource limits.
 
-Plain `cat`, line-printing `grep`, and nonsqueezing `tr` preserve live delivery
+Plain `cat`, line-printing `grep`, nonsqueezing `tr`, and `jq` (value by value,
+unless a filter or option such as `-s` needs more) preserve live delivery
 through descriptor duplication and file redirection, including `2>&1`.
 Redirected files are opened once before execution. Options that collect or
 summarize output can still delay delivery until their result is available.
+A script, `timeout`, `env` or `eval` in a pipeline passes on output as its
+commands write it, and a command that `timeout` stops keeps what it wrote.
 Other utilities, including `sed`, `awk`, and `tee`, retain their buffered
 execution paths.
 

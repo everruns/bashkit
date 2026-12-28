@@ -8,6 +8,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::mcpfs::catalog_budget::CatalogBudget;
+use crate::mcpfs::events::EventType;
 
 pub(crate) const ROOT: u64 = 1;
 pub(crate) const MIME: &str = "user.mcp.mime_type";
@@ -15,7 +16,8 @@ pub(crate) const URI: &str = "user.mcp.uri";
 pub(crate) const NAME: &str = "user.mcp.name";
 pub(crate) const DESCRIPTION: &str = "user.mcp.description";
 pub(crate) const FRONTMATTER: &str = "user.mcp.frontmatter";
-pub(crate) const NAMESPACES: [&str; 3] = ["tools", "resources", "skills"];
+// `events` is Bashkit's addition: mcpfs has no events.
+pub(crate) const NAMESPACES: [&str; 4] = ["tools", "resources", "skills", "events"];
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct Resource {
@@ -38,6 +40,9 @@ pub(crate) enum Kind {
     Resource(Resource),
     Tool(Tool),
     Search(Arc<[u8]>),
+    /// Generated text beside an event type's `subscribe` script.
+    Text(Arc<[u8]>),
+    Subscribe(Arc<EventType>),
 }
 
 #[derive(Clone, Debug, Default)]
@@ -84,7 +89,8 @@ impl Entry {
                 resource.uri.capacity() + resource.digest.as_ref().map_or(0, String::capacity)
             }
             Kind::Tool(tool) => tool.name.capacity() + tool.script.len(),
-            Kind::Search(bytes) => bytes.len(),
+            Kind::Search(bytes) | Kind::Text(bytes) => bytes.len(),
+            Kind::Subscribe(event) => event.name.capacity() + event.script.len(),
         };
         identity
             + self
@@ -518,6 +524,7 @@ impl Tree {
                             !node.is_directory()
                                 || node.entry.attrs.contains_key(URI)
                                 || (namespace == "skills" && node.child("SKILL.md").is_some())
+                                || (namespace == "events" && node.child("subscribe").is_some())
                         });
                     if conflict {
                         for ino in origins {

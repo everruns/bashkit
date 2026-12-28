@@ -470,6 +470,10 @@ required-features = ["mcpfs"]
 name = "mcpfs_multi"
 required-features = ["mcpfs"]
 
+[[example]]
+name = "mcpfs_events"
+required-features = ["mcpfs", "jq"]
+
 # Bundled CA roots, used only when the system has none. macOS, Windows and
 # Android verify through the OS, so they do not carry the data.
 [target.'cfg(all(unix, not(target_family = "wasm"), not(target_vendor = "apple"), not(target_os = "android")))'.dependencies]
