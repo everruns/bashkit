@@ -327,6 +327,12 @@ impl JobTable {
     /// Run a process substitution beside the shell. Its status ends up in
     /// `ended`.
     pub(crate) fn spawn_substitution(&mut self, pid: u32, fut: JobFuture) {
+        self.spawn_beside(pid, fut);
+        self.last = pid as usize;
+    }
+
+    /// As [`Self::spawn_substitution`], without a claim on `$!`.
+    pub(crate) fn spawn_beside(&mut self, pid: u32, fut: JobFuture) {
         let id = pid as usize;
         let (handle, reg) = AbortHandle::new_pair();
         let owner = self.owner();
@@ -338,7 +344,6 @@ impl JobTable {
                 owner,
             },
         );
-        self.last = id;
         let fut = Abortable::new(fut, reg);
         self.running
             .push(Box::pin(async move { (id, fut.await.ok()) }));

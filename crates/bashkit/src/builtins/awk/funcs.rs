@@ -277,6 +277,10 @@ impl Interp {
             }
             Bi::Close => {
                 let name = self.arg_str(args, 0).await?;
+                // As gawk, unlike at exit: before the command's last output.
+                if self.is_command(&name) {
+                    self.flush_stdout().await?;
+                }
                 let r = self.close_stream(&name).await?;
                 num(r)
             }

@@ -322,7 +322,8 @@ impl Interp {
         if !self.fatal {
             self.fatal = true;
             let loc = self.location();
-            self.err_line(&format!("awk: {loc}fatal: {}", truncate(msg, 1000)));
+            let at = self.input_location();
+            self.err_line(&format!("awk: {loc}{at}fatal: {}", truncate(msg, 1000)));
         }
         Unwind::Fatal
     }
@@ -354,6 +355,23 @@ impl Interp {
             Some((name, line)) => format!("{name}:{line}: "),
             None => String::new(),
         }
+    }
+
+    /// Which record was read last, as gawk says it.
+    fn input_location(&self) -> String {
+        if self.fnr <= 0.0 {
+            return String::new();
+        }
+        let name = match &self.globals[special::FILENAME as usize] {
+            Cell::Val(v) => self.to_str(v),
+            _ => String::new(),
+        };
+        let name = if name.is_empty() {
+            "-"
+        } else {
+            truncate(&name, 200)
+        };
+        format!("(FILENAME={name} FNR={}) ", self.fnr)
     }
 
     pub(super) fn err_line(&mut self, s: &str) {
@@ -1410,7 +1428,7 @@ impl Interp {
                     }
                 }
                 line.push_str(&self.ors);
-                Box::pin(self.write_out(dest.as_ref(), line)).await?;
+                Box::pin(self.write_out("print", dest.as_ref(), line)).await?;
                 Ok(Flow::Normal)
             }),
             StmtKind::Printf(args, dest) => Box::pin(async move {
@@ -1425,7 +1443,7 @@ impl Interp {
                     Err(e) => return Err(self.fatal(&e.msg)),
                 };
                 self.string_fits(out.len())?;
-                Box::pin(self.write_out(dest.as_ref(), out)).await?;
+                Box::pin(self.write_out("printf", dest.as_ref(), out)).await?;
                 Ok(Flow::Normal)
             }),
             StmtKind::If(c, a, b) => Box::pin(async move {
@@ -1684,7 +1702,7 @@ impl Interp {
                     self.rebuild_record()?;
                     let mut line = self.record.clone();
                     line.push_str(&self.ors);
-                    self.write_out(None, line).await?;
+                    self.write_out("print", None, line).await?;
                 }
                 Some(b) => {
                     self.exec_block(b).await?;

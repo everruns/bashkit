@@ -30,7 +30,7 @@ use std::sync::Arc;
 use super::{Builtin, Context, Date, ExecutionDeadline, read_text_file, resolve_path};
 use crate::error::Result;
 use crate::interpreter::ExecResult;
-use crate::limits::ExecutionLimits;
+use crate::limits::{ExecutionBudget, ExecutionLimits};
 
 mod altpat;
 mod args;
@@ -65,6 +65,8 @@ mod owned;
     missing_docs
 )]
 mod jaq_json;
+#[cfg(not(target_family = "wasm"))]
+mod live;
 mod regex_compat;
 mod stream;
 mod tail_calls;
@@ -189,6 +191,68 @@ impl Builtin for Jq {
     }
 }
 
+/// What evaluation needs from the shell. Owned, so that it can go to the thread
+/// of a [`live`] run; the handles end with the execution they came from.
+struct Host {
+    budget: Option<crate::ExecutionCapability<ExecutionBudget>>,
+    deadline: Option<crate::ExecutionCapability<ExecutionDeadline>>,
+    max_live_bytes: u64,
+    render_limit: usize,
+    tz: Option<String>,
+}
+
+impl Host {
+    fn of(ctx: &Context<'_>) -> Self {
+        let max_live_bytes = ctx
+            .execution_extension::<ExecutionLimits>()
+            .and_then(|limits| {
+                limits
+                    .try_with(|limits| limits.max_live_intermediate_bytes)
+                    .ok()
+            })
+            .unwrap_or_else(|| ExecutionLimits::default().max_live_intermediate_bytes);
+        Self {
+            budget: ctx.execution_budget(),
+            deadline: ctx.execution_extension::<ExecutionDeadline>(),
+            max_live_bytes,
+            render_limit: ctx.render_limit(),
+            tz: ctx.env.get("TZ").cloned(),
+        }
+    }
+
+    fn consume_budget_work(&self, units: u64) -> Result<()> {
+        if let Some(budget) = &self.budget {
+            budget
+                .try_with(|budget| budget.consume_work(units))
+                .map_err(|_| crate::Error::Cancelled)??;
+        }
+        Ok(())
+    }
+
+    fn execution_budget(&self) -> Result<Option<ExecutionBudget>> {
+        self.budget
+            .as_ref()
+            .map(|budget| {
+                budget
+                    .try_with(Clone::clone)
+                    .map_err(|_| crate::Error::Cancelled)
+            })
+            .transpose()
+    }
+}
+
+/// Where the values come from.
+enum Sources<'a> {
+    /// The name of each input and its text.
+    Whole(Vec<(Option<&'a str>, std::borrow::Cow<'a, str>)>),
+    /// On a thread. No texts: the stdin pipe, while it fills.
+    #[cfg(not(target_family = "wasm"))]
+    Linked(
+        &'a live::Link,
+        Option<Vec<(Option<&'a str>, std::borrow::Cow<'a, str>)>>,
+    ),
+}
+
 /// What a run needs besides its input.
 struct Setup {
     bindings: Vec<(String, JqJson)>,
@@ -225,6 +289,56 @@ fn answers_per_value(ctx: &Context<'_>, parsed: &JqArgs<'_>) -> bool {
         && !parsed.filter.contains("input")
         && ctx.stdin_stream().is_some()
         && ctx.stdout_stream().is_some()
+}
+
+/// The values of the stdin pipe, cut off where one ends.
+struct Pieces {
+    buffered: crate::limits::BudgetedBytes,
+    ends: ValueEnds,
+    raw: bool,
+    eof: bool,
+}
+
+impl Pieces {
+    fn new(ctx: &Context<'_>, raw: bool) -> Result<Self> {
+        let budget = ctx.shell.as_ref().map(|s| s.execution_budget.clone());
+        let mut buffered = crate::limits::BudgetedBytes::new(budget.as_ref())?;
+        if let Some(stdin) = ctx.stdin {
+            buffered.try_extend_from_slice(stdin.as_bytes())?;
+        }
+        Ok(Self {
+            buffered,
+            ends: ValueEnds::default(),
+            raw,
+            eof: false,
+        })
+    }
+
+    /// The next values and their number of lines; `None` when it is over.
+    async fn next(
+        &mut self,
+        input: &crate::builtins::StdinStream,
+    ) -> Result<Option<(String, usize)>> {
+        while !self.eof {
+            self.ends.scan(&self.buffered, self.raw);
+            if self.ends.end == 0 {
+                let chunk = input.read().await?;
+                self.eof = chunk.is_empty();
+                self.buffered.try_extend_from_slice(&chunk)?;
+                if !self.eof {
+                    continue;
+                }
+                self.ends.end = self.buffered.len();
+            }
+            let ends = std::mem::take(&mut self.ends);
+            let piece = String::from_utf8_lossy(&self.buffered[..ends.end]).into_owned();
+            let rest = self.buffered.len() - ends.end;
+            self.buffered.copy_within(ends.end.., 0);
+            self.buffered.truncate(rest);
+            return Ok(Some((piece, ends.lines_at_end)));
+        }
+        Ok(None)
+    }
 }
 
 /// Finds where the values received so far end: after the last newline outside
@@ -276,6 +390,45 @@ impl ValueEnds {
     }
 }
 
+/// Messages of a run that prints as it goes: jq does not hold them back.
+struct Errors {
+    stream: Option<crate::builtins::StdoutStream>,
+    /// For the result, where there is no stream.
+    held: String,
+    total: usize,
+    limit: usize,
+}
+
+impl Errors {
+    fn new(ctx: &Context<'_>) -> Self {
+        Self {
+            stream: ctx.stderr_stream(),
+            held: String::new(),
+            total: 0,
+            limit: ctx.render_limit(),
+        }
+    }
+
+    /// `false` past the output limit.
+    async fn pass_on(&mut self, text: &str) -> Result<bool> {
+        self.total += text.len();
+        if self.total > self.limit {
+            return Ok(false);
+        }
+        match &self.stream {
+            Some(stream) if !text.is_empty() => {
+                stream.write(text.as_bytes()).await?;
+            }
+            _ => self.held.push_str(text),
+        }
+        Ok(true)
+    }
+
+    fn exceeded() -> ExecResult {
+        ExecResult::err("jq: output limit exceeded\n".to_string(), 5)
+    }
+}
+
 /// `producer | jq FILTER`: print the results of each value as it arrives, so
 /// that `./subscribe | jq .data` shows an event when it happens.
 async fn run_streaming(
@@ -287,47 +440,26 @@ async fn run_streaming(
         return Err(crate::Error::Internal("jq: no live streams".into()));
     };
     let output = output.unbuffered(parsed.unbuffered);
-    let budget = ctx.shell.as_ref().map(|s| s.execution_budget.clone());
-    let mut buffered = crate::limits::BudgetedBytes::new(budget.as_ref())?;
-    if let Some(stdin) = ctx.stdin {
-        buffered.try_extend_from_slice(stdin.as_bytes())?;
-    }
-    let mut ends = ValueEnds::default();
+    let mut pieces = Pieces::new(ctx, parsed.raw_input)?;
+    let host = Host::of(ctx);
     let mut carry = Carry::default();
     let mut last = ExecResult::default();
-    let mut stderr = String::new();
-    let mut eof = false;
-    while !eof && !carry.ended {
-        ends.scan(&buffered, parsed.raw_input);
-        if ends.end == 0 {
-            let chunk = input.read().await?;
-            eof = chunk.is_empty();
-            buffered.try_extend_from_slice(&chunk)?;
-            if !eof {
-                continue;
-            }
-            ends.end = buffered.len();
-        }
-        let piece = String::from_utf8_lossy(&buffered[..ends.end]);
+    let mut errors = Errors::new(ctx);
+    while !carry.ended {
+        let Some((piece, lines)) = pieces.next(&input).await? else {
+            break;
+        };
         last = evaluate(
-            ctx,
+            &host,
             parsed,
             setup,
-            vec![(None, piece)],
+            Sources::Whole(vec![(None, piece.into())]),
             String::new(),
             &mut carry,
         )?;
-        carry.lines += ends.lines_at_end;
-        let rest = buffered.len() - ends.end;
-        buffered.copy_within(ends.end.., 0);
-        buffered.truncate(rest);
-        ends = ValueEnds::default();
-        stderr.push_str(&last.stderr.text_lossy());
-        if stderr.len() > ctx.render_limit() {
-            return Ok(ExecResult::err(
-                "jq: output limit exceeded\n".to_string(),
-                5,
-            ));
+        carry.lines += lines;
+        if !errors.pass_on(&last.stderr.text_lossy()).await? {
+            return Ok(Errors::exceeded());
         }
         let out = std::mem::take(&mut last.stdout);
         if !out.is_empty() && !output.write(out.as_bytes()).await? {
@@ -335,7 +467,7 @@ async fn run_streaming(
             break;
         }
     }
-    last.stderr = stderr.into();
+    last.stderr = errors.held.into();
     Ok(last)
 }
 
@@ -383,7 +515,7 @@ async fn run_jq(ctx: Context<'_>, parsed: JqArgs<'_>, clock: Date) -> Result<Exe
         }
         let value = match req.kind {
             FileVarKind::Raw => JqJson::String(text),
-            FileVarKind::Slurp => match parse_jq_json_stream(&ctx, &text)? {
+            FileVarKind::Slurp => match parse_jq_json_stream(&Host::of(&ctx), &text)? {
                 // Inner values are already depth-checked by parse_json_stream;
                 // the wrapping array adds one level which the recursive
                 // limit already accommodates.
@@ -471,6 +603,15 @@ async fn run_jq(ctx: Context<'_>, parsed: JqArgs<'_>, clock: Date) -> Result<Exe
         filter,
         clock,
     };
+    #[cfg(not(target_family = "wasm"))]
+    let setup = if live::reads_pipe(&ctx, &parsed, &filter_text) {
+        match live::run(&ctx, &parsed, live::Job::on_pipe(setup)).await? {
+            live::Outcome::Ran(result) => return Ok(result),
+            live::Outcome::NoThread(job) => job.setup,
+        }
+    } else {
+        setup
+    };
     if answers_per_value(&ctx, &parsed) {
         return run_streaming(&ctx, &parsed, &setup).await;
     }
@@ -509,20 +650,38 @@ async fn run_jq(ctx: Context<'_>, parsed: JqArgs<'_>, clock: Date) -> Result<Exe
         }
     }
 
+    #[cfg(not(target_family = "wasm"))]
+    let setup = if live::prints_early(&ctx, &filter_text, &sources) {
+        let job = live::Job::on_texts(setup, &sources, &stderr_out, input_failed);
+        match live::run(&ctx, &parsed, job).await? {
+            live::Outcome::Ran(result) => return Ok(result),
+            live::Outcome::NoThread(job) => job.setup,
+        }
+    } else {
+        setup
+    };
+
     let mut carry = Carry {
         input_failed,
         ..Carry::default()
     };
-    evaluate(&ctx, &parsed, &setup, sources, stderr_out, &mut carry)
+    evaluate(
+        &Host::of(&ctx),
+        &parsed,
+        &setup,
+        Sources::Whole(sources),
+        stderr_out,
+        &mut carry,
+    )
 }
 
 /// Run the filter over `sources`.
 fn evaluate(
-    ctx: &Context<'_>,
+    ctx: &Host,
     parsed: &JqArgs<'_>,
     setup: &Setup,
-    mut sources: Vec<(Option<&str>, std::borrow::Cow<'_, str>)>,
-    mut stderr_out: String,
+    sources: Sources<'_>,
+    stderr_out: String,
     carry: &mut Carry,
 ) -> Result<ExecResult> {
     let Setup {
@@ -535,6 +694,21 @@ fn evaluate(
     // Until the normal end below.
     carry.ended = true;
     let lines_before = carry.lines;
+    #[cfg(not(target_family = "wasm"))]
+    let link = match &sources {
+        Sources::Linked(link, _) => Some(*link),
+        Sources::Whole(_) => None,
+    };
+    #[cfg(not(target_family = "wasm"))]
+    let pipe = match &sources {
+        Sources::Linked(link, None) => Some(*link),
+        _ => None,
+    };
+    let mut sources = match sources {
+        Sources::Whole(sources) => sources,
+        #[cfg(not(target_family = "wasm"))]
+        Sources::Linked(_, texts) => texts.unwrap_or_default(),
+    };
     // Sources remain buffered by the builtin/VFS contract, but parsing and
     // conversion are driven by input demand, never collected up front.
     if parsed.seq && !parsed.raw_input {
@@ -552,7 +726,9 @@ fn evaluate(
 
     let indent = parsed.indent;
 
-    let mut output = String::new();
+    // Shared with a live input, which passes on what is there before it waits.
+    let output = std::cell::RefCell::new(String::new());
+    let stderr_out = std::cell::RefCell::new(stderr_out);
 
     // THREAT[TM-DOS-093]: jaq evaluation is a synchronous iterator that the
     // async execution timeout cannot preempt. Unbounded generators
@@ -564,8 +740,8 @@ fn evaluate(
     // THREAT[TM-DOS-110]: Non-emitting filters also poll through value
     // operations, and recursive defs poll through InputDataRef::clone. This
     // closes the gap where neither output nor values change (#2465).
-    let max_output_bytes = ctx.render_limit();
-    let deadline = ctx.execution_extension::<ExecutionDeadline>();
+    let max_output_bytes = ctx.render_limit;
+    let deadline = ctx.deadline.clone();
     let mut values_emitted: usize = 0;
 
     // THREAT[TM-DOS-110]: values that grow inside one evaluation
@@ -573,14 +749,7 @@ fn evaluate(
     // output checks above. The vendored jaq-json charges every string and
     // array/object body to this meter and fails growth past the host's
     // live-bytes limit before allocating (#2444).
-    let max_live_bytes = ctx
-        .execution_extension::<ExecutionLimits>()
-        .and_then(|limits| {
-            limits
-                .try_with(|limits| limits.max_live_intermediate_bytes)
-                .ok()
-        })
-        .unwrap_or_else(|| ExecutionLimits::default().max_live_intermediate_bytes);
+    let max_live_bytes = ctx.max_live_bytes;
     // The experimental safety boundary observes request cancellation even
     // during synchronous evaluation that never returns to the async executor.
     #[cfg(feature = "experimental_jq")]
@@ -590,7 +759,7 @@ fn evaluate(
     #[cfg(feature = "experimental_jq")]
     let stop = {
         let deadline = deadline.clone();
-        let budget = ctx.execution_budget();
+        let budget = ctx.budget.clone();
         let interruption = interruption.clone();
         let timed_out = timed_out.clone();
         Some(Box::new(move || {
@@ -623,6 +792,17 @@ fn evaluate(
                 .unwrap_or(true)
         }) as jaq_json::meter::StopCheck
     });
+    #[cfg(not(target_family = "wasm"))]
+    let stop = match link {
+        Some(link) => {
+            let given_up = link.given_up();
+            Some(Box::new(move || {
+                given_up.load(std::sync::atomic::Ordering::Relaxed)
+                    || stop.as_ref().is_some_and(|stop| stop())
+            }) as jaq_json::meter::StopCheck)
+        }
+        None => stop,
+    };
     let (_meter_guard, meter) =
         jaq_json::meter::install(usize::try_from(max_live_bytes).unwrap_or(usize::MAX), stop);
     let size_error = |meter: &jaq_json::meter::Meter| {
@@ -711,6 +891,21 @@ fn evaluate(
                     })
                 }))
             };
+        #[cfg(not(target_family = "wasm"))]
+        let values = match pipe {
+            Some(link) => {
+                let current = &current;
+                Box::new(
+                    live::Values::new(link, ctx, parsed, &output, &stderr_out).map(move |value| {
+                        value.map(|(value, line)| {
+                            current.borrow_mut().1 = line;
+                            value
+                        })
+                    }),
+                )
+            }
+            None => values,
+        };
         let mut value_iter: Box<dyn Iterator<Item = std::result::Result<Val, String>> + '_> =
             Box::new(
                 values
@@ -805,7 +1000,7 @@ fn evaluate(
                 live_contexts: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(1)),
                 time: time::SandboxTime {
                     clock: *clock,
-                    tz: ctx.env.get("TZ"),
+                    tz: ctx.tz.as_ref(),
                 },
             };
             let cv_ctx = Ctx::<InputData<Val>>::new(data, Vars::new(var_vals));
@@ -819,13 +1014,13 @@ fn evaluate(
                 }
                 let msg = messages::take();
                 if !msg.is_empty() {
-                    if stderr_out.len().saturating_add(msg.len()) > max_output_bytes {
+                    if stderr_out.borrow().len().saturating_add(msg.len()) > max_output_bytes {
                         return Ok(Some(ExecResult::err(
                             format!("jq: output limit exceeded ({max_output_bytes} bytes)\n"),
                             5,
                         )));
                     }
-                    stderr_out.push_str(&msg);
+                    stderr_out.borrow_mut().push_str(&msg);
                 }
                 // Never `jaq_core::unwrap_valr`: it exits the process on halt.
                 let result = match result {
@@ -861,7 +1056,7 @@ fn evaluate(
                             JqJson::String(s) if effective_raw => {
                                 if parsed.raw_output0 && s.contains('\0') {
                                     let loc = location(&current.borrow());
-                                    stderr_out.push_str(&format!(
+                                    stderr_out.borrow_mut().push_str(&format!(
                                         "jq: error (at {loc}): Cannot dump a string \
                                          containing NUL with --raw-output0 option\n"
                                     ));
@@ -879,16 +1074,20 @@ fn evaluate(
                         };
 
                         if parsed.seq {
-                            output.push('\x1e');
+                            output.borrow_mut().push('\x1e');
                         }
-                        output.push_str(&formatted);
+                        output.borrow_mut().push_str(&formatted);
                         if parsed.raw_output0 {
-                            output.push('\0');
+                            output.borrow_mut().push('\0');
                         } else if !parsed.join_output {
-                            output.push('\n');
+                            output.borrow_mut().push('\n');
                         }
 
-                        if output.len() > max_output_bytes {
+                        #[cfg(not(target_family = "wasm"))]
+                        if let Some(link) = link {
+                            link.print(&output, &stderr_out, live::PRINT_AT);
+                        }
+                        if output.borrow().len() > max_output_bytes {
                             return Ok(Some(ExecResult::err(
                                 format!("jq: output limit exceeded ({max_output_bytes} bytes)\n"),
                                 5,
@@ -911,7 +1110,9 @@ fn evaluate(
                     Err(e) => {
                         // jq reports the error and moves on to the next input.
                         let loc = location(&current.borrow());
-                        stderr_out.push_str(&format_runtime_error_at(&e, &loc));
+                        stderr_out
+                            .borrow_mut()
+                            .push_str(&format_runtime_error_at(&e, &loc));
                         input_status = Some(5);
                         break;
                     }
@@ -968,7 +1169,7 @@ fn evaluate(
         },
     }
 
-    stderr_out.push_str(&messages::take());
+    stderr_out.borrow_mut().push_str(&messages::take());
     let mut code = status.unwrap_or(if parsed.exit_status { 4 } else { 0 });
     carry.status = status;
     carry.ended = halted.is_some() || parse_error.borrow().is_some();
@@ -976,8 +1177,8 @@ fn evaluate(
         .into_inner()
         .filter(|_| halted.is_none() && (!null_input || stream_exhausted.get()))
     {
-        stderr_out.push_str(&e);
-        stderr_out.push('\n');
+        stderr_out.borrow_mut().push_str(&e);
+        stderr_out.borrow_mut().push('\n');
         code = 5;
     }
     if carry.input_failed {
@@ -987,26 +1188,16 @@ fn evaluate(
         code = h;
     }
     Ok(ExecResult {
-        stdout: output.into(),
-        stderr: stderr_out.into(),
+        stdout: output.into_inner().into(),
+        stderr: stderr_out.into_inner().into(),
         exit_code: code,
         ..Default::default()
     })
 }
 
 /// Normalize and parse just the value requested by the shared input cursor.
-fn parse_jq_json_value(
-    ctx: &Context<'_>,
-    input: &str,
-) -> Result<std::result::Result<JqJson, String>> {
-    let execution_budget = ctx
-        .execution_budget()
-        .map(|budget| {
-            budget
-                .try_with(Clone::clone)
-                .map_err(|_| crate::Error::Cancelled)
-        })
-        .transpose()?;
+fn parse_jq_json_value(ctx: &Host, input: &str) -> Result<std::result::Result<JqJson, String>> {
+    let execution_budget = ctx.execution_budget()?;
     let normalized = match input::normalize(execution_budget.as_ref(), input) {
         Ok(normalized) => normalized,
         Err(input::NormalizeError::InvalidJson(message)) => return Ok(Err(message)),
@@ -1021,17 +1212,10 @@ fn parse_jq_json_value(
 }
 
 fn parse_jq_json_stream(
-    ctx: &Context<'_>,
+    ctx: &Host,
     input: &str,
 ) -> Result<std::result::Result<Vec<JqJson>, String>> {
-    let execution_budget = ctx
-        .execution_budget()
-        .map(|budget| {
-            budget
-                .try_with(Clone::clone)
-                .map_err(|_| crate::Error::Cancelled)
-        })
-        .transpose()?;
+    let execution_budget = ctx.execution_budget()?;
     let normalized = match input::normalize(execution_budget.as_ref(), input) {
         Ok(normalized) => normalized,
         Err(input::NormalizeError::InvalidJson(message)) => return Ok(Err(message)),

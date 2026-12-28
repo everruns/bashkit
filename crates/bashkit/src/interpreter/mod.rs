@@ -13336,6 +13336,9 @@ impl Interpreter {
                             if let Some(killed) = self.wait_for_pipe_room().await {
                                 break Ok(killed);
                             }
+                            if let Some(command) = driver.take_spawn() {
+                                self.start_piped_command(command);
+                            }
                         }
                         builtins::PlanStep::Done(result) => break Ok(result),
                     }

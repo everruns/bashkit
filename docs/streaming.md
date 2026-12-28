@@ -241,9 +241,13 @@ that the output is one with `BashBuilder::tty(1, true)`; the CLI does when its
 own output is a terminal. When `timeout` stops one of these commands, what it
 still held is lost, as when a process is killed.
 
-Two cases still wait where the real tools print as they go: `jq -n` with `input`
-or `inputs` answers at the end of its input, and `awk` runs the command of
-`print | "cmd"` when that pipe is closed.
+`jq` also answers as it reads when the filter does the reading (`jq -n --unbuffered
+'inputs | .id'`), and `awk` runs the command of `print | "cmd"` or
+`"cmd" | getline` beside itself: the command gets each line when `awk` prints
+it, and what it prints appears at once. Two exceptions: in the browser, which
+has no threads for this, `jq -n` with `inputs` answers at the end of its input,
+and with `concurrent_jobs(false)` `awk` gives a command its input when the pipe
+is closed.
 
 What needs all input still waits for it: `sort`, `tail`, `wc`, an `END` block,
 `sed -n '$p'`. Redirected files are opened once before execution. Options that collect or

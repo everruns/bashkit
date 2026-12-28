@@ -44,6 +44,10 @@ async fn each_line_reaches_the_reader_when_it_is_printed() {
         "/tmp/tick | awk '{ print $1; system(\"\") }'",
         "/tmp/tick | awk '{ system(\"echo \" $1) }'",
         "/tmp/tick | awk 'BEGIN { while ((getline l < \"-\") > 0) { print l; fflush() } }'",
+        "/tmp/tick | awk '{ print | \"cat\" }'",
+        "/tmp/tick | awk '{ printf \"%s\\n\", $1 | \"while read l; do echo $l; done\" }'",
+        "/tmp/tick | awk '{ print | \"cat 1>&2\" }' 2>&1",
+        "awk 'BEGIN { while ((\"/tmp/tick\" | getline l) > 0) { print l; fflush() } }'",
         "/tmp/tick | stdbuf -oL cut -c 1",
         "/tmp/tick | tee /tmp/copy",
         "/tmp/tick | tee /dev/stderr 2>/dev/null",
@@ -101,6 +105,11 @@ const FIRST_LINE_AT_ONCE: &[(&str, bool)] = &[
         true,
     ),
     ("awk '{ print } END { system(\"\") }'", false),
+    ("awk '{ print | \"cat\" }'", true),
+    ("awk '{ print | \"sed p\" }'", false),
+    ("awk '{ print | \"sed -u p\" }'", true),
+    ("awk '{ print | \"sort\" }'", false),
+    ("awk '{ print; print | \"cat >/dev/null\" }'", true),
     ("stdbuf -oL cut -c 1", true),
     ("stdbuf -o0 cut -c 1", true),
     ("stdbuf --output=L sed p", true),
@@ -208,6 +217,7 @@ async fn a_terminal_shows_each_line_at_once() {
         "factor",
         "awk '{ print } END { system(\"\") }'",
         "awk 1 2>/dev/null",
+        "awk '{ print | \"sed p\" }'",
         "bash -c 'sed p'",
         #[cfg(feature = "jq")]
         "jq .",
@@ -1177,4 +1187,238 @@ async fn a_running_bc_answers_line_by_line() {
         let out = run(&format!("{TICKER}{script}")).await;
         assert_eq!(&*out.stdout, stdout, "{script} {}", out.stderr);
     }
+}
+
+/// awk and its commands write to one place. The order is that of gawk 5.2,
+/// where its own scheduling does not decide.
+#[tokio::test(start_paused = true)]
+async fn awk_runs_its_commands_beside_itself() {
+    for (script, stdout) in [
+        // What awk holds back comes after what its commands print.
+        (
+            "/tmp/tick | awk 'NR > 3 { exit } { print \"o\" $0; print | \"cat\" }'",
+            "o1\n1\n2\n3\no2\no3\n",
+        ),
+        (
+            "awk 'BEGIN { print \"b\\na\" | \"sort\"; print \"x\" }'",
+            "a\nb\nx\n",
+        ),
+        (
+            "awk 'BEGIN { print \"b\\na\" | \"sort\"; print \"x\"; close(\"sort\"); print \"y\" }'",
+            "x\na\nb\ny\n",
+        ),
+        (
+            "awk 'BEGIN { print \"k\" | \"cat\"; system(\"sleep 1; echo s\"); print \"e\" }'",
+            "k\ns\ne\n",
+        ),
+        (
+            "x=$(awk 'BEGIN { print \"a\"; print \"b\" | \"cat\"; close(\"cat\"); print \"c\" }'); echo $x",
+            "a b c\n",
+        ),
+        // Status and bytes.
+        (
+            "awk 'BEGIN { print 1 | \"exit 3\"; print close(\"exit 3\") }'",
+            "3\n",
+        ),
+        (
+            "awk 'BEGIN { while (\"exit 3\" | getline); print close(\"exit 3\") }'",
+            "3\n",
+        ),
+        (
+            "awk 'BEGIN { \"yes\" | getline l; print l, close(\"yes\") }'",
+            "y 141\n",
+        ),
+        (
+            "awk 'BEGIN { print 1 | \"cat\"; exit 4 }'; echo $?",
+            "1\n4\n",
+        ),
+        (
+            "awk 'BEGIN { print \"z\" | \"gzip -n\" }' | gzip -dc",
+            "z\n",
+        ),
+        // The command has left.
+        (
+            "/tmp/tick | awk '{ print | \"head -n 1\" } END { print \"end\" }' 2>&1; echo $?",
+            "1\nawk: cmd. line:1: (FILENAME=- FNR=2) fatal: print to \"head -n 1\" failed: Broken pipe\n2\n",
+        ),
+        (
+            "awk 'BEGIN { print 1 | \"yes\" }' | head -n 1; echo ${PIPESTATUS[1]}",
+            "y\n0\n",
+        ),
+        // Many at once, many in a row.
+        (
+            "awk 'BEGIN { for (i = 0; i < 20; i++) print i | (\"cat; exit \" i) }' | sort -n | tail -n 1",
+            "19\n",
+        ),
+        (
+            "awk 'BEGIN { for (i = 0; i < 300; i++) { \"echo \" i | getline x; close(\"echo \" i) } print x }'",
+            "299\n",
+        ),
+        (
+            "seq 20000 | awk '{ print | \"cat\" }' | tail -n 1",
+            "20000\n",
+        ),
+        // Stopped together with awk.
+        (
+            "timeout 5 awk 'BEGIN { print 1 | \"cat; sleep 100; echo late\" }'; echo $? $SECONDS",
+            "1\n124 5\n",
+        ),
+        // In a function, a background job and a trap.
+        (
+            "f() { awk '{ print | \"sort -r\" }'; }; seq 2 | f; echo e",
+            "2\n1\ne\n",
+        ),
+        ("awk 'BEGIN { print 1 | \"cat\" }' & wait; echo e", "1\ne\n"),
+        (
+            "trap 'awk \"BEGIN { print 5 | \\\"cat\\\" }\"' EXIT; echo hi",
+            "hi\n5\n",
+        ),
+    ] {
+        let out = run(&format!("{TICKER}{script}")).await;
+        assert_eq!(&*out.stdout, stdout, "{script} {}", out.stderr);
+    }
+}
+
+/// A shell that runs no jobs gives awk's commands their input at once.
+#[tokio::test]
+async fn awk_commands_without_jobs() {
+    let mut bash = Bash::builder().concurrent_jobs(false).build();
+    let out = bash
+        .exec("seq 2 | awk '{ print | \"cat\" } END { \"echo 5\" | getline x; print x }'")
+        .await
+        .unwrap();
+    assert_eq!(out.stdout, "5\n1\n2\n", "{}", out.stderr);
+}
+
+/// What goes to both streams arrives in the order in which it was written.
+#[tokio::test]
+async fn both_streams_arrive_in_order() {
+    let seen = Arc::new(Mutex::new(String::new()));
+    let sink = |slow: bool| {
+        let seen = Arc::clone(&seen);
+        move |bytes: Vec<u8>| {
+            let seen = Arc::clone(&seen);
+            async move {
+                if slow {
+                    tokio::time::sleep(Duration::from_millis(2)).await;
+                }
+                seen.lock()
+                    .unwrap()
+                    .push_str(&String::from_utf8_lossy(&bytes));
+                Ok(())
+            }
+        }
+    };
+    let mut bash = Bash::new();
+    bash.execute(
+        "echo a >&2; echo b; echo c >&2; echo d; seq 2 | tee /dev/stderr >/dev/null; echo e
+         awk 'BEGIN { print \"f\" | \"cat 1>&2\"; close(\"cat 1>&2\"); print \"g\" }'; echo h >&2",
+    )
+    .stdout_fn(sink(false))
+    .stderr_fn(sink(true))
+    .await
+    .unwrap();
+    assert_eq!(*seen.lock().unwrap(), "a\nb\nc\nd\n1\n2\ne\nf\ng\nh\n");
+}
+
+/// A filter that reads its input itself, or prints without end. In real time:
+/// it runs on a thread, for which the paused clock does not wait.
+#[cfg(all(feature = "jq", not(target_family = "wasm")))]
+#[tokio::test]
+async fn jq_answers_while_it_reads() {
+    let run = async |script: &str| {
+        let started = std::time::Instant::now();
+        let out = Bash::new().exec(script).await.unwrap();
+        (out, started.elapsed())
+    };
+    // The second line comes long after the test would have to end.
+    for tool in [
+        "jq --unbuffered -n input",
+        "jq --unbuffered -n inputs",
+        "jq --unbuffered -n 'input, input'",
+        "jq --unbuffered -n 'first(inputs)'",
+        "jq --unbuffered -n 'foreach inputs as $x (0; . + $x)'",
+        "jq --unbuffered -c --stream '.[1]'",
+        "jq --unbuffered -nR 'inputs | tonumber'",
+        "jq --unbuffered 'range(1; . + 1)'",
+        "jq --unbuffered -n 'inputs | debug' 2>&1 >/dev/null | tr -dc '1\\n'",
+    ] {
+        let script =
+            format!("{{ echo 1; sleep 20; echo 2; }} | {tool} | {{ read -r l; echo $l; exit; }}");
+        let tail = "exec 2>/dev/null";
+        let (out, _) = tokio::time::timeout(
+            Duration::from_secs(15),
+            run(&format!(
+                "{tail}; timeout 1 bash -c '{}'",
+                script.replace('\'', "'\\''")
+            )),
+        )
+        .await
+        .expect(tool);
+        assert_eq!(out.stdout, "1\n", "{tool}: {}", out.stderr);
+    }
+    for (script, stdout) in [
+        ("seq 9 | jq -n '[inputs]' -c", "[1,2,3,4,5,6,7,8,9]\n"),
+        (
+            "seq 30000 | jq -n 'reduce inputs as $x (0; . + $x)'",
+            "450015000\n",
+        ),
+        ("seq 9000 | jq -n inputs | tail -n 1", "9000\n"),
+        ("printf '1 2' | jq -n inputs", "1\n2\n"),
+        ("printf '1 x' | jq -n inputs; echo $?", "1\n5\n"),
+        ("printf '' | jq -n input 2>/dev/null; echo $?", "5\n"),
+        ("printf '1 2 3' | jq 'input'; echo $?", "2\n5\n"),
+        (
+            "seq 2 | jq -en 'inputs | false'; echo $?",
+            "false\nfalse\n1\n",
+        ),
+        ("seq 3 | jq -n 'inputs | halt_error'; echo $?", "5\n"),
+        (
+            "f=a; seq 2 | jq -cn --arg f $f '[$f, inputs]'",
+            "[\"a\",1,2]\n",
+        ),
+        ("seq 2 | jq -c --stream .", "[[],1]\n[[],2]\n"),
+        (
+            "jq -n 'repeat(1)' | head -n 1; echo ${PIPESTATUS[@]}",
+            "1\n141 0\n",
+        ),
+        (
+            "yes 1 | jq -n inputs | head -n 1; echo ${PIPESTATUS[@]}",
+            "1\n141 141 0\n",
+        ),
+        ("echo 7 | jq 'repeat(.)' | head -n 1", "7\n"),
+        ("echo 7 > /tmp/7; jq 'repeat(.)' /tmp/7 | head -n 1", "7\n"),
+    ] {
+        let (out, _) = run(script).await;
+        assert_eq!(&*out.stdout, stdout, "{script}: {}", out.stderr);
+    }
+}
+
+/// THREAT[TM-DOS-163]: a filter on a thread ends with its command, keeps the
+/// limits, and more of them than there are threads still answer.
+#[cfg(all(feature = "jq", not(target_family = "wasm")))]
+#[tokio::test]
+async fn jq_threads_are_bounded() {
+    let mut bash = Bash::new();
+    let many = "| jq -n inputs ".repeat(48);
+    let out = bash.exec(&format!("seq 2 {many}")).await.unwrap();
+    assert_eq!(out.stdout, "1\n2\n", "{}", out.stderr);
+    for filter in [
+        "repeat(1) | empty",
+        "[repeat(1)]",
+        "def f: f; f",
+        "[inputs] | repeat(.) | empty",
+    ] {
+        let started = std::time::Instant::now();
+        let script = format!("seq 2 | timeout 0.3 jq -n '{filter}' | cat; echo ${{PIPESTATUS[1]}}");
+        let out = bash.exec(&script).await.unwrap();
+        assert!(
+            ["124\n", "5\n"].contains(&&*out.stdout),
+            "{filter}: {out:?}"
+        );
+        assert!(started.elapsed() < Duration::from_secs(10), "{filter}");
+    }
+    // All of them have given their thread back.
+    let out = bash.exec("seq 2 | jq -n inputs").await.unwrap();
+    assert_eq!(out.stdout, "1\n2\n", "{}", out.stderr);
 }

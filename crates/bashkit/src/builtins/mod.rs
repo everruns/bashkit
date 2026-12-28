@@ -996,6 +996,94 @@ pub enum PlanStep {
 pub trait PlanDriver: Send {
     /// Advance the plan with the previous command's result.
     async fn next(&mut self, last: Option<ExecResult>) -> Result<PlanStep>;
+
+    /// A command to start beside the plan, asked for after a
+    /// [`PlanStep::Emit`]. Only for drivers bashkit ships.
+    #[doc(hidden)]
+    fn take_spawn(&mut self) -> Option<Arc<PipedCommand>> {
+        None
+    }
+}
+
+/// A shell command that runs beside a [`PlanDriver`] and is connected to it by
+/// pipes: `print | "cmd"` and `"cmd" | getline` in awk.
+///
+/// Decision: its output comes back to the driver, which passes it on in order
+/// with its own. Writing it to the shell's stdout from here would put it
+/// before earlier output of the driver that the caller collects.
+#[doc(hidden)]
+pub struct PipedCommand {
+    pub(crate) command: String,
+    /// `None`: it reads the shell's stdin.
+    pub(crate) input: Option<Arc<crate::interpreter::pipe::Pipe>>,
+    pub(crate) output: Arc<crate::interpreter::pipe::Pipe>,
+    pub(crate) errors: Arc<crate::interpreter::pipe::Pipe>,
+    /// Its output ends up on a terminal.
+    pub(crate) terminal: bool,
+    state: std::sync::Mutex<PipedState>,
+}
+
+#[derive(Default)]
+struct PipedState {
+    refused: bool,
+    ended: Option<Result<i32>>,
+    waker: Option<std::task::Waker>,
+}
+
+impl PipedCommand {
+    pub(crate) fn new(command: String, fed: bool, terminal: bool) -> Arc<Self> {
+        use crate::interpreter::pipe::Pipe;
+        Arc::new(Self {
+            command,
+            input: fed.then(Pipe::new),
+            output: Pipe::new(),
+            errors: Pipe::new(),
+            terminal,
+            state: Default::default(),
+        })
+    }
+
+    fn state(&self) -> std::sync::MutexGuard<'_, PipedState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The shell cannot run it beside the driver.
+    pub(crate) fn refuse(&self) {
+        self.state().refused = true;
+    }
+
+    pub(crate) fn is_refused(&self) -> bool {
+        self.state().refused
+    }
+
+    /// It ended, or took all its input and asks for more.
+    pub(crate) fn is_idle(&self) -> bool {
+        self.state().ended.is_some() || self.input.as_ref().is_none_or(|i| i.is_settled())
+    }
+
+    /// The first result stands.
+    pub(crate) fn end(&self, result: Result<i32>) {
+        let mut state = self.state();
+        state.ended.get_or_insert(result);
+        if let Some(waker) = state.waker.take() {
+            waker.wake();
+        }
+    }
+
+    /// Its exit status, once it ended. Gives it once.
+    pub(crate) fn poll_ended(
+        &self,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Result<i32>> {
+        let mut state = self.state();
+        match state.ended.take() {
+            Some(result) => std::task::Poll::Ready(result),
+            None => {
+                state.waker = Some(cx.waker().clone());
+                std::task::Poll::Pending
+            }
+        }
+    }
 }
 
 impl std::fmt::Debug for dyn PlanDriver {

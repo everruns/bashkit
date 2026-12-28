@@ -10,8 +10,11 @@
 //!   evaluator posts a request on a shared slot and waits; the driver
 //!   hands it to the interpreter and returns the result. Without a driver
 //!   (direct `execute`), commands fail with a message.
-//! - `print | cmd` buffers the command's stdin and runs it at `close()` or
-//!   exit (the command sees all input at once, as with a real pipe).
+//! - `print | cmd` and `cmd | getline` run the command beside awk
+//!   ([`PipedCommand`]): it gets each `print` at once and its output is passed
+//!   on whenever awk waits. A shell that runs no jobs (`concurrent_jobs(false)`,
+//!   the job limit) runs it whole instead, at `close()` or exit, or at the
+//!   first `getline`.
 //! - A pipeline stage reads its stdin pipe as it fills. Before awk waits for
 //!   more, or once [`STDOUT_FLUSH_BYTES`] are held, it hands on what it
 //!   printed: to its stdout stream, or through the driver when it runs
@@ -41,7 +44,7 @@ use crate::builtins::limits::{
     AWK_MAX_GETLINE_CACHE_BYTES, AWK_MAX_GETLINE_CACHED_FILES, AWK_MAX_GETLINE_FILE_BYTES,
     AWK_MAX_OUTPUT_TARGETS,
 };
-use crate::builtins::{Buffering, Date, InputChunks, StdoutStream};
+use crate::builtins::{Buffering, Date, InputChunks, PipedCommand, StdoutStream};
 use crate::fs::{FileSystem, vfs_join};
 use crate::interpreter::ExecResult;
 
@@ -73,6 +76,8 @@ pub(super) struct Reader {
     status: i32,
     /// More text may come from the stdin pipe.
     live: bool,
+    /// The command it comes from, and the start of a character it wrote.
+    child: Option<(Arc<PipedCommand>, Vec<u8>)>,
     /// Bytes after `pos` known not to hold this character (`RS`).
     scanned: Option<(char, usize)>,
     /// Undecided text is looked at again at this length.
@@ -87,6 +92,7 @@ impl Reader {
             pos: 0,
             status: 0,
             live: false,
+            child: None,
             scanned: None,
             rescan_at: 0,
             _storage: None,
@@ -258,8 +264,8 @@ pub(super) struct CmdRequest {
     pub(super) command: String,
     pub(super) stdin: Option<String>,
     /// awk output to stream before the command runs (keeps order).
-    pub(super) emit_stdout: String,
-    pub(super) emit_stderr: String,
+    pub(super) emit_stdout: Vec<u8>,
+    pub(super) emit_stderr: Vec<u8>,
 }
 
 #[derive(Default)]
@@ -267,7 +273,9 @@ pub(super) struct BridgeState {
     pub(super) request: Option<CmdRequest>,
     pub(super) response: Option<ExecResult>,
     /// Output to stream while awk waits for input.
-    pub(super) emit: Option<(String, String)>,
+    pub(super) emit: Option<(Vec<u8>, Vec<u8>)>,
+    /// A command to start beside awk.
+    pub(super) spawn: Option<Arc<PipedCommand>>,
 }
 
 pub(super) type Bridge = Arc<Mutex<BridgeState>>;
@@ -300,6 +308,68 @@ impl Future for WaitEmitted {
     }
 }
 
+/// Resolves when the driver has passed `spawn` on to the shell.
+struct WaitSpawned(Bridge);
+
+impl Future for WaitSpawned {
+    type Output = ();
+    fn poll(self: Pin<&mut Self>, _cx: &mut TaskContext<'_>) -> Poll<()> {
+        match self.0.lock().is_ok_and(|s| s.spawn.is_some()) {
+            true => Poll::Pending,
+            false => Poll::Ready(()),
+        }
+    }
+}
+
+/// The commands that run beside awk. Dropping them closes awk's pipe ends.
+#[derive(Default)]
+struct Children(Vec<Arc<PipedCommand>>);
+
+impl Children {
+    /// What they printed, but for the stdout that `getline` reads.
+    fn take_printed(&self, cx: &mut TaskContext<'_>) -> (Vec<u8>, Vec<u8>) {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        for child in &self.0 {
+            if child.input.is_some()
+                && let Poll::Ready(piece) = child.output.poll_some(cx)
+            {
+                out.extend(piece);
+            }
+            if let Poll::Ready(piece) = child.errors.poll_some(cx) {
+                err.extend(piece);
+            }
+        }
+        (out, err)
+    }
+
+    fn remove(&mut self, child: &Arc<PipedCommand>) {
+        self.0.retain(|c| !Arc::ptr_eq(c, child));
+    }
+
+    /// Nobody takes their output any more, so they end with SIGPIPE.
+    fn abandon(&mut self) {
+        for child in self.0.drain(..) {
+            hang_up(&child);
+            child.output.close_read();
+            child.errors.close_read();
+        }
+    }
+}
+
+impl Drop for Children {
+    fn drop(&mut self) {
+        self.abandon();
+    }
+}
+
+/// Close awk's ends of the pipes.
+fn hang_up(child: &PipedCommand) {
+    match &child.input {
+        Some(input) => input.close_write(),
+        None => child.output.close_read(),
+    }
+}
+
 /// What awk needs from the shell around it.
 pub(super) struct Host {
     pub(super) fs: Arc<dyn FileSystem>,
@@ -327,9 +397,10 @@ enum OutKind {
         append: bool,
         written: bool,
     },
-    Pipe {
-        command: String,
-    },
+    /// Fed as awk prints.
+    Child(Arc<PipedCommand>),
+    /// Runs with all its input at `close()`.
+    Pipe { command: String },
 }
 
 struct Output {
@@ -348,10 +419,13 @@ struct MainInput {
 
 pub(super) struct Io {
     pub(super) host: Host,
+    /// Printed, but not sent on yet.
     pub(super) stdout: String,
     pub(super) stderr: String,
-    /// Bytes of stdout/stderr already streamed by the driver.
-    pub(super) emitted: (usize, usize),
+    /// Stdout and stderr that the driver streamed, commands' output included.
+    /// Kept for callers that collect the whole result.
+    pub(super) passed: (Vec<u8>, Vec<u8>),
+    children: Children,
     /// Bytes sent to `host.out` and `host.err`, no longer held here.
     sent: usize,
     /// Nobody reads `host.out` any more.
@@ -378,7 +452,8 @@ impl Io {
             host,
             stdout: String::new(),
             stderr: String::new(),
-            emitted: (0, 0),
+            passed: Default::default(),
+            children: Children::default(),
             sent: 0,
             broken: false,
             diagnosed: false,
@@ -415,7 +490,8 @@ impl Io {
     }
 
     fn total_out(&self) -> usize {
-        self.stdout.len() + self.stderr.len() + self.redirected + self.sent
+        let passed = self.passed.0.len() + self.passed.1.len();
+        self.stdout.len() + self.stderr.len() + passed + self.redirected + self.sent
     }
 }
 
@@ -473,7 +549,14 @@ impl Interp {
             if reader.decided(&rs) {
                 return Ok(reader.read(&rs));
             }
-            let text = self.next_input().await?;
+            let child = reader.child.as_ref().map(|(child, _)| Arc::clone(child));
+            let text = match child {
+                Some(child) => {
+                    self.next_from_command(source.unwrap_or_default(), &child)
+                        .await?
+                }
+                None => self.next_input().await?,
+            };
             let reader = match source {
                 Some(name) => self.io.readers.get_mut(name),
                 None => self.io.main.cur.as_mut(),
@@ -489,10 +572,12 @@ impl Interp {
     /// Wait for more of the stdin pipe, with everything printed so far sent.
     async fn next_input(&mut self) -> R<Option<String>> {
         self.send_output().await?;
-        let Some(input) = &mut self.io.host.input else {
+        let Some(mut input) = self.io.host.input.take() else {
             return Ok(None);
         };
-        match input.next(crate::builtins::cut_utf8).await {
+        let piece = self.beside(input.next(crate::builtins::cut_utf8)).await;
+        self.io.host.input = Some(input);
+        match piece? {
             Ok(Some(piece)) => Ok(Some(self.decode_input(&piece))),
             Ok(None) => Ok(None),
             Err(e) => Err(self.request_failed(e)),
@@ -502,13 +587,11 @@ impl Interp {
     /// Send what a pipeline stage printed.
     async fn send_output(&mut self) -> R<()> {
         if let Some(bridge) = self.io.host.bridge.clone() {
-            if self.io.host.input.is_none() {
+            if self.io.host.input.is_none() && self.io.children.0.is_empty() {
                 return Ok(());
             }
-            let held = &self.io.stdout.as_bytes()[self.io.emitted.0..];
-            let due = self.io.emitted.0 + self.io.host.buffering.ready(held);
-            self.emit(bridge, self.io.stdout.floor_char_boundary(due))
-                .await;
+            let end = self.due_stdout();
+            self.emit(bridge, end).await;
             return Ok(());
         }
         // stderr first: a message about a line comes no later than the line.
@@ -574,11 +657,167 @@ impl Interp {
     }
 
     /// What the driver has not streamed yet, stdout up to `end`.
-    fn take_unemitted(&mut self, end: usize) -> (String, String) {
-        let out = self.io.stdout[self.io.emitted.0..end].to_string();
-        let err = self.io.stderr[self.io.emitted.1..].to_string();
-        self.io.emitted = (end, self.io.stderr.len());
-        (out, err)
+    fn take_unemitted(&mut self, end: usize) -> (Vec<u8>, Vec<u8>) {
+        let out: String = self.io.stdout.drain(..end).collect();
+        let err = std::mem::take(&mut self.io.stderr);
+        self.io.passed.0.extend_from_slice(out.as_bytes());
+        self.io.passed.1.extend_from_slice(err.as_bytes());
+        (out.into_bytes(), err.into_bytes())
+    }
+
+    /// How much of the held stdout goes out now.
+    fn due_stdout(&self) -> usize {
+        let due = self.io.host.buffering.ready(self.io.stdout.as_bytes());
+        self.io.stdout.floor_char_boundary(due)
+    }
+
+    /// Wait for `fut` and pass on what awk's commands print meanwhile.
+    async fn beside<T>(&mut self, fut: impl Future<Output = T>) -> R<T> {
+        if self.io.children.0.is_empty() {
+            return Ok(fut.await);
+        }
+        let mut fut = std::pin::pin!(fut);
+        loop {
+            let children = &self.io.children;
+            let next = std::future::poll_fn(|cx| {
+                if let Poll::Ready(value) = fut.as_mut().poll(cx) {
+                    return Poll::Ready(Ok(value));
+                }
+                let printed = children.take_printed(cx);
+                match printed.0.is_empty() && printed.1.is_empty() {
+                    true => Poll::Pending,
+                    false => Poll::Ready(Err(printed)),
+                }
+            })
+            .await;
+            match next {
+                Ok(value) => return Ok(value),
+                Err(printed) => self.pass_on(printed).await?,
+            }
+        }
+    }
+
+    /// Give the commands time to take their input, as before a wait that
+    /// stops awk itself. One that is busy with something else keeps running.
+    async fn let_commands_settle(&mut self) -> R<()> {
+        for _ in 0..256 {
+            if self.io.children.0.iter().all(|child| child.is_idle()) {
+                break;
+            }
+            self.let_commands_run().await?;
+        }
+        self.let_commands_run().await
+    }
+
+    /// Let the commands go on, and pass on what they printed.
+    async fn let_commands_run(&mut self) -> R<()> {
+        if self.io.children.0.is_empty() {
+            return Ok(());
+        }
+        self.beside(crate::execution::yield_once()).await?;
+        self.pass_on_printed().await
+    }
+
+    async fn pass_on_printed(&mut self) -> R<()> {
+        let children = &self.io.children;
+        let printed = std::future::poll_fn(|cx| Poll::Ready(children.take_printed(cx))).await;
+        self.pass_on(printed).await
+    }
+
+    /// Output of commands goes past the stdout that awk still holds.
+    async fn pass_on(&mut self, (out, err): (Vec<u8>, Vec<u8>)) -> R<()> {
+        let Some(bridge) = self.io.host.bridge.clone() else {
+            return Ok(());
+        };
+        if out.is_empty() && err.is_empty() {
+            return Ok(());
+        }
+        if out.len() + err.len() > self.limits.max_output.saturating_sub(self.io.total_out()) {
+            // Closing the command must not end up here again.
+            self.io.children.abandon();
+            return Err(self.output_limit_exceeded());
+        }
+        self.emit(bridge.clone(), self.due_stdout()).await;
+        self.io.passed.0.extend_from_slice(&out);
+        self.io.passed.1.extend_from_slice(&err);
+        if let Ok(mut s) = bridge.lock() {
+            s.emit = Some((out, err));
+        }
+        WaitEmitted(bridge).await;
+        Ok(())
+    }
+
+    /// Start `command` beside awk; `None` when the shell cannot.
+    async fn start_command(&mut self, command: &str, fed: bool) -> R<Option<Arc<PipedCommand>>> {
+        let Some(bridge) = self.io.host.bridge.clone() else {
+            return Ok(None);
+        };
+        // It sees what awk wrote so far (gawk flushes).
+        self.flush_all().await?;
+        self.flush_stdout().await?;
+        let child = PipedCommand::new(
+            command.to_string(),
+            fed,
+            self.io.host.buffering == Buffering::Line,
+        );
+        if let Ok(mut s) = bridge.lock() {
+            s.spawn = Some(Arc::clone(&child));
+        }
+        WaitSpawned(bridge).await;
+        if child.is_refused() {
+            return Ok(None);
+        }
+        self.io.children.0.push(Arc::clone(&child));
+        Ok(Some(child))
+    }
+
+    /// The next piece of what `child` prints for `getline`.
+    async fn next_from_command(
+        &mut self,
+        name: &str,
+        child: &Arc<PipedCommand>,
+    ) -> R<Option<String>> {
+        self.send_output().await?;
+        loop {
+            let piece = self.beside(child.output.read_some()).await?;
+            let Some((_, held)) = self.io.readers.get_mut(name).and_then(|r| r.child.as_mut())
+            else {
+                return Ok(None);
+            };
+            if let Some(b) = &self.io.host.budget
+                && let Err(e) = b
+                    .consume_input(piece.len())
+                    .and_then(|()| b.consume_work(piece.len() as u64))
+            {
+                return Err(self.budget_exhausted(e));
+            }
+            held.extend_from_slice(&piece);
+            let end = match piece.is_empty() {
+                true => held.len(),
+                false => crate::builtins::cut_utf8(held),
+            };
+            let text: Vec<u8> = held.drain(..end).collect();
+            match (text.is_empty(), piece.is_empty()) {
+                (false, _) => return Ok(Some(self.decode_input(&text))),
+                (true, true) => return Ok(None),
+                (true, false) => {}
+            }
+        }
+    }
+
+    /// Close awk's end of the pipe and wait for the command's status.
+    async fn finish_command(&mut self, child: &Arc<PipedCommand>) -> R<i32> {
+        self.send_output().await?;
+        hang_up(child);
+        let ended = {
+            let child = Arc::clone(child);
+            std::future::poll_fn(move |cx| child.poll_ended(cx))
+        };
+        let ended = self.beside(ended).await;
+        let printed = self.pass_on_printed().await;
+        self.io.children.remove(child);
+        printed?;
+        ended?.map_err(|e| self.request_failed(e))
     }
 
     async fn end_main_file(&mut self) -> R<()> {
@@ -761,6 +1000,13 @@ impl Interp {
                 let cmd = self.to_str(&cmd);
                 if !self.io.readers.contains_key(&cmd) {
                     self.check_reader_slots()?;
+                    if let Some(child) = self.start_command(&cmd, false).await? {
+                        let mut reader = Reader::live();
+                        reader.child = Some((child, Vec::new()));
+                        self.io.readers.insert(cmd.clone(), reader);
+                    }
+                }
+                if !self.io.readers.contains_key(&cmd) {
                     let r = self.run_command(true, &cmd, None).await?;
                     let data = self.decode_input(r.stdout.as_bytes());
                     self.charge_reader(data.len())?;
@@ -878,7 +1124,13 @@ impl Interp {
         self.fatal_plain(&format!("output limit exceeded (max {max} bytes)"))
     }
 
-    pub(super) async fn write_out(&mut self, dest: Option<&Redirect>, text: String) -> R<()> {
+    /// `verb`: `print` or `printf`, for messages.
+    pub(super) async fn write_out(
+        &mut self,
+        verb: &str,
+        dest: Option<&Redirect>,
+        text: String,
+    ) -> R<()> {
         if text.len() > self.limits.max_output.saturating_sub(self.io.total_out()) {
             return Err(self.output_limit_exceeded());
         }
@@ -916,8 +1168,11 @@ impl Interp {
                 return Err(self.fatal_plain("too many output redirection targets"));
             }
             let kind = if pipe {
-                OutKind::Pipe {
-                    command: name.clone(),
+                match self.start_command(&name, true).await? {
+                    Some(child) => OutKind::Child(child),
+                    None => OutKind::Pipe {
+                        command: name.clone(),
+                    },
                 }
             } else {
                 OutKind::File {
@@ -939,6 +1194,14 @@ impl Interp {
             self.flush_stdout().await?;
         }
         self.io.redirected += text.len();
+        if let Some(Output {
+            kind: OutKind::Child(child),
+            ..
+        }) = self.io.outputs.get(&name)
+        {
+            let child = Arc::clone(child);
+            return self.feed(verb, &name, &child, &text).await;
+        }
         let flush = {
             let out = self.io.outputs.get_mut(&name).ok_or(Unwind::Fatal)?;
             out.buf.push_str(&text);
@@ -948,6 +1211,27 @@ impl Interp {
             self.flush_output(&name).await?;
         }
         Ok(())
+    }
+
+    async fn feed(
+        &mut self,
+        verb: &str,
+        name: &str,
+        child: &Arc<PipedCommand>,
+        text: &str,
+    ) -> R<()> {
+        let Some(input) = child.input.clone() else {
+            return Ok(());
+        };
+        if self
+            .beside(input.write_bounded(text.as_bytes()))
+            .await?
+            .is_err()
+        {
+            let name = super::interp::truncate(name, 200);
+            return Err(self.fatal_at(&format!("{verb} to \"{name}\" failed: Broken pipe")));
+        }
+        self.let_commands_run().await
     }
 
     /// Write a file redirection's buffer through the VFS.
@@ -1031,6 +1315,19 @@ impl Interp {
         Ok(())
     }
 
+    /// Whether `name` is open and runs beside awk.
+    pub(super) fn is_command(&self, name: &str) -> bool {
+        self.io
+            .outputs
+            .get(name)
+            .is_some_and(|out| matches!(out.kind, OutKind::Child(_)))
+            || self
+                .io
+                .readers
+                .get(name)
+                .is_some_and(|reader| reader.child.is_some())
+    }
+
     /// `close(name)`: the command's exit status, 0 for files, -1 if not
     /// open.
     pub(super) async fn close_stream(&mut self, name: &str) -> R<f64> {
@@ -1039,6 +1336,13 @@ impl Interp {
             let out = self.io.outputs.remove(name);
             self.io.out_order.retain(|n| n != name);
             r?;
+            if let Some(Output {
+                kind: OutKind::Child(child),
+                ..
+            }) = &out
+            {
+                return Ok(self.finish_command(child).await? as f64);
+            }
             if let Some(Output {
                 kind: OutKind::Pipe { command },
                 buf,
@@ -1050,6 +1354,9 @@ impl Interp {
             return Ok(0.0);
         }
         if let Some(r) = self.io.readers.remove(name) {
+            if let Some((child, _)) = &r.child {
+                return Ok(self.finish_command(child).await? as f64);
+            }
             // Retained bytes are freed; the request budget is not refunded.
             self.io.reader_bytes = self.io.reader_bytes.saturating_sub(r.data.len());
             return Ok(r.status as f64);
@@ -1059,7 +1366,9 @@ impl Interp {
 
     /// Flush files and run pending output pipes at exit.
     pub(super) async fn close_all(&mut self) {
-        let names: Vec<String> = self.io.out_order.clone();
+        let mut names: Vec<String> = self.io.out_order.clone();
+        let commands = self.io.readers.iter().filter(|(_, r)| r.child.is_some());
+        names.extend(commands.map(|(name, _)| name.clone()));
         for n in names {
             if let Err(Unwind::Fatal) = Box::pin(self.close_stream(&n)).await
                 && self.fatal
@@ -1088,6 +1397,7 @@ impl Interp {
         };
         // Commands see redirected output written so far (gawk flushes).
         self.flush_all().await?;
+        self.let_commands_settle().await?;
         let (emit_stdout, emit_stderr) = self.take_unemitted(self.io.stdout.len());
         if let Ok(mut s) = bridge.lock() {
             s.request = Some(CmdRequest {
@@ -1102,14 +1412,12 @@ impl Interp {
         if !capture {
             // The shell streamed this output already; keep it in ours for
             // callers that capture the whole result.
-            let out = res.stdout.text_lossy();
-            let err = res.stderr.text_lossy();
+            let (out, err) = (res.stdout.as_bytes(), res.stderr.as_bytes());
             if out.len() + err.len() > self.limits.max_output.saturating_sub(self.io.total_out()) {
                 return Err(self.output_limit_exceeded());
             }
-            self.io.stdout.push_str(&out);
-            self.io.stderr.push_str(&err);
-            self.io.emitted = (self.io.stdout.len(), self.io.stderr.len());
+            self.io.passed.0.extend_from_slice(out);
+            self.io.passed.1.extend_from_slice(err);
         } else {
             let err = res.stderr.text_lossy().into_owned();
             self.io.stderr.push_str(&err);
