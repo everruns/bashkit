@@ -21,6 +21,7 @@ operands 0
 output-contexts 0
 partial-output 0
 process-substitution 0
+quoted-glob-words 0
 redirect-errexit 0
 saved-output 0
 script-on-stdin 0

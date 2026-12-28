@@ -1,0 +1,20 @@
+description = "Quoted text next to an unquoted glob, brace or group: no escape reaches the value, in every place that takes a word"
+setup = "touch a ab 'a,b' '*x'"
+template = "shopt -s extglob\nq='Q*'; e='s  t'\n{ctx}"
+emit_every = 12
+
+[axes]
+ctx = [
+  "printf '<%s>' {word}",
+  "v={word}; echo \"$v\"",
+  "export v={word}; echo \"$v\"",
+  "f() { local v={word}; echo \"$v\"; }; f",
+  "a=(x {word}); declare -p a",
+  "declare -A m=([k]={word}); echo \"${m[k]}\"",
+  "case 'a,b*' in {word}) echo y ;; *) echo n ;; esac",
+]
+word = ["{start}{glob}{end}"]
+# A word that starts with a bracket or a quote used to have a reader of its own.
+start = ["", "[1]=", "[a]", "}", "'z'", "\"$q\"", "${e}"]
+glob = ["*", "{'c,d'}", "{c,d}", "@('a|'b)", "?('$q')"]
+end = ["'a,b'", "\"\\,\"", "a\\,b", "$'x,'", "$e", "\"$q\"y"]

@@ -424,3 +424,62 @@ v={'a,b'}; echo "$v"
 a,b*
 {a,b}
 ### end
+
+### quoted_text_next_to_glob_in_declaration
+q='Q*'
+declare v='a,b'*; echo "$v"
+export v={'a,b'}; echo "$v"
+readonly r='{a,b}'*; echo "$r"
+f() { local v="$q,"?; echo "$v"; }; f
+export v='x,'{b,c}; echo "$v"
+declare v='a\,b'*; echo "$v"
+### expect
+a,b*
+{a,b}
+{a,b}*
+Q*,?
+x,c
+a\,b*
+### end
+
+### declaration_operand_never_splits
+e='s  t'
+set -- a 'b c'
+export v=$e"x"; echo "$v"
+declare v="x,"*$e; echo "$v"
+export v="$@"; echo "$v"
+f() { local v=${u:-a b}'\'; echo "$v"; }; f
+### expect
+s  tx
+x,*s  t
+a b c
+a b\
+### end
+
+### quoted_text_next_to_glob_in_keyed_element
+shopt -s extglob
+a=([1]={'a,b'} [2]=$'a,b'* [3]=a\,b* [4]=@(a','b) [5]=x@(a|b)d); declare -p a
+declare -A m=([k]={'a,b'} ['x,'*]=v); echo "${m[k]} ${m['x,*']}"
+### expect
+declare -a a=([1]="{a,b}" [2]="a,b*" [3]="a,b*" [4]="@(a,b)" [5]="x@(a|b)d")
+{a,b} v
+### end
+
+### quoted_glob_and_split_in_array_element
+mkdir -p /tmp/qga && cd /tmp/qga && : > '*x' && : > ax
+e='s  t'
+a=('*'x*); declare -p a
+a=('a\,b'* "x,"?$e $e"y"); declare -p a
+### expect
+declare -a a=([0]="*x")
+declare -a a=([0]="a\\,b*" [1]="x,?s" [2]="t" [3]="s" [4]="ty")
+### end
+
+### quoted_text_in_word_starting_with_bracket
+shopt -s extglob
+printf '<%s>' [a]{'c,d',e} [a@('a|'b) ]$'x,'* [1]='$x'? }'a,b'*; echo
+q=z; printf '<%s>' "$q"@('a|'b) [k]=@('a|'b)$q; echo
+### expect
+<[a]c,d><[a]e><[a@(a|b)><]x,*><[1]=$x?><}a,b*>
+<z@(a|b)><[k]=@(a|b)z>
+### end

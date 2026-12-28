@@ -2170,9 +2170,6 @@ pub struct Interpreter {
     /// The flag marks a function call's scope (an `eval`/`source` one is
     /// never taken over by `local`).
     tempenv_frames: Vec<TempenvFrame>,
-    /// The next `expand_word_to_fields` expands a declaration builtin's
-    /// operand: `name=value` words are not field-split.
-    decl_operand_fields: bool,
     /// Resource limits
     limits: ExecutionLimits,
     /// Session-level resource limits (persist across exec() calls)
@@ -2988,7 +2985,6 @@ impl Interpreter {
             pwd_shadow: None,
             pending_tempenv: None,
             tempenv_frames: Vec::new(),
-            decl_operand_fields: false,
             limits: ExecutionLimits::default(),
             session_limits: SessionLimits::default(),
             memory_limits: crate::limits::MemoryLimits::default(),
@@ -3256,7 +3252,6 @@ impl Interpreter {
             pwd_shadow: None,
             pending_tempenv: None,
             tempenv_frames: Vec::new(),
-            decl_operand_fields: false,
             limits: self.limits.clone(),
             session_limits: self.session_limits.clone(),
             memory_limits: self.memory_limits.clone(),
@@ -9816,8 +9811,16 @@ impl Interpreter {
                 // Brace expansion runs first, on the unexpanded word.
                 let braced = self.brace_expand_word(word0);
                 for word in braced.as_deref().unwrap_or(std::slice::from_ref(word0)) {
+                    // `export v='a,b'* w=$x"y"`: an assignment operand is
+                    // neither split nor globbed. Bash no longer sees one in a
+                    // word that brace expansion made (`export v={a,b}$x`).
+                    if decl && braced.is_none() && Self::is_decl_assignment_word(word) {
+                        let value = Self::unglobbed_operand(word);
+                        args.push(self.expand_word(&value).await?);
+                        continue;
+                    }
+
                     // Use field expansion so "${arr[@]}" produces multiple args
-                    self.decl_operand_fields = decl;
                     let (fields, escaped) = self.expand_word_to_glob_fields(word).await?;
 
                     // Skip brace and glob expansion for quoted words — unless the
@@ -9825,12 +9828,6 @@ impl Interpreter {
                     // the quoted expansion suppresses IFS splitting but the unquoted
                     // portion must still undergo glob expansion.
                     if word.quoted && !word.has_unquoted_glob {
-                        args.extend(fields);
-                        continue;
-                    }
-
-                    // `export v=*`: an assignment operand is not globbed.
-                    if decl && Self::is_decl_assignment_word(word) {
                         args.extend(fields);
                         continue;
                     }
@@ -14693,6 +14690,19 @@ impl Interpreter {
     #[inline(never)]
     fn is_decl_assignment_word(word: &Word) -> bool {
         matches!(word.parts.first(), Some(WordPart::Literal(s)) if Self::is_assignment_prefix(s))
+    }
+
+    /// An assignment operand after brace expansion, as the word that a plain
+    /// assignment has: no glob escapes on its quoted text.
+    #[inline(never)]
+    fn unglobbed_operand(word: &Word) -> std::borrow::Cow<'_, Word> {
+        if !(word.quoted && word.has_unquoted_glob) {
+            return std::borrow::Cow::Borrowed(word);
+        }
+        let mut word = word.clone();
+        crate::parser::unescape_glob_parts(&mut word.parts);
+        word.has_unquoted_glob = false;
+        std::borrow::Cow::Owned(word)
     }
 
     /// `foo() {...}` where `foo` is a special builtin in POSIX mode: a
