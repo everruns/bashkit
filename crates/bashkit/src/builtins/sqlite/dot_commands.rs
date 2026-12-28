@@ -386,14 +386,21 @@ fn format_sql_literal(v: &Value) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::super::clock::SandboxDialect;
     use super::*;
+    use crate::time_compat::WallClock;
+    use std::sync::Arc;
 
     fn opts() -> OutputOpts {
         OutputOpts::default()
     }
 
     fn mk_engine() -> SqliteEngine {
-        SqliteEngine::open_pure_memory(16 * 1024 * 1024).expect("open in-mem")
+        SqliteEngine::open_pure_memory(
+            16 * 1024 * 1024,
+            Arc::new(SandboxDialect::new(WallClock::default(), None)),
+        )
+        .expect("open in-mem")
     }
 
     fn no_deadline() -> Deadline {

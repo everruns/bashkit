@@ -40,8 +40,10 @@ pub use host_clock::{Instant, SystemTime, UNIX_EPOCH};
 
 #[cfg(not(all(target_family = "wasm", target_os = "unknown", feature = "wasm_js")))]
 mod no_timer;
+mod sandbox_clock;
 mod timer;
 
+pub(crate) use sandbox_clock::{SandboxClock, WallClock};
 pub(crate) use timer::InstanceTimer;
 pub use timer::Timer;
 
@@ -243,21 +245,27 @@ pub(crate) fn now_utc() -> chrono::DateTime<chrono::Utc> {
 }
 
 /// Convert from a `chrono::DateTime`. Mirror of [`to_chrono_utc`] — see there
-/// for why this can't just be a `From`/`Into` conversion.
+/// for why this can't just be a `From`/`Into` conversion. A time that the
+/// target's `SystemTime` cannot hold (before 1970 in a JS host, before 1601 on
+/// Windows) becomes the epoch.
 pub(crate) fn from_chrono<Tz: chrono::TimeZone>(dt: chrono::DateTime<Tz>) -> SystemTime {
     let utc = dt.with_timezone(&chrono::Utc);
     let secs = utc.timestamp();
     let nanos = utc.timestamp_subsec_nanos();
-    if secs >= 0 {
-        UNIX_EPOCH + std::time::Duration::new(secs as u64, nanos)
+    let time = if secs >= 0 {
+        UNIX_EPOCH.checked_add(std::time::Duration::new(secs as u64, nanos))
     } else if nanos == 0 {
-        UNIX_EPOCH - std::time::Duration::new((-secs) as u64, 0)
+        UNIX_EPOCH.checked_sub(std::time::Duration::new((-secs) as u64, 0))
     } else {
         // Mirror of the decomposition in `to_chrono_utc`: `secs` is the
         // floor, so the actual distance before the epoch is one second
         // less than `-secs`, plus the complementary nanos.
-        UNIX_EPOCH - std::time::Duration::new((-secs - 1) as u64, 1_000_000_000 - nanos)
-    }
+        UNIX_EPOCH.checked_sub(std::time::Duration::new(
+            (-secs - 1) as u64,
+            1_000_000_000 - nanos,
+        ))
+    };
+    time.unwrap_or(UNIX_EPOCH)
 }
 
 #[cfg(test)]

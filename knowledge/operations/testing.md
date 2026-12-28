@@ -967,6 +967,29 @@ repo so the next class is found first. See `scripts/compat-matrix/README.md`.
   bashkit follows (Info-ZIP zip, mawk, ripgrep and Perl `shasum` wording) and
   host-layout commands are excluded per matrix, with the reason beside them.
 
+A host run can be unlucky too: nothing orders `cat` and the substitution in
+`cat <(echo a; echo b >&3)`. `run.py` asks bash again, up to four times, before
+it counts a difference.
+
+## Generated Security Guards
+
+Each of these covers a class of reports instead of the reported scripts:
+
+- `host_state_isolation_tests.rs` (TM-INF-013, TM-INF-018) runs the spec cases
+  and extra probes on two simulated hosts whose clock, zone and environment
+  differ, and fails on any difference. A scan of the source fails on a new read
+  of the host's clock or environment; a line that may do so says why in
+  `// host-state-ok: <reason>`. A new builtin is covered by its spec cases.
+- `self_reference_tests.rs` (TM-DOS-026, TM-DOS-110) combines every kind of
+  reference that can lead back to itself with every way to use it, and calls
+  each embedded language recursively, in a child process on a 2 MiB stack.
+  `deep_programs_end` (TM-DOS-027) feeds text nested 900 and 9,000 levels deep
+  to every language and format that a builtin parses.
+- `analysis_differential_tests.rs` (TM-ESC-032) compares what `analyze()` says
+  with what ran. `drawn_scripts_hide_nothing` nests quotes, operands, places and
+  commands at random, from a fixed seed;
+  `BASHKIT_ANALYSIS_DRAWS=200000 BASHKIT_ANALYSIS_SEED=7` searches further.
+
 ## Limit, Budget and Growth Sweeps
 
 The matrices compare small inputs. Five sweeps cover size, with no bash needed

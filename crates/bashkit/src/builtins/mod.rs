@@ -355,6 +355,8 @@ use std::sync::Arc;
 use crate::error::Result;
 use crate::fs::FileSystem;
 use crate::interpreter::ExecResult;
+#[cfg(any(feature = "cpython", feature = "git", feature = "sqlite"))]
+use crate::time_compat::SandboxClock;
 
 // Keep diagnostic-only failures off the success-path stack: ExecResult carries
 // complete shell output and control state, not just an error message.
@@ -1387,6 +1389,17 @@ impl StdoutStream {
 }
 
 impl<'a> Context<'a> {
+    /// The clock that the script sees. THREAT[TM-INF-018]: a builtin that shows,
+    /// stores or compares a wall-clock time takes it from here, never from the
+    /// host. The real clock when the builtin runs outside a shell.
+    #[cfg(any(feature = "cpython", feature = "git", feature = "sqlite"))]
+    pub(crate) fn clock(&self) -> SandboxClock {
+        self.shell
+            .as_ref()
+            .map(|shell| shell.clock.clone())
+            .unwrap_or_default()
+    }
+
     /// Analyze a script against the live shell this builtin runs in.
     ///
     /// Same report as [`Bash::analyze`](crate::Bash::analyze), from inside

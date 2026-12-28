@@ -29,7 +29,7 @@ const RED_ZONE: usize = 512 * 1024;
 const SEGMENT: usize = 4 * 1024 * 1024;
 
 /// Future wrapper whose `poll` runs with at least [`RED_ZONE`] bytes of stack.
-pub(super) struct GrowStack<F>(Pin<Box<F>>);
+pub(crate) struct GrowStack<F: ?Sized>(Pin<Box<F>>);
 
 impl<F: Future> GrowStack<F> {
     pub(super) fn new(inner: F) -> Self {
@@ -37,7 +37,13 @@ impl<F: Future> GrowStack<F> {
     }
 }
 
-impl<F: Future> Future for GrowStack<F> {
+impl<F: Future + ?Sized> GrowStack<F> {
+    pub(crate) fn boxed(inner: Pin<Box<F>>) -> Self {
+        Self(inner)
+    }
+}
+
+impl<F: Future + ?Sized> Future for GrowStack<F> {
     type Output = F::Output;
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
@@ -50,5 +56,36 @@ impl<F: Future> Future for GrowStack<F> {
         {
             inner.poll(cx)
         }
+    }
+}
+
+/// Stack for one synchronous parser or evaluator, such as a jq run. Only the
+/// pages it touches take memory.
+#[cfg(not(target_family = "wasm"))]
+const EVALUATOR_STACK: usize = 64 * 1024 * 1024;
+
+/// Run an evaluator that recurses natively. Its own depth limits are tuned to
+/// this stack, so they hold on any thread that calls Bashkit (TM-DOS-110).
+pub(crate) fn on_evaluator_stack<R>(run: impl FnOnce() -> R) -> R {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        stacker::maybe_grow(EVALUATOR_STACK / 2, EVALUATOR_STACK, run)
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        run()
+    }
+}
+
+/// Whether a natively recursing evaluator should stop before the stack ends.
+#[cfg(feature = "jq")]
+pub(crate) fn evaluator_stack_is_low() -> bool {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        stacker::remaining_stack().is_some_and(|left| left < EVALUATOR_STACK / 4)
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        false
     }
 }

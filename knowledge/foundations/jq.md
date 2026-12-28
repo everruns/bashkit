@@ -76,6 +76,22 @@ rules, `now` uses the shell's virtual clock, and `strptime` knows no zone names
 (`%Q`), only offsets. `builtins/jq/time.rs` replaces the jaq-std natives, which
 ask the host for all of these (TM-INF-018).
 
+## Program depth and recursion
+
+jaq parses, compiles, runs and frees a program by native recursion, and a chain
+of operators nests as deep as it is long. `compile` and the evaluation run on a
+64 MiB stack (`interpreter/grow_stack.rs`, `on_evaluator_stack`), of which only
+touched pages cost memory. `nesting.rs` bounds the program before the first
+parse; its scan is a loop and may only overestimate.
+
+The live-context ceiling cannot see closures. A tail call that hands a filter
+on wraps it once per turn, unmetered, and freeing the chain overflowed the
+stack. `tail_calls.rs` therefore rewrites the syntax tree: a filter argument
+that never changes moves out of the recursion, and a call that still passes a
+filter leaves the tail position, where the ceiling applies. The loader takes
+its main program only as text, so a rewritten one is loaded as a definition.
+Programs without such recursion compile as written.
+
 ## Resource accounting
 
 Normalization is a bounded single pass per requested value/token. It charges input length to the shared

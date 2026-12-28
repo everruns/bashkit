@@ -164,6 +164,25 @@ Detected ahead of backend selection; uses `SqliteEngine::open_pure_memory()`
 (no file backing, no persistence). Common case for ad-hoc CTE / scratch
 queries.
 
+### Clock and time zone
+
+turso reads the host's clock and zone in its own functions (TM-INF-018).
+`clock.rs` gives it a dialect that computes `date()`, `datetime()`, `strftime()`
+and the others from the sandbox clock, with one instant per statement, and
+takes `localtime` and `utc` from the sandbox's `TZ`. The `CURRENT_*` keywords
+never reach a dialect hook, so they are replaced by calls in the text before it
+is parsed; column names and `.schema` keep the keyword. A database file made
+elsewhere can hold views, triggers or indexes with a keyword that this misses.
+When the host hides its clock, such a file is refused.
+
+Statements that depend on the time are refused in an index or a generated
+column, as in SQLite.
+
+### Statement splitting
+
+`parser.rs` cuts a script at `;` outside of quotes and comments. The body of
+`CREATE TRIGGER ... BEGIN ...; END` stays one statement.
+
 ### Dot-commands
 
 Standard sqlite3 dot-command subset, run `.help` for the list (`.tables`,

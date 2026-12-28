@@ -19,6 +19,10 @@ pub(crate) const MAX_FORMAT_WIDTH: usize = 10_000;
 /// archive: cap on decompression expansion ratio (zip-bomb guard).
 pub(crate) const ARCHIVE_MAX_DECOMPRESSION_RATIO: usize = 100;
 
+/// expr, find, test: how deep parentheses and negations may nest. Their
+/// evaluators recurse once per level.
+pub(crate) const MAX_OPERAND_DEPTH: usize = 200;
+
 /// awk: max parser recursion depth.
 pub(crate) const AWK_MAX_PARSER_DEPTH: usize = 100;
 /// awk: max comma-separated subscripts in one array key.

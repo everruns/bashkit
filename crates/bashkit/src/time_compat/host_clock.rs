@@ -65,6 +65,16 @@ impl SystemTime {
             .checked_sub(earlier.0)
             .ok_or_else(|| SystemTimeError(earlier.0 - self.0))
     }
+
+    /// This time advanced by `duration`, or `None` on overflow.
+    pub fn checked_add(&self, duration: Duration) -> Option<SystemTime> {
+        self.0.checked_add(duration).map(SystemTime)
+    }
+
+    /// This time moved back by `duration`, or `None` before the epoch.
+    pub fn checked_sub(&self, duration: Duration) -> Option<SystemTime> {
+        self.0.checked_sub(duration).map(SystemTime)
+    }
 }
 
 impl Add<Duration> for SystemTime {

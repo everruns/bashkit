@@ -3,7 +3,8 @@
 use std::sync::{Arc, Mutex, OnceLock};
 
 use jaq_core::Compiler;
-use jaq_core::load::{Arena, File, Loader};
+use jaq_core::load::parse::Def;
+use jaq_core::load::{Arena, File, Import, Loader};
 use jaq_std::input::HasInputs;
 
 use super::compat::{
@@ -11,7 +12,9 @@ use super::compat::{
     PUBLIC_ENV_VAR_NAME, build_global_defs,
 };
 use super::errors::{format_compile_errors, format_load_errors};
-use super::{InputData, Val, altpat, jaq_json, loc, messages, regex_compat, time};
+use super::{
+    InputData, Val, altpat, jaq_json, loc, messages, nesting, regex_compat, tail_calls, time,
+};
 
 pub(super) type CompiledFilter = jaq_core::Filter<InputData<Val>>;
 
@@ -81,9 +84,18 @@ pub(super) fn compile(
     filter_text: &str,
     var_names: &[&str],
 ) -> std::result::Result<CompiledFilter, String> {
+    crate::interpreter::on_evaluator_stack(|| compile_here(filter_text, var_names))
+}
+
+fn compile_here(
+    filter_text: &str,
+    var_names: &[&str],
+) -> std::result::Result<CompiledFilter, String> {
+    nesting::check(filter_text)?;
     let prefix = build_global_defs();
     let filter_text = loc::expand_loc(filter_text);
     let filter_text = altpat::expand_alternatives(&filter_text);
+    nesting::check(&filter_text)?;
     let compat_filter = format!("{prefix}\n{filter_text}");
     let filter_src = compat_filter.as_str();
 
@@ -99,15 +111,42 @@ pub(super) fn compile(
             .chain(compat)
             .collect()
     });
-    let loader = Loader::new(defs.iter().cloned());
     let arena = Arena::default();
+    // The loader only takes a main program as text, so a rewritten one becomes
+    // a definition that the main program calls.
+    if let Some(program) = bounded_program(filter_src, &arena) {
+        let loader = Loader::new(defs.iter().cloned().chain([program]));
+        // Errors are reported for the program as it was written.
+        if let Ok(filter) = compile_modules(loader, &arena, PROGRAM_NAME, var_names) {
+            return Ok(filter);
+        }
+    }
+    let loader = Loader::new(defs.iter().cloned());
+    compile_modules(loader, &arena, filter_src, var_names)
+}
 
-    let program = File {
-        code: filter_src,
-        path: (),
-    };
+const PROGRAM_NAME: &str = "__bashkit_program__";
 
-    let modules = match loader.load(&arena, program) {
+/// The program with its recursion bounded, if that changes anything.
+fn bounded_program<'s>(source: &'s str, arena: &'s Arena) -> Option<Def<&'s str>> {
+    let mut body = jaq_core::load::parse(source, |parser| parser.term())?;
+    tail_calls::bound_closures(&mut body, arena).then(|| Def {
+        name: PROGRAM_NAME,
+        args: Vec::new(),
+        body,
+    })
+}
+
+fn compile_modules<'s, R>(
+    loader: Loader<&'s str, (), R>,
+    arena: &'s Arena,
+    code: &'s str,
+    var_names: &[&'s str],
+) -> std::result::Result<CompiledFilter, String>
+where
+    R: FnMut(Import<'_, &'s str, ()>) -> std::result::Result<File<String, ()>, String>,
+{
+    let modules = match loader.load(arena, File { code, path: () }) {
         Ok(m) => m,
         Err(errs) => return Err(format_load_errors(errs)),
     };
