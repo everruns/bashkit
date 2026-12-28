@@ -85,6 +85,11 @@ impl AwkArray {
         self.entries[i].as_ref().map(|(_, e)| e)
     }
 
+    fn get_mut(&mut self, k: &str) -> Option<&mut Elem> {
+        let i = *self.map.get(k)?;
+        self.entries[i].as_mut().map(|(_, e)| e)
+    }
+
     pub(super) fn contains(&self, k: &str) -> bool {
         self.map.contains_key(k)
     }
@@ -1026,7 +1031,7 @@ impl Interp {
 
     // ----- expressions -----
 
-    /// `s = s a b` as a statement: append to the variable in place. Building
+    /// `s = s a b` or `a[k] = a[k] b` as a statement: append to the variable in place. Building
     /// the new value apart and storing it copies all of `s` each time, which
     /// made collecting input line by line quadratic. `false` when `e` has any
     /// other form; nothing was evaluated then.
@@ -1034,13 +1039,17 @@ impl Interp {
         let Expr::Assign(target, None, rhs) = e else {
             return Ok(false);
         };
-        let (Expr::Var(var), Expr::Concat(..)) = (&**target, ungroup(rhs)) else {
+        let Expr::Concat(..) = ungroup(rhs) else {
             return Ok(false);
         };
-        if matches!(var, VarRef::Global(i) if *i < special::COUNT)
-            || !matches!(self.cell(*var), Cell::Val(Value::Str(_)))
-        {
-            return Ok(false);
+        match &**target {
+            Expr::Var(var) => {
+                if matches!(var, VarRef::Global(i) if *i < special::COUNT) {
+                    return Ok(false);
+                }
+            }
+            Expr::Elem(..) if cannot_assign(target, 16) => {}
+            _ => return Ok(false),
         }
         // The left spine of the concatenation, last part first.
         let mut parts = Vec::new();
@@ -1052,7 +1061,12 @@ impl Interp {
             parts.push(&**b);
             left = ungroup(a);
         }
-        if !matches!(left, Expr::Var(v) if v == var) {
+        if !same_lvalue(left, target, 16) {
+            return Ok(false);
+        }
+        // Only reads so far, so the general path may start over from here.
+        let loc = self.resolve(target).await?;
+        if !matches!(self.string_at(&loc), Some(Value::Str(_))) {
             return Ok(false);
         }
         let mut tail = String::new();
@@ -1061,16 +1075,44 @@ impl Interp {
             tail.push_str(&self.to_str(&value));
             self.string_fits(tail.len())?;
         }
-        let held = match self.cell(*var) {
-            Cell::Val(value) => value.heap_bytes(),
-            Cell::Arr(_) => 0,
-        };
+        let held = self.string_at(&loc).map_or(0, Value::heap_bytes);
         self.string_fits(held + tail.len())?;
-        if let Cell::Val(Value::Str(text)) = self.cell_mut(*var) {
+        let text = match &loc {
+            Loc::Var(var) => match self.cell_mut(*var) {
+                Cell::Val(value) => Some(value),
+                Cell::Arr(_) => None,
+            },
+            Loc::Elem(id, key) => self
+                .arrays
+                .get_mut(*id)
+                .and_then(Option::as_mut)
+                .and_then(|a| a.get_mut(key))
+                .and_then(|e| match e {
+                    Elem::Val(value) => Some(value),
+                    Elem::Arr(_) => None,
+                }),
+            Loc::Field(_) => None,
+        };
+        if let Some(Value::Str(text)) = text {
             text.push_str(&tail);
             self.mem_bytes += tail.len();
         }
         Ok(true)
+    }
+
+    /// The value held by a variable or an existing element.
+    fn string_at(&self, loc: &Loc) -> Option<&Value> {
+        match loc {
+            Loc::Var(var) => match self.cell(*var) {
+                Cell::Val(value) => Some(value),
+                Cell::Arr(_) => None,
+            },
+            Loc::Elem(id, key) => match self.array(*id)?.get(key)? {
+                Elem::Val(value) => Some(value),
+                Elem::Arr(_) => None,
+            },
+            Loc::Field(_) => None,
+        }
     }
 
     /// Evaluate; leaves are handled inline, the rest through a boxed future.
@@ -1748,6 +1790,31 @@ fn cannot_assign(e: &Expr, depth: usize) -> bool {
         Expr::Elem(_, groups) => groups.iter().flatten().all(|e| cannot_assign(e, depth)),
         Expr::Binary(_, a, b) | Expr::Cmp(_, a, b) | Expr::Concat(a, b) => {
             cannot_assign(a, depth) && cannot_assign(b, depth)
+        }
+        _ => false,
+    }
+}
+
+/// Do two expressions that assign nothing surely name the same variable or
+/// element? Anything but the usual forms of a subscript counts as "no".
+fn same_lvalue(a: &Expr, b: &Expr, depth: usize) -> bool {
+    let Some(depth) = depth.checked_sub(1) else {
+        return false;
+    };
+    match (ungroup(a), ungroup(b)) {
+        (Expr::Num(a), Expr::Num(b)) => a == b,
+        (Expr::Str(a), Expr::Str(b)) => a == b,
+        (Expr::Var(a), Expr::Var(b)) => a == b,
+        (Expr::Field(a), Expr::Field(b)) => same_lvalue(a, b, depth),
+        (Expr::Concat(a, c), Expr::Concat(b, d)) => {
+            same_lvalue(a, b, depth) && same_lvalue(c, d, depth)
+        }
+        (Expr::Elem(a, subs_a), Expr::Elem(b, subs_b)) => {
+            a == b
+                && subs_a.len() == subs_b.len()
+                && subs_a.iter().zip(subs_b).all(|(a, b)| {
+                    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_lvalue(a, b, depth))
+                })
         }
         _ => false,
     }

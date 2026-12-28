@@ -22,6 +22,8 @@ struct PatchOptions {
     dry_run: bool,
     reverse: bool,
     target_file: Option<String>,
+    /// `-i FILE` or the second operand; `None` and `-` are stdin.
+    patch_file: Option<String>,
 }
 
 #[allow(clippy::result_large_err)]
@@ -31,12 +33,22 @@ fn parse_patch_args(args: &[String]) -> std::result::Result<PatchOptions, ExecRe
         dry_run: false,
         reverse: false,
         target_file: None,
+        patch_file: None,
     };
+    let mut operands = Vec::new();
     let mut p = super::arg_parser::ArgParser::new(args);
 
     while !p.is_done() {
         if let Some(val) = p.flag_value_opt("-p") {
             opts.strip = val.parse().unwrap_or(0);
+        } else if let Some(val) = p
+            .flag_value_any(&["-i", "--input"], "patch")
+            .map_err(|e| ExecResult::err(format!("{e}\n"), 2))?
+        {
+            opts.patch_file = Some(val.to_string());
+        } else if let Some(val) = p.current().and_then(|a| a.strip_prefix("--input=")) {
+            opts.patch_file = Some(val.to_string());
+            p.advance();
         } else if p.flag("--dry-run") {
             opts.dry_run = true;
         } else if p.flag_any(&["-R", "--reverse"]) {
@@ -48,13 +60,31 @@ fn parse_patch_args(args: &[String]) -> std::result::Result<PatchOptions, ExecRe
             // Unknown option-shaped token → reject (patch exits 2).
             return Err(super::invalid_option("patch", arg, 2));
         } else if let Some(arg) = p.positional() {
-            opts.target_file = Some(arg.to_string());
+            operands.push(arg);
         } else {
             p.advance();
         }
     }
+    if let Some(extra) = operands.get(2) {
+        return Err(ExecResult::err(
+            format!(
+                "patch: {extra}: extra operand\npatch: Try 'patch --help' for more information.\n"
+            ),
+            2,
+        ));
+    }
+    opts.target_file = operands.first().map(|s| (*s).to_string());
+    // The second operand wins over `-i`, as in GNU patch.
+    if let Some(file) = operands.get(1) {
+        opts.patch_file = Some((*file).to_string());
+    }
 
     Ok(opts)
+}
+
+/// Whether `patch args` takes its diff from stdin.
+pub(crate) fn reads_stdin(args: &[String]) -> bool {
+    parse_patch_args(args).is_ok_and(|opts| opts.patch_file.is_none_or(|f| f == "-"))
 }
 
 /// A single hunk from a unified diff
@@ -323,7 +353,7 @@ impl Builtin for Patch {
     async fn execute(&self, ctx: Context<'_>) -> Result<ExecResult> {
         if let Some(r) = super::check_help_version(
             ctx.args,
-            "Usage: patch [OPTION]... [FILE]\nApply a unified diff patch to FILE(s).\n\n  -pNUM\tstrip NUM leading path components\n  --dry-run\tprint results without modifying files\n  -R, --reverse\treverse the patch\n  --help\tdisplay this help and exit\n  --version\toutput version information and exit\n",
+            "Usage: patch [OPTION]... [FILE [PATCHFILE]]\nApply a unified diff patch to FILE(s).\n\n  -i, --input=PATCHFILE\tread the patch from PATCHFILE instead of stdin\n  -pNUM\tstrip NUM leading path components\n  --dry-run\tprint results without modifying files\n  -R, --reverse\treverse the patch\n  --help\tdisplay this help and exit\n  --version\toutput version information and exit\n",
             Some("patch (bashkit) 0.1"),
         ) {
             return Ok(r);
@@ -333,8 +363,24 @@ impl Builtin for Patch {
             Err(e) => return Ok(e),
         };
 
-        let input = match ctx.stdin {
-            Some(s) if !s.is_empty() => s.to_string(),
+        let input = match opts.patch_file.as_deref() {
+            None | Some("-") => ctx.stdin.map(|s| s.to_string()).unwrap_or_default(),
+            Some(file) => match ctx.fs.read_file(&resolve_path(ctx.cwd, file)).await {
+                Ok(bytes) => {
+                    ctx.consume_budget_input(bytes.len())?;
+                    String::from_utf8_lossy(&bytes).into_owned()
+                }
+                Err(e) => {
+                    let reason = crate::error::io_error_reason(&e);
+                    return Ok(ExecResult::err(
+                        format!("patch: **** Can't open patch file {file} : {reason}\n"),
+                        2,
+                    ));
+                }
+            },
+        };
+        let input = match input {
+            s if !s.is_empty() => s,
             _ => {
                 return Ok(ExecResult::err(
                     "patch: no input (expected unified diff on stdin)\n".to_string(),

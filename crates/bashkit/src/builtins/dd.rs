@@ -146,6 +146,28 @@ fn parse_opts(args: &[String]) -> std::result::Result<Opts, String> {
     Ok(o)
 }
 
+/// How much `dd args` reads from stdin: up to `skip` and `count` when both
+/// are known, so that the next command goes on after it. `None` for a usage
+/// error, which reads nothing.
+pub(crate) fn stdin_bytes(args: &[String]) -> Option<StdinBytes> {
+    let o = parse_opts(args).ok()?;
+    if !matches!(o.input.as_deref(), None | Some("-") | Some("/dev/stdin")) {
+        return None;
+    }
+    let blocks = |n: usize, bytes: bool| if bytes { Some(n) } else { n.checked_mul(o.ibs) };
+    let len = o
+        .count
+        .and_then(|n| blocks(n, o.count_bytes))
+        .and_then(|n| n.checked_add(blocks(o.skip, o.skip_bytes)?));
+    Some(len.map_or(StdinBytes::All, StdinBytes::First))
+}
+
+/// The part of its stdin a command takes.
+pub(crate) enum StdinBytes {
+    All,
+    First(usize),
+}
+
 // THREAT[TM-DOS-003] THREAT[TM-DOS-103]: Padding must fit both limits before growth.
 fn padded_len(len: usize, ibs: usize, limit: usize) -> Option<usize> {
     let remainder = len % ibs;

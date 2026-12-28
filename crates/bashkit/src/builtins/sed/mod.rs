@@ -516,6 +516,22 @@ impl Builtin for Sed {
             }
         }
 
+        // `q` leaves a shared stdin after the line it stopped at, as GNU sed
+        // does for a file: `{ sed 1q; sort; } < f` keeps the header on top.
+        if machine.finished()
+            && machine.feed.is_none()
+            && !replaced
+            && names.iter().all(|name| name == "-")
+            && names.len() == 1
+            && let Some(stdin) = ctx.stdin
+            && let Some(slot) = ctx.shell.as_ref().and_then(|s| s.stdin_consumed.as_ref())
+        {
+            slot.store(
+                stdin.len().saturating_sub(machine.unread_bytes()),
+                std::sync::atomic::Ordering::Release,
+            );
+        }
+
         if let Some(feed) = machine.feed.take() {
             if let Some(error) = feed.failed {
                 return Err(error);

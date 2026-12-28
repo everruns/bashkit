@@ -393,12 +393,19 @@ struct RgTypeGlob {
 }
 
 enum RgMatcher {
-    Rust(Regex),
+    Rust(RgRust),
     Fancy(RgFancy),
+}
+
+struct RgRust {
+    regex: Regex,
+    /// See [`RgMatcher::replacement_too_long`].
+    capped: AtomicBool,
 }
 
 /// `-P`: a backtracking search can give up at its step limit.
 struct RgFancy {
+    capped: AtomicBool,
     regex: fancy_regex::Regex,
     /// A search gave up since the flag was last taken. The callers below see
     /// "no match", which is wrong, so the input's result must be discarded.
@@ -448,13 +455,6 @@ impl<'a> RgMatch<'a> {
     }
 }
 
-fn rg_replacement_cap_marker() -> String {
-    format!(
-        "[rg: replacement output capped at {} bytes]",
-        RG_MAX_REPLACEMENT_OUTPUT_BYTES
-    )
-}
-
 fn replacement_output_projection(
     haystack_len: usize,
     replacement: &str,
@@ -497,16 +497,43 @@ impl RgMatcher {
         }
     }
 
+    fn rust(regex: Regex) -> Self {
+        Self::Rust(RgRust {
+            regex,
+            capped: AtomicBool::new(false),
+        })
+    }
+
+    fn capped(&self) -> &AtomicBool {
+        match self {
+            Self::Rust(rust) => &rust.capped,
+            Self::Fancy(fancy) => &fancy.capped,
+        }
+    }
+
+    /// Stands for a line whose replacement passes
+    /// [`RG_MAX_REPLACEMENT_OUTPUT_BYTES`]: `RgSearch::push` drops the output
+    /// of this input and reports the limit.
+    fn replacement_too_long(&self) -> String {
+        self.capped().store(true, Ordering::Relaxed);
+        String::new()
+    }
+
+    /// Whether a replacement was too long since the last call.
+    fn take_capped(&self) -> bool {
+        self.capped().swap(false, Ordering::Relaxed)
+    }
+
     fn is_match(&self, text: &str) -> bool {
         match self {
-            Self::Rust(regex) => regex.is_match(text),
+            Self::Rust(RgRust { regex, .. }) => regex.is_match(text),
             Self::Fancy(fancy) => fancy.note(fancy.regex.is_match(text)).unwrap_or(false),
         }
     }
 
     fn find<'a>(&self, text: &'a str) -> Option<RgMatch<'a>> {
         match self {
-            Self::Rust(regex) => regex.find(text).map(|mat| RgMatch {
+            Self::Rust(RgRust { regex, .. }) => regex.find(text).map(|mat| RgMatch {
                 text: mat.as_str(),
                 start: mat.start(),
                 end: mat.end(),
@@ -526,7 +553,7 @@ impl RgMatcher {
     // return preserves early exit without rebuilding eager per-line match Vecs.
     fn for_each_match<'a>(&self, text: &'a str, mut f: impl FnMut(RgMatch<'a>) -> bool) {
         match self {
-            Self::Rust(regex) => {
+            Self::Rust(RgRust { regex, .. }) => {
                 for mat in regex.find_iter(text) {
                     if !f(RgMatch {
                         text: mat.as_str(),
@@ -553,7 +580,7 @@ impl RgMatcher {
 
     fn count_matches(&self, text: &str) -> usize {
         match self {
-            Self::Rust(regex) => regex.find_iter(text).count(),
+            Self::Rust(RgRust { regex, .. }) => regex.find_iter(text).count(),
             Self::Fancy(fancy) => fancy.matches(text).count(),
         }
     }
@@ -565,20 +592,20 @@ impl RgMatcher {
         // references like `$1` cannot bypass the plain replacement length check.
         let match_count = self.count_matches(text);
         if replacement_output_exceeds_cap(text.len(), replacement, match_count, true) {
-            return rg_replacement_cap_marker();
+            return self.replacement_too_long();
         }
         match self {
-            Self::Rust(regex) => regex.replace_all(text, replacement).into_owned(),
+            Self::Rust(RgRust { regex, .. }) => regex.replace_all(text, replacement).into_owned(),
             Self::Fancy(fancy) => fancy.replacen(text, 0, replacement),
         }
     }
 
     fn replace_first(&self, text: &str, replacement: &str) -> String {
         if replacement_output_exceeds_cap(text.len(), replacement, 1, true) {
-            return rg_replacement_cap_marker();
+            return self.replacement_too_long();
         }
         match self {
-            Self::Rust(regex) => regex.replace(text, replacement).into_owned(),
+            Self::Rust(RgRust { regex, .. }) => regex.replace(text, replacement).into_owned(),
             Self::Fancy(fancy) => fancy.replacen(text, 1, replacement),
         }
     }
@@ -1503,6 +1530,7 @@ impl RgOptions {
                 .build()
                 .map(|regex| {
                     RgMatcher::Fancy(RgFancy {
+                        capped: AtomicBool::new(false),
                         regex,
                         gave_up: AtomicBool::new(false),
                     })
@@ -1516,7 +1544,7 @@ impl RgOptions {
             .size_limit(super::search_common::REGEX_SIZE_LIMIT)
             .dfa_size_limit(super::search_common::REGEX_DFA_SIZE_LIMIT)
             .build()
-            .map(RgMatcher::Rust)
+            .map(RgMatcher::rust)
             .map_err(|e| Error::Execution(format!("rg: invalid pattern: {}", e)))
     }
 
@@ -3219,6 +3247,18 @@ impl RgInput {
     }
 }
 
+/// Whether `rg args` reads stdin: as its input when no path is given, for a
+/// path `-`, or for `-f -`.
+pub(crate) fn reads_stdin(args: &[String]) -> bool {
+    RgOptions::parse(args).is_ok_and(|opts| {
+        !opts.type_list
+            && !opts.list_files
+            && (opts.paths.is_empty()
+                || opts.paths.iter().any(|p| p == "-")
+                || opts.pattern_files.iter().any(|f| f == "-"))
+    })
+}
+
 async fn load_rg_pattern_files(
     fs: &dyn crate::fs::FileSystem,
     cwd: &Path,
@@ -3231,7 +3271,10 @@ async fn load_rg_pattern_files(
             stdin.unwrap_or("").to_string()
         } else {
             let path = resolve_path(cwd, &pattern_file);
-            read_text_file(fs, &path, "rg").await?
+            read_text_file(fs, &path, "rg").await.map_err(|mut e| {
+                e.exit_code = 2;
+                e
+            })?
         };
 
         opts.patterns
@@ -5943,6 +5986,15 @@ impl RgSearch<'_> {
             ));
             return;
         }
+        if self.regex.take_capped() {
+            self.output.truncate(mark);
+            self.any_match = any_match;
+            self.error(&format!(
+                "rg: {}: replacement output limit ({RG_MAX_REPLACEMENT_OUTPUT_BYTES} bytes) exceeded\n",
+                input.display
+            ));
+            return;
+        }
         self.done = done;
     }
 
@@ -6761,7 +6813,7 @@ impl RgSearch<'_> {
                                         replacement,
                                     )
                                 {
-                                    output.push_str(&rg_replacement_cap_marker());
+                                    output.push_str(&regex.replacement_too_long());
                                     output.push(record_terminator);
                                     line_idx += 1;
                                     continue;
@@ -7222,7 +7274,7 @@ impl RgSearch<'_> {
                                 replacement.as_str(),
                             )
                         {
-                            output.push_str(&rg_replacement_cap_marker());
+                            output.push_str(&regex.replacement_too_long());
                             output.push(record_terminator);
                             truncate_rg_output(output, output_limit);
                             continue;
@@ -7307,7 +7359,7 @@ impl RgSearch<'_> {
                             replacement.as_str(),
                         )
                     {
-                        output.push_str(&rg_replacement_cap_marker());
+                        output.push_str(&regex.replacement_too_long());
                         output.push(record_terminator);
                         truncate_rg_output(output, output_limit);
                         continue;
@@ -7371,7 +7423,7 @@ impl RgSearch<'_> {
                             replacement.as_str(),
                         )
                     {
-                        output.push_str(&rg_replacement_cap_marker());
+                        output.push_str(&regex.replacement_too_long());
                         output.push(record_terminator);
                         truncate_rg_output(output, output_limit);
                         continue;
@@ -7517,7 +7569,7 @@ mod tests {
 
     #[test]
     fn rg_match_stream_callback_can_stop_iteration() {
-        let regex = RgMatcher::Rust(Regex::new("a").expect("valid regex"));
+        let regex = RgMatcher::rust(Regex::new("a").expect("valid regex"));
         let mut seen = 0usize;
 
         regex.for_each_match("aaaa", |_| {
@@ -7530,7 +7582,7 @@ mod tests {
 
     #[test]
     fn rg_multiline_collection_stops_at_max_count() {
-        let regex = RgMatcher::Rust(Regex::new("a").expect("valid regex"));
+        let regex = RgMatcher::rust(Regex::new("a").expect("valid regex"));
         let content = "a\na\na";
         let lines: Vec<_> = iter_rg_lines(content, false, false).collect();
 
@@ -14920,18 +14972,11 @@ mod tests {
             files,
         )
         .await;
-        assert_eq!(all.exit_code, 0);
-        assert!(
-            all.stdout.contains("replacement output capped"),
-            "expected cap marker, got: {:?}", // debug-ok: assert-failure message
-            &all.stdout[..all.stdout.len().min(200)]
-        );
-        // The cap must actually prevent allocation past the threshold (plus
-        // some framing overhead like filename + colon + the marker itself).
-        assert!(
-            all.stdout.len() < 2 * RG_MAX_REPLACEMENT_OUTPUT_BYTES,
-            "replace_all output bypassed the cap: {} bytes",
-            all.stdout.len()
+        assert_eq!(all.exit_code, 2);
+        assert_eq!(all.stdout, "");
+        assert_eq!(
+            all.stderr,
+            "rg: /big.txt: replacement output limit (1048576 bytes) exceeded\n"
         );
     }
 
@@ -14977,16 +15022,11 @@ mod tests {
         ] {
             let result = run_rg(&args, None, files).await;
 
-            assert_eq!(result.exit_code, 0);
-            assert!(
-                result.stdout.contains("replacement output capped"),
-                "expected cap marker, got: {:?}", // debug-ok: assert-failure message
-                &result.stdout[..result.stdout.len().min(200)]
-            );
-            assert!(
-                result.stdout.len() < 2 * RG_MAX_REPLACEMENT_OUTPUT_BYTES,
-                "only-matching replacement output bypassed the cap: {} bytes",
-                result.stdout.len()
+            assert_eq!(result.exit_code, 2);
+            assert_eq!(result.stdout, "");
+            assert_eq!(
+                result.stderr,
+                "rg: /big.txt: replacement output limit (1048576 bytes) exceeded\n"
             );
         }
     }
@@ -15004,16 +15044,11 @@ mod tests {
         )
         .await;
 
-        assert_eq!(result.exit_code, 0);
-        assert!(
-            result.stdout.contains("replacement output capped"),
-            "expected cap marker, got: {:?}", // debug-ok: assert-failure message
-            &result.stdout[..result.stdout.len().min(200)]
-        );
-        assert!(
-            result.stdout.len() < 2 * RG_MAX_REPLACEMENT_OUTPUT_BYTES,
-            "capture replacement output bypassed the cap: {} bytes",
-            result.stdout.len()
+        assert_eq!(result.exit_code, 2);
+        assert_eq!(result.stdout, "");
+        assert_eq!(
+            result.stderr,
+            "rg: /big.txt: replacement output limit (1048576 bytes) exceeded\n"
         );
     }
 

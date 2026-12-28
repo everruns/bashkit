@@ -1,8 +1,8 @@
 //! comm builtin command - compare two sorted files line by line
 //!
 //! Decision: options follow GNU comm (`-123z`, `--output-delimiter`,
-//! `--total`, `--zero-terminated`); `--check-order`/`--nocheck-order` are
-//! accepted but order is never checked. Lines are compared as bytes, so
+//! `--total`, `--zero-terminated`, `--check-order`, `--nocheck-order`). As in
+//! GNU, unsorted input is reported once a line has no partner. Lines are compared as bytes, so
 //! non-UTF-8 lines only match when they are identical (see `byte_text`).
 
 use async_trait::async_trait;
@@ -33,6 +33,33 @@ struct CommOptions {
     delimiter: String,
     total: bool,
     zero_terminated: bool,
+    /// `--check-order`, `--nocheck-order`; the last one wins.
+    check_order: Option<bool>,
+}
+
+/// Which of the two inputs were found out of order.
+struct OrderCheck {
+    option: Option<bool>,
+    /// A line had no partner: only then does it matter by default.
+    unpaired: bool,
+    reported: [bool; 2],
+    stderr: String,
+}
+
+impl OrderCheck {
+    /// Compare line `at` of input `file` with the one before it, at the end
+    /// of the input the last two. False when `--check-order` ends the run.
+    fn advance(&mut self, file: usize, lines: &[&[u8]], at: usize) -> bool {
+        let at = at.min(lines.len().saturating_sub(1));
+        let on = self.option.unwrap_or(self.unpaired);
+        if at == 0 || !on || self.reported[file] || lines[at - 1] <= lines[at] {
+            return true;
+        }
+        self.reported[file] = true;
+        self.stderr
+            .push_str(&format!("comm: file {} is not in sorted order\n", file + 1));
+        self.option != Some(true)
+    }
 }
 
 #[allow(clippy::result_large_err)]
@@ -56,6 +83,7 @@ fn parse_comm_args(args: &[String]) -> std::result::Result<(CommOptions, Vec<Str
         delimiter: "\t".to_string(),
         total: false,
         zero_terminated: false,
+        check_order: None,
     };
     for o in parsed {
         match o.key {
@@ -64,6 +92,8 @@ fn parse_comm_args(args: &[String]) -> std::result::Result<(CommOptions, Vec<Str
             '3' => opts.suppress[2] = true,
             'z' => opts.zero_terminated = true,
             't' => opts.total = true,
+            'c' => opts.check_order = Some(true),
+            'C' => opts.check_order = Some(false),
             'o' => {
                 let d = o.value.unwrap_or_default();
                 // GNU: an empty delimiter means a NUL byte.
@@ -80,7 +110,7 @@ impl Builtin for Comm {
     async fn execute(&self, ctx: Context<'_>) -> Result<ExecResult> {
         if let Some(r) = Self::check_help(
             ctx.args,
-            "Usage: comm [OPTION]... FILE1 FILE2\nCompare two sorted files line by line.\n\n  -1\t\tsuppress column 1 (lines unique to FILE1)\n  -2\t\tsuppress column 2 (lines unique to FILE2)\n  -3\t\tsuppress column 3 (lines that appear in both files)\n  --output-delimiter=STR\tseparate columns with STR\n  --total\toutput a summary\n  -z, --zero-terminated\tline delimiter is NUL, not newline\n  --help\tdisplay this help and exit\n  --version\toutput version information and exit\n",
+            "Usage: comm [OPTION]... FILE1 FILE2\nCompare two sorted files line by line.\n\n  -1\t\tsuppress column 1 (lines unique to FILE1)\n  -2\t\tsuppress column 2 (lines unique to FILE2)\n  -3\t\tsuppress column 3 (lines that appear in both files)\n  --output-delimiter=STR\tseparate columns with STR\n  --check-order\tcheck that the input is sorted, even if all lines pair\n  --nocheck-order\tdo not check that the input is sorted\n  --total\toutput a summary\n  -z, --zero-terminated\tline delimiter is NUL, not newline\n  --help\tdisplay this help and exit\n  --version\toutput version information and exit\n",
             Some("comm (bashkit) 0.1"),
         ) {
             return Ok(r);
@@ -139,29 +169,40 @@ impl Builtin for Comm {
             }
         };
 
+        let mut order = OrderCheck {
+            option: opts.check_order,
+            unpaired: false,
+            reported: [false; 2],
+            stderr: String::new(),
+        };
         let (mut i, mut j) = (0, 0);
-        while i < lines1.len() && j < lines2.len() {
-            match lines1[i].cmp(lines2[j]) {
-                std::cmp::Ordering::Less => {
-                    emit(0, lines1[i], &mut output);
-                    i += 1;
-                }
-                std::cmp::Ordering::Greater => {
-                    emit(1, lines2[j], &mut output);
-                    j += 1;
-                }
-                std::cmp::Ordering::Equal => {
-                    emit(2, lines1[i], &mut output);
-                    i += 1;
-                    j += 1;
-                }
+        while i < lines1.len() || j < lines2.len() {
+            let ord = match (lines1.get(i), lines2.get(j)) {
+                (Some(a), Some(b)) => a.cmp(b),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                _ => std::cmp::Ordering::Greater,
+            };
+            match ord {
+                std::cmp::Ordering::Less => emit(0, lines1[i], &mut output),
+                std::cmp::Ordering::Greater => emit(1, lines2[j], &mut output),
+                std::cmp::Ordering::Equal => emit(2, lines1[i], &mut output),
             }
-        }
-        for line in &lines1[i..] {
-            emit(0, line, &mut output);
-        }
-        for line in &lines2[j..] {
-            emit(1, line, &mut output);
+            order.unpaired |= ord.is_ne();
+            let mut go_on = true;
+            if ord.is_le() {
+                i += 1;
+                go_on = order.advance(0, &lines1, i);
+            }
+            if go_on && ord.is_ge() {
+                j += 1;
+                go_on = order.advance(1, &lines2, j);
+            }
+            if !go_on {
+                let mut result = ExecResult::ok_bytes(output);
+                result.stderr = order.stderr.into();
+                result.exit_code = 1;
+                return Ok(result);
+            }
         }
 
         if opts.total {
@@ -170,7 +211,15 @@ impl Builtin for Comm {
             output.push(sep);
         }
 
-        Ok(ExecResult::ok_bytes(output))
+        let mut result = ExecResult::ok_bytes(output);
+        if order.reported.contains(&true) {
+            order
+                .stderr
+                .push_str("comm: input is not in sorted order\n");
+            result.stderr = order.stderr.into();
+            result.exit_code = 1;
+        }
+        Ok(result)
     }
 }
 

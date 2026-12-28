@@ -243,6 +243,60 @@ fn parse_opts(args: &[String]) -> std::result::Result<Opts, Box<ExecResult>> {
     Ok(o)
 }
 
+/// Whether `awk args` reads stdin. A program that has only `BEGIN` rules
+/// reads no main input, unless it calls `getline` for it.
+pub(crate) fn reads_stdin(args: &[String]) -> bool {
+    let Ok(opts) = parse_opts(args) else {
+        return false;
+    };
+    let mut program = String::new();
+    let mut known = true;
+    for source in &opts.progs {
+        match source {
+            ProgSrc::Text(text) => {
+                program.push_str(text);
+                program.push('\n');
+            }
+            ProgSrc::File(f) if f == "-" => return true,
+            ProgSrc::File(_) => known = false,
+        }
+    }
+    // `getline < "-"` takes stdin next to any file operands.
+    if opts.operands.iter().any(|o| o == "-") || program.contains("\"-\"") {
+        return true;
+    }
+    // `var=value` is an assignment, not a file.
+    let is_assignment = |operand: &String| {
+        operand.split_once('=').is_some_and(|(name, _)| {
+            !name.starts_with(|c: char| c.is_ascii_digit())
+                && !name.is_empty()
+                && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        })
+    };
+    if !opts.operands.iter().all(is_assignment) {
+        return false;
+    }
+    // `cmd | getline` reads the command, any other `getline` may read stdin.
+    let asks_for_a_line = program
+        .match_indices("getline")
+        .any(|(at, _)| !program[..at].trim_end().ends_with(['|', '&']));
+    if !known || asks_for_a_line {
+        return true;
+    }
+    let sources = [Source {
+        name: String::new(),
+        start: 0,
+    }];
+    Parser::new(&program, &sources)
+        .parse_program()
+        .is_ok_and(|prog| {
+            !(prog.rules.is_empty()
+                && prog.end.is_empty()
+                && prog.beginfile.is_empty()
+                && prog.endfile.is_empty())
+        })
+}
+
 /// gawk's message for a parse error, and the exit status.
 fn format_parse_error(src: &str, sources: &[Source], e: &ParseError) -> (String, i32) {
     let pos = e.pos.min(src.len());
