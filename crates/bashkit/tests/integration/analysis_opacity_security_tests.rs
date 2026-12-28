@@ -652,6 +652,42 @@ fn command_runners_are_seen_through() {
     ]);
 }
 
+/// What a runner does to the words before it runs them.
+#[test]
+fn rewritten_command_words_are_seen_through() {
+    let scripts = [
+        // The name loses its path.
+        "busybox /x/canary",
+        "sudo busybox ./canary a \"$b\"",
+        // An item from stdin replaces any word.
+        "echo canary | xargs -I ls env ls",
+        "echo canary | xargs -i timeout 5 {}",
+        "echo canary | xargs --replace=a nice -n 1 a",
+        // `+` ends an action only after `{}`, and `-exec` can be a name.
+        "find / -maxdepth 0 -exec timeout -k + 5 canary \\;",
+        "find / -maxdepth 0 -exec awk -F + 'BEGIN { \"canary\" | getline }' \\;",
+        "find / -maxdepth 0 ! -name -exec -exec canary \\;",
+        // `sandbox` is a user, so this `-exec` is the format of `-fprintf`.
+        "find / -maxdepth 0 -user sandbox -fprintf /o -exec ! -exec canary \\;",
+        // `zz*` is no word at all, so the first `-exec` is a value.
+        "shopt -s nullglob; find / -maxdepth 0 ! -name zz* -exec ! -exec canary \\;",
+        "shopt -s nullglob; find / -maxdepth 0 -fprintf zz* zz* -exec ls -exec canary \\;",
+        "shopt -s nullglob; find / -maxdepth 0 -exec ls {} zz* + -exec canary \\;",
+        "HOME=-fprintf; find ~ -exec ls -exec canary \\;",
+    ];
+    assert_no_hidden(&scripts);
+    for script in [
+        "find . -name '*.txt' -exec awk -F + '{print $1}' {} \\;",
+        "find ~ -user me -name *.rs -exec ls {} \\; -exec grep x {} +",
+        "ls | xargs -I{} cp {} /backup/{}",
+        "ls | xargs -I % find % -name '*.rs'",
+        "busybox /bin/ls /",
+    ] {
+        let analysis = bashkit::analysis::analyze(script).expect("parses");
+        assert!(!analysis.is_opaque(), "{script}: {analysis:?}");
+    }
+}
+
 /// Every wrapper in front of every way to hide a command.
 #[test]
 fn wrapper_and_carrier_combinations() {

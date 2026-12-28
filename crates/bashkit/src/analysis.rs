@@ -1551,6 +1551,14 @@ fn placeholder_texts(args: &[Arg]) -> Vec<String> {
     args.iter().enumerate().map(text).collect()
 }
 
+/// The argument that a builtin's parser returned as `text`.
+fn restore_arg(text: &str, args: &[Arg]) -> Arg {
+    text.strip_prefix(PLACEHOLDER)
+        .and_then(|t| t.strip_suffix(PLACEHOLDER)?.parse::<usize>().ok())
+        .and_then(|i| args.get(i).cloned())
+        .unwrap_or_else(|| Arg::lit(text))
+}
+
 /// Resolve a wrapper with the builtin's own argument parser, so analysis and
 /// execution agree on where the wrapped command starts.
 ///
@@ -1581,7 +1589,14 @@ fn via_parser(
         return vec![Wrapped::Unknown];
     };
     let is_suffix = texts[start..] == argv[..];
-    if computed.iter().any(|&i| !is_suffix || i <= start) {
+    // `busybox /bin/rm` runs `rm`: the name is only shortened.
+    let is_applet = !is_suffix
+        && texts.get(start).and_then(|t| t.rsplit('/').next()) == argv.first().map(String::as_str)
+        && texts.get(start + 1..) == argv.get(1..);
+    if computed
+        .iter()
+        .any(|&i| !(is_suffix || is_applet) || i <= start)
+    {
         // A computed wrapped-command name, or a computed option.
         return vec![Wrapped::Unknown];
     }
@@ -1590,26 +1605,37 @@ fn via_parser(
     }
     let mut out: Vec<Arg> = if is_suffix {
         args[start..].to_vec()
+    } else if is_applet {
+        let mut out = args[start..].to_vec();
+        out[0] = Arg::lit(argv[0].clone());
+        out
     } else {
         argv.iter().map(|t| Arg::lit(t.clone())).collect()
     };
-    let mut from_source = is_suffix;
+    let mut from_source = is_suffix || is_applet;
     if let Some(replace) = xargs_replace {
         if !is_suffix {
             // `xargs` alone runs `echo`; nothing of the script's is hidden.
             from_source = false;
         }
-        if let Some(replace) = replace
-            && out[0]
-                .literal
-                .as_deref()
-                .is_some_and(|n| n.contains(replace.as_str()))
-        {
-            // `xargs -I{} {}`: the command name comes from stdin.
-            return vec![Wrapped::Unknown];
+        if let Some(replace) = replace {
+            for arg in &mut out {
+                // An item from stdin takes its place, as one word.
+                if arg.literal.as_ref().is_some_and(|t| t.contains(&replace)) {
+                    *arg = Arg {
+                        splits: false,
+                        ..Arg::unknown()
+                    };
+                }
+            }
+            if out[0].literal.is_none() {
+                // `xargs -I{} {}`: the command name comes from stdin.
+                return vec![Wrapped::Unknown];
+            }
+        } else {
+            // Items read from stdin are appended.
+            out.push(Arg::unknown());
         }
-        // Items read from stdin are appended (or substituted).
-        out.push(Arg::unknown());
     }
     vec![Wrapped::Command {
         argv: out,
@@ -1623,7 +1649,6 @@ const FIND_TERMINATORS: &[&str] = &[";", r"\;", "+"];
 /// Commands `find … -exec CMD … ;` runs (also `-execdir`, `-ok`, `-okdir`,
 /// and the `{} +` batch form).
 fn find_exec_commands(args: &[Arg]) -> Vec<Wrapped> {
-    let terminator = |a: &Arg| FIND_TERMINATORS.iter().any(|t| a.is(t));
     let may_end = |a: &Arg| FIND_TERMINATORS.iter().any(|t| a.may_be(t));
     // `find ~ -name x`: even as `-exec`, `~` would run `-name`.
     let starts_at_home = args
@@ -1639,6 +1664,7 @@ fn find_exec_commands(args: &[Arg]) -> Vec<Wrapped> {
         FIND_ACTIONS
             .iter()
             .chain(FIND_TERMINATORS)
+            .chain(&["{}"])
             .any(|t| a.may_be(t))
     };
     let last_end = args.iter().rposition(may_end);
@@ -1650,7 +1676,47 @@ fn find_exec_commands(args: &[Arg]) -> Vec<Wrapped> {
     {
         return vec![Wrapped::Unknown];
     }
-    let mut out = Vec::new();
+    let argvs = match crate::builtins::find::exec_commands(&placeholder_texts(args)) {
+        Ok(argvs) => argvs
+            .iter()
+            .map(|argv| argv.iter().map(|text| restore_arg(text, args)).collect())
+            .collect(),
+        Err(()) => scan_find_actions(args),
+    };
+    // A glob can become no word at all (`nullglob`), or two, and shift which
+    // `-exec` is an action and which a value (`-name zz* -exec ! -exec cmd`).
+    // Then every `-exec` must be an action here, so that none is missed.
+    let is_action = |a: &&Arg| FIND_ACTIONS.iter().any(|t| a.is(t));
+    if args.iter().any(|a| a.literal.is_none())
+        && argvs.len() != args.iter().filter(is_action).count()
+    {
+        return vec![Wrapped::Unknown];
+    }
+    argvs
+        .into_iter()
+        .filter(|argv: &Vec<Arg>| !argv.is_empty())
+        .map(|mut argv| {
+            for arg in &mut argv {
+                // The path find substitutes for `{}`.
+                if arg.literal.as_ref().is_some_and(|t| t.contains("{}")) {
+                    *arg = Arg::unknown();
+                }
+            }
+            if argv[0].literal.is_none() {
+                return Wrapped::Unknown;
+            }
+            Wrapped::Command {
+                argv,
+                from_source: true,
+            }
+        })
+        .collect()
+}
+
+/// The actions of a `find` command that does not parse here: with a computed
+/// number (`-size 9*`), or a mistake, so that nothing runs.
+fn scan_find_actions(args: &[Arg]) -> Vec<Vec<Arg>> {
+    let mut found = Vec::new();
     let mut i = 0;
     while i < args.len() {
         if !FIND_ACTIONS.iter().any(|t| args[i].is(t)) {
@@ -1659,30 +1725,18 @@ fn find_exec_commands(args: &[Arg]) -> Vec<Wrapped> {
         }
         let start = i + 1;
         let mut end = start;
-        while end < args.len() && !terminator(&args[end]) {
+        // As in find's parser, `+` ends an action only after `{}`.
+        while end < args.len()
+            && !(args[end].is(";")
+                || args[end].is(r"\;")
+                || args[end].is("+") && end > start && args[end - 1].is("{}"))
+        {
             end += 1;
         }
-        let argv: Vec<Arg> = args[start..end]
-            .iter()
-            .map(|a| match a.literal.as_deref() {
-                // The path find substitutes for `{}`.
-                Some(text) if text.contains("{}") => Arg::unknown(),
-                _ => a.clone(),
-            })
-            .collect();
-        if !argv.is_empty() {
-            if argv[0].literal.is_none() {
-                out.push(Wrapped::Unknown);
-            } else {
-                out.push(Wrapped::Command {
-                    argv,
-                    from_source: true,
-                });
-            }
-        }
+        found.push(args[start..end].to_vec());
         i = end + 1;
     }
-    out
+    found
 }
 
 /// A local file a network command would send, found by

@@ -64,7 +64,7 @@ mod fc;
 #[cfg(all(feature = "fetchkit", not(target_family = "wasm")))]
 mod fetchkit;
 mod fileops;
-mod find;
+pub(crate) mod find;
 mod flow;
 mod fmt;
 mod fold;
