@@ -10,6 +10,7 @@
 * **Threat**: TM-ESC-032 hardened. `set -x; env PS4='$(cmd)' ls` ran `cmd` while transparent, and so did `dotenv` with a `PS4` in the file. `env` assignments to a prompt variable make a script opaque like `PS4=… ls`, and `dotenv` counts as a write to unknown names. See [Script Analysis](integrations/script-analysis.md).
 * **GNU messages (#3213)**: the `Try '... --help'` line and the messages for a closed stdin come from one place, `builtins/usage.rs`. `chmod` gained `-R`, `-v`, `-c`, `-f` and `--reference`; they had been refused without a test noticing, since no matrix has `chmod` with options.
 * **Regular expressions with large repeats (#3253)**: `^([^/]{1,255}/){1,10}$` answered status 2, which `if` takes as no. See TM-DOS-023 in the [Threat Model](security/threat-model.md).
+* **Threat**: TM-INF-018 hardened. jq's `localtime` and `strflocaltime` used the time zone of the host and ignored `TZ`, `now` ignored `fixed_epoch` and `epoch_offset`, and `strptime` with `%Q` looked zone names up in the host's zoneinfo. All use the sandbox's now, in `yq` too. See [jq](foundations/jq.md#time-and-time-zone).
 * **Filters give back a redirected file as they read it (#3257)**: `sed`, `tr`, `expand`, `fmt`, `dd` and `iconv` held the whole input next to the output, and `exec < file` read its file twice. See [Shell stdin ownership](foundations/architecture.md#shell-stdin-ownership).
 * **Wasm size caps**: these fixes add 31 KB gzip to the browser package, so its caps rose by about 2%. See [Browser Package](runtimes/browser-package.md).
 

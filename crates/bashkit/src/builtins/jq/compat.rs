@@ -143,15 +143,15 @@ def implode:
   map(if type == "number" and (. > 1114111 or (. >= 55296 and . <= 57343))
       then 65533 else . end)
   | _bk_implode;
-def _bk_strptime($f): strptime($f);
 def strptime($f):
   if type != "string" or ($f | type) != "string" then
     error("strptime/1 requires string inputs and arguments")
   else
     . as $s
-    | try _bk_strptime($f)
+    | try (_bk_strptime($f) | gmtime)
       catch error("date \($s | tojson) does not match format \($f | tojson)")
   end;
+def localtime: _bk_wall_time | gmtime;
 def fromdateiso8601: strptime("%Y-%m-%dT%H:%M:%SZ") | mktime;
 def fromdate: fromdateiso8601;
 def @base64d:

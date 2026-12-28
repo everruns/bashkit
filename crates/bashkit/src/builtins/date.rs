@@ -122,6 +122,11 @@ mod iana {
             })
         }
 
+        #[cfg(feature = "jq")]
+        pub(super) fn into_jiff(self) -> TimeZone {
+            self.0
+        }
+
         fn offset_at(&self, seconds: i64) -> ZoneOffset {
             let info = self.0.to_offset_info(timestamp(seconds));
             ZoneOffset {
@@ -455,6 +460,19 @@ impl Date {
             .checked_add(t[5])?;
         let dt = base.checked_add_signed(Duration::try_seconds(secs)?)?;
         timezone.local_to_utc(dt, "").ok().map(|d| d.timestamp())
+    }
+
+    /// The sandbox `TZ` as a jiff zone, for jq.
+    #[cfg(feature = "jq")]
+    pub(super) fn jiff_zone(
+        tz: Option<&String>,
+    ) -> std::result::Result<jiff::tz::TimeZone, String> {
+        match SandboxTimezone::from_env(tz) {
+            Ok(SandboxTimezone::Utc) => Ok(jiff::tz::TimeZone::UTC),
+            #[cfg(feature = "tzdata")]
+            Ok(SandboxTimezone::Iana(zone)) => Ok(zone.into_jiff()),
+            Err(message) => Err(message.replacen("date: ", "", 1)),
+        }
     }
 
     /// Current virtual time as (epoch seconds, nanoseconds). Shared with
