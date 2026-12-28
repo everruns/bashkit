@@ -1,0 +1,53 @@
+# `llm` for bashkit: Simon Willison's llm command line, on Everruns drivers.
+#
+# Important decision: own workspace, not a member of the root one. The Everruns
+# crates need Rust 1.100 and link aws-lc-rs, while bashkit itself keeps a 1.96
+# consumer floor and a tree without C crypto. A separate lockfile keeps both
+# promises even for `cargo build --workspace --all-features` at the root.
+# Not published: hosts opt in with a path or git dependency.
+# See knowledge/integrations/llm-command.md.
+[workspace]
+
+[package]
+name = "bashkit-llm"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100.0"
+license = "MIT"
+publish = false
+description = "The llm command for bashkit, running on Everruns model drivers"
+repository = "https://github.com/everruns/bashkit"
+readme = "README.md"
+
+[features]
+default = ["anthropic", "openai", "gemini", "openrouter"]
+# One feature per vendor, passed through to everruns-drivers.
+anthropic = ["everruns-drivers/anthropic"]
+bedrock = ["everruns-drivers/bedrock"]
+cloudflare = ["everruns-drivers/cloudflare"]
+fireworks = ["everruns-drivers/fireworks"]
+gemini = ["everruns-drivers/gemini"]
+groq = ["everruns-drivers/groq"]
+mistral = ["everruns-drivers/mistral"]
+openai = ["everruns-drivers/openai"]
+openrouter = ["everruns-drivers/openrouter"]
+vercel = ["everruns-drivers/vercel"]
+
+[dependencies]
+bashkit = { path = "../../crates/bashkit", default-features = false }
+everruns-contracts = { version = "0.55", default-features = false }
+everruns-drivers = "0.55"
+base64 = "0.23"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+serde_norway = "0.9.42"
+sha2 = "0.11"
+uuid = { version = "1", features = ["v7"] }
+
+[dev-dependencies]
+bashkit = { path = "../../crates/bashkit", default-features = false, features = ["jq"] }
+everruns-llmsim = "0.55"
+tokio = { version = "1", features = ["io-std", "macros", "rt-multi-thread", "time"] }

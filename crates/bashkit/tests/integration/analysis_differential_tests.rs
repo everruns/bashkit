@@ -167,6 +167,15 @@ const CARRIERS: &[&str] = &[
     "{a,b}${x@P}",
     "*$(basename)",
     "$'$(basename)'",
+    // Quotes that go before the text around them is parsed.
+    "$\"(basename)\"",
+    "$((1+$\"(basename)\"))",
+    "${a[$\"(basename)\"]}",
+    "${u:-$\"(basename)\"}",
+    "${u:-\\$$(basename)}",
+    "${s:+${u:-\\$$(basename)}}",
+    "${s#'$'\\'${PS4=$x}''}",
+    "${s/b/'$'\\'${x@P}''}",
 ];
 
 /// Places that take a word; `@` is the carrier.

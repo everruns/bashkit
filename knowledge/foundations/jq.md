@@ -69,6 +69,13 @@ With the feature on, the exact token is preserved (for
 example `2.50` stays `2.50`, matching real jq); without it, floats normalize
 through `f64` (for example `2.50` becomes `2.5`).
 
+## Time and time zone
+
+`localtime` and `strflocaltime` use the sandbox's `TZ` through `date`'s own
+rules, `now` uses the shell's virtual clock, and `strptime` knows no zone names
+(`%Q`), only offsets. `builtins/jq/time.rs` replaces the jaq-std natives, which
+ask the host for all of these (TM-INF-018).
+
 ## Resource accounting
 
 Normalization is a bounded single pass per requested value/token. It charges input length to the shared

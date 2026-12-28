@@ -87,7 +87,7 @@ async fn run_jq_result(filter: &str, input: &str) -> Result<ExecResult> {
 }
 
 async fn run_jq_result_with_args(args: &[&str], input: &str) -> Result<ExecResult> {
-    let jq = Jq;
+    let jq = Jq::default();
     let fs = Arc::new(InMemoryFs::new());
     let mut vars = HashMap::new();
     let mut cwd = PathBuf::from("/");
@@ -116,7 +116,7 @@ async fn run_jq_with_files(
     args: &[&str],
     files: &[(&str, &str)],
 ) -> std::result::Result<ExecResult, Error> {
-    let jq = Jq;
+    let jq = Jq::default();
     let fs = Arc::new(InMemoryFs::new());
     for (path, content) in files {
         let p = std::path::Path::new(path);
@@ -1124,7 +1124,7 @@ async fn runtime_error_iterate_over_null() {
 
 #[tokio::test]
 async fn env_access_returns_shell_var() {
-    let jq = Jq;
+    let jq = Jq::default();
     let fs = Arc::new(InMemoryFs::new());
     let mut vars = HashMap::new();
     let mut cwd = PathBuf::from("/");
@@ -1154,7 +1154,7 @@ async fn env_access_returns_shell_var() {
 
 #[tokio::test]
 async fn dollar_env_returns_shell_env() {
-    let jq = Jq;
+    let jq = Jq::default();
     let fs = Arc::new(InMemoryFs::new());
     let mut vars = HashMap::new();
     let mut cwd = PathBuf::from("/");
@@ -1189,7 +1189,7 @@ async fn env_does_not_pollute_process_env() {
     let unique_key = "BASHKIT_TEST_JQ_NO_POLLUTE_PARITY";
     assert!(std::env::var(unique_key).is_err());
 
-    let jq = Jq;
+    let jq = Jq::default();
     let fs = Arc::new(InMemoryFs::new());
     let mut vars = HashMap::new();
     let mut cwd = PathBuf::from("/");
@@ -2760,4 +2760,91 @@ async fn filter_ending_in_a_comment_is_accepted() {
         run_jq(".a # trailing\\", r#"{"a":1}"#).await.unwrap(),
         "1\n"
     );
+}
+
+/// THREAT[TM-INF-018]: jq knows the sandbox's `TZ` and clock, never the
+/// host's. New York and Kolkata differ from any one host zone.
+#[tokio::test]
+async fn time_functions_use_the_sandbox_zone_and_clock() {
+    let run = async |script: &str| {
+        let mut bash = crate::Bash::builder().fixed_epoch(1_705_315_200).build();
+        bash.exec(script).await.unwrap()
+    };
+    let local = r#"1705315200 | localtime, strflocaltime("%F %T %Z %z")"#;
+    for (tz, want) in [
+        (
+            "",
+            "[2024,0,15,10,40,0,1,14]\n\"2024-01-15 10:40:00 UTC +0000\"\n",
+        ),
+        #[cfg(feature = "tzdata")]
+        (
+            "export TZ=America/New_York;",
+            "[2024,0,15,5,40,0,1,14]\n\"2024-01-15 05:40:00 EST -0500\"\n",
+        ),
+        #[cfg(feature = "tzdata")]
+        (
+            "export TZ=Asia/Kolkata;",
+            "[2024,0,15,16,10,0,1,14]\n\"2024-01-15 16:10:00 IST +0530\"\n",
+        ),
+        // Neither a file of the host nor an unknown zone.
+        (
+            "export TZ=:/etc/localtime;",
+            "[2024,0,15,10,40,0,1,14]\n\"2024-01-15 10:40:00 UTC +0000\"\n",
+        ),
+    ] {
+        for jq in ["jq -nc", "yq -n -o=json -I=0"] {
+            let result = run(&format!("{tz} {jq} '{local}'")).await;
+            assert_eq!(result.stdout, want, "{tz} {jq}: {}", result.stderr);
+        }
+    }
+    for (filter, want) in [
+        ("now", "1705315200\n"),
+        ("now | todate", "\"2024-01-15T10:40:00Z\"\n"),
+        // UTC whatever `TZ` is.
+        ("now | gmtime | mktime", "1705315200\n"),
+        ("0 | strftime(\"%H %Z\")", "\"00 UTC\"\n"),
+        (
+            "\"10:20 2024-07-01\" | strptime(\"%H:%M %Y-%m-%d\")",
+            "[2024,6,1,10,20,0,1,182]\n",
+        ),
+        // Fractions and arrays.
+        ("0.5 | localtime | .[5]", "0.5\n"),
+        (
+            "[2024,6,1,10,20,0,1,182] | strflocaltime(\"%H:%M\")",
+            "\"10:20\"\n",
+        ),
+        // Zone names are not looked up in the host's zoneinfo.
+        (
+            "\"2024-07-01 10:20 Asia/Tokyo\" | try strptime(\"%F %H:%M %Q\") catch \"refused\"",
+            "\"refused\"\n",
+        ),
+        (
+            "\"x\" | try localtime catch .",
+            "\"cannot use \\\"x\\\" as number\"\n",
+        ),
+        (
+            "{} | try strflocaltime(\"%H\") catch .",
+            "\"cannot use {} as number\"\n",
+        ),
+        (
+            "[1] | try strflocaltime(\"%H\") catch .",
+            "\"cannot convert [1] to time\"\n",
+        ),
+    ] {
+        let result = run(&format!("jq -nc '{filter}'")).await;
+        assert_eq!(result.stdout, want, "{filter}: {}", result.stderr);
+    }
+}
+
+/// A zone that this build cannot serve is an error, as for `date`.
+#[cfg(not(feature = "tzdata"))]
+#[tokio::test]
+async fn named_zone_without_tzdata_is_an_error() {
+    let mut bash = crate::Bash::new();
+    let result = bash
+        .exec("export TZ=America/New_York; jq -n '0 | localtime'")
+        .await
+        .unwrap();
+    assert_eq!(result.exit_code, 5);
+    assert!(result.stderr.contains("named timezones are unavailable"));
 }

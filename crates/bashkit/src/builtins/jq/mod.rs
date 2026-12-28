@@ -10,6 +10,7 @@
 //!  - `format`: indent-aware output rendering (custom `--indent N`)
 //!  - `compat`: jq compatibility definitions and global variable names
 //!  - `filter`: compile and reuse filters within a request
+//!  - `time`: clock and time zone of the sandbox
 //!  - `errors`: jq-style error formatting (no Debug-shape leaks)
 //!
 //! Important decisions are documented at the top of each submodule.
@@ -26,7 +27,7 @@ use jaq_core::{Ctx, Vars, data};
 use jaq_std::input::{HasInputs, Inputs, RcIter};
 use std::sync::Arc;
 
-use super::{Builtin, Context, ExecutionDeadline, read_text_file, resolve_path};
+use super::{Builtin, Context, Date, ExecutionDeadline, read_text_file, resolve_path};
 use crate::error::Result;
 use crate::interpreter::ExecResult;
 use crate::limits::ExecutionLimits;
@@ -65,6 +66,7 @@ mod owned;
 mod jaq_json;
 mod regex_compat;
 mod stream;
+mod time;
 
 #[cfg(test)]
 mod tests;
@@ -108,6 +110,7 @@ struct InputDataRef<'a, V: jaq_core::ValT + 'static> {
     lut: &'a jaq_core::Lut<InputData<V>>,
     inputs: &'a RcIter<dyn Iterator<Item = std::result::Result<V, String>> + 'a>,
     live_contexts: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    time: time::SandboxTime<'a>,
 }
 
 impl<V: jaq_core::ValT + 'static> Clone for InputDataRef<'_, V> {
@@ -130,6 +133,7 @@ impl<V: jaq_core::ValT + 'static> Clone for InputDataRef<'_, V> {
             lut: self.lut,
             inputs: self.inputs,
             live_contexts: self.live_contexts.clone(),
+            time: self.time,
         }
     }
 }
@@ -154,7 +158,17 @@ impl<'a, V: jaq_core::ValT + 'static> HasInputs<'a, V> for InputDataRef<'a, V> {
 }
 
 /// jq command - JSON processor
-pub struct Jq;
+#[derive(Clone, Copy, Default)]
+pub struct Jq {
+    clock: Date,
+}
+
+impl Jq {
+    /// jq whose `now` uses `clock`.
+    pub fn with_clock(clock: Date) -> Self {
+        Self { clock }
+    }
+}
 
 #[async_trait]
 impl Builtin for Jq {
@@ -164,7 +178,7 @@ impl Builtin for Jq {
             ParseOutcome::Done(r) => return Ok(r),
         };
 
-        run_jq(ctx, parsed).await
+        run_jq(ctx, parsed, self.clock).await
     }
 }
 
@@ -174,6 +188,7 @@ struct Setup {
     args: JqJson,
     env: JqJson,
     filter: Arc<filter::CompiledFilter>,
+    clock: Date,
 }
 
 /// State that a streaming run hands from one piece of input to the next.
@@ -317,7 +332,7 @@ async fn run_streaming(
     Ok(last)
 }
 
-async fn run_jq(ctx: Context<'_>, parsed: JqArgs<'_>) -> Result<ExecResult> {
+async fn run_jq(ctx: Context<'_>, parsed: JqArgs<'_>, clock: Date) -> Result<ExecResult> {
     // Resolve --slurpfile / --rawfile bindings BEFORE parsing the filter,
     // so we can fail fast on missing files.
     let mut all_var_bindings = parsed.var_bindings.clone();
@@ -447,6 +462,7 @@ async fn run_jq(ctx: Context<'_>, parsed: JqArgs<'_>) -> Result<ExecResult> {
         args: args_obj,
         env: env_obj,
         filter,
+        clock,
     };
     if answers_per_value(&ctx, &parsed) {
         return run_streaming(&ctx, &parsed, &setup).await;
@@ -507,6 +523,7 @@ fn evaluate(
         args: args_obj,
         env: env_obj,
         filter,
+        clock,
     } = setup;
     // Until the normal end below.
     carry.ended = true;
@@ -779,6 +796,10 @@ fn evaluate(
                 lut: &filter.lut,
                 inputs: &shared_inputs,
                 live_contexts: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(1)),
+                time: time::SandboxTime {
+                    clock: *clock,
+                    tz: ctx.env.get("TZ"),
+                },
             };
             let cv_ctx = Ctx::<InputData<Val>>::new(data, Vars::new(var_vals));
 

@@ -2782,7 +2782,6 @@ impl Interpreter {
             "tomlq" => Tomlq,
         );
 
-        // jq builtin (requires jq feature)
         // vi builtin (requires terminal feature; needs a Terminal session)
         #[cfg(feature = "terminal")]
         builtins.insert("vi".to_string(), Arc::new(builtins::Vi));
@@ -2790,10 +2789,6 @@ impl Interpreter {
         builtins.insert("nano".to_string(), Arc::new(builtins::Nano));
         #[cfg(feature = "terminal")]
         builtins.insert("more".to_string(), Arc::new(builtins::More));
-        #[cfg(feature = "jq")]
-        builtins.insert("jq".to_string(), Arc::new(builtins::Jq));
-        #[cfg(feature = "jq")]
-        builtins.insert("yq".to_string(), Arc::new(builtins::Yq));
         #[cfg(all(feature = "markkit", not(target_family = "wasm")))]
         builtins.insert("markkit".to_string(), Arc::new(builtins::Markkit));
         #[cfg(all(feature = "fetchkit", not(target_family = "wasm")))]
@@ -2844,6 +2839,12 @@ impl Interpreter {
         }
         for name in ["awk", "gawk", "mawk", "nawk"] {
             builtins.insert(name.to_string(), Arc::new(builtins::Awk::with_clock(clock)));
+        }
+        #[cfg(feature = "jq")]
+        {
+            let jq = builtins::Jq::with_clock(clock);
+            builtins.insert("jq".to_string(), Arc::new(jq));
+            builtins.insert("yq".to_string(), Arc::new(builtins::Yq::with_jq(jq)));
         }
 
         // System info builtins (configurable virtual values)

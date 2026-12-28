@@ -187,9 +187,9 @@ class DependabotCoverageTests(unittest.TestCase):
                 with self.subTest(directory=d):
                     self.assertTrue(allowed, f'{d} path-depends on bashkit but its entry has no allow list')
                     self.assertFalse(own - allowed, f'{d}: direct deps missing from allow: {sorted(own - allowed)}')
-        # hyperlight guest + the two random-fs fixtures (the fuzz crate uses
+        # hyperlight guest, contrib/llm + the two random-fs fixtures (the fuzz crate uses
         # `path = ".."` and its job is green, so it is not matched).
-        self.assertGreaterEqual(checked, 3)
+        self.assertGreaterEqual(checked, 4)
 
     def test_root_requirements_are_not_prereleases_over_a_stable_lock(self):
         # `turso_core = "0.8.0-pre.1"` with 0.8.3 locked made Dependabot think
@@ -260,6 +260,7 @@ class DependabotCoverageTests(unittest.TestCase):
         for d in (
             'crates/bashkit-js/test-fixtures/random-fs',
             'crates/bashkit-python/test-fixtures/random-fs',
+            'contrib/llm',
             'examples/hyperlight',
             'examples/hyperlight/host',
         ):
@@ -277,6 +278,7 @@ class DependabotCoverageTests(unittest.TestCase):
             'crates/bashkit/fuzz',
             'crates/bashkit-js/test-fixtures/random-fs',
             'crates/bashkit-python/test-fixtures/random-fs',
+            'contrib/llm',
             'examples/hyperlight',
         ):
             lock = tomllib.loads((ROOT / d / 'Cargo.lock').read_text())
@@ -287,7 +289,7 @@ class DependabotCoverageTests(unittest.TestCase):
             with self.subTest(directory=d):
                 self.assertEqual(pinned, [version], f'{d}/Cargo.lock is stale; refresh it')
                 checked += 1
-        self.assertEqual(checked, 4)
+        self.assertEqual(checked, 5)
 
     def test_cargo_versioning_strategy_is_one_cargo_accepts(self):
         # #2852 set `increase` on a cargo entry; Dependabot rejected the whole

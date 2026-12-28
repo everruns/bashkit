@@ -379,8 +379,8 @@ Add `email` back only with a deliberate floor raise to 1.98 or later. See
 - No prerelease requirement over a stable lock: `turso_core = "0.8.0-pre.1"`
   with 0.8.3 locked made Dependabot treat 0.9.0-pre.2 as in range and fail the
   whole "/" job. Require the stable version; bump to a prerelease by hand.
-- Directories that path-depend on `crates/bashkit` (hyperlight guest, the two
-  random-fs fixtures) see bashkit's workspace deps as their own. Their entry
+- Directories that path-depend on `crates/bashkit` (hyperlight guest,
+  `contrib/llm`, the two random-fs fixtures) see bashkit's workspace deps as their own. Their entry
   `allow`s only the crates their manifests declare, with
   committed lockfiles (cargo accepts only `auto`/`lockfile-only` as
   `versioning-strategy`; `increase` made the whole config fail to parse).

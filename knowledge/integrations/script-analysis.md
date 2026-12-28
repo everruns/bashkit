@@ -57,13 +57,15 @@ opaque (`is_opaque()`). It cannot name what a script computes, so it flags:
   or from a command, `-f progfile`)
 - code stored as data: `trap ACTION SIG` (any action but `-`/empty), `alias
   NAME=…`, writes to prompt variables (`PS0`/`PS1`/`PS2`/`PS4`/`PROMPT_COMMAND`
-  by assignment, `declare`, `read`, `printf -v`, `for`/`select`, `${PS4:=…}`,
+  by assignment, `declare`, `read`, `printf -v`, `env PS4=… cmd`, `for`/`select`, `${PS4:=…}`,
   `declare -n ref=PS4`, …), `${x@P}`, and
   `compgen`/`complete -C`/`-F`, `mapfile -C` callbacks, a `compgen`/`complete`
   `-W` list that holds a substitution or is computed, and `fc -s`/`-e` (runs
   history)
 - text the interpreter reparses: parameter-expansion operands
-  (`${x:-$(cmd)}`, `${x/a/$(cmd)}`) and the subscript of an array read
+  (`${x:-$(cmd)}`, `${x/a/$(cmd)}`), read as they expand
+  (`Interpreter::operand_as_expanded`) because their quotes change before they
+  are parsed, and the subscript of an array read
   (`${m[$(cmd)]:-d}`, `${#m[$(cmd)]}`) are parsed and walked like any word;
   substitutions in arithmetic (`$(( ))`, `(( ))`, `for (( ))`, array
   subscripts in assignments, `declare 'a[$(cmd)]=1'`) and computed
@@ -75,7 +77,7 @@ opaque (`is_opaque()`). It cannot name what a script computes, so it flags:
   prompt variable holding `$(…)`, a pending trap, or a command name that is no
   builtin and so can only resolve to a script file through `PATH`
 - a script that may trace (`set -x`, `set $opts`) and also writes a variable it
-  does not name (a nameref, `read "$v"`, `printf "$opt" …`): it could be `PS4`.
+  does not name (a nameref, `read "$v"`, `printf "$opt" …`, `dotenv`): it could be `PS4`.
   Without tracing such a write runs nothing, so `local -n out=$1` alone stays
   transparent. `read -p "$prompt" a` and `printf "$fmt"` count as such writes.
   For `BuiltinContext::analyze` a shell that is tracing already may trace

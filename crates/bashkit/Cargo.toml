@@ -224,6 +224,7 @@ jq = [
     "dep:foldhash",
     "dep:hifijson",
     "dep:indexmap",
+    "dep:jiff",
     "dep:num-bigint",
     "dep:self_cell",
     "dep:serde_norway",

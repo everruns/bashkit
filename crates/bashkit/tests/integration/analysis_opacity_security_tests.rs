@@ -315,6 +315,11 @@ fn prompt_variable_writes_are_opaque() {
         "HOME=-v; printf ~ PS4 %s \"$x\"",
         "HOME=\"PS4=$x\"; export ~",
         "HOME=-n; declare ~ q=PS4; q=$x",
+        // Names that come from a file.
+        "echo \"PS4=$x\" > .env; dotenv",
+        "echo \"PS4=$x\" > e; command dotenv -o -f e",
+        "echo \"S4=$x\" > e; dotenv --prefix P e",
+        "echo \"PS4=$x\" > -p; dotenv -o -f -p",
     ] {
         for trace in [
             "set -x",
@@ -358,6 +363,28 @@ fn commands_behind_a_tilde_are_reported() {
     ]);
 }
 
+/// `env` can set `PS4` for one command, as `PS4=… cmd` does.
+#[test]
+fn prompt_variables_set_by_env_are_opaque() {
+    for env in [
+        "env PS4='$(canary)' ls",
+        "env -i -- A=1 PS4='$(canary)' ls",
+        "env env PS4='$(canary)' ls",
+        "timeout 5 env PS4='$(canary)' ls",
+        "xargs env PS4='$(canary)' ls <<< /",
+        "find / -maxdepth 0 -exec env PS4='$(canary)' ls {} \\;",
+    ] {
+        let mut probe = Probe::new();
+        let (_, hidden) = probe.check(&format!("set -x; {env}"));
+        assert!(probe.fired(), "{env}: payload did not run");
+        assert!(hidden.is_empty(), "{env} ran {hidden:?} unreported");
+    }
+    for script in ["set -x; env FOO=1 ls PS4=a", "env PS4=a", "dotenv; ls"] {
+        let analysis = bashkit::analysis::analyze(script).expect("parses");
+        assert!(!analysis.is_opaque(), "{script}: {analysis:?}");
+    }
+}
+
 /// Data that a builtin expands again runs nothing, so a transparent script
 /// stays honest.
 #[test]
@@ -378,6 +405,78 @@ fn expanded_arguments_run_no_command() {
             "x='$(canary)'; declare -A c; k=$x; t=\"c[$k]\"\n{sink}"
         ));
         assert!(!probe.fired(), "{sink:?} ran its data");
+    }
+}
+
+/// Quotes in an operand change before it is parsed, so a command can be in the
+/// text that expands and not in the text as written. Each script runs `canary`.
+#[test]
+fn commands_in_requoted_operands_are_reported() {
+    // With every quote mark in use, `"` disappears.
+    let marks: String = ('\u{E000}'..='\u{E00F}')
+        .chain('\u{FDD0}'..='\u{FDDF}')
+        .collect();
+    let trace = "set -x\n:";
+    let mut scripts = vec![
+        ": ${n:-\\$$(canary)}".to_string(),
+        format!("v=${{n:-\\$${{PS4=$x}}}}\n{trace}"),
+        format!("cat <<< ${{s:+\\`\\$${{PS4=$x}}}}\n{trace}"),
+        format!("cat <<Z\n${{s:+\"\\$${{PS4=$x}}\"}}\nZ\n{trace}"),
+        format!(": ${{n:-$\"(canary)\"{marks}}}"),
+        format!(": ${{s:+${{n:-$\"(canary)\"{marks}}}}}"),
+        format!(": ${{n:=$\"{{PS4:=$x}}\"{marks}}}\n{trace}"),
+        "(( $\"(canary)\" ))".to_string(),
+        "(( ${n:-$\"(canary)\"} ))".to_string(),
+    ];
+    let spelling = r"'$'\'${PS4=$x}''";
+    for operand in [
+        "/Q", "/Q/b", "//Q/b", "/#Q/b", "/%Q/b", "/b/Q", "//b/Q", "#Q", "##Q", "%Q", "%%Q", "^Q",
+        "^^Q", ",Q", ",,Q",
+    ] {
+        let param = format!("${{s{}}}", operand.replace('Q', spelling));
+        for place in [
+            ": \"P\"",
+            ": P",
+            "v=P",
+            "cat <<Z\nP\nZ",
+            "cat <<< \"P\"",
+            ": ${n:-P}",
+            ": \"${c[P]}\"",
+            "c[P]=1",
+            "[[ -n \"P\" ]]",
+        ] {
+            scripts.push(format!("{}\n{trace}", place.replace('P', &param)));
+        }
+    }
+    let mut failures = Vec::new();
+    let mut ran = 0;
+    for script in &scripts {
+        let mut probe = Probe::new();
+        let (_, hidden) = probe.check(&format!(
+            "unset PS4; x='$(canary)'; s=abc; declare -A c\n{script}"
+        ));
+        ran += usize::from(probe.fired());
+        if !hidden.is_empty() {
+            failures.push(format!("{script:?} ran {hidden:?} unreported"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert!(ran > scripts.len() / 2, "only {ran} ran their payload");
+}
+
+/// Each operand is read once. A second reading would double the work at every
+/// level: `2^40` here.
+#[test]
+fn nested_operands_are_read_once() {
+    let bash = Bash::new();
+    for op in ["#", "/b/", ":-"] {
+        let open = format!("${{s{op}'a'\"b\"");
+        let script = format!(": \"{}$(canary){}\"", open.repeat(40), "}".repeat(40));
+        let analysis = bash.analyze(&script).expect("parses");
+        assert!(
+            analysis.is_opaque() || analysis.command_names().contains(&"canary"),
+            "{op}: {analysis:?}"
+        );
     }
 }
 
@@ -656,6 +755,7 @@ fn ordinary_scripts_stay_transparent() {
         "unset x PS4 'm[key]' \"m[$k]\"",
         "i=0; echo ${arr[$i]}; (( i++ )); for ((j=0;j<3;j++)); do echo $j; done",
         "echo ${x:-default} ${y:-$HOME} ${z%.txt} ${z/a/b} ${x@Q}",
+        "echo \"${x:-\"$HOME\"}\" ${y:-$(basename \"$f\")} \"${z//'$(ls)'/\"$x\"}\"",
         "read -r line < f; printf -v out '%s' \"$line\"; mapfile -t lines < f",
         "env FOO=1 ls",
         "timeout 5 ls",

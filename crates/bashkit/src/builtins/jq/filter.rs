@@ -11,7 +11,7 @@ use super::compat::{
     PUBLIC_ENV_VAR_NAME, build_global_defs,
 };
 use super::errors::{format_compile_errors, format_load_errors};
-use super::{InputData, Val, altpat, jaq_json, loc, messages, regex_compat};
+use super::{InputData, Val, altpat, jaq_json, loc, messages, regex_compat, time};
 
 pub(super) type CompiledFilter = jaq_core::Filter<InputData<Val>>;
 
@@ -204,10 +204,12 @@ pub(super) fn compile(
                 *name,
                 "env" | "stderr_empty" | "debug_empty" | "decode_base64"
             ) && !regex_compat::SHADOWED_NATIVE_NAMES.contains(name)
+                && !time::SHADOWED_NATIVE_NAMES.contains(name)
         }))
         .chain(message_funs)
         .chain(input_funs)
         .chain(regex_funs)
+        .chain(time::funs())
         .chain(jaq_json::funs::<D>());
 
     let compiler = Compiler::default()

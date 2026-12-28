@@ -48,6 +48,7 @@ All threats use a stable ID format: `TM-<CATEGORY>-<NUMBER>`
 | TM-TS | TypeScript Security | Embedded TypeScript sandbox escape, VFS isolation, resource limits |
 | TM-SQL | SQLite Security | Embedded SQLite sandbox escape, VFS isolation, resource limits |
 | TM-MCP | MCP Filesystem Security | MCP server mounts (`mcpfs`): names, limits, credentials, tenant isolation |
+| TM-LLM | llm Command Security | Opt-in `llm` command (`contrib/llm`): keys, egress through providers, spending limits |
 | TM-SSH | SSH Security | Host allowlist, credential handling, session limits, host key verification |
 | TM-FS | Filesystem Mount Security | RealFs mount defaults, sensitive host path exposure |
 | TM-SNAP | Snapshot Security | Snapshot integrity, digest forgery |
@@ -495,6 +496,8 @@ the option or the name that makes a command run another one (`timeout {5,cmd}`, 
 `analyze()` brace-expands arguments with the interpreter's own expander, bounded per analysis
 (TM-DOS-022), and treats a glob as computed. `compgen -W` lists and `fc -s` count as code. The
 generated tests in `analysis_differential_tests` compare `analyze()` with what really ran.
+The interpreter also changes the quotes of an operand (`${n:-\$$(cmd)}`) before it parses it.
+`analyze()` reads operands with the same code (`Interpreter::operand_as_expanded`).
 
 **Script Execution by Path** (TM-ESC-006): scripts run by absolute/relative path or `$PATH`
 search stay within the virtual interpreter, no OS subprocess. File must exist in VFS with
@@ -1628,7 +1631,7 @@ This section maps former vulnerability IDs to the new threat ID scheme and track
 | ~~TM-INJ-015~~ | ~~`export` bypasses `is_internal_variable()`~~ | ~~Internal prefix injection via export~~ | ~~Add `is_internal_variable()` check~~ (**FIXED**) |
 | ~~TM-INJ-016~~ | ~~`_ARRAY_READ_` prefix not in `is_internal_variable()`~~ | ~~Arbitrary array creation/overwrite via marker injection~~ | ~~Add `_ARRAY_READ_` prefix to `is_internal_variable()`~~ (**FIXED**) |
 | TM-INF-017 | `set` and `declare -p` leak internal markers | Internal state disclosure (_NAMEREF_, _READONLY_, _UPPER_, _LOWER_) | Filter hidden names from output (verified by `security_audit_pocs::internal_variable_leak`, **MITIGATED**) |
-| TM-INF-018 | `date` exposes host clock or timezone | Timezone fingerprinting, timing correlation | `date` consults only virtual `ctx.env["TZ"]`: unset, empty, invalid, POSIX-rule, and path-style values resolve to UTC; valid static IANA zones select parsing/display rules (from `jiff-tzdb`, compiled into the binary), and `-u` displays UTC. Timezone-naive `touch -t` stamps are UTC so `date -r` cannot reveal host-local conversion. printf `%(fmt)T` shares `date`'s clock and `TZ` policy (`Date::strftime`), so it cannot bypass either. `fixed_epoch(N)` freezes the instant; `epoch_offset(N)` shifts the real clock (mutually exclusive, last call wins). Without the `tzdata` feature there is no IANA database, so `date` reports that it cannot honour a named zone and exits 1 rather than silently formatting in UTC; the diagnostic omits the `TZ` value, which may itself be path-shaped. The fail-closed direction is unchanged in both builds: host timezone state is never consulted. Regression/security coverage: `date_timezone_tests`, `date_timezone_no_tzdata_tests`, GNU-date differentials, `fileops.test::touch_t_sets_file_mtime`, and `tm_inf_018_date`. | **MITIGATED** |
+| TM-INF-018 | `date` exposes host clock or timezone | Timezone fingerprinting, timing correlation | `date` consults only virtual `ctx.env["TZ"]`: unset, empty, invalid, POSIX-rule, and path-style values resolve to UTC; valid static IANA zones select parsing/display rules (from `jiff-tzdb`, compiled into the binary), and `-u` displays UTC. Timezone-naive `touch -t` stamps are UTC so `date -r` cannot reveal host-local conversion. printf `%(fmt)T` shares `date`'s clock and `TZ` policy (`Date::strftime`), so it cannot bypass either. jq's `localtime`, `strflocaltime` and `now` use both as well (`builtins/jq/time.rs`); jaq-std would read the host's. `fixed_epoch(N)` freezes the instant; `epoch_offset(N)` shifts the real clock (mutually exclusive, last call wins). Without the `tzdata` feature there is no IANA database, so `date` reports that it cannot honour a named zone and exits 1 rather than silently formatting in UTC; the diagnostic omits the `TZ` value, which may itself be path-shaped. The fail-closed direction is unchanged in both builds: host timezone state is never consulted. Regression/security coverage: `date_timezone_tests`, `date_timezone_no_tzdata_tests`, GNU-date differentials, `fileops.test::touch_t_sets_file_mtime`, and `tm_inf_018_date`. | **MITIGATED** |
 | ~~TM-DOS-041~~ | ~~Brace expansion `{N..M}` unbounded range~~ | ~~OOM via `{1..999999999}`~~ | `MAX_STATIC_BRACE_RANGE = 100_000` parser-time check (`parser/budget.rs`, `BraceRangeTooLarge`); the runtime check uses the same 100,000 cap and fails the execution; it treated ranges over 10,000 as literal text (#3201) (**FIXED**) |
 | ~~TM-DOS-042~~ | ~~Brace expansion combinatorial explosion~~ | ~~OOM/stack overflow via `{1..100}{1..100}{1..100}` (1M strings) or `{a,b}{a,b}...` (deep recursion)~~ | `expand_braces` caps total emitted strings (`MAX_BRACE_EXPANSION_TOTAL = 100_000`). The count cap alone was insufficient for comma-lists: it is only charged on recursion *return*, so the first DFS path descended one frame per group with the count still zero and stack-overflowed. Now also bounds recursion depth and cumulative output bytes (`MAX_EXPANSION_RESULT_BYTES`) and exceeding any of them fails the execution, with no partial result (**FIXED**) |
 | ~~TM-DOS-043~~ | ~~Arithmetic overflow in side-effect evaluation~~ | ~~Panic (DoS) in debug mode via `((x+=1))` or boundary `++`/`--`~~ | ~~Use wrapping arithmetic for every side-effect operation~~ (**FIXED**) |
@@ -1945,19 +1948,17 @@ implementation, called by the CI `audit` job and the nightly `advisories` job.
 It audits all three ecosystems on every run and reports each separately, so one
 ecosystem's advisory never masks another's.
 
-The repository holds **six** independent cargo workspaces — each carries a
+The repository holds **eight** independent cargo workspaces — each carries a
 `[workspace]` table and so resolves its own lockfile: the root plus
-`crates/bashkit/fuzz`, `examples/hyperlight`, `examples/hyperlight/host`,
+`contrib/llm`, `crates/bashkit/fuzz`, `examples/hyperlight`,
+`examples/hyperlight/host`, `experiments/mixed-execution-plan`,
 `crates/bashkit-js/test-fixtures/random-fs` and
 `crates/bashkit-python/test-fixtures/random-fs`. A root-only scan sees only the
 first, so CI **discovers** every `Cargo.lock` in the tree and audits each one
 rather than keeping a list.
 
-Four of those lockfiles are committed. The two `test-fixtures/random-fs`
-lockfiles are gitignored and generated at test time, so a fresh checkout — which
-is what CI audits — has four, and the fixtures' dependencies (`napi`, `pyo3`)
-are not advisory-scanned there at all. Dependabot is their only coverage, which
-is the reason the entry list below is test-pinned.
+All of those lockfiles are committed, so a fresh checkout, which is what CI
+audits, has every one.
 
 That is deliberate. The hand-maintained list failed twice: the fuzz lockfile
 drifted onto an unsound `anyhow` before it was added, and
@@ -1969,7 +1970,7 @@ Dependabot still needs explicit directories (it cannot glob), so **that** list
 does have to grow with each new workspace — and it had already drifted:
 `crates/bashkit-python/test-fixtures/random-fs` had no entry while its napi
 twin did, leaving its `pyo3` unwatched by the one mechanism that watched it.
-All six are covered now, and `scripts/tests/test_dependabot_coverage.py` fails
+All are covered now, and `scripts/tests/test_dependabot_coverage.py` fails
 when any cargo, pnpm or uv workspace in the tree has none, because "remember to
 add it" is the step that keeps going wrong. A missing entry is quiet by nature:
 nothing fails, no PR opens, and the dependency just stops being watched.
@@ -1981,7 +1982,7 @@ same discovery rule and from the same entry point:
 
 | Ecosystem | Discovers | Audits with | Lockfiles |
 |-----------|-----------|-------------|-----------|
-| cargo | `Cargo.lock` | `cargo audit` | root, `crates/bashkit/fuzz`, `examples/hyperlight`, `examples/hyperlight/host` |
+| cargo | `Cargo.lock` | `cargo audit` | every one of the eight workspaces above |
 | npm (pnpm) | `pnpm-lock.yaml` | `pnpm audit` via `scripts/lib/npm_audit.py` | `crates/bashkit-js`, `site`, `examples`, `examples/browser`, `examples/bashkit-pi` |
 | PyPI (uv) | `uv.lock` | OSV via `scripts/lib/pypi_audit.py` | `examples/docs-grep-agent` |
 
@@ -2533,6 +2534,29 @@ process and never dereferences resource URIs itself.
 Prompt injection in descriptions, help text or results is out of scope here:
 it is data for the model, as with any tool output. A timed-out tool call may
 still have run on the server (same as mcpfs).
+
+---
+
+## llm Command Security (TM-LLM)
+
+> **Opt-in.** Only a host that depends on `contrib/llm` and registers the
+> command has it. Scripts are untrusted, model replies are untrusted, and each
+> call costs the host money. See [llm Command](../integrations/llm-command.md).
+
+### Threats
+
+| ID | Threat | Severity | Mitigation | Test |
+|----|--------|----------|------------|------|
+| TM-LLM-001 | API keys or internal host names reach the script | High | The host makes the providers; no key option, file or variable exists. Only the text of a rejected request is shown, scrubbed and cut to 500 characters; other failures have a fixed text. The full error goes to `on_call` | `provider_errors_do_not_leak`, `host_configuration_is_checked` |
+| TM-LLM-002 | A script without network access sends data to a server of its choice by having the provider fetch a URL | High | Attachments and fragments given as URLs are refused, also from templates and the log; content is always sent inline | `urls_are_refused`, `a_forged_log_cannot_name_files` |
+| TM-LLM-003 | Unbounded spending or memory | High | `LlmLimits`: calls and tokens in total, output tokens, input bytes, reply bytes and time of each call; the counts are atomic across parallel jobs and shared by clones; expanded templates, attachments named in the log and indented JSON are bounded while they are built | `limits`, `stored_attachments_count_as_input`, `placeholders_follow_python_string_template`, `indented_json_is_bounded`, `a_reader_that_leaves_ends_the_call` |
+| TM-LLM-004 | A script uses a model that the host did not approve | Medium | `allow_models` is checked on the resolved provider and id, so aliases, `LLM_MODEL`, templates, the log and files that the script writes itself are covered | `allowed_models_bind_every_way_to_name_one` |
+| TM-LLM-005 | Crafted files under the user directory (names, aliases, templates, log) reach other paths or crash the command | Medium | Template names and attachment ids are checked before they become paths; files are parsed as data with limits, and damage is an error or skipped; all paths are in the VFS | `a_forged_log_cannot_name_files`, `a_damaged_or_unwritable_log_is_reported`, `templates` |
+
+Accepted: a prompt leaves the shell for the provider whatever the network
+allowlist says, since that is what the command is for. Text in a reply can be
+prompt injection for whoever reads it. The token total is checked before a call,
+so parallel calls and the last one can pass it.
 
 ---
 

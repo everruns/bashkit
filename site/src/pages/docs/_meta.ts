@@ -23,6 +23,7 @@ export const SECTION_ORDER = [
   "Concepts",
   "Networking",
   "Runtimes",
+  "External CLIs",
   "Reference",
   "Extending",
   "Operations",
@@ -271,17 +272,6 @@ export const DOC_META: DocMeta[] = [
     editPath: "crates/bashkit/docs/sqlite.md",
   },
   {
-    slug: "markkit-fetchkit",
-    title: "markkit and fetchkit",
-    summary: "Document-to-Markdown and URL fetching builtins with the standalone CLIs' interface.",
-    seoTitle: "Bashkit markkit and fetchkit builtins",
-    seoDescription:
-      "Convert PDF, DOCX and HTML to Markdown and fetch URLs inside Bashkit with the exact markkit and fetchkit CLIs, sandboxed.",
-    section: "Runtimes",
-    collection: "rustdocs",
-    editPath: "crates/bashkit/docs/markkit-fetchkit.md",
-  },
-  {
     slug: "mcpfs",
     title: "MCP servers as files",
     summary: "Mount MCP servers as files: run tools, read resources and skills, follow events. Compatible with openai/mcpfs.",
@@ -312,6 +302,27 @@ export const DOC_META: DocMeta[] = [
       "Run git inside Bashkit on the virtual filesystem: init, add, commit, branch, log, and allowlisted remotes with a configurable identity and no host access.",
     section: "Runtimes",
     editPath: "docs/git.md",
+  },
+  {
+    slug: "llm-command",
+    title: "The llm command",
+    summary: "Opt-in: call language models from scripts with the syntax of the llm command line.",
+    seoTitle: "Call language models from Bashkit scripts with llm",
+    seoDescription:
+      "Add an opt-in llm command to a Bashkit shell: prompts, pipes, schemas, templates and logs on Everruns model drivers, with host-held keys and spending limits.",
+    section: "External CLIs",
+    editPath: "docs/llm-command.md",
+  },
+  {
+    slug: "markkit-fetchkit",
+    title: "markkit and fetchkit",
+    summary: "Document-to-Markdown and URL fetching builtins with the standalone CLIs' interface.",
+    seoTitle: "Bashkit markkit and fetchkit builtins",
+    seoDescription:
+      "Convert PDF, DOCX and HTML to Markdown and fetch URLs inside Bashkit with the exact markkit and fetchkit CLIs, sandboxed.",
+    section: "External CLIs",
+    collection: "rustdocs",
+    editPath: "crates/bashkit/docs/markkit-fetchkit.md",
   },
   {
     slug: "compatibility",
