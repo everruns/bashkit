@@ -386,7 +386,7 @@ async fn logs(config: &Config, ctx: &CommandContext<'_>, args: LogsArgs) -> Resu
     };
     entries.drain(..entries.len().saturating_sub(count));
     if list.json {
-        return print(ctx, &format!("{:#}\n", json!(entries))).await;
+        return Ok(ctx.stdout.write_all(&files::pretty(&entries)?).await?);
     }
     for entry in &entries {
         print(ctx, &markdown(entry, list.usage)).await?;

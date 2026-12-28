@@ -24,6 +24,7 @@ pub(crate) fn user_dir(ctx: &CommandContext<'_>) -> PathBuf {
 }
 
 /// Bytes one call may still take in.
+#[derive(Clone)]
 pub(crate) struct InputBudget {
     left: usize,
     limit: usize,
@@ -46,6 +47,38 @@ impl InputBudget {
             ))),
         }
     }
+}
+
+/// Longest JSON printed at once.
+const MAX_JSON_BYTES: usize = 64 * 1024 * 1024;
+
+/// `value` as indented JSON with a final newline.
+///
+/// THREAT[TM-LLM-003]: each level of nesting indents every line below it, so
+/// the text can be a hundred times larger than what the script wrote.
+pub(crate) fn pretty(value: &impl Serialize) -> Result<Vec<u8>> {
+    pretty_within(value, MAX_JSON_BYTES)
+}
+
+fn pretty_within(value: &impl Serialize, limit: usize) -> Result<Vec<u8>> {
+    struct Limited(Vec<u8>, usize);
+    impl std::io::Write for Limited {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            if self.0.len() + bytes.len() > self.1 {
+                return Err(std::io::ErrorKind::FileTooLarge.into());
+            }
+            self.0.extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut out = Limited(Vec::new(), limit);
+    serde_json::to_writer_pretty(&mut out, value)
+        .map_err(|_| fail(format!("The JSON is larger than {limit} bytes")))?;
+    out.0.push(b'\n');
+    Ok(out.0)
 }
 
 pub(crate) async fn read_stdin(
@@ -248,4 +281,21 @@ fn sniff(content: &[u8]) -> Option<&'static str> {
         _ if riff(b"WAVE") => "audio/wav",
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// TM-LLM-003: small nested JSON can indent to a large text.
+    #[test]
+    fn indented_json_is_bounded() {
+        let mut value = serde_json::json!(vec![0; 1000]);
+        assert!(pretty_within(&value, 10_000).is_ok());
+        for _ in 0..100 {
+            value = serde_json::json!([value]);
+        }
+        assert!(value.to_string().len() < 10_000);
+        assert!(pretty_within(&value, 10_000).is_err());
+    }
 }

@@ -29,6 +29,8 @@ struct Request<'a> {
     attachments: Vec<Attachment>,
     schema: Option<Value>,
     history: Vec<log::Entry>,
+    /// What the attachments of `history` may still add.
+    budget: InputBudget,
 }
 
 impl Request<'_> {
@@ -95,10 +97,7 @@ pub(crate) async fn run(
         )));
     }
     if args.json {
-        let json = serde_json::json!([entry]);
-        ctx.stdout
-            .write_all(format!("{json:#}\n").as_bytes())
-            .await?;
+        ctx.stdout.write_all(&files::pretty(&[&entry])?).await?;
     } else if quiet {
         let mut text = reply.text.as_str();
         if extract {
@@ -224,7 +223,8 @@ async fn build<'a>(
             return Err(fail("This template needs input, as a prompt or on stdin"));
         }
         let params: Vec<_> = pairs(args.params.clone()).collect();
-        let (filled, template_system) = template.evaluate(&prompt, &params)?;
+        let (filled, template_system) =
+            template.evaluate(&prompt, &params, config.limits.max_input_bytes)?;
         prompt = filled;
         system = system.or(template_system);
     }
@@ -250,7 +250,8 @@ async fn build<'a>(
 
     // Templates and arguments expand after the files were counted.
     let sizes = history.iter().map(|e| e.prompt.len() + e.response.len());
-    InputBudget::new(config.limits.max_input_bytes).take(
+    let mut budget = InputBudget::new(config.limits.max_input_bytes);
+    budget.take(
         sizes.sum::<usize>()
             + prompt.len()
             + system.as_ref().map_or(0, String::len)
@@ -264,6 +265,7 @@ async fn build<'a>(
         attachments,
         schema,
         history,
+        budget,
     })
 }
 
@@ -547,11 +549,15 @@ async fn messages(ctx: &CommandContext<'_>, request: &Request<'_>) -> Result<Vec
         messages.push(Message::text(MessageRole::System, system.join("\n\n")));
     }
     let dir = files::user_dir(ctx);
+    // THREAT[TM-LLM-003]: an edited log can name one large attachment many times.
+    let mut budget = request.budget.clone();
     for entry in &request.history {
         let mut parts = Vec::new();
         for reference in &entry.attachments {
             let lost = || fail(format!("Attachment {} is no longer stored", reference.id));
             let path = files::stored_attachment(&dir, &reference.id).ok_or_else(lost)?;
+            let size = ctx.fs.stat(&path).await.map_err(|_| lost())?.size;
+            budget.take(usize::try_from(size).unwrap_or(usize::MAX))?;
             let content = ctx.fs.read_file(&path).await.map_err(|_| lost())?;
             let attachment = Attachment {
                 mime: reference.mime.clone(),

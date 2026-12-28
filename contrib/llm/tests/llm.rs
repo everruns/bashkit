@@ -577,6 +577,27 @@ async fn a_forged_log_cannot_name_files() {
     assert_eq!(fake.count(), 1);
 }
 
+/// TM-LLM-003: an edited log can name one stored attachment many times.
+#[tokio::test]
+async fn stored_attachments_count_as_input() {
+    let fake = Fake::echo();
+    let limits = LlmLimits::default().max_input_bytes(10_000);
+    let mut bash = shell(
+        Llm::builder()
+            .provider(fake.provider("sim"))
+            .default_model("m")
+            .limits(limits),
+    );
+    let script = r#"export LLM_USER_PATH=/u
+        { printf '\x89PNG\r\n\x1a\n'; head -c 3000 /dev/zero; } > a.png
+        llm -a a.png a; llm -c b"#;
+    assert_ok(&run(&mut bash, script).await, "<a>\n<b>\n");
+    let forge = r#"sed -i -E 's/"attachments":\[(\{[^]]*\})\]/"attachments":[\1,\1,\1,\1]/' /u/logs.jsonl
+        llm -c c"#;
+    assert_error(&run(&mut bash, forge).await, "larger than the 10000 bytes");
+    assert_eq!(fake.count(), 2);
+}
+
 /// TM-LLM-001: keys and hosts stay with the host.
 #[tokio::test]
 async fn provider_errors_do_not_leak() {

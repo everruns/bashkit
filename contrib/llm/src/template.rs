@@ -87,11 +87,12 @@ impl Template {
             .any(|text| variables(text).any(|v| v == "input"))
     }
 
-    /// Fill in the prompt and the system prompt.
+    /// Fill in the prompt and the system prompt, each up to `limit` bytes.
     pub(crate) fn evaluate(
         &self,
         input: &str,
         params: &[(String, String)],
+        limit: usize,
     ) -> Result<(String, Option<String>)> {
         let mut values: BTreeMap<&str, String> = BTreeMap::new();
         for (name, value) in &self.defaults {
@@ -103,7 +104,9 @@ impl Template {
         }
         values.insert("input", input.to_string());
         let fill = |text: &Option<String>| -> Result<Option<String>> {
-            text.as_deref().map(|t| interpolate(t, &values)).transpose()
+            text.as_deref()
+                .map(|t| interpolate(t, &values, limit))
+                .transpose()
         };
         let system = fill(&self.system)?;
         let prompt = fill(&self.prompt)?.filter(|p| !p.is_empty());
@@ -166,7 +169,7 @@ fn variables(text: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-fn interpolate(text: &str, values: &BTreeMap<&str, String>) -> Result<String> {
+fn interpolate(text: &str, values: &BTreeMap<&str, String>, limit: usize) -> Result<String> {
     let mut missing: Vec<&str> = variables(text)
         .filter(|name| !values.contains_key(name))
         .collect();
@@ -176,13 +179,20 @@ fn interpolate(text: &str, values: &BTreeMap<&str, String>) -> Result<String> {
     }
     let mut out = String::new();
     for piece in pieces(text) {
-        match piece {
-            Piece::Text(text) => out.push_str(text),
-            Piece::Variable(name) => out.push_str(&values[name]),
+        let text = match piece {
+            Piece::Text(text) => text,
+            Piece::Variable(name) => &values[name],
             Piece::Stray => {
                 return Err(fail("Invalid placeholder in template, write $$ for a $"));
             }
+        };
+        // THREAT[TM-LLM-003]: a small template can repeat a large value.
+        if out.len() + text.len() > limit {
+            return Err(fail(format!(
+                "The template expands to more than the {limit} bytes one call may send"
+            )));
         }
+        out.push_str(text);
     }
     Ok(out)
 }
@@ -193,7 +203,7 @@ mod tests {
 
     fn fill(text: &str, values: &[(&str, &str)]) -> Option<String> {
         let values = values.iter().map(|(k, v)| (*k, v.to_string())).collect();
-        interpolate(text, &values).ok()
+        interpolate(text, &values, 20).ok()
     }
 
     #[test]
@@ -205,5 +215,8 @@ mod tests {
         for bad in ["$", "$ a", "${a", "${}", "$1", "$missing"] {
             assert_eq!(fill(bad, &v), None, "{bad}");
         }
+        // TM-LLM-003: up to 20 bytes here.
+        assert!(fill(&"$a".repeat(20), &v).is_some());
+        assert_eq!(fill(&"$a".repeat(21), &v), None);
     }
 }
