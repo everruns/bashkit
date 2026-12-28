@@ -943,6 +943,9 @@ repo so the next class is found first. See `scripts/compat-matrix/README.md`.
   #3246), `partial-output` (an error in the middle of the input: earlier results stay
   and the status says so), `numbered-input`, `job-stdin` and `script-on-stdin`
   (who shares a read position: #3217, #3213), `job-ids` (`$!` and `wait`: #3216),
+  `expansion-errors` (`set -u`, `${x?m}` and arithmetic errors in every place that
+  holds a word), `redirect-errexit` (`set -e` in a substitution outside a simple
+  command) and `err-trap` (control flow in a handler) (#3268),
   `errexit` (#3220), `exit-trap-redirect` and `shell-start` (#3213),
   `exec-output`, `saved-output`, `late-jobs` and `exec-substitution` (where
   output goes once fd 1 or 2 is changed or copied: #3250). An axis of *nesting* belongs in every

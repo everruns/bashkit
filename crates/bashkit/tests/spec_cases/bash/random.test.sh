@@ -80,3 +80,28 @@ echo rc=$?
 ### expect
 rc=1
 ### end
+
+### random_differs_between_subshells
+# Each subshell has numbers of its own; the shell's own sequence goes on
+RANDOM=42; a=$RANDOM; b=$RANDOM
+RANDOM=42
+[ "$RANDOM" = "$a" ] && x=$(echo $RANDOM); y=$(echo $RANDOM); z=$(echo $RANDOM)
+[ "$RANDOM" = "$b" ] && echo parent
+[ "$x" = "$y" ] && [ "$y" = "$z" ] || echo substitution
+x=$(bash -c 'echo $RANDOM'); y=$(bash -c 'echo $RANDOM'); z=$(bash -c 'echo $RANDOM')
+[ "$x" = "$y" ] && [ "$y" = "$z" ] || echo child
+(echo $RANDOM; echo $RANDOM; echo $RANDOM) | sort -u | wc -l | grep -qv '^ *1$' && echo within
+### expect
+parent
+substitution
+child
+within
+### end
+
+### random_assigned_in_a_subshell
+# Assigning RANDOM seeds the subshell
+a=$(RANDOM=7; echo $RANDOM $RANDOM); b=$(RANDOM=7; echo $RANDOM $RANDOM)
+[ "$a" = "$b" ] && echo same
+### expect
+same
+### end

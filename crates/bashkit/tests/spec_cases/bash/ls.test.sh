@@ -326,3 +326,30 @@ d\ d
 f\ g
 ".":|"d d"||"./d d":|"f g"|
 ### end
+
+### ls_last_size_option_wins
+# `-h` overrides an earlier size option, also when given twice
+cd /tmp && head -c 1500 /dev/zero > lsz
+for o in "-h" "--si -h" "--block-size=1 -h" "--si --block-size=K -h" "-h -h" "--block-size=human-readable"; do
+  ls -l $o lsz | grep -c ' 1\.5K '
+done
+### expect
+1
+1
+1
+1
+1
+1
+### end
+
+### ls_overriding_size_option_is_named
+### bash_diff: --si and --block-size are not implemented and say so
+touch /tmp/lsy
+ls -l -h --si /tmp/lsy 2>&1; echo $?
+ls -l -h --block-size=1 /tmp/lsy 2>&1 >/dev/null; echo $?
+### expect
+ls: option(s) not yet implemented in bashkit: si
+2
+ls: option(s) not yet implemented in bashkit: block-size
+2
+### end

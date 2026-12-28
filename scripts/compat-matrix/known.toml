@@ -1,7 +1,8 @@
 # Findings of `search.py` that are accepted or already filed, so that they are
 # not reported again. An entry needs a reason or an issue, and goes away with it.
 # `contexts` is a regular expression searched in the nesting (`outer > inner`);
-# without `behaviour` or `kind` an entry covers all of them.
+# without `behaviour` (a name or a list) or `kind` an entry covers all of them.
+# `bash` is a regular expression searched in what bash answered.
 
 [[known]]
 behaviour = "volume"
@@ -12,8 +13,8 @@ note = "Each level holds its own output until its reader ends, so two levels are
 [[known]]
 behaviour = "volume"
 kind = "limit"
-contexts = "(discard|process_substitution|stage).*(stage|process_substitution)"
-note = "#3215: `cat` after a buffered producer holds the input and its own copy."
+contexts = "discard.*process_substitution"
+note = "The output of the group and of the substitution in it are two live copies as well."
 
 [[known]]
 kind = "output"
@@ -21,6 +22,13 @@ contexts = "pipefail.*(last_stage|while_pipe)"
 note = "A race in bash: whether `seq` gets SIGPIPE depends on when the reader ends. Bashkit always says 141."
 
 [[known]]
-behaviour = "missing_option_file"
-contexts = "coproc"
-note = "#3243: `xargs -a FILE` waits for a stdin that a coproc keeps open."
+kind = "output"
+contexts = "errexit.*function"
+bash = "pop_var_context: head of shell_variables not a function context"
+note = "A bug in bash: it prints this when `set -e` ends an `eval` or a sourced file inside a function."
+
+[[known]]
+behaviour = ["read_rest", "head_one", "line_count"]
+kind = "output"
+contexts = "substitution > (.* > )?function > exit_trap"
+note = "A bug in bash: a function's EXIT trap does not run when `$( )` ends with a program in that function; with `:` after the program it does."

@@ -1,0 +1,44 @@
+description = "a fatal expansion error (`set -u`, `${x?m}`, division by zero) ends the shell that expands the word and no other: a subshell's error stays in the subshell, a program's redirect fails only the program (#3268)"
+emit_every = 5
+# The status is 1 in a script file and 127 in `bash -c`, which replays these.
+emit_skip = ["(^|\\n)(cat|cat i|\\(echo o\\)) [<>]+ "]
+setup = "echo in > i"
+template = "set -u\n{context}\necho \"end $?\""
+
+[axes]
+context = [
+  "{place}",
+  "({place}; echo more)",
+  "x=$({place}; echo more); echo \"[$x]\"",
+  "echo a | { {place}; echo more; }",
+  "{ {place}; echo more; } | cat",
+  "cat <({place}; echo more)",
+  "{ {place}; echo more; } & wait $!",
+  "bash -c 'set -u; {place}'",
+  "bash -c 'set -u; echo a | { {place}; }'",
+  "f() { {place}; echo more; }; f || echo or",
+  "eval '{place}; echo more'",
+  "trap '{place}; echo more' EXIT; exit 3",
+  "trap '{place}; echo more' ERR; false",
+]
+place = [
+  "echo {word}",
+  "v={word}",
+  "a=(1 {word})",
+  "case {word} in *) echo c;; esac",
+  "case a in {word}) echo c;; *) echo d;; esac",
+  "for i in {word}; do echo l; done",
+  "for ((i={word}; i < 1; i++)); do echo l; done",
+  "(( {word} ))",
+  "[[ {word} ]]",
+  "cat < {word}",
+  "cat <<< {word}",
+  "read v <<< {word}",
+  "echo o > {word}",
+  "cat i > {word}",
+  "{ echo o; } > {word}",
+  "(echo o) > {word}",
+  "> {word}",
+  "echo \"{word}$(echo s)\"",
+]
+word = ["$nope", "${nope?m}", "$((1/0))", "$((nope))"]

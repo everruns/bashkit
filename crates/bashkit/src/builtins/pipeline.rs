@@ -986,7 +986,7 @@ impl WatchRun {
                 vec!["-c".to_string(), self.args.command.join(" ")],
             )
         };
-        super::PlanStep::Run {
+        super::PlanStep::Capture {
             command: SubCommand {
                 name,
                 args,

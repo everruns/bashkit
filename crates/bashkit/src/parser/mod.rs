@@ -2300,6 +2300,20 @@ impl<'a> Parser<'a> {
                     kinds.push(CondTok::Op(")"));
                     self.advance();
                 }
+                Some(tokens::Token::DoubleLeftParen) if !saw_regex_op => {
+                    for _ in 0..2 {
+                        words.push(Word::literal("("));
+                        kinds.push(CondTok::Op("("));
+                    }
+                    self.advance();
+                }
+                Some(tokens::Token::DoubleRightParen) => {
+                    for _ in 0..2 {
+                        words.push(Word::literal(")"));
+                        kinds.push(CondTok::Op(")"));
+                    }
+                    self.advance();
+                }
                 // Inside `[[ ]]` these are string comparison operators, not
                 // redirections (bash's conditional grammar has no redirects).
                 Some(tokens::Token::RedirectIn) => {
@@ -2932,6 +2946,20 @@ impl<'a> Parser<'a> {
         self.deferred_error.set(first.or(Some(err)));
     }
 
+    /// `))` read as one token where the grammar closes two groups, as in
+    /// `(a=(1 2))` or `[[ (a && (b)) ]]`: take the first `)` and leave the
+    /// second as the current token. False if there is no `))` here.
+    fn take_half_of_double_paren(&mut self) -> bool {
+        if !matches!(self.current_token, Some(tokens::Token::DoubleRightParen)) {
+            return false;
+        }
+        self.current_token = Some(tokens::Token::RightParen);
+        self.current_span.start.offset += 1;
+        self.current_span.start.column += 1;
+        self.prev_token_end = self.current_span.start.offset;
+        true
+    }
+
     /// Collect array elements between `(` and `)` tokens into a `Vec<Word>`.
     fn collect_array_elements(&mut self) -> Vec<Word> {
         let mut elements = Vec::new();
@@ -2950,6 +2978,9 @@ impl<'a> Parser<'a> {
                         break;
                     }
                 }
+            }
+            if self.take_half_of_double_paren() {
+                break;
             }
             match &self.current_token {
                 Some(tokens::Token::RightParen) => {

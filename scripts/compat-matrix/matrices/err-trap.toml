@@ -1,0 +1,21 @@
+description = "`exit`, `return` and `break` in an ERR handler act on the shell, function or loop it interrupted, and a compound command whose redirect fails fires ERR (#3268)"
+emit_every = 4
+setup = "echo 'false; echo s' > s"
+template = "trap 'echo bye' EXIT\n{options}trap '{handler}' ERR\n{context}\necho \"end $?\""
+
+[axes]
+options = ["", "set -E; ", "set -e; ", "set -Eeo pipefail; "]
+handler = ["echo e", "echo e; exit 5", "exit", "echo e; return 6", "echo e; break", "if true; then exit 7; fi", "trap - ERR; exit 8"]
+context = [
+  "{fail}; echo more",
+  "f() { {fail}; echo more; }; f",
+  "for i in 1 2; do {fail}; echo $i; done",
+  "( {fail}; echo more )",
+  "x=$( {fail}; echo more ); echo \"[$x]\"",
+  "{ {fail}; echo more; } | cat",
+  "{ {fail}; echo more; } > o; cat o",
+  "eval '{fail}; echo more'",
+  "if {fail}; then echo y; else echo n; fi",
+  "{fail} || echo or",
+]
+fail = ["false", "(exit 4)", "[[ a == b ]]", "echo a | grep b", "x=$(false)", "{ echo a; } < nope", "while false; do :; done > no/x", ". ./s"]

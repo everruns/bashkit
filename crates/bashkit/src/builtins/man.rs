@@ -81,7 +81,7 @@ struct ManRun {
 impl ManRun {
     fn run(&mut self, name: &str, args: Vec<String>, next: Step) -> PlanStep {
         self.step = next;
-        PlanStep::Run {
+        PlanStep::Capture {
             command: SubCommand {
                 name: name.to_string(),
                 args,
