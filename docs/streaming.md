@@ -192,6 +192,8 @@ output: bytes beyond those limits are drained and discarded, and the result's
 truncation flags are set. Capture truncation also sets those flags.
 See [sandbox configuration](configuration.md) for resource limits.
 
+### Pipes
+
 Live pipes hold at most 4 KiB of queued bytes. The engine awaits each sink
 callback before delivering its next chunk. Await writes inside handlers and
 await downstream work inside sinks to preserve backpressure. Chunks are byte
@@ -209,15 +211,23 @@ before growing. A very long line can therefore fail the memory budget even
 when pipe queues remain within 4 KiB; disabling capture does not disable these
 resource limits.
 
-Plain `cat`, line-printing `grep`, nonsqueezing `tr`, and `jq` (value by value,
-unless a filter or option such as `-s` needs more) preserve live delivery
-through descriptor duplication and file redirection, including `2>&1`.
-Redirected files are opened once before execution. Options that collect or
+These commands answer each line as it arrives from a live command, script or
+loop, also through `2>&1` and file redirection:
+
+- plain `cat`, line-printing `grep`, nonsqueezing `tr`, `head`, `read`
+- `cut`, `tee`, `sed` and `awk`; there is no need for `sed -u`, `stdbuf` or
+  `fflush()`
+- `xargs` with `-n`, `-L` or `-I`, one command at a time; plain `xargs` waits
+  for all of its input, as elsewhere
+- `jq`, value by value, unless a filter or option such as `-s` needs more
+
+What needs all input still waits for it: `sort`, `tail`, `wc`, an `END` block,
+`sed -n '$p'`. Redirected files are opened once before execution. Options that collect or
 summarize output can still delay delivery until their result is available.
 A script, `timeout`, `env` or `eval` in a pipeline passes on output as its
-commands write it, and a command that `timeout` stops keeps what it wrote.
-Other utilities, including `sed`, `awk`, and `tee`, retain their buffered
-execution paths.
+commands write it, and a command that `timeout` stops keeps what it wrote, to a
+pipe or to a file. Files written by `tee` and by `w` in `sed` are up to 100 ms
+behind while the command waits for input.
 
 Process substitutions `<(...)` and `>(...)` preserve raw bytes, including NUL
 and invalid UTF-8, but still buffer rather than running both sides as live

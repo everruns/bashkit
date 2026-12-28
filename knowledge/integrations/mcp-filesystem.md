@@ -159,9 +159,14 @@ revision 2026-07-28).
   with `supports_streaming`; `McpClient` has the same pair.
 
 What the pipelines needed: scripts, `timeout`, `env` and `eval` write live as a
-pipeline stage, `jq` answers value by value, a tool reads stdin only when its
+pipeline stage, `jq` answers value by value, `cut`, `tee`, `sed`, `awk` and
+`xargs` answer as input arrives, a tool reads stdin only when its
 arguments ask for it, and `timeout` returns what a stopped command had written
-(`interpreter/timed.rs`).
+(`interpreter/timed.rs`), also in the files it had open.
+
+**Recording.** `examples/mcp-events/server.py` is a stdlib server for the public
+guide; `record.py` drives the real CLI on a PTY against it and writes
+`site/public/casts/mcp-events.cast`. Record again when the output changes.
 
 ## Parity with mcpfs
 
@@ -202,14 +207,19 @@ CI: "Run mcpfs tests" step and the three examples in the Examples step.
 - CLI (`mcpfs` feature): `--mcp [NAME=]URL`, `--mcp-mount PATH`,
   `--mcp-bearer-env [NAME=]VAR`, `--mcp-tool-timeout SECONDS`,
   `--mcp-resource-timeout SECONDS`; URLs join the allowlist, tokens become
-  credentials.
+  credentials. The private-address block is off only when every named server
+  is on a loopback address (and without `--http-allow-all`): the allowlist then
+  holds nothing whose name could be pointed at an internal host.
 - Python `mcp=[...]` and Node `mcp: [...]`, same dict shape
   (`path`, `single`, `servers[{name, url|request, bearer|headers, resources}]`),
   plus `tool_timeout_seconds`/`resource_timeout_seconds` or
   `toolTimeoutMs`/`resourceTimeoutMs`.
   Python `request` is a sync callable; Node `request` runs on the event loop
   through a threadsafe function, so `executeSync()` refuses it (same rule as
-  `FileSystem.lazy()`). `url` servers auto-join the allowlist only when
+  `FileSystem.lazy()`). An optional `stream` pushes events: a sync generator on
+  a thread of its own in Python (at most 32 per client; `yield None` lets it
+  notice that the reader left), an async generator with an `AbortSignal` in
+  Node, pulled one item at a time. `url` servers auto-join the allowlist only when
   `network` is omitted. Mounts survive `reset()` with a fresh catalog.
 
 ## Next steps

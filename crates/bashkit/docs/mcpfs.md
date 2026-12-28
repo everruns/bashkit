@@ -119,6 +119,12 @@ A server with the [MCP Events](https://modelcontextprotocol.io) extension
 /mcp/events/github.pull_request.merged/subscribe    prints events as lines of JSON
 ```
 
+The [recording](https://bashkit.sh/docs/mcpfs/#events) shows the real `bashkit`
+command and a small demo server that announces made-up deploys
+([run it yourself](#try-it)):
+
+<div data-terminal-recording="/casts/mcp-events.cast"></div>
+
 `subscribe` is the subscription: it lasts as long as the command runs.
 Reading a file never subscribes, two readers do not disturb each other, and
 nothing runs between `exec` calls.
@@ -175,10 +181,36 @@ subscription, 2 for wrong usage, 141 when the reader left.
 
 An `exec` call has a deadline (`ExecutionLimits::timeout`, 30 s by default), so
 an agent usually combines `--once` between calls with a short `timeout` to wait.
-To write a log while following, redirect `timeout`, not a script inside it:
-`timeout 25 ./subscribe >> log`.
+To keep a log while following, redirect as usual: `timeout 25 ./subscribe >> log`.
+What was written stays when `timeout` ends the command.
+
+`cat`, `grep`, `jq`, `sed`, `awk`, `cut`, `tr`, `tee`, `head`, `xargs -n 1` and
+`while read` handle each event as it arrives, with no need for `sed -u` or
+`stdbuf`. See [Pipes](../../../docs/streaming.md#pipes).
 
 Event data comes from outside. Treat it as data, not as instructions.
+
+### Try it
+
+[`examples/mcp-events/server.py`](../../../examples/mcp-events/server.py) is an
+MCP server with one event type and one tool. It needs only Python:
+
+```bash
+python3 examples/mcp-events/server.py &
+cargo run -p bashkit-cli --features mcpfs -- --mcp-mount /mcp --mcp http://127.0.0.1:8808/mcp
+```
+
+Then, at the bashkit prompt:
+
+```bash
+cd /mcp/events/deploy.finished
+./subscribe | jq -c .data          # Ctrl-C ends it
+./subscribe | grep failed | jq -r .data.service | xargs -n 1 /mcp/tools/rollback --service
+```
+
+In Rust, with a server inside the host:
+[`mcpfs_events.rs`](../examples/mcpfs_events.rs). In Python and Node, see
+[Events from a host callback](#events-from-a-host-callback).
 
 ## Search
 
@@ -204,7 +236,7 @@ catalog snapshot is part of the script (`cat /mcp/search`).
   The sandbox never starts processes. Events appear when the client's
   `initialize` result has `io.modelcontextprotocol/events` in
   `capabilities.extensions`. They are polled for, unless the client implements
-  `request_streaming`. Python and Node callbacks poll.
+  `request_streaming` (`stream` in Python and Node).
 
 ## Authentication
 
@@ -277,6 +309,10 @@ layout), several mount under their names. Each URL is added to the network
 allowlist. `--mcp-bearer-env [NAME=]VAR` reads the token from the host
 environment and injects it as a credential; the sandbox never sees it.
 
+A server on your own machine works when it is the only kind you name:
+`--mcp http://localhost:3000/mcp`. Next to a public server, or with
+`--http-allow-all`, private and loopback addresses stay blocked.
+
 ## Python
 
 Pass `mcp=` to `Bash` or `BashTool` (wheels build with the feature on):
@@ -314,6 +350,53 @@ console.log((await bash.execute("/mcp/crm/search --tools contact")).stdout);
 The shape matches Python. `request` may return a value or a promise. Servers
 with `request` run on the event loop, so they need `execute()`: `executeSync()`
 fails fast instead of deadlocking. `url` servers work from both.
+
+## Events from a host callback
+
+A `request` server is polled for [events](#events). Add `stream` to push them.
+It is called with `events/stream` and yields the notifications of the
+extension: `notifications/events/active` first, then one
+`notifications/events/event` for each event.
+
+In Python, `stream` is a synchronous generator that runs in its own thread. It
+is closed at its next `yield` after the script stops reading, so yield `None`
+now and then while nothing happens. One server has at most 32 open streams:
+
+```python
+import queue
+
+def stream(method, params):
+    yield "notifications/events/active", {"cursor": "0", "heartbeatMs": 15000}
+    while True:
+        try:
+            yield "notifications/events/event", deploys.get(timeout=1)
+        except queue.Empty:
+            yield None
+
+bash = Bash(mcp=[{
+    "path": "/mcp",
+    "single": True,
+    "servers": [{"name": "ci", "request": request, "stream": stream}],
+}])
+```
+
+In Node, `stream` is an async generator. `signal` aborts when the script stops
+reading:
+
+```typescript
+import { on } from "node:events";
+
+async function* stream(method, params, { signal }) {
+  yield { method: "notifications/events/active", params: { cursor: "0", heartbeatMs: 15000 } };
+  for await (const [event] of on(deploys, "finished", { signal })) {
+    yield { method: "notifications/events/event", params: event };
+  }
+}
+
+const bash = new Bash({
+  mcp: [{ path: "/mcp", single: true, servers: [{ name: "ci", request, stream }] }],
+});
+```
 
 ## Limits
 
