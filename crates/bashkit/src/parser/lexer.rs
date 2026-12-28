@@ -90,6 +90,8 @@ struct ContinuationFlags {
     /// (`'a'"$1"`): the word must still be parsed, not kept literal.
     has_quoted_expansion: bool,
     has_unquoted_glob: bool,
+    /// An extglob group holds quoted text as `\x`, see `read_extglob_group`.
+    extglob_escaped: bool,
     quoted_ranges: Vec<(usize, usize)>,
     error: Option<String>,
 }
@@ -676,9 +678,9 @@ impl<'a> Lexer<'a> {
                 if stands_alone {
                     Some(Token::RightBrace)
                 } else {
-                    // `read_word_starting_with` seeds the word with the prefix
+                    // `read_word_from` seeds the word with the prefix
                     // and reads from the cursor, so `}` must already be consumed.
-                    self.read_word_starting_with("}")
+                    self.read_word_from("}".to_string())
                 }
             }
             '[' => {
@@ -707,7 +709,7 @@ impl<'a> Lexer<'a> {
                         Some('"') | Some('\'') | Some('$') => {
                             // [ followed by quote/expansion — treat as part of a regular word.
                             // Push [ back and read the entire word normally.
-                            self.read_word_starting_with("[")
+                            self.read_word_from("[".to_string())
                         }
                         _ => {
                             // A backslash inside the brackets is quoting
@@ -749,7 +751,7 @@ impl<'a> Lexer<'a> {
                 } else if ends_word(self.peek_char()) {
                     Some(Token::Word("]".to_string()))
                 } else {
-                    self.read_word_starting_with("]")
+                    self.read_word_from("]".to_string())
                 }
             }
             '\'' => self.read_single_quoted_string(),
@@ -973,179 +975,13 @@ impl<'a> Lexer<'a> {
         Ok(())
     }
 
-    fn read_word_starting_with(&mut self, prefix: &str) -> Option<Token> {
-        let mut word = prefix.to_string();
-        let mut has_quoted_expansion = false;
-        // Use the same logic as read_word but with pre-seeded content
-        while let Some(ch) = self.peek_char() {
-            if ch == '"' || ch == '\'' {
-                // Word already has content (the prefix) — concatenate the quoted segment
-                let quote_char = ch;
-                self.advance();
-                let mut closed = false;
-                if quote_char == '"' {
-                    word.push('\u{1e}');
-                }
-                while let Some(c) = self.peek_char() {
-                    if c == quote_char {
-                        self.advance();
-                        closed = true;
-                        break;
-                    }
-                    if c == '\\' && quote_char == '"' {
-                        self.advance();
-                        if let Some(next) = self.peek_char() {
-                            match next {
-                                '\n' => {
-                                    self.advance();
-                                }
-                                '$' => {
-                                    // Use NUL sentinel so parse_word() treats this
-                                    // as a literal '$' rather than a variable expansion.
-                                    word.push('\x00');
-                                    word.push('$');
-                                    self.advance();
-                                }
-                                '"' | '\\' | '`' => {
-                                    word.push(next);
-                                    self.advance();
-                                }
-                                _ => {
-                                    word.push('\\');
-                                    push_literal_char(&mut word, next);
-                                    self.advance();
-                                }
-                            }
-                            continue;
-                        }
-                    }
-                    // Track quoted expansions for IFS-split suppression
-                    if c == '$' && quote_char == '"' {
-                        self.advance();
-                        if self.take_dquote_dollar(&mut word) {
-                            has_quoted_expansion = true;
-                            continue;
-                        }
-                        if self.peek_char().is_some_and(|nc| {
-                            nc.is_ascii_alphanumeric()
-                                || nc == '_'
-                                || matches!(nc, '{' | '(' | '?' | '#' | '@' | '*' | '!' | '$' | '-')
-                        }) {
-                            has_quoted_expansion = true;
-                        }
-                        // Read `$(...)`/`${...}` whole so quotes inside them
-                        // keep their own meaning.
-                        if self.peek_char() == Some('(') {
-                            word.push('(');
-                            self.advance();
-                            self.read_command_subst_into(&mut word);
-                        } else if self.peek_char() == Some('{') {
-                            word.push('{');
-                            self.advance();
-                            if let Err(msg) = self.read_param_expansion_into(&mut word) {
-                                return Some(Token::Error(msg));
-                            }
-                        }
-                        continue;
-                    }
-                    if quote_char == '\'' && c == '$' {
-                        // Preserve literal '$' semantics from single-quoted
-                        // segments when concatenated into an existing word
-                        // (e.g. foo'$(id)' or VAR='${HOME}').
-                        word.push('\x00');
-                    }
-                    // A marker byte is data inside either quote kind.
-                    push_literal_char(&mut word, c);
-                    self.advance();
-                }
-                if !closed {
-                    return Some(Token::Error(format!(
-                        "unterminated {} quote",
-                        if quote_char == '\'' {
-                            "single"
-                        } else {
-                            "double"
-                        }
-                    )));
-                }
-                if quote_char == '"' {
-                    word.push('\u{1f}');
-                }
-                continue;
-            } else if ch == '$' {
-                word.push(ch);
-                self.advance();
-                // Read variable/expansion following $
-                if let Some(nc) = self.peek_char() {
-                    if nc == '{' {
-                        word.push(nc);
-                        self.advance();
-                        if let Err(e) = self.read_unquoted_param_body(&mut word) {
-                            return Some(Token::Error(e));
-                        }
-                    } else if nc == '(' {
-                        word.push(nc);
-                        self.advance();
-                        let (open, close) = ('(', ')');
-                        let mut depth = 1;
-                        while let Some(bc) = self.peek_char() {
-                            word.push(bc);
-                            self.advance();
-                            if bc == open {
-                                depth += 1;
-                            } else if bc == close {
-                                depth -= 1;
-                                if depth == 0 {
-                                    break;
-                                }
-                            }
-                        }
-                    } else if nc.is_ascii_alphanumeric()
-                        || nc == '_'
-                        || matches!(nc, '?' | '#' | '@' | '*' | '!' | '$' | '-')
-                    {
-                        word.push(nc);
-                        self.advance();
-                        if nc.is_ascii_alphabetic() || nc == '_' {
-                            while let Some(vc) = self.peek_char() {
-                                if vc.is_ascii_alphanumeric() || vc == '_' {
-                                    word.push(vc);
-                                    self.advance();
-                                } else {
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                }
-                continue;
-            } else if ch == '`' {
-                if let Err(e) = self.read_backtick_into(&mut word) {
-                    return Some(Token::Error(e));
-                }
-            } else if self.is_word_char(ch) || matches!(ch, ']' | '{' | '}') {
-                // `}` included for the same reason as in `read_word`: it is a
-                // reserved word, not a metacharacter, so it stays inside the
-                // word unless it stands alone (`echo }}` prints `}}`). `{`
-                // keeps a brace tail in the word (`[k]="v"{1,2}`).
-                push_literal_char(&mut word, ch);
-                self.advance();
-            } else {
-                break;
-            }
-        }
-        if has_quoted_expansion {
-            Some(Token::QuotedWord(word))
-        } else {
-            Some(Token::Word(word))
-        }
-    }
-
     fn read_word(&mut self) -> Option<Token> {
         self.read_word_from(String::new())
     }
 
-    /// `read_word` with `word` already holding unquoted text (a `[`).
+    /// `read_word` with `word` already holding unquoted text (`[`, `[1]=`, `}`).
+    /// The one reader for the rest of a word: a second one for words that start
+    /// with `[` or `}` forgot which text was quoted (`[1]={'a,b'}`).
     fn read_word_from(&mut self, mut word: String) -> Option<Token> {
         // Track whether any double-quoted segment contained a variable/command
         // expansion.  When true the whole token is promoted to QuotedWord so
@@ -1496,66 +1332,13 @@ impl<'a> Lexer<'a> {
                 // Extglob: @(...), ?(...), *(...), +(...), !(...)
                 // Consume through matching ) including nested parens
                 let group_start = word.len();
-                word.push(ch);
-                self.advance();
-                let mut depth = 1;
-                while let Some(c) = self.peek_char() {
-                    // A marker is never `(`, `)`, a quote or a backslash, so
-                    // the sentinel this may add leaves the depth counting,
-                    // `extglob_escaped` and the `word.pop()` arms below alone.
-                    push_literal_char(&mut word, c);
-                    self.advance();
-                    match c {
-                        '(' => depth += 1,
-                        ')' => {
-                            depth -= 1;
-                            if depth == 0 {
-                                break;
-                            }
-                        }
-                        '\\' => {
-                            if let Some(esc) = self.peek_char() {
-                                if matches!(esc, '$' | '`') {
-                                    // Keep `\$` literal through parse_word.
-                                    word.pop();
-                                    Self::push_extglob_literal(&mut word, esc);
-                                } else {
-                                    push_literal_char(&mut word, esc);
-                                }
-                                self.advance();
-                            }
-                        }
-                        // Quotes inside a group make their text literal:
-                        // `@(a|'b)')` has the alternative `b)`.
-                        '\'' | '"' => {
-                            word.pop();
-                            let quote = c;
-                            while let Some(q) = self.peek_char() {
-                                self.advance();
-                                if q == quote {
-                                    break;
-                                }
-                                if quote == '"'
-                                    && q == '\\'
-                                    && let Some(esc) = self.peek_char()
-                                    && matches!(esc, '"' | '\\' | '$' | '`')
-                                {
-                                    self.advance();
-                                    Self::push_extglob_literal(&mut word, esc);
-                                    continue;
-                                }
-                                if quote == '"' && matches!(q, '$' | '`') {
-                                    // Expansions still run inside "...".
-                                    word.push(q);
-                                    continue;
-                                }
-                                Self::push_extglob_literal(&mut word, q);
-                            }
-                        }
-                        _ => {}
-                    }
+                self.read_extglob_group(&mut word);
+                if word[group_start..].contains('\\') {
+                    extglob_escaped = true;
+                    // An empty quoted span: it makes the parser tell the
+                    // parts apart, so that `$x` in `@('a|'b)$x` still splits.
+                    quoted_ranges.push((word.len(), word.len()));
                 }
-                extglob_escaped |= word[group_start..].contains('\\');
             } else if ch == '}' {
                 // An unmatched `}` inside a word is a literal. `}` is a
                 // reserved word, not a metacharacter, so it only terminates a
@@ -1615,7 +1398,7 @@ impl<'a> Lexer<'a> {
                 Self::escape_glob_metas_in_quoted_ranges(&word, &quoted_ranges),
             ));
         }
-        if extglob_escaped && !has_unquoted_expansion && !has_quoted_expansion {
+        if extglob_escaped {
             // `@(a|'*')` with no match prints `@(a|*)` (quote removal).
             return Some(Token::QuotedGlobWord(
                 Self::escape_glob_metas_in_quoted_ranges(&word, &quoted_ranges),
@@ -1687,11 +1470,12 @@ impl<'a> Lexer<'a> {
             let mut ranges = flags.quoted_ranges;
             ranges.push((0, quoted_prefix_len));
             if flags.has_unquoted_expansion
-                && ranges.iter().any(|&(start, end)| {
-                    let quoted = &content[start..end];
-                    quoted.contains(['*', '?', '[', ']', '{', '}', ',', '(', ')', '|', '\\'])
-                        || Self::has_unescaped_dollar(quoted)
-                })
+                && (flags.extglob_escaped
+                    || ranges.iter().any(|&(start, end)| {
+                        let quoted = &content[start..end];
+                        quoted.contains(['*', '?', '[', ']', '{', '}', ',', '(', ')', '|', '\\'])
+                            || Self::has_unescaped_dollar(quoted)
+                    }))
             {
                 // Preserve quoted glob text as well as IFS boundaries; an
                 // empty unquoted substitution must not activate quoted `*`.
@@ -1833,30 +1617,9 @@ impl<'a> Lexer<'a> {
                         || (self.extglob_bang && content.ends_with('!')) =>
                 {
                     // `"$*"*@(.py|cc)`: an extglob group after a quoted start.
-                    // Same marker handling as the `read_word_from` twin: a
-                    // marker is never `(`, `)` or a backslash, so the sentinel
-                    // leaves the depth counting alone.
-                    let mut depth = 0usize;
-                    while let Some(c) = self.peek_char() {
-                        push_literal_char(content, c);
-                        self.advance();
-                        match c {
-                            '(' => depth += 1,
-                            ')' => {
-                                depth -= 1;
-                                if depth == 0 {
-                                    break;
-                                }
-                            }
-                            '\\' => {
-                                if let Some(e) = self.peek_char() {
-                                    push_literal_char(content, e);
-                                    self.advance();
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
+                    let start = content.len();
+                    self.read_extglob_group(content);
+                    flags.extglob_escaped |= content[start..].contains('\\');
                     flags.has_unquoted_glob = true;
                 }
                 Some(ch) if self.is_word_char(ch) || matches!(ch, '{' | '}') => {
@@ -2388,6 +2151,71 @@ impl<'a> Lexer<'a> {
         false
     }
 
+    /// Read an extglob group from its `(` through the matching `)`. Quoted
+    /// text in it is kept as `\x`; the word drops those escapes when it
+    /// matches nothing.
+    fn read_extglob_group(&mut self, word: &mut String) {
+        word.push('(');
+        self.advance();
+        let mut depth = 1;
+        while let Some(c) = self.peek_char() {
+            // A marker is never `(`, `)`, a quote or a backslash, so
+            // the sentinel this may add leaves the depth counting,
+            // and the `word.pop()` arms below alone.
+            push_literal_char(word, c);
+            self.advance();
+            match c {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                '\\' => {
+                    if let Some(esc) = self.peek_char() {
+                        if matches!(esc, '$' | '`') {
+                            // Keep `\$` literal through parse_word.
+                            word.pop();
+                            Self::push_extglob_literal(word, esc);
+                        } else {
+                            push_literal_char(word, esc);
+                        }
+                        self.advance();
+                    }
+                }
+                // Quotes inside a group make their text literal:
+                // `@(a|'b)')` has the alternative `b)`.
+                '\'' | '"' => {
+                    word.pop();
+                    let quote = c;
+                    while let Some(q) = self.peek_char() {
+                        self.advance();
+                        if q == quote {
+                            break;
+                        }
+                        if quote == '"'
+                            && q == '\\'
+                            && let Some(esc) = self.peek_char()
+                            && matches!(esc, '"' | '\\' | '$' | '`')
+                        {
+                            self.advance();
+                            Self::push_extglob_literal(word, esc);
+                            continue;
+                        }
+                        if quote == '"' && matches!(q, '$' | '`') {
+                            // Expansions still run inside "...".
+                            word.push(q);
+                            continue;
+                        }
+                        Self::push_extglob_literal(word, q);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// Push one quoted character of an extglob group so it stays literal:
     /// pattern metacharacters get a backslash, `$`/`` ` `` the NUL sentinel.
     ///
@@ -2396,10 +2224,9 @@ impl<'a> Lexer<'a> {
     /// (it is no glob metacharacter). Without that, `@('A<1f>B')` lost the byte
     /// while the unquoted `@(A<1f>B)` kept it.
     fn push_extglob_literal(word: &mut String, ch: char) {
-        if Self::is_glob_escape_char(ch) || matches!(ch, '"' | '\'') {
+        if Self::is_glob_escape_char(ch) {
             word.push('\\');
         } else if matches!(ch, '$' | '`') {
-            word.push('\\');
             word.push('\x00');
         }
         push_literal_char(word, ch);
@@ -2617,11 +2444,13 @@ impl<'a> Lexer<'a> {
                 let mut ranges = flags.quoted_ranges;
                 ranges.push((0, quoted_prefix_len));
                 if flags.has_unquoted_expansion
-                    && ranges.iter().any(|&(start, end)| {
-                        let quoted = &content[start..end];
-                        quoted.contains(['*', '?', '[', ']', '{', '}', ',', '(', ')', '|', '\\'])
-                            || Self::has_unescaped_dollar(quoted)
-                    })
+                    && (flags.extglob_escaped
+                        || ranges.iter().any(|&(start, end)| {
+                            let quoted = &content[start..end];
+                            quoted
+                                .contains(['*', '?', '[', ']', '{', '}', ',', '(', ')', '|', '\\'])
+                                || Self::has_unescaped_dollar(quoted)
+                        }))
                 {
                     ranges.shared_sort_by_key(|&(start, _)| start);
                     return Some(Token::QuotedGlobWord(
@@ -3184,31 +3013,11 @@ impl<'a> Lexer<'a> {
             if matches!(ch, '"' | '\'' | '$' | '`') {
                 // `[hello"]"`, `[$(echo abc)]`: quotes and expansions are
                 // read as in any word (a quoted `]` closes nothing).
-                return self.read_word_starting_with(&word);
+                return self.read_word_from(word);
             }
             if ch == '(' && word.ends_with(['@', '?', '*', '+', '!']) {
                 // `[+(])`: an extglob group inside the brackets.
-                let mut depth = 0usize;
-                while let Some(c) = self.peek_char() {
-                    if c == '\n' {
-                        break;
-                    }
-                    // A marker is never `(` or `)`, so depth counting is
-                    // unaffected by the sentinel this may add.
-                    push_literal_char(&mut word, c);
-                    self.advance();
-                    match c {
-                        '(' => depth += 1,
-                        ')' => {
-                            depth -= 1;
-                            if depth == 0 {
-                                break;
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                continue;
+                return self.read_word_from(word);
             }
             // Parentheses delimit words outside extglobs. In particular,
             // `[()` is a function definition, not one bracket-pattern word.
@@ -3222,23 +3031,8 @@ impl<'a> Lexer<'a> {
             }
         }
 
-        // Continue reading any remaining word characters (e.g., [abc]def)
-        while let Some(ch) = self.peek_char() {
-            if matches!(ch, '"' | '\'' | '$' | '`') {
-                // A quoted or expanded tail stays in the same word:
-                // `[k]="v w"` or `[k]=`cmd arg`` in a compound array is one
-                // element.
-                return self.read_word_starting_with(&word);
-            } else if self.is_word_char(ch) || matches!(ch, '{' | '}') {
-                // Braces are word text too (`[k]=v{1,2}`, `[ab]{x,y}`).
-                push_literal_char(&mut word, ch);
-                self.advance();
-            } else {
-                break;
-            }
-        }
-
-        Some(Token::Word(word))
+        // The rest of the word (`[abc]def`, `[k]="v w"`, `[k]=v{1,2}`).
+        self.read_word_from(word)
     }
 
     /// Read the body of `(( ... ))` as written, after the opening `((`,

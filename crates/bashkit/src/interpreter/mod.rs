@@ -1514,13 +1514,13 @@ pub struct ShellState {
     /// `Option` so older snapshots without the field deserialize cleanly.
     #[serde(default)]
     pub last_bg_pid: Option<String>,
-    /// Defined shell functions
+    /// Source text of each defined shell function, by name.
     #[serde(
         default,
         serialize_with = "serialize_snapshotted_functions",
         deserialize_with = "deserialize_snapshotted_functions"
     )]
-    pub functions: HashMap<String, FunctionDef>,
+    pub functions: HashMap<String, String>,
     /// Shell aliases
     pub aliases: HashMap<String, String>,
     /// Trap handlers
@@ -1532,7 +1532,7 @@ pub struct ShellState {
 
 /// Lightweight inspection view of shell state.
 ///
-/// Omits AST-backed function definitions so prompt rendering and other UI-only
+/// Omits function definitions so prompt rendering and other UI-only
 /// inspection paths don't pay to clone data they never expose or restore.
 #[derive(Debug, Clone, Default)]
 pub struct ShellStateView {
@@ -1567,91 +1567,52 @@ impl Default for ShellStateOptions {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SnapshottedFunction {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    source: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    ast: Option<FunctionDef>,
-}
-
-#[derive(Debug, serde::Deserialize)]
-#[serde(untagged)]
-enum SnapshottedFunctionRepr {
-    Snapshot(SnapshottedFunction),
-    Legacy(FunctionDef),
+/// A function as snapshots store it.
+///
+/// Decision: only the source text is stored. Restore reparses it under the
+/// receiving shell's limits, so a stored syntax tree was never used, and its
+/// serde code was a sizeable part of the browser package. Snapshots from 0.1.20
+/// up to 0.25.0 also carry an `ast` field, which is ignored; older ones have no
+/// source text and are refused. Readers since 0.1.20 accept `source` alone.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SnapshottedFunction<S> {
+    source: S,
 }
 
 fn serialize_snapshotted_functions<S>(
-    functions: &HashMap<String, FunctionDef>,
+    functions: &HashMap<String, String>,
     serializer: S,
 ) -> std::result::Result<S::Ok, S::Error>
 where
     S: serde::Serializer,
 {
-    let snapshotted: HashMap<String, SnapshottedFunction> = functions
-        .iter()
-        .map(|(name, func)| {
-            let mut ast = func.clone();
-            ast.source = None;
-            (
-                name.clone(),
-                SnapshottedFunction {
-                    source: func.source.clone(),
-                    ast: Some(ast),
-                },
-            )
-        })
-        .collect();
-    serde::Serialize::serialize(&snapshotted, serializer)
+    serializer.collect_map(
+        functions
+            .iter()
+            .map(|(name, source)| (name, SnapshottedFunction { source })),
+    )
 }
 
 fn deserialize_snapshotted_functions<'de, D>(
     deserializer: D,
-) -> std::result::Result<HashMap<String, FunctionDef>, D::Error>
+) -> std::result::Result<HashMap<String, String>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
-    let snapshotted =
-        <HashMap<String, SnapshottedFunctionRepr> as serde::Deserialize>::deserialize(
-            deserializer,
-        )?;
-    snapshotted
+    let functions: HashMap<String, SnapshottedFunction<Option<String>>> =
+        serde::Deserialize::deserialize(deserializer)?;
+    functions
         .into_iter()
-        .map(|(name, repr)| {
-            let func = match repr {
-                SnapshottedFunctionRepr::Legacy(func) => func,
-                SnapshottedFunctionRepr::Snapshot(snapshot) => {
-                    match (snapshot.ast, snapshot.source) {
-                        (Some(mut func), source) => {
-                            if func.source.is_none() {
-                                func.source = source;
-                            }
-                            func
-                        }
-                        (None, Some(source)) => deserialize_function_from_source(&name, &source)
-                            .map_err(serde::de::Error::custom)?,
-                        (None, None) => {
-                            return Err(serde::de::Error::custom(format!(
-                                "snapshot function '{name}' missing both ast and source"
-                            )));
-                        }
-                    }
-                }
-            };
-            if func.name != name {
-                return Err(serde::de::Error::custom(format!(
-                    "snapshot function key '{name}' does not match parsed name '{}'",
-                    func.name
-                )));
-            }
-            Ok((name, func))
+        .map(|(name, function)| match function.source {
+            Some(source) => Ok((name, source)),
+            None => Err(serde::de::Error::custom(format!(
+                "snapshot function '{name}' missing source"
+            ))),
         })
         .collect()
 }
 
-fn deserialize_function_from_source_with_limits(
+fn parse_snapshot_function(
     name: &str,
     source: &str,
     max_ast_depth: usize,
@@ -1670,21 +1631,18 @@ fn deserialize_function_from_source_with_limits(
         ));
     }
     match command {
+        Command::Function(func) if func.name != name => Err(format!(
+            "snapshot function key '{name}' does not match parsed name '{}'",
+            func.name
+        )),
         Command::Function(mut func) => {
             func.source = Some(source.to_string());
             Ok(func)
         }
-        other => Err(format!(
-            "failed to parse function '{name}' from source: expected function definition, got {other:?}"
+        _ => Err(format!(
+            "failed to parse function '{name}' from source: expected function definition"
         )),
     }
-}
-
-fn deserialize_function_from_source(
-    name: &str,
-    source: &str,
-) -> std::result::Result<FunctionDef, String> {
-    deserialize_function_from_source_with_limits(name, source, 100, 100_000)
 }
 
 fn function_storage_bytes(func: &FunctionDef) -> usize {
@@ -2193,9 +2151,6 @@ pub struct Interpreter {
     /// The flag marks a function call's scope (an `eval`/`source` one is
     /// never taken over by `local`).
     tempenv_frames: Vec<TempenvFrame>,
-    /// The next `expand_word_to_fields` expands a declaration builtin's
-    /// operand: `name=value` words are not field-split.
-    decl_operand_fields: bool,
     /// Resource limits
     limits: ExecutionLimits,
     /// Session-level resource limits (persist across exec() calls)
@@ -3021,7 +2976,6 @@ impl Interpreter {
             pwd_shadow: None,
             pending_tempenv: None,
             tempenv_frames: Vec::new(),
-            decl_operand_fields: false,
             limits: ExecutionLimits::default(),
             session_limits: SessionLimits::default(),
             memory_limits: crate::limits::MemoryLimits::default(),
@@ -3293,7 +3247,6 @@ impl Interpreter {
             pwd_shadow: None,
             pending_tempenv: None,
             tempenv_frames: Vec::new(),
-            decl_operand_fields: false,
             limits: self.limits.clone(),
             session_limits: self.session_limits.clone(),
             memory_limits: self.memory_limits.clone(),
@@ -4177,7 +4130,17 @@ impl Interpreter {
             last_exit_code: self.last_exit_code,
             last_bg_pid: self.last_bg_pid.clone(),
             functions: if options.include_functions {
-                (*self.scoped.functions).clone()
+                self.scoped
+                    .functions
+                    .iter()
+                    .map(|(name, func)| {
+                        let source = func
+                            .source
+                            .clone()
+                            .unwrap_or_else(|| crate::parser::function_string(name, &func.body));
+                        (name.clone(), source)
+                    })
+                    .collect()
             } else {
                 HashMap::new()
             },
@@ -4217,11 +4180,8 @@ impl Interpreter {
         let mut budget = crate::limits::MemoryBudget::default();
         let mut functions: Vec<_> = state.functions.iter().collect();
         functions.sort_unstable_by_key(|(name, _)| *name);
-        functions.into_iter().map(move |(name, function)| {
-            let source = function.source.as_deref().ok_or_else(|| {
-                crate::Error::Internal(format!("snapshot function '{name}' missing source"))
-            })?;
-            let parsed = deserialize_function_from_source_with_limits(
+        functions.into_iter().map(move |(name, source)| {
+            let parsed = parse_snapshot_function(
                 name,
                 source,
                 self.limits.max_ast_depth,
@@ -9932,8 +9892,16 @@ impl Interpreter {
                 // Brace expansion runs first, on the unexpanded word.
                 let braced = self.brace_expand_word(word0);
                 for word in braced.as_deref().unwrap_or(std::slice::from_ref(word0)) {
+                    // `export v='a,b'* w=$x"y"`: an assignment operand is
+                    // neither split nor globbed. Bash no longer sees one in a
+                    // word that brace expansion made (`export v={a,b}$x`).
+                    if decl && braced.is_none() && Self::is_decl_assignment_word(word) {
+                        let value = Self::unglobbed_operand(word);
+                        args.push(self.expand_word(&value).await?);
+                        continue;
+                    }
+
                     // Use field expansion so "${arr[@]}" produces multiple args
-                    self.decl_operand_fields = decl;
                     let (fields, escaped) = self.expand_word_to_glob_fields(word).await?;
 
                     // Skip brace and glob expansion for quoted words — unless the
@@ -9941,12 +9909,6 @@ impl Interpreter {
                     // the quoted expansion suppresses IFS splitting but the unquoted
                     // portion must still undergo glob expansion.
                     if word.quoted && !word.has_unquoted_glob {
-                        args.extend(fields);
-                        continue;
-                    }
-
-                    // `export v=*`: an assignment operand is not globbed.
-                    if decl && Self::is_decl_assignment_word(word) {
                         args.extend(fields);
                         continue;
                     }
@@ -14854,6 +14816,19 @@ impl Interpreter {
     #[inline(never)]
     fn is_decl_assignment_word(word: &Word) -> bool {
         matches!(word.parts.first(), Some(WordPart::Literal(s)) if Self::is_assignment_prefix(s))
+    }
+
+    /// An assignment operand after brace expansion, as the word that a plain
+    /// assignment has: no glob escapes on its quoted text.
+    #[inline(never)]
+    fn unglobbed_operand(word: &Word) -> std::borrow::Cow<'_, Word> {
+        if !(word.quoted && word.has_unquoted_glob) {
+            return std::borrow::Cow::Borrowed(word);
+        }
+        let mut word = word.clone();
+        crate::parser::unescape_glob_parts(&mut word.parts);
+        word.has_unquoted_glob = false;
+        std::borrow::Cow::Owned(word)
     }
 
     /// `foo() {...}` where `foo` is a special builtin in POSIX mode: a

@@ -3194,11 +3194,7 @@ impl<'a> Parser<'a> {
         } else {
             let mut w = self.parse_word(value_str);
             if glob_escaped {
-                for part in &mut w.parts {
-                    if let WordPart::Literal(s) = part {
-                        *s = unescape_glob_literal(s);
-                    }
-                }
+                unescape_glob_parts(&mut w.parts);
             }
             w
         };
@@ -5792,6 +5788,16 @@ fn cond_regex_literal(raw: &str) -> String {
         }
     }
     out
+}
+
+/// [`unescape_glob_literal`] for the literal text of a `QuotedGlobWord` that
+/// is an assigned value. Expansions keep their backslashes, which are data.
+pub(crate) fn unescape_glob_parts(parts: &mut [WordPart]) {
+    for part in parts {
+        if let WordPart::Literal(s) = part {
+            *s = unescape_glob_literal(s);
+        }
+    }
 }
 
 /// Undo the lexer's glob escaping of quoted text (`\*` -> `*`, `\\` -> `\`)
