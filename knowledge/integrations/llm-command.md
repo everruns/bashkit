@@ -67,6 +67,11 @@ tool loop: a script runs commands and pipes their output.
 - By hand with real keys: `cargo run --example shell -- 'SCRIPT'`.
   `cargo run --example record -- ../../site/public/casts/llm-command.cast` runs
   `examples/demo.txt` and writes the recording in the docs.
+- `examples/chat-agent` is an agent in one bash loop with two in-memory MCP
+  servers (mcpfs). Without a key it plays scripted replies, which CI runs. The
+  GIF in its README comes from `--record OUT.cast`. The loop reads only the first
+  JSON value of a reply: GPT-6 Luna sometimes answers a schema twice, and the
+  driver joins both.
 
 User documentation: [The llm command](../../docs/llm-command.md). Its Rust examples
 are doc tests of the crate.
