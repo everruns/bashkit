@@ -226,7 +226,7 @@ pub(super) struct Interp {
     pub(super) rand: super::funcs::Rand,
     /// Set when the shared request budget ran out; the builtin returns it
     /// as an error so the dispatcher reports it.
-    pub(super) budget_error: Option<crate::limits::LimitExceeded>,
+    pub(super) request_error: Option<crate::error::Error>,
 }
 
 /// Number of the current record's fields that a read can address.
@@ -293,7 +293,7 @@ impl Interp {
             fatal: false,
             cur_loc: None,
             rand: super::funcs::Rand::new(),
-            budget_error: None,
+            request_error: None,
         };
         let mem: usize = interp
             .globals
@@ -323,7 +323,8 @@ impl Interp {
         if !self.fatal {
             self.fatal = true;
             let loc = self.location();
-            self.err_line(&format!("awk: {loc}fatal: {}", truncate(msg, 1000)));
+            let at = self.input_location();
+            self.err_line(&format!("awk: {loc}{at}fatal: {}", truncate(msg, 1000)));
         }
         Unwind::Fatal
     }
@@ -340,8 +341,13 @@ impl Interp {
     /// Stop because the shared request budget is exhausted; the builtin
     /// dispatcher reports it.
     pub(super) fn budget_exhausted(&mut self, e: crate::limits::LimitExceeded) -> Unwind {
+        self.request_failed(e.into())
+    }
+
+    /// Stop because the whole request ends.
+    pub(super) fn request_failed(&mut self, e: crate::error::Error) -> Unwind {
         self.fatal = true;
-        self.budget_error.get_or_insert(e);
+        self.request_error.get_or_insert(e);
         Unwind::Fatal
     }
 
@@ -352,7 +358,25 @@ impl Interp {
         }
     }
 
+    /// Which record was read last, as gawk says it.
+    fn input_location(&self) -> String {
+        if self.fnr <= 0.0 {
+            return String::new();
+        }
+        let name = match &self.globals[special::FILENAME as usize] {
+            Cell::Val(v) => self.to_str(v),
+            _ => String::new(),
+        };
+        let name = if name.is_empty() {
+            "-"
+        } else {
+            truncate(&name, 200)
+        };
+        format!("(FILENAME={name} FNR={}) ", self.fnr)
+    }
+
     pub(super) fn err_line(&mut self, s: &str) {
+        self.io.diagnosed = true;
         self.io.stderr.push_str(s);
         self.io.stderr.push('\n');
     }
@@ -1405,7 +1429,7 @@ impl Interp {
                     }
                 }
                 line.push_str(&self.ors);
-                Box::pin(self.write_out(dest.as_ref(), line)).await?;
+                Box::pin(self.write_out("print", dest.as_ref(), line)).await?;
                 Ok(Flow::Normal)
             }),
             StmtKind::Printf(args, dest) => Box::pin(async move {
@@ -1420,7 +1444,7 @@ impl Interp {
                     Err(e) => return Err(self.fatal(&e.msg)),
                 };
                 self.string_fits(out.len())?;
-                Box::pin(self.write_out(dest.as_ref(), out)).await?;
+                Box::pin(self.write_out("printf", dest.as_ref(), out)).await?;
                 Ok(Flow::Normal)
             }),
             StmtKind::If(c, a, b) => Box::pin(async move {
@@ -1679,7 +1703,7 @@ impl Interp {
                     self.rebuild_record()?;
                     let mut line = self.record.clone();
                     line.push_str(&self.ors);
-                    self.write_out(None, line).await?;
+                    self.write_out("print", None, line).await?;
                 }
                 Some(b) => {
                     self.exec_block(b).await?;
@@ -1757,6 +1781,9 @@ impl Interp {
         // Flush redirections and run pending output pipes, even after a
         // fatal error (gawk closes its files on exit too).
         self.close_all().await;
+        if self.io.broken {
+            return 141;
+        }
         if self.fatal { 2 } else { self.exit_code }
     }
 }

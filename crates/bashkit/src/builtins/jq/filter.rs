@@ -24,7 +24,12 @@ const MAX_CACHED_FILTERS: usize = 4;
 /// Retains up to four compiled plans per execution. The most recently used
 /// entry is last. Keys contain inline source and ordered binding names.
 #[derive(Default)]
-pub(crate) struct JqFilterCache(Mutex<Vec<CachedFilter>>);
+pub(crate) struct JqFilterCache(
+    Mutex<Vec<CachedFilter>>,
+    /// Evaluators that run on a thread, see [`super::live`].
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) Arc<std::sync::atomic::AtomicUsize>,
+);
 
 struct CachedFilter {
     source: String,

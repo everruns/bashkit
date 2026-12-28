@@ -347,8 +347,10 @@ bash.execute_sync("/mcp/crm/tools/find_contact --email a@example.com")
 
 Each server has exactly one of `url` (optional `bearer` or `headers`, injected by
 the host so scripts never see them) or `request`, a sync callable
-`request(method, params) -> result` for in-process servers. `"single": True`
-mounts one server at the root. `BashTool(mcp=...)` adds a usage line to the
+`request(method, params) -> result` for in-process servers. A `request` server can
+add `stream(method, params)`, a generator that pushes
+[MCP Events](https://github.com/everruns/bashkit/blob/main/crates/bashkit/docs/mcpfs.md#events-from-a-host-callback)
+to `/mcp/crm/events/<type>/subscribe`. `"single": True` mounts one server at the root. `BashTool(mcp=...)` adds a usage line to the
 system prompt. See the [mcpfs guide](https://github.com/everruns/bashkit/blob/main/crates/bashkit/docs/mcpfs.md).
 
 ## Error Handling

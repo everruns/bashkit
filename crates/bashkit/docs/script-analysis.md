@@ -319,7 +319,7 @@ rebind a name you consider safe, which is one more reason `is_opaque()` and the
 
 Wrapper commands that run *other* commands named in their arguments are
 resolved: `builtin`, `command`, `exec`, `env`, `timeout`, `nohup`, `nice`,
-`flock`, `sudo`, `busybox`, `xargs`, `find -exec`, and `man` report the
+`flock`, `sudo`, `busybox`, `stdbuf`, `xargs`, `find -exec`, and `man` report the
 command they run as its own entry, with the same placement. `sudo rm -rf /`
 lists both `sudo` and `rm`, so an allowlist over `commands` covers it. When
 the wrapped command cannot be located statically (`env $opt rm`,

@@ -240,6 +240,7 @@ Chrono's validated strftime implementation, plus GNU `%N`, `%3N`, `%6N`, and
 | `egrep`/`fgrep` | `grep` flags | `grep -E` / `grep -F` |
 | `link`/`unlink` | `FILE1 FILE2` / `FILE` | Single-file link (a symlink, L-FS-001) and remove |
 | `chgrp` | `GROUP FILE...` | Change group (virtual, like `chown`) |
+| `stdbuf` | `-o MODE`, `--output=MODE`; `-i` and `-e` are accepted | Changes when `cut`, `grep`, `jq`, `sed`, `tr` and `awk` print; `-i` and `-e` have no effect |
 | `nohup`/`nice` | `COMMAND...`, `nice -n N` | Run the command; no signal or priority effect in a sandbox |
 | `flock` | `FILE CMD`, `FILE -c CMD`, `-n FD` | Creates the lock file and runs the command; locks are uncontended in one session |
 | `getconf` | `NAME`, `-a` | POSIX config values, consistent with `nproc` and `/proc/meminfo` |

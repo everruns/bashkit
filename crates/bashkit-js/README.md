@@ -25,6 +25,12 @@ bun add @everruns/bashkit       # Bun
 deno add npm:@everruns/bashkit  # Deno
 ```
 
+The native binary comes in a separate package for each platform, such as
+`@everruns/bashkit-linux-x64-gnu`. They are optional dependencies, and the
+package manager installs the one that fits. Keep optional dependencies on
+(no `--omit=optional`), and install on the system that runs the code: a
+`node_modules` copied from macOS into a Linux container has the wrong binary.
+
 Use a patched, supported Node.js release. The October 2026 security minimums
 are **22.23.4**, **24.22.1**, and **26.12.1** in their respective release lines;
 keep taking subsequent upstream security updates. The package's `engines >=18`
@@ -306,7 +312,10 @@ Each server has exactly one of `url` (optional `bearer` or `headers`, injected b
 the host so scripts never see them) or `request`, a function
 `(method, params) => result | Promise<result>` for in-process servers.
 `request` servers need `execute()`; `executeSync()` fails fast instead of
-deadlocking. `single: true` mounts one server at the root. `new BashTool({ mcp })`
+deadlocking. A `request` server can add `stream(method, params, { signal })`, an
+async generator that pushes
+[MCP Events](https://github.com/everruns/bashkit/blob/main/crates/bashkit/docs/mcpfs.md#events-from-a-host-callback)
+to `/mcp/crm/events/<type>/subscribe`. `single: true` mounts one server at the root. `new BashTool({ mcp })`
 adds a usage line to the system prompt. See the
 [mcpfs guide](https://github.com/everruns/bashkit/blob/main/crates/bashkit/docs/mcpfs.md).
 
@@ -805,6 +814,8 @@ Returned by `analyze(script)`.
 | macOS   | `x86_64`, `aarch64` |
 | Linux   | `x86_64`, `aarch64` |
 | Windows | `x86_64`            |
+
+Linux needs glibc, so Alpine Linux is not supported.
 
 This package is a native addon, so it does not load in browsers or edge
 runtimes. Use

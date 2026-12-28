@@ -1771,6 +1771,15 @@ One MCP mount for `BashOptions.mcp`.
   Longest one tool call may take, in milliseconds (default 5000). `timeoutMs`
   still ends the whole execution.
 
+## McpNotification
+
+One notification of an MCP server, see `McpServerConfig.stream`.
+
+### Fields
+
+- **`method`** — `string`
+- **`params?`** — `unknown`
+
 ## McpServerConfig
 
 One MCP server in `McpMountConfig`: exactly one of `url` or `request`.
@@ -1794,6 +1803,11 @@ One MCP server in `McpMountConfig`: exactly one of `url` or `request`.
 - **`resources?`** — `string[]`
 
   Resource URIs to expose even when `resources/list` omits them.
+- **`stream?`** — `(method: string, params: unknown, options: { signal: AbortSignal }) => AsyncIterable<McpNotification>`
+
+  Pushes MCP Events for a `request` server (`events/stream`): an async
+  generator that yields each notification. `signal` aborts when the script
+  stops reading. Without it events are polled for through `request`.
 - **`url?`** — `string`
 
   Streamable HTTP endpoint.

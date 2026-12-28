@@ -1,5 +1,9 @@
 """``mcp=``: MCP servers mounted as files (openai/mcpfs interface)."""
 
+import itertools
+import threading
+import time
+
 import pytest
 
 from bashkit import Bash, BashTool
@@ -116,3 +120,107 @@ def test_timeouts(key):
     for bad in (0, -1, float("nan"), float("inf")):
         with pytest.raises(ValueError, match=key):
             Bash(mcp=[{**path, key: bad}])
+
+
+class Events(Server):
+    """A server that pushes: `stream` is a generator function."""
+
+    def __init__(self, fail=None):
+        super().__init__()
+        self.closed = threading.Event()
+        self.fail = fail
+        self.streams = 0
+
+    def __call__(self, method, params):
+        if method == "initialize":
+            extensions = {"io.modelcontextprotocol/events": {}}
+            return {"protocolVersion": "2025-11-25", "capabilities": {"extensions": extensions}}
+        if method == "events/list":
+            return {"events": [{"name": "tick", "delivery": ["push"], "inputSchema": {"type": "object"}}]}
+        return super().__call__(method, params)
+
+    def stream(self, method, params):
+        assert (method, params["name"]) == ("events/stream", "tick")
+        self.streams += 1
+        if self.fail:
+            raise self.fail
+        yield "notifications/events/active", {"cursor": "0", "heartbeatMs": 15000}
+        try:
+            for i in itertools.count(1):
+                yield (
+                    "notifications/events/event",
+                    {
+                        "eventId": str(i),
+                        "name": "tick",
+                        "timestamp": "2026-12-28T00:00:00Z",
+                        "data": {"n": i},
+                        "cursor": str(i),
+                    },
+                )
+                for _ in range(5):
+                    time.sleep(0.01)
+                    yield None
+        finally:
+            self.closed.set()
+
+
+def test_events_are_pushed_and_the_generator_closes_with_the_script():
+    server = Events()
+    bash = Bash(mcp=mount(server, stream=server.stream))
+    r = bash.execute_sync("/mcp/events/tick/subscribe | jq --unbuffered .data.n | head -n 3")
+    assert r.stdout == "1\n2\n3\n", r.stderr
+    assert server.closed.wait(5)
+    # Nothing to read, then the timeout: `None` lets the generator see it.
+    server.closed.clear()
+    r = bash.execute_sync("timeout 0.2 /mcp/events/tick/subscribe > /dev/null; echo $?")
+    assert r.stdout == "124\n", r.stderr
+    assert server.closed.wait(5)
+
+
+@pytest.mark.asyncio
+async def test_events_reach_an_async_caller():
+    server = Events()
+    bash = Bash(mcp=mount(server, stream=server.stream))
+    r = await bash.execute("/mcp/events/tick/subscribe | while read -r e; do echo got; break; done")
+    assert r.stdout == "got\n", r.stderr
+
+
+def test_errors_from_the_stream_callable():
+    error = RuntimeError("no such event")
+    error.code = -32602
+    server = Events(fail=error)
+    r = Bash(mcp=mount(server, stream=server.stream)).execute_sync("timeout 5 /mcp/events/tick/subscribe")
+    assert r.exit_code not in (0, 124)
+    assert "no such event" in r.stderr
+    for stream, message in [
+        (lambda method, params: 1, "synchronous iterator"),
+        (lambda method, params: iter([1]), "(method, params)"),
+    ]:
+        r = Bash(mcp=mount(Events(), stream=stream)).execute_sync("timeout 0.5 /mcp/events/tick/subscribe")
+        assert r.exit_code != 0
+        assert message in r.stderr
+
+
+def test_streams_that_never_return_are_capped():
+    server = Events()
+    stop = threading.Event()
+
+    def stream(method, params):
+        yield "notifications/events/active", {"cursor": "0", "heartbeatMs": 15000}
+        server.streams += 1
+        stop.wait(30)
+
+    bash = Bash(mcp=mount(server, stream=stream))
+    try:
+        r = bash.execute_sync("for i in {1..40}; do timeout 0.02 /mcp/events/tick/subscribe; done")
+        assert server.streams <= 32
+        assert "too many streams" in r.stderr
+    finally:
+        stop.set()
+
+
+def test_stream_option_is_checked():
+    with pytest.raises(ValueError, match="goes with 'request'"):
+        Bash(mcp=[{"path": "/mcp", "servers": [{"name": "x", "url": "https://x.invalid", "stream": print}]}])
+    with pytest.raises(TypeError, match="must be callable"):
+        Bash(mcp=mount(Server(), stream=1))

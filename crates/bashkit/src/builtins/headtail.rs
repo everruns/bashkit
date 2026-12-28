@@ -292,6 +292,59 @@ fn select_range(
     &data[byte(start)..byte(end)]
 }
 
+/// A selection from the front, applied to input that is still arriving.
+/// Stdin is then the only input (`streams_stdin`).
+enum LivePart {
+    /// This much is still to print, then the command ends.
+    Print(usize, Unit),
+    /// This much is still to leave out.
+    Skip(usize, Unit),
+}
+
+impl LivePart {
+    /// `None` when the end of the input decides.
+    fn new(selection: Selection, unit: Unit) -> Option<Self> {
+        match selection {
+            Selection::First(n) => Some(Self::Print(n, unit)),
+            Selection::From(n) => Some(Self::Skip(n.saturating_sub(1), unit)),
+            Selection::AllButLast(_) | Selection::Last(_) => None,
+        }
+    }
+
+    fn is_done(&self) -> bool {
+        matches!(self, Self::Print(0, _))
+    }
+
+    /// The part of the next `piece` to print.
+    fn take<'a>(&mut self, piece: &'a [u8]) -> &'a [u8] {
+        let (Self::Print(left, unit) | Self::Skip(left, unit)) = self;
+        let end = match unit {
+            Unit::Bytes => {
+                let end = piece.len().min(*left);
+                *left -= end;
+                end
+            }
+            Unit::Lines => {
+                let mut end = 0;
+                while *left > 0 && end < piece.len() {
+                    match piece[end..].iter().position(|&b| b == b'\n') {
+                        Some(at) => {
+                            end += at + 1;
+                            *left -= 1;
+                        }
+                        None => end = piece.len(),
+                    }
+                }
+                end
+            }
+        };
+        match self {
+            Self::Print(..) => &piece[..end],
+            Self::Skip(..) => &piece[end..],
+        }
+    }
+}
+
 /// Shared head/tail driver.
 async fn run(cmd: &str, ctx: Context<'_>) -> Result<ExecResult> {
     let opts = match parse_args(cmd, ctx.args) {
@@ -312,12 +365,32 @@ async fn run(cmd: &str, ctx: Context<'_>) -> Result<ExecResult> {
         Headers::Always => true,
     };
     let mut printed_any = false;
+    let live = ctx.stdin_stream().is_some();
     for file in &opts.files {
         let data = if file == "-" {
-            ctx.stdin
-                .as_ref()
-                .map(|s| s.as_bytes().to_vec())
-                .unwrap_or_default()
+            if live && let Some(mut part) = LivePart::new(opts.selection, opts.unit) {
+                if multiple_files {
+                    out.extend_from_slice(b"==> standard input <==\n");
+                }
+                if let Some(stdout) = ctx.stdout_stream()
+                    && !stdout.write(&std::mem::take(&mut out)).await?
+                {
+                    return Ok(super::broken_pipe());
+                }
+                if part.is_done() {
+                    break;
+                }
+                let step = |piece: &[u8], out: &mut Vec<u8>| {
+                    out.extend_from_slice(part.take(piece));
+                    !part.is_done()
+                };
+                match super::filter_live(&ctx, <[u8]>::len, step).await? {
+                    Some(rest) => out.extend(rest),
+                    None => return Ok(super::broken_pipe()),
+                }
+                break;
+            }
+            ctx.stdin_to_end().await?.as_bytes().to_vec()
         } else if let Selection::First(n) = opts.selection
             && let Some(device) = EndlessDevice::open(&*ctx.fs, ctx.cwd, file).await
         {

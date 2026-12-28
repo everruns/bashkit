@@ -129,6 +129,16 @@ pub(super) struct CoprocEntry {
     input: Arc<pipe::Pipe>,
 }
 
+/// Tells who waits for a [`crate::builtins::PipedCommand`] that it is gone,
+/// also when it was killed.
+struct PipedEnd(Arc<crate::builtins::PipedCommand>);
+
+impl Drop for PipedEnd {
+    fn drop(&mut self) {
+        self.0.end(Ok(143));
+    }
+}
+
 impl Interpreter {
     /// `coproc [NAME] command`. Boxed: this is one arm of the compound
     /// dispatch, so its state stays off that future.
@@ -321,6 +331,7 @@ impl Interpreter {
         // THREAT[TM-DOS-122]: a coproc is a background job.
         let slot = self.jobs.try_claim(self.limits.max_background_jobs);
         let mut child = self.fork_for_job();
+        child.live_regions = Some(Default::default());
         child.ending.expansion_status = 1;
         let depth_ok = child.counters.push_subshell(&child.limits).is_ok();
         match slot.filter(|_| depth_ok) {
@@ -410,6 +421,78 @@ impl Interpreter {
             }
             Ok(())
         })
+    }
+
+    /// Run a command of awk beside the builtin plan that asked for it.
+    #[inline(never)]
+    pub(super) fn start_piped_command(&mut self, piped: Arc<crate::builtins::PipedCommand>) {
+        if !self.concurrent_jobs {
+            return piped.refuse();
+        }
+        // The driver runs it another way, so nothing is reported.
+        let Some((mut child, slot)) = self.fork_for_coproc(&mut String::new()) else {
+            return piped.refuse();
+        };
+        child
+            .exec_fd_table
+            .retain(|_, t| !matches!(t, FdTarget::Coproc(_)));
+        self.connect_job_output(&mut child, true);
+        child.begin_capture();
+        child.pipe_out = Some(Arc::clone(&piped.output));
+        child.region_on_terminal = piped.terminal;
+        let sink = Arc::clone(&piped.output);
+        child.output_callback = Some(Box::new(move |out, _err| {
+            sink.write(out.as_bytes());
+        }));
+        let errors = pipe::WriteEnd(Arc::clone(&piped.errors));
+        child
+            .exec_fd_table
+            .insert(2, FdTarget::Coproc(CoprocWriter(Arc::new(errors))));
+        child.stdin = match &piped.input {
+            Some(input) => {
+                child.job_stdin = super::stdin::JobStdin::Given;
+                super::stdin::ShellStdin::new(None, Some(Arc::clone(input)))
+            }
+            None => self.stdin.clone(),
+        };
+        let command = super::subcommand_to_command(&crate::builtins::SubCommand {
+            name: "sh".to_string(),
+            args: vec!["-c".to_string(), piped.command.clone()],
+            stdin: None,
+            assignments: Vec::new(),
+        });
+        let pid = child.bashpid;
+        let ended = PipedEnd(Arc::clone(&piped));
+        let fut: jobs::JobFuture = Box::pin(async move {
+            let _slot = slot;
+            let ended = ended;
+            let _read_end = ended.0.input.clone().map(pipe::ReadEnd);
+            let write_end = pipe::WriteEnd(Arc::clone(&ended.0.output));
+            let jobs = Arc::clone(&child.jobs);
+            let mut result = jobs::with_jobs(&jobs, child.execute_command(&command)).await;
+            child.close_shell_fds();
+            jobs.finish_all().await;
+            if let Ok(r) = &mut result
+                && let Err(e) = child.end_capture(r).await
+            {
+                result = Err(e);
+            }
+            let status = result.map(|r| {
+                // Output not yet sent at a command boundary goes now.
+                let sent = child.output_stream_stdout_bytes.min(r.stdout.len());
+                write_end.0.write(&r.stdout.as_bytes()[sent..]);
+                ended.0.errors.write(r.stderr.as_bytes());
+                match r.control_flow {
+                    _ if write_end.0.is_broken() => 141,
+                    ControlFlow::Exit(code) | ControlFlow::Return(code) => code,
+                    _ => r.exit_code,
+                }
+            });
+            let code = status.as_ref().copied().unwrap_or(1);
+            ended.0.end(status);
+            ExecResult::with_code(String::new(), code)
+        });
+        self.jobs.lock().spawn_beside(pid, fut);
     }
 
     /// Run the `cmd` of `exec > >(cmd)` beside this shell, reading what is
@@ -656,14 +739,13 @@ impl Interpreter {
         source: &super::stdin::ShellStdin,
         demand: StdinDemand,
         read_args: Option<&[String]>,
-        head_closes: bool,
     ) {
         let timeout = read_args.and_then(|args| builtins::record_spec(args).1);
         let status = match timeout {
             Some(0.0) => i32::from(!source.is_ready()),
             Some(secs) if secs > 0.0 => {
                 let wait = std::time::Duration::from_secs_f64(secs.min(86_400.0));
-                let fill = source.fill(demand, head_closes);
+                let fill = source.fill(demand);
                 match self.timer().timeout(wait, fill).await {
                     Ok(()) => 0,
                     // 128 + SIGALRM
@@ -671,7 +753,7 @@ impl Interpreter {
                 }
             }
             _ => {
-                source.fill(demand, head_closes).await;
+                source.fill(demand).await;
                 0
             }
         };
@@ -689,7 +771,7 @@ impl Interpreter {
         demand: StdinDemand,
         read_args: Option<&[String]>,
     ) -> Option<crate::StreamData> {
-        self.fill_input(source, demand, read_args, false).await;
+        self.fill_input(source, demand, read_args).await;
         source.take(|bytes| match (read_args, demand) {
             (_, StdinDemand::Nothing) => 0,
             (Some(args), _) => builtins::read_consumed_len(bytes, args),

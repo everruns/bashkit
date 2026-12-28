@@ -94,7 +94,8 @@ async def test_final_filter_delivers_while_producer_is_still_running(factory):
 
     shell.add_command("produce", producer)
     shell.add_command("copy", copy)
-    execution = asyncio.ensure_future(shell.execute("produce | copy | grep error", capture=1024, stdout=sink))
+    script = "produce | copy | grep --line-buffered error"
+    execution = asyncio.ensure_future(shell.execute(script, capture=1024, stdout=sink))
     try:
         await asyncio.wait_for(first.wait(), timeout=2)
         assert not execution.done()

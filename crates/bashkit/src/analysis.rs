@@ -42,7 +42,7 @@ pub const MAX_ANALYSIS_NODES: usize = 4096;
 /// [`ScriptAnalysis::is_opaque`]. These are not opaque — the command they run
 /// *is* statically visible — so flagging them would make every `env FOO=1 cmd`
 /// prompt. Analysis resolves the ones bashkit runs (`builtin`, `command`,
-/// `exec`, `env`, `timeout`, `nohup`, `nice`, `flock`, `sudo`, `busybox`,
+/// `exec`, `env`, `timeout`, `nohup`, `nice`, `flock`, `sudo`, `busybox`, `stdbuf`,
 /// `xargs`) with the builtins' own argument parsers and reports the wrapped
 /// command as its own entry in [`ScriptAnalysis::commands`], so an allowlist
 /// check over `commands` already covers it. When the wrapped command cannot
@@ -1205,7 +1205,7 @@ impl Walker {
             }),
             // Not bashkit builtins (a host may register them): options are
             // not modelled, so any option makes the wrapped command unknown.
-            "doas" | "setsid" | "stdbuf" => {
+            "doas" | "setsid" => {
                 if args
                     .first()
                     .is_some_and(|a| a.literal.as_deref().is_none_or(|t| t.starts_with('-')))
@@ -2361,15 +2361,11 @@ mod tests {
 
     #[test]
     fn unmodelled_wrappers_report_or_go_dynamic() {
-        for (script, inner) in [
-            ("doas rm f", "rm"),
-            ("setsid rm f", "rm"),
-            ("stdbuf rm f", "rm"),
-        ] {
+        for (script, inner) in [("doas rm f", "rm"), ("setsid rm f", "rm")] {
             assert!(a(script).command_names().contains(&inner), "{script}");
         }
         assert!(a("doas eval x").has_interpreter_reentry);
-        for script in ["doas -u root rm f", "stdbuf -o0 rm f", "setsid $x rm"] {
+        for script in ["doas -u root rm f", "setsid $x rm"] {
             assert!(a(script).has_dynamic_commands, "{script}");
         }
     }

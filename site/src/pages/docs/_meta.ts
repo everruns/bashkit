@@ -274,10 +274,10 @@ export const DOC_META: DocMeta[] = [
   {
     slug: "mcpfs",
     title: "MCP servers as files",
-    summary: "Mount MCP servers as tools, resources and skills files with the openai/mcpfs interface.",
+    summary: "Mount MCP servers as files: run tools, read resources and skills, follow events. Compatible with openai/mcpfs.",
     seoTitle: "Bashkit mcpfs: MCP servers as files",
     seoDescription:
-      "Mount MCP servers in Bashkit as executable tool scripts, resources and skills, compatible with openai/mcpfs, with sandboxed auth and per-tenant isolation.",
+      "Mount MCP servers in Bashkit as executable tool scripts, resources, skills and live events: openai/mcpfs layout, sandboxed auth, tenant isolation.",
     section: "Runtimes",
     collection: "rustdocs",
     editPath: "crates/bashkit/docs/mcpfs.md",
