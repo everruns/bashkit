@@ -33,6 +33,14 @@ pub(crate) fn env_wrapped_command(args: &[String]) -> std::result::Result<Option
     Ok((!parsed.command.is_empty()).then_some(parsed.command))
 }
 
+/// The names that `env ARGS` sets for the command it runs, for static analysis.
+pub(crate) fn env_assigned_names(args: &[String]) -> Vec<String> {
+    match parse_env_args(args) {
+        Ok(env) if !env.command.is_empty() => env.set.into_iter().map(|(name, _)| name).collect(),
+        _ => Vec::new(),
+    }
+}
+
 fn parse_env_args(args: &[String]) -> std::result::Result<EnvArgs, String> {
     let mut parsed = EnvArgs::default();
     let mut i = 0;

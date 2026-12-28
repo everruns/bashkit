@@ -1051,6 +1051,15 @@ impl Walker {
             }
             n if DECLARATION_BUILTINS.contains(&n) => self.inspect_declaration(args),
             "awk" | "gawk" | "mawk" | "nawk" => self.inspect_awk(args),
+            // `env PS4=… cmd`, like `PS4=… cmd`. With a computed argument
+            // the script is dynamic anyway (`via_parser`).
+            "env" => {
+                let known = args.iter().map_while(|a| a.literal.clone());
+                let known: Vec<String> = known.collect();
+                for name in crate::builtins::environ::env_assigned_names(&known) {
+                    self.check_variable_target(&name);
+                }
+            }
             _ => {}
         }
         // A path runs a script file whose commands are not in this one.
@@ -1243,6 +1252,8 @@ impl Walker {
                 false
             }
             "read" => args.iter().any(|a| a.literal.is_none()),
+            // The names come from a file.
+            "dotenv" => true,
             // `printf "$o" …` with `-v PS4` in `$o`.
             "printf" => args.first().is_some_and(Arg::may_be_option),
             n if DECLARATION_BUILTINS.contains(&n) => {
