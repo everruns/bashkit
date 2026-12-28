@@ -494,6 +494,8 @@ fn reparsed_operands_are_walked() {
         "x='`canary`'; echo ${x@P}",
         "x='$(canary)'; y=${x@P}",
         "x='$(canary)'; echo \"${x@P}\"",
+        "x='$(canary)'; r=x; echo ${!r@P}",
+        "x='$(canary)'; a=('$(canary)'); r='a[${u:-0}]'; echo \"${!r@P}\"",
         "x=y; y='$(canary)'; echo ${!x@P}",
         "a=('$(canary)'); echo ${a[0]@P}",
         "set -- '$(canary)'; echo ${1@P}",

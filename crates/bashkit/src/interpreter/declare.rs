@@ -294,13 +294,44 @@ pub(super) fn assoc_keys_bash_order(arr: &HashMap<String, String>) -> Vec<&Strin
 
 /// Format an indexed array body: `([0]="a" [1]="b")`.
 fn format_indexed_body(arr: &arrays::IndexedArray) -> String {
-    let mut idx: Vec<&usize> = arr.keys().collect();
-    idx.sort();
-    let items: Vec<String> = idx
-        .iter()
-        .map(|i| format!("[{}]={}", i, declare_quote(&arr[*i])))
+    let pairs = indexed_pairs(arr, true);
+    let items: Vec<String> = pairs
+        .chunks(2)
+        .map(|pair| format!("[{}]={}", pair[0], pair[1]))
         .collect();
     format!("({})", items.join(" "))
+}
+
+/// Index and value of each element in turn, quoted as `declare -p` does if
+/// `quoted`.
+pub(super) fn indexed_pairs(arr: &arrays::IndexedArray, quoted: bool) -> Vec<String> {
+    let mut idx: Vec<&usize> = arr.keys().collect();
+    idx.sort();
+    let value = |v: &String| if quoted { declare_quote(v) } else { v.clone() };
+    idx.into_iter()
+        .flat_map(|i| [i.to_string(), value(&arr[i])])
+        .collect()
+}
+
+/// [`indexed_pairs`] for an associative array, in bash's order.
+pub(super) fn assoc_pairs(arr: &HashMap<String, String>, quoted: bool) -> Vec<String> {
+    let mut out = Vec::with_capacity(arr.len() * 2);
+    for k in assoc_keys_bash_order(arr) {
+        // A bare `@` would read as all elements.
+        let quotes_key = quoted && (contains_shell_metas(k) || k.is_empty() || k == "@");
+        out.push(if quotes_key {
+            double_quote(k)
+        } else {
+            k.clone()
+        });
+        let value = &arr[k];
+        out.push(if quoted {
+            declare_quote(value)
+        } else {
+            value.clone()
+        });
+    }
+    out
 }
 
 /// Format an associative array body: `([k]="v" )` (bash keeps a trailing space).
@@ -309,13 +340,8 @@ fn format_assoc_body(arr: &HashMap<String, String>) -> String {
         return "()".to_string();
     }
     let mut out = String::from("(");
-    for k in assoc_keys_bash_order(arr) {
-        let key = if contains_shell_metas(k) || k.is_empty() {
-            double_quote(k)
-        } else {
-            k.clone()
-        };
-        out.push_str(&format!("[{}]={} ", key, declare_quote(&arr[k])));
+    for pair in assoc_pairs(arr, true).chunks(2) {
+        out.push_str(&format!("[{}]={} ", pair[0], pair[1]));
     }
     out.push(')');
     out
