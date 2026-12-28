@@ -941,6 +941,8 @@ repo so the next class is found first. See `scripts/compat-matrix/README.md`.
   one) and `nested-expansion-deep` (two levels, and values that look like
   syntax: #3221), `quoted-glob-words` (quoted text next to an unquoted glob, brace
   or extglob group, in commands and every kind of assignment: #3275),
+  `transformations` (`${v@op}` and `${!ref@op}` for every operator and kind of
+  parameter: #3281),
   `operand-escapes` (quotes, backslashes and `&` in every operand:
   #3246), `partial-output` (an error in the middle of the input: earlier results stay
   and the status says so), `numbered-input`, `job-stdin` and `script-on-stdin`

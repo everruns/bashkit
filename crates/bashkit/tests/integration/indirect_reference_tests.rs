@@ -129,7 +129,8 @@ async fn indirect_reference_never_assigns() {
         "${ echo ran >&2; }",
     ] {
         for form in [
-            "${!r}", "${!r:-d}", "${!r:=d}", "${!r#a}", "${!r:1}", "${!a[0]}",
+            "${!r}", "${!r:-d}", "${!r:=d}", "${!r#a}", "${!r:1}", "${!a[0]}", "${!r@Q}",
+            "${!r@P}", "${!r@A}",
         ] {
             for array in ["a", "c"] {
                 let script = format!(

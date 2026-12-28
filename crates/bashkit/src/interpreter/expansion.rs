@@ -154,30 +154,111 @@ impl Interpreter {
         }
     }
 
-    // Bash prints the whole array with declare -p quoting, including holes.
-    fn array_assignment(&self, name: &str) -> Option<String> {
+    /// `${v@A}`: a statement that sets `v` again. A whole array is printed as
+    /// `declare -p` does; an element (or `${a@A}`, element 0) gives its value
+    /// with the name and attributes of its array.
+    fn assignment_statement(&self, name: &str) -> String {
+        if matches!(name, "@" | "*") {
+            let words = self.resolve_param_expansion_elements(name);
+            return match words {
+                Some(words) if !words.is_empty() => {
+                    format!("set -- {}", self.quoted_elements(&words))
+                }
+                _ => String::new(),
+            };
+        }
+        let base = name.split('[').next().unwrap_or(name);
+        // Positional and special parameters cannot be assigned.
+        if !base.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') {
+            return String::new();
+        }
+        let base = self.resolve_nameref(base);
+        let base = base.split('[').next().unwrap_or(base);
+        let is_array =
+            self.scoped.arrays.contains_key(base) || self.scoped.assoc_arrays.contains_key(base);
+        if is_array && (name.ends_with("[@]") || name.ends_with("[*]")) {
+            let mut line = self.format_declare_line(base).unwrap_or_default();
+            line.pop(); // listing newline
+            return self.within_expansion_cap(line);
+        }
+        let (is_set, value) = self.resolve_param_expansion_name(name);
+        let letters = self.attr_letters(base);
+        let declare = match letters.as_str() {
+            "-" => String::new(),
+            letters => format!("declare -{letters} "),
+        };
+        if is_set {
+            let value = Self::transform_value(&value, 'Q');
+            self.within_expansion_cap(format!("{declare}{base}={value}"))
+        } else if declare.is_empty() {
+            String::new()
+        } else {
+            format!("{declare}{base}")
+        }
+    }
+
+    /// THREAT[TM-DOS]: `text`, or nothing and an error when it is too long.
+    fn within_expansion_cap(&self, text: String) -> String {
+        if text.len() > Self::MAX_EXPANSION_RESULT_BYTES {
+            self.refuse_expansion_size();
+            return String::new();
+        }
+        text
+    }
+
+    /// `'a' 'b c'`: every element quoted, as one string.
+    fn quoted_elements(&self, elements: &[String]) -> String {
+        let mut out = String::new();
+        for element in elements {
+            if !out.is_empty() {
+                out.push(' ');
+            }
+            out.push_str(&Self::transform_value(element, 'Q'));
+            if out.len() > Self::MAX_EXPANSION_RESULT_BYTES {
+                return self.within_expansion_cap(out);
+            }
+        }
+        out
+    }
+
+    /// `${a[@]@K}` (`quoted`, one string) and `${a[@]@k}` (a word for each key
+    /// and value). `None` when `name` is not a whole array.
+    fn array_pairs(&self, name: &str, quoted: bool) -> Option<Vec<String>> {
         let base = name
             .strip_suffix("[@]")
             .or_else(|| name.strip_suffix("[*]"))?;
         let base = self.resolve_nameref(base);
-        if !self.scoped.arrays.contains_key(base) && !self.scoped.assoc_arrays.contains_key(base) {
-            return None;
-        }
-        let mut line = self.format_declare_line(base)?;
-        line.pop(); // listing newline
-        if line.len() > Self::MAX_EXPANSION_RESULT_BYTES {
+        let pairs = if let Some(arr) = self.scoped.arrays.get(base) {
+            super::declare::indexed_pairs(arr, quoted)
+        } else {
+            super::declare::assoc_pairs(self.scoped.assoc_arrays.get(base)?, quoted)
+        };
+        let size: usize = pairs.iter().map(|p| p.len() + 1).sum();
+        if size > Self::MAX_EXPANSION_RESULT_BYTES {
             self.refuse_expansion_size();
-            line.clear();
+            return Some(Vec::new());
         }
-        Some(line)
+        if !quoted || pairs.is_empty() {
+            return Some(pairs);
+        }
+        let mut line = pairs.join(" ");
+        if self.scoped.assoc_arrays.contains_key(base) {
+            line.push(' '); // as bash
+        }
+        Some(vec![line])
     }
 
     /// Apply a `${var@operator}` transformation.
     pub(super) fn apply_transformation(&self, name: &str, operator: char) -> String {
-        if operator == 'A'
-            && let Some(line) = self.array_assignment(name)
-        {
-            return line;
+        if operator == 'A' {
+            return self.assignment_statement(name);
+        }
+        if matches!(operator, 'K' | 'k') {
+            if let Some(pairs) = self.array_pairs(name, operator == 'K') {
+                return pairs.join(" ");
+            }
+            // Anything else is quoted, as by `@Q`.
+            return self.apply_transformation(name, 'Q');
         }
         // `${v@a}`: the variable's attribute letters, the same ones
         // `declare -p` prints. A subscript picks the array, a nameref its
@@ -190,7 +271,7 @@ impl Interpreter {
             } else {
                 letters
             };
-            if name.ends_with("[@]") || name.ends_with("[*]") {
+            if Self::is_multi_substring(name) {
                 let count = self
                     .resolve_param_expansion_elements(name)
                     .map_or(0, |elems| elems.len());
@@ -225,10 +306,7 @@ impl Interpreter {
         };
         match operator {
             // An unset variable quotes to nothing, not `''`.
-            'Q' | 'K' | 'k' | 'A' if !is_set && value.is_empty() => String::new(),
-            'A' => format!("{}={}", name, Self::transform_value(&value, 'Q')),
-            // On a scalar, `@K`/`@k` quote like `@Q`.
-            'K' | 'k' if !name.contains('[') => Self::transform_value(&value, 'Q'),
+            'Q' if !is_set && value.is_empty() => String::new(),
             _ => Self::transform_value(&value, operator),
         }
     }
@@ -237,8 +315,10 @@ impl Interpreter {
     fn transform_value(value: &str, operator: char) -> String {
         match operator {
             // Control characters force bash's `$'...'` form.
-            'Q' if super::declare::ansic_should_quote(value) => super::declare::ansic_quote(value),
-            'Q' => format!("'{}'", value.replace('\'', "'\\''")),
+            'Q' | 'K' | 'k' if super::declare::ansic_should_quote(value) => {
+                super::declare::ansic_quote(value)
+            }
+            'Q' | 'K' | 'k' => format!("'{}'", value.replace('\'', "'\\''")),
             'E' => value
                 .replace("\\n", "\n")
                 .replace("\\t", "\t")
@@ -859,18 +939,28 @@ impl Interpreter {
                 // Another rewrite round first, as the plain path recurses.
                 return Ok(Some(self.expand_word_inner(target, None).await?));
             }
+            // A computed key is expanded here, once: the pass below finds it done.
+            let mut target = std::borrow::Cow::Borrowed(target);
             let mut values = Vec::new();
-            for part in &target.parts {
-                if let WordPart::Transformation {
-                    name,
-                    operator: 'P',
-                } = part
-                {
+            for idx in 0..target.parts.len() {
+                if !matches!(
+                    target.parts[idx],
+                    WordPart::Transformation { operator: 'P', .. }
+                ) {
+                    continue;
+                }
+                let prepared = self
+                    .prepare_part(&target.parts[idx], false, true, false)
+                    .await?;
+                if let Some(part) = prepared {
+                    target.to_mut().parts[idx] = *part;
+                }
+                if let WordPart::Transformation { name, .. } = &target.parts[idx] {
                     values.push(self.prompt_transformation(name).await?);
                 }
             }
             values.reverse();
-            Ok(Some(self.expand_word_inner(target, Some(values)).await?))
+            Ok(Some(self.expand_word_inner(&target, Some(values)).await?))
         })
     }
 
@@ -1451,18 +1541,10 @@ impl Interpreter {
         }
     }
 
-    /// `${v@op}` / `${!ref@op}` (the variable `ref` names). Kept out of
-    /// `expand_word_inner` so its temporaries stay off that hot frame.
+    /// `${v@op}`. Kept out of `expand_word_inner` so its temporaries stay off
+    /// that hot frame.
     #[inline(never)]
     fn transformation_part(&mut self, name: &str, operator: char) -> String {
-        let indirect;
-        let name = match name.strip_prefix('!') {
-            Some(r) => {
-                indirect = self.expand_variable(r);
-                indirect.as_str()
-            }
-            None => name,
-        };
         self.nounset_check_plain(name);
         self.apply_transformation(name, operator)
     }
@@ -3350,14 +3432,35 @@ impl Interpreter {
                 name,
                 operator: 'A',
             } if name.ends_with("[@]") => {
-                let line = self.array_assignment(name)?;
+                let line = self.assignment_statement(name);
+                if !line.starts_with("declare ") {
+                    return None;
+                }
                 (name, line.splitn(3, ' ').map(str::to_owned).collect())
             }
+            // `"${@@A}"`: `set`, `--` and the quoted parameters.
+            WordPart::Transformation {
+                name,
+                operator: 'A',
+            } if name == "@" => {
+                let words = self.resolve_param_expansion_elements(name)?;
+                let quoted = self.quoted_elements(&words);
+                let mut out = Vec::new();
+                if !quoted.is_empty() {
+                    out.extend(["set".to_owned(), "--".to_owned()]);
+                    out.extend(words.iter().map(|w| Self::transform_value(w, 'Q')));
+                }
+                (name, out)
+            }
+            WordPart::Transformation {
+                name,
+                operator: operator @ ('K' | 'k'),
+            } if name.contains('[') => (name, self.array_pairs(name, *operator == 'K')?),
             // `"${a[@]@a}"`: the attribute letters once per element.
             WordPart::Transformation {
                 name,
                 operator: 'a',
-            } if name.ends_with("[@]") || name.ends_with("[*]") => {
+            } if Self::is_multi_substring(name) => {
                 let joined = self.apply_transformation(name, 'a');
                 let out = if joined.is_empty()
                     && self
@@ -3371,7 +3474,7 @@ impl Interpreter {
                 (name, out)
             }
             WordPart::Transformation { name, operator }
-                if matches!(operator, 'Q' | 'E' | 'P' | 'u' | 'U' | 'L') =>
+                if matches!(operator, 'Q' | 'K' | 'k' | 'E' | 'P' | 'u' | 'U' | 'L') =>
             {
                 let elems = self.resolve_param_expansion_elements(name)?;
                 let mut out = Vec::with_capacity(elems.len());

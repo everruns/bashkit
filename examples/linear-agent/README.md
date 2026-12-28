@@ -2,6 +2,8 @@
 
 ![Chat with BISCUIT: the captain has issues changed in Linear and confirms each change](demo.gif)
 
+[Watch it with narration](https://www.youtube.com/watch?v=6tW8Hx9jBnw), one minute.
+
 The agent of [chat-agent](../chat-agent/README.md) with a real server:
 [Linear's MCP server](https://linear.app/docs/mcp), mounted as files. There is
 no Linear client and no agent framework, only a bash loop,

@@ -4390,15 +4390,8 @@ impl<'a> Parser<'a> {
             } else {
                 // ${!prefix*} or ${!prefix@} - prefix matching
                 let suffix = self.read_brace_operand(chars);
-                // `${!ref@a}`: transform the variable `ref` names.
-                if push_indirect_transformation(
-                    parts,
-                    part_quoted,
-                    in_quoted_segment,
-                    &var_name,
-                    &suffix,
-                ) {
-                } else if suffix.ends_with('*') || suffix.ends_with('@') {
+                // `${!pre@}` lists names, `${!ref@Q}` transforms what `ref` names.
+                if suffix.ends_with('*') || suffix.ends_with('@') {
                     let full_prefix = format!("{}{}", var_name, &suffix[..suffix.len() - 1]);
                     push_part!(WordPart::PrefixMatch {
                         prefix: full_prefix,
@@ -5564,34 +5557,6 @@ fn transformation_part(name: String, text: &str) -> WordPart {
         Some(operator) => WordPart::Transformation { name, operator },
         None => WordPart::BadSubstitution(bad_substitution_text(&format!("{name}@{text}"))),
     }
-}
-
-/// `${!ref@a}`: push the transformation of the variable `ref` names
-/// (`suffix` is `@a`). Out of line so `parse_word`'s frame, which recurses
-/// per `$(...)` level, holds no extra `WordPart`.
-#[inline(never)]
-fn push_indirect_transformation(
-    parts: &mut Vec<WordPart>,
-    part_quoted: &mut Vec<bool>,
-    quoted: bool,
-    var_name: &str,
-    suffix: &str,
-) -> bool {
-    let Some(op) = suffix.strip_prefix('@') else {
-        return false;
-    };
-    if var_name.is_empty() {
-        return false;
-    }
-    let Some(operator) = transformation_operator(op) else {
-        return false;
-    };
-    parts.push(WordPart::Transformation {
-        name: format!("!{var_name}"),
-        operator,
-    });
-    part_quoted.push(quoted);
-    true
 }
 
 /// One field of `${v:offset:length}`: up to a top-level `:` (when

@@ -29,3 +29,4 @@ shared-stdin 0
 shell-start 0
 special-chars 0
 subshell-nesting 0
+transformations 18
