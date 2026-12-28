@@ -220,10 +220,14 @@ impl MeteredAllocator<System> {
 #[allow(non_upper_case_globals)]
 pub const MeteredAllocator: MeteredAllocator = MeteredAllocator::SYSTEM;
 
+// Decision: `inline(never)`, because the compiler otherwise copies the metering
+// into every allocation and free in the binary: 4 MB of the Node binding. Seven
+// timed scripts ran as fast with the call.
+//
 // SAFETY: every method forwards its arguments unchanged to `inner` and returns
 // what `inner` returned; the accounting never allocates or touches the block.
 unsafe impl<A: GlobalAlloc> GlobalAlloc for MeteredAllocator<A> {
-    #[inline]
+    #[inline(never)]
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         // SAFETY: forwarded unchanged.
         let ptr = unsafe { self.inner.alloc(layout) };
@@ -233,7 +237,7 @@ unsafe impl<A: GlobalAlloc> GlobalAlloc for MeteredAllocator<A> {
         ptr
     }
 
-    #[inline]
+    #[inline(never)]
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         // SAFETY: forwarded unchanged.
         let ptr = unsafe { self.inner.alloc_zeroed(layout) };
@@ -243,7 +247,7 @@ unsafe impl<A: GlobalAlloc> GlobalAlloc for MeteredAllocator<A> {
         ptr
     }
 
-    #[inline]
+    #[inline(never)]
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         refund_current(layout.size());
         // SAFETY: `ptr`/`layout` come from this allocator, which got them
@@ -251,7 +255,7 @@ unsafe impl<A: GlobalAlloc> GlobalAlloc for MeteredAllocator<A> {
         unsafe { self.inner.dealloc(ptr, layout) };
     }
 
-    #[inline]
+    #[inline(never)]
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         // SAFETY: forwarded unchanged.
         let new_ptr = unsafe { self.inner.realloc(ptr, layout, new_size) };

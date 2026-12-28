@@ -9,6 +9,7 @@
 //! Capability fingerprinting: what environment produced a snapshot, and
 //! whether the environment restoring it is compatible.
 
+use crate::shared_sort::SharedSort as _;
 use std::collections::BTreeSet;
 
 /// Environment that produced a commit.
@@ -36,7 +37,7 @@ impl CapabilityFingerprint {
     /// [`CheckoutPolicy`] before attempting the restore.
     pub fn capture(bash: &crate::Bash) -> Self {
         let mut builtins = bash.builtin_names();
-        builtins.sort();
+        builtins.shared_sort();
         builtins.dedup();
 
         Self {
@@ -87,7 +88,7 @@ fn enabled_features() -> Vec<String> {
     .flatten()
     .map(str::to_owned)
     .collect();
-    out.sort();
+    out.shared_sort();
     out
 }
 

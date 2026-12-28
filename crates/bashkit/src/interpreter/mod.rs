@@ -76,6 +76,7 @@ mod stdin_demand;
 mod time_command;
 mod xtrace;
 
+use crate::shared_sort::SharedSort as _;
 #[allow(unused_imports)]
 pub use jobs::{JobInfo, JobState, JobTable, SharedJobTable};
 pub use state::{BuiltinSideEffect, ControlFlow, ExecResult};
@@ -646,7 +647,7 @@ fn merged_builtin_names(
     if let Some(reg) = host_builtins {
         names.extend(reg.names());
     }
-    names.sort();
+    names.shared_sort();
     names.dedup();
     names
 }
@@ -2564,7 +2565,12 @@ impl Interpreter {
         // Custom-construction builtins (date, source, hostname, etc.) are registered below.
         macro_rules! register_builtins {
             ($map:ident, $( $name:literal => $type:ident ),+ $(,)?) => {
-                $( $map.insert($name.to_string(), Arc::new(builtins::$type) as Arc<dyn Builtin>); )+
+                // A table and one loop: an insert per name is 28 KB of code.
+                const TABLE: &[(&str, fn() -> Arc<dyn Builtin>)] =
+                    &[$( ($name, || Arc::new(builtins::$type)) ),+];
+                for (name, make) in TABLE {
+                    $map.insert((*name).to_string(), make());
+                }
             };
         }
 

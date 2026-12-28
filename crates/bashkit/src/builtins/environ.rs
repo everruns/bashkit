@@ -1,5 +1,6 @@
 //! Environment builtins - env, printenv, history
 
+use crate::shared_sort::SharedSort as _;
 use async_trait::async_trait;
 
 use super::{Builtin, Context, ExecutionPlan, SubCommand};
@@ -190,7 +191,7 @@ impl Builtin for Printenv {
             // Print all environment variables
             let mut output = String::new();
             let mut pairs: Vec<_> = ctx.env.iter().collect();
-            pairs.sort_by_key(|(k, _)| *k);
+            pairs.shared_sort_by_key(|(k, _)| *k);
             for (key, value) in pairs {
                 output.push_str(&format!("{}={}\n", key, value));
             }

@@ -11,6 +11,7 @@
 //! - Jobs never stop, so `bg` is a no-op on a running job and `fg` waits for
 //!   it (printing its command first, as bash does).
 
+use crate::shared_sort::SharedSort as _;
 use async_trait::async_trait;
 
 use super::{Builtin, BuiltinSideEffect, Context};
@@ -273,7 +274,7 @@ impl Builtin for Jobs {
             .into_iter()
             .filter(|j| j.state == JobState::Running)
             .collect();
-        running.sort_by_key(|j| j.number);
+        running.shared_sort_by_key(|j| j.number);
         let selected: Vec<usize> = if specs.is_empty() {
             (0..running.len()).collect()
         } else {

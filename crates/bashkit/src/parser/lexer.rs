@@ -2,6 +2,7 @@
 //!
 //! Tokenizes input into a stream of tokens with source position tracking.
 
+use crate::shared_sort::SharedSort as _;
 use std::collections::VecDeque;
 
 use super::span::{Position, Span};
@@ -1694,7 +1695,7 @@ impl<'a> Lexer<'a> {
             {
                 // Preserve quoted glob text as well as IFS boundaries; an
                 // empty unquoted substitution must not activate quoted `*`.
-                ranges.sort_unstable_by_key(|&(start, _)| start);
+                ranges.shared_sort_by_key(|&(start, _)| start);
                 return Some(Token::QuotedGlobWord(
                     Self::escape_glob_metas_in_quoted_ranges(&content, &ranges),
                 ));
@@ -1710,7 +1711,7 @@ impl<'a> Lexer<'a> {
         if flags.has_unquoted_glob {
             let mut ranges = flags.quoted_ranges;
             ranges.push((0, quoted_prefix_len));
-            ranges.sort_unstable_by_key(|&(s, _)| s);
+            ranges.shared_sort_by_key(|&(s, _)| s);
             return Some(Token::QuotedGlobWord(
                 Self::escape_glob_metas_in_quoted_ranges(&content, &ranges),
             ));
@@ -1920,7 +1921,7 @@ impl<'a> Lexer<'a> {
         if ranges.is_empty() {
             return;
         }
-        ranges.sort_unstable();
+        ranges.shared_sort();
 
         let mut merged: Vec<(usize, usize)> = Vec::with_capacity(ranges.len());
         for (start, end) in ranges {
@@ -2622,7 +2623,7 @@ impl<'a> Lexer<'a> {
                             || Self::has_unescaped_dollar(quoted)
                     })
                 {
-                    ranges.sort_unstable_by_key(|&(start, _)| start);
+                    ranges.shared_sort_by_key(|&(start, _)| start);
                     return Some(Token::QuotedGlobWord(
                         Self::escape_glob_metas_in_quoted_ranges(&content, &ranges),
                     ));
@@ -2646,7 +2647,7 @@ impl<'a> Lexer<'a> {
                 if quoted_prefix_len > 0 {
                     ranges.push((0, quoted_prefix_len));
                 }
-                ranges.sort_unstable_by_key(|&(s, _)| s);
+                ranges.shared_sort_by_key(|&(s, _)| s);
                 return Some(Token::QuotedGlobWord(
                     Self::escape_glob_metas_in_quoted_ranges(&content, &ranges),
                 ));

@@ -21,6 +21,7 @@
 use super::{ExecResult, Interpreter, VarAttrs};
 use crate::error::Result;
 use crate::parser::Redirect;
+use crate::shared_sort::SharedSort as _;
 
 /// THREAT[TM-DOS-132]: cap on stored completion specs per interpreter.
 pub(crate) const MAX_COMPLETION_SPECS: usize = 1024;
@@ -848,7 +849,7 @@ impl Interpreter {
     fn read_compreply(&self) -> Vec<String> {
         if let Some(arr) = self.scoped.arrays.get("COMPREPLY") {
             let mut keys: Vec<&usize> = arr.keys().collect();
-            keys.sort_unstable();
+            keys.shared_sort();
             return keys.into_iter().map(|k| arr[k].clone()).collect();
         }
         match self.scoped.variables.get("COMPREPLY") {
@@ -917,7 +918,7 @@ impl Interpreter {
             .filter(|n| self.pattern_matches(n, pattern))
             .map(|n| format!("{dir_part}{n}"))
             .collect();
-        names.sort();
+        names.shared_sort();
         names
     }
 
@@ -963,7 +964,7 @@ impl Interpreter {
             }
             names.push(format!("{dir_part}{}", entry.name));
         }
-        names.sort();
+        names.shared_sort();
         Some(names)
     }
 
@@ -1078,7 +1079,7 @@ impl Interpreter {
             _ => Vec::new(),
         };
         names.retain(|n| n.starts_with(word));
-        names.sort();
+        names.shared_sort();
         names.dedup();
         names
     }
