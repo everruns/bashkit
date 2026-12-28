@@ -95,7 +95,7 @@ class MaintenanceSecurityTests(unittest.TestCase):
         skip, rather than fail, when it is missing or the API is down."""
         steps = yaml.safe_load((ROOT / '.github/workflows/ci.yml').read_text())['jobs']['examples']['steps']
         detect = next(step for step in steps if step.get('id') == 'openrouter')
-        self.assertEqual(detect['if'], "github.event_name == 'push'")
+        self.assertEqual(detect['if'], "matrix.part == 'build' && github.event_name == 'push'")
         for name in ('Run LLM agent example', 'Run harness OpenAI joke example'):
             run = next(step for step in steps if step.get('name') == name)
             self.assertTrue(run['continue-on-error'])

@@ -165,15 +165,15 @@ If a CI job fails, use this map to reproduce it locally:
 |---|---|
 | `Lint` (format, clippy, rustdoc) | `cargo fmt --all -- --check && cargo clippy --all-targets --all-features -- -D warnings && RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features` |
 | `Lint` (OKF, doc links, scripts, Monty fork) | `just check-okf && just check-doc-links && python3 -m unittest discover -s scripts/tests -p 'test_*.py' && just check-monty-fork` |
-| `Test` (feature slices + failpoints) | `just test` (plus slices in [Testing Strategy](knowledge/operations/testing.md#local-test-commands)) |
-| `Test (execution-plan)` | `just test-execution-plan` |
+| `Test (interpreter, …)` (one job per suite) | `just test` (plus slices in [Testing Strategy](knowledge/operations/testing.md#local-test-commands)) |
+| `Test (execution-plan, …)` | `just test-execution-plan` |
 | `Native jq` | `just test-jq` |
 | `Audit` | `cargo deny check licenses sources && just vet` (full lockfile scan: `./scripts/audit-lockfiles.sh`) |
 | `Rust 1.96 consumer (msrv)` | `python3 scripts/check-msrv-consumer.py --profile default` |
 | `WASM web` | `just build-wasm` |
 | `Builtins drift` | `just regen-builtins` and check `git diff` |
 | `Bash / Debian oracle` | `just bash-oracle` / `just debian-oracle` |
-| `Fuzz build and smoke` | `python3 scripts/fuzz-smoke.py` (requires pinned nightly + `cargo-fuzz`) |
+| `Fuzz build and smoke` | `python3 scripts/fuzz-smoke.py`, `--shard NAME` for one job (requires pinned nightly + `cargo-fuzz`) |
 
 ## Pull Request Checklist
 

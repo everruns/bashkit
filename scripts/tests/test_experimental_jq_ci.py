@@ -55,8 +55,10 @@ class ExperimentalJqCI(unittest.TestCase):
                     self.assertEqual('experimental_jq' in row['features'].split(','),
                                      row['experimental_jq'])
         smoke = jobs('ci.yml')['fuzz-check']
-        self.assertIn(True, smoke['strategy']['matrix']['experimental_jq'])
-        self.assertIn('--experimental-jq', commands(smoke))
+        self.assertIn(fuzz.OWNED_JQ, smoke['strategy']['matrix']['shard'])
+        self.assertIn('--shard ${{ matrix.shard }}', commands(smoke))
+        self.assertEqual({row['target'] for row in rows if fuzz.shard_of(row) == fuzz.OWNED_JQ},
+                         {'jq_fuzz', 'yq_fuzz', 'jq_lifecycle_fuzz'})
         scheduled = jobs('fuzz.yml')
         self.assertIn('scripts/fuzz-smoke.py --matrix', commands(scheduled['targets']))
         self.assertIn('matrix.experimental_jq', str(scheduled['fuzz']))

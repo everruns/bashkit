@@ -66,12 +66,6 @@ jobs:
           tool: cargo-fuzz@0.13.2
           locked: true
 
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: crates/bashkit/fuzz -> target
-          shared-key: fuzz-${{ matrix.features }}
-          cache-on-failure: true
-
       - name: Cache fuzz corpus
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
         with:
