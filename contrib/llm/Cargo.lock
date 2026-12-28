@@ -239,12 +239,6 @@ dependencies = [
 
 [[package]]
 name = "base64"
-version = "0.22.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
-
-[[package]]
-name = "base64"
 version = "0.23.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
@@ -263,9 +257,10 @@ dependencies = [
 name = "bashkit"
 version = "0.25.0"
 dependencies = [
+ "aho-corasick",
  "anyhow",
  "async-trait",
- "base64 0.23.1",
+ "base64",
  "bigdecimal",
  "bitflags",
  "blake2",
@@ -285,6 +280,7 @@ dependencies = [
  "jaq-core",
  "jaq-std",
  "jiff",
+ "libm",
  "md-5",
  "num-bigint",
  "num-traits",
@@ -302,13 +298,14 @@ dependencies = [
  "tokio",
  "unit-prefix",
  "url",
+ "urlencoding",
 ]
 
 [[package]]
 name = "bashkit-llm"
 version = "0.0.0"
 dependencies = [
- "base64 0.23.1",
+ "base64",
  "bashkit",
  "chrono",
  "clap",
@@ -668,7 +665,7 @@ dependencies = [
  "aho-corasick",
  "anyhow",
  "async-trait",
- "base64 0.23.1",
+ "base64",
  "bytes",
  "chrono",
  "eventsource-stream",
@@ -707,7 +704,7 @@ dependencies = [
  "aws-sigv4",
  "aws-smithy-eventstream",
  "aws-smithy-types",
- "base64 0.23.1",
+ "base64",
  "chrono",
  "eventsource-stream",
  "everruns-contracts",
@@ -1045,7 +1042,7 @@ version = "0.1.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "94af64f0498600fb68aac31ebe9a148489f3f12b989fc22072be2b82368e268a"
 dependencies = [
- "base64 0.23.1",
+ "base64",
  "bytes",
  "futures-channel",
  "futures-util",
@@ -1231,15 +1228,8 @@ version = "3.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "56b378d4f7587d332111a92608348db6d6b9b8f7cb5ee1d2bd162ec715d7c5bf"
 dependencies = [
- "aho-corasick",
- "base64 0.22.1",
  "bstr",
  "jaq-core",
- "jiff",
- "libm",
- "log",
- "regex-bites",
- "urlencoding",
 ]
 
 [[package]]
@@ -1250,12 +1240,10 @@ checksum = "175dc66334db3b9ab9985bf8b61cfed50dc16d20964bb47f9e479adcae984a7f"
 dependencies = [
  "jiff-core",
  "jiff-static",
- "jiff-tzdb-platform",
  "log",
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
- "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -1277,21 +1265,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
-]
-
-[[package]]
-name = "jiff-tzdb"
-version = "0.1.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0980fca2cc272465bd60e82397607ba9f33add9e48defd77923301bbd03808f2"
-
-[[package]]
-name = "jiff-tzdb-platform"
-version = "0.1.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "875a5a69ac2bab1a891711cf5eccbec1ce0341ea805560dcd90b7a2e925132e8"
-dependencies = [
- "jiff-tzdb",
 ]
 
 [[package]]
@@ -1752,12 +1725,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "regex-bites"
-version = "0.1.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b6a15a2fa0bfda9361941c45550896ae87b15cc6c8c939ea350079670332e211"
-
-[[package]]
 name = "regex-syntax"
 version = "0.8.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1769,7 +1736,7 @@ version = "0.13.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "16a1cfa75cc186dd73d5818e510e042e40927bccc9c236b061cea97e1eb08029"
 dependencies = [
- "base64 0.23.1",
+ "base64",
  "bytes",
  "futures-channel",
  "futures-core",

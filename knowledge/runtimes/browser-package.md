@@ -339,6 +339,10 @@ Shared code and function order then took the default package to 8,049,313 raw /
   it for short lists of names. Arrays, globs, `sort`, `ls`, `find` and jq keep the
   standard sort: listing 900 array keys took 25% longer with the shared one.
 
+Building jaq-std without its time zone and regex features (see
+[jq](../foundations/jq.md#time-and-time-zone)) took it to 7,730,370 raw / 2,950,285
+gzip / 2,188,654 Brotli.
+
 Compare builds with the same function order: layout alone moves gzip by tens of KB.
 A second Binaryen flatten/rereloop/convergence pass was rejected: it saved about
 10 KB but jq timings regressed in fixed-CPU probes. Execution speed takes

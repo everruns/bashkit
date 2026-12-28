@@ -416,3 +416,11 @@ c "$e"""
 0:[]
 1:[]
 ### end
+
+### quoted_comma_next_to_glob_in_assignment
+v='a,b'*; echo "$v"
+v={'a,b'}; echo "$v"
+### expect
+a,b*
+{a,b}
+### end

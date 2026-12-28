@@ -73,8 +73,16 @@ through `f64` (for example `2.50` becomes `2.5`).
 
 `localtime` and `strflocaltime` use the sandbox's `TZ` through `date`'s own
 rules, `now` uses the shell's virtual clock, and `strptime` knows no zone names
-(`%Q`), only offsets. `builtins/jq/time.rs` replaces the jaq-std natives, which
-ask the host for all of these (TM-INF-018).
+(`%Q`), only offsets. They are in `builtins/jq/time.rs`.
+
+jaq-std is built without its optional features. Its `time` feature turns on
+jiff's defaults, which read the host's time zones natively (TM-INF-018) and
+bundle the IANA database into wasm builds, and `jaq_std::funs` only exists with
+all features on. bashkit takes `base_funs` and the jq definitions from jaq-std
+and has the other natives itself: `natives.rs` (string formats, math, UTC dates,
+adapted from jaq-std), `time.rs`, `regex_compat.rs` and `messages.rs`. A jaq-std
+update can add a native there; its definitions then fail to compile in every jq
+test. `deny.toml` refuses the jiff features that reach for time zones.
 
 ## Program depth and recursion
 

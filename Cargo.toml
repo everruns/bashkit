@@ -48,7 +48,13 @@ serde_norway = "0.9.42"
 
 # JSON processing (jq) - verified embeddable
 jaq-core = "3.1.1"
-jaq-std = "3.0.3"
+# Important decision: jaq-std's `time` feature bundles the IANA time zone
+# database into wasm builds and reads the host's natively, and its other features
+# only work together with it. builtins/jq/natives.rs has what bashkit needs.
+jaq-std = { version = "3.0.3", default-features = false, features = ["std"] }
+aho-corasick = "1"
+libm = "0.2"
+urlencoding = "2.1.3"
 
 # HTTP client (for curl and API calls)
 # IMPORTANT: rustls-no-provider leaves the backend choice to bashkit, whose
@@ -76,7 +82,7 @@ fancy-regex = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 # Named time zones only (bashkit's `tzdata`). jiff-tzdb is the IANA database as
 # plain data and jiff reads it, so new zone rules are a jiff-tzdb update alone.
-# jiff stays on 0.2, the version of jaq-std and monty-types, to link it once.
+# jiff stays on 0.2, the version of monty-types, to link it once.
 jiff = { version = "0.2", default-features = false, features = ["std"] }
 jiff-tzdb = "1"
 encoding_rs = "0.8"

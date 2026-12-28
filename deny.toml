@@ -61,6 +61,19 @@ name = "jiter"
 deny = ["python"]
 reason = "The local jiter audit excludes the optional Python FFI; re-audit before enabling it."
 
+# These bundle the IANA database into wasm or read the host's (TM-INF-018).
+# Named zones come from bashkit's own jiff-tzdb behind the `tzdata` feature.
+[[bans.features]]
+name = "jiff"
+deny = [
+    "tz-system",
+    "tzdb-bundle-always",
+    "tzdb-bundle-platform",
+    "tzdb-concatenated",
+    "tzdb-zoneinfo",
+]
+reason = "jiff must not reach time zones by itself; see knowledge/foundations/jq.md."
+
 [sources]
 # Ensure all dependencies come from crates.io or known Git repos
 unknown-registry = "deny"

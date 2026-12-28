@@ -2764,6 +2764,54 @@ async fn filter_ending_in_a_comment_is_accepted() {
 
 /// THREAT[TM-INF-018]: jq knows the sandbox's `TZ` and clock, never the
 /// host's. New York and Kolkata differ from any one host zone.
+/// The natives bashkit brings instead of jaq-std's. The expected values are
+/// jaq-std 3.0.4's, except that its `mktime` overflowed on month 127.
+#[tokio::test]
+async fn format_math_and_date_natives() {
+    let cases = [
+        (
+            r#""<a b='c'>&\"" | @html"#,
+            "\"&lt;a b=&apos;c&apos;&gt;&amp;&quot;\"\n",
+        ),
+        (r#""&amp;lt;&gt;" | unescape_html"#, "\"&lt;>\"\n"),
+        (
+            r#""a b/é~" | @uri, (@uri | @urid)"#,
+            "\"a%20b%2F%C3%A9~\"\n\"a b/é~\"\n",
+        ),
+        (r#""%zz%41" | @urid"#, "\"%zzA\"\n"),
+        (
+            r#""é" | @base64, (@base64 | @base64d)"#,
+            "\"w6k=\"\n\"é\"\n",
+        ),
+        (
+            "[pow(2;10), fma(2;3;4), ldexp(3;2), atan2(0;1)]",
+            "[1024,10,12,0]\n",
+        ),
+        ("8 | frexp, modf, ilogb, cbrt", "[0.5,4]\n[0,8]\n3\n2\n"),
+        (
+            r#"try pow("a";2) catch ., try ldexp(1;1.5) catch ."#,
+            "\"cannot use \\\"a\\\" as number\"\n\"cannot use 1.5 as integer\"\n",
+        ),
+        (
+            "1425599621 | todate, gmtime, (gmtime | mktime)",
+            "\"2015-03-05T23:53:41Z\"\n[2015,2,5,23,53,41,4,63]\n1425599621\n",
+        ),
+        (
+            r#"1425599621 | strftime("%A %d %B %Y")"#,
+            "\"Thursday 05 March 2015\"\n",
+        ),
+        (
+            "[2024,127,1,0,0,0] | try mktime catch .",
+            "\"cannot convert [2024,127,1,0,0,0] to time\"\n",
+        ),
+        ("4102444800 | gmtime | mktime", "4102444800\n"),
+    ];
+    for (filter, expected) in cases {
+        let result = run_jq_result_with_args(&["-nc", filter], "").await.unwrap();
+        assert_eq!(result.stdout, expected, "{filter}: {}", result.stderr);
+    }
+}
+
 #[tokio::test]
 async fn time_functions_use_the_sandbox_zone_and_clock() {
     let run = async |script: &str| {

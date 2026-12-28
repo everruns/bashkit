@@ -697,6 +697,17 @@ fn state_from_an_earlier_call_is_opaque() {
         ("ls() { canary; }", "ls"),
         ("ls() { canary; }", "ls; ls() { :; }"),
         ("shopt -s expand_aliases; alias ls=canary", "ls"),
+        // The script turns the expansion on.
+        ("alias ls=canary", "shopt -s expand_aliases\nls"),
+        (
+            "alias ls=canary",
+            "n=expand_aliases; command shopt -s $n\nif :; then\nls\nfi",
+        ),
+        // Aliases of words that are not reported as commands.
+        ("shopt -s expand_aliases; alias time='canary #'", "time ls"),
+        ("alias coproc=canary", "shopt -s expand_aliases\ncoproc ls"),
+        ("alias {x}=canary", "shopt -s expand_aliases\n{x}>/dev/null"),
+        ("alias f='canary; g'", "shopt -s expand_aliases\nf() { :; }"),
         ("PS4='$(canary)'", "set -x; echo hi"),
         ("x='$(canary)'; PS4='${x@P}'", "set -x; echo hi"),
         // The nameref was declared by an earlier call.
@@ -717,6 +728,14 @@ fn state_from_an_earlier_call_is_opaque() {
             "{script:?} after {setup:?} must be opaque"
         );
         assert!(hidden.is_empty());
+    }
+    // An alias that the script cannot reach changes nothing.
+    for script in ["ls", "shopt -s nullglob\ncat *.txt"] {
+        let mut probe = Probe::new();
+        probe.exec("alias ls=canary");
+        let (analysis, _) = probe.check(script);
+        assert!(!analysis.expect("parses").is_opaque(), "{script}");
+        assert!(!probe.fired(), "{script}");
     }
 }
 

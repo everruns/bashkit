@@ -2405,7 +2405,7 @@ impl<'a> Lexer<'a> {
         push_literal_char(word, ch);
     }
 
-    fn is_glob_escape_char(ch: char) -> bool {
+    pub(super) fn is_glob_escape_char(ch: char) -> bool {
         matches!(
             ch,
             '\\' | '*'

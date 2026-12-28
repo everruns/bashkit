@@ -1157,10 +1157,6 @@ version = "1.0.0"
 criteria = "safe-to-deploy"
 notes = "IANA zone data and a lookup by name; no unsafe code, no I/O, no dependencies, no build script."
 
-[[exemptions.jiff-tzdb-platform]]
-version = "0.1.3"
-criteria = "safe-to-deploy"
-
 [[exemptions.jiter]]
 version = "0.18.0"
 criteria = "safe-to-deploy"
@@ -1911,10 +1907,6 @@ criteria = "safe-to-deploy"
 
 [[exemptions.regex-automata]]
 version = "0.4.19"
-criteria = "safe-to-deploy"
-
-[[exemptions.regex-bites]]
-version = "0.1.6"
 criteria = "safe-to-deploy"
 
 [[exemptions.regex-syntax]]

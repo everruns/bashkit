@@ -10,6 +10,7 @@
 //!  - `format`: indent-aware output rendering (custom `--indent N`)
 //!  - `compat`: jq compatibility definitions and global variable names
 //!  - `filter`: compile and reuse filters within a request
+//!  - `natives`: string formats, math and UTC dates
 //!  - `time`: clock and time zone of the sandbox
 //!  - `errors`: jq-style error formatting (no Debug-shape leaks)
 //!
@@ -67,6 +68,7 @@ mod owned;
 mod jaq_json;
 #[cfg(not(target_family = "wasm"))]
 mod live;
+mod natives;
 mod regex_compat;
 mod stream;
 mod tail_calls;

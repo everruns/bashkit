@@ -698,14 +698,27 @@ impl SessionCode<'_> {
         {
             return true;
         }
-        let aliases = self
-            .variables
-            .get("SHOPT_expand_aliases")
-            .is_some_and(|v| v == "1");
+        // The script itself may turn expansion on (`shopt -s expand_aliases`).
+        let expands = names.contains(&"shopt")
+            || self
+                .variables
+                .get("SHOPT_expand_aliases")
+                .is_some_and(|v| v == "1");
+        // An alias also replaces a keyword (`coproc` too), the `{x}` of
+        // `{x}>f`, or the name of a function that is being defined, and none
+        // of them is in `names`.
+        if expands
+            && self.aliases.keys().any(|alias| {
+                is_keyword(alias)
+                    || alias == "coproc"
+                    || alias.starts_with('{')
+                    || names.contains(&alias.as_str())
+                    || script_functions.contains(alias)
+            })
+        {
+            return true;
+        }
         names.iter().any(|&name| {
-            if aliases && self.aliases.contains_key(name) {
-                return true;
-            }
             // Calling a function defined by an earlier call runs a body this
             // script does not contain, even when it redefines the name later.
             if self.functions.contains_key(name) {
