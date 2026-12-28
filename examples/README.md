@@ -24,16 +24,16 @@ bash examples/ticket-cli.sh
 `ticket-cli.sh` checks out a pinned `wedow/ticket` commit by default for
 reproducibility/supply-chain safety. Override with `TICKET_REF=<commit>`.
 
-## Chat agent in one bash loop
+## chat-agent/
 
-[contrib/llm/examples/chat-agent](../contrib/llm/examples/chat-agent/README.md)
-is a chat with the computer of a cargo ship. The agent is a bash loop inside
+A chat with the computer of a cargo ship. The agent is one bash loop inside
 bashkit: `llm` calls the model and two MCP servers are mounted as files. Runs
-offline with scripted replies when no API key is set.
+offline with scripted replies when no API key is set. See
+[chat-agent/README.md](chat-agent/README.md) for a recording.
 
 ```bash
-cd contrib/llm
-OPENAI_API_KEY=your_key cargo run --example chat-agent
+cd examples/chat-agent
+OPENAI_API_KEY=your_key cargo run
 ```
 
 ## blood/

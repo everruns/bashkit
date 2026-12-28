@@ -7,6 +7,7 @@
 # Not published: hosts opt in with a path or git dependency.
 # See knowledge/integrations/llm-command.md.
 [workspace]
+members = ["../../examples/chat-agent"]
 
 [package]
 name = "bashkit-llm"
@@ -48,6 +49,6 @@ sha2 = "0.11"
 uuid = { version = "1", features = ["v7"] }
 
 [dev-dependencies]
-bashkit = { path = "../../crates/bashkit", default-features = false, features = ["jq", "mcpfs"] }
+bashkit = { path = "../../crates/bashkit", default-features = false, features = ["jq"] }
 everruns-llmsim = "0.55"
-tokio = { version = "1", features = ["io-std", "io-util", "macros", "rt-multi-thread", "time"] }
+tokio = { version = "1", features = ["io-std", "macros", "rt-multi-thread", "time"] }

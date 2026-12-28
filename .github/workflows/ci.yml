@@ -772,23 +772,23 @@ jobs:
           workspaces: contrib/llm
 
       - name: Check formatting
-        run: cargo fmt -- --check
+        run: cargo fmt -p bashkit-llm -p chat-agent -- --check
 
       - name: Run clippy with every provider
-        run: cargo clippy --locked --all-targets --all-features -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 
       - name: Run tests
-        run: cargo test --locked
+        run: cargo test --locked --workspace
 
       - name: Build documentation
-        run: cargo doc --locked --no-deps
+        run: cargo doc --locked --workspace --no-deps
         env:
           RUSTDOCFLAGS: "-D warnings"
 
       - name: Run the examples with a simulated model
         run: |
           cargo run --locked --example shell
-          cargo run --locked --example chat-agent | grep 'the cat is dancing'
+          cargo run --locked -p chat-agent | grep 'the cat is dancing'
 
       - name: Install cargo-deny
         uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2
