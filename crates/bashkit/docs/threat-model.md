@@ -173,6 +173,7 @@ stdout capture limit remains downstream of pipelines and redirects.
 | Java binding root without quotas (TM-DOS-160) | A script fills the Java binding's default in-memory root | The guest enforces `FsLimits` on every mutation: the profile's on the default root, only the explicitly set ones on a caller-supplied root | MITIGATED |
 | Java JDK transport client per connect timeout (TM-DOS-161) | A script varies `--connect-timeout` to start many `HttpClient` selector threads | Connect timeouts round down to one of nine buckets, one client each | MITIGATED |
 | `bc` big-number exhaustion (TM-DOS-162) | `9^9^9` or deeply nested parentheses ask for unbounded digits, memory or stack | Caps on digits, scale, nesting, variables and output, plus work charged by operand size | MITIGATED |
+| jq evaluator threads (TM-DOS-163) | A script starts many `jq -n inputs`, or one that never ends | At most 32 threads per execution, with its memory, work and time limits; a thread ends with its command | MITIGATED |
 
 **Configuration:**
 ```rust
@@ -817,6 +818,10 @@ untrusted; see the [mcpfs guide](./mcpfs.md).
 | Egress bypass (TM-MCP-008) | Mount pointing at an internal URL | Requests go through the instance `HttpClient` allowlist | MITIGATED |
 | Writes into the mount (TM-MCP-009) | `echo x > /mcp/tools/t` | Read-only filesystem | MITIGATED |
 | `mcpfs invoke` on arbitrary paths (TM-MCP-010) | `mcpfs invoke /etc/passwd '{}'` | Only tool nodes of this instance's mounts | MITIGATED |
+| Subscription passes the host gate (TM-MCP-011) | `events/mail.received/subscribe` where tool calls need approval | `before_mcp_call` sees it as `events/<type>` | MITIGATED |
+| Forged control lines (TM-MCP-012) | Event with `"type":"terminated"` or line breaks | One JSON line per event, `type` reserved | MITIGATED |
+| Endless event stream (TM-MCP-013) | Server sends without pause, or one event without end | Backpressure, size and interval bounds, execution budget, `exec` deadline | MITIGATED |
+| Header injection (TM-MCP-014) | `--region $'a\r\nX: 1'` for an argument sent as a header | Token-only names, Base64 values | MITIGATED |
 
 ### llm Command Security (TM-LLM-*)
 

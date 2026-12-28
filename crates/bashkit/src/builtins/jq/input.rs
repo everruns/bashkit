@@ -6,7 +6,7 @@
 
 use std::borrow::Cow;
 
-use super::{Context, Val};
+use super::{Host, Val};
 use crate::limits::{ExecutionBudget, ExecutionBudgetLease};
 
 /// JSON has four whitespace bytes. ASCII whitespace also includes form-feed,
@@ -54,7 +54,7 @@ pub(super) struct Lines {
 }
 
 impl Lines {
-    pub(super) fn at(&mut self, text: &str, end: usize, ctx: &Context<'_>) -> crate::Result<usize> {
+    pub(super) fn at(&mut self, text: &str, end: usize, ctx: &Host) -> crate::Result<usize> {
         if end > self.counted {
             let last = end.saturating_sub(1);
             let mut eol = text.len();
@@ -78,9 +78,9 @@ impl Lines {
 
 /// Only one input tree exists at a time. Conversion occurs under the jq meter,
 /// then the temporary tree is dropped before the evaluator requests more input.
-pub(super) fn values<'a, 'shell>(
+pub(super) fn values<'a>(
     text: &'a str,
-    ctx: &'a Context<'shell>,
+    ctx: &'a Host,
 ) -> impl Iterator<Item = std::result::Result<(Val, usize), NormalizeError>> + 'a {
     let mut lines = Lines::default();
     checked_value_spans(text, |n| ctx.consume_budget_work(n)).map(move |span| {

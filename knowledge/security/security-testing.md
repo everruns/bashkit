@@ -239,7 +239,7 @@ No amplified-output or host-exhaustion workload is required.
 aggregate input budget, and a 64 KiB live-memory budget. It checks builtin
 stream readers, delimiter-free records and whole-input collectors without host
 exhaustion workloads, plus recovery after refusal. Gated producers prove
-redirected filters deliver before producer completion. Saved-fd tests cover
+redirected line-buffered filters deliver before producer completion. Saved-fd tests cover
 stdout/stderr, ordering, output caps and failed sinks; byte substitution and
 redirect permutations compare against real Bash. These complement the existing
 `streaming_command_tests` cancellation/revocation and pipe backpressure tests.

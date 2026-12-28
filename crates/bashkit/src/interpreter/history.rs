@@ -336,7 +336,7 @@ impl Interpreter {
             if same && stdin.buffered_len() == on_stdin.left {
                 return None;
             }
-            stdin.fill(super::StdinDemand::All, false).await;
+            stdin.fill(super::StdinDemand::All).await;
             let left = stdin.buffered_len();
             let before = std::mem::replace(&mut on_stdin.left, left);
             on_stdin.source = stdin.clone();

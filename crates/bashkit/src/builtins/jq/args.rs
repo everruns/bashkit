@@ -50,6 +50,8 @@ pub(super) struct JqArgs<'a> {
     pub raw_output0: bool,
     /// `--seq`: RS (0x1e) before each output; RS separates inputs.
     pub seq: bool,
+    /// `--unbuffered`: each result goes out at once.
+    pub unbuffered: bool,
     /// `--stream`: feed each input as `[path, leaf]` / `[path]` events.
     pub stream: bool,
     /// `-e` flag — set exit status from output.
@@ -155,6 +157,7 @@ pub(super) fn parse<'a>(args: &'a [String]) -> ParseOutcome<'a> {
         ascii_output: false,
         raw_output0: false,
         seq: false,
+        unbuffered: false,
         stream: false,
         sort_keys: false,
         exit_status: false,
@@ -225,10 +228,11 @@ pub(super) fn parse<'a>(args: &'a [String]) -> ParseOutcome<'a> {
             "--raw-output0" => out.raw_output0 = true,
             "--seq" => out.seq = true,
             "--stream" => out.stream = true,
-            "-C" | "--color-output" | "--monochrome-output" | "-M" | "--unbuffered" => {
+            "-C" | "--color-output" | "--monochrome-output" | "-M" => {
                 // Recognised but no-op: rendering is not TTY-aware in this
                 // sandbox.
             }
+            "--unbuffered" => out.unbuffered = true,
             "--indent" => match args.get(i + 1) {
                 Some(n) => match n.parse::<u8>() {
                     Ok(n) if n <= MAX_JQ_INDENT => {

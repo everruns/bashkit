@@ -160,6 +160,18 @@ impl Fold {
         let mut output = Vec::new();
         for file in &files {
             if file == "-" {
+                if ctx.stdin_stream().is_some() {
+                    let cut = super::cut_records(b'\n');
+                    let printed = super::filter_live(&ctx, cut, |piece, out| {
+                        fold_text(piece, width, break_spaces, count_bytes, out);
+                        true
+                    });
+                    match printed.await? {
+                        Some(rest) => output.extend(rest),
+                        None => return Ok(super::broken_pipe()),
+                    }
+                    continue;
+                }
                 let stdin = ctx.stdin_bytes().unwrap_or_default();
                 fold_text(stdin, width, break_spaces, count_bytes, &mut output);
                 continue;

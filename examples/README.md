@@ -24,6 +24,20 @@ bash examples/ticket-cli.sh
 `ticket-cli.sh` checks out a pinned `wedow/ticket` commit by default for
 reproducibility/supply-chain safety. Override with `TICKET_REF=<commit>`.
 
+## mcp-events/
+
+A small MCP server that announces made-up deploys through the MCP Events
+extension, to follow with ordinary shell tools. Python standard library only.
+
+```bash
+python3 examples/mcp-events/server.py &
+cargo run -p bashkit-cli --features mcpfs -- --mcp-mount /mcp --mcp http://127.0.0.1:8808/mcp \
+  -c 'timeout 15 /mcp/events/deploy.finished/subscribe | jq -c .data'
+```
+
+`record.py` makes the recording in the
+[mcpfs guide](../crates/bashkit/docs/mcpfs.md#events).
+
 ## chat-agent/
 
 A chat with the computer of a cargo ship. The agent is one bash loop inside

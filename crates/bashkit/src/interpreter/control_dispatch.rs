@@ -536,7 +536,7 @@ macro_rules! compound_redirect_body {
                 None => stdin.map(|stdin| $shell.enter_own_stdin(Some(stdin))),
             };
 
-            let region = match $shell.enter_output_region($redirects).await {
+            let mut region = match $shell.enter_output_region($redirects).await {
                 Ok(Ok(region)) => region,
                 failed => {
                     if let Some(scope) = stdin_scope {
@@ -548,7 +548,13 @@ macro_rules! compound_redirect_body {
                 }
             };
 
-            let mut result = control_compound!($kind, $shell, $compound $(, $prepared)?).await;
+            let live = $shell.begin_live_region(&mut region);
+            let body = control_compound!($kind, $shell, $compound $(, $prepared)?);
+            let mut result = match &live {
+                Some(live) => Box::pin(live.run(body)).await,
+                None => body.await,
+            };
+            let passed_on = $shell.end_live_region(live, &mut region, &mut result);
             if !$redirects.is_empty() {
                 let fails = !matches!($compound, CompoundCommand::Subshell(_));
                 $shell.run_exit_trap_in_place(&mut result, fails).await;
@@ -566,7 +572,7 @@ macro_rules! compound_redirect_body {
                 }
                 let result = $shell.write_region_output(result, output).await;
                 $shell.output_routed = false;
-                result
+                $shell.end_passed_on(passed_on, result?).await
             }
         })
     }};

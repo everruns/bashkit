@@ -169,6 +169,38 @@ pub trait HttpTransport: Send + Sync {
         &self,
         request: HttpTransportRequest,
     ) -> std::result::Result<Response, HttpTransportError>;
+
+    /// Whether [`execute_streaming`](Self::execute_streaming) works. The
+    /// default is `false`: MCP events (feature `mcpfs`) are then polled for,
+    /// not pushed.
+    fn supports_streaming(&self) -> bool {
+        false
+    }
+
+    /// Execute one HTTP request and return as soon as the response headers are
+    /// in, with a body that yields bytes as they arrive.
+    ///
+    /// The body may stay open for hours. `timeout` covers the headers only;
+    /// bashkit drops the body to end the request, and the transport must close
+    /// the connection then. The SSRF notes above apply here too.
+    async fn execute_streaming(
+        &self,
+        _request: HttpTransportRequest,
+    ) -> std::result::Result<HttpStreamingResponse, HttpTransportError> {
+        Err(HttpTransportError::Transport(
+            "this HTTP transport cannot stream".into(),
+        ))
+    }
+}
+
+/// Response of [`HttpTransport::execute_streaming`].
+pub struct HttpStreamingResponse {
+    /// HTTP status code.
+    pub status: u16,
+    /// Response headers.
+    pub headers: Vec<(String, String)>,
+    /// Body bytes in the order they arrive. An error ends the stream.
+    pub body: futures_util::stream::BoxStream<'static, Result<Vec<u8>, HttpTransportError>>,
 }
 
 #[cfg(test)]

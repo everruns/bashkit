@@ -199,9 +199,9 @@ impl ShellStdin {
     /// Before a command reads: buffer what it needs of the streaming pipe,
     /// one line for `read`, the requested lines/bytes for `head`, nothing for
     /// commands that never read stdin or only run others, and everything up
-    /// to end of input otherwise. `head_closes`: `head` exits after its
-    /// input, so the writer sees a closed pipe (SIGPIPE).
-    pub(super) async fn fill(&self, want: StdinDemand, head_closes: bool) {
+    /// to end of input otherwise. The pipe stays open for the next reader;
+    /// its writer gets SIGPIPE when the stage around the readers ends.
+    pub(super) async fn fill(&self, want: StdinDemand) {
         if want == StdinDemand::Nothing {
             return;
         }
@@ -224,10 +224,6 @@ impl ShellStdin {
             filler.buf.extend_from_slice(&chunk);
         }
         drop(filler);
-        if head_closes && matches!(want, StdinDemand::Lines(_) | StdinDemand::Bytes(_)) && !eof {
-            pipe.close_read();
-            eof = true;
-        }
         if eof || want == StdinDemand::All {
             self.lock().pipe = None;
         }

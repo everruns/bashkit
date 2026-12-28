@@ -59,6 +59,7 @@ pub(crate) use grow_stack::evaluator_stack_is_low;
 pub(crate) use grow_stack::{GrowStack, on_evaluator_stack};
 mod history;
 mod jobs;
+mod live_region;
 pub(crate) mod open_file;
 pub(crate) mod output;
 mod pattern_regex;
@@ -74,6 +75,7 @@ mod state;
 mod stdin;
 mod stdin_demand;
 mod time_command;
+pub(crate) mod timed;
 mod xtrace;
 
 use crate::shared_sort::SharedSort as _;
@@ -466,8 +468,14 @@ pub(crate) struct ShellRef<'a> {
     /// Stdin that the builtin has to itself (see `Context::take_stdin`).
     pub(crate) stdin_owned: Option<builtins::OwnedStdin>,
     pub(crate) stderr_pipe: Option<Arc<pipe::Pipe>>,
+    /// Without a `stderr_pipe`: takes what a dropped command had written.
+    pub(crate) cut_stderr: Option<timed::Collected>,
     pub(crate) command_routes: Option<[crate::command::CommandRoute; 2]>,
-    pub(crate) stdout_stream: Option<crate::command::CommandOutput>,
+    pub(crate) stdout_stream: Option<builtins::StdoutStream>,
+    /// Stderr that goes with `stdout_stream`.
+    pub(crate) stderr_stream: Option<builtins::StdoutStream>,
+    /// For a plan, which has no `stdout_stream`: how its own output goes out.
+    pub(crate) stdout_buffering: builtins::Buffering,
     /// Enclosing loops in the current function (`break`/`continue`).
     pub(crate) loop_depth: usize,
     /// Active function calls and `source`s (`return` is valid when > 0).
@@ -1028,6 +1036,21 @@ async fn feed_endless_device(
     Ok(true)
 }
 
+/// Filters that answer each line of a streaming stdin pipe as it arrives.
+/// With any other input they return their output whole, which is one write
+/// when it goes to a file on a remote filesystem.
+const LINE_TOOLS: &[&str] = &[
+    "cut", "tee", "sed", "awk", "head", "tail", "uniq", "nl", "fold", "expand", "unexpand", "rev",
+    "paste", "numfmt", "strings", "comm", "join", "pr", "od", "factor", "bc", "dd",
+];
+
+/// Of these, the ones that handle file operands on a live stdin themselves.
+const MIXES_FILES_AND_STDIN: &[&str] = &["cut", "tee", "sed", "awk"];
+
+/// Bundled commands that can write stdout as they go.
+fn is_streaming_utility(name: &str) -> bool {
+    matches!(name, "yes" | "seq" | "cat" | "grep" | "tr" | "jq") || LINE_TOOLS.contains(&name)
+}
 /// Input given to a command by `hand_over_stdin`, and its length.
 type HandedOver = (builtins::OwnedStdin, usize);
 
@@ -2199,6 +2222,15 @@ pub struct Interpreter {
     /// Stdout pipe of this forked pipeline stage: command boundaries wait
     /// here for room and stop with 141 once the reader is gone.
     pipe_out: Option<Arc<pipe::Pipe>>,
+    /// `timeout` collects this shell's output: nothing it runs may write to
+    /// the caller's streams (see `timed.rs`).
+    collects_output: bool,
+    /// Set below `timeout` and in a job: see `live_region.rs`.
+    live_regions: Option<Arc<live_region::LiveRegions>>,
+    /// In a redirected region that passes stdout on to this shell's own.
+    region_on_terminal: bool,
+    /// Where a command that `timeout` drops leaves the stderr it still held.
+    cut_stderr: Option<timed::Collected>,
     /// Address of the stage's own simple command when it is a streaming
     /// builtin (`yes`, `seq`): only that command writes straight into
     /// `pipe_out`, never a command run from its argument expansions.
@@ -2761,6 +2793,7 @@ impl Interpreter {
         builtins.insert("flock".to_string(), Arc::new(builtins::RunAs::flock()));
         builtins.insert("sudo".to_string(), Arc::new(builtins::RunAs::sudo()));
         builtins.insert("busybox".to_string(), Arc::new(builtins::RunAs::busybox()));
+        builtins.insert("stdbuf".to_string(), Arc::new(builtins::RunAs::stdbuf()));
         builtins.insert("egrep".to_string(), Arc::new(builtins::GrepAlias::egrep()));
         builtins.insert("fgrep".to_string(), Arc::new(builtins::GrepAlias::fgrep()));
         builtins.insert("link".to_string(), Arc::new(builtins::Link::hard()));
@@ -2976,6 +3009,10 @@ impl Interpreter {
             job_stdin: Default::default(),
             stdin: Default::default(),
             pipe_out: None,
+            collects_output: false,
+            cut_stderr: None,
+            live_regions: None,
+            region_on_terminal: false,
             stream_stdout_command: None,
             nofork: Arc::default(),
             nofork_now: false,
@@ -3235,6 +3272,10 @@ impl Interpreter {
             stdin: Default::default(),
             job_stdin: self.job_stdin,
             pipe_out: None,
+            collects_output: false,
+            cut_stderr: None,
+            live_regions: None,
+            region_on_terminal: false,
             stream_stdout_command: None,
             // A job runs no command in place until told so (`spawn_in_background`).
             nofork: Arc::new(NoforkScope {
@@ -3713,6 +3754,10 @@ impl Interpreter {
     fn clear_pipeline_streams(&mut self) {
         self.stdin = Default::default();
         self.pipe_out = None;
+        self.collects_output = false;
+        self.cut_stderr = None;
+        self.live_regions = None;
+        self.region_on_terminal = false;
         self.builtin_stdin_pipe = None;
         self.builtin_stdin_consumed = None;
         self.builtin_stdin_owned = None;
@@ -4463,6 +4508,9 @@ impl Interpreter {
             if let Some(ref mut cb) = self.output_callback {
                 if self.pipe_out.is_none() {
                     cb(&stdout_chunk, &stderr_chunk);
+                } else {
+                    // The pipe has the stdout.
+                    cb(&crate::StreamData::new(), &stderr_chunk);
                 }
                 self.output_emit_count += 1;
                 self.output_stream_stdout_bytes += stdout_chunk.len();
@@ -5922,7 +5970,7 @@ impl Interpreter {
                 menu_text.push_str(&ps3);
                 // Output menu to stderr, or straight to the terminal when
                 // the choice is typed there.
-                self.stdin.fill(StdinDemand::Line, true).await;
+                self.stdin.fill(StdinDemand::Line).await;
                 let has_stdin = self.stdin.is_buffered();
                 if has_stdin || !self.has_terminal() {
                     stderr.try_append(&menu_text, usize::MAX, &self.execution_budget)?;
@@ -8085,6 +8133,9 @@ impl Interpreter {
             self.debug_trap_dormant |= count > 1;
             acc.merge = self.merge_stderr;
             self.merge_stderr &= count == 1;
+            let emitted_before = self.output_emit_count;
+            // What the stages before the last one wrote to stderr.
+            let mut earlier_stderr = crate::StreamData::new();
 
             for (i, command) in pipeline.commands.iter().enumerate() {
                 if stream_from == Some(i) {
@@ -8102,7 +8153,11 @@ impl Interpreter {
                             return Err(e);
                         }
                     };
-                    for result in stages {
+                    let last = stages.len().saturating_sub(1);
+                    for (n, result) in stages.into_iter().enumerate() {
+                        if n == last {
+                            earlier_stderr = acc.stderr.clone();
+                        }
                         self.absorb_stage(&mut acc, result, true);
                     }
                     break;
@@ -8147,9 +8202,19 @@ impl Interpreter {
                         return Err(e);
                     }
                 };
+                if is_last && count > 1 {
+                    earlier_stderr = acc.stderr.clone();
+                }
                 stdin_data = self.absorb_stage(&mut acc, result, is_last);
             }
             self.debug_trap_dormant = saved_dormant;
+            // The last stage sent its output as it ran, so nobody above sends
+            // this result: what the other stages reported goes out here.
+            let emitted = self.output_emit_count;
+            if emitted != emitted_before && !earlier_stderr.is_empty() {
+                self.maybe_emit_output(&crate::StreamData::new(), &earlier_stderr, emitted)
+                    .await?;
+            }
             DebugTrapOutput::prepend_opt(debug, Ok(self.finish_pipeline(pipeline, acc)))
         })
     }
@@ -8295,10 +8360,19 @@ impl Interpreter {
             _ => return false,
         };
         !self.is_streaming_host_command(name)
-            && !matches!(name, "eval" | "source" | "." | "bash" | "sh")
+            && !matches!(name, "bash" | "sh")
+            // `env`, `timeout`, `eval`, a script by path or on `$PATH`.
+            // `find` lists its files at once; `-exec` output waits with it.
+            && (name == "find" || !self.runs_other_commands(self.command_of_path(name), &[]))
             && !self.scoped.functions.contains_key(name)
             && !self.scoped.aliases.contains_key(name)
-            && !Self::streams_stdout(simple)
+            // A line tool ends when its input does, but an awk program can
+            // print without input, or start commands that do. Not on wasm:
+            // hosts there may poll an execution only once (`executeSync`), and
+            // stages that run side by side need more.
+            && !(Self::streams_stdout(simple)
+                && (name == "awk" && cfg!(not(target_family = "wasm"))
+                    || !LINE_TOOLS.contains(&name)))
     }
 
     /// Builtins that write their stdout to a pipeline as they go
@@ -8309,17 +8383,48 @@ impl Interpreter {
         matches!(
             simple.name.parts.as_slice(),
             [WordPart::Literal(name)]
-                if matches!(name.as_str(), "yes" | "seq" | "cat" | "grep" | "tr")
+                if is_streaming_utility(name)
         )
     }
 
     /// Streaming stages that also read their stdin pipe incrementally
     /// (`Context::stdin_stream`), so `loop | grep y | head -1` stops early.
-    /// They consume incrementally; options such as `tr -s` explicitly collect
+    /// They consume incrementally; options such as `jq -s` explicitly collect
     /// budget-owned whole input. Grep summaries can delay output, while -q
-    /// still exits after its first matching record.
-    fn streams_stdin(name: &str) -> bool {
-        matches!(name, "cat" | "grep" | "tr")
+    /// still exits after its first matching record. `jq` answers per value
+    /// unless the filter or an option needs more of them.
+    ///
+    /// One that names `/dev/stdin` as an operand opens it as a file, with all
+    /// of the input.
+    fn streams_stdin(name: &str, args: &[String]) -> bool {
+        (matches!(name, "cat" | "grep" | "tr" | "jq" | "xargs")
+            || MIXES_FILES_AND_STDIN.contains(&name)
+            || LINE_TOOLS.contains(&name) && stdin_demand::follows_stdin(name, args))
+            && !args.iter().any(|a| stdin_demand::is_stdin_path(a))
+    }
+
+    /// How the stdout of the utility `name` is buffered. `inherits`: it has
+    /// no redirect of its own.
+    fn stdout_buffering(&self, name: &str, inherits: bool) -> builtins::Buffering {
+        // `cat`, `tee` and `dd` copy without stdio; `yes` and `seq` write in blocks
+        // by themselves; `bc` flushes after each answer.
+        if !is_streaming_utility(name)
+            || matches!(name, "cat" | "tee" | "dd" | "yes" | "seq" | "bc")
+        {
+            return builtins::Buffering::Unbuffered;
+        }
+        let terminal = inherits
+            && self.output_callback.is_some()
+            && (self.region_on_terminal || self.pipe_out.is_none() && !self.collects_output)
+            && !self.exec_fd_table.contains_key(&1)
+            && self
+                .scoped
+                .variables
+                .get("_TTY_1")
+                .or_else(|| self.env.get("_TTY_1"))
+                .is_some_and(|v| v == "1");
+        let stdbuf = self.env.get("_STDBUF_O").map(|v| v.as_ref());
+        builtins::Buffering::of_stdout(stdbuf, terminal)
     }
 
     /// Bundled filters that take their stdin with `Context::take_stdin`.
@@ -8455,6 +8560,15 @@ impl Interpreter {
                 sink.write(out.as_bytes());
             }));
             child.pipe_out = Some(Arc::clone(&pipe));
+            // Its stderr is this shell's: live only if this shell is.
+            child.collects_output = self.collects_output || self.output_callback.is_none();
+            child.region_on_terminal = false;
+            if self.output_callback.is_some() {
+                child.cut_stderr = self.cut_stderr.clone();
+            }
+            if let Some(list) = &self.live_regions {
+                child.live_regions = Some(live_region::LiveRegions::below(Some(list)));
+            }
             child.begin_capture();
             child.enter_forked_command(command);
             // The pipeline as a whole fires ERR, not its stages.
@@ -8860,6 +8974,8 @@ impl Interpreter {
             };
             job_pid = child.bashpid;
             child.stdin = self.stdin_for_job();
+            // Whoever started it may look at its file while it runs.
+            child.live_regions = Some(Default::default());
             child.enter_forked_command(cmd);
             let writer =
                 self.connect_job_output(&mut child, Self::redirects_stdout(command_redirects(cmd)));
@@ -9985,11 +10101,6 @@ impl Interpreter {
             } else {
                 None
             };
-            if self.has_late_output()
-                && let Some(out) = self.builtin_stdout_pipe.clone()
-            {
-                self.stream_late_output(&out).await?;
-            }
             let explicit_input = command.redirects.iter().any(|r| {
                 r.fd.unwrap_or(0) == 0
                     && matches!(
@@ -10020,13 +10131,23 @@ impl Interpreter {
             self.builtin_stdin_pipe = if !explicit_input
                 && stdin.is_none()
                 && !self.scoped.functions.contains_key(name)
-                && (self.is_streaming_host_command(reader) || Self::streams_stdin(reader))
+                && (self.is_streaming_host_command(reader)
+                    || Self::streams_stdin(reader, reader_args))
             {
                 self.stdin.pipe()
             } else {
                 None
             };
             let reads_pipe_itself = self.builtin_stdin_pipe.is_some();
+            // An awk program can print for long without input.
+            if !reads_pipe_itself && name != "awk" && LINE_TOOLS.contains(&name) {
+                self.builtin_stdout_pipe = None;
+            }
+            if self.has_late_output()
+                && let Some(out) = self.builtin_stdout_pipe.clone()
+            {
+                self.stream_late_output(&out).await?;
+            }
             // A function shares the shell's stdin and consumes it itself.
             let runs_shell_code = self.scoped.functions.contains_key(name);
             // Track $_ (last argument of previous command, from already-expanded args)
@@ -10119,7 +10240,9 @@ impl Interpreter {
                 Some(device)
                     if !runs_shell_code
                         && (self.is_streaming_host_command(reader)
-                            || Self::streams_stdin(reader)) =>
+                            || (Self::streams_stdin(reader, reader_args)
+                                && !LINE_TOOLS.contains(&reader)
+                                && reader != "xargs")) =>
                 {
                     let pipe = pipe::Pipe::new_admitted(&self.execution_budget)?;
                     self.builtin_stdin_pipe = Some(Arc::clone(&pipe));
@@ -10160,7 +10283,7 @@ impl Interpreter {
             };
             if stdin.is_none() && !reads_pipe_itself && self.stdin.pipe().is_some() {
                 let read_args = (reader == "read").then_some(reader_args);
-                Box::pin(self.fill_input(&self.stdin, demand, read_args, true)).await;
+                Box::pin(self.fill_input(&self.stdin, demand, read_args)).await;
             }
 
             // Without an input of its own the command reads the shell's
@@ -10687,6 +10810,15 @@ impl Interpreter {
             {
                 let execution_extensions = execution_extensions.clone();
                 let fs = self.builtin_file_system(access, &execution_extensions);
+                let routed = redirects.iter().any(|r| match r.kind {
+                    RedirectKind::OutputBoth => true,
+                    RedirectKind::Output
+                    | RedirectKind::Clobber
+                    | RedirectKind::Append
+                    | RedirectKind::DupOutput => r.fd.unwrap_or(1) == 1,
+                    _ => false,
+                });
+                let stdout_buffering = self.stdout_buffering(name, !routed);
                 let shell_ref = ShellRef {
                     builtins: &self.builtins,
                     host_builtins: self.host_builtins.as_ref(),
@@ -10714,12 +10846,15 @@ impl Interpreter {
                     timer: &self.timer,
                     execution_extensions,
                     stdout_pipe: None,
-                    stdin_pipe: None,
+                    stdin_pipe: self.builtin_stdin_pipe.clone(),
                     stdin_consumed: None,
                     stdin_owned: None,
                     stderr_pipe: None,
+                    cut_stderr: None,
                     command_routes: None,
                     stdout_stream: None,
+                    stderr_stream: None,
+                    stdout_buffering,
                     loop_depth: self.loop_depth,
                     return_depth: self.return_depth,
                     last_exit_code: self.last_exit_code,
@@ -10750,6 +10885,8 @@ impl Interpreter {
 
                 match plan_result {
                     Ok(Ok(Some(plan))) => {
+                        self.builtin_stdin_pipe = None;
+                        self.builtin_stdout_pipe = None;
                         // Give the entire driver one input source. All find -exec
                         // steps share its cursor, including when find has its own
                         // redirect. Non-runners such as xargs consume their own
@@ -10795,9 +10932,8 @@ impl Interpreter {
                 (fs, None)
             };
             let streaming_command = builtin.streams_io();
-            let streaming_utility = bundled
-                && matches!(name, "yes" | "seq" | "cat" | "grep" | "tr")
-                && self.builtin_stdout_pipe.is_some();
+            let streaming_utility =
+                bundled && is_streaming_utility(name) && self.builtin_stdout_pipe.is_some();
             let routed_output = streaming_command || streaming_utility;
             let command_routes = if routed_output {
                 self.builtin_stdout_pipe = self
@@ -10820,11 +10956,22 @@ impl Interpreter {
             } else {
                 None
             };
-            let stderr_pipe = if routed_output && self.output_callback.is_some() {
-                self.execution_output().map(|o| o.stderr.clone())
-            } else {
-                None
-            };
+            let stderr_pipe =
+                if routed_output && self.output_callback.is_some() && !self.collects_output {
+                    self.execution_output().map(|o| o.stderr.clone())
+                } else {
+                    None
+                };
+            let live_stdout = self
+                .builtin_stdout_pipe
+                .clone()
+                .filter(|_| streaming_utility);
+            let stdout_buffering = self.stdout_buffering(
+                name,
+                command_routes
+                    .as_ref()
+                    .is_some_and(|[out, _]| matches!(out, crate::command::CommandRoute::Stdout)),
+            );
             let shell_ref = ShellRef {
                 builtins: &self.builtins,
                 host_builtins: self.host_builtins.as_ref(),
@@ -10854,10 +11001,15 @@ impl Interpreter {
                 stdout_pipe: self.builtin_stdout_pipe.take(),
                 stdin_pipe: self.builtin_stdin_pipe.take(),
                 stdin_consumed: self.builtin_stdin_consumed.take(),
+                cut_stderr: (stderr_pipe.is_none() && self.output_callback.is_some())
+                    .then(|| self.cut_stderr.clone())
+                    .flatten(),
                 stdin_owned: self.builtin_stdin_owned.take(),
                 stderr_pipe,
                 command_routes,
                 stdout_stream: None,
+                stderr_stream: None,
+                stdout_buffering,
                 loop_depth: self.loop_depth,
                 return_depth: self.return_depth,
                 last_exit_code: self.last_exit_code,
@@ -10880,8 +11032,15 @@ impl Interpreter {
 
             let utility_io = if streaming_utility {
                 let io = crate::command::CommandIo::new(&ctx)?;
-                ctx.shell.as_mut().expect("builtin shell").stdout_stream = Some(io.stdout.clone());
-                Some(io)
+                let out = builtins::StdoutStream::new(io.stdout.clone(), stdout_buffering)?;
+                let err = builtins::StdoutStream::new(
+                    io.stderr.clone(),
+                    builtins::Buffering::Unbuffered,
+                )?;
+                let shell = ctx.shell.as_mut().expect("builtin shell");
+                shell.stdout_stream = Some(out.clone());
+                shell.stderr_stream = Some(err);
+                Some((io, out))
             } else {
                 None
             };
@@ -10910,6 +11069,7 @@ impl Interpreter {
                     exit_code: utility_io
                         .as_ref()
                         .expect("routed utility")
+                        .0
                         .write_error(name, error)
                         .await?,
                     ..Default::default()
@@ -10983,9 +11143,16 @@ impl Interpreter {
 
             self.apply_builtin_side_effects(&mut result).await?;
 
-            let result = if let Some(io) = utility_io {
+            let result = if let Some((io, printed)) = utility_io {
                 self.output_routed = true;
-                io.complete(name, result).await?
+                // `exec 3>&1; { echo a >&3; echo b; } | sed ...`: `a` was
+                // written before `sed` ends.
+                if self.has_late_output()
+                    && let Some(out) = &live_stdout
+                {
+                    self.stream_late_output(out).await?;
+                }
+                io.finish(name, &printed, result).await?
             } else if streaming_command {
                 self.output_routed = true;
                 result
@@ -13084,13 +13251,20 @@ impl Interpreter {
         Box::pin(async move {
             // Output a redirect routes must not stream first
             // (`env sh -c ... >&2`, `make 2>&1`, `find -exec ... > out`).
-            let region = match self.enter_mixed_region(redirects).await? {
+            let mut region = match self.enter_mixed_region(redirects).await? {
                 Ok(region) => region,
                 Err(failed) => return Ok(failed),
             };
-            let mut result = self.execute_builtin_plan_inner(plan).await;
+            let live = self.begin_live_region(&mut region);
+            let body = self.execute_builtin_plan_inner(plan);
+            let mut result = match &live {
+                Some(live) => Box::pin(live.run(body)).await,
+                None => body.await,
+            };
+            let passed_on = self.end_live_region(live, &mut region, &mut result);
             let output = self.leave_output_region(region, &mut result);
-            self.write_region_output(result?, output).await
+            let result = self.write_region_output(result?, output).await?;
+            self.end_passed_on(passed_on, result).await
         })
     }
 
@@ -13104,41 +13278,17 @@ impl Interpreter {
                 preserve_status,
                 command,
             } => {
-                // Build inner command with optional stdin via here-string.
                 let inner_cmd = subcommand_to_command(&command);
-
-                {
-                    let baseline_call_stack_len = self.call_stack.len();
-                    let baseline_bash_source_len = self.bash_source_stack.len();
-                    let baseline_function_depth = self.counters.function_depth;
-                    // The command may be cancelled inside scopes of its own.
-                    let outer_stdin = self.stdin.clone();
-                    let stdin_scope = self.enter_stdin(command.stdin.clone());
-                    let timer = self.timer.clone();
-                    let exec_future = self.execute_command(&inner_cmd);
-                    let outcome = timer.timeout(duration, exec_future).await;
-                    self.leave_stdin(stdin_scope);
-                    self.stdin = outer_stdin.clone();
-                    match outcome {
-                        Ok(Ok(result)) => result,
-                        Ok(Err(e)) => return Err(e),
-                        Err(_) => {
-                            self.reconcile_cancelled_execution_state(
-                                baseline_call_stack_len,
-                                baseline_bash_source_len,
-                                baseline_function_depth,
-                                outer_stdin,
-                            );
-                            // Timeout expired.
-                            // --preserve-status: in real bash, returns the signal+128 status
-                            // of the killed child.  We can't capture that from tokio::timeout,
-                            // so we always use 124 (the standard timeout exit code).
-                            // TODO: propagate child exit status when preserve_status is true
-                            let exit_code = if preserve_status { 137 } else { 124 };
-                            ExecResult::err(String::new(), exit_code)
-                        }
-                    }
+                let (mut result, timed_out) =
+                    Box::pin(self.run_with_timeout(duration, &inner_cmd, command.stdin)).await?;
+                if timed_out {
+                    // --preserve-status: in real bash, returns the signal+128
+                    // status of the killed child, which a dropped future does
+                    // not have.
+                    // TODO: propagate child exit status when preserve_status is true
+                    result.exit_code = if preserve_status { 137 } else { 124 };
                 }
+                result
             }
             builtins::ExecutionPlan::Env {
                 command,
@@ -13184,6 +13334,11 @@ impl Interpreter {
                                 self.cwd = dir;
                             }
                             self.leave_stdin(stdin_scope);
+                            // The driver may go on forever (`yes | xargs -n1
+                            // echo | head -1`): it dies with its reader.
+                            if !capture && let Some(killed) = self.wait_for_pipe_room().await {
+                                break Ok(killed);
+                            }
                             match result {
                                 Ok(r) => last = Some(r),
                                 Err(e) => break Err(e),
@@ -13192,6 +13347,12 @@ impl Interpreter {
                         builtins::PlanStep::Emit { stdout, stderr } => {
                             let before = self.output_emit_count;
                             self.maybe_emit_output(&stdout, &stderr, before).await?;
+                            if let Some(killed) = self.wait_for_pipe_room().await {
+                                break Ok(killed);
+                            }
+                            if let Some(command) = driver.take_spawn() {
+                                self.start_piped_command(command);
+                            }
                         }
                         builtins::PlanStep::Done(result) => break Ok(result),
                     }

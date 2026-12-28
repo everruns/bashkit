@@ -68,6 +68,34 @@ pub(crate) fn script(executable: &Path, name: &str, desc: &Value) -> Vec<u8> {
     script_with_limits(executable, name, desc, HELP_LIMIT, OPTION_LIMIT)
 }
 
+/// The `subscribe` script of an event type: the option grammar of a tool,
+/// with options of its own. mcpfs has no counterpart.
+pub(crate) fn subscribe_script(executable: &Path, name: &str, desc: &Value) -> Vec<u8> {
+    let options = help::option_types(&desc["inputSchema"], OPTION_LIMIT);
+    let table = options
+        .as_ref()
+        .and_then(|options| option_table(&options.fields, &options.fallback, OPTION_LIMIT));
+    let mut out = b"#!/bin/bash\n".to_vec();
+    help::write_subscribe_header(
+        &mut out,
+        name,
+        desc,
+        options.as_ref().filter(|_| table.is_some()),
+        HELP_LIMIT,
+    );
+    out.extend_from_slice(b"\n# --- Executable logic ---\ndriver=");
+    shell_word(&mut out, executable.as_os_str().as_encoded_bytes());
+    write_value_types(&mut out, table.as_deref());
+    out.extend_from_slice(include_bytes!("events/subscribe.sh"));
+    out
+}
+
+fn write_value_types(out: &mut Vec<u8>, table: Option<&[u8]>) {
+    out.extend_from_slice(b"\nset_value_type() {\n  case \"$1\" in\n");
+    out.extend_from_slice(table.unwrap_or(b"*) value_type='json-only' ;;\n"));
+    out.extend_from_slice(b"  esac\n}\n");
+}
+
 fn script_with_limits(
     executable: &Path,
     name: &str,
@@ -97,13 +125,7 @@ fn script_with_limits(
     } else {
         b"\ndefault_stdin=-"
     });
-    out.extend_from_slice(b"\nset_value_type() {\n  case \"$1\" in\n");
-    out.extend_from_slice(
-        table
-            .as_deref()
-            .unwrap_or(b"*) value_type='json-only' ;;\n"),
-    );
-    out.extend_from_slice(b"  esac\n}\n");
+    write_value_types(&mut out, table.as_deref());
     out.extend_from_slice(include_bytes!("tool.sh"));
     out
 }
@@ -152,6 +174,11 @@ fn named_input(fields: &[String]) -> Result<Vec<u8>> {
         object.insert(name.into(), option_value(name, hint, value)?);
     }
     Ok(serde_json::to_vec(&object)?)
+}
+
+/// Whether [`input`] needs standard input for `args`.
+pub(crate) fn reads_stdin(args: &[String]) -> bool {
+    matches!(args, [arg] if arg == "-" || arg == "--stdin-or-empty")
 }
 
 /// Encode `mcpfs invoke` arguments as one JSON object. `stdin` is the

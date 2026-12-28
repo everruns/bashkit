@@ -34,6 +34,10 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use super::allowlist::{NetworkAllowlist, UrlMatch, is_private_ip};
+#[cfg(feature = "mcpfs")]
+use super::transport::HttpStreamingResponse;
+#[cfg(all(feature = "mcpfs", not(target_family = "wasm")))]
+use super::transport::HttpTransportError;
 use super::transport::{HttpTransport, HttpTransportRequest};
 use crate::error::{Error, Result};
 
@@ -229,6 +233,14 @@ impl Response {
     pub fn is_success(&self) -> bool {
         (200..300).contains(&self.status)
     }
+}
+
+/// A request that passed every policy step.
+struct Admitted {
+    url: String,
+    headers: Vec<(String, String)>,
+    signing_headers: Vec<(String, String)>,
+    pinned_addrs: Vec<IpAddr>,
 }
 
 impl HttpClient {
@@ -727,15 +739,14 @@ impl HttpClient {
         }
     }
 
-    async fn dispatch(
+    /// Every policy step before a request leaves: allowlist, SSRF precheck,
+    /// header rules, `before_http` hooks (credential injection) and signing.
+    async fn admit(
         &self,
         method: Method,
         url: &str,
-        body: Option<&[u8]>,
         headers: &[(String, String)],
-        timeout: Option<Duration>,
-        connect_timeout: Option<Duration>,
-    ) -> Result<Response> {
+    ) -> Result<Admitted> {
         // Check allowlist + private IP policy BEFORE making any network request.
         self.enforce_url_security(url).await?;
         let initial_url = Self::canonicalize_dispatch_url(url)?;
@@ -792,17 +803,16 @@ impl HttpClient {
                 std::borrow::Cow::Borrowed(headers),
             )
         };
-        let headers: &[(String, String)] = &headers;
+        let headers = headers.into_owned();
         // Re-check security and canonicalize after hooks in case URL was rewritten.
         // The canonical URL is forwarded to signing, custom transports, and reqwest.
         let pinned_addrs = self.enforce_url_security(&url).await?;
         let canonical_url = Self::canonicalize_dispatch_url(&url)?;
-        let url: &str = &canonical_url;
 
         self.check_scope()?;
         // Compute bot-auth signing headers (transparent, non-blocking)
         #[cfg(feature = "bot-auth")]
-        let signing_headers = self.bot_auth_headers(method, url);
+        let signing_headers = self.bot_auth_headers(method, &canonical_url);
         #[cfg(not(feature = "bot-auth"))]
         let signing_headers: Vec<(String, String)> = Vec::new();
 
@@ -810,6 +820,31 @@ impl HttpClient {
         for (name, value) in headers.iter().chain(&signing_headers) {
             validate_header(name, value)?;
         }
+
+        Ok(Admitted {
+            url: canonical_url,
+            headers,
+            signing_headers,
+            pinned_addrs,
+        })
+    }
+
+    async fn dispatch(
+        &self,
+        method: Method,
+        url: &str,
+        body: Option<&[u8]>,
+        headers: &[(String, String)],
+        timeout: Option<Duration>,
+        connect_timeout: Option<Duration>,
+    ) -> Result<Response> {
+        let Admitted {
+            url,
+            headers,
+            signing_headers,
+            pinned_addrs,
+        } = self.admit(method, url, headers).await?;
+        let (url, headers) = (url.as_str(), headers.as_slice());
 
         let request_timeout = timeout.unwrap_or(self.default_timeout);
 
@@ -871,6 +906,115 @@ impl HttpClient {
             connect_timeout,
         )
         .await
+    }
+
+    /// A POST whose reply body is read as it arrives, after the same policy
+    /// steps as every other request. `timeout` bounds the wait for the reply's
+    /// headers only: the caller ends the body by dropping it.
+    #[cfg(feature = "mcpfs")]
+    pub(crate) async fn post_streaming(
+        &self,
+        url: &str,
+        body: &[u8],
+        headers: &[(String, String)],
+        timeout: Duration,
+    ) -> Result<HttpStreamingResponse> {
+        let send = async {
+            let Admitted {
+                url,
+                mut headers,
+                signing_headers,
+                pinned_addrs,
+            } = self.admit(Method::Post, url, headers).await?;
+            headers.extend(signing_headers);
+            self.check_scope()?;
+            let response = if let Some(transport) = &self.transport {
+                transport
+                    .execute_streaming(HttpTransportRequest {
+                        method: Method::Post,
+                        url: url.clone(),
+                        headers,
+                        body: Some(body.to_vec()),
+                        timeout,
+                        connect_timeout: None,
+                        pinned_addrs,
+                        max_response_bytes: self.max_response_bytes,
+                    })
+                    .await
+                    .map_err(|e| Error::Network(e.to_string()))?
+            } else {
+                self.open_stream_with_reqwest(&url, body, &headers).await?
+            };
+            self.check_scope()?;
+            self.fire_after_http(crate::hooks::HttpResponseEvent {
+                url,
+                status: response.status,
+                headers: response.headers.clone(),
+            });
+            Ok(response)
+        };
+        crate::time_compat::timeout(timeout, send)
+            .await
+            .map_err(|_| Error::Network("operation timed out".to_string()))?
+    }
+
+    /// Whether [`Self::post_streaming`] can work: an injected transport has to
+    /// support it, and wasm has no transport of its own.
+    #[cfg(feature = "mcpfs")]
+    pub(crate) fn can_stream(&self) -> bool {
+        match &self.transport {
+            Some(transport) => transport.supports_streaming(),
+            None => cfg!(not(target_family = "wasm")),
+        }
+    }
+
+    #[cfg(all(feature = "mcpfs", target_family = "wasm"))]
+    async fn open_stream_with_reqwest(
+        &self,
+        _url: &str,
+        _body: &[u8],
+        _headers: &[(String, String)],
+    ) -> Result<HttpStreamingResponse> {
+        Err(Error::Network(
+            "no HTTP transport configured: wasm builds need BashBuilder::http_transport"
+                .to_string(),
+        ))
+    }
+
+    #[cfg(all(feature = "mcpfs", not(target_family = "wasm")))]
+    async fn open_stream_with_reqwest(
+        &self,
+        url: &str,
+        body: &[u8],
+        headers: &[(String, String)],
+    ) -> Result<HttpStreamingResponse> {
+        use futures_util::StreamExt;
+        // The pooled client's own timeout covers the body; a stream has none.
+        const NO_TIMEOUT: Duration = Duration::from_secs(365 * 24 * 60 * 60);
+        let mut request = self.client()?.post(url).timeout(NO_TIMEOUT);
+        for (name, value) in headers {
+            request = request.header(name.as_str(), value.as_str());
+        }
+        let response = request
+            .body(body.to_vec())
+            .send()
+            .await
+            .map_err(|e| Error::network_sanitized("request failed", &e))?;
+        Ok(HttpStreamingResponse {
+            status: response.status().as_u16(),
+            headers: response
+                .headers()
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_str().unwrap_or("").to_string()))
+                .collect(),
+            body: Box::pin(response.bytes_stream().map(|chunk| {
+                chunk.map(|bytes| bytes.to_vec()).map_err(|e| {
+                    HttpTransportError::Transport(
+                        Error::network_sanitized("connection lost", &e).to_string(),
+                    )
+                })
+            })),
+        })
     }
 
     /// The built-in transport, after every policy step in
@@ -1085,6 +1229,7 @@ mod tests {
     use std::time::Duration as StdDuration;
     use tokio::time::sleep;
 
+    #[cfg(any(not(feature = "mcpfs"), target_family = "wasm"))]
     use super::super::transport::HttpTransportError;
     use std::sync::Mutex;
 

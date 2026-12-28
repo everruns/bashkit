@@ -47,7 +47,7 @@ try {
     const chunks = [];
     let completed = false;
     let deliveredBeforeCompletion = false;
-    const result = await shell.execute("produce | copy | grep error", {
+    const result = await shell.execute("produce | copy | grep --line-buffered error", {
       capture: 64, async stdout(bytes) {
         deliveredBeforeCompletion ||= !completed;
         chunks.push(...bytes);

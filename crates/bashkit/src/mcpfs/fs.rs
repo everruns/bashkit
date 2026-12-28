@@ -214,6 +214,8 @@ impl Mounted {
             Kind::Directory => (FileType::Directory, 0o555, 0),
             Kind::Tool(tool) => (FileType::File, 0o555, tool.script.len() as u64),
             Kind::Search(script) => (FileType::File, 0o555, script.len() as u64),
+            Kind::Text(text) => (FileType::File, 0o444, text.len() as u64),
+            Kind::Subscribe(event) => (FileType::File, 0o555, event.script.len() as u64),
             Kind::Resource(_) => {
                 let observed = self.observed.lock().unwrap_or_else(|p| p.into_inner());
                 (
@@ -240,7 +242,8 @@ impl Mounted {
                 return Err(IoError::new(ErrorKind::IsADirectory, "Is a directory").into());
             }
             Kind::Tool(tool) => tool.script.clone(),
-            Kind::Search(script) => script.clone(),
+            Kind::Search(bytes) | Kind::Text(bytes) => bytes.clone(),
+            Kind::Subscribe(event) => event.script.clone(),
             Kind::Resource(resource) => {
                 let backend = &self.backends[node.server];
                 let cached = backend

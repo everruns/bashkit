@@ -723,6 +723,10 @@
     },
     {
       "feature": null,
+      "name": "stdbuf"
+    },
+    {
+      "feature": null,
       "name": "strings"
     },
     {
@@ -926,5 +930,5 @@
       "name": "zip"
     }
   ],
-  "count": 231
+  "count": 232
 }
