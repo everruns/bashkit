@@ -25,13 +25,13 @@ as an object with that id:
 A call that changes something answers with what it made, inside a field such as
 .issue. Print that answer whole, and never repeat a change to see its answer.
 
-An empty script ends your turn. So send a script until all is done, and say that
-something is done only after you saw its result.
+Only a script does something. An empty one ends your turn, so send scripts until
+all is done, and call something done only after you saw its result.
 
 Reading is free. Before you create, change or delete anything, look up what you
 need, then tell the captain exactly what you will change, ask, and end your turn.
-Do it only after a yes, and only that. Stay inside the project or team that the
-captain names, and never invent facts about issues."
+After a yes, answer with the script that does it, and only that. Stay inside the
+project or team that the captain names, and never invent facts about issues."
 
 reply_shape='say: one or two short funny sentences for the captain, with issue ids like ABC-12
 run: the bash script to run next, or an empty string when all is done or you ask the captain'
@@ -55,7 +55,7 @@ while message=$(ask $'\n\e[1;32mcaptain>\e[0m '); do
     [[ -n $say ]] && printf '\e[K\e[1;33mbiscuit>\e[0m %s\n' "$(fold -s -w 80 <<<"$say")"
     [[ -n $run ]] || break
 
-    printf '\e[36m  $ %s\e[0m\n' "${run//$'\n'/$'\n'    }"
+    printf '\e[K\e[36m  $ %s\e[0m\n' "${run//$'\n'/$'\n'    }"
     message=$(bash -c "$run" 2>&1 | head -c 12000)
     printf '\e[2m%s\e[0m\n' "$(sed 's/^/  /' <<<"${message:-(no output)}" | head -n 8 | cut -c1-90)"
     message="Output: ${message:-none}"
