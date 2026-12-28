@@ -160,9 +160,11 @@ revision 2026-07-28).
 
 What the pipelines needed: scripts, `timeout`, `env` and `eval` write live as a
 pipeline stage, `jq` answers value by value, `cut`, `tee`, `sed`, `awk` and
-`xargs` answer as input arrives, a tool reads stdin only when its
+`xargs` read input as it arrives, a redirect on a script (`2>/dev/null`) holds
+nothing back, a tool reads stdin only when its
 arguments ask for it, and `timeout` returns what a stopped command had written
-(`interpreter/timed.rs`), also in the files it had open.
+(`interpreter/timed.rs`), also in the files it had open. The tools buffer stdout as the real ones do, so
+the examples say `jq --unbuffered` in the middle of a pipeline.
 
 **Recording.** `examples/mcp-events/server.py` is a stdlib server for the public
 guide; `record.py` drives the real CLI on a PTY against it and writes

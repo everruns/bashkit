@@ -211,15 +211,38 @@ before growing. A very long line can therefore fail the memory budget even
 when pipe queues remain within 4 KiB; disabling capture does not disable these
 resource limits.
 
-These commands answer each line as it arrives from a live command, script or
-loop, also through `2>&1` and file redirection:
+#### When each line goes out
 
-- plain `cat`, line-printing `grep`, nonsqueezing `tr`, `head`, `read`
-- `cut`, `tee`, `sed` and `awk`; there is no need for `sed -u`, `stdbuf` or
-  `fflush()`
-- `xargs` with `-n`, `-L` or `-I`, one command at a time; plain `xargs` waits
-  for all of its input, as elsewhere
-- `jq`, value by value, unless a filter or option such as `-s` needs more
+These commands read a live command, script or loop line by line. When they
+pass their output on is the same as with the real tools:
+
+| Command | To a pipe or a file | At once with |
+|---|---|---|
+| `cat`, `tee`, `while read`, `xargs` with `-n`, `-L` or `-I` | at once | |
+| `sed` | in blocks of 4096 bytes | `sed -u` |
+| `grep` | in blocks | `grep --line-buffered` |
+| `jq` | in blocks | `jq --unbuffered` |
+| `awk` | in blocks | `fflush()` or `system()` in the program |
+| `cut`, `tr`, and all of the above | in blocks | `stdbuf -oL COMMAND` |
+
+What is left goes out when the command ends. So in a pipeline that follows
+something, name the option in every stage but the last:
+
+```bash
+./watch | grep --line-buffered failed | sed -u 's/^/! /' | while read -r line; do
+  notify "$line"
+done
+```
+
+To a terminal they print each line at once without an option. Tell Bashkit
+that the output is one with `BashBuilder::tty(1, true)`; the CLI does when its
+own output is a terminal. When `timeout` stops one of these commands, what it
+still held is lost, as when a process is killed.
+
+`jq` holds back until the end of its input when an option or a filter needs more
+than one value (`-s`, `-n` with `inputs`). `head`, `tail`, `uniq`, `nl`, `fold`
+and similar commands print when they end, also to a terminal and under
+`stdbuf`, where the real ones print line by line.
 
 What needs all input still waits for it: `sort`, `tail`, `wc`, an `END` block,
 `sed -n '$p'`. Redirected files are opened once before execution. Options that collect or

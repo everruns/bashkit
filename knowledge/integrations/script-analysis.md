@@ -84,7 +84,7 @@ opaque (`is_opaque()`). It cannot name what a script computes, so it flags:
 - arguments built from variables, `rm "$target"` (reported as `null`)
 
 Wrappers are **resolved**, not flagged. `builtin`, `command`, `exec`, `env`,
-`timeout`, `nohup`, `nice`, `flock`, `sudo`, `busybox`, `xargs`, `find
+`timeout`, `nohup`, `nice`, `flock`, `sudo`, `busybox`, `stdbuf`, `xargs`, `find
 -exec`/`-execdir`/`-ok`/`-okdir`, and `man` (which runs `NAME --help`) report
 the command they run as its own `AnalyzedCommand` (same `context`, no
 assignments), so an allowlist over `commands` covers `sudo rm`, and

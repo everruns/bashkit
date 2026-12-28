@@ -178,6 +178,10 @@ pub struct CommandOutput {
 }
 
 impl CommandOutput {
+    pub(crate) fn budget(&self) -> &ExecutionBudget {
+        &self.budget
+    }
+
     /// Write all bytes, suspending while a pipe is full. A reader that exits
     /// causes `Error::Io` with `BrokenPipe`; handlers may handle that error.
     pub async fn write_all(&self, bytes: &[u8]) -> Result<()> {
@@ -369,6 +373,22 @@ impl CommandIo {
         );
         write_diagnostic(&self.stderr, message.as_bytes()).await?;
         Ok(1)
+    }
+
+    /// End a utility that printed through `printed`, which may still hold some.
+    pub(crate) async fn finish(
+        &self,
+        name: &str,
+        printed: &crate::builtins::StdoutStream,
+        mut result: ExecResult,
+    ) -> Result<ExecResult> {
+        match printed.flush().await {
+            Ok(true) => {}
+            Ok(false) => result.exit_code = 141,
+            Err(Error::Io(error)) => result.exit_code = self.write_error(name, error).await?,
+            Err(error) => return Err(error),
+        }
+        self.complete(name, result).await
     }
 
     /// Buffered options and diagnostics use the same already-open destinations;

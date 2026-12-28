@@ -190,7 +190,6 @@ impl Pipe {
 
     /// Wait until nobody reads any more. For the writing side: it shares the
     /// writer's waker slot, so do not wait here and in a write at once.
-    #[cfg(feature = "mcpfs")]
     pub(crate) async fn read_closed(&self) {
         poll_fn(|cx: &mut Context<'_>| {
             let mut s = self.lock();

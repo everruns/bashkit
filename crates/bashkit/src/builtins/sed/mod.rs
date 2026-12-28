@@ -50,7 +50,7 @@ Stream editor for filtering and transforming text.\n\n  \
 -s, --separate\tconsider files as separate rather than as a single stream\n  \
 -z, --null-data\tseparate lines by NUL characters\n  \
 -l N, --line-length=N\tspecify the desired line-wrap length for the `l' command\n  \
--u, --unbuffered\taccepted for compatibility (output is never held back)\n  \
+-u, --unbuffered\tprint each line at once instead of in blocks\n  \
 --help\t\tdisplay this help and exit\n  \
 --version\toutput version information and exit\n";
 
@@ -74,6 +74,8 @@ struct Options {
     extended: bool,
     separate: bool,
     null_data: bool,
+    /// `-u`: each line goes out at once.
+    unbuffered: bool,
     line_length: usize,
 }
 
@@ -91,6 +93,7 @@ impl Options {
             extended: false,
             separate: false,
             null_data: false,
+            unbuffered: false,
             line_length: DEFAULT_LINE_LENGTH,
         };
         let mut operands: Vec<String> = Vec::new();
@@ -119,7 +122,8 @@ impl Options {
                     "regexp-extended" => opts.extended = true,
                     "separate" => opts.separate = true,
                     "null-data" | "zero-terminated" => opts.null_data = true,
-                    "unbuffered" | "debug" | "posix" | "sandbox" | "follow-symlinks" => {}
+                    "unbuffered" => opts.unbuffered = true,
+                    "debug" | "posix" | "sandbox" | "follow-symlinks" => {}
                     "in-place" => opts.in_place = Some(value.unwrap_or_default()),
                     "expression" => {
                         let value = take_value(args, &mut i, value, arg)?;
@@ -147,7 +151,7 @@ impl Options {
                     'r' | 'E' => opts.extended = true,
                     's' => opts.separate = true,
                     'z' => opts.null_data = true,
-                    'u' => {}
+                    'u' => opts.unbuffered = true,
                     'e' | 'f' | 'l' => {
                         let flag = chars[j];
                         let attached: String = chars[j + 1..].iter().collect();
@@ -396,7 +400,9 @@ impl Builtin for Sed {
                 if only_stdin && whole_stdin.is_none() && ctx.stdin_stream().is_some() {
                     feed = Some(Feed {
                         input: InputChunks::stdin(&ctx)?,
-                        out: ctx.stdout_stream(),
+                        out: ctx
+                            .stdout_stream()
+                            .map(|out| out.unbuffered(opts.unbuffered)),
                         cwd: ctx.cwd.as_path(),
                         replaced: false,
                         broken: false,

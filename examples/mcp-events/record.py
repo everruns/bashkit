@@ -29,7 +29,9 @@ CTRL_C = "\x03"
 
 COMMAND = f"bashkit --mcp-mount /mcp --mcp http://127.0.0.1:{PORT}/mcp"
 WATCH = "./subscribe | jq -c .data"
-REACT = "./subscribe | grep failed | jq -r .data.service |"
+# In the middle of a pipeline `grep` and `jq` hold lines back unless told not to.
+REACT = "./subscribe | grep --line-buffered failed |"
+PICK = "jq --unbuffered -r .data.service |"
 
 
 class Recorder:
@@ -86,6 +88,7 @@ class Recorder:
 
         self.comment("React to them with a tool of the same server")
         self.type(f"{REACT}\r")
+        self.type(f"{PICK}\r")
         self.type("xargs -n 1 /mcp/tools/rollback --service\r")
         self.run_for(30, until="rolled back", count=2)
         self.run_for(1.2)

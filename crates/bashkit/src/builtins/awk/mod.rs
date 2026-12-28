@@ -422,6 +422,7 @@ impl Awk {
             input: live.then(|| InputChunks::owned_stdin(ctx)).transpose()?,
             out: ctx.stdout_stream(),
             err: ctx.stderr_stream(),
+            buffering: ctx.stdout_buffering(),
             fs: ctx.fs.clone(),
             cwd: ctx.cwd.clone(),
             env,

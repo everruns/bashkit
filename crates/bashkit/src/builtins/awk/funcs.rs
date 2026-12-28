@@ -281,8 +281,11 @@ impl Interp {
                 num(r)
             }
             Bi::Fflush => {
-                self.flush_all().await?;
-                num(0.0)
+                let name = match args {
+                    [] => String::new(),
+                    _ => self.arg_str(args, 0).await?,
+                };
+                num(self.flush_named(&name).await?)
             }
             Bi::Strtonum => {
                 let v = self.arg_val(args, 0).await?;

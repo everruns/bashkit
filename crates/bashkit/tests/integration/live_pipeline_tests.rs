@@ -35,22 +35,22 @@ async fn each_line_reaches_the_reader_when_it_is_printed() {
         "timeout 100 bash -c 'env A=1 /tmp/tick'",
         "timeout 25 bash -c '/tmp/tick | cat'",
         #[cfg(feature = "jq")]
-        "/tmp/tick | jq .",
+        "/tmp/tick | jq --unbuffered .",
         #[cfg(feature = "jq")]
         "/tmp/tick | cat | jq --unbuffered -c '. as $x | $x'",
-        "/tmp/tick | sed 's/x/y/'",
-        "/tmp/tick | sed -n '/x/!p'",
-        "/tmp/tick | awk '{ print $1 }'",
+        "/tmp/tick | sed -u 's/x/y/'",
+        "/tmp/tick | sed --unbuffered -n '/x/!p'",
+        "/tmp/tick | awk '{ print $1; fflush() }'",
         "/tmp/tick | awk '{ print $1; system(\"\") }'",
         "/tmp/tick | awk '{ system(\"echo \" $1) }'",
-        "/tmp/tick | awk 'BEGIN { while ((getline l < \"-\") > 0) print l }'",
-        "/tmp/tick | cut -c 1",
+        "/tmp/tick | awk 'BEGIN { while ((getline l < \"-\") > 0) { print l; fflush() } }'",
+        "/tmp/tick | stdbuf -oL cut -c 1",
         "/tmp/tick | tee /tmp/copy",
         "/tmp/tick | tee /dev/stderr 2>/dev/null",
         "/tmp/tick | xargs -n 1",
         "/tmp/tick | xargs -I{} echo {}",
         "/tmp/tick | xargs -L 1 echo",
-        "timeout 100 bash -c '/tmp/tick | tee /tmp/copy | sed s/x/y/ | cut -d, -f1'",
+        "timeout 100 bash -c '/tmp/tick | tee /tmp/copy | sed -u s/x/y/ | stdbuf -o0 cut -d, -f1'",
     ] {
         let script =
             format!("{TICKER}{producer} | while read -r n; do echo $n; [ $n = 2 ] && break; done");
@@ -60,6 +60,312 @@ async fn each_line_reaches_the_reader_when_it_is_printed() {
         // The next line finds the reader gone, one more for each stage between.
         let took = started.elapsed();
         assert!(took <= Duration::from_secs(61), "{producer}: {took:?}");
+    }
+}
+
+/// When a reader gets the first of nine lines, printed ten seconds apart, was
+/// measured with coreutils 9.4, GNU sed 4.9, grep 3.11, jq 1.7 and gawk 5.2:
+/// `true` at once, `false` only when the tool ends.
+const FIRST_LINE_AT_ONCE: &[(&str, bool)] = &[
+    ("cat", true),
+    ("cat -n", true),
+    ("tee /tmp/copy", true),
+    ("xargs -n 1", true),
+    ("while read -r l; do echo $l; done", true),
+    ("sed p", false),
+    ("sed -n p", false),
+    ("sed 'w /tmp/copy'", false),
+    ("sed -u p", true),
+    ("sed -un p", true),
+    ("sed --unbuffered p", true),
+    ("sed 1q", true),
+    ("cut -c 1", false),
+    ("tr a b", false),
+    ("grep .", false),
+    ("grep -o .", false),
+    ("grep -n .", false),
+    ("grep --line-buffered .", true),
+    ("grep --line-buffered -A 1 -b .", true),
+    ("grep -m 1 .", true),
+    ("grep --line-buffered -c .", false),
+    ("awk 1", false),
+    ("awk '{ print; close(\"x\") }'", false),
+    ("awk '{ print > \"/dev/stdout\" }'", false),
+    ("awk '{ print; print 1 > \"/dev/stderr\" }'", false),
+    ("awk '{ print; fflush() }'", true),
+    ("awk '{ print; fflush(\"\") }'", true),
+    ("awk '{ print; fflush(\"/dev/stdout\") }'", true),
+    ("awk '{ print; system(\"\") }'", true),
+    (
+        "awk '{ print; \"date\" | getline d; close(\"date\") }'",
+        true,
+    ),
+    ("awk '{ print } END { system(\"\") }'", false),
+    ("stdbuf -oL cut -c 1", true),
+    ("stdbuf -o0 cut -c 1", true),
+    ("stdbuf --output=L sed p", true),
+    ("stdbuf -oL tr a b", true),
+    ("stdbuf -oL grep .", true),
+    ("stdbuf -oL awk 1", true),
+    ("stdbuf -oL awk '{ print } END { system(\"\") }'", true),
+    ("stdbuf -oL bash -c 'sed p'", true),
+    ("stdbuf -o4K sed p", false),
+    ("stdbuf -o4 sed p", true),
+    ("stdbuf -e0 sed p", false),
+    ("head -n 9", false),
+    ("tail -n +1", false),
+    ("uniq", false),
+    #[cfg(feature = "jq")]
+    ("jq .", false),
+    #[cfg(feature = "jq")]
+    ("jq -R .", false),
+    #[cfg(feature = "jq")]
+    ("jq --unbuffered .", true),
+    #[cfg(feature = "jq")]
+    ("jq --unbuffered -R .", true),
+    #[cfg(feature = "jq")]
+    ("stdbuf -oL jq .", true),
+];
+
+#[tokio::test(start_paused = true)]
+async fn lines_are_held_back_as_the_real_tools_do() {
+    for (tool, at_once) in FIRST_LINE_AT_ONCE {
+        let started = tokio::time::Instant::now();
+        let out = run(&format!(
+            "{TICKER}/tmp/tick | {tool} 2>/dev/null | {{ read -r l; echo got ${{#l}}; }}"
+        ))
+        .await;
+        assert!(out.stdout.starts_with("got "), "{tool}: {}", out.stderr);
+        assert_ne!(out.stdout, "got 0\n", "{tool}: {}", out.stderr);
+        // The ticker finds out at its next write that nobody reads.
+        let took = started.elapsed().as_secs();
+        assert_eq!(took < 60, *at_once, "{tool}: {took} s");
+    }
+}
+
+/// To a terminal the same tools print each line when it is ready; output that
+/// goes elsewhere is held back there too.
+#[tokio::test(start_paused = true)]
+async fn a_terminal_shows_each_line_at_once() {
+    async fn first_output(script: &str, terminal: bool) -> u64 {
+        let started = tokio::time::Instant::now();
+        let first = Arc::new(Mutex::new(None));
+        let sink = Arc::clone(&first);
+        let mut bash = Bash::builder()
+            .limits(ExecutionLimits::new().timeout(Duration::from_secs(300)))
+            .tty(1, terminal)
+            .build();
+        bash.execute(&format!("{TICKER}{script}"))
+            .stdout_fn(move |bytes| {
+                if !bytes.is_empty() {
+                    let now = started.elapsed().as_secs();
+                    sink.lock().unwrap().get_or_insert(now);
+                }
+                async { Ok(()) }
+            })
+            .await
+            .unwrap();
+        let first = *first.lock().unwrap();
+        first.expect(script)
+    }
+    for tool in [
+        "sed p",
+        "cut -c 1",
+        "tr a b",
+        "grep .",
+        "awk 1",
+        "awk '{ print } END { system(\"\") }'",
+        "awk 1 2>/dev/null",
+        "bash -c 'sed p'",
+        #[cfg(feature = "jq")]
+        "jq .",
+    ] {
+        let script = format!("/tmp/tick | {tool}");
+        assert_eq!(first_output(&script, true).await, 0, "{tool}");
+        assert!(first_output(&script, false).await >= 80, "{tool}");
+    }
+    for elsewhere in [
+        "/tmp/tick | sed p > /tmp/o; cat /tmp/o",
+        "/tmp/tick | sed p | cat",
+        "x=$(/tmp/tick | sed p); echo $x",
+        "{ /tmp/tick | sed p; } > /tmp/o; cat /tmp/o",
+        "/tmp/tick | stdbuf -o1K sed p",
+    ] {
+        assert!(first_output(elsewhere, true).await >= 80, "{elsewhere}");
+    }
+}
+
+/// A full block goes out; the rest waits, and is lost with a tool that is
+/// killed.
+#[tokio::test(start_paused = true)]
+async fn blocks_and_a_killed_tool() {
+    // 1,000 lines of 5 bytes.
+    let feed = "{ seq 1000 1999; sleep 60; }";
+    for (tool, kept) in [
+        ("sed ''", 4096),
+        ("grep .", 4096),
+        ("cut -c 1-", 4096),
+        ("awk 1", 4096),
+        ("awk '1; END { system(\"\") }'", 4096),
+        #[cfg(feature = "jq")]
+        ("jq .", 4096),
+        ("stdbuf -o1000 sed ''", 5000),
+        ("stdbuf -o3K sed ''", 3072),
+        ("sed -u ''", 5000),
+        ("cat", 5000),
+        ("tee /tmp/copy", 5000),
+    ] {
+        for script in [
+            format!(
+                "timeout 5 bash -c '{feed} | {}' | wc -c",
+                tool.replace('\'', "'\\''")
+            ),
+            format!(
+                "timeout 5 bash -c '{feed} | {} > /tmp/o'; wc -c < /tmp/o",
+                tool.replace('\'', "'\\''")
+            ),
+        ] {
+            let out = run(&script).await;
+            assert_eq!(
+                out.stdout.trim(),
+                kept.to_string(),
+                "{script}: {}",
+                out.stderr
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn stdbuf_reads_its_options_as_gnu_does() {
+    let hint = "Try 'stdbuf --help' for more information.\n";
+    for (command, stdout, stderr, status) in [
+        ("stdbuf -oL printenv _STDBUF_O", "L\n", "", 0),
+        (
+            "stdbuf -o0 -i 0 -e L printenv _STDBUF_I _STDBUF_E",
+            "0\nL\n",
+            "",
+            0,
+        ),
+        ("stdbuf --output=1K printenv _STDBUF_O", "1024\n", "", 0),
+        ("stdbuf -o1kB printenv _STDBUF_O", "1000\n", "", 0),
+        ("stdbuf -oL sh -c 'exit 3'", "", "", 3),
+        ("echo x | stdbuf -oL cat", "x\n", "", 0),
+        (
+            "stdbuf cat",
+            "",
+            &format!("stdbuf: you must specify a buffering mode option\n{hint}"),
+            125,
+        ),
+        (
+            "stdbuf -oL",
+            "",
+            &format!("stdbuf: missing operand\n{hint}"),
+            125,
+        ),
+        (
+            "stdbuf -iL cat",
+            "",
+            &format!("stdbuf: line buffering stdin is meaningless\n{hint}"),
+            125,
+        ),
+        ("stdbuf -oX cat", "", "stdbuf: invalid mode 'X'\n", 125),
+        ("stdbuf -o '' cat", "", "stdbuf: invalid mode ''\n", 125),
+        (
+            "stdbuf -oL A=1",
+            "",
+            "stdbuf: failed to run command 'A=1': No such file or directory\n",
+            127,
+        ),
+    ] {
+        let out = run(command).await;
+        assert_eq!(
+            (&*out.stdout, &*out.stderr, out.exit_code),
+            (stdout, stderr, status),
+            "{command}"
+        );
+    }
+}
+
+/// A redirect on a script, a group or a loop holds nothing back: its stdout is
+/// still the pipe, or the caller.
+#[tokio::test(start_paused = true)]
+async fn a_redirected_producer_prints_at_once() {
+    for producer in [
+        "/tmp/tick 2>/dev/null",
+        "/tmp/tick 2>/tmp/err",
+        "/tmp/tick 2>&1",
+        "{ /tmp/tick; } 2>/dev/null",
+        "( /tmp/tick ) 2>&1",
+        "{ { /tmp/tick; } 2>&1; } 2>/dev/null",
+        "bash /tmp/tick 2>&1",
+        "for i in 1 2 3 4 5 6 7 8 9; do echo $i; sleep 10; done 2>/dev/null",
+        "timeout 95 /tmp/tick 2>/dev/null",
+        "env A=1 /tmp/tick 2>&1",
+        "f 2>/dev/null",
+        "/tmp/tick | xargs -n 1 2>/dev/null",
+        "/tmp/tick | while read -r l; do echo $l; done 2>/dev/null",
+        "/tmp/tick | cat 2>/dev/null",
+        "exec 2>/dev/null; /tmp/tick",
+    ] {
+        let started = tokio::time::Instant::now();
+        let out = run(&format!(
+            "{TICKER}f() {{ /tmp/tick; }}
+             {{ {producer}; }} | while read -r n; do echo $n; [ $n = 2 ] && break; done"
+        ))
+        .await;
+        assert_eq!(out.stdout, "1\n2\n", "{producer}: {}", out.stderr);
+        let took = started.elapsed();
+        assert!(took <= Duration::from_secs(41), "{producer}: {took:?}");
+    }
+}
+
+/// What such a producer prints arrives once and in order, whoever takes it.
+#[tokio::test]
+async fn redirected_regions_pass_their_output_on_once() {
+    for script in [
+        "{ echo a; echo b >&2; echo c; } 2>/dev/null",
+        "{ echo a; echo b >&2; echo c; } 2>&1",
+        "echo 0; { echo a; echo b >&2; } 2>&1; echo c",
+        "{ echo a; echo b >&2; echo c; } 2>/tmp/e; cat /tmp/e",
+        "{ { echo a; echo b >&2; } 2>&1; echo c >&2; echo d; } 2>/tmp/e; cat /tmp/e",
+        "{ echo a; echo b >&3; echo c; } 3>&1 2>/dev/null",
+        "exec 3>&1; { echo b >&3; echo a; echo b >&3; } 2>/dev/null",
+        "{ echo a; } 2>&1 >/tmp/o; echo b; cat /tmp/o",
+        "{ echo a >&2; echo b; } 2>&1 >/dev/null",
+        "exec 4>&1 >/tmp/o; { echo a; } 2>/dev/null; exec >&4; cat /tmp/o; echo z",
+        "x=$({ echo a; echo b; } 2>/dev/null); echo \"$x\"",
+        "{ echo a; { echo b; } > /tmp/o; echo c; } 2>/dev/null; cat /tmp/o",
+        "f() { echo a; return 3; }; f 2>/dev/null; echo $?",
+        "bash -c 'echo a; exit 4' 2>&1; echo $?",
+        "{ seq 5000; } 2>/dev/null | md5sum",
+        "{ printf 'h\\303'; printf '\\251\\n'; echo \u{20ac}; } 2>/dev/null",
+        "{ echo a; trap 'echo t' EXIT; } 2>/dev/null; echo b",
+        "for i in 1 2 3; do echo $i; echo e$i >&2; done 2>&1 | cat -n",
+        "{ echo a; } 2>/dev/null; { echo b; } 2>/dev/null; echo c",
+        "eval 'echo a; echo b' 2>/dev/null; echo c",
+        "{ jobs; echo a & wait; } 2>/dev/null",
+        "echo 'a b' | xargs -n 1 echo 2>/dev/null",
+        "echo a | awk '{ print; system(\"echo s\"); print \"z\" }' 2>/dev/null",
+    ] {
+        let whole = run(script).await;
+        assert!(!whole.stdout.is_empty(), "{script}: {}", whole.stderr);
+        let (streamed, _) = run_live(script).await;
+        assert_eq!(whole.stdout, streamed, "{script}");
+        let piped = run(&format!("{{ {script}\n}} | cat")).await;
+        assert_eq!(whole.stdout, piped.stdout, "{script}");
+        let taken = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&taken);
+        Bash::new()
+            .execute(script)
+            .stdout_fn(move |bytes| {
+                sink.lock().unwrap().extend(bytes);
+                async { Ok(()) }
+            })
+            .await
+            .unwrap();
+        let taken = taken.lock().unwrap().clone();
+        assert_eq!(whole.stdout.as_bytes(), taken, "{script}");
     }
 }
 
@@ -433,6 +739,15 @@ async fn line_tools_answer_the_same_however_input_arrives() {
         "awk '{ printf \"%s\", substr($0, 2) }'",
         "awk '{ x = 1 / 0 }'",
         "awk '{'",
+        "cat -n",
+        "cat -A",
+        "cat -bsE",
+        "cat -s - -",
+        "grep -n o",
+        "grep -A 1 -b o",
+        "grep -C 1 -e a -e e",
+        "grep -v -B 2 a",
+        "stdbuf -oL sed p",
         "cut -c 2-",
         "cut -b 1-3",
         "cut -d ' ' -f 2",
@@ -606,6 +921,8 @@ mod jq {
             "-n '[inputs]' -c",
             "-c '[., input]'",
             "-R .",
+            "-R -c '[., input_line_number]'",
+            "-R 'input'",
             "'if . == 4 then halt_error else . end'",
             "'if . == 2 then halt else . end'",
             "-c --stream .",
@@ -644,7 +961,7 @@ mod jq {
     #[tokio::test(start_paused = true)]
     async fn head_stops_a_live_filter() {
         let out = run(
-            "{ for i in 1 2 3 4 5 6 7 8 9; do echo $i; sleep 10; done; echo late >&2; } | jq '. * 2' | head -n 2",
+            "{ for i in 1 2 3 4 5 6 7 8 9; do echo $i; sleep 10; done; echo late >&2; } | jq --unbuffered '. * 2' | head -n 2",
         )
         .await;
         assert_eq!(out.stdout, "2\n4\n");

@@ -296,10 +296,13 @@ fn configure_bash(args: &Args, mode: CliMode) -> bashkit::BashBuilder {
     }
     builder = builder.limits(limits);
 
-    #[cfg(feature = "interactive")]
-    if mode == CliMode::Interactive {
-        builder = builder.tty(0, true).tty(1, true).tty(2, true);
-    }
+    // As for any program: `[ -t 1 ]`, and tools print line by line to a terminal
+    // and in blocks to a pipe or a file.
+    let interactive = mode == CliMode::Interactive;
+    builder = builder
+        .tty(0, interactive || std::io::stdin().is_terminal())
+        .tty(1, interactive || std::io::stdout().is_terminal())
+        .tty(2, interactive || std::io::stderr().is_terminal());
 
     builder
 }

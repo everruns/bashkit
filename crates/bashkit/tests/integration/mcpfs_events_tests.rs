@@ -549,7 +549,7 @@ async fn standard_tools_follow_live_events() {
         emit_later(&server, 10 * SECOND, &["a", "b", "c", "d", "e", "f"]);
         let out = run(
             &mut bash,
-            "./subscribe | jq --unbuffered -r .data.title | grep -v a | while read -r t; do
+            "./subscribe | jq --unbuffered -r .data.title | grep --line-buffered -v a | while read -r t; do
                /mcp/tools/echo --id \"$t\"
                [[ $t == c ]] && break
              done",

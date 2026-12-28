@@ -1361,14 +1361,123 @@ pub(crate) fn cut_utf8(data: &[u8]) -> usize {
         .unwrap_or(data.len())
 }
 
-/// Stdout pipe of a streaming pipeline stage, see [`Context::stdout_stream`].
+/// When a tool's stdout passes on what was printed, as C's stdio does it:
+/// at once, per line on a terminal, and in blocks to a pipe or a file.
+///
+/// Decision: `producer | sed s/a/b/ | reader` holds its lines back exactly as
+/// GNU sed does. A script that needs each line at once says so the usual way
+/// (`sed -u`, `grep --line-buffered`, `jq --unbuffered`, `fflush()`, `stdbuf`),
+/// and then also works outside Bashkit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Buffering {
+    Unbuffered,
+    Line,
+    Block(usize),
+}
+
+impl Buffering {
+    /// What glibc uses for pipes and files.
+    pub(crate) const PIPE: Self = Self::Block(4096);
+
+    /// The mode of a tool that uses stdio. `stdbuf` hands its `-o` option
+    /// down as `_STDBUF_O`: `L`, `0` or a number of bytes.
+    pub(crate) fn of_stdout(stdbuf: Option<&str>, terminal: bool) -> Self {
+        match stdbuf {
+            Some("L") => return Self::Line,
+            Some("0") => return Self::Unbuffered,
+            Some(size) => {
+                if let Ok(size @ 1..) = size.parse() {
+                    return Self::Block(size);
+                }
+            }
+            None => {}
+        }
+        if terminal { Self::Line } else { Self::PIPE }
+    }
+
+    /// How much of `held` goes out now. `held` starts where the last flush
+    /// ended.
+    pub(crate) fn ready(self, held: &[u8]) -> usize {
+        match self {
+            Self::Unbuffered => held.len(),
+            // A line longer than the buffer does not wait for its end.
+            Self::Line => match held.iter().rposition(|&b| b == b'\n') {
+                Some(end) => end + 1,
+                None if held.len() >= 4096 => held.len(),
+                None => 0,
+            },
+            Self::Block(size) => held.len() - held.len() % size,
+        }
+    }
+}
+
+/// Stdout of a tool that prints as it goes, see [`Context::stdout_stream`].
+/// Clones share what is held back. A tool that is killed loses that, as a
+/// process loses its stdio buffer.
 #[derive(Clone)]
-pub(crate) struct StdoutStream(crate::command::CommandOutput);
+pub(crate) struct StdoutStream {
+    output: crate::command::CommandOutput,
+    held: Arc<std::sync::Mutex<crate::limits::BudgetedBytes>>,
+    buffering: Buffering,
+}
 
 impl StdoutStream {
-    /// Wait for room in the pipe, then write. False once nobody reads.
+    pub(crate) fn new(output: crate::command::CommandOutput, buffering: Buffering) -> Result<Self> {
+        let held = crate::limits::BudgetedBytes::new(Some(output.budget()))?;
+        Ok(Self {
+            output,
+            held: Arc::new(std::sync::Mutex::new(held)),
+            buffering,
+        })
+    }
+
+    /// The tool was told to print at once (`sed -u`).
+    pub(crate) fn unbuffered(mut self, when: bool) -> Self {
+        if when {
+            self.buffering = Buffering::Unbuffered;
+        }
+        self
+    }
+
+    /// Print `data`: what is due goes out, waiting for room in the pipe.
+    /// False once nobody reads.
     pub(crate) async fn write(&self, data: &[u8]) -> Result<bool> {
-        match self.0.write_all(data).await {
+        let due = {
+            let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner());
+            if held.is_empty() && self.buffering.ready(data) == data.len() {
+                None
+            } else {
+                held.try_extend_from_slice(data)?;
+                let ready = self.buffering.ready(&held);
+                if ready == 0 {
+                    return Ok(true);
+                }
+                let due = held[..ready].to_vec();
+                let rest = held.len() - ready;
+                held.copy_within(ready.., 0);
+                held.truncate(rest);
+                Some(due)
+            }
+        };
+        self.send(due.as_deref().unwrap_or(data)).await
+    }
+
+    /// Pass on everything printed so far. False once nobody reads.
+    pub(crate) async fn flush(&self) -> Result<bool> {
+        let due = {
+            let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner());
+            let due = held.to_vec();
+            held.truncate(0);
+            due
+        };
+        self.send(&due).await
+    }
+
+    async fn send(&self, data: &[u8]) -> Result<bool> {
+        if data.is_empty() {
+            return Ok(true);
+        }
+        match self.output.write_all(data).await {
             Ok(()) => Ok(true),
             Err(crate::Error::Io(error)) if error.kind() == std::io::ErrorKind::BrokenPipe => {
                 Ok(false)
@@ -1575,7 +1684,6 @@ impl<'a> Context<'a> {
         self.shell
             .as_ref()
             .and_then(|shell| shell.stdout_stream.clone())
-            .map(StdoutStream)
     }
 
     /// Stderr of a builtin that has a [`Self::stdout_stream`], for text that
@@ -1585,7 +1693,13 @@ impl<'a> Context<'a> {
         self.shell
             .as_ref()
             .and_then(|shell| shell.stderr_stream.clone())
-            .map(StdoutStream)
+    }
+
+    /// How a builtin that runs a plan passes on what it prints itself.
+    pub(crate) fn stdout_buffering(&self) -> Buffering {
+        self.shell
+            .as_ref()
+            .map_or(Buffering::PIPE, |shell| shell.stdout_buffering)
     }
 
     /// Streaming stdin when this builtin is a filter stage of a concurrent

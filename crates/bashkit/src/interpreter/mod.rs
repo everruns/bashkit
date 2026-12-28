@@ -451,9 +451,11 @@ pub(crate) struct ShellRef<'a> {
     /// Without a `stderr_pipe`: takes what a dropped command had written.
     pub(crate) cut_stderr: Option<timed::Collected>,
     pub(crate) command_routes: Option<[crate::command::CommandRoute; 2]>,
-    pub(crate) stdout_stream: Option<crate::command::CommandOutput>,
+    pub(crate) stdout_stream: Option<builtins::StdoutStream>,
     /// Stderr that goes with `stdout_stream`.
-    pub(crate) stderr_stream: Option<crate::command::CommandOutput>,
+    pub(crate) stderr_stream: Option<builtins::StdoutStream>,
+    /// For a plan, which has no `stdout_stream`: how its own output goes out.
+    pub(crate) stdout_buffering: builtins::Buffering,
     /// Enclosing loops in the current function (`break`/`continue`).
     pub(crate) loop_depth: usize,
     /// Active function calls and `source`s (`return` is valid when > 0).
@@ -2221,6 +2223,8 @@ pub struct Interpreter {
     collects_output: bool,
     /// Set below `timeout` and in a job: see `live_region.rs`.
     live_regions: Option<Arc<live_region::LiveRegions>>,
+    /// In a redirected region that passes stdout on to this shell's own.
+    region_on_terminal: bool,
     /// Where a command that `timeout` drops leaves the stderr it still held.
     cut_stderr: Option<timed::Collected>,
     /// Address of the stage's own simple command when it is a streaming
@@ -2770,6 +2774,7 @@ impl Interpreter {
         builtins.insert("flock".to_string(), Arc::new(builtins::RunAs::flock()));
         builtins.insert("sudo".to_string(), Arc::new(builtins::RunAs::sudo()));
         builtins.insert("busybox".to_string(), Arc::new(builtins::RunAs::busybox()));
+        builtins.insert("stdbuf".to_string(), Arc::new(builtins::RunAs::stdbuf()));
         builtins.insert("egrep".to_string(), Arc::new(builtins::GrepAlias::egrep()));
         builtins.insert("fgrep".to_string(), Arc::new(builtins::GrepAlias::fgrep()));
         builtins.insert("link".to_string(), Arc::new(builtins::Link::hard()));
@@ -2981,6 +2986,7 @@ impl Interpreter {
             collects_output: false,
             cut_stderr: None,
             live_regions: None,
+            region_on_terminal: false,
             stream_stdout_command: None,
             nofork: Arc::default(),
             nofork_now: false,
@@ -3224,6 +3230,7 @@ impl Interpreter {
             collects_output: false,
             cut_stderr: None,
             live_regions: None,
+            region_on_terminal: false,
             stream_stdout_command: None,
             // A job runs no command in place until told so (`spawn_in_background`).
             nofork: Arc::new(NoforkScope {
@@ -3694,6 +3701,7 @@ impl Interpreter {
         self.collects_output = false;
         self.cut_stderr = None;
         self.live_regions = None;
+        self.region_on_terminal = false;
         self.builtin_stdin_pipe = None;
         self.builtin_stdin_consumed = None;
         self.builtin_stdout_pipe = None;
@@ -8135,6 +8143,28 @@ impl Interpreter {
             && !args.iter().any(|a| stdin_demand::is_stdin_path(a))
     }
 
+    /// How the stdout of the utility `name` is buffered. `inherits`: it has
+    /// no redirect of its own.
+    fn stdout_buffering(&self, name: &str, inherits: bool) -> builtins::Buffering {
+        // `cat` and `tee` copy without stdio; `yes` and `seq` write in blocks
+        // by themselves.
+        if !is_streaming_utility(name) || matches!(name, "cat" | "tee" | "yes" | "seq") {
+            return builtins::Buffering::Unbuffered;
+        }
+        let terminal = inherits
+            && self.output_callback.is_some()
+            && (self.region_on_terminal || self.pipe_out.is_none() && !self.collects_output)
+            && !self.exec_fd_table.contains_key(&1)
+            && self
+                .scoped
+                .variables
+                .get("_TTY_1")
+                .or_else(|| self.env.get("_TTY_1"))
+                .is_some_and(|v| v == "1");
+        let stdbuf = self.env.get("_STDBUF_O").map(|v| v.as_ref());
+        builtins::Buffering::of_stdout(stdbuf, terminal)
+    }
+
     fn execution_output(&self) -> Option<Arc<crate::execution::ExecutionOutput>> {
         self.current_execution_extensions()
             .get::<Arc<crate::execution::ExecutionOutput>>()?
@@ -8223,6 +8253,7 @@ impl Interpreter {
             child.pipe_out = Some(Arc::clone(&pipe));
             // Its stderr is this shell's: live only if this shell is.
             child.collects_output = self.collects_output || self.output_callback.is_none();
+            child.region_on_terminal = false;
             if self.output_callback.is_some() {
                 child.cut_stderr = self.cut_stderr.clone();
             }
@@ -10345,6 +10376,15 @@ impl Interpreter {
             {
                 let execution_extensions = execution_extensions.clone();
                 let fs = self.builtin_file_system(access, &execution_extensions);
+                let routed = redirects.iter().any(|r| match r.kind {
+                    RedirectKind::OutputBoth => true,
+                    RedirectKind::Output
+                    | RedirectKind::Clobber
+                    | RedirectKind::Append
+                    | RedirectKind::DupOutput => r.fd.unwrap_or(1) == 1,
+                    _ => false,
+                });
+                let stdout_buffering = self.stdout_buffering(name, !routed);
                 let shell_ref = ShellRef {
                     builtins: &self.builtins,
                     host_builtins: self.host_builtins.as_ref(),
@@ -10377,6 +10417,7 @@ impl Interpreter {
                     command_routes: None,
                     stdout_stream: None,
                     stderr_stream: None,
+                    stdout_buffering,
                     loop_depth: self.loop_depth,
                     return_depth: self.return_depth,
                     last_exit_code: self.last_exit_code,
@@ -10484,6 +10525,16 @@ impl Interpreter {
                 } else {
                     None
                 };
+            let live_stdout = self
+                .builtin_stdout_pipe
+                .clone()
+                .filter(|_| streaming_utility);
+            let stdout_buffering = self.stdout_buffering(
+                name,
+                command_routes
+                    .as_ref()
+                    .is_some_and(|[out, _]| matches!(out, crate::command::CommandRoute::Stdout)),
+            );
             let shell_ref = ShellRef {
                 builtins: &self.builtins,
                 host_builtins: self.host_builtins.as_ref(),
@@ -10518,6 +10569,7 @@ impl Interpreter {
                 command_routes,
                 stdout_stream: None,
                 stderr_stream: None,
+                stdout_buffering,
                 loop_depth: self.loop_depth,
                 return_depth: self.return_depth,
                 last_exit_code: self.last_exit_code,
@@ -10540,10 +10592,15 @@ impl Interpreter {
 
             let utility_io = if streaming_utility {
                 let io = crate::command::CommandIo::new(&ctx)?;
+                let out = builtins::StdoutStream::new(io.stdout.clone(), stdout_buffering)?;
+                let err = builtins::StdoutStream::new(
+                    io.stderr.clone(),
+                    builtins::Buffering::Unbuffered,
+                )?;
                 let shell = ctx.shell.as_mut().expect("builtin shell");
-                shell.stdout_stream = Some(io.stdout.clone());
-                shell.stderr_stream = Some(io.stderr.clone());
-                Some(io)
+                shell.stdout_stream = Some(out.clone());
+                shell.stderr_stream = Some(err);
+                Some((io, out))
             } else {
                 None
             };
@@ -10569,6 +10626,7 @@ impl Interpreter {
                     exit_code: utility_io
                         .as_ref()
                         .expect("routed utility")
+                        .0
                         .write_error(name, error)
                         .await?,
                     ..Default::default()
@@ -10636,9 +10694,16 @@ impl Interpreter {
 
             self.apply_builtin_side_effects(&mut result).await?;
 
-            let result = if let Some(io) = utility_io {
+            let result = if let Some((io, printed)) = utility_io {
                 self.output_routed = true;
-                io.complete(name, result).await?
+                // `exec 3>&1; { echo a >&3; echo b; } | sed ...`: `a` was
+                // written before `sed` ends.
+                if self.has_late_output()
+                    && let Some(out) = &live_stdout
+                {
+                    self.stream_late_output(out).await?;
+                }
+                io.finish(name, &printed, result).await?
             } else if streaming_command {
                 self.output_routed = true;
                 result
@@ -12719,19 +12784,20 @@ impl Interpreter {
         Box::pin(async move {
             // Output a redirect routes must not stream first
             // (`env sh -c ... >&2`, `make 2>&1`, `find -exec ... > out`).
-            let region = match self.enter_mixed_region(redirects).await? {
+            let mut region = match self.enter_mixed_region(redirects).await? {
                 Ok(region) => region,
                 Err(failed) => return Ok(failed),
             };
-            let live = self.begin_live_region(&region);
+            let live = self.begin_live_region(&mut region);
             let body = self.execute_builtin_plan_inner(plan);
             let mut result = match &live {
                 Some(live) => Box::pin(live.run(body)).await,
                 None => body.await,
             };
-            self.end_live_region(live, &mut result);
+            let passed_on = self.end_live_region(live, &mut region, &mut result);
             let output = self.leave_output_region(region, &mut result);
-            self.write_region_output(result?, output).await
+            let result = self.write_region_output(result?, output).await?;
+            self.end_passed_on(passed_on, result).await
         })
     }
 

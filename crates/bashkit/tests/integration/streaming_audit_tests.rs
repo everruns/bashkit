@@ -223,8 +223,8 @@ impl Command for Gated {
 async fn descriptor_redirects_keep_final_filters_live() {
     for filter in [
         "cat 2>&1",
-        "grep first 2>&1",
-        "tr a-z A-Z 2>&1",
+        "grep --line-buffered first 2>&1",
+        "stdbuf -oL tr a-z A-Z 2>&1",
         "cat 2>/errors",
         "cat 3>&1 >&3",
     ] {

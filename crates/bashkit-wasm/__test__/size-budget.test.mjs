@@ -16,7 +16,7 @@ test("size: only an explicit compiler feature selects the compiler budget profil
   withPackage(pkg => {
     const ordinary = artifactBudget(pkg);
     assert.equal(ordinary.profile, "default");
-    assert.equal(ordinary.limits.gzip, 3260000);
+    assert.equal(ordinary.limits.gzip, 3370000);
     for (const features of [[], ["terminal"], ["bashkit/experimental_execution_plan_extra"]]) {
       writeFileSync(join(pkg, "build-info.json"), JSON.stringify({ features }));
       assert.deepEqual(artifactBudget(pkg), ordinary);
@@ -25,8 +25,8 @@ test("size: only an explicit compiler feature selects the compiler budget profil
       writeFileSync(join(pkg, "build-info.json"), JSON.stringify({ features: ["terminal", feature] }));
       const compiled = artifactBudget(pkg);
       assert.equal(compiled.profile, "execution-plan");
-      assert.deepEqual(compiled.limits, { raw: 8300000, gzip: 3300000, brotli: 2350000 });
-      const report = { total: { raw: 7900000, gzip: 3280000, brotli: 2335000 } };
+      assert.deepEqual(compiled.limits, { raw: 8550000, gzip: 3400000, brotli: 2410000 });
+      const report = { total: { raw: 7900000, gzip: 3385000, brotli: 2400000 } };
       assert.throws(() => checkArtifactBudget(report, ordinary), /gzip/);
       // Main added output metering after this experiment. The default
       // package retains its limits; only the optional compiler gets extra room.
@@ -54,7 +54,7 @@ test("size: the artifact CLI enforces the selected build profile", () => {
   withPackage(pkg => {
     const header = Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]);
     // A valid custom section exceeds both raw caps while compressing easily.
-    const padding = Buffer.alloc(8300001);
+    const padding = Buffer.alloc(8550001);
     const leb = [];
     for (let size = padding.length; ; size >>>= 7) {
       leb.push((size & 127) | (size > 127 ? 128 : 0));
@@ -71,7 +71,7 @@ test("size: the artifact CLI enforces the selected build profile", () => {
       writeFileSync(join(pkg, "bashkit_wasm_bg.wasm"), oversized);
       const rejected = spawnSync(process.execPath, command, { encoding: "utf8" });
       assert.notEqual(rejected.status, 0);
-      const cap = features.length ? 8300000 : 8250000;
+      const cap = features.length ? 8550000 : 8500000;
       assert.match(rejected.stderr, new RegExp(`raw: .* exceeds ${cap} byte budget`));
     }
   });

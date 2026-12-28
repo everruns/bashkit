@@ -165,6 +165,11 @@ impl OutputRegion {
         };
         Some([target(Stream::Out), target(Stream::Err)])
     }
+
+    /// Lend out the callback that waits for the end of the region.
+    pub(super) fn callback(&mut self) -> &mut Option<OutputCallback> {
+        &mut self.callback
+    }
 }
 
 struct OpenedRegion {
@@ -255,6 +260,32 @@ impl Interpreter {
             let (own_scope, own_stream) = owner(&self.scope, own);
             own_stream == stream && Arc::ptr_eq(&own_scope, &scope)
         })
+    }
+
+    /// Whether the stdout of `region`, just entered, is the stdout around it
+    /// (`{ ...; } 2>/dev/null`) and nothing else writes there meanwhile.
+    pub(super) fn region_keeps_stdout(&self, region: &OutputRegion) -> bool {
+        let Some(opened) = &region.opened else {
+            return false;
+        };
+        let (outer, stream) = owner(&opened.outer, Stream::Out);
+        let is_outer = |target: &FdTarget| {
+            matches!(live_target(target), Some(FdTarget::Scope(scope, of))
+                if { let (scope, of) = owner(&scope, of); of == stream && Arc::ptr_eq(&scope, &outer) })
+        };
+        let exec_moved_it = opened
+            .saved
+            .iter()
+            .any(|(fd, target)| *fd == 1 && target.is_some())
+            || (opened.streams[Stream::Out as usize].is_none()
+                && self.exec_fd_table.contains_key(&1));
+        !exec_moved_it
+            && region.targets().is_some_and(|[out, _]| is_outer(&out))
+            // `{ echo a; echo b >&3; } 3>&1`: the order must hold.
+            && !self
+                .exec_fd_table
+                .iter()
+                .any(|(fd, target)| *fd > 2 && is_outer(target))
     }
 
     /// Add `data` to `to`. Text that only moves is no second copy and takes
@@ -930,12 +961,12 @@ impl Interpreter {
             + 'a,
     {
         Box::pin(async move {
-            let region = match self.enter_output_region(redirects).await? {
+            let mut region = match self.enter_output_region(redirects).await? {
                 Ok(region) => region,
                 Err(failed) => return Ok(failed),
             };
             self.output_routed = false;
-            let live = self.begin_live_region(&region);
+            let live = self.begin_live_region(&mut region);
             let mut result = match &live {
                 Some(live) => {
                     let body = run(self, []);
@@ -943,10 +974,11 @@ impl Interpreter {
                 }
                 None => run(self, []).await,
             };
-            self.end_live_region(live, &mut result);
+            let passed_on = self.end_live_region(live, &mut region, &mut result);
             self.settle_own_output(&mut result, None).await;
             let output = self.leave_output_region(region, &mut result);
-            self.write_region_output(result?, output).await
+            let result = self.write_region_output(result?, output).await?;
+            self.end_passed_on(passed_on, result).await
         })
     }
 

@@ -197,7 +197,6 @@ fn answers_per_value(ctx: &Context<'_>, parsed: &JqArgs<'_>) -> bool {
         && parsed.file_var_requests.is_empty()
         && !(parsed.slurp
             || parsed.null_input
-            || parsed.raw_input
             || parsed.stream
             || parsed.seq)
         // `input`, `inputs`, `input_filename`, `input_line_number`
@@ -220,10 +219,18 @@ struct ValueEnds {
 }
 
 impl ValueEnds {
-    fn scan(&mut self, bytes: &[u8]) {
+    /// `raw`: every line is a value (`-R`).
+    fn scan(&mut self, bytes: &[u8], raw: bool) {
         for &byte in &bytes[self.scanned..] {
             self.scanned += 1;
             self.lines += usize::from(byte == b'\n');
+            if raw {
+                if byte == b'\n' {
+                    self.end = self.scanned;
+                    self.lines_at_end = self.lines;
+                }
+                continue;
+            }
             if self.in_string {
                 match byte {
                     _ if self.escaped => self.escaped = false,
@@ -257,6 +264,7 @@ async fn run_streaming(
     let (Some(input), Some(output)) = (ctx.stdin_stream(), ctx.stdout_stream()) else {
         return Err(crate::Error::Internal("jq: no live streams".into()));
     };
+    let output = output.unbuffered(parsed.unbuffered);
     let budget = ctx.shell.as_ref().map(|s| s.execution_budget.clone());
     let mut buffered = crate::limits::BudgetedBytes::new(budget.as_ref())?;
     if let Some(stdin) = ctx.stdin {
@@ -268,7 +276,7 @@ async fn run_streaming(
     let mut stderr = String::new();
     let mut eof = false;
     while !eof && !carry.ended {
-        ends.scan(&buffered);
+        ends.scan(&buffered, parsed.raw_input);
         if ends.end == 0 {
             let chunk = input.read().await?;
             eof = chunk.is_empty();

@@ -13,8 +13,10 @@
 //! - `print | cmd` buffers the command's stdin and runs it at `close()` or
 //!   exit (the command sees all input at once, as with a real pipe).
 //! - A pipeline stage reads its stdin pipe as it fills. Before awk waits for
-//!   more, or once [`STDOUT_FLUSH_BYTES`] are held, what it printed goes out:
-//!   to its stdout stream, or through the driver when it runs commands.
+//!   more, or once [`STDOUT_FLUSH_BYTES`] are held, it hands on what it
+//!   printed: to its stdout stream, or through the driver when it runs
+//!   commands. Both hold stdout back as gawk's stdio does ([`Buffering`]).
+//!   `fflush()` and every command awk starts let it go.
 //! - File redirections are buffered in small chunks and flushed through the
 //!   VFS, so sandbox quotas apply while awk runs.
 //! - THREAT[TM-DOS-028]: output (stdout, stderr, files, pipes) is capped at
@@ -39,7 +41,7 @@ use crate::builtins::limits::{
     AWK_MAX_GETLINE_CACHE_BYTES, AWK_MAX_GETLINE_CACHED_FILES, AWK_MAX_GETLINE_FILE_BYTES,
     AWK_MAX_OUTPUT_TARGETS,
 };
-use crate::builtins::{Date, InputChunks, StdoutStream};
+use crate::builtins::{Buffering, Date, InputChunks, StdoutStream};
 use crate::fs::{FileSystem, vfs_join};
 use crate::interpreter::ExecResult;
 
@@ -309,6 +311,8 @@ pub(super) struct Host {
     /// Where a stage's output goes while it runs; `None` returns it whole.
     pub(super) out: Option<StdoutStream>,
     pub(super) err: Option<StdoutStream>,
+    /// How the driver, which has no `out`, passes stdout on.
+    pub(super) buffering: Buffering,
     /// `stdin` lost bytes when it was decoded.
     pub(super) stdin_lossy: bool,
     pub(super) stdin_usage: Option<(Arc<std::sync::atomic::AtomicUsize>, usize)>,
@@ -501,14 +505,10 @@ impl Interp {
             if self.io.host.input.is_none() {
                 return Ok(());
             }
-            let (out, err) = self.take_unemitted();
-            if out.is_empty() && err.is_empty() {
-                return Ok(());
-            }
-            if let Ok(mut s) = bridge.lock() {
-                s.emit = Some((out, err));
-            }
-            WaitEmitted(bridge).await;
+            let held = &self.io.stdout.as_bytes()[self.io.emitted.0..];
+            let due = self.io.emitted.0 + self.io.host.buffering.ready(held);
+            self.emit(bridge, self.io.stdout.floor_char_boundary(due))
+                .await;
             return Ok(());
         }
         // stderr first: a message about a line comes no later than the line.
@@ -540,11 +540,44 @@ impl Interp {
         Ok(())
     }
 
-    /// What the driver has not streamed yet.
-    fn take_unemitted(&mut self) -> (String, String) {
-        let out = self.io.stdout[self.io.emitted.0..].to_string();
+    /// `fflush()`: send all that was printed.
+    pub(super) async fn flush_stdout(&mut self) -> R<()> {
+        if let Some(bridge) = self.io.host.bridge.clone() {
+            self.emit(bridge, self.io.stdout.len()).await;
+            return Ok(());
+        }
+        self.send_output().await?;
+        let Some(out) = self.io.host.out.clone() else {
+            return Ok(());
+        };
+        match out.flush().await {
+            Ok(true) => Ok(()),
+            Ok(false) => {
+                self.io.broken = true;
+                self.fatal = true;
+                Err(Unwind::Fatal)
+            }
+            Err(e) => Err(self.request_failed(e)),
+        }
+    }
+
+    /// Have the driver stream stderr, and stdout up to `end`.
+    async fn emit(&mut self, bridge: Bridge, end: usize) {
+        let (out, err) = self.take_unemitted(end);
+        if out.is_empty() && err.is_empty() {
+            return;
+        }
+        if let Ok(mut s) = bridge.lock() {
+            s.emit = Some((out, err));
+        }
+        WaitEmitted(bridge).await;
+    }
+
+    /// What the driver has not streamed yet, stdout up to `end`.
+    fn take_unemitted(&mut self, end: usize) -> (String, String) {
+        let out = self.io.stdout[self.io.emitted.0..end].to_string();
         let err = self.io.stderr[self.io.emitted.1..].to_string();
-        self.io.emitted = (self.io.stdout.len(), self.io.stderr.len());
+        self.io.emitted = (end, self.io.stderr.len());
         (out, err)
     }
 
@@ -877,6 +910,7 @@ impl Interp {
                 _ => {}
             }
         }
+        let opens_pipe = pipe && !self.io.outputs.contains_key(&name);
         if !self.io.outputs.contains_key(&name) {
             if self.io.outputs.len() >= AWK_MAX_OUTPUT_TARGETS {
                 return Err(self.fatal_plain("too many output redirection targets"));
@@ -900,6 +934,9 @@ impl Interp {
                 },
             );
             self.io.out_order.push(name.clone());
+        }
+        if opens_pipe {
+            self.flush_stdout().await?;
         }
         self.io.redirected += text.len();
         let flush = {
@@ -965,7 +1002,28 @@ impl Interp {
         Ok(())
     }
 
-    pub(super) async fn flush_all(&mut self) -> R<()> {
+    /// `fflush(name)`: 0, or -1 if `name` is not open for output.
+    pub(super) async fn flush_named(&mut self, name: &str) -> R<f64> {
+        match name {
+            "" => {
+                self.flush_all().await?;
+                self.flush_stdout().await?;
+            }
+            "/dev/stdout" | "/dev/fd/1" => self.flush_stdout().await?,
+            "/dev/stderr" | "/dev/fd/2" => {}
+            _ if self.io.outputs.contains_key(name) => self.flush_output(name).await?,
+            _ => {
+                self.err_line(&format!(
+                    "awk: warning: fflush: `{name}' is not an open file, pipe or co-process"
+                ));
+                return Ok(-1.0);
+            }
+        }
+        Ok(0.0)
+    }
+
+    /// Write what was printed to files.
+    async fn flush_all(&mut self) -> R<()> {
         let names: Vec<String> = self.io.out_order.clone();
         for n in names {
             self.flush_output(&n).await?;
@@ -1030,11 +1088,7 @@ impl Interp {
         };
         // Commands see redirected output written so far (gawk flushes).
         self.flush_all().await?;
-        let (emit_stdout, emit_stderr) = if capture {
-            (String::new(), String::new())
-        } else {
-            self.take_unemitted()
-        };
+        let (emit_stdout, emit_stderr) = self.take_unemitted(self.io.stdout.len());
         if let Ok(mut s) = bridge.lock() {
             s.request = Some(CmdRequest {
                 capture,
