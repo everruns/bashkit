@@ -354,6 +354,7 @@ pub(super) async fn run(ctx: &Context<'_>, parsed: &JqArgs<'_>, job: Job) -> Res
     let _ = hand_over.send(job);
 
     let mut errors = Errors::new(ctx);
+    let mut printed = 0;
     while let Some(event) = turns.recv().await {
         let (stdout, stderr, wants_input) = match event {
             Event::Turn {
@@ -370,7 +371,9 @@ pub(super) async fn run(ctx: &Context<'_>, parsed: &JqArgs<'_>, job: Job) -> Res
                 return Ok(Outcome::Ran(result));
             }
         };
-        if !errors.pass_on(&stderr).await? {
+        // Endless output for one input ends here, as it does without a thread.
+        printed += stdout.len();
+        if !errors.pass_on(&stderr).await? || printed > ctx.render_limit() {
             return Ok(Outcome::Ran(Errors::exceeded()));
         }
         if !stdout.is_empty() && !output.write(stdout.as_bytes()).await? {
@@ -379,7 +382,10 @@ pub(super) async fn run(ctx: &Context<'_>, parsed: &JqArgs<'_>, job: Job) -> Res
             return Ok(Outcome::Ran(result));
         }
         let next = match &mut input {
-            Some((pipe, pieces)) if wants_input => pieces.next(pipe).await?,
+            Some((pipe, pieces)) if wants_input => {
+                printed = 0;
+                pieces.next(pipe).await?
+            }
             _ => None,
         };
         // It waits for this.

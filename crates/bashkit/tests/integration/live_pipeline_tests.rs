@@ -1429,6 +1429,18 @@ async fn jq_threads_are_bounded() {
         );
         assert!(started.elapsed() < Duration::from_secs(10), "{filter}");
     }
+    let mut bash = Bash::builder()
+        .limits(ExecutionLimits::new().max_stdout_bytes(100_000))
+        .build();
+    for script in [
+        "jq -n 'repeat(1)' | tail -n 1; echo ${PIPESTATUS[0]}",
+        "echo 1 | jq -n 'input | repeat(.)' > /tmp/o; echo $?",
+        "awk 'BEGIN { for (;;) print 1 }' > /tmp/o 2>/dev/null; echo $?",
+    ] {
+        let out = bash.exec(script).await.unwrap();
+        let status = out.stdout.trim_start_matches("1\n");
+        assert!(["2\n", "5\n"].contains(&status), "{script}: {out:?}");
+    }
     // All of them have given their thread back.
     let out = bash.exec("seq 2 | jq -n inputs").await.unwrap();
     assert_eq!(out.stdout, "1\n2\n", "{}", out.stderr);
