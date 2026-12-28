@@ -8385,8 +8385,12 @@ impl Interpreter {
             && !self.scoped.functions.contains_key(name)
             && !self.scoped.aliases.contains_key(name)
             // A line tool ends when its input does, but an awk program can
-            // print without input, or start commands that do.
-            && !(Self::streams_stdout(simple) && (name == "awk" || !LINE_TOOLS.contains(&name)))
+            // print without input, or start commands that do. Not on wasm:
+            // hosts there may poll an execution only once (`executeSync`), and
+            // stages that run side by side need more.
+            && !(Self::streams_stdout(simple)
+                && (name == "awk" && cfg!(not(target_family = "wasm"))
+                    || !LINE_TOOLS.contains(&name)))
     }
 
     /// Builtins that write their stdout to a pipeline as they go

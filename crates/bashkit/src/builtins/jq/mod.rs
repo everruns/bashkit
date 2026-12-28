@@ -704,9 +704,11 @@ fn evaluate(
         Sources::Linked(link, None) => Some(*link),
         _ => None,
     };
+    #[cfg(target_family = "wasm")]
+    let Sources::Whole(mut sources) = sources;
+    #[cfg(not(target_family = "wasm"))]
     let mut sources = match sources {
         Sources::Whole(sources) => sources,
-        #[cfg(not(target_family = "wasm"))]
         Sources::Linked(_, texts) => texts.unwrap_or_default(),
     };
     // Sources remain buffered by the builtin/VFS contract, but parsing and
