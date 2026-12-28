@@ -86,7 +86,7 @@ pub struct McpLimits {
     /// Projected filesystem nodes across all servers (default 50,000).
     pub max_nodes: usize,
     /// Catalog bytes: decoded listings, generated scripts and the search
-    /// snapshot (default 8 MiB).
+    /// snapshot (default 16 MiB).
     pub max_catalog_bytes: usize,
     /// Cached resource contents per server, entries (default 256).
     pub cache_entries: usize,
@@ -104,7 +104,7 @@ impl Default for McpLimits {
     fn default() -> Self {
         Self {
             max_nodes: 50_000,
-            max_catalog_bytes: 8 * 1024 * 1024,
+            max_catalog_bytes: 16 * 1024 * 1024,
             cache_entries: 256,
             cache_bytes: 4 * 1024 * 1024,
             tool_timeout: discovery::REQUEST_TIMEOUT,

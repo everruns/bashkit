@@ -50,6 +50,18 @@ cd examples/chat-agent
 OPENAI_API_KEY=your_key cargo run
 ```
 
+## linear-agent/
+
+The same kind of agent with a real server: it works on your issues in
+[Linear](https://linear.app) through `mcp.linear.app`, mounted as files. The
+host asks before a call that changes something. See
+[linear-agent/README.md](linear-agent/README.md) for a recording.
+
+```bash
+cd examples/linear-agent
+LINEAR_API_KEY=your_key OPENAI_API_KEY=your_key cargo run
+```
+
 ## blood/
 
 Experimental [Blood](https://github.com/anomalyco/blood) package over the
