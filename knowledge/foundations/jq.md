@@ -141,7 +141,7 @@ asks the task for input, one piece at a time, and hands over output before each
 wait and at 4096 bytes. An execution has at most 32 such threads; further
 filters, and all on wasm, run once their input is complete. Limits, deadline
 and budget are those of the execution, and a dropped command stops the thread
-at the meter's next poll (TM-DOS-163).
+at the meter's next poll (TM-DOS-164).
 
 ## Verification
 

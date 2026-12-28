@@ -9,7 +9,7 @@
 //! threads. On wasm, which has no threads, such a filter runs once all input is
 //! there.
 //!
-//! THREAT[TM-DOS-163]: at most [`MAX_THREADS`] per execution; more run as on
+//! THREAT[TM-DOS-164]: at most [`MAX_THREADS`] per execution; more run as on
 //! wasm. The thread keeps the limits and the deadline of its execution, and it
 //! ends when the task is dropped: the next request for input fails, and the
 //! meter's poll stops a filter that asks for none.

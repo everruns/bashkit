@@ -30,6 +30,7 @@ struct Place {
     child_shell_depth: usize,
     loop_depth: usize,
     return_depth: usize,
+    wrapper_depth: usize,
     trap_nesting: usize,
     in_trap: bool,
     err_trap_skip_stage: bool,
@@ -269,6 +270,7 @@ impl Interpreter {
             child_shell_depth: self.child_shell_depth,
             loop_depth: self.loop_depth,
             return_depth: self.return_depth,
+            wrapper_depth: self.wrapper_depth,
             trap_nesting: self.trap_nesting,
             in_trap: self.in_trap,
             err_trap_skip_stage: self.err_trap_skip_stage,
@@ -308,6 +310,7 @@ impl Interpreter {
         self.child_shell_depth = place.child_shell_depth;
         self.loop_depth = place.loop_depth;
         self.return_depth = place.return_depth;
+        self.wrapper_depth = place.wrapper_depth;
         self.trap_nesting = place.trap_nesting;
         self.in_trap = place.in_trap;
         self.err_trap_skip_stage = place.err_trap_skip_stage;
