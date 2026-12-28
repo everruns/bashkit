@@ -263,9 +263,15 @@ async fn an_answer_may_take_longer_than_the_timeout() {
     let limits = ExecutionLimits::new().timeout(Duration::from_millis(1000));
     let (mut term, _) = paced(Bash::builder().limits(limits));
     term.run_until_idle().await;
+    // `jq` has a deadline of its own; not every build has `jq`.
+    let last = if cfg!(feature = "jq") {
+        "jq -n 1"
+    } else {
+        "echo 1"
+    };
     let screen = step(
         &mut term,
-        "paced 'Name? '; read x; paced \"hi $x\"; jq -n 1\r",
+        &format!("paced 'Name? '; read x; paced \"hi $x\"; {last}\r"),
     )
     .await;
     assert!(screen.ends_with("\nName?"), "{screen}");

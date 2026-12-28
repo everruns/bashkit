@@ -1,0 +1,32 @@
+description = "a substitution in a redirect, `case`, `for` or `(( ))` keeps its own `set -e` where the command's words ignore it: under `if`, `||` and `!` (#3268)"
+emit_every = 2
+template = "{options}{condition}\necho \"end $?\""
+
+[axes]
+options = ["", "set -e; ", "set -e; shopt -s inherit_errexit; ", "set -e; set -o posix; "]
+condition = [
+  "if {use}; then echo y; else echo n; fi",
+  "{use} || echo n",
+  "{use} && echo y",
+  "! {use}",
+  "while {use}; do echo b; break; done",
+  "f() { {use}; }; if f; then echo y; fi",
+  "if {use} | cat; then echo y; fi",
+  "if ( {use} ); then echo y; fi",
+  "{use}",
+]
+use = [
+  "cat <<< \"{subst}\"",
+  "{ cat; } <<< \"{subst}\"",
+  "cat < <({list})",
+  "echo \"{subst}\"",
+  "v={subst}",
+  "[[ {subst} == a ]]",
+  "(( {subst} == 0 ))",
+  "case {subst} in a) echo hit;; *) echo miss;; esac",
+  "case a in {subst}) echo hit;; *) echo miss;; esac",
+  "for i in {subst}; do echo \"i$i\"; done",
+  "cat <({list})",
+]
+subst = ["$({list})"]
+list = ["set -e; false; echo a", "false; echo a", "set -e; (false; echo b); echo a"]

@@ -172,7 +172,7 @@ impl Interpreter {
     ) -> Result<Option<coproc::InputFd>> {
         self.ensure_persistent_fd_capacity(fd)?;
         if redirect.kind == RedirectKind::DupInput {
-            let target = self.expand_word(&redirect.target).await?;
+            let target = self.expand_redirect_word(&redirect.target).await?;
             return Ok(target.parse().ok().and_then(|m| self.input_fd(m)));
         }
         // The script's own text is already counted as input; only its live
@@ -183,11 +183,10 @@ impl Interpreter {
         ) {
             let here_string = redirect.kind == RedirectKind::HereString;
             let mut text = if here_string {
-                self.expand_word(&redirect.target).await?
+                self.expand_redirect_word(&redirect.target).await?
             } else {
-                self.expand_here_doc(&redirect.target).await?
+                self.expand_redirect_text(&redirect.target).await?
             };
-            self.input_redirect_nounset()?;
             if here_string {
                 text.push('\n');
             }
@@ -270,7 +269,11 @@ impl Interpreter {
                 let mut words = Vec::new();
                 let braced = self.brace_expand_word(&word);
                 for part in braced.as_deref().unwrap_or(std::slice::from_ref(&word)) {
-                    let (fields, escaped) = self.expand_word_to_glob_fields(part).await?;
+                    let condition = std::mem::take(&mut self.condition_sequence_depth);
+                    let fields = self.expand_word_to_glob_fields(part).await;
+                    self.condition_sequence_depth = condition;
+                    self.finish_expansion()?;
+                    let (fields, escaped) = fields?;
                     if part.quoted && !part.has_unquoted_glob {
                         words.extend(fields);
                         continue;
@@ -445,14 +448,35 @@ impl Interpreter {
         Ok(stream.with_storage(storage))
     }
 
-    /// `set -u` in an input redirect (`< $f`, `<<< $x`, a here-document):
-    /// bash fails that command (status 1) and goes on, where an unset name
-    /// in an argument or an output redirect ends the script (#3168).
-    fn input_redirect_nounset(&mut self) -> crate::error::Result<()> {
-        match self.nounset_error.take() {
-            Some(msg) => Err(crate::error::Error::CommandFailure(msg)),
-            None => Ok(()),
-        }
+    /// Expand a redirect's target word.
+    ///
+    /// Important decision (#3268): bash expands redirects apart from the
+    /// command's words. A substitution in one keeps its own `set -e` even
+    /// under `if` or `||`, and an unset name (`set -u`), a bad substitution
+    /// or an arithmetic error ends the shell that expands it. For a program
+    /// or a `( )` that is the child bash forks: see `contain_child_error`.
+    pub(super) fn expand_redirect_word<'a>(
+        &'a mut self,
+        word: &'a Word,
+    ) -> BoxedFuture<'a, String> {
+        Box::pin(async move {
+            let condition = std::mem::take(&mut self.condition_sequence_depth);
+            let text = self.expand_word(word).await;
+            self.condition_sequence_depth = condition;
+            self.finish_expansion()?;
+            text
+        })
+    }
+
+    /// [`Self::expand_redirect_word`] for the body of a here-document.
+    fn expand_redirect_text<'a>(&'a mut self, body: &'a Word) -> BoxedFuture<'a, String> {
+        Box::pin(async move {
+            let condition = std::mem::take(&mut self.condition_sequence_depth);
+            let text = self.expand_here_doc(body).await;
+            self.condition_sequence_depth = condition;
+            self.finish_expansion()?;
+            text
+        })
     }
 
     /// Process input redirections (< file, <<< string). `input` is how the
@@ -489,7 +513,7 @@ impl Interpreter {
             match redirect.kind {
                 RedirectKind::ReadWrite => {
                     // `<>`: open (creating) the file read-write.
-                    let target_path = self.expand_word(&redirect.target).await?;
+                    let target_path = self.expand_redirect_word(&redirect.target).await?;
                     let path = self.resolve_path(&target_path);
                     let content = if is_dev_null(&path) {
                         crate::StreamData::new()
@@ -525,8 +549,7 @@ impl Interpreter {
                             redirect_target_label(&redirect.target)
                         ))));
                     }
-                    let target_path = self.expand_word(&redirect.target).await?;
-                    self.input_redirect_nounset()?;
+                    let target_path = self.expand_redirect_word(&redirect.target).await?;
                     let path = self.resolve_path(&target_path);
                     // Handle /dev/null at interpreter level - cannot be bypassed
                     if self.fd_alias(&path) == Some(0) {
@@ -581,8 +604,7 @@ impl Interpreter {
                 }
                 RedirectKind::HereString => {
                     // <<< string - use the target as stdin content
-                    let content = self.expand_word(&redirect.target).await?;
-                    self.input_redirect_nounset()?;
+                    let content = self.expand_redirect_word(&redirect.target).await?;
                     let content = self.input_stream_from_text(content, true)?;
                     if high_fd.is_none() {
                         stdin = Some(content);
@@ -591,15 +613,14 @@ impl Interpreter {
                 RedirectKind::HereDoc | RedirectKind::HereDocStrip => {
                     // << EOF / <<- EOF - use the heredoc content as stdin;
                     // `3<<EOF` feeds fd 3.
-                    let content = self.expand_here_doc(&redirect.target).await?;
-                    self.input_redirect_nounset()?;
+                    let content = self.expand_redirect_text(&redirect.target).await?;
                     let content = self.input_stream_from_text(content, false)?;
                     if high_fd.is_none() {
                         stdin = Some(content);
                     }
                 }
                 RedirectKind::DupInput => {
-                    let target = self.expand_word(&redirect.target).await?;
+                    let target = self.expand_redirect_word(&redirect.target).await?;
                     if target == "-" && high_fd.is_none() {
                         stdin = Some(crate::StreamData::closed_stdin());
                         continue;
@@ -904,7 +925,7 @@ impl Interpreter {
             redirect.kind,
             RedirectKind::DupOutput | RedirectKind::DupInput
         ) {
-            let target = self.expand_word(&redirect.target).await?;
+            let target = self.expand_redirect_word(&redirect.target).await?;
             if target == "-" {
                 // `{var}>&-` closes the fd named by `$var`.
                 let value = self.expand_name_or_array_element(var);
@@ -958,7 +979,7 @@ impl Interpreter {
         let fd = fd.filter(|&n| n != 0 || !redirect_reads(redirect.kind));
         match redirect.kind {
             RedirectKind::Input | RedirectKind::ReadWrite => {
-                let target_path = self.expand_word(&redirect.target).await?;
+                let target_path = self.expand_redirect_word(&redirect.target).await?;
                 if target_path.is_empty() {
                     return Ok(Some(ExecResult::err(
                         self.diag(": No such file or directory\n"),
@@ -1038,9 +1059,9 @@ impl Interpreter {
             RedirectKind::HereString | RedirectKind::HereDoc | RedirectKind::HereDocStrip => {
                 let newline = redirect.kind == RedirectKind::HereString;
                 let content = if newline {
-                    self.expand_word(&redirect.target).await?
+                    self.expand_redirect_word(&redirect.target).await?
                 } else {
-                    self.expand_here_doc(&redirect.target).await?
+                    self.expand_redirect_text(&redirect.target).await?
                 };
                 let content = self.input_stream_from_text(content, newline)?;
                 match fd {
@@ -1055,7 +1076,7 @@ impl Interpreter {
                 }
             }
             RedirectKind::DupInput | RedirectKind::DupOutput => {
-                let mut target = self.expand_word(&redirect.target).await?;
+                let mut target = self.expand_redirect_word(&redirect.target).await?;
                 // `exec N>&M-` moves fd M to N: dup, then close M.
                 let moved = target.len() > 1
                     && target.ends_with('-')
@@ -1119,7 +1140,7 @@ impl Interpreter {
             | RedirectKind::Clobber
             | RedirectKind::Append
             | RedirectKind::OutputBoth => {
-                let target = self.expand_word(&redirect.target).await?;
+                let target = self.expand_redirect_word(&redirect.target).await?;
                 return self
                     .open_persistent_output(
                         fd.unwrap_or(1),
@@ -1183,6 +1204,11 @@ impl Interpreter {
     }
 }
 
+/// Whether the redirection is one of the command's stdin.
+pub(super) fn reads_stdin(redirect: &Redirect) -> bool {
+    redirect.fd.unwrap_or(0) == 0 && redirect_reads(redirect.kind)
+}
+
 /// Whether the redirection's default fd is 0.
 fn redirect_reads(kind: RedirectKind) -> bool {
     !matches!(
@@ -1240,7 +1266,7 @@ impl Interpreter {
                 continue;
             }
             let source = redirect.fd.unwrap_or(1);
-            let target = self.expand_word(&redirect.target).await?;
+            let target = self.expand_redirect_word(&redirect.target).await?;
             let route = if redirect.kind == RedirectKind::DupOutput {
                 if target == "-" {
                     Route::Closed

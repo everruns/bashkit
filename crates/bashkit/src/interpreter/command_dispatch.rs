@@ -22,8 +22,10 @@ macro_rules! command_future {
                 crate::execution::yield_once().await;
             }
             let skip_stage = std::mem::take(&mut $shell.err_trap_skip_stage);
-            let err_armed =
-                !skip_stage && $shell.err_trap_armed() && Self::fires_err_trap($command);
+            let err_armed = !skip_stage && $shell.err_trap_armed();
+            if err_armed {
+                $shell.ending.errexit_failed = false;
+            }
             let emit_before = $shell.output_emit_count;
             $shell.check_cancelled()?;
             // Update current line for $LINENO
@@ -85,11 +87,14 @@ macro_rules! command_future {
             {
                 $shell.route_rest(r, unrouted).await?;
             }
+            let redirect_failed = std::mem::take(&mut $shell.compound_redirect_failed);
             if err_armed
+                && (redirect_failed || Self::fires_err_trap($command))
                 && let Ok(r) = &mut result
                 && r.exit_code != 0
                 && r.control_flow == ControlFlow::None
                 && !r.errexit_suppressed
+                && !$shell.ending.errexit_failed
                 && !$shell.is_in_condition_sequence()
             {
                 // `$LINENO` in the handler is the failing command's line.

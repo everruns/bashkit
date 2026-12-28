@@ -862,7 +862,7 @@ impl Interpreter {
             | RedirectKind::DupOutput => false,
             _ => return Ok(None),
         };
-        let word = self.expand_word(&redirect.target).await?;
+        let word = self.expand_redirect_word(&redirect.target).await?;
         let fd = redirect.fd.unwrap_or(1);
         let mut both = redirect.kind == RedirectKind::OutputBoth;
         if redirect.kind == RedirectKind::DupOutput {
@@ -890,6 +890,12 @@ impl Interpreter {
                     )));
                 }
             }
+        }
+        if word.is_empty() {
+            return Ok(Some((
+                self.redirect_error("", "No such file or directory"),
+                stderr,
+            )));
         }
         let mut refused = ExecResult::default();
         if self.rejects_directory_target(&word, &mut refused) {
