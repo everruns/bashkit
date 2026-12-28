@@ -6,6 +6,7 @@
 //! Time is paused, so the sleeps cost nothing and the clock is exact.
 
 use bashkit::{Bash, ExecResult, ExecutionLimits};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 async fn run(script: &str) -> ExecResult {
@@ -123,6 +124,93 @@ async fn timeout_keeps_stderr_where_it_was_sent() {
         assert_eq!(out.stdout, stdout, "{script}");
         assert_eq!(out.stderr, stderr, "{script}");
     }
+}
+
+/// A caller that takes the output as it comes gets all of it, once.
+#[tokio::test(start_paused = true)]
+async fn a_live_caller_gets_everything_once() {
+    // A script, stdout, stderr.
+    let cases = [
+        // `timeout` drops a command that had set the caller's callback aside.
+        (
+            "timeout 1 bash -c '{ echo a; sleep 9; } > /tmp/o'; echo after",
+            "after\n",
+            "",
+        ),
+        (
+            "timeout 1 bash -c 'x=$(sleep 9)'; echo after; timeout 1 eval '{ sleep 9; } 2>/tmp/o'; echo end",
+            "after\nend\n",
+            "",
+        ),
+        (
+            "timeout 1 bash -c 'timeout 3 bash -c \"{ sleep 9; } >/tmp/o\"'; echo after",
+            "after\n",
+            "",
+        ),
+        (
+            "timeout 9 bash -c 'echo a; echo e >&2'; echo b",
+            "a\nb\n",
+            "e\n",
+        ),
+        // The last stage has sent its own output when the pipeline ends.
+        (
+            "{ echo w >&2; echo 1; } | while read -r x; do echo $x; done; echo b",
+            "1\nb\n",
+            "w\n",
+        ),
+        (
+            "{ echo w >&2; echo 1; sleep 1; echo 2; sleep 1; echo 3; } | while read -r x; do echo $x; break; done",
+            "1\n",
+            "w\n",
+        ),
+        (
+            "cat /nofile | { echo a; echo e >&2; }",
+            "a\n",
+            "cat: /nofile: No such file or directory\ne\n",
+        ),
+        ("{ echo w >&2; echo 1; } | cat", "1\n", "w\n"),
+        (
+            "x=$({ echo w >&2; echo 1; } | while read -r x; do echo $x; done); echo $x",
+            "1\n",
+            "w\n",
+        ),
+        (
+            "{ { echo w >&2; echo 1; } | while read -r x; do echo $x; done; } | while read -r y; do echo $y; done",
+            "1\n",
+            "w\n",
+        ),
+    ];
+    for (script, stdout, stderr) in cases {
+        let taken = Arc::new(Mutex::new((String::new(), String::new())));
+        let sink = Arc::clone(&taken);
+        let result = Bash::new()
+            .exec_streaming(
+                script,
+                Box::new(move |out, err| {
+                    let mut taken = sink.lock().unwrap();
+                    taken.0.push_str(&out.text_lossy());
+                    taken.1.push_str(&err.text_lossy());
+                }),
+            )
+            .await
+            .unwrap();
+        let taken = taken.lock().unwrap();
+        assert_eq!(taken.0, stdout, "{script}");
+        assert_eq!(sorted_lines(&taken.1), sorted_lines(stderr), "{script}");
+        assert_eq!(result.stdout, stdout, "{script}");
+        assert_eq!(
+            sorted_lines(&result.stderr.text_lossy()),
+            sorted_lines(stderr),
+            "{script}"
+        );
+    }
+}
+
+/// Stages report in no fixed order.
+fn sorted_lines(text: &str) -> Vec<&str> {
+    let mut lines: Vec<&str> = text.lines().collect();
+    lines.sort_unstable();
+    lines
 }
 
 /// Four times the output of a pipe's buffer, through every kind of stage.

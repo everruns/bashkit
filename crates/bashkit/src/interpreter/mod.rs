@@ -8163,6 +8163,9 @@ impl Interpreter {
             self.debug_trap_dormant |= count > 1;
             acc.merge = self.merge_stderr;
             self.merge_stderr &= count == 1;
+            let emitted_before = self.output_emit_count;
+            // What the stages before the last one wrote to stderr.
+            let mut earlier_stderr = crate::StreamData::new();
 
             for (i, command) in pipeline.commands.iter().enumerate() {
                 if stream_from == Some(i) {
@@ -8180,7 +8183,11 @@ impl Interpreter {
                             return Err(e);
                         }
                     };
-                    for result in stages {
+                    let last = stages.len().saturating_sub(1);
+                    for (n, result) in stages.into_iter().enumerate() {
+                        if n == last {
+                            earlier_stderr = acc.stderr.clone();
+                        }
                         self.absorb_stage(&mut acc, result, true);
                     }
                     break;
@@ -8225,9 +8232,19 @@ impl Interpreter {
                         return Err(e);
                     }
                 };
+                if is_last && count > 1 {
+                    earlier_stderr = acc.stderr.clone();
+                }
                 stdin_data = self.absorb_stage(&mut acc, result, is_last);
             }
             self.debug_trap_dormant = saved_dormant;
+            // The last stage sent its output as it ran, so nobody above sends
+            // this result: what the other stages reported goes out here.
+            let emitted = self.output_emit_count;
+            if emitted != emitted_before && !earlier_stderr.is_empty() {
+                self.maybe_emit_output(&crate::StreamData::new(), &earlier_stderr, emitted)
+                    .await?;
+            }
             DebugTrapOutput::prepend_opt(debug, Ok(self.finish_pipeline(pipeline, acc)))
         })
     }

@@ -87,6 +87,9 @@ impl Interpreter {
         let stage_callback = in_stage
             .then(|| self.output_callback.replace(self.stderr_sink(&collected)))
             .flatten();
+        // A redirect, `$( )` or a pipeline stage sets the callback aside while
+        // it runs, and would drop it with the command: lend a copy instead.
+        let live_callback = (!in_stage).then(|| self.lend_callback()).flatten();
         let collector = match self.output_callback {
             Some(_) => None,
             None => {
@@ -142,6 +145,9 @@ impl Interpreter {
         }
         if stage_callback.is_some() {
             self.output_callback = stage_callback;
+        }
+        if let Some(lent) = live_callback {
+            self.output_callback = lent.lock().unwrap_or_else(|e| e.into_inner()).take();
         }
         let take_seen =
             || std::mem::take(&mut *collected.lock().unwrap_or_else(|e| e.into_inner()));
@@ -276,6 +282,19 @@ impl Interpreter {
             ),
             collects_output: std::mem::replace(&mut self.collects_output, true),
         }
+    }
+
+    /// Put a callback in place that calls the current one, and return where
+    /// that is kept.
+    fn lend_callback(&mut self) -> Option<Arc<StdMutex<Option<OutputCallback>>>> {
+        let kept = Arc::new(StdMutex::new(Some(self.output_callback.take()?)));
+        let lent = Arc::clone(&kept);
+        self.output_callback = Some(Box::new(move |out, err| {
+            if let Some(callback) = &mut *lent.lock().unwrap_or_else(|e| e.into_inner()) {
+                callback(out, err);
+            }
+        }));
+        Some(kept)
     }
 
     fn stderr_sink(&self, collected: &Collected) -> OutputCallback {
