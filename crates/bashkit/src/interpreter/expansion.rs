@@ -620,10 +620,6 @@ impl Interpreter {
                         ));
                     }
 
-                    if matches!(operator, ParameterOp::AssignDefault) {
-                        self.refuse_in_argument_text()?;
-                    }
-
                     // `${e[*]#x}` of an empty array is not an error (bash).
                     let whole_array = name.ends_with("[@]") || name.ends_with("[*]");
                     // Indexed @ and * select a list, not an assignment slot.
@@ -848,7 +844,7 @@ impl Interpreter {
     {
         Box::pin(async move {
             let desugared = if Self::has_indirect_part(word) {
-                self.desugar_indirect(word)?
+                Box::pin(self.desugar_indirect(word)).await?
             } else {
                 None
             };
@@ -915,6 +911,18 @@ impl Interpreter {
                 Some((name, rest.strip_suffix(']')?))
             }
             _ => None,
+        }
+    }
+
+    /// Replace the subscript of a part that reads `array[...]`.
+    fn set_part_key(part: &mut WordPart, array: &str, key: &str) {
+        match part {
+            WordPart::ArrayAccess { index, .. } => *index = key.to_string(),
+            WordPart::Length(name)
+            | WordPart::ParameterExpansion { name, .. }
+            | WordPart::Substring { name, .. }
+            | WordPart::Transformation { name, .. } => *name = format!("{array}[{key}]"),
+            _ => {}
         }
     }
 
@@ -1089,15 +1097,8 @@ impl Interpreter {
             };
             if let Some(index) = index {
                 let element = format!("{array}[{index}]");
-                self.expanded_element = Some((element.clone(), format!("{array}[{key}]")));
-                match &mut out {
-                    WordPart::ArrayAccess { index: i, .. } => *i = index,
-                    WordPart::Length(name)
-                    | WordPart::ParameterExpansion { name, .. }
-                    | WordPart::Substring { name, .. }
-                    | WordPart::Transformation { name, .. } => *name = element,
-                    _ => {}
-                }
+                self.expanded_element = Some((element, format!("{array}[{key}]")));
+                Self::set_part_key(&mut out, array, &index);
             }
         }
         let expands_operand = self.part_has_operand_words(&out, whole);
@@ -1803,7 +1804,7 @@ impl Interpreter {
             // Taken at once, so words nested in this one never see it.
             let for_glob = std::mem::take(&mut self.fields_for_glob);
             if Self::has_indirect_part(word)
-                && let Some(desugared) = self.desugar_indirect(word)?
+                && let Some(desugared) = Box::pin(self.desugar_indirect(word)).await?
             {
                 self.fields_for_glob = for_glob;
                 return self.expand_word_to_fields(&desugared).await;
@@ -3434,8 +3435,7 @@ impl Interpreter {
     /// ("invalid indirect expansion") and a value that is not a parameter
     /// name ("invalid variable name"); both abandon the line.
     ///
-    /// L-ARITH-001: a value with a command or process substitution in its
-    /// subscript is refused, never re-parsed into code.
+    /// Its subscript is data: see [`Self::expand_indirect_key`].
     fn indirect_target(&mut self, name: &str) -> Result<Option<String>> {
         let is_array = !name.contains('[') && self.array_view(name).is_some() && {
             let resolved = self.resolve_nameref(name);
@@ -3486,28 +3486,59 @@ impl Interpreter {
                 || (!value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()))
                 || matches!(value.as_str(), "@" | "*" | "#" | "?" | "$" | "!" | "-")
                 || value.find('[').is_some_and(|open| {
-                    ident(&value[..open])
-                        && value.ends_with(']')
-                        && value.len() > open + 2
-                        && !crate::analysis::has_substitution_syntax(&value)
+                    ident(&value[..open]) && value.ends_with(']') && value.len() > open + 2
                 }));
         if !valid {
-            // THREAT[TM-DOS-130]: echo a bounded prefix of the bad target.
-            let shown: String = value.chars().take(256).collect();
-            return Err(crate::error::Error::LineAbort(
-                self.diag(format!("{shown}: invalid variable name\n")),
-            ));
+            return Err(self.invalid_indirect_target(&value));
         }
         Ok(Some(value))
+    }
+
+    fn invalid_indirect_target(&self, value: &str) -> crate::error::Error {
+        // THREAT[TM-DOS-130]: echo a bounded prefix of the bad target.
+        let shown: String = value.chars().take(256).collect();
+        crate::error::Error::LineAbort(self.diag(format!("{shown}: invalid variable name\n")))
+    }
+
+    /// Expand the subscript of `part`, which came from the value `target`.
+    /// L-ARITH-001: it is data, so a command or an assignment in it
+    /// (`a[$(cmd)]`, `a[${PS4:=$x}]`) is refused.
+    async fn expand_indirect_key(&mut self, part: &mut WordPart, target: &str) -> Result<()> {
+        let Some((array, key)) = Self::part_element(part) else {
+            return Ok(());
+        };
+        // Without one of these no spelling runs or assigns anything (`${ cmd; }`
+        // is bash's). Such a key is read in its turn: in `$((i++))${!t}` it sees
+        // the new `i`.
+        let blank = |rest: &str| rest.starts_with([' ', '\t', '\n', '|']);
+        if !key.contains(['(', '`', '=', '@', '\\']) && !key.split("${").skip(1).any(blank) {
+            return Ok(());
+        }
+        let element = WordPart::ArrayAccess {
+            name: array.to_string(),
+            index: key.to_string(),
+        };
+        // Inside of an argument that is data itself, its guard is active.
+        let outermost = self.argument_text.is_none();
+        if outermost {
+            self.argument_text = Some(self.argument_text(target));
+        }
+        let expanded = self.prepare_part(&element, false, false, false).await;
+        if outermost && self.end_argument_text() {
+            return Err(self.invalid_indirect_target(target));
+        }
+        if let Some(WordPart::ArrayAccess { name, index }) = expanded?.as_deref() {
+            Self::set_part_key(part, name, index);
+        }
+        Ok(())
     }
 
     /// Rewrite the `${!...}` parts of `word` whose target is not a plain
     /// name (`ref='a[@]'`, `${!r:1}`, `${!a[1]}`) into the expansion the
     /// target spells, `${<target><suffix>}`, parsed under the interpreter's
-    /// parser limits. `None` when nothing needs rewriting. Out of line to
+    /// parser limits. `None` when nothing needs rewriting. Callers box it to
     /// keep the expansion frames small.
-    #[inline(never)]
-    fn desugar_indirect(&mut self, word: &Word) -> Result<Option<Word>> {
+    async fn desugar_indirect(&mut self, word: &Word) -> Result<Option<Word>> {
         let mut out: Option<Word> = None;
         for (idx, part) in word.parts.iter().enumerate() {
             let (name, suffix) = match part {
@@ -3563,7 +3594,7 @@ impl Interpreter {
                 self.counters.subst_depth,
                 self.execution_budget.clone(),
             )?;
-            let [new_part] = <[WordPart; 1]>::try_from(parsed.parts).map_err(|_| {
+            let [mut new_part] = <[WordPart; 1]>::try_from(parsed.parts).map_err(|_| {
                 crate::error::Error::LineAbort(self.diag(format!("{text}: bad substitution\n")))
             })?;
             if matches!(
@@ -3575,6 +3606,7 @@ impl Interpreter {
                     self.diag(format!("{text}: bad substitution\n")),
                 ));
             }
+            self.expand_indirect_key(&mut new_part, &target).await?;
             out.get_or_insert_with(|| word.clone()).parts[idx] = new_part;
         }
         Ok(out)
@@ -3810,6 +3842,9 @@ impl Interpreter {
             }
             ParameterOp::AssignDefault => {
                 if use_default {
+                    if self.refuse_in_argument_text().is_err() {
+                        return String::new();
+                    }
                     let expanded = self.expand_default_operand(operand);
                     self.set_parameter_expansion_target(name, expanded.clone());
                     expanded
