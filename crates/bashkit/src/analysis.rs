@@ -1532,7 +1532,7 @@ fn awk_has_command_pipe(program: &str) -> bool {
 ///
 /// `${x@P}` runs the substitutions in `x`. It counts whatever follows it, but
 /// only after a `$`: the key of `m[me@Paris]` is plain text.
-pub(crate) fn has_substitution_syntax(text: &str) -> bool {
+fn has_substitution_syntax(text: &str) -> bool {
     text.contains("$(")
         || text.contains('`')
         || text.contains("<(")

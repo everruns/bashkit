@@ -396,6 +396,12 @@ fn expanded_arguments_run_no_command() {
         // Nor does it write a prompt variable.
         "k='${PS4:=$x}'; unset PS4 \"c[$k]\"; set -x; :",
         "v='(${PS4:=$x})'; unset PS4; declare -a \"y=$v\"; set -x; :",
+        // Nor in the operand of another expansion.
+        "s=abc; k='${s#${PS4=$x}}'; unset PS4 \"c[$k]\"; set -x; :",
+        "s=abc; v='(${s/a/${PS4=$x}})'; unset PS4; declare -a \"y=$v\"; set -x; :",
+        "t='a[${PS4=$x}]'; a=(1); unset PS4\necho \"${!t}\"\nset -x; :",
+        // Nor through a nameref.
+        "declare -n n=PS4; k='${!n:=$x}'; unset PS4 \"c[$k]\"; set -x; :",
     ] {
         let mut probe = Probe::new();
         probe.check(&format!(
