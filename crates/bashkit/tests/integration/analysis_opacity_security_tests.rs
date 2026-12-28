@@ -405,6 +405,78 @@ fn expanded_arguments_run_no_command() {
     }
 }
 
+/// Quotes in an operand change before it is parsed, so a command can be in the
+/// text that expands and not in the text as written. Each script runs `canary`.
+#[test]
+fn commands_in_requoted_operands_are_reported() {
+    // With every quote mark in use, `"` disappears.
+    let marks: String = ('\u{E000}'..='\u{E00F}')
+        .chain('\u{FDD0}'..='\u{FDDF}')
+        .collect();
+    let trace = "set -x\n:";
+    let mut scripts = vec![
+        ": ${n:-\\$$(canary)}".to_string(),
+        format!("v=${{n:-\\$${{PS4=$x}}}}\n{trace}"),
+        format!("cat <<< ${{s:+\\`\\$${{PS4=$x}}}}\n{trace}"),
+        format!("cat <<Z\n${{s:+\"\\$${{PS4=$x}}\"}}\nZ\n{trace}"),
+        format!(": ${{n:-$\"(canary)\"{marks}}}"),
+        format!(": ${{s:+${{n:-$\"(canary)\"{marks}}}}}"),
+        format!(": ${{n:=$\"{{PS4:=$x}}\"{marks}}}\n{trace}"),
+        "(( $\"(canary)\" ))".to_string(),
+        "(( ${n:-$\"(canary)\"} ))".to_string(),
+    ];
+    let spelling = r"'$'\'${PS4=$x}''";
+    for operand in [
+        "/Q", "/Q/b", "//Q/b", "/#Q/b", "/%Q/b", "/b/Q", "//b/Q", "#Q", "##Q", "%Q", "%%Q", "^Q",
+        "^^Q", ",Q", ",,Q",
+    ] {
+        let param = format!("${{s{}}}", operand.replace('Q', spelling));
+        for place in [
+            ": \"P\"",
+            ": P",
+            "v=P",
+            "cat <<Z\nP\nZ",
+            "cat <<< \"P\"",
+            ": ${n:-P}",
+            ": \"${c[P]}\"",
+            "c[P]=1",
+            "[[ -n \"P\" ]]",
+        ] {
+            scripts.push(format!("{}\n{trace}", place.replace('P', &param)));
+        }
+    }
+    let mut failures = Vec::new();
+    let mut ran = 0;
+    for script in &scripts {
+        let mut probe = Probe::new();
+        let (_, hidden) = probe.check(&format!(
+            "unset PS4; x='$(canary)'; s=abc; declare -A c\n{script}"
+        ));
+        ran += usize::from(probe.fired());
+        if !hidden.is_empty() {
+            failures.push(format!("{script:?} ran {hidden:?} unreported"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert!(ran > scripts.len() / 2, "only {ran} ran their payload");
+}
+
+/// Each operand is read once. A second reading would double the work at every
+/// level: `2^40` here.
+#[test]
+fn nested_operands_are_read_once() {
+    let bash = Bash::new();
+    for op in ["#", "/b/", ":-"] {
+        let open = format!("${{s{op}'a'\"b\"");
+        let script = format!(": \"{}$(canary){}\"", open.repeat(40), "}".repeat(40));
+        let analysis = bash.analyze(&script).expect("parses");
+        assert!(
+            analysis.is_opaque() || analysis.command_names().contains(&"canary"),
+            "{op}: {analysis:?}"
+        );
+    }
+}
+
 #[test]
 fn reparsed_operands_are_walked() {
     assert_no_hidden(&[
@@ -680,6 +752,7 @@ fn ordinary_scripts_stay_transparent() {
         "unset x PS4 'm[key]' \"m[$k]\"",
         "i=0; echo ${arr[$i]}; (( i++ )); for ((j=0;j<3;j++)); do echo $j; done",
         "echo ${x:-default} ${y:-$HOME} ${z%.txt} ${z/a/b} ${x@Q}",
+        "echo \"${x:-\"$HOME\"}\" ${y:-$(basename \"$f\")} \"${z//'$(ls)'/\"$x\"}\"",
         "read -r line < f; printf -v out '%s' \"$line\"; mapfile -t lines < f",
         "env FOO=1 ls",
         "timeout 5 ls",

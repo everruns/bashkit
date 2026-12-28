@@ -495,6 +495,8 @@ the option or the name that makes a command run another one (`timeout {5,cmd}`, 
 `analyze()` brace-expands arguments with the interpreter's own expander, bounded per analysis
 (TM-DOS-022), and treats a glob as computed. `compgen -W` lists and `fc -s` count as code. The
 generated tests in `analysis_differential_tests` compare `analyze()` with what really ran.
+The interpreter also changes the quotes of an operand (`${n:-\$$(cmd)}`) before it parses it.
+`analyze()` reads operands with the same code (`Interpreter::operand_as_expanded`).
 
 **Script Execution by Path** (TM-ESC-006): scripts run by absolute/relative path or `$PATH`
 search stay within the virtual interpreter, no OS subprocess. File must exist in VFS with

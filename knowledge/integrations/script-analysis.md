@@ -63,7 +63,9 @@ opaque (`is_opaque()`). It cannot name what a script computes, so it flags:
   `-W` list that holds a substitution or is computed, and `fc -s`/`-e` (runs
   history)
 - text the interpreter reparses: parameter-expansion operands
-  (`${x:-$(cmd)}`, `${x/a/$(cmd)}`) and the subscript of an array read
+  (`${x:-$(cmd)}`, `${x/a/$(cmd)}`), read as they expand
+  (`Interpreter::operand_as_expanded`) because their quotes change before they
+  are parsed, and the subscript of an array read
   (`${m[$(cmd)]:-d}`, `${#m[$(cmd)]}`) are parsed and walked like any word;
   substitutions in arithmetic (`$(( ))`, `(( ))`, `for (( ))`, array
   subscripts in assignments, `declare 'a[$(cmd)]=1'`) and computed
