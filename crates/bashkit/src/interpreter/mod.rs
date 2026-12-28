@@ -2459,6 +2459,8 @@ pub struct Interpreter {
     /// subscripts, `declare -i` values, substring offsets). The command
     /// boundary turns it into a line abort, as bash does.
     arith_error: StdMutex<Option<String>>,
+    /// What the running arithmetic evaluation may still use (TM-DOS-026).
+    arith_budget: arithmetic::ArithmeticBudget,
     /// `set -u` and an arithmetic read of an unset name: the full
     /// `name: unbound variable` diagnostic. Fatal like any unbound
     /// expansion (non-interactive shells exit 1), not a line abort.
@@ -3084,6 +3086,7 @@ impl Interpreter {
             subst_stderr: crate::StreamData::new(),
             subst_stderr_held: Vec::new(),
             arith_error: StdMutex::new(None),
+            arith_budget: Default::default(),
             arith_unbound: StdMutex::new(None),
             c_string_depth: 0,
             ending: ShellEnding::SCRIPT,
@@ -3337,6 +3340,7 @@ impl Interpreter {
             subst_stderr: crate::StreamData::new(),
             subst_stderr_held: Vec::new(),
             arith_error: StdMutex::new(None),
+            arith_budget: Default::default(),
             arith_unbound: StdMutex::new(None),
             c_string_depth: 0,
             ending: self.ending.forked(),
@@ -3676,6 +3680,7 @@ impl Interpreter {
         self.reentry_depth = 0;
         self.source_depth = 0;
         self.operand_expand_depth = 0;
+        self.arith_budget = Default::default();
         self.expanded_element = None;
         self.close_proc_sub_fds();
         self.own_stderr = Default::default();
@@ -14276,11 +14281,17 @@ impl Interpreter {
             })
         };
         let mut out = String::new();
+        // THREAT[TM-DOS-026]: a key can hold another key: `c[${c[${c[...`.
+        if let Err(msg) = self.arith_budget.enter() {
+            self.record_arith_error(msg);
+            return out;
+        }
         Self::scan_key_text(s, lookup, |text| {
             out.push_str(text);
             Ok(())
         })
         .unwrap();
+        self.arith_budget.leave();
         out
     }
 
