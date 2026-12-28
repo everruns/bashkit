@@ -37,6 +37,7 @@
 //! - A pipeline stage that prints matching lines streams them (see
 //!   L-PIPE-001); every path shares the same per-line engine (`FileScan`).
 
+use crate::shared_sort::SharedSort as _;
 use std::collections::VecDeque;
 
 use async_trait::async_trait;
@@ -1464,7 +1465,7 @@ async fn scan_recursive(
                 |bytes, entry| bytes.saturating_add(entry.name.capacity()),
             ),
         )?;
-        entries.sort_by(|a, b| a.name.cmp(&b.name));
+        entries.shared_sort_by(|a, b| a.name.cmp(&b.name));
         let mut subdirs = budgeted_vec(ctx)?;
         for entry in entries {
             ctx.consume_budget_work(1)?;

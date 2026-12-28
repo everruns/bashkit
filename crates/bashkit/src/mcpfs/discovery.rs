@@ -5,6 +5,7 @@
 //! skill manifest rules and tool result selection are unchanged so the
 //! projected tree and printed output match mcpfs.
 
+use crate::shared_sort::SharedSort as _;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
@@ -336,7 +337,7 @@ async fn add_skills(
     // HashMap order is arbitrary; project in URI order so inode numbering is
     // deterministic (the tree itself is sorted either way).
     let mut files: Vec<_> = files.into_iter().collect();
-    files.sort_unstable_by(|a, b| a.0.cmp(b.0));
+    files.shared_sort_by(|a, b| a.0.cmp(b.0));
     for (uri, file) in files {
         project_skill_file(paths, uri, file, None)?;
     }

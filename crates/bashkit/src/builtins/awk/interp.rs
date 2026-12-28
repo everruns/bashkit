@@ -21,6 +21,7 @@
 //! - THREAT[TM-DOS-033]: loops are counted per loop and per run;
 //!   user-function recursion is capped by `AWK_MAX_CALL_DEPTH`.
 
+use crate::shared_sort::SharedSort as _;
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -1635,27 +1636,27 @@ impl Interp {
             _ => Value::Uninit,
         };
         match order.as_str() {
-            "@ind_str_asc" => keys.sort(),
-            "@ind_str_desc" => keys.sort_by(|a, b| b.cmp(a)),
-            "@ind_num_asc" => keys.sort_by(|a, b| num_cmp(a, b)),
-            "@ind_num_desc" => keys.sort_by(|a, b| num_cmp(b, a)),
-            "@val_str_asc" | "@val_type_asc" => keys.sort_by(|a, b| {
+            "@ind_str_asc" => keys.shared_sort(),
+            "@ind_str_desc" => keys.shared_sort_by(|a, b| b.cmp(a)),
+            "@ind_num_asc" => keys.shared_sort_by(|a, b| num_cmp(a, b)),
+            "@ind_num_desc" => keys.shared_sort_by(|a, b| num_cmp(b, a)),
+            "@val_str_asc" | "@val_type_asc" => keys.shared_sort_by(|a, b| {
                 self.to_str(&val(a))
                     .cmp(&self.to_str(&val(b)))
                     .then_with(|| a.cmp(b))
             }),
-            "@val_str_desc" | "@val_type_desc" => keys.sort_by(|a, b| {
+            "@val_str_desc" | "@val_type_desc" => keys.shared_sort_by(|a, b| {
                 self.to_str(&val(b))
                     .cmp(&self.to_str(&val(a)))
                     .then_with(|| b.cmp(a))
             }),
-            "@val_num_asc" => keys.sort_by(|a, b| {
+            "@val_num_asc" => keys.shared_sort_by(|a, b| {
                 val(a)
                     .to_num()
                     .total_cmp(&val(b).to_num())
                     .then_with(|| a.cmp(b))
             }),
-            "@val_num_desc" => keys.sort_by(|a, b| {
+            "@val_num_desc" => keys.shared_sort_by(|a, b| {
                 val(b)
                     .to_num()
                     .total_cmp(&val(a).to_num())

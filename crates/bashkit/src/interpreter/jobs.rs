@@ -37,6 +37,7 @@
 //!   shells share is a wrong answer wherever ids tell shells apart (which one
 //!   owns the EXIT trap, `$!` of a job against its own `$BASHPID`).
 
+use crate::shared_sort::SharedSort as _;
 use std::collections::{BTreeMap, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
@@ -391,7 +392,7 @@ impl JobTable {
             .filter(|(_, j)| j.result.is_none() && self.is_listed(j))
             .map(|(id, j)| (j.number, *id))
             .collect();
-        v.sort_unstable();
+        v.shared_sort();
         v
     }
 

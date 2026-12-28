@@ -1,3 +1,4 @@
+use crate::shared_sort::SharedSort as _;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write};
 
@@ -267,7 +268,7 @@ fn line(out: &mut HelpPage, indent: usize, text: &str) -> fmt::Result {
 
 fn sorted_fields(v: &Value) -> Vec<(&String, &Value)> {
     let mut fields: Vec<_> = v.as_object().into_iter().flatten().collect();
-    fields.sort_unstable_by(|a, b| a.0.cmp(b.0));
+    fields.shared_sort_by(|a, b| a.0.cmp(b.0));
     fields
 }
 

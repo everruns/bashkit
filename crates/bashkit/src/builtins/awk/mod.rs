@@ -35,6 +35,7 @@ mod parser;
 pub(crate) mod regex;
 mod value;
 
+use crate::shared_sort::SharedSort as _;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -416,7 +417,7 @@ impl Awk {
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
-        env.sort();
+        env.shared_sort();
         // A plan has no stdout stream: its driver streams.
         let live = ctx.stdin_stream().is_some();
         let host = Host {

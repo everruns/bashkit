@@ -247,7 +247,7 @@ core already gates off under `cfg(target_family = "wasm")` (see
 - `package.json`, the published `@everruns/bashkit-wasm` manifest (copied into
   `pkg/` at build time).
 - `scripts/build.sh`, `cargo build --profile wasm-release` → `wasm-bindgen --target web` → optional
-  `wasm-opt -Oz`, emitting `pkg/`.
+  `wasm-opt -Oz` with functions ordered by name, emitting `pkg/`.
 - `src/hostfs.rs`, the `FsBackend` bridge behind the `fs` option.
 - `__test__/host-fs.test.mjs`, host-filesystem suite (async fake host).
 - `__test__/bashkit-wasm.test.mjs`, headless Node integration suite
@@ -322,15 +322,24 @@ The array, stdin and pattern work for #3199-#3203 measured
 3.165 MB gzip cap. The fixes for #3213, #3242, #3243, #3246, #3251, #3253 and
 #3257 used up that room: the last five measured 8,259,505 raw / 3,279,250 gzip /
 2,330,075 Brotli (compiler profile 8,322,556 / 3,306,336 / 2,348,490), 31 KB of
-gzip more than before them. That raised the caps to 8.40 MB / 3.340 MB / 2.370 MB, and
-8.45 MB / 3.370 MB / 2.390 MB for the compiler profile, about 1.7% room.
-Live output for MCP Events (#3260: commands that write before they end, line
-tools on a live pipe, stdio buffering) measured 8,254,518 raw / 3,277,201 gzip /
-2,325,102 Brotli before its last part, 30 KB gzip over main, and the compiler
-package 8,319,305 / 3,305,345 / 2,346,202. Caps are now 8.5 MB / 3.370 MB /
-2.390 MB for normal packages and 8.55 MB / 3.400 MB / 2.410 MB for the
-compiler profile.
-Both profiles keep all runtime resource limits.
+gzip more than before them. Caps are now 8.40 MB / 3.340 MB / 2.370 MB, and
+8.45 MB / 3.370 MB / 2.390 MB for the compiler profile, about 1.7% room. Both profiles keep all runtime resource limits.
+
+Shared code and function order then took the default package to 8,049,313 raw /
+3,066,147 gzip / 2,272,798 Brotli, with the caps unchanged:
+
+- **Function order.** `wasm-opt --reorder-functions-by-name` puts copies of one
+  generic and code of one module next to each other, where gzip and Brotli find
+  the repeats. It is worth about 150 KB gzip and changes no code. It needs symbol
+  names, so `build.sh` builds with `strip=debuginfo` and lets `wasm-opt` drop them
+  last. `--reorder-functions` (by use count) saves less, and without names it cost
+  26 KB on one build and saved 79 KB on another.
+- **Shared sort.** `slice::sort*` compiles a whole sort for each element type and
+  comparator, 5% of the code. `shared_sort.rs` sorts positions with one copy. Use
+  it for short lists of names. Arrays, globs, `sort`, `ls`, `find` and jq keep the
+  standard sort: listing 900 array keys took 25% longer with the shared one.
+
+Compare builds with the same function order: layout alone moves gzip by tens of KB.
 A second Binaryen flatten/rereloop/convergence pass was rejected: it saved about
 10 KB but jq timings regressed in fixed-CPU probes. Execution speed takes
 precedence over that small transfer saving. Tests enforce explicit feature

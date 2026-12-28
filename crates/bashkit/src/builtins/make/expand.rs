@@ -10,6 +10,7 @@
 //! text owns its capacity lease through parent copies and retained variables;
 //! immutable clones share the same storage and lease (TM-DOS-126).
 
+use crate::shared_sort::SharedSort as _;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -451,7 +452,7 @@ impl<'a> Expander<'a> {
             "sort" => {
                 let text = self.expand(rest)?;
                 let mut v: Vec<&str> = words(&text).collect();
-                v.sort_unstable();
+                v.shared_sort();
                 v.dedup();
                 self.owned(v.join(" "))
             }

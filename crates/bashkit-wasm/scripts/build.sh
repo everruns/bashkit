@@ -29,6 +29,11 @@ case "$PROFILE" in
   dev|debug) PROFILE=dev; TARGET_SUBDIR=debug ;;
   *) echo "unsupported profile: $PROFILE" >&2; exit 1 ;;
 esac
+# wasm-opt orders functions by symbol name below, so leave the names in for it.
+# The profile itself strips them: the Java binding uses it without wasm-opt.
+if command -v wasm-opt >/dev/null 2>&1; then
+  export CARGO_PROFILE_WASM_RELEASE_STRIP=debuginfo
+fi
 echo "==> cargo build ($PROFILE) for $TARGET"
 # shellcheck disable=SC2086
 cargo build --locked -p bashkit-wasm --target "$TARGET" --profile "$PROFILE" ${FEATURES:+--features "$FEATURES"}
@@ -49,7 +54,12 @@ if command -v wasm-opt >/dev/null 2>&1; then
   # Rust emits memory.copy, saturating float conversions, and sign extension;
   # enable those stable features without accepting unrelated proposals.
   echo "==> wasm-opt -Oz (Rust WebAssembly features enabled)"
-  wasm-opt -Oz \
+  # Decision: order functions by symbol name, which puts copies of a generic and
+  # code of one module side by side, where gzip finds the repeats: 150 KB less,
+  # with no change to the code. The build above keeps the names for
+  # this; --strip-debug drops them last. (--reorder-functions, by use count,
+  # saves less, and without names it can even cost gzip.)
+  wasm-opt -Oz --reorder-functions-by-name --strip-debug \
     --enable-bulk-memory \
     --enable-nontrapping-float-to-int \
     --enable-sign-ext \

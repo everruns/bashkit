@@ -14,6 +14,7 @@
 mod expand;
 mod parse;
 
+use crate::shared_sort::SharedSort as _;
 use crate::time_compat::SystemTime;
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
@@ -297,7 +298,7 @@ impl Builtin for Make {
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
-        env_vars.sort();
+        env_vars.shared_sort();
         let budget = ctx
             .execution_budget()
             .map(|budget| {
@@ -642,7 +643,7 @@ impl MakeRun {
                 out.push(c);
             }
         }
-        out.sort();
+        out.shared_sort();
         Some(out)
     }
 
@@ -831,7 +832,7 @@ impl MakeRun {
                 .collect();
             // Exported names that were never assigned are exported empty
             // only when they come from the environment; skip the rest.
-            n.sort();
+            n.shared_sort();
             n
         };
         for n in names {

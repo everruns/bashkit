@@ -21,6 +21,7 @@
 //! | Caps | Capability fingerprint of the producing instance | canonical JSON |
 //! | Commit | Parents, tree, shell, caps, counters, host metadata | canonical JSON |
 
+use crate::shared_sort::SharedSort as _;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;
@@ -473,7 +474,7 @@ pub(crate) fn build_tree(vfs: &VfsSnapshot) -> crate::Result<(Encoded, Vec<Encod
         });
     }
 
-    entries.sort_by(|a, b| a.path.cmp(&b.path));
+    entries.shared_sort_by(|a, b| a.path.cmp(&b.path));
     Ok((encode_tree(&entries), objects))
 }
 

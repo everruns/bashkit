@@ -5,6 +5,7 @@
 
 use super::clap_cache::cached_command;
 use super::helpers::{string_value, string_values};
+use crate::shared_sort::SharedSort as _;
 use async_trait::async_trait;
 
 use super::{Builtin, Context};
@@ -292,7 +293,7 @@ fn od_options_from_matches(
             ordered.push((idx, (*ty).to_string()));
         }
     }
-    ordered.sort_by_key(|(idx, _)| *idx);
+    ordered.shared_sort_by_key(|(idx, _)| *idx);
     for (_, ty) in &ordered {
         opts.specs.extend(parse_od_type(ty)?);
     }

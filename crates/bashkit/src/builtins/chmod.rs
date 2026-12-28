@@ -6,6 +6,7 @@
 //! `-R` walks with an explicit stack and never follows a link it meets, so a
 //! link to a parent cannot make it loop.
 
+use crate::shared_sort::SharedSort as _;
 use async_trait::async_trait;
 use std::path::PathBuf;
 
@@ -355,7 +356,7 @@ impl Builtin for Chmod {
                 match ctx.fs.read_dir(&path).await {
                     Ok(mut entries) => {
                         // Popped from the end: keep the listing's order.
-                        entries.sort_by(|a, b| b.name.cmp(&a.name));
+                        entries.shared_sort_by(|a, b| b.name.cmp(&a.name));
                         for entry in entries {
                             let shown = if name.ends_with('/') {
                                 format!("{name}{}", entry.name)

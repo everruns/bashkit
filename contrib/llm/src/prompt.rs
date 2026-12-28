@@ -71,7 +71,7 @@ pub(crate) async fn run(
 
     let request = build(config, ctx, &args, template, &mut budget).await?;
     let prompted = request.prompted_schema();
-    let quiet = extract || args.json || args.no_stream || prompted.is_some();
+    let quiet = extract || args.json || args.no_stream || request.schema.is_some();
     let mut reply = call(config, ctx, &request, !quiet, !args.hide_reasoning).await?;
 
     let mut mismatch = None;
@@ -507,6 +507,16 @@ async fn receive(
         let (delta, reasoning) = match event? {
             LlmStreamEvent::TextDelta(delta) => (delta, false),
             LlmStreamEvent::ReasoningDelta { delta, .. } => (delta, true),
+            // Another message of the same reply: OpenAI models may send a
+            // commentary before the answer. A schema applies to each of them,
+            // and the last one is the answer.
+            LlmStreamEvent::MessagePhase(_) if !text.is_empty() => {
+                if request.schema.is_some() {
+                    text.clear();
+                    continue;
+                }
+                ("\n\n".to_string(), false)
+            }
             LlmStreamEvent::Done(metadata) => return Ok((text, *metadata)),
             LlmStreamEvent::Error(error) => return Err(error.into_agent_error().into()),
             _ => continue,

@@ -7,6 +7,7 @@
 //! ulimit values are fixed sandbox defaults that never expose host limits
 //! (TM-INF-008). Real resource caps are `ExecutionLimits`. See L-ENV-001.
 
+use crate::shared_sort::SharedSort as _;
 use async_trait::async_trait;
 
 use super::{Builtin, Context};
@@ -412,7 +413,7 @@ impl Builtin for Enable {
         if let Some(host) = shell.host_builtins {
             names.extend(host.names());
         }
-        names.sort();
+        names.shared_sort();
         names.dedup();
         let mut operands = Vec::new();
         for arg in ctx.args {

@@ -786,8 +786,10 @@ jobs:
         env:
           RUSTDOCFLAGS: "-D warnings"
 
-      - name: Run the example with the simulated model
-        run: cargo run --locked --example shell
+      - name: Run the examples with a simulated model
+        run: |
+          cargo run --locked --example shell
+          cargo run --locked --example chat-agent | grep 'the cat is dancing'
 
       - name: Install cargo-deny
         uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2

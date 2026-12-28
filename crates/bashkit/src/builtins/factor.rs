@@ -5,6 +5,7 @@
 //! than trial division's ~2^32 steps. Numbers above `u64::MAX` are rejected
 //! (GNU accepts arbitrary precision); see L-FACTOR-001.
 
+use crate::shared_sort::SharedSort as _;
 use async_trait::async_trait;
 
 use super::{Builtin, Context};
@@ -118,7 +119,7 @@ fn factor_line(token: &str, exponents: bool, out: &mut String, err: &mut String)
         Ok(n) => {
             let mut fs = Vec::new();
             factorize(n, &mut fs);
-            fs.sort_unstable();
+            fs.shared_sort();
             out.push_str(&n.to_string());
             out.push(':');
             for run in fs.chunk_by(|a, b| a == b) {

@@ -475,3 +475,7 @@ FUSE and under Bashkit, and stdout and exit codes must match
 cargo run -p bashkit --features mcpfs --example mcpfs_single
 cargo run -p bashkit --features mcpfs --example mcpfs_multi
 ```
+
+[BISCUIT](https://github.com/everruns/bashkit/tree/main/contrib/llm/examples/chat-agent)
+is a chat agent in one bash loop: the model finds and calls the tools of two MCP
+servers as files.
