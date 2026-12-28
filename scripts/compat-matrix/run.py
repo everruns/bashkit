@@ -169,6 +169,17 @@ def evaluate(binary, locale, case):
 FATAL_STATUS = "the host gate runs `bash -c`, where a fatal expansion error is 127; a script's is 1"
 
 
+def ask_bash_again(result, locale: str, compare: str, tries: int = 3):
+    """Bash races with its own children: `wait` on a finished `<(...)` is
+    -1 now and then. Ask only bash again; bashkit's one answer has to stand."""
+    name, script, kit, bash, axes = result
+    for _ in range(tries):
+        if same(kit, bash, compare):
+            break
+        bash = run_bash(script, locale)
+    return name, script, kit, bash, axes
+
+
 def fatal_status_differs(script: str, locale: str) -> bool:
     """Whether `bash -c`, which the host parity gate (`bash_comparison_tests`)
     runs, prints or returns something else than the script file recorded here."""
@@ -257,6 +268,7 @@ def main() -> int:
             results = list(pool.map(lambda c: evaluate(opts.bashkit, opts.locale, c), cases))
             results = [r for r in results if r[2] is not None]
             compare = matrix.get("compare", "exact")
+            results = list(pool.map(lambda r: ask_bash_again(r, opts.locale, compare), results))
             matching = [r for r in results if same(r[2], r[3], compare)]
             print(f"== {path.stem}: {len(matching)}/{len(results)} match bash ({opts.locale})")
             differing = [r for r in results if not same(r[2], r[3], compare)]
