@@ -1,6 +1,6 @@
 # BISCUIT does the paperwork, an agent for Linear in one bash loop
 
-![Chat with BISCUIT: the captain has two issues filed in Linear and approves each change](demo.gif)
+![Chat with BISCUIT: the captain has issues changed in Linear and confirms each change](demo.gif)
 
 The agent of [chat-agent](../chat-agent/README.md) with a real server:
 [Linear's MCP server](https://linear.app/docs/mcp), mounted as files. There is
@@ -18,17 +18,16 @@ ls /mcp/tools                                   # CreateIssue ListIssues PostCom
 |---|---|
 | [`llm`](../../contrib/llm/README.md) | Calls the model. `-c` keeps the conversation and `--schema` gives a reply that `jq` can read |
 | [mcpfs](../../crates/bashkit/docs/mcpfs.md) | Mounts `https://mcp.linear.app/mcp` at `/mcp`. The model finds tools with `ls` and `search` and calls them as commands |
-| `ask` | A small host command in [`main.rs`](src/main.rs) that reads a line from the keyboard |
-| `approve` | A `before_mcp_call` hook in `main.rs` that asks you before a call that changes something |
+| `ask` | A small host command in [`main.rs`](src/main.rs) that shows a prompt and reads a line from the keyboard |
 
-The model writes the scripts, and your real issues are at stake, so the host
-keeps three things to itself:
+The agent is told to say what it will change and to wait for your yes. That is an
+instruction to the model, not a lock. For a hard limit, use a key with read access
+only, or refuse calls in the host with a `before_mcp_call` hook.
+
+The host in `main.rs` keeps two things to itself:
 
 - **The API key.** It is added to requests below the shell. No script can read it.
 - **The network.** The shell reaches `mcp.linear.app` and nothing else.
-- **Changes.** Tools that only read (`List…`, `Search…`, `Get…`) run at once. For
-  all others you see the arguments and type `y`. This holds however the script
-  makes the call.
 
 What the agent reads goes to the provider of the model.
 

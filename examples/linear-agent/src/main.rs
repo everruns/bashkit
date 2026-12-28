@@ -13,7 +13,6 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use bashkit::hooks::{HookAction, McpCallEvent};
 use bashkit::{
     Bash, Command, CommandContext, CommandStatus, Credential, ExecutionLimits, McpLimits, McpMount,
     McpServer, NetworkAllowlist, async_trait,
@@ -57,43 +56,9 @@ impl Terminal {
         recording.type_line(&line);
         Ok(Some(line))
     }
-
-    /// Ask before a call that changes something in Linear. The script cannot
-    /// go around this: it runs in the host, below the shell.
-    fn approve(&self, call: McpCallEvent) -> HookAction<McpCallEvent> {
-        if only_reads(&call.tool) {
-            return HookAction::Continue(call);
-        }
-        let arguments = serde_json::Value::Object(call.arguments.clone()).to_string();
-        let prompt = format!("\x1b[1;35m  allow {}?\x1b[0m {arguments} [y/N] ", call.tool);
-        match self.ask(&prompt) {
-            Ok(Some(answer)) if answer.eq_ignore_ascii_case("y") => HookAction::Continue(call),
-            _ => HookAction::Cancel("the captain said no".into()),
-        }
-    }
 }
 
-/// Whether a tool of Linear only reads. Everything unknown needs approval.
-fn only_reads(tool: &str) -> bool {
-    [
-        "Aggregate",
-        "Check",
-        "Describe",
-        "Extract",
-        "Get",
-        "List",
-        "Query",
-        "Read",
-        "Retrieve",
-        "Search",
-        "Suggest",
-        "View",
-    ]
-    .iter()
-    .any(|verb| tool.starts_with(verb))
-}
-
-/// The `ask` command: the only way from the script to the keyboard.
+/// The `ask PROMPT` command: the only way from the script to the keyboard.
 struct Ask(Arc<Terminal>);
 
 #[async_trait]
@@ -102,7 +67,7 @@ impl Command for Ask {
         // What the script printed is delivered while this command waits. Let it
         // come out before the prompt.
         tokio::time::sleep(Duration::from_millis(20)).await;
-        let Some(line) = self.0.ask("\n\x1b[1;32mcaptain>\x1b[0m ")? else {
+        let Some(line) = self.0.ask(&ctx.args.join(" "))? else {
             return Ok(CommandStatus::with_code(1));
         };
         ctx.stdout.write_all(format!("{line}\n").as_bytes()).await?;
@@ -135,7 +100,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
     }
 
     let terminal = Arc::new(Terminal(Mutex::new(cast::Recording::start())));
-    let gate = terminal.clone();
 
     let linear = McpServer::http("linear", format!("{LINEAR}/mcp"));
     let limits = McpLimits {
@@ -150,7 +114,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
         // to requests below the shell: scripts never see it.
         .network(NetworkAllowlist::new().allow(LINEAR))
         .credential(LINEAR, Credential::bearer(key))
-        .before_mcp_call(Box::new(move |call| gate.approve(call)))
         // The whole chat is one script, so it may take as long as the captain likes.
         .limits(ExecutionLimits::new().timeout(Duration::from_secs(24 * 3600)));
     if let Ok(model) = std::env::var("LLM_MODEL") {
@@ -178,18 +141,4 @@ async fn main() -> Result<(), Box<dyn Error>> {
         recording.save(&path, "BISCUIT works in Linear", (100, 34))?;
     }
     std::process::exit(result.exit_code);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::only_reads;
-
-    #[test]
-    fn changes_need_approval() {
-        assert!(only_reads("ListIssues"));
-        assert!(only_reads("SearchDocumentation"));
-        for tool in ["CreateIssue", "DeleteIssue", "PostComment", "BrandNewTool"] {
-            assert!(!only_reads(tool), "{tool}");
-        }
-    }
 }

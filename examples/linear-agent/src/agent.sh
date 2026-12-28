@@ -26,12 +26,15 @@ A call that changes something answers with what it made, inside a field such as
 .issue. Print that answer whole, and never repeat a change to see its answer.
 
 An empty script ends your turn. So send a script until all is done, and say that
-something is done only after you saw its result. The captain is asked to approve
-each call that changes something, so just make it. Stay inside the project or team
-that the captain names, and never invent facts about issues."
+something is done only after you saw its result.
 
-reply_shape='say: one short funny sentence for the captain, with issue ids like ABC-12
-run: the bash script to run next, or an empty string only when all is done'
+Reading is free. Before you create, change or delete anything, look up what you
+need, then tell the captain exactly what you will change, ask, and end your turn.
+Do it only after a yes, and only that. Stay inside the project or team that the
+captain names, and never invent facts about issues."
+
+reply_shape='say: one or two short funny sentences for the captain, with issue ids like ABC-12
+run: the bash script to run next, or an empty string when all is done or you ask the captain'
 
 printf '\e[33m%s\e[0m\n' '
    /\_/\    BISCUIT, now with a Linear account
@@ -39,7 +42,7 @@ printf '\e[33m%s\e[0m\n' '
    > ^ <    Ctrl-D to leave'
 
 chat=(-s "$persona")
-while message=$(ask); do
+while message=$(ask $'\n\e[1;32mcaptain>\e[0m '); do
   for step in {1..15}; do
     printf '\e[2mthinking...\e[0m\r'
     # A call to the model can fail for a moment: try it twice.
