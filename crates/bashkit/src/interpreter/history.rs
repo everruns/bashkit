@@ -83,6 +83,7 @@ fn command_after_data(
 }
 
 /// The shell's own input, read command line by command line.
+#[derive(Clone)]
 pub(crate) struct LineReader {
     /// The script being read (identity only, never dereferenced).
     script_addr: usize,
@@ -106,6 +107,7 @@ pub(crate) struct LineReader {
 /// Running them as commands would execute text that was never meant as code.
 /// Usually what follows is a command the first parse found too, and running
 /// goes on there: parsing the rest for each `read` would be quadratic.
+#[derive(Clone)]
 pub(super) struct StdinScript {
     /// Lines of the script taken off stdin so far.
     lines: usize,
@@ -1038,17 +1040,14 @@ pub(super) struct ParentHistory {
     bash_hist: BashHistory,
 }
 
-/// Future of `enter_interactive_shell`: the parent's history and the rc
-/// file's result.
-type EnterInteractive<'a> = std::pin::Pin<
-    Box<dyn std::future::Future<Output = (Box<ParentHistory>, Option<ExecResult>)> + Send + 'a>,
->;
+/// Future of `enter_interactive_shell`: the rc file's result.
+type EnterInteractive<'a> =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Option<ExecResult>> + Send + 'a>>;
 
 impl Interpreter {
     /// Start of a `bash -i` child: interactive variables, the rc file
     /// (`--rcfile FILE`, else `~/.bashrc`; none with `--norc`), then a fresh
-    /// history loaded from `$HISTFILE`. Returns the parent's history and the
-    /// rc file's result.
+    /// history loaded from `$HISTFILE`. Returns the rc file's result.
     #[inline(never)]
     pub(super) fn enter_interactive_shell(
         &mut self,
@@ -1062,14 +1061,15 @@ impl Interpreter {
         &mut self,
         rcfile: Option<String>,
         norc: bool,
-    ) -> (Box<ParentHistory>, Option<ExecResult>) {
-        let parent = Box::new(ParentHistory {
+    ) -> Option<ExecResult> {
+        let parent = ParentHistory {
             entries: std::mem::take(&mut self.history),
             bytes: std::mem::take(&mut self.history_bytes),
             saved_entries: std::mem::take(&mut self.history_saved_entries),
             needs_rewrite: std::mem::take(&mut self.history_needs_rewrite),
             bash_hist: std::mem::take(&mut self.bash_hist),
-        });
+        };
+        self.parent_histories.push(parent);
         let home = self.expand_variable("HOME");
         for (name, value) in [
             ("SHOPT_history", "1".to_string()),
@@ -1110,7 +1110,7 @@ impl Interpreter {
             }
         }
         self.load_histfile().await;
-        (parent, rc_result)
+        rc_result
     }
 
     /// End of a `bash -i` child: write its history to `$HISTFILE`, then
@@ -1118,16 +1118,23 @@ impl Interpreter {
     #[inline(never)]
     pub(super) fn leave_interactive_shell(
         &mut self,
-        parent: Box<ParentHistory>,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>> {
-        Box::pin(self.leave_interactive_work(parent))
+        Box::pin(self.leave_interactive_work())
     }
 
-    async fn leave_interactive_work(&mut self, parent: Box<ParentHistory>) {
+    async fn leave_interactive_work(&mut self) {
         if self.history_enabled() {
             self.save_histfile().await;
         }
-        let parent = *parent;
+        self.return_to_history(self.parent_histories.len().saturating_sub(1));
+    }
+
+    /// Bring back the history from before the `bash -i` children above
+    /// `depth`, which have ended or were cut off.
+    pub(super) fn return_to_history(&mut self, depth: usize) {
+        let Some(parent) = self.parent_histories.drain(depth..).next() else {
+            return;
+        };
         self.history = parent.entries;
         self.history_bytes = parent.bytes;
         self.history_saved_entries = parent.saved_entries;
