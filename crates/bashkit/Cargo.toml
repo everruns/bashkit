@@ -509,8 +509,8 @@ stacker = "0.1.25"
 # these two lines and fails if `email` or `all_formats` comes back. See
 # knowledge/operations/testing.md#rust-toolchain-and-consumer-compatibility and
 # knowledge/operations/dependencies.md#markkit-builds-without-email-for-the-consumer-rust-floor.
-markkit-cli = { version = "0.3.4", default-features = false, features = ["pdf", "docx", "pptx", "spreadsheet", "markdown", "odt", "epub"], optional = true }
-markkit = { version = "0.3.4", default-features = false, features = ["html", "pdf", "docx", "pptx", "spreadsheet", "markdown", "odt", "epub", "email-body"], optional = true }
+markkit-cli = { version = "0.3.5", default-features = false, features = ["pdf", "docx", "pptx", "spreadsheet", "markdown", "odt", "epub"], optional = true }
+markkit = { version = "0.3.5", default-features = false, features = ["html", "pdf", "docx", "pptx", "spreadsheet", "markdown", "odt", "epub", "email-body"], optional = true }
 # fetchkit builtin (native only). No `reqwest-tls`: all traffic goes through
 # bashkit's HttpClient, so fetchkit adds no TLS stack.
 fetchkit-cli = { version = "0.7.2", default-features = false, features = ["docs-pdf", "docs-markkit"], optional = true }
