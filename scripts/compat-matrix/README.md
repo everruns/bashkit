@@ -34,6 +34,7 @@ Each `matrices/<name>.toml` holds:
 | `[command_args]` | Arguments a command needs before the axis value (`grep a`) |
 | `emit_every` | Record every Nth matching case (large matrices); the live run still compares all of them |
 | `emit_skip` | Regexes; matching cases are compared but never recorded (timings) |
+| `emit_paused_time` | Recorded cases run on a simulated clock (`### paused_time`), so their sleeps cost nothing and cannot come too late on a busy runner |
 
 An axis value of `"@commands"` expands to the commands bashkit provides that
 are listed in `commands.txt` and that the host also has. The list is pinned to
