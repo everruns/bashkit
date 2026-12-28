@@ -1364,6 +1364,8 @@ pub(crate) const STREAM_CHUNK_BYTES: usize = 4 * 1024;
 pub(crate) struct InputChunks<'c> {
     buf: crate::limits::BudgetedBytes,
     pos: usize,
+    /// How much from `pos` on has been searched without finding an end.
+    searched: usize,
     buffered: Option<std::borrow::Cow<'c, [u8]>>,
     buffered_pos: usize,
     owned: input_pieces::InputPieces,
@@ -1379,6 +1381,7 @@ impl<'c> InputChunks<'c> {
         Ok(Self {
             buf: crate::limits::BudgetedBytes::new(budget.as_ref())?,
             pos: 0,
+            searched: 0,
             buffered: ctx.stdin.map(|s| std::borrow::Cow::Borrowed(s.as_bytes())),
             buffered_pos: 0,
             owned: ctx.take_owned_stdin().unwrap_or_default().into(),
@@ -1394,6 +1397,7 @@ impl<'c> InputChunks<'c> {
         Ok(InputChunks {
             buf: input.buf,
             pos: input.pos,
+            searched: input.searched,
             buffered: input
                 .buffered
                 .map(|b| std::borrow::Cow::Owned(b.into_owned())),
@@ -1411,6 +1415,7 @@ impl<'c> InputChunks<'c> {
         Ok(Self {
             buf: crate::limits::BudgetedBytes::new(budget.as_ref())?,
             pos: 0,
+            searched: 0,
             buffered: Some(std::borrow::Cow::Owned(bytes)),
             buffered_pos: 0,
             owned: Default::default(),
@@ -1436,11 +1441,19 @@ impl<'c> InputChunks<'c> {
             let window = rest.len().min(STREAM_CHUNK_BYTES);
             let mut n = cut(&rest[..window]);
             if n == 0 && rest.len() > window {
-                n = cut(rest);
+                // Only what is new: searching a long record from its start for
+                // every chunk takes the square of its length. A character may
+                // have begun before that.
+                let from = self.searched.saturating_sub(3);
+                n = cut(&rest[from..]);
+                if n > 0 {
+                    n += from;
+                }
             }
             if n == 0 && self.eof {
                 n = rest.len();
             }
+            self.searched = if n == 0 { rest.len() } else { 0 };
             if n > 0 {
                 // THREAT[TM-DOS-103]: include long records and their returned
                 // copies in live storage; a bounded pipe alone is insufficient.
@@ -2584,6 +2597,35 @@ mod tests {
             None,
         );
         assert!(matches!(ctx.analyze("ls"), Err(crate::Error::Execution(_))));
+    }
+
+    #[tokio::test]
+    async fn a_long_record_is_searched_once() {
+        let args = Vec::new();
+        let env = HashMap::new();
+        let mut variables = HashMap::new();
+        let mut cwd = PathBuf::from("/");
+        let ctx = Context::new_for_test(
+            &args,
+            &env,
+            &mut variables,
+            &mut cwd,
+            Arc::new(InMemoryFs::new()),
+            None,
+        );
+        let data = [vec![b'a'; 1 << 20], b"\nshort\n".to_vec()].concat();
+        let searched = std::cell::Cell::new(0);
+        let cut = |data: &[u8]| {
+            searched.set(searched.get() + data.len());
+            cut_records(b'\n')(data)
+        };
+        let mut input = InputChunks::bytes(&ctx, data.clone()).unwrap();
+        let mut read = Vec::new();
+        while let Some(piece) = input.next(&cut).await.unwrap() {
+            read.extend_from_slice(&piece);
+        }
+        assert_eq!(read, data);
+        assert!(searched.get() < 3 * data.len(), "{}", searched.get());
     }
 
     struct PanicWhileCreatingFuture {

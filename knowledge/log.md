@@ -2,6 +2,7 @@
 
 ## 2026-12-28
 
+* `grep` and other tools that read stdin or a file in chunks searched a record from its start again for every 4 KiB. `grep x` on one line of 8 MB took 2.0 s, and `cost_grows_with_the_input_not_its_square` could fail on a slow runner. `InputChunks` searches only what is new.
 * **`timeout` puts the nesting count back**: the limit on `command command …` (TM-DOS-163) counts words that run each other, and a command cut by `timeout` never counted down, so after 16 cuts every `exec` and `command` failed with `nested too deeply`. The two changes met on main. State that a running command puts back itself belongs in `Place` (`interpreter/timed.rs`). The jq threads are TM-DOS-164, since both changes had taken 163.
 * **Faster builds**: a bashkit compile took 94 seconds on 4 cores and takes 44. Half of it was rustc proving again and again that futures holding a reqwest client or an ssh session are `Send`. See [Testing](operations/testing.md#ci-time).
 * **Recorded cases without real sleeps**: the matrices `late-jobs` and `exec-substitution` gave a background job 40 ms of slack, too little on a busy Windows runner. Their 623 cases run on a simulated clock (`emit_paused_time`). See [Testing](operations/testing.md).
