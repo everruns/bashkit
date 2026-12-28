@@ -71,8 +71,9 @@ tool loop: a script runs commands and pipes their output.
 - By hand with real keys: `cargo run --example shell -- 'SCRIPT'`.
   `cargo run --example record -- ../../site/public/casts/llm-command.cast` runs
   `examples/demo.txt` and writes the recording in the docs.
-- `examples/chat-agent` is an agent in one bash loop with two in-memory MCP
-  servers (mcpfs). Without a key it plays scripted replies, which CI runs. The
+- The top-level `examples/chat-agent` is an agent in one bash loop with two
+  in-memory MCP servers (mcpfs). It is a member of the `contrib/llm` workspace,
+  so both share one lockfile and one CI job. Without a key it plays scripted replies, which CI runs. The
   GIF in its README comes from `--record OUT.cast`.
 
 User documentation: [The llm command](../../docs/llm-command.md). Its Rust examples

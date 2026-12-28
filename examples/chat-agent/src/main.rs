@@ -2,7 +2,7 @@
 //! shell with the `llm` command and two MCP servers mounted as files.
 //!
 //! ```text
-//! OPENAI_API_KEY=... cargo run --example chat-agent
+//! OPENAI_API_KEY=... cargo run
 //! ```
 //!
 //! Without a key, scripted replies stand in for the model. See README.md.
@@ -18,7 +18,7 @@ use bashkit_llm::{Llm, LlmLimits, Provider, drivers};
 use everruns_llmsim::{LlmSimConfig, LlmSimDriver};
 use tokio::io::{AsyncBufReadExt, BufReader, Lines, Stdin, stdin};
 
-#[path = "../common/cast.rs"]
+#[path = "../../../contrib/llm/examples/common/cast.rs"]
 mod cast;
 mod ship;
 
