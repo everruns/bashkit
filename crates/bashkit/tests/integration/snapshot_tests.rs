@@ -347,48 +347,79 @@ async fn snapshot_preserves_functions() {
     assert_eq!(r.stdout.trim(), "hi world");
 }
 
-#[tokio::test]
-async fn snapshot_restores_functions_from_source_when_ast_missing() {
-    let mut bash = Bash::new();
-    bash.exec("greet() { echo \"hi $1\"; }").await.unwrap();
-
-    let bytes = legacy_v1_bytes(&bash);
+fn v1_with_function(name: &str, function: serde_json::Value) -> serde_json::Result<Snapshot> {
+    let bytes = legacy_v1_bytes(&Bash::new());
     let mut json: serde_json::Value = serde_json::from_slice(&bytes[32..]).unwrap();
-    json["shell"]["functions"]["greet"] = serde_json::json!({
-        "source": "greet() { echo \"hi $1\"; }"
-    });
-
-    let rewritten: Snapshot = serde_json::from_value(json).unwrap();
-    let bytes = rewritten.to_bytes().unwrap();
-    let mut restored = Bash::from_snapshot(&bytes).unwrap();
-
-    let result = restored
-        .exec("type greet >/dev/null 2>&1; echo $?; greet world")
-        .await
-        .unwrap();
-    assert_eq!(result.stdout, "0\nhi world\n");
+    json["shell"]["functions"][name] = function;
+    serde_json::from_value(json)
 }
 
 #[tokio::test]
-async fn snapshot_restores_legacy_function_shape_without_wrapper() {
+async fn snapshot_stores_functions_as_source_only() {
+    let source = "greet() { cat <<EOF\nhi $1\nEOF\n}";
     let mut bash = Bash::new();
-    bash.exec("greet() { echo \"hi $1\"; }").await.unwrap();
+    bash.exec(source).await.unwrap();
 
     let bytes = legacy_v1_bytes(&bash);
-    let parsed = Snapshot::from_bytes(&bytes).unwrap();
-    let legacy_func = serde_json::to_value(parsed.shell.functions.get("greet").unwrap()).unwrap();
-    let mut json: serde_json::Value = serde_json::from_slice(&bytes[32..]).unwrap();
-    json["shell"]["functions"]["greet"] = legacy_func;
+    let json: serde_json::Value = serde_json::from_slice(&bytes[32..]).unwrap();
+    assert_eq!(
+        json["shell"]["functions"],
+        serde_json::json!({"greet": {"source": source}})
+    );
 
-    let rewritten: Snapshot = serde_json::from_value(json).unwrap();
-    let bytes = rewritten.to_bytes().unwrap();
     let mut restored = Bash::from_snapshot(&bytes).unwrap();
-
     let result = restored
-        .exec("type greet >/dev/null 2>&1; echo $?; greet world")
+        .exec("greet world; declare -f greet")
         .await
         .unwrap();
-    assert_eq!(result.stdout, "0\nhi world\n");
+    let original = bash.exec("greet world; declare -f greet").await.unwrap();
+    assert!(result.stdout.starts_with("hi world\n"), "{}", result.stdout);
+    assert_eq!(result.stdout, original.stdout);
+}
+
+// Every shape a release has written: 0.1.20 to 0.25.0 stored a syntax tree next
+// to the source, and the oldest of them could store it without the wrapper.
+#[tokio::test]
+async fn snapshot_restores_functions_saved_with_a_syntax_tree() {
+    let source = "greet() { echo \"hi $1\"; }";
+    let tree = serde_json::json!({"name": "greet", "body": {"Compound": [{"BraceGroup": []}, []]}});
+    for function in [
+        serde_json::json!({"source": source, "ast": tree}),
+        serde_json::json!({"source": source, "name": "greet", "body": tree["body"], "span": {}}),
+    ] {
+        let bytes = v1_with_function("greet", function)
+            .unwrap()
+            .to_bytes()
+            .unwrap();
+        let mut restored = Bash::from_snapshot(&bytes).unwrap();
+        let result = restored.exec("greet world").await.unwrap();
+        assert_eq!(result.stdout, "hi world\n");
+    }
+}
+
+#[tokio::test]
+async fn snapshot_refuses_functions_without_usable_source() {
+    let tree = serde_json::json!({"ast": {"name": "greet"}});
+    let error = v1_with_function("greet", tree).unwrap_err();
+    assert!(error.to_string().contains("missing source"), "{error}");
+
+    for (source, expected) in [
+        ("other() { :; }", "does not match"),
+        ("greet() { :; }\necho ran", "exactly one command"),
+        ("greet() { :; }; echo ran", "expected function definition"),
+        ("echo ran", "expected function definition"),
+        ("greet() {", "failed to parse"),
+    ] {
+        let bytes = v1_with_function("greet", serde_json::json!({"source": source}))
+            .unwrap()
+            .to_bytes()
+            .unwrap();
+        let mut target = Bash::new();
+        target.exec("kept=yes").await.unwrap();
+        let error = target.restore_snapshot(&bytes).unwrap_err();
+        assert!(error.to_string().contains(expected), "{source}: {error}");
+        assert_eq!(target.exec("echo $kept").await.unwrap().stdout, "yes\n");
+    }
 }
 
 #[tokio::test]

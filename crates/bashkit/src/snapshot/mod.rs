@@ -85,7 +85,7 @@
 //! - Environment variables
 //! - Current working directory
 //! - Last exit code (`$?`)
-//! - Shell functions (AST plus original source when available)
+//! - Shell functions (as source text)
 //! - Shell aliases
 //! - Trap handlers
 //! - VFS contents (files, directories, symlinks)
@@ -159,7 +159,7 @@ pub struct Snapshot {
 pub struct SnapshotOptions {
     /// Skip virtual filesystem contents and capture shell state only.
     pub exclude_filesystem: bool,
-    /// Skip shell functions and avoid cloning AST-backed function state.
+    /// Skip shell functions and avoid cloning their source text.
     pub exclude_functions: bool,
 }
 

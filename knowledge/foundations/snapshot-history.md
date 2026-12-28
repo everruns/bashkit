@@ -20,6 +20,11 @@ replacing files or shell state (TM-DOS-061). Missing source, parse failure or
 a limit violation rejects the restore. The infallible in-memory
 `restore_shell_state` helper still restores eligible functions individually.
 
+A snapshot holds only the source text of a function. Up to 0.25.0 it also held
+the syntax tree, which restore did not use. That tree is ignored on load. Every
+release since 0.1.20 writes the source, so only older snapshots with functions
+are refused, and those releases can read snapshots without a tree.
+
 ## Host callbacks on snapshot construction
 
 JS `BashTool.fromSnapshot` and `fromSnapshotKeyed` register the caller's supplied
