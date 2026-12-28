@@ -31,6 +31,7 @@ struct Place {
     loop_depth: usize,
     loop_counts: usize,
     return_depth: usize,
+    wrapper_depth: usize,
     trap_nesting: usize,
     in_trap: bool,
     err_trap_skip_stage: bool,
@@ -273,6 +274,7 @@ impl Interpreter {
             loop_depth: self.loop_depth,
             loop_counts: self.counters.loop_iterations.len(),
             return_depth: self.return_depth,
+            wrapper_depth: self.wrapper_depth,
             trap_nesting: self.trap_nesting,
             in_trap: self.in_trap,
             err_trap_skip_stage: self.err_trap_skip_stage,
@@ -315,6 +317,7 @@ impl Interpreter {
         self.loop_depth = place.loop_depth;
         self.counters.loop_iterations.truncate(place.loop_counts);
         self.return_depth = place.return_depth;
+        self.wrapper_depth = place.wrapper_depth;
         self.trap_nesting = place.trap_nesting;
         self.in_trap = place.in_trap;
         self.err_trap_skip_stage = place.err_trap_skip_stage;

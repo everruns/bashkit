@@ -1434,7 +1434,7 @@ async fn jq_answers_while_it_reads() {
     }
 }
 
-/// THREAT[TM-DOS-163]: a filter on a thread ends with its command, keeps the
+/// THREAT[TM-DOS-164]: a filter on a thread ends with its command, keeps the
 /// limits, and more of them than there are threads still answer.
 #[cfg(all(feature = "jq", not(target_family = "wasm")))]
 #[tokio::test]

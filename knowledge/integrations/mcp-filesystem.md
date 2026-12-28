@@ -107,7 +107,7 @@ host, which passes the token as a credential or supplies an authenticated
 ## Limits
 
 Per mount `McpLimits`, lower than mcpfs because tenants share a process:
-50,000 nodes (mcpfs 262,144), 8 MiB catalog bytes (64 MiB), 256 entries /
+50,000 nodes (mcpfs 262,144), 16 MiB catalog bytes (64 MiB), 256 entries /
 4 MiB resource cache per server (16 MiB). Unchanged from mcpfs: 8 MiB tool
 arguments, 64 KiB help, 120 s discovery timeout (also cut by the `exec` timeout). Tool calls and
 resource reads default to mcpfs's 5 s but are set per mount (`tool_timeout`,
