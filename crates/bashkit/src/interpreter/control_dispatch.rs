@@ -524,7 +524,13 @@ macro_rules! compound_redirect_body {
                 }
             };
 
-            let mut result = control_compound!($kind, $shell, $compound $(, $prepared)?).await;
+            let live = $shell.begin_live_region(&region);
+            let body = control_compound!($kind, $shell, $compound $(, $prepared)?);
+            let mut result = match &live {
+                Some(live) => Box::pin(live.run(body)).await,
+                None => body.await,
+            };
+            $shell.end_live_region(live, &mut result);
             if !$redirects.is_empty() {
                 let fails = !matches!($compound, CompoundCommand::Subshell(_));
                 $shell.run_exit_trap_in_place(&mut result, fails).await;

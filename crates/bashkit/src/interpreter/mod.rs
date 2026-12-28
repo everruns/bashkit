@@ -56,6 +56,7 @@ mod glob;
 mod grow_stack;
 mod history;
 mod jobs;
+mod live_region;
 pub(crate) mod output;
 mod pattern_regex;
 pub(crate) mod pipe;
@@ -2521,6 +2522,8 @@ pub struct Interpreter {
     /// `timeout` collects this shell's output: nothing it runs may write to
     /// the caller's streams (see `timed.rs`).
     collects_output: bool,
+    /// Set below `timeout` and in a job: see `live_region.rs`.
+    live_regions: Option<Arc<live_region::LiveRegions>>,
     /// Where a command that `timeout` drops leaves the stderr it still held.
     cut_stderr: Option<timed::Collected>,
     /// Address of the stage's own simple command when it is a streaming
@@ -3277,6 +3280,7 @@ impl Interpreter {
             pipe_out: None,
             collects_output: false,
             cut_stderr: None,
+            live_regions: None,
             stream_stdout_command: None,
             nofork: Arc::default(),
             nofork_now: false,
@@ -3518,6 +3522,7 @@ impl Interpreter {
             pipe_out: None,
             collects_output: false,
             cut_stderr: None,
+            live_regions: None,
             stream_stdout_command: None,
             // A job runs no command in place until told so (`spawn_in_background`).
             nofork: Arc::new(NoforkScope {
@@ -3986,6 +3991,7 @@ impl Interpreter {
         self.pipe_out = None;
         self.collects_output = false;
         self.cut_stderr = None;
+        self.live_regions = None;
         self.builtin_stdin_pipe = None;
         self.builtin_stdin_consumed = None;
         self.builtin_stdout_pipe = None;
@@ -8512,6 +8518,9 @@ impl Interpreter {
             if self.output_callback.is_some() {
                 child.cut_stderr = self.cut_stderr.clone();
             }
+            if let Some(list) = &self.live_regions {
+                child.live_regions = Some(live_region::LiveRegions::below(Some(list)));
+            }
             child.begin_capture();
             child.forget_condition(command);
             // The pipeline as a whole fires ERR, not its stages.
@@ -8920,6 +8929,8 @@ impl Interpreter {
             };
             job_pid = child.bashpid;
             child.stdin = self.stdin_for_job();
+            // Whoever started it may look at its file while it runs.
+            child.live_regions = Some(Default::default());
             child.forget_condition(cmd);
             let writer =
                 self.connect_job_output(&mut child, Self::redirects_stdout(command_redirects(cmd)));
@@ -12985,7 +12996,13 @@ impl Interpreter {
                 Ok(region) => region,
                 Err(failed) => return Ok(failed),
             };
-            let mut result = self.execute_builtin_plan_inner(plan).await;
+            let live = self.begin_live_region(&region);
+            let body = self.execute_builtin_plan_inner(plan);
+            let mut result = match &live {
+                Some(live) => Box::pin(live.run(body)).await,
+                None => body.await,
+            };
+            self.end_live_region(live, &mut result);
             let output = self.leave_output_region(region, &mut result);
             self.write_region_output(result?, output).await
         })

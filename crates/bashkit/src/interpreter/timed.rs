@@ -10,6 +10,7 @@
 //!   entered: a child shell for a script, a pipeline stage, a redirected
 //!   region. The state is restored from a snapshot, as for a subshell.
 
+use super::live_region::LiveRegions;
 use super::*;
 use std::sync::Mutex as StdMutex;
 
@@ -58,13 +59,31 @@ struct Place {
     expanded_element: Option<(String, String)>,
 }
 
-/// What `run_with_timeout` replaced to collect output.
-struct Replaced {
+/// What `collect_output` replaced.
+pub(super) struct Replaced {
     callback: Option<OutputCallback>,
     pipe_out: Option<Arc<pipe::Pipe>>,
     stage_command: Option<usize>,
-    counts: (u64, usize, usize),
+    counts: Counts,
     collects_output: bool,
+}
+
+/// What the shell has sent to its caller, or as a stage to its reader.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Counts {
+    pub(super) emits: u64,
+    pub(super) stdout: usize,
+    pub(super) stderr: usize,
+}
+
+/// The caller's callback, lent to a command that may be dropped.
+#[derive(Default)]
+struct Lent {
+    callback: Option<OutputCallback>,
+    /// What went through it.
+    sent: Counts,
+    /// A copy of that, for a caller that also gets it as a result.
+    copy: Option<ExecResult>,
 }
 
 impl Interpreter {
@@ -82,14 +101,26 @@ impl Interpreter {
         let budget = self.execution_budget.clone();
         let collected = Collected::default();
         let outer_cut = self.cut_stderr.replace(Arc::clone(&collected));
-        // In a pipeline stage stdout is live and stderr is not.
-        let in_stage = self.output_callback.is_some() && self.pipe_out.is_some();
-        let stage_callback = in_stage
-            .then(|| self.output_callback.replace(self.stderr_sink(&collected)))
-            .flatten();
+        let regions = LiveRegions::below(self.live_regions.as_ref());
+        let outer_regions = self.live_regions.replace(Arc::clone(&regions));
+        let counts = self.counts();
         // A redirect, `$( )` or a pipeline stage sets the callback aside while
-        // it runs, and would drop it with the command: lend a copy instead.
-        let live_callback = (!in_stage).then(|| self.lend_callback()).flatten();
+        // it runs, and would drop it with the command: lend it instead.
+        let lent = self.lend_callback();
+        // In a pipeline stage stdout is live and stderr is not.
+        if lent.is_some() && self.pipe_out.is_some() {
+            let stderr = self.stderr_sink(&collected);
+            self.output_callback = lent.clone().map(|lent| -> OutputCallback {
+                let mut stderr = stderr;
+                Box::new(move |out, err| {
+                    lend(&lent).sent.emits += 1;
+                    stderr(out, err);
+                })
+            });
+        }
+        let pipe_out = self.pipe_out.clone();
+        let stage_command = self.stream_stdout_command;
+        let collects_output = self.collects_output;
         let collector = match self.output_callback {
             Some(_) => None,
             None => {
@@ -126,6 +157,7 @@ impl Interpreter {
                 .await
         };
         self.cut_stderr = outer_cut;
+        self.live_regions = outer_regions;
         self.leave_stdin(stdin_scope);
         self.stdin = outer_stdin.clone();
 
@@ -142,32 +174,61 @@ impl Interpreter {
             self.builtin_stdin_pipe = None;
             self.builtin_stdout_pipe = None;
             self.builtin_stdin_consumed = None;
+            self.pipe_out = pipe_out;
+            self.stream_stdout_command = stage_command;
+            self.collects_output = collects_output;
         }
-        if stage_callback.is_some() {
-            self.output_callback = stage_callback;
-        }
-        if let Some(lent) = live_callback {
-            self.output_callback = lent.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let mut sent = Lent::default();
+        if let Some(lent) = lent {
+            sent = std::mem::take(&mut *lend(&lent));
+            self.output_callback = sent.callback.take();
         }
         let take_seen =
             || std::mem::take(&mut *collected.lock().unwrap_or_else(|e| e.into_inner()));
         let Some((replaced, pipe)) = collector else {
+            if let Ok(result) = outcome {
+                return Ok((result?, false));
+            }
             // Stdout was written live: whoever reads it has it.
-            return match outcome {
-                Ok(result) => Ok((result?, false)),
-                Err(_) => Ok((take_seen(), true)),
-            };
+            self.set_counts(Counts {
+                emits: counts.emits + sent.sent.emits,
+                stdout: counts.stdout + sent.sent.stdout,
+                stderr: counts.stderr + sent.sent.stderr,
+            });
+            let mut seen = take_seen();
+            let mut cut = self.finish_cut_regions(&regions).await?;
+            self.append_output(
+                &mut seen.stdout,
+                &mut seen.stderr,
+                &mut cut.stdout,
+                &mut cut.stderr,
+                false,
+            )?;
+            // In a stage the stderr goes up with the result, as always.
+            let emits = self.output_emit_count;
+            if emits != counts.emits {
+                let none = crate::StreamData::new();
+                let stderr = if self.pipe_out.is_some() {
+                    &none
+                } else {
+                    &seen.stderr
+                };
+                self.maybe_emit_output(&seen.stdout, stderr, emits).await?;
+            }
+            if let Some(mut copy) = sent.copy {
+                self.append_output(
+                    &mut copy.stdout,
+                    &mut copy.stderr,
+                    &mut seen.stdout,
+                    &mut seen.stderr,
+                    false,
+                )?;
+                seen = copy;
+            }
+            return Ok((seen, true));
         };
         let sent = self.output_stream_stdout_bytes;
-        self.output_callback = replaced.callback;
-        self.pipe_out = replaced.pipe_out;
-        self.stream_stdout_command = replaced.stage_command;
-        self.collects_output = replaced.collects_output;
-        (
-            self.output_emit_count,
-            self.output_stream_stdout_bytes,
-            self.output_stream_stderr_bytes,
-        ) = replaced.counts;
+        self.put_back(replaced);
 
         let mut seen = take_seen();
         let Ok(result) = outcome else {
@@ -175,6 +236,14 @@ impl Interpreter {
             let rest = pipe.take_all();
             seen.stdout
                 .try_append(&crate::StreamData::from(rest), usize::MAX, &budget)?;
+            let mut cut = self.finish_cut_regions(&regions).await?;
+            self.append_output(
+                &mut seen.stdout,
+                &mut seen.stderr,
+                &mut cut.stdout,
+                &mut cut.stderr,
+                false,
+            )?;
             return Ok((seen, true));
         };
         let mut result = result?;
@@ -269,28 +338,54 @@ impl Interpreter {
 
     /// Send this shell's output to `pipe` (stdout) and `collected` (stderr),
     /// as a pipeline stage does.
-    fn collect_output(&mut self, pipe: &Arc<pipe::Pipe>, collected: &Collected) -> Replaced {
+    pub(super) fn collect_output(
+        &mut self,
+        pipe: &Arc<pipe::Pipe>,
+        collected: &Collected,
+    ) -> Replaced {
         let callback = self.stderr_sink(collected);
+        let counts = self.counts();
+        self.set_counts(Counts::default());
         Replaced {
             callback: self.output_callback.replace(callback),
             pipe_out: self.pipe_out.replace(Arc::clone(pipe)),
             stage_command: self.stream_stdout_command.take(),
-            counts: (
-                std::mem::take(&mut self.output_emit_count),
-                std::mem::take(&mut self.output_stream_stdout_bytes),
-                std::mem::take(&mut self.output_stream_stderr_bytes),
-            ),
+            counts,
             collects_output: std::mem::replace(&mut self.collects_output, true),
         }
     }
 
+    /// Undo `collect_output`.
+    pub(super) fn put_back(&mut self, replaced: Replaced) {
+        self.output_callback = replaced.callback;
+        self.pipe_out = replaced.pipe_out;
+        self.stream_stdout_command = replaced.stage_command;
+        self.collects_output = replaced.collects_output;
+        self.set_counts(replaced.counts);
+    }
+
     /// Put a callback in place that calls the current one, and return where
     /// that is kept.
-    fn lend_callback(&mut self) -> Option<Arc<StdMutex<Option<OutputCallback>>>> {
-        let kept = Arc::new(StdMutex::new(Some(self.output_callback.take()?)));
+    fn lend_callback(&mut self) -> Option<Arc<StdMutex<Lent>>> {
+        let copies = self.retain_streamed_output() && self.pipe_out.is_none();
+        let kept = Arc::new(StdMutex::new(Lent {
+            callback: Some(self.output_callback.take()?),
+            sent: Counts::default(),
+            copy: copies.then(ExecResult::default),
+        }));
         let lent = Arc::clone(&kept);
+        let budget = self.execution_budget.clone();
         self.output_callback = Some(Box::new(move |out, err| {
-            if let Some(callback) = &mut *lent.lock().unwrap_or_else(|e| e.into_inner()) {
+            let mut lent = lend(&lent);
+            lent.sent.emits += 1;
+            lent.sent.stdout += out.len();
+            lent.sent.stderr += err.len();
+            if let Some(copy) = &mut lent.copy {
+                // Over the memory limit the command itself fails.
+                let _ = copy.stdout.try_append(out, usize::MAX, &budget);
+                let _ = copy.stderr.try_append(err, usize::MAX, &budget);
+            }
+            if let Some(callback) = &mut lent.callback {
                 callback(out, err);
             }
         }));
@@ -308,7 +403,11 @@ impl Interpreter {
     }
 }
 
-fn append(
+fn lend(lent: &StdMutex<Lent>) -> std::sync::MutexGuard<'_, Lent> {
+    lent.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub(super) fn append(
     collected: &StdMutex<ExecResult>,
     chunk: &[u8],
     budget: &crate::limits::ExecutionBudget,

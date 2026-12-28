@@ -334,6 +334,7 @@ impl Interpreter {
         // THREAT[TM-DOS-122]: a coproc is a background job.
         let slot = self.jobs.try_claim(self.limits.max_background_jobs);
         let mut child = self.fork_for_job();
+        child.live_regions = Some(Default::default());
         let depth_ok = child.counters.push_subshell(&child.limits).is_ok();
         match slot.filter(|_| depth_ok) {
             Some(slot) => Some((child, slot)),

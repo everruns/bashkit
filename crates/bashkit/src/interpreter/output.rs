@@ -106,6 +106,14 @@ impl OutputScope {
         Ok(true)
     }
 
+    /// No command of this scope runs any more: end it and take what others
+    /// wrote to it.
+    pub(super) fn end_with_late(&self) -> [crate::StreamData; 2] {
+        let mut late = self.late();
+        late.ended = true;
+        std::mem::take(&mut late.streams)
+    }
+
     /// No command of this scope runs any more.
     fn end(&self) {
         self.late().ended = true;
@@ -142,6 +150,21 @@ pub(super) struct OutputRegion {
     callback: Option<OutputCallback>,
     merge: Option<bool>,
     opened: Option<Box<OpenedRegion>>,
+}
+
+impl OutputRegion {
+    /// Where stdout and stderr of the region go. `None`: it changes neither.
+    pub(super) fn targets(&self) -> Option<[FdTarget; 2]> {
+        let opened = self.opened.as_ref()?;
+        if opened.streams.iter().all(Option::is_none) {
+            return None;
+        }
+        let target = |stream: Stream| match &opened.streams[stream as usize] {
+            Some(target) => target.clone(),
+            None => FdTarget::Scope(Arc::clone(&opened.outer), stream),
+        };
+        Some([target(Stream::Out), target(Stream::Err)])
+    }
 }
 
 struct OpenedRegion {
@@ -211,7 +234,7 @@ impl OpenFds {
     }
 }
 
-type Boxed<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
+pub(super) type Boxed<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
 
 impl Interpreter {
     /// Where fd 1 or 2 points now.
@@ -690,7 +713,7 @@ impl Interpreter {
     }
 
     /// [`Self::write_target`], with the failure of a file in `result`.
-    async fn write_reported(
+    pub(super) async fn write_reported(
         &mut self,
         target: &FdTarget,
         data: &mut crate::StreamData,
@@ -912,7 +935,15 @@ impl Interpreter {
                 Err(failed) => return Ok(failed),
             };
             self.output_routed = false;
-            let mut result = run(self, []).await;
+            let live = self.begin_live_region(&region);
+            let mut result = match &live {
+                Some(live) => {
+                    let body = run(self, []);
+                    Box::pin(live.run(body)).await
+                }
+                None => run(self, []).await,
+            };
+            self.end_live_region(live, &mut result);
             self.settle_own_output(&mut result, None).await;
             let output = self.leave_output_region(region, &mut result);
             self.write_region_output(result?, output).await

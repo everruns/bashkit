@@ -181,28 +181,9 @@ async fn a_live_caller_gets_everything_once() {
         ),
     ];
     for (script, stdout, stderr) in cases {
-        let taken = Arc::new(Mutex::new((String::new(), String::new())));
-        let sink = Arc::clone(&taken);
-        let result = Bash::new()
-            .exec_streaming(
-                script,
-                Box::new(move |out, err| {
-                    let mut taken = sink.lock().unwrap();
-                    taken.0.push_str(&out.text_lossy());
-                    taken.1.push_str(&err.text_lossy());
-                }),
-            )
-            .await
-            .unwrap();
-        let taken = taken.lock().unwrap();
-        assert_eq!(taken.0, stdout, "{script}");
-        assert_eq!(sorted_lines(&taken.1), sorted_lines(stderr), "{script}");
-        assert_eq!(result.stdout, stdout, "{script}");
-        assert_eq!(
-            sorted_lines(&result.stderr.text_lossy()),
-            sorted_lines(stderr),
-            "{script}"
-        );
+        let (out, err) = run_live(script).await;
+        assert_eq!(out, stdout, "{script}");
+        assert_eq!(sorted_lines(&err), sorted_lines(stderr), "{script}");
     }
 }
 
@@ -211,6 +192,148 @@ fn sorted_lines(text: &str) -> Vec<&str> {
     let mut lines: Vec<&str> = text.lines().collect();
     lines.sort_unstable();
     lines
+}
+
+/// A file holds what was printed to it, also when the writer is stopped or
+/// still at work. Bash writes at once; here it takes at most 0.1 s.
+#[tokio::test(start_paused = true)]
+async fn a_file_has_what_was_printed_to_it() {
+    let cases = [
+        // Stopped by `timeout`, in every kind of region.
+        ("timeout 1 bash -c '{ echo a; sleep 9; } > o'; cat o", "a\n"),
+        ("timeout 1 bash -c '(echo a; sleep 9) >> o'; cat o", "a\n"),
+        (
+            "timeout 1 bash -c 'for i in 1 2; do echo $i; sleep 0.6; done > o'; cat o",
+            "1\n2\n",
+        ),
+        (
+            "printf 'echo a; sleep 9' > s; chmod +x s; timeout 1 bash -c './s > o'; cat o",
+            "a\n",
+        ),
+        (
+            "timeout 1 bash -c 'f() { echo a; sleep 9; }; f > o'; cat o",
+            "a\n",
+        ),
+        (
+            "timeout 1 bash -c 'eval \"echo a; sleep 9\" > o'; cat o",
+            "a\n",
+        ),
+        (
+            "timeout 1 bash -c 'bash -c \"echo a; sleep 9\" > o'; cat o",
+            "a\n",
+        ),
+        (
+            "timeout 1 bash -c 'env A=1 bash -c \"echo a; sleep 9\" > o'; cat o",
+            "a\n",
+        ),
+        (
+            "timeout 1 bash -c 'timeout 5 bash -c \"echo a; sleep 9\" > o'; cat o",
+            "a\n",
+        ),
+        // Below 0.1 s nothing was written early.
+        (
+            "timeout 0.05 bash -c '{ echo a; sleep 9; } > o'; cat o",
+            "a\n",
+        ),
+        // Regions in regions, stages and substitutions.
+        (
+            "timeout 1 bash -c '{ echo a; { echo b; sleep 9; } > p; } > o'; cat o p",
+            "a\nb\n",
+        ),
+        (
+            "timeout 1 bash -c '{ echo a; { echo b; echo e >&2; sleep 9; } 2> p; } > o'; cat o p",
+            "a\nb\ne\n",
+        ),
+        (
+            "timeout 1 bash -c '{ { echo a; sleep 9; } > o; } | cat'; cat o",
+            "a\n",
+        ),
+        (
+            "timeout 1 bash -c 'x=$({ echo a; sleep 9; } > o)'; cat o",
+            "a\n",
+        ),
+        (
+            "timeout 1 bash -c 'timeout 5 bash -c \"{ echo a; sleep 9; } > o\"'; cat o",
+            "a\n",
+        ),
+        // Stderr, alone and joined.
+        (
+            "timeout 1 bash -c '{ echo a; echo e >&2; sleep 9; } > o 2>&1'; cat o",
+            "a\ne\n",
+        ),
+        (
+            "timeout 1 bash -c '{ echo a; echo e >&2; sleep 9; } 2> o'; echo -; cat o",
+            "a\n-\ne\n",
+        ),
+        (
+            "timeout 1 bash -c 'echo x; { echo a; sleep 9; } 2> o'; echo -",
+            "x\na\n-\n",
+        ),
+        (
+            "x=$(timeout 1 bash -c 'echo x; { echo a; sleep 9; } 2> o'); echo $x",
+            "x a\n",
+        ),
+        // What a region left behind does not stick to the shell.
+        (
+            "timeout 1 bash -c '{ echo a; sleep 9; } > o'; echo b; { echo c; } > p; echo d; cat o p",
+            "b\nd\na\nc\n",
+        ),
+        // Not stopped: the file is as ever.
+        (
+            "timeout 9 bash -c '{ echo a; sleep 1; echo b; seq 3; } > o'; cat o",
+            "a\nb\n1\n2\n3\n",
+        ),
+        (
+            "timeout 9 bash -c '{ seq 50000; } > o'; wc -l < o; tail -n 1 o",
+            "50000\n50000\n",
+        ),
+        (
+            "timeout 9 bash -c '{ echo a; bash -c \"trap \\\"echo t\\\" EXIT; echo b\"; } > o'; cat o",
+            "a\nb\nt\n",
+        ),
+        // Beside other commands.
+        (
+            "{ echo a; sleep 2; echo b; } > o & sleep 1; cat o; wait; cat o",
+            "a\na\nb\n",
+        ),
+        (
+            "printf 'echo a; sleep 2; echo b' > s; chmod +x s; ./s > o & sleep 1; cat o; wait; cat o",
+            "a\na\nb\n",
+        ),
+        (
+            "{ for i in 1 2 3; do echo $i; sleep 1; done; } > o & sleep 1.5; wc -l < o; kill %1; wait; wc -l < o",
+            "2\n2\n",
+        ),
+    ];
+    for (script, expected) in cases {
+        assert_eq!(run(script).await.stdout, expected, "{script}");
+        assert_eq!(run_live(script).await.0, expected, "live: {script}");
+    }
+}
+
+/// The output a live caller was given, and the result: they must agree.
+async fn run_live(script: &str) -> (String, String) {
+    let taken = Arc::new(Mutex::new((String::new(), String::new())));
+    let sink = Arc::clone(&taken);
+    let result = Bash::new()
+        .exec_streaming(
+            script,
+            Box::new(move |out, err| {
+                let mut taken = sink.lock().unwrap();
+                taken.0.push_str(&out.text_lossy());
+                taken.1.push_str(&err.text_lossy());
+            }),
+        )
+        .await
+        .unwrap();
+    let taken = taken.lock().unwrap().clone();
+    assert_eq!(result.stdout, taken.0, "{script}");
+    assert_eq!(
+        sorted_lines(&result.stderr.text_lossy()),
+        sorted_lines(&taken.1),
+        "{script}"
+    );
+    taken
 }
 
 /// Four times the output of a pipe's buffer, through every kind of stage.
