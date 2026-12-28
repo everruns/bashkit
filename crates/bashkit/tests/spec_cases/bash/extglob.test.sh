@@ -140,3 +140,38 @@ a.c a.h n.txt
 a.c
 a.c a.h b.c
 ### end
+
+### extglob_group_matches_empty_end
+shopt -s extglob
+for p in 'a!(b)' 'a!(b)c' 'a@(|b)' 'a+(|b)' 'a!(*)' 'a!(|b)' '*!(a)' 'a@(b)' 'a!(b)!(c)'; do
+  for v in a ab ac abc; do [[ $v == $p ]] && printf '%s ' "$v"; done; echo "| $p"
+done
+x=ab; echo "${x%b!(c)}" "${x#a!(b)}" "${x/b!(z)/_}"
+mkdir -p /tmp/qgb && cd /tmp/qgb && : > a && : > ab && echo a!(b) a!('b')
+### expect
+a ac abc | a!(b)
+ac | a!(b)c
+a ab | a@(|b)
+a ab | a+(|b)
+| a!(*)
+ac abc | a!(|b)
+ab ac abc | *!(a)
+ab | a@(b)
+a ab ac abc | a!(b)!(c)
+a b a_
+a a
+### end
+
+### extglob_repeat_with_empty_alternative_ends
+shopt -s extglob
+for v in '' a b aa ab aab; do
+  for p in '+(a|)b' '*(a|)b' 'a+(a|)b' '+(|a)'; do [[ $v == $p ]] && printf '%s ' "$p"; done; echo "| $v"
+done
+### expect
++(|a) | 
++(|a) | a
++(a|)b *(a|)b | b
++(|a) | aa
++(a|)b *(a|)b a+(a|)b | ab
++(a|)b *(a|)b a+(a|)b | aab
+### end

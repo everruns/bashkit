@@ -380,6 +380,12 @@ pub(super) fn split_keyed_word(word: &Word) -> Option<(Word, Word, bool)> {
                             value_parts.push(p.clone());
                             value_quoted.push(quoted_at(i));
                         }
+                        // Neither side globs, so quoted text drops the escapes
+                        // that keep it literal in a glob (`[1]='a,b'*`).
+                        if word.quoted && word.has_unquoted_glob {
+                            crate::parser::unescape_glob_parts(&mut key_parts);
+                            crate::parser::unescape_glob_parts(&mut value_parts);
+                        }
                         let make = |parts: Vec<WordPart>, quoted: Vec<bool>| Word {
                             quoted: !quoted.is_empty() && quoted.iter().all(|q| *q),
                             parts,
@@ -1663,8 +1669,12 @@ impl Interpreter {
     /// One brace-expanded compound element: splitting, splats, then globbing
     /// for words with unquoted literal text.
     async fn expand_element_word(&mut self, word: &Word) -> Result<Vec<String>> {
-        let is_unquoted_expansion =
-            !word.quoted && word.parts.iter().any(Self::is_field_split_expansion);
+        // `a=("x,"*$v ${w}"y")`: the unquoted part of a mixed word splits too.
+        let is_unquoted_expansion = word
+            .parts
+            .iter()
+            .enumerate()
+            .any(|(i, p)| !Self::part_is_quoted(word, i) && Self::is_field_split_expansion(p));
         let is_splat = word.quoted
             && word.parts.len() == 1
             && matches!(
@@ -1693,7 +1703,9 @@ impl Interpreter {
         if is_splat || word.quoted && !word.has_unquoted_glob && word_has_at_splat(word) {
             return self.expand_word_to_fields(word).await;
         }
-        let value = self.expand_array_word(word).await?;
+        // The glob escapes stay in until the glob ran: `a=('*'x*)` matches a
+        // literal star.
+        let value = Box::pin(self.expand_word_buffer(word, None, true)).await?;
         let literal_only = word.parts.iter().all(|p| matches!(p, WordPart::Literal(_)));
         let globbable = if word.quoted {
             word.has_unquoted_glob

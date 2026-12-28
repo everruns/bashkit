@@ -406,7 +406,7 @@ impl Interpreter {
             .into_inner())
     }
 
-    async fn expand_word_buffer(
+    pub(super) async fn expand_word_buffer(
         &mut self,
         word: &Word,
         mut prompts: Option<Vec<String>>,
@@ -1818,8 +1818,6 @@ impl Interpreter {
                 self.fields_for_glob = for_glob;
                 return self.expand_word_to_fields(&keyed).await;
             }
-            // Taken at once so nested command substitutions never see it.
-            let decl_operand = std::mem::take(&mut self.decl_operand_fields);
             // Check if the word contains only an array expansion or $@/$*
             if word.parts.len() == 1 {
                 // Handle $@ and $* as special parameters
@@ -1940,19 +1938,8 @@ impl Interpreter {
             // Per POSIX, unquoted variable/command/arithmetic expansion results undergo
             // field splitting on IFS.
             // IFS splitting applies to unquoted expansions only.
-            // Skip splitting for assignment-like words (e.g., result="$1") where
-            // the lexer stripped quotes from a mixed-quoted word (produces Token::Word
-            // with quoted: false even though the expansion was inside double quotes).
-            // Only a declaration builtin's `name=value` operand skips
-            // splitting; `echo x=$v` splits like any word (bash).
-            let is_assignment_word = decl_operand
-                && matches!(
-                    word.parts.first(),
-                    Some(WordPart::Literal(s)) if Self::is_assignment_prefix(s)
-                );
-            let has_expansion = !word.quoted
-                && !is_assignment_word
-                && word.parts.iter().any(Self::is_field_split_expansion);
+            let has_expansion =
+                !word.quoted && word.parts.iter().any(Self::is_field_split_expansion);
 
             // Only expansion results split: literal text next to them
             // (`${w}:b` with IFS=:) and quoted text inside an operand

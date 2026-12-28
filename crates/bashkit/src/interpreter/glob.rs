@@ -331,6 +331,8 @@ impl Interpreter {
         // `*` simply overwrites the restore point (an earlier `*` is provably
         // never needed again), keeping the worst case O(value.len * pattern.len).
         let mut star_pat: Option<std::iter::Peekable<std::str::Chars>> = None;
+        // The last `*` was reached with no value left.
+        let mut star_at_end = false;
         let mut star_val: Option<std::iter::Peekable<std::str::Chars>> = None;
         let mut star_no_more_bracket_closes = false;
 
@@ -400,6 +402,7 @@ impl Interpreter {
                     // value char and retries. Overwrites any earlier `*`.
                     star_pat = Some(pattern_chars.clone());
                     star_val = Some(value_chars.clone());
+                    star_at_end = value_chars.peek().is_none();
                     star_no_more_bracket_closes = no_more_bracket_closes;
                 }
                 (Some('?'), _) => {
@@ -470,6 +473,30 @@ impl Interpreter {
                     }
                 }
                 (Some('['), None) => backtrack!(),
+                (Some(op @ ('@' | '+' | '!')), None)
+                    if extglob && {
+                        let mut group = pattern_chars.clone();
+                        group.next();
+                        Self::extglob_group_closes(&group)
+                    } =>
+                {
+                    // `a!(b)` and `a@(|b)` match `a`: a group can match the
+                    // empty text at the end of the value. Right after a `*`
+                    // bash tries only the tails that are not empty, so
+                    // `*!(a)` does not match `a`; `!(` alone also takes a
+                    // value that had ended before the `*`.
+                    let after_star = star_pat
+                        .as_ref()
+                        .is_some_and(|star| star.clone().eq(pattern_chars.clone()));
+                    if after_star && !(op == '!' && star_at_end) {
+                        backtrack!();
+                    }
+                    let rest: String = pattern_chars.collect();
+                    if self.glob_match_steps("", &rest, opts, depth + 1, steps) {
+                        return true;
+                    }
+                    backtrack!();
+                }
                 (Some(p), Some(v)) => {
                     // Check for extglob operators: @(, +(, !(
                     if extglob && matches!(p, '@' | '+' | '!') {
@@ -562,7 +589,10 @@ impl Interpreter {
                     .char_indices()
                     .map(|(i, _)| i)
                     .skip(1)
-                    .chain(std::iter::once(value.len()));
+                    .chain(std::iter::once(value.len()))
+                    // A round that takes nothing adds nothing, and on an
+                    // empty value it would repeat until the step limit.
+                    .filter(|split| *split > 0);
                 for alt in alts {
                     let full = format!("{}{}", alt, rest);
                     if self.glob_match_steps(value, &full, opts, depth + 1, steps) {
@@ -595,7 +625,10 @@ impl Interpreter {
                     .char_indices()
                     .map(|(i, _)| i)
                     .skip(1)
-                    .chain(std::iter::once(value.len()));
+                    .chain(std::iter::once(value.len()))
+                    // A round that takes nothing adds nothing, and on an
+                    // empty value it would repeat until the step limit.
+                    .filter(|split| *split > 0);
                 // Try one or more (same as +(...))
                 for alt in alts {
                     let full = format!("{}{}", alt, rest);
