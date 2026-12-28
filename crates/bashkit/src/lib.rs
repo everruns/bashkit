@@ -2519,7 +2519,7 @@ impl BashBuilder {
     /// Everything that tells the time uses it: `date`, `printf '%(fmt)T'`,
     /// `EPOCHSECONDS`, file times, `git commit`, history, jq's `now`, SQLite's
     /// `CURRENT_TIMESTAMP` and `python3` (CPython). Scripts run twice print the same.
-    /// Each file written is one nanosecond newer than the one before it, so
+    /// Each file written is 100 nanoseconds newer than the one before it, so
     /// `make`, `-nt` and `find -newer` keep working. A filesystem you supply
     /// yourself keeps its own times.
     ///
