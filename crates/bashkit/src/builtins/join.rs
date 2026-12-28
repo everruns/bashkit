@@ -41,9 +41,82 @@ struct JoinOptions {
     auto_format: bool,             // -o auto
     ignore_case: bool,             // -i
     header: bool,                  // --header
+    check_order: Option<bool>,     // --check-order, --nocheck-order
 }
 
-const USAGE: &str = "Usage: join [OPTION]... FILE1 FILE2\nJoin lines of two sorted files on a common field.\n\n  -a FILENUM\talso print unpairable lines from file FILENUM\n  -e EMPTY\treplace missing input fields with EMPTY\n  -i, --ignore-case\tignore differences in case when comparing fields\n  -j FIELD\tequivalent to '-1 FIELD -2 FIELD'\n  -o FORMAT\tobey FORMAT while constructing output line\n  -t CHAR\tuse CHAR as input and output field separator\n  -v FILENUM\tlike -a FILENUM, but suppress joined output lines\n  -1 FIELD\tjoin on this FIELD of file 1\n  -2 FIELD\tjoin on this FIELD of file 2\n  --header\ttreat the first line in each file as field headers\n  --help\t\tdisplay this help and exit\n  --version\toutput version information and exit\n";
+/// Which of the two inputs were found out of order (GNU `check_order`).
+struct OrderCheck<'a> {
+    files: [&'a str; 2],
+    option: Option<bool>,
+    /// A line had no partner: only then does it matter by default.
+    unpaired: bool,
+    reported: [bool; 2],
+    stderr: String,
+    /// The first line of each input is a header.
+    header: bool,
+}
+
+impl<'a> OrderCheck<'a> {
+    fn new(files: [&'a str; 2], opts: &JoinOptions) -> Self {
+        Self {
+            files,
+            option: opts.check_order,
+            unpaired: false,
+            reported: [false; 2],
+            stderr: String::new(),
+            header: opts.header,
+        }
+    }
+
+    /// Line `at` of input `file` is read: compare it with the one before.
+    /// False when `--check-order` ends the run.
+    fn read(
+        &mut self,
+        file: usize,
+        lines: &[Line],
+        at: usize,
+        opts: &JoinOptions,
+        budget: Option<&ExecutionBudget>,
+    ) -> Result<bool> {
+        let first = usize::from(self.header);
+        if at <= first || at >= lines.len() || self.reported[file] {
+            return Ok(true);
+        }
+        let (before, line) = (&lines[at - 1], &lines[at]);
+        work(budget, 1 + before.key.len().min(line.key.len()) as u64)?;
+        if !self.option.unwrap_or(self.unpaired) || *before.key <= *line.key {
+            return Ok(true);
+        }
+        self.reported[file] = true;
+        // THREAT[TM-DOS-138]: a line may be as long as the input.
+        let sep = opts.separator.as_deref().unwrap_or(b" ");
+        let mut text = Vec::new();
+        for field in line.fields.iter() {
+            if text.len() > MAX_REPORTED_LINE {
+                break;
+            }
+            if !text.is_empty() {
+                text.extend_from_slice(sep);
+            }
+            text.extend_from_slice(&field[..field.len().min(MAX_REPORTED_LINE)]);
+        }
+        self.stderr.push_str(&super::cap_diagnostic(
+            format!(
+                "join: {}:{}: is not sorted: {}\n",
+                self.files[file],
+                at + 1,
+                String::from_utf8_lossy(&text)
+            ),
+            MAX_REPORTED_LINE,
+        ));
+        Ok(self.option != Some(true))
+    }
+}
+
+/// Most bytes of an unsorted line shown in the message about it.
+const MAX_REPORTED_LINE: usize = 1024;
+
+const USAGE: &str = "Usage: join [OPTION]... FILE1 FILE2\nJoin lines of two sorted files on a common field.\n\n  -a FILENUM\talso print unpairable lines from file FILENUM\n  -e EMPTY\treplace missing input fields with EMPTY\n  -i, --ignore-case\tignore differences in case when comparing fields\n  -j FIELD\tequivalent to '-1 FIELD -2 FIELD'\n  -o FORMAT\tobey FORMAT while constructing output line\n  -t CHAR\tuse CHAR as input and output field separator\n  -v FILENUM\tlike -a FILENUM, but suppress joined output lines\n  -1 FIELD\tjoin on this FIELD of file 1\n  -2 FIELD\tjoin on this FIELD of file 2\n  --check-order\tcheck that the input is sorted, even if all lines pair\n  --nocheck-order\tdo not check that the input is sorted\n  --header\ttreat the first line in each file as field headers\n  --help\t\tdisplay this help and exit\n  --version\toutput version information and exit\n";
 
 fn parse_format(spec: &str) -> std::result::Result<Vec<OutField>, String> {
     spec.split([',', ' ', '\t'])
@@ -89,6 +162,7 @@ impl Builtin for Join {
             auto_format: false,
             ignore_case: false,
             header: false,
+            check_order: None,
         };
 
         let mut files: Vec<&str> = Vec::new();
@@ -137,6 +211,7 @@ impl Builtin for Join {
                 opts.header = true;
                 p.advance();
             } else if matches!(p.current(), Some("--nocheck-order" | "--check-order")) {
+                opts.check_order = Some(p.current() == Some("--check-order"));
                 p.advance();
             } else if p.is_flag() && p.current() != Some("--") {
                 // Reject unknown options instead of treating them as files.
@@ -175,13 +250,19 @@ impl Builtin for Join {
         let content1 = read_input(&ctx, files[0], ctx.stdin_bytes(), budget).await?;
         let content2 = read_input(&ctx, files[1], None, budget).await?;
 
-        let out = join_text(&opts, &content1, &content2, budget)?;
+        let mut order = OrderCheck::new([files[0], files[1]], &opts);
+        let out = join_text(&opts, &content1, &content2, &mut order, budget)?;
         // The lossy text view of non-UTF-8 output is admitted here as well.
         let (stdout, _storage) = match budget {
             Some(budget) => crate::StreamData::from_budgeted_bytes(out, budget)?,
             None => (out.into_parts().0.into(), Default::default()),
         };
-        Ok(ExecResult::ok(stdout))
+        let mut result = ExecResult::ok(stdout);
+        if order.reported.contains(&true) {
+            result.exit_code = 1;
+            result.stderr = order.stderr.into();
+        }
+        Ok(result)
     }
 }
 
@@ -256,6 +337,7 @@ fn join_text(
     opts: &JoinOptions,
     text1: &[u8],
     text2: &[u8],
+    order: &mut OrderCheck<'_>,
     budget: Option<&ExecutionBudget>,
 ) -> Result<BudgetedBytes> {
     let lines1 = parse_lines(text1, opts.field1, opts, budget)?;
@@ -361,12 +443,20 @@ fn join_text(
                     emit(&mut out, Some(&lines1[i]), None)?;
                 }
                 i += 1;
+                if !order.read(0, &lines1, i, opts, budget)? {
+                    return Ok(out);
+                }
+                order.unpaired |= j < lines2.len();
             }
             std::cmp::Ordering::Greater => {
                 if opts.unpaired[1] {
                     emit(&mut out, None, Some(&lines2[j]))?;
                 }
                 j += 1;
+                if !order.read(1, &lines2, j, opts, budget)? {
+                    return Ok(out);
+                }
+                order.unpaired |= i < lines1.len();
             }
             std::cmp::Ordering::Equal => {
                 let key = &*lines1[i].key;
@@ -377,6 +467,9 @@ fn join_text(
                         break;
                     }
                     end1 += 1;
+                    if !order.read(0, &lines1, end1, opts, budget)? {
+                        return Ok(out);
+                    }
                 }
                 let mut end2 = j;
                 while end2 < lines2.len() {
@@ -385,6 +478,9 @@ fn join_text(
                         break;
                     }
                     end2 += 1;
+                    if !order.read(1, &lines2, end2, opts, budget)? {
+                        return Ok(out);
+                    }
                 }
                 if !opts.only_unpaired {
                     for a in &lines1[i..end1] {
@@ -397,6 +493,11 @@ fn join_text(
                 j = end2;
             }
         }
+    }
+    if order.reported.contains(&true) {
+        order
+            .stderr
+            .push_str("join: input is not in sorted order\n");
     }
     Ok(out)
 }
@@ -443,6 +544,15 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
 
+    fn joined(
+        opts: &JoinOptions,
+        a: &[u8],
+        b: &[u8],
+        budget: Option<&ExecutionBudget>,
+    ) -> Result<BudgetedBytes> {
+        join_text(opts, a, b, &mut OrderCheck::new(["a", "b"], opts), budget)
+    }
+
     fn options() -> JoinOptions {
         JoinOptions {
             field1: 1,
@@ -455,6 +565,7 @@ mod tests {
             auto_format: false,
             ignore_case: false,
             header: false,
+            check_order: None,
         }
     }
 
@@ -466,7 +577,7 @@ mod tests {
             &crate::ExecutionLimits::new().max_live_intermediate_bytes((parsed + 23) as u64),
             Arc::new(std::sync::atomic::AtomicBool::new(false)),
         );
-        let error = join_text(&options(), b"a 1\na 2\n", b"a x\na y\n", Some(&budget)).unwrap_err();
+        let error = joined(&options(), b"a 1\na 2\n", b"a x\na y\n", Some(&budget)).unwrap_err();
         assert!(error.to_string().contains("live intermediate"), "{error}");
     }
 
@@ -474,7 +585,7 @@ mod tests {
     fn ordinary_join_preserves_contextual_unicode_lowercasing() {
         let mut opts = options();
         opts.ignore_case = true;
-        let out = join_text(&opts, "ΟΣ 1\n".as_bytes(), "ος x\n".as_bytes(), None).unwrap();
+        let out = joined(&opts, "ΟΣ 1\n".as_bytes(), "ος x\n".as_bytes(), None).unwrap();
         assert_eq!(&*out, "ΟΣ 1 x\n".as_bytes());
     }
 
@@ -484,7 +595,7 @@ mod tests {
             &crate::ExecutionLimits::new().max_work_units(40),
             Arc::new(std::sync::atomic::AtomicBool::new(false)),
         );
-        let error = join_text(&options(), b"a 1\na 2\n", b"a x\na y\n", Some(&budget)).unwrap_err();
+        let error = joined(&options(), b"a 1\na 2\n", b"a x\na y\n", Some(&budget)).unwrap_err();
         assert!(error.to_string().contains("work units"), "{error}");
     }
 
@@ -493,14 +604,14 @@ mod tests {
         let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let budget = ExecutionBudget::new(&crate::ExecutionLimits::new(), cancelled.clone());
         cancelled.store(true, std::sync::atomic::Ordering::Relaxed);
-        let error = join_text(&options(), b"a 1\n", b"a x\n", Some(&budget)).unwrap_err();
+        let error = joined(&options(), b"a 1\n", b"a x\n", Some(&budget)).unwrap_err();
         assert!(error.to_string().contains("cancel"), "{error}");
         let budget = ExecutionBudget::new(
             &crate::ExecutionLimits::new().timeout(std::time::Duration::ZERO),
             Arc::new(std::sync::atomic::AtomicBool::new(false)),
         );
         std::thread::sleep(std::time::Duration::from_millis(120));
-        let error = join_text(&options(), b"a 1\n", b"a x\n", Some(&budget)).unwrap_err();
+        let error = joined(&options(), b"a 1\n", b"a x\n", Some(&budget)).unwrap_err();
         assert!(matches!(
             error,
             crate::Error::ResourceLimit(crate::LimitExceeded::Timeout(_))

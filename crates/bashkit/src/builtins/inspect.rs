@@ -376,7 +376,7 @@ fn format_stat(
                         }
                     }
                     's' => result.push_str(&metadata.size.to_string()),
-                    'a' => result.push_str(&format!("{:o}", metadata.mode & 0o777)),
+                    'a' => result.push_str(&format!("{:o}", metadata.mode & 0o7777)),
                     'A' => result.push_str(&format_permissions(metadata)),
                     'F' => result.push_str(&format_file_type(metadata.file_type)),
                     // Modification time, seconds since the epoch.
@@ -439,19 +439,9 @@ fn format_permissions(metadata: &crate::fs::Metadata) -> String {
         FileType::File => '-',
     };
 
-    let mode = metadata.mode;
     format!(
-        "{}{}{}{}{}{}{}{}{}{}",
-        file_type,
-        if mode & 0o400 != 0 { 'r' } else { '-' },
-        if mode & 0o200 != 0 { 'w' } else { '-' },
-        if mode & 0o100 != 0 { 'x' } else { '-' },
-        if mode & 0o040 != 0 { 'r' } else { '-' },
-        if mode & 0o020 != 0 { 'w' } else { '-' },
-        if mode & 0o010 != 0 { 'x' } else { '-' },
-        if mode & 0o004 != 0 { 'r' } else { '-' },
-        if mode & 0o002 != 0 { 'w' } else { '-' },
-        if mode & 0o001 != 0 { 'x' } else { '-' },
+        "{file_type}{}",
+        super::chmod::permission_text(metadata.mode)
     )
 }
 
@@ -491,7 +481,7 @@ fn default_stat_format(name: &str, metadata: &crate::fs::Metadata) -> String {
 
     let access_str = format!(
         "{:04o}/{}",
-        metadata.mode & 0o777,
+        metadata.mode & 0o7777,
         format_permissions(metadata)
     );
 

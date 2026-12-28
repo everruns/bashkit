@@ -332,12 +332,21 @@ impl StreamData {
             && self.start > 4096
             && self.start > buffer.bytes().len() - self.start
         {
-            let storage = self.storage.take();
+            let mut storage = self.storage.take();
             let truncated = self.truncated;
             let buffer = self.take_buffer();
             *self = Self::from_buffer(buffer);
             self.truncated = truncated;
-            drop(storage);
+            // The rest is a smaller copy: keep what that one needs.
+            if let Some([raw, text]) = storage.as_deref_mut() {
+                let (raw_len, text_len) = self.capacities();
+                for (lease, len) in [(raw, raw_len), (text, text_len)] {
+                    if let Some(lease) = lease {
+                        lease.release_down_to(len);
+                    }
+                }
+            }
+            self.storage = storage;
         }
     }
 
@@ -346,6 +355,30 @@ impl StreamData {
     pub(crate) fn with_storage(mut self, storage: StreamStorage) -> Self {
         self.storage = Some(Box::new(storage));
         self
+    }
+
+    /// The bytes and their lease, if nothing else holds this buffer.
+    pub(crate) fn into_sole_bytes(
+        mut self,
+    ) -> Result<(Vec<u8>, Option<crate::limits::ExecutionBudgetLease>), Self> {
+        let Some(buffer) = self.buffer.take() else {
+            return Ok((Vec::new(), None));
+        };
+        match Arc::try_unwrap(buffer) {
+            Ok(buffer) => {
+                let mut bytes = buffer.into_bytes();
+                bytes.drain(..self.start);
+                let lease = self.storage.take().and_then(|storage| {
+                    let [raw, _text] = *storage;
+                    raw
+                });
+                Ok((bytes, lease))
+            }
+            Err(shared) => {
+                self.buffer = Some(shared);
+                Err(self)
+            }
+        }
     }
 
     pub(crate) fn admit_storage(

@@ -9,6 +9,7 @@
 use async_trait::async_trait;
 
 use super::arg_parser::{OptArg, gnu_getopt};
+use super::input_pieces::TextPieces;
 use super::limits::EXPAND_MAX_TAB_STOP as MAX_TAB_STOP;
 use super::{Builtin, BuiltinHelper, Context, resolve_path};
 use crate::error::Result;
@@ -150,23 +151,23 @@ async fn read_inputs<H: BuiltinHelper>(
     ctx: &Context<'_>,
     files: &[String],
     errors: &mut super::OperandErrors,
-) -> std::result::Result<String, Box<ExecResult>> {
+) -> TextPieces {
     if files.is_empty() {
-        return Ok(ctx.stdin.map(ToString::to_string).unwrap_or_default());
+        return TextPieces::new(ctx.take_stdin().into_iter().collect());
     }
-    let mut buf = String::new();
+    let mut inputs = Vec::new();
     for file in files {
         if file == "-" {
-            buf.push_str(ctx.stdin.map(|s| &**s).unwrap_or_default());
+            inputs.extend(ctx.take_stdin());
             continue;
         }
         let path = resolve_path(ctx.cwd, file);
         match ctx.fs.read_file(&path).await {
-            Ok(bytes) => buf.push_str(&crate::StreamData::from(bytes).to_string()),
+            Ok(bytes) => inputs.push(bytes.into()),
             Err(e) => errors.add(H::err_path(file, crate::error::io_error_reason(&e), 1)),
         }
     }
-    Ok(buf)
+    TextPieces::new(inputs)
 }
 
 /// The expand builtin command.
@@ -239,10 +240,7 @@ impl Expand {
             return Ok(Self::err(e, 1));
         }
 
-        let input = match read_inputs::<Self>(&ctx, &files, errors).await {
-            Ok(t) => t,
-            Err(e) => return Ok(*e),
-        };
+        let input = read_inputs::<Self>(&ctx, &files, errors).await;
 
         // THREAT[TM-DOS-058]: a tab may become `EXPAND_MAX_TAB_STOP` spaces, so
         // output is charged to the live-memory budget before it is allocated.
@@ -257,35 +255,37 @@ impl Expand {
         let mut col = 0usize;
         let mut idx = 0usize;
         let mut convert = true;
-        for ch in input.chars() {
-            if pending.len() >= FLUSH_BYTES {
-                output.try_push_str(&pending)?;
-                pending.clear();
-            }
-            if convert && ch == '\t' {
-                let next = stops.next(col, &mut idx).unwrap_or(col + 1);
-                let spaces = next - col;
-                pending.extend(std::iter::repeat_n(' ', spaces));
-                col = next;
-                continue;
-            }
-            match ch {
-                '\n' => {
-                    col = 0;
-                    idx = 0;
-                    convert = true;
+        for text in input {
+            for ch in text.chars() {
+                if pending.len() >= FLUSH_BYTES {
+                    output.try_push_str(&pending)?;
+                    pending.clear();
                 }
-                '\x08' if convert => {
-                    col = col.saturating_sub(1);
-                    idx = idx.saturating_sub(1);
+                if convert && ch == '\t' {
+                    let next = stops.next(col, &mut idx).unwrap_or(col + 1);
+                    let spaces = next - col;
+                    pending.extend(std::iter::repeat_n(' ', spaces));
+                    col = next;
+                    continue;
                 }
-                _ if convert => {
-                    col += 1;
-                    convert = !(initial && ch != ' ' && ch != '\t');
+                match ch {
+                    '\n' => {
+                        col = 0;
+                        idx = 0;
+                        convert = true;
+                    }
+                    '\x08' if convert => {
+                        col = col.saturating_sub(1);
+                        idx = idx.saturating_sub(1);
+                    }
+                    _ if convert => {
+                        col += 1;
+                        convert = !(initial && ch != ' ' && ch != '\t');
+                    }
+                    _ => {}
                 }
-                _ => {}
+                pending.push(ch);
             }
-            pending.push(ch);
         }
         output.try_push_str(&pending)?;
 
@@ -367,10 +367,7 @@ impl Unexpand {
             return Ok(Self::err(e, 1));
         }
 
-        let input = match read_inputs::<Self>(&ctx, &files, errors).await {
-            Ok(t) => t,
-            Err(e) => return Ok(*e),
-        };
+        let input: String = read_inputs::<Self>(&ctx, &files, errors).await.collect();
 
         let mut output = String::with_capacity(input.len());
         for line in input.split_inclusive('\n') {

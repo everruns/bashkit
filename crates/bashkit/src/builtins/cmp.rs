@@ -88,7 +88,7 @@ impl Builtin for Cmp {
                         }
                     }
                 }
-                _ => return Ok(trouble(format!("unrecognized option '{a}'"))),
+                _ => return Ok(super::invalid_option("cmp", a, 2)),
             }
         }
         if files.is_empty() || files.len() > 2 {

@@ -22,7 +22,6 @@
 
 use async_trait::async_trait;
 use bzip2::Compression as BzCompression;
-use bzip2::read::MultiBzDecoder;
 use bzip2::write::BzEncoder;
 use flate2::Compression;
 use flate2::write::GzEncoder;
@@ -124,21 +123,9 @@ impl ArchiveCompression {
 
 /// Read from a decoder with size limits to prevent zip bombs.
 ///
-/// Returns an error if the decompressed size exceeds the limit or
-/// if the decompression ratio is suspiciously high.
-fn read_with_limit<R: Read>(
-    mut reader: R,
-    compressed_size: usize,
-    max_size: u64,
-    budget: Option<&crate::limits::ExecutionBudget>,
-) -> std::io::Result<BudgetedBytes> {
-    let mut output = BudgetedBytes::new(budget).map_err(std::io::Error::other)?;
-    read_into(&mut reader, &mut output, compressed_size, max_size)?;
-    Ok(output)
-}
-
-/// [`read_with_limit`], appending: the limits count everything in `output`,
-/// so a stream of many members is held to the same total. After an error
+/// Returns an error if the decompressed size exceeds the limit or if the
+/// decompression ratio is suspiciously high. The limits count everything in
+/// `output`, so a stream of many members is held to the same total. After an error
 /// `output` holds what was decoded before it.
 fn read_into(
     reader: &mut impl Read,
@@ -246,6 +233,73 @@ fn gunzip_members(
     }
 }
 
+/// How bzip2 data ended.
+enum BzipEnd {
+    Complete,
+    /// Bytes that are no bzip2 stream follow: bzip2 mentions them.
+    TrailingGarbage,
+    /// The data is damaged or cut short; the output is what came before.
+    Failed(String),
+}
+
+/// bzip2 decodes in steps of this size and drops the step that fails.
+const BZIP2_STEP: usize = 5000;
+
+/// Decompress every bzip2 stream of `input` (`cat a.bz2 b.bz2` is one, too).
+/// `Err` is a limit, not bad data.
+fn bunzip_members(
+    input: &[u8],
+    max_size: u64,
+    budget: Option<&crate::limits::ExecutionBudget>,
+) -> std::io::Result<(BudgetedBytes, BzipEnd)> {
+    let mut output = BudgetedBytes::new(budget).map_err(std::io::Error::other)?;
+    let mut rest = input;
+    loop {
+        if let Some(budget) = budget {
+            budget.consume_work(1).map_err(std::io::Error::other)?;
+        }
+        let start = output.len();
+        // The `bufread` decoder takes exactly one stream from `rest`.
+        let mut decoder = bzip2::bufread::BzDecoder::new(&mut rest);
+        match read_into(&mut decoder, &mut output, input.len(), max_size) {
+            Ok(()) if rest.is_empty() => return Ok((output, BzipEnd::Complete)),
+            Ok(()) if !rest.starts_with(b"BZh") => {
+                return Ok((output, BzipEnd::TrailingGarbage));
+            }
+            Ok(()) => {}
+            Err(error) => {
+                let why = match error.kind() {
+                    std::io::ErrorKind::UnexpectedEof
+                    | std::io::ErrorKind::InvalidInput
+                    | std::io::ErrorKind::InvalidData => error.to_string(),
+                    _ => return Err(error),
+                };
+                let decoded = output.len() - start;
+                output.truncate(start + decoded / BZIP2_STEP * BZIP2_STEP);
+                return Ok((output, BzipEnd::Failed(why)));
+            }
+        }
+    }
+}
+
+/// bzip2's wording, status 2 for bad data; never the internal error shape.
+fn report_bzip2_end(command: &str, name: &str, end: &BzipEnd) -> Option<ExecResult> {
+    Some(match end {
+        BzipEnd::Complete => return None,
+        BzipEnd::TrailingGarbage => ExecResult::err(
+            format!("{command}: {name}: trailing garbage after EOF ignored\n"),
+            0,
+        ),
+        BzipEnd::Failed(why) if why.contains("header missing") => {
+            ExecResult::err(format!("{command}: {name} is not a bzip2 file.\n"), 2)
+        }
+        BzipEnd::Failed(_) => ExecResult::err(
+            format!("{command}: {name}: Compressed file ends unexpectedly or is corrupted.\n"),
+            2,
+        ),
+    })
+}
+
 fn compress_bytes(
     compression: ArchiveCompression,
     input: &[u8],
@@ -297,10 +351,13 @@ fn decompress_bytes(
             Ok((output, _)) => Ok(output),
             Err(error) => Err(error),
         },
-        // `MultiBzDecoder`: `cat a.bz2 b.bz2` is one stream, too.
-        ArchiveCompression::Bzip2 => {
-            read_with_limit(MultiBzDecoder::new(input), input.len(), max_size, budget)
-        }
+        ArchiveCompression::Bzip2 => match bunzip_members(input, max_size, budget) {
+            Ok((_, BzipEnd::Failed(why))) => {
+                Err(std::io::Error::new(std::io::ErrorKind::InvalidData, why))
+            }
+            Ok((output, _)) => Ok(output),
+            Err(error) => Err(error),
+        },
     };
     decoded.map_err(|error| archive_io_error(command, error))
 }
@@ -335,6 +392,7 @@ impl Builtin for Tar {
         let mut verbose = false;
         let mut compression = ArchiveCompression::None;
         let mut to_stdout = false;
+        let mut same_permissions = false;
         let mut archive_file: Option<String> = None;
         let mut change_dir: Option<String> = None;
         let mut strip_components = 0usize;
@@ -418,16 +476,11 @@ impl Builtin for Tar {
                             ));
                         }
                     },
-                    // Ownership and permission bits are not modelled by the VFS.
-                    "no-same-owner"
-                    | "same-owner"
-                    | "no-same-permissions"
-                    | "same-permissions"
-                    | "preserve-permissions"
-                    | "numeric-owner"
-                    | "overwrite"
-                    | "keep-old-files"
-                    | "skip-old-files" => {}
+                    "same-permissions" | "preserve-permissions" => same_permissions = true,
+                    "no-same-permissions" => same_permissions = false,
+                    // Ownership is not modelled by the VFS.
+                    "no-same-owner" | "same-owner" | "numeric-owner" | "overwrite"
+                    | "keep-old-files" | "skip-old-files" => {}
                     _ => return Ok(tar_unknown_option(&format!("--{name}"), &name)),
                 }
             } else if p.current() == Some("--bzip2") {
@@ -454,8 +507,7 @@ impl Builtin for Tar {
                         'z' => compression = ArchiveCompression::Gzip,
                         'j' => compression = ArchiveCompression::Bzip2,
                         'O' => to_stdout = true,
-                        // Permissions are not modelled by the VFS.
-                        'p' => {}
+                        'p' => same_permissions = true,
                         'P' => absolute_names = true,
                         'T' => match p.positional() {
                             Some(val) => files_from.push(val.to_string()),
@@ -602,6 +654,7 @@ impl Builtin for Tar {
                     compression,
                     change_dir: change_dir.as_deref(),
                     to_stdout,
+                    same_permissions,
                     strip_components,
                     members: &files,
                     excludes: &excludes,
@@ -1086,6 +1139,8 @@ struct ExtractOptions<'a> {
     compression: ArchiveCompression,
     change_dir: Option<&'a str>,
     to_stdout: bool,
+    /// `-p`: the modes as archived; otherwise without special bits and umask.
+    same_permissions: bool,
     /// `--strip-components`: leading path components dropped from names.
     strip_components: usize,
     /// Named members; empty extracts everything.
@@ -1148,11 +1203,19 @@ async fn extract_tar(
         compression,
         change_dir,
         to_stdout,
+        same_permissions,
         strip_components,
         members,
         excludes,
     } = opts;
     let mut matched = vec![false; members.len()];
+    let mode_mask = if same_permissions {
+        0o7777
+    } else {
+        0o777 & !super::shellenv::current_umask(ctx.variables)
+    };
+    // Set last, so that a read-only directory can be filled first.
+    let mut directory_modes = Vec::new();
     // Resolve extraction base directory (-C flag)
     let extract_base = if let Some(dir) = change_dir {
         resolve_path(ctx.cwd, dir)
@@ -1247,6 +1310,7 @@ async fn extract_tar(
 
         // Parse type
         let type_flag = header[156];
+        let mode = parse_octal(&header[100..108]) as u32 & mode_mask;
 
         offset += TAR_BLOCK_SIZE;
 
@@ -1300,6 +1364,9 @@ async fn extract_tar(
                 if !to_stdout {
                     let dir_path = resolve_path(&extract_base, &name);
                     ctx.fs.mkdir(&dir_path, true).await?;
+                    if mode != 0o755 {
+                        directory_modes.push((dir_path, mode));
+                    }
                 }
             }
             b'0' | b'\0' => {
@@ -1343,6 +1410,9 @@ async fn extract_tar(
                     }
 
                     ctx.fs.write_file(&file_path, content).await?;
+                    if mode != 0o644 {
+                        ctx.fs.chmod(&file_path, mode).await?;
+                    }
                 }
                 offset = content_end;
             }
@@ -1385,6 +1455,10 @@ async fn extract_tar(
                 offset = content_end;
             }
         }
+    }
+
+    for (path, mode) in directory_modes {
+        ctx.fs.chmod(&path, mode).await?;
     }
 
     let mut exit_code = 0;
@@ -1503,17 +1577,9 @@ async fn list_tar(
             };
 
             output.try_push_str(&format!(
-                "{}{}{}{}{}{}{}{}{}{} {:>8} {}\n",
+                "{}{} {:>8} {}\n",
                 type_char,
-                if mode & 0o400 != 0 { 'r' } else { '-' },
-                if mode & 0o200 != 0 { 'w' } else { '-' },
-                if mode & 0o100 != 0 { 'x' } else { '-' },
-                if mode & 0o040 != 0 { 'r' } else { '-' },
-                if mode & 0o020 != 0 { 'w' } else { '-' },
-                if mode & 0o010 != 0 { 'x' } else { '-' },
-                if mode & 0o004 != 0 { 'r' } else { '-' },
-                if mode & 0o002 != 0 { 'w' } else { '-' },
-                if mode & 0o001 != 0 { 'x' } else { '-' },
+                super::chmod::permission_text(mode & 0o7777),
                 size_val,
                 name
             ))?;
@@ -1944,17 +2010,16 @@ async fn execute_bzip2(
         let input = ctx.stdin_bytes().unwrap_or_default();
         ctx.consume_budget_input(input.len())?;
         let _input_lease = ctx.lease_budget_bytes(input.len())?;
+        let mut bad = None;
         let output = if decompress {
             match with_execution_budget(&ctx, |budget| {
-                decompress_bytes(
-                    ArchiveCompression::Bzip2,
-                    input,
-                    ctx.fs.limits().max_file_size,
-                    command,
-                    budget,
-                )
+                bunzip_members(input, ctx.fs.limits().max_file_size, budget)
+                    .map_err(|error| archive_io_error(command, error))
             }) {
-                Ok(output) => output,
+                Ok((output, end)) => {
+                    bad = report_bzip2_end(command, "(stdin)", &end);
+                    output
+                }
                 Err(err) => return Ok(ExecResult::err(format!("{err}\n"), 1)),
             }
         } else {
@@ -1967,7 +2032,7 @@ async fn execute_bzip2(
         let (output, _output_lease) = output.into_parts();
         return Ok(ExecResult {
             stdout: output.into(),
-            ..ExecResult::default()
+            ..bad.unwrap_or_default()
         });
     }
 
@@ -1994,31 +2059,24 @@ async fn execute_bzip2(
         ctx.consume_budget_input(input.len())?;
         let _input_lease = ctx.lease_budget_bytes(input.len())?;
         let output = if decompress {
-            match with_execution_budget(&ctx, |budget| {
-                decompress_bytes(
-                    ArchiveCompression::Bzip2,
-                    &input,
-                    ctx.fs.limits().max_file_size,
-                    command,
-                    budget,
-                )
-            }) {
-                Ok(output) => output,
-                // Budget and size limits stay errors of the run.
-                Err(err @ crate::error::Error::ResourceLimit(_)) => return Err(err),
-                // bzip2's wording, status 2; never the internal error shape.
-                Err(err) => {
-                    let msg = if err.to_string().contains("header missing") {
-                        format!("{command}: {file} is not a bzip2 file.\n")
-                    } else {
-                        format!(
-                            "{command}: {file}: Compressed file ends unexpectedly or is corrupted.\n"
-                        )
-                    };
-                    errors.add_ranked(ExecResult::err(msg, 2));
+            // Budget and size limits stay errors of the run.
+            let (output, end) = with_execution_budget(&ctx, |budget| {
+                bunzip_members(&input, ctx.fs.limits().max_file_size, budget)
+                    .map_err(|error| archive_io_error(command, error))
+            })?;
+            if let Some(report) = report_bzip2_end(command, file, &end) {
+                if report.exit_code == 0 {
+                    errors.stderr.push_str(&report.stderr);
+                } else {
+                    errors.add_ranked(report);
+                }
+                // Only `-c` shows the part before the damage; a file of it
+                // would pass for the whole.
+                if !stdout && matches!(end, BzipEnd::Failed(_)) {
                     continue;
                 }
             }
+            output
         } else {
             if file.ends_with(".bz2") {
                 errors.add_ranked(ExecResult::err(
@@ -2299,6 +2357,17 @@ mod tests {
     use std::collections::HashMap;
     use std::path::PathBuf;
     use std::sync::Arc;
+
+    fn read_with_limit<R: Read>(
+        mut reader: R,
+        compressed_size: usize,
+        max_size: u64,
+        budget: Option<&crate::limits::ExecutionBudget>,
+    ) -> std::io::Result<BudgetedBytes> {
+        let mut output = BudgetedBytes::new(budget).map_err(std::io::Error::other)?;
+        read_into(&mut reader, &mut output, compressed_size, max_size)?;
+        Ok(output)
+    }
 
     use crate::fs::{FileSystem, FileSystemExt, InMemoryFs};
 
@@ -2984,7 +3053,7 @@ mod tests {
         );
 
         let result = Bunzip2.execute(ctx).await.unwrap();
-        assert_eq!(result.exit_code, 1);
+        assert_eq!(result.exit_code, 2);
         crate::builtins::debug_leak_check::assert_no_leak(&result, "bunzip2_invalid_stream", &[]);
     }
 

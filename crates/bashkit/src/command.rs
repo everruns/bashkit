@@ -2,9 +2,10 @@
 //! never carries output. Buffered shell utilities use the interpreter's adapter.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+use crate::interpreter::open_file::OpenFile;
 use crate::interpreter::output::{OutputScope, Stream};
 use crate::interpreter::pipe::{PIPE_CAPACITY, Pipe};
 use crate::{
@@ -126,7 +127,7 @@ impl Capture {
 
 pub(crate) struct FileDestination {
     fs: Arc<dyn FileSystem>,
-    path: PathBuf,
+    file: OpenFile,
     lock: tokio::sync::Mutex<()>,
     _storage: crate::ExecutionBudgetLease,
 }
@@ -146,14 +147,14 @@ pub(crate) enum CommandRoute {
 impl CommandRoute {
     pub(crate) fn file(
         fs: Arc<dyn FileSystem>,
-        path: PathBuf,
+        file: OpenFile,
         budget: &ExecutionBudget,
     ) -> Result<Self> {
         let storage =
-            budget.lease_bytes(path.as_os_str().len() + std::mem::size_of::<FileDestination>())?;
+            budget.lease_bytes(file.storage_len() + std::mem::size_of::<FileDestination>())?;
         Ok(Self::File(Arc::new(FileDestination {
             fs,
-            path,
+            file,
             lock: tokio::sync::Mutex::new(()),
             _storage: storage,
         })))
@@ -190,7 +191,7 @@ impl CommandOutput {
                     .run(async {
                         let _lock = file.lock.lock().await;
                         for chunk in bytes.chunks(PIPE_CAPACITY) {
-                            file.fs.append_file(&file.path, chunk).await?;
+                            file.file.write(&*file.fs, chunk, &self.budget).await?;
                         }
                         Ok::<_, Error>(())
                     })

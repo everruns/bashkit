@@ -132,6 +132,9 @@ pub struct Parser<'a> {
     failed_command_start: (usize, usize),
 }
 
+/// Error token of an array assignment that the input ends in.
+const UNCLOSED_ARRAY: &str = "unterminated array";
+
 impl<'a> Parser<'a> {
     /// Create a new parser for the given input.
     pub fn new(input: &'a str) -> Self {
@@ -329,7 +332,10 @@ impl<'a> Parser<'a> {
     /// prompt strings (`${x@P}`, PS1), which bash expands the same way.
     pub fn parse_heredoc_body_with_limits(input: &str, max_depth: usize, max_fuel: usize) -> Word {
         let parser = Parser::with_limits(input, max_depth, max_fuel);
-        parser.parse_word(heredoc_body_escapes(input))
+        parser.parse_word(lexer::Lexer::heredoc_body_escapes(
+            input,
+            max_depth.min(HARD_MAX_AST_DEPTH),
+        ))
     }
 
     /// Prompt reparses must charge the same request budget as their caller.
@@ -341,7 +347,10 @@ impl<'a> Parser<'a> {
     ) -> Result<Word> {
         let parser =
             Parser::with_limits(input, max_depth, max_fuel).with_execution_budget(budget.clone());
-        let word = parser.parse_word(heredoc_body_escapes(input));
+        let word = parser.parse_word(lexer::Lexer::heredoc_body_escapes(
+            input,
+            max_depth.min(HARD_MAX_AST_DEPTH),
+        ));
         // Word parsing can turn child parse errors into literal text. A poisoned
         // request must still fail closed rather than continue with that fallback.
         budget.check()?;
@@ -352,6 +361,9 @@ impl<'a> Parser<'a> {
     /// (a construct that cannot continue with the current token) gets bash's
     /// wording instead of `message`; see [`Self::bash_grammar_error`].
     fn error(&self, message: impl Into<String>) -> Error {
+        if let Some(err) = self.lexer_error() {
+            return err;
+        }
         let message = message.into();
         if let Some(err) = self.bash_grammar_error(&message) {
             return err;
@@ -516,22 +528,44 @@ impl<'a> Parser<'a> {
 
     /// Check if current token is an error token and return the error if so
     fn check_error_token(&self) -> Result<()> {
-        if let Some(tokens::Token::Error(msg)) = &self.current_token {
-            // bash: `unexpected EOF while looking for matching `"'`.
-            let close = match msg.as_str() {
-                "unterminated double quote" => Some('"'),
-                "unterminated single quote" => Some('\''),
-                "unterminated subscript" => Some(']'),
-                _ => None,
-            };
-            if let Some(close) = close {
-                return Err(self.error(format!(
-                    "unexpected EOF while looking for matching `{close}'"
-                )));
+        self.lexer_error().map_or(Ok(()), Err)
+    }
+
+    /// The error of an error token.
+    fn lexer_error(&self) -> Option<Error> {
+        let Some(tokens::Token::Error(msg)) = &self.current_token else {
+            return None;
+        };
+        let close = match msg.as_str() {
+            "unterminated double quote" => '"',
+            "unterminated single quote" => '\'',
+            "unterminated subscript" => ']',
+            "unterminated command substitution" => return Some(self.unclosed_at_end(')')),
+            lexer::UNCLOSED_ARITHMETIC | UNCLOSED_ARRAY => ')',
+            lexer::UNCLOSED_PARAMETER => '}',
+            lexer::UNCLOSED_BACKTICK => '`',
+            _ => {
+                return Some(self.error_at_token(format!("syntax error: {msg}")));
             }
-            return Err(self.error(format!("syntax error: {}", msg)));
-        }
-        Ok(())
+        };
+        Some(self.error_at_token(format!(
+            "unexpected EOF while looking for matching `{close}'"
+        )))
+    }
+
+    fn error_at_token(&self, message: String) -> Error {
+        let start = self.current_span.start;
+        Error::parse_at(message, start.line, start.column)
+    }
+
+    /// bash reads a `$( )` or `<( )` with the parser itself, which notices the
+    /// missing end on the line after the last one.
+    fn unclosed_at_end(&self, close: char) -> Error {
+        Error::parse_at(
+            format!("unexpected EOF while looking for matching `{close}'"),
+            self.lexer.position().line + usize::from(!self.input.ends_with('\n')),
+            1,
+        )
     }
 
     /// Parse the input and return the AST.
@@ -626,7 +660,13 @@ impl<'a> Parser<'a> {
         while self.current_token.is_some() {
             self.tick()?;
             self.skip_newlines()?;
-            self.check_error_token()?;
+            if let Some(err) = self.lexer_error() {
+                // The complete commands before this line still run.
+                let start = self.current_span.start;
+                self.failed_command_line = start.line;
+                self.failed_command_start = (start.offset, start.line);
+                return Err(err);
+            }
             if self.current_token.is_none() {
                 break;
             }
@@ -2106,6 +2146,15 @@ impl<'a> Parser<'a> {
     /// Parse arithmetic command ((expression))
     /// Parse [[ conditional expression ]]
     fn parse_conditional(&mut self) -> Result<CompoundCommand> {
+        // The source of `c[$k]` tells its quotes from those of the value.
+        let was_capturing = self.lexer.capture_raw();
+        self.lexer.set_capture_raw(true);
+        let parsed = self.parse_conditional_words();
+        self.lexer.set_capture_raw(was_capturing);
+        parsed
+    }
+
+    fn parse_conditional_words(&mut self) -> Result<CompoundCommand> {
         self.advance(); // consume '[['
 
         let mut words = Vec::new();
@@ -2279,9 +2328,9 @@ impl<'a> Parser<'a> {
                     self.advance();
                 }
                 None => {
-                    return Err(crate::error::Error::parse(
-                        "unexpected end of input in [[ ]]".to_string(),
-                    ));
+                    return Err(
+                        self.error_at_token("syntax error: unexpected end of file".to_string())
+                    );
                 }
                 _ => {
                     // Any other token (`;`, `3<`, `|`) is outside the
@@ -2397,8 +2446,8 @@ impl<'a> Parser<'a> {
                     return self.parse_subshell();
                 }
                 Err(false) => {
-                    return Err(Error::parse(
-                        "unexpected end of input in arithmetic command".to_string(),
+                    return Err(self.error_at_token(
+                        "unexpected EOF while looking for matching `)'".to_string(),
                     ));
                 }
             };
@@ -2541,8 +2590,8 @@ impl<'a> Parser<'a> {
                     self.advance();
                 }
                 None => {
-                    return Err(Error::parse(
-                        "unexpected end of input in arithmetic command".to_string(),
+                    return Err(self.error_at_token(
+                        "unexpected EOF while looking for matching `)'".to_string(),
                     ));
                 }
                 _ => {
@@ -2877,15 +2926,45 @@ impl<'a> Parser<'a> {
         None
     }
 
-    /// Parse a simple command with redirections
+    /// Report `err` once the command is parsed, unless one came before.
+    fn defer_error(&self, err: Error) {
+        let first = self.deferred_error.take();
+        self.deferred_error.set(first.or(Some(err)));
+    }
+
     /// Collect array elements between `(` and `)` tokens into a `Vec<Word>`.
     fn collect_array_elements(&mut self) -> Vec<Word> {
         let mut elements = Vec::new();
+        // End of the element just parsed (`a=(x<(cmd) y)`).
+        let mut join_end = usize::MAX;
         loop {
+            if self.current_span.start.offset == join_end {
+                match self.join_adjacent_word(&mut elements, &mut []) {
+                    Ok(true) => {
+                        join_end = self.prev_token_end;
+                        continue;
+                    }
+                    Ok(false) => {}
+                    Err(err) => {
+                        self.defer_error(err);
+                        break;
+                    }
+                }
+            }
             match &self.current_token {
                 Some(tokens::Token::RightParen) => {
                     self.advance();
                     break;
+                }
+                Some(tokens::Token::ProcessSubIn | tokens::Token::ProcessSubOut) => {
+                    match self.expect_word() {
+                        Ok(word) => elements.push(word),
+                        Err(err) => {
+                            self.defer_error(err);
+                            break;
+                        }
+                    }
+                    join_end = self.prev_token_end;
                 }
                 Some(tokens::Token::Word(elem))
                 | Some(tokens::Token::LiteralWord(elem))
@@ -2918,8 +2997,14 @@ impl<'a> Parser<'a> {
                     };
                     elements.push(self.with_raw(word));
                     self.advance();
+                    join_end = self.prev_token_end;
                 }
-                None => break,
+                None => {
+                    self.current_token = Some(tokens::Token::Error(UNCLOSED_ARRAY.to_string()));
+                    break;
+                }
+                // The caller stops at it.
+                Some(tokens::Token::Error(_)) => break,
                 // bash: `a=(1 & 2)` is a syntax error at the operator.
                 Some(
                     tokens::Token::Semicolon
@@ -2938,8 +3023,7 @@ impl<'a> Parser<'a> {
                     | tokens::Token::RedirectIn,
                 ) => {
                     let err = self.error("unexpected token");
-                    let first = self.deferred_error.take();
-                    self.deferred_error.set(first.or(Some(err)));
+                    self.defer_error(err);
                     self.advance();
                 }
                 _ => {
@@ -3045,8 +3129,7 @@ impl<'a> Parser<'a> {
             }
             if matches!(self.current_token, Some(tokens::Token::LeftParen)) {
                 let err = self.error("unexpected token");
-                let first = self.deferred_error.take();
-                self.deferred_error.set(first.or(Some(err)));
+                self.defer_error(err);
             }
             // Empty assignment: VAR=
             let mut empty = Word::literal("");
@@ -3224,7 +3307,8 @@ impl<'a> Parser<'a> {
             Word::quoted_literal(content.clone())
         } else {
             // A body expands as inside double quotes.
-            let mut body = self.parse_word(heredoc_body_escapes(&content));
+            let mut body =
+                self.parse_word(lexer::Lexer::heredoc_body_escapes(&content, self.max_depth));
             body.quoted = true;
             body.part_quoted = Vec::new();
             body
@@ -3957,19 +4041,10 @@ impl<'a> Parser<'a> {
                             depth += 1;
                             self.advance();
                         }
-                        Some(tokens::Token::Error(e)) => {
-                            let msg = e.clone();
-                            self.advance();
-                            return Err(Error::parse(format!(
-                                "lexer error in process substitution: {}",
-                                msg
-                            )));
+                        Some(tokens::Token::Error(_)) => {
+                            return Err(self.error("unexpected token"));
                         }
-                        None => {
-                            return Err(Error::parse(
-                                "unexpected end of input in process substitution".to_string(),
-                            ));
-                        }
+                        None => return Err(self.unclosed_at_end(')')),
                         _ => {
                             self.advance();
                         }
@@ -5374,6 +5449,11 @@ fn bad_brace_parameter(chars: &std::iter::Peekable<std::str::Chars<'_>>) -> Opti
                 // `${#}`, `${##}`, `${#-}`, ...: length of a special parameter
                 // or `$#` itself; leave these to the regular parser.
                 Some(c) if c.is_ascii_alphanumeric() || *c == '_' => true,
+                // `${#%}`, `${#:}`: an operator without its operand.
+                Some(&c @ (':' | '=' | '+' | '%' | '/' | '^' | ',' | '~')) => {
+                    it.next();
+                    return (it.peek() == Some(&'}')).then(|| format!("#{c}"));
+                }
                 _ => return None,
             }
         }
@@ -5512,12 +5592,16 @@ fn read_slice_field(
     field
 }
 
-/// `${##pat}` / `${###}`: `$#` followed by a pattern-removal
-/// operator, not the length of a parameter (`${##}` alone is `${#'#'}`).
+/// `${##pat}`, `${#:-x}`, `${#?x}`: `$#` followed by an operator, not the
+/// length of a parameter (`${##}` and `${#?}` alone are lengths).
 fn hash_param_with_op(chars: &std::iter::Peekable<std::str::Chars<'_>>) -> bool {
     let mut it = chars.clone();
     it.next(); // '#'
-    it.next() == Some('#') && !matches!(it.next(), Some('}') | None)
+    match it.next() {
+        Some(':' | '=' | '+' | '%' | '/' | '^' | ',' | '~') => true,
+        Some('#' | '-' | '?' | '@') => !matches!(it.next(), Some('}') | None),
+        _ => false,
+    }
 }
 
 /// After the parameter of `${...}`: whether `next` cannot start an operator.
@@ -5745,7 +5829,10 @@ pub(crate) fn arith_exec_text(raw: &str) -> String {
 
 /// `` `cmd` `` is command substitution, as `$(cmd)`; inside it `\``, `\$` and
 /// `\\` lose their backslash. The opening backtick was consumed.
-fn backtick_as_subst(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, out: &mut String) {
+fn backtick_as_subst(
+    chars: &mut std::iter::Peekable<impl Iterator<Item = char>>,
+    out: &mut String,
+) {
     out.push_str("$(");
     // `` `(cmd)` `` must not read as `$((`.
     if chars.peek() == Some(&'(') {
@@ -5762,84 +5849,6 @@ fn backtick_as_subst(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, out: 
         }
     }
     out.push(')');
-}
-
-/// Backslash handling in an unquoted heredoc body, as in double quotes but
-/// without `"`: `\$`, `` \` `` and `\\` become literal characters (NUL
-/// sentinel for `parse_word`), `\<newline>` joins lines, and any other
-/// backslash is kept. Text inside `$(...)`, `${...}` and `$((...))` is copied
-/// for its own parser (only `\<newline>` is removed); backticks become
-/// `$(...)`.
-fn heredoc_body_escapes(content: &str) -> String {
-    // `\u{1e}`/`\u{1f}` are `parse_word`'s quote-boundary markers, so a body
-    // byte that spells one has to leave here behind the NUL sentinel or it is
-    // read as a marker and dropped. See `lexer::push_literal_char`.
-    if !content.contains(['\\', '`', '\u{1e}', '\u{1f}']) && !content.contains("$'") {
-        return content.to_string();
-    }
-    let mut out = String::with_capacity(content.len());
-    let mut chars = content.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '\\' => match chars.peek() {
-                Some('$' | '`' | '\\') => {
-                    out.push('\x00');
-                    out.push(chars.next().unwrap_or_default());
-                }
-                Some('\n') => {
-                    chars.next();
-                }
-                _ => out.push('\\'),
-            },
-            // `$'...'` is not ANSI-C quoting in a here-document.
-            '$' if chars.peek() == Some(&'\'') => {
-                out.push('\x00');
-                out.push('$');
-            }
-            '$' if matches!(chars.peek(), Some('(' | '{')) => {
-                out.push('$');
-                let open = chars.next().unwrap_or_default();
-                out.push(open);
-                let close = if open == '(' { ')' } else { '}' };
-                let mut depth = 1usize;
-                while let Some(ch) = chars.next() {
-                    if ch == '\\' && chars.peek() == Some(&'\n') {
-                        chars.next();
-                        continue;
-                    }
-                    if open == '{' && ch == '`' {
-                        backtick_as_subst(&mut chars, &mut out);
-                        continue;
-                    }
-                    // In `${u:-text}` the text is this body's own data;
-                    // `$(...)` is parsed again as a script and escapes it there.
-                    if open == '{' && matches!(ch, '\u{1e}' | '\u{1f}') {
-                        out.push('\x00');
-                    }
-                    out.push(ch);
-                    if ch == '\\' {
-                        if let Some(n) = chars.next() {
-                            out.push(n);
-                        }
-                    } else if ch == open {
-                        depth += 1;
-                    } else if ch == close {
-                        depth -= 1;
-                        if depth == 0 {
-                            break;
-                        }
-                    }
-                }
-            }
-            '`' => backtick_as_subst(&mut chars, &mut out),
-            '\u{1e}' | '\u{1f}' => {
-                out.push('\x00');
-                out.push(c);
-            }
-            _ => out.push(c),
-        }
-    }
-    out
 }
 
 /// One `[[ ]]` token for [`check_conditional`]: a word (with its text when

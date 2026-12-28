@@ -114,9 +114,9 @@ impl Interpreter {
         storage.map::<i32, FdTarget>(self.exec_fd_table.capacity())?;
         for target in self.exec_fd_table.values() {
             storage.add(0)?;
-            if let FdTarget::WriteFile(path, text) | FdTarget::AppendFile(path, text) = target {
-                storage.path(path)?;
-                storage.add(text.len())?;
+            if let FdTarget::File(file) = target {
+                storage.path(&file.path)?;
+                storage.add(file.word.len())?;
             }
         }
         storage.map::<i32, coproc::InputFd>(self.input_fds.capacity())?;
