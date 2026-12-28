@@ -82,7 +82,8 @@ jaq parses, compiles, runs and frees a program by native recursion, and a chain
 of operators nests as deep as it is long. `compile` and the evaluation run on a
 64 MiB stack (`interpreter/grow_stack.rs`, `on_evaluator_stack`), of which only
 touched pages cost memory. `nesting.rs` bounds the program before the first
-parse; its scan is a loop and may only overestimate.
+parse; its scan is a loop and may only overestimate. A part of a path
+(`.a[0].b`) counts as a sixth of a level.
 
 The live-context ceiling cannot see closures. A tail call that hands a filter
 on wraps it once per turn, unmetered, and freeing the chain overflowed the
