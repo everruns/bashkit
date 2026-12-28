@@ -83,6 +83,29 @@ to a file it did not contain. Browser and edge users take the
 [Browser Package](browser-package.md). `package-entries.spec.ts` checks that
 every entry point is built and listed in `files`.
 
+## One package per platform
+
+Up to 0.25.0 the package held the bindings of all five platforms: a 99 MB
+download and 240 MB on disk, of which a user needs one binding of 42 to 57 MB.
+Since then each binding is in a package of its own
+(`@everruns/bashkit-linux-x64-gnu` and so on) with `os`, `cpu` and `libc`, and
+`@everruns/bashkit` lists them as optional dependencies at the same version.
+Package managers install the one that matches. Yarn 1 downloads all of them and
+installs one.
+
+`scripts/platform-packages.mjs` stages the packages under `npm/`. The optional
+dependencies are only in the staged manifest: in `package.json` they would name
+versions that npm does not have until the release, and the frozen lockfile could
+not resolve them. napi names the packages and generates the loader (`index.cjs`),
+which tries a binding next to it first, so a local build needs no package.
+
+An install without optional dependencies, or `node_modules` from another system,
+has no binding. `internal.ts` then names the missing package and the ways out.
+`scripts/test-install.mjs` installs the staged packages with npm, pnpm, Bun
+and Deno from a local registry, checks that only the matching binding is downloaded, and
+checks that message. Publishing order and new names:
+[Release Process](../operations/release-process.md#publish-jsyml).
+
 ## Host runtime security
 
 Build/release jobs use Node 24.22.1 and general CI uses 22.23.4, the patched

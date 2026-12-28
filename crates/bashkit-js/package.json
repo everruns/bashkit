@@ -69,8 +69,7 @@
     "ai.d.ts",
     "index.cjs",
     "index.d.ts",
-    "index.d.cts",
-    "bashkit.*.node"
+    "index.d.cts"
   ],
   "scripts": {
     "build": "pnpm run build:napi && pnpm run build:cjs && pnpm run build:ts",
@@ -78,7 +77,8 @@
     "build:test-fixtures": "node scripts/build-test-fixtures.mjs",
     "build:cjs": "node -e \"const fs=require('fs'); if(fs.existsSync('index.js')){fs.renameSync('index.js','index.cjs')}; if(fs.existsSync('index.d.ts')){fs.copyFileSync('index.d.ts','index.d.cts')}\"",
     "build:ts": "tsc",
-    "artifacts": "napi artifacts",
+    "packages": "node scripts/platform-packages.mjs",
+    "test:install": "node scripts/platform-packages.mjs --local && node scripts/test-install.mjs",
     "test": "ava",
     "test:interop": "pnpm run build:test-fixtures && ava test-fixtures/random-fs/interop.spec.mts",
     "lint": "oxlint .",

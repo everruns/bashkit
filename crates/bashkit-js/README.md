@@ -25,6 +25,12 @@ bun add @everruns/bashkit       # Bun
 deno add npm:@everruns/bashkit  # Deno
 ```
 
+The native binary comes in a separate package for each platform, such as
+`@everruns/bashkit-linux-x64-gnu`. They are optional dependencies, and the
+package manager installs the one that fits. Keep optional dependencies on
+(no `--omit=optional`), and install on the system that runs the code: a
+`node_modules` copied from macOS into a Linux container has the wrong binary.
+
 Use a patched, supported Node.js release. The October 2026 security minimums
 are **22.23.4**, **24.22.1**, and **26.12.1** in their respective release lines;
 keep taking subsequent upstream security updates. The package's `engines >=18`
@@ -805,6 +811,8 @@ Returned by `analyze(script)`.
 | macOS   | `x86_64`, `aarch64` |
 | Linux   | `x86_64`, `aarch64` |
 | Windows | `x86_64`            |
+
+Linux needs glibc, so Alpine Linux is not supported.
 
 This package is a native addon, so it does not load in browsers or edge
 runtimes. Use
