@@ -49,6 +49,29 @@ Use [Python package validation](../runtimes/python-package.md#local-development)
 for the Python binding. Smoke-test the TypeScript callback example with
 `cargo run --example typescript_external_functions --features typescript`.
 
+## CI time
+
+Target: under 15 minutes, 20 at most (2026-12-28, down from 37 to 55). Keep to
+this when adding a step or a job:
+
+- **Compiling is the cost, not testing.** Each cargo command with a feature set
+  of its own rebuilds bashkit and its test binaries, 1 to 5 minutes. `Test` had
+  about 25 of them in one job. A step now names its `suite`, and suites are
+  parallel jobs; put a new feature set in a short suite or a new one. `Examples`
+  has two parts and `Fuzz build and smoke` has the `SHARDS` of
+  `scripts/fuzz-smoke.py`. A runner can be 1.5 times slower than the last one.
+- **Caches share 10 GB.** One round took 18 GB, so four of five jobs found
+  nothing, and pull requests pushed out what main had saved. Only main saves,
+  and a job has a cache only where a cold build would be long. Nightly jobs
+  have none.
+- **rust-cache keys use the job id, not the workflow.** `test` in `ci.yml` read
+  the small cache of `test` in `python.yml`. Give such a job a `shared-key`.
+- The macOS and Windows jobs of `js.yml` build without LTO. Its Linux jobs and
+  `publish-js.yml` build the real release profile.
+
+`test_execution_plan_ci.py` checks that every step belongs to a suite, that the
+suites run every test target, and that pull requests save no caches.
+
 ## Rust toolchain and consumer compatibility
 
 Development and build workflows pin Rust 1.100.0. The toolchain pin does not

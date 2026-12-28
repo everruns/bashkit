@@ -23,7 +23,7 @@ env:
 
 jobs:
   coverage:
-    name: Rust coverage (plan=${{ matrix.execution_plan }}, owned-jq=${{ matrix.experimental_jq }})
+    name: Rust coverage (plan=${{ matrix.execution_plan }}, owned-jq=${{ matrix.experimental_jq }}, ${{ matrix.suite }})
     # Pinned for the GNU coreutils oracle, like ci.yml's `test` job; see the
     # note there.
     runs-on: ubuntu-24.04
@@ -33,6 +33,9 @@ jobs:
       matrix:
         execution_plan: [false, true]
         experimental_jq: [false, true]
+        # `integration` is one test binary and takes ten minutes instrumented.
+        # Each suite has a report of its own.
+        suite: [workspace, integration]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,6 +47,8 @@ jobs:
           components: llvm-tools-preview
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install cargo-tarpaulin
         uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2
@@ -70,11 +75,12 @@ jobs:
         run: |
           cargo tarpaulin --features="http_client,jq${{ matrix.experimental_jq && ',bashkit/experimental_jq' || '' }}${{ matrix.execution_plan && ',bashkit/experimental_execution_plan' || '' }}" \
             --workspace \
+            ${{ matrix.suite == 'integration' && '--test integration' || '--lib --bins $(python3 scripts/ci-test-targets.py)' }} \
             --exclude bashkit-python \
             --exclude bashkit-eval \
             --out xml \
             --out html \
-            --output-dir coverage/${{ matrix.execution_plan }}-${{ matrix.experimental_jq }} \
+            --output-dir coverage/${{ matrix.execution_plan }}-${{ matrix.experimental_jq }}-${{ matrix.suite }} \
             --exclude-files "crates/bashkit-bench/*" \
             --exclude-files "crates/bashkit-cli/*" \
             --exclude-files "crates/bashkit-python/*" \
@@ -85,7 +91,7 @@ jobs:
       - name: Upload coverage artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: rust-${{ matrix.execution_plan }}-${{ matrix.experimental_jq }}-coverage-report
+          name: rust-${{ matrix.execution_plan }}-${{ matrix.experimental_jq }}-${{ matrix.suite }}-coverage-report
           path: coverage/
           retention-days: 30
 
@@ -104,8 +110,6 @@ jobs:
         uses: dtolnay/rust-toolchain@9522411a9bce8484da960823fc2f46e52f981f71 # 1.100.0
         with:
           components: llvm-tools-preview
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2
@@ -155,8 +159,6 @@ jobs:
         uses: dtolnay/rust-toolchain@9522411a9bce8484da960823fc2f46e52f981f71 # 1.100.0
         with:
           components: llvm-tools-preview
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2
