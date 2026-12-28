@@ -148,6 +148,34 @@ impl HttpLimits {
     }
 }
 
+/// The pooled client, built on first use.
+///
+/// Important decision: `HttpClient` holds it as a trait object, so its type is
+/// not part of every future that borrows an `HttpClient`. rustc proves `Send`
+/// for each async function anew, and with the plain `reqwest::Client` it walked
+/// all of reqwest and hyper hundreds of times.
+#[cfg(not(target_family = "wasm"))]
+trait PooledClient: Send + Sync {
+    #[cfg(test)]
+    fn get(&self) -> Option<&BuiltClient>;
+    fn get_or_build(&self, timeout: Duration, block_private_ips: bool) -> &BuiltClient;
+}
+
+#[cfg(not(target_family = "wasm"))]
+type BuiltClient = std::result::Result<Client, String>;
+
+#[cfg(not(target_family = "wasm"))]
+impl PooledClient for OnceLock<BuiltClient> {
+    #[cfg(test)]
+    fn get(&self) -> Option<&BuiltClient> {
+        OnceLock::get(self)
+    }
+
+    fn get_or_build(&self, timeout: Duration, block_private_ips: bool) -> &BuiltClient {
+        self.get_or_init(|| build_client(timeout, None, block_private_ips))
+    }
+}
+
 /// HTTP client with allowlist-based access control.
 ///
 /// # Security Features
@@ -159,7 +187,7 @@ impl HttpLimits {
 pub struct HttpClient {
     scope: Option<Arc<crate::execution_capability::ExecutionScope>>,
     #[cfg(not(target_family = "wasm"))]
-    client: Arc<OnceLock<std::result::Result<Client, String>>>,
+    client: Arc<dyn PooledClient>,
     allowlist: Arc<NetworkAllowlist>,
     default_timeout: Duration,
     /// Maximum response body size in bytes
@@ -308,7 +336,7 @@ impl HttpClient {
     ) -> Self {
         Self {
             #[cfg(not(target_family = "wasm"))]
-            client: Arc::new(OnceLock::new()),
+            client: Arc::new(OnceLock::<BuiltClient>::new()),
             scope: None,
             allowlist: Arc::new(allowlist),
             default_timeout: timeout,
@@ -429,7 +457,7 @@ impl HttpClient {
         let block_private = self.allowlist.is_blocking_private_ips();
         let client = self
             .client
-            .get_or_init(|| build_client(self.default_timeout, None, block_private));
+            .get_or_build(self.default_timeout, block_private);
         client
             .as_ref()
             .map_err(|err| Error::Internal(format!("failed to build HTTP client: {err}")))

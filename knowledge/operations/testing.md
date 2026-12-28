@@ -60,6 +60,17 @@ this when adding a step or a job:
   parallel jobs; put a new feature set in a short suite or a new one. `Examples`
   has three parts and `Fuzz build and smoke` has the `SHARDS` of
   `scripts/fuzz-smoke.py`. A runner can be 1.5 times slower than the last one.
+- **Large types behind a trait object.** For every async function rustc proves
+  anew that its future is `Send`, and walks each field type to its end. With
+  `reqwest::Client` in `HttpClient` and russh sessions in trait methods this was
+  half of a bashkit build (94 to 44 seconds without it, 4 cores). Keep a client
+  of a large library behind a `dyn` trait, as `PooledClient` does, or make its
+  future in a function that borrows nothing, as `exec_owned` does. To look for the
+  next one: `-Zself-profile -Zself-profile-events=default,args` and the time of
+  `evaluate_obligation`.
+- **What does not help here** (measured 2026-12-28): no debug info at all in
+  place of line tables. rustc's parallel front end takes another 40 % off, but
+  needs a nightly compiler, and the pinned stable is what CI has to test.
 - **Caches share 10 GB.** One round took 18 GB, so four of five jobs found
   nothing, and pull requests pushed out what main had saved. Only main saves,
   and a job has a cache only where a cold build would be long. Nightly jobs
