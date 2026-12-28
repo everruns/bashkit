@@ -13,6 +13,7 @@
 //!   sequences match gawk.
 //! - Time functions use the sandbox clock and `TZ` (TM-INF-018).
 
+use crate::shared_sort::SharedSort as _;
 use std::sync::Arc;
 
 use super::ast::{Bi, Expr, VarRef, special};
@@ -576,7 +577,7 @@ impl Interp {
         let convfmt = self.convfmt.clone();
         let desc = how.ends_with("_desc");
         let numeric_keys = how.contains("_num_");
-        items.sort_by(|a, b| {
+        items.shared_sort_by(|a, b| {
             let o = if bi == Bi::Asorti && !numeric_keys {
                 a.to_str_fmt(&convfmt).cmp(&b.to_str_fmt(&convfmt))
             } else if bi == Bi::Asorti {

@@ -37,6 +37,7 @@
 //! repeated walks re-fetch), and cached listings are bounded by entry count,
 //! not bytes.
 
+use crate::shared_sort::SharedSort as _;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{Error as IoError, ErrorKind};
 use std::path::{Path, PathBuf};
@@ -590,7 +591,7 @@ impl<P: LazyProvider> LazyFs<P> {
                 },
             });
         }
-        entries.sort_by(|a, b| a.name.cmp(&b.name));
+        entries.shared_sort_by(|a, b| a.name.cmp(&b.name));
         Ok(entries)
     }
 

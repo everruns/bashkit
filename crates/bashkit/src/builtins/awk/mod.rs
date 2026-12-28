@@ -35,6 +35,7 @@ mod parser;
 pub(crate) mod regex;
 mod value;
 
+use crate::shared_sort::SharedSort as _;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -415,7 +416,7 @@ impl Awk {
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
-        env.sort();
+        env.shared_sort();
         let host = Host {
             fs: ctx.fs.clone(),
             cwd: ctx.cwd.clone(),

@@ -4,6 +4,7 @@
 //! then appended beneath a normalized source root. This ordering makes `..`
 //! unable to escape a source root or bypass a nested/read-only mount.
 
+use crate::shared_sort::SharedSort as _;
 use async_trait::async_trait;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Error as IoError, ErrorKind};
@@ -516,7 +517,7 @@ impl FileSystem for NamespaceFs {
                 entries.push(DirEntry { name, metadata });
             }
         }
-        entries.sort_by(|left, right| left.name.cmp(&right.name));
+        entries.shared_sort_by(|left, right| left.name.cmp(&right.name));
         Ok(entries)
     }
 

@@ -45,6 +45,7 @@
 //! }
 //! ```
 
+use crate::shared_sort::SharedSort as _;
 use crate::time_compat::SystemTime;
 use async_trait::async_trait;
 use std::io::{Error as IoError, ErrorKind};
@@ -606,7 +607,7 @@ pub async fn walk_with_read_dir<F: FileSystem + ?Sized>(
                 })
                 .map(|e| e.name.as_str())
                 .collect();
-            dirs.sort_unstable_by(|a, b| b.cmp(a));
+            dirs.shared_sort_by(|a, b| b.cmp(a));
             for name in dirs {
                 pending.push((super::vfs_join(&path, name), child_depth, None));
             }

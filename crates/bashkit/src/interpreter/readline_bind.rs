@@ -15,6 +15,7 @@
 use super::{ExecResult, Interpreter};
 use crate::error::Result;
 use crate::parser::Redirect;
+use crate::shared_sort::SharedSort as _;
 
 pub(crate) use super::readline_defaults::FUNCTION_NAMES;
 use super::readline_defaults::{DEFAULT_EMACS_BINDINGS, VARIABLES};
@@ -212,7 +213,7 @@ impl Bindings {
             .filter(|(_, _, t)| *t == Target::Function(function.to_string()))
             .map(|(b, s, _)| (b, s))
             .collect();
-        keys.sort();
+        keys.shared_sort();
         keys.into_iter().map(|(_, s)| s).collect()
     }
 
@@ -415,7 +416,7 @@ impl Interpreter {
                     .filter(|(_, _, t)| *t == Target::Function(name.to_string()))
                     .map(|(b, s, _)| (b.clone(), s.clone()))
                     .collect();
-                keys.sort();
+                keys.shared_sort();
                 if print_readable {
                     if keys.is_empty() {
                         out.push_str(&format!("# {name} (not bound)\n"));
@@ -434,7 +435,7 @@ impl Interpreter {
         if macros || macros_readable || commands {
             let effective = self.bindings().effective(keymap);
             let mut items: Vec<_> = effective.into_iter().collect();
-            items.sort_by(|a, b| a.0.cmp(&b.0));
+            items.shared_sort_by(|a, b| a.0.cmp(&b.0));
             for (_, seq, target) in items {
                 match target {
                     Target::Macro(m) if macros_readable => {

@@ -15,6 +15,7 @@
 //! - Paths are normalized lexically and clamped at `/`; `..` cannot escape the
 //!   VFS root (which is itself the whole sandbox).
 
+use crate::shared_sort::SharedSort as _;
 use crate::time_compat::{SystemTime, UNIX_EPOCH};
 use std::borrow::Cow;
 use std::collections::hash_map::DefaultHasher;
@@ -1444,7 +1445,7 @@ async fn fd_readdir(
                     inode(state.stdlib_path),
                 ));
             }
-            names.sort_by(|a, b| a.0.cmp(&b.0));
+            names.shared_sort_by(|a, b| a.0.cmp(&b.0));
             list.extend(names);
             if let Ok(Fd::Dir(d)) = c.data_mut().fd_mut(fd) {
                 d.entries = Some(list.clone());

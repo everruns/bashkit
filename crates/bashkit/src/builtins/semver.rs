@@ -2,6 +2,7 @@
 //!
 //! Non-standard builtin for parsing, comparing, and manipulating semver strings.
 
+use crate::shared_sort::SharedSort as _;
 use async_trait::async_trait;
 
 use super::{Builtin, Context};
@@ -184,7 +185,7 @@ impl Builtin for Semver {
                 let input = ctx.stdin.map(|stdin| &**stdin).unwrap_or("");
                 let mut versions: Vec<&str> =
                     input.lines().filter(|l| !l.trim().is_empty()).collect();
-                versions.sort_by(|a, b| {
+                versions.shared_sort_by(|a, b| {
                     cmp_semver(a, b)
                         .map(|c| match c {
                             -1 => std::cmp::Ordering::Less,

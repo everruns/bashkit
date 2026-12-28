@@ -2,6 +2,7 @@
 //!
 //! POSIX special built-in utilities for variable management.
 
+use crate::shared_sort::SharedSort as _;
 use async_trait::async_trait;
 
 use super::{Builtin, BuiltinSideEffect, Context};
@@ -447,7 +448,7 @@ impl Builtin for Readonly {
             // `variables` under the `_READONLY_X` prefix.
             if let Some(shell) = ctx.shell.as_ref() {
                 let mut names: Vec<&str> = shell.readonly_names().collect();
-                names.sort_unstable();
+                names.shared_sort();
                 for var_name in names {
                     if let Some(value) = ctx.variables.get(var_name) {
                         output.push_str(&format!("declare -r {}=\"{}\"\n", var_name, value));
