@@ -54,7 +54,8 @@ opaque (`is_opaque()`). It cannot name what a script computes, so it flags:
 - interpreter re-entry, `eval`, `source`, `.`, any nested `bash`/`sh` (inline
   `-c` text, a script file, or stdin), a script run by path (`./x.sh`), `make`
   recipes, `watch`, and `awk` programs that run commands (`system()`, pipes to
-  or from a command, `-f progfile`)
+  or from a command, an indirect call `@f()`, `-f progfile`), as awk's own
+  option and program parsers read them
 - code stored as data: `trap ACTION SIG` (any action but `-`/empty), `alias
   NAME=…`, writes to prompt variables (`PS0`/`PS1`/`PS2`/`PS4`/`PROMPT_COMMAND`
   by assignment, `declare`, `read`, `printf -v`, `env PS4=… cmd`, `for`/`select`, `${PS4:=…}`,

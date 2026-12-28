@@ -155,6 +155,8 @@ struct Opts {
     assigns: Vec<String>,
     progs: Vec<ProgSrc>,
     csv: bool,
+    /// The program was the first operand.
+    positional: bool,
     operands: Vec<String>,
 }
 
@@ -170,6 +172,7 @@ fn parse_opts(args: &[String]) -> std::result::Result<Opts, Box<ExecResult>> {
         assigns: Vec::new(),
         progs: Vec::new(),
         csv: false,
+        positional: false,
         operands: Vec::new(),
     };
     let mut i = 0;
@@ -236,7 +239,10 @@ fn parse_opts(args: &[String]) -> std::result::Result<Opts, Box<ExecResult>> {
     let mut rest = args[i..].iter().cloned();
     if o.progs.is_empty() {
         match rest.next() {
-            Some(p) => o.progs.push(ProgSrc::Text(p)),
+            Some(p) => {
+                o.positional = true;
+                o.progs.push(ProgSrc::Text(p));
+            }
             None => return Err(usage_error(None)),
         }
     }
@@ -293,6 +299,50 @@ pub(crate) fn reads_stdin(args: &[String]) -> bool {
             && prog.end.is_empty()
             && prog.beginfile.is_empty()
             && prog.endfile.is_empty())
+    })
+}
+
+/// What `awk ARGS` could run, for static analysis (TM-ESC-032). Shares the
+/// option and program parsers with execution.
+pub(crate) struct AwkPrograms {
+    /// Runs commands, or reads a program from a file.
+    pub(crate) may_run_commands: bool,
+    /// The program texts, joined.
+    pub(crate) text: String,
+    /// The program is an operand, not given by `-e` or `-f`.
+    pub(crate) positional: bool,
+    /// How many of ARGS follow the options and the program.
+    pub(crate) operands: usize,
+}
+
+/// `Err` when awk runs no program: a usage error, `--help`, `--version`.
+pub(crate) fn programs(args: &[String]) -> std::result::Result<AwkPrograms, ()> {
+    if super::check_help_version(args, "", Some("")).is_some() {
+        return Err(());
+    }
+    let opts = parse_opts(args).map_err(|_| ())?;
+    let mut text = String::new();
+    let mut from_file = false;
+    for prog in &opts.progs {
+        match prog {
+            ProgSrc::File(_) => from_file = true,
+            ProgSrc::Text(t) => {
+                text.push_str(t);
+                text.push('\n');
+            }
+        }
+    }
+    // A program that does not parse runs nothing.
+    let sources = [Source {
+        name: String::new(),
+        start: 0,
+    }];
+    let program = on_evaluator_stack(|| Parser::new(&text, &sources).parse_program());
+    Ok(AwkPrograms {
+        may_run_commands: from_file || program.is_ok_and(|p| p.may_run_commands),
+        text,
+        positional: opts.positional,
+        operands: opts.operands.len(),
     })
 }
 

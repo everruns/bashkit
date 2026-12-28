@@ -305,6 +305,7 @@ fn prompt_variable_writes_are_opaque() {
         "o=-v; printf \"$o\" PS4 %s \"$x\"",
         "o='-v PS4'; printf $o %s \"$x\"",
         "a=\"y PS4=$x\"; command declare z=$a",
+        "a=\"y PS4=$x\"; command declare z=\"$w\"$a",
         // `~` is `$HOME`.
         "HOME=PS4; read ~ <<< \"$x\"",
         "PWD=PS4; read ~+ <<< \"$x\"",
@@ -637,6 +638,9 @@ fn command_runners_are_seen_through() {
         "find / -maxdepth 0 -exec canary {} +",
         r"find / -maxdepth 0 -execdir canary \;",
         r"d=/; find $d -maxdepth 0 -exec canary \;",
+        // Quoted words do not split, but together they are an action.
+        "a=-exec; b=canary; c=';'; find / -maxdepth 0 \"$a\" \"$b\" \"$c\"",
+        "a=-exec; c=+; find / -maxdepth 0 \"$a\" canary {} \"$c\"",
         "awk 'BEGIN{system(\"canary\")}'",
         "awk 'BEGIN{\"canary\" | getline}'",
         "awk 'BEGIN{print 1 | \"canary\"}'",
@@ -784,6 +788,7 @@ fn ordinary_scripts_stay_transparent() {
         "nohup ls; nice ls; sudo ls",
         "xargs -n1 echo < list",
         "find . -name '*.rs' -exec grep -l foo {} +",
+        "find \"$dir\" -type f; awk -v n=\"$n\" '{print n}' \"$f\"",
         "awk '{print $1}' f; awk -F, '{s+=$2} END{print s}' f; awk '/a|b/' f",
         "trap - EXIT; trap '' INT; trap -p",
         "alias; alias -p",
