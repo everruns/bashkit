@@ -674,7 +674,11 @@ impl Walker {
             };
             self.brace_words += expanded.len();
             for word in &expanded {
-                let arg = Arg::from_word(word);
+                let arg = Arg {
+                    // As for the interpreter, these are ordinary words.
+                    assigns: false,
+                    ..Arg::from_word(word)
+                };
                 self.brace_bytes += arg.shown.as_ref().map_or(0, String::len);
                 args.push(arg);
             }
@@ -820,6 +824,8 @@ struct Arg {
     glob: bool,
     /// Name of a compound assignment argument (`declare -a x=(…)`).
     compound_name: Option<String>,
+    /// `name=…`, which a declaration builtin takes as one word.
+    assigns: bool,
 }
 
 impl Arg {
@@ -847,6 +853,7 @@ impl Arg {
                 prefix: text[..end].to_owned(),
                 shown,
                 glob,
+                assigns: Interpreter::is_decl_assignment_word(word),
                 ..Self::unknown()
             };
         }
@@ -882,6 +889,7 @@ impl Arg {
             splits: splits || glob,
             glob,
             compound_name,
+            assigns: Interpreter::is_decl_assignment_word(word),
         }
     }
 
@@ -894,6 +902,7 @@ impl Arg {
             splits: false,
             glob: false,
             compound_name: None,
+            assigns: false,
         }
     }
 
@@ -905,6 +914,7 @@ impl Arg {
             splits: true,
             glob: false,
             compound_name: None,
+            assigns: false,
         }
     }
 
@@ -1312,8 +1322,9 @@ impl Walker {
                         }
                     }
                 }
-                // `command declare a=$x` splits `$x`: more names.
-                nameref || (wrapped && args.iter().any(|a| a.splits))
+                // `command declare a=$x` and `declare a"="$x` split `$x`: more
+                // names.
+                nameref || args.iter().any(|a| a.splits && (wrapped || !a.assigns))
             }
             _ => false,
         };
