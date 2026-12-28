@@ -450,6 +450,8 @@ pub(crate) struct ShellRef<'a> {
     pub(crate) cut_stderr: Option<timed::Collected>,
     pub(crate) command_routes: Option<[crate::command::CommandRoute; 2]>,
     pub(crate) stdout_stream: Option<crate::command::CommandOutput>,
+    /// Stderr that goes with `stdout_stream`.
+    pub(crate) stderr_stream: Option<crate::command::CommandOutput>,
     /// Enclosing loops in the current function (`break`/`continue`).
     pub(crate) loop_depth: usize,
     /// Active function calls and `source`s (`return` is valid when > 0).
@@ -1004,6 +1006,16 @@ async fn feed_endless_device(
 }
 
 /// Commands that run another command and leave stdin to it.
+/// Filters that answer each line of a streaming stdin pipe as it arrives.
+/// With any other input they return their output whole, which is one write
+/// when it goes to a file on a remote filesystem.
+const LINE_TOOLS: &[&str] = &["cut", "tee", "sed", "awk"];
+
+/// Bundled commands that can write stdout as they go.
+fn is_streaming_utility(name: &str) -> bool {
+    matches!(name, "yes" | "seq" | "cat" | "grep" | "tr" | "jq") || LINE_TOOLS.contains(&name)
+}
+
 const COMMAND_RUNNERS: &[&str] = &[
     "eval", "source", ".", "exec", "env", "timeout", "nice", "nohup", "setsid", "stdbuf", "ionice",
     "flock", "sudo", "time", "find",
@@ -1318,6 +1330,7 @@ fn head_demand(args: &[String]) -> StdinDemand {
                 (true, Some(&a[1..]))
             }
             "-" => return StdinDemand::All,
+            a if names_stdin(a) => return StdinDemand::All,
             a if !a.starts_with('-') => {
                 files = true;
                 continue;
@@ -1336,6 +1349,11 @@ fn head_demand(args: &[String]) -> StdinDemand {
     if files { StdinDemand::Nothing } else { demand }
 }
 
+/// Whether an argument has stdin's own path in it (`cat /dev/stdin`).
+fn names_stdin(arg: &str) -> bool {
+    arg.contains("/dev/stdin") || arg.contains("/dev/fd/0")
+}
+
 /// Demand of a reader that takes stdin only without file operands or for a
 /// `-` operand (`cat a.txt` in a coproc must not wait for its input to close).
 /// `valued` lists the separate-word options that take a value (`tail -n 1`).
@@ -1345,7 +1363,7 @@ fn file_operand_demand(args: &[String], valued: &[&str]) -> StdinDemand {
     let mut options = true;
     while let Some(arg) = it.next() {
         let a = arg.as_str();
-        if a == "-" {
+        if a == "-" || names_stdin(a) {
             return StdinDemand::All;
         } else if options && a == "--" {
             options = false;
@@ -8402,7 +8420,8 @@ impl Interpreter {
             && (name == "find" || !self.runs_other_commands(self.command_of_path(name), &[]))
             && !self.scoped.functions.contains_key(name)
             && !self.scoped.aliases.contains_key(name)
-            && !Self::streams_stdout(simple)
+            // A line tool ends when its input does.
+            && !(Self::streams_stdout(simple) && !LINE_TOOLS.contains(&name))
     }
 
     /// Builtins that write their stdout to a pipeline as they go
@@ -8413,7 +8432,7 @@ impl Interpreter {
         matches!(
             simple.name.parts.as_slice(),
             [WordPart::Literal(name)]
-                if matches!(name.as_str(), "yes" | "seq" | "cat" | "grep" | "tr" | "jq")
+                if is_streaming_utility(name)
         )
     }
 
@@ -8423,8 +8442,13 @@ impl Interpreter {
     /// budget-owned whole input. Grep summaries can delay output, while -q
     /// still exits after its first matching record. `jq` answers per value
     /// unless the filter or an option needs more of them.
-    fn streams_stdin(name: &str) -> bool {
-        matches!(name, "cat" | "grep" | "tr" | "jq")
+    ///
+    ///
+    /// One that names `/dev/stdin` as an operand opens it as a file, with all
+    /// of the input.
+    fn streams_stdin(name: &str, args: &[String]) -> bool {
+        (matches!(name, "cat" | "grep" | "tr" | "jq" | "xargs") || LINE_TOOLS.contains(&name))
+            && !args.iter().any(|a| names_stdin(a))
     }
 
     fn execution_output(&self) -> Option<Arc<crate::execution::ExecutionOutput>> {
@@ -10030,11 +10054,6 @@ impl Interpreter {
             } else {
                 None
             };
-            if self.has_late_output()
-                && let Some(out) = self.builtin_stdout_pipe.clone()
-            {
-                self.stream_late_output(&out).await?;
-            }
             let explicit_input = command.redirects.iter().any(|r| {
                 r.fd.unwrap_or(0) == 0
                     && matches!(
@@ -10064,13 +10083,22 @@ impl Interpreter {
             self.builtin_stdin_pipe = if !explicit_input
                 && stdin.is_none()
                 && !self.scoped.functions.contains_key(name)
-                && (self.is_streaming_host_command(reader) || Self::streams_stdin(reader))
+                && (self.is_streaming_host_command(reader)
+                    || Self::streams_stdin(reader, reader_args))
             {
                 self.stdin.pipe()
             } else {
                 None
             };
             let reads_pipe_itself = self.builtin_stdin_pipe.is_some();
+            if !reads_pipe_itself && LINE_TOOLS.contains(&name) {
+                self.builtin_stdout_pipe = None;
+            }
+            if self.has_late_output()
+                && let Some(out) = self.builtin_stdout_pipe.clone()
+            {
+                self.stream_late_output(&out).await?;
+            }
             // A function shares the shell's stdin and consumes it itself.
             let runs_shell_code = self.scoped.functions.contains_key(name);
             // Track $_ (last argument of previous command, from already-expanded args)
@@ -10161,7 +10189,9 @@ impl Interpreter {
                 Some(device)
                     if !runs_shell_code
                         && (self.is_streaming_host_command(reader)
-                            || Self::streams_stdin(reader)) =>
+                            || (Self::streams_stdin(reader, reader_args)
+                                && !LINE_TOOLS.contains(&reader)
+                                && reader != "xargs")) =>
                 {
                     let pipe = pipe::Pipe::new_admitted(&self.execution_budget)?;
                     self.builtin_stdin_pipe = Some(Arc::clone(&pipe));
@@ -10648,12 +10678,13 @@ impl Interpreter {
                     timer: &self.timer,
                     execution_extensions,
                     stdout_pipe: None,
-                    stdin_pipe: None,
+                    stdin_pipe: self.builtin_stdin_pipe.clone(),
                     stdin_consumed: None,
                     stderr_pipe: None,
                     cut_stderr: None,
                     command_routes: None,
                     stdout_stream: None,
+                    stderr_stream: None,
                     loop_depth: self.loop_depth,
                     return_depth: self.return_depth,
                     last_exit_code: self.last_exit_code,
@@ -10684,6 +10715,8 @@ impl Interpreter {
 
                 match plan_result {
                     Ok(Ok(Some(plan))) => {
+                        self.builtin_stdin_pipe = None;
+                        self.builtin_stdout_pipe = None;
                         // Give the entire driver one input source. All find -exec
                         // steps share its cursor, including when find has its own
                         // redirect. Non-runners such as xargs consume their own
@@ -10729,9 +10762,8 @@ impl Interpreter {
                 (fs, None)
             };
             let streaming_command = builtin.streams_io();
-            let streaming_utility = bundled
-                && matches!(name, "yes" | "seq" | "cat" | "grep" | "tr" | "jq")
-                && self.builtin_stdout_pipe.is_some();
+            let streaming_utility =
+                bundled && is_streaming_utility(name) && self.builtin_stdout_pipe.is_some();
             let routed_output = streaming_command || streaming_utility;
             let command_routes = if routed_output {
                 self.builtin_stdout_pipe = self
@@ -10793,6 +10825,7 @@ impl Interpreter {
                 stderr_pipe,
                 command_routes,
                 stdout_stream: None,
+                stderr_stream: None,
                 loop_depth: self.loop_depth,
                 return_depth: self.return_depth,
                 last_exit_code: self.last_exit_code,
@@ -10815,7 +10848,9 @@ impl Interpreter {
 
             let utility_io = if streaming_utility {
                 let io = crate::command::CommandIo::new(&ctx)?;
-                ctx.shell.as_mut().expect("builtin shell").stdout_stream = Some(io.stdout.clone());
+                let shell = ctx.shell.as_mut().expect("builtin shell");
+                shell.stdout_stream = Some(io.stdout.clone());
+                shell.stderr_stream = Some(io.stderr.clone());
                 Some(io)
             } else {
                 None
@@ -13074,6 +13109,11 @@ impl Interpreter {
                                 self.cwd = dir;
                             }
                             self.leave_stdin(stdin_scope);
+                            // The driver may go on forever (`yes | xargs -n1
+                            // echo | head -1`): it dies with its reader.
+                            if !capture && let Some(killed) = self.wait_for_pipe_room().await {
+                                break Ok(killed);
+                            }
                             match result {
                                 Ok(r) => last = Some(r),
                                 Err(e) => break Err(e),
@@ -13082,6 +13122,9 @@ impl Interpreter {
                         builtins::PlanStep::Emit { stdout, stderr } => {
                             let before = self.output_emit_count;
                             self.maybe_emit_output(&stdout, &stderr, before).await?;
+                            if let Some(killed) = self.wait_for_pipe_room().await {
+                                break Ok(killed);
+                            }
                         }
                         builtins::PlanStep::Done(result) => break Ok(result),
                     }

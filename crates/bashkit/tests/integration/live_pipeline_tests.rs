@@ -38,6 +38,19 @@ async fn each_line_reaches_the_reader_when_it_is_printed() {
         "/tmp/tick | jq .",
         #[cfg(feature = "jq")]
         "/tmp/tick | cat | jq --unbuffered -c '. as $x | $x'",
+        "/tmp/tick | sed 's/x/y/'",
+        "/tmp/tick | sed -n '/x/!p'",
+        "/tmp/tick | awk '{ print $1 }'",
+        "/tmp/tick | awk '{ print $1; system(\"\") }'",
+        "/tmp/tick | awk '{ system(\"echo \" $1) }'",
+        "/tmp/tick | awk 'BEGIN { while ((getline l < \"-\") > 0) print l }'",
+        "/tmp/tick | cut -c 1",
+        "/tmp/tick | tee /tmp/copy",
+        "/tmp/tick | tee /dev/stderr 2>/dev/null",
+        "/tmp/tick | xargs -n 1",
+        "/tmp/tick | xargs -I{} echo {}",
+        "/tmp/tick | xargs -L 1 echo",
+        "timeout 100 bash -c '/tmp/tick | tee /tmp/copy | sed s/x/y/ | cut -d, -f1'",
     ] {
         let script =
             format!("{TICKER}{producer} | while read -r n; do echo $n; [ $n = 2 ] && break; done");
@@ -46,7 +59,7 @@ async fn each_line_reaches_the_reader_when_it_is_printed() {
         assert_eq!(out.stdout, "1\n2\n", "{producer}: {}", out.stderr);
         // The next line finds the reader gone, one more for each stage between.
         let took = started.elapsed();
-        assert!(took <= Duration::from_secs(41), "{producer}: {took:?}");
+        assert!(took <= Duration::from_secs(61), "{producer}: {took:?}");
     }
 }
 
@@ -345,10 +358,213 @@ async fn output_larger_than_the_pipe_is_complete() {
         "x=$(timeout 100 seq 60000); echo \"$x\"",
         #[cfg(feature = "jq")]
         "seq 60000 | jq .",
+        "seq 60000 | cat | sed ''",
+        "seq 60000 | cat | awk 1",
+        "seq 60000 | cat | awk '1; END { system(\"\") }'",
+        "seq 60000 | cat | cut -c 1-",
+        "seq 60000 | cat | tee /tmp/copy",
+        "seq 60000 | cat | xargs -n 1000 printf '%s\\n'",
+        "seq 60000 | cat | tee /tmp/copy > /dev/null; cat /tmp/copy",
+        "seq 60000 | cat | sed -n 'w /tmp/copy'; cat /tmp/copy",
     ] {
         let out = run(&format!("{{ {producer}; }} | md5sum; seq 60000 | md5sum")).await;
         let sums: Vec<_> = out.stdout.lines().collect();
         assert_eq!(sums[0], sums[1], "{producer}: {}", out.stderr);
+    }
+}
+
+/// The line tools read a file at once and a live pipe as it fills. Output,
+/// messages, status and the files they write must not depend on that, nor on
+/// where the pieces end, nor on whether the caller takes the output live.
+#[tokio::test]
+async fn line_tools_answer_the_same_however_input_arrives() {
+    let inputs: [&[u8]; 14] = [
+        b"",
+        b"\n",
+        b"\n\n\n",
+        b"one",
+        b"one two\nthree four\nfive six\n",
+        b"one two\nthree four\nfive six",
+        b"a,b,c\n\n\nd,e\nf\n\n",
+        b"\n\na b\nc\n\n\n\nd\n",
+        "h\u{e9}llo w\u{f6}rld\n\u{20ac}uro \u{1f600}\n".as_bytes(),
+        b"\xff\xe9 x\nb\xe9\n",
+        b"a\r\nb\r\nc",
+        b"'q u' \"o t\" e\\ s \n x y\n",
+        b"open 'quote\nz\n",
+        b"a\0b c\0\0d",
+    ];
+    let tools = [
+        "sed ''",
+        "sed -n 2p",
+        "sed '$d'",
+        "sed -n '$='",
+        "sed '$!N;P;D'",
+        "sed 'N;s/\\n/+/'",
+        "sed n\\;d",
+        "sed 2q",
+        "sed '2Q;s/./X/'",
+        "sed '2,$s/^/> /'",
+        "sed '/a/,/d/d'",
+        "sed ':a;N;$!ba;s/\\n/,/g'",
+        "sed 'a\\' -e tail",
+        "sed -n 'w /tmp/w' -e 's/o/0/w /tmp/w2'",
+        "sed 's/o/0/w /dev/stdout'",
+        "sed -z 's/\\n/;/g'",
+        "sed -s -n '$p' -",
+        "sed --bad",
+        "sed 's/(/'",
+        "awk '{ print NR\": \" $0 }'",
+        "awk 'END { print NR, $0 }'",
+        "awk -F, '{ print $2 }'",
+        "awk -v RS= '{ print NR \"[\" $0 \"]\" length(RT) }'",
+        "awk -v RS=, '{ print NR \"[\" $0 \"]\" }'",
+        "awk -v 'RS=\\r?\\n' '{ print NR \"[\" $0 \"]\" }'",
+        "awk -v RS='[a-c]+' '{ print NR \"[\" $0 \"]\" RT }'",
+        "awk 'NR == 1 { RS = \",\" } { print \"[\" $0 \"]\" }'",
+        "awk 'NR == 2 { exit 3 } 1'",
+        "awk '{ getline x; print x \"<\" $0 }'",
+        "awk 'BEGIN { getline; print \"b\" $0 } { print }' - -",
+        "awk 'BEGIN { while ((getline l < \"-\") > 0) print \"l\" l }'",
+        "awk '{ print; print \"e\" > \"/dev/stderr\" }'",
+        "awk '{ print | \"sort\" }'",
+        "awk '{ system(\"echo s\" NR); print }'",
+        "awk '{ print > \"/tmp/w\" } END { print \"end\" }'",
+        "awk '{ printf \"%s\", substr($0, 2) }'",
+        "awk '{ x = 1 / 0 }'",
+        "awk '{'",
+        "cut -c 2-",
+        "cut -b 1-3",
+        "cut -d ' ' -f 2",
+        "cut -s -d , -f 1 -",
+        "cut -z -c 1",
+        "cut",
+        "tee",
+        "tee /tmp/w /tmp/w2",
+        "tee -a /tmp/w",
+        "tee /tmp/w /nodir/x",
+        "xargs",
+        "xargs -n 2",
+        "xargs -L 1",
+        "xargs -I{} echo '<{}>'",
+        "xargs -0 -n 1 echo x",
+        "xargs -d '\\n' -n 1 echo x",
+        "xargs -E three -n 1",
+        "xargs -r -t echo",
+        "xargs -n 1 -P 0 --process-slot-var=S bash -c 'echo $S $0'",
+        "xargs -n 1 bash -c 'exit 255'",
+        "xargs -n 1 bash -c 'echo $0; exit 3'",
+        "xargs -n 1 nosuchcommand",
+        "xargs -s 12 echo",
+        "xargs -s 3 echo",
+    ];
+    let files = "cat /tmp/w /tmp/w2 2>/dev/null; rm -f /tmp/w /tmp/w2";
+    let feed = "{ head -c 3 /tmp/in; tail -c +4 /tmp/in | head -c 4; tail -c +8 /tmp/in; }";
+    for (at, input) in inputs.iter().enumerate() {
+        let mut bash = Bash::new();
+        bash.fs()
+            .write_file("/tmp/in".as_ref(), input)
+            .await
+            .unwrap();
+        for tool in tools {
+            let whole = bash
+                .exec(&format!("{tool} < /tmp/in; echo \"st $?\"; {files}"))
+                .await
+                .unwrap();
+            let script = format!("{feed} | {tool}; echo \"st ${{PIPESTATUS[1]}}\"; {files}");
+            let split = bash.exec(&script).await.unwrap();
+            assert_eq!(
+                (whole.stdout.as_bytes(), &*whole.stderr),
+                (split.stdout.as_bytes(), &*split.stderr),
+                "input {at}: {tool}"
+            );
+            let live = bash
+                .exec_streaming(&script, Box::new(|_, _| {}))
+                .await
+                .unwrap();
+            assert_eq!(
+                whole.stdout.as_bytes(),
+                live.stdout.as_bytes(),
+                "live, input {at}: {tool}"
+            );
+            assert_eq!(
+                sorted_lines(&whole.stderr.text_lossy()),
+                sorted_lines(&live.stderr.text_lossy()),
+                "live, input {at}: {tool}"
+            );
+        }
+    }
+}
+
+/// What the reader has not asked for, or left behind.
+#[tokio::test(start_paused = true)]
+async fn line_tools_at_the_ends_of_a_live_pipe() {
+    for (script, stdout) in [
+        // They stop, and so does what feeds them.
+        ("/tmp/tick | sed 2q; echo ${PIPESTATUS[@]}", "1\n2\n141 0\n"),
+        (
+            "/tmp/tick | awk 'NR == 2 { exit } 1'; echo ${PIPESTATUS[@]}",
+            "1\n141 0\n",
+        ),
+        (
+            "yes | awk '{ print NR }' | head -n 2; echo ${PIPESTATUS[@]}",
+            "1\n2\n141 141 0\n",
+        ),
+        (
+            "yes | awk '{ system(\"echo \" NR) }' | head -n 2; echo ${PIPESTATUS[@]}",
+            "1\n2\n141 141 0\n",
+        ),
+        (
+            "yes | sed s/y/n/ | head -n 1; echo ${PIPESTATUS[@]}",
+            "n\n141 141 0\n",
+        ),
+        (
+            "yes | tee /tmp/copy | cut -c 1 | head -n 1; echo ${PIPESTATUS[@]}",
+            "y\n141 141 141 0\n",
+        ),
+        (
+            "yes | xargs -n 1 | head -n 1; echo ${PIPESTATUS[@]}",
+            "y\n141 141 0\n",
+        ),
+        // Plain `xargs` waits for all of it.
+        ("/tmp/tick | xargs", "1 2 3 4 5 6 7 8 9\n"),
+        // `-p`: the files get the rest.
+        (
+            "/tmp/tick | tee -p /tmp/copy | head -n 1; wc -l < /tmp/copy",
+            "1\n9\n",
+        ),
+        // A file operand: stdin stays for the next reader.
+        (
+            "printf 'a\\nb\\n' > /tmp/f; /tmp/tick | { sed 1q /tmp/f; awk 1 /tmp/f; cut -c 1 /tmp/f; head -n 1; }",
+            "a\na\nb\na\nb\n1\n",
+        ),
+        (
+            "echo x > /tmp/f; /tmp/tick | while read -r n; do sed -i s/x/y/ /tmp/f; echo $n; [ $n = 2 ] && break; done",
+            "1\n2\n",
+        ),
+        // Files can be followed while the tool waits, and outlive `timeout`.
+        (
+            "/tmp/tick | tee /tmp/copy > /dev/null & sleep 11; cat /tmp/copy; kill %1",
+            "1\n2\n",
+        ),
+        (
+            "{ sleep 5; } | tee /tmp/copy & sleep 1; test -e /tmp/copy; echo $?",
+            "0\n",
+        ),
+        (
+            "timeout 15 bash -c '/tmp/tick | sed -n \"w /tmp/copy\"'; cat /tmp/copy",
+            "1\n2\n",
+        ),
+        (
+            "coproc sed -u 's/^/> /'; echo a >&${COPROC[1]}; read -r l <&${COPROC[0]}; echo \"$l\"; kill %1",
+            "> a\n",
+        ),
+        ("/tmp/tick | sed 3q /dev/stdin", "1\n2\n3\n"),
+        ("/tmp/tick | cat /dev/stdin | tail -n 1", "9\n"),
+        ("/tmp/tick | grep 9 /dev/stdin", "9\n"),
+    ] {
+        let out = run(&format!("{TICKER}{script}")).await;
+        assert_eq!(out.stdout, stdout, "{script}: {}", out.stderr);
     }
 }
 

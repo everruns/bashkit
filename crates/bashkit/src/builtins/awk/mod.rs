@@ -47,7 +47,7 @@ use self::interp::{Interp, Limits};
 use self::io::{Bridge, BridgeState, Host, Io};
 use self::parser::{ParseError, ParseErrorKind, Parser};
 use self::value::Value;
-use super::{Builtin, Context, Date, ExecutionPlan, PlanDriver, PlanStep, SubCommand};
+use super::{Builtin, Context, Date, ExecutionPlan, InputChunks, PlanDriver, PlanStep, SubCommand};
 use crate::StreamData;
 use crate::error::Result;
 use crate::fs::vfs_join;
@@ -362,17 +362,25 @@ impl Awk {
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
         env.sort();
+        // A plan has no stdout stream: its driver streams.
+        let live = ctx.stdin_stream().is_some();
         let host = Host {
+            input: live.then(|| InputChunks::owned_stdin(ctx)).transpose()?,
+            out: ctx.stdout_stream(),
+            err: ctx.stderr_stream(),
             fs: ctx.fs.clone(),
             cwd: ctx.cwd.clone(),
             env,
-            stdin: ctx.stdin.map(|s| s.text_lossy().into_owned()),
+            stdin: ctx
+                .stdin
+                .filter(|_| !live)
+                .map(|s| s.text_lossy().into_owned()),
             stdin_usage: ctx
                 .shell
                 .as_ref()
                 .and_then(|s| s.stdin_consumed.clone())
                 .zip(ctx.stdin.map(crate::StreamData::len)),
-            stdin_lossy: ctx.stdin.is_some_and(|s| s.text().is_err()),
+            stdin_lossy: !live && ctx.stdin.is_some_and(|s| s.text().is_err()),
             budget: ctx
                 .execution_budget()
                 .and_then(|b| b.try_with(Clone::clone).ok()),
@@ -457,8 +465,8 @@ impl Awk {
     }
 
     fn result(interp: &mut Interp, code: i32) -> Result<ExecResult> {
-        if let Some(e) = interp.budget_error.take() {
-            return Err(e.into());
+        if let Some(e) = interp.request_error.take() {
+            return Err(e);
         }
         let mut r = ExecResult::with_code(std::mem::take(&mut interp.io.stdout), code);
         r.stderr = std::mem::take(&mut interp.io.stderr).into();
@@ -549,11 +557,14 @@ impl PlanDriver for AwkRun {
         };
         let bridge = self.bridge.clone();
         // Ready(Some) when awk finished, Ready(None) when it waits on a
-        // command; real I/O pending inside awk keeps us pending.
+        // command or has output to stream; real I/O pending inside awk keeps us pending.
         let outcome = std::future::poll_fn(|cx| match fut.as_mut().poll(cx) {
             Poll::Ready(r) => Poll::Ready(Some(r)),
             Poll::Pending => {
-                if bridge.lock().is_ok_and(|s| s.request.is_some()) {
+                if bridge
+                    .lock()
+                    .is_ok_and(|s| s.request.is_some() || s.emit.is_some())
+                {
                     Poll::Ready(None)
                 } else {
                     Poll::Pending
@@ -579,6 +590,13 @@ impl PlanDriver for AwkRun {
                 Ok(step)
             }
             None => {
+                let emit = self.bridge.lock().ok().and_then(|mut s| s.emit.take());
+                if let Some((stdout, stderr)) = emit {
+                    return Ok(PlanStep::Emit {
+                        stdout: StreamData::from(stdout),
+                        stderr: StreamData::from(stderr),
+                    });
+                }
                 let Some(req) = self.bridge.lock().ok().and_then(|mut s| s.request.take()) else {
                     return Ok(PlanStep::Done(ExecResult::default()));
                 };

@@ -219,7 +219,7 @@ pub(super) struct Interp {
     pub(super) rand: super::funcs::Rand,
     /// Set when the shared request budget ran out; the builtin returns it
     /// as an error so the dispatcher reports it.
-    pub(super) budget_error: Option<crate::limits::LimitExceeded>,
+    pub(super) request_error: Option<crate::error::Error>,
 }
 
 /// Number of the current record's fields that a read can address.
@@ -286,7 +286,7 @@ impl Interp {
             fatal: false,
             cur_loc: None,
             rand: super::funcs::Rand::new(),
-            budget_error: None,
+            request_error: None,
         };
         let mem: usize = interp
             .globals
@@ -333,8 +333,13 @@ impl Interp {
     /// Stop because the shared request budget is exhausted; the builtin
     /// dispatcher reports it.
     pub(super) fn budget_exhausted(&mut self, e: crate::limits::LimitExceeded) -> Unwind {
+        self.request_failed(e.into())
+    }
+
+    /// Stop because the whole request ends.
+    pub(super) fn request_failed(&mut self, e: crate::error::Error) -> Unwind {
         self.fatal = true;
-        self.budget_error.get_or_insert(e);
+        self.request_error.get_or_insert(e);
         Unwind::Fatal
     }
 
@@ -346,6 +351,7 @@ impl Interp {
     }
 
     pub(super) fn err_line(&mut self, s: &str) {
+        self.io.diagnosed = true;
         self.io.stderr.push_str(s);
         self.io.stderr.push('\n');
     }
@@ -1713,6 +1719,9 @@ impl Interp {
         // Flush redirections and run pending output pipes, even after a
         // fatal error (gawk closes its files on exit too).
         self.close_all().await;
+        if self.io.broken {
+            return 141;
+        }
         if self.fatal { 2 } else { self.exit_code }
     }
 }

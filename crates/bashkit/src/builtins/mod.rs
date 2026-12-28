@@ -120,6 +120,7 @@ mod sleep;
 mod sortuniq;
 mod source;
 mod split;
+mod streamed_files;
 mod strings;
 pub(crate) mod sysextra;
 mod system;
@@ -1248,12 +1249,33 @@ impl<'c> InputChunks<'c> {
         })
     }
 
+    /// [`Self::stdin`] for a plan driver, which outlives the context.
+    pub(crate) fn owned_stdin(ctx: &Context<'_>) -> Result<InputChunks<'static>> {
+        let input = InputChunks::stdin(ctx)?;
+        Ok(InputChunks {
+            buf: input.buf,
+            pos: input.pos,
+            buffered: input
+                .buffered
+                .map(|b| std::borrow::Cow::Owned(b.into_owned())),
+            buffered_pos: input.buffered_pos,
+            budget: input.budget,
+            input: input.input,
+            eof: input.eof,
+        })
+    }
+
     /// Input that is already all in memory (a file's contents).
     pub(crate) fn bytes(ctx: &Context<'c>, bytes: Vec<u8>) -> Result<Self> {
         let mut input = Self::stdin(ctx)?;
         input.buffered = Some(std::borrow::Cow::Owned(bytes));
         input.input = None;
         Ok(input)
+    }
+
+    /// Whether more input may come later, from a streaming stdin pipe.
+    pub(crate) fn is_live(&self) -> bool {
+        self.input.is_some()
     }
 
     /// Next piece, or `None` at end of input. `cut(data)` returns how many
@@ -1318,13 +1340,18 @@ pub(crate) fn cut_records(term: u8) -> impl Fn(&[u8]) -> usize {
 /// [`InputChunks`] cut at the last complete UTF-8 character; invalid bytes
 /// are passed through so the filter can treat them as bytes.
 pub(crate) fn cut_utf8(data: &[u8]) -> usize {
-    match std::str::from_utf8(data) {
-        Err(e) if e.error_len().is_none() => e.valid_up_to(),
-        _ => data.len(),
-    }
+    // Only the last character can be incomplete. Looking for it from the end
+    // finds it behind invalid bytes too.
+    (data.len().saturating_sub(3)..data.len())
+        .find(|&start| {
+            std::str::from_utf8(&data[start..])
+                .is_err_and(|e| e.valid_up_to() == 0 && e.error_len().is_none())
+        })
+        .unwrap_or(data.len())
 }
 
 /// Stdout pipe of a streaming pipeline stage, see [`Context::stdout_stream`].
+#[derive(Clone)]
 pub(crate) struct StdoutStream(crate::command::CommandOutput);
 
 impl StdoutStream {
@@ -1537,6 +1564,16 @@ impl<'a> Context<'a> {
         self.shell
             .as_ref()
             .and_then(|shell| shell.stdout_stream.clone())
+            .map(StdoutStream)
+    }
+
+    /// Stderr of a builtin that has a [`Self::stdout_stream`], for text that
+    /// belongs between the lines it writes (`tee /dev/stderr`). Diagnostics
+    /// go to `ExecResult::stderr`, which gets the shell's prefix.
+    pub(crate) fn stderr_stream(&self) -> Option<StdoutStream> {
+        self.shell
+            .as_ref()
+            .and_then(|shell| shell.stderr_stream.clone())
             .map(StdoutStream)
     }
 

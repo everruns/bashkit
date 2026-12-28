@@ -204,14 +204,28 @@ impl Builtin for Cut {
 
         let mut errors = OperandErrors::default();
         if files.is_empty() || files.iter().all(|f| f.as_str() == "-") {
-            if let Some(stdin) = ctx.stdin_bytes() {
+            if ctx.stdin_stream().is_some() {
+                let out = ctx.stdout_stream();
+                let mut input = super::InputChunks::stdin(&ctx)?;
+                while let Some(piece) = input.next(super::cut_records(line_sep)).await? {
+                    process_input(&piece, &mut output);
+                    if let Some(out) = &out
+                        && !output.is_empty()
+                        && !out.write(&std::mem::take(&mut output)).await?
+                    {
+                        return Ok(ExecResult::with_code(String::new(), 141));
+                    }
+                }
+            } else if let Some(stdin) = ctx.stdin_bytes() {
                 process_input(stdin, &mut output);
             }
         } else {
+            let mut stdin_read = false;
             for file in &files {
                 if file.as_str() == "-" {
-                    if let Some(stdin) = ctx.stdin_bytes() {
-                        process_input(stdin, &mut output);
+                    // Read to the end the first time; empty after that.
+                    if !std::mem::replace(&mut stdin_read, true) {
+                        process_input(ctx.stdin_to_end().await?.as_bytes(), &mut output);
                     }
                     continue;
                 }

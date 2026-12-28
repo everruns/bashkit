@@ -12,6 +12,9 @@
 //!   (direct `execute`), commands fail with a message.
 //! - `print | cmd` buffers the command's stdin and runs it at `close()` or
 //!   exit (the command sees all input at once, as with a real pipe).
+//! - A pipeline stage reads its stdin pipe as it fills. Before awk waits for
+//!   more, or once [`STDOUT_FLUSH_BYTES`] are held, what it printed goes out:
+//!   to its stdout stream, or through the driver when it runs commands.
 //! - File redirections are buffered in small chunks and flushed through the
 //!   VFS, so sandbox quotas apply while awk runs.
 //! - THREAT[TM-DOS-028]: output (stdout, stderr, files, pipes) is capped at
@@ -32,16 +35,23 @@ use super::ast::{Expr, GetlineSrc, Redirect, special};
 use super::interp::{Cell, Elem, Interp, R, Unwind, next_char};
 use super::regex::AwkRegex;
 use super::value::Value;
-use crate::builtins::Date;
 use crate::builtins::limits::{
     AWK_MAX_GETLINE_CACHE_BYTES, AWK_MAX_GETLINE_CACHED_FILES, AWK_MAX_GETLINE_FILE_BYTES,
     AWK_MAX_OUTPUT_TARGETS,
 };
+use crate::builtins::{Date, InputChunks, StdoutStream};
 use crate::fs::{FileSystem, vfs_join};
 use crate::interpreter::ExecResult;
 
 /// File redirections flush once this many bytes are buffered.
 const FILE_FLUSH_BYTES: usize = 8 * 1024;
+
+/// Printed text that a stage holds at most.
+const STDOUT_FLUSH_BYTES: usize = 64 * 1024;
+
+/// An undecided record longer than this is not looked at again for every
+/// piece of input, only after it grew by an eighth.
+const RESCAN_FROM: usize = 64 * 1024;
 
 /// Record separator mode.
 #[derive(Clone)]
@@ -59,6 +69,13 @@ pub(super) struct Reader {
     pos: usize,
     /// Exit status of the command that produced it (`cmd | getline`).
     status: i32,
+    /// More text may come from the stdin pipe.
+    live: bool,
+    /// Bytes after `pos` known not to hold this character (`RS`).
+    scanned: Option<(char, usize)>,
+    /// Undecided text is looked at again at this length.
+    rescan_at: usize,
+    _storage: Option<crate::limits::ExecutionBudgetLease>,
 }
 
 impl Reader {
@@ -67,7 +84,89 @@ impl Reader {
             data,
             pos: 0,
             status: 0,
+            live: false,
+            scanned: None,
+            rescan_at: 0,
+            _storage: None,
         }
+    }
+
+    fn live() -> Self {
+        Reader {
+            live: true,
+            ..Self::new(String::new())
+        }
+    }
+
+    /// Whether [`Self::read`] gives the same record no matter what follows.
+    fn decided(&mut self, rs: &RsMode) -> bool {
+        if !self.live {
+            return true;
+        }
+        let rest = &self.data[self.pos..];
+        let single = match rs {
+            RsMode::Newline => Some('\n'),
+            RsMode::Char(c) => Some(*c),
+            _ => None,
+        };
+        if let Some(sep) = single {
+            let from = self.scanned.filter(|s| s.0 == sep).map_or(0, |s| s.1);
+            let found = rest[from..].contains(sep);
+            self.scanned = (!found).then_some((sep, rest.len()));
+            return found;
+        }
+        self.scanned = None;
+        if rest.len() < self.rescan_at && rest.len() > RESCAN_FROM {
+            return false;
+        }
+        let decided = match rs {
+            RsMode::Regex(re) => {
+                // As in gawk, a match that ends before the text does is taken,
+                // though with more text a longer one could start earlier.
+                let mut from = self.pos;
+                loop {
+                    match re.find_at(&self.data, from) {
+                        Some((s, e)) if s == e && s < self.data.len() => {
+                            from = next_char(&self.data, s)
+                        }
+                        Some((_, e)) => break e < self.data.len(),
+                        None => break false,
+                    }
+                }
+            }
+            // All the blank lines belong to `RT`.
+            _ => {
+                let body = rest.trim_start_matches('\n');
+                body.find("\n\n")
+                    .is_some_and(|end| !body[end..].trim_start_matches('\n').is_empty())
+            }
+        };
+        self.rescan_at = if decided {
+            0
+        } else {
+            rest.len() + rest.len() / 8
+        };
+        decided
+    }
+
+    /// Add what came; `None` when the input is over.
+    fn refill(
+        &mut self,
+        text: Option<&str>,
+        budget: Option<&crate::limits::ExecutionBudget>,
+    ) -> Result<(), crate::limits::LimitExceeded> {
+        let Some(text) = text else {
+            self.live = false;
+            return Ok(());
+        };
+        self.data.drain(..self.pos);
+        self.pos = 0;
+        self._storage = None;
+        self._storage = budget
+            .map(|b| b.lease_bytes(self.data.len() + text.len()))
+            .transpose()?;
+        self.data.push_str(text);
+        Ok(())
     }
 
     /// Next record and its terminator (`RT`).
@@ -165,6 +264,8 @@ pub(super) struct CmdRequest {
 pub(super) struct BridgeState {
     pub(super) request: Option<CmdRequest>,
     pub(super) response: Option<ExecResult>,
+    /// Output to stream while awk waits for input.
+    pub(super) emit: Option<(String, String)>,
 }
 
 pub(super) type Bridge = Arc<Mutex<BridgeState>>;
@@ -183,12 +284,31 @@ impl Future for WaitResponse {
     }
 }
 
+/// Resolves when the driver has taken `emit`, which it does before it polls
+/// the awk future again.
+struct WaitEmitted(Bridge);
+
+impl Future for WaitEmitted {
+    type Output = ();
+    fn poll(self: Pin<&mut Self>, _cx: &mut TaskContext<'_>) -> Poll<()> {
+        match self.0.lock().is_ok_and(|s| s.emit.is_some()) {
+            true => Poll::Pending,
+            false => Poll::Ready(()),
+        }
+    }
+}
+
 /// What awk needs from the shell around it.
 pub(super) struct Host {
     pub(super) fs: Arc<dyn FileSystem>,
     pub(super) cwd: PathBuf,
     pub(super) env: Vec<(String, String)>,
     pub(super) stdin: Option<String>,
+    /// All of stdin instead, for a pipeline stage: read as it comes.
+    pub(super) input: Option<InputChunks<'static>>,
+    /// Where a stage's output goes while it runs; `None` returns it whole.
+    pub(super) out: Option<StdoutStream>,
+    pub(super) err: Option<StdoutStream>,
     /// `stdin` lost bytes when it was decoded.
     pub(super) stdin_lossy: bool,
     pub(super) stdin_usage: Option<(Arc<std::sync::atomic::AtomicUsize>, usize)>,
@@ -228,6 +348,13 @@ pub(super) struct Io {
     pub(super) stderr: String,
     /// Bytes of stdout/stderr already streamed by the driver.
     pub(super) emitted: (usize, usize),
+    /// Bytes sent to `host.out` and `host.err`, no longer held here.
+    sent: usize,
+    /// Nobody reads `host.out` any more.
+    pub(super) broken: bool,
+    /// `stderr` holds a message of awk's own, which gets the shell's prefix
+    /// at the end.
+    pub(super) diagnosed: bool,
     /// Bytes sent to files and pipes (output cap accounting).
     redirected: usize,
     outputs: HashMap<String, Output>,
@@ -248,6 +375,9 @@ impl Io {
             stdout: String::new(),
             stderr: String::new(),
             emitted: (0, 0),
+            sent: 0,
+            broken: false,
+            diagnosed: false,
             redirected: 0,
             outputs: HashMap::new(),
             out_order: Vec::new(),
@@ -281,7 +411,7 @@ impl Io {
     }
 
     fn total_out(&self) -> usize {
-        self.stdout.len() + self.stderr.len() + self.redirected
+        self.stdout.len() + self.stderr.len() + self.redirected + self.sent
     }
 }
 
@@ -303,9 +433,8 @@ impl Interp {
 
     pub(super) async fn next_main_record(&mut self) -> R<Option<String>> {
         loop {
-            if let Some(r) = self.io.main.cur.as_mut() {
-                let rs = self.rs.clone();
-                if let Some((rec, rt)) = r.read(&rs) {
+            if self.io.main.cur.is_some() {
+                if let Some((rec, rt)) = self.read_record(None).await? {
                     if let Some(b) = &self.io.host.budget
                         && let Err(e) = b.consume_work(1)
                     {
@@ -326,6 +455,99 @@ impl Interp {
         }
     }
 
+    /// The next record of the main input, or of an open `getline` source.
+    async fn read_record(&mut self, source: Option<&str>) -> R<Option<(String, String)>> {
+        let rs = self.rs.clone();
+        loop {
+            let reader = match source {
+                Some(name) => self.io.readers.get_mut(name),
+                None => self.io.main.cur.as_mut(),
+            };
+            let Some(reader) = reader else {
+                return Ok(None);
+            };
+            if reader.decided(&rs) {
+                return Ok(reader.read(&rs));
+            }
+            let text = self.next_input().await?;
+            let reader = match source {
+                Some(name) => self.io.readers.get_mut(name),
+                None => self.io.main.cur.as_mut(),
+            };
+            if let Some(reader) = reader
+                && let Err(e) = reader.refill(text.as_deref(), self.io.host.budget.as_ref())
+            {
+                return Err(self.budget_exhausted(e));
+            }
+        }
+    }
+
+    /// Wait for more of the stdin pipe, with everything printed so far sent.
+    async fn next_input(&mut self) -> R<Option<String>> {
+        self.send_output().await?;
+        let Some(input) = &mut self.io.host.input else {
+            return Ok(None);
+        };
+        match input.next(crate::builtins::cut_utf8).await {
+            Ok(Some(piece)) => Ok(Some(self.decode_input(&piece))),
+            Ok(None) => Ok(None),
+            Err(e) => Err(self.request_failed(e)),
+        }
+    }
+
+    /// Send what a pipeline stage printed.
+    async fn send_output(&mut self) -> R<()> {
+        if let Some(bridge) = self.io.host.bridge.clone() {
+            if self.io.host.input.is_none() {
+                return Ok(());
+            }
+            let (out, err) = self.take_unemitted();
+            if out.is_empty() && err.is_empty() {
+                return Ok(());
+            }
+            if let Ok(mut s) = bridge.lock() {
+                s.emit = Some((out, err));
+            }
+            WaitEmitted(bridge).await;
+            return Ok(());
+        }
+        // stderr first: a message about a line comes no later than the line.
+        if !self.io.diagnosed
+            && !self.io.stderr.is_empty()
+            && let Some(err) = self.io.host.err.clone()
+        {
+            let text = std::mem::take(&mut self.io.stderr);
+            self.io.sent += text.len();
+            if let Err(e) = err.write(text.as_bytes()).await {
+                return Err(self.request_failed(e));
+            }
+        }
+        if !self.io.stdout.is_empty()
+            && let Some(out) = self.io.host.out.clone()
+        {
+            let text = std::mem::take(&mut self.io.stdout);
+            self.io.sent += text.len();
+            match out.write(text.as_bytes()).await {
+                Ok(true) => {}
+                Ok(false) => {
+                    self.io.broken = true;
+                    self.fatal = true;
+                    return Err(Unwind::Fatal);
+                }
+                Err(e) => return Err(self.request_failed(e)),
+            }
+        }
+        Ok(())
+    }
+
+    /// What the driver has not streamed yet.
+    fn take_unemitted(&mut self) -> (String, String) {
+        let out = self.io.stdout[self.io.emitted.0..].to_string();
+        let err = self.io.stderr[self.io.emitted.1..].to_string();
+        self.io.emitted = (self.io.stdout.len(), self.io.stderr.len());
+        (out, err)
+    }
+
     async fn end_main_file(&mut self) -> R<()> {
         if self.io.main.cur.take().is_some() {
             let prog = self.prog.clone();
@@ -339,6 +561,16 @@ impl Interp {
             self.warn_replaced();
         }
         self.io.take_stdin()
+    }
+
+    /// Stdin as a record source; empty when it was opened before.
+    fn stdin_reader(&mut self) -> Reader {
+        let first = !self.io.stdin_taken;
+        let data = self.take_stdin();
+        if first && self.io.host.input.is_some() {
+            return Reader::live();
+        }
+        Reader::new(data)
     }
 
     fn decode_input(&mut self, bytes: &[u8]) -> String {
@@ -403,7 +635,9 @@ impl Interp {
             }
             self.io.main.used = true;
             let data = if arg == "-" || arg == "/dev/stdin" {
-                self.take_stdin()
+                let reader = self.stdin_reader();
+                self.start_main_file(arg, reader).await?;
+                return Ok(true);
             } else {
                 let path = self.io.resolve(&arg);
                 if let Ok(meta) = self.io.host.fs.stat(&path).await
@@ -431,26 +665,26 @@ impl Interp {
                     }
                 }
             };
-            self.start_main_file(arg, data).await?;
+            self.start_main_file(arg, Reader::new(data)).await?;
             return Ok(true);
         }
         if !self.io.main.used {
             self.io.main.used = true;
-            let data = self.take_stdin();
-            self.start_main_file(String::new(), data).await?;
+            let reader = self.stdin_reader();
+            self.start_main_file(String::new(), reader).await?;
             return Ok(true);
         }
         Ok(false)
     }
 
-    async fn start_main_file(&mut self, name: String, data: String) -> R<()> {
+    async fn start_main_file(&mut self, name: String, reader: Reader) -> R<()> {
         self.set_var(
             super::ast::VarRef::Global(special::FILENAME),
             Value::Str(name),
         )?;
         self.fnr = 0.0;
         self.globals[special::FNR as usize] = Cell::Val(Value::Num(0.0));
-        self.io.main.cur = Some(Reader::new(data));
+        self.io.main.cur = Some(reader);
         let prog = self.prog.clone();
         self.run_blocks(&prog.beginfile).await
     }
@@ -479,8 +713,7 @@ impl Interp {
                 if !self.io.readers.contains_key(&name) && !self.open_file_reader(&name).await? {
                     return Ok(Value::Num(-1.0));
                 }
-                let rs = self.rs.clone();
-                let rec = self.io.readers.get_mut(&name).and_then(|r| r.read(&rs));
+                let rec = self.read_record(Some(&name)).await?;
                 match rec {
                     Some((rec, rt)) => {
                         self.globals[special::RT as usize] = Cell::Val(Value::Str(rt));
@@ -502,8 +735,7 @@ impl Interp {
                     reader.status = r.exit_code;
                     self.io.readers.insert(cmd.clone(), reader);
                 }
-                let rs = self.rs.clone();
-                let rec = self.io.readers.get_mut(&cmd).and_then(|r| r.read(&rs));
+                let rec = self.read_record(Some(&cmd)).await?;
                 match rec {
                     // Like gawk, redirected getline leaves NR and FNR alone.
                     Some((rec, rt)) => {
@@ -565,7 +797,10 @@ impl Interp {
     async fn open_file_reader(&mut self, name: &str) -> R<bool> {
         self.check_reader_slots()?;
         let data = if name == "-" || name == "/dev/stdin" {
-            self.take_stdin()
+            let reader = self.stdin_reader();
+            self.charge_reader(reader.data.len())?;
+            self.io.readers.insert(name.to_string(), reader);
+            return Ok(true);
         } else {
             let path = self.io.resolve(name);
             let fs = self.io.host.fs.clone();
@@ -616,6 +851,9 @@ impl Interp {
         }
         let Some(dest) = dest else {
             self.io.stdout.push_str(&text);
+            if self.io.stdout.len() >= STDOUT_FLUSH_BYTES && self.io.host.out.is_some() {
+                return self.send_output().await;
+            }
             return Ok(());
         };
         let (target, append, pipe) = match dest {
@@ -795,10 +1033,7 @@ impl Interp {
         let (emit_stdout, emit_stderr) = if capture {
             (String::new(), String::new())
         } else {
-            let out = self.io.stdout[self.io.emitted.0..].to_string();
-            let err = self.io.stderr[self.io.emitted.1..].to_string();
-            self.io.emitted = (self.io.stdout.len(), self.io.stderr.len());
-            (out, err)
+            self.take_unemitted()
         };
         if let Ok(mut s) = bridge.lock() {
             s.request = Some(CmdRequest {
