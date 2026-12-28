@@ -1199,18 +1199,6 @@ impl StdinStream {
             .consume_work(1 + bytes.len().div_ceil(1024) as u64)?;
         Ok(bytes)
     }
-
-    /// Everything left, for filters that need their whole input.
-    pub(crate) async fn read_to_end(&self) -> Result<crate::limits::BudgetedBytes> {
-        let mut bytes = crate::limits::BudgetedBytes::new(Some(&self.budget))?;
-        loop {
-            let chunk = self.read().await?;
-            if chunk.is_empty() {
-                return Ok(bytes);
-            }
-            bytes.try_extend_from_slice(&chunk)?;
-        }
-    }
 }
 
 /// Collected input keeps both byte and text storage admitted while in use.

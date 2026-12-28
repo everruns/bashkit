@@ -65,6 +65,9 @@ impl Builtin for Cat {
 
         let budget = ctx.shell.as_ref().map(|s| s.execution_budget);
         let mut raw = crate::limits::BudgetedBytes::new(budget)?;
+        // Stdin that starts the output: shared, not copied, unless something
+        // follows it (#3215).
+        let mut head: Option<crate::StreamData> = None;
         let mut stderr = String::new();
         // Buffered stdin is read once: `cat - -` sees it at the first `-`.
         let mut stdin_used = false;
@@ -73,10 +76,20 @@ impl Builtin for Cat {
                 if let Some(stdin) = ctx.stdin
                     && !std::mem::replace(&mut stdin_used, true)
                 {
-                    raw.try_extend_from_slice(stdin.as_bytes())?;
+                    if raw.is_empty() {
+                        head = Some(stdin.clone());
+                    } else {
+                        raw.try_extend_from_slice(stdin.as_bytes())?;
+                    }
                 }
                 if let Some(input) = ctx.stdin_stream() {
-                    raw.try_extend_from_slice(&input.read_to_end().await?)?;
+                    loop {
+                        let chunk = input.read().await?;
+                        if chunk.is_empty() {
+                            break;
+                        }
+                        append(&mut raw, &mut head, &chunk)?;
+                    }
                 }
             } else {
                 let path = if Path::new(file).has_root() {
@@ -85,7 +98,7 @@ impl Builtin for Cat {
                     vfs_join(ctx.cwd, file).to_string_lossy().into_owned()
                 };
                 match ctx.fs.read_file(Path::new(&path)).await {
-                    Ok(bytes) => raw.try_extend_from_slice(&bytes)?,
+                    Ok(bytes) => append(&mut raw, &mut head, &bytes)?,
                     // GNU cat reports the operand and goes on with the rest.
                     Err(e) => {
                         let reason = crate::error::io_error_reason(&e);
@@ -97,10 +110,15 @@ impl Builtin for Cat {
 
         let (raw, _raw_storage) = raw.into_parts();
         let mut result = if plain {
-            ExecResult::ok_bytes(raw)
+            let mut result = ExecResult::ok_bytes(raw);
+            if let Some(mut stdin) = head {
+                stdin.set_origin(0);
+                result.stdout = stdin;
+            }
+            result
         } else {
             ExecResult::ok_bytes(render(
-                &raw,
+                head.as_ref().map_or(&raw, |stdin| stdin.as_bytes()),
                 show_ends,
                 show_tabs,
                 show_nonprinting,
@@ -115,6 +133,21 @@ impl Builtin for Cat {
         }
         Ok(result)
     }
+}
+
+/// Add `data` to `raw`, after the stdin that was only shared so far.
+fn append(
+    raw: &mut crate::limits::BudgetedBytes,
+    head: &mut Option<crate::StreamData>,
+    data: &[u8],
+) -> Result<()> {
+    if !data.is_empty() {
+        if let Some(stdin) = head.take() {
+            raw.try_extend_from_slice(stdin.as_bytes())?;
+        }
+        raw.try_extend_from_slice(data)?;
+    }
+    Ok(())
 }
 
 /// Plain `cat` as a pipeline stage: copy each operand into the stage pipe

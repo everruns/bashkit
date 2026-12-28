@@ -137,6 +137,25 @@ impl StreamData {
         })
     }
 
+    /// Give back what doubling growth left unused (#3215): a command's output
+    /// buffer can be almost twice its content, and is held, and charged, for
+    /// as long as the output is. A shared buffer stays as it is.
+    fn trim_spare_capacity(&mut self) {
+        const WORTH_IT: usize = 16 * 1024;
+        match self.buffer.as_mut().and_then(Arc::get_mut) {
+            Some(Buffer::Utf8(s)) if s.capacity() - s.len() > WORTH_IT => s.shrink_to_fit(),
+            Some(Buffer::Lossy { bytes, text }) => {
+                if bytes.capacity() - bytes.len() > WORTH_IT {
+                    bytes.shrink_to_fit();
+                }
+                if text.capacity() - text.len() > WORTH_IT {
+                    text.shrink_to_fit();
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// Decode a VFS buffer whose byte capacity is already leased by its caller.
     pub(crate) fn from_admitted_bytes(
         bytes: Vec<u8>,
@@ -334,6 +353,7 @@ impl StreamData {
         budget: &crate::limits::ExecutionBudget,
     ) -> Result<(), crate::limits::LimitExceeded> {
         if self.storage.is_none() && !self.is_empty() {
+            self.trim_spare_capacity();
             let (bytes, text) = self.capacities();
             self.storage = Some(Box::new([
                 Some(budget.lease_bytes(bytes)?),
@@ -814,6 +834,26 @@ mod tests {
             let mut grown = stream.clone();
             grown.append(&StreamData::from(&b"tail"[..]));
             prop_assert_eq!(&grown.as_bytes()[..stream.len()], stream.as_bytes());
+        }
+    }
+
+    #[test]
+    fn spare_capacity_is_released_before_it_is_charged() {
+        let budget = crate::limits::ExecutionBudget::new(
+            &crate::ExecutionLimits::new().max_live_intermediate_bytes(200_000),
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        );
+        for lossy in [false, true] {
+            let mut bytes = Vec::with_capacity(190_000);
+            bytes.resize(50_000, if lossy { 0xff } else { b'x' });
+            let before = budget.live_bytes_for_test();
+            let mut data = StreamData::from(bytes);
+            data.admit_storage(&budget).unwrap();
+            let charged = budget.live_bytes_for_test() - before;
+            // The decoded copy of invalid bytes takes three times their size.
+            let expected = if lossy { 200_000 } else { 50_000 };
+            assert_eq!(charged, expected);
+            assert_eq!(data.len(), 50_000);
         }
     }
 
