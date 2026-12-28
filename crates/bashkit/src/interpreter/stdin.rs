@@ -103,6 +103,13 @@ impl ShellStdin {
             .is_none_or(StreamData::is_empty)
     }
 
+    /// Whether a reader would get something, if only the end, without a wait.
+    pub(super) fn is_ready(&self) -> bool {
+        let source = self.lock();
+        source.buffered.as_ref().is_some_and(|b| !b.is_empty())
+            || source.pipe.as_ref().is_none_or(|pipe| pipe.is_readable())
+    }
+
     pub(super) fn pipe(&self) -> Option<Arc<Pipe>> {
         self.lock().pipe.clone()
     }

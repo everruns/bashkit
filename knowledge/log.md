@@ -2,6 +2,9 @@
 
 ## 2026-12-28
 
+* **A command waits only for input it reads (#3243)**: builtins get their stdin collected before they run, and three lists guessed who reads it. `coproc { sed p in; echo done; }` never answered; of 213 forms with a file operand or a script, 110 hung. `interpreter/stdin_demand.rs` is one table for every bundled command and all three questions (what to wait for, what a shared stdin loses, what fails on a closed fd 0). `read -t`, `-d`, `-n` and `-N` also stop at their record or time on an open pipe, and `sed 1q` and `grep -m` leave the rest of a shared stdin. `stdin_wait_tests.rs` sweeps the forms; a unit test fails for a bundled command without an entry. See [Coprocesses](foundations/parallel-execution.md#coprocesses).
+* **Silent limits and missing files, second part (#3242)**: `join` and `comm` report unsorted input with status 1; `rg --replace` fails at its limit instead of printing it as text; awk `a[k] = a[k] x` is linear; `patch FILE PATCHFILE` and `date -f` work; `rg -f`, `jq --slurpfile` and `--rawfile` exit 2 for a missing file; damaged bzip2 data shows the part before the damage on stdout, never in a file. Warnings recorded with status 0 are no longer dropped.
+
 * **Filters at the end of a collected pipeline take the whole live-byte limit (#3215)**: `{ a | b | cat; } > f` failed at half of it. `cat` copied its input, and about twenty other filters handed over an output buffer that was charged for its spare capacity. Buffers are trimmed before they are charged, and `cat` shares its stdin. `every_filter_carries_the_whole_live_byte_limit` sweeps 28 filters in five places. See [Shell stdin ownership](foundations/architecture.md#shell-stdin-ownership).
 
 ## 2026-12-27

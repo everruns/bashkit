@@ -177,6 +177,7 @@ pub use alias::{Alias, Unalias};
 pub use archive::{Bunzip2, Bzcat, Bzip2, Gunzip, Gzip, Tar};
 pub use assert::Assert;
 pub use awk::Awk;
+pub(crate) use awk::reads_stdin as awk_reads_stdin;
 pub use base64::Base64;
 pub use basenc::{Base32, Basenc};
 pub use bc::Bc;
@@ -193,6 +194,7 @@ pub use curl::{Curl, Wget};
 pub use cuttr::{Cut, Tr};
 pub use date::Date;
 pub use dd::Dd;
+pub(crate) use dd::{StdinBytes, stdin_bytes as dd_stdin_bytes};
 pub use diff::Diff;
 pub use dirstack::{Dirs, Popd, Pushd};
 pub use disk::{Df, Du};
@@ -229,6 +231,8 @@ pub use join::Join;
 pub use jq::Jq;
 #[cfg(feature = "jq")]
 pub(crate) use jq::JqFilterCache;
+#[cfg(feature = "jq")]
+pub(crate) use jq::reads_stdin as jq_reads_stdin;
 pub use json::Json;
 pub use log::Log;
 pub use ls::{Ls, Rmdir};
@@ -246,21 +250,28 @@ pub use numfmt::Numfmt;
 pub use parallel::Parallel;
 pub use paste::Paste;
 pub use patch::Patch;
+pub(crate) use patch::reads_stdin as patch_reads_stdin;
 pub use path::{Basename, Dirname, Readlink, Realpath};
+pub(crate) use pipeline::xargs_reads_stdin;
 pub use pipeline::{Tee, Watch, Xargs};
 pub use pr::Pr;
 pub use printf::Printf;
 pub use random::{Openssl, Uuidgen};
 pub use read::Read;
-pub(crate) use read::consumed_len as read_consumed_len;
+pub(crate) use read::{RecordScan, RecordSpec, consumed_len as read_consumed_len, record_spec};
 pub use retry::Retry;
 pub use rg::Rg;
+pub(crate) use rg::reads_stdin as rg_reads_stdin;
 pub use sed::Sed;
 pub use semver::Semver;
 pub use seq::Seq;
 pub use shellenv::{Enable, Locale, Ulimit, Umask};
 pub use shuf::Shuf;
+#[cfg(feature = "sqlite")]
+pub(crate) use sqlite::reads_stdin as sqlite_reads_stdin;
 pub use tsort::Tsort;
+#[cfg(feature = "jq")]
+pub(crate) use yq::reads_stdin as yq_reads_stdin;
 
 pub use coreutils_extra::{Chgrp, GrepAlias, Link, Shasum, Sum};
 pub use jobctl::{Bg, Disown, Fg, Jobs, Kill, Pgrep, Ps};
@@ -467,13 +478,13 @@ impl OperandErrors {
         if self.exit_code == 0 && self.warned {
             self.exit_code = 2;
         }
-        if self.exit_code != 0 {
+        if !self.stderr.is_empty() {
             let mut stderr = crate::StreamData::from(self.stderr);
             stderr.append(&result.stderr);
             result.stderr = stderr;
-            if result.exit_code == 0 {
-                result.exit_code = self.exit_code;
-            }
+        }
+        if result.exit_code == 0 {
+            result.exit_code = self.exit_code;
         }
         result
     }

@@ -535,6 +535,38 @@ impl Interpreter {
         }
     }
 
+    /// `ShellStdin::fill`, ended by the `-t` of a `read`: what came before the
+    /// time ran out stays for it, and `read_wait_status` tells its status.
+    pub(super) async fn fill_input(
+        &self,
+        source: &super::stdin::ShellStdin,
+        demand: StdinDemand,
+        read_args: Option<&[String]>,
+        head_closes: bool,
+    ) {
+        let timeout = read_args.and_then(|args| builtins::record_spec(args).1);
+        let status = match timeout {
+            Some(0.0) => i32::from(!source.is_ready()),
+            Some(secs) if secs > 0.0 => {
+                let wait = std::time::Duration::from_secs_f64(secs.min(86_400.0));
+                let fill = source.fill(demand, head_closes);
+                match self.timer().timeout(wait, fill).await {
+                    Ok(()) => 0,
+                    // 128 + SIGALRM
+                    Err(_) => 142,
+                }
+            }
+            _ => {
+                source.fill(demand, head_closes).await;
+                0
+            }
+        };
+        if read_args.is_some() {
+            self.read_wait_status
+                .store(status, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
     /// What a command takes from a readable fd: as much as it reads (`read`
     /// one record, `head -n 2` two lines, `cat` the rest, `true` nothing).
     pub(super) async fn take_input(
@@ -543,13 +575,16 @@ impl Interpreter {
         demand: StdinDemand,
         read_args: Option<&[String]>,
     ) -> Option<crate::StreamData> {
-        source.fill(demand, false).await;
+        self.fill_input(source, demand, read_args, false).await;
         source.take(|bytes| match (read_args, demand) {
             (_, StdinDemand::Nothing) => 0,
             (Some(args), _) => builtins::read_consumed_len(bytes, args),
             (None, StdinDemand::All) => bytes.len(),
             (None, StdinDemand::Bytes(n)) => n.min(bytes.len()),
             (None, StdinDemand::Line) => lines_len(bytes, 1),
+            (None, StdinDemand::Record(spec)) => builtins::RecordScan::new(spec)
+                .end(bytes)
+                .unwrap_or(bytes.len()),
             (None, StdinDemand::Lines(n)) => lines_len(bytes, n),
         })
     }

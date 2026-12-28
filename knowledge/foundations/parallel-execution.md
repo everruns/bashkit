@@ -97,6 +97,12 @@ pipeline stages).
   Request/response loops work line by line. A lone `cat`/`tr`/`grep` body
   streams like a pipeline stage; other bodies see each command's output at
   its end.
+- `interpreter/stdin_demand.rs` says from the name and arguments what a command
+  reads: nothing, a line, a record, a count, or everything. A command whose
+  operands name its input does not wait for stdin (#3243). Doubt means "wait
+  for everything": a wrong "nothing" would lose input in silence. A host
+  command and `python3`/`node` cannot be told apart by arguments, so they wait
+  (L-PROC-005).
 - fds: bash's numbering, 63/60 for the first coproc, 62/58 for a second
   while the first is open. A second coproc while one runs prints bash's
   `warning: execute_coproc: coproc [PID:NAME] still exists` and starts.

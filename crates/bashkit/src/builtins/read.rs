@@ -470,10 +470,32 @@ fn invalid_name(name: &str) -> String {
 /// stdin (pipe feeding a loop): the record plus its delimiter, following
 /// `-r`, `-d`, `-n` and `\<newline>` continuation like [`read_record`].
 pub(crate) fn consumed_len(input: &[u8], args: &[String]) -> usize {
+    let (spec, timeout) = record_spec(args);
+    // `-t 0` polls without consuming anything.
+    if timeout == Some(0.0) {
+        return 0;
+    }
+    RecordScan::new(spec).end(input).unwrap_or(input.len())
+}
+
+/// Where one record ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RecordSpec {
+    /// `-r`: a backslash is an ordinary character.
+    raw: bool,
+    /// The first byte of the delimiter; `None` for `-N`.
+    delim: Option<u8>,
+    /// `-n`, `-N`: most characters.
+    limit: Option<usize>,
+}
+
+/// The record that `read args` takes, and its `-t` value.
+pub(crate) fn record_spec(args: &[String]) -> (RecordSpec, Option<f64>) {
     let mut raw = false;
     let mut delim = '\n';
     let mut exact = false;
     let mut limit = None::<usize>;
+    let mut timeout = None::<f64>;
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         let Some(flags) = arg.strip_prefix('-').filter(|f| !f.is_empty()) else {
@@ -501,10 +523,7 @@ pub(crate) fn consumed_len(input: &[u8], args: &[String]) -> usize {
                     break;
                 }
                 't' => {
-                    // `-t 0` polls without consuming anything.
-                    if value().parse::<f64>().is_ok_and(|t| t == 0.0) {
-                        return 0;
-                    }
+                    timeout = value().parse().ok().filter(|t: &f64| t.is_finite());
                     break;
                 }
                 'p' | 'u' => {
@@ -520,34 +539,68 @@ pub(crate) fn consumed_len(input: &[u8], args: &[String]) -> usize {
     let mut delim_buf = [0u8; 4];
     // `-N` ignores the delimiter wherever `-d` appears.
     let delim = (!exact).then(|| delim.encode_utf8(&mut delim_buf).as_bytes()[0]);
-    let mut count = 0usize;
-    let mut i = 0usize;
-    while i < input.len() {
-        let b = input[i];
-        // UTF-8 continuation bytes belong to the previous character.
-        let starts_char = b & 0xC0 != 0x80;
-        if starts_char && limit.is_some_and(|n| count >= n) {
-            return i;
+    (RecordSpec { raw, delim, limit }, timeout)
+}
+
+/// Looks for the end of a record in a buffer that grows, each byte once.
+pub(crate) struct RecordScan {
+    spec: RecordSpec,
+    at: usize,
+    chars: usize,
+}
+
+impl RecordScan {
+    pub(crate) fn new(spec: RecordSpec) -> Self {
+        Self {
+            spec,
+            at: 0,
+            chars: 0,
         }
-        if Some(b) == delim {
-            return i + 1;
-        }
-        if b == b'\\' && !raw {
-            match input.get(i + 1) {
-                Some(b'\n') => {
-                    i += 2;
-                    continue;
-                }
-                Some(_) => i += 1,
-                None => return input.len(),
-            }
-        }
-        if starts_char {
-            count += 1;
-        }
-        i += 1;
     }
-    input.len()
+
+    /// Length of the record, `None` while `input` holds only a part of it.
+    /// `input` is that of the last call with bytes appended.
+    pub(crate) fn end(&mut self, input: &[u8]) -> Option<usize> {
+        loop {
+            if self.spec.limit.is_some_and(|n| self.chars >= n) {
+                return Some(self.at);
+            }
+            let b = *input.get(self.at)?;
+            if Some(b) == self.spec.delim {
+                return Some(self.at + 1);
+            }
+            let mut end = self.at;
+            let mut counts = b & 0xC0 != 0x80;
+            if b == b'\\' && !self.spec.raw {
+                if *input.get(self.at + 1)? == b'\n' {
+                    counts = false;
+                }
+                end += 1;
+            }
+            end = char_end(input, end)?;
+            self.chars += usize::from(counts);
+            self.at = end;
+        }
+    }
+}
+
+/// End of the character at `at`, `None` when `input` ends inside it.
+fn char_end(input: &[u8], at: usize) -> Option<usize> {
+    let len = match input[at] {
+        0xC2..=0xDF => 2,
+        0xE0..=0xEF => 3,
+        0xF0..=0xF4 => 4,
+        _ => 1,
+    };
+    let mut end = at + 1;
+    while end < at + len {
+        // A sequence cut short by another character is not one.
+        if input.get(end)? & 0xC0 != 0x80 {
+            break;
+        }
+        end += 1;
+    }
+    Some(end)
 }
 
 /// One record of input for `read`.
