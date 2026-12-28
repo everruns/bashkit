@@ -9,6 +9,7 @@
 * **GNU messages (#3213)**: the `Try '... --help'` line and the messages for a closed stdin come from one place, `builtins/usage.rs`. `chmod` gained `-R`, `-v`, `-c`, `-f` and `--reference`; they had been refused without a test noticing, since no matrix has `chmod` with options.
 * **Regular expressions with large repeats (#3253)**: `^([^/]{1,255}/){1,10}$` answered status 2, which `if` takes as no. See TM-DOS-023 in the [Threat Model](security/threat-model.md).
 * **Filters give back a redirected file as they read it (#3257)**: `sed`, `tr`, `expand`, `fmt`, `dd` and `iconv` held the whole input next to the output, and `exec < file` read its file twice. See [Shell stdin ownership](foundations/architecture.md#shell-stdin-ownership).
+* **Wasm size caps**: these fixes add 31 KB gzip to the browser package, so its caps rose by about 2%. See [Browser Package](runtimes/browser-package.md).
 
 * **Filters at the end of a collected pipeline take the whole live-byte limit (#3215)**: `{ a | b | cat; } > f` failed at half of it. `cat` copied its input, and about twenty other filters handed over an output buffer that was charged for its spare capacity. Buffers are trimmed before they are charged, and `cat` shares its stdin. `every_filter_carries_the_whole_live_byte_limit` sweeps 28 filters in five places. See [Shell stdin ownership](foundations/architecture.md#shell-stdin-ownership).
 
