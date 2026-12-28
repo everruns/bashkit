@@ -459,7 +459,7 @@ impl Date {
 
     /// Current virtual time as (epoch seconds, nanoseconds). Shared with
     /// `find`'s age tests so they see the same clock as `date`.
-    pub(super) fn now_epoch(&self) -> (i64, u32) {
+    pub(crate) fn now_epoch(&self) -> (i64, u32) {
         let now = self.now();
         (now.timestamp(), now.timestamp_subsec_nanos())
     }
@@ -764,7 +764,7 @@ impl Builtin for Date {
     async fn execute(&self, ctx: Context<'_>) -> Result<ExecResult> {
         if let Some(r) = super::check_help_version(
             ctx.args,
-            "Usage: date [+FORMAT] [-u] [-R] [-I[TIMESPEC]] [-d STRING] [-r FILE]\nDisplay the current time in the given FORMAT, or set the system date.\n\n  +FORMAT\toutput date according to FORMAT\n  -d, --date=STRING\tdisplay time described by STRING\n  -r, --reference=FILE\tdisplay the last modification time of FILE\n  -u, --utc\tprint Coordinated Universal Time (UTC)\n  -R, --rfc-email\toutput RFC 2822 formatted date\n  -I[FMT], --iso-8601[=FMT]\toutput ISO 8601 date/time (FMT: date, hours, minutes, seconds)\n  TZ\t\tIANA timezone for parsing and display (default: UTC)\n  --help\tdisplay this help and exit\n  --version\toutput version information and exit\n",
+            "Usage: date [+FORMAT] [-u] [-R] [-I[TIMESPEC]] [-d STRING] [-r FILE]\nDisplay the current time in the given FORMAT, or set the system date.\n\n  +FORMAT\toutput date according to FORMAT\n  -d, --date=STRING\tdisplay time described by STRING\n  -f, --file=DATEFILE\tlike --date; once for each line of DATEFILE\n  -r, --reference=FILE\tdisplay the last modification time of FILE\n  -u, --utc\tprint Coordinated Universal Time (UTC)\n  -R, --rfc-email\toutput RFC 2822 formatted date\n  -I[FMT], --iso-8601[=FMT]\toutput ISO 8601 date/time (FMT: date, hours, minutes, seconds)\n  TZ\t\tIANA timezone for parsing and display (default: UTC)\n  --help\tdisplay this help and exit\n  --version\toutput version information and exit\n",
             Some("date (bashkit) 0.1"),
         ) {
             return Ok(r);
@@ -773,6 +773,7 @@ impl Builtin for Date {
         let mut format_arg: Option<String> = None;
         let mut date_str: Option<String> = None;
         let mut ref_file: Option<String> = None;
+        let mut batch_file: Option<String> = None;
         let mut rfc2822 = false;
         let mut iso8601: Option<String> = None;
 
@@ -781,9 +782,10 @@ impl Builtin for Date {
         let (parsed, operands) = match super::arg_parser::gnu_getopt(
             "date",
             ctx.args,
-            "d:r:uRI::",
+            "d:f:r:uRI::",
             &[
                 ("date", OptArg::Required, 'd'),
+                ("file", OptArg::Required, 'f'),
                 ("reference", OptArg::Required, 'r'),
                 ("utc", OptArg::No, 'u'),
                 ("universal", OptArg::No, 'u'),
@@ -801,6 +803,7 @@ impl Builtin for Date {
             let val = o.value.unwrap_or_default();
             match o.key {
                 'd' => date_str = Some(strip_surrounding_quotes(&val).to_string()),
+                'f' => batch_file = Some(val),
                 'r' => ref_file = Some(val),
                 'u' => utc = true,
                 'R' => rfc2822 = true,
@@ -827,6 +830,15 @@ impl Builtin for Date {
             return Ok(ExecResult::err(msg, 1));
         }
 
+        let sources = [&date_str, &batch_file, &ref_file];
+        if sources.iter().filter(|s| s.is_some()).count() > 1 {
+            return Ok(ExecResult::err(
+                "date: the options to specify dates for printing are mutually exclusive\n\
+                 Try 'date --help' for more information.\n",
+                1,
+            ));
+        }
+
         // THREAT[TM-INF-018]: Resolve only the virtual environment's TZ.
         let selected_timezone = match SandboxTimezone::from_env(ctx.env.get("TZ")) {
             Ok(timezone) => timezone,
@@ -841,6 +853,23 @@ impl Builtin for Date {
         // Get the datetime to format
         // THREAT[TM-INF-018]: Use virtual time if configured
         let now = self.now();
+
+        let render = |dt_utc: &DateTime<Utc>| {
+            render(
+                dt_utc,
+                display_timezone,
+                rfc2822,
+                iso8601.as_deref(),
+                format_arg.as_deref(),
+            )
+        };
+
+        if let Some(file) = &batch_file {
+            return each_line(&ctx, file, |line| {
+                parse_date_string(line, now, &selected_timezone).and_then(|dt| render(&dt))
+            })
+            .await;
+        }
 
         // Resolve the datetime: -r (file mtime) > -d (date string) > now
         let dt_utc;
@@ -868,47 +897,88 @@ impl Builtin for Date {
             dt_utc = now;
         };
 
-        // Handle -R (RFC 2822) output
-        if rfc2822 {
-            let output = format_rfc2822(&dt_utc, display_timezone);
-            return Ok(ExecResult::ok(format!("{}\n", output)));
-        }
-
-        // Handle -I (ISO 8601) output
-        if let Some(ref precision) = iso8601 {
-            let output = format_iso8601(&dt_utc, display_timezone, precision);
-            return Ok(ExecResult::ok(format!("{}\n", output)));
-        }
-
-        let default_format = "%a %b %e %H:%M:%S %Z %Y".to_string();
-        let format_owned;
-        let format = match &format_arg {
-            Some(fmt) => {
-                let without_plus = &fmt[1..]; // Strip leading '+'
-                format_owned = strip_surrounding_quotes(without_plus).to_string();
-                &format_owned
-            }
-            None => &default_format,
-        };
-
-        // Translate GNU-only fractional seconds to chrono's safe formatter.
-        let format = translate_gnu_format(format);
-
-        // SECURITY: Validate format string before use to prevent panics
-        // THREAT[TM-INT-003]: Invalid format strings could cause chrono to panic
-        if let Err(e) = validate_format(&format) {
-            return Ok(ExecResult {
-                stdout: crate::StreamData::new(),
-                stderr: format!("date: {}\n", e).into(),
-                exit_code: 1,
-                control_flow: crate::interpreter::ControlFlow::None,
-                ..Default::default()
-            });
-        }
-
-        let output = display_timezone.format(&dt_utc, &format);
-        Ok(ExecResult::ok(format!("{}\n", output)))
+        Ok(match render(&dt_utc) {
+            Ok(line) => ExecResult::ok(format!("{line}\n")),
+            Err(message) => ExecResult::err(format!("{message}\n"), 1),
+        })
     }
+}
+
+/// One date as `-R`, `-I` or `+FORMAT` ask for it.
+fn render(
+    dt_utc: &DateTime<Utc>,
+    timezone: &SandboxTimezone,
+    rfc2822: bool,
+    iso8601: Option<&str>,
+    format: Option<&str>,
+) -> std::result::Result<String, String> {
+    if rfc2822 {
+        return Ok(format_rfc2822(dt_utc, timezone));
+    }
+    if let Some(precision) = iso8601 {
+        return Ok(format_iso8601(dt_utc, timezone, precision));
+    }
+    let format = match format {
+        Some(fmt) => strip_surrounding_quotes(&fmt[1..]), // Strip leading '+'
+        None => "%a %b %e %H:%M:%S %Z %Y",
+    };
+    // Translate GNU-only fractional seconds to chrono's safe formatter.
+    let format = translate_gnu_format(format);
+    // SECURITY: Validate format string before use to prevent panics
+    // THREAT[TM-INT-003]: Invalid format strings could cause chrono to panic
+    validate_format(&format).map_err(|e| format!("date: {e}"))?;
+    Ok(timezone.format(dt_utc, &format).to_string())
+}
+
+/// `date -f FILE`: one date per line. A line that is no date is reported and
+/// the others still print.
+async fn each_line(
+    ctx: &Context<'_>,
+    file: &str,
+    render: impl Fn(&str) -> std::result::Result<String, String>,
+) -> Result<ExecResult> {
+    let text = if file == "-" {
+        ctx.stdin.cloned().unwrap_or_default()
+    } else {
+        match ctx.fs.read_file(&resolve_path(ctx.cwd, file)).await {
+            Ok(bytes) => {
+                ctx.consume_budget_input(bytes.len())?;
+                bytes.into()
+            }
+            Err(e) => {
+                let reason = crate::error::io_error_reason(&e);
+                return Ok(ExecResult::err(format!("date: {file}: {reason}\n"), 1));
+            }
+        }
+    };
+    let budget = ctx
+        .execution_budget()
+        .map(|budget| {
+            budget
+                .try_with(Clone::clone)
+                .map_err(|_| crate::Error::Cancelled)
+        })
+        .transpose()?;
+    // THREAT[TM-DOS-103]: a line of one byte prints 30, so the output is
+    // charged as it grows, not only the input.
+    let mut out = crate::limits::BudgetedBytes::new(budget.as_ref())?;
+    let mut err = crate::limits::BudgetedBytes::new(budget.as_ref())?;
+    for line in text.text_lossy().lines() {
+        ctx.consume_budget_work(1)?;
+        let (sink, message) = match render(line) {
+            Ok(message) => (&mut out, message),
+            Err(message) => (&mut err, super::cap_diagnostic(message, 1024)),
+        };
+        sink.try_extend_from_slice(message.as_bytes())?;
+        sink.try_push(b'\n')?;
+    }
+    let failed = !err.is_empty();
+    Ok(ExecResult {
+        stdout: out.into_parts().0.into(),
+        stderr: err.into_parts().0.into(),
+        exit_code: i32::from(failed),
+        ..Default::default()
+    })
 }
 
 #[cfg(test)]

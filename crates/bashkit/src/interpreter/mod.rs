@@ -56,6 +56,7 @@ mod glob;
 mod grow_stack;
 mod history;
 mod jobs;
+pub(crate) mod open_file;
 pub(crate) mod output;
 mod pattern_regex;
 pub(crate) mod pipe;
@@ -68,12 +69,14 @@ mod redirection;
 mod script_plan;
 mod state;
 mod stdin;
+mod stdin_demand;
 mod time_command;
 mod xtrace;
 
 #[allow(unused_imports)]
 pub use jobs::{JobInfo, JobState, JobTable, SharedJobTable};
 pub use state::{BuiltinSideEffect, ControlFlow, ExecResult};
+use stdin_demand::StdinDemand;
 use time_command::{
     TimeUsage, render_time_format, render_timeformat, sanitize_time_path, validate_time_format,
     verbose_time_report,
@@ -83,7 +86,7 @@ use time_command::{
 use std::collections::{HashMap, HashSet};
 use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 
 static TIME_REPORT_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -104,7 +107,7 @@ const OPERAND_QUOTE_MARK_CANDIDATES: &[char] = &[
 
 use futures_util::FutureExt;
 
-use crate::builtins::search_common::RuntimeRegexCache;
+use crate::builtins::search_common::{RuntimeRegexCache, RuntimeRegexMatch};
 use crate::builtins::{self, Builtin};
 #[cfg(feature = "failpoints")]
 use crate::error::Error;
@@ -275,6 +278,14 @@ fn redirect_target_label(word: &Word) -> String {
         .unwrap_or_else(|| word.to_string())
 }
 
+/// `$$` of the session's own shell (THREAT[TM-INF-014]: never a host pid).
+pub(crate) const SHELL_PID: u32 = 1;
+
+/// `GROUPS`: the one group of the virtual user (`id -G`).
+fn virtual_groups_array() -> arrays::IndexedArray {
+    std::iter::once((0, "1000".to_string())).collect()
+}
+
 fn compat_bash_versinfo_array() -> arrays::IndexedArray {
     COMPAT_BASH_VERSINFO
         .iter()
@@ -395,6 +406,8 @@ pub(crate) struct ShellRef<'a> {
     pub(crate) exit_trap_owner: &'a mut u32,
     /// `$BASHPID` of the shell context running the builtin.
     pub(crate) bashpid: u32,
+    /// `$$` of that shell.
+    pub(crate) shell_pid: u32,
     /// Variable attribute table (readonly/integer/lower/upper). Mutable so
     /// `readonly`/`declare`/`unset` builtins can update attributes without
     /// re-allocating `_READONLY_X`-style marker strings.
@@ -443,6 +456,8 @@ pub(crate) struct ShellRef<'a> {
     /// Set by a host command or builtin to the number of `stdin` bytes it read, so the
     /// shell keeps the rest for the next reader.
     pub(crate) stdin_consumed: Option<Arc<std::sync::atomic::AtomicUsize>>,
+    /// Stdin that the builtin has to itself (see `Context::take_stdin`).
+    pub(crate) stdin_owned: Option<builtins::OwnedStdin>,
     pub(crate) stderr_pipe: Option<Arc<pipe::Pipe>>,
     pub(crate) command_routes: Option<[crate::command::CommandRoute; 2]>,
     pub(crate) stdout_stream: Option<crate::command::CommandOutput>,
@@ -927,21 +942,6 @@ impl InputUse<'static> {
     }
 }
 
-/// How much of a streaming stdin a command needs before it starts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum StdinDemand {
-    /// Never reads stdin.
-    Nothing,
-    /// One line (`read`).
-    Line,
-    /// First N lines, then stops reading (`head -n N`).
-    Lines(usize),
-    /// First N bytes, then stops reading (`head -c N`).
-    Bytes(usize),
-    /// Everything up to end of input.
-    All,
-}
-
 /// Whether a growing buffer meets a [`StdinDemand`] yet. Each byte is looked
 /// at once: recounting the whole buffer per chunk made `head -n N` on a pipe
 /// quadratic.
@@ -949,6 +949,7 @@ struct DemandMeter {
     want: StdinDemand,
     scanned: usize,
     lines: usize,
+    record: Option<builtins::RecordScan>,
 }
 
 impl DemandMeter {
@@ -957,12 +958,20 @@ impl DemandMeter {
             want,
             scanned: 0,
             lines: 0,
+            record: match want {
+                StdinDemand::Record(spec) => Some(builtins::RecordScan::new(spec)),
+                _ => None,
+            },
         }
     }
 
     /// `buf` is the same buffer as in the last call, with bytes appended.
     fn satisfied(&mut self, buf: &[u8]) -> bool {
+        if let Some(record) = &mut self.record {
+            return record.end(buf).is_some();
+        }
         let lines = match self.want {
+            StdinDemand::Record(_) => return false,
             StdinDemand::Nothing => return true,
             StdinDemand::All => return false,
             StdinDemand::Bytes(n) => return buf.len() >= n,
@@ -999,69 +1008,14 @@ async fn feed_endless_device(
     Ok(true)
 }
 
+/// Input given to a command by `hand_over_stdin`, and its length.
+type HandedOver = (builtins::OwnedStdin, usize);
+
 /// Commands that run another command and leave stdin to it.
 const COMMAND_RUNNERS: &[&str] = &[
     "eval", "source", ".", "exec", "env", "timeout", "nice", "nohup", "setsid", "stdbuf", "ionice",
-    "flock", "sudo", "time", "find",
+    "flock", "sudo", "time", "find", "watch",
 ];
-
-fn stdin_demand(name: &str, args: &[String]) -> StdinDemand {
-    match name {
-        // Never read stdin: they must not drain a live pipe (`yes | { trap
-        // ... EXIT; head -1; }`) or wait for a coproc's input to close.
-        // Not here: anything with an interactive or `-` mode (`rm -i`,
-        // `date -f -`), wrappers and shell-code runners (`env`, `eval`).
-        "echo" | "printf" | "true" | "false" | ":" | "exit" | "return" | "break" | "continue"
-        | "sleep" | "test" | "[" | "cd" | "export" | "local" | "declare" | "set" | "unset"
-        | "shift" | "" | "alias" | "unalias" | "trap" | "type" | "hash" | "pwd" | "umask"
-        | "shopt" | "readonly" | "typeset" | "let" | "jobs" | "wait" | "kill" | "getopts"
-        | "dirs" | "pushd" | "popd" | "enable" | "caller" | "disown" | "times" | "ulimit"
-        | "compgen" | "complete" | "compopt" | "help" | "mkdir" | "rmdir" | "touch" | "chmod"
-        | "ls" | "basename" | "dirname" | "realpath" | "readlink" | "seq" | "yes" | "whoami"
-        | "hostname" | "uname" | "id" | "nproc" | "mktemp" | "printenv" => StdinDemand::Nothing,
-        "read"
-            if !args
-                .iter()
-                .any(|a| a.starts_with('-') && (a.contains('d') || a.contains('N'))) =>
-        {
-            StdinDemand::Line
-        }
-        "head" => head_demand(args),
-        "mapfile" | "readarray" => {
-            builtins::mapfile_record_count(args).map_or(StdinDemand::All, StdinDemand::Lines)
-        }
-        "od" => dump_demand(
-            args,
-            &["-N", "--read-bytes"],
-            &["-j", "--skip-bytes"],
-            &["-A", "-t", "-S"],
-        ),
-        "xxd" => dump_demand(
-            args,
-            &["-l", "-len"],
-            &["-s", "-seek"],
-            &["-c", "-g", "-o", "-n", "-cols", "-groupsize"],
-        ),
-        "hexdump" => dump_demand(args, &["-n"], &["-s"], &["-e", "-f"]),
-        "cat" | "tac" | "rev" | "wc" | "md5sum" | "sha1sum" | "sha256sum" | "sha512sum"
-        | "cksum" => file_operand_demand(args, &["-s", "--separator"]),
-        "tail" => file_operand_demand(args, &["-n", "-c", "--lines", "--bytes"]),
-        "sort" => file_operand_demand(
-            args,
-            &[
-                "-k",
-                "-t",
-                "-o",
-                "-S",
-                "-T",
-                "--key",
-                "--field-separator",
-                "--output",
-            ],
-        ),
-        _ => StdinDemand::All,
-    }
-}
 
 /// The command that reads stdin when `name args` runs: `builtin read -r x`
 /// and `command -p cat` read as `read` and `cat`. `command -v`/`-V` only
@@ -1104,250 +1058,6 @@ fn stdin_reader(name: &str, args: &[String]) -> usize {
         };
         current = target;
         skip = next + 1;
-    }
-}
-
-// Only readers without a file operand see EBADF. Keep the check after
-// argument hooks, and leave commands with their own input parser (sed)
-// to report the error at the point they actually open stdin.
-fn closed_input_status(name: &str, args: &[String]) -> Option<i32> {
-    if args
-        .iter()
-        .any(|a| matches!(a.as_str(), "--help" | "--version"))
-    {
-        return None;
-    }
-    let reads = match name {
-        "grep" | "egrep" | "fgrep" => return consumes_all_stdin(name, args).then_some(2),
-        "sort" => return (stdin_demand(name, args) != StdinDemand::Nothing).then_some(2),
-        "cat" | "tac" | "wc" | "rev" | "head" | "tail" | "od" | "cksum" | "md5sum" | "sha1sum"
-        | "sha256sum" | "sha512sum" => !matches!(
-            stdin_demand(name, args),
-            StdinDemand::Nothing | StdinDemand::Bytes(0) | StdinDemand::Lines(0)
-        ),
-        "read" | "tr" => true,
-        "shuf"
-            if args.iter().any(|a| {
-                a == "-e" || a == "--echo" || a.starts_with("-i") || a.starts_with("--input-range")
-            }) =>
-        {
-            false
-        }
-        "b2sum" | "base32" | "base64" | "bzip2" | "cut" | "expand" | "factor" | "fmt" | "fold"
-        | "gunzip" | "gzip" | "nl" | "numfmt" | "paste" | "pr" | "sha224sum" | "sha384sum"
-        | "shuf" | "split" | "sum" | "tsort" | "unexpand" | "uniq" => {
-            let valued: &[&str] = match name {
-                "cut" => &[
-                    "-c",
-                    "-b",
-                    "-d",
-                    "-f",
-                    "--characters",
-                    "--bytes",
-                    "--fields",
-                    "--delimiter",
-                ],
-                "expand" | "unexpand" => &["-t", "--tabs"],
-                "base32" | "base64" | "fold" | "fmt" => &["-w", "--width", "--wrap"],
-                "paste" => &["-d", "--delimiters"],
-                "shuf" => &["-n", "-o", "--head-count", "--output"],
-                "split" => &["-l", "-n", "-b", "--lines", "--bytes"],
-                "uniq" => &["-f", "-s", "-w"],
-                _ => &[],
-            };
-            file_operand_demand(args, valued) != StdinDemand::Nothing
-        }
-        _ => false,
-    };
-    reads.then_some(1)
-}
-
-/// Builtins that read all of stdin when they run this way: filters with no
-/// file operand (`-` is stdin), `tr`, and `tee` (its operands are outputs).
-/// Conservative: an option value that looks like an operand (`sort -k 2`)
-/// counts as a file, which only means the shell does not drop the input.
-fn consumes_all_stdin(name: &str, args: &[String]) -> bool {
-    let no_file_operand = |args: &[String]| {
-        let mut options = true;
-        args.iter().all(|a| {
-            if options && a == "--" {
-                options = false;
-                return true;
-            }
-            a == "-" || (options && a.starts_with('-') && a.len() > 1)
-        })
-    };
-    match name {
-        "tr" | "tee" => true,
-        "cat" | "tac" | "rev" | "wc" | "sort" | "uniq" | "nl" | "base64" | "md5sum" | "sha1sum"
-        | "sha256sum" | "sha512sum" | "cksum" | "fold" | "expand" | "unexpand" | "strings" => {
-            no_file_operand(args)
-        }
-        "grep" | "egrep" | "fgrep" => {
-            // The first operand is the pattern unless `-e`/`-f` gave one.
-            let mut has_pattern = false;
-            let mut operands = 0usize;
-            let mut options = true;
-            let mut it = args.iter();
-            while let Some(a) = it.next() {
-                if options && a == "--" {
-                    options = false;
-                } else if options && a.starts_with("--") {
-                    has_pattern |= a.starts_with("--regexp") || a.starts_with("--file");
-                    if !a.contains('=')
-                        && matches!(
-                            a.as_str(),
-                            "--regexp"
-                                | "--file"
-                                | "--max-count"
-                                | "--after-context"
-                                | "--before-context"
-                                | "--context"
-                                | "--label"
-                        )
-                    {
-                        it.next();
-                    }
-                } else if options && a.starts_with('-') && a.len() > 1 {
-                    // `-e PAT`, `-ePAT`, `-ie PAT`: the value is the rest of
-                    // the cluster after the option letter, or the next word.
-                    let flags = &a[1..];
-                    if let Some(i) = flags.find(['e', 'f', 'm', 'A', 'B', 'C']) {
-                        has_pattern |= matches!(flags.as_bytes()[i], b'e' | b'f');
-                        if i + 1 == flags.len() {
-                            it.next();
-                        }
-                    }
-                } else if a != "-" {
-                    operands += 1;
-                }
-            }
-            operands <= usize::from(!has_pattern)
-        }
-        _ => false,
-    }
-}
-
-/// `head [-n N | -c N | -N]` with no file operands; anything else reads all.
-/// `od -N N -j S`, `xxd -l N -s S`, `hexdump -n N -s S` on stdin read
-/// `S + N` bytes. Anything not understood (an operand, a suffix like `1K`,
-/// an unknown option with a value) means all of it.
-fn dump_demand(args: &[String], count: &[&str], skip: &[&str], valued: &[&str]) -> StdinDemand {
-    let (mut n, mut s) = (None, 0usize);
-    let mut files = false;
-    let mut it = args.iter();
-    while let Some(arg) = it.next() {
-        let a = arg.as_str();
-        // `Some(None)`: the value is the next word; `Some(Some(v))`: attached
-        // (`-N20`, `--read-bytes=20`).
-        let flag_value = |flags: &[&str]| -> Option<Option<&str>> {
-            flags.iter().find_map(|f| {
-                if a == *f {
-                    Some(None)
-                } else if f.starts_with("--") {
-                    a.strip_prefix(f)
-                        .and_then(|v| v.strip_prefix('='))
-                        .map(Some)
-                } else if f.len() == 2 {
-                    a.strip_prefix(f).filter(|v| !v.is_empty()).map(Some)
-                } else {
-                    None
-                }
-            })
-        };
-        let parse = |v: Option<&str>, it: &mut std::slice::Iter<'_, String>| {
-            v.or_else(|| it.next().map(String::as_str))
-                .filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
-                .and_then(|v| v.parse::<usize>().ok())
-        };
-        if let Some(v) = flag_value(count) {
-            let Some(v) = parse(v, &mut it) else {
-                return StdinDemand::All;
-            };
-            n = Some(v);
-        } else if let Some(v) = flag_value(skip) {
-            let Some(v) = parse(v, &mut it) else {
-                return StdinDemand::All;
-            };
-            s = v;
-        } else if valued.contains(&a) {
-            it.next();
-        } else if a == "-" {
-            return StdinDemand::All;
-        } else if !a.starts_with('-') {
-            files = true;
-        }
-    }
-    if files {
-        return StdinDemand::Nothing;
-    }
-    n.and_then(|n| n.checked_add(s))
-        .map_or(StdinDemand::All, StdinDemand::Bytes)
-}
-
-fn head_demand(args: &[String]) -> StdinDemand {
-    let mut demand = StdinDemand::Lines(10);
-    let mut files = false;
-    let mut it = args.iter();
-    while let Some(arg) = it.next() {
-        let (lines, value) = match arg.as_str() {
-            "-n" | "--lines" => (true, it.next().map(String::as_str)),
-            "-c" | "--bytes" => (false, it.next().map(String::as_str)),
-            "-q" | "-v" | "--quiet" | "--silent" | "--verbose" => continue,
-            a if a.starts_with("--lines=") => (true, Some(&a[8..])),
-            a if a.starts_with("--bytes=") => (false, Some(&a[8..])),
-            a if a.starts_with("-n") => (true, Some(&a[2..])),
-            a if a.starts_with("-c") => (false, Some(&a[2..])),
-            a if a.len() > 1
-                && a.starts_with('-')
-                && a[1..].bytes().all(|b| b.is_ascii_digit()) =>
-            {
-                (true, Some(&a[1..]))
-            }
-            "-" => return StdinDemand::All,
-            a if !a.starts_with('-') => {
-                files = true;
-                continue;
-            }
-            _ => return StdinDemand::All,
-        };
-        let Some(n) = value.and_then(|v| v.parse::<usize>().ok()) else {
-            return StdinDemand::All;
-        };
-        demand = if lines {
-            StdinDemand::Lines(n)
-        } else {
-            StdinDemand::Bytes(n)
-        };
-    }
-    if files { StdinDemand::Nothing } else { demand }
-}
-
-/// Demand of a reader that takes stdin only without file operands or for a
-/// `-` operand (`cat a.txt` in a coproc must not wait for its input to close).
-/// `valued` lists the separate-word options that take a value (`tail -n 1`).
-fn file_operand_demand(args: &[String], valued: &[&str]) -> StdinDemand {
-    let mut files = false;
-    let mut it = args.iter();
-    let mut options = true;
-    while let Some(arg) = it.next() {
-        let a = arg.as_str();
-        if a == "-" {
-            return StdinDemand::All;
-        } else if options && a == "--" {
-            options = false;
-        } else if options && a.starts_with('-') {
-            if valued.contains(&a) {
-                it.next();
-            }
-        } else {
-            files = true;
-        }
-    }
-    if files {
-        StdinDemand::Nothing
-    } else {
-        StdinDemand::All
     }
 }
 
@@ -2253,6 +1963,7 @@ struct SubshellSnapshot {
     seconds_base: (crate::time_compat::Instant, i64),
     bash_subshell: u32,
     bashpid: u32,
+    shell_pid: u32,
     exit_trap_owner: u32,
     xtrace_depth: usize,
     err_trap_dormant: bool,
@@ -2315,6 +2026,8 @@ struct DeferredProcSub {
     pid: u32,
     fd: i32,
     input: crate::fs::ProcSubBuffer,
+    /// Shared with the scopes that write to it, once there are any.
+    sink: Option<Arc<output::SubstitutionSink>>,
     commands: Vec<Command>,
 }
 
@@ -2523,11 +2236,21 @@ pub struct Interpreter {
     /// Where a host command or builtin reports how many bytes of the inherited stdin
     /// it read (taken at dispatch, see `consume_inherited_stdin`).
     builtin_stdin_consumed: Option<Arc<std::sync::atomic::AtomicUsize>>,
+    /// The input of a `takes_stdin` command, for it to keep or give back.
+    builtin_stdin_owned: Option<builtins::OwnedStdin>,
+    /// Exit status of the running `read` when its `-t` ended the wait for a
+    /// pipe: 142 for time out, 1 for a `-t 0` that found nothing; else 0.
+    read_wait_status: AtomicI32,
     /// `$BASH_SUBSHELL`: subshell nesting (`( )`, `$( )`, pipeline stages, jobs).
     bash_subshell: u32,
     /// `$BASHPID` of the subshell running now: a virtual pid from the job
-    /// table's sequence, 0 in the shell itself (whose `$BASHPID` is `$$`).
+    /// table's sequence, 0 in the session's own shell (whose `$BASHPID` is
+    /// `$$`).
     bashpid: u32,
+    /// `$$`: 1, or in a `bash -c` / `bash FILE` a virtual pid of its own.
+    shell_pid: u32,
+    /// The clock `date` shows, for `$EPOCHSECONDS` and `$EPOCHREALTIME`.
+    clock: builtins::Date,
     /// `$BASHPID` of the shell context that set the EXIT trap. A subshell
     /// inherits the handler for `trap -p` only: it runs the EXIT trap when
     /// it ends only if it set the trap itself (owner == its `bashpid`).
@@ -2711,11 +2434,16 @@ pub struct Interpreter {
     /// The operand of `-`, `=`, `?` or `+` to expand is unquoted text in
     /// such a word, so its own quoted characters must match literally.
     operand_in_pattern: bool,
+    /// A here-document is being expanded: `$*` joins with a space there,
+    /// whatever `IFS` says.
+    in_here_doc: bool,
     /// Active function calls and `source`s: `return` is valid only when > 0.
     return_depth: usize,
     /// The last `[[ ]]` leaf was an invalid `=~` regex (status 2 if it
     /// decides the result).
     cond_regex_error: bool,
+    /// A `=~` regex needed more memory than the limits allow.
+    cond_limit_error: Option<crate::limits::LimitExceeded>,
     /// Diagnostics from `[[ ]]` leaves (arithmetic operand errors).
     cond_stderr: String,
     /// Stderr written inside `$(...)` that has not reached a command result
@@ -2731,6 +2459,8 @@ pub struct Interpreter {
     /// subscripts, `declare -i` values, substring offsets). The command
     /// boundary turns it into a line abort, as bash does.
     arith_error: StdMutex<Option<String>>,
+    /// What the running arithmetic evaluation may still use (TM-DOS-026).
+    arith_budget: arithmetic::ArithmeticBudget,
     /// `set -u` and an arithmetic read of an unset name: the full
     /// `name: unbound variable` diagnostic. Fatal like any unbound
     /// expansion (non-interactive shells exit 1), not a line abort.
@@ -3168,12 +2898,21 @@ impl Interpreter {
         variables.insert("MACHTYPE".to_string(), "x86_64-pc-linux-gnu".to_string());
         // bash starts every shell with OPTIND=1 (getopts state).
         variables.insert("OPTIND".to_string(), "1".to_string());
+        variables.insert("OPTERR".to_string(), "1".to_string());
+        // `OLD=$IFS; IFS=,; ...; IFS=$OLD` needs a value to put back.
+        variables.insert("IFS".to_string(), " \t\n".to_string());
+        variables.insert("BASH".to_string(), "/bin/bash".to_string());
         // ... and PS4 set, so `unset PS4` turns the xtrace prefix off.
         variables.insert("PS4".to_string(), "+ ".to_string());
 
         // BASH_VERSINFO array: (major minor patch build status machine)
         let mut arrays = HashMap::new();
         arrays.insert("BASH_VERSINFO".to_string(), compat_bash_versinfo_array());
+        arrays.insert("GROUPS".to_string(), virtual_groups_array());
+        arrays.insert(
+            "DIRSTACK".to_string(),
+            std::iter::once((0, "/home/user".to_string())).collect(),
+        );
 
         // Seed PRNG for $RANDOM from OS entropy via RandomState
         let random_seed = {
@@ -3264,8 +3003,12 @@ impl Interpreter {
             builtin_stdout_pipe: None,
             builtin_stdin_pipe: None,
             builtin_stdin_consumed: None,
+            builtin_stdin_owned: None,
+            read_wait_status: AtomicI32::new(0),
             bash_subshell: 0,
             bashpid: 0,
+            shell_pid: SHELL_PID,
+            clock,
             exit_trap_owner: 0,
             xtrace_depth: 0,
             getopts_char_idx: 0,
@@ -3335,12 +3078,15 @@ impl Interpreter {
             operand_text: false,
             pattern_word: false,
             operand_in_pattern: false,
+            in_here_doc: false,
             return_depth: 0,
             cond_regex_error: false,
+            cond_limit_error: None,
             cond_stderr: String::new(),
             subst_stderr: crate::StreamData::new(),
             subst_stderr_held: Vec::new(),
             arith_error: StdMutex::new(None),
+            arith_budget: Default::default(),
             arith_unbound: StdMutex::new(None),
             c_string_depth: 0,
             ending: ShellEnding::SCRIPT,
@@ -3507,8 +3253,12 @@ impl Interpreter {
             builtin_stdout_pipe: None,
             builtin_stdin_pipe: None,
             builtin_stdin_consumed: None,
+            builtin_stdin_owned: None,
+            read_wait_status: AtomicI32::new(0),
             bash_subshell: self.bash_subshell + 1,
             bashpid: self.jobs.lock().alloc_pid(),
+            shell_pid: self.shell_pid,
+            clock: self.clock,
             exit_trap_owner: self.exit_trap_owner,
             xtrace_depth: self.xtrace_depth,
             getopts_char_idx: self.getopts_char_idx,
@@ -3582,12 +3332,15 @@ impl Interpreter {
             operand_text: false,
             pattern_word: false,
             operand_in_pattern: false,
+            in_here_doc: false,
             return_depth: self.return_depth,
             cond_regex_error: false,
+            cond_limit_error: None,
             cond_stderr: String::new(),
             subst_stderr: crate::StreamData::new(),
             subst_stderr_held: Vec::new(),
             arith_error: StdMutex::new(None),
+            arith_budget: Default::default(),
             arith_unbound: StdMutex::new(None),
             c_string_depth: 0,
             ending: self.ending.forked(),
@@ -3902,6 +3655,8 @@ impl Interpreter {
         self.memory_limit_error.take();
         self.nofork = Arc::default();
         self.nofork_now = false;
+        self.bashpid = 0;
+        self.shell_pid = SHELL_PID;
         self.traps_mut().clear();
         self.last_exit_code = 0;
         // THREAT[TM-DOS-145/057]: A timeout can drop execution while a trap
@@ -3925,6 +3680,7 @@ impl Interpreter {
         self.reentry_depth = 0;
         self.source_depth = 0;
         self.operand_expand_depth = 0;
+        self.arith_budget = Default::default();
         self.expanded_element = None;
         self.close_proc_sub_fds();
         self.own_stderr = Default::default();
@@ -3965,6 +3721,7 @@ impl Interpreter {
         self.pipe_out = None;
         self.builtin_stdin_pipe = None;
         self.builtin_stdin_consumed = None;
+        self.builtin_stdin_owned = None;
         self.builtin_stdout_pipe = None;
         self.stream_stdout_command = None;
     }
@@ -4098,6 +3855,7 @@ impl Interpreter {
     /// Set the current working directory.
     pub fn set_cwd(&mut self, cwd: PathBuf) {
         self.cwd = cwd;
+        self.sync_dir_stack();
         if self.env.contains_key("PWD") {
             let pwd = self.cwd.to_string_lossy().into_owned();
             self.env_mut().insert("PWD".to_string(), pwd);
@@ -5865,7 +5623,7 @@ impl Interpreter {
                 let snap = self.snapshot_subshell_state();
                 let saved_call_stack = self.call_stack.clone();
                 self.bash_subshell += 1;
-                self.enter_subshell_pid();
+                self.enter_subshell_pid(false);
                 self.ending = ShellEnding::SCRIPT;
                 self.enter_nofork_scope(commands, true, SUBSHELL_PAREN);
                 self.enter_subshell_err_scope();
@@ -6440,6 +6198,23 @@ impl Interpreter {
         Ok(format!("{}{rest}", regex::escape(&dir)))
     }
 
+    /// The source of an operand like `c[$k]`, when `c` is an associative array.
+    fn assoc_operand_source<'w>(&self, word: &'w Word) -> Option<&'w str> {
+        if self.scoped.assoc_arrays.is_empty() {
+            return None;
+        }
+        let raw = word.raw.as_deref()?;
+        // `"c[$k]"` is the same operand.
+        let source = raw
+            .strip_prefix('"')
+            .and_then(|rest| rest.strip_suffix('"'))
+            .filter(|inner| !inner.contains(['"', '\\']))
+            .unwrap_or(raw);
+        let (name, _) = source.split_once('[')?;
+        self.is_assoc_array(self.resolve_nameref(name))
+            .then_some(source)
+    }
+
     /// A `[[ ]]` word list with no `!`, `&&`, `||` or wrapping parens on top.
     fn conditional_words_leaf(words: &[Word]) -> bool {
         !words.is_empty()
@@ -6461,7 +6236,24 @@ impl Interpreter {
             // right side of `==`/`=`/`!=` is a pattern: its quoted parts
             // match literally.
             let mut expanded = Vec::new();
+            // Operands of `-eq` and the like that name an associative element.
+            let mut keyed = Vec::new();
+            let compares_numbers = matches!(
+                words,
+                [_, op, _] if matches!(
+                    Self::conditional_word_literal(op),
+                    Some("-eq" | "-ne" | "-lt" | "-le" | "-gt" | "-ge")
+                )
+            );
             for (i, word) in words.iter().enumerate() {
+                // Its value is read again as arithmetic, so the quotes that a
+                // key's value holds must not look like the script's (#3246).
+                if compares_numbers && let Some(source) = self.assoc_operand_source(word) {
+                    let operand = Box::pin(self.expand_arith_source(source)).await?;
+                    expanded.push(Self::unescape_pattern_literal(&operand));
+                    keyed.push((i, operand));
+                    continue;
+                }
                 let is_pattern = i > 0
                     && !words[i - 1].quoted
                     && matches!(
@@ -6484,8 +6276,15 @@ impl Interpreter {
                 let prefix = self.xtrace_prefix().await;
                 self.queue_xtrace_line(&prefix, &xtrace::cond_term(invert, &expanded));
             }
+            for (i, operand) in keyed {
+                expanded[i] = operand;
+            }
             self.cond_regex_error = false;
-            Ok(self.evaluate_conditional(&expanded).await)
+            let answer = self.evaluate_conditional(&expanded).await;
+            match self.cond_limit_error.take() {
+                Some(limit) => Err(limit.into()),
+                None => Ok(answer),
+            }
         })
     }
 
@@ -6658,38 +6457,46 @@ impl Interpreter {
     fn regex_match(&mut self, string: &str, pattern: &str) -> bool {
         // POSIX ERE rejects unknown `[:class:]` names; the Rust engine would
         // read them as plain bracket members.
-        let compiled = if ere_has_invalid_char_class(pattern) {
-            None
-        } else if self.is_nocasematch() {
-            // `shopt -s nocasematch` makes `=~` case-insensitive too.
-            self.regex_cache.get_or_compile(&format!("(?i){pattern}"))
+        let found = if ere_has_invalid_char_class(pattern) {
+            RuntimeRegexMatch::Invalid
         } else {
-            self.regex_cache.get_or_compile(pattern)
-        };
-        match compiled {
-            Some(re) => {
-                if let Some(captures) = re.captures(string) {
-                    // Set BASH_REMATCH array
-                    let mut rematch = HashMap::new();
-                    for (i, m) in captures.iter().enumerate() {
-                        rematch.insert(
-                            i,
-                            m.map(|m| string[m.start..m.end].to_string())
-                                .unwrap_or_default(),
-                        );
-                    }
-                    self.arrays_mut()
-                        .insert("BASH_REMATCH".to_string(), rematch.into());
-                    true
-                } else {
-                    self.arrays_mut().remove("BASH_REMATCH");
-                    false
+            // `shopt -s nocasematch` makes `=~` case-insensitive too.
+            let pattern = if self.is_nocasematch() {
+                std::borrow::Cow::Owned(format!("(?i){pattern}"))
+            } else {
+                std::borrow::Cow::Borrowed(pattern)
+            };
+            match self
+                .regex_cache
+                .search(&pattern, string, &self.execution_budget)
+            {
+                Ok(found) => found,
+                Err(limit) => {
+                    // Ends the run: "no match" would be a wrong answer.
+                    self.cond_limit_error = Some(limit);
+                    RuntimeRegexMatch::NoMatch
                 }
             }
-            None => {
-                // Invalid regex: status 2 when it decides `[[ ]]`.
+        };
+        self.arrays_mut().remove("BASH_REMATCH");
+        match found {
+            RuntimeRegexMatch::Matched(captures) => {
+                let mut rematch = HashMap::new();
+                for (i, m) in captures.iter().enumerate() {
+                    rematch.insert(
+                        i,
+                        m.map(|m| string[m.start..m.end].to_string())
+                            .unwrap_or_default(),
+                    );
+                }
+                self.arrays_mut()
+                    .insert("BASH_REMATCH".to_string(), rematch.into());
+                true
+            }
+            RuntimeRegexMatch::NoMatch => false,
+            RuntimeRegexMatch::Invalid => {
+                // Status 2 when it decides `[[ ]]`.
                 self.cond_regex_error = true;
-                self.arrays_mut().remove("BASH_REMATCH");
                 false
             }
         }
@@ -7490,6 +7297,7 @@ impl Interpreter {
         // starts each one in place; restored below.
         let in_place = self.nofork_now;
         let shlvl_warning = self.reset_state_for_child_shell(in_place);
+        self.enter_child_shell_pid();
         // Only a `-c` string runs its last command in place (bash's
         // `parse_and_execute`), and only when nothing follows it.
         let target = if is_command_mode && script.trailing_error.is_none() {
@@ -7916,9 +7724,9 @@ impl Interpreter {
         // Also preserve hidden/internal markers (e.g. SHOPT_* are set later
         // by shell_opts; BASH_VERSION, IFS, etc. need to remain accessible).
         for name in [
+            "BASH",
             "BASH_VERSION",
             "BASH_VERSINFO",
-            "IFS",
             "PATH",
             "PWD",
             "SHELL",
@@ -7953,7 +7761,17 @@ impl Interpreter {
         next_vars
             .entry("PWD".to_string())
             .or_insert_with(|| self.cwd.to_string_lossy().into_owned());
-        for (name, value) in [("IFS", " \t\n"), ("PS2", "> "), ("PS4", "+ ")] {
+        // IFS is never taken from the environment.
+        next_vars.insert("IFS".to_string(), " \t\n".to_string());
+        for (name, value) in [
+            ("OPTERR", "1"),
+            ("BASH", "/bin/bash"),
+            ("UID", "1000"),
+            ("EUID", "1000"),
+        ] {
+            next_vars.insert(name.to_string(), value.to_string());
+        }
+        for (name, value) in [("PS2", "> "), ("PS4", "+ ")] {
             next_vars
                 .entry(name.to_string())
                 .or_insert_with(|| value.to_string());
@@ -7984,6 +7802,10 @@ impl Interpreter {
         // Every shell sets it; scripts guard on it (`BASH_VERSINFO[0] >= 4`).
         self.arrays_mut()
             .insert("BASH_VERSINFO".to_string(), compat_bash_versinfo_array());
+        self.arrays_mut()
+            .insert("GROUPS".to_string(), virtual_groups_array());
+        Arc::make_mut(&mut self.scoped.dir_stack).clear();
+        self.sync_dir_stack();
         self.assoc_arrays_mut().clear();
         self.functions_mut().clear();
         self.namerefs_mut().clear();
@@ -8021,18 +7843,29 @@ impl Interpreter {
 /// destination before stdout is redirected to the file.
 #[derive(Clone, Debug)]
 enum FdTarget {
-    /// Write (truncate) to a file.
-    WriteFile(PathBuf, String),
-    /// Append to a file.
-    AppendFile(PathBuf, String),
+    /// A file, written at the descriptor's position or appended to.
+    File(open_file::OpenFile),
     /// Discard (/dev/null).
     DevNull,
     /// Closed by `exec N>&-`: a write to it fails.
     Closed,
     /// A coproc's stdin pipe (`${NAME[1]}`), or that of `exec > >(cmd)`.
     Coproc(coproc::CoprocWriter),
+    /// The `>(cmd)` of a command that runs other commands.
+    Substitution(Arc<output::SubstitutionSink>),
     /// A copy of fd 1 or 2 as they were in a scope (`exec 3>&1`).
     Scope(Arc<output::OutputScope>, output::Stream),
+}
+
+impl FdTarget {
+    /// The `cmd` of `exec > >(cmd)`, or a coproc, that reads no more.
+    fn reader_has_ended(&self) -> bool {
+        match self {
+            FdTarget::Coproc(writer) => writer.pipe().has_no_reader(),
+            FdTarget::Substitution(sink) => sink.pipe().is_some_and(|pipe| pipe.has_no_reader()),
+            _ => false,
+        }
+    }
 }
 
 impl Interpreter {
@@ -8374,6 +8207,53 @@ impl Interpreter {
         matches!(name, "cat" | "grep" | "tr")
     }
 
+    /// Bundled filters that take their stdin with `Context::take_stdin`.
+    fn takes_stdin(&self, name: &str, args: &[String]) -> bool {
+        matches!(name, "sed" | "tr" | "expand" | "fmt" | "dd" | "iconv")
+            && self.is_bundled(name)
+            && !crate::fs::args_name_std_stream(args)
+    }
+
+    /// Give a filter that holds as much output as input the input to itself,
+    /// to free it as it reads (#3257). `inherited`: it is the shell's stdin,
+    /// and `stdin` a view of it. Returns what the command sees as its stdin.
+    // Out of line, as `take_back_stdin`: the dispatcher's frame is on the
+    // recursive path.
+    #[inline(never)]
+    fn hand_over_stdin(
+        &mut self,
+        stdin: Option<crate::StreamData>,
+        inherited: bool,
+    ) -> Result<(Option<crate::StreamData>, Option<HandedOver>)> {
+        let view = match stdin {
+            Some(view) if !view.is_closed_stdin() => view,
+            stdin => return Ok((stdin, None)),
+        };
+        let len = view.len();
+        let input = if inherited {
+            drop(view);
+            self.stdin.take_buffered()
+        } else {
+            self.execution_budget.consume_input(len)?;
+            self.execution_budget.consume_work((len / 1024) as u64)?;
+            view
+        };
+        let slot = builtins::OwnedStdin::new(input);
+        self.builtin_stdin_owned = Some(slot.clone());
+        Ok((Some(crate::StreamData::new()), Some((slot, len))))
+    }
+
+    /// What the command left of the shell's stdin is for the next reader.
+    #[inline(never)]
+    fn take_back_stdin(&mut self, input: HandedOver) {
+        let (slot, len) = input;
+        let rest = slot.take().unwrap_or_default();
+        let used = len.saturating_sub(rest.len());
+        self.stdin.lock().buffered = Some(rest);
+        // A limit hit here shows at the next budget check.
+        let _ = self.execution_budget.consume_input(used);
+    }
+
     fn execution_output(&self) -> Option<Arc<crate::execution::ExecutionOutput>> {
         self.current_execution_extensions()
             .get::<Arc<crate::execution::ExecutionOutput>>()?
@@ -8640,7 +8520,7 @@ impl Interpreter {
     /// After a command read the shell's stdin (a shared clone): drop what it
     /// read so the next reader continues after it. A host command reports
     /// its count; for builtins the shell knows which read all of their
-    /// input (`cat`, `wc`, `sort` without file operands, `tr`, `tee`) or a
+    /// input (`cat`, `sed`, `sort` without file operands, `tr`, `tee`) or a
     /// counted prefix (`head -n N`). Any other command leaves stdin as it
     /// was: a command that does not read must not eat the loop's input.
     fn consume_inherited_stdin(&mut self, reader: &str, args: &[String], reported: usize) {
@@ -8649,28 +8529,15 @@ impl Interpreter {
         };
         let used = if reported != usize::MAX {
             reported
-        } else if matches!(reader, "od" | "xxd" | "hexdump") {
-            match stdin_demand(reader, args) {
-                StdinDemand::Bytes(n) => n.min(ps.len()),
-                StdinDemand::All => ps.len(),
-                _ => 0,
-            }
-        } else if matches!(reader, "mapfile" | "readarray") {
-            match stdin_demand(reader, args) {
-                StdinDemand::Lines(n) => lines_len(ps.as_bytes(), n),
-                _ => ps.len(),
-            }
-        } else if consumes_all_stdin(reader, args) {
-            ps.len()
-        } else if reader == "head" {
-            match head_demand(args) {
-                StdinDemand::Bytes(n) => n,
-                StdinDemand::Lines(n) => lines_len(ps.as_bytes(), n),
-                // File operands: head reads them, not stdin.
-                _ => 0,
-            }
         } else {
-            0
+            match stdin_demand::known_demand(reader, args, self.is_bundled(reader)) {
+                Some(StdinDemand::All) => ps.len(),
+                Some(StdinDemand::Bytes(n)) => n.min(ps.len()),
+                Some(StdinDemand::Lines(n)) => lines_len(ps.as_bytes(), n),
+                Some(StdinDemand::Line) => lines_len(ps.as_bytes(), 1),
+                // `read` takes its record before it runs.
+                Some(StdinDemand::Record(_) | StdinDemand::Nothing) | None => 0,
+            }
         };
         drop(ps);
         self.stdin.consume_front(used);
@@ -8687,6 +8554,16 @@ impl Interpreter {
         stdin
             .filter(|given| !self.stdin.hands_down(given))
             .map_or(0, crate::StreamData::len)
+    }
+
+    /// Whether `name` is the command bashkit ships, not one of the host's.
+    fn is_bundled(&self, name: &str) -> bool {
+        !self.custom_builtin_names.contains(name) && !self.has_host_builtin(name)
+    }
+
+    /// How much of its stdin `name args` needs before it runs.
+    fn stdin_demand(&self, name: &str, args: &[String]) -> StdinDemand {
+        stdin_demand::known_demand(name, args, self.is_bundled(name)).unwrap_or(StdinDemand::All)
     }
 
     /// `/usr/bin/cat` reads stdin as `cat` does.
@@ -8755,7 +8632,7 @@ impl Interpreter {
             self.bash_subshell += 1;
         }
         if subshell {
-            self.enter_subshell_pid();
+            self.enter_subshell_pid(true);
             self.enter_subshell_err_scope();
             self.push_nofork_scope(self.nofork.target, SUBSHELL_PIPE);
             self.job_stdin = stdin::JobStdin::of_stage(command);
@@ -9178,13 +9055,18 @@ impl Interpreter {
             return Ok(());
         }
         let deferred = self.deferred_proc_subs.split_off(start.deferred);
-        for DeferredProcSub {
-            pid,
-            input: buf,
-            commands,
-            ..
-        } in deferred
-        {
+        for substitution in deferred {
+            if substitution.is_held() && self.concurrent_jobs {
+                self.leave_substitution_running(substitution, result)
+                    .await?;
+                continue;
+            }
+            let DeferredProcSub {
+                pid,
+                input: buf,
+                commands,
+                ..
+            } = substitution;
             let bytes = std::mem::take(&mut *buf.lock().unwrap_or_else(|e| e.into_inner()));
             let stdin_data: Option<crate::StreamData> = (!bytes.is_empty()).then(|| bytes.into());
             // `>(cmd)` runs in a subshell too (see expand_process_substitution).
@@ -9193,7 +9075,7 @@ impl Interpreter {
             let snapshot = Box::new(self.snapshot_subshell_state());
             let last_exit_code = self.last_exit_code;
             self.bash_subshell += 1;
-            self.bashpid = pid;
+            self.enter_shell_as(pid, true);
             self.ending = ShellEnding::SUBSTITUTION;
             self.xtrace_depth += 1;
             self.enter_subshell_err_scope();
@@ -9837,6 +9719,7 @@ impl Interpreter {
         stdin: Option<crate::StreamData>,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<ExecResult>> + Send + 'a>> {
         Box::pin(async move {
+            self.check_refused()?;
             // `> $f` / `> out-*`: one word or an ambiguous redirect.
             match self
                 .resolve_split_redirect_targets(&command.redirects)
@@ -9875,12 +9758,12 @@ impl Interpreter {
                     ..command.clone()
                 };
                 let result = self
-                    .execute_dispatched_command(name, args, &command, stdin)
+                    .execute_dispatched_prepared(name, args, &command, stdin)
                     .await;
                 self.close_input_fds(scope);
                 return result;
             }
-            self.execute_dispatched_command(name, args, command, stdin)
+            self.execute_dispatched_prepared(name, args, command, stdin)
                 .await
         })
     }
@@ -9899,15 +9782,26 @@ impl Interpreter {
         command: &'a SimpleCommand,
         stdin: Option<crate::StreamData>,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<ExecResult>> + Send + 'a>> {
+        // Split targets and per-command here-doc fds: rare, so the work sits in
+        // its own boxed future, off the hot frame (TM-DOS-089).
+        if redirection::needs_redirect_prep(name, &command.redirects) {
+            self.execute_dispatched_with_redirect_prep(name, args, command, stdin)
+        } else {
+            self.execute_dispatched_prepared(name, args, command, stdin)
+        }
+    }
+
+    /// `execute_dispatched_command` once the redirects are prepared. `3<>f`
+    /// still has its writing side to apply.
+    fn execute_dispatched_prepared<'a>(
+        &'a mut self,
+        name: &'a str,
+        args: Vec<String>,
+        command: &'a SimpleCommand,
+        stdin: Option<crate::StreamData>,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<ExecResult>> + Send + 'a>> {
         Box::pin(async move {
             self.check_refused()?;
-            // Split targets and per-command here-doc fds: rare, so the work
-            // sits in its own boxed future, off this hot frame (TM-DOS-089).
-            if redirection::needs_redirect_prep(name, &command.redirects) {
-                return self
-                    .execute_dispatched_with_redirect_prep(name, args, command, stdin)
-                    .await;
-            }
             // `cmd {fd}>file`: bash never undoes a `{var}` redirection, so it
             // opens a descriptor in the shell like `exec` would. `exec`
             // itself applies its redirects in order.
@@ -9993,6 +9887,7 @@ impl Interpreter {
                 (args[skip - 1].as_str(), &args[skip..])
             };
             let reader = self.command_of_path(reader);
+            let reader_is_read = reader == "read";
             // A command that reads the streaming pipe itself shares it with
             // the shell instead of taking it: what it does not read stays for
             // the next reader (#3141). Not when it has an input of its own:
@@ -10054,13 +9949,18 @@ impl Interpreter {
             let stdin_setup = match self
                 .process_input_redirections(
                     stdin,
-                    &command.redirects,
+                    // `exec` applies its redirects itself; a file read here
+                    // too would be held twice.
+                    if name == "exec" {
+                        &[]
+                    } else {
+                        &command.redirects
+                    },
                     InputUse {
-                        // `exec` applies its redirects itself.
                         demand: if name == "exec" {
                             StdinDemand::Nothing
                         } else {
-                            stdin_demand(reader, reader_args)
+                            self.stdin_demand(reader, reader_args)
                         },
                         read_args: (reader == "read").then_some(reader_args),
                         share: runs_commands && name != "exec",
@@ -10087,9 +9987,6 @@ impl Interpreter {
                 self.leave_stdin(scope);
                 return result;
             }
-            // Keep the materialized stdin's byte/text storage admitted
-            // for as long as the command retains it.
-            let _stdin_storage = stdin_setup.stdin_lease;
             let mut stdin = stdin_setup.stdin;
             // `tr -dc a-z < /dev/urandom | head -c N`: a streaming reader
             // takes an endless device as a live stream, not its bounded
@@ -10123,7 +10020,7 @@ impl Interpreter {
                 Some(fd) => match self.input_fds.get(&fd).cloned() {
                     Some(fd) => {
                         let read_args = (reader == "read").then_some(reader_args);
-                        let demand = stdin_demand(reader, reader_args);
+                        let demand = self.stdin_demand(reader, reader_args);
                         Box::pin(self.take_input(&fd.source, demand, read_args)).await
                     }
                     // Open for writing only.
@@ -10135,10 +10032,11 @@ impl Interpreter {
             let demand = if runs_commands {
                 StdinDemand::Nothing
             } else {
-                stdin_demand(reader, reader_args)
+                self.stdin_demand(reader, reader_args)
             };
             if stdin.is_none() && !reads_pipe_itself && self.stdin.pipe().is_some() {
-                Box::pin(self.stdin.fill(demand, true)).await;
+                let read_args = (reader == "read").then_some(reader_args);
+                Box::pin(self.fill_input(&self.stdin, demand, read_args, true)).await;
             }
 
             // Without an input of its own the command reads the shell's
@@ -10171,6 +10069,17 @@ impl Interpreter {
                     self.builtin_stdin_consumed = Some(Arc::clone(&slot));
                     (slot, reader.to_string(), reader_args.to_vec())
                 });
+
+            let hands_over = !reads_pipe_itself
+                && !runs_shell_code
+                && (!inherited || demand == StdinDemand::All)
+                && self.takes_stdin(reader, reader_args);
+            let (stdin, handed_over) = if hands_over {
+                self.hand_over_stdin(stdin, inherited)?
+            } else {
+                (stdin, None)
+            };
+            let consumer = consumer.filter(|_| handed_over.is_none());
 
             // TRACE: Record command start event
             let trace_start = if self.trace.mode() != crate::trace::TraceMode::Off {
@@ -10222,8 +10131,21 @@ impl Interpreter {
                 }
                 None => self.dispatch_command(name, command, args, stdin).await,
             };
+            let mut result = result;
+            if reader_is_read {
+                let waited = self.read_wait_status.swap(0, Ordering::Relaxed);
+                if waited != 0
+                    && let Ok(result) = &mut result
+                {
+                    result.exit_code = waited;
+                }
+            }
             self.builtin_stdin_pipe = None;
             self.builtin_stdin_consumed = None;
+            self.builtin_stdin_owned = None;
+            if inherited && let Some(input) = handed_over {
+                self.take_back_stdin(input);
+            }
             if let Some((slot, reader, reader_args)) = consumer {
                 self.consume_inherited_stdin(
                     &reader,
@@ -10265,10 +10187,49 @@ impl Interpreter {
                     argv0 = Some(args[1].clone());
                     args = &args[2..];
                 }
+                option if option.len() > 1 && option.starts_with('-') => {
+                    let message = self.diag(format!(
+                        "exec: {option}: invalid option\nexec: usage: exec [-cl] [-a name] [command [argument ...]] [redirection ...]\n"
+                    ));
+                    return Ok(ExecResult::err(message, 2));
+                }
                 _ => break,
             }
         }
+        if let Some(name) = args.first()
+            && let Some(failed) = self.exec_failure(name).await
+        {
+            // Its redirects stay, as in bash, also when the shell does.
+            for redirect in redirects {
+                if let Some(err) = self.apply_persistent_redirect(redirect).await? {
+                    return Ok(err);
+                }
+            }
+            let mut result = failed;
+            let stays = self.bash_subshell == 0
+                && (self.interactive
+                    || self
+                        .scoped
+                        .variables
+                        .get("SHOPT_execfail")
+                        .is_some_and(|v| v == "1"));
+            if !stays {
+                // Unlike a successful `exec`, the EXIT trap still runs.
+                result.control_flow = ControlFlow::Exit(result.exit_code);
+            }
+            return Ok(result);
+        }
         if !args.is_empty() {
+            // The shell's descriptors become the command's. One that cannot be
+            // opened leaves the shell running, as in bash.
+            if !redirects.is_empty() {
+                self.write_queued_stderr().await?;
+            }
+            for redirect in redirects {
+                if let Some(err) = self.apply_persistent_redirect(redirect).await? {
+                    return Ok(err);
+                }
+            }
             // Security: never reconstruct shell source from argv.
             // Execute argv directly to avoid quote/parse injection.
             let target_name = args[0].clone();
@@ -10284,15 +10245,21 @@ impl Interpreter {
             let target_command = SimpleCommand {
                 name: Word::literal(target_name.clone()),
                 args: target_args.iter().cloned().map(Word::literal).collect(),
-                redirects: redirects.to_vec(),
+                redirects: Vec::new(),
                 assignments: Vec::new(),
                 span: Span::new(),
             };
             // bash's `exec` lowers `$SHLVL` first, except directly in `( )`.
             self.nofork_now = self.nofork.subshell_env & SUBSHELL_PAREN == 0;
-            let result = self
-                .execute_dispatched_command(&target_name, target_args, &target_command, None)
-                .await?;
+            let result = if self.scoped.functions.contains_key(&target_name) {
+                // `exec` runs programs, never a function of that name.
+                let mut words = vec!["--".to_string(), target_name];
+                words.extend(target_args);
+                Box::pin(self.execute_command_builtin(&words, None, &[])).await?
+            } else {
+                self.execute_dispatched_command(&target_name, target_args, &target_command, None)
+                    .await?
+            };
 
             // The shell is gone: nothing after this runs, no EXIT trap either.
             self.ending.trap_ran = true;
@@ -10324,6 +10291,42 @@ impl Interpreter {
         // there): re-applying them to `exec`'s empty output would check
         // `1>&3` against the state after `3>&-`.
         Ok(ExecResult::default())
+    }
+
+    /// Why `exec NAME` cannot start: no program of that name, a directory, or
+    /// a file that is not executable. None when it can, or when only running
+    /// it tells (host builtins, a command resolver).
+    async fn exec_failure(&self, name: &str) -> Option<ExecResult> {
+        if self.has_host_builtin(name)
+            || self.custom_builtin_names.contains(name)
+            || self.command_resolver.is_some()
+        {
+            return None;
+        }
+        if !name.contains('/') {
+            let is_program = matches!(name, "bash" | "sh")
+                || (self.builtins.contains_key(name) && !ENV_SHELL_ONLY_BUILTINS.contains(&name));
+            if is_program || self.resolve_command_path(name).await.is_some() {
+                return None;
+            }
+            let message = self.diag(format!("exec: {name}: not found\n"));
+            return Some(ExecResult::err(message, 127));
+        }
+        if self.builtins.contains_key(name) {
+            return None;
+        }
+        let reason = match self.fs.stat(&self.resolve_path(name)).await {
+            Err(_) => {
+                let message = self.diag(format!("{name}: No such file or directory\n"));
+                return Some(ExecResult::err(message, 127));
+            }
+            Ok(meta) if meta.file_type.is_dir() => "Is a directory",
+            Ok(meta) if meta.mode & 0o111 == 0 => "Permission denied",
+            Ok(_) => return None,
+        };
+        let message = self.diag(format!("{name}: {reason}\n"))
+            + &self.diag(format!("exec: {name}: cannot execute: {reason}\n"));
+        Some(ExecResult::err(message, 126))
     }
 
     /// What `exec N>&M` copies: where fd M points now.
@@ -10531,7 +10534,7 @@ impl Interpreter {
 
             let closed_status = if bundled && stdin.is_some_and(crate::StreamData::is_closed_stdin)
             {
-                closed_input_status(name, args)
+                stdin_demand::closed_input_status(name, args, self.is_bundled(name))
             } else {
                 None
             };
@@ -10539,7 +10542,7 @@ impl Interpreter {
             if let Some(code) = closed_status
                 && !matches!(name, "wc" | "od" | "bzip2")
             {
-                let result = ExecResult::err(format!("{name}: -: Bad file descriptor\n"), code);
+                let result = ExecResult::err(builtins::usage::closed_stdin_message(name), code);
                 let result = self.apply_redirections(result, redirects).await?;
                 return self.apply_after_tool(name, result);
             }
@@ -10572,6 +10575,7 @@ impl Interpreter {
                     debug_trap_dormant: &mut self.debug_trap_dormant,
                     exit_trap_owner: &mut self.exit_trap_owner,
                     bashpid: self.bashpid,
+                    shell_pid: self.shell_pid,
                     var_attrs: Arc::make_mut(&mut self.scoped.var_attrs),
                     namerefs: Arc::make_mut(&mut self.scoped.namerefs),
                     dir_stack: Arc::make_mut(&mut self.scoped.dir_stack),
@@ -10587,6 +10591,7 @@ impl Interpreter {
                     stdout_pipe: None,
                     stdin_pipe: None,
                     stdin_consumed: None,
+                    stdin_owned: None,
                     stderr_pipe: None,
                     command_routes: None,
                     stdout_stream: None,
@@ -10707,6 +10712,7 @@ impl Interpreter {
                 debug_trap_dormant: &mut self.debug_trap_dormant,
                 exit_trap_owner: &mut self.exit_trap_owner,
                 bashpid: self.bashpid,
+                shell_pid: self.shell_pid,
                 var_attrs: Arc::make_mut(&mut self.scoped.var_attrs),
                 namerefs: Arc::make_mut(&mut self.scoped.namerefs),
                 dir_stack: Arc::make_mut(&mut self.scoped.dir_stack),
@@ -10722,6 +10728,7 @@ impl Interpreter {
                 stdout_pipe: self.builtin_stdout_pipe.take(),
                 stdin_pipe: self.builtin_stdin_pipe.take(),
                 stdin_consumed: self.builtin_stdin_consumed.take(),
+                stdin_owned: self.builtin_stdin_owned.take(),
                 stderr_pipe,
                 command_routes,
                 stdout_stream: None,
@@ -10757,6 +10764,9 @@ impl Interpreter {
             let result = AssertUnwindSafe(async { builtin.as_ref().execute(ctx).await })
                 .catch_unwind()
                 .await;
+            if bundled && matches!(name, "cd" | "pushd" | "popd" | "dirs") {
+                self.sync_dir_stack();
+            }
 
             let mut result = match result {
                 Ok(Ok(exec_result)) => exec_result,
@@ -10798,7 +10808,13 @@ impl Interpreter {
                 result.exit_code = code;
                 result
                     .stderr
-                    .push_str(&format!("{name}: -: Bad file descriptor\n"));
+                    .push_str(&builtins::usage::closed_stdin_message(name));
+            }
+            if bundled
+                && result.exit_code != 0
+                && let Some(hint) = builtins::usage::missing_hint(name, result.stderr.as_bytes())
+            {
+                result.stderr.push_str(&hint);
             }
             // Before `/dev/stderr` operand data is appended and before any
             // redirect or streaming emission sees the text.
@@ -13419,7 +13435,7 @@ impl Interpreter {
             let snapshot = Box::new(self.snapshot_subshell_state());
             let last_exit_code = self.last_exit_code;
             self.bash_subshell += 1;
-            self.bashpid = pid;
+            self.enter_shell_as(pid, true);
             self.ending = ShellEnding::SUBSTITUTION;
             self.xtrace_depth += 1;
             self.enter_subshell_err_scope();
@@ -13507,6 +13523,7 @@ impl Interpreter {
                 pid,
                 fd,
                 input: buf,
+                sink: None,
                 commands: commands.to_vec(),
             });
             self.last_bg_pid = Some(pid.to_string());
@@ -13564,6 +13581,7 @@ impl Interpreter {
             seconds_base: self.seconds_base,
             bash_subshell: self.bash_subshell,
             bashpid: self.bashpid,
+            shell_pid: self.shell_pid,
             exit_trap_owner: self.exit_trap_owner,
             xtrace_depth: self.xtrace_depth,
             err_trap_dormant: self.err_trap_dormant,
@@ -13574,9 +13592,40 @@ impl Interpreter {
         }
     }
 
-    /// A subshell gets a `$BASHPID` of its own (restored with the snapshot).
-    fn enter_subshell_pid(&mut self) {
-        self.bashpid = self.jobs.lock().alloc_pid();
+    /// A subshell gets a `$BASHPID` of its own (restored with the snapshot)
+    /// and no jobs. `lists_jobs`: `jobs` still shows its parent's.
+    fn enter_subshell_pid(&mut self, lists_jobs: bool) {
+        let pid = self.jobs.lock().alloc_pid();
+        self.enter_shell_as(pid, lists_jobs);
+    }
+
+    fn enter_shell_as(&mut self, pid: u32, lists_jobs: bool) {
+        self.jobs.lock().enter_shell(pid, lists_jobs);
+        self.bashpid = pid;
+    }
+
+    /// A `bash -c` / `bash FILE` is a process of its own: `$$`, `$PPID`,
+    /// `$!` and the job list start afresh.
+    fn enter_child_shell_pid(&mut self) {
+        let parent = match self.bashpid {
+            0 => self.shell_pid,
+            pid => pid,
+        };
+        self.enter_subshell_pid(false);
+        self.shell_pid = self.bashpid;
+        self.last_bg_pid = None;
+        self.vars_mut()
+            .insert("PPID".to_string(), parent.to_string());
+    }
+
+    /// Bring `DIRSTACK` in line with the current directory and the stack.
+    fn sync_dir_stack(&mut self) {
+        let cwd = self.cwd.to_string_lossy().into_owned();
+        let entries: arrays::IndexedArray = std::iter::once(cwd)
+            .chain(self.scoped.dir_stack.iter().rev().cloned())
+            .enumerate()
+            .collect();
+        self.arrays_mut().insert("DIRSTACK".to_string(), entries);
     }
 
     /// Whether this shell context set the EXIT trap that is current. A
@@ -13766,7 +13815,11 @@ impl Interpreter {
         self.last_bg_pid = snap.last_bg_pid;
         self.seconds_base = snap.seconds_base;
         self.bash_subshell = snap.bash_subshell;
+        if self.bashpid != snap.bashpid {
+            self.jobs.lock().return_to_shell(snap.bashpid);
+        }
         self.bashpid = snap.bashpid;
+        self.shell_pid = snap.shell_pid;
         self.exit_trap_owner = snap.exit_trap_owner;
         self.xtrace_depth = snap.xtrace_depth;
         self.err_trap_dormant = snap.err_trap_dormant;
@@ -13902,23 +13955,32 @@ impl Interpreter {
                 }
                 opened => opened?,
             };
-            if let Some((scope, remaining)) = opened {
-                let result = self
-                    .execute_compound_with_redirects(compound, &remaining)
-                    .await;
-                self.close_input_fds(scope);
-                return result;
-            }
-            if redirects.iter().any(|r| r.fd_var.is_some()) {
-                let remaining = match self.apply_named_fd_redirects(redirects).await? {
-                    Ok(remaining) => remaining,
-                    Err(err) => return Ok(err),
-                };
-                return self
-                    .execute_compound_with_redirects(compound, &remaining)
-                    .await;
-            }
-            self.execute_compound_with_redirects_inner(compound, redirects)
+            // `3<>f` stays in `remaining` for its writing side, so the
+            // opened ones must not come back here.
+            let Some((scope, remaining)) = opened else {
+                return self.execute_compound_opened(compound, redirects).await;
+            };
+            let result = self.execute_compound_opened(compound, &remaining).await;
+            self.close_input_fds(scope);
+            result
+        })
+    }
+
+    /// `execute_compound_with_redirects` once the readable fds are open.
+    fn execute_compound_opened<'a>(
+        &'a mut self,
+        compound: &'a CompoundCommand,
+        redirects: &'a [Redirect],
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<ExecResult>> + Send + 'a>> {
+        if redirects.iter().all(|r| r.fd_var.is_none()) {
+            return self.execute_compound_with_redirects_inner(compound, redirects);
+        }
+        Box::pin(async move {
+            let remaining = match self.apply_named_fd_redirects(redirects).await? {
+                Ok(remaining) => remaining,
+                Err(err) => return Ok(err),
+            };
+            self.execute_compound_with_redirects_inner(compound, &remaining)
                 .await
         })
     }
@@ -14014,7 +14076,7 @@ impl Interpreter {
             // Its stdout is captured; its stderr goes to the caller's fd 2.
             let saved_merge = std::mem::replace(&mut self.merge_stderr, false);
             self.bash_subshell += 1;
-            self.enter_subshell_pid();
+            self.enter_subshell_pid(true);
             self.ending = ShellEnding::SUBSTITUTION;
             self.xtrace_depth += 1;
             self.enter_subshell_err_scope();
@@ -14040,8 +14102,6 @@ impl Interpreter {
                 };
                 match read {
                     Ok(setup) => {
-                        // Retain admitted input storage through substitution.
-                        let _stdin_storage = setup.stdin_lease;
                         if let Some(content) = setup.stdin {
                             // Cover the temporary byte copy made by the
                             // command-substitution text boundary.
@@ -14221,11 +14281,17 @@ impl Interpreter {
             })
         };
         let mut out = String::new();
+        // THREAT[TM-DOS-026]: a key can hold another key: `c[${c[${c[...`.
+        if let Err(msg) = self.arith_budget.enter() {
+            self.record_arith_error(msg);
+            return out;
+        }
         Self::scan_key_text(s, lookup, |text| {
             out.push_str(text);
             Ok(())
         })
         .unwrap();
+        self.arith_budget.leave();
         out
     }
 
@@ -15252,6 +15318,16 @@ impl Interpreter {
         }
     }
 
+    /// The separator for `$*`, `${*:1}`, `${!a[*]}` and `${!prefix*}`, which
+    /// is a space in a here-document. `${a[*]}` keeps `IFS` there, as in bash.
+    fn star_separator(&self) -> String {
+        if self.in_here_doc {
+            " ".to_string()
+        } else {
+            self.get_ifs_separator()
+        }
+    }
+
     fn lookup_regular_variable(&self, name: &str) -> Option<String> {
         self.lookup_regular_variable_ref(name).map(str::to_owned)
     }
@@ -15322,23 +15398,30 @@ impl Interpreter {
             "*" => {
                 // All positional parameters joined by IFS first char
                 if let Some(frame) = self.call_stack.last() {
-                    let sep = self.get_ifs_separator();
+                    let sep = self.star_separator();
                     return Cow::Owned(frame.positional.join(&sep));
                 }
                 return Cow::Owned(String::new());
             }
             // THREAT[TM-INF-014]: Return sandboxed PID, not real host PID.
             "$" => {
-                return Cow::Owned("1".to_string());
+                return Cow::Owned(self.shell_pid.to_string());
             }
             // A subshell's own virtual pid (`$$` stays the shell's).
             "BASHPID" => {
-                return Cow::Owned(if self.bashpid == 0 {
-                    "1".to_string()
-                } else {
-                    self.bashpid.to_string()
-                });
+                let pid = match self.bashpid {
+                    0 => self.shell_pid,
+                    pid => pid,
+                };
+                return Cow::Owned(pid.to_string());
             }
+            // THREAT[TM-INF-018]: the clock `date` shows, never the host's.
+            "EPOCHSECONDS" => return Cow::Owned(self.clock.now_epoch().0.to_string()),
+            "EPOCHREALTIME" => {
+                let (seconds, nanos) = self.clock.now_epoch();
+                return Cow::Owned(format!("{seconds}.{:06}", nanos / 1000));
+            }
+            "BASH_ARGV0" => return self.expand_variable_cow("0"),
             "!" => {
                 // $! - PID of most recent background command
                 // In Bashkit's virtual environment, background jobs run synchronously
@@ -15470,6 +15553,10 @@ impl Interpreter {
                 | "$"
                 | "-"
                 | "RANDOM"
+                | "BASHPID"
+                | "BASH_ARGV0"
+                | "EPOCHSECONDS"
+                | "EPOCHREALTIME"
                 | "SRANDOM"
                 | "PWD"
                 | "OLDPWD"

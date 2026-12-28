@@ -191,11 +191,10 @@ impl Interpreter {
         expr: &Expression<'_>,
         writes: bool,
     ) -> ArithResult<i64> {
-        let mut budget = ArithmeticBudget::new();
-        let mut ev = ArithEval::new(self, &mut budget);
+        let mut ev = ArithEval::new(self);
+        ev.enter()?;
         let result: ArithResult<i64> = (|| {
-            ev.enter()?;
-            ev.budget.charge(&expr.source)?;
+            ev.interp.arith_budget.charge(&expr.source)?;
             let mut stack = [0i64; 64];
             let mut used = 0;
             for op in &expr.ops {
@@ -255,9 +254,9 @@ impl Interpreter {
                     }
                 }
             }
-            ev.leave();
             Ok(stack[0])
         })();
+        ev.leave();
         let pending = ev.writes;
         if writes {
             self.apply_arith_writes(pending);

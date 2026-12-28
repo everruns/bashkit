@@ -33,6 +33,7 @@ use async_trait::async_trait;
 use exec::{InputLine, Machine, ReadFile};
 
 use super::atomic_write::{AtomicFailpoints, atomic_replace};
+use super::input_pieces::TextPieces;
 use super::{Builtin, Context};
 use crate::error::Result;
 use crate::fs::vfs_join;
@@ -240,25 +241,43 @@ fn parse_length(value: &str) -> std::result::Result<usize, Box<ExecResult>> {
 }
 
 /// Split input into lines, remembering whether the final line was terminated.
-fn split_lines(content: &str, sep: char, file: usize, out: &mut Vec<InputLine>) {
-    if content.is_empty() {
-        return;
-    }
-    let mut rest = content;
-    while let Some(idx) = rest.find(sep) {
+/// Cut `content` into lines, freeing it on the way.
+fn split_lines(mut content: String, sep: char, file: usize, out: &mut Vec<InputLine>) {
+    let sep_len = sep.len_utf8();
+    let mut push = |text: String, had_newline| {
         out.push(InputLine {
-            text: rest[..idx].to_string(),
-            had_newline: true,
+            text,
+            had_newline,
             file,
         });
-        rest = &rest[idx + sep.len_utf8()..];
+    };
+    // One line, maybe a long one: its text is the buffer.
+    if !content.is_empty()
+        && content
+            .find(sep)
+            .is_none_or(|at| at + sep_len == content.len())
+    {
+        let had_newline = content.ends_with(sep);
+        if had_newline {
+            content.truncate(content.len() - sep_len);
+        }
+        // Room to grow would be charged with the pattern space.
+        content.shrink_to_fit();
+        return push(content, had_newline);
     }
-    if !rest.is_empty() {
-        out.push(InputLine {
-            text: rest.to_string(),
-            had_newline: false,
-            file,
-        });
+    let mut line = String::new();
+    for text in TextPieces::new(vec![content.into()]) {
+        let mut rest = text.as_str();
+        while let Some(at) = rest.find(sep) {
+            line.push_str(&rest[..at]);
+            line.shrink_to_fit();
+            push(std::mem::take(&mut line), true);
+            rest = &rest[at + sep_len..];
+        }
+        line.push_str(rest);
+    }
+    if !line.is_empty() {
+        push(line, false);
     }
 }
 
@@ -290,6 +309,7 @@ impl Builtin for Sed {
         // Assemble the whole script before compiling it: GNU joins every -e and
         // -f fragment with newlines and parses the result as one program.
         let mut script = String::new();
+        let mut stdin = ctx.take_stdin();
         for source in &opts.sources {
             if !script.is_empty() {
                 script.push('\n');
@@ -298,12 +318,9 @@ impl Builtin for Sed {
                 ScriptSource::Text(text) => script.push_str(text),
                 ScriptSource::File(name) => {
                     if name == "-" {
-                        script.push_str(
-                            ctx.stdin
-                                .map(ToString::to_string)
-                                .unwrap_or_default()
-                                .as_str(),
-                        );
+                        if let Some(stdin) = &stdin {
+                            script.push_str(&stdin.text_lossy());
+                        }
                         continue;
                     }
                     let path = resolve(ctx.cwd, name);
@@ -346,7 +363,7 @@ impl Builtin for Sed {
                 continue;
             }
             let text = if name == "/dev/stdin" || name == "-" {
-                ctx.stdin.map(ToString::to_string).unwrap_or_default()
+                stdin.as_ref().map(ToString::to_string).unwrap_or_default()
             } else {
                 let path = resolve(ctx.cwd, name);
                 match ctx.fs.read_file(&path).await {
@@ -372,7 +389,13 @@ impl Builtin for Sed {
             opts.files.clone()
         };
         let mut lines: Vec<InputLine> = Vec::new();
+        // The files as they were, for the backups of `-i.bak`.
+        let backups = opts.in_place.as_deref().is_some_and(|s| !s.is_empty());
         let mut raw: Vec<String> = Vec::new();
+        // `q` leaves what it did not read for the next command.
+        let quits = program.quits();
+        let mut unread = None;
+        let mut input_lease = None;
         // GNU reports an unreadable input file, goes on with the rest, and
         // exits 2 at the end.
         let mut read_errors = String::new();
@@ -380,20 +403,33 @@ impl Builtin for Sed {
         let mut fatal_read: Option<usize> = None;
         for (index, name) in names.iter().enumerate() {
             let content = if name == "-" || opts.files.is_empty() {
-                if ctx.stdin.is_some_and(crate::StreamData::is_closed_stdin) {
+                if stdin
+                    .as_ref()
+                    .is_some_and(crate::StreamData::is_closed_stdin)
+                {
                     return Ok(ExecResult::err(
                         "sed: read error on stdin: Bad file descriptor\n",
                         4,
                     ));
                 }
+                let more = names[index + 1..].iter().any(|name| name == "-");
+                let data = if more { stdin.clone() } else { stdin.take() };
+                let data = data.unwrap_or_default();
                 if let Some(slot) = ctx.shell.as_ref().and_then(|s| s.stdin_consumed.as_ref()) {
-                    slot.store(
-                        ctx.stdin.map_or(0, crate::StreamData::len),
-                        std::sync::atomic::Ordering::Release,
-                    );
+                    slot.store(data.len(), std::sync::atomic::Ordering::Release);
                 }
-                replaced |= ctx.stdin.is_some_and(|s| s.text().is_err());
-                ctx.stdin.map(ToString::to_string).unwrap_or_default()
+                replaced |= data.text().is_err();
+                if quits {
+                    unread = Some(data.clone());
+                }
+                match data.into_sole_bytes() {
+                    Ok((bytes, lease)) => {
+                        input_lease = lease;
+                        String::from_utf8(bytes)
+                            .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
+                    }
+                    Err(shared) => shared.to_string(),
+                }
             } else {
                 let path = resolve(ctx.cwd, name);
                 match ctx.fs.read_file(&path).await {
@@ -429,26 +465,22 @@ impl Builtin for Sed {
                     }
                 }
             };
-            split_lines(&content, sep, index, &mut lines);
-            raw.push(content);
+            raw.push(if backups {
+                content.clone()
+            } else {
+                String::new()
+            });
+            split_lines(content, sep, index, &mut lines);
         }
 
         // Segment the stream: one segment overall, or one per operand under
-        // `-s`/`-i`. Built before the machine so it can borrow the slices.
+        // `-s`/`-i`.
         let segments: Vec<Vec<InputLine>> = if opts.separate {
-            (0..names.len())
-                .map(|index| {
-                    lines
-                        .iter()
-                        .filter(|l| l.file == index)
-                        .map(|l| InputLine {
-                            text: l.text.clone(),
-                            had_newline: l.had_newline,
-                            file: l.file,
-                        })
-                        .collect()
-                })
-                .collect()
+            let mut segments: Vec<Vec<InputLine>> = names.iter().map(|_| Vec::new()).collect();
+            for line in lines {
+                segments[line.file].push(line);
+            }
+            segments
         } else {
             vec![lines]
         };
@@ -479,10 +511,12 @@ impl Builtin for Sed {
             }
         };
 
+        machine.input_lease = input_lease;
+
         let mut stdout = String::new();
         let mut edits: Vec<(usize, String, String)> = Vec::new();
 
-        for (index, segment) in segments.iter().enumerate() {
+        for (index, segment) in segments.into_iter().enumerate() {
             if machine.finished() {
                 break;
             }
@@ -504,9 +538,27 @@ impl Builtin for Sed {
                 // A cap or a read error cut the result short: keep the file.
             } else if in_place {
                 edits.push((index, name.to_string(), produced));
+            } else if stdout.is_empty() {
+                stdout = produced;
             } else {
                 stdout.push_str(&produced);
             }
+        }
+
+        // `q` leaves a shared stdin after the line it stopped at, as GNU sed
+        // does for a file: `{ sed 1q; sort; } < f` keeps the header on top.
+        if machine.finished()
+            && !replaced
+            && names.iter().all(|name| name == "-")
+            && names.len() == 1
+            && let Some(mut rest) = unread
+        {
+            let used = rest.len().saturating_sub(machine.unread_bytes());
+            if let Some(slot) = ctx.shell.as_ref().and_then(|s| s.stdin_consumed.as_ref()) {
+                slot.store(used, std::sync::atomic::Ordering::Release);
+            }
+            rest.consume_front(used);
+            ctx.return_stdin(rest);
         }
 
         let mut stderr = read_errors;

@@ -623,6 +623,11 @@ struct ParsedArgs {
     backend: Option<SqliteBackend>,
 }
 
+/// Whether `sqlite args` takes its SQL from stdin.
+pub(crate) fn reads_stdin(args: &[String]) -> bool {
+    parse_args(args, None).is_ok_and(|parsed| parsed.script.trim().is_empty())
+}
+
 fn parse_args(args: &[String], stdin: Option<&str>) -> std::result::Result<ParsedArgs, String> {
     let mut output = OutputOpts::default();
     let mut backend: Option<SqliteBackend> = None;

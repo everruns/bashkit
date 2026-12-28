@@ -600,6 +600,8 @@ struct FileScan<'n> {
     out_quiet_0: bool,
     done_on_match: bool,
     /// `-m` reached: only trailing context is left to print.
+    /// Offset after the match that `-m` stops at.
+    max_at: Option<u64>,
     max_reached: bool,
     binary: bool,
     nlines_first_null: usize,
@@ -631,6 +633,7 @@ impl<'n> FileScan<'n> {
             nlines_first_null: 0,
             encoding_error_output: false,
             done: opts.max_count == Some(0),
+            max_at: (opts.max_count == Some(0)).then_some(0),
         }
     }
 
@@ -695,6 +698,7 @@ impl<'n> FileScan<'n> {
             }
             if sh.opts.max_count.is_some_and(|m| self.nlines >= m) {
                 self.max_reached = true;
+                self.max_at = Some(self.byte_pos);
                 if self.pending == 0 || self.out_quiet {
                     self.done = true;
                 }
@@ -902,6 +906,7 @@ async fn scan_input(
 ) -> Result<(usize, bool)> {
     let opts = sh.opts;
     let term = if opts.null_data { b'\0' } else { b'\n' };
+    let from_stdin = matches!(source, Source::Stdin(_));
     let (name, mut input, whole_binary) = match source {
         Source::Stdin(name) => (name, super::InputChunks::stdin(ctx)?, false),
         Source::File(name, bytes) => {
@@ -950,6 +955,16 @@ async fn scan_input(
             ));
             return Ok((scan.nlines, false));
         }
+    }
+    // `-m N` leaves a shared stdin right after its last match, whatever
+    // context follows (`while grep -m1 x; do ...; done < file`).
+    if from_stdin
+        && let Some(at) = scan.max_at
+        && let Some(stdin) = ctx.stdin
+        && let Some(slot) = ctx.shell.as_ref().and_then(|s| s.stdin_consumed.as_ref())
+    {
+        let used = usize::try_from(at).map_or(stdin.len(), |at| at.min(stdin.len()));
+        slot.store(used, std::sync::atomic::Ordering::Release);
     }
     let n = scan.finish(sh, out, errors);
     if let Some(s) = stream
