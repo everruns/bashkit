@@ -1974,7 +1974,9 @@ impl<'a> Parser<'a> {
             }
         }
 
+        self.push_depth()?; // `time time time ...`
         let command = self.parse_pipeline()?;
+        self.pop_depth();
 
         Ok(CompoundCommand::Time(Box::new(TimeCommand {
             posix_format,

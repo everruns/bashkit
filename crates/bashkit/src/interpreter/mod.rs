@@ -2430,6 +2430,8 @@ pub struct Interpreter {
     operand_tilde: bool,
     /// Recursion depth of `expand_operand` (`${a:-${b:-...}}`).
     operand_expand_depth: usize,
+    /// How many of `command`, `builtin` and `exec` run each other now.
+    wrapper_depth: usize,
     /// The last associative array element whose key was expanded ahead of its
     /// lookup, as `(rewritten, source)`: diagnostics name the source text.
     expanded_element: Option<(String, String)>,
@@ -3082,6 +3084,7 @@ impl Interpreter {
             tilde_user: Arc::from(username_val.as_str()),
             operand_tilde: false,
             operand_expand_depth: 0,
+            wrapper_depth: 0,
             expanded_element: None,
             operand_outer_unquoted: false,
             operand_replacement: false,
@@ -3349,6 +3352,7 @@ impl Interpreter {
             tilde_user: self.tilde_user.clone(),
             operand_tilde: false,
             operand_expand_depth: 0,
+            wrapper_depth: 0,
             expanded_element: None,
             operand_outer_unquoted: false,
             operand_replacement: false,
@@ -3700,6 +3704,7 @@ impl Interpreter {
         self.condition_sequence_depth = 0;
         self.loop_depth = 0;
         self.return_depth = 0;
+        self.wrapper_depth = 0;
         self.reentry_depth = 0;
         self.source_depth = 0;
         self.operand_expand_depth = 0;
@@ -6205,17 +6210,23 @@ impl Interpreter {
         depth == 0
     }
 
-    fn find_top_level_conditional_word_operator(words: &[Word], op: &str) -> Option<usize> {
-        let mut depth = 0usize;
-        for i in (0..words.len()).rev() {
-            match Self::conditional_word_literal(&words[i]) {
-                Some(")") => depth += 1,
-                Some("(") => depth = depth.saturating_sub(1),
-                Some(found) if found == op && depth == 0 && i > 0 => return Some(i),
+    /// The parts of `words` between each `op` outside parentheses.
+    fn split_conditional_words<'w>(words: &'w [Word], op: &str) -> Vec<&'w [Word]> {
+        let mut terms = Vec::new();
+        let (mut depth, mut start) = (0usize, 0);
+        for (i, word) in words.iter().enumerate() {
+            match Self::conditional_word_literal(word) {
+                Some("(") => depth += 1,
+                Some(")") => depth = depth.saturating_sub(1),
+                Some(found) if found == op && depth == 0 && i > 0 => {
+                    terms.push(&words[start..i]);
+                    start = i + 1;
+                }
                 _ => {}
             }
         }
-        None
+        terms.push(&words[start..]);
+        terms
     }
 
     fn find_top_level_conditional_arg_operator(args: &[String], op: &str) -> Option<usize> {
@@ -6249,19 +6260,17 @@ impl Interpreter {
             }
 
             // Look for || (lowest precedence), then && — only at current paren depth.
-            if let Some(i) = Self::find_top_level_conditional_word_operator(words, "||") {
-                let left = self.evaluate_conditional_words(&words[..i]).await?;
-                if left {
-                    return Ok(true); // short-circuit: skip right side
+            // THREAT[TM-DOS-163]: a loop, so a long list does not recurse.
+            for (op, decides) in [("||", true), ("&&", false)] {
+                let terms = Self::split_conditional_words(words, op);
+                if terms.len() > 1 {
+                    for term in terms {
+                        if self.evaluate_conditional_words(term).await? == decides {
+                            return Ok(decides); // short-circuit: skip the rest
+                        }
+                    }
+                    return Ok(!decides);
                 }
-                return self.evaluate_conditional_words(&words[i + 1..]).await;
-            }
-            if let Some(i) = Self::find_top_level_conditional_word_operator(words, "&&") {
-                let left = self.evaluate_conditional_words(&words[..i]).await?;
-                if !left {
-                    return Ok(false); // short-circuit: skip right side
-                }
-                return self.evaluate_conditional_words(&words[i + 1..]).await;
             }
 
             // `!` binds tighter than `&&`/`||`: `[[ ! -z x || y ]]` is
@@ -6319,8 +6328,8 @@ impl Interpreter {
         !words.is_empty()
             && Self::conditional_word_literal(&words[0]) != Some("!")
             && !Self::conditional_words_wrapped(words)
-            && Self::find_top_level_conditional_word_operator(words, "||").is_none()
-            && Self::find_top_level_conditional_word_operator(words, "&&").is_none()
+            && Self::split_conditional_words(words, "||").len() == 1
+            && Self::split_conditional_words(words, "&&").len() == 1
     }
 
     /// Evaluate one `[[ ]]` primary. `invert` only shapes its `set -x` line;
@@ -11115,10 +11124,28 @@ impl Interpreter {
         // Stdin is leased by its producer; see execute_builtin_arc (#3164).
         let _input_lease = execution_budget.lease_bytes(arg_bytes)?;
 
-        let result = self
-            .dispatch_special_builtin(name, &args, stdin, redirects)
-            .await
-            .expect("special builtin name checked before dispatch")?;
+        // THREAT[TM-DOS-163]: `command command command ...` recurses once for
+        // each word (`exec` too if a file in `PATH` has its name). The limit
+        // is the one of `analyze`.
+        let outer_wrappers = self.wrapper_depth;
+        self.wrapper_depth = match name {
+            "command" | "builtin" | "exec" => outer_wrappers + 1,
+            _ => 0,
+        };
+        let result = if self.wrapper_depth > crate::analysis::MAX_WRAPPER_DEPTH {
+            Some(Ok(ExecResult::err(
+                self.diag(format!("{name}: nested too deeply\n")),
+                1,
+            )))
+        } else if self.wrapper_depth > 0 {
+            grow_stack::GrowStack::new(self.dispatch_special_builtin(name, &args, stdin, redirects))
+                .await
+        } else {
+            self.dispatch_special_builtin(name, &args, stdin, redirects)
+                .await
+        };
+        self.wrapper_depth = outer_wrappers;
+        let result = result.expect("special builtin name checked before dispatch")?;
         self.apply_after_tool(name, result)
     }
 

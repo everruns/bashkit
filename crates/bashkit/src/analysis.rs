@@ -793,7 +793,7 @@ impl Walker {
 
 /// How deep [`Walker::inspect_command`] follows wrappers (`sudo env nice …`).
 /// Past it the script is reported as dynamic.
-const MAX_WRAPPER_DEPTH: usize = 16;
+pub(crate) const MAX_WRAPPER_DEPTH: usize = 16;
 
 /// Variables whose value the interpreter later expands as a prompt string,
 /// running any `$(…)` in it (`PS4` under `set -x`; the others in `bash -i`).
