@@ -28,3 +28,33 @@ f() { wc -l; }; printf '' | f
 0
 0
 ### end
+
+### bash_stdin_read_takes_a_line_with_a_here_document
+# What was the body of it is commands then
+bash 2>/dev/null <<'SCRIPT'
+read a
+cat <<E
+echo body
+E
+echo "a=$a"
+SCRIPT
+### expect
+body
+a=cat <<E
+### end
+
+### bash_stdin_read_after_a_here_document_takes_the_line_after_it
+# The body is data of the here-document, for `read` and as commands
+bash 2>/dev/null <<'SCRIPT'
+cat <<E; read x
+a << b
+echo RUNS
+E
+data
+echo "x=$x"
+SCRIPT
+### expect
+a << b
+echo RUNS
+x=data
+### end

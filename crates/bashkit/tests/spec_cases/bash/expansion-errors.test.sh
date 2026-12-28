@@ -166,3 +166,14 @@ case time { function case
 k
 a#b c
 ### end
+
+### lineno_after_a_failed_expansion_with_a_here_document
+# Bash 5.2 goes on counting from there; 5.3 prints 5
+echo $((1/0)) 2>/dev/null <<E
+1
+2
+E
+echo $LINENO
+### expect
+2
+### end

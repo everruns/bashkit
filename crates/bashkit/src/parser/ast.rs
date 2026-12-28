@@ -21,8 +21,9 @@ pub struct Script {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trailing_error: Option<String>,
     /// Line of each top-level command's terminator (newline, `;`, `&` or
-    /// EOF), parallel to `commands`: where bash's reader stopped after
-    /// reading it. Empty when the script was not built by the parser.
+    /// EOF), or the last line of the here-documents after it, parallel to
+    /// `commands`: where bash's reader stopped after reading it. Empty when
+    /// the script was not built by the parser.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub command_end_lines: Vec<usize>,
     /// Text the script was parsed from. The interpreter re-reads the rest

@@ -2,6 +2,7 @@
 
 ## 2026-12-28
 
+* **Here-documents in a script on stdin**: a command with a here-document counted as ended on its `<<` line. So `read` that took this line also lost the lines after it, which are commands then, and `cat <<E; read x` read the body and ran the line meant for `read`. The command ends after the body now, `history` shows the body, and `$LINENO` after a failed expansion in such a command is that of bash 5.2.
 * **`timeout` puts the nesting count back**: the limit on `command command …` (TM-DOS-163) counts words that run each other, and a command cut by `timeout` never counted down, so after 16 cuts every `exec` and `command` failed with `nested too deeply`. The two changes met on main. State that a running command puts back itself belongs in `Place` (`interpreter/timed.rs`). The jq threads are TM-DOS-164, since both changes had taken 163.
 * **Faster builds**: a bashkit compile took 94 seconds on 4 cores and takes 44. Half of it was rustc proving again and again that futures holding a reqwest client or an ssh session are `Send`. See [Testing](operations/testing.md#ci-time).
 * **Recorded cases without real sleeps**: the matrices `late-jobs` and `exec-substitution` gave a background job 40 ms of slack, too little on a busy Windows runner. Their 623 cases run on a simulated clock (`emit_paused_time`). See [Testing](operations/testing.md).
