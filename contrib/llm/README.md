@@ -68,3 +68,6 @@ ANTHROPIC_API_KEY=... cargo run --example shell -- 'echo "2+2" | llm -s "Only th
 ```
 
 Without a key the example answers with a simulated model.
+
+[BISCUIT](examples/chat-agent/README.md) is a chat agent in one bash loop, with
+MCP servers mounted as files.

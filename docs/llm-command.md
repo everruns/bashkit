@@ -311,7 +311,11 @@ cancelled.
 - **Data does leave the shell.** Everything a script puts in a prompt goes to the
   provider, whatever the network allowlist says. Register the command only where
   that is acceptable.
-- **Replies are untrusted.** Do not pipe them to `bash` without a check.
+- **Replies are untrusted.** Do not pipe them to `bash` without a check. An agent
+  that runs what the model writes needs a shell of its own, with nothing in it
+  that the model must not touch. See the
+  [chat agent example](https://github.com/everruns/bashkit/tree/main/contrib/llm/examples/chat-agent):
+  one bash loop, `llm` and MCP servers as files.
 
 ## Differences from llm
 

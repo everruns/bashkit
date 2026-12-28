@@ -1,0 +1,7 @@
+[
+  {"say": "Coffee crisis detected. Consulting my notes and my nose.", "run": "/mcp/search coffee\ncat /mcp/resources/ship/log"},
+  {"say": "The beans are in the cargo deck, and so is something that purrs.", "run": "/mcp/tools/scan_deck --deck cargo\n/mcp/tools/carry --item 'coffee beans' --to galley\n/mcp/tools/brew --drink coffee"},
+  {"say": "Coffee is ready at lava temperature. The knocking was a cat. We have a cat now.", "run": ""},
+  {"say": "Finally, a mission worthy of my processors.", "run": "/mcp/tools/set_lights --deck cargo --mode disco"},
+  {"say": "The cat is dancing. Morale is up 400 percent.", "run": ""}
+]
