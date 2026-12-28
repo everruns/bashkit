@@ -490,6 +490,12 @@ export interface BashOptions extends RuntimeFunctionOptions {
   mcp?: McpMountConfig[];
 }
 
+/** One notification of an MCP server, see {@link McpServerConfig.stream}. */
+export interface McpNotification {
+  method: string;
+  params?: unknown;
+}
+
 /** One MCP server in {@link McpMountConfig}: exactly one of `url` or `request`. */
 export interface McpServerConfig {
   /** Directory name under the mount (`/` not allowed). */
@@ -506,6 +512,16 @@ export interface McpServerConfig {
    * JSON-RPC error.
    */
   request?: (method: string, params: unknown) => unknown | Promise<unknown>;
+  /**
+   * Pushes MCP Events for a `request` server (`events/stream`): an async
+   * generator that yields each notification. `signal` aborts when the script
+   * stops reading. Without it events are polled for through `request`.
+   */
+  stream?: (
+    method: string,
+    params: unknown,
+    options: { signal: AbortSignal },
+  ) => AsyncIterable<McpNotification>;
   /** Resource URIs to expose even when `resources/list` omits them. */
   resources?: string[];
 }
@@ -776,6 +792,7 @@ const MCP_SERVER_KEYS = [
   "bearer",
   "headers",
   "request",
+  "stream",
   "resources",
 ];
 
@@ -827,6 +844,12 @@ function validateMcp(mcp: McpMountConfig[] | undefined): void {
       }
       if ((s.url === undefined) === (s.request === undefined)) {
         throw new Error(`${sl} needs exactly one of 'url' or 'request'`);
+      }
+      if (s.stream !== undefined) {
+        if (s.request === undefined)
+          throw new Error(`${sl}: 'stream' goes with 'request'`);
+        if (typeof s.stream !== "function")
+          throw new TypeError(`${sl}['stream'] must be a function`);
       }
       if (s.url !== undefined) {
         if (!/^https?:\/\//.test(s.url))
@@ -885,6 +908,60 @@ function mcpErrorMessage(err: unknown): string {
   return message.slice(0, 4096);
 }
 
+function mcpError(err: unknown): string {
+  const code = (err as { code?: unknown } | null)?.code;
+  return JSON.stringify({
+    error: {
+      message: mcpErrorMessage(err),
+      code: typeof code === "number" && Number.isFinite(code) ? code : undefined,
+    },
+  });
+}
+
+/** Serves the `stream` messages of `src/mcp.rs`, one iterator per open stream. */
+function mcpStreams(
+  servers: McpServerConfig[],
+): (request: {
+  stream: number;
+  close?: boolean;
+  server: number;
+  method: string;
+  params: unknown;
+}) => Promise<string> {
+  const open = new Map<
+    number,
+    { items: AsyncIterator<McpNotification>; abort: AbortController }
+  >();
+  const close = (id: number) => {
+    const stream = open.get(id);
+    open.delete(id);
+    stream?.abort.abort();
+    // Runs the generator's `finally`, once its pending `next()` settles.
+    Promise.resolve(stream?.items.return?.()).catch(() => {});
+  };
+  return async ({ stream: id, close: closing, server, method, params }) => {
+    if (closing) {
+      close(id);
+      return "{}";
+    }
+    let stream = open.get(id);
+    if (stream === undefined) {
+      const abort = new AbortController();
+      const items = (
+        servers[server].stream as NonNullable<McpServerConfig["stream"]>
+      )(method, params, { signal: abort.signal })[Symbol.asyncIterator]();
+      stream = { items, abort };
+      open.set(id, stream);
+    }
+    const { done, value } = await stream.items.next();
+    return JSON.stringify(
+      done
+        ? { done }
+        : { notification: { method: value.method, params: value.params } },
+    );
+  };
+}
+
 function registerMcpMounts(
   native: {
     mountMcp(
@@ -897,6 +974,7 @@ function registerMcpMounts(
 ): void {
   for (const m of mcp ?? []) {
     const callbacks = m.servers.map((s) => s.request);
+    const streams = mcpStreams(m.servers);
     const config = JSON.stringify({
       single: m.single ?? false,
       tool_timeout_ms: m.toolTimeoutMs,
@@ -905,28 +983,22 @@ function registerMcpMounts(
         name: s.name,
         url: s.url,
         callback: s.request !== undefined,
+        stream: s.stream !== undefined,
         resources: s.resources,
       })),
     });
     const dispatcher = callbacks.some((c) => c !== undefined)
       ? async (request: string): Promise<string> => {
           try {
-            const { server, method, params } = JSON.parse(request);
+            const message = JSON.parse(request);
+            if (message.stream !== undefined) return await streams(message);
+            const { server, method, params } = message;
             const result = await (
               callbacks[server] as NonNullable<McpServerConfig["request"]>
             )(method, params);
             return JSON.stringify({ result: result ?? null });
           } catch (err) {
-            const code = (err as { code?: unknown } | null)?.code;
-            return JSON.stringify({
-              error: {
-                message: mcpErrorMessage(err),
-                code:
-                  typeof code === "number" && Number.isFinite(code)
-                    ? code
-                    : undefined,
-              },
-            });
+            return mcpError(err);
           }
         }
       : undefined;
