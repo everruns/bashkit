@@ -56,7 +56,6 @@ struct Place {
     pattern_word: bool,
     fields_for_glob: bool,
     glob_fields_escaped: bool,
-    decl_operand_fields: bool,
     expanded_element: Option<(String, String)>,
 }
 
@@ -295,7 +294,6 @@ impl Interpreter {
             pattern_word: self.pattern_word,
             fields_for_glob: self.fields_for_glob,
             glob_fields_escaped: self.glob_fields_escaped,
-            decl_operand_fields: self.decl_operand_fields,
             expanded_element: self.expanded_element.clone(),
         }
     }
@@ -335,7 +333,6 @@ impl Interpreter {
         self.pattern_word = place.pattern_word;
         self.fields_for_glob = place.fields_for_glob;
         self.glob_fields_escaped = place.glob_fields_escaped;
-        self.decl_operand_fields = place.decl_operand_fields;
         self.expanded_element = place.expanded_element;
     }
 
