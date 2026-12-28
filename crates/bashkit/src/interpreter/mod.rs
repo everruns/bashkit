@@ -8384,8 +8384,9 @@ impl Interpreter {
             && (name == "find" || !self.runs_other_commands(self.command_of_path(name), &[]))
             && !self.scoped.functions.contains_key(name)
             && !self.scoped.aliases.contains_key(name)
-            // A line tool ends when its input does.
-            && !(Self::streams_stdout(simple) && !LINE_TOOLS.contains(&name))
+            // A line tool ends when its input does, but an awk program can
+            // print without input, or start commands that do.
+            && !(Self::streams_stdout(simple) && (name == "awk" || !LINE_TOOLS.contains(&name)))
     }
 
     /// Builtins that write their stdout to a pipeline as they go
@@ -10150,7 +10151,8 @@ impl Interpreter {
                 None
             };
             let reads_pipe_itself = self.builtin_stdin_pipe.is_some();
-            if !reads_pipe_itself && LINE_TOOLS.contains(&name) {
+            // An awk program can print for long without input.
+            if !reads_pipe_itself && name != "awk" && LINE_TOOLS.contains(&name) {
                 self.builtin_stdout_pipe = None;
             }
             if self.has_late_output()

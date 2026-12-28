@@ -51,8 +51,8 @@ use crate::interpreter::ExecResult;
 /// File redirections flush once this many bytes are buffered.
 const FILE_FLUSH_BYTES: usize = 8 * 1024;
 
-/// Printed text that a stage holds at most.
-const STDOUT_FLUSH_BYTES: usize = 64 * 1024;
+/// Printed text that a stage holds at most, as gawk does for a pipe.
+const STDOUT_FLUSH_BYTES: usize = 4 * 1024;
 
 /// An undecided record longer than this is not looked at again for every
 /// piece of input, only after it grew by an eighth.
@@ -1136,10 +1136,17 @@ impl Interp {
         }
         let Some(dest) = dest else {
             self.io.stdout.push_str(&text);
-            if self.io.stdout.len() >= STDOUT_FLUSH_BYTES && self.io.host.out.is_some() {
-                return self.send_output().await;
+            if self.io.stdout.len() < STDOUT_FLUSH_BYTES {
+                return Ok(());
             }
-            return Ok(());
+            if let Some(bridge) = self.io.host.bridge.clone() {
+                self.emit(bridge, self.due_stdout()).await;
+                return Ok(());
+            }
+            return match self.io.host.out {
+                Some(_) => self.send_output().await,
+                None => Ok(()),
+            };
         };
         let (target, append, pipe) = match dest {
             Redirect::File(e) => (e, false, false),

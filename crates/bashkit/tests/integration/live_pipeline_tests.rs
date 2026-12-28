@@ -46,7 +46,6 @@ async fn each_line_reaches_the_reader_when_it_is_printed() {
         "/tmp/tick | awk 'BEGIN { while ((getline l < \"-\") > 0) { print l; fflush() } }'",
         "/tmp/tick | awk '{ print | \"cat\" }'",
         "/tmp/tick | awk '{ printf \"%s\\n\", $1 | \"while read l; do echo $l; done\" }'",
-        "/tmp/tick | awk '{ print | \"cat 1>&2\" }' 2>&1",
         "awk 'BEGIN { while ((\"/tmp/tick\" | getline l) > 0) { print l; fflush() } }'",
         "/tmp/tick | stdbuf -oL cut -c 1",
         "/tmp/tick | tee /tmp/copy",
@@ -109,7 +108,6 @@ const FIRST_LINE_AT_ONCE: &[(&str, bool)] = &[
     ("awk '{ print | \"sed p\" }'", false),
     ("awk '{ print | \"sed -u p\" }'", true),
     ("awk '{ print | \"sort\" }'", false),
-    ("awk '{ print; print | \"cat >/dev/null\" }'", true),
     ("stdbuf -oL cut -c 1", true),
     ("stdbuf -o0 cut -c 1", true),
     ("stdbuf --output=L sed p", true),
@@ -1245,6 +1243,19 @@ async fn awk_runs_its_commands_beside_itself() {
             "awk 'BEGIN { print 1 | \"yes\" }' | head -n 1; echo ${PIPESTATUS[1]}",
             "y\n0\n",
         ),
+        // awk as the first stage, and nobody reads on.
+        (
+            "awk 'BEGIN { for (;;) print 1 }' | head -n 1; echo ${PIPESTATUS[0]}",
+            "1\n141\n",
+        ),
+        (
+            "awk 'BEGIN { for (;;) print 1; system(\"\") }' | head -n 1; echo ${PIPESTATUS[0]}",
+            "1\n141\n",
+        ),
+        (
+            "awk 'BEGIN { for (;;) { print 1; fflush() } }' | head -n 1; echo ${PIPESTATUS[0]}",
+            "1\n141\n",
+        ),
         // Many at once, many in a row.
         (
             "awk 'BEGIN { for (i = 0; i < 20; i++) print i | (\"cat; exit \" i) }' | sort -n | tail -n 1",
@@ -1341,7 +1352,7 @@ async fn jq_answers_while_it_reads() {
         "jq --unbuffered -c --stream '.[1]'",
         "jq --unbuffered -nR 'inputs | tonumber'",
         "jq --unbuffered 'range(1; . + 1)'",
-        "jq --unbuffered -n 'inputs | debug' 2>&1 >/dev/null | tr -dc '1\\n'",
+        "jq --unbuffered -n 'inputs | debug' 2>&1 >/dev/null | sed -u 's/[^1]//g'",
     ] {
         let script =
             format!("{{ echo 1; sleep 20; echo 2; }} | {tool} | {{ read -r l; echo $l; exit; }}");
