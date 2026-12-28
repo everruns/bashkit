@@ -34,6 +34,7 @@ jobs:
         execution_plan: [false, true]
         experimental_jq: [false, true]
         # `integration` is one test binary and takes ten minutes instrumented.
+        # `cli_oneshot` makes cargo build the `bashkit` binary that it needs.
         # Each suite has a report of its own.
         suite: [workspace, integration]
     steps:
@@ -75,7 +76,7 @@ jobs:
         run: |
           cargo tarpaulin --features="http_client,jq${{ matrix.experimental_jq && ',bashkit/experimental_jq' || '' }}${{ matrix.execution_plan && ',bashkit/experimental_execution_plan' || '' }}" \
             --workspace \
-            ${{ matrix.suite == 'integration' && '--test integration' || '--lib --bins $(python3 scripts/ci-test-targets.py)' }} \
+            ${{ matrix.suite == 'integration' && '--test integration --test cli_oneshot' || '--lib --bins $(python3 scripts/ci-test-targets.py)' }} \
             --exclude bashkit-python \
             --exclude bashkit-eval \
             --out xml \

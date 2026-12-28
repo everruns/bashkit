@@ -424,9 +424,11 @@ jobs:
         if: matrix.suite == 'workspace'
         run: cargo test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" --workspace --lib --bins $(python3 scripts/ci-test-targets.py) --features http_client,ssh,sqlite
 
+      # With `cli_oneshot`, because the CLI's own tests make cargo build the
+      # `bashkit` binary that `integration` runs hostile scripts in.
       - name: Run integration tests
         if: matrix.suite == 'integration'
-        run: cargo test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" --workspace --test integration --features http_client,ssh,sqlite
+        run: cargo test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" --workspace --test integration --test cli_oneshot --features http_client,ssh,sqlite
 
       # The registry's Python/TypeScript surfaces sit behind the crate's own
       # features, which no workspace member turns on together.

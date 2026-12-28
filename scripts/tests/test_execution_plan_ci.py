@@ -42,7 +42,7 @@ class ExecutionPlanCI(unittest.TestCase):
             if 'cargo test ' in line:
                 self.assertIn('experimental_execution_plan', line)
         for suite in ['--workspace --lib --bins $(python3 scripts/ci-test-targets.py)',
-                      '--workspace --test integration', '--doc', 'security_failpoint_tests',
+                      '--workspace --test integration --test cli_oneshot', '--doc', 'security_failpoint_tests',
                       'proptest_security', '--lib --test security_failpoint_tests']:
             self.assertIn(suite, commands)
         self.assertEqual(modes(jobs['fuzz-check']), {False, True})
@@ -71,8 +71,8 @@ class ExecutionPlanCI(unittest.TestCase):
         listed = subprocess.run(['python3', 'scripts/ci-test-targets.py'], cwd=ROOT, check=True,
                                 capture_output=True, text=True).stdout.split()
         files = {path.stem for path in ROOT.glob('crates/*/tests/*.rs')}
-        # Behind required features; the scripted tool step runs it.
-        self.assertEqual(files - set(listed), {'tool_registry_tests'})
+        # `tool_registry_tests` needs features and has the scripted tool step.
+        self.assertEqual(files - set(listed), {'tool_registry_tests', 'cli_oneshot'})
         self.assertNotIn('integration', listed)
 
     def test_fuzz_shards_cover_every_target_once(self):
