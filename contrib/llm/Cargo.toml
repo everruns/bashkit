@@ -7,7 +7,7 @@
 # Not published: hosts opt in with a path or git dependency.
 # See knowledge/integrations/llm-command.md.
 [workspace]
-members = ["../../examples/chat-agent"]
+members = ["../../examples/chat-agent", "../../examples/linear-agent"]
 
 [package]
 name = "bashkit-llm"

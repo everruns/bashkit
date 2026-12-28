@@ -315,7 +315,9 @@ cancelled.
   that runs what the model writes needs a shell of its own, with nothing in it
   that the model must not touch. See the
   [chat agent example](https://github.com/everruns/bashkit/tree/main/examples/chat-agent):
-  one bash loop, `llm` and MCP servers as files.
+  one bash loop, `llm` and MCP servers as files. Its
+  [version for Linear](https://github.com/everruns/bashkit/tree/main/examples/linear-agent)
+  asks the human before a call that changes something.
 
 ## Differences from llm
 

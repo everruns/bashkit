@@ -410,7 +410,7 @@ Defaults are lower than mcpfs because many tenants can share one process:
 | Limit | Bashkit default | mcpfs |
 |---|---|---|
 | Catalog nodes per mount | 50,000 | 262,144 |
-| Catalog bytes per mount | 8 MiB | 64 MiB |
+| Catalog bytes per mount | 16 MiB | 64 MiB |
 | Resource cache per server | 256 entries, 4 MiB | 256 entries, 16 MiB |
 | Cache TTL | 30 s or the server's `ttlMs` | same |
 | Tool arguments | 8 MiB | same |
@@ -478,4 +478,5 @@ cargo run -p bashkit --features mcpfs --example mcpfs_multi
 
 [BISCUIT](https://github.com/everruns/bashkit/tree/main/examples/chat-agent)
 is a chat agent in one bash loop: the model finds and calls the tools of two MCP
-servers as files.
+servers as files. [The same agent for Linear](https://github.com/everruns/bashkit/tree/main/examples/linear-agent)
+works with a real server over HTTP and asks before it changes something.
