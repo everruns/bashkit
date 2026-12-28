@@ -5802,10 +5802,7 @@ pub(crate) fn unescape_glob_literal(s: &str) -> String {
     while let Some(ch) = chars.next() {
         if ch == '\\'
             && let Some(&next) = chars.peek()
-            && matches!(
-                next,
-                '\\' | '*' | '?' | '[' | ']' | '{' | '}' | '@' | '!' | '+' | '(' | ')' | '|' | '-'
-            )
+            && Lexer::is_glob_escape_char(next)
         {
             out.push(next);
             chars.next();
