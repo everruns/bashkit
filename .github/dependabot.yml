@@ -267,6 +267,38 @@ updates:
     ignore:
       - dependency-name: "wasmtime"
 
+  # The opt-in `llm` command. `allow` names the crates its manifest declares, for
+  # the reason given at the examples entry above. The everruns crates move
+  # together, hence one group.
+  - package-ecosystem: "cargo"
+    directory: "/contrib/llm"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 3
+    commit-message:
+      prefix: "chore(deps)"
+    allow:
+      - dependency-name: "everruns-contracts"
+      - dependency-name: "everruns-drivers"
+      - dependency-name: "base64"
+      - dependency-name: "chrono"
+      - dependency-name: "clap"
+      - dependency-name: "futures-util"
+      - dependency-name: "serde"
+      - dependency-name: "serde_json"
+      - dependency-name: "serde_norway"
+      - dependency-name: "sha2"
+      - dependency-name: "uuid"
+      - dependency-name: "everruns-llmsim"
+      - dependency-name: "tokio"
+    groups:
+      contrib-llm:
+        patterns:
+          - "*"
+    ignore:
+      - dependency-name: "wasmtime"
+
   # npm / pnpm.
   #
   # Important decision: the five pnpm lockfiles in this repo had no

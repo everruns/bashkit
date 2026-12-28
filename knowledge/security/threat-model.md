@@ -48,6 +48,7 @@ All threats use a stable ID format: `TM-<CATEGORY>-<NUMBER>`
 | TM-TS | TypeScript Security | Embedded TypeScript sandbox escape, VFS isolation, resource limits |
 | TM-SQL | SQLite Security | Embedded SQLite sandbox escape, VFS isolation, resource limits |
 | TM-MCP | MCP Filesystem Security | MCP server mounts (`mcpfs`): names, limits, credentials, tenant isolation |
+| TM-LLM | llm Command Security | Opt-in `llm` command (`contrib/llm`): keys, egress through providers, spending limits |
 | TM-SSH | SSH Security | Host allowlist, credential handling, session limits, host key verification |
 | TM-FS | Filesystem Mount Security | RealFs mount defaults, sensitive host path exposure |
 | TM-SNAP | Snapshot Security | Snapshot integrity, digest forgery |
@@ -1945,19 +1946,17 @@ implementation, called by the CI `audit` job and the nightly `advisories` job.
 It audits all three ecosystems on every run and reports each separately, so one
 ecosystem's advisory never masks another's.
 
-The repository holds **six** independent cargo workspaces — each carries a
+The repository holds **eight** independent cargo workspaces — each carries a
 `[workspace]` table and so resolves its own lockfile: the root plus
-`crates/bashkit/fuzz`, `examples/hyperlight`, `examples/hyperlight/host`,
+`contrib/llm`, `crates/bashkit/fuzz`, `examples/hyperlight`,
+`examples/hyperlight/host`, `experiments/mixed-execution-plan`,
 `crates/bashkit-js/test-fixtures/random-fs` and
 `crates/bashkit-python/test-fixtures/random-fs`. A root-only scan sees only the
 first, so CI **discovers** every `Cargo.lock` in the tree and audits each one
 rather than keeping a list.
 
-Four of those lockfiles are committed. The two `test-fixtures/random-fs`
-lockfiles are gitignored and generated at test time, so a fresh checkout — which
-is what CI audits — has four, and the fixtures' dependencies (`napi`, `pyo3`)
-are not advisory-scanned there at all. Dependabot is their only coverage, which
-is the reason the entry list below is test-pinned.
+All of those lockfiles are committed, so a fresh checkout, which is what CI
+audits, has every one.
 
 That is deliberate. The hand-maintained list failed twice: the fuzz lockfile
 drifted onto an unsound `anyhow` before it was added, and
@@ -1969,7 +1968,7 @@ Dependabot still needs explicit directories (it cannot glob), so **that** list
 does have to grow with each new workspace — and it had already drifted:
 `crates/bashkit-python/test-fixtures/random-fs` had no entry while its napi
 twin did, leaving its `pyo3` unwatched by the one mechanism that watched it.
-All six are covered now, and `scripts/tests/test_dependabot_coverage.py` fails
+All are covered now, and `scripts/tests/test_dependabot_coverage.py` fails
 when any cargo, pnpm or uv workspace in the tree has none, because "remember to
 add it" is the step that keeps going wrong. A missing entry is quiet by nature:
 nothing fails, no PR opens, and the dependency just stops being watched.
@@ -1981,7 +1980,7 @@ same discovery rule and from the same entry point:
 
 | Ecosystem | Discovers | Audits with | Lockfiles |
 |-----------|-----------|-------------|-----------|
-| cargo | `Cargo.lock` | `cargo audit` | root, `crates/bashkit/fuzz`, `examples/hyperlight`, `examples/hyperlight/host` |
+| cargo | `Cargo.lock` | `cargo audit` | every one of the eight workspaces above |
 | npm (pnpm) | `pnpm-lock.yaml` | `pnpm audit` via `scripts/lib/npm_audit.py` | `crates/bashkit-js`, `site`, `examples`, `examples/browser`, `examples/bashkit-pi` |
 | PyPI (uv) | `uv.lock` | OSV via `scripts/lib/pypi_audit.py` | `examples/docs-grep-agent` |
 
@@ -2529,6 +2528,29 @@ process and never dereferences resource URIs itself.
 Prompt injection in descriptions, help text or results is out of scope here:
 it is data for the model, as with any tool output. A timed-out tool call may
 still have run on the server (same as mcpfs).
+
+---
+
+## llm Command Security (TM-LLM)
+
+> **Opt-in.** Only a host that depends on `contrib/llm` and registers the
+> command has it. Scripts are untrusted, model replies are untrusted, and each
+> call costs the host money. See [llm Command](../integrations/llm-command.md).
+
+### Threats
+
+| ID | Threat | Severity | Mitigation | Test |
+|----|--------|----------|------------|------|
+| TM-LLM-001 | API keys or internal host names reach the script | High | The host makes the providers; no key option, file or variable exists. Only the text of a rejected request is shown, scrubbed and cut to 500 characters; other failures have a fixed text. The full error goes to `on_call` | `provider_errors_do_not_leak`, `host_configuration_is_checked` |
+| TM-LLM-002 | A script without network access sends data to a server of its choice by having the provider fetch a URL | High | Attachments and fragments given as URLs are refused, also from templates and the log; content is always sent inline | `urls_are_refused`, `a_forged_log_cannot_name_files` |
+| TM-LLM-003 | Unbounded spending or memory | High | `LlmLimits`: calls and tokens in total, output tokens, input bytes, reply bytes and time of each call; the counts are atomic across parallel jobs and shared by clones | `limits`, `a_reader_that_leaves_ends_the_call` |
+| TM-LLM-004 | A script uses a model that the host did not approve | Medium | `allow_models` is checked on the resolved provider and id, so aliases, `LLM_MODEL`, templates, the log and files that the script writes itself are covered | `allowed_models_bind_every_way_to_name_one` |
+| TM-LLM-005 | Crafted files under the user directory (names, aliases, templates, log) reach other paths or crash the command | Medium | Template names and attachment ids are checked before they become paths; files are parsed as data with limits, and damage is an error or skipped; all paths are in the VFS | `a_forged_log_cannot_name_files`, `a_damaged_or_unwritable_log_is_reported`, `templates` |
+
+Accepted: a prompt leaves the shell for the provider whatever the network
+allowlist says, since that is what the command is for. Text in a reply can be
+prompt injection for whoever reads it. The token total is checked before a call,
+so parallel calls and the last one can pass it.
 
 ---
 

@@ -390,6 +390,16 @@ export const DOC_META: DocMeta[] = [
     editPath: "docs/streaming.md",
   },
   {
+    slug: "llm-command",
+    title: "The llm command",
+    summary: "Opt-in: call language models from scripts with the syntax of the llm command line.",
+    seoTitle: "Call language models from Bashkit scripts with llm",
+    seoDescription:
+      "Add an opt-in llm command to a Bashkit shell: prompts, pipes, schemas, templates and logs on Everruns model drivers, with host-held keys and spending limits.",
+    section: "Extending",
+    editPath: "docs/llm-command.md",
+  },
+  {
     slug: "clap-builtins",
     title: "Clap builtins",
     summary: "Use clap parser structs to build typed custom commands.",

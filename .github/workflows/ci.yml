@@ -750,6 +750,52 @@ jobs:
           OPENAI_MODEL: openai/gpt-6-luna
         run: bash examples/harness-openai-joke.sh
 
+  # The opt-in `llm` command is its own workspace, so no job above builds it.
+  contrib-llm:
+    name: Contrib llm
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: contrib/llm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@9522411a9bce8484da960823fc2f46e52f981f71 # 1.100.0
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: contrib/llm
+
+      - name: Check formatting
+        run: cargo fmt -- --check
+
+      - name: Run clippy with every provider
+        run: cargo clippy --locked --all-targets --all-features -- -D warnings
+
+      - name: Run tests
+        run: cargo test --locked
+
+      - name: Build documentation
+        run: cargo doc --locked --no-deps
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+
+      - name: Run the example with the simulated model
+        run: cargo run --locked --example shell
+
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2
+        with:
+          tool: cargo-deny
+
+      - name: License check (cargo-deny)
+        run: cargo deny --config ../../deny.toml check licenses sources
+
   fuzz-check:
     name: Fuzz build and smoke (plan=${{ matrix.execution_plan }}, owned-jq=${{ matrix.experimental_jq }})
     runs-on: ubuntu-latest
@@ -828,7 +874,7 @@ jobs:
   check:
     name: Check
     if: always()
-    needs: [msrv, lint, audit, test, jq-native, cpython-platforms, windows-containment, test-windows, examples, fuzz-check, wasm, wasm-component, wasm-web]
+    needs: [msrv, lint, audit, test, jq-native, cpython-platforms, windows-containment, test-windows, examples, fuzz-check, contrib-llm, wasm, wasm-component, wasm-web]
     runs-on: ubuntu-latest
     steps:
       - name: Verify all jobs passed
@@ -843,6 +889,7 @@ jobs:
              [[ "${{ needs.test-windows.result }}" != "success" ]] || \
              [[ "${{ needs.examples.result }}" != "success" ]] || \
              [[ "${{ needs.fuzz-check.result }}" != "success" ]] || \
+             [[ "${{ needs.contrib-llm.result }}" != "success" ]] || \
              [[ "${{ needs.wasm.result }}" != "success" ]] || \
              [[ "${{ needs.wasm-component.result }}" != "success" ]] || \
              [[ "${{ needs.wasm-web.result }}" != "success" ]]; then

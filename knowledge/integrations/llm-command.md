@@ -1,0 +1,71 @@
+---
+type: Subsystem Design
+title: llm Command
+description: Opt-in `llm` command in its own crate (contrib/llm), compatible with Simon Willison's llm CLI, on Everruns model drivers.
+tags:
+  - bashkit
+  - llm
+  - security
+---
+
+# llm Command
+
+## Status
+Implemented in `contrib/llm` (`bashkit-llm`, `publish = false`). Rust hosts
+only: no binding or `bashkit-cli` flag registers it.
+
+## Decisions
+
+- **The interface is llm's, version 0.38.** Models already write
+  `cat x | llm -m M "..."`, and the syntax rarely changes. Option names, input
+  order (fragments, stdin, prompt), schema notation, template files, exit codes
+  and paths are copied, and checked against the real tool. What is missing says
+  so by name; without that, `llm keys` would be sent as a prompt.
+- **Own crate, own workspace, not published.** The Everruns crates need Rust
+  1.100 and link aws-lc-rs. Bashkit keeps the 1.96
+  [consumer floor](../operations/testing.md#rust-toolchain-and-consumer-compatibility)
+  and no C crypto. A workspace member would put both into the root lockfile and
+  into `--all-features` builds. A cargo feature of `bashkit` has the same
+  problem, so opting in means depending on the crate and registering the
+  command. `contrib/` holds such add-ons, built on public APIs only.
+- **It is a [`Command`](../foundations/builtins.md), not a `Builtin`,** so stdin
+  and the reply stream. A reader that leaves (`| head -1`) drops the call.
+- **The host makes the providers.** The crate takes finished Everruns
+  `Provider` values and re-exports `everruns-drivers` and `everruns-contracts`,
+  so versions match. There is no key option, no key file and no lookup of key
+  variables.
+- **Models come from Everruns' profile table,** also for prices and for checks
+  before a paid call. A name that is not in the table goes to the provider whose
+  vendor prefix fits, or to a gateway, because new models come out faster than
+  releases of the table.
+- **Logs are JSON lines in the VFS** (`logs.jsonl`), not SQLite, so `grep` and
+  `jq` read them and no database engine is linked. Attachments are stored by
+  hash beside the log, which `-c` needs.
+- **Schemas without driver support are asked for and checked.** Everruns 0.55
+  enforces `response_format` for OpenAI, Mistral and some OpenRouter and Bedrock
+  models, but not for Anthropic and Gemini. There the schema goes into the
+  system prompt, the reply is held back, and `schema::checked` tests type,
+  required names, items and enum. Remove this once the drivers enforce it.
+
+## Limits
+
+`LlmLimits` counts calls and tokens over the life of one `Llm` and its clones,
+so a host makes one for each tenant. Defaults and threats are in
+[TM-LLM](../security/threat-model.md#llm-command-security-tm-llm).
+`ExecutionLimits::timeout` (30 s by default) also ends a call.
+
+## Not included
+
+Tools, `chat`, embeddings, plugins and stored fragments. The shell itself is the
+tool loop: a script runs commands and pipes their output.
+
+## Verification
+
+- `contrib/llm/tests/llm.rs` runs whole scripts against a recording driver, and
+  once against `everruns-llmsim`. No test needs a network or a key.
+- CI job `contrib-llm`: fmt, clippy, tests, docs and all provider features.
+- By hand with real keys: `cargo run --example shell -- 'SCRIPT'`.
+  `cargo run --example record -- ../../site/public/casts/llm-command.cast` runs
+  `examples/demo.txt` and writes the recording in the docs.
+
+User documentation: [The llm command](../../docs/llm-command.md).
