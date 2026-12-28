@@ -1,5 +1,9 @@
 # Bashkit Knowledge Update Log
 
+## 2026-12-28
+
+* **Filters at the end of a collected pipeline take the whole live-byte limit (#3215)**: `{ a | b | cat; } > f` failed at half of it. `cat` copied its input, and about twenty other filters handed over an output buffer that was charged for its spare capacity. Buffers are trimmed before they are charged, and `cat` shares its stdin. `every_filter_carries_the_whole_live_byte_limit` sweeps 28 filters in five places. See [Shell stdin ownership](foundations/architecture.md#shell-stdin-ownership).
+
 ## 2026-12-27
 
 * **Output goes to the descriptor of the command that writes it (#3250)**: a redirect made by `exec` was applied to the text a top-level command returned, after it ran. So `exec > log` inside a function, `$( )`, `( )`, a stage or `bash -c` moved earlier output into the log too, or nothing; `exec 3>&1` forgot where fd 1 had led; `{ cmd & } > f` lost late output; `exec > >(cmd)` ran `cmd` with no input. Now each command's own output is routed when that command ends, and a saved descriptor or a job names the scope it was made in. `exec > >(cmd)` runs `cmd` as a job on a pipe. The parts live in `interpreter/output.rs`. A loop under `exec > log` appends once for each command, as bash does; on a remote filesystem `{ loop; } > log` is one write. Matrices `exec-output`, `saved-output`, `late-jobs`, `exec-substitution`; `output_descriptor_tests.rs`. Open: #3251. See [Output ownership](foundations/architecture.md#output-ownership).

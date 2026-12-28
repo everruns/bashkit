@@ -283,6 +283,101 @@ async fn every_construct_carries_the_whole_live_byte_limit() {
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 
+/// The same for a filter at the end of a pipeline whose output is collected
+/// (#3215): `cat` copied its input, and about twenty others left an output
+/// buffer that was charged for its spare capacity too.
+#[tokio::test]
+async fn every_filter_carries_the_whole_live_byte_limit() {
+    const LIMIT: usize = 1_000_000;
+    let places = [
+        "{ DATA | FILTER; } > /dev/null",
+        "{ DATA | tr y z | FILTER; } > /dev/null",
+        "{ DATA | cat | FILTER | cat; } > /dev/null",
+        "( DATA | FILTER ) | wc -c",
+        "p() { DATA; }; { p | FILTER; } > /dev/null",
+    ];
+    let filters = [
+        "cat",
+        "cat - /empty",
+        "cat -n",
+        "tee /dev/null",
+        "tr x y",
+        "tr -d q",
+        "head -n 99999",
+        "tail -n 99999",
+        "sed s/x/y/",
+        "grep x",
+        "grep -v q",
+        "awk 1",
+        "cut -c1-200",
+        "sort",
+        "uniq",
+        "rev",
+        "tac",
+        "fold -w 200",
+        "expand",
+        "unexpand",
+        "nl",
+        "paste -",
+        "column",
+        "fmt",
+        "dd",
+        "xargs -n 1 echo -n",
+        "strings",
+        "iconv -f utf8 -t utf8",
+    ];
+    // Lines of 100 bytes; `nl` and `cat -n` add 7 to each.
+    let line = [vec![b'x'; 99], vec![b'\n']].concat();
+    let data = line.repeat(LIMIT / 100 * 85 / 100);
+    let mut failed = Vec::new();
+    for filter in filters {
+        for place in places {
+            let mut bash = with_execution(
+                ExecutionLimits::new()
+                    .max_live_intermediate_bytes(LIMIT as u64)
+                    .max_commands(100_000),
+            );
+            for (name, content) in [("/data", &data[..]), ("/empty", b"")] {
+                bash.fs()
+                    .write_file(std::path::Path::new(name), content)
+                    .await
+                    .unwrap();
+            }
+            let script = place.replace("DATA", "cat /data").replace("FILTER", filter);
+            match bash.exec(&script).await {
+                Ok(r) if r.exit_code == 0 => {}
+                Ok(r) => failed.push(format!("{script}: exit {} {}", r.exit_code, r.stderr)),
+                Err(e) => failed.push(format!("{script}: {e}")),
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// `cat` shares stdin that starts its output; what follows still follows.
+#[tokio::test]
+async fn cat_keeps_the_order_of_stdin_and_files() {
+    let script = r#"
+        echo f > f; : > empty
+        { echo in | cat - f; }
+        { echo in | cat f -; }
+        { echo in | cat - -; }
+        { echo in | cat empty - empty f; }
+        { printf '\377a' | cat - f | od -An -tx1; }
+        { echo in | cat -n - f; }
+        { echo in | cat - missing 2>/dev/null; echo $?; }
+        { read -r a; cat; } <<< $'one\ntwo'
+        x=$(echo in | cat); echo "$x"
+    "#;
+    let result = plain().exec(script).await.unwrap();
+    assert_eq!(
+        result.stdout,
+        "in\nf\nf\nin\nin\nin\nf\n ff 61 66 0a\n     1\tin\n     2\tf\nin\n1\ntwo\nin\n",
+        "{}",
+        result.stderr
+    );
+}
+
 /// A command's own cap is as loud as an interpreter limit (#3228, #3229): with
 /// the limits a library host gets by default, output past 1 MiB is whole, or
 /// the command fails. `ls`, `rg` and others stopped at 1 MiB with status 0, and

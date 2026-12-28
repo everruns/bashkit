@@ -205,6 +205,10 @@ cut at `max_stdout_bytes`/`max_stderr_bytes`, and the cut is reported in
 Collecting that output moves it: a group, loop, function or substitution hands
 its stream to the enclosing one with its budget lease (`StreamData::try_absorb`),
 so output is resident and charged once however deeply it is nested (#3203).
+A buffer is trimmed before it is charged, since doubling growth can leave it
+half empty, and `cat` shares the stdin that starts its output instead of
+copying it (#3215). A filter that rewrites a redirected file (`sed ... < big`)
+does hold input and output at once, so it takes half of the live-byte limit.
 
 Appending valid text extends both owned representations directly. Stream joins
 only inspect split UTF-8 decoding when the appended bytes begin with a
