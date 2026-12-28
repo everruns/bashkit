@@ -90,9 +90,14 @@ const origin = `http://127.0.0.1:${server.address().port}`;
 // Async, since the registry runs in this process.
 function run(command, args, cwd, shell = windows) {
   return new Promise((resolve, reject) => {
-    // Empty caches: `npm pack` leaves the archives in the normal one.
+    // Empty caches: `npm pack` leaves the archives in the normal one. A cache
+    // named in the environment (GitHub's Windows image has one) would win over
+    // the .npmrc of the test.
+    const inherited = Object.entries(process.env).filter(
+      ([key]) => !/^npm_config_(cache|store_dir)$/i.test(key),
+    );
     const env = {
-      ...process.env,
+      ...Object.fromEntries(inherited),
       BUN_INSTALL_CACHE_DIR: join(cwd, "bun-cache"),
       DENO_DIR: join(cwd, "deno-cache"),
     };
