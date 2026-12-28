@@ -44,8 +44,8 @@ updates:
         update-types:
           - "version-update:semver-major"
           - "version-update:semver-minor"
-      # jaq-std and the monty-types fork are on jiff 0.2, so 1.x would link a
-      # second jiff. Drop this once both have moved. jiff-tzdb, the zone data,
+      # The monty-types fork is on jiff 0.2, so 1.x would link a second jiff.
+      # Drop this once it has moved. jiff-tzdb, the zone data,
       # is not held back.
       - dependency-name: "jiff"
         update-types:

@@ -524,8 +524,9 @@ with it:
   covers it).
 - bashkit depends on `jiff-tzdb` 1 itself, because jiff 0.2 only takes 0.1.x,
   which has had no release since 1.0.0. So `jiff` can stay on the version of
-  jaq-std while Dependabot moves the zone rules. The `jiff-tzdb` 0.1.x in some
-  lockfiles is jaq-std's.
+  monty-types while Dependabot moves the zone rules. jaq-std is built without its
+  `time` feature, which brought a second database; see
+  [jq](../foundations/jq.md#time-and-time-zone).
 
 Turning it off narrows the closed timezone set of `TM-INF-018` to UTC alone.
 `date` then **reports that it cannot honour a named zone and exits 1**, rather

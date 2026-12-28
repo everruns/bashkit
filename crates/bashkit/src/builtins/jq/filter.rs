@@ -13,7 +13,8 @@ use super::compat::{
 };
 use super::errors::{format_compile_errors, format_load_errors};
 use super::{
-    InputData, Val, altpat, jaq_json, loc, messages, nesting, regex_compat, tail_calls, time,
+    InputData, Val, altpat, jaq_json, loc, messages, natives, nesting, regex_compat, tail_calls,
+    time,
 };
 
 pub(super) type CompiledFilter = jaq_core::Filter<InputData<Val>>;
@@ -181,8 +182,8 @@ where
         )))
         .map(|(name, arity, run)| (name, arity, jaq_core::Native::<D>::new(run)))
         .collect();
-    // Replace jaq-std's `regex`-crate-backed natives (matches/split_matches/
-    // split_) with our fancy-regex backed versions so patterns with
+    // The regex natives (matches/split_matches/split_) run on fancy-regex, not
+    // on the engine of jaq-std's `regex` feature, so patterns with
     // lookahead/lookbehind/atomic groups/backrefs work.
     let regex_funs: Vec<jaq_core::native::Fun<D>> = regex_compat::funs::<D>()
         .into_vec()
@@ -195,7 +196,8 @@ where
     // it ends the jq command with the halt code instead, so `halt` and
     // `halt_error` behave like jq without touching the host process.
     //
-    // jaq-std's `stderr_empty`/`debug_empty` write to the host (`log`);
+    // jaq-std's `stderr_empty`/`debug_empty` (its `log` feature, off here)
+    // write to the host;
     // ours buffer the text for this command's stderr (see `messages`).
     let message_funs: Vec<jaq_core::native::Fun<D>> = vec![
         (
@@ -204,28 +206,6 @@ where
             jaq_core::Native::<D>::new(|cv| {
                 messages::stderr(&cv.1);
                 Box::new(std::iter::empty())
-            }),
-        ),
-        // jq accepts base64 with non-zero trailing bits ("YW" is "a").
-        (
-            "decode_base64",
-            jaq_core::native::v(0),
-            jaq_core::Native::<D>::new(|cv| {
-                use base64::Engine;
-                use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
-                use jaq_std::ValT;
-                const LENIENT: GeneralPurpose = GeneralPurpose::new(
-                    &base64::alphabet::STANDARD,
-                    GeneralPurposeConfig::new()
-                        .with_decode_allow_trailing_bits(true)
-                        .with_decode_padding_mode(DecodePaddingMode::Indifferent),
-                );
-                jaq_core::native::bome(cv.1.try_as_utf8_bytes().and_then(|s| {
-                    LENIENT
-                        .decode(s)
-                        .map_err(|e| jaq_core::Error::str(e.to_string()))
-                        .map(Val::from_utf8_bytes)
-                }))
             }),
         ),
         (
@@ -238,13 +218,8 @@ where
         ),
     ];
     let native_funs = jaq_core::funs::<D>()
-        .chain(jaq_std::funs::<D>().filter(|(name, _, _)| {
-            !matches!(
-                *name,
-                "env" | "stderr_empty" | "debug_empty" | "decode_base64"
-            ) && !regex_compat::SHADOWED_NATIVE_NAMES.contains(name)
-                && !time::SHADOWED_NATIVE_NAMES.contains(name)
-        }))
+        .chain(jaq_std::base_funs::<D>())
+        .chain(natives::funs::<D>())
         .chain(message_funs)
         .chain(input_funs)
         .chain(regex_funs)
