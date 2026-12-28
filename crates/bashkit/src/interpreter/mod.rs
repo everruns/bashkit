@@ -16882,6 +16882,26 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn test_a_dropped_command_does_not_count_as_nesting() {
+        for cut in [
+            "timeout 0.001 command sleep 10",
+            "timeout 0.001 bash -c 'command command sleep 10'",
+            "x=$(timeout 0.001 command builtin command sleep 10)",
+        ] {
+            let fs: Arc<dyn FileSystem> = Arc::new(InMemoryFs::new());
+            let mut interp = Interpreter::new(Arc::clone(&fs));
+            let script = format!("for i in {{1..40}}; do {cut}; done >/dev/null; command echo ok");
+            let ast = Parser::new(&script).parse().unwrap();
+            let result = interp.execute(&ast).await.unwrap();
+            assert_eq!(
+                (result.stdout.trim(), result.stderr.trim()),
+                ("ok", ""),
+                "{cut}"
+            );
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn test_timeout_does_not_leak_bash_stdin_to_following_command() {
         let fs: Arc<dyn FileSystem> = Arc::new(InMemoryFs::new());
         let mut interp = Interpreter::new(Arc::clone(&fs));
