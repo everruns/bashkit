@@ -1,0 +1,18 @@
+# An agent in one bash loop that works in Linear through its MCP server.
+#
+# Member of the `contrib/llm` workspace, like `examples/chat-agent`: same Rust
+# version, lockfile and target directory.
+[package]
+name = "linear-agent"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100.0"
+license = "MIT"
+publish = false
+workspace = "../../contrib/llm"
+
+[dependencies]
+bashkit = { path = "../../crates/bashkit", default-features = false, features = ["aws-lc-rs", "http_client", "jq", "mcpfs"] }
+bashkit-llm = { path = "../../contrib/llm" }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }

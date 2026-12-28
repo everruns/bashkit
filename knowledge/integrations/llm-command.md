@@ -75,6 +75,8 @@ tool loop: a script runs commands and pipes their output.
   in-memory MCP servers (mcpfs). It is a member of the `contrib/llm` workspace,
   so both share one lockfile and one CI job. Without a key it plays scripted replies, which CI runs. The
   GIF in its README comes from `--record OUT.cast`.
+- `examples/linear-agent` is the same agent on Linear's MCP server, in the same
+  workspace. It needs keys, so CI only builds and tests it; run it by hand.
 
 User documentation: [The llm command](../../docs/llm-command.md). Its Rust examples
 are doc tests of the crate.

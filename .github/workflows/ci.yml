@@ -773,7 +773,7 @@ jobs:
           workspaces: contrib/llm
 
       - name: Check formatting
-        run: cargo fmt -p bashkit-llm -p chat-agent -- --check
+        run: cargo fmt -p bashkit-llm -p chat-agent -p linear-agent -- --check
 
       - name: Run clippy with every provider
         run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings

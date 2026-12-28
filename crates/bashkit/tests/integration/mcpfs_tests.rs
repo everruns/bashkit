@@ -14,7 +14,7 @@ use bashkit::{Bash, McpLimits, McpMount, McpServer};
 
 const CORPUS: &str = include_str!("../mcpfs_parity/corpus.sh");
 
-fn single(client: Arc<FixtureClient>) -> Bash {
+fn single(client: Arc<dyn bashkit::McpClient>) -> Bash {
     Bash::builder()
         .mcp_mount(
             "/mnt/mcp",
@@ -214,6 +214,51 @@ async fn invoke_rejects_paths_that_are_not_tools() {
     }
     let out = bash.exec("mcpfs; mcpfs bogus x").await.unwrap();
     assert_ne!(out.exit_code, 0);
+}
+
+/// A server of the size of Linear's: 150 tools with nested schemas.
+struct LargeServer;
+
+#[async_trait::async_trait]
+impl bashkit::McpClient for LargeServer {
+    async fn request(
+        &self,
+        method: &str,
+        _params: serde_json::Value,
+    ) -> Result<serde_json::Value, bashkit::McpError> {
+        let property = serde_json::json!({"anyOf": [
+            {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]},
+            {"type": "null"},
+        ]});
+        let properties: serde_json::Map<_, _> = (0..14)
+            .map(|i| (format!("option{i}"), property.clone()))
+            .collect();
+        let tools: Vec<_> = (0..150)
+            .map(|i| {
+                serde_json::json!({
+                    "name": format!("tool{i}"),
+                    "description": "Does one thing.",
+                    "inputSchema": {"type": "object", "properties": properties},
+                })
+            })
+            .collect();
+        Ok(match method {
+            "initialize" => serde_json::json!({
+                "protocolVersion": "2025-11-25",
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "large", "version": "1"},
+            }),
+            "tools/list" => serde_json::json!({"tools": tools}),
+            _ => serde_json::json!({}),
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_large_server_fits_the_default_limits() {
+    let mut bash = single(Arc::new(LargeServer));
+    let out = bash.exec("ls /mnt/mcp/tools | wc -l").await.unwrap();
+    assert_eq!(out.stdout, "150\n", "{}", out.stderr);
 }
 
 #[tokio::test]

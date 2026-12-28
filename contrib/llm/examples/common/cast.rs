@@ -33,6 +33,12 @@ impl Recording {
         self.skipped += time;
     }
 
+    /// Leave time out of the recording that passed just now.
+    #[allow(dead_code)] // Not every example waits for a human.
+    pub fn leave_out(&mut self, time: Duration) {
+        self.started += time;
+    }
+
     /// Type a line key by key, then press Enter.
     pub fn type_line(&mut self, line: &str) {
         for key in line.chars() {
