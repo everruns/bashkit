@@ -30,6 +30,8 @@
 
 * **Filters at the end of a collected pipeline take the whole live-byte limit (#3215)**: `{ a | b | cat; } > f` failed at half of it. `cat` copied its input, and about twenty other filters handed over an output buffer that was charged for its spare capacity. Buffers are trimmed before they are charged, and `cat` shares its stdin. `every_filter_carries_the_whole_live_byte_limit` sweeps 28 filters in five places. See [Shell stdin ownership](foundations/architecture.md#shell-stdin-ownership).
 
+* **libc 0.2.192**: the `Cargo.lock` bump carries its cargo-vet delta audit in `supply-chain/audits.toml`, reviewed from the published 0.2.191->0.2.192 crates. Dependabot cannot write `supply-chain/`, so its bump alone fails the Audit job.
+
 ## 2026-12-27
 
 * **Threat**: TM-DOS-026 hardened. A nameref whose subscript leads back to itself (`declare -n z='i[z[z]]'; $((z))`) overflowed the native stack and ended the host process, because each reference started an evaluation with a full depth and fuel budget. The interpreter now holds one budget for all nested evaluations. Keys inside keys (`${c[${c[…`) use its depth too. See [Threat Model](security/threat-model.md).

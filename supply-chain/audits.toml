@@ -444,6 +444,12 @@ criteria = "safe-to-deploy"
 delta = "0.2.190 -> 0.2.191"
 notes = "Reviewed delta 0.2.190->0.2.191: declaration-only changes - new Apple in6_aliasreq/ifaliasreq and OpenBSD sensordev structs, SIOC*/AI_*/NI_*/POSIX_SPAWN_*/F_SET{NOSIGPIPE} constants, cfg widening to all Apple targets, AIX statvfs.f_fsid restored to c_ulong, FreeBSD aarch64 gpregs/fpregs layout fix, new elf_common module. No executable logic and no added unsafe."
 
+[[audits.libc]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "0.2.191 -> 0.2.192"
+notes = "Reviewed delta 0.2.191->0.2.192 from the published crates: new aarch64-unknown-qtee target (build.rs only adds qtee to the target_os list), wasm64-emscripten/wasip3 cfg widening, and new declaration bindings - Linux capget/capset and CAP_*, PROCMAP_QUERY/PAGEMAP_SCAN, fd-based mount API, mmc/fsverity, memfd_create, Apple proc_regioninfo, posix_spawn chdir variants, tzset, WASI pipe/pipe2, Redox dl_iterate_phdr, QNX SIGEV_PULSE. Type/layout fixes are on targets bashkit does not build (Hurd/ESP-IDF/Emscripten corrections, ELF32/64_R_INFO precedence, Fuchsia EFD_CLOEXEC); the one breaking change, Linux-GNU CLONE_CLEAR_SIGHAND/CLONE_INTO_CGROUP widened c_int->c_ulonglong, is unused in this workspace. New unsafe is limited to the QNX SIGEV_PULSE_INIT helper and the dl_iterate_phdr callback type; no new std fs/net/process/env use."
+
 [[audits.log]]
 who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"
