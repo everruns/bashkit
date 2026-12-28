@@ -262,6 +262,14 @@ impl<'a> Machine<'a> {
         self.exit_code.is_some()
     }
 
+    /// Bytes of the current segment not read when `q` or `Q` ended the run.
+    pub(super) fn unread_bytes(&self) -> usize {
+        self.lines[self.cursor.min(self.lines.len())..]
+            .iter()
+            .map(|l| l.text.len() + usize::from(l.had_newline))
+            .sum()
+    }
+
     /// Refuse pattern/hold growth (or exhausted aggregate work / an expired
     /// deadline) by parking the error on the output sink. `run_segment`
     /// already aborts on a sink error, so this surfaces as `Err` ->

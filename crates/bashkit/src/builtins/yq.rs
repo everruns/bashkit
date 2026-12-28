@@ -219,6 +219,13 @@ impl Builtin for Yq {
 
 type ArgResult<T> = std::result::Result<T, Box<ExecResult>>;
 
+/// Whether `yq args` reads stdin.
+pub(crate) fn reads_stdin(args: &[String]) -> bool {
+    parse_args(args).is_ok_and(|args| {
+        !args.null_input && (args.files.is_empty() || args.files.iter().any(|f| f == "-"))
+    })
+}
+
 fn parse_args(raw: &[String]) -> ArgResult<Args> {
     let mut args = Args {
         filter: ".".into(),

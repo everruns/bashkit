@@ -180,6 +180,12 @@ impl Pipe {
         s.wake_writer();
     }
 
+    /// Whether data or the end of input is there.
+    pub(crate) fn is_readable(&self) -> bool {
+        let s = self.lock();
+        s.available() > 0 || s.write_closed
+    }
+
     /// Wait for data or end of input; returns the available bytes, empty at
     /// end of input.
     pub(crate) async fn read_some(&self) -> Vec<u8> {

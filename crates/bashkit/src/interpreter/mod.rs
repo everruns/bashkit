@@ -68,12 +68,14 @@ mod redirection;
 mod script_plan;
 mod state;
 mod stdin;
+mod stdin_demand;
 mod time_command;
 mod xtrace;
 
 #[allow(unused_imports)]
 pub use jobs::{JobInfo, JobState, JobTable, SharedJobTable};
 pub use state::{BuiltinSideEffect, ControlFlow, ExecResult};
+use stdin_demand::StdinDemand;
 use time_command::{
     TimeUsage, render_time_format, render_timeformat, sanitize_time_path, validate_time_format,
     verbose_time_report,
@@ -83,7 +85,7 @@ use time_command::{
 use std::collections::{HashMap, HashSet};
 use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 
 static TIME_REPORT_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -927,21 +929,6 @@ impl InputUse<'static> {
     }
 }
 
-/// How much of a streaming stdin a command needs before it starts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum StdinDemand {
-    /// Never reads stdin.
-    Nothing,
-    /// One line (`read`).
-    Line,
-    /// First N lines, then stops reading (`head -n N`).
-    Lines(usize),
-    /// First N bytes, then stops reading (`head -c N`).
-    Bytes(usize),
-    /// Everything up to end of input.
-    All,
-}
-
 /// Whether a growing buffer meets a [`StdinDemand`] yet. Each byte is looked
 /// at once: recounting the whole buffer per chunk made `head -n N` on a pipe
 /// quadratic.
@@ -949,6 +936,7 @@ struct DemandMeter {
     want: StdinDemand,
     scanned: usize,
     lines: usize,
+    record: Option<builtins::RecordScan>,
 }
 
 impl DemandMeter {
@@ -957,12 +945,20 @@ impl DemandMeter {
             want,
             scanned: 0,
             lines: 0,
+            record: match want {
+                StdinDemand::Record(spec) => Some(builtins::RecordScan::new(spec)),
+                _ => None,
+            },
         }
     }
 
     /// `buf` is the same buffer as in the last call, with bytes appended.
     fn satisfied(&mut self, buf: &[u8]) -> bool {
+        if let Some(record) = &mut self.record {
+            return record.end(buf).is_some();
+        }
         let lines = match self.want {
+            StdinDemand::Record(_) => return false,
             StdinDemand::Nothing => return true,
             StdinDemand::All => return false,
             StdinDemand::Bytes(n) => return buf.len() >= n,
@@ -1002,66 +998,8 @@ async fn feed_endless_device(
 /// Commands that run another command and leave stdin to it.
 const COMMAND_RUNNERS: &[&str] = &[
     "eval", "source", ".", "exec", "env", "timeout", "nice", "nohup", "setsid", "stdbuf", "ionice",
-    "flock", "sudo", "time", "find",
+    "flock", "sudo", "time", "find", "watch",
 ];
-
-fn stdin_demand(name: &str, args: &[String]) -> StdinDemand {
-    match name {
-        // Never read stdin: they must not drain a live pipe (`yes | { trap
-        // ... EXIT; head -1; }`) or wait for a coproc's input to close.
-        // Not here: anything with an interactive or `-` mode (`rm -i`,
-        // `date -f -`), wrappers and shell-code runners (`env`, `eval`).
-        "echo" | "printf" | "true" | "false" | ":" | "exit" | "return" | "break" | "continue"
-        | "sleep" | "test" | "[" | "cd" | "export" | "local" | "declare" | "set" | "unset"
-        | "shift" | "" | "alias" | "unalias" | "trap" | "type" | "hash" | "pwd" | "umask"
-        | "shopt" | "readonly" | "typeset" | "let" | "jobs" | "wait" | "kill" | "getopts"
-        | "dirs" | "pushd" | "popd" | "enable" | "caller" | "disown" | "times" | "ulimit"
-        | "compgen" | "complete" | "compopt" | "help" | "mkdir" | "rmdir" | "touch" | "chmod"
-        | "ls" | "basename" | "dirname" | "realpath" | "readlink" | "seq" | "yes" | "whoami"
-        | "hostname" | "uname" | "id" | "nproc" | "mktemp" | "printenv" => StdinDemand::Nothing,
-        "read"
-            if !args
-                .iter()
-                .any(|a| a.starts_with('-') && (a.contains('d') || a.contains('N'))) =>
-        {
-            StdinDemand::Line
-        }
-        "head" => head_demand(args),
-        "mapfile" | "readarray" => {
-            builtins::mapfile_record_count(args).map_or(StdinDemand::All, StdinDemand::Lines)
-        }
-        "od" => dump_demand(
-            args,
-            &["-N", "--read-bytes"],
-            &["-j", "--skip-bytes"],
-            &["-A", "-t", "-S"],
-        ),
-        "xxd" => dump_demand(
-            args,
-            &["-l", "-len"],
-            &["-s", "-seek"],
-            &["-c", "-g", "-o", "-n", "-cols", "-groupsize"],
-        ),
-        "hexdump" => dump_demand(args, &["-n"], &["-s"], &["-e", "-f"]),
-        "cat" | "tac" | "rev" | "wc" | "md5sum" | "sha1sum" | "sha256sum" | "sha512sum"
-        | "cksum" => file_operand_demand(args, &["-s", "--separator"]),
-        "tail" => file_operand_demand(args, &["-n", "-c", "--lines", "--bytes"]),
-        "sort" => file_operand_demand(
-            args,
-            &[
-                "-k",
-                "-t",
-                "-o",
-                "-S",
-                "-T",
-                "--key",
-                "--field-separator",
-                "--output",
-            ],
-        ),
-        _ => StdinDemand::All,
-    }
-}
 
 /// The command that reads stdin when `name args` runs: `builtin read -r x`
 /// and `command -p cat` read as `read` and `cat`. `command -v`/`-V` only
@@ -1104,250 +1042,6 @@ fn stdin_reader(name: &str, args: &[String]) -> usize {
         };
         current = target;
         skip = next + 1;
-    }
-}
-
-// Only readers without a file operand see EBADF. Keep the check after
-// argument hooks, and leave commands with their own input parser (sed)
-// to report the error at the point they actually open stdin.
-fn closed_input_status(name: &str, args: &[String]) -> Option<i32> {
-    if args
-        .iter()
-        .any(|a| matches!(a.as_str(), "--help" | "--version"))
-    {
-        return None;
-    }
-    let reads = match name {
-        "grep" | "egrep" | "fgrep" => return consumes_all_stdin(name, args).then_some(2),
-        "sort" => return (stdin_demand(name, args) != StdinDemand::Nothing).then_some(2),
-        "cat" | "tac" | "wc" | "rev" | "head" | "tail" | "od" | "cksum" | "md5sum" | "sha1sum"
-        | "sha256sum" | "sha512sum" => !matches!(
-            stdin_demand(name, args),
-            StdinDemand::Nothing | StdinDemand::Bytes(0) | StdinDemand::Lines(0)
-        ),
-        "read" | "tr" => true,
-        "shuf"
-            if args.iter().any(|a| {
-                a == "-e" || a == "--echo" || a.starts_with("-i") || a.starts_with("--input-range")
-            }) =>
-        {
-            false
-        }
-        "b2sum" | "base32" | "base64" | "bzip2" | "cut" | "expand" | "factor" | "fmt" | "fold"
-        | "gunzip" | "gzip" | "nl" | "numfmt" | "paste" | "pr" | "sha224sum" | "sha384sum"
-        | "shuf" | "split" | "sum" | "tsort" | "unexpand" | "uniq" => {
-            let valued: &[&str] = match name {
-                "cut" => &[
-                    "-c",
-                    "-b",
-                    "-d",
-                    "-f",
-                    "--characters",
-                    "--bytes",
-                    "--fields",
-                    "--delimiter",
-                ],
-                "expand" | "unexpand" => &["-t", "--tabs"],
-                "base32" | "base64" | "fold" | "fmt" => &["-w", "--width", "--wrap"],
-                "paste" => &["-d", "--delimiters"],
-                "shuf" => &["-n", "-o", "--head-count", "--output"],
-                "split" => &["-l", "-n", "-b", "--lines", "--bytes"],
-                "uniq" => &["-f", "-s", "-w"],
-                _ => &[],
-            };
-            file_operand_demand(args, valued) != StdinDemand::Nothing
-        }
-        _ => false,
-    };
-    reads.then_some(1)
-}
-
-/// Builtins that read all of stdin when they run this way: filters with no
-/// file operand (`-` is stdin), `tr`, and `tee` (its operands are outputs).
-/// Conservative: an option value that looks like an operand (`sort -k 2`)
-/// counts as a file, which only means the shell does not drop the input.
-fn consumes_all_stdin(name: &str, args: &[String]) -> bool {
-    let no_file_operand = |args: &[String]| {
-        let mut options = true;
-        args.iter().all(|a| {
-            if options && a == "--" {
-                options = false;
-                return true;
-            }
-            a == "-" || (options && a.starts_with('-') && a.len() > 1)
-        })
-    };
-    match name {
-        "tr" | "tee" => true,
-        "cat" | "tac" | "rev" | "wc" | "sort" | "uniq" | "nl" | "base64" | "md5sum" | "sha1sum"
-        | "sha256sum" | "sha512sum" | "cksum" | "fold" | "expand" | "unexpand" | "strings" => {
-            no_file_operand(args)
-        }
-        "grep" | "egrep" | "fgrep" => {
-            // The first operand is the pattern unless `-e`/`-f` gave one.
-            let mut has_pattern = false;
-            let mut operands = 0usize;
-            let mut options = true;
-            let mut it = args.iter();
-            while let Some(a) = it.next() {
-                if options && a == "--" {
-                    options = false;
-                } else if options && a.starts_with("--") {
-                    has_pattern |= a.starts_with("--regexp") || a.starts_with("--file");
-                    if !a.contains('=')
-                        && matches!(
-                            a.as_str(),
-                            "--regexp"
-                                | "--file"
-                                | "--max-count"
-                                | "--after-context"
-                                | "--before-context"
-                                | "--context"
-                                | "--label"
-                        )
-                    {
-                        it.next();
-                    }
-                } else if options && a.starts_with('-') && a.len() > 1 {
-                    // `-e PAT`, `-ePAT`, `-ie PAT`: the value is the rest of
-                    // the cluster after the option letter, or the next word.
-                    let flags = &a[1..];
-                    if let Some(i) = flags.find(['e', 'f', 'm', 'A', 'B', 'C']) {
-                        has_pattern |= matches!(flags.as_bytes()[i], b'e' | b'f');
-                        if i + 1 == flags.len() {
-                            it.next();
-                        }
-                    }
-                } else if a != "-" {
-                    operands += 1;
-                }
-            }
-            operands <= usize::from(!has_pattern)
-        }
-        _ => false,
-    }
-}
-
-/// `head [-n N | -c N | -N]` with no file operands; anything else reads all.
-/// `od -N N -j S`, `xxd -l N -s S`, `hexdump -n N -s S` on stdin read
-/// `S + N` bytes. Anything not understood (an operand, a suffix like `1K`,
-/// an unknown option with a value) means all of it.
-fn dump_demand(args: &[String], count: &[&str], skip: &[&str], valued: &[&str]) -> StdinDemand {
-    let (mut n, mut s) = (None, 0usize);
-    let mut files = false;
-    let mut it = args.iter();
-    while let Some(arg) = it.next() {
-        let a = arg.as_str();
-        // `Some(None)`: the value is the next word; `Some(Some(v))`: attached
-        // (`-N20`, `--read-bytes=20`).
-        let flag_value = |flags: &[&str]| -> Option<Option<&str>> {
-            flags.iter().find_map(|f| {
-                if a == *f {
-                    Some(None)
-                } else if f.starts_with("--") {
-                    a.strip_prefix(f)
-                        .and_then(|v| v.strip_prefix('='))
-                        .map(Some)
-                } else if f.len() == 2 {
-                    a.strip_prefix(f).filter(|v| !v.is_empty()).map(Some)
-                } else {
-                    None
-                }
-            })
-        };
-        let parse = |v: Option<&str>, it: &mut std::slice::Iter<'_, String>| {
-            v.or_else(|| it.next().map(String::as_str))
-                .filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
-                .and_then(|v| v.parse::<usize>().ok())
-        };
-        if let Some(v) = flag_value(count) {
-            let Some(v) = parse(v, &mut it) else {
-                return StdinDemand::All;
-            };
-            n = Some(v);
-        } else if let Some(v) = flag_value(skip) {
-            let Some(v) = parse(v, &mut it) else {
-                return StdinDemand::All;
-            };
-            s = v;
-        } else if valued.contains(&a) {
-            it.next();
-        } else if a == "-" {
-            return StdinDemand::All;
-        } else if !a.starts_with('-') {
-            files = true;
-        }
-    }
-    if files {
-        return StdinDemand::Nothing;
-    }
-    n.and_then(|n| n.checked_add(s))
-        .map_or(StdinDemand::All, StdinDemand::Bytes)
-}
-
-fn head_demand(args: &[String]) -> StdinDemand {
-    let mut demand = StdinDemand::Lines(10);
-    let mut files = false;
-    let mut it = args.iter();
-    while let Some(arg) = it.next() {
-        let (lines, value) = match arg.as_str() {
-            "-n" | "--lines" => (true, it.next().map(String::as_str)),
-            "-c" | "--bytes" => (false, it.next().map(String::as_str)),
-            "-q" | "-v" | "--quiet" | "--silent" | "--verbose" => continue,
-            a if a.starts_with("--lines=") => (true, Some(&a[8..])),
-            a if a.starts_with("--bytes=") => (false, Some(&a[8..])),
-            a if a.starts_with("-n") => (true, Some(&a[2..])),
-            a if a.starts_with("-c") => (false, Some(&a[2..])),
-            a if a.len() > 1
-                && a.starts_with('-')
-                && a[1..].bytes().all(|b| b.is_ascii_digit()) =>
-            {
-                (true, Some(&a[1..]))
-            }
-            "-" => return StdinDemand::All,
-            a if !a.starts_with('-') => {
-                files = true;
-                continue;
-            }
-            _ => return StdinDemand::All,
-        };
-        let Some(n) = value.and_then(|v| v.parse::<usize>().ok()) else {
-            return StdinDemand::All;
-        };
-        demand = if lines {
-            StdinDemand::Lines(n)
-        } else {
-            StdinDemand::Bytes(n)
-        };
-    }
-    if files { StdinDemand::Nothing } else { demand }
-}
-
-/// Demand of a reader that takes stdin only without file operands or for a
-/// `-` operand (`cat a.txt` in a coproc must not wait for its input to close).
-/// `valued` lists the separate-word options that take a value (`tail -n 1`).
-fn file_operand_demand(args: &[String], valued: &[&str]) -> StdinDemand {
-    let mut files = false;
-    let mut it = args.iter();
-    let mut options = true;
-    while let Some(arg) = it.next() {
-        let a = arg.as_str();
-        if a == "-" {
-            return StdinDemand::All;
-        } else if options && a == "--" {
-            options = false;
-        } else if options && a.starts_with('-') {
-            if valued.contains(&a) {
-                it.next();
-            }
-        } else {
-            files = true;
-        }
-    }
-    if files {
-        StdinDemand::Nothing
-    } else {
-        StdinDemand::All
     }
 }
 
@@ -2523,6 +2217,9 @@ pub struct Interpreter {
     /// Where a host command or builtin reports how many bytes of the inherited stdin
     /// it read (taken at dispatch, see `consume_inherited_stdin`).
     builtin_stdin_consumed: Option<Arc<std::sync::atomic::AtomicUsize>>,
+    /// Exit status of the running `read` when its `-t` ended the wait for a
+    /// pipe: 142 for time out, 1 for a `-t 0` that found nothing; else 0.
+    read_wait_status: AtomicI32,
     /// `$BASH_SUBSHELL`: subshell nesting (`( )`, `$( )`, pipeline stages, jobs).
     bash_subshell: u32,
     /// `$BASHPID` of the subshell running now: a virtual pid from the job
@@ -3264,6 +2961,7 @@ impl Interpreter {
             builtin_stdout_pipe: None,
             builtin_stdin_pipe: None,
             builtin_stdin_consumed: None,
+            read_wait_status: AtomicI32::new(0),
             bash_subshell: 0,
             bashpid: 0,
             exit_trap_owner: 0,
@@ -3507,6 +3205,7 @@ impl Interpreter {
             builtin_stdout_pipe: None,
             builtin_stdin_pipe: None,
             builtin_stdin_consumed: None,
+            read_wait_status: AtomicI32::new(0),
             bash_subshell: self.bash_subshell + 1,
             bashpid: self.jobs.lock().alloc_pid(),
             exit_trap_owner: self.exit_trap_owner,
@@ -8640,7 +8339,7 @@ impl Interpreter {
     /// After a command read the shell's stdin (a shared clone): drop what it
     /// read so the next reader continues after it. A host command reports
     /// its count; for builtins the shell knows which read all of their
-    /// input (`cat`, `wc`, `sort` without file operands, `tr`, `tee`) or a
+    /// input (`cat`, `sed`, `sort` without file operands, `tr`, `tee`) or a
     /// counted prefix (`head -n N`). Any other command leaves stdin as it
     /// was: a command that does not read must not eat the loop's input.
     fn consume_inherited_stdin(&mut self, reader: &str, args: &[String], reported: usize) {
@@ -8649,28 +8348,15 @@ impl Interpreter {
         };
         let used = if reported != usize::MAX {
             reported
-        } else if matches!(reader, "od" | "xxd" | "hexdump") {
-            match stdin_demand(reader, args) {
-                StdinDemand::Bytes(n) => n.min(ps.len()),
-                StdinDemand::All => ps.len(),
-                _ => 0,
-            }
-        } else if matches!(reader, "mapfile" | "readarray") {
-            match stdin_demand(reader, args) {
-                StdinDemand::Lines(n) => lines_len(ps.as_bytes(), n),
-                _ => ps.len(),
-            }
-        } else if consumes_all_stdin(reader, args) {
-            ps.len()
-        } else if reader == "head" {
-            match head_demand(args) {
-                StdinDemand::Bytes(n) => n,
-                StdinDemand::Lines(n) => lines_len(ps.as_bytes(), n),
-                // File operands: head reads them, not stdin.
-                _ => 0,
-            }
         } else {
-            0
+            match stdin_demand::known_demand(reader, args, self.is_bundled(reader)) {
+                Some(StdinDemand::All) => ps.len(),
+                Some(StdinDemand::Bytes(n)) => n.min(ps.len()),
+                Some(StdinDemand::Lines(n)) => lines_len(ps.as_bytes(), n),
+                Some(StdinDemand::Line) => lines_len(ps.as_bytes(), 1),
+                // `read` takes its record before it runs.
+                Some(StdinDemand::Record(_) | StdinDemand::Nothing) | None => 0,
+            }
         };
         drop(ps);
         self.stdin.consume_front(used);
@@ -8687,6 +8373,16 @@ impl Interpreter {
         stdin
             .filter(|given| !self.stdin.hands_down(given))
             .map_or(0, crate::StreamData::len)
+    }
+
+    /// Whether `name` is the command bashkit ships, not one of the host's.
+    fn is_bundled(&self, name: &str) -> bool {
+        !self.custom_builtin_names.contains(name) && !self.has_host_builtin(name)
+    }
+
+    /// How much of its stdin `name args` needs before it runs.
+    fn stdin_demand(&self, name: &str, args: &[String]) -> StdinDemand {
+        stdin_demand::known_demand(name, args, self.is_bundled(name)).unwrap_or(StdinDemand::All)
     }
 
     /// `/usr/bin/cat` reads stdin as `cat` does.
@@ -9993,6 +9689,7 @@ impl Interpreter {
                 (args[skip - 1].as_str(), &args[skip..])
             };
             let reader = self.command_of_path(reader);
+            let reader_is_read = reader == "read";
             // A command that reads the streaming pipe itself shares it with
             // the shell instead of taking it: what it does not read stays for
             // the next reader (#3141). Not when it has an input of its own:
@@ -10060,7 +9757,7 @@ impl Interpreter {
                         demand: if name == "exec" {
                             StdinDemand::Nothing
                         } else {
-                            stdin_demand(reader, reader_args)
+                            self.stdin_demand(reader, reader_args)
                         },
                         read_args: (reader == "read").then_some(reader_args),
                         share: runs_commands && name != "exec",
@@ -10123,7 +9820,7 @@ impl Interpreter {
                 Some(fd) => match self.input_fds.get(&fd).cloned() {
                     Some(fd) => {
                         let read_args = (reader == "read").then_some(reader_args);
-                        let demand = stdin_demand(reader, reader_args);
+                        let demand = self.stdin_demand(reader, reader_args);
                         Box::pin(self.take_input(&fd.source, demand, read_args)).await
                     }
                     // Open for writing only.
@@ -10135,10 +9832,11 @@ impl Interpreter {
             let demand = if runs_commands {
                 StdinDemand::Nothing
             } else {
-                stdin_demand(reader, reader_args)
+                self.stdin_demand(reader, reader_args)
             };
             if stdin.is_none() && !reads_pipe_itself && self.stdin.pipe().is_some() {
-                Box::pin(self.stdin.fill(demand, true)).await;
+                let read_args = (reader == "read").then_some(reader_args);
+                Box::pin(self.fill_input(&self.stdin, demand, read_args, true)).await;
             }
 
             // Without an input of its own the command reads the shell's
@@ -10222,6 +9920,15 @@ impl Interpreter {
                 }
                 None => self.dispatch_command(name, command, args, stdin).await,
             };
+            let mut result = result;
+            if reader_is_read {
+                let waited = self.read_wait_status.swap(0, Ordering::Relaxed);
+                if waited != 0
+                    && let Ok(result) = &mut result
+                {
+                    result.exit_code = waited;
+                }
+            }
             self.builtin_stdin_pipe = None;
             self.builtin_stdin_consumed = None;
             if let Some((slot, reader, reader_args)) = consumer {
@@ -10531,7 +10238,7 @@ impl Interpreter {
 
             let closed_status = if bundled && stdin.is_some_and(crate::StreamData::is_closed_stdin)
             {
-                closed_input_status(name, args)
+                stdin_demand::closed_input_status(name, args, self.is_bundled(name))
             } else {
                 None
             };
