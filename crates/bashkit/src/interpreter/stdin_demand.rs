@@ -407,6 +407,8 @@ pub(super) fn known_demand(name: &str, args: &[String], bundled: bool) -> Option
         }
         // Its files come first, then stdin.
         "bc" => StdinDemand::All,
+        // `mcpfs invoke TOOL -`: the arguments of the call come from stdin.
+        "mcpfs" => all_if(args.iter().any(|a| a == "-" || a == "--stdin-or-empty")),
         "dd" => match builtins::dd_stdin_bytes(args) {
             Some(builtins::StdinBytes::First(n)) => StdinDemand::Bytes(n),
             Some(builtins::StdinBytes::All) => StdinDemand::All,
@@ -673,6 +675,7 @@ mod tests {
             "sed p",
             "sed -n -e p",
             "sed p -",
+            "mcpfs invoke t -",
             "sed -f - f",
             "sed -i.bak p",
             "awk {print}",
