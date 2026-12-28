@@ -390,7 +390,10 @@ async fn git_commit(
         },
     };
 
-    match git_client.commit(&ctx.fs, ctx.cwd, &message).await {
+    match git_client
+        .commit(&ctx.fs, ctx.cwd, &message, ctx.clock().wall().now())
+        .await
+    {
         Ok(output) => Ok(ExecResult::ok(output)),
         Err(e) => Ok(ExecResult::err(format!("{}\n", e), 1)),
     }

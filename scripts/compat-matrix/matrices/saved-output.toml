@@ -26,7 +26,7 @@ place = [
   "k() { {write}; }; k > g",
   "eval '{write}' > g",
   "for i in 1 2; do {write}; done > g",
-  "cat <({write})",
+  "cat <({write}) > g",
 ]
 write = [
   "echo a >&3",

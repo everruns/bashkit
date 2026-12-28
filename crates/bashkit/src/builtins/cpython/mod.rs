@@ -321,6 +321,7 @@ impl Builtin for CPython {
                 stdlib_path: bashkit_cpython_wasm::STDLIB_ZIP_PATH,
                 stdlib: bashkit_cpython_wasm::STDLIB_ZIP,
                 deadline,
+                clock: ctx.clock(),
                 http: http::HttpState::new(
                     #[cfg(feature = "http_client")]
                     ctx.http_client.cloned(),

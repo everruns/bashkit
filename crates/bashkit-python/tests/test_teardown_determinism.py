@@ -224,8 +224,14 @@ async def slow(params, stdin=None):
 
 t = ScriptedTool("api", timeout_seconds=0.05)
 t.add_tool("slow", "Slow", callback=slow)
-assert t.execute_sync("slow").exit_code == 1
-assert cancelling.wait(2), "callback never cancelled"
+# On a busy machine the timeout can pass before the callback starts, and then
+# nothing is left to cancel. Try again until one is abandoned while it runs.
+for _ in range(20):
+    assert t.execute_sync("slow").exit_code == 1
+    if cancelling.wait(0.5):
+        break
+else:
+    raise AssertionError("callback never cancelled")
 """
 
 

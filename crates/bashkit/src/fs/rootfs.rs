@@ -26,7 +26,7 @@
 //!   `nobody` (no root line), so a `root:x:0:0` match always means a host leak.
 //! - Turned off with `BashBuilder::rootfs(false)`.
 
-use crate::time_compat::SystemTime;
+use crate::time_compat::{Instant, SystemTime, WallClock};
 use async_trait::async_trait;
 use std::collections::{BTreeSet, HashSet};
 use std::io::{Error as IoError, ErrorKind};
@@ -157,16 +157,27 @@ pub(crate) struct RootFs {
     sys: Arc<InMemoryFs>,
     /// Commands with a virtual stub in every [`BIN_DIRS`] entry.
     commands: RwLock<Arc<BTreeSet<String>>>,
+    /// For `/proc/uptime`.
+    started: Instant,
+    /// The time on every file of the system layer, in the sandbox's clock.
+    /// THREAT[TM-INF-018]: the shared layer's own times tell when this process
+    /// first built it, which is the host's time and maybe another tenant's.
     built: SystemTime,
 }
 
 impl RootFs {
-    pub(crate) fn new(inner: Arc<dyn FileSystem>, username: &str, hostname: &str) -> Self {
+    pub(crate) fn new(
+        inner: Arc<dyn FileSystem>,
+        username: &str,
+        hostname: &str,
+        clock: WallClock,
+    ) -> Self {
         Self {
             inner,
             sys: system_layer(username, hostname),
             commands: RwLock::new(Arc::default()),
-            built: SystemTime::now(),
+            started: Instant::now(),
+            built: clock.system_now(),
         }
     }
 
@@ -301,6 +312,15 @@ impl RootFs {
         commands.contains(name).then(|| name.to_string())
     }
 
+    /// `metadata` from the shared layer with this session's time.
+    fn dated(&self, metadata: Metadata) -> Metadata {
+        Metadata {
+            modified: self.built,
+            created: self.built,
+            ..metadata
+        }
+    }
+
     fn stub_metadata(&self, name: &str) -> Metadata {
         Metadata {
             uid: 1000,
@@ -327,10 +347,7 @@ impl RootFs {
         }
         if p == Path::new(PROC_UPTIME) {
             super::charge_read(charge, 64)?;
-            let up = SystemTime::now()
-                .duration_since(self.built)
-                .unwrap_or_default()
-                .as_secs_f64();
+            let up = self.started.elapsed().as_secs_f64();
             let idle = up * crate::builtins::VIRTUAL_NPROC as f64;
             return Ok(format!("{up:.2} {idle:.2}\n").into_bytes());
         }
@@ -346,7 +363,7 @@ impl RootFs {
     async fn sys_stat(&self, p: &Path) -> Result<Metadata> {
         match self.stub_name(p) {
             Some(name) => Ok(self.stub_metadata(&name)),
-            None => self.sys.stat(p).await,
+            None => self.sys.stat(p).await.map(|m| self.dated(m)),
         }
     }
 
@@ -423,6 +440,9 @@ impl RootFs {
             .read_dir_bounded(&p, charge)
             .await
             .and_then(|mut entries| {
+                for entry in &mut entries {
+                    entry.metadata = self.dated(entry.metadata.clone());
+                }
                 if BIN_DIRS.iter().any(|d| p == Path::new(d)) {
                     let commands = self.commands.read().unwrap_or_else(|e| e.into_inner());
                     for name in commands.iter() {
@@ -668,7 +688,7 @@ mod tests {
 
     fn rootfs() -> RootFs {
         let inner: Arc<dyn FileSystem> = Arc::new(InMemoryFs::new());
-        let fs = RootFs::new(inner, "sandbox", "bashkit-sandbox");
+        let fs = RootFs::new(inner, "sandbox", "bashkit-sandbox", WallClock::default());
         fs.set_commands(["ls", "env"].into_iter());
         fs
     }
@@ -753,7 +773,7 @@ mod tests {
     async fn embedder_proc_dir_accepts_new_files() {
         let inner = Arc::new(InMemoryFs::new());
         inner.mkdir(Path::new("/proc/app"), true).await.unwrap();
-        let fs = RootFs::new(inner, "sandbox", "bashkit-sandbox");
+        let fs = RootFs::new(inner, "sandbox", "bashkit-sandbox", WallClock::default());
         fs.write_file(Path::new("/proc/app/state"), b"ok")
             .await
             .unwrap();
@@ -767,7 +787,7 @@ mod tests {
     async fn session_files_shadow_system_files() {
         let inner = Arc::new(InMemoryFs::new());
         inner.add_file("/etc/hostname", "custom\n", 0o644);
-        let fs = RootFs::new(inner, "sandbox", "bashkit-sandbox");
+        let fs = RootFs::new(inner, "sandbox", "bashkit-sandbox", WallClock::default());
         assert_eq!(
             fs.read_file(Path::new("/etc/hostname")).await.unwrap(),
             b"custom\n"

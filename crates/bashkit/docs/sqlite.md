@@ -108,6 +108,18 @@ sqlite :memory: '
 Dot-commands must be on their own line. `.read` is bounded to 16 levels
 of nesting to prevent stack overflow on self-referential scripts.
 
+## Date and time
+
+`CURRENT_TIMESTAMP`, `date('now')` and the other date functions use the
+sandbox's clock ([`fixed_epoch`](crate::BashBuilder::fixed_epoch),
+[`epoch_offset`](crate::BashBuilder::epoch_offset)). `localtime` and `utc` use the
+script's `TZ`, and UTC when it is unset.
+
+When one of the two clock options is set, a database file made elsewhere whose
+views, triggers or indexes use `CURRENT_TIMESTAMP`, `CURRENT_DATE` or
+`CURRENT_TIME` is refused, because it would show the host's time. Write
+`datetime()`, `date()` or `time()` there instead.
+
 ## Resource limits
 
 `SqliteLimits` bounds script size, database size, query results, and rendered

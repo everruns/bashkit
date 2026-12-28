@@ -29,7 +29,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crate::time_compat::Instant;
+use crate::time_compat::{Instant, RunTime};
 
 /// Default `max_function_depth`.
 const DEFAULT_MAX_FUNCTION_DEPTH: usize = 16;
@@ -987,6 +987,7 @@ struct ExecutionBudgetInner {
     input_bytes: AtomicU64,
     live_bytes: AtomicU64,
     deadline: Option<Instant>,
+    run_time: RunTime,
     cancelled: Arc<AtomicBool>,
     poisoned: Mutex<Option<ExecutionBudgetExceeded>>,
     closed: AtomicBool,
@@ -1012,6 +1013,15 @@ impl ExecutionBudget {
     /// Create a request budget from configured limits and the interpreter's
     /// shared cancellation token.
     pub fn new(limits: &ExecutionLimits, cancelled: Arc<AtomicBool>) -> Self {
+        Self::timed(limits, cancelled, RunTime::start())
+    }
+
+    /// [`new`](Self::new) for a request whose time is counted by `run_time`.
+    pub(crate) fn timed(
+        limits: &ExecutionLimits,
+        cancelled: Arc<AtomicBool>,
+        run_time: RunTime,
+    ) -> Self {
         Self {
             inner: Arc::new(ExecutionBudgetInner {
                 max_work_units: limits.max_work_units,
@@ -1024,6 +1034,7 @@ impl ExecutionBudget {
                 deadline: Instant::now()
                     .checked_add(limits.timeout)
                     .and_then(|deadline| deadline.checked_add(Self::DEADLINE_GRACE)),
+                run_time,
                 cancelled,
                 poisoned: Mutex::new(None),
                 closed: AtomicBool::new(false),
@@ -1063,10 +1074,12 @@ impl ExecutionBudget {
         if self.inner.cancelled.load(Ordering::Relaxed) {
             return Err(self.poison(ExecutionBudgetExceeded::Cancelled));
         }
+        // The run time is asked only past the deadline: this check is hot.
         if self
             .inner
             .deadline
             .is_some_and(|deadline| Instant::now() >= deadline)
+            && self.inner.run_time.elapsed() >= self.inner.timeout
         {
             return Err(self.poison(ExecutionBudgetExceeded::Deadline {
                 limit: self.inner.timeout,

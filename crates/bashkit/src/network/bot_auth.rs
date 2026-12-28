@@ -109,7 +109,7 @@ impl BotAuthConfig {
         method: &str,
         target_uri: &str,
     ) -> Result<BotAuthHeaders, BotAuthError> {
-        let now = SystemTime::now()
+        let now = SystemTime::now() // host-state-ok: servers check it against real time
             .duration_since(UNIX_EPOCH)
             .map_err(|_| BotAuthError::Clock)?
             .as_secs();

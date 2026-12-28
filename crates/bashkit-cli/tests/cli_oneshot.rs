@@ -1337,7 +1337,7 @@ fn jq_non_tail_recursion_is_bounded_on_a_two_mib_stack() {
     }
     let out = child.wait_with_output().expect("collect bashkit output");
     assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
-    assert!(stderr(&out).contains("recursion limit (64) exceeded"));
+    assert!(stderr(&out).contains("recursion limit (2000) exceeded"));
 }
 
 #[test]

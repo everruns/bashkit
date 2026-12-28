@@ -40,8 +40,10 @@ pub use host_clock::{Instant, SystemTime, UNIX_EPOCH};
 
 #[cfg(not(all(target_family = "wasm", target_os = "unknown", feature = "wasm_js")))]
 mod no_timer;
+mod sandbox_clock;
 mod timer;
 
+pub(crate) use sandbox_clock::{SandboxClock, WallClock};
 pub(crate) use timer::InstanceTimer;
 pub use timer::Timer;
 
@@ -243,21 +245,27 @@ pub(crate) fn now_utc() -> chrono::DateTime<chrono::Utc> {
 }
 
 /// Convert from a `chrono::DateTime`. Mirror of [`to_chrono_utc`] — see there
-/// for why this can't just be a `From`/`Into` conversion.
+/// for why this can't just be a `From`/`Into` conversion. A time that the
+/// target's `SystemTime` cannot hold (before 1970 in a JS host, before 1601 on
+/// Windows) becomes the epoch.
 pub(crate) fn from_chrono<Tz: chrono::TimeZone>(dt: chrono::DateTime<Tz>) -> SystemTime {
     let utc = dt.with_timezone(&chrono::Utc);
     let secs = utc.timestamp();
     let nanos = utc.timestamp_subsec_nanos();
-    if secs >= 0 {
-        UNIX_EPOCH + std::time::Duration::new(secs as u64, nanos)
+    let time = if secs >= 0 {
+        UNIX_EPOCH.checked_add(std::time::Duration::new(secs as u64, nanos))
     } else if nanos == 0 {
-        UNIX_EPOCH - std::time::Duration::new((-secs) as u64, 0)
+        UNIX_EPOCH.checked_sub(std::time::Duration::new((-secs) as u64, 0))
     } else {
         // Mirror of the decomposition in `to_chrono_utc`: `secs` is the
         // floor, so the actual distance before the epoch is one second
         // less than `-secs`, plus the complementary nanos.
-        UNIX_EPOCH - std::time::Duration::new((-secs - 1) as u64, 1_000_000_000 - nanos)
-    }
+        UNIX_EPOCH.checked_sub(std::time::Duration::new(
+            (-secs - 1) as u64,
+            1_000_000_000 - nanos,
+        ))
+    };
+    time.unwrap_or(UNIX_EPOCH)
 }
 
 #[cfg(test)]
@@ -341,13 +349,13 @@ mod tests {
 /// input arrives, so that wait is excluded from the deadline. Everything else
 /// (loops, `sleep`, pending callbacks) still counts.
 #[cfg(feature = "terminal")]
-#[derive(Clone, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct InputWaitClock {
     inner: std::sync::Arc<std::sync::Mutex<InputWaitState>>,
 }
 
 #[cfg(feature = "terminal")]
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct InputWaitState {
     paused_since: Option<Instant>,
     total: Duration,
@@ -405,6 +413,47 @@ impl Drop for InputWaitGuard {
     }
 }
 
+/// Time an execution has run. The input wait of a [`crate::terminal`] session
+/// is left out, so each deadline of the execution agrees with its timeout.
+#[derive(Debug, Clone)]
+pub(crate) struct RunTime {
+    start: Instant,
+    #[cfg(feature = "terminal")]
+    input_wait: Option<(InputWaitClock, Duration)>,
+}
+
+impl RunTime {
+    pub(crate) fn start() -> Self {
+        Self {
+            start: Instant::now(),
+            #[cfg(feature = "terminal")]
+            input_wait: None,
+        }
+    }
+
+    #[cfg(feature = "terminal")]
+    pub(crate) fn start_with(clock: Option<InputWaitClock>) -> Self {
+        Self {
+            input_wait: clock.map(|clock| {
+                let excluded = clock.excluded();
+                (clock, excluded)
+            }),
+            ..Self::start()
+        }
+    }
+
+    pub(crate) fn elapsed(&self) -> Duration {
+        let elapsed = Instant::now()
+            .checked_duration_since(self.start)
+            .unwrap_or_default();
+        #[cfg(feature = "terminal")]
+        if let Some((clock, at_start)) = &self.input_wait {
+            return elapsed.saturating_sub(clock.excluded().saturating_sub(*at_start));
+        }
+        elapsed
+    }
+}
+
 /// [`InstanceTimer::timeout`], but time recorded on `clock` as input wait
 /// does not count.
 ///
@@ -421,15 +470,8 @@ pub(crate) async fn timeout_excluding_input_wait<F: Future>(
     clock: &InputWaitClock,
     future: F,
 ) -> Result<F::Output, TimeoutElapsed> {
-    let start = Instant::now();
-    let excluded_at_start = clock.excluded();
-    let spent = || {
-        let elapsed = Instant::now()
-            .checked_duration_since(start)
-            .unwrap_or_default();
-        let excluded = clock.excluded().saturating_sub(excluded_at_start);
-        elapsed.saturating_sub(excluded)
-    };
+    let run_time = RunTime::start_with(Some(clock.clone()));
+    let spent = || run_time.elapsed();
 
     #[cfg(all(
         target_family = "wasm",

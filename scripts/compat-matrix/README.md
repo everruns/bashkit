@@ -114,8 +114,3 @@ differences is the class to fix. Fix the class, emit, lower its gaps.
 For anything a shell keeps (ids, traps, stdin, descriptors), nest the contexts:
 a subshell inside a subshell, a pipeline inside a loop body. State that is right
 one level down has been wrong two levels down (#3199, #3200).
-
-## Races in bash
-
-`wait` on a finished `<(...)` returns -1 in about 1 of 2,000 runs of bash 5.2.
-So a case that differs asks bash up to three times more. bashkit runs once.

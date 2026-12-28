@@ -62,19 +62,57 @@ fn flush_terminated(buf: &mut String, out: &mut Vec<Stmt>) {
     }
 }
 
-/// Find the next `;` outside of string literals and comments. Returns the
-/// byte index of the `;`, or `None` if none is present.
+/// Where in a statement the scan is. A `CREATE TRIGGER` holds statements with
+/// their own `;` and ends at `; END;`, the rule of `sqlite3_complete`.
+#[derive(Clone, Copy, PartialEq)]
+enum Position {
+    Start,
+    /// After `CREATE`, also with `TEMP`.
+    Create,
+    Plain,
+    Trigger,
+    /// In a trigger, right after a `;`.
+    TriggerStatementEnd,
+    /// In a trigger, after `; END`.
+    TriggerEnd,
+}
+
+/// Find the `;` that ends the first statement: outside of string literals and
+/// comments, and not inside a trigger. Returns its byte index, or `None`.
 fn find_unquoted_semicolon(s: &str) -> Option<usize> {
     let bytes = s.as_bytes();
+    let is_word = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b >= 0x80;
+    let mut at = Position::Start;
     let mut i = 0usize;
     while i < bytes.len() {
         let b = bytes[i];
         match b {
-            b'\'' => {
-                i = skip_quoted(bytes, i, b'\'');
+            b if is_word(b) => {
+                let start = i;
+                while i < bytes.len() && is_word(bytes[i]) {
+                    i += 1;
+                }
+                let is = |word: &str| bytes[start..i].eq_ignore_ascii_case(word.as_bytes());
+                at = match at {
+                    Position::Start if is("create") => Position::Create,
+                    Position::Start if is("explain") => Position::Start,
+                    Position::Create if is("temp") || is("temporary") => Position::Create,
+                    Position::Create if is("trigger") => Position::Trigger,
+                    Position::Start | Position::Create | Position::Plain => Position::Plain,
+                    Position::TriggerStatementEnd if is("end") => Position::TriggerEnd,
+                    _ => Position::Trigger,
+                };
             }
-            b'"' => {
-                i = skip_quoted(bytes, i, b'"');
+            quote @ (b'\'' | b'"' | b'`' | b'[') => {
+                i = if quote == b'[' {
+                    let end = bytes[i..].iter().position(|b| *b == b']');
+                    end.map_or(bytes.len(), |end| i + end + 1)
+                } else {
+                    skip_quoted(bytes, i, quote)
+                };
+                if at == Position::TriggerEnd || at == Position::TriggerStatementEnd {
+                    at = Position::Trigger;
+                }
             }
             b'-' if bytes.get(i + 1) == Some(&b'-') => {
                 // line comment to end of line
@@ -90,8 +128,19 @@ fn find_unquoted_semicolon(s: &str) -> Option<usize> {
                 }
                 i = (i + 2).min(bytes.len());
             }
-            b';' => return Some(i),
-            _ => i += 1,
+            b';' => match at {
+                Position::Trigger | Position::TriggerStatementEnd => {
+                    at = Position::TriggerStatementEnd;
+                    i += 1;
+                }
+                _ => return Some(i),
+            },
+            _ => {
+                if !b.is_ascii_whitespace() && at == Position::TriggerStatementEnd {
+                    at = Position::Trigger;
+                }
+                i += 1;
+            }
         }
     }
     None
@@ -423,6 +472,34 @@ mod tests {
                 Stmt::Sql("SELECT 1".into()),
             ]
         );
+    }
+
+    #[test]
+    fn a_trigger_is_one_statement() {
+        for trigger in [
+            "CREATE TRIGGER g AFTER INSERT ON t BEGIN UPDATE t SET b=1; DELETE FROM u; END",
+            "create temp trigger g after insert on t\nbegin\n  select case 1 when 1 then 2 end;\nend",
+            "/* c */ CREATE TEMPORARY TRIGGER g AFTER INSERT ON t BEGIN SELECT 1; -- END;\n END",
+            "EXPLAIN CREATE TRIGGER g AFTER INSERT ON t BEGIN SELECT ';END;'; END",
+        ] {
+            assert_eq!(
+                split(&format!("{trigger}; SELECT 1;")),
+                vec![Stmt::Sql(trigger.into()), Stmt::Sql("SELECT 1".into())]
+            );
+        }
+        // Not triggers: `END` and the word itself mean nothing special.
+        assert_eq!(
+            split("BEGIN; SELECT trigger FROM t; END; SELECT 1").len(),
+            4
+        );
+        assert_eq!(split("CREATE TABLE trigger(a); SELECT 1").len(), 2);
+        // Unfinished: the engine reports it.
+        assert_eq!(split("CREATE TRIGGER g BEGIN SELECT 1; SELECT 2;").len(), 1);
+    }
+
+    #[test]
+    fn keeps_semicolon_inside_quoted_names() {
+        assert_eq!(split("SELECT [a;b], `c;d`, \"e;f\"; SELECT 1").len(), 2);
     }
 
     #[test]

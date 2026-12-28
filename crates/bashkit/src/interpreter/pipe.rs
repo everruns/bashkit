@@ -11,6 +11,7 @@
 //! are no threads: each side keeps one waker slot.
 
 use std::future::poll_fn;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::{Context, Poll, Waker};
 
@@ -69,16 +70,81 @@ impl State {
     }
 }
 
+type DirectWrite = Box<dyn Fn(&[u8]) + Send + Sync>;
+
+/// Takes the bytes of a [`Pipe`] at once, in the write itself.
+struct Direct {
+    write: DirectWrite,
+    /// Bytes still accepted; the rest is dropped (an output limit).
+    room: AtomicUsize,
+    /// Bytes written since the writer last gave way.
+    since_yield: AtomicUsize,
+    cut: AtomicBool,
+}
+
+impl Direct {
+    fn deliver(&self, data: &[u8]) {
+        // One task writes at a time (see the module comment).
+        let room = self.room.load(Ordering::Relaxed);
+        let taken = data.len().min(room);
+        self.room.store(room - taken, Ordering::Relaxed);
+        if taken < data.len() {
+            self.cut.store(true, Ordering::Relaxed);
+        }
+        if taken > 0 {
+            (self.write)(&data[..taken]);
+        }
+    }
+
+    /// Whether the writer should let others run. No reader ever holds it up,
+    /// so `yes` would keep its thread and Ctrl-C would never arrive.
+    fn yield_due(&self, written: usize) -> bool {
+        let since = self.since_yield.fetch_add(written, Ordering::Relaxed) + written;
+        if since >= PIPE_CAPACITY {
+            self.since_yield.store(0, Ordering::Relaxed);
+        }
+        since >= PIPE_CAPACITY
+    }
+}
+
 /// Shared pipe state; ends are tracked with [`WriteEnd`] / [`ReadEnd`].
 #[derive(Default)]
 pub(crate) struct Pipe {
     state: Mutex<State>,
+    direct: Option<Direct>,
     _metadata_storage: Option<crate::limits::ExecutionBudgetLease>,
 }
 
 impl Pipe {
     pub(crate) fn new() -> Arc<Self> {
         Arc::new(Self::default())
+    }
+
+    /// A pipe with no reader and no buffer: every write calls `write` before
+    /// it returns, for the first `max_bytes` bytes. For a device that other
+    /// code writes to as well, where buffered bytes would arrive out of order.
+    #[cfg(feature = "terminal")]
+    pub(crate) fn direct(
+        max_bytes: usize,
+        write: impl Fn(&[u8]) + Send + Sync + 'static,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            direct: Some(Direct {
+                write: Box::new(write),
+                room: AtomicUsize::new(max_bytes),
+                since_yield: AtomicUsize::new(0),
+                cut: AtomicBool::new(false),
+            }),
+            ..Self::default()
+        })
+    }
+
+    /// A direct pipe dropped bytes past its limit.
+    #[cfg(feature = "terminal")]
+    pub(crate) fn is_cut(&self) -> bool {
+        self.direct
+            .as_ref()
+            .is_some_and(|direct| direct.cut.load(Ordering::Relaxed))
     }
 
     /// Construction storage follows the pipe itself, including a final-stage
@@ -94,6 +160,7 @@ impl Pipe {
                 buf: Vec::with_capacity(PIPE_CAPACITY),
                 ..Default::default()
             }),
+            direct: None,
             _metadata_storage: Some(storage),
         }))
     }
@@ -106,6 +173,10 @@ impl Pipe {
     /// reads any more.
     pub(crate) fn write(&self, data: &[u8]) -> bool {
         if data.is_empty() {
+            return true;
+        }
+        if let Some(direct) = &self.direct {
+            direct.deliver(data);
             return true;
         }
         let mut s = self.lock();
@@ -121,6 +192,15 @@ impl Pipe {
     /// Strictly bounded writes for live command I/O. A large caller buffer
     /// never becomes a large queued buffer, and reader close wakes the writer.
     pub(crate) async fn write_bounded(&self, mut data: &[u8]) -> std::io::Result<()> {
+        if let Some(direct) = &self.direct {
+            for chunk in data.chunks(PIPE_CAPACITY) {
+                direct.deliver(chunk);
+                if direct.yield_due(chunk.len()) {
+                    crate::execution::yield_once().await;
+                }
+            }
+            return Ok(());
+        }
         while !data.is_empty() {
             let written = poll_fn(|cx| {
                 let mut s = self.lock();
@@ -320,6 +400,30 @@ mod tests {
         assert!(
             matches!(write.as_mut().poll(&mut cx), Poll::Ready(Err(e)) if e.kind() == std::io::ErrorKind::BrokenPipe)
         );
+    }
+
+    #[cfg(feature = "terminal")]
+    #[tokio::test]
+    async fn direct_writes_arrive_at_once_up_to_the_limit_and_give_way() {
+        let seen: Arc<Mutex<Vec<u8>>> = Arc::default();
+        let sink = Arc::clone(&seen);
+        let pipe = Pipe::direct(PIPE_CAPACITY + 3, move |bytes| {
+            sink.lock().unwrap().extend_from_slice(bytes);
+        });
+        assert!(pipe.write(b"ab"));
+        assert_eq!(*seen.lock().unwrap(), b"ab");
+        assert!(!pipe.is_cut());
+
+        let data = vec![b'x'; PIPE_CAPACITY * 4];
+        let mut write = Box::pin(pipe.write_bounded(&data));
+        let waker = futures_util::task::noop_waker();
+        let mut cx = Context::from_waker(&waker);
+        for _ in 0..4 {
+            assert!(write.as_mut().poll(&mut cx).is_pending());
+        }
+        assert!(write.as_mut().poll(&mut cx).is_ready());
+        assert_eq!(seen.lock().unwrap().len(), PIPE_CAPACITY + 3);
+        assert!(pipe.is_cut());
     }
 
     #[tokio::test]

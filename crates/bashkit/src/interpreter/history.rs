@@ -368,7 +368,7 @@ impl Interpreter {
     /// `$HISTSIZE`.
     pub(super) fn push_bash_history(&mut self, command: String) {
         let cwd = self.cwd.to_string_lossy().to_string();
-        let timestamp = crate::time_compat::now_utc().timestamp();
+        let timestamp = self.clock.wall().now().timestamp();
         self.record_history(command, timestamp, cwd, 0, 0);
         self.stifle_history();
     }

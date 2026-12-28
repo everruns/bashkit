@@ -33,7 +33,8 @@ struct Place {
     trap_nesting: usize,
     in_trap: bool,
     err_trap_skip_stage: bool,
-    errexit_fired: bool,
+    ending: super::ShellEnding,
+    compound_redirect_failed: bool,
     assign_error_abort: bool,
     temp_path: bool,
     merge_stderr: bool,
@@ -272,7 +273,8 @@ impl Interpreter {
             trap_nesting: self.trap_nesting,
             in_trap: self.in_trap,
             err_trap_skip_stage: self.err_trap_skip_stage,
-            errexit_fired: self.errexit_fired,
+            ending: self.ending,
+            compound_redirect_failed: self.compound_redirect_failed,
             assign_error_abort: self.assign_error_abort,
             temp_path: self.temp_path,
             merge_stderr: self.merge_stderr,
@@ -311,7 +313,8 @@ impl Interpreter {
         self.trap_nesting = place.trap_nesting;
         self.in_trap = place.in_trap;
         self.err_trap_skip_stage = place.err_trap_skip_stage;
-        self.errexit_fired = place.errexit_fired;
+        self.ending = place.ending;
+        self.compound_redirect_failed = place.compound_redirect_failed;
         self.assign_error_abort = place.assign_error_abort;
         self.temp_path = place.temp_path;
         self.merge_stderr = place.merge_stderr;

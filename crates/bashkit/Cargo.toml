@@ -148,6 +148,7 @@ wasmtime = { workspace = true, optional = true, features = ["pooling-allocator"]
 # Embedded SQLite engine via Turso (optional, BETA upstream).
 # Pulls a multi-MB transitive dep tree only when the `sqlite` feature is active.
 turso_core = { workspace = true, optional = true }
+turso_parser = { workspace = true, optional = true }
 
 # Feature-unification shim for `branches`, a transitive dep of `turso_core`.
 # Never referenced in code — see the comment in the workspace Cargo.toml.
@@ -286,7 +287,7 @@ typescript = ["dep:oxc_parser", "dep:oxc_ast", "dep:oxc_allocator", "dep:oxc_spa
 # Requires the multi-threaded tokio runtime so the sync `IO` trait can bridge
 # back to the async VFS via `block_in_place`.
 # Usage: cargo build --features sqlite
-sqlite = ["dep:turso_core", "dep:branches", "tokio/rt-multi-thread"]
+sqlite = ["dep:turso_core", "dep:turso_parser", "dep:branches", "tokio/rt-multi-thread"]
 # `markkit` builtin: the markkit CLI (document -> Markdown), identical
 # interface, reading the VFS. URL sources go through `http_client` when that
 # feature and a network allowlist are configured. Off by default.

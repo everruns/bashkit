@@ -53,6 +53,26 @@ const LS_SUPPORTED_IDS: &[&str] = &[
     "help",
 ];
 
+/// Options that set the unit of sizes. The last one on the command line wins,
+/// and clap reports all of them, so one that `-h` overrides is no error.
+const SIZE_MODES: &[&str] = &["human-readable", "si", "block-size"];
+
+/// Whether the last size option is `-h` or `--block-size=human-readable`.
+fn human_readable_wins(matches: &clap::ArgMatches) -> bool {
+    let last = SIZE_MODES
+        .iter()
+        .filter(|id| matches.value_source(id) == Some(clap::parser::ValueSource::CommandLine))
+        .max_by_key(|id| matches.indices_of(id).and_then(Iterator::max));
+    match last {
+        Some(&"human-readable") => true,
+        Some(&"block-size") => matches
+            .get_many::<String>("block-size")
+            .and_then(Iterator::last)
+            .is_some_and(|size| size == "human-readable"),
+        _ => false,
+    }
+}
+
 /// Sort key; clap keeps the last of `-t`, `-S` and `-X`.
 #[derive(Clone, Copy)]
 pub(super) enum SortKey {
@@ -143,6 +163,8 @@ impl Builtin for Ls {
             Err(e) => return Ok(crate::builtins::coreutils_usage_error("ls", e, 2)),
         };
 
+        let human = human_readable_wins(&matches);
+
         // Reject any uu_ls flag bashkit hasn't implemented yet. Reporting
         // them up front beats silently parsing them and producing GNU-
         // incompatible output. Same pattern as `tac -b/-r/-s`.
@@ -151,6 +173,7 @@ impl Builtin for Ls {
             .filter(|id| {
                 let name = id.as_str();
                 !LS_SUPPORTED_IDS.contains(&name)
+                    && !(human && SIZE_MODES.contains(&name))
                     && matches.value_source(name) != Some(clap::parser::ValueSource::DefaultValue)
             })
             .map(|id| id.as_str().to_string())
@@ -198,7 +221,7 @@ impl Builtin for Ls {
         let opts = LsOptions {
             long: matches.get_flag("long"),
             all: matches.get_flag("all") || matches.get_flag("almost-all"),
-            human: matches.get_flag("human-readable"),
+            human,
             one_per_line: matches.get_flag("1"),
             recursive: matches.get_flag("recursive"),
             sort: if matches.get_flag("t") {

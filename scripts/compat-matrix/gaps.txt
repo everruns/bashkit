@@ -1,11 +1,13 @@
 # <matrix> <most cases allowed to differ from bash>
 devices 0
 edges 0
+err-trap 16
 errexit 1
 exec-output 1
 exec-substitution 0
 exit-trap 0
 exit-trap-redirect 0
+expansion-errors 0
 job-ids 0
 job-stdin 0
 late-jobs 0
@@ -19,6 +21,7 @@ operands 0
 output-contexts 0
 partial-output 0
 process-substitution 0
+redirect-errexit 0
 saved-output 0
 script-on-stdin 0
 shared-stdin 0

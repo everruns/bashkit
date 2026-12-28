@@ -54,6 +54,9 @@ mod declare;
 mod expansion;
 mod glob;
 mod grow_stack;
+#[cfg(feature = "jq")]
+pub(crate) use grow_stack::evaluator_stack_is_low;
+pub(crate) use grow_stack::{GrowStack, on_evaluator_stack};
 mod history;
 mod jobs;
 mod live_region;
@@ -119,6 +122,7 @@ use crate::limits::{
     BudgetedString, ExecutionCounters, ExecutionLimits, HARD_MAX_TRAP_NESTING, LimitExceeded,
     SessionLimits,
 };
+use crate::time_compat::SandboxClock;
 
 /// A single command history entry.
 #[derive(Debug, Clone)]
@@ -447,6 +451,8 @@ pub(crate) struct ShellRef<'a> {
     limits: &'a ExecutionLimits,
     /// Shared job table (read-only, accessed via `jobs`).
     pub(crate) jobs: &'a SharedJobTable,
+    /// The clock this shell shows (see `Context::clock`).
+    pub(crate) clock: &'a SandboxClock,
     /// The timer this shell's sleeps and timeouts wait on.
     pub(crate) timer: &'a crate::time_compat::InstanceTimer,
     /// Typed per-execution extensions for the current `exec*()` call.
@@ -1981,6 +1987,7 @@ struct SubshellSnapshot {
     exec_fd_table: HashMap<i32, FdTarget>,
     input_fds: HashMap<i32, coproc::InputFd>,
     random_state: u32,
+    random_owner: u32,
     getopts_char_idx: usize,
     last_bg_pid: Option<String>,
     seconds_base: (crate::time_compat::Instant, i64),
@@ -2078,6 +2085,9 @@ struct ShellEnding {
     /// In a function called by this shell: nothing unwinds there, and
     /// neither do the redirects around the call once the function ended it.
     in_function: bool,
+    /// `set -e` is ending this shell: no command around the failed one fires
+    /// ERR any more.
+    errexit_failed: bool,
 }
 
 impl ShellEnding {
@@ -2089,6 +2099,7 @@ impl ShellEnding {
         expansion_failed: false,
         trap_ran: false,
         in_function: false,
+        errexit_failed: false,
     };
     /// `bash -c TEXT`.
     const STRING: Self = Self {
@@ -2281,8 +2292,8 @@ pub struct Interpreter {
     bashpid: u32,
     /// `$$`: 1, or in a `bash -c` / `bash FILE` a virtual pid of its own.
     shell_pid: u32,
-    /// The clock `date` shows, for `$EPOCHSECONDS` and `$EPOCHREALTIME`.
-    clock: builtins::Date,
+    /// The clock `date` shows, for everything else that tells the time.
+    clock: SandboxClock,
     /// `$BASHPID` of the shell context that set the EXIT trap. A subshell
     /// inherits the handler for `trap -p` only: it runs the EXIT trap when
     /// it ends only if it set the trap itself (owner == its `bashpid`).
@@ -2351,8 +2362,6 @@ pub struct Interpreter {
     /// user and hostname, never the host's.
     prompt_user: String,
     prompt_host: String,
-    /// The virtual `date` clock, for prompt time escapes (`\t`, `\d`).
-    date_clock: builtins::Date,
     /// `complete`/`compopt`/`bind` state, built on first use (keeps startup
     /// free of it). Per interpreter: never shared between tenants.
     pub(super) completion: Option<Box<completion::CompletionState>>,
@@ -2393,6 +2402,9 @@ pub struct Interpreter {
     /// handler visible to `trap -p` but does not run it (bash). `trap`
     /// setting or resetting ERR clears it.
     err_trap_dormant: bool,
+    /// The compound command that just returned never ran, since one of its
+    /// redirects failed: that is its own failure, so it fires ERR.
+    compound_redirect_failed: bool,
     /// Set inside a `( )` subshell or `$( )` without `set -T`: the DEBUG
     /// trap stays listed but does not run there (bash).
     debug_trap_dormant: bool,
@@ -2404,8 +2416,6 @@ pub struct Interpreter {
     /// nested AND-OR lists can suppress ERR traps without weakening top-level
     /// final-command errexit behavior.
     condition_sequence_depth: usize,
-    /// `set -e` stopped a command sequence (see the `!` pipeline arm).
-    errexit_fired: bool,
     /// Deferred output process substitutions: after a command writes to the
     /// substitution's fd, run these commands with what it wrote as stdin.
     /// Each entry is (write buffer, commands_to_run).
@@ -2418,6 +2428,8 @@ pub struct Interpreter {
     /// Uses `AtomicU32` for interior mutability so $RANDOM can advance state
     /// in `expand_variable(&self, ...)` while remaining `Send + Sync`.
     random_state: AtomicU32,
+    /// The `bashpid` that seeded `random_state`: another shell seeds its own.
+    random_owner: AtomicU32,
     /// Language features enabled for this shell (see [`ShellFeatures`]).
     shell_features: ShellFeatures,
     /// Hardened profiles intentionally reduce elapsed-time precision.
@@ -2547,8 +2559,7 @@ impl Interpreter {
             fs,
             None,
             None,
-            None,
-            None,
+            SandboxClock::default(),
             HashMap::new(),
             None,
             ShellFeatures::default(),
@@ -2570,8 +2581,7 @@ impl Interpreter {
         fs: Arc<dyn FileSystem>,
         username: Option<String>,
         hostname: Option<String>,
-        fixed_epoch: Option<i64>,
-        epoch_offset: Option<i64>,
+        clock: SandboxClock,
         custom_builtins: HashMap<String, Box<dyn Builtin>>,
         host_builtins: Option<crate::builtins::BuiltinRegistry>,
         shell_features: ShellFeatures,
@@ -2813,17 +2823,10 @@ impl Interpreter {
         builtins.insert("link".to_string(), Arc::new(builtins::Link::hard()));
         builtins.insert("unlink".to_string(), Arc::new(builtins::Link::unlink()));
 
-        // THREAT[TM-INF-018]: Resolve the virtual clock mode for `date`.
-        // Priority: fixed_epoch > epoch_offset > real clock.
-        // printf's `%(fmt)T` shares the same clock.
-        let clock = if let Some(epoch) = fixed_epoch {
-            use chrono::DateTime;
-            builtins::Date::with_fixed_epoch(DateTime::from_timestamp(epoch, 0).unwrap_or_default())
-        } else if let Some(offset) = epoch_offset {
-            builtins::Date::with_offset_seconds(offset)
-        } else {
-            builtins::Date::new()
-        };
+        // THREAT[TM-INF-018]: the virtual clock of `date`, also for the builtins
+        // that carry a `Date`. Others read it from their `Context`.
+        let sandbox_clock = clock;
+        let clock = builtins::Date::with_clock(sandbox_clock.wall());
         builtins.insert("date".to_string(), Arc::new(clock));
         builtins.insert(
             "printf".to_string(),
@@ -2831,7 +2834,7 @@ impl Interpreter {
         );
         builtins.insert(
             "touch".to_string(),
-            Arc::new(builtins::Touch::with_clock(clock)),
+            Arc::new(builtins::Touch::with_clock(sandbox_clock.clone())),
         );
         builtins.insert("pr".to_string(), Arc::new(builtins::Pr::with_clock(clock)));
         for name in ["complete", "compopt", "bind"] {
@@ -3046,7 +3049,7 @@ impl Interpreter {
             bash_subshell: 0,
             bashpid: 0,
             shell_pid: SHELL_PID,
-            clock,
+            clock: sandbox_clock,
             exit_trap_owner: 0,
             xtrace_depth: 0,
             getopts_char_idx: 0,
@@ -3076,7 +3079,6 @@ impl Interpreter {
             command_number: 0,
             prompt_user: username_val.clone(),
             prompt_host: hostname_val.clone(),
-            date_clock: clock,
             completion: None,
             subst_generation: 0,
             input_fds: HashMap::new(),
@@ -3091,13 +3093,14 @@ impl Interpreter {
             trap_nesting: 0,
             trap_depth_error: None,
             err_trap_dormant: false,
+            compound_redirect_failed: false,
             debug_trap_dormant: false,
             err_trap_skip_stage: false,
             condition_sequence_depth: 0,
-            errexit_fired: false,
             deferred_proc_subs: Vec::new(),
             proc_subs,
             random_state: AtomicU32::new(random_seed),
+            random_owner: AtomicU32::new(0),
             shell_features,
             hardened_timing,
             seconds_base: (crate::time_compat::Instant::now(), 0),
@@ -3149,10 +3152,18 @@ impl Interpreter {
         Arc::clone(&self.cancelled)
     }
 
-    /// Start a fresh host-request budget. Internal descendants only clone it.
+    #[cfg(test)]
     pub(crate) fn begin_execution_budget(&mut self) {
-        self.execution_budget =
-            crate::limits::ExecutionBudget::new(&self.limits, Arc::clone(&self.cancelled));
+        self.begin_timed_execution_budget(crate::time_compat::RunTime::start());
+    }
+
+    /// Start a fresh host-request budget. Internal descendants only clone it.
+    pub(crate) fn begin_timed_execution_budget(&mut self, run_time: crate::time_compat::RunTime) {
+        self.execution_budget = crate::limits::ExecutionBudget::timed(
+            &self.limits,
+            Arc::clone(&self.cancelled),
+            run_time,
+        );
     }
 
     /// Re-admit persistent command storage after installing the request guard.
@@ -3211,6 +3222,11 @@ impl Interpreter {
     /// Run `&` jobs concurrently (default) or to completion when spawned.
     pub(crate) fn set_concurrent_jobs(&mut self, enabled: bool) {
         self.concurrent_jobs = enabled;
+    }
+
+    /// The clock that scripts see.
+    pub(crate) fn clock(&self) -> &SandboxClock {
+        &self.clock
     }
 
     /// Wait on `timer` in this shell's sleeps and timeouts.
@@ -3300,7 +3316,7 @@ impl Interpreter {
             bash_subshell: self.bash_subshell + 1,
             bashpid: self.jobs.lock().alloc_pid(),
             shell_pid: self.shell_pid,
-            clock: self.clock,
+            clock: self.clock.clone(),
             exit_trap_owner: self.exit_trap_owner,
             xtrace_depth: self.xtrace_depth,
             getopts_char_idx: self.getopts_char_idx,
@@ -3331,7 +3347,6 @@ impl Interpreter {
             command_number: self.command_number,
             prompt_user: self.prompt_user.clone(),
             prompt_host: self.prompt_host.clone(),
-            date_clock: self.date_clock,
             completion: self.completion.clone(),
             subst_generation: self.subst_generation,
             input_fds: self.inherited_input_fds(),
@@ -3347,14 +3362,15 @@ impl Interpreter {
             trap_depth_error: None,
             // A job or pipeline stage is a subshell: ERR stays dormant there
             // unless `set -E`.
+            compound_redirect_failed: false,
             err_trap_dormant: self.err_trap_dormant || !self.flags.contains(BashFlags::ERRTRACE),
             debug_trap_dormant: self.debug_trap_dormant,
             err_trap_skip_stage: false,
             condition_sequence_depth: self.condition_sequence_depth,
-            errexit_fired: false,
             deferred_proc_subs: Vec::new(),
             proc_subs: job_proc_subs,
             random_state: AtomicU32::new(random_seed),
+            random_owner: AtomicU32::new(self.random_owner.load(Ordering::Relaxed)),
             shell_features: self.shell_features,
             hardened_timing: self.hardened_timing,
             seconds_base: self.seconds_base,
@@ -5097,6 +5113,7 @@ impl Interpreter {
                     || result.errexit_suppressed;
                 if !suppressed {
                     stopped = true;
+                    self.ending.errexit_failed = true;
                     break;
                 }
             }
@@ -5342,11 +5359,11 @@ impl Interpreter {
                     // is live again.
                     let ignore = usize::from(self.is_errexit_enabled());
                     self.condition_sequence_depth += ignore;
-                    self.errexit_fired = false;
+                    self.ending.errexit_failed = false;
                     let result = self.execute_pipeline(pipeline).await;
                     self.condition_sequence_depth -= ignore;
                     // Still on afterwards: not a subshell's own `set -e`.
-                    let fired = std::mem::take(&mut self.errexit_fired)
+                    let fired = std::mem::take(&mut self.ending.errexit_failed)
                         && ignore == 0
                         && self.is_errexit_enabled();
                     result.map(|mut r| {
@@ -5378,6 +5395,7 @@ impl Interpreter {
                         .await;
                     if matches!(compound, CompoundCommand::Subshell(_)) {
                         self.job_stdin = outer_job_stdin;
+                        result = self.contain_child_error(result);
                     }
                     if let Err(e) =
                         Box::pin(self.run_deferred_proc_subs_from(proc_sub_start, &mut result))
@@ -5535,9 +5553,34 @@ impl Interpreter {
         self.last_exit_code = result.exit_code;
         let mut stdout = crate::StreamData::new();
         let mut stderr = crate::StreamData::new();
-        self.run_err_trap(&mut stdout, &mut stderr).await;
+        let flow = self.run_err_trap(&mut stdout, &mut stderr).await;
         result.stdout.append(&stdout);
         result.stderr.append(&stderr);
+        self.apply_trap_flow(flow, result);
+    }
+
+    /// `exit`, `return`, `break` and `continue` in a trap handler act on the
+    /// shell, function or loop that the handler interrupted.
+    fn apply_trap_flow(&mut self, flow: Option<(ControlFlow, i32)>, result: &mut ExecResult) {
+        let Some((flow, _)) = flow else {
+            return;
+        };
+        let applies = match flow {
+            ControlFlow::Exit(_) => true,
+            ControlFlow::Return(_) => {
+                self.source_depth > 0 || self.call_stack.iter().any(|f| f.keeps_arg0)
+            }
+            ControlFlow::Break(_) | ControlFlow::Continue(_) => self.loop_depth > 0,
+            _ => false,
+        };
+        if !applies {
+            return;
+        }
+        if let ControlFlow::Exit(code) | ControlFlow::Return(code) = flow {
+            result.exit_code = code;
+            self.last_exit_code = code;
+        }
+        result.control_flow = flow;
     }
 
     /// `eval` / `source` end an aborted body themselves (bash discards the
@@ -5627,6 +5670,53 @@ impl Interpreter {
     fn pending_arith_abort(&self) -> Option<crate::error::Error> {
         self.take_arith_error()
             .map(|msg| crate::error::Error::LineAbort(self.arith_diag("", &msg)))
+    }
+
+    /// Whether words expanded so far may be used. An unset name (`set -u`,
+    /// `${x?msg}`) or an arithmetic error is only recorded while a word is
+    /// expanded, so whoever expands words outside a simple command must ask
+    /// here before going on: a record left behind would end whichever shell
+    /// expands the next word (#3268).
+    fn finish_expansion(&mut self) -> Result<()> {
+        if let Some(message) = self.nounset_error.take() {
+            if let Ok(mut unbound) = self.arith_unbound.lock() {
+                unbound.get_or_insert(message);
+            }
+            return Err(crate::error::Error::LineAbort(String::new()));
+        }
+        if self.has_arith_unbound() {
+            return Err(crate::error::Error::LineAbort(String::new()));
+        }
+        self.pending_arith_abort().map_or(Ok(()), Err)
+    }
+
+    /// A redirect that cannot be expanded ends the shell, but bash expands
+    /// those of a program or a `( )` in the child it forks: only that ends,
+    /// and it is the command's failure.
+    fn contain_child_error(&mut self, result: Result<ExecResult>) -> Result<ExecResult> {
+        let Err(crate::error::Error::LineAbort(message)) = result else {
+            return result;
+        };
+        self.take_arith_error();
+        let (message, status) = match self.take_arith_unbound() {
+            Some(message) if !self.interactive => (message, self.ending.expansion_status),
+            Some(message) => (message, 1),
+            None => (message, 1),
+        };
+        self.last_exit_code = status;
+        Ok(ExecResult::err(message, status))
+    }
+
+    /// Whether bash runs this command in a child process: a program, not a
+    /// function or a shell builtin, also behind `command`.
+    fn runs_as_program(&self, name: &str, args: &[String]) -> bool {
+        if self.scoped.functions.contains_key(name) {
+            return false;
+        }
+        let name = std::iter::once(name)
+            .chain(args.iter().map(String::as_str))
+            .find(|word| !matches!(*word, "command" | "-p" | "--"));
+        name.is_some_and(|name| !builtins::BASH_BUILTIN_NAMES.contains(&name))
     }
 
     /// Charge every executable AST command, including optimized command forms.
@@ -5836,7 +5926,11 @@ impl Interpreter {
             // Brace expansion runs first, on the unexpanded word.
             let braced = self.brace_expand_word(w0);
             for w in braced.as_deref().unwrap_or(std::slice::from_ref(w0)) {
-                let (fields, escaped) = self.expand_word_to_glob_fields(w).await?;
+                let condition = std::mem::take(&mut self.condition_sequence_depth);
+                let fields = self.expand_word_to_glob_fields(w).await;
+                self.condition_sequence_depth = condition;
+                self.finish_expansion()?;
+                let (fields, escaped) = fields?;
                 if w.quoted && !w.has_unquoted_glob {
                     values.extend(fields);
                 } else {
@@ -5845,10 +5939,8 @@ impl Interpreter {
                             match self.expand_glob_item(&item, escaped).await {
                                 Ok(items) => values.extend(items),
                                 Err(pat) => {
-                                    self.last_exit_code = 1;
-                                    return Ok(ExecResult::err(
+                                    return Err(crate::error::Error::LineAbort(
                                         self.diag(format!("no match: {pat}\n")),
-                                        1,
                                     ));
                                 }
                             }
@@ -6552,7 +6644,11 @@ impl Interpreter {
     }
 
     async fn execute_arithmetic_command(&mut self, expr: &str, raw: &str) -> Result<ExecResult> {
-        let expanded = self.eval_arith_source(expr).await?;
+        let condition = std::mem::take(&mut self.condition_sequence_depth);
+        let expanded = self.eval_arith_source(expr).await;
+        self.condition_sequence_depth = condition;
+        self.finish_expansion()?;
+        let expanded = expanded?;
         if self.is_xtrace_enabled() {
             // bash: `(( a = 42 ))` traces as `+ ((  a = 42  ))`, the
             // source text between one space inside each paren pair.
@@ -6587,10 +6683,30 @@ impl Interpreter {
     /// time it is evaluated, as `((...))` does: its number, or the text when
     /// it has none.
     async fn arith_for_expr<'e>(&mut self, expr: &'e str) -> Result<std::borrow::Cow<'e, str>> {
-        Ok(match self.arith_source_number(expr).await? {
-            Some(number) => number.into(),
+        let condition = std::mem::take(&mut self.condition_sequence_depth);
+        let number = self.eval_arith_source(expr).await;
+        self.condition_sequence_depth = condition;
+        self.finish_expansion()?;
+        Ok(match number? {
+            Some(Ok(number)) => number.to_string().into(),
+            Some(Err(message)) => {
+                self.record_arith_error(message);
+                "0".into()
+            }
             None => expr.into(),
         })
+    }
+
+    /// The result of a `for ((;;))` clause that could not be evaluated: an
+    /// unset name under `set -u` ends the shell, any other error only the
+    /// loop, with status 1 and not caught by `set -e` (bash).
+    fn take_failed_clause(&mut self) -> Option<ExecResult> {
+        if let Some(message) = self.take_arith_unbound() {
+            self.take_arith_error();
+            return Some(self.expansion_error_result(message));
+        }
+        let message = self.take_arith_error()?;
+        Some(ExecResult::err(self.arith_diag("((: ", &message), 1))
     }
 
     /// Execute arithmetic expression with side effects (assignments, ++, --)
@@ -6624,7 +6740,7 @@ impl Interpreter {
     /// Execute a case statement
     async fn execute_case(&mut self, case_cmd: &CaseCommand) -> Result<ExecResult> {
         use crate::parser::CaseTerminator;
-        let word_value = self.expand_word(&case_cmd.word).await?;
+        let word_value = self.expand_redirect_word(&case_cmd.word).await?;
 
         let mut stdout = crate::StreamData::new();
         let mut stderr = crate::StreamData::new();
@@ -6637,7 +6753,11 @@ impl Interpreter {
             } else {
                 let mut m = false;
                 for pattern in &case_item.patterns {
-                    let pattern_str = self.expand_pattern_word(pattern).await?;
+                    let condition = std::mem::take(&mut self.condition_sequence_depth);
+                    let pattern_str = self.expand_pattern_word(pattern).await;
+                    self.condition_sequence_depth = condition;
+                    self.finish_expansion()?;
+                    let pattern_str = pattern_str?;
                     let opts = glob::PatternOpts {
                         nocase: self.is_nocasematch(),
                         extglob: self.is_extglob(),
@@ -7640,12 +7760,17 @@ impl Interpreter {
         }
     }
 
-    /// Entering the subshell of a pipeline stage or job that is itself
-    /// `eval`, `source` or `.`: bash forgets there that an `if`, `||` or `!`
+    /// Entering the subshell of a pipeline stage or job. When it is itself
+    /// `eval`, `source` or `.`, bash forgets there that an `if`, `||` or `!`
     /// around it ignores `set -e` (#3220). For any other command, also an
     /// `eval` in a group or function, it remembers.
-    fn forget_condition(&mut self, command: &Command) {
+    ///
+    /// In `bash -c` a fatal expansion error gives such a command, and any
+    /// compound one, status 1 there; a simple command or function ends with
+    /// 127 as the string itself does (#3268).
+    fn enter_forked_command(&mut self, command: &Command) {
         let Command::Simple(simple) = command else {
+            self.ending.expansion_status = 1;
             return;
         };
         let name = std::iter::once(&simple.name)
@@ -7658,6 +7783,7 @@ impl Interpreter {
         if name.is_some_and(|name| {
             matches!(name, "eval" | "source" | ".") && !self.scoped.functions.contains_key(name)
         }) {
+            self.ending.expansion_status = 1;
             self.condition_sequence_depth = 0;
         }
     }
@@ -8451,7 +8577,7 @@ impl Interpreter {
                 child.live_regions = Some(live_region::LiveRegions::below(Some(list)));
             }
             child.begin_capture();
-            child.forget_condition(command);
+            child.enter_forked_command(command);
             // The pipeline as a whole fires ERR, not its stages.
             child.err_trap_skip_stage = true;
             Arc::make_mut(&mut child.nofork).subshell_env = SUBSHELL_PIPE;
@@ -8747,7 +8873,7 @@ impl Interpreter {
             self.push_nofork_scope(self.nofork.target, SUBSHELL_PIPE);
             self.job_stdin = stdin::JobStdin::of_stage(command);
             self.ending = self.ending.forked();
-            self.forget_condition(command);
+            self.enter_forked_command(command);
             if piped {
                 self.begin_capture();
             }
@@ -8857,7 +8983,7 @@ impl Interpreter {
             child.stdin = self.stdin_for_job();
             // Whoever started it may look at its file while it runs.
             child.live_regions = Some(Default::default());
-            child.forget_condition(cmd);
+            child.enter_forked_command(cmd);
             let writer =
                 self.connect_job_output(&mut child, Self::redirects_stdout(command_redirects(cmd)));
             let cmd = cmd.clone();
@@ -8908,9 +9034,12 @@ impl Interpreter {
             let job_stdin = self.stdin_for_job();
             let saved_stdin = std::mem::replace(&mut self.stdin, job_stdin);
             let saved_condition = self.condition_sequence_depth;
-            self.forget_condition(cmd);
+            let saved_ending = self.ending;
+            self.ending = saved_ending.forked();
+            self.enter_forked_command(cmd);
             let result = self.execute_command(cmd).await;
             self.condition_sequence_depth = saved_condition;
+            self.ending = saved_ending;
             self.stdin = saved_stdin;
             self.nofork = saved_nofork;
             Some(result?)
@@ -9675,9 +9804,13 @@ impl Interpreter {
                 && !self.scoped.functions.contains_key(&name)
                 && !BASH_SHELL_BUILTINS.contains(&name.as_str()))
             .then(|| self.last_bg_pid.clone());
-            let result = self
+            let in_child = !command.redirects.is_empty() && self.runs_as_program(&name, &args);
+            let mut result = self
                 .execute_dispatched_command(&name, args, command, stdin)
                 .await;
+            if in_child {
+                result = self.contain_child_error(result);
+            }
             if let Some(pid) = kept_bg_pid {
                 self.last_bg_pid = pid;
             }
@@ -10713,6 +10846,7 @@ impl Interpreter {
                     history: &self.history,
                     limits: &self.limits,
                     jobs: &self.jobs,
+                    clock: &self.clock,
                     timer: &self.timer,
                     execution_extensions,
                     stdout_pipe: None,
@@ -10865,6 +10999,7 @@ impl Interpreter {
                 history: &self.history,
                 limits: &self.limits,
                 jobs: &self.jobs,
+                clock: &self.clock,
                 timer: &self.timer,
                 execution_extensions,
                 stdout_pipe: self.builtin_stdout_pipe.take(),
@@ -13534,12 +13669,7 @@ impl Interpreter {
             let flow = Box::pin(self.run_trap_command(&trap_cmd, &mut stdout, &mut stderr)).await;
             result.stdout = stdout;
             result.stderr = stderr;
-            // An `exit` inside the handler ends the script, as it does in bash.
-            if let Some((ControlFlow::Exit(code), _)) = flow {
-                self.last_exit_code = code;
-                result.exit_code = code;
-                result.control_flow = ControlFlow::Exit(code);
-            }
+            self.apply_trap_flow(flow, result);
             return;
         }
         if matches!(
@@ -13572,6 +13702,10 @@ impl Interpreter {
         is_input: bool,
     ) -> Result<String> {
         self.refuse_in_argument_text()?;
+        // As for `$( )`: bash stopped at the unset name before it.
+        if self.nounset_error.is_some() {
+            return Ok(String::new());
+        }
         if !self.shell_features.has_process_substitution() {
             return Err(crate::error::Error::Execution(
                 "bash: process substitution disabled".to_string(),
@@ -13729,6 +13863,7 @@ impl Interpreter {
             scope: Arc::clone(&self.scope),
             input_fds: self.input_fds.clone(),
             random_state: self.random_state.load(Ordering::Relaxed),
+            random_owner: self.random_owner.load(Ordering::Relaxed),
             getopts_char_idx: self.getopts_char_idx,
             last_bg_pid: self.last_bg_pid.clone(),
             seconds_base: self.seconds_base,
@@ -13826,6 +13961,7 @@ impl Interpreter {
                 ControlFlow::Exit(code) | ControlFlow::Return(code) => code,
                 _ => res.exit_code,
             };
+            self.ending.expansion_failed = false;
             // THREAT[TM-DOS-030]: Propagate interpreter parser limits
             let Ok(trap_script) = self.parse_shell_text(&trap_cmd) else {
                 return Ok(());
@@ -13859,8 +13995,10 @@ impl Interpreter {
 
     /// The status an EXIT handler gives its shell, if not the one it ended
     /// with: `exit N` in it, or a failure there under `set -e`.
+    /// An expansion error in the handler ends only the handler.
     fn exit_status_of_trap(&self, handler: &ExecResult) -> Option<i32> {
         match handler.control_flow {
+            ControlFlow::Exit(_) if self.ending.expansion_failed && !self.errexit_active() => None,
             ControlFlow::Exit(code) => Some(code),
             _ => (self.errexit_active() && handler.exit_code != 0 && !handler.errexit_suppressed)
                 .then_some(handler.exit_code),
@@ -13964,6 +14102,8 @@ impl Interpreter {
         self.input_fds = snap.input_fds;
         self.random_state
             .store(snap.random_state, Ordering::Relaxed);
+        self.random_owner
+            .store(snap.random_owner, Ordering::Relaxed);
         self.getopts_char_idx = snap.getopts_char_idx;
         self.last_bg_pid = snap.last_bg_pid;
         self.seconds_base = snap.seconds_base;
@@ -14001,8 +14141,18 @@ impl Interpreter {
                     self.apply_redirections(result, redirects).await
                 }
                 None => {
-                    self.execute_null_command_redirects(exit_code, redirects)
-                        .await
+                    let result = self
+                        .execute_null_command_redirects(exit_code, redirects)
+                        .await;
+                    // bash forks for `< file` and `{fd}> file`, not for `> file`.
+                    if redirects
+                        .iter()
+                        .any(|r| r.fd_var.is_some() || redirection::reads_stdin(r))
+                    {
+                        self.contain_child_error(result)
+                    } else {
+                        result
+                    }
                 }
             }
         })
@@ -14100,10 +14250,14 @@ impl Interpreter {
                         .execute_compound_with_redirects(compound, &resolved)
                         .await;
                 }
-                Err(failed) => return Ok(failed),
+                Err(failed) => {
+                    self.compound_redirect_failed = true;
+                    return Ok(failed);
+                }
             }
             let opened = match self.open_input_fds(redirects).await {
                 Err(crate::error::Error::CommandFailure(msg)) => {
+                    self.compound_redirect_failed = true;
                     return Ok(ExecResult::err(msg, 1));
                 }
                 opened => opened?,
@@ -14131,7 +14285,10 @@ impl Interpreter {
         Box::pin(async move {
             let remaining = match self.apply_named_fd_redirects(redirects).await? {
                 Ok(remaining) => remaining,
-                Err(err) => return Ok(err),
+                Err(err) => {
+                    self.compound_redirect_failed = true;
+                    return Ok(err);
+                }
             };
             self.execute_compound_with_redirects_inner(compound, &remaining)
                 .await
@@ -14223,6 +14380,11 @@ impl Interpreter {
                 self.counters.pop_subst();
                 return Err(refused);
             }
+            // `"$unset$(cmd)"` under `set -u`: bash stopped at the name.
+            if self.nounset_error.is_some() {
+                self.counters.pop_subst();
+                return Ok(String::new());
+            }
             // Command substitution runs in a subshell: snapshot all
             // mutable state so mutations don't leak to the parent.
             let snapshot = self.snapshot_subshell_state();
@@ -14269,7 +14431,13 @@ impl Interpreter {
                         self.queue_shell_stderr(&msg.into());
                         self.last_exit_code = 1;
                     }
-                    Err(e) => return Err(e),
+                    Err(e) => {
+                        self.release_held_subst_stderr(held_stderr);
+                        self.restore_subshell_state(snapshot);
+                        self.merge_stderr = saved_merge;
+                        self.counters.pop_subst();
+                        return Err(e);
+                    }
                 }
             }
             let commands: &[Command] = if file_read.is_some() { &[] } else { commands };
@@ -14325,19 +14493,26 @@ impl Interpreter {
             }
             self.leave_nofork_scope();
             self.output_callback = saved_callback;
-            if run.is_err() {
+            if let Err(e) = run {
                 self.release_held_subst_stderr(held_stderr);
+                self.restore_subshell_state(snapshot);
+                self.merge_stderr = saved_merge;
+                self.counters.pop_subst();
+                return Err(e);
             }
-            run?;
             // Fire EXIT trap set inside the command substitution
             if !self.ending.trap_ran
                 && self.owns_exit_trap()
                 && let Some(trap_cmd) = self.scoped.traps.get("EXIT").cloned()
                 && let Ok(trap_script) = self.parse_shell_text(&trap_cmd)
-                && let Ok(trap_result) = self
+            {
+                self.ending.expansion_failed = false;
+                let status = self.last_exit_code;
+                let trap_result = self
                     .execute_capture_only_sequence(&trap_script.commands)
                     .await
-            {
+                    .unwrap_or_default();
+                self.last_exit_code = self.exit_status_of_trap(&trap_result).unwrap_or(status);
                 stdout.try_push_str(&trap_result.stdout.command_substitution_text())?;
                 self.queue_subst_stderr(&trap_result.stderr);
             }
@@ -14746,6 +14921,7 @@ impl Interpreter {
         if resolved == "RANDOM" {
             self.random_state
                 .store(value.parse::<u32>().unwrap_or(0), Ordering::Relaxed);
+            self.random_owner.store(self.bashpid, Ordering::Relaxed);
             return;
         }
         let hist_var: Option<&'static str> = match resolved {
@@ -15569,9 +15745,10 @@ impl Interpreter {
                 return Cow::Owned(pid.to_string());
             }
             // THREAT[TM-INF-018]: the clock `date` shows, never the host's.
-            "EPOCHSECONDS" => return Cow::Owned(self.clock.now_epoch().0.to_string()),
+            "EPOCHSECONDS" => return Cow::Owned(self.clock.wall().now().timestamp().to_string()),
             "EPOCHREALTIME" => {
-                let (seconds, nanos) = self.clock.now_epoch();
+                let now = self.clock.wall().now();
+                let (seconds, nanos) = (now.timestamp(), now.timestamp_subsec_nanos());
                 return Cow::Owned(format!("{seconds}.{:06}", nanos / 1000));
             }
             "BASH_ARGV0" => return self.expand_variable_cow("0"),
@@ -15597,7 +15774,14 @@ impl Interpreter {
             "RANDOM" => {
                 // $RANDOM - LCG matching bash behavior, seeded per-instance.
                 // LCG: state = state * 1103515245 + 12345 (glibc constants)
-                let prev = self.random_state.load(Ordering::Relaxed);
+                let mut prev = self.random_state.load(Ordering::Relaxed);
+                // A subshell has numbers of its own (bash), or every
+                // `$(echo $RANDOM)` in a row would print the same one.
+                if self.random_owner.swap(self.bashpid, Ordering::Relaxed) != self.bashpid {
+                    prev =
+                        (prev ^ self.bashpid.wrapping_mul(0x9e37_79b1)).wrapping_mul(0x85eb_ca6b);
+                    prev ^= prev >> 13;
+                }
                 let next = prev.wrapping_mul(1103515245).wrapping_add(12345);
                 self.random_state.store(next, Ordering::Relaxed);
                 return Cow::Owned(((next >> 16) & 0x7fff).to_string());
@@ -15873,6 +16057,7 @@ impl Interpreter {
             isize::try_from(self.current_line.saturating_sub(1)).unwrap_or(0),
         );
         let emit_before = self.output_emit_count;
+        self.ending.errexit_failed = false;
         self.xtrace_depth += 1;
         // THREAT[TM-DOS-020]: Box the handler execution so a trap /
         // source recursion cycle cannot grow the parent future with each
@@ -15910,7 +16095,14 @@ impl Interpreter {
             self.note_trap_depth_error(limit);
             return None;
         }
-        Some((trap_result.control_flow, trap_result.exit_code))
+        // A command that fails in the handler ends the shell under `set -e`.
+        let flow = match trap_result.control_flow {
+            ControlFlow::None if self.ending.errexit_failed => {
+                ControlFlow::Exit(trap_result.exit_code)
+            }
+            flow => flow,
+        };
+        Some((flow, trap_result.exit_code))
     }
 
     /// Function entry: like bash, the body does not inherit the ERR trap
@@ -15983,19 +16175,19 @@ impl Interpreter {
         &mut self,
         stdout: &mut crate::StreamData,
         stderr: &mut crate::StreamData,
-    ) {
+    ) -> Option<(ControlFlow, i32)> {
         // THREAT[TM-DOS-145]: Suppress ERR trap re-entrancy while executing trap
         // handlers to prevent recursive ERR -> ERR amplification.
         if self.in_trap {
-            return;
+            return None;
         }
-        if let Some(trap_cmd) = self.scoped.traps.get("ERR").cloned() {
-            // The handler runs with `$?` of the trapping command and the
-            // shell keeps that status afterwards (bash restores it).
-            let saved_exit = self.last_exit_code;
-            let _ = Box::pin(self.run_trap_command(&trap_cmd, stdout, stderr)).await;
-            self.last_exit_code = saved_exit;
-        }
+        let trap_cmd = self.scoped.traps.get("ERR").cloned()?;
+        // The handler runs with `$?` of the trapping command and the
+        // shell keeps that status afterwards (bash restores it).
+        let saved_exit = self.last_exit_code;
+        let flow = Box::pin(self.run_trap_command(&trap_cmd, stdout, stderr)).await;
+        self.last_exit_code = saved_exit;
+        flow
     }
 }
 

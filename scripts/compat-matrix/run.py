@@ -156,28 +156,30 @@ def same(kit, bash, compare: str = "exact") -> bool:
     )
 
 
-def evaluate(binary, locale, case):
+# Bash itself can answer a case in two ways: in `cat <(echo a; echo b >&3)`
+# nothing orders `cat` and the substitution. One unlucky host run must not
+# read as a difference.
+HOST_RETRIES = 4
+
+
+def evaluate(binary, locale, case, compare="exact"):
     name, script, bound = case
     bash = run_bash(script, locale)
     if bash.returncode == 127 and b"command not found" in bash.stderr:
         return name, script, None, bash, bound  # host lacks a tool: not a case
     if bash.returncode == -1:
         return name, script, None, bash, bound  # the host tool hung: no oracle
-    return name, script, run_bashkit(binary, script), bash, bound
+    kit = run_bashkit(binary, script)
+    for _ in range(HOST_RETRIES):
+        if same(kit, bash, compare):
+            break
+        again = run_bash(script, locale)
+        if same(kit, again, compare):
+            bash = again
+    return name, script, kit, bash, bound
 
 
 FATAL_STATUS = "the host gate runs `bash -c`, where a fatal expansion error is 127; a script's is 1"
-
-
-def ask_bash_again(result, locale: str, compare: str, tries: int = 3):
-    """Bash races with its own children: `wait` on a finished `<(...)` is
-    -1 now and then. Ask only bash again; bashkit's one answer has to stand."""
-    name, script, kit, bash, axes = result
-    for _ in range(tries):
-        if same(kit, bash, compare):
-            break
-        bash = run_bash(script, locale)
-    return name, script, kit, bash, axes
 
 
 def fatal_status_differs(script: str, locale: str) -> bool:
@@ -265,10 +267,9 @@ def main() -> int:
             matrix = tomllib.loads(path.read_text())
             matrix.setdefault("name", path.stem)
             cases = [(n, (matrix.get("setup", "") + "\n" + s).strip(), b) for n, s, b in expand(matrix, commands)]
-            results = list(pool.map(lambda c: evaluate(opts.bashkit, opts.locale, c), cases))
-            results = [r for r in results if r[2] is not None]
             compare = matrix.get("compare", "exact")
-            results = list(pool.map(lambda r: ask_bash_again(r, opts.locale, compare), results))
+            results = list(pool.map(lambda c: evaluate(opts.bashkit, opts.locale, c, compare), cases))
+            results = [r for r in results if r[2] is not None]
             matching = [r for r in results if same(r[2], r[3], compare)]
             print(f"== {path.stem}: {len(matching)}/{len(results)} match bash ({opts.locale})")
             differing = [r for r in results if not same(r[2], r[3], compare)]

@@ -21,6 +21,7 @@ use chrono::{
 use super::{Builtin, Context, resolve_path};
 use crate::error::Result;
 use crate::interpreter::ExecResult;
+use crate::time_compat::WallClock;
 
 /// The date builtin - display or set date and time.
 ///
@@ -59,10 +60,7 @@ use crate::interpreter::ExecResult;
 /// — `fixed_epoch` wins if both are set.
 #[derive(Clone, Copy, Default)]
 pub struct Date {
-    /// Fixed UTC epoch for virtualized time. None = use real system clock.
-    fixed_epoch: Option<DateTime<Utc>>,
-    /// Constant offset applied to `Utc::now()` when `fixed_epoch` is None.
-    offset_seconds: i64,
+    clock: WallClock,
 }
 
 /// THREAT[TM-INF-018]: A closed timezone set prevents host-local fallback.
@@ -386,29 +384,9 @@ impl From<DateTime<FixedOffset>> for BaseDate {
 }
 
 impl Date {
-    pub fn new() -> Self {
-        Self {
-            fixed_epoch: None,
-            offset_seconds: 0,
-        }
-    }
-
-    /// Create a Date builtin with a fixed epoch (for sandboxing).
-    pub fn with_fixed_epoch(epoch: DateTime<Utc>) -> Self {
-        Self {
-            fixed_epoch: Some(epoch),
-            offset_seconds: 0,
-        }
-    }
-
-    /// Create a Date builtin that offsets the real clock by the given
-    /// number of seconds. Useful when scripts need a ticking clock but
-    /// must not observe the host's exact wall-clock time.
-    pub fn with_offset_seconds(offset: i64) -> Self {
-        Self {
-            fixed_epoch: None,
-            offset_seconds: offset,
-        }
+    /// Create a Date builtin that reads `clock`.
+    pub(crate) fn with_clock(clock: WallClock) -> Self {
+        Self { clock }
     }
 
     /// Format epoch `seconds` (or now, for `None`) with strftime `format`
@@ -462,6 +440,30 @@ impl Date {
         timezone.local_to_utc(dt, "").ok().map(|d| d.timestamp())
     }
 
+    /// Seconds that the sandbox `TZ` is ahead of UTC at `seconds`, which counts
+    /// from the epoch in UTC or, for `wall`, in the zone's own time. Used by
+    /// sqlite3.
+    #[cfg(feature = "sqlite")]
+    pub(super) fn zone_offset(
+        tz: Option<&String>,
+        seconds: i64,
+        wall: bool,
+    ) -> std::result::Result<i64, String> {
+        let timezone = SandboxTimezone::from_env(tz).map_err(|e| e.replacen("date: ", "", 1))?;
+        let Some(at) = DateTime::from_timestamp(seconds, 0) else {
+            return Ok(0);
+        };
+        // A wall time that a DST change skips has no offset; UTC then.
+        let utc = if wall {
+            timezone.local_to_utc(at.naive_utc(), "").unwrap_or(at)
+        } else {
+            at
+        };
+        Ok(timezone
+            .naive_local(&utc)
+            .map_or(0, |local| local.and_utc().timestamp() - utc.timestamp()))
+    }
+
     /// The sandbox `TZ` as a jiff zone, for jq.
     #[cfg(feature = "jq")]
     pub(super) fn jiff_zone(
@@ -483,16 +485,7 @@ impl Date {
     }
 
     fn now(&self) -> DateTime<Utc> {
-        if let Some(t) = self.fixed_epoch {
-            return t;
-        }
-        let now = crate::time_compat::now_utc;
-        if self.offset_seconds == 0 {
-            return now();
-        }
-        now()
-            .checked_add_signed(chrono::Duration::seconds(self.offset_seconds))
-            .unwrap_or_else(now)
+        self.clock.now()
     }
 }
 
@@ -1031,7 +1024,7 @@ mod tests {
             shell: None,
         };
 
-        Date::new().execute(ctx).await.unwrap()
+        Date::default().execute(ctx).await.unwrap()
     }
 
     #[tokio::test]
@@ -1054,7 +1047,7 @@ mod tests {
     #[test]
     fn date_fixed_epoch_returns_fixed_time() {
         let fixed = DateTime::<Utc>::from_timestamp(1_700_000_000, 0).unwrap();
-        let d = Date::with_fixed_epoch(fixed);
+        let d = Date::with_clock(crate::time_compat::WallClock::fixed(fixed));
         assert_eq!(d.now(), fixed);
     }
 
@@ -1064,7 +1057,7 @@ mod tests {
     #[test]
     fn date_offset_seconds_shifts_real_clock() {
         let offset: i64 = 365 * 24 * 60 * 60; // +1 year
-        let d = Date::with_offset_seconds(offset);
+        let d = Date::with_clock(crate::time_compat::WallClock::offset(offset));
         let before = Utc::now(); // std-time-ok: test-only, runs natively
         let observed = d.now();
         let after = Utc::now(); // std-time-ok: test-only, runs natively
@@ -1082,17 +1075,14 @@ mod tests {
     #[test]
     fn date_fixed_epoch_overrides_offset() {
         let fixed = DateTime::<Utc>::from_timestamp(1_700_000_000, 0).unwrap();
-        let d = Date {
-            fixed_epoch: Some(fixed),
-            offset_seconds: 99_999,
-        };
+        let d = Date::with_clock(WallClock::resolve(Some(fixed.timestamp()), Some(99_999)));
         assert_eq!(d.now(), fixed);
     }
 
     /// TM-INF-018: zero offset = real clock (no allocation overhead path).
     #[test]
     fn date_zero_offset_uses_real_clock() {
-        let d = Date::with_offset_seconds(0);
+        let d = Date::with_clock(crate::time_compat::WallClock::offset(0));
         let before = Utc::now(); // std-time-ok: test-only, runs natively
         let observed = d.now();
         let after = Utc::now(); // std-time-ok: test-only, runs natively
@@ -1700,7 +1690,7 @@ mod tests {
             shell: None,
         };
 
-        Date::new().execute(ctx).await.unwrap()
+        Date::default().execute(ctx).await.unwrap()
     }
 
     // === -r / --reference (file mtime) tests ===

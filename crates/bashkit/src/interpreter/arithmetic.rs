@@ -1116,6 +1116,9 @@ impl ArithEval<'_> {
             let resolved = self.interp.resolve_nameref(name);
             if parse_embedded_array_ref(resolved).is_some() {
                 self.expand_name_or_array_element(resolved)
+            } else if self.interp.is_nounset_for_arith() && !self.interp.is_variable_set(resolved) {
+                self.interp.record_arith_unbound(resolved);
+                Err(format!("{resolved}: unbound variable"))
             } else {
                 self.copy_text(&self.interp.expand_variable_cow(resolved))
             }
@@ -1346,6 +1349,9 @@ impl ArithEval<'_> {
                 ':' if inner[pos..].starts_with(":-") => {
                     let name = &inner[..pos];
                     let default = &inner[pos + 2..];
+                    if !name.contains('[') && !self.interp.is_variable_set(name) {
+                        return self.copy_text(default);
+                    }
                     let value = self.expand_name_or_array_element(name)?;
                     if value.is_empty() {
                         return self.copy_text(default);
