@@ -174,7 +174,26 @@ impl Builtin for Factor {
             }
             Err(failed) => return Ok(failed),
         };
-        if operands.is_empty() {
+        if operands.is_empty() && ctx.stdin_stream().is_some() {
+            // Up to the last number that is complete.
+            let cut = |data: &[u8]| {
+                data.iter()
+                    .rposition(u8::is_ascii_whitespace)
+                    .map_or(0, |at| at + 1)
+            };
+            let step = |piece: &[u8], printed: &mut Vec<u8>| {
+                for token in String::from_utf8_lossy(piece).split_whitespace() {
+                    ok &= factor_line(token, exponents, &mut out, &mut err);
+                }
+                printed.extend_from_slice(out.as_bytes());
+                out.clear();
+                true
+            };
+            match super::filter_live(&ctx, cut, step).await? {
+                Some(rest) => out = String::from_utf8_lossy(&rest).into_owned(),
+                None => return Ok(super::broken_pipe()),
+            }
+        } else if operands.is_empty() {
             let input = ctx
                 .stdin
                 .map(|s| s.text_lossy().into_owned())

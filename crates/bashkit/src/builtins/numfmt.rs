@@ -510,6 +510,40 @@ impl Builtin for Numfmt {
 
         if operands.is_empty() {
             // Read from stdin
+            if ctx.stdin_stream().is_some() {
+                let (mut printed, mut failed) = (0, None);
+                let cut = super::cut_records(b'\n');
+                let rest = super::filter_live(&ctx, cut, |piece, out| {
+                    let start = out.len();
+                    for line in crate::StreamData::from(piece.to_vec()).lines() {
+                        if printed + out.len() - start > MAX_OUTPUT_BYTES {
+                            failed = Some(None);
+                            return false;
+                        }
+                        match convert_line(line, &opts) {
+                            Ok(converted) => {
+                                out.extend_from_slice(converted.as_bytes());
+                                out.push(b'\n');
+                            }
+                            Err(e) => {
+                                failed = Some(Some(e));
+                                return false;
+                            }
+                        }
+                    }
+                    printed += out.len() - start;
+                    true
+                });
+                let Some(rest) = rest.await? else {
+                    return Ok(super::broken_pipe());
+                };
+                let rest = String::from_utf8_lossy(&rest).into_owned();
+                return Ok(match failed {
+                    None => ExecResult::ok(rest),
+                    Some(Some(e)) => conversion_failed(rest, e),
+                    Some(None) => cap_exceeded("numfmt", rest, "output byte", MAX_OUTPUT_BYTES),
+                });
+            }
             if let Some(stdin) = ctx.stdin {
                 for line in stdin.lines() {
                     if output.len() > MAX_OUTPUT_BYTES {

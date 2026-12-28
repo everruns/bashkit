@@ -192,6 +192,21 @@ fn reverse_records(raw: &[u8], sep: &TacSep, before: bool, out: &mut Vec<u8>) {
     }
 }
 
+/// Reverse each line of `text`. A last line without a newline stays without
+/// one (util-linux).
+fn reverse_lines(text: &[u8], out: &mut Vec<u8>) {
+    let body = text.strip_suffix(b"\n").unwrap_or(text);
+    for (i, line) in body.split(|&b| b == b'\n').enumerate() {
+        if i > 0 {
+            out.push(b'\n');
+        }
+        for unit in units(line).collect::<Vec<_>>().into_iter().rev() {
+            out.extend_from_slice(unit);
+        }
+    }
+    out.extend_from_slice(&text[body.len()..]);
+}
+
 /// The rev builtin - reverse characters of each line.
 pub struct Rev;
 
@@ -205,6 +220,17 @@ impl Builtin for Rev {
         ) {
             return Ok(r);
         }
+        if ctx.stdin_stream().is_some() {
+            let cut = super::cut_records(b'\n');
+            let printed = super::filter_live(&ctx, cut, |piece, out| {
+                reverse_lines(piece, out);
+                true
+            });
+            return Ok(match printed.await? {
+                Some(rest) => ExecResult::ok_bytes(rest),
+                None => super::broken_pipe(),
+            });
+        }
         let mut errors = OperandErrors::default();
         let raw = match read_input(&ctx, &mut errors).await {
             Ok(r) => r,
@@ -215,18 +241,8 @@ impl Builtin for Rev {
             return Ok(errors.finish(ExecResult::ok(String::new())));
         }
 
-        // A last line without a newline stays without one (util-linux).
-        let body = raw.strip_suffix(b"\n").unwrap_or(&raw);
         let mut output = Vec::with_capacity(raw.len());
-        for (i, line) in body.split(|&b| b == b'\n').enumerate() {
-            if i > 0 {
-                output.push(b'\n');
-            }
-            for unit in units(line).collect::<Vec<_>>().into_iter().rev() {
-                output.extend_from_slice(unit);
-            }
-        }
-        output.extend_from_slice(&raw[body.len()..]);
+        reverse_lines(&raw, &mut output);
 
         Ok(errors.finish(ExecResult::ok_bytes(output)))
     }

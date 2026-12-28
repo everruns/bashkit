@@ -239,7 +239,8 @@ Confirm each target (workflow → check):
 - crates.io (`publish.yml`): `cargo search` for `bashkit-cpython-wasm`, `bashkit-monty-types`, `bashkit-monty`, `bashkit`, `bashkit-scripted-tool`, `bashkit-cli`
 - PyPI (`publish-python.yml`): `pip index versions bashkit`
 - npm Node (`publish-js.yml`): `npm view @everruns/bashkit version`;
-  `npm dist-tags ls @everruns/bashkit` ("latest" points at it)
+  `npm dist-tags ls @everruns/bashkit` ("latest" points at it);
+  its `optionalDependencies` name the five platform packages
 - npm browser (`publish-wasm.yml`): `npm view @everruns/bashkit-wasm version`;
   `npm dist-tags ls @everruns/bashkit-wasm` ("latest" points at it)
 - Homebrew (`cli-binaries.yml`): `everruns/homebrew-tap` formula bumped
@@ -396,6 +397,16 @@ publishes to npm via npm trusted publishing (GitHub OIDC, `id-token: write`,
 npm >= 11.5.1, provenance automatic); no `NPM_TOKEN`. JS package version is synced
 from the workspace `Cargo.toml` by `build.rs` updating `package.json`.
 
+The job publishes six packages: the five platform packages, then
+`@everruns/bashkit`, which depends on them. It stops before the first one if a
+name is not on npm yet, and each package is verified before the next, so nobody
+gets a main package whose binding is missing. Trusted publishing cannot create a
+package: `scripts/claim_npm_package.sh NAME...`, run once by a member of the npm
+organization, publishes an empty 0.0.0 and adds the trusted publisher. Do this
+before the release that adds a platform. If the job fails half way, use "Re-run
+failed jobs": it has the same artifacts, so the packages that are public already
+pass. A new dispatch builds other bytes and is refused.
+
 Only a run whose ref is the release tag (`refs/tags/vX.Y.Z`, version matching
 `package.json`) publishes as npm `latest`; every other ref, including a plain
 manual dispatch from `main`, publishes under `next`. v0.17.0 landed on `next`
@@ -465,7 +476,8 @@ from `main`; build checkout remains pinned to the tag.
 - PyPI trusted publishing: configure publisher at pypi.org for repo `everruns/bashkit`, workflow `publish-python.yml`, environment `release-python`.
 - npm trusted publishing (GitHub OIDC), no npm token secret. On npmjs.com, each
   package's Settings > Trusted publisher: GitHub Actions, organization `everruns`,
-  repository `bashkit`, workflow `publish-js.yml` (`@everruns/bashkit`) or
+  repository `bashkit`, workflow `publish-js.yml` (`@everruns/bashkit` and its
+  five platform packages) or
   `publish-wasm.yml` (`@everruns/bashkit-wasm`), environment empty. Publish jobs
   need `id-token: write` and npm >= 11.5.1 (the step upgrades to a pinned npm if
   Node's bundled one is older). Do not set setup-node `registry-url`: its `.npmrc`

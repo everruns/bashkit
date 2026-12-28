@@ -164,6 +164,10 @@ pub mod process_substitution_fd_tests;
 pub mod prompt_resource_tests;
 // Oracle suite: compares against host bash, Unix only.
 pub mod analysis_opacity_security_tests;
+mod live_pipeline_tests;
+// Its scripts filter events with `jq`.
+#[cfg(all(feature = "mcpfs", feature = "jq"))]
+pub mod mcpfs_events_tests;
 #[cfg(feature = "mcpfs")]
 pub mod mcpfs_tests;
 mod output_descriptor_tests;

@@ -1,6 +1,6 @@
 """Type stubs for bashkit native module."""
 
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from typing import Any, ClassVar, Literal, Protocol, TypedDict
 
 class ExecutionProfile:
@@ -74,7 +74,12 @@ class McpServerConfig(TypedDict, total=False):
     ``url`` (scripts never see them). ``request``: synchronous
     ``(method, params) -> dict`` callable that answers JSON-RPC requests (for
     stdio servers or SDK sessions the host owns); raise an exception with an
-    integer ``code`` attribute to return a JSON-RPC error. ``resources``:
+    integer ``code`` attribute to return a JSON-RPC error. ``stream``:
+    optional ``(method, params)`` generator function that pushes MCP Events
+    (``events/stream``): yield each notification as ``(method, params)``, and
+    ``None`` now and then while there is none, so that a subscription whose
+    script has ended stops. It runs in its own thread. Without it events are
+    polled for through ``request``. ``resources``:
     extra concrete resource URIs to expose (mcpfs ``--resource``).
     """
 
@@ -83,6 +88,7 @@ class McpServerConfig(TypedDict, total=False):
     bearer: str
     headers: dict[str, str]
     request: Callable[[str, dict[str, Any]], dict[str, Any]]
+    stream: Callable[[str, dict[str, Any]], Iterable[tuple[str, dict[str, Any]] | None]]
     resources: list[str]
 
 class McpMountConfig(TypedDict, total=False):

@@ -258,7 +258,7 @@ bash.analyze("find . -exec rm {} +").command_names  # ["find", "rm"]
 ```
 
 Covered: `builtin`, `command`, `exec`, `env`, `timeout`, `nohup`, `nice`,
-`flock`, `sudo`, `busybox`, `xargs`, `find -exec`/`-execdir`, and `man` (which
+`flock`, `sudo`, `busybox`, `stdbuf`, `xargs`, `find -exec`/`-execdir`, and `man` (which
 runs `NAME --help`). An allowlist check over `commands` therefore already
 covers them. When the wrapped command cannot be located statically, a computed
 option or name such as `env $opt rm` or `xargs -I{} {}`, the script is

@@ -122,6 +122,7 @@ mod sleep;
 mod sortuniq;
 mod source;
 mod split;
+mod streamed_files;
 mod strings;
 pub(crate) mod sysextra;
 mod system;
@@ -198,7 +199,7 @@ pub use curl::{Curl, Wget};
 pub use cuttr::{Cut, Tr};
 pub use date::Date;
 pub use dd::Dd;
-pub(crate) use dd::{StdinBytes, stdin_bytes as dd_stdin_bytes};
+pub(crate) use dd::{StdinBytes, follows_stdin as dd_follows_stdin, stdin_bytes as dd_stdin_bytes};
 pub use diff::Diff;
 pub use dirstack::{Dirs, Popd, Pushd};
 pub use disk::{Df, Du};
@@ -995,6 +996,108 @@ pub enum PlanStep {
 pub trait PlanDriver: Send {
     /// Advance the plan with the previous command's result.
     async fn next(&mut self, last: Option<ExecResult>) -> Result<PlanStep>;
+
+    /// A command to start beside the plan, asked for after a
+    /// [`PlanStep::Emit`]. Only for drivers bashkit ships.
+    #[doc(hidden)]
+    fn take_spawn(&mut self) -> Option<Arc<PipedCommand>> {
+        None
+    }
+}
+
+/// A shell command that runs beside a [`PlanDriver`] and is connected to it by
+/// pipes: `print | "cmd"`, `"cmd" | getline` and, next to those, `system()`
+/// in awk.
+///
+/// Decision: its output comes back to the driver, which passes it on in order
+/// with its own. Writing it to the shell's stdout from here would put it
+/// before earlier output of the driver that the caller collects.
+#[doc(hidden)]
+pub struct PipedCommand {
+    pub(crate) command: String,
+    pub(crate) role: PipedRole,
+    /// `None`: it reads the shell's stdin.
+    pub(crate) input: Option<Arc<crate::interpreter::pipe::Pipe>>,
+    pub(crate) output: Arc<crate::interpreter::pipe::Pipe>,
+    pub(crate) errors: Arc<crate::interpreter::pipe::Pipe>,
+    /// Its output ends up on a terminal.
+    pub(crate) terminal: bool,
+    state: std::sync::Mutex<PipedState>,
+}
+
+/// What a [`PipedCommand`] is to its driver.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PipedRole {
+    /// `print | "cmd"`: the driver writes its input.
+    Fed,
+    /// `"cmd" | getline`: the driver reads its output.
+    Read,
+    /// `system("cmd")`: the driver only waits for it.
+    Awaited,
+}
+
+#[derive(Default)]
+struct PipedState {
+    refused: bool,
+    ended: Option<Result<i32>>,
+    waker: Option<std::task::Waker>,
+}
+
+impl PipedCommand {
+    pub(crate) fn new(command: String, role: PipedRole, terminal: bool) -> Arc<Self> {
+        use crate::interpreter::pipe::Pipe;
+        Arc::new(Self {
+            command,
+            role,
+            input: (role == PipedRole::Fed).then(Pipe::new),
+            output: Pipe::new(),
+            errors: Pipe::new(),
+            terminal,
+            state: Default::default(),
+        })
+    }
+
+    fn state(&self) -> std::sync::MutexGuard<'_, PipedState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The shell cannot run it beside the driver.
+    pub(crate) fn refuse(&self) {
+        self.state().refused = true;
+    }
+
+    pub(crate) fn is_refused(&self) -> bool {
+        self.state().refused
+    }
+
+    /// It ended, or took all its input and asks for more.
+    pub(crate) fn is_idle(&self) -> bool {
+        self.state().ended.is_some() || self.input.as_ref().is_none_or(|i| i.is_settled())
+    }
+
+    /// The first result stands.
+    pub(crate) fn end(&self, result: Result<i32>) {
+        let mut state = self.state();
+        state.ended.get_or_insert(result);
+        if let Some(waker) = state.waker.take() {
+            waker.wake();
+        }
+    }
+
+    /// Its exit status, once it ended. Gives it once.
+    pub(crate) fn poll_ended(
+        &self,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Result<i32>> {
+        let mut state = self.state();
+        match state.ended.take() {
+            Some(result) => std::task::Poll::Ready(result),
+            None => {
+                state.waker = Some(cx.waker().clone());
+                std::task::Poll::Pending
+            }
+        }
+    }
 }
 
 impl std::fmt::Debug for dyn PlanDriver {
@@ -1285,6 +1388,23 @@ impl<'c> InputChunks<'c> {
         })
     }
 
+    /// [`Self::stdin`] for a plan driver, which outlives the context.
+    pub(crate) fn owned_stdin(ctx: &Context<'_>) -> Result<InputChunks<'static>> {
+        let input = InputChunks::stdin(ctx)?;
+        Ok(InputChunks {
+            buf: input.buf,
+            pos: input.pos,
+            buffered: input
+                .buffered
+                .map(|b| std::borrow::Cow::Owned(b.into_owned())),
+            buffered_pos: input.buffered_pos,
+            owned: input.owned,
+            budget: input.budget,
+            input: input.input,
+            eof: input.eof,
+        })
+    }
+
     /// Input that is already all in memory (a file's contents).
     pub(crate) fn bytes(ctx: &Context<'c>, bytes: Vec<u8>) -> Result<Self> {
         let budget = ctx.shell.as_ref().map(|s| s.execution_budget.clone());
@@ -1298,6 +1418,11 @@ impl<'c> InputChunks<'c> {
             input: None,
             eof: false,
         })
+    }
+
+    /// Whether more input may come later, from a streaming stdin pipe.
+    pub(crate) fn is_live(&self) -> bool {
+        self.input.is_some()
     }
 
     /// Next piece, or `None` at end of input. `cut(data)` returns how many
@@ -1320,6 +1445,11 @@ impl<'c> InputChunks<'c> {
                 // THREAT[TM-DOS-103]: include long records and their returned
                 // copies in live storage; a bounded pipe alone is insufficient.
                 let mut piece = crate::limits::BudgetedBytes::new(self.budget.as_ref())?;
+                if n > STREAM_CHUNK_BYTES && n == self.buf.len() {
+                    // One long record: moved, so that it is held once.
+                    std::mem::swap(&mut piece, &mut self.buf);
+                    return Ok(Some(piece));
+                }
                 piece.try_extend_from_slice(&rest[..n])?;
                 self.pos += n;
                 return Ok(Some(piece));
@@ -1358,6 +1488,54 @@ impl<'c> InputChunks<'c> {
     }
 }
 
+/// Run a filter over a live stdin: `step` gets the input in pieces that end
+/// where `cut` says, appends what it prints, and returns false when it needs
+/// no more. Each piece's output goes to stdout as the tool's buffering has
+/// it. Returns output that is still to be printed, or `None` when nobody
+/// reads it any more (the command ends with [`broken_pipe`]).
+pub(crate) async fn filter_live(
+    ctx: &Context<'_>,
+    cut: impl Fn(&[u8]) -> usize,
+    mut step: impl FnMut(&[u8], &mut Vec<u8>) -> bool,
+) -> Result<Option<Vec<u8>>> {
+    let out = ctx.stdout_stream();
+    let mut input = InputChunks::stdin(ctx)?;
+    let mut output = Vec::new();
+    while let Some(piece) = input.next(&cut).await? {
+        let more = step(&piece, &mut output);
+        if let Some(out) = &out
+            && !output.is_empty()
+        {
+            if !out.write(&output).await? {
+                return Ok(None);
+            }
+            output.clear();
+        }
+        if !more {
+            break;
+        }
+    }
+    Ok(Some(output))
+}
+
+/// Print what a filter with a live stdin has in `output`, if stdout can take
+/// it now. False once nobody reads.
+pub(crate) async fn print_live(out: &Option<StdoutStream>, output: &mut Vec<u8>) -> Result<bool> {
+    if let Some(out) = out
+        && !output.is_empty()
+    {
+        let printed = out.write(output).await?;
+        output.clear();
+        return Ok(printed);
+    }
+    Ok(true)
+}
+
+/// Status of a filter whose reader is gone (SIGPIPE).
+pub(crate) fn broken_pipe() -> ExecResult {
+    ExecResult::with_code(String::new(), 141)
+}
+
 /// [`InputChunks`] cut after the last `term`-terminated record.
 pub(crate) fn cut_records(term: u8) -> impl Fn(&[u8]) -> usize {
     move |data| data.iter().rposition(|&b| b == term).map_or(0, |p| p + 1)
@@ -1366,19 +1544,148 @@ pub(crate) fn cut_records(term: u8) -> impl Fn(&[u8]) -> usize {
 /// [`InputChunks`] cut at the last complete UTF-8 character; invalid bytes
 /// are passed through so the filter can treat them as bytes.
 pub(crate) fn cut_utf8(data: &[u8]) -> usize {
-    match std::str::from_utf8(data) {
-        Err(e) if e.error_len().is_none() => e.valid_up_to(),
-        _ => data.len(),
+    // Only the last character can be incomplete. Looking for it from the end
+    // finds it behind invalid bytes too.
+    (data.len().saturating_sub(3)..data.len())
+        .find(|&start| {
+            std::str::from_utf8(&data[start..])
+                .is_err_and(|e| e.valid_up_to() == 0 && e.error_len().is_none())
+        })
+        .unwrap_or(data.len())
+}
+
+/// When a tool's stdout passes on what was printed, as C's stdio does it:
+/// at once, per line on a terminal, and in blocks to a pipe or a file.
+///
+/// Decision: `producer | sed s/a/b/ | reader` holds its lines back exactly as
+/// GNU sed does. A script that needs each line at once says so the usual way
+/// (`sed -u`, `grep --line-buffered`, `jq --unbuffered`, `fflush()`, `stdbuf`),
+/// and then also works outside Bashkit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Buffering {
+    Unbuffered,
+    Line,
+    Block(usize),
+}
+
+impl Buffering {
+    /// What glibc uses for pipes and files.
+    pub(crate) const PIPE: Self = Self::Block(4096);
+
+    /// The mode of a tool that uses stdio. `stdbuf` hands its `-o` option
+    /// down as `_STDBUF_O`: `L`, `0` or a number of bytes.
+    pub(crate) fn of_stdout(stdbuf: Option<&str>, terminal: bool) -> Self {
+        match stdbuf {
+            Some("L") => return Self::Line,
+            Some("0") => return Self::Unbuffered,
+            Some(size) => {
+                if let Ok(size @ 1..) = size.parse() {
+                    return Self::Block(size);
+                }
+            }
+            None => {}
+        }
+        if terminal { Self::Line } else { Self::PIPE }
+    }
+
+    /// How much of `held` goes out now. `held` starts where the last flush
+    /// ended.
+    pub(crate) fn ready(self, held: &[u8]) -> usize {
+        match self {
+            Self::Unbuffered => held.len(),
+            // A line longer than the buffer does not wait for its end.
+            Self::Line => match held.iter().rposition(|&b| b == b'\n') {
+                Some(end) => end + 1,
+                None if held.len() >= 4096 => held.len(),
+                None => 0,
+            },
+            Self::Block(size) => held.len() - held.len() % size,
+        }
     }
 }
 
-/// Stdout pipe of a streaming pipeline stage, see [`Context::stdout_stream`].
-pub(crate) struct StdoutStream(crate::command::CommandOutput);
+/// Stdout of a tool that prints as it goes, see [`Context::stdout_stream`].
+/// Clones share what is held back. A tool that is killed loses that, as a
+/// process loses its stdio buffer.
+#[derive(Clone)]
+pub(crate) struct StdoutStream {
+    output: crate::command::CommandOutput,
+    held: Arc<std::sync::Mutex<crate::limits::BudgetedBytes>>,
+    buffering: Buffering,
+}
 
 impl StdoutStream {
-    /// Wait for room in the pipe, then write. False once nobody reads.
+    pub(crate) fn new(output: crate::command::CommandOutput, buffering: Buffering) -> Result<Self> {
+        let held = crate::limits::BudgetedBytes::new(Some(output.budget()))?;
+        Ok(Self {
+            output,
+            held: Arc::new(std::sync::Mutex::new(held)),
+            buffering,
+        })
+    }
+
+    /// The tool was told to print at once (`sed -u`).
+    pub(crate) fn unbuffered(mut self, when: bool) -> Self {
+        if when {
+            self.buffering = Buffering::Unbuffered;
+        }
+        self
+    }
+
+    /// The tool gathers its output to blocks of `size` itself (`dd obs=`).
+    pub(crate) fn in_blocks(mut self, size: usize) -> Self {
+        self.buffering = Buffering::Block(size);
+        self
+    }
+
+    /// Print `data`: what is due goes out, waiting for room in the pipe.
+    /// False once nobody reads.
     pub(crate) async fn write(&self, data: &[u8]) -> Result<bool> {
-        match self.0.write_all(data).await {
+        // In parts, so that a long record is not held a second time.
+        let mut data = data;
+        while !data.is_empty() {
+            let (due, part) = {
+                let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner());
+                let room = STREAM_CHUNK_BYTES - held.len() % STREAM_CHUNK_BYTES;
+                let (part, later) = data.split_at(room.min(data.len()));
+                data = later;
+                if held.is_empty() {
+                    let (ready, rest) = part.split_at(self.buffering.ready(part));
+                    held.try_extend_from_slice(rest)?;
+                    (Vec::new(), ready)
+                } else {
+                    held.try_extend_from_slice(part)?;
+                    let ready = self.buffering.ready(&held);
+                    let due = held[..ready].to_vec();
+                    let rest = held.len() - ready;
+                    held.copy_within(ready.., 0);
+                    held.truncate(rest);
+                    (due, &[][..])
+                }
+            };
+            if !self.send(&due).await? || !self.send(part).await? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Pass on everything printed so far. False once nobody reads.
+    pub(crate) async fn flush(&self) -> Result<bool> {
+        let due = {
+            let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner());
+            let due = held.to_vec();
+            held.truncate(0);
+            due
+        };
+        self.send(&due).await
+    }
+
+    async fn send(&self, data: &[u8]) -> Result<bool> {
+        if data.is_empty() {
+            return Ok(true);
+        }
+        match self.output.write_all(data).await {
             Ok(()) => Ok(true),
             Err(crate::Error::Io(error)) if error.kind() == std::io::ErrorKind::BrokenPipe => {
                 Ok(false)
@@ -1596,7 +1903,22 @@ impl<'a> Context<'a> {
         self.shell
             .as_ref()
             .and_then(|shell| shell.stdout_stream.clone())
-            .map(StdoutStream)
+    }
+
+    /// Stderr of a builtin that has a [`Self::stdout_stream`], for text that
+    /// belongs between the lines it writes (`tee /dev/stderr`). Diagnostics
+    /// go to `ExecResult::stderr`, which gets the shell's prefix.
+    pub(crate) fn stderr_stream(&self) -> Option<StdoutStream> {
+        self.shell
+            .as_ref()
+            .and_then(|shell| shell.stderr_stream.clone())
+    }
+
+    /// How a builtin that runs a plan passes on what it prints itself.
+    pub(crate) fn stdout_buffering(&self) -> Buffering {
+        self.shell
+            .as_ref()
+            .map_or(Buffering::PIPE, |shell| shell.stdout_buffering)
     }
 
     /// Streaming stdin when this builtin is a filter stage of a concurrent
@@ -1637,6 +1959,13 @@ impl<'a> Context<'a> {
             // It holds its own lease.
             return Ok(CollectedInput {
                 data,
+                _storage: [None, None],
+            });
+        }
+        if self.stdin_stream().is_none() {
+            // Shared, not copied: the shell keeps it admitted meanwhile.
+            return Ok(CollectedInput {
+                data: self.stdin.cloned().unwrap_or_default(),
                 _storage: [None, None],
             });
         }

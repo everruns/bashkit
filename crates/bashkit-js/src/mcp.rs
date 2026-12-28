@@ -13,11 +13,21 @@
 //!
 //! Wire format, request: `{"server":N,"method":M,"params":P}`; response:
 //! `{"result":R}` or `{"error":{"message":S,"code"?:N}}`.
+//!
+//! A `stream` callback returns an async iterator. Rust pulls: the first
+//! message, `{"server":N,"stream":ID,"method":M,"params":P}`, opens it and each
+//! `{"stream":ID}` asks for the next item, so a script that reads slowly slows
+//! the iterator. Response: `{"notification":{"method":M,"params":P}}`,
+//! `{"done":true}` or `{"error":...}`. `{"stream":ID,"close":true}` aborts the
+//! callback's signal; nobody waits for the answer.
 
 use std::sync::Arc;
 use std::thread::ThreadId;
 
-use bashkit::{McpClient, McpError, McpLimits, McpMount, McpServer, async_trait};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use bashkit::{McpClient, McpError, McpLimits, McpMount, McpNotifications, McpServer, async_trait};
+use napi::threadsafe_function::ThreadsafeFunctionCallMode;
 use serde::Deserialize;
 
 use crate::lazy_fs::LazyFsTsfn;
@@ -46,6 +56,8 @@ struct WireServer {
     #[serde(default)]
     callback: bool,
     #[serde(default)]
+    stream: bool,
+    #[serde(default)]
     resources: Vec<String>,
 }
 
@@ -56,44 +68,39 @@ struct WireError {
 }
 
 #[derive(Deserialize)]
+struct WireNotification {
+    method: String,
+    #[serde(default)]
+    params: serde_json::Value,
+}
+
+#[derive(Deserialize)]
 struct WireResponse {
     result: Option<serde_json::Value>,
+    notification: Option<WireNotification>,
     error: Option<WireError>,
 }
 
 struct JsMcpClient {
     callback: Arc<LazyFsTsfn>,
     server: usize,
+    streams: bool,
     js_thread: ThreadId,
 }
 
-#[async_trait]
-impl McpClient for JsMcpClient {
-    async fn request(
-        &self,
-        method: &str,
-        params: serde_json::Value,
-    ) -> Result<serde_json::Value, McpError> {
+impl JsMcpClient {
+    /// One round trip to the dispatcher.
+    async fn call(&self, request: serde_json::Value) -> Result<WireResponse, McpError> {
         if std::thread::current().id() == self.js_thread {
             return Err(McpError::Transport(MCP_SYNC_ERROR.into()));
         }
         if !crate::lazy_fs::in_execution_scope() {
             return Err(McpError::Transport(MCP_HELPER_THREAD_ERROR.into()));
         }
-        let request = serde_json::json!({
-            "server": self.server,
-            "method": method,
-            "params": params,
-        })
-        .to_string();
         let failed = || McpError::Transport("mcp request callback failed".into());
-        let _permit = crate::callback_semaphore()
-            .acquire()
-            .await
-            .map_err(|_| failed())?;
         let promise = self
             .callback
-            .call_async(request)
+            .call_async(request.to_string())
             .await
             .map_err(|_| failed())?;
         let raw = promise.await.map_err(|_| failed())?;
@@ -102,10 +109,10 @@ impl McpClient for JsMcpClient {
                 "mcp request callback response is too large".into(),
             ));
         }
-        let resp: WireResponse = serde_json::from_str(&raw).map_err(|_| {
+        let mut resp: WireResponse = serde_json::from_str(&raw).map_err(|_| {
             McpError::Transport("mcp request callback returned a malformed response".into())
         })?;
-        if let Some(err) = resp.error {
+        if let Some(err) = resp.error.take() {
             let message = err.message.unwrap_or_default();
             return Err(match err.code.filter(|c| c.is_finite()) {
                 Some(code) => McpError::Rpc {
@@ -116,7 +123,76 @@ impl McpClient for JsMcpClient {
                 None => McpError::Transport(message),
             });
         }
+        Ok(resp)
+    }
+}
+
+/// Tells the wrapper that the script has left the stream.
+struct OpenStream<'a> {
+    callback: &'a LazyFsTsfn,
+    id: u64,
+}
+
+impl Drop for OpenStream<'_> {
+    fn drop(&mut self) {
+        let close = serde_json::json!({"stream": self.id, "close": true}).to_string();
+        self.callback
+            .call(close, ThreadsafeFunctionCallMode::NonBlocking);
+    }
+}
+
+#[async_trait]
+impl McpClient for JsMcpClient {
+    async fn request(
+        &self,
+        method: &str,
+        params: serde_json::Value,
+    ) -> Result<serde_json::Value, McpError> {
+        let _permit = crate::callback_semaphore()
+            .acquire()
+            .await
+            .map_err(|_| McpError::Transport("mcp request callback failed".into()))?;
+        let resp = self
+            .call(serde_json::json!({
+                "server": self.server,
+                "method": method,
+                "params": params,
+            }))
+            .await?;
         Ok(resp.result.unwrap_or(serde_json::Value::Null))
+    }
+
+    fn supports_streaming(&self) -> bool {
+        self.streams
+    }
+
+    async fn request_streaming(
+        &self,
+        method: &str,
+        params: serde_json::Value,
+        notifications: McpNotifications,
+    ) -> Result<serde_json::Value, McpError> {
+        // Without a callback permit: a stream waits for its server for
+        // minutes. The shell's own cap on concurrent commands bounds them.
+        static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        let mut request = serde_json::json!({
+            "server": self.server,
+            "stream": id,
+            "method": method,
+            "params": params,
+        });
+        let _open = OpenStream {
+            callback: &self.callback,
+            id,
+        };
+        while let Some(item) = self.call(request).await?.notification {
+            if !notifications.send(item.method, item.params).await {
+                break;
+            }
+            request = serde_json::json!({"stream": id});
+        }
+        Ok(serde_json::json!({}))
     }
 }
 
@@ -149,6 +225,7 @@ pub(crate) fn build_mount(config: &str, dispatcher: Option<LazyFsTsfn>) -> napi:
                     Arc::new(JsMcpClient {
                         callback,
                         server: index,
+                        streams: s.stream,
                         js_thread,
                     }),
                 )

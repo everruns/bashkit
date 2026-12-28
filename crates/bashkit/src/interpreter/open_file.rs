@@ -116,6 +116,40 @@ impl OpenFile {
         }
     }
 
+    /// Whether a write that was cut off can be done again ([`Self::write_once`]).
+    pub(super) fn can_write_again(&self) -> bool {
+        !matches!(self.position, Position::Reading { .. })
+    }
+
+    /// [`Self::write`] that leaves the position where it was if it fails or
+    /// is dropped half-way, so that the same data can be written again.
+    pub(super) async fn write_once(
+        &self,
+        fs: &dyn FileSystem,
+        data: &[u8],
+        budget: &ExecutionBudget,
+    ) -> Result<()> {
+        struct Undo<'a>(Option<&'a AtomicU64>, u64);
+        impl Drop for Undo<'_> {
+            fn drop(&mut self) {
+                if let Some(at) = self.0 {
+                    at.fetch_sub(self.1, Ordering::Relaxed);
+                }
+            }
+        }
+        // The position moves when the write is first polled, as this does.
+        let mut undo = Undo(
+            match &self.position {
+                Position::At(at) => Some(at),
+                _ => None,
+            },
+            data.len() as u64,
+        );
+        self.write(fs, data, budget).await?;
+        undo.0 = None;
+        Ok(())
+    }
+
     /// Write `data` at this descriptor's position.
     pub(crate) async fn write(
         &self,

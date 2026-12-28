@@ -59,7 +59,7 @@ async fn streaming_builtin_input_consumes_shared_budget() {
 
 #[tokio::test]
 async fn streaming_records_and_collectors_admit_memory_before_growth() {
-    for filter in ["grep -q x", "grep absent", "cat -n", "tr -s x"] {
+    for filter in ["grep -q x", "grep absent", "cat -n"] {
         let mut bash = Bash::builder()
             .limits(ExecutionLimits::new().max_live_intermediate_bytes(65_536))
             .command("chunks", Chunks)
@@ -85,11 +85,18 @@ async fn streaming_records_and_collectors_admit_memory_before_growth() {
         );
     }
     // Total volume may exceed the live-storage cap when no record accumulates.
-    let mut bash = Bash::builder()
-        .limits(ExecutionLimits::new().max_live_intermediate_bytes(65_536))
-        .command("chunks", Chunks)
-        .build();
-    assert_eq!(bash.execute("chunks 128 | cat").await.unwrap().exit_code, 0);
+    for filter in ["cat", "tr -s x"] {
+        let mut bash = Bash::builder()
+            .limits(ExecutionLimits::new().max_live_intermediate_bytes(65_536))
+            .command("chunks", Chunks)
+            .build();
+        let script = format!("chunks 128 | {filter}");
+        assert_eq!(
+            bash.execute(&script).await.unwrap().exit_code,
+            0,
+            "{script}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -223,8 +230,8 @@ impl Command for Gated {
 async fn descriptor_redirects_keep_final_filters_live() {
     for filter in [
         "cat 2>&1",
-        "grep first 2>&1",
-        "tr a-z A-Z 2>&1",
+        "grep --line-buffered first 2>&1",
+        "stdbuf -oL tr a-z A-Z 2>&1",
         "cat 2>/errors",
         "cat 3>&1 >&3",
     ] {

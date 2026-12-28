@@ -296,10 +296,13 @@ fn configure_bash(args: &Args, mode: CliMode) -> bashkit::BashBuilder {
     }
     builder = builder.limits(limits);
 
-    #[cfg(feature = "interactive")]
-    if mode == CliMode::Interactive {
-        builder = builder.tty(0, true).tty(1, true).tty(2, true);
-    }
+    // As for any program: `[ -t 1 ]`, and tools print line by line to a terminal
+    // and in blocks to a pipe or a file.
+    let interactive = mode == CliMode::Interactive;
+    builder = builder
+        .tty(0, interactive || std::io::stdin().is_terminal())
+        .tty(1, interactive || std::io::stdout().is_terminal())
+        .tty(2, interactive || std::io::stderr().is_terminal());
 
     builder
 }
@@ -332,6 +335,11 @@ impl McpConfig {
             for (_, url, _) in &self.servers {
                 allowlist = allowlist.allow(url.clone());
             }
+            // THREAT[TM-MCP-008]: a server on this machine is reachable when
+            // nothing else is, so no public name can be pointed at it.
+            if self.servers.iter().all(|(_, url, _)| is_loopback(url)) {
+                allowlist = allowlist.block_private_ips(false);
+            }
             builder = builder.network(allowlist);
         }
         let single = self.servers.len() == 1 && self.servers[0].0.is_none();
@@ -349,6 +357,25 @@ impl McpConfig {
         }
         builder.mcp_mount(self.path, mount.limits(self.limits))
     }
+}
+
+/// Whether `url` names this machine: `localhost` or a loopback address.
+/// Anything unusual in the authority (user info, a backslash) does not count.
+#[cfg(feature = "mcpfs")]
+fn is_loopback(url: &str) -> bool {
+    let Some((_, rest)) = url.split_once("://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = match authority.rsplit_once(':') {
+        Some((host, port)) if port.bytes().all(|b| b.is_ascii_digit()) => host,
+        _ => authority,
+    };
+    host.eq_ignore_ascii_case("localhost")
+        || host == "[::1]"
+        || host
+            .parse::<std::net::Ipv4Addr>()
+            .is_ok_and(|ip| ip.is_loopback())
 }
 
 /// Any `--mcp-*` option that only makes sense with an `--mcp` server.
@@ -802,6 +829,73 @@ mod tests {
         let result = bash.exec(&format!("curl -s {url}/slow")).await.unwrap();
         assert_eq!(result.exit_code, 28, "{}", result.stderr);
         assert!(start.elapsed().as_secs() < 10);
+    }
+
+    #[cfg(feature = "mcpfs")]
+    #[test]
+    fn mcp_loopback_urls_are_recognized() {
+        for (url, expected) in [
+            ("http://127.0.0.1:8808/mcp", true),
+            ("http://127.9.9.9", true),
+            ("http://localhost:3000/mcp", true),
+            ("http://LOCALHOST?x=1", true),
+            ("http://[::1]:3000/mcp", true),
+            ("http://[::1]", true),
+            ("https://mcp.example.com/mcp", false),
+            ("http://localhost.example.com/", false),
+            ("http://127.0.0.1.example.com/", false),
+            ("http://127.0.0.1@example.com/", false),
+            ("http://localhost:80@example.com/", false),
+            ("http://example.com\\@127.0.0.1/", false),
+            ("http://example.com/?u=http://127.0.0.1/", false),
+            ("http://10.0.0.1/mcp", false),
+            ("http://169.254.169.254/", false),
+            ("http://0.0.0.0/", false),
+            ("127.0.0.1", false),
+        ] {
+            assert_eq!(is_loopback(url), expected, "{url}");
+        }
+    }
+
+    /// `--mcp` with a server on this machine opens its URL and nothing else.
+    #[cfg(feature = "mcpfs")]
+    #[tokio::test]
+    async fn a_local_mcp_server_is_reachable_alone() {
+        use std::io::{Read, Write};
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let other = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/mcp", server.local_addr().unwrap());
+        let other_url = format!("http://{}/mcp", other.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for socket in server.incoming() {
+                let mut socket = socket.unwrap();
+                let _ = socket.read(&mut [0; 4096]);
+                let _ = socket.write_all(
+                    b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nhi",
+                );
+            }
+        });
+        let bash = |more: &[&str]| {
+            let mut args = vec!["bashkit", "--mcp-mount", "/mcp", "-c", "true"];
+            args.extend(more);
+            configure_bash(&Args::parse_from(args), CliMode::Command).build()
+        };
+        let get = format!("curl -s {url}");
+        let local = format!("a={url}");
+
+        let mut alone = bash(&["--mcp", &url]);
+        assert_eq!(alone.exec(&get).await.unwrap().stdout, "hi");
+        let denied = alone.exec(&format!("curl -s {other_url}")).await.unwrap();
+        assert_ne!(denied.exit_code, 0);
+
+        for more in [
+            &["--mcp", &local, "--mcp", "b=https://b.example/mcp"][..],
+            &["--mcp", &url, "--http-allow-all"][..],
+        ] {
+            let result = bash(more).exec(&get).await.unwrap();
+            assert_ne!(result.exit_code, 0, "{more:?}");
+            assert_eq!(result.stdout, "", "{more:?}");
+        }
     }
 
     #[cfg(feature = "mcpfs")]

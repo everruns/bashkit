@@ -252,6 +252,10 @@ jobs:
         run: deno test -A __test__/runtime-compat/*.test.mjs
         working-directory: crates/bashkit-js
 
+      - name: Install the staged packages from a local registry
+        run: pnpm run test:install ${{ matrix.runtime == 'node' && 'npm pnpm' || matrix.runtime }}
+        working-directory: crates/bashkit-js
+
       - name: Install example dependencies and link local build
         working-directory: examples
         run: |
@@ -398,6 +402,9 @@ jobs:
         run: pnpm test
         working-directory: crates/bashkit-js
       - run: node --test __test__/runtime-compat/runtime-functions.test.mjs
+        working-directory: crates/bashkit-js
+      - name: Install the staged packages from a local registry
+        run: pnpm run test:install
         working-directory: crates/bashkit-js
 
   # Gate job for branch protection

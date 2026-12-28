@@ -192,6 +192,8 @@ output: bytes beyond those limits are drained and discarded, and the result's
 truncation flags are set. Capture truncation also sets those flags.
 See [sandbox configuration](configuration.md) for resource limits.
 
+### Pipes
+
 Live pipes hold at most 4 KiB of queued bytes. The engine awaits each sink
 callback before delivering its next chunk. Await writes inside handlers and
 await downstream work inside sinks to preserve backpressure. Chunks are byte
@@ -209,12 +211,51 @@ before growing. A very long line can therefore fail the memory budget even
 when pipe queues remain within 4 KiB; disabling capture does not disable these
 resource limits.
 
-Plain `cat`, line-printing `grep`, and nonsqueezing `tr` preserve live delivery
-through descriptor duplication and file redirection, including `2>&1`.
-Redirected files are opened once before execution. Options that collect or
+#### When each line goes out
+
+These commands read a live command, script or loop line by line. When they
+pass their output on is the same as with the real tools:
+
+| Command | To a pipe or a file | At once with |
+|---|---|---|
+| `cat`, `tee`, `dd`, `bc`, `while read`, `xargs` with `-n`, `-L` or `-I` | at once | |
+| `sed` | in blocks of 4096 bytes | `sed -u` |
+| `grep` | in blocks | `grep --line-buffered` |
+| `jq` | in blocks | `jq --unbuffered` |
+| `awk` | in blocks | `fflush()` or `system()` in the program |
+| `cut`, `tr`, `head`, `tail -n +N`, `uniq`, `nl`, `fold`, `expand`, `unexpand`, `rev`, `paste`, `numfmt`, `strings`, `comm`, `join`, `pr`, `od`, `factor` | in blocks | `stdbuf -oL COMMAND` |
+
+`stdbuf -oL` also works for `sed`, `grep`, `jq` and `awk`.
+
+What is left goes out when the command ends. So in a pipeline that follows
+something, name the option in every stage but the last:
+
+```bash
+./watch | grep --line-buffered failed | sed -u 's/^/! /' | while read -r line; do
+  notify "$line"
+done
+```
+
+To a terminal they print each line at once without an option. Tell Bashkit
+that the output is one with `BashBuilder::tty(1, true)`; the CLI does when its
+own output is a terminal. When `timeout` stops one of these commands, what it
+still held is lost, as when a process is killed.
+
+`jq` also answers as it reads when the filter does the reading (`jq -n --unbuffered
+'inputs | .id'`), and `awk` runs the command of `print | "cmd"` or
+`"cmd" | getline` beside itself: the command gets each line when `awk` prints
+it, and what it prints appears at once. Two exceptions: in the browser, which
+has no threads for this, `jq -n` with `inputs` answers at the end of its input,
+and with `concurrent_jobs(false)` `awk` gives a command its input when the pipe
+is closed.
+
+What needs all input still waits for it: `sort`, `tail`, `wc`, an `END` block,
+`sed -n '$p'`. Redirected files are opened once before execution. Options that collect or
 summarize output can still delay delivery until their result is available.
-Other utilities, including `sed`, `awk`, and `tee`, retain their buffered
-execution paths.
+A script, `timeout`, `env` or `eval` in a pipeline passes on output as its
+commands write it, and a command that `timeout` stops keeps what it wrote, to a
+pipe or to a file. Files written by `tee` and by `w` in `sed` are up to 100 ms
+behind while the command waits for input.
 
 Process substitutions `<(...)` and `>(...)` preserve raw bytes, including NUL
 and invalid UTF-8, but still buffer rather than running both sides as live

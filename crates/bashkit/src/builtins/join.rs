@@ -6,15 +6,20 @@
 //! product. `-e` fills missing fields only where `-o` names them, as in GNU.
 //! Decisions: generated output and parsed rows own shared-budget capacity;
 //! scans and emissions charge work before copying, including suppressed rows.
+//! Each input is read a line at a time, and only lines with the same key are
+//! kept, so that a live stdin is answered as it comes.
 //! Lines are bytes, so non-UTF-8 input and CR are kept (see `byte_text`).
+
+use std::borrow::Cow;
+use std::ops::Range;
 
 use async_trait::async_trait;
 
-use super::byte_text::{find, records};
-use super::{Builtin, Context, resolve_path};
+use super::byte_text::{LineSource, LiveLines, find};
+use super::{Builtin, Context, StdoutStream, resolve_path};
 use crate::error::Result;
 use crate::interpreter::ExecResult;
-use crate::limits::{BudgetedBytes, BudgetedVec, ExecutionBudget};
+use crate::limits::{BudgetedBytes, BudgetedVec, ExecutionBudget, ExecutionBudgetLease};
 
 /// The join builtin command.
 ///
@@ -68,30 +73,31 @@ impl<'a> OrderCheck<'a> {
         }
     }
 
-    /// Line `at` of input `file` is read: compare it with the one before.
-    /// False when `--check-order` ends the run.
+    /// The next line of input `file` is read: compare it with the key before
+    /// it. False when `--check-order` ends the run.
     fn read(
         &mut self,
         file: usize,
-        lines: &[Line],
-        at: usize,
+        before: &[u8],
+        side: &Side<'_>,
         opts: &JoinOptions,
         budget: Option<&ExecutionBudget>,
     ) -> Result<bool> {
-        let first = usize::from(self.header);
-        if at <= first || at >= lines.len() || self.reported[file] {
+        let Some(line) = &side.line else {
+            return Ok(true);
+        };
+        if side.number <= 1 + usize::from(self.header) || self.reported[file] {
             return Ok(true);
         }
-        let (before, line) = (&lines[at - 1], &lines[at]);
-        work(budget, 1 + before.key.len().min(line.key.len()) as u64)?;
-        if !self.option.unwrap_or(self.unpaired) || *before.key <= *line.key {
+        work(budget, 1 + before.len().min(line.key.len()) as u64)?;
+        if !self.option.unwrap_or(self.unpaired) || *before <= *line.key {
             return Ok(true);
         }
         self.reported[file] = true;
         // THREAT[TM-DOS-138]: a line may be as long as the input.
         let sep = opts.separator.as_deref().unwrap_or(b" ");
         let mut text = Vec::new();
-        for field in line.fields.iter() {
+        for field in line.fields() {
             if text.len() > MAX_REPORTED_LINE {
                 break;
             }
@@ -104,7 +110,7 @@ impl<'a> OrderCheck<'a> {
             format!(
                 "join: {}:{}: is not sorted: {}\n",
                 self.files[file],
-                at + 1,
+                side.number,
                 String::from_utf8_lossy(&text)
             ),
             MAX_REPORTED_LINE,
@@ -247,11 +253,38 @@ impl Builtin for Join {
                 ));
             }
         }
-        let content1 = read_input(&ctx, files[0], ctx.stdin_bytes(), budget).await?;
-        let content2 = read_input(&ctx, files[1], None, budget).await?;
+        if files[..2] == ["-", "-"] {
+            return Ok(ExecResult::err(
+                "join: both files cannot be standard input\n".to_string(),
+                1,
+            ));
+        }
+        let mut live = LiveLines::new(&ctx, b'\n')?;
+        let stdout = live.as_ref().and_then(|_| ctx.stdout_stream());
+        let mut texts = Vec::with_capacity(2);
+        for file in &files[..2] {
+            texts.push(if *file == "-" && live.is_some() {
+                None
+            } else {
+                Some(read_input(&ctx, file, ctx.stdin_bytes(), budget).await?)
+            });
+        }
+        let mut sources = texts.iter().map(|text| match text {
+            Some(text) => LineSource::whole(text, b'\n'),
+            None => live.take().map_or(LineSource::whole(b"", b'\n'), |lines| {
+                LineSource::Live(Box::new(lines))
+            }),
+        });
+        let none = || LineSource::whole(b"", b'\n');
+        let sources = [
+            sources.next().unwrap_or_else(none),
+            sources.next().unwrap_or_else(none),
+        ];
 
         let mut order = OrderCheck::new([files[0], files[1]], &opts);
-        let out = join_text(&opts, &content1, &content2, &mut order, budget)?;
+        let Some(out) = join_lines(&opts, sources, &mut order, &stdout, budget).await? else {
+            return Ok(super::broken_pipe());
+        };
         // The lossy text view of non-UTF-8 output is admitted here as well.
         let (stdout, _storage) = match budget {
             Some(budget) => crate::StreamData::from_budgeted_bytes(out, budget)?,
@@ -266,20 +299,22 @@ impl Builtin for Join {
     }
 }
 
-fn split_fields<'a>(
-    line: &'a [u8],
+/// Where the fields of `line` are.
+fn split_fields(
+    line: &[u8],
     sep: Option<&[u8]>,
     budget: Option<&ExecutionBudget>,
-) -> Result<BudgetedVec<&'a [u8]>> {
+) -> Result<BudgetedVec<Range<usize>>> {
     let mut fields = BudgetedVec::new(budget)?;
-    let mut rest = Some(line);
-    while let Some(text) = rest {
+    let mut rest = Some(0);
+    while let Some(start) = rest {
+        let text = &line[start..];
         let end = match sep {
             Some(sep) => find(text, sep),
             None => text.iter().position(|b| matches!(b, b' ' | b'\t')),
         };
-        let field = &text[..end.unwrap_or(text.len())];
-        rest = end.map(|end| &text[end + sep.map_or(1, <[u8]>::len)..]);
+        let field = start..end.map_or(line.len(), |end| start + end);
+        rest = end.map(|end| start + end + sep.map_or(1, <[u8]>::len));
         work(budget, 1 + field.len() as u64)?;
         if sep.is_some() || !field.is_empty() {
             fields.try_push(field)?;
@@ -289,8 +324,74 @@ fn split_fields<'a>(
 }
 
 struct Line<'a> {
-    fields: BudgetedVec<&'a [u8]>,
+    text: Cow<'a, [u8]>,
+    fields: BudgetedVec<Range<usize>>,
     key: BudgetedBytes,
+    /// For `text`, if it is a line of its own.
+    _lease: Option<ExecutionBudgetLease>,
+}
+
+impl Line<'_> {
+    /// Field `n`, counted from 1.
+    fn field(&self, n: usize) -> Option<&[u8]> {
+        self.fields.get(n - 1).map(|f| &self.text[f.clone()])
+    }
+
+    fn fields(&self) -> impl Iterator<Item = &[u8]> {
+        self.fields.iter().map(|f| &self.text[f.clone()])
+    }
+}
+
+/// One of the two inputs.
+struct Side<'a> {
+    source: LineSource<'a>,
+    /// The join field, counted from 1.
+    field: usize,
+    line: Option<Line<'a>>,
+    /// Which line `line` is, from 1.
+    number: usize,
+}
+
+impl<'a> Side<'a> {
+    async fn new(
+        source: LineSource<'a>,
+        field: usize,
+        opts: &JoinOptions,
+        budget: Option<&ExecutionBudget>,
+    ) -> Result<Self> {
+        let mut side = Self {
+            source,
+            field,
+            line: None,
+            number: 0,
+        };
+        side.next(opts, budget).await?;
+        Ok(side)
+    }
+
+    /// Read a line; returns the one before it.
+    async fn next(
+        &mut self,
+        opts: &JoinOptions,
+        budget: Option<&ExecutionBudget>,
+    ) -> Result<Option<Line<'a>>> {
+        let line = match self.source.next().await? {
+            Some(text) => {
+                self.number += 1;
+                Some(parse_line(text, self.field, opts, budget)?)
+            }
+            None => None,
+        };
+        Ok(std::mem::replace(&mut self.line, line))
+    }
+
+    fn starts_with_key(&self, key: &[u8], budget: Option<&ExecutionBudget>) -> Result<bool> {
+        let Some(line) = &self.line else {
+            return Ok(false);
+        };
+        work(budget, 1 + key.len().min(line.key.len()) as u64)?;
+        Ok(*line.key == *key)
+    }
 }
 
 fn work(budget: Option<&ExecutionBudget>, units: u64) -> Result<()> {
@@ -300,56 +401,65 @@ fn work(budget: Option<&ExecutionBudget>, units: u64) -> Result<()> {
     Ok(())
 }
 
-fn parse_lines<'a>(
-    text: &'a [u8],
+fn parse_line<'a>(
+    text: Cow<'a, [u8]>,
     field: usize,
     opts: &JoinOptions,
     budget: Option<&ExecutionBudget>,
-) -> Result<BudgetedVec<Line<'a>>> {
-    let mut lines = BudgetedVec::new(budget)?;
-    for line in records(text, b'\n') {
-        work(budget, 1)?;
-        let fields = split_fields(line, opts.separator.as_deref(), budget)?;
-        let source = fields.get(field - 1).copied().unwrap_or_default();
-        let mut key = BudgetedBytes::new(budget)?;
-        if opts.ignore_case {
-            // Preserve contextual Unicode lowercasing (for example final sigma).
-            // Unicode mapping expands by at most 3x; reserve another 2x for
-            // String's geometric growth and its minimum allocation capacity.
-            work(budget, 1 + source.len() as u64)?;
-            let capacity = source
-                .len()
-                .checked_mul(6)
-                .ok_or_else(|| crate::LimitExceeded::Memory("join: key size overflow".into()))?
-                .max(32);
-            let _lower_lease = budget.map(|b| b.lease_bytes(capacity)).transpose()?;
-            key.try_extend_from_slice(&super::byte_text::to_lowercase(source))?;
-        } else {
-            key.try_extend_from_slice(source)?;
-        }
-        lines.try_push(Line { fields, key })?;
+) -> Result<Line<'a>> {
+    work(budget, 1)?;
+    let _lease = match (&text, budget) {
+        (Cow::Owned(text), Some(budget)) => Some(budget.lease_bytes(text.capacity())?),
+        _ => None,
+    };
+    let fields = split_fields(&text, opts.separator.as_deref(), budget)?;
+    let source = fields
+        .get(field - 1)
+        .map(|f| &text[f.clone()])
+        .unwrap_or_default();
+    let mut key = BudgetedBytes::new(budget)?;
+    if opts.ignore_case {
+        // Preserve contextual Unicode lowercasing (for example final sigma).
+        // Unicode mapping expands by at most 3x; reserve another 2x for
+        // String's geometric growth and its minimum allocation capacity.
+        work(budget, 1 + source.len() as u64)?;
+        let capacity = source
+            .len()
+            .checked_mul(6)
+            .ok_or_else(|| crate::LimitExceeded::Memory("join: key size overflow".into()))?
+            .max(32);
+        let _lower_lease = budget.map(|b| b.lease_bytes(capacity)).transpose()?;
+        key.try_extend_from_slice(&super::byte_text::to_lowercase(source))?;
+    } else {
+        key.try_extend_from_slice(source)?;
     }
-    Ok(lines)
+    Ok(Line {
+        text,
+        fields,
+        key,
+        _lease,
+    })
 }
 
 // THREAT[TM-DOS-138]: admit every output append and poll synchronous join work.
-fn join_text(
+/// `None` once nobody reads `stdout`. Returns what is not printed there.
+async fn join_lines(
     opts: &JoinOptions,
-    text1: &[u8],
-    text2: &[u8],
+    [source1, source2]: [LineSource<'_>; 2],
     order: &mut OrderCheck<'_>,
+    stdout: &Option<StdoutStream>,
     budget: Option<&ExecutionBudget>,
-) -> Result<BudgetedBytes> {
-    let lines1 = parse_lines(text1, opts.field1, opts, budget)?;
-    let lines2 = parse_lines(text2, opts.field2, opts, budget)?;
+) -> Result<Option<BudgetedBytes>> {
+    let mut one = Side::new(source1, opts.field1, opts, budget).await?;
+    let mut two = Side::new(source2, opts.field2, opts, budget).await?;
     let out_sep = opts.separator.as_deref().unwrap_or(b" ");
     let fields = [opts.field1, opts.field2];
     // `-o auto`: the join field, then every other field of each file's first line.
     let mut auto_format = BudgetedVec::new(budget)?;
     if opts.format.is_none() && opts.auto_format {
         auto_format.try_push(OutField::Key)?;
-        for (n, first) in [lines1.first(), lines2.first()].into_iter().enumerate() {
-            let count = first.map_or(0, |l| l.fields.len());
+        for (n, first) in [&one.line, &two.line].into_iter().enumerate() {
+            let count = first.as_ref().map_or(0, |l| l.fields.len());
             for m in 1..=count {
                 work(budget, 1)?;
                 if m != fields[n] {
@@ -368,7 +478,7 @@ fn join_text(
         work(budget, 1)?;
         let key = l1.or(l2).map_or(&b""[..], |l| {
             let f = if l1.is_some() { fields[0] } else { fields[1] };
-            l.fields.get(f - 1).copied().unwrap_or_default()
+            l.field(f).unwrap_or_default()
         });
         let mut first = true;
         let mut append = |part: &[u8]| -> Result<()> {
@@ -388,8 +498,7 @@ fn join_text(
                         OutField::Key => key,
                         OutField::Field(n, m) => {
                             let side = if n == 1 { l1 } else { l2 };
-                            side.and_then(|l| l.fields.get(m - 1).copied())
-                                .unwrap_or(empty)
+                            side.and_then(|l| l.field(m)).unwrap_or(empty)
                         }
                     })?;
                 }
@@ -398,7 +507,7 @@ fn join_text(
                 append(key)?;
                 for (n, side) in [l1, l2].into_iter().enumerate() {
                     if let Some(l) = side {
-                        for (i, field) in l.fields.iter().enumerate() {
+                        for (i, field) in l.fields().enumerate() {
                             if i + 1 != fields[n] {
                                 append(field)?;
                             }
@@ -411,86 +520,79 @@ fn join_text(
         Ok(())
     };
 
-    if opts.header {
-        let h1 = lines1.first();
-        let h2 = lines2.first();
-        if h1.is_some() || h2.is_some() {
-            emit(&mut out, h1, h2)?;
-        }
+    if opts.header && (one.line.is_some() || two.line.is_some()) {
+        emit(&mut out, one.line.as_ref(), two.line.as_ref())?;
+        one.next(opts, budget).await?;
+        two.next(opts, budget).await?;
     }
 
-    let (mut i, mut j) = if opts.header {
-        (
-            usize::from(!lines1.is_empty()),
-            usize::from(!lines2.is_empty()),
-        )
-    } else {
-        (0, 0)
-    };
-    while i < lines1.len() || j < lines2.len() {
+    loop {
+        if !print_now(&mut out, stdout, budget).await? {
+            return Ok(None);
+        }
         work(budget, 1)?;
-        let ord = match (lines1.get(i), lines2.get(j)) {
+        let ord = match (&one.line, &two.line) {
             (Some(a), Some(b)) => {
                 work(budget, 1 + a.key.len().min(b.key.len()) as u64)?;
                 (*a.key).cmp(&*b.key)
             }
             (Some(_), None) => std::cmp::Ordering::Less,
-            _ => std::cmp::Ordering::Greater,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => break,
         };
         match ord {
             std::cmp::Ordering::Less => {
                 if opts.unpaired[0] {
-                    emit(&mut out, Some(&lines1[i]), None)?;
+                    emit(&mut out, one.line.as_ref(), None)?;
+                    // Before the wait for the next line.
+                    if !print_now(&mut out, stdout, budget).await? {
+                        return Ok(None);
+                    }
                 }
-                i += 1;
-                if !order.read(0, &lines1, i, opts, budget)? {
-                    return Ok(out);
+                let before = one.next(opts, budget).await?;
+                let key = before.as_ref().map_or(&b""[..], |l| &l.key);
+                if !order.read(0, key, &one, opts, budget)? {
+                    return Ok(Some(out));
                 }
-                order.unpaired |= j < lines2.len();
+                order.unpaired |= two.line.is_some();
             }
             std::cmp::Ordering::Greater => {
                 if opts.unpaired[1] {
-                    emit(&mut out, None, Some(&lines2[j]))?;
+                    emit(&mut out, None, two.line.as_ref())?;
+                    if !print_now(&mut out, stdout, budget).await? {
+                        return Ok(None);
+                    }
                 }
-                j += 1;
-                if !order.read(1, &lines2, j, opts, budget)? {
-                    return Ok(out);
+                let before = two.next(opts, budget).await?;
+                let key = before.as_ref().map_or(&b""[..], |l| &l.key);
+                if !order.read(1, key, &two, opts, budget)? {
+                    return Ok(Some(out));
                 }
-                order.unpaired |= i < lines1.len();
+                order.unpaired |= one.line.is_some();
             }
             std::cmp::Ordering::Equal => {
-                let key = &*lines1[i].key;
-                let mut end1 = i;
-                while end1 < lines1.len() {
-                    work(budget, 1 + key.len().min(lines1[end1].key.len()) as u64)?;
-                    if &*lines1[end1].key != key {
-                        break;
-                    }
-                    end1 += 1;
-                    if !order.read(0, &lines1, end1, opts, budget)? {
-                        return Ok(out);
-                    }
-                }
-                let mut end2 = j;
-                while end2 < lines2.len() {
-                    work(budget, 1 + key.len().min(lines2[end2].key.len()) as u64)?;
-                    if &*lines2[end2].key != key {
-                        break;
-                    }
-                    end2 += 1;
-                    if !order.read(1, &lines2, end2, opts, budget)? {
-                        return Ok(out);
+                // All lines with this key, of both.
+                let mut same = [BudgetedVec::new(budget)?, BudgetedVec::new(budget)?];
+                for (n, side) in [&mut one, &mut two].into_iter().enumerate() {
+                    while same[n].first().map_or(Ok(true), |l: &Line<'_>| {
+                        side.starts_with_key(&l.key, budget)
+                    })? {
+                        let Some(line) = side.next(opts, budget).await? else {
+                            break;
+                        };
+                        if !order.read(n, &line.key, side, opts, budget)? {
+                            return Ok(Some(out));
+                        }
+                        same[n].try_push(line)?;
                     }
                 }
                 if !opts.only_unpaired {
-                    for a in &lines1[i..end1] {
-                        for b in &lines2[j..end2] {
+                    for a in same[0].iter() {
+                        for b in same[1].iter() {
                             emit(&mut out, Some(a), Some(b))?;
                         }
                     }
                 }
-                i = end1;
-                j = end2;
             }
         }
     }
@@ -499,7 +601,21 @@ fn join_text(
             .stderr
             .push_str("join: input is not in sorted order\n");
     }
-    Ok(out)
+    Ok(Some(out))
+}
+
+/// Print `out` if stdout takes it before the command ends. False once nobody
+/// reads.
+async fn print_now(
+    out: &mut BudgetedBytes,
+    stdout: &Option<StdoutStream>,
+    budget: Option<&ExecutionBudget>,
+) -> Result<bool> {
+    let Some(stdout) = stdout else {
+        return Ok(true);
+    };
+    let text = std::mem::replace(out, BudgetedBytes::new(budget)?);
+    stdout.write(&text).await
 }
 
 fn parse_field_number(option: &str, value: &str) -> std::result::Result<usize, String> {
@@ -550,7 +666,13 @@ mod tests {
         b: &[u8],
         budget: Option<&ExecutionBudget>,
     ) -> Result<BudgetedBytes> {
-        join_text(opts, a, b, &mut OrderCheck::new(["a", "b"], opts), budget)
+        let sources = [a, b].map(|text| LineSource::whole(text, b'\n'));
+        let mut order = OrderCheck::new(["a", "b"], opts);
+        // Input that is all there never waits.
+        let out = futures_util::FutureExt::now_or_never(join_lines(
+            opts, sources, &mut order, &None, budget,
+        ));
+        Ok(out.expect("no wait")?.expect("a reader"))
     }
 
     fn options() -> JoinOptions {
