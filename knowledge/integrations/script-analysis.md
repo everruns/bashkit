@@ -120,6 +120,21 @@ assignment), which lists that combine two things never drew.
 `analysis_differential_tests::drawn_scripts_hide_nothing` composes them at
 random, several levels deep.
 
+Three more (#3289, #3291, #3292) had one command change what another one means:
+a function defined too late to be called, a declared value that splits into one
+more name, a runner that rewrites the words it runs. They were found from
+outside, because every generated script varied the words of a single command and
+CI drew the same scripts each time. `drawn_programs_hide_nothing` draws whole
+programs, and a nightly run draws new ones. Against the code before those three
+fixes it reports about 220 of 2,800 scripts, from all three groups.
+
+**Decision: ask the parser that runs the command.** A second reader in
+`analysis.rs` drifts from the first: awk (#3285) and `find -exec` (#3292) were
+both such copies. A builtin that runs commands or writes variables exposes its
+own option parser to analysis (`via_parser`, `find::exec_commands`). `command`,
+`exec`, `builtin`, `trap`, `printf -v` and `man` are still read by hand there;
+`Draw::any_command` gives these and the other builtins hostile words.
+
 The API reports these as *unknown*, never as *safe*: a command whose name is
 not statically determined has `name == null`, and the script-level
 `has_dynamic_commands` / `has_interpreter_reentry` flags are set. A host that treats "no
@@ -316,7 +331,7 @@ allowlist is the boundary.
   `before_tool` backstop pairing.
 - `crates/bashkit/tests/integration/analysis_differential_tests.rs`, the
   generated guard that looks for gaps nobody has reported: it analyzes and runs
-  about 11,000 scripts (every command runner with each argument respelled,
+  more than 18,000 scripts (random programs, every command runner with each argument respelled,
   every expansion in every word position, all bash spec cases) and fails on a
   dispatched command that is neither named nor opaque. It also fails when a
   builtin starts to return an `ExecutionPlan` without being listed. Add new

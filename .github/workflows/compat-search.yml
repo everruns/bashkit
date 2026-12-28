@@ -3,6 +3,7 @@
 # Its own workflow, not a job of nightly.yml: a release needs green Nightly
 # runs, and a finding of a random search must not block one. The search ends
 # green with findings too; they go to one issue (scripts/compat-matrix/issue.sh).
+# The Analysis job does fail: what it finds is a security bug.
 name: Compatibility search
 
 on:
@@ -14,6 +15,7 @@ on:
     paths:
       - 'scripts/compat-matrix/search.*'
       - 'scripts/compat-matrix/known.toml'
+      - 'crates/bashkit/tests/integration/analysis_differential_tests.rs'
       - '.github/workflows/compat-search.yml'
   workflow_dispatch:
     inputs:
@@ -66,6 +68,34 @@ jobs:
         with:
           name: compat-search
           path: compat-search.md
+
+  # Random scripts against `analyze()` (TM-ESC-032). A hidden command is a
+  # security bug, so this one fails instead of adding to the findings issue.
+  # Replay with the seed from the log:
+  #   BASHKIT_ANALYSIS_SEED=<seed> BASHKIT_ANALYSIS_DRAWS=<draws> cargo test ...
+  analysis:
+    name: Analysis
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@9522411a9bce8484da960823fc2f46e52f981f71 # 1.100.0
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Search
+        env:
+          BASHKIT_ANALYSIS_DRAWS: ${{ github.event_name == 'pull_request' && '20000' || '500000' }}
+        run: |
+          export BASHKIT_ANALYSIS_SEED="$GITHUB_RUN_ID"
+          echo "seed $BASHKIT_ANALYSIS_SEED, $BASHKIT_ANALYSIS_DRAWS draws"
+          cargo test --release -p bashkit --test integration -- \
+            analysis_differential_tests::drawn_ --nocapture
 
   report:
     name: Report
