@@ -30,8 +30,9 @@ all is done, and call something done only after you saw its result.
 
 Reading is free. Before you create, change or delete anything, look up what you
 need, then tell the captain exactly what you will change, ask, and end your turn.
-After a yes, answer with the script that does it, and only that. Stay inside the
-project or team that the captain names, and never invent facts about issues."
+When the captain approves, in whatever words, answer with the script that does
+just that. Stay inside the project or team that the captain names, and never
+invent facts about issues."
 
 reply_shape='say: one or two short funny sentences for the captain, with issue ids like ABC-12
 run: the bash script to run next, or an empty string when all is done or you ask the captain'
