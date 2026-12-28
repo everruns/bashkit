@@ -266,6 +266,7 @@ const NESTED: &[(&[&str], &[Shape])] = &[
             "expr $(cat /p)",
             "echo $(( $(cat /p) ))",
             "eval \"(( $(cat /p) ))\"",
+            "eval \"[[ $(cat /p) ]]\"",
             "test $(cat /p)",
             "find / $(cat /p)",
             "bash /p",
@@ -308,6 +309,9 @@ const NESTED: &[(&[&str], &[Shape])] = &[
             ("${u:-", "1", "}"),
             ("$((", "1", "))"),
             ("eval ", ":", ""),
+            ("command ", ":", ""),
+            ("builtin ", ":", ""),
+            ("time ", ":", ""),
             ("a | ", ":", ""),
             (": && ", ":", ""),
             ("f() { ", ":", "; }"),
@@ -577,6 +581,28 @@ find /d "${open[@]}" -name b "${close[@]}" 2>&1; echo $?
          2\n\
          find: expression nested too deeply (max 200 levels)\n1\n"
     );
+}
+
+#[tokio::test]
+async fn chained_prefixes_have_a_limit() {
+    // `exec` runs programs only, but a file can have its name.
+    let setup = "mkdir /b; echo : > /b/exec; chmod +x /b/exec; PATH=/b:$PATH";
+    for (prefix, command) in [
+        ("command", "true"),
+        ("command -p", "true"),
+        ("builtin", "true"),
+        ("builtin command", "true"),
+        ("exec", "/b/exec"),
+    ] {
+        for (words, status) in [(8, 0), (900, 1)] {
+            let chain = format!("{prefix} ").repeat(words);
+            let script = format!("{setup}; x='{chain}'; $x {command}");
+            let result = Bash::new().exec(&script).await.expect("exec");
+            let refused = result.stderr.contains(": nested too deeply");
+            let got = (result.exit_code, refused);
+            assert_eq!(got, (status, status == 1), "{prefix}: {}", result.stderr);
+        }
+    }
 }
 
 #[test]
