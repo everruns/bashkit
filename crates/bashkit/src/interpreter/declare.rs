@@ -18,6 +18,7 @@
 
 use super::*;
 use crate::limits::BudgetedVec;
+use crate::shared_sort::SharedSort as _;
 
 /// Marks the placeholder that stands for a compound argument (`a=(...)`).
 /// A script's own operand may start with this character too: such a value is
@@ -752,7 +753,7 @@ impl Interpreter {
         if names.is_empty() {
             if matches!(kind, DeclKind::Declare | DeclKind::Local) {
                 let mut fnames: Vec<&String> = self.scoped.functions.keys().collect();
-                fnames.sort();
+                fnames.shared_sort();
                 for f in fnames {
                     out.push_str(&show(f, true));
                 }
@@ -809,7 +810,7 @@ impl Interpreter {
             DeclKind::Local => {
                 if let Some(idx) = self.local_frame_index() {
                     let mut locals: Vec<&String> = self.call_stack[idx].saved_vars.keys().collect();
-                    locals.sort();
+                    locals.shared_sort();
                     for name in locals {
                         if let Some(line) = self.format_declare_line(name) {
                             out.push_str(&line);

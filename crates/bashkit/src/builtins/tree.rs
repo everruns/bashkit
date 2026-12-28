@@ -6,6 +6,7 @@
 //!   the remaining entry budget, and `-I` falls back to one `read_dir` per
 //!   directory (the walk cannot prune by pattern).
 
+use crate::shared_sort::SharedSort as _;
 use async_trait::async_trait;
 use std::path::Path;
 
@@ -271,7 +272,7 @@ async fn build_tree(
         .map_err(|_| TreeLimitError::ExecutionBudget)?;
     state.budget.visited_entries += filtered.len();
 
-    filtered.sort_by(|a, b| a.name.cmp(&b.name));
+    filtered.shared_sort_by(|a, b| a.name.cmp(&b.name));
 
     let total = filtered.len();
     for (i, entry) in filtered.iter().enumerate() {

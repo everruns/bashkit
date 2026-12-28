@@ -31,6 +31,7 @@
 // while holding lock). This is intentional - corrupted state should not propagate.
 #![allow(clippy::unwrap_used)]
 
+use crate::shared_sort::SharedSort as _;
 use crate::time_compat::{SandboxClock, SystemTime};
 use async_trait::async_trait;
 use std::collections::HashSet;
@@ -877,7 +878,7 @@ impl FileSystem for OverlayFs {
                     )),
                 }
             }
-            captured.sort_by_key(|entry| match entry {
+            captured.shared_sort_by_key(|entry| match entry {
                 CapturedEntry::Directory(path, _)
                 | CapturedEntry::File(path, _, _)
                 | CapturedEntry::Symlink(path, _, _)

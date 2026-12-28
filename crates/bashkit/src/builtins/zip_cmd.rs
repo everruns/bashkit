@@ -18,6 +18,7 @@
 //!   unzip -d DIR archive.zip       # extract to directory
 //!   unzip -o archive.zip           # overwrite existing
 
+use crate::shared_sort::SharedSort as _;
 use async_trait::async_trait;
 use std::path::{Component, Path, PathBuf};
 
@@ -282,7 +283,7 @@ async fn collect_files_recursive(
         }
     }
 
-    result.sort_by(|a, b| a.0.cmp(&b.0));
+    result.shared_sort_by(|a, b| a.0.cmp(&b.0));
     result
 }
 

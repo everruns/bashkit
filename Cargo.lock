@@ -547,6 +547,7 @@ dependencies = [
  "anyhow",
  "bashkit",
  "clap",
+ "libc",
  "rustyline",
  "signal-hook",
  "tempfile",

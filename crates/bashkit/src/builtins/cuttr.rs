@@ -1,5 +1,6 @@
 //! Cut and tr builtins - extract fields and translate characters
 
+use crate::shared_sort::SharedSort as _;
 use async_trait::async_trait;
 
 use super::{Builtin, BuiltinHelper, Context, OperandErrors, read_operand};
@@ -302,7 +303,7 @@ fn resolve_positions(positions: &[Position], total: usize) -> Vec<usize> {
             }
         }
     }
-    result.sort();
+    result.shared_sort();
     result.dedup();
     result
 }

@@ -90,6 +90,7 @@
 //! bashkit --mount-rw /path/to/out:/mnt/out -c 'echo hi > /mnt/out/result.txt'
 //! ```
 
+use crate::shared_sort::SharedSort as _;
 use crate::time_compat::SystemTime;
 use async_trait::async_trait;
 use cap_std::ambient_authority;
@@ -494,7 +495,7 @@ impl RealFs {
             iter = more;
         }
         // Sort for deterministic output
-        entries.sort_by(|a, b| a.name.cmp(&b.name));
+        entries.shared_sort_by(|a, b| a.name.cmp(&b.name));
         Ok(entries)
     }
 

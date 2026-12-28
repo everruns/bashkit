@@ -24,6 +24,7 @@
 //!   only those the listing shows; "inside a git repo" is carried down the
 //!   walk instead of a `stat` per ancestor.
 
+use crate::shared_sort::SharedSort as _;
 use async_trait::async_trait;
 use fancy_regex::RegexBuilder as FancyRegexBuilder;
 use regex::{Regex, RegexBuilder};
@@ -2365,7 +2366,7 @@ impl RgTypeDatabase {
         let mut output = String::new();
         for (name, globs) in &self.definitions {
             let mut raw_globs: Vec<&str> = globs.iter().map(|glob| glob.raw.as_str()).collect();
-            raw_globs.sort_unstable();
+            raw_globs.shared_sort();
             raw_globs.dedup();
             output.push_str(name);
             output.push_str(": ");
@@ -3920,7 +3921,7 @@ async fn enter_rg_walk_item(
             } else {
                 Arc::new(RgIgnoreRuleSet::child(item.rules.clone(), local_rules))
             };
-            entries.sort_by(|a, b| b.name.cmp(&a.name));
+            entries.shared_sort_by(|a, b| b.name.cmp(&a.name));
             stack.push(RgWalkFrame {
                 item,
                 rules,
@@ -4062,11 +4063,11 @@ async fn walk_rg_files(
 
 fn sort_rg_candidates(files: &mut [RgFileCandidate], opts: &RgOptions) {
     match opts.sort {
-        RgSort::Path => files.sort_by(|a, b| a.logical.cmp(&b.logical)),
+        RgSort::Path => files.shared_sort_by(|a, b| a.logical.cmp(&b.logical)),
         // The VFS metadata contract does not expose atime, so --sort accessed
         // uses mtime until the filesystem layer grows access timestamps.
         RgSort::Modified | RgSort::Accessed => {
-            files.sort_by(|a, b| {
+            files.shared_sort_by(|a, b| {
                 a.metadata
                     .modified
                     .cmp(&b.metadata.modified)
@@ -4074,7 +4075,7 @@ fn sort_rg_candidates(files: &mut [RgFileCandidate], opts: &RgOptions) {
             });
         }
         RgSort::Created => {
-            files.sort_by(|a, b| {
+            files.shared_sort_by(|a, b| {
                 a.metadata
                     .created
                     .cmp(&b.metadata.created)
@@ -4190,7 +4191,7 @@ async fn stream_rg_roots(
     budget: &mut RgReadBudget,
     out: &mut RgSearch<'_>,
 ) {
-    roots.sort_by(|a, b| a.logical.cmp(&b.logical));
+    roots.shared_sort_by(|a, b| a.logical.cmp(&b.logical));
     let nested = roots
         .windows(2)
         .any(|w| w[1].logical.starts_with(&w[0].logical));
@@ -4952,7 +4953,7 @@ fn rg_multiline_match_lines(matches: &[RgMultilineMatch<'_>]) -> Vec<usize> {
 
 fn rg_unique_sorted_lines(line_indices: &[usize]) -> Vec<usize> {
     let mut lines: Vec<usize> = line_indices.to_vec();
-    lines.sort_unstable();
+    lines.shared_sort();
     lines.dedup();
     lines
 }
@@ -5162,7 +5163,7 @@ fn rg_context_line_indices(
         return Vec::new();
     }
 
-    ranges.sort_unstable_by_key(|&(start, end)| (start, end));
+    ranges.shared_sort_by_key(|&(start, end)| (start, end));
     let mut merged: Vec<(usize, usize)> = Vec::with_capacity(ranges.len());
     for (start, end) in ranges {
         if let Some((_, last_end)) = merged.last_mut()

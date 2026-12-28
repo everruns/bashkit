@@ -62,6 +62,7 @@
 
 use crate::builtins::{Builtin, Extension};
 use crate::error::Error;
+use crate::shared_sort::SharedSort as _;
 use crate::{Bash, ExecResult, ExecutionLimits, ExecutionProfile, OutputCallback};
 use async_trait::async_trait;
 use futures_core::Stream;
@@ -813,7 +814,7 @@ impl BashToolBuilder {
             .iter()
             .filter_map(|(_, b)| b.llm_hint().map(String::from))
             .collect();
-        builtin_hints.sort();
+        builtin_hints.shared_sort();
         builtin_hints.dedup();
 
         let locale = self.locale.clone();

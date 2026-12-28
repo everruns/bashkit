@@ -28,6 +28,7 @@
 mod http;
 mod wasi;
 
+use crate::shared_sort::SharedSort as _;
 pub(crate) use http::check_request_invariants as check_http_request_invariants;
 
 use std::future::Future;
@@ -294,7 +295,7 @@ impl Builtin for CPython {
             .filter(|(k, _)| k.as_str() != "PWD" && !k.starts_with("__BASHKIT_"))
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
-        env.sort();
+        env.shared_sort();
         env.push(("PWD".to_string(), ctx.cwd.to_string_lossy().into_owned()));
         env.push((
             "__BASHKIT_RECURSION_LIMIT".to_string(),
