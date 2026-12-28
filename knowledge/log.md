@@ -24,6 +24,8 @@
 * **Wasm size caps**: these fixes add 31 KB gzip to the browser package, so its caps rose by about 2%. See [Browser Package](runtimes/browser-package.md).
 * **Smaller packages without behaviour changes**: the browser package lost 213 KB of gzip and the Node binding 4 MB. Functions in the wasm file are ordered by name, so that compression finds repeats; 76 small sorts share one compiled copy (`shared_sort.rs`); bundled commands register from a table; `MeteredAllocator` is no longer inlined into every allocation. See [Browser Package](runtimes/browser-package.md).
 
+* **No time zone database in the browser package**: jaq-std's `time` feature bundled the IANA database into wasm although `tzdata` is off. jaq-std is built without its optional features now, and `builtins/jq/natives.rs` has the formats, math and UTC dates. The package lost another 116 KB of gzip, and an unused regex engine with it. `deny.toml` refuses the jiff features that reach for time zones. See [jq](foundations/jq.md#time-and-time-zone).
+
 * **Filters at the end of a collected pipeline take the whole live-byte limit (#3215)**: `{ a | b | cat; } > f` failed at half of it. `cat` copied its input, and about twenty other filters handed over an output buffer that was charged for its spare capacity. Buffers are trimmed before they are charged, and `cat` shares its stdin. `every_filter_carries_the_whole_live_byte_limit` sweeps 28 filters in five places. See [Shell stdin ownership](foundations/architecture.md#shell-stdin-ownership).
 
 ## 2026-12-27

@@ -245,12 +245,7 @@ where
     run_regex::<D::V<'a>>(text, &re, flags, (s, m), sub)
 }
 
-/// Names of jaq-std natives we shadow. mod.rs filters these out before
-/// chaining ours.
-pub(super) const SHADOWED_NATIVE_NAMES: &[&str] = &["matches", "split_matches", "split_"];
-
-/// Our fancy-regex backed natives. Drop-in replacement for jaq-std's
-/// (filtered out by name in mod.rs). Uses non-capturing closures so each
+/// Our fancy-regex backed natives, a drop-in replacement for jaq-std's. Uses non-capturing closures so each
 /// element coerces cleanly to the HRTB `RunPtr<D>` fn pointer (mirrors
 /// jaq-std's own pattern).
 pub(super) fn funs<D: DataT>() -> Box<[Filter<RunPtr<D>>]>

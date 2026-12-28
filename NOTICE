@@ -95,7 +95,8 @@ Bashkit uses the following notable Rust crates. Full dependency information
 is available via `cargo tree` or in the Cargo.lock file.
 
 jaq-core, jaq-std (MIT)
-  - JQ expression parsing and evaluation
+  - JQ expression parsing and evaluation; the string format, math and date
+    filters in crates/bashkit/src/builtins/jq/natives.rs are adapted from jaq-std
   - Copyright (c) Michael Färber
 
 jaq-json (MIT), vendored in crates/bashkit/src/builtins/jq/jaq_json/
