@@ -3,7 +3,7 @@
 ![Chat with BISCUIT: the captain asks for coffee and about a noise at night](demo.gif)
 
 A chat with the computer of a small cargo ship. There is no agent framework:
-the agent is a bash loop, [`agent.sh`](agent.sh), that runs inside a bashkit
+the agent is a bash loop, [`agent.sh`](src/agent.sh), that runs inside a bashkit
 shell.
 
 ```bash
@@ -20,10 +20,10 @@ done
 
 | Part | What it does |
 |---|---|
-| [`llm`](../../README.md) | Calls the model. `-c` keeps the conversation and `--schema` gives a reply that `jq` can read |
-| [mcpfs](../../../../crates/bashkit/docs/mcpfs.md) | Mounts two MCP servers at `/mcp`. The model finds tools with `ls` and calls them as commands |
-| `ask` | A small host command in [`main.rs`](main.rs) that reads a line from the keyboard |
-| [`ship.rs`](ship.rs) | The MCP servers `ship` and `galley`, in memory |
+| [`llm`](../../contrib/llm/README.md) | Calls the model. `-c` keeps the conversation and `--schema` gives a reply that `jq` can read |
+| [mcpfs](../../crates/bashkit/docs/mcpfs.md) | Mounts two MCP servers at `/mcp`. The model finds tools with `ls` and calls them as commands |
+| `ask` | A small host command in [`main.rs`](src/main.rs) that reads a line from the keyboard |
+| [`ship.rs`](src/ship.rs) | The MCP servers `ship` and `galley`, in memory |
 
 The model writes the scripts, so the sandbox matters. They run in the virtual
 shell: they see its files and the two MCP servers, but no host files, processes
@@ -31,10 +31,10 @@ or network, and never the API key.
 
 ## Run it
 
-From `contrib/llm`:
+From `examples/chat-agent`, with Rust 1.100 or later:
 
 ```bash
-OPENAI_API_KEY=... cargo run --example chat-agent
+OPENAI_API_KEY=... cargo run
 ```
 
 A key of Anthropic, Gemini or OpenRouter works too. `LLM_MODEL=claude-haiku-5.5`
@@ -53,9 +53,9 @@ needs the `http_client` feature of bashkit and an allowlist entry for the URL.
 ## Record the demo
 
 ```bash
-LLM_MODEL=gpt-6-luna cargo run --example chat-agent -- --record demo.cast
+LLM_MODEL=gpt-6-luna cargo run -- --record demo.cast
 ```
 
 This plays the two lines of the demo with real replies. The GIF above is such a
-recording with GPT-6 Luna. Only the typing and
-the pauses for reading are simulated.
+recording with GPT-6 Luna. Only the typing and the pauses for reading are
+simulated.
