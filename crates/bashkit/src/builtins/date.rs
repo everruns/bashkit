@@ -459,7 +459,7 @@ impl Date {
 
     /// Current virtual time as (epoch seconds, nanoseconds). Shared with
     /// `find`'s age tests so they see the same clock as `date`.
-    pub(super) fn now_epoch(&self) -> (i64, u32) {
+    pub(crate) fn now_epoch(&self) -> (i64, u32) {
         let now = self.now();
         (now.timestamp(), now.timestamp_subsec_nanos())
     }

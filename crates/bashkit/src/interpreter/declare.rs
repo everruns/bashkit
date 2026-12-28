@@ -1394,7 +1394,16 @@ impl Interpreter {
             self.limits.max_parser_operations,
         )
         .with_execution_budget(self.execution_budget.clone());
-        let script = parser.parse()?;
+        let script = parser.parse().map_err(|error| match error {
+            // The text is data, not part of the script: its error ends the
+            // line, as in bash, not the whole script.
+            crate::Error::Parse { message, line, .. } => crate::Error::LineAbort(format!(
+                "{}: array assign: line {}: {message}\n",
+                self.diag_name(),
+                line.max(1)
+            )),
+            error => error,
+        })?;
         for cmd in &script.commands {
             if let Command::Simple(simple) = cmd
                 && let Some(a) = simple.assignments.first()

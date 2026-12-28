@@ -15,6 +15,7 @@ mod parasplit;
 
 use async_trait::async_trait;
 
+use super::input_pieces::InputPieces;
 use super::{Builtin, BuiltinHelper, Context, resolve_path};
 use crate::error::Result;
 use crate::interpreter::ExecResult;
@@ -35,7 +36,7 @@ const DEFAULT_WIDTH: usize = 75;
 const MAX_WIDTH: usize = 2500;
 
 /// Input handed to the vendored paragraph splitter.
-type FileOrStdReader = std::io::Cursor<Vec<u8>>;
+type FileOrStdReader = super::input_pieces::PieceReader;
 
 /// Options read by the vendored `linebreak`/`parasplit` code.
 struct FmtOptions {
@@ -259,8 +260,8 @@ impl FmtOutput {
 }
 
 /// Format one input into `out` with the vendored engine.
-fn format_input(opts: &FmtOptions, input: Vec<u8>, out: &mut FmtOutput) -> Result<()> {
-    let mut reader: FileOrStdReader = std::io::Cursor::new(input);
+fn format_input(opts: &FmtOptions, input: InputPieces, out: &mut FmtOutput) -> Result<()> {
+    let mut reader: FileOrStdReader = input.into();
     for para in parasplit::ParagraphStream::new(opts, &mut reader) {
         out.consume_work(1)?;
         match para {
@@ -296,12 +297,12 @@ impl Builtin for Fmt {
         let mut stderr = String::new();
         let mut exit_code = 0;
         for file in files {
-            let input: Vec<u8> = if file == "-" {
-                ctx.stdin_bytes().map(<[u8]>::to_vec).unwrap_or_default()
+            let input: InputPieces = if file == "-" {
+                ctx.take_stdin().unwrap_or_default().into()
             } else {
                 let path = resolve_path(ctx.cwd, file);
                 match ctx.fs.read_file(&path).await {
-                    Ok(bytes) => bytes,
+                    Ok(bytes) => bytes.into(),
                     Err(e) => {
                         stderr.push_str(&format!(
                             "fmt: cannot open '{file}' for reading: {}\n",
@@ -332,7 +333,7 @@ mod tests {
             panic!("valid args");
         };
         let mut out = FmtOutput::new(None).unwrap();
-        format_input(&opts, input.as_bytes().to_vec(), &mut out).unwrap();
+        format_input(&opts, input.as_bytes().to_vec().into(), &mut out).unwrap();
         String::from_utf8(out.bytes.into_parts().0).unwrap()
     }
 

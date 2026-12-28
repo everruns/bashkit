@@ -973,7 +973,12 @@ impl FileSystem for OverlayFs {
 
         // Regular file
         let content = self.read_file(&from).await?;
-        self.write_file_locked(&to, &content).await
+        let is_new = self.stat(&to).await.is_err();
+        self.write_file_locked(&to, &content).await?;
+        if is_new {
+            self.upper.chmod(&to, meta.mode & 0o777).await?;
+        }
+        Ok(())
     }
 
     async fn symlink(&self, target: &Path, link: &Path) -> Result<()> {
@@ -1049,6 +1054,14 @@ impl OverlayFs {
 
         // Write to upper
         self.upper.write_file(&path, content).await?;
+        // The copy of a lower file keeps its mode, as an overwritten file does.
+        if lower_exists
+            && !already_in_upper
+            && !already_whited
+            && let Ok(meta) = self.lower.stat(&path).await
+        {
+            self.upper.chmod(&path, meta.mode & 0o777).await?;
+        }
 
         // If this write newly hides a lower file (not previously hidden by
         // upper override or whiteout), record the hidden lower contribution.
@@ -1109,6 +1122,7 @@ impl OverlayFs {
             let mut combined = existing;
             combined.extend_from_slice(content);
             self.upper.write_file(&path, &combined).await?;
+            self.upper.chmod(&path, lower_meta.mode & 0o777).await?;
 
             // Lower file is now hidden by the upper copy
             self.hide_lower_file(&path, lower_meta.size);
@@ -1489,6 +1503,33 @@ mod tests {
 
         // Should NOT be in lower
         assert!(!lower.exists(Path::new("/tmp/new.txt")).await.unwrap());
+    }
+
+    /// Writing to a file keeps its mode, also when that copies it up (#3251).
+    #[tokio::test]
+    async fn writing_keeps_the_mode() {
+        let lower = Arc::new(InMemoryFs::new());
+        let below = Path::new("/tmp/below");
+        lower.write_file(below, b"a").await.unwrap();
+        lower.chmod(below, 0o750).await.unwrap();
+        let fs = OverlayFs::new(lower.clone());
+        let above = Path::new("/tmp/above");
+        fs.write_file(above, b"a").await.unwrap();
+        fs.chmod(above, 0o750).await.unwrap();
+        for path in [below, above] {
+            fs.append_file(path, b"b").await.unwrap();
+            assert_eq!(fs.stat(path).await.unwrap().mode, 0o750);
+            fs.write_file(path, b"c").await.unwrap();
+            assert_eq!(fs.stat(path).await.unwrap().mode, 0o750);
+        }
+        let copy = Path::new("/tmp/copy");
+        fs.copy(below, copy).await.unwrap();
+        assert_eq!(fs.stat(copy).await.unwrap().mode, 0o750);
+        assert_eq!(lower.read_file(below).await.unwrap(), b"a");
+        // A new file of the same name starts over.
+        fs.remove(below, false).await.unwrap();
+        fs.write_file(below, b"d").await.unwrap();
+        assert_eq!(fs.stat(below).await.unwrap().mode, 0o644);
     }
 
     /// `sed -i` replaces a file by renaming a chmod-ed temp over it; a plain

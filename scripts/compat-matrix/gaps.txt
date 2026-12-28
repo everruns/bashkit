@@ -10,10 +10,11 @@ job-ids 0
 job-stdin 0
 late-jobs 0
 named-files 4
-nested-expansion 1
-nested-expansion-deep 1
+nested-expansion 0
+nested-expansion-deep 0
 nounset 0
 numbered-input 0
+operand-escapes 1
 operands 0
 output-contexts 0
 partial-output 0

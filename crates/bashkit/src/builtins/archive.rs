@@ -392,6 +392,7 @@ impl Builtin for Tar {
         let mut verbose = false;
         let mut compression = ArchiveCompression::None;
         let mut to_stdout = false;
+        let mut same_permissions = false;
         let mut archive_file: Option<String> = None;
         let mut change_dir: Option<String> = None;
         let mut strip_components = 0usize;
@@ -475,16 +476,11 @@ impl Builtin for Tar {
                             ));
                         }
                     },
-                    // Ownership and permission bits are not modelled by the VFS.
-                    "no-same-owner"
-                    | "same-owner"
-                    | "no-same-permissions"
-                    | "same-permissions"
-                    | "preserve-permissions"
-                    | "numeric-owner"
-                    | "overwrite"
-                    | "keep-old-files"
-                    | "skip-old-files" => {}
+                    "same-permissions" | "preserve-permissions" => same_permissions = true,
+                    "no-same-permissions" => same_permissions = false,
+                    // Ownership is not modelled by the VFS.
+                    "no-same-owner" | "same-owner" | "numeric-owner" | "overwrite"
+                    | "keep-old-files" | "skip-old-files" => {}
                     _ => return Ok(tar_unknown_option(&format!("--{name}"), &name)),
                 }
             } else if p.current() == Some("--bzip2") {
@@ -511,8 +507,7 @@ impl Builtin for Tar {
                         'z' => compression = ArchiveCompression::Gzip,
                         'j' => compression = ArchiveCompression::Bzip2,
                         'O' => to_stdout = true,
-                        // Permissions are not modelled by the VFS.
-                        'p' => {}
+                        'p' => same_permissions = true,
                         'P' => absolute_names = true,
                         'T' => match p.positional() {
                             Some(val) => files_from.push(val.to_string()),
@@ -659,6 +654,7 @@ impl Builtin for Tar {
                     compression,
                     change_dir: change_dir.as_deref(),
                     to_stdout,
+                    same_permissions,
                     strip_components,
                     members: &files,
                     excludes: &excludes,
@@ -1143,6 +1139,8 @@ struct ExtractOptions<'a> {
     compression: ArchiveCompression,
     change_dir: Option<&'a str>,
     to_stdout: bool,
+    /// `-p`: the modes as archived; otherwise without special bits and umask.
+    same_permissions: bool,
     /// `--strip-components`: leading path components dropped from names.
     strip_components: usize,
     /// Named members; empty extracts everything.
@@ -1205,11 +1203,19 @@ async fn extract_tar(
         compression,
         change_dir,
         to_stdout,
+        same_permissions,
         strip_components,
         members,
         excludes,
     } = opts;
     let mut matched = vec![false; members.len()];
+    let mode_mask = if same_permissions {
+        0o7777
+    } else {
+        0o777 & !super::shellenv::current_umask(ctx.variables)
+    };
+    // Set last, so that a read-only directory can be filled first.
+    let mut directory_modes = Vec::new();
     // Resolve extraction base directory (-C flag)
     let extract_base = if let Some(dir) = change_dir {
         resolve_path(ctx.cwd, dir)
@@ -1304,6 +1310,7 @@ async fn extract_tar(
 
         // Parse type
         let type_flag = header[156];
+        let mode = parse_octal(&header[100..108]) as u32 & mode_mask;
 
         offset += TAR_BLOCK_SIZE;
 
@@ -1357,6 +1364,9 @@ async fn extract_tar(
                 if !to_stdout {
                     let dir_path = resolve_path(&extract_base, &name);
                     ctx.fs.mkdir(&dir_path, true).await?;
+                    if mode != 0o755 {
+                        directory_modes.push((dir_path, mode));
+                    }
                 }
             }
             b'0' | b'\0' => {
@@ -1400,6 +1410,9 @@ async fn extract_tar(
                     }
 
                     ctx.fs.write_file(&file_path, content).await?;
+                    if mode != 0o644 {
+                        ctx.fs.chmod(&file_path, mode).await?;
+                    }
                 }
                 offset = content_end;
             }
@@ -1442,6 +1455,10 @@ async fn extract_tar(
                 offset = content_end;
             }
         }
+    }
+
+    for (path, mode) in directory_modes {
+        ctx.fs.chmod(&path, mode).await?;
     }
 
     let mut exit_code = 0;
@@ -1560,17 +1577,9 @@ async fn list_tar(
             };
 
             output.try_push_str(&format!(
-                "{}{}{}{}{}{}{}{}{}{} {:>8} {}\n",
+                "{}{} {:>8} {}\n",
                 type_char,
-                if mode & 0o400 != 0 { 'r' } else { '-' },
-                if mode & 0o200 != 0 { 'w' } else { '-' },
-                if mode & 0o100 != 0 { 'x' } else { '-' },
-                if mode & 0o040 != 0 { 'r' } else { '-' },
-                if mode & 0o020 != 0 { 'w' } else { '-' },
-                if mode & 0o010 != 0 { 'x' } else { '-' },
-                if mode & 0o004 != 0 { 'r' } else { '-' },
-                if mode & 0o002 != 0 { 'w' } else { '-' },
-                if mode & 0o001 != 0 { 'x' } else { '-' },
+                super::chmod::permission_text(mode & 0o7777),
                 size_val,
                 name
             ))?;

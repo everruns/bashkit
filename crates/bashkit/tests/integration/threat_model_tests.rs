@@ -6535,6 +6535,23 @@ mod session_limits {
         assert!(hit_limit, "should eventually hit session command limit");
     }
 
+    /// TM-DOS-059: every `&` of a replacement is the match, so two values of
+    /// 100 KB would make 10 GB.
+    #[tokio::test]
+    async fn tm_dos_059_ampersands_in_a_replacement_are_bounded() {
+        let mut bash = Bash::new();
+        let error = bash
+            .exec("r=$(printf '&%.0s' {1..100000}); y=${r//&/x}; x=${y//*/$r}; echo ${#x}")
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("limit"), "{error}");
+        let result = bash
+            .exec("r='&&'; y=ab; echo ${y//*/$r} ${y//b/<&>}")
+            .await
+            .unwrap();
+        assert_eq!(result.stdout, "abab a<b>\n");
+    }
+
     /// TM-DOS-059: exec() call count limit.
     #[tokio::test]
     async fn tm_dos_059_exec_call_count_limit() {
