@@ -703,7 +703,8 @@ an `ExecutionPlan::Driver`, used only when the arguments contain `|` or
 before each command so order is kept. `print | cmd` and `cmd | getline` start
 a forked shell as a job beside awk (`PipedCommand`, connected by pipes): it is
 fed as awk prints, and its output goes back through awk, which passes it on
-whenever it waits. A write after the command has left is fatal, as in gawk.
+whenever it waits. `system()` takes that way too while such a command is
+open, so that their output keeps its order. A write after the command has left is fatal, as in gawk.
 A shell that runs no jobs runs the command whole at `close()` or exit. Without a driver (direct `execute`),
 commands report 127. Gaps are L-AWK-001..004 in
 [Known Limitations](../operations/limitations.md); caps are TM-DOS-027,

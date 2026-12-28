@@ -1006,7 +1006,8 @@ pub trait PlanDriver: Send {
 }
 
 /// A shell command that runs beside a [`PlanDriver`] and is connected to it by
-/// pipes: `print | "cmd"` and `"cmd" | getline` in awk.
+/// pipes: `print | "cmd"`, `"cmd" | getline` and, next to those, `system()`
+/// in awk.
 ///
 /// Decision: its output comes back to the driver, which passes it on in order
 /// with its own. Writing it to the shell's stdout from here would put it
@@ -1014,6 +1015,7 @@ pub trait PlanDriver: Send {
 #[doc(hidden)]
 pub struct PipedCommand {
     pub(crate) command: String,
+    pub(crate) role: PipedRole,
     /// `None`: it reads the shell's stdin.
     pub(crate) input: Option<Arc<crate::interpreter::pipe::Pipe>>,
     pub(crate) output: Arc<crate::interpreter::pipe::Pipe>,
@@ -1021,6 +1023,17 @@ pub struct PipedCommand {
     /// Its output ends up on a terminal.
     pub(crate) terminal: bool,
     state: std::sync::Mutex<PipedState>,
+}
+
+/// What a [`PipedCommand`] is to its driver.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PipedRole {
+    /// `print | "cmd"`: the driver writes its input.
+    Fed,
+    /// `"cmd" | getline`: the driver reads its output.
+    Read,
+    /// `system("cmd")`: the driver only waits for it.
+    Awaited,
 }
 
 #[derive(Default)]
@@ -1031,11 +1044,12 @@ struct PipedState {
 }
 
 impl PipedCommand {
-    pub(crate) fn new(command: String, fed: bool, terminal: bool) -> Arc<Self> {
+    pub(crate) fn new(command: String, role: PipedRole, terminal: bool) -> Arc<Self> {
         use crate::interpreter::pipe::Pipe;
         Arc::new(Self {
             command,
-            input: fed.then(Pipe::new),
+            role,
+            input: (role == PipedRole::Fed).then(Pipe::new),
             output: Pipe::new(),
             errors: Pipe::new(),
             terminal,

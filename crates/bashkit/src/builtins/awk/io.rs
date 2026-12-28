@@ -44,7 +44,7 @@ use crate::builtins::limits::{
     AWK_MAX_GETLINE_CACHE_BYTES, AWK_MAX_GETLINE_CACHED_FILES, AWK_MAX_GETLINE_FILE_BYTES,
     AWK_MAX_OUTPUT_TARGETS,
 };
-use crate::builtins::{Buffering, Date, InputChunks, PipedCommand, StdoutStream};
+use crate::builtins::{Buffering, Date, InputChunks, PipedCommand, PipedRole, StdoutStream};
 use crate::fs::{FileSystem, vfs_join};
 use crate::interpreter::ExecResult;
 
@@ -330,7 +330,7 @@ impl Children {
     fn take_printed(&self, cx: &mut TaskContext<'_>) -> (Vec<u8>, Vec<u8>) {
         let (mut out, mut err) = (Vec::new(), Vec::new());
         for child in &self.0 {
-            if child.input.is_some()
+            if child.role != PipedRole::Read
                 && let Poll::Ready(piece) = child.output.poll_some(cx)
             {
                 out.extend(piece);
@@ -364,9 +364,11 @@ impl Drop for Children {
 
 /// Close awk's ends of the pipes.
 fn hang_up(child: &PipedCommand) {
-    match &child.input {
-        Some(input) => input.close_write(),
-        None => child.output.close_read(),
+    if let Some(input) = &child.input {
+        input.close_write();
+    }
+    if child.role == PipedRole::Read {
+        child.output.close_read();
     }
 }
 
@@ -748,7 +750,11 @@ impl Interp {
     }
 
     /// Start `command` beside awk; `None` when the shell cannot.
-    async fn start_command(&mut self, command: &str, fed: bool) -> R<Option<Arc<PipedCommand>>> {
+    async fn start_command(
+        &mut self,
+        command: &str,
+        role: PipedRole,
+    ) -> R<Option<Arc<PipedCommand>>> {
         let Some(bridge) = self.io.host.bridge.clone() else {
             return Ok(None);
         };
@@ -757,7 +763,7 @@ impl Interp {
         self.flush_stdout().await?;
         let child = PipedCommand::new(
             command.to_string(),
-            fed,
+            role,
             self.io.host.buffering == Buffering::Line,
         );
         if let Ok(mut s) = bridge.lock() {
@@ -1000,7 +1006,7 @@ impl Interp {
                 let cmd = self.to_str(&cmd);
                 if !self.io.readers.contains_key(&cmd) {
                     self.check_reader_slots()?;
-                    if let Some(child) = self.start_command(&cmd, false).await? {
+                    if let Some(child) = self.start_command(&cmd, PipedRole::Read).await? {
                         let mut reader = Reader::live();
                         reader.child = Some((child, Vec::new()));
                         self.io.readers.insert(cmd.clone(), reader);
@@ -1175,7 +1181,7 @@ impl Interp {
                 return Err(self.fatal_plain("too many output redirection targets"));
             }
             let kind = if pipe {
-                match self.start_command(&name, true).await? {
+                match self.start_command(&name, PipedRole::Fed).await? {
                     Some(child) => OutKind::Child(child),
                     None => OutKind::Pipe {
                         command: name.clone(),
@@ -1405,6 +1411,16 @@ impl Interp {
         // Commands see redirected output written so far (gawk flushes).
         self.flush_all().await?;
         self.let_commands_settle().await?;
+        // While the shell runs a request nothing else of awk goes on, and the
+        // output of the other commands would wait for its end.
+        if !capture
+            && stdin.is_none()
+            && !self.io.children.0.is_empty()
+            && let Some(child) = self.start_command(command, PipedRole::Awaited).await?
+        {
+            let status = self.finish_command(&child).await?;
+            return Ok(ExecResult::with_code(String::new(), status));
+        }
         let (emit_stdout, emit_stderr) = self.take_unemitted(self.io.stdout.len());
         if let Ok(mut s) = bridge.lock() {
             s.request = Some(CmdRequest {

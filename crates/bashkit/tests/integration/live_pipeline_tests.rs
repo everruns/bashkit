@@ -1209,6 +1209,15 @@ async fn awk_runs_its_commands_beside_itself() {
             "awk 'BEGIN { print \"k\" | \"cat\"; system(\"sleep 1; echo s\"); print \"e\" }'",
             "k\ns\ne\n",
         ),
+        // What a command prints does not wait for the end of `system()`.
+        (
+            "awk 'BEGIN { print \"k\" | \"sleep 1; cat\"; system(\"echo r; sleep 3; echo s; exit 3\"); print \"e\" }'",
+            "r\nk\ns\ne\n",
+        ),
+        (
+            "awk 'BEGIN { print \"k\" | \"cat\"; print system(\"echo m >&2; exit 3\") }' 2>/dev/null",
+            "k\n3\n",
+        ),
         (
             "x=$(awk 'BEGIN { print \"a\"; print \"b\" | \"cat\"; close(\"cat\"); print \"c\" }'); echo $x",
             "a b c\n",
