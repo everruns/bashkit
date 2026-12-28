@@ -21,7 +21,8 @@
 
 use async_trait::async_trait;
 
-use super::{Builtin, Context, Date, resolve_path};
+use super::byte_text::LiveLines;
+use super::{Builtin, Context, Date, StdoutStream, resolve_path};
 use crate::error::Result;
 use crate::interpreter::ExecResult;
 use crate::limits::{BudgetedString, BudgetedVec, ExecutionBudget, LimitExceeded};
@@ -360,6 +361,8 @@ struct Input<'a> {
     title: &'a str,
     // THREAT[TM-DOS-137]: Do not retain a long rendered -D header per file.
     date: Option<i64>,
+    /// It is still arriving, and `lines` is empty.
+    live: bool,
 }
 
 // THREAT[TM-DOS-137]: admit all pagination bytes, including headers, before
@@ -374,16 +377,6 @@ fn append(out: &mut BudgetedString, text: &str) -> Result<()> {
     }
     out.try_push_str_with_limit(text, MAX_OUTPUT)?;
     Ok(())
-}
-
-fn checked_rows_bytes(total: usize, line_len: usize) -> Result<usize> {
-    total
-        .checked_add(line_len)
-        .and_then(|len| len.checked_add(1))
-        .filter(|len| *len <= MAX_OUTPUT)
-        .ok_or_else(|| {
-            LimitExceeded::Memory(format!("pr: output exceeds {MAX_OUTPUT} bytes")).into()
-        })
 }
 
 fn push(out: &mut BudgetedString, ch: char) -> Result<()> {
@@ -628,60 +621,117 @@ impl Pr {
     }
 }
 
-/// Write pages for one stream of rows.
-fn emit_pages(
-    o: &Opts,
-    rows: &[BudgetedString],
+/// Writes the rows of one stream as pages, row by row.
+struct Pages<'a> {
+    o: &'a Opts,
     rows_per_page: usize,
-    title: &str,
-    date: &str,
-    out: &mut BudgetedString,
-    budget: Option<&ExecutionBudget>,
-) -> Result<()> {
-    let headers = !o.omit_header;
-    let body_len = if headers {
-        o.page_len - HEADER_LINES - TRAILER_LINES
-    } else {
-        o.page_len
-    };
-    for (idx, page_rows) in rows.chunks(rows_per_page.max(1)).enumerate() {
-        work(budget, 1)?;
-        let page = idx + 1;
-        if page < o.first_page || o.last_page.is_some_and(|l| page > l) {
-            continue;
+    title: &'a str,
+    date: &'a str,
+    /// From 1; 0 before the first row.
+    page: usize,
+    /// Rows on this page, and lines they take.
+    rows: usize,
+    used: usize,
+    budget: Option<&'a ExecutionBudget>,
+}
+
+impl<'a> Pages<'a> {
+    fn new(
+        o: &'a Opts,
+        rows_per_page: usize,
+        title: &'a str,
+        date: &'a str,
+        budget: Option<&'a ExecutionBudget>,
+    ) -> Self {
+        Self {
+            o,
+            rows_per_page,
+            title,
+            date,
+            page: 0,
+            rows: 0,
+            used: 0,
+            budget,
         }
-        if headers {
-            work(budget, 1 + title.len() / 1024 + date.len() / 1024)?;
-            repeat(out, ' ', o.offset)?;
-            append(out, "\n\n")?;
-            Pr::header_line(o, date, title, page, out)?;
-            append(out, "\n\n\n")?;
-        }
-        let mut used = 0;
-        for (k, r) in page_rows.iter().enumerate() {
-            append(out, r)?;
-            push(out, '\n')?;
-            used += 1;
-            // Multi-column pages put no blank line after the last row.
-            if o.double && (o.columns <= 1 || k + 1 < page_rows.len()) {
-                push(out, '\n')?;
-                used += 1;
+    }
+
+    /// Whether this page is one of those to print.
+    fn is_wanted(&self) -> bool {
+        self.page >= self.o.first_page && !self.is_past_last()
+    }
+
+    fn is_past_last(&self) -> bool {
+        self.o.last_page.is_some_and(|last| self.page > last)
+    }
+
+    fn row(&mut self, row: &str, out: &mut BudgetedString) -> Result<()> {
+        let o = self.o;
+        if self.rows == 0 {
+            work(self.budget, 1)?;
+            self.page += 1;
+            self.used = 0;
+            if self.is_wanted() && !o.omit_header {
+                work(
+                    self.budget,
+                    1 + self.title.len() / 1024 + self.date.len() / 1024,
+                )?;
+                repeat(out, ' ', o.offset)?;
+                append(out, "\n\n")?;
+                Pr::header_line(o, self.date, self.title, self.page, out)?;
+                append(out, "\n\n\n")?;
             }
         }
-        if headers {
+        if self.is_wanted() {
+            // Multi-column pages put no blank line after the last row.
+            if o.double && o.columns > 1 && self.rows > 0 {
+                push(out, '\n')?;
+                self.used += 1;
+            }
+            append(out, row)?;
+            push(out, '\n')?;
+            self.used += 1;
+            if o.double && o.columns <= 1 {
+                push(out, '\n')?;
+                self.used += 1;
+            }
+        }
+        self.rows += 1;
+        if self.rows == self.rows_per_page {
+            self.end(out)?;
+        }
+        Ok(())
+    }
+
+    /// Fill up the page, if one is begun.
+    fn end(&mut self, out: &mut BudgetedString) -> Result<()> {
+        let o = self.o;
+        if self.rows > 0 && self.is_wanted() && !o.omit_header {
             if o.form_feed {
                 push(out, '\x0c')?;
             } else {
-                for _ in used..body_len {
-                    push(out, '\n')?;
-                }
-                for _ in 0..TRAILER_LINES {
+                let body_len = o.page_len - HEADER_LINES - TRAILER_LINES;
+                for _ in self.used.min(body_len)..body_len + TRAILER_LINES {
                     push(out, '\n')?;
                 }
             }
         }
+        self.rows = 0;
+        Ok(())
     }
-    Ok(())
+}
+
+/// Print `out` if stdout takes it before the command ends. False once nobody
+/// reads.
+async fn print_now(
+    out: &mut BudgetedString,
+    stdout: &Option<StdoutStream>,
+    budget: Option<&ExecutionBudget>,
+) -> Result<bool> {
+    let Some(stdout) = stdout else {
+        return Ok(true);
+    };
+    let text = std::mem::replace(out, BudgetedString::new(budget)?);
+    stdout.write(text.as_bytes()).await
 }
 
 fn layout_for(o: &Opts) -> Layout<'_> {
@@ -724,14 +774,19 @@ fn layout_for(o: &Opts) -> Layout<'_> {
 fn file_rows<'a>(
     o: &Opts,
     lines: &'a [BudgetedString],
+    // Lines of this file before `lines`.
+    before: usize,
     rows_per_page: usize,
     budget: Option<&ExecutionBudget>,
 ) -> Result<BudgetedVec<BudgetedVec<Cell<'a>>>> {
     let numbered = o.number.is_some();
     let cell = |k: usize| -> Cell<'a> {
-        lines
-            .get(k)
-            .map(|l| (l.as_ref(), numbered.then_some(o.first_number + k as i64)))
+        lines.get(k).map(|l| {
+            (
+                l.as_ref(),
+                numbered.then_some(o.first_number + (before + k) as i64),
+            )
+        })
     };
     let cols = o.columns.max(1);
     let mut rows = BudgetedVec::new(budget)?;
@@ -790,6 +845,13 @@ fn file_rows<'a>(
     Ok(rows)
 }
 
+fn owned_line(line: &[u8], budget: Option<&ExecutionBudget>) -> Result<BudgetedString> {
+    work(budget, 1)?;
+    let mut owned = BudgetedString::new(budget)?;
+    append(&mut owned, &String::from_utf8_lossy(line))?;
+    Ok(owned)
+}
+
 #[async_trait]
 impl Builtin for Pr {
     async fn execute(&self, ctx: Context<'_>) -> Result<ExecResult> {
@@ -826,8 +888,20 @@ impl Builtin for Pr {
 
         let mut stderr = String::new();
         let mut exit_code = 0;
+        // Then it is one of the inputs, once (`follows_stdin`).
+        let mut live = LiveLines::new(&ctx, b'\n')?;
+        let stdout = live.as_ref().and_then(|_| ctx.stdout_stream());
         let mut inputs = BudgetedVec::new(budget)?;
         for file in &files {
+            if file == "-" && live.is_some() {
+                inputs.try_push(Input {
+                    lines: BudgetedVec::new(budget)?,
+                    title: "",
+                    date: None,
+                    live: true,
+                })?;
+                continue;
+            }
             let mut _bytes_lease = None;
             let mut _capacity_lease = None;
             let mut reserved_size = 0;
@@ -887,7 +961,12 @@ impl Builtin for Pr {
             if text.ends_with('\n') || text.is_empty() {
                 lines.pop();
             }
-            inputs.try_push(Input { lines, title, date })?;
+            inputs.try_push(Input {
+                lines,
+                title,
+                date,
+                live: false,
+            })?;
         }
 
         let headers = !o.omit_header;
@@ -907,41 +986,46 @@ impl Builtin for Pr {
 
         if o.merge {
             let header = o.header.as_deref().unwrap_or_default();
-            let longest = inputs.iter().map(|i| i.lines.len()).max().unwrap_or(0);
-            let mut rows = BudgetedVec::new(budget)?;
-            let mut rows_bytes = 0;
-            for k in 0..longest {
+            let mut pages = Pages::new(&o, rows_per_page, header, &now, budget);
+            for k in 0.. {
+                let arrived = match &mut live {
+                    Some(lines) => match lines.next().await? {
+                        Some(line) => Some(owned_line(&line, budget)?),
+                        None => None,
+                    },
+                    None => None,
+                };
+                let mut any = false;
                 let number = o.number.is_some().then_some(o.first_number + k as i64);
                 let cells = inputs
                     .iter()
                     .enumerate()
                     .map(|(c, inp)| {
-                        let text = inp.lines.get(k).map(|s| s.as_ref()).unwrap_or_default();
+                        let line = if inp.live {
+                            arrived.as_ref()
+                        } else {
+                            inp.lines.get(k)
+                        };
+                        any |= line.is_some();
+                        let text = line.map(|s| s.as_ref()).unwrap_or_default();
                         Some((text, if c == 0 { number } else { None }))
                     })
                     .try_fold(BudgetedVec::new(budget)?, |mut cells, cell| -> Result<_> {
                         cells.try_push(cell)?;
                         Ok(cells)
                     })?;
-                let line = layout.render(&cells, budget)?;
-                rows_bytes = checked_rows_bytes(rows_bytes, line.len())?;
-                rows.try_push(line)?;
+                if !any || live.is_some() && pages.is_past_last() {
+                    break;
+                }
+                pages.row(&layout.render(&cells, budget)?, &mut out)?;
+                if !print_now(&mut out, &stdout, budget).await? {
+                    return Ok(super::broken_pipe());
+                }
             }
-            emit_pages(&o, &rows, rows_per_page, header, &now, &mut out, budget)?;
+            pages.end(&mut out)?;
         } else {
             for inp in inputs.iter() {
                 let title = o.header.as_deref().unwrap_or(inp.title);
-                let cells = file_rows(&o, &inp.lines, rows_per_page, budget)?;
-                let mut rows = BudgetedVec::new(budget)?;
-                let mut rows_bytes = 0;
-                for c in cells.iter() {
-                    let line = layout.render(c, budget)?;
-                    rows_bytes = checked_rows_bytes(rows_bytes, line.len())?;
-                    rows.try_push(line)?;
-                }
-                if rows.is_empty() {
-                    continue;
-                }
                 // At most one file's formatted date is live while emitting.
                 let date = if o.omit_header {
                     std::borrow::Cow::Borrowed("")
@@ -954,7 +1038,42 @@ impl Builtin for Pr {
                 } else {
                     std::borrow::Cow::Borrowed(now.as_str())
                 };
-                emit_pages(&o, &rows, rows_per_page, title, &date, &mut out, budget)?;
+                let mut pages = Pages::new(&o, rows_per_page, title, &date, budget);
+                if inp.live
+                    && let Some(lines) = &mut live
+                {
+                    // As many as it takes to know a row: a line, a row of
+                    // columns across, or a page of columns down.
+                    let wanted = match o.columns.max(1) {
+                        1 => 1,
+                        columns if o.across => columns,
+                        columns => columns * rows_per_page,
+                    };
+                    let mut before = 0;
+                    while !pages.is_past_last() {
+                        let mut some = BudgetedVec::new(budget)?;
+                        while some.len() < wanted
+                            && let Some(line) = lines.next().await?
+                        {
+                            some.try_push(owned_line(&line, budget)?)?;
+                        }
+                        for cells in file_rows(&o, &some, before, rows_per_page, budget)?.iter() {
+                            pages.row(&layout.render(cells, budget)?, &mut out)?;
+                        }
+                        if !print_now(&mut out, &stdout, budget).await? {
+                            return Ok(super::broken_pipe());
+                        }
+                        before += some.len();
+                        if some.len() < wanted {
+                            break;
+                        }
+                    }
+                } else {
+                    for cells in file_rows(&o, &inp.lines, 0, rows_per_page, budget)?.iter() {
+                        pages.row(&layout.render(cells, budget)?, &mut out)?;
+                    }
+                }
+                pages.end(&mut out)?;
             }
         }
 
@@ -987,7 +1106,7 @@ mod tests {
             .map(|s| BudgetedString::try_from_string(s.to_string(), None).unwrap())
             .collect();
         let layout = layout_for(&o);
-        file_rows(&o, &lines, 66, None)
+        file_rows(&o, &lines, 0, 66, None)
             .unwrap()
             .iter()
             .map(|c| layout.render(c, None).unwrap().into_inner() + "\n")
@@ -1047,7 +1166,6 @@ mod tests {
         assert_eq!(out.len(), MAX_OUTPUT);
         assert!(push(&mut out, '\n').is_err());
         assert_eq!(out.len(), MAX_OUTPUT);
-        assert!(checked_rows_bytes(usize::MAX, 1).is_err());
     }
 
     #[test]
@@ -1060,10 +1178,10 @@ mod tests {
         let budget = ExecutionBudget::new(&crate::ExecutionLimits::new(), cancel.clone());
         let args = vec!["+2".to_string()];
         let (o, _) = parse_args(&args).unwrap();
-        let rows = vec![BudgetedString::new(None).unwrap()];
         let mut out = BudgetedString::new(Some(&budget)).unwrap();
         cancel.store(true, Ordering::Relaxed);
-        assert!(emit_pages(&o, &rows, 1, "title", "date", &mut out, Some(&budget)).is_err());
+        let mut pages = Pages::new(&o, 1, "title", "date", Some(&budget));
+        assert!(pages.row("", &mut out).is_err());
         assert!(out.is_empty());
     }
 }

@@ -6,7 +6,7 @@
 
 use super::convert::{JqJson, MAX_JQ_JSON_DEPTH, jq_into_val};
 use super::jaq_json::{Val, meter, metered};
-use super::{Context, input};
+use super::{Host, input};
 use crate::error::{Error, Result};
 
 pub(super) fn check(bytes: usize) -> Result<()> {
@@ -55,21 +55,21 @@ struct Frame {
 /// Token-driven path events: neither a top-level tree nor an event list is
 /// retained. Only the open containers, shared path keys and current leaf live
 /// across `next` calls. Syntax, depth and resource checks happen on demand.
-pub(super) struct Parser<'a, 'shell> {
+pub(super) struct Parser<'a> {
     text: &'a str,
     offset: usize,
     event_end: usize,
     stack: meter::Metered<Vec<Frame>>,
     path: meter::Metered<Vec<Val>>,
     lines: input::Lines,
-    ctx: &'a Context<'shell>,
+    ctx: &'a Host,
     done: bool,
 }
 
 type ReadResult<T> = std::result::Result<T, input::NormalizeError>;
 
-impl<'a, 'shell> Parser<'a, 'shell> {
-    pub(super) fn new(text: &'a str, ctx: &'a Context<'shell>) -> Self {
+impl<'a> Parser<'a> {
+    pub(super) fn new(text: &'a str, ctx: &'a Host) -> Self {
         Self {
             text,
             offset: 0,
@@ -267,7 +267,7 @@ impl<'a, 'shell> Parser<'a, 'shell> {
     }
 }
 
-impl Iterator for Parser<'_, '_> {
+impl Iterator for Parser<'_> {
     type Item = ReadResult<(Val, usize)>;
     fn next(&mut self) -> Option<Self::Item> {
         if self.done {

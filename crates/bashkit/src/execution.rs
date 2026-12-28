@@ -39,9 +39,11 @@ struct OutputAdmission {
 
 impl ExecutionOutput {
     fn new(capture: Option<usize>) -> Arc<Self> {
+        let (stdout, stderr) = (Pipe::new(), Pipe::new());
+        stdout.in_order(&stderr);
         Arc::new(Self {
-            stdout: Pipe::new(),
-            stderr: Pipe::new(),
+            stdout,
+            stderr,
             capture,
             admitted: Mutex::new(None),
         })

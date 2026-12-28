@@ -54,6 +54,26 @@ impl std::fmt::Display for McpError {
 
 impl std::error::Error for McpError {}
 
+/// Where a client puts the notifications of one streaming request, in the
+/// order the server sent them.
+#[derive(Clone)]
+pub struct McpNotifications(tokio::sync::mpsc::Sender<(String, Value)>);
+
+impl McpNotifications {
+    /// Holds one notification: a server that sends faster than the script
+    /// reads has to wait, so nothing piles up here. THREAT[TM-MCP-013].
+    pub(crate) fn channel() -> (Self, tokio::sync::mpsc::Receiver<(String, Value)>) {
+        let (sender, receiver) = tokio::sync::mpsc::channel(1);
+        (Self(sender), receiver)
+    }
+
+    /// Hand over one notification (`method`, `params`), waiting until the
+    /// script has taken the one before. `false` when nobody listens any more.
+    pub async fn send(&self, method: impl Into<String>, params: Value) -> bool {
+        self.0.send((method.into(), params)).await.is_ok()
+    }
+}
+
 /// A connection to one MCP server.
 ///
 /// Implement this to expose a server Bashkit cannot reach itself: a stdio
@@ -86,6 +106,31 @@ pub trait McpClient: Send + Sync {
             .unwrap_or(Err(McpError::Timeout))
     }
 
+    /// Whether [`request_streaming`](Self::request_streaming) works. The
+    /// default is `false`: events are then polled for, not pushed.
+    fn supports_streaming(&self) -> bool {
+        false
+    }
+
+    /// Send one long-lived JSON-RPC request (`events/stream`), pass on each
+    /// notification that belongs to it, and return its `result` when the
+    /// server ends it.
+    ///
+    /// The request has no timeout. Bashkit drops the future to cancel it: a
+    /// client whose connection is shared (stdio) must send
+    /// `notifications/cancelled` then, and has to pick this request's
+    /// notifications out by `_meta["io.modelcontextprotocol/subscriptionId"]`.
+    async fn request_streaming(
+        &self,
+        method: &str,
+        _params: Value,
+        _notifications: McpNotifications,
+    ) -> Result<Value, McpError> {
+        Err(McpError::Transport(format!(
+            "{method}: this MCP client cannot stream"
+        )))
+    }
+
     /// Send one JSON-RPC notification. The default drops it.
     async fn notify(&self, _method: &str, _params: Value) -> Result<(), McpError> {
         Ok(())
@@ -97,20 +142,30 @@ pub trait McpClient: Send + Sync {
     /// The default performs the MCP handshake over [`request`](Self::request)
     /// and [`notify`](Self::notify). Clients wrapping an SDK session that is
     /// already initialized should return its stored result instead.
+    ///
+    /// A server's event types are mounted when the result's
+    /// `capabilities.extensions` has `io.modelcontextprotocol/events`.
     async fn initialize(&self) -> Result<Value, McpError> {
-        let result = self
-            .request(
-                "initialize",
-                json!({
-                    "protocolVersion": PROTOCOL_VERSION,
-                    // No sampling, roots or elicitation: servers cannot ask the
-                    // sandbox to act (TM-MCP-007).
-                    "capabilities": {},
-                    "clientInfo": {"name": "bashkit-mcpfs", "version": env!("CARGO_PKG_VERSION")},
-                }),
-            )
-            .await?;
-        self.notify("notifications/initialized", json!({})).await?;
-        Ok(result)
+        handshake(self).await
     }
+}
+
+/// The `initialize` handshake of protocol revision [`PROTOCOL_VERSION`].
+pub(crate) async fn handshake<C: McpClient + ?Sized>(client: &C) -> Result<Value, McpError> {
+    let result = client
+        .request(
+            "initialize",
+            json!({
+                "protocolVersion": PROTOCOL_VERSION,
+                // No sampling, roots or elicitation: servers cannot ask the
+                // sandbox to act (TM-MCP-007).
+                "capabilities": {},
+                "clientInfo": {"name": "bashkit-mcpfs", "version": env!("CARGO_PKG_VERSION")},
+            }),
+        )
+        .await?;
+    client
+        .notify("notifications/initialized", json!({}))
+        .await?;
+    Ok(result)
 }

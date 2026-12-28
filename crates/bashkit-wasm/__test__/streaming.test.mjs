@@ -25,7 +25,7 @@ test("live final filter, bounded capture and request-scoped binary I/O", {timeou
     async binary(ctx) {await ctx.stdout.write(Uint8Array.of(0, 255, 97, 98)); return 7;},
   }});
   const chunks = [];
-  const result = await shell.execute("produce | copy | grep error", {
+  const result = await shell.execute("produce | copy | grep --line-buffered error", {
     capture: 64, async stdout(bytes) {chunks.push(bytes); release(); await new Promise(r => setTimeout(r, 1));},
   });
   assert.equal(result.stdout, "error: first\nerror: last\n");

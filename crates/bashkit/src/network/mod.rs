@@ -109,7 +109,9 @@ pub(crate) use client::MAX_TIMEOUT_SECS;
 pub use client::{HttpClient, HttpLimits, Method, Response};
 
 #[cfg(feature = "http_client")]
-pub use transport::{HttpTransport, HttpTransportError, HttpTransportRequest};
+pub use transport::{
+    HttpStreamingResponse, HttpTransport, HttpTransportError, HttpTransportRequest,
+};
 
 /// Headers the host (or reqwest) owns; caller-supplied values are dropped
 /// before hooks, credential injection and transport dispatch.

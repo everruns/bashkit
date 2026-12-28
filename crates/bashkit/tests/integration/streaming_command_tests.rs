@@ -198,7 +198,7 @@ async fn final_filter_delivers_before_producer_finishes() {
         .build();
     let (mut writer, mut reader) = tokio::io::duplex(64);
     let execution = async {
-        bash.execute("produce | copy | grep error")
+        bash.execute("produce | copy | grep --line-buffered error")
             .stdout(&mut writer)
             .capture(1024)
             .await

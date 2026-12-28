@@ -16,6 +16,58 @@ pub(super) fn records(text: &[u8], sep: u8) -> impl Iterator<Item = &[u8]> {
         .flatten()
 }
 
+/// The records of a stdin that is still arriving.
+pub(super) struct LiveLines<'a> {
+    input: super::InputChunks<'a>,
+    sep: u8,
+    /// They have arrived and are not used yet.
+    ready: std::collections::VecDeque<Vec<u8>>,
+}
+
+impl<'a> LiveLines<'a> {
+    /// `None` when all of stdin is there already.
+    pub(super) fn new(ctx: &super::Context<'a>, sep: u8) -> crate::Result<Option<Self>> {
+        if ctx.stdin_stream().is_none() {
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            input: super::InputChunks::stdin(ctx)?,
+            sep,
+            ready: Default::default(),
+        }))
+    }
+
+    pub(super) async fn next(&mut self) -> crate::Result<Option<Vec<u8>>> {
+        while self.ready.is_empty() {
+            let Some(piece) = self.input.next(super::cut_records(self.sep)).await? else {
+                return Ok(None);
+            };
+            self.ready
+                .extend(records(&piece, self.sep).map(<[u8]>::to_vec));
+        }
+        Ok(self.ready.pop_front())
+    }
+}
+
+/// The records of one input, whole or still arriving.
+pub(super) enum LineSource<'a> {
+    Whole(Box<dyn Iterator<Item = &'a [u8]> + Send + 'a>),
+    Live(Box<LiveLines<'a>>),
+}
+
+impl<'a> LineSource<'a> {
+    pub(super) fn whole(text: &'a [u8], sep: u8) -> Self {
+        Self::Whole(Box::new(records(text, sep)))
+    }
+
+    pub(super) async fn next(&mut self) -> crate::Result<Option<std::borrow::Cow<'a, [u8]>>> {
+        Ok(match self {
+            Self::Whole(lines) => lines.next().map(std::borrow::Cow::Borrowed),
+            Self::Live(lines) => lines.next().await?.map(std::borrow::Cow::Owned),
+        })
+    }
+}
+
 /// Length of the unit that `s` starts with; 0 only for empty input.
 pub(super) fn unit_len(s: &[u8]) -> usize {
     match s.first() {

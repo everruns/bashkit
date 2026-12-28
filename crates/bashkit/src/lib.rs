@@ -597,10 +597,10 @@ pub use trace::{
 pub use network::HttpClient;
 
 #[cfg(feature = "mcpfs")]
-pub use mcpfs::{McpClient, McpError, McpLimits, McpMount, McpServer};
+pub use mcpfs::{McpClient, McpError, McpLimits, McpMount, McpNotifications, McpServer};
 
 #[cfg(feature = "http_client")]
-pub use network::{HttpTransport, HttpTransportError, HttpTransportRequest};
+pub use network::{HttpStreamingResponse, HttpTransport, HttpTransportError, HttpTransportRequest};
 
 /// Re-exported request method type for custom HTTP transport implementations.
 #[cfg(feature = "http_client")]
