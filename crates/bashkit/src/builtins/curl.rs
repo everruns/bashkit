@@ -796,13 +796,14 @@ async fn execute_curl_request(
 
     // Build multipart body if -F fields are present
     let multipart_body: Option<Vec<u8>> = if !form_fields.is_empty() {
-        let boundary = format!(
-            "----bashkit{:016x}",
-            crate::time_compat::SystemTime::now()
-                .duration_since(crate::time_compat::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0)
-        );
+        // Random like curl's own, so that no field can contain it by design
+        // and the request does not carry the host's clock (TM-INF-018).
+        let boundary = match super::random::random_bytes(12) {
+            Ok(bytes) => bytes.iter().fold("----bashkit".to_string(), |text, b| {
+                format!("{text}{b:02x}")
+            }),
+            Err(e) => return Ok(ExecResult::err(format!("curl: {e}\n"), 2)),
+        };
         header_pairs.push((
             "Content-Type".to_string(),
             format!("multipart/form-data; boundary={}", boundary),

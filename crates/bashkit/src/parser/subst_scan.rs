@@ -40,6 +40,20 @@ struct CaseCtx {
     depth: usize,
 }
 
+/// A keyword whose next words come before the command that it starts.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Lead {
+    #[default]
+    None,
+    /// `function name {`
+    Function,
+    /// `time -p cmd`
+    Time,
+    /// `coproc cmd` or `coproc NAME { ...; }`
+    Coproc,
+    CoprocName,
+}
+
 /// Word and `case` tracking for one `Code` frame.
 #[derive(Debug, Clone, Default)]
 struct CodeState {
@@ -49,7 +63,11 @@ struct CodeState {
     word_quoted: bool,
     /// The next word starts a command.
     cmd_pos: bool,
+    lead: Lead,
     cases: Vec<CaseCtx>,
+    /// Paren depth at which an arithmetic `((` started in this frame; `<<`
+    /// inside it is a shift, not a heredoc.
+    arith_at: Option<usize>,
 }
 
 /// Longest keyword we need to recognise (`case`, `esac`).
@@ -104,9 +122,6 @@ pub(crate) struct SubstScanner {
     /// `<` chars seen in a row in code context.
     lt_run: usize,
     pending_heredocs: Vec<Heredoc>,
-    /// Paren depth at which an arithmetic `((` started in the top code frame;
-    /// `<<` inside it is a shift, not a heredoc.
-    arith_at: Option<usize>,
 }
 
 impl Default for SubstScanner {
@@ -128,7 +143,6 @@ impl SubstScanner {
             prev: None,
             lt_run: 0,
             pending_heredocs: Vec::new(),
-            arith_at: None,
         }
     }
 
@@ -321,6 +335,7 @@ impl SubstScanner {
         let depth = self.parens.last().copied().unwrap_or(0);
         let kw = |k: &str| keyword && word == k;
         let mut next_cmd_pos = false;
+        let lead = std::mem::take(&mut st.lead);
         match st.cases.last_mut().map(|c| (c.phase, c.depth)) {
             Some((CasePhase::Subject, _)) => {
                 if let Some(c) = st.cases.last_mut() {
@@ -358,18 +373,26 @@ impl SubstScanner {
                     && keyword
                     && matches!(
                         word.as_str(),
-                        "if" | "then"
-                            | "else"
-                            | "elif"
-                            | "do"
-                            | "while"
-                            | "until"
-                            | "{"
-                            | "!"
-                            | "time"
+                        "if" | "then" | "else" | "elif" | "do" | "while" | "until" | "{" | "!"
                     )
                 {
                     next_cmd_pos = true;
+                } else if cmd_pos && kw("function") {
+                    st.lead = Lead::Function;
+                } else if cmd_pos && kw("time") {
+                    st.lead = Lead::Time;
+                    next_cmd_pos = true;
+                } else if cmd_pos && kw("coproc") {
+                    st.lead = Lead::Coproc;
+                    next_cmd_pos = true;
+                } else {
+                    match lead {
+                        Lead::Function => next_cmd_pos = true,
+                        Lead::Time => next_cmd_pos = matches!(word.as_str(), "-p" | "--"),
+                        Lead::Coproc => st.lead = Lead::CoprocName,
+                        Lead::CoprocName => next_cmd_pos = kw("{"),
+                        Lead::None => {}
+                    }
                 }
             }
         }
@@ -392,6 +415,16 @@ impl SubstScanner {
         }
     }
 
+    fn arith_at(&self) -> Option<usize> {
+        self.code.last().and_then(|st| st.arith_at)
+    }
+
+    fn set_arith_at(&mut self, at: Option<usize>) {
+        if let Some(st) = self.code.last_mut() {
+            st.arith_at = at;
+        }
+    }
+
     fn set_cmd_pos(&mut self, on: bool) {
         if let Some(st) = self.code.last_mut() {
             st.cmd_pos = on;
@@ -400,7 +433,7 @@ impl SubstScanner {
 
     fn feed_code(&mut self, c: char) -> Step {
         let lt_run = if c == '<' { self.lt_run + 1 } else { 0 };
-        let heredoc_op = self.lt_run == 2 && c != '<' && self.arith_at.is_none();
+        let heredoc_op = self.lt_run == 2 && c != '<' && self.arith_at().is_none();
         self.lt_run = lt_run;
         if heredoc_op {
             // `<<` followed by something other than a third `<`.
@@ -419,6 +452,7 @@ impl SubstScanner {
             );
         if word_char {
             if c == '#'
+                && self.code.last().is_none_or(|st| st.word.is_empty())
                 && self
                     .prev
                     .is_none_or(|p| p.is_whitespace() || matches!(p, ';' | '|' | '&' | '(' | ')'))
@@ -458,6 +492,11 @@ impl SubstScanner {
                 self.set_cmd_pos(true);
                 self.on_newline();
             }
+            // `$(`, `<(` and `>(` are a part of the word that they are in.
+            '(' if matches!(self.prev, Some('$' | '<' | '>')) => {
+                self.quote_word();
+                self.push_code();
+            }
             '(' => {
                 self.end_word();
                 // The optional `(` before a case pattern is not nesting.
@@ -465,11 +504,11 @@ impl SubstScanner {
                     self.set_case_phase(CasePhase::Pattern { started: true });
                     return Step::Body;
                 }
-                if let Some(depth) = self.parens.last_mut() {
-                    *depth += 1;
-                    if self.prev == Some('(') && self.arith_at.is_none() {
-                        self.arith_at = Some(depth.saturating_sub(2));
-                    }
+                let depth = self.parens.last_mut().expect("code frame");
+                *depth += 1;
+                let depth = *depth;
+                if self.prev == Some('(') && self.arith_at().is_none() {
+                    self.set_arith_at(Some(depth.saturating_sub(2)));
                 }
                 self.set_cmd_pos(true);
             }
@@ -484,10 +523,13 @@ impl SubstScanner {
                 let depth = self.parens.last_mut().expect("code frame");
                 if *depth > 0 {
                     *depth -= 1;
-                    if self.arith_at.is_some_and(|at| *depth <= at) {
-                        self.arith_at = None;
+                    let depth = *depth;
+                    let arith_ends = self.arith_at().is_some_and(|at| depth <= at);
+                    if arith_ends {
+                        self.set_arith_at(None);
                     }
-                    self.set_cmd_pos(false);
+                    // `f() {` and `for ((;;)) {` go on with a command.
+                    self.set_cmd_pos(arith_ends || self.prev == Some('('));
                 } else {
                     // Closes this `$(` frame.
                     self.parens.pop();

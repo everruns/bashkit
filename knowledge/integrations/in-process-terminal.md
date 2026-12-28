@@ -75,22 +75,48 @@ through `ExecutionExtensions`. Builtins reach it with
 `ctx.execution_extension::<Tty>()`; it is revoked when the execution ends, and
 nested `bash -c` children see it too. Builtins write screen output straight to
 the device (like a real program writing to `/dev/tty`), not through
-`ExecResult.stdout`, so `vi` redraws reach the screen immediately even though
-normal command output is streamed per command.
+`ExecResult.stdout`, so `vi` redraws reach the screen immediately.
 
 `Tty` is `pub(crate)`: only internal builtins can be full-screen programs for
 now. Exposing it to custom builtins is a deliberate later step.
+
+## Decision: command output goes to the device in the write itself
+
+The shell loop runs each line with `ExecutionOutput::direct` as the output of
+the execution. It is what `Bash::execute` uses for live commands and streaming
+utilities, except that its two pipes have no buffer: each write calls the
+device (screen, tap, transcript) before it returns. Until #3266 the loop used
+the output callback of `ExecOptions`, which gets a command's output when the
+command ends.
+
+Why not `Bash::execute` with byte sinks: there a pump moves bytes from a pipe
+to the sink, so output could arrive after a prompt, an echoed key or a `vi`
+redraw that was written later, and stdout and stderr have a pump each. It also
+adds a timeout that counts the time spent waiting for a key, and refuses
+`after_tool` and `after_exec` hooks. With writes in place there is one order,
+the one in which the bytes were written, and Ctrl-C leaves nothing in a buffer.
+
+- No reader ever holds a writer up, so a write gives way after every 4 KiB.
+  Without that a loop of writes keeps its thread and Ctrl-C never arrives.
+- `max_stdout_bytes` and `max_stderr_bytes` apply per command line; a record
+  whose output was cut there has `output_truncated` set.
+- A write may end inside a character. The transcript collects bytes and turns
+  them into text at the end; the screen model keeps the rest itself.
+- With an `after_tool` hook the loop keeps the callback, because the hook must
+  see a command's whole output before anyone else does.
+- Drivers that read what their command prints (`watch`, `man`) use
+  `PlanStep::Capture`. The output of `PlanStep::Run` goes to the caller.
 
 ## Decision: three read paths for agents
 
 `screen_text()` (what a person sees), `history_text()` (screen plus 1000 rows
 of vt100 scrollback, read by paging the scrollback offset and restoring it),
 and `take_transcript()` (one `CommandRecord` per finished command line:
-command, exact stdout+stderr from the streaming callback, exit code).
+command, exact stdout+stderr as written, exit code).
 `activity()` reports `Prompt` / `ContinuationPrompt` / `Running { command }` /
 `Exited`, set by the shell loop. Why: agents should not parse prompts out of
 screen text to learn exit codes or recover scrolled-off output. Full-screen
-programs write to the device, not the streaming callback, so they never land
+programs write to the device, not to stdout, so they never land
 in the transcript. Transcript is drained (like `take_output`) and bounded
 (64 KiB output per record, 1 MiB total, oldest dropped).
 
@@ -177,6 +203,9 @@ agent. `Terminal` installs an `InputWaitClock` on its `Bash`; the device read
 pauses it while blocked, and `exec_impl` uses
 `time_compat::timeout_excluding_input_wait`, which re-arms the portable timer
 with the remaining active budget. Busy work and `sleep` still time out.
+The request budget and `ExecutionDeadline` (`jq`, `python3`, `ts`) have
+deadlines of their own. All of them read one `time_compat::RunTime`, so none
+fires after a long wait that the others left out.
 Plain `Bash` instances have no clock and take the old path. TM-DOS-120.
 
 ## vi builtin

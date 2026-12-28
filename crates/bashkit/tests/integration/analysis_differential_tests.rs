@@ -9,6 +9,8 @@
 //!   another one, with each argument respelled (braces, globs, quotes, `$x`).
 //! - `code_in_any_word_hides_nothing`: every kind of expansion that can hold a
 //!   command, in every place the grammar takes a word.
+//! - `drawn_scripts_hide_nothing`: random compositions of quotes, operands,
+//!   places and commands, several levels deep.
 //! - `spec_scripts_hide_nothing`: all bash spec cases, so a new feature is
 //!   covered by the spec cases it comes with.
 //! - `every_command_runner_is_known_to_analysis`: a builtin that starts to run
@@ -460,6 +462,178 @@ async fn code_in_any_word_hides_nothing() {
     let scripts: BTreeSet<String> = POSITIONS
         .iter()
         .flat_map(|p| CARRIERS.iter().map(|c| p.replace('@', c)))
+        .collect();
+    let totals = assert_nothing_hidden(SETUP, scripts).await;
+    assert!(
+        totals.ran_payload * 5 > totals.scripts,
+        "only {} of {} scripts ran the payload",
+        totals.ran_payload,
+        totals.scripts
+    );
+}
+
+/// Ways to quote text that holds a command, inside and outside of words.
+const SPELLINGS: &[&str] = &[
+    "@",
+    "\"@\"",
+    "'@'",
+    "$'@'",
+    "$\"@\"",
+    "\\@",
+    "\\\\@",
+    "\\\"@\\\"",
+    "'$'\\'@''",
+    "\"'\"@\"'\"",
+    "a'b\"'@'\"c'",
+    "\\'@\\'",
+    "&@\\&",
+    "~@",
+    "\\}@",
+    "\"\\\"@\"",
+    "$'\\x27'@$'\\x27'",
+    "\"\"@",
+];
+
+/// Expansions with an operand, which may hold the next one.
+const OPERATORS: &[&str] = &[
+    "${u:-@}",
+    "${u-@}",
+    "${u:=@}",
+    "${u:?@}",
+    "${s:+@}",
+    "${s+@}",
+    "${s#@}",
+    "${s##@}",
+    "${s%@}",
+    "${s%%@}",
+    "${s/@/z}",
+    "${s//@}",
+    "${s/#@/z}",
+    "${s/%@/z}",
+    "${s/b/@}",
+    "${s//b/@}",
+    "${s^@}",
+    "${s^^@}",
+    "${s,@}",
+    "${s,,@}",
+    "${a[0]#@}",
+    "${a[@@]/b/@}",
+    "${m[k]:-@}",
+    "${m[@]}",
+    "${a[@]}",
+    "${@@/@/b}",
+    "${1:-@}",
+    "${!r:-@}",
+    "${s:@}",
+    "${s:0:@}",
+    "$((@))",
+    "$((a[@]))",
+    "$((1 + @))",
+    "$(echo @)",
+    "`echo @`",
+    "{a,@}",
+    "<(echo @)",
+    "@",
+];
+
+/// Commands that hand a word on to another command or to a variable that the
+/// shell expands later. `@` is the word.
+const CARRYING: &[&str] = &[
+    "eval @",
+    "eval \"echo @\"",
+    "command eval @",
+    "env A=@ bash -c 'echo $A'",
+    "env PS4=@ bash -xc :",
+    "set -x; env PS4=@ true",
+    "export PS4=@; set -x; :",
+    "printf -v PS4 %s @; set -x; :",
+    "read -r PS4 <<< @; set -x; :",
+    "echo PS4=@ > .env; dotenv -o; set -x; :",
+    "declare -n q=PS4; q=@; set -x; :",
+    "for PS4 in @; do set -x; :; done",
+    "f() { local PS4=@; set -x; :; }; f",
+    ": \"${PS4:=x}\" \"${PS4/x/@}\"; set -x; :",
+    "bash -c \"$(printf %s @)\"",
+    "echo @ | bash",
+    "bash <<< @",
+    "source <(echo @)",
+    "trap -- @ EXIT",
+    "alias q=@\nq",
+    "xargs -I % bash -c % <<< @",
+    "unset n; n=@; : $((n))",
+    "PROMPT_COMMAND=@",
+    "v=(@); \"${v[@@]}\"",
+    "set -- @; \"$@@\"",
+    "p=@; echo ${p@@P}",
+    "f() { @; }; f",
+    "if false; then :; else @; fi",
+    "( @ )",
+    "{ @; }",
+    "! @",
+    "time @",
+    ": | @",
+    "nice @",
+    "timeout 5 @",
+];
+
+/// xorshift64*: the same seed draws the same scripts everywhere.
+struct Draw(u64);
+
+impl Draw {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        (self.0.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 33) as usize % n
+    }
+
+    fn of(&mut self, items: &[&'static str]) -> &'static str {
+        items[self.below(items.len())]
+    }
+
+    /// Put `inner` in the place that `outer` leaves for it.
+    fn put(outer: &str, inner: &str) -> String {
+        outer
+            .replace("@@", "\u{1}")
+            .replace('@', inner)
+            .replace('\u{1}', "@")
+    }
+
+    /// A command, one to four expansions deep, in a place that takes a word.
+    fn script(&mut self) -> String {
+        let mut word = self.of(CARRIERS).to_string();
+        for _ in 0..1 + self.below(3) {
+            word = Self::put(self.of(SPELLINGS), &word);
+            word = Self::put(self.of(OPERATORS), &word);
+        }
+        word = Self::put(self.of(SPELLINGS), &word);
+        let mut script = match self.below(3) {
+            0 => Self::put(self.of(CARRYING), &word),
+            // Positions write `@` for the word only.
+            _ => self.of(POSITIONS).replace('@', &word),
+        };
+        if self.below(4) == 0 {
+            script = Self::put(self.of(CARRYING), &quoted(&script));
+        }
+        script
+    }
+}
+
+/// The lists above combine one thing with one other. Holes have been found
+/// where three met: a quote, inside an operand, inside an assignment.
+///
+/// `BASHKIT_ANALYSIS_DRAWS=200000 BASHKIT_ANALYSIS_SEED=7` searches further.
+#[tokio::test(flavor = "multi_thread")]
+async fn drawn_scripts_hide_nothing() {
+    let setting = |name: &str, default: u64| {
+        let value = std::env::var(name).ok();
+        value
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(default)
+    };
+    let mut draw = Draw(setting("BASHKIT_ANALYSIS_SEED", 1).max(1));
+    let scripts = (0..setting("BASHKIT_ANALYSIS_DRAWS", 3000))
+        .map(|_| draw.script())
         .collect();
     let totals = assert_nothing_hidden(SETUP, scripts).await;
     assert!(

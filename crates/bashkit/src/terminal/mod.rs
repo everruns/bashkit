@@ -76,10 +76,11 @@ pub(crate) use keys::{Key, ScreenGuard, read_key};
 pub use tool::{MAIN_SESSION, SessionFactory, TERMINAL_TOOL_NAME, TerminalTool, TerminalToolError};
 pub(crate) use tty::{Tty, TtyEvent};
 
+use crate::execution::ExecutionOutput;
 use crate::fs::FileSystem;
 use crate::hooks::{ExitEvent, HookAction};
 use crate::time_compat::InputWaitClock;
-use crate::{BashBuilder, Error, ExecOptions, ExecutionExtensions};
+use crate::{BashBuilder, Error, ExecOptions, ExecutionExtensions, OutputCallback};
 
 const DEFAULT_PS1: &str = "$ ";
 const DEFAULT_PS2: &str = "> ";
@@ -160,7 +161,8 @@ pub struct CommandRecord {
     /// `\n` line endings. Full-screen programs (`vi`, `less`) draw directly to
     /// the terminal and are not captured here.
     pub output: String,
-    /// Output past 64 KiB was dropped from `output`.
+    /// Output past 64 KiB, or past the session's output limits, was dropped
+    /// from `output`.
     pub output_truncated: bool,
     /// Exit status (`130` when interrupted with Ctrl-C, `2` for a syntax error).
     pub exit_code: i32,
@@ -199,26 +201,40 @@ impl SharedLog {
     }
 }
 
-/// Output being collected for the running command's transcript record.
+/// Output being collected for the running command's transcript record. Bytes,
+/// since a live command may write part of a character.
 #[derive(Default)]
 struct OutputCapture {
-    text: String,
+    bytes: Vec<u8>,
+    /// The record is full.
     truncated: bool,
+    /// The session's output limits dropped some, which leaves room here.
+    limited: bool,
 }
 
 impl OutputCapture {
-    fn append(&mut self, chunk: &str) {
-        let room = MAX_RECORD_OUTPUT.saturating_sub(self.text.len());
-        if chunk.len() <= room {
-            self.text.push_str(chunk);
+    fn append(&mut self, chunk: &[u8]) {
+        if self.truncated {
             return;
         }
-        let mut end = room;
-        while !chunk.is_char_boundary(end) {
-            end -= 1;
+        let room = MAX_RECORD_OUTPUT - self.bytes.len();
+        self.bytes
+            .extend_from_slice(&chunk[..chunk.len().min(room)]);
+        if chunk.len() > room {
+            self.truncated = true;
+            // Drop the character that the cut went through, if any.
+            let tail = self.bytes.len().saturating_sub(3)..self.bytes.len();
+            let last = tail.rev().find(|&i| self.bytes[i] & 0xc0 != 0x80);
+            if let Some(last) = last
+                && std::str::from_utf8(&self.bytes[last..]).is_err_and(|e| e.error_len().is_none())
+            {
+                self.bytes.truncate(last);
+            }
         }
-        self.text.push_str(&chunk[..end]);
-        self.truncated = true;
+    }
+
+    fn into_text(self) -> String {
+        crate::StreamData::from(self.bytes).to_string()
     }
 }
 
@@ -509,19 +525,44 @@ async fn shell_loop(mut bash: crate::Bash, tty: Tty, exit: Arc<ExitState>, log: 
             tty.set_foreground(true);
             let out_tty = tty.clone();
             let out_capture = Arc::clone(&capture);
+            let write = move |bytes: &[u8]| {
+                out_tty.write_cooked(bytes);
+                out_tty.tap_output(bytes);
+                out_capture
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .append(bytes);
+            };
+            let mut extensions = ExecutionExtensions::new().with(tty.clone());
+            let mut direct = None;
+            let observer: OutputCallback = if bash.interpreter.hooks().after_tool.is_empty() {
+                // Commands write to the device themselves, so its bytes are in
+                // the order written, also next to a prompt or an echoed key.
+                let output = ExecutionOutput::direct(bash.interpreter.limits(), write);
+                let _ = extensions.insert(Arc::clone(&output));
+                direct = Some(output);
+                Box::new(|_, _| {})
+            } else {
+                // An `after_tool` hook may change or withhold a command's
+                // output, so it is shown once the command ends.
+                Box::new(move |stdout, stderr| {
+                    write(stdout.as_bytes());
+                    write(stderr.as_bytes());
+                })
+            };
             let options = ExecOptions::new()
-                .streaming(Box::new(move |stdout, stderr| {
-                    out_tty.write_cooked(stdout.as_bytes());
-                    out_tty.write_cooked(stderr.as_bytes());
-                    out_tty.tap_output(stdout.as_bytes());
-                    out_tty.tap_output(stderr.as_bytes());
-                    let mut cap = out_capture.lock().unwrap_or_else(PoisonError::into_inner);
-                    cap.append(stdout);
-                    cap.append(stderr);
-                }))
-                .extensions(ExecutionExtensions::new().with(tty.clone()));
+                .streaming(observer)
+                .extensions(extensions);
             let result = bash.exec_with_options(&input, options).await;
             tty.set_foreground(false);
+            if direct.is_some_and(|output| output.is_cut())
+                || matches!(&result, Ok(r) if r.stdout_truncated || r.stderr_truncated)
+            {
+                capture
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .limited = true;
+            }
             cancel.store(false, Ordering::Relaxed);
 
             match result {
@@ -538,7 +579,7 @@ async fn shell_loop(mut bash: crate::Bash, tty: Tty, exit: Arc<ExitState>, log: 
                         capture
                             .lock()
                             .unwrap_or_else(PoisonError::into_inner)
-                            .append(&line);
+                            .append(line.as_bytes());
                         break 2;
                     }
                     log.set_activity(TerminalActivity::ContinuationPrompt);
@@ -560,8 +601,8 @@ async fn shell_loop(mut bash: crate::Bash, tty: Tty, exit: Arc<ExitState>, log: 
         let cap = std::mem::take(&mut *capture.lock().unwrap_or_else(PoisonError::into_inner));
         log.push(CommandRecord {
             command: input,
-            output: cap.text,
-            output_truncated: cap.truncated,
+            output_truncated: cap.truncated || cap.limited,
+            output: cap.into_text(),
             exit_code: if exited {
                 exit.code.load(Ordering::SeqCst)
             } else {

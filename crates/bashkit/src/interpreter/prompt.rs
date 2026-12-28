@@ -199,7 +199,9 @@ impl Interpreter {
     fn push_prompt_time(&self, out: &mut String, format: &str) {
         let tz = self.expand_variable("TZ");
         let tz = (!tz.is_empty()).then_some(tz);
-        if let Ok(text) = self.date_clock.strftime(tz.as_ref(), None, format) {
+        if let Ok(text) =
+            crate::builtins::Date::with_clock(self.clock.wall()).strftime(tz.as_ref(), None, format)
+        {
             push_quoted(out, &text);
         }
     }

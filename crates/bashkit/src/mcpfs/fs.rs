@@ -29,7 +29,7 @@ use crate::fs::{
     DirEntry, FileSystem, FileSystemExt, FileType, Metadata, ReadCharge, charge_dir_entry,
     charge_read,
 };
-use crate::time_compat::{Instant, SystemTime};
+use crate::time_compat::{Instant, SystemTime, WallClock};
 
 /// The helper the generated scripts `exec`: the `mcpfs` builtin.
 pub(crate) const HELPER: &str = "mcpfs";
@@ -60,6 +60,8 @@ pub(crate) struct McpFs {
     servers: Vec<ServerSpec>,
     named: bool,
     limits: McpLimits,
+    /// Dates the entries. A shared catalog keeps the clock of the first `Bash`.
+    clock: WallClock,
     /// Replaced by `refresh`; in-flight users keep the old catalog.
     state: Mutex<Arc<tokio::sync::OnceCell<Arc<Mounted>>>>,
 }
@@ -78,11 +80,17 @@ fn not_dir() -> crate::Error {
 }
 
 impl McpFs {
-    pub(crate) fn new(servers: Vec<ServerSpec>, named: bool, limits: McpLimits) -> Self {
+    pub(crate) fn new(
+        servers: Vec<ServerSpec>,
+        named: bool,
+        limits: McpLimits,
+        clock: WallClock,
+    ) -> Self {
         Self {
             servers,
             named,
             limits,
+            clock,
             state: Mutex::new(Arc::new(tokio::sync::OnceCell::new())),
         }
     }
@@ -169,7 +177,7 @@ impl McpFs {
         Ok(Mounted {
             tree,
             backends,
-            mounted: SystemTime::now(),
+            mounted: self.clock.system_now(),
             resource_timeout: self.limits.resource_timeout,
             observed: Mutex::default(),
         })

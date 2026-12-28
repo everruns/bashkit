@@ -534,8 +534,8 @@ impl MountableFs {
                 file_type: FileType::Directory,
                 size: 0,
                 mode: 0o755,
-                modified: crate::time_compat::SystemTime::now(),
-                created: crate::time_compat::SystemTime::now(),
+                modified: crate::time_compat::SystemTime::now(), // host-state-ok: the host's mount
+                created: crate::time_compat::SystemTime::now(),  // host-state-ok: the host's mount
             });
             match entries.iter_mut().find(|e| e.name == name) {
                 Some(entry) => entry.metadata = metadata,

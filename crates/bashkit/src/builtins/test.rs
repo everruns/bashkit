@@ -12,11 +12,12 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 
+use super::limits::MAX_OPERAND_DEPTH;
 use super::{Builtin, Context};
 use crate::error::Result;
 use crate::fs::FileSystem;
 use crate::fs::vfs_join;
-use crate::interpreter::ExecResult;
+use crate::interpreter::{ExecResult, GrowStack};
 
 /// An expression bash refuses to answer: it writes a diagnostic and exits 2.
 struct TestError(String);
@@ -120,8 +121,8 @@ enum Node {
     Unary(String, String),
     Binary(String, String, String),
     Not(Box<Node>),
-    And(Box<Node>, Box<Node>),
-    Or(Box<Node>, Box<Node>),
+    And(Vec<Node>),
+    Or(Vec<Node>),
 }
 
 /// bash `test_unop`: the unary primaries.
@@ -153,6 +154,8 @@ fn is_binop(s: &str) -> bool {
 struct Parser<'a> {
     argv: &'a [String],
     pos: usize,
+    /// Open parentheses.
+    depth: usize,
 }
 
 fn syntax(msg: impl Into<String>) -> TestError {
@@ -219,15 +222,12 @@ impl<'a> Parser<'a> {
         if is_binop(b) {
             self.binary()
         } else if b == "-a" || b == "-o" {
-            let (l, r) = (
-                Box::new(Node::Const(!a.is_empty())),
-                Box::new(Node::Const(!c.is_empty())),
-            );
+            let sides = vec![Node::Const(!a.is_empty()), Node::Const(!c.is_empty())];
             self.pos += 3;
             Ok(if b == "-a" {
-                Node::And(l, r)
+                Node::And(sides)
             } else {
-                Node::Or(l, r)
+                Node::Or(sides)
             })
         } else if a == "!" {
             self.pos += 1;
@@ -249,23 +249,29 @@ impl<'a> Parser<'a> {
     }
 
     fn or(&mut self) -> std::result::Result<Node, TestError> {
-        let left = self.and()?;
-        if self.pos < self.argv.len() && self.arg(self.pos) == "-o" {
+        let first = self.and()?;
+        let mut sides = vec![first];
+        while self.pos < self.argv.len() && self.arg(self.pos) == "-o" {
             self.advance(false)?;
-            let right = self.or()?;
-            return Ok(Node::Or(Box::new(left), Box::new(right)));
+            sides.push(self.and()?);
         }
-        Ok(left)
+        Ok(match sides.len() {
+            1 => sides.remove(0),
+            _ => Node::Or(sides),
+        })
     }
 
     fn and(&mut self) -> std::result::Result<Node, TestError> {
-        let left = self.term()?;
-        if self.pos < self.argv.len() && self.arg(self.pos) == "-a" {
+        let first = self.term()?;
+        let mut sides = vec![first];
+        while self.pos < self.argv.len() && self.arg(self.pos) == "-a" {
             self.advance(false)?;
-            let right = self.and()?;
-            return Ok(Node::And(Box::new(left), Box::new(right)));
+            sides.push(self.term()?);
         }
-        Ok(left)
+        Ok(match sides.len() {
+            1 => sides.remove(0),
+            _ => Node::And(sides),
+        })
     }
 
     fn term(&mut self) -> std::result::Result<Node, TestError> {
@@ -284,7 +290,14 @@ impl<'a> Parser<'a> {
         }
         if self.arg(self.pos) == "(" {
             self.advance(true)?;
+            self.depth += 1;
+            if self.depth > MAX_OPERAND_DEPTH {
+                return Err(syntax(format!(
+                    "expression nested too deeply (max {MAX_OPERAND_DEPTH} levels)"
+                )));
+            }
             let value = self.expr()?;
+            self.depth -= 1;
             if self.pos >= argc {
                 return Err(syntax("`)' expected"));
             }
@@ -340,7 +353,12 @@ impl<'a> Parser<'a> {
 
 /// Evaluate a test expression
 async fn evaluate_expression(args: &[String], env: &Env<'_>) -> TestResult {
-    let node = Parser { argv: args, pos: 0 }.parse()?;
+    let node = Parser {
+        argv: args,
+        pos: 0,
+        depth: 0,
+    }
+    .parse()?;
     eval_node(&node, env).await
 }
 
@@ -350,23 +368,29 @@ async fn evaluate_expression(args: &[String], env: &Env<'_>) -> TestResult {
 fn eval_node<'a>(
     node: &'a Node,
     env: &'a Env<'a>,
-) -> std::pin::Pin<Box<dyn std::future::Future<Output = TestResult> + Send + 'a>> {
-    Box::pin(async move {
+) -> GrowStack<dyn std::future::Future<Output = TestResult> + Send + 'a> {
+    GrowStack::boxed(Box::pin(async move {
         match node {
             Node::Const(b) => Ok(*b),
             Node::Unary(op, arg) => evaluate_unary(op, arg, env).await,
             Node::Binary(l, op, r) => evaluate_binary(l, op, r, env.fs, env.cwd).await,
             Node::Not(n) => Ok(!eval_node(n, env).await?),
-            Node::And(l, r) => {
-                let (l, r) = (eval_node(l, env).await?, eval_node(r, env).await?);
-                Ok(l && r)
+            Node::And(sides) => {
+                let mut all = true;
+                for side in sides {
+                    all &= eval_node(side, env).await?;
+                }
+                Ok(all)
             }
-            Node::Or(l, r) => {
-                let (l, r) = (eval_node(l, env).await?, eval_node(r, env).await?);
-                Ok(l || r)
+            Node::Or(sides) => {
+                let mut any = false;
+                for side in sides {
+                    any |= eval_node(side, env).await?;
+                }
+                Ok(any)
             }
         }
-    })
+    }))
 }
 
 /// Evaluate a unary test expression

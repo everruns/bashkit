@@ -235,17 +235,16 @@ a
 [] []
 ### end
 
-### saved_output_save0_exec_3_1_place__place11_cat_write__write1_echo_a_3_echo_b
-exec 3>&1; cat <(echo a >&3; echo b)
+### saved_output_save0_exec_3_1_place__place11_cat_write_g__write1_echo_a_3_echo_b
+exec 3>&1; cat <(echo a >&3; echo b) > g
 echo "[$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
 ### expect
 a
-b
-[] []
+[b] []
 ### end
 
-### saved_output_save0_exec_3_1_place__place11_cat_write__write4_seq_3_3
-exec 3>&1; cat <(seq 3 >&3)
+### saved_output_save0_exec_3_1_place__place11_cat_write_g__write4_seq_3_3
+exec 3>&1; cat <(seq 3 >&3) > g
 echo "[$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
 ### expect
 1
@@ -479,16 +478,16 @@ a
 [] []
 ### end
 
-### saved_output_save1_exec_3_1_log_place_exec_3__place11_cat_write__write1_echo_a_3_echo_b
-exec 3>&1 > log; cat <(echo a >&3; echo b); exec >&3
+### saved_output_save1_exec_3_1_log_place_exec_3__place11_cat_write_g__write1_echo_a_3_echo_b
+exec 3>&1 > log; cat <(echo a >&3; echo b) > g; exec >&3
 echo "[$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
 ### expect
 a
-[] [b]
+[b] []
 ### end
 
-### saved_output_save1_exec_3_1_log_place_exec_3__place11_cat_write__write4_seq_3_3
-exec 3>&1 > log; cat <(seq 3 >&3); exec >&3
+### saved_output_save1_exec_3_1_log_place_exec_3__place11_cat_write_g__write4_seq_3_3
+exec 3>&1 > log; cat <(seq 3 >&3) > g; exec >&3
 echo "[$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
 ### expect
 1
@@ -730,16 +729,17 @@ a
 [] []
 ### end
 
-### saved_output_save2_exec_3_2_2_1_place__place11_cat_write__write1_echo_a_3_echo_b
-exec 3>&2 2>&1; cat <(echo a >&3; echo b)
+### saved_output_save2_exec_3_2_2_1_place__place11_cat_write_g__write1_echo_a_3_echo_b
+{ exec 3>&2 2>&1; cat <(echo a >&3; echo b) > g
 echo "[$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
+} 2>&1
 ### expect
-b
-[] []
+a
+[b] []
 ### end
 
-### saved_output_save2_exec_3_2_2_1_place__place11_cat_write__write4_seq_3_3
-{ exec 3>&2 2>&1; cat <(seq 3 >&3)
+### saved_output_save2_exec_3_2_2_1_place__place11_cat_write_g__write4_seq_3_3
+{ exec 3>&2 2>&1; cat <(seq 3 >&3) > g
 echo "[$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
 } 2>&1
 ### expect
@@ -982,17 +982,16 @@ a
 [] []
 ### end
 
-### saved_output_save3_place_3_1__place11_cat_write__write1_echo_a_3_echo_b
-{ cat <(echo a >&3; echo b); } 3>&1
+### saved_output_save3_place_3_1__place11_cat_write_g__write1_echo_a_3_echo_b
+{ cat <(echo a >&3; echo b) > g; } 3>&1
 echo "[$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
 ### expect
 a
-b
-[] []
+[b] []
 ### end
 
-### saved_output_save3_place_3_1__place11_cat_write__write4_seq_3_3
-{ cat <(seq 3 >&3); } 3>&1
+### saved_output_save3_place_3_1__place11_cat_write_g__write4_seq_3_3
+{ cat <(seq 3 >&3) > g; } 3>&1
 echo "[$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
 ### expect
 1
@@ -1226,16 +1225,16 @@ a
 [] []
 ### end
 
-### saved_output_save4_place_3_1_log__place11_cat_write__write1_echo_a_3_echo_b
-{ cat <(echo a >&3; echo b); } 3>&1 > log
+### saved_output_save4_place_3_1_log__place11_cat_write_g__write1_echo_a_3_echo_b
+{ cat <(echo a >&3; echo b) > g; } 3>&1 > log
 echo "[$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
 ### expect
 a
-[] [b]
+[b] []
 ### end
 
-### saved_output_save4_place_3_1_log__place11_cat_write__write4_seq_3_3
-{ cat <(seq 3 >&3); } 3>&1 > log
+### saved_output_save4_place_3_1_log__place11_cat_write_g__write4_seq_3_3
+{ cat <(seq 3 >&3) > g; } 3>&1 > log
 echo "[$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
 ### expect
 1
@@ -1469,16 +1468,16 @@ a
 [] []
 ### end
 
-### saved_output_save5_h_place_h_3_1_log__place11_cat_write__write1_echo_a_3_echo_b
-h() { cat <(echo a >&3; echo b); }; h 3>&1 > log
+### saved_output_save5_h_place_h_3_1_log__place11_cat_write_g__write1_echo_a_3_echo_b
+h() { cat <(echo a >&3; echo b) > g; }; h 3>&1 > log
 echo "[$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
 ### expect
 a
-[] [b]
+[b] []
 ### end
 
-### saved_output_save5_h_place_h_3_1_log__place11_cat_write__write4_seq_3_3
-h() { cat <(seq 3 >&3); }; h 3>&1 > log
+### saved_output_save5_h_place_h_3_1_log__place11_cat_write_g__write4_seq_3_3
+h() { cat <(seq 3 >&3) > g; }; h 3>&1 > log
 echo "[$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
 ### expect
 1
@@ -1720,17 +1719,16 @@ oa
 [] []
 ### end
 
-### saved_output_save6_place_3_1_sed_s_o__place11_cat_write__write1_echo_a_3_echo_b
-( cat <(echo a >&3; echo b) ) 3>&1 | sed s/^/o/
+### saved_output_save6_place_3_1_sed_s_o__place11_cat_write_g__write1_echo_a_3_echo_b
+( cat <(echo a >&3; echo b) > g ) 3>&1 | sed s/^/o/
 echo "[$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
 ### expect
 oa
-ob
-[] []
+[b] []
 ### end
 
-### saved_output_save6_place_3_1_sed_s_o__place11_cat_write__write4_seq_3_3
-( cat <(seq 3 >&3) ) 3>&1 | sed s/^/o/
+### saved_output_save6_place_3_1_sed_s_o__place11_cat_write_g__write4_seq_3_3
+( cat <(seq 3 >&3) > g ) 3>&1 | sed s/^/o/
 echo "[$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
 ### expect
 o1
@@ -1973,17 +1971,16 @@ a]
 [] []
 ### end
 
-### saved_output_save7_y_place_3_1_echo_y_y__place11_cat_write__write1_echo_a_3_echo_b
-y=$( { cat <(echo a >&3; echo b); } 3>&1 ); echo "y[$y]"
+### saved_output_save7_y_place_3_1_echo_y_y__place11_cat_write_g__write1_echo_a_3_echo_b
+y=$( { cat <(echo a >&3; echo b) > g; } 3>&1 ); echo "y[$y]"
 echo "[$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
 ### expect
-y[a
-b]
-[] []
+y[a]
+[b] []
 ### end
 
-### saved_output_save7_y_place_3_1_echo_y_y__place11_cat_write__write4_seq_3_3
-y=$( { cat <(seq 3 >&3); } 3>&1 ); echo "y[$y]"
+### saved_output_save7_y_place_3_1_echo_y_y__place11_cat_write_g__write4_seq_3_3
+y=$( { cat <(seq 3 >&3) > g; } 3>&1 ); echo "y[$y]"
 echo "[$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
 ### expect
 y[1
@@ -2225,17 +2222,16 @@ a
 [] []
 ### end
 
-### saved_output_save8_exec_5_1_exec_3_5_5_place__place11_cat_write__write1_echo_a_3_echo_b
-exec 5>&1; exec 3>&5 5>&-; cat <(echo a >&3; echo b)
+### saved_output_save8_exec_5_1_exec_3_5_5_place__place11_cat_write_g__write1_echo_a_3_echo_b
+exec 5>&1; exec 3>&5 5>&-; cat <(echo a >&3; echo b) > g
 echo "[$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
 ### expect
 a
-b
-[] []
+[b] []
 ### end
 
-### saved_output_save8_exec_5_1_exec_3_5_5_place__place11_cat_write__write4_seq_3_3
-exec 5>&1; exec 3>&5 5>&-; cat <(seq 3 >&3)
+### saved_output_save8_exec_5_1_exec_3_5_5_place__place11_cat_write_g__write4_seq_3_3
+exec 5>&1; exec 3>&5 5>&-; cat <(seq 3 >&3) > g
 echo "[$(cat g 2>/dev/null)] [$(cat log 2>/dev/null)]"
 ### expect
 1

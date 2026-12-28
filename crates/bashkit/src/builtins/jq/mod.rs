@@ -42,6 +42,7 @@ mod format;
 mod input;
 mod loc;
 mod messages;
+mod nesting;
 // Owned container boundary, deliberately opt-in while compatibility is tested.
 #[cfg(feature = "experimental_jq")]
 mod owned;
@@ -66,6 +67,7 @@ mod owned;
 mod jaq_json;
 mod regex_compat;
 mod stream;
+mod tail_calls;
 mod time;
 
 #[cfg(test)]
@@ -104,6 +106,11 @@ impl<V: jaq_core::ValT + 'static> data::DataT for InputData<V> {
 // user defs, including recursion that never emits or operates on a value.
 // Count live contexts to stop stack growth; tick the deadline on every clone
 // so tail recursion cannot bypass the wall-clock limit.
+// The evaluator runs on a stack of its own (`on_evaluator_stack`); wasm cannot
+// switch stacks.
+#[cfg(not(target_family = "wasm"))]
+const MAX_JQ_LIVE_CONTEXTS: usize = 2000;
+#[cfg(target_family = "wasm")]
 const MAX_JQ_LIVE_CONTEXTS: usize = 64;
 
 struct InputDataRef<'a, V: jaq_core::ValT + 'static> {
@@ -119,7 +126,7 @@ impl<V: jaq_core::ValT + 'static> Clone for InputDataRef<'_, V> {
         let prior = self
             .live_contexts
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        if prior >= MAX_JQ_LIVE_CONTEXTS {
+        if prior >= MAX_JQ_LIVE_CONTEXTS || crate::interpreter::evaluator_stack_is_low() {
             #[cfg(panic = "unwind")]
             {
                 self.live_contexts
@@ -724,7 +731,8 @@ async fn run_jq(ctx: Context<'_>, parsed: JqArgs<'_>, clock: Date) -> Result<Exe
         }
         Ok(None)
     });
-    let evaluation = std::panic::catch_unwind(run_filter);
+    let evaluation =
+        crate::interpreter::on_evaluator_stack(|| std::panic::catch_unwind(run_filter));
     match evaluation {
         Ok(result) => {
             if meter.tripped() {

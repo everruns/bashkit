@@ -56,6 +56,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::time_compat::WallClock;
+
 pub use client::{McpClient, McpError, PROTOCOL_VERSION};
 
 pub(crate) use builtin::Mcpfs as McpfsBuiltin;
@@ -253,10 +255,12 @@ impl McpMount {
     /// set, else fresh.
     pub(crate) fn into_shared_fs(
         self,
+        clock: WallClock,
         #[cfg(feature = "http_client")] http: Option<Arc<crate::network::HttpClient>>,
     ) -> Arc<fs::McpFs> {
         let Some(shared) = self.shared.clone() else {
             return Arc::new(self.into_fs(
+                clock,
                 #[cfg(feature = "http_client")]
                 http,
             ));
@@ -264,6 +268,7 @@ impl McpMount {
         let mut slot = shared.lock().unwrap_or_else(|p| p.into_inner());
         slot.get_or_insert_with(|| {
             Arc::new(self.into_fs(
+                clock,
                 #[cfg(feature = "http_client")]
                 http,
             ))
@@ -278,6 +283,7 @@ impl McpMount {
     )]
     pub(crate) fn into_fs(
         self,
+        clock: WallClock,
         #[cfg(feature = "http_client")] http: Option<Arc<crate::network::HttpClient>>,
     ) -> fs::McpFs {
         let servers = self
@@ -296,7 +302,7 @@ impl McpMount {
                 }
             })
             .collect();
-        fs::McpFs::new(servers, !self.single, self.limits)
+        fs::McpFs::new(servers, !self.single, self.limits, clock)
     }
 }
 

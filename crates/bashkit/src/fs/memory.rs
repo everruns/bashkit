@@ -39,7 +39,7 @@
 // while holding lock). This is intentional - corrupted state should not propagate.
 #![allow(clippy::unwrap_used)]
 
-use crate::time_compat::SystemTime;
+use crate::time_compat::{SandboxClock, SystemTime};
 use async_trait::async_trait;
 use std::collections::HashMap;
 use std::io::{Error as IoError, ErrorKind};
@@ -177,6 +177,8 @@ pub struct InMemoryFs {
     special_devices: bool,
     entries: RwLock<EntryMap>,
     limits: FsLimits,
+    /// Times for files written here (TM-INF-018).
+    clock: SandboxClock,
 }
 
 /// The entries with running totals of what the limits count.
@@ -552,16 +554,14 @@ impl InMemoryFs {
     /// # }
     /// ```
     pub fn with_limits(limits: FsLimits) -> Self {
-        Self::with_layout(limits, true)
+        Self::with_layout(limits, true, SandboxClock::default())
     }
 
-    /// An overlay upper starts at root only, so mounting a project does not
+    /// `shell_layout` adds the standard directories and devices. The upper layer
+    /// of a project overlay starts at root only, so mounting a project does not
     /// invent shell directories or mask lower-layer device-named files.
-    pub(crate) fn empty_with_limits(limits: FsLimits) -> Self {
-        Self::with_layout(limits, false)
-    }
-
-    fn with_layout(limits: FsLimits, shell_layout: bool) -> Self {
+    pub(crate) fn with_layout(limits: FsLimits, shell_layout: bool, clock: SandboxClock) -> Self {
+        let now = clock.file_time();
         let mut entries = EntryMap::default();
 
         // Create root directory
@@ -574,8 +574,8 @@ impl InMemoryFs {
                     file_type: FileType::Directory,
                     size: 0,
                     mode: 0o755,
-                    modified: SystemTime::now(),
-                    created: SystemTime::now(),
+                    modified: now,
+                    created: now,
                 },
             },
         );
@@ -585,6 +585,7 @@ impl InMemoryFs {
                 special_devices: false,
                 entries: RwLock::new(entries),
                 limits,
+                clock,
             };
         }
 
@@ -600,8 +601,8 @@ impl InMemoryFs {
                         size: 0,
                         // `/tmp` is world-writable and sticky, as on Linux.
                         mode: if *dir == "/tmp" { 0o1777 } else { 0o755 },
-                        modified: SystemTime::now(),
-                        created: SystemTime::now(),
+                        modified: now,
+                        created: now,
                     },
                 },
             );
@@ -619,8 +620,8 @@ impl InMemoryFs {
                     file_type: FileType::File,
                     size: 0,
                     mode: 0o666,
-                    modified: SystemTime::now(),
-                    created: SystemTime::now(),
+                    modified: now,
+                    created: now,
                 },
             },
         );
@@ -637,8 +638,8 @@ impl InMemoryFs {
                         file_type: FileType::File,
                         size: 0,
                         mode: 0o666,
-                        modified: SystemTime::now(),
-                        created: SystemTime::now(),
+                        modified: now,
+                        created: now,
                     },
                 },
             );
@@ -654,8 +655,8 @@ impl InMemoryFs {
                     file_type: FileType::Directory,
                     size: 0,
                     mode: 0o755,
-                    modified: SystemTime::now(),
-                    created: SystemTime::now(),
+                    modified: now,
+                    created: now,
                 },
             },
         );
@@ -664,6 +665,7 @@ impl InMemoryFs {
             special_devices: true,
             entries: RwLock::new(entries),
             limits,
+            clock,
         }
     }
 
@@ -917,7 +919,7 @@ impl InMemoryFs {
         let mut entries = self.entries.write().unwrap();
         entries.clear();
 
-        let now = SystemTime::now();
+        let now = self.clock.file_time();
 
         for entry in &snapshot.entries {
             let norm_path = Self::normalize_path(&entry.path);
@@ -1000,8 +1002,12 @@ impl InMemoryFs {
 
     /// Metadata after a write: an overwritten file keeps its owner and mode
     /// (without set-uid, set-gid and sticky bits), a new one gets 0644.
-    fn written_metadata(existing: Option<Metadata>, file_type: FileType, size: usize) -> Metadata {
-        let now = SystemTime::now();
+    fn written_metadata(
+        now: SystemTime,
+        existing: Option<Metadata>,
+        file_type: FileType,
+        size: usize,
+    ) -> Metadata {
         let (uid, gid, mode, created) = existing.map_or((1000, 1000, 0o644, now), |m| {
             (m.uid, m.gid, m.mode & 0o777, m.created)
         });
@@ -1073,6 +1079,7 @@ impl InMemoryFs {
             for component in parent.components().skip(1) {
                 current = vfs_join(&current, component);
                 if !entries.contains_key(&current) {
+                    let now = self.clock.file_time();
                     entries.insert(
                         current.clone(),
                         FsEntry::Directory {
@@ -1082,8 +1089,8 @@ impl InMemoryFs {
                                 file_type: FileType::Directory,
                                 size: 0,
                                 mode: 0o755,
-                                modified: SystemTime::now(),
-                                created: SystemTime::now(),
+                                modified: now,
+                                created: now,
                             },
                         },
                     );
@@ -1091,6 +1098,7 @@ impl InMemoryFs {
             }
         }
 
+        let now = self.clock.file_time();
         entries.insert(
             path,
             FsEntry::File {
@@ -1101,8 +1109,8 @@ impl InMemoryFs {
                     file_type: FileType::File,
                     size: content.len() as u64,
                     mode,
-                    modified: SystemTime::now(),
-                    created: SystemTime::now(),
+                    modified: now,
+                    created: now,
                 },
             },
         );
@@ -1115,6 +1123,7 @@ impl InMemoryFs {
         let target = target.as_ref().to_path_buf();
         let mut entries = self.entries.write().unwrap_or_else(|e| e.into_inner());
         let size = target.as_os_str().len() as u64;
+        let now = self.clock.file_time();
         entries.insert(
             link,
             FsEntry::Symlink {
@@ -1125,8 +1134,8 @@ impl InMemoryFs {
                     file_type: FileType::Symlink,
                     size,
                     mode: 0o777,
-                    modified: SystemTime::now(),
-                    created: SystemTime::now(),
+                    modified: now,
+                    created: now,
                 },
             },
         );
@@ -1180,6 +1189,7 @@ impl InMemoryFs {
                 return;
             }
 
+            let now = self.clock.file_time();
             entries.insert(
                 current.clone(),
                 FsEntry::Directory {
@@ -1189,8 +1199,8 @@ impl InMemoryFs {
                         file_type: FileType::Directory,
                         size: 0,
                         mode,
-                        modified: SystemTime::now(),
-                        created: SystemTime::now(),
+                        modified: now,
+                        created: now,
                     },
                 },
             );
@@ -1247,6 +1257,7 @@ impl InMemoryFs {
             for component in parent.components().skip(1) {
                 current = vfs_join(&current, component);
                 if !entries.contains_key(&current) {
+                    let now = self.clock.file_time();
                     entries.insert(
                         current.clone(),
                         FsEntry::Directory {
@@ -1256,8 +1267,8 @@ impl InMemoryFs {
                                 file_type: FileType::Directory,
                                 size: 0,
                                 mode: 0o755,
-                                modified: SystemTime::now(),
-                                created: SystemTime::now(),
+                                modified: now,
+                                created: now,
                             },
                         },
                     );
@@ -1265,6 +1276,7 @@ impl InMemoryFs {
             }
         }
 
+        let now = self.clock.file_time();
         entries.insert(
             path,
             FsEntry::LazyFile {
@@ -1275,8 +1287,8 @@ impl InMemoryFs {
                     file_type: FileType::File,
                     size: size_hint,
                     mode,
-                    modified: SystemTime::now(),
-                    created: SystemTime::now(),
+                    modified: now,
+                    created: now,
                 },
             },
         );
@@ -1527,7 +1539,12 @@ impl FileSystem for InMemoryFs {
                 path,
                 FsEntry::Fifo {
                     content: content.to_vec(),
-                    metadata: Self::written_metadata(existing, FileType::Fifo, content.len()),
+                    metadata: Self::written_metadata(
+                        self.clock.file_time(),
+                        existing,
+                        FileType::Fifo,
+                        content.len(),
+                    ),
                 },
             );
         } else {
@@ -1535,7 +1552,12 @@ impl FileSystem for InMemoryFs {
                 path,
                 FsEntry::File {
                     content: content.to_vec(),
-                    metadata: Self::written_metadata(existing, FileType::File, content.len()),
+                    metadata: Self::written_metadata(
+                        self.clock.file_time(),
+                        existing,
+                        FileType::File,
+                        content.len(),
+                    ),
                 },
             );
         }
@@ -1582,6 +1604,7 @@ impl FileSystem for InMemoryFs {
                 {
                     return Err(Self::missing_parent_error(&entries, &path));
                 }
+                let now = self.clock.file_time();
                 entries.insert(
                     path,
                     FsEntry::File {
@@ -1592,8 +1615,8 @@ impl FileSystem for InMemoryFs {
                             file_type: FileType::File,
                             size: content.len() as u64,
                             mode: 0o644,
-                            modified: SystemTime::now(),
-                            created: SystemTime::now(),
+                            modified: now,
+                            created: now,
                         },
                     },
                 );
@@ -1683,7 +1706,7 @@ impl FileSystem for InMemoryFs {
             {
                 existing.extend_from_slice(content);
                 metadata.size = existing.len() as u64;
-                metadata.modified = SystemTime::now();
+                metadata.modified = self.clock.file_time();
             }
         });
 
@@ -1727,6 +1750,7 @@ impl FileSystem for InMemoryFs {
                             .map_err(|e| IoError::new(ErrorKind::InvalidInput, e.to_string()))?;
 
                         // Create the directory
+                        let now = self.clock.file_time();
                         entries.insert(
                             current.clone(),
                             FsEntry::Directory {
@@ -1736,8 +1760,8 @@ impl FileSystem for InMemoryFs {
                                     file_type: FileType::Directory,
                                     size: 0,
                                     mode: 0o755,
-                                    modified: SystemTime::now(),
-                                    created: SystemTime::now(),
+                                    modified: now,
+                                    created: now,
                                 },
                             },
                         );
@@ -1768,6 +1792,7 @@ impl FileSystem for InMemoryFs {
                 .check_dir_count(dir_count)
                 .map_err(|e| IoError::new(ErrorKind::InvalidInput, e.to_string()))?;
 
+            let now = self.clock.file_time();
             entries.insert(
                 path,
                 FsEntry::Directory {
@@ -1777,8 +1802,8 @@ impl FileSystem for InMemoryFs {
                         file_type: FileType::Directory,
                         size: 0,
                         mode: 0o755,
-                        modified: SystemTime::now(),
-                        created: SystemTime::now(),
+                        modified: now,
+                        created: now,
                     },
                 },
             );
@@ -2057,6 +2082,7 @@ impl FileSystem for InMemoryFs {
         // check_write_limits enforces single-file size, total bytes, and file count.
         self.check_write_limits(&entries, &link, target_size)?;
 
+        let now = self.clock.file_time();
         entries.insert(
             link,
             FsEntry::Symlink {
@@ -2067,8 +2093,8 @@ impl FileSystem for InMemoryFs {
                     file_type: FileType::Symlink,
                     size: target_size as u64,
                     mode: 0o777,
-                    modified: SystemTime::now(),
-                    created: SystemTime::now(),
+                    modified: now,
+                    created: now,
                 },
             },
         );
@@ -2174,6 +2200,7 @@ impl FileSystemExt for InMemoryFs {
             .check_file_count(file_count)
             .map_err(|e| IoError::new(ErrorKind::InvalidInput, e.to_string()))?;
 
+        let now = self.clock.file_time();
         entries.insert(
             path,
             FsEntry::Fifo {
@@ -2184,8 +2211,8 @@ impl FileSystemExt for InMemoryFs {
                     file_type: FileType::Fifo,
                     size: 0,
                     mode,
-                    modified: SystemTime::now(),
-                    created: SystemTime::now(),
+                    modified: now,
+                    created: now,
                 },
             },
         );
@@ -2289,7 +2316,11 @@ mod tests {
 
     #[tokio::test]
     async fn overlay_storage_does_not_emulate_device_named_project_files() {
-        let lower = Arc::new(InMemoryFs::empty_with_limits(FsLimits::default()));
+        let lower = Arc::new(InMemoryFs::with_layout(
+            FsLimits::default(),
+            false,
+            SandboxClock::default(),
+        ));
         lower.mkdir(Path::new("/dev"), false).await.unwrap();
         for name in ["null", "zero", "random", "urandom"] {
             let path = PathBuf::from(format!("/dev/{name}"));

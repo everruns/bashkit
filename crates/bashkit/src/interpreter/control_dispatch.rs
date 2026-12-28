@@ -35,6 +35,24 @@ macro_rules! control_clause {
             .await?
     };
 }
+/// An error in a `for ((;;))` clause ends the loop.
+macro_rules! end_failed_clause {
+    ($shell:ident, $acc:ident) => {
+        if let Some(mut failed) = $shell.take_failed_clause() {
+            // The loop's output so far may have been streamed.
+            $shell
+                .maybe_emit_output(&failed.stdout, &failed.stderr, $shell.output_emit_count)
+                .await?;
+            $acc.append_output(&mut failed, &$shell.execution_budget)?;
+            return Ok(ExecResult {
+                exit_code: failed.exit_code,
+                control_flow: failed.control_flow,
+                errexit_suppressed: true,
+                ..$acc.finish()
+            });
+        }
+    };
+}
 macro_rules! control_compound {
     (plain, $shell:ident, $compound:ident) => {
         $shell.execute_compound($compound)
@@ -96,7 +114,7 @@ macro_rules! sequence_body {
             let suppress = result.errexit_suppressed;
             if $check_errexit && $shell.errexit_active() && exit_code != 0 && !suppress {
                 $shell.ending.unwinds &= !$shell.ending.in_function;
-                $shell.errexit_fired = true;
+                $shell.ending.errexit_failed = true;
                 // A function that ends the shell does so with all redirects.
                 return Ok(ExecResult {
                     stdout,
@@ -137,6 +155,7 @@ macro_rules! arithmetic_for_body {
                 }
             }
             control_clause!($kind, $shell, &$arith_for.init, 0, true $(, $prepared)?);
+            end_failed_clause!($shell, acc);
         }
 
         $shell.counters.enter_loop();
@@ -157,6 +176,7 @@ macro_rules! arithmetic_for_body {
                 }
                 if !$arith_for.condition.is_empty() {
                     let cond_result = control_clause!($kind, $shell, &$arith_for.condition, 1, false $(, $prepared)?);
+                    end_failed_clause!($shell, acc);
                     if cond_result == 0 {
                         break;
                     }
@@ -192,6 +212,7 @@ macro_rules! arithmetic_for_body {
                         }
                     }
                     control_clause!($kind, $shell, &$arith_for.step, 2, true $(, $prepared)?);
+                    end_failed_clause!($shell, acc);
                 }
             }
 
@@ -232,7 +253,11 @@ macro_rules! for_body {
                 // Brace expansion runs first, on the unexpanded word.
                 let braced = $shell.brace_expand_word(w0);
                 for w in braced.as_deref().unwrap_or(std::slice::from_ref(w0)) {
-                    let (fields, escaped) = $shell.expand_word_to_glob_fields(w).await?;
+                    let condition = std::mem::take(&mut $shell.condition_sequence_depth);
+                    let fields = $shell.expand_word_to_glob_fields(w).await;
+                    $shell.condition_sequence_depth = condition;
+                    $shell.finish_expansion()?;
+                    let (fields, escaped) = fields?;
 
                     // Quoted words skip brace/glob expansion — unless the
                     // word has unquoted glob chars (e.g. `"$var"*.ext`)
@@ -249,10 +274,9 @@ macro_rules! for_body {
                             {
                                 Ok(items) => vals.extend(items),
                                 Err(pat) => {
-                                    $shell.last_exit_code = 1;
-                                    return Ok(ExecResult::err(
+                                    // As for a simple command: the line ends.
+                                    return Err(crate::error::Error::LineAbort(
                                         $shell.diag(format!("no match: {pat}\n")),
-                                        1,
                                     ));
                                 }
                             }
@@ -496,6 +520,7 @@ macro_rules! compound_redirect_body {
             {
                 Ok(s) => s,
                 Err(crate::error::Error::CommandFailure(msg)) => {
+                    $shell.compound_redirect_failed = true;
                     return Ok(ExecResult::err(msg, 1));
                 }
                 Err(e) => return Err(e),
@@ -518,6 +543,7 @@ macro_rules! compound_redirect_body {
                         $shell.leave_stdin(scope);
                     }
                     $shell.output_routed = false;
+                    $shell.compound_redirect_failed = true;
                     return Ok(failed?.err().unwrap_or_default());
                 }
             };

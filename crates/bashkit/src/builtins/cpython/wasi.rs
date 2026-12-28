@@ -16,7 +16,7 @@
 //!   VFS root (which is itself the whole sandbox).
 
 use crate::shared_sort::SharedSort as _;
-use crate::time_compat::{SystemTime, UNIX_EPOCH};
+use crate::time_compat::{SandboxClock, SystemTime, UNIX_EPOCH};
 use std::borrow::Cow;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -156,6 +156,7 @@ pub(crate) struct GuestConfig {
     pub(crate) stdlib: &'static [u8],
     pub(crate) deadline: crate::time_compat::Instant,
     pub(crate) http: super::http::HttpState,
+    pub(crate) clock: SandboxClock,
 }
 
 /// Everything one `python3` call's wasm instance can reach.
@@ -171,6 +172,8 @@ pub(crate) struct GuestState {
     stdlib_path: &'static Path,
     stdlib: &'static [u8],
     started: crate::time_compat::Instant,
+    /// `CLOCK_REALTIME` and the times on files (TM-INF-018).
+    clock: SandboxClock,
     deadline: crate::time_compat::Instant,
     /// Bytes held in open file buffers, bounded by `max_file_size` each and
     /// `buffer_cap` in total.
@@ -235,6 +238,7 @@ impl GuestState {
             stdlib_path: Path::new(config.stdlib_path),
             stdlib: config.stdlib,
             started: crate::time_compat::Instant::now(),
+            clock: config.clock,
             deadline: config.deadline,
             buffered: 0,
             // Open-file buffers share the guest memory budget: a script can
@@ -647,7 +651,7 @@ pub(crate) fn add_to_linker(linker: &mut Linker<GuestState>) -> wasmtime::Result
         "clock_time_get",
         |mut c: Caller<'_, GuestState>, id: i32, _precision: i64, out: i32| {
             let now = match id as u32 {
-                CLOCK_REALTIME => nanos(SystemTime::now()),
+                CLOCK_REALTIME => nanos(c.data().clock.wall().system_now()),
                 // Anchor CLOCK_MONOTONIC and CPU clocks per invocation so
                 // cross-tenant host uptime cannot be observed across sandboxes.
                 _ => u64::try_from(c.data().started.elapsed().as_nanos()).unwrap_or(u64::MAX),
@@ -1060,7 +1064,7 @@ pub(crate) fn add_to_linker(linker: &mut Linker<GuestState>) -> wasmtime::Result
                         return Err(EROFS);
                     }
                     let when = if fst & FSTFLAGS_MTIM_NOW != 0 {
-                        Some(SystemTime::now())
+                        Some(c.data().clock.file_time())
                     } else if fst & FSTFLAGS_MTIM != 0 {
                         Some(UNIX_EPOCH + Duration::from_nanos(mtim as u64))
                     } else {
@@ -1339,6 +1343,7 @@ fn fd_write(
         .filter(|&end| end <= max)
         .ok_or(EFBIG)?;
     state.reserve(end.saturating_sub(current_len))?;
+    let now = state.clock.file_time();
     let Fd::File(f) = state.fd_mut(fd)? else {
         return Err(EBADF);
     };
@@ -1354,7 +1359,7 @@ fn fd_write(
         dest = next;
     }
     f.dirty = true;
-    f.modified = SystemTime::now();
+    f.modified = now;
     if offset.is_none() {
         f.pos = end as u64;
     }
@@ -1577,6 +1582,7 @@ async fn path_open(
             fs.write_file(&path, b"")
                 .await
                 .map_err(|e| map_fs_error(&e))?;
+            let modified = c.data().clock.file_time();
             c.data_mut().alloc_fd(Fd::File(Box::new(OpenFile {
                 path,
                 data: Cow::Owned(Vec::new()),
@@ -1585,7 +1591,7 @@ async fn path_open(
                 write,
                 append,
                 dirty: false,
-                modified: SystemTime::now(),
+                modified,
             })))
         }
     }
@@ -1616,7 +1622,7 @@ async fn poll_oneoff(
                 let flags = u16::from_le_bytes(sub[40..42].try_into().map_err(|_| EINVAL)?);
                 let wait = if flags & SUBCLOCKFLAGS_ABSTIME != 0 {
                     let now = if clock == CLOCK_REALTIME {
-                        nanos(SystemTime::now())
+                        nanos(c.data().clock.wall().system_now())
                     } else {
                         u64::try_from(c.data().started.elapsed().as_nanos()).unwrap_or(u64::MAX)
                     };

@@ -274,8 +274,8 @@ struct Cx<'a> {
     prune: bool,
 }
 
-type EvalFuture<'a> = std::pin::Pin<
-    Box<dyn std::future::Future<Output = std::result::Result<bool, Halt>> + Send + 'a>,
+type EvalFuture<'a> = crate::interpreter::GrowStack<
+    dyn std::future::Future<Output = std::result::Result<bool, Halt>> + Send + 'a,
 >;
 
 fn exec_path(entry: &Entry, dir: bool) -> String {
@@ -327,15 +327,32 @@ async fn delete_entry(fs: &dyn FileSystem, entry: &Entry) -> Cached {
 }
 
 fn eval<'a, 'b: 'a>(e: &'a Expr, cx: &'a mut Cx<'b>) -> EvalFuture<'a> {
-    Box::pin(async move {
+    EvalFuture::boxed(Box::pin(async move {
         let entry = cx.entry;
         let meta = entry.meta();
         Ok(match e {
-            Expr::And(a, b) => eval(a, cx).await? && eval(b, cx).await?,
-            Expr::Or(a, b) => eval(a, cx).await? || eval(b, cx).await?,
-            Expr::Comma(a, b) => {
-                eval(a, cx).await?;
-                eval(b, cx).await?
+            Expr::And(sides) => {
+                for side in sides {
+                    if !eval(side, cx).await? {
+                        return Ok(false);
+                    }
+                }
+                true
+            }
+            Expr::Or(sides) => {
+                for side in sides {
+                    if eval(side, cx).await? {
+                        return Ok(true);
+                    }
+                }
+                false
+            }
+            Expr::Comma(sides) => {
+                let mut last = false;
+                for side in sides {
+                    last = eval(side, cx).await?;
+                }
+                last
             }
             Expr::Not(a) => !eval(a, cx).await?,
             Expr::Const(v) => *v,
@@ -505,7 +522,7 @@ fn eval<'a, 'b: 'a>(e: &'a Expr, cx: &'a mut Cx<'b>) -> EvalFuture<'a> {
                 }
             }
         })
-    })
+    }))
 }
 
 /// Resumable find execution (see module docs).

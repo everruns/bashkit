@@ -504,6 +504,7 @@ dependencies = [
  "tower",
  "tracing",
  "turso_core",
+ "turso_parser",
  "unit-prefix",
  "url",
  "vt100",

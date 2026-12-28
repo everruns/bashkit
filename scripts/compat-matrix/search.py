@@ -256,13 +256,18 @@ def clip(data: bytes, limit: int = 160) -> str:
     return repr(text if len(text) <= limit else text[: limit // 2] + "..." + text[-limit // 2:])
 
 
-def is_known(case: Case, kind: str, known: list[dict]) -> bool:
+def names(value: str | list[str]) -> list[str]:
+    return [value] if isinstance(value, str) else value
+
+
+def is_known(case: Case, kind: str, known: list[dict], bash: str = "") -> bool:
     """`contexts` is searched in the nesting, written as `outer > inner`."""
     nesting = " > ".join(case.contexts)
     return any(
-        entry.get("behaviour", case.behaviour) == case.behaviour
+        case.behaviour in names(entry.get("behaviour", case.behaviour))
         and entry.get("kind", kind) == kind
         and re.search(entry["contexts"], nesting)
+        and re.search(entry.get("bash", ""), bash)
         for entry in known
     )
 
@@ -331,7 +336,7 @@ def main() -> int:
         # The reduced case speaks for itself; one that stopped failing (a
         # timing, a race) is not worth a report.
         verdict = runner.judge(small)
-        if not verdict or is_known(small, verdict[0], known):
+        if not verdict or is_known(small, verdict[0], known, verdict[2]):
             return None
         return Finding(verdict[0], small, space.script(small), verdict[1], verdict[2], drawn)
 

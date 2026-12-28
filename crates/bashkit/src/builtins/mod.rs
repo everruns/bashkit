@@ -355,6 +355,8 @@ use std::sync::Arc;
 use crate::error::Result;
 use crate::fs::FileSystem;
 use crate::interpreter::ExecResult;
+#[cfg(any(feature = "cpython", feature = "git", feature = "sqlite"))]
+use crate::time_compat::SandboxClock;
 
 // Keep diagnostic-only failures off the success-path stack: ExecResult carries
 // complete shell output and control state, not just an error message.
@@ -749,23 +751,20 @@ pub trait CommandResolver: Send + Sync {
 #[derive(Debug, Clone)]
 pub(crate) struct ExecutionDeadline {
     #[allow(dead_code)]
-    started_at: crate::time_compat::Instant,
+    run_time: crate::time_compat::RunTime,
     timeout: std::time::Duration,
 }
 
 impl ExecutionDeadline {
     /// Create a deadline anchored at the start of `Bash::exec*`.
-    pub(crate) fn new(timeout: std::time::Duration) -> Self {
-        Self {
-            started_at: crate::time_compat::Instant::now(),
-            timeout,
-        }
+    pub(crate) fn new(run_time: crate::time_compat::RunTime, timeout: std::time::Duration) -> Self {
+        Self { run_time, timeout }
     }
 
     /// Remaining budget; never returns zero so downstream VM timers stay active.
     #[allow(dead_code)]
     pub(crate) fn remaining(&self) -> std::time::Duration {
-        let remaining = self.timeout.saturating_sub(self.started_at.elapsed());
+        let remaining = self.timeout.saturating_sub(self.run_time.elapsed());
         if remaining.is_zero() {
             std::time::Duration::from_millis(1)
         } else {
@@ -777,7 +776,7 @@ impl ExecutionDeadline {
     /// loops the async timeout cannot preempt poll this to abort.
     #[allow(dead_code)]
     pub(crate) fn is_expired(&self) -> bool {
-        self.started_at.elapsed() >= self.timeout
+        self.run_time.elapsed() >= self.timeout
     }
 }
 
@@ -957,7 +956,9 @@ pub(crate) fn path_candidate(dir: &str, name: &str) -> String {
 /// One step requested by a [`PlanDriver`].
 pub enum PlanStep {
     /// Run `command` (in `cwd` when set, restoring the shell cwd afterwards)
-    /// and pass its result to the next [`PlanDriver::next`] call.
+    /// and pass its result to the next [`PlanDriver::next`] call. Its output
+    /// goes to the caller as it runs and may be missing from that result; a
+    /// driver that reads the output uses [`PlanStep::Capture`].
     Run {
         /// The command to execute.
         command: SubCommand,
@@ -1388,6 +1389,17 @@ impl StdoutStream {
 }
 
 impl<'a> Context<'a> {
+    /// The clock that the script sees. THREAT[TM-INF-018]: a builtin that shows,
+    /// stores or compares a wall-clock time takes it from here, never from the
+    /// host. The real clock when the builtin runs outside a shell.
+    #[cfg(any(feature = "cpython", feature = "git", feature = "sqlite"))]
+    pub(crate) fn clock(&self) -> SandboxClock {
+        self.shell
+            .as_ref()
+            .map(|shell| shell.clock.clone())
+            .unwrap_or_default()
+    }
+
     /// Analyze a script against the live shell this builtin runs in.
     ///
     /// Same report as [`Bash::analyze`](crate::Bash::analyze), from inside

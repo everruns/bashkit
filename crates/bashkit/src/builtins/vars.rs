@@ -118,6 +118,10 @@ fn set_o_store(variables: &mut std::collections::HashMap<String, String>, var: &
             "SHOPT_emacs" => {
                 variables.insert("SHOPT_vi".to_string(), "0".to_string());
             }
+            // POSIX mode turns it on, and leaving the mode keeps it.
+            "SHOPT_posix" => {
+                variables.insert("SHOPT_inherit_errexit".to_string(), "1".to_string());
+            }
             _ => {}
         }
     }

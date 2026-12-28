@@ -4,6 +4,7 @@
 
 use async_trait::async_trait;
 
+use super::limits::MAX_OPERAND_DEPTH;
 use super::{Builtin, Context};
 use crate::error::Result;
 use crate::interpreter::ExecResult;
@@ -56,7 +57,11 @@ fn evaluate(args: &[&str]) -> std::result::Result<String, String> {
     if args.is_empty() {
         return Err("missing operand".to_string());
     }
-    let mut p = ExprParser { args, pos: 0 };
+    let mut p = ExprParser {
+        args,
+        pos: 0,
+        depth: 0,
+    };
     let value = p.or()?;
     if let Some(extra) = args.get(p.pos) {
         return Err(format!("syntax error: unexpected argument '{extra}'"));
@@ -91,6 +96,8 @@ fn int_arg(v: &str) -> std::result::Result<i64, String> {
 struct ExprParser<'a> {
     args: &'a [&'a str],
     pos: usize,
+    /// Open parentheses.
+    depth: usize,
 }
 
 impl ExprParser<'_> {
@@ -223,7 +230,14 @@ impl ExprParser<'_> {
         self.pos += 1;
         match tok {
             "(" => {
+                self.depth += 1;
+                if self.depth > MAX_OPERAND_DEPTH {
+                    return Err(format!(
+                        "expression nested too deeply (max {MAX_OPERAND_DEPTH} levels)"
+                    ));
+                }
                 let v = self.or()?;
+                self.depth -= 1;
                 if self.args.get(self.pos) != Some(&")") {
                     let last = self.args[self.pos - 1];
                     return Err(match self.args.get(self.pos) {

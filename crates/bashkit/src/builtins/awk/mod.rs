@@ -52,7 +52,7 @@ use super::{Builtin, Context, Date, ExecutionPlan, PlanDriver, PlanStep, SubComm
 use crate::StreamData;
 use crate::error::Result;
 use crate::fs::vfs_join;
-use crate::interpreter::ExecResult;
+use crate::interpreter::{ExecResult, on_evaluator_stack};
 
 /// awk command - pattern scanning and processing
 #[derive(Clone, Copy, Default)]
@@ -288,14 +288,12 @@ pub(crate) fn reads_stdin(args: &[String]) -> bool {
         name: String::new(),
         start: 0,
     }];
-    Parser::new(&program, &sources)
-        .parse_program()
-        .is_ok_and(|prog| {
-            !(prog.rules.is_empty()
-                && prog.end.is_empty()
-                && prog.beginfile.is_empty()
-                && prog.endfile.is_empty())
-        })
+    on_evaluator_stack(|| Parser::new(&program, &sources).parse_program()).is_ok_and(|prog| {
+        !(prog.rules.is_empty()
+            && prog.end.is_empty()
+            && prog.beginfile.is_empty()
+            && prog.endfile.is_empty())
+    })
 }
 
 /// gawk's message for a parse error, and the exit status.
@@ -403,7 +401,7 @@ impl Awk {
             program.push_str(&text);
         }
 
-        let prog = match Parser::new(&program, &sources).parse_program() {
+        let prog = match on_evaluator_stack(|| Parser::new(&program, &sources).parse_program()) {
             Ok(p) => p,
             Err(e) => {
                 let (msg, code) = format_parse_error(&program, &sources, &e);
