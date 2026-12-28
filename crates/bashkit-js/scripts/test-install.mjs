@@ -69,6 +69,8 @@ const server = createServer((request, response) => {
       JSON.stringify({
         name,
         "dist-tags": { latest: version },
+        // pnpm can require it. Old, so that no minimum release age applies.
+        time: { [version]: "2020-01-01T00:00:00.000Z" },
         versions: {
           [version]: {
             ...found.manifest,
