@@ -77,6 +77,20 @@ use errors::format_runtime_error_at;
 pub(crate) use filter::JqFilterCache;
 use format::{render, sort_keys as sort_jq_keys};
 
+/// Whether `jq args` reads stdin. With `-n` only `input`, `inputs` and their
+/// like do, which a filter in a file may call.
+pub(crate) fn reads_stdin(args: &[String]) -> bool {
+    match args::parse(args) {
+        args::ParseOutcome::Args(parsed) => {
+            parsed.file_args.is_empty()
+                && (!parsed.null_input
+                    || parsed.filter_file.is_some()
+                    || parsed.filter.contains("input"))
+        }
+        args::ParseOutcome::Done(_) => false,
+    }
+}
+
 /// Custom DataT that holds both the LUT and a shared input iterator.
 /// Required by jaq 3.0 for `input`/`inputs` filter support.
 struct InputData<V>(std::marker::PhantomData<V>);
@@ -182,9 +196,23 @@ async fn run_jq(ctx: Context<'_>, parsed: JqArgs<'_>, clock: Date) -> Result<Exe
         {
             return Ok(file_binding_limit_error(file_binding_bytes, meta.size));
         }
-        let text = match read_text_file(&*ctx.fs, &path, "jq").await {
-            Ok(t) => t,
-            Err(e) => return Ok(*e),
+        let option = match req.kind {
+            FileVarKind::Raw => "--rawfile",
+            FileVarKind::Slurp => "--slurpfile",
+        };
+        let what = format!("{option} {} {}", req.name, req.path);
+        let text = match ctx.fs.read_file(&path).await {
+            Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+            Err(e) => {
+                return Ok(ExecResult::err(
+                    format!(
+                        "jq: Bad JSON in {what}: Could not open {}: {}\n",
+                        req.path,
+                        crate::error::io_error_reason(&e)
+                    ),
+                    2,
+                ));
+            }
         };
         ctx.consume_budget_input(text.len())?;
         match file_binding_bytes.checked_add(text.len()) {
@@ -203,7 +231,14 @@ async fn run_jq(ctx: Context<'_>, parsed: JqArgs<'_>, clock: Date) -> Result<Exe
                 // the wrapping array adds one level which the recursive
                 // limit already accommodates.
                 Ok(vals) => JqJson::Array(vals),
-                Err(e) => return Ok(ExecResult::err(format!("{e}\n"), 5)),
+                Err(e) => {
+                    let why = e.to_string();
+                    let why = why.strip_prefix("jq: ").unwrap_or(&why);
+                    return Ok(ExecResult::err(
+                        format!("jq: Bad JSON in {what}: {why}\n"),
+                        2,
+                    ));
+                }
             },
         };
         all_var_bindings.push((format!("${}", req.name), value.clone()));

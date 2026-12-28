@@ -24,7 +24,14 @@
 //! - THREAT[TM-DOS-122]: live jobs are capped by
 //!   `ExecutionLimits::max_background_jobs`; past the cap `&` fails. Jobs share
 //!   the request's execution budget, cancellation token and timeout.
-//! - Virtual PIDs start at [`FIRST_PID`] and never reuse; `$$` stays 1.
+//! - The table is shared with the subshells and child shells that run in
+//!   place, but a job belongs to the shell that started it (`Job::owner`,
+//!   `JobTable::shells`): only that shell can `wait` for it. As in bash, the
+//!   list a `$( )`, a pipeline stage or a `<( )` starts with still shows its
+//!   parent's jobs (`$(jobs | wc -l)`), a `( )` or a `bash -c` starts empty.
+//!   A shell that ends leaves its running jobs to finish unlisted.
+//! - Virtual PIDs start at [`FIRST_PID`] and never reuse; `$$` of the first
+//!   shell is 1.
 //!   The counter is shared by every table forked from a session (#3199): a
 //!   pipeline stage or job has a job table of its own, but a `$BASHPID` two
 //!   shells share is a wrong answer wherever ids tell shells apart (which one
@@ -72,6 +79,18 @@ struct Job {
     killed: Option<i32>,
     /// Whether finished output has been handed to the parent.
     reported: bool,
+    /// `$BASHPID` of the shell that started it.
+    owner: u32,
+    /// `disown`ed, or its shell has ended: in no list, but its status is
+    /// kept for `wait PID`.
+    unlisted: bool,
+}
+
+/// One of the nested shells that use a table, outermost first.
+struct TableShell {
+    pid: u32,
+    /// Lists the jobs of the shell around it too.
+    inherits_list: bool,
 }
 
 /// Snapshot of a job for `jobs`/`ps`.
@@ -98,12 +117,27 @@ pub struct JobTable {
     /// waited for, oldest first. bash keeps them for `wait PID`, as often as
     /// it is asked, but they are not jobs: `jobs` and `wait -n` do not see
     /// them, and a plain `wait` drops them.
-    ended: VecDeque<(u32, i32)>,
+    ended: VecDeque<EndedJob>,
     /// Process substitutions still running (`exec > >(cmd)`), by PID, with
     /// the signal each was killed with. Not jobs either (see `ended`).
-    substitutions: BTreeMap<usize, (AbortHandle, Option<i32>)>,
+    substitutions: BTreeMap<usize, Substitution>,
     /// What was started last, as `$!` names it.
     last: usize,
+    shells: Vec<TableShell>,
+}
+
+/// A process substitution that runs beside the shell.
+struct Substitution {
+    abort: AbortHandle,
+    killed: Option<i32>,
+    owner: u32,
+}
+
+/// A status kept for `wait PID`.
+struct EndedJob {
+    pid: u32,
+    status: i32,
+    owner: u32,
 }
 
 /// THREAT[TM-DOS-122]: statuses kept for `wait PID` after the process
@@ -131,30 +165,89 @@ impl JobTable {
             ended: VecDeque::new(),
             substitutions: BTreeMap::new(),
             last: 0,
+            shells: Vec::new(),
         }
+    }
+
+    /// The shell with `pid` starts to use the table, in place of its parent.
+    pub(crate) fn enter_shell(&mut self, pid: u32, inherits_list: bool) {
+        self.shells.push(TableShell { pid, inherits_list });
+    }
+
+    /// Back in the shell with `pid`: those started inside it have ended, and
+    /// what they left running is no shell's job any more.
+    pub(crate) fn return_to_shell(&mut self, pid: u32) {
+        while self.shells.last().is_some_and(|shell| shell.pid != pid) {
+            let Some(left) = self.shells.pop() else { break };
+            self.jobs.retain(|_, job| {
+                if job.owner == left.pid {
+                    job.unlisted = true;
+                }
+                job.owner != left.pid || job.result.as_ref().is_none_or(|_| !job.reported)
+            });
+            self.ended.retain(|ended| ended.owner != left.pid);
+        }
+    }
+
+    /// `$BASHPID` of the shell using the table; 0 for the session's own.
+    fn owner(&self) -> u32 {
+        self.shells.last().map_or(0, |shell| shell.pid)
+    }
+
+    /// Whether the current shell started `job` and has not disowned it.
+    fn is_own(&self, job: &Job) -> bool {
+        !job.unlisted && job.owner == self.owner()
+    }
+
+    /// Whether `jobs` and `%N` of the current shell know `job`.
+    fn is_listed(&self, job: &Job) -> bool {
+        if job.unlisted {
+            return false;
+        }
+        for shell in self.shells.iter().rev() {
+            if shell.pid == job.owner {
+                return true;
+            }
+            if !shell.inherits_list {
+                return false;
+            }
+        }
+        job.owner == 0
     }
 
     /// A process substitution or a job waited for by `pid` ended with
     /// `status`.
     pub(crate) fn record_status(&mut self, pid: u32, status: i32) {
+        // Recorded by a substitution that ends: its parent may ask for it.
+        let owner = match self.shells.as_slice() {
+            [.., around, last] if last.pid == pid => around.pid,
+            [last] if last.pid == pid => 0,
+            _ => self.owner(),
+        };
+        self.push_status(pid, status, owner);
+    }
+
+    fn push_status(&mut self, pid: u32, status: i32, owner: u32) {
         if self.ended.len() == MAX_ENDED {
             self.ended.pop_front();
         }
-        self.ended.push_back((pid, status));
+        self.ended.push_back(EndedJob { pid, status, owner });
     }
 
     pub(crate) fn forget_statuses(&mut self) {
-        self.ended.clear();
+        let owner = self.owner();
+        self.ended.retain(|ended| ended.owner != owner);
     }
 
     /// The status `wait PID` returns for one of those.
     pub(crate) fn ended_status(&self, pid: &str) -> Option<i32> {
         let pid: u32 = pid.parse().ok()?;
+        let owner = self.owner();
         self.ended
             .iter()
             .rev()
-            .find(|(ended, _)| *ended == pid)
-            .map(|(_, status)| *status)
+            .find(|ended| ended.pid == pid && ended.owner == owner)
+            .map(|ended| ended.status)
     }
 
     /// Allocate a virtual PID. Every shell, job and coprocess of a session
@@ -167,13 +260,14 @@ impl JobTable {
         let number = self
             .jobs
             .values()
-            .filter(|j| j.result.is_none())
+            .filter(|j| j.result.is_none() && self.is_listed(j))
             .map(|j| j.number)
             .max()
             .unwrap_or(0)
             + 1;
         let id = pid as usize;
         self.last = id;
+        let owner = self.owner();
         self.jobs.insert(
             id,
             Job {
@@ -184,6 +278,8 @@ impl JobTable {
                 result: None,
                 killed: None,
                 reported: false,
+                owner,
+                unlisted: false,
             },
         );
         (id, pid)
@@ -233,7 +329,15 @@ impl JobTable {
     pub(crate) fn spawn_substitution(&mut self, pid: u32, fut: JobFuture) {
         let id = pid as usize;
         let (handle, reg) = AbortHandle::new_pair();
-        self.substitutions.insert(id, (handle, None));
+        let owner = self.owner();
+        self.substitutions.insert(
+            id,
+            Substitution {
+                abort: handle,
+                killed: None,
+                owner,
+            },
+        );
         self.last = id;
         let fut = Abortable::new(fut, reg);
         self.running
@@ -258,6 +362,13 @@ impl JobTable {
         self.jobs.values().filter(|j| j.result.is_none()).count()
     }
 
+    /// Whether a job the current shell started still runs.
+    pub(crate) fn own_running(&self) -> bool {
+        self.jobs
+            .values()
+            .any(|j| j.result.is_none() && self.is_own(j))
+    }
+
     /// Keys of the jobs still running.
     pub fn running_ids(&self) -> Vec<usize> {
         self.jobs
@@ -272,7 +383,7 @@ impl JobTable {
         let mut v: Vec<(usize, usize)> = self
             .jobs
             .iter()
-            .filter(|(_, j)| j.result.is_none())
+            .filter(|(_, j)| j.result.is_none() && self.is_listed(j))
             .map(|(id, j)| (j.number, *id))
             .collect();
         v.sort_unstable();
@@ -301,12 +412,22 @@ impl JobTable {
             .or_else(|| self.substitution_runs(spec).then_some(pid as usize))
     }
 
+    /// Key for a `wait` operand: like [`Self::resolve`], but only what the
+    /// current shell started. A `disown`ed job still counts, by its PID.
+    pub(crate) fn resolve_child(&self, spec: &str) -> Option<usize> {
+        let id = self.resolve(spec)?;
+        match self.jobs.get(&id) {
+            Some(job) => (job.owner == self.owner()).then_some(id),
+            None => Some(id),
+        }
+    }
+
     /// Kill a running job with `signal`. Returns false if it already ended.
     pub fn kill(&mut self, id: usize, signal: i32) -> bool {
-        if let Some((handle, killed)) = self.substitutions.get_mut(&id) {
+        if let Some(substitution) = self.substitutions.get_mut(&id) {
             if !matches!(signal, 0 | 17..=23 | 28) {
-                handle.abort();
-                *killed = Some(signal);
+                substitution.abort.abort();
+                substitution.killed = Some(signal);
             }
             return true;
         }
@@ -363,24 +484,43 @@ impl JobTable {
         Ok((out, err))
     }
 
-    /// Finished jobs, in job order.
+    /// Finished jobs of the current shell, in job order.
     pub fn finished_ids(&self) -> Vec<usize> {
         self.jobs
             .iter()
-            .filter(|(_, j)| j.result.is_some())
+            .filter(|(_, j)| j.result.is_some() && self.is_own(j))
             .map(|(id, _)| *id)
             .collect()
     }
 
-    /// All job numbers, in order.
+    /// Keys of the jobs of the current shell, in order.
     pub fn ids(&self) -> Vec<usize> {
-        self.jobs.keys().copied().collect()
+        self.jobs
+            .iter()
+            .filter(|(_, j)| self.is_own(j))
+            .map(|(id, _)| *id)
+            .collect()
     }
 
-    /// Snapshot of every job.
+    /// Whether the table still holds job `id`, whoever started it.
+    pub(crate) fn contains(&self, id: usize) -> bool {
+        self.jobs.contains_key(&id)
+    }
+
+    /// Snapshot of the jobs the current shell lists.
     pub fn list(&self) -> Vec<JobInfo> {
+        self.snapshot(|j| self.is_listed(j))
+    }
+
+    /// Snapshot of every job of every shell (`ps`).
+    pub(crate) fn list_all(&self) -> Vec<JobInfo> {
+        self.snapshot(|_| true)
+    }
+
+    fn snapshot(&self, wanted: impl Fn(&Job) -> bool) -> Vec<JobInfo> {
         self.jobs
             .values()
+            .filter(|j| wanted(j))
             .map(|j| JobInfo {
                 number: j.number,
                 pid: j.pid,
@@ -393,9 +533,14 @@ impl JobTable {
             .collect()
     }
 
-    /// Forget a job (`disown`).
+    /// Take a job off the list (`disown`). It runs on, and `wait PID` still
+    /// tells its status.
     pub fn disown(&mut self, id: usize) -> bool {
-        self.jobs.remove(&id).is_some()
+        let Some(job) = self.jobs.get_mut(&id) else {
+            return false;
+        };
+        job.unlisted = true;
+        true
     }
 
     /// Drop every job (running ones are aborted).
@@ -405,22 +550,30 @@ impl JobTable {
                 handle.abort();
             }
         }
-        for (handle, _) in self.substitutions.values() {
-            handle.abort();
+        for substitution in self.substitutions.values() {
+            substitution.abort.abort();
         }
         self.jobs.clear();
         self.substitutions.clear();
         self.ended.clear();
+        self.shells.clear();
         self.running = FuturesUnordered::new();
     }
 
     fn finish(&mut self, id: usize, result: Option<ExecResult>) {
-        if let Some((_, killed)) = self.substitutions.remove(&id) {
-            let status = match (result, killed) {
+        if let Some(ended) = self.substitutions.remove(&id) {
+            let status = match (result, ended.killed) {
                 (Some(r), None) => r.exit_code,
                 (_, signal) => 128 + signal.unwrap_or(15),
             };
-            self.record_status(id as u32, status);
+            self.push_status(id as u32, status, ended.owner);
+            return;
+        }
+        // Its shell has ended: nobody can ask for the status.
+        let owner_is_gone =
+            |job: &Job| job.owner != 0 && !self.shells.iter().any(|shell| shell.pid == job.owner);
+        if self.jobs.get(&id).is_some_and(owner_is_gone) {
+            self.jobs.remove(&id);
             return;
         }
         if let Some(job) = self.jobs.get_mut(&id) {
@@ -478,7 +631,8 @@ impl JobControl {
     }
 
     /// Empty table for a forked shell that shares this session's job cap and
-    /// PID sequence.
+    /// PID sequence. Whatever that shell's own PID is, the outermost shell
+    /// of a table counts as 0.
     pub fn fork(&self) -> SharedJobTable {
         let pids = Arc::clone(&self.lock().next_pid);
         Arc::new(Self::with_table(

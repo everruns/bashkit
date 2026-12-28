@@ -207,8 +207,15 @@ its stream to the enclosing one with its budget lease (`StreamData::try_absorb`)
 so output is resident and charged once however deeply it is nested (#3203).
 A buffer is trimmed before it is charged, since doubling growth can leave it
 half empty, and `cat` shares the stdin that starts its output instead of
-copying it (#3215). A filter that rewrites a redirected file (`sed ... < big`)
-does hold input and output at once, so it takes half of the live-byte limit.
+copying it (#3215). `sed`, `tr`, `expand`, `fmt`, `dd` and `iconv` hold as much
+output as input, so they take the shell's stdin (`Context::take_stdin`), free it
+in pieces as they read it (`builtins/input_pieces.rs`) and give back what they
+leave (#3257). A line that `sed` changes still needs room for both copies.
+
+A file opened by a redirect is an `OpenFile` (`interpreter/open_file.rs`) with
+its own write position, which copies of the descriptor share; `N<>f` shares it
+with the reads. The `FileSystem` trait has no open files, so a write at the end
+is an append and any other one rewrites the file, charged at its full size.
 
 Appending valid text extends both owned representations directly. Stream joins
 only inspect split UTF-8 decoding when the appended bytes begin with a

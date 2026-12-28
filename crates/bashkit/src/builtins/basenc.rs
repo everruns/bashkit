@@ -180,10 +180,7 @@ async fn run(ctx: Context<'_>, name: &str, fixed: Option<Encoding>) -> Result<Ex
             "--base16" if fixed.is_none() => enc = Some(Encoding::Base16),
             "-" => file = Some(a),
             _ if a.starts_with('-') => {
-                return Ok(ExecResult::err(
-                    format!("{name}: unrecognized option '{a}'\n"),
-                    1,
-                ));
+                return Ok(ExecResult::err(super::invalid_option_text(name, a), 1));
             }
             _ => {
                 if file.is_some() {

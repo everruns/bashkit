@@ -138,6 +138,15 @@ pub(super) struct Program {
     pub(super) read_files: Vec<String>,
 }
 
+impl Program {
+    /// Whether it can end before the input does, by `q` or `Q`.
+    pub(super) fn quits(&self) -> bool {
+        self.cmds
+            .iter()
+            .any(|c| matches!(c.kind, Kind::Quit(_) | Kind::QuitSilent(_)))
+    }
+}
+
 struct Parser {
     chars: Vec<char>,
     pos: usize,

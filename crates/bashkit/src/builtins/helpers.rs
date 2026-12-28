@@ -27,7 +27,12 @@ pub(crate) fn single_quote(s: &str) -> String {
 /// on the first unknown char in a bundle). `code` is the tool's exit status —
 /// most coreutils use 1, a few (sort, grep, diff, patch) use 2.
 pub(crate) fn invalid_option(cmd: &str, arg: &str, code: i32) -> ExecResult {
-    let msg = if let Some(long) = arg.strip_prefix("--") {
+    ExecResult::err(invalid_option_text(cmd, arg), code)
+}
+
+/// The line [`invalid_option`] prints.
+pub(crate) fn invalid_option_text(cmd: &str, arg: &str) -> String {
+    if let Some(long) = arg.strip_prefix("--") {
         format!("{cmd}: unrecognized option '--{long}'\n")
     } else if let Some(short) = arg.strip_prefix('-') {
         let ch = short.chars().next().unwrap_or('-');
@@ -35,8 +40,7 @@ pub(crate) fn invalid_option(cmd: &str, arg: &str, code: i32) -> ExecResult {
     } else {
         // Not option-shaped; report verbatim (rare).
         format!("{cmd}: invalid option -- '{arg}'\n")
-    };
-    ExecResult::err(msg, code)
+    }
 }
 
 /// Read a multi-valued clap arg as owned strings under either value type

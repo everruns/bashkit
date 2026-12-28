@@ -304,6 +304,18 @@ enum FsEntry {
     },
 }
 
+impl FsEntry {
+    /// Metadata of a file or FIFO, which writing to it keeps.
+    fn own_metadata(&self) -> Option<Metadata> {
+        match self {
+            Self::File { metadata, .. }
+            | Self::LazyFile { metadata, .. }
+            | Self::Fifo { metadata, .. } => Some(metadata.clone()),
+            Self::Directory { .. } | Self::Symlink { .. } => None,
+        }
+    }
+}
+
 impl Clone for FsEntry {
     fn clone(&self) -> Self {
         match self {
@@ -986,6 +998,24 @@ impl InMemoryFs {
         Ok(())
     }
 
+    /// Metadata after a write: an overwritten file keeps its owner and mode
+    /// (without set-uid, set-gid and sticky bits), a new one gets 0644.
+    fn written_metadata(existing: Option<Metadata>, file_type: FileType, size: usize) -> Metadata {
+        let now = SystemTime::now();
+        let (uid, gid, mode, created) = existing.map_or((1000, 1000, 0o644, now), |m| {
+            (m.uid, m.gid, m.mode & 0o777, m.created)
+        });
+        Metadata {
+            uid,
+            gid,
+            file_type,
+            size: size as u64,
+            mode,
+            modified: now,
+            created,
+        }
+    }
+
     fn normalize_path(path: &Path) -> PathBuf {
         super::normalize_path(path)
     }
@@ -1490,21 +1520,14 @@ impl FileSystem for InMemoryFs {
         self.check_write_limits(&entries, &path, content.len())?;
 
         // Preserve FIFO type when writing to a named pipe
+        let existing = entries.get(&path).and_then(FsEntry::own_metadata);
         let is_fifo = matches!(entries.get(&path), Some(FsEntry::Fifo { .. }));
         if is_fifo {
             entries.insert(
                 path,
                 FsEntry::Fifo {
                     content: content.to_vec(),
-                    metadata: Metadata {
-                        uid: 1000,
-                        gid: 1000,
-                        file_type: FileType::Fifo,
-                        size: content.len() as u64,
-                        mode: 0o644,
-                        modified: SystemTime::now(),
-                        created: SystemTime::now(),
-                    },
+                    metadata: Self::written_metadata(existing, FileType::Fifo, content.len()),
                 },
             );
         } else {
@@ -1512,15 +1535,7 @@ impl FileSystem for InMemoryFs {
                 path,
                 FsEntry::File {
                     content: content.to_vec(),
-                    metadata: Metadata {
-                        uid: 1000,
-                        gid: 1000,
-                        file_type: FileType::File,
-                        size: content.len() as u64,
-                        mode: 0o644,
-                        modified: SystemTime::now(),
-                        created: SystemTime::now(),
-                    },
+                    metadata: Self::written_metadata(existing, FileType::File, content.len()),
                 },
             );
         }
@@ -2001,6 +2016,18 @@ impl FileSystem for InMemoryFs {
         };
         self.check_write_limits(&entries, &to, entry_size as usize)?;
 
+        // A file that is there keeps its owner and mode (`cp`).
+        let kept = entries.get(&to).and_then(FsEntry::own_metadata);
+        let mut entry = entry;
+        if let (Some(kept), FsEntry::File { metadata, .. }) = (kept, &mut entry) {
+            *metadata = Metadata {
+                uid: kept.uid,
+                gid: kept.gid,
+                mode: kept.mode,
+                created: kept.created,
+                ..metadata.clone()
+            };
+        }
         entries.insert(to, entry);
         Ok(())
     }

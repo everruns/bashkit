@@ -96,11 +96,24 @@ impl ShellStdin {
         self.lock().buffered.is_some()
     }
 
-    pub(super) fn is_drained(&self) -> bool {
-        self.lock()
-            .buffered
-            .as_ref()
-            .is_none_or(StreamData::is_empty)
+    /// Whether a reader would get something, if only the end, without a wait.
+    pub(super) fn is_ready(&self) -> bool {
+        let source = self.lock();
+        source.buffered.as_ref().is_some_and(|b| !b.is_empty())
+            || source.pipe.as_ref().is_none_or(|pipe| pipe.is_readable())
+    }
+
+    /// Drop up to `len` bytes that a write to the same descriptor replaced.
+    /// Returns how many were left before, and how many were dropped.
+    pub(super) fn skip(&self, len: u64) -> (u64, u64) {
+        let mut source = self.lock();
+        let Some(buffered) = source.buffered.as_mut() else {
+            return (0, 0);
+        };
+        let left = buffered.len();
+        let skipped = left.min(usize::try_from(len).unwrap_or(usize::MAX));
+        buffered.consume_front(skipped);
+        (left as u64, skipped as u64)
     }
 
     pub(super) fn pipe(&self) -> Option<Arc<Pipe>> {
@@ -136,6 +149,15 @@ impl ShellStdin {
 
     pub(super) fn is_same(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    /// The buffered part itself, leaving none (but an input, if it was one).
+    pub(super) fn take_buffered(&self) -> StreamData {
+        self.lock()
+            .buffered
+            .as_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
     }
 
     pub(super) fn buffered_len(&self) -> usize {

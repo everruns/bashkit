@@ -167,9 +167,9 @@ pub(super) struct RegionOutput(Option<[Option<FdTarget>; 2]>);
 /// A file redirect that is not open yet: `cmd > f` opens `f` and writes to
 /// it in one call to the filesystem, which may be a remote one.
 struct Unopened {
-    path: PathBuf,
-    word: String,
-    append: bool,
+    open: open_file::OpenFile,
+    /// It keeps what the file holds.
+    keep: bool,
     /// Where a failure is reported: later redirects do not apply to it.
     stderr: FdTarget,
 }
@@ -208,6 +208,54 @@ impl OpenFds {
             }
             None => {}
         }
+    }
+}
+
+/// Where a `>(cmd)` in the redirects of a group or function collects text.
+/// `cmd` runs once the command is done, unless a background job it started
+/// may still write (`{ job & } > >(cmd)`): then `cmd` runs beside the shell
+/// and reads the rest from a pipe.
+pub(crate) struct SubstitutionSink {
+    buffer: crate::fs::ProcSubBuffer,
+    writer: std::sync::OnceLock<coproc::CoprocWriter>,
+}
+
+impl std::fmt::Debug for SubstitutionSink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SubstitutionSink")
+    }
+}
+
+impl SubstitutionSink {
+    pub(super) fn take_collected(&self) -> Vec<u8> {
+        std::mem::take(&mut *self.buffer.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    /// The pipe `cmd` reads, once it runs.
+    pub(super) fn pipe(&self) -> Option<&Arc<pipe::Pipe>> {
+        self.writer.get().map(coproc::CoprocWriter::pipe)
+    }
+
+    pub(super) fn connect(&self, writer: coproc::CoprocWriter) {
+        let _ = self.writer.set(writer);
+    }
+}
+
+impl DeferredProcSub {
+    fn sink(&mut self) -> Arc<SubstitutionSink> {
+        Arc::clone(self.sink.get_or_insert_with(|| {
+            Arc::new(SubstitutionSink {
+                buffer: Arc::clone(&self.input),
+                writer: std::sync::OnceLock::new(),
+            })
+        }))
+    }
+
+    /// Whether something else than the command that ended can write to it.
+    pub(super) fn is_held(&self) -> bool {
+        self.sink
+            .as_ref()
+            .is_some_and(|sink| Arc::strong_count(sink) > 1)
     }
 }
 
@@ -277,13 +325,32 @@ impl Interpreter {
             Some(FdTarget::Scope(scope, stream)) => {
                 scope.push(stream, data, &self.execution_budget)?;
             }
-            Some(FdTarget::WriteFile(path, _) | FdTarget::AppendFile(path, _)) => {
-                self.fs.append_file(&path, data.as_bytes()).await?;
+            Some(FdTarget::File(file)) => {
+                file.write(&*self.fs, data.as_bytes(), &self.execution_budget)
+                    .await?;
             }
             Some(FdTarget::Coproc(w)) => {
                 w.write(data.as_bytes());
                 coproc::coproc_backpressure(&w).await;
             }
+            Some(FdTarget::Substitution(sink)) => match sink.writer.get() {
+                Some(w) => {
+                    w.write(data.as_bytes());
+                    coproc::coproc_backpressure(w).await;
+                }
+                // The filesystem holds the buffer to its limits.
+                None => {
+                    let fd = self
+                        .deferred_proc_subs
+                        .iter()
+                        .find(|s| Arc::ptr_eq(&s.input, &sink.buffer))
+                        .map(|s| s.fd);
+                    if let Some(fd) = fd {
+                        let path = PathBuf::from(format!("/dev/fd/{fd}"));
+                        self.fs.append_file(&path, data.as_bytes()).await?;
+                    }
+                }
+            },
             Some(FdTarget::Closed) => return Ok(false),
             Some(FdTarget::DevNull) | None => {}
         }
@@ -332,7 +399,9 @@ impl Interpreter {
             }
             if write_failed && !own[0].is_empty() {
                 // bash: the write fails and the command reports it.
-                let mut msg = self.write_error_report(command_name).into();
+                let mut msg = self
+                    .write_error_report(command_name, "Bad file descriptor")
+                    .into();
                 match &targets[1] {
                     Some(target) => {
                         self.write_target(target, &mut msg, result).await?;
@@ -538,7 +607,14 @@ impl Interpreter {
                 if fds.touched[i] {
                     let fd = stream as i32 + 1;
                     saved.push((fd, self.exec_fd_table.remove(&fd)));
-                    let target = live_target(&fds.streams[i]).unwrap_or(FdTarget::DevNull);
+                    let mut target = live_target(&fds.streams[i]).unwrap_or(FdTarget::DevNull);
+                    if let FdTarget::File(file) = &target
+                        && let Some(fd) = crate::fs::proc_sub_fd(&file.path)
+                        && let Some(substitution) =
+                            self.deferred_proc_subs.iter_mut().rfind(|s| s.fd == fd)
+                    {
+                        target = FdTarget::Substitution(substitution.sink());
+                    }
                     if matches!(target, FdTarget::Closed) {
                         // Each command that writes to it reports that.
                         self.exec_fd_table.insert(fd, FdTarget::Closed);
@@ -664,8 +740,8 @@ impl Interpreter {
         if let Some(file) = fds.unopened.take() {
             let mut content = crate::StreamData::new();
             for (data, target) in own.iter_mut().zip(&fds.streams) {
-                if let FdTarget::WriteFile(path, _) | FdTarget::AppendFile(path, _) = target
-                    && *path == file.path
+                if let FdTarget::File(open) = target
+                    && open.is_same(&file.open)
                 {
                     self.move_output(data, &mut content)?;
                 }
@@ -679,7 +755,7 @@ impl Interpreter {
             if !self.write_reported(target, data, &mut result).await?
                 && std::ptr::eq(target, &fds.streams[0])
             {
-                let mut report = self.write_error_report(None).into();
+                let mut report = self.write_error_report(None, "Bad file descriptor").into();
                 self.write_target(&fds.streams[1], &mut report, &mut result)
                     .await?;
                 result.exit_code = 1;
@@ -696,10 +772,20 @@ impl Interpreter {
         data: &mut crate::StreamData,
         result: &mut ExecResult,
     ) -> Result<bool> {
+        if !data.is_empty() && live_target(target).is_some_and(|t| t.reader_has_ended()) {
+            // Decision: as in a bash that ignores SIGPIPE, the write fails
+            // and the shell goes on. By default bash is killed here, without
+            // a message; a host would see its script just stop.
+            *data = crate::StreamData::new();
+            let report = self.write_error_report(None, "Broken pipe");
+            result.stderr.push_str(&report);
+            result.exit_code = 1;
+            return Ok(true);
+        }
         match self.write_target(target, data, result).await {
             Err(e) if !matches!(e, crate::Error::ResourceLimit(_) | crate::Error::Cancelled) => {
                 let name = match live_target(target) {
-                    Some(FdTarget::WriteFile(_, name) | FdTarget::AppendFile(_, name)) => name,
+                    Some(FdTarget::File(file)) => file.word,
                     _ => String::new(),
                 };
                 *data = crate::StreamData::new();
@@ -713,14 +799,14 @@ impl Interpreter {
     }
 
     /// `echo: write error: Bad file descriptor`, as bash names the command.
-    fn write_error_report(&self, command_name: Option<&str>) -> String {
+    fn write_error_report(&self, command_name: Option<&str>, reason: &str) -> String {
         let who = command_name.unwrap_or(&self.last_command_name);
         let who = if who.is_empty() {
             String::new()
         } else {
             format!("{who}: ")
         };
-        self.diag(format!("{who}write error: Bad file descriptor\n"))
+        self.diag(format!("{who}write error: {reason}\n"))
     }
 
     /// Open (create, truncate) a file with `content`.
@@ -729,16 +815,27 @@ impl Interpreter {
         file: &Unopened,
         content: &[u8],
     ) -> Result<Option<(String, FdTarget)>> {
-        let opened = if file.append {
-            self.fs.append_file(&file.path, content).await
+        let opened = if file.keep && !file.open.appends() {
+            // `N<>f`: made if it is not there, then written at the start.
+            match self.fs.append_file(&file.open.path, b"").await {
+                Ok(()) => {
+                    file.open
+                        .write(&*self.fs, content, &self.execution_budget)
+                        .await
+                }
+                failed => failed,
+            }
+        } else if file.keep {
+            self.fs.append_file(&file.open.path, content).await
         } else {
-            self.fs.write_file(&file.path, content).await
+            file.open.advance(content.len());
+            self.fs.write_file(&file.open.path, content).await
         };
         Ok(match opened {
             Ok(()) => None,
             Err(e @ (crate::Error::ResourceLimit(_) | crate::Error::Cancelled)) => return Err(e),
             Err(e) => Some((
-                self.redirect_error(&file.word, &io_error_reason(&e)),
+                self.redirect_error(&file.open.word, &io_error_reason(&e)),
                 file.stderr.clone(),
             )),
         })
@@ -819,17 +916,17 @@ impl Interpreter {
                     stderr,
                 )));
             }
+            let open = if redirect.kind == RedirectKind::ReadWrite {
+                self.read_write_file(fd, path, word)
+            } else {
+                open_file::OpenFile::new(path, word, append)
+            };
             fds.unopened = Some(Unopened {
-                path: path.clone(),
-                word: word.clone(),
-                append,
+                open: open.clone(),
+                keep: append,
                 stderr,
             });
-            Some(if append {
-                FdTarget::AppendFile(path, word)
-            } else {
-                FdTarget::WriteFile(path, word)
-            })
+            Some(FdTarget::File(open))
         };
         if both {
             fds.set(1, target.clone());
@@ -838,6 +935,19 @@ impl Interpreter {
             fds.set(fd, target);
         }
         Ok(None)
+    }
+
+    /// `fd<>path`: written where the same descriptor reads.
+    pub(super) fn read_write_file(
+        &self,
+        fd: i32,
+        path: PathBuf,
+        word: String,
+    ) -> open_file::OpenFile {
+        match self.input_fds.get(&fd) {
+            Some(input) => open_file::OpenFile::reading(path, word, input.source.clone()),
+            None => open_file::OpenFile::new(path, word, false),
+        }
     }
 
     /// What `>&fd` copies. The outer `None`: not open; the inner one: open
@@ -994,6 +1104,7 @@ impl Interpreter {
                     RedirectKind::Output | RedirectKind::Clobber | RedirectKind::Append => {
                         matches!(r.fd, None | Some(1))
                     }
+                    RedirectKind::ReadWrite => r.fd == Some(1),
                     RedirectKind::DupOutput => {
                         matches!(r.fd, None | Some(1))
                             && !matches!(r.target.parts.as_slice(), [WordPart::Literal(t)] if t == "1")

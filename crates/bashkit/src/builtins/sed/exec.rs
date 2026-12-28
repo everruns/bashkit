@@ -41,7 +41,7 @@ use std::collections::HashMap;
 use super::pattern::{FANCY_BACKTRACK_LIMIT, SearchGaveUp, SedRegex};
 use super::script::{Addr, CaseOp, EndAddr, Kind, Program, RepPart, StartAddr, Subst};
 use crate::builtins::limits::SED_MAX_CYCLE_STEPS;
-use crate::limits::{BudgetedString, ExecutionBudget, LimitExceeded};
+use crate::limits::{BudgetedString, ExecutionBudget, ExecutionBudgetLease, LimitExceeded};
 
 /// One input line plus the two facts the engine needs about it.
 pub(super) struct InputLine {
@@ -88,6 +88,17 @@ impl Sink {
             self.push(self.sep);
         } else {
             self.missing_newline = true;
+        }
+    }
+
+    /// `line`, taking `text` over when it starts the output.
+    fn line_owned(&mut self, text: BudgetedString, had_newline: bool) {
+        self.flush_pending();
+        if self.error.is_none() && self.buf.is_empty() {
+            self.buf = text;
+            self.line("", had_newline);
+        } else {
+            self.line(&text, had_newline);
         }
     }
 
@@ -189,7 +200,9 @@ pub(super) struct Machine<'a> {
     flush_newline_on_quit: bool,
 
     // Per-segment state.
-    lines: &'a [InputLine],
+    lines: Vec<InputLine>,
+    /// For the text in `lines`; shrinks as they are read (#3257).
+    pub(super) input_lease: Option<ExecutionBudgetLease>,
     cursor: usize,
     line_no: usize,
     ps: BudgetedString,
@@ -247,7 +260,8 @@ impl<'a> Machine<'a> {
             exit_code: None,
             stopped: false,
             flush_newline_on_quit: false,
-            lines: &[],
+            lines: Vec::new(),
+            input_lease: None,
             cursor: 0,
             line_no: 0,
             ps,
@@ -260,6 +274,14 @@ impl<'a> Machine<'a> {
 
     pub(super) fn finished(&self) -> bool {
         self.exit_code.is_some()
+    }
+
+    /// Bytes of the current segment not read when `q` or `Q` ended the run.
+    pub(super) fn unread_bytes(&self) -> usize {
+        self.lines[self.cursor.min(self.lines.len())..]
+            .iter()
+            .map(|l| l.text.len() + usize::from(l.had_newline))
+            .sum()
     }
 
     /// Refuse pattern/hold growth (or exhausted aggregate work / an expired
@@ -297,15 +319,17 @@ impl<'a> Machine<'a> {
         Ok(std::mem::replace(&mut self.ps, fresh))
     }
 
-    /// Replace pattern space, dropping the old charge before taking the new
-    /// one so a same-size rewrite near the limit is not double-counted.
-    fn set_ps(&mut self, text: &str) -> Result<(), LimitExceeded> {
-        self.ps = self.fresh_space()?;
-        self.ps.try_push_str(text)
+    /// The next line's text, moved out of `lines` with its part of the lease.
+    fn take_line(&mut self) -> String {
+        let text = std::mem::take(&mut self.lines[self.cursor].text);
+        if let Some(lease) = &mut self.input_lease {
+            lease.release(text.len());
+        }
+        text
     }
 
     /// Run one input stream and return everything it wrote to stdout.
-    pub(super) fn run_segment(&mut self, lines: &'a [InputLine]) -> Result<String, LimitExceeded> {
+    pub(super) fn run_segment(&mut self, lines: Vec<InputLine>) -> Result<String, LimitExceeded> {
         self.lines = lines;
         self.cursor = 0;
         self.line_no = 0;
@@ -359,7 +383,11 @@ impl<'a> Machine<'a> {
                 }
                 Cycle::Auto => {
                     if !self.quiet {
-                        self.out.line(&self.ps, self.ps_had_newline);
+                        // The next cycle reads a new pattern space: hand this
+                        // one over, so that a line as long as the budget
+                        // allows is held once.
+                        let ps = self.take_ps()?;
+                        self.out.line_owned(ps, self.ps_had_newline);
                     }
                     self.flush_appends();
                 }
@@ -553,20 +581,21 @@ impl<'a> Machine<'a> {
                         self.exit_code = Some(0);
                         return Cycle::Auto;
                     }
-                    let line = &self.lines[self.cursor];
+                    let text = self.take_line();
                     // GNU joins with the buffer delimiter (NUL under -z).
                     if let Err(error) = self
                         .ps
                         .try_push(self.sep)
-                        .and_then(|()| self.ps.try_push_str(&line.text))
+                        .and_then(|()| self.ps.try_push_str(&text))
                     {
                         return self.space_fail(error);
                     }
                     if let Some(budget) = &self.execution_budget
-                        && let Err(error) = budget.consume_input(line.text.len())
+                        && let Err(error) = budget.consume_input(text.len())
                     {
                         return self.space_fail(error);
                     }
+                    let line = &self.lines[self.cursor];
                     self.ps_had_newline = line.had_newline;
                     self.cur_file = line.file;
                     self.cursor += 1;
@@ -763,49 +792,31 @@ impl<'a> Machine<'a> {
         if self.cursor >= self.lines.len() {
             return false;
         }
+        let text = self.take_line();
+        if let Err(error) = self.start_ps(text) {
+            self.space_fail(error);
+            return false;
+        }
         let line = &self.lines[self.cursor];
-        // Admit the transient line clone as scratch BEFORE allocating it:
-        // the clone lives until set_ps stores a fresh charged copy, so its
-        // bytes stay charged the whole time. Admission itself fails closed.
-        let _scratch = match &self.execution_budget {
-            Some(budget) => match budget.lease_bytes(line.text.len()) {
-                Ok(lease) => Some(lease),
-                Err(error) => {
-                    if self.out.error.is_none() {
-                        self.out.error = Some(error);
-                    }
-                    self.stopped = true;
-                    return false;
-                }
-            },
-            None => None,
-        };
-        let text = line.text.clone();
-        let had_newline = line.had_newline;
-        let file = line.file;
-        if let Some(budget) = &self.execution_budget
-            && let Err(error) = budget.consume_input(text.len())
-        {
-            if self.out.error.is_none() {
-                self.out.error = Some(error);
-            }
-            self.stopped = true;
-            return false;
-        }
-        if let Err(error) = self.set_ps(&text) {
-            if self.out.error.is_none() {
-                self.out.error = Some(error);
-            }
-            self.stopped = true;
-            return false;
-        }
-        self.ps_had_newline = had_newline;
-        self.cur_file = file;
+        self.ps_had_newline = line.had_newline;
+        self.cur_file = line.file;
         self.cursor += 1;
         self.line_no += 1;
         // Reading a line clears the `t`/`T` flag, as GNU's read_pattern_space does.
         self.sub_made = false;
         true
+    }
+
+    /// Make `text` the pattern space, dropping the old charge before taking
+    /// the new one so a same-size rewrite near the limit is not counted twice.
+    fn start_ps(&mut self, text: String) -> Result<(), LimitExceeded> {
+        self.ps = self.fresh_space()?;
+        if let Some(budget) = &self.execution_budget {
+            budget.consume_input(text.len())?;
+            self.ps = BudgetedString::adopt(text, None, budget)?;
+            return Ok(());
+        }
+        self.ps.try_push_owned(text)
     }
 
     fn label_pc(&self, target: &str) -> usize {
@@ -1304,7 +1315,7 @@ mod tests {
             Ok(machine) => machine,
             Err(error) => panic!("live budget must construct: {error:?}"), // debug-ok: test assertion
         };
-        let result = machine.run_segment(&test_lines());
+        let result = machine.run_segment(test_lines());
         assert!(result.is_ok(), "live budget must run, got {result:?}"); // debug-ok: test assertion
     }
 
@@ -1330,7 +1341,7 @@ mod tests {
             Ok(machine) => machine,
             Err(error) => panic!("live budget must construct: {error:?}"), // debug-ok: test assertion
         };
-        let result = machine.run_segment(&many_x_lines(1500));
+        let result = machine.run_segment(many_x_lines(1500));
         assert!(result.is_err(), "doubling loop must refuse, got {result:?}"); // debug-ok: test assertion
     }
 
@@ -1345,7 +1356,7 @@ mod tests {
             Ok(machine) => machine,
             Err(error) => panic!("live budget must construct: {error:?}"), // debug-ok: test assertion
         };
-        let result = machine.run_segment(&test_lines());
+        let result = machine.run_segment(test_lines());
         assert!(result.is_err(), "work budget must refuse, got {result:?}"); // debug-ok: test assertion
     }
 
@@ -1362,7 +1373,7 @@ mod tests {
             Ok(machine) => machine,
             Err(error) => panic!("live budget must construct: {error:?}"), // debug-ok: test assertion
         };
-        let result = machine.run_segment(&many_x_lines(2));
+        let result = machine.run_segment(many_x_lines(2));
         assert!(result.is_ok(), "swap must fit, got {result:?}"); // debug-ok: test assertion
     }
 
@@ -1377,7 +1388,7 @@ mod tests {
             Ok(machine) => machine,
             Err(error) => panic!("live budget must construct: {error:?}"), // debug-ok: test assertion
         };
-        let result = machine.run_segment(&many_x_lines(2));
+        let result = machine.run_segment(many_x_lines(2));
         assert!(result.is_ok(), "drain must fit, got {result:?}"); // debug-ok: test assertion
     }
 
@@ -1392,7 +1403,7 @@ mod tests {
             Ok(machine) => machine,
             Err(error) => panic!("live budget must construct: {error:?}"), // debug-ok: test assertion
         };
-        let result = machine.run_segment(&many_x_lines(2));
+        let result = machine.run_segment(many_x_lines(2));
         assert!(result.is_ok(), "same-size rewrite must fit, got {result:?}"); // debug-ok: test assertion
     }
 
@@ -1412,7 +1423,7 @@ mod tests {
             had_newline: true,
             file: 0,
         }];
-        let result = machine.run_segment(&lines);
+        let result = machine.run_segment(lines);
         assert!(
             result.is_err(),
             "widening rewrite must refuse, got {result:?}" // debug-ok: test assertion
@@ -1435,7 +1446,7 @@ mod tests {
             had_newline: true,
             file: 0,
         }];
-        let result = machine.run_segment(&lines);
+        let result = machine.run_segment(lines);
         assert!(result.is_err(), "hold appends must refuse, got {result:?}"); // debug-ok: test assertion
     }
 
@@ -1450,7 +1461,7 @@ mod tests {
             Ok(machine) => machine,
             Err(error) => panic!("live budget must construct: {error:?}"), // debug-ok: test assertion
         };
-        let result = machine.run_segment(&many_x_lines(10));
+        let result = machine.run_segment(many_x_lines(10));
         assert!(result.is_err(), "input budget must refuse, got {result:?}"); // debug-ok: test assertion
     }
 }

@@ -560,6 +560,11 @@ impl XargsOptions {
     }
 }
 
+/// Whether `xargs args` takes its items from stdin.
+pub(crate) fn xargs_reads_stdin(args: &[String]) -> bool {
+    parse_xargs_args(args).is_ok_and(|opts| opts.arg_file.is_none_or(|f| f == "-"))
+}
+
 /// Read the item source: `-a FILE` (or `-a -` for stdin) or stdin.
 async fn xargs_input(
     ctx: &Context<'_>,
