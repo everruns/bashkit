@@ -70,7 +70,12 @@ impl Builtin for Bc {
                     sources.push((name, String::from_utf8_lossy(&bytes).into_owned()));
                 }
                 // Some agents pass the expression itself (`bc "1+2"`).
-                Err(_) if sources.is_empty() && ctx.stdin.is_none() && is_expression(name) => {
+                Err(_)
+                    if sources.is_empty()
+                        && ctx.stdin.is_none()
+                        && ctx.stdin_stream().is_none()
+                        && is_expression(name) =>
+                {
                     sources.push((STDIN_NAME, operands.join(" ")));
                     break;
                 }
@@ -86,6 +91,7 @@ impl Builtin for Bc {
             }
         }
         if unavailable.is_none()
+            && ctx.stdin_stream().is_none()
             && let Some(stdin) = ctx.stdin
         {
             sources.push((STDIN_NAME, stdin.to_string()));
@@ -100,82 +106,146 @@ impl Builtin for Bc {
                     .map_err(|_| crate::Error::Cancelled)
             })
             .transpose()?;
-        let mut state = BcState::new(default_scale, budget);
-        let line_length = output_line_length(ctx.env.get("BC_LINE_LENGTH"));
-        let mut output = String::new();
-        // Like GNU, a statement that fails is reported and the next line runs;
-        // only a missing file or one of our own caps fails the command.
-        let mut stderr = String::new();
-        let mut exit_code = 0;
-
-        'run: for (name, input) in &sources {
+        let mut run = Run {
+            state: BcState::new(default_scale, budget),
+            line_length: output_line_length(ctx.env.get("BC_LINE_LENGTH")),
+            output: String::new(),
+            printed: 0,
+            stderr: String::new(),
+            exit_code: 0,
+        };
+        let mut flow = Flow::Next;
+        for (name, input) in &sources {
             for (index, line) in input.lines().enumerate() {
-                let line = line.trim();
-                if line.is_empty() || line.starts_with('#') {
-                    continue;
+                flow = run.line(name, index + 1, line)?;
+                if !matches!(flow, Flow::Next) {
+                    break;
                 }
-                // bc quits when it reads `quit`, before it runs that line.
-                if line.split(';').any(|stmt| stmt.trim() == "quit") {
-                    unavailable = None;
-                    break 'run;
+            }
+            if !matches!(flow, Flow::Next) {
+                break;
+            }
+        }
+        // A stdin that is still arriving: each line is answered at once.
+        if matches!(flow, Flow::Next)
+            && unavailable.is_none()
+            && let Some(mut lines) = super::byte_text::LiveLines::new(&ctx, b'\n')?
+        {
+            let out = ctx.stdout_stream();
+            let mut number = 0;
+            loop {
+                if let Some(out) = &out
+                    && !run.output.is_empty()
+                {
+                    run.printed += run.output.len();
+                    if !out.write(run.output.as_bytes()).await? {
+                        return Ok(super::broken_pipe());
+                    }
+                    run.output.clear();
                 }
-
-                for stmt in line.split(';') {
-                    let stmt = stmt.trim();
-                    if stmt.is_empty() {
-                        continue;
-                    }
-                    if stmt == "halt" {
-                        unavailable = None;
-                        break 'run;
-                    }
-
-                    match state.execute_statement(stmt) {
-                        Ok(Some(val)) => {
-                            push_wrapped(&mut output, &val, line_length);
-                            // THREAT[TM-DOS-162]: one short name can print a
-                            // huge number again and again.
-                            if output.len() > BC_MAX_OUTPUT_BYTES {
-                                let mut result =
-                                    cap_exceeded("bc", output, "output byte", BC_MAX_OUTPUT_BYTES);
-                                stderr.push_str(&result.stderr.text_lossy());
-                                result.stderr = stderr.into();
-                                return Ok(result);
-                            }
-                        }
-                        Ok(None) => {} // assignment, no output
-                        Err(BcError::Limit(e)) => return Err(e),
-                        Err(BcError::Message(e)) => {
-                            if stderr.len() < MAX_DIAGNOSTIC_BYTES {
-                                stderr.push_str(&format!("{name} {}: {e}\n", index + 1));
-                            }
-                            break;
-                        }
-                        Err(BcError::Cap(e)) => {
-                            stderr.push_str(&format!("{name} {}: {e}\n", index + 1));
-                            unavailable = None;
-                            exit_code = 1;
-                            break 'run;
-                        }
-                    }
+                let Some(line) = lines.next().await? else {
+                    break;
+                };
+                number += 1;
+                flow = run.line(STDIN_NAME, number, &String::from_utf8_lossy(&line))?;
+                if !matches!(flow, Flow::Next) {
+                    break;
                 }
             }
         }
-        if let Some(message) = unavailable {
-            stderr.push_str(&message);
-            exit_code = 1;
+        if let Flow::TooMuch = flow {
+            let mut result = cap_exceeded("bc", run.output, "output byte", BC_MAX_OUTPUT_BYTES);
+            run.stderr.push_str(&result.stderr.text_lossy());
+            result.stderr = run.stderr.into();
+            return Ok(result);
+        }
+        if let Some(message) = unavailable
+            && matches!(flow, Flow::Next)
+        {
+            run.stderr.push_str(&message);
+            run.exit_code = 1;
         }
 
         Ok(ExecResult {
-            stdout: output.into(),
-            stderr: stderr.into(),
-            exit_code,
+            stdout: run.output.into(),
+            stderr: run.stderr.into(),
+            exit_code: run.exit_code,
             ..Default::default()
         })
     }
 
     fn llm_hint(&self) -> Option<&'static str> {
         Some("bc: Arbitrary-precision calculator. Use 'echo \"scale=2; 1/3\" | bc' for decimals.")
+    }
+}
+
+/// What comes after a line.
+enum Flow {
+    Next,
+    /// `quit`, `halt`, or one of our own caps.
+    Stop,
+    /// More output than bashkit allows.
+    TooMuch,
+}
+
+/// One run of bc over all its inputs.
+///
+/// Like GNU, a statement that fails is reported and the next line runs; only
+/// a missing file or one of our own caps fails the command.
+struct Run {
+    state: BcState,
+    line_length: usize,
+    /// Not printed yet.
+    output: String,
+    /// Bytes printed before `output`.
+    printed: usize,
+    stderr: String,
+    exit_code: i32,
+}
+
+impl Run {
+    fn line(&mut self, name: &str, number: usize, line: &str) -> Result<Flow> {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            return Ok(Flow::Next);
+        }
+        // bc quits when it reads `quit`, before it runs that line.
+        if line.split(';').any(|stmt| stmt.trim() == "quit") {
+            return Ok(Flow::Stop);
+        }
+        for stmt in line.split(';') {
+            let stmt = stmt.trim();
+            if stmt.is_empty() {
+                continue;
+            }
+            if stmt == "halt" {
+                return Ok(Flow::Stop);
+            }
+            match self.state.execute_statement(stmt) {
+                Ok(Some(val)) => {
+                    push_wrapped(&mut self.output, &val, self.line_length);
+                    // THREAT[TM-DOS-162]: one short name can print a
+                    // huge number again and again.
+                    if self.printed + self.output.len() > BC_MAX_OUTPUT_BYTES {
+                        return Ok(Flow::TooMuch);
+                    }
+                }
+                Ok(None) => {} // assignment, no output
+                Err(BcError::Limit(e)) => return Err(e),
+                Err(BcError::Message(e)) => {
+                    if self.stderr.len() < MAX_DIAGNOSTIC_BYTES {
+                        self.stderr.push_str(&format!("{name} {number}: {e}\n"));
+                    }
+                    break;
+                }
+                Err(BcError::Cap(e)) => {
+                    self.stderr.push_str(&format!("{name} {number}: {e}\n"));
+                    self.exit_code = 1;
+                    return Ok(Flow::Stop);
+                }
+            }
+        }
+        Ok(Flow::Next)
     }
 }
 

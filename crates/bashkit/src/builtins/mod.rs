@@ -199,7 +199,7 @@ pub use curl::{Curl, Wget};
 pub use cuttr::{Cut, Tr};
 pub use date::Date;
 pub use dd::Dd;
-pub(crate) use dd::{StdinBytes, stdin_bytes as dd_stdin_bytes};
+pub(crate) use dd::{StdinBytes, follows_stdin as dd_follows_stdin, stdin_bytes as dd_stdin_bytes};
 pub use diff::Diff;
 pub use dirstack::{Dirs, Popd, Pushd};
 pub use disk::{Df, Du};
@@ -1415,6 +1415,19 @@ pub(crate) async fn filter_live(
     Ok(Some(output))
 }
 
+/// Print what a filter with a live stdin has in `output`, if stdout can take
+/// it now. False once nobody reads.
+pub(crate) async fn print_live(out: &Option<StdoutStream>, output: &mut Vec<u8>) -> Result<bool> {
+    if let Some(out) = out
+        && !output.is_empty()
+    {
+        let printed = out.write(output).await?;
+        output.clear();
+        return Ok(printed);
+    }
+    Ok(true)
+}
+
 /// Status of a filter whose reader is gone (SIGPIPE).
 pub(crate) fn broken_pipe() -> ExecResult {
     ExecResult::with_code(String::new(), 141)
@@ -1513,6 +1526,12 @@ impl StdoutStream {
         if when {
             self.buffering = Buffering::Unbuffered;
         }
+        self
+    }
+
+    /// The tool gathers its output to blocks of `size` itself (`dd obs=`).
+    pub(crate) fn in_blocks(mut self, size: usize) -> Self {
+        self.buffering = Buffering::Block(size);
         self
     }
 

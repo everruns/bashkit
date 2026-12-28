@@ -68,6 +68,8 @@ struct Opts {
     output: Option<String>,
     ibs: usize,
     obs: usize,
+    /// `bs=` gave both.
+    one_size: bool,
     count: Option<usize>,
     skip: usize,
     seek: usize,
@@ -105,6 +107,7 @@ fn parse_opts(args: &[String]) -> std::result::Result<Opts, String> {
                 let n = size()?;
                 o.ibs = n;
                 o.obs = n;
+                o.one_size = true;
             }
             "ibs" => o.ibs = size()?,
             "obs" => o.obs = size()?,
@@ -215,6 +218,86 @@ fn copy_data(
     Ok(buffer)
 }
 
+/// What dd says on stderr after `read` bytes in and `copied` bytes out.
+fn report(o: &Opts, read: usize, copied: usize, capped: bool) -> String {
+    let records = |len: usize, size: usize| (len / size, usize::from(!len.is_multiple_of(size)));
+    let (full_in, partial_in) = records(read, o.ibs);
+    let (full_out, partial_out) = records(copied, o.obs);
+    let mut err = String::new();
+    if capped {
+        err.push_str(&format!(
+            "dd: stopped after {DD_MAX_BYTES} bytes (bashkit dd limit)\n"
+        ));
+    }
+    if o.status != "none" {
+        err.push_str(&format!(
+            "{full_in}+{partial_in} records in\n{full_out}+{partial_out} records out\n"
+        ));
+        if o.status != "noxfer" {
+            if copied >= 1000 {
+                err.push_str(&format!(
+                    "{copied} bytes ({}) copied, 0 s, 0 B/s\n",
+                    human(copied)
+                ));
+            } else if copied == 1 {
+                err.push_str("1 byte copied, 0 s, 0 B/s\n");
+            } else {
+                err.push_str(&format!("{copied} bytes copied, 0 s, 0 B/s\n"));
+            }
+        }
+    }
+    err
+}
+
+/// Whether `dd args` copies its stdin to stdout as it comes. `conv=sync` pads
+/// blocks of the whole input, and `count=` leaves the rest to the next reader.
+pub(crate) fn follows_stdin(args: &[String]) -> bool {
+    parse_opts(args).is_ok_and(|o| {
+        !o.sync
+            && o.count.is_none()
+            && matches!(o.input.as_deref(), None | Some("-"))
+            && matches!(o.output.as_deref(), None | Some("-"))
+    })
+}
+
+/// Copy a stdin that is still arriving, all but `skip` bytes.
+async fn copy_live(ctx: &Context<'_>, o: &Opts, mut skip: usize) -> Result<ExecResult> {
+    // With `bs=` each read is a write; else output is gathered to `obs`.
+    let out = ctx.stdout_stream().map(|out| {
+        if o.one_size {
+            out
+        } else {
+            out.in_blocks(o.obs)
+        }
+    });
+    let mut input = super::InputChunks::stdin(ctx)?;
+    let mut output = Vec::new();
+    let (mut copied, mut capped) = (0, false);
+    while let Some(mut piece) = input.next(<[u8]>::len).await? {
+        let from = skip.min(piece.len());
+        skip -= from;
+        let to = piece.len().min(from + DD_MAX_BYTES - copied);
+        if o.ucase {
+            piece.make_ascii_uppercase();
+        } else if o.lcase {
+            piece.make_ascii_lowercase();
+        }
+        output.extend_from_slice(&piece[from..to]);
+        copied += to - from;
+        if !super::print_live(&out, &mut output).await? {
+            return Ok(super::broken_pipe());
+        }
+        if to < piece.len() {
+            capped = true;
+            break;
+        }
+    }
+    let mut result = ExecResult::ok_bytes(output);
+    result.stderr = report(o, copied, copied, capped).into();
+    result.exit_code = i32::from(capped);
+    Ok(result)
+}
+
 fn device_bytes(path: &str, len: usize) -> Option<std::result::Result<Vec<u8>, String>> {
     match path {
         "/dev/zero" => Some(Ok(vec![0; len])),
@@ -252,6 +335,10 @@ impl Builtin for Dd {
                 c.saturating_mul(o.ibs)
             }
         });
+
+        if ctx.stdin_stream().is_some() {
+            return copy_live(&ctx, &o, skip_bytes).await;
+        }
 
         // Read the input.
         let mut capped = false;
@@ -295,17 +382,12 @@ impl Builtin for Dd {
                     .map_err(|_| crate::Error::Cancelled)
             })
             .transpose()?;
-        let (full_in, partial_in) = (len / o.ibs, usize::from(!len.is_multiple_of(o.ibs)));
         let mut data = copy_data(&mut input, start, len, o.ibs, o.sync, budget.as_ref())?;
         if o.ucase {
             data.make_ascii_uppercase();
         } else if o.lcase {
             data.make_ascii_lowercase();
         }
-        let (full_out, partial_out) = (
-            data.len() / o.obs,
-            usize::from(!data.len().is_multiple_of(o.obs)),
-        );
         let copied = data.len();
 
         let mut result = ExecResult::ok(String::new());
@@ -371,30 +453,7 @@ impl Builtin for Dd {
             }
         }
 
-        let mut err = String::new();
-        if capped {
-            err.push_str(&format!(
-                "dd: stopped after {DD_MAX_BYTES} bytes (bashkit dd limit)\n"
-            ));
-        }
-        if o.status != "none" {
-            err.push_str(&format!(
-                "{full_in}+{partial_in} records in\n{full_out}+{partial_out} records out\n"
-            ));
-            if o.status != "noxfer" {
-                if copied >= 1000 {
-                    err.push_str(&format!(
-                        "{copied} bytes ({}) copied, 0 s, 0 B/s\n",
-                        human(copied)
-                    ));
-                } else if copied == 1 {
-                    err.push_str("1 byte copied, 0 s, 0 B/s\n");
-                } else {
-                    err.push_str(&format!("{copied} bytes copied, 0 s, 0 B/s\n"));
-                }
-            }
-        }
-        result.stderr = err.into();
+        result.stderr = report(&o, len, copied, capped).into();
         if capped {
             result.exit_code = 1;
         }

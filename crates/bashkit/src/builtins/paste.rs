@@ -10,7 +10,7 @@ use std::borrow::Cow;
 use async_trait::async_trait;
 
 use super::arg_parser::{OptArg, gnu_getopt};
-use super::byte_text::records;
+use super::byte_text::{LiveLines, records};
 use super::{Builtin, Context, read_operand};
 use crate::error::Result;
 use crate::interpreter::ExecResult;
@@ -100,26 +100,6 @@ struct Inputs<'a> {
     live: Option<LiveLines<'a>>,
 }
 
-struct LiveLines<'a> {
-    input: super::InputChunks<'a>,
-    sep: u8,
-    /// Lines that have arrived and are not used yet.
-    ready: std::collections::VecDeque<Vec<u8>>,
-}
-
-impl LiveLines<'_> {
-    async fn next(&mut self) -> Result<Option<Vec<u8>>> {
-        while self.ready.is_empty() {
-            let Some(piece) = self.input.next(super::cut_records(self.sep)).await? else {
-                return Ok(None);
-            };
-            self.ready
-                .extend(records(&piece, self.sep).map(<[u8]>::to_vec));
-        }
-        Ok(self.ready.pop_front())
-    }
-}
-
 impl<'a> Inputs<'a> {
     async fn next(&mut self, idx: usize) -> Result<Option<Cow<'a, [u8]>>> {
         let line = match &mut self.sources[idx] {
@@ -199,14 +179,7 @@ impl Builtin for Paste {
                 .collect(),
             stdin: records(ctx.stdin_bytes().unwrap_or_default(), sep).collect(),
             stdin_pos: 0,
-            live: match ctx.stdin_stream() {
-                Some(_) => Some(LiveLines {
-                    input: super::InputChunks::stdin(&ctx)?,
-                    sep,
-                    ready: Default::default(),
-                }),
-                None => None,
-            },
+            live: LiveLines::new(&ctx, sep)?,
         };
         let out = ctx.stdout_stream();
 

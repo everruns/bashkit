@@ -218,12 +218,12 @@ pass their output on is the same as with the real tools:
 
 | Command | To a pipe or a file | At once with |
 |---|---|---|
-| `cat`, `tee`, `while read`, `xargs` with `-n`, `-L` or `-I` | at once | |
+| `cat`, `tee`, `dd`, `bc`, `while read`, `xargs` with `-n`, `-L` or `-I` | at once | |
 | `sed` | in blocks of 4096 bytes | `sed -u` |
 | `grep` | in blocks | `grep --line-buffered` |
 | `jq` | in blocks | `jq --unbuffered` |
 | `awk` | in blocks | `fflush()` or `system()` in the program |
-| `cut`, `tr`, `head`, `tail -n +N`, `uniq`, `nl`, `fold`, `expand`, `unexpand`, `rev`, `paste`, `numfmt`, `strings` | in blocks | `stdbuf -oL COMMAND` |
+| `cut`, `tr`, `head`, `tail -n +N`, `uniq`, `nl`, `fold`, `expand`, `unexpand`, `rev`, `paste`, `numfmt`, `strings`, `comm`, `join`, `pr`, `od`, `factor` | in blocks | `stdbuf -oL COMMAND` |
 
 `stdbuf -oL` also works for `sed`, `grep`, `jq` and `awk`.
 
@@ -241,10 +241,9 @@ that the output is one with `BashBuilder::tty(1, true)`; the CLI does when its
 own output is a terminal. When `timeout` stops one of these commands, what it
 still held is lost, as when a process is killed.
 
-`jq` holds back until the end of its input when an option or a filter needs more
-than one value (`-s`, `-n` with `inputs`). `comm`, `join`, `pr`, `factor`,
-`bc`, `csplit` and `od` print when they end, also to a terminal and under
-`stdbuf`, where the real ones print as they go.
+Two cases still wait where the real tools print as they go: `jq -n` with `input`
+or `inputs` answers at the end of its input, and `awk` runs the command of
+`print | "cmd"` when that pipe is closed.
 
 What needs all input still waits for it: `sort`, `tail`, `wc`, an `END` block,
 `sed -n '$p'`. Redirected files are opened once before execution. Options that collect or

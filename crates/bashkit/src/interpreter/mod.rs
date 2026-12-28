@@ -1021,7 +1021,7 @@ async fn feed_endless_device(
 /// when it goes to a file on a remote filesystem.
 const LINE_TOOLS: &[&str] = &[
     "cut", "tee", "sed", "awk", "head", "tail", "uniq", "nl", "fold", "expand", "unexpand", "rev",
-    "paste", "numfmt", "strings",
+    "paste", "numfmt", "strings", "comm", "join", "pr", "od", "factor", "bc", "dd",
 ];
 
 /// Of these, the ones that handle file operands on a live stdin themselves.
@@ -5893,7 +5893,7 @@ impl Interpreter {
                 menu_text.push_str(&ps3);
                 // Output menu to stderr, or straight to the terminal when
                 // the choice is typed there.
-                self.stdin.fill(StdinDemand::Line, true).await;
+                self.stdin.fill(StdinDemand::Line).await;
                 let has_stdin = self.stdin.is_buffered();
                 if has_stdin || !self.has_terminal() {
                     stderr.try_append(&menu_text, usize::MAX, &self.execution_budget)?;
@@ -8269,7 +8269,7 @@ impl Interpreter {
 
     /// Streaming stages that also read their stdin pipe incrementally
     /// (`Context::stdin_stream`), so `loop | grep y | head -1` stops early.
-    /// They consume incrementally; options such as `tr -s` explicitly collect
+    /// They consume incrementally; options such as `jq -s` explicitly collect
     /// budget-owned whole input. Grep summaries can delay output, while -q
     /// still exits after its first matching record. `jq` answers per value
     /// unless the filter or an option needs more of them.
@@ -8286,9 +8286,11 @@ impl Interpreter {
     /// How the stdout of the utility `name` is buffered. `inherits`: it has
     /// no redirect of its own.
     fn stdout_buffering(&self, name: &str, inherits: bool) -> builtins::Buffering {
-        // `cat` and `tee` copy without stdio; `yes` and `seq` write in blocks
-        // by themselves.
-        if !is_streaming_utility(name) || matches!(name, "cat" | "tee" | "yes" | "seq") {
+        // `cat`, `tee` and `dd` copy without stdio; `yes` and `seq` write in blocks
+        // by themselves; `bc` flushes after each answer.
+        if !is_streaming_utility(name)
+            || matches!(name, "cat" | "tee" | "dd" | "yes" | "seq" | "bc")
+        {
             return builtins::Buffering::Unbuffered;
         }
         let terminal = inherits
@@ -10151,7 +10153,7 @@ impl Interpreter {
             };
             if stdin.is_none() && !reads_pipe_itself && self.stdin.pipe().is_some() {
                 let read_args = (reader == "read").then_some(reader_args);
-                Box::pin(self.fill_input(&self.stdin, demand, read_args, true)).await;
+                Box::pin(self.fill_input(&self.stdin, demand, read_args)).await;
             }
 
             // Without an input of its own the command reads the shell's

@@ -198,6 +198,14 @@ async fn a_terminal_shows_each_line_at_once() {
         "nl",
         "fold -w 5",
         "paste -",
+        "comm - /tmp/tick",
+        "join -a 1 - /tmp/tick",
+        "pr -t",
+        "pr",
+        "pr -m -t - /tmp/tick",
+        "od -w2",
+        "tr -s a",
+        "factor",
         "awk '{ print } END { system(\"\") }'",
         "awk 1 2>/dev/null",
         "bash -c 'sed p'",
@@ -826,6 +834,56 @@ async fn line_tools_answer_the_same_however_input_arrives() {
         "tee /tmp/w /tmp/w2",
         "tee -a /tmp/w",
         "tee /tmp/w /nodir/x",
+        "comm - /tmp/in",
+        "comm /tmp/in -",
+        "comm -3 --total - /tmp/in2",
+        "comm -z - /tmp/in2",
+        "comm --check-order /tmp/in2 -",
+        "comm --nocheck-order - /tmp/in2",
+        "comm - -",
+        "comm - /nodir/x",
+        "join - /tmp/in",
+        "join /tmp/in -",
+        "join -a 1 -a 2 - /tmp/in2",
+        "join -v 2 -i - /tmp/in2",
+        "join --header -o auto -e x - /tmp/in2",
+        "join -t , -1 2 --nocheck-order - /tmp/in2",
+        "join --check-order - /tmp/in2",
+        "join - -",
+        "join - /nodir/x",
+        "pr -h t -D d",
+        "pr -h t -D d -l 13 +2",
+        "pr -h t -D d -l 13 +1:1 -",
+        "pr -t -n -d",
+        "pr -t -2 -l 12",
+        "pr -h t -D d -3 -a -n -l 14 -d",
+        "pr -h t -D d -2 -l 13 -d -F",
+        "pr -m -t - /tmp/in2",
+        "pr -m -h t -D d -l 12 /tmp/in2 -",
+        "od",
+        "od -c",
+        "od -A x -t x1z -v",
+        "od -w3 -t o1 -",
+        "od -j 5 -t d2",
+        "od -N 5 -c",
+        "od -S 2",
+        "od -",
+        "factor",
+        "factor -h",
+        "bc",
+        "bc -l /tmp/in2",
+        "bc -",
+        "tr -s o",
+        "tr -s a-z",
+        "tr -s a-z x",
+        "tr -cs a-z '\\n'",
+        "tr -ds a o",
+        "LC_ALL=C tr -s a-z x",
+        "dd",
+        "dd bs=3",
+        "dd bs=2 count=3 skip=1",
+        "dd obs=5 conv=ucase status=noxfer",
+        "dd bs=4 conv=sync",
         "xargs",
         "xargs -n 2",
         "xargs -L 1",
@@ -847,6 +905,10 @@ async fn line_tools_answer_the_same_however_input_arrives() {
         let mut bash = Bash::new();
         bash.fs()
             .write_file("/tmp/in".as_ref(), input)
+            .await
+            .unwrap();
+        bash.fs()
+            .write_file("/tmp/in2".as_ref(), b"2\na 1\nb,2\none\n")
             .await
             .unwrap();
         for tool in tools {
@@ -929,6 +991,17 @@ async fn line_tools_at_the_ends_of_a_live_pipe() {
         (
             "{ echo 1; echo 2; sleep 1; echo 3; } | { head -n 1; echo -; cat; }",
             "1\n-\n3\n",
+        ),
+        // What counts its input leaves the rest too.
+        (
+            "for t in 'dd bs=1 count=2 status=none' 'xxd -p -l 2' 'od -A n -t x1 -N 2' 'mapfile -n 1 x'; do
+               { echo a; echo b; sleep 1; echo c; } | { $t; cat; echo -; }
+             done",
+            "a\nb\nc\n-\n610a\nb\nc\n-\n 61 0a\nb\nc\n-\nb\nc\n-\n",
+        ),
+        (
+            "yes | dd bs=1 count=2 status=none; echo ${PIPESTATUS[@]}",
+            "y\n141 0\n",
         ),
         // Plain `xargs` waits for all of it.
         ("/tmp/tick | xargs", "1 2 3 4 5 6 7 8 9\n"),
@@ -1069,5 +1142,39 @@ mod jq {
             .await;
         assert!(started.elapsed() < Duration::from_secs(20));
         assert!(out.map_or(true, |out| out.exit_code != 0));
+    }
+}
+
+/// `bc` answers each line, also through a pipe, and `quit` leaves the rest.
+#[tokio::test(start_paused = true)]
+async fn a_running_bc_answers_line_by_line() {
+    for (script, stdout) in [
+        (
+            "coproc bc; for e in 'x = 2 + 3' 'x * 2' '1 +' 'x ^ 3'; do echo \"$e\" >&${COPROC[1]}; done
+             read -r a <&${COPROC[0]}; read -r b <&${COPROC[0]}; echo $a $b
+             echo quit >&${COPROC[1]}; wait; echo $?",
+            "10 125\n0\n",
+        ),
+        (
+            "/tmp/tick | bc | while read -r n; do echo $n $SECONDS; [ $n = 2 ] && break; done",
+            "1 0\n2 10\n",
+        ),
+        (
+            "{ echo 1+1; echo quit; sleep 30; } | { bc; echo $SECONDS; }",
+            "2\n0\n",
+        ),
+        (
+            "/tmp/tick | dd bs=9 status=none | while read -r n; do echo $n $SECONDS; [ $n = 2 ] && break; done",
+            "1 0\n2 10\n",
+        ),
+        ("yes a | tr -s a | dd obs=3 | head -c 4; echo ${PIPESTATUS[@]}", "a\na\n141 141 141 0\n"),
+        ("yes 1+1 | bc | head -n 1; echo ${PIPESTATUS[@]}", "2\n141 141 0\n"),
+        ("yes a | comm - /dev/null | head -n 1; echo ${PIPESTATUS[@]}", "a\n141 141 0\n"),
+        ("yes a | join -a 1 - /dev/null | head -n 1; echo ${PIPESTATUS[@]}", "a\n141 141 0\n"),
+        ("yes 6 | factor | od -c -v | pr -t | head -n 1 | wc -l", "1\n"),
+        ("{ echo ab; sleep 1; echo c; } | { od -A n -N 2 -c; cat; }", "   a   b\n\nc\n"),
+    ] {
+        let out = run(&format!("{TICKER}{script}")).await;
+        assert_eq!(&*out.stdout, stdout, "{script} {}", out.stderr);
     }
 }

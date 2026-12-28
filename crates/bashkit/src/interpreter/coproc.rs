@@ -656,14 +656,13 @@ impl Interpreter {
         source: &super::stdin::ShellStdin,
         demand: StdinDemand,
         read_args: Option<&[String]>,
-        head_closes: bool,
     ) {
         let timeout = read_args.and_then(|args| builtins::record_spec(args).1);
         let status = match timeout {
             Some(0.0) => i32::from(!source.is_ready()),
             Some(secs) if secs > 0.0 => {
                 let wait = std::time::Duration::from_secs_f64(secs.min(86_400.0));
-                let fill = source.fill(demand, head_closes);
+                let fill = source.fill(demand);
                 match self.timer().timeout(wait, fill).await {
                     Ok(()) => 0,
                     // 128 + SIGALRM
@@ -671,7 +670,7 @@ impl Interpreter {
                 }
             }
             _ => {
-                source.fill(demand, head_closes).await;
+                source.fill(demand).await;
                 0
             }
         };
@@ -689,7 +688,7 @@ impl Interpreter {
         demand: StdinDemand,
         read_args: Option<&[String]>,
     ) -> Option<crate::StreamData> {
-        self.fill_input(source, demand, read_args, false).await;
+        self.fill_input(source, demand, read_args).await;
         source.take(|bytes| match (read_args, demand) {
             (_, StdinDemand::Nothing) => 0,
             (Some(args), _) => builtins::read_consumed_len(bytes, args),
