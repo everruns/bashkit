@@ -466,6 +466,26 @@ async fn timeout_returns_what_was_printed_before_it() {
     }
 }
 
+/// What `timeout` stops leaves no nesting level behind: `$(...)` and prompts
+/// failed after 32 of them.
+#[tokio::test(start_paused = true)]
+async fn timeout_leaves_no_nesting_level_behind() {
+    for command in [
+        "bash -c 'x=$(sleep 9)'",
+        "f",
+        "bash -c 'p=\"\\$(sleep 9)\"; : \"${p@P}\"'",
+        "bash -c 'while sleep 9; do :; done'",
+    ] {
+        let script = format!(
+            "f() {{ echo \"$(sleep 9)\"; }}; q='$(echo prompt)'\n\
+             for i in {{1..40}}; do timeout 0.01 {command}; done\n\
+             echo \"$(echo ok) ${{q@P}}\""
+        );
+        let result = Bash::new().exec(&script).await.expect(command);
+        assert_eq!(result.stdout, "ok prompt\n", "{command}: {}", result.stderr);
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn timeout_keeps_stderr_where_it_was_sent() {
     for (script, stdout, stderr) in [

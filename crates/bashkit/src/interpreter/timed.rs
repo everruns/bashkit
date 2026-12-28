@@ -29,6 +29,7 @@ struct Place {
     c_string_depth: usize,
     child_shell_depth: usize,
     loop_depth: usize,
+    loop_counts: usize,
     return_depth: usize,
     trap_nesting: usize,
     in_trap: bool,
@@ -46,6 +47,8 @@ struct Place {
     proc_subs: usize,
     current_line: usize,
     // Words being expanded.
+    subst_depth: usize,
+    prompt_depth: usize,
     reentry_depth: usize,
     operand_tilde: bool,
     operand_expand_depth: usize,
@@ -268,6 +271,7 @@ impl Interpreter {
             c_string_depth: self.c_string_depth,
             child_shell_depth: self.child_shell_depth,
             loop_depth: self.loop_depth,
+            loop_counts: self.counters.loop_iterations.len(),
             return_depth: self.return_depth,
             trap_nesting: self.trap_nesting,
             in_trap: self.in_trap,
@@ -284,6 +288,8 @@ impl Interpreter {
             own_stderr: self.own_stderr.clone(),
             proc_subs: self.deferred_proc_subs.len(),
             current_line: self.current_line,
+            subst_depth: self.counters.subst_depth,
+            prompt_depth: self.counters.prompt_depth,
             reentry_depth: self.reentry_depth,
             operand_tilde: self.operand_tilde,
             operand_expand_depth: self.operand_expand_depth,
@@ -307,6 +313,7 @@ impl Interpreter {
         self.c_string_depth = place.c_string_depth;
         self.child_shell_depth = place.child_shell_depth;
         self.loop_depth = place.loop_depth;
+        self.counters.loop_iterations.truncate(place.loop_counts);
         self.return_depth = place.return_depth;
         self.trap_nesting = place.trap_nesting;
         self.in_trap = place.in_trap;
@@ -323,6 +330,8 @@ impl Interpreter {
         self.own_stderr = place.own_stderr;
         self.deferred_proc_subs.truncate(place.proc_subs);
         self.current_line = place.current_line;
+        self.counters.subst_depth = place.subst_depth;
+        self.counters.prompt_depth = place.prompt_depth;
         self.reentry_depth = place.reentry_depth;
         self.operand_tilde = place.operand_tilde;
         self.operand_expand_depth = place.operand_expand_depth;
