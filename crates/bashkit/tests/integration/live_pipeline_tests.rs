@@ -1438,9 +1438,11 @@ async fn jq_threads_are_bounded() {
         );
         assert!(started.elapsed() < Duration::from_secs(10), "{filter}");
     }
-    let mut bash = Bash::builder()
-        .limits(ExecutionLimits::new().max_stdout_bytes(100_000))
-        .build();
+    // jq prints up to a quarter of the memory limit: 64 MB take it long.
+    let limits = ExecutionLimits::new()
+        .max_stdout_bytes(100_000)
+        .max_live_intermediate_bytes(4_000_000);
+    let mut bash = Bash::builder().limits(limits).build();
     for script in [
         "jq -n 'repeat(1)' | tail -n 1; echo ${PIPESTATUS[0]}",
         "echo 1 | jq -n 'input | repeat(.)' > /tmp/o; echo $?",
