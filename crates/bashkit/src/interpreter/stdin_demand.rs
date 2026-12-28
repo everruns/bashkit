@@ -671,6 +671,8 @@ mod tests {
 
     #[test]
     fn operands_and_options_decide() {
+        // `jq` is not a bundled command in a build without the feature.
+        let in_this_build = |line: &str| cfg!(feature = "jq") || !line.starts_with("jq ");
         for reads in [
             "sed p",
             "sed -n -e p",
@@ -714,6 +716,9 @@ mod tests {
             "dd bs=2",
             "make -f -",
         ] {
+            if !in_this_build(reads) {
+                continue;
+            }
             assert_eq!(demand(reads), Some(StdinDemand::All), "{reads}"); // debug-ok: assert-failure message
         }
         for not in [
@@ -749,6 +754,9 @@ mod tests {
             "rm f",
             "read -t 0",
         ] {
+            if !in_this_build(not) {
+                continue;
+            }
             assert_eq!(demand(not), Some(StdinDemand::Nothing), "{not}"); // debug-ok: assert-failure message
         }
         assert_eq!(demand("rm -i f"), None);
