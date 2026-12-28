@@ -467,6 +467,7 @@ mod profile;
 mod runtime_call;
 #[cfg(any(feature = "python", feature = "typescript"))]
 pub mod runtime_value;
+mod shared_sort;
 mod snapshot;
 mod stream;
 #[cfg(feature = "terminal")]

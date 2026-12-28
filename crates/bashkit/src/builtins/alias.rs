@@ -2,6 +2,7 @@
 //!
 //! Directly mutate aliases via [`ShellRef`](super::ShellRef).
 
+use crate::shared_sort::SharedSort as _;
 use async_trait::async_trait;
 
 use super::helpers::single_quote;
@@ -54,7 +55,7 @@ impl Builtin for Alias {
         if args.is_empty() || print_all {
             // List all aliases
             let mut sorted: Vec<_> = shell.aliases.iter().collect();
-            sorted.sort_by_key(|(k, _)| (*k).clone());
+            sorted.shared_sort_by_key(|(k, _)| (*k).clone());
             let mut output = String::new();
             for (name, value) in sorted {
                 output.push_str(&format!("alias {name}={}\n", single_quote(value)));

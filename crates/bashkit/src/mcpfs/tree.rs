@@ -1,3 +1,4 @@
+use crate::shared_sort::SharedSort as _;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::path::Path;
@@ -373,7 +374,7 @@ impl Node {
 
     fn sort_children(&mut self) {
         self.children
-            .sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
+            .shared_sort_by(|(left, _), (right, _)| left.cmp(right));
     }
 }
 

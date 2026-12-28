@@ -8,6 +8,7 @@
 //! order (EXIT, signals by number, DEBUG, ERR, RETURN) with re-readable
 //! single quoting.
 
+use crate::shared_sort::SharedSort as _;
 use async_trait::async_trait;
 
 use super::helpers::single_quote;
@@ -129,7 +130,7 @@ impl Builtin for Trap {
                         (rank, key, cmd)
                     })
                     .collect();
-                sorted.sort();
+                sorted.shared_sort();
                 for (_, key, cmd) in sorted {
                     output.push_str(&format_trap(key, cmd));
                 }

@@ -13,6 +13,7 @@
 //!   compgen -c                                # commands (builtins, functions, aliases, PATH)
 //!   compgen -A function                       # by action type
 
+use crate::shared_sort::SharedSort as _;
 use async_trait::async_trait;
 
 use super::{Builtin, Context};
@@ -236,7 +237,7 @@ impl Builtin for Compgen {
             ));
         }
 
-        completions.sort();
+        completions.shared_sort();
         completions.dedup();
 
         if completions.is_empty() {

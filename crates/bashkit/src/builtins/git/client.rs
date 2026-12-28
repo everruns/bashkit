@@ -10,6 +10,7 @@
 //!
 //! Future phases may integrate more deeply with gitoxide for full compatibility.
 
+use crate::shared_sort::SharedSort as _;
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -577,9 +578,9 @@ impl GitClient {
             }
         }
 
-        status.staged.sort();
-        status.modified.sort();
-        status.untracked.sort();
+        status.staged.shared_sort();
+        status.modified.shared_sort();
+        status.untracked.shared_sort();
 
         Ok(status)
     }
@@ -1037,7 +1038,7 @@ impl GitClient {
         }
 
         // Sort branches, current first
-        branches.sort_by(|a, b| {
+        branches.shared_sort_by(|a, b| {
             if a.current && !b.current {
                 std::cmp::Ordering::Less
             } else if !a.current && b.current {
@@ -1467,7 +1468,7 @@ impl GitClient {
             }
         }
 
-        files.sort();
+        files.shared_sort();
         Ok(files)
     }
 

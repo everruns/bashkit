@@ -25,6 +25,7 @@
 //! allocation and keep their leases through preprocessing and word consumption.
 
 use super::*;
+use crate::shared_sort::SharedSort as _;
 
 /// Case change for `${v^}`, `${v,}` and `${v~}`.
 #[derive(Clone, Copy)]
@@ -1758,7 +1759,7 @@ impl Interpreter {
             if let Some(c) = s.find(':') {
                 starts.push(c + 1);
             }
-            starts.sort_unstable();
+            starts.shared_sort();
             if let Some(expanded) = self.tilde_expand_literal(s, &starts, true, i + 1 < n)? {
                 // The preprocessed literal and expand_word's copy coexist.
                 leases.push(self.execution_budget.lease_bytes(expanded.len())?);
@@ -2047,7 +2048,7 @@ impl Interpreter {
                 names.push(k.clone());
             }
         }
-        names.sort();
+        names.shared_sort();
         names
     }
 

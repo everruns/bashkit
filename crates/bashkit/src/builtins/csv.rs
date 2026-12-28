@@ -10,6 +10,7 @@
 //!   csv sort name data.csv
 //!   echo "a,b\n1,2" | csv count
 
+use crate::shared_sort::SharedSort as _;
 use async_trait::async_trait;
 
 use super::{Builtin, Context, read_text_file, resolve_path};
@@ -345,7 +346,7 @@ impl Builtin for Csv {
                 };
 
                 let mut sorted_rows = table.rows.clone();
-                sorted_rows.sort_by(|a, b| {
+                sorted_rows.shared_sort_by(|a, b| {
                     let va = a.get(col_idx).map(|s| s.as_str()).unwrap_or("");
                     let vb = b.get(col_idx).map(|s| s.as_str()).unwrap_or("");
                     // Try numeric sort first, fall back to string

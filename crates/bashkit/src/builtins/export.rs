@@ -1,5 +1,6 @@
 //! export builtin - mark variables for export
 
+use crate::shared_sort::SharedSort as _;
 use async_trait::async_trait;
 
 use super::{Builtin, Context};
@@ -20,7 +21,7 @@ impl Builtin for Export {
         if ctx.args.first().map(|s| s.as_str()) == Some("-p") {
             let mut output = String::new();
             let mut pairs: Vec<_> = ctx.env.iter().collect();
-            pairs.sort_by_key(|(k, _)| (*k).clone());
+            pairs.shared_sort_by_key(|(k, _)| (*k).clone());
             for (name, value) in pairs {
                 output.push_str(&format!("declare -x {}=\"{}\"\n", name, value));
             }
