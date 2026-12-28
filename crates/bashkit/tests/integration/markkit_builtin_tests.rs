@@ -283,3 +283,29 @@ async fn extraction_stops_at_exec_deadline() {
     };
     assert!(timed_out, "exec did not time out: {r:?}"); // debug-ok: test diagnostics
 }
+
+// Up to markkit 0.3.4 a carriage return in `<pre>` inside a list or quote ended
+// the line without the container's indentation, so the rest of the code left
+// its block and a Markdown reader saw live HTML.
+#[tokio::test]
+async fn page_code_cannot_leave_its_block_as_raw_html() {
+    let mut bash = Bash::new();
+    let page = "<ul><li><pre>a&#13;&lt;script>alert(1)&lt;/script></pre></li></ul>\
+                <blockquote><pre>b&#13;&lt;img src=x></pre></blockquote>";
+    bash.fs()
+        .write_file(std::path::Path::new("/p.html"), page.as_bytes())
+        .await
+        .unwrap();
+    let r = run(&mut bash, "markkit extract --file /p.html").await;
+    assert_eq!(r.exit_code, 0, "{}", r.stderr);
+    assert!(!r.stdout.contains('\r'), "{:?}", r.stdout); // debug-ok: test diagnostics
+    let line = |needle: &str| {
+        r.stdout
+            .lines()
+            .find(|l| l.contains(needle))
+            .unwrap_or_else(|| panic!("{needle} missing: {:?}", r.stdout)) // debug-ok: test diagnostics
+            .to_string()
+    };
+    assert!(line("<script>").starts_with("  "), "{}", r.stdout);
+    assert!(line("<img").starts_with('>'), "{}", r.stdout);
+}
