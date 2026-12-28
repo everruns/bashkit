@@ -183,26 +183,51 @@ struct ProbeLimits {
     stream_cap: usize,
 }
 
-/// Best-effort peak-RSS readback for a live child via unix `ps` (`None`
-/// where unavailable, e.g. Windows — there the wall/kill/cap bounds below
-/// still hold, only the numeric RSS readback is absent).
+/// Reaps the child if it has ended, with its peak RSS in KiB.
+///
+/// Decision: the kernel reports the peak when it reaps the child. Sampling a
+/// live child with `ps` found nothing when the child was faster than `ps`.
 #[cfg(unix)]
-fn sample_rss_kb(pid: u32) -> Option<u64> {
-    let out = Command::new("ps")
-        .args(["-o", "rss=", "-p", &pid.to_string()])
-        .output()
-        .ok()?;
-    String::from_utf8(out.stdout)
-        .ok()?
-        .trim()
-        .parse::<u64>()
-        .ok()
+fn try_reap(
+    child: &mut std::process::Child,
+) -> std::io::Result<Option<(std::process::ExitStatus, Option<u64>)>> {
+    use std::os::unix::process::ExitStatusExt;
+    let mut status = 0;
+    // SAFETY: `rusage` is plain integers, so zeroes are a valid value.
+    let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+    // SAFETY: both pointers are to live locals, and the PID is our own child,
+    // which nothing else reaps: callers stop asking once it has ended.
+    let reaped = unsafe {
+        libc::wait4(
+            child.id() as libc::pid_t,
+            &mut status,
+            libc::WNOHANG,
+            &mut usage,
+        )
+    };
+    match reaped {
+        0 => Ok(None),
+        -1 => Err(std::io::Error::last_os_error()),
+        _ => {
+            let peak = usage.ru_maxrss as u64;
+            // macOS counts bytes, the others KiB.
+            let peak_kb = if cfg!(target_os = "macos") {
+                peak / 1024
+            } else {
+                peak
+            };
+            let status = std::process::ExitStatus::from_raw(status);
+            Ok(Some((status, Some(peak_kb))))
+        }
+    }
 }
 
 /// No RSS readback off unix; the deadline/kill/cap bounds are platform-wide.
 #[cfg(not(unix))]
-fn sample_rss_kb(_pid: u32) -> Option<u64> {
-    None
+fn try_reap(
+    child: &mut std::process::Child,
+) -> std::io::Result<Option<(std::process::ExitStatus, Option<u64>)>> {
+    Ok(child.try_wait()?.map(|status| (status, None)))
 }
 
 /// Portable signal-death readback (`ExitStatusExt::signal` is unix-only).
@@ -325,7 +350,6 @@ fn run_bounded_child(argv: &[&str], limits: &ProbeLimits) -> ProbeRun {
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn bounded probe child");
-    let child_id: u32 = child.id();
     let mut max_rss_kb: Option<u64> = None;
     let stdout_pipe: Box<dyn Read + Send> = Box::new(child.stdout.take().expect("probe stdout"));
     let stderr_pipe: Box<dyn Read + Send> = Box::new(child.stderr.take().expect("probe stderr"));
@@ -378,9 +402,10 @@ fn run_bounded_child(argv: &[&str], limits: &ProbeLimits) -> ProbeRun {
                 }
             }
         }
-        match child.try_wait() {
-            Ok(Some(status)) => {
+        match try_reap(&mut child) {
+            Ok(Some((status, peak))) => {
                 exit_status = Some(status);
+                max_rss_kb = peak;
                 break;
             }
             Ok(None) => {}
@@ -391,14 +416,6 @@ fn run_bounded_child(argv: &[&str], limits: &ProbeLimits) -> ProbeRun {
             kill(&mut child, &mut killed);
             break;
         }
-        // Active RSS readback while the child runs (unix only). Every poll:
-        // the child is provably alive here (it has not yet reaped), so a
-        // RSS readback, unix only: the child is alive at each poll,
-        // so a gap only means the sampler found no live PID. Off unix
-        // the wall/kill/cap bounds still hold without numeric readback.
-        if let Some(rss) = sample_rss_kb(child_id) {
-            max_rss_kb = Some(max_rss_kb.unwrap_or(0).max(rss));
-        }
         thread::sleep(Duration::from_millis(20));
     }
     // Cleanup phase: bounded reap, then bounded reader completion. No fresh
@@ -406,9 +423,10 @@ fn run_bounded_child(argv: &[&str], limits: &ProbeLimits) -> ProbeRun {
     // point is reported truthfully instead of hanging the suite.
     let mut cleanup_failed = false;
     while exit_status.is_none() {
-        match child.try_wait() {
-            Ok(Some(status)) => {
+        match try_reap(&mut child) {
+            Ok(Some((status, peak))) => {
                 exit_status = Some(status);
+                max_rss_kb = peak;
                 break;
             }
             Ok(None) => {
