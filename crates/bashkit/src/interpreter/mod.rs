@@ -358,6 +358,12 @@ fn subcommand_to_command(cmd: &builtins::SubCommand) -> Command {
     })
 }
 
+/// Whether a definition of function `name` fails when it runs (`f$x() ...`).
+/// `analyze` asks this too.
+pub(crate) fn function_name_is_refused(name: &str) -> bool {
+    name.contains(['$', '`', '\u{1e}', '\u{1f}', '\x00'])
+}
+
 /// Check if a name is a shell keyword (for `command -v`/`command -V`).
 fn is_keyword(name: &str) -> bool {
     matches!(
@@ -679,11 +685,16 @@ pub(crate) struct SessionCode<'a> {
 }
 
 impl SessionCode<'_> {
-    /// True when a script invoking `names` (and defining `script_functions`)
-    /// could run code held here: a trap set earlier, a prompt variable
-    /// holding `$(…)`, a function or alias defined earlier, or a name that is
-    /// no builtin and so can only resolve to a script file.
-    pub(crate) fn hides_code(&self, names: &[&str], script_functions: &[String]) -> bool {
+    /// True when a script could run code held here: a trap set earlier, a
+    /// prompt variable holding `$(…)`, a function or alias defined earlier, or
+    /// a name that is no builtin and so can only resolve to a script file.
+    /// `reached` are the functions it defines that every call of them reaches.
+    pub(crate) fn hides_code(
+        &self,
+        analysis: &crate::analysis::ScriptAnalysis,
+        reached: &[String],
+    ) -> bool {
+        let names = analysis.command_names();
         if self.traps.values().any(|action| !action.is_empty()) {
             return true;
         }
@@ -713,7 +724,7 @@ impl SessionCode<'_> {
                     || alias == "coproc"
                     || alias.starts_with('{')
                     || names.contains(&alias.as_str())
-                    || script_functions.contains(alias)
+                    || analysis.functions.contains(alias)
             })
         {
             return true;
@@ -730,7 +741,7 @@ impl SessionCode<'_> {
                     .host_builtins
                     .is_some_and(|reg| reg.lookup(name).is_some())
                 || is_keyword(name);
-            !registered && !script_functions.iter().any(|f| f == name)
+            !registered && !reached.iter().any(|f| f == name)
         })
     }
 
@@ -11397,9 +11408,13 @@ impl Interpreter {
         }
     }
 
-    /// Whether a script invoking `names` (and defining `script_functions`)
-    /// could run code held in this shell's state. See [`SessionCode`].
-    pub(crate) fn hides_session_code(&self, names: &[&str], script_functions: &[String]) -> bool {
+    /// Whether a script could run code held in this shell's state. See
+    /// [`SessionCode::hides_code`].
+    pub(crate) fn hides_session_code(
+        &self,
+        analysis: &crate::analysis::ScriptAnalysis,
+        reached: &[String],
+    ) -> bool {
         SessionCode {
             traps: &self.scoped.traps,
             aliases: &self.scoped.aliases,
@@ -11412,7 +11427,7 @@ impl Interpreter {
             assoc_arrays: &self.scoped.assoc_arrays,
             env: &self.env,
         }
-        .hides_code(names, script_functions)
+        .hides_code(analysis, reached)
     }
 
     /// True if `name` resolves through the host-owned builtin registry.
@@ -12660,9 +12675,11 @@ impl Interpreter {
                 if resolved == "PWD" {
                     self.pwd_shadow = Some(self.cwd.clone());
                 }
-                // Without -v, a name that is no variable unsets the function.
+                // Without -v, a name that is no variable unsets the function,
+                // but not through a nameref (bash; `analyze` relies on it).
                 if !unset_var
                     && !unset_nameref
+                    && resolved == **arg
                     && !self.is_variable_set(&resolved)
                     && !self.scoped.arrays.contains_key(&resolved)
                     && !self.scoped.assoc_arrays.contains_key(&resolved)
@@ -14753,10 +14770,7 @@ impl Interpreter {
         }
         // `$foo-bar() {...}`, `foo-$(cmd)() {...}`: bash parses these but
         // refuses the name when the definition runs.
-        if func_def
-            .name
-            .contains(['$', '`', '\u{1e}', '\u{1f}', '\x00'])
-        {
+        if function_name_is_refused(&func_def.name) {
             let shown: String = func_def
                 .name
                 .chars()
@@ -14841,8 +14855,25 @@ impl Interpreter {
 
     /// `export v=*`: a declaration operand that is an assignment.
     #[inline(never)]
-    fn is_decl_assignment_word(word: &Word) -> bool {
-        matches!(word.parts.first(), Some(WordPart::Literal(s)) if Self::is_assignment_prefix(s))
+    pub(crate) fn is_decl_assignment_word(word: &Word) -> bool {
+        let Some(WordPart::Literal(first)) = word.parts.first() else {
+            return false;
+        };
+        // For bash `"v="$y` is an ordinary word.
+        if Self::part_is_quoted(word, 0) {
+            return false;
+        }
+        // `a[$i]=v`: the subscript ends in a later part.
+        let computed_subscript = || {
+            first
+                .split_once('[')
+                .is_some_and(|(name, _)| Self::is_assignment_prefix(&format!("{name}=")))
+                && word.parts.iter().enumerate().skip(1).any(|(i, part)| {
+                    matches!(part, WordPart::Literal(s) if s.contains("]=") || s.contains("]+="))
+                        && !Self::part_is_quoted(word, i)
+                })
+        };
+        Self::is_assignment_prefix(first) || computed_subscript()
     }
 
     /// An assignment operand after brace expansion, as the word that a plain

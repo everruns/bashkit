@@ -122,6 +122,16 @@ ref=
 x=
 ### end
 
+### nameref_unset_keeps_function
+# unset through nameref does not remove a function
+f() { echo function; }
+declare -n ref=f
+unset ref
+f
+### expect
+function
+### end
+
 ### nameref_chain
 # Chain of namerefs
 x=foo

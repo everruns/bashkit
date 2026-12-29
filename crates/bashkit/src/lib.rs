@@ -2016,15 +2016,16 @@ impl Bash {
                 self.max_input_bytes,
             )));
         }
-        let mut analysis =
-            analysis::analyze_with_limits(script, self.max_ast_depth, self.max_parser_operations)?;
+        let (mut analysis, functions) = analysis::analyze_in_shell(
+            script,
+            self.max_ast_depth,
+            self.max_parser_operations,
+            false,
+        )?;
         // THREAT[TM-ESC-032]: this instance's state (traps, functions,
         // aliases and prompt variables from earlier calls) can run code the
         // script text does not contain.
-        if self
-            .interpreter
-            .hides_session_code(&analysis.command_names(), &analysis.functions)
-        {
+        if self.interpreter.hides_session_code(&analysis, &functions) {
             analysis.has_interpreter_reentry = true;
         }
         Ok(analysis)

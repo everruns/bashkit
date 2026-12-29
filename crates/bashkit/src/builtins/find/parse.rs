@@ -192,7 +192,8 @@ pub(super) struct Parsed {
 
 /// Identity the ownership tests compare against (the single virtual user).
 pub(super) struct Identity<'a> {
-    pub username: &'a str,
+    /// `None` accepts every name, for analysis: only the shell knows its user.
+    pub username: Option<&'a str>,
     pub uid: u64,
     pub gid: u64,
 }
@@ -611,7 +612,7 @@ impl Parser<'_> {
 
     fn owner_arg(&mut self, pred: &str, group: bool) -> PResult<Expr> {
         let v = self.arg(pred)?;
-        let (id, name_ok) = if v == self.ident.username {
+        let (id, name_ok) = if self.ident.username.is_none_or(|name| v == name) {
             (
                 if group {
                     self.ident.gid
@@ -874,7 +875,7 @@ mod tests {
     use super::*;
 
     const ID: Identity<'static> = Identity {
-        username: "sandbox",
+        username: Some("sandbox"),
         uid: 1000,
         gid: 1000,
     };
