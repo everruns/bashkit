@@ -16,7 +16,13 @@ enum Frame {
     /// Shell code inside `$(` (or `(` nesting within it).
     Code,
     Single,
+    /// `$'...'`, where `\'` is no end.
+    AnsiC,
     Double,
+    /// `${...}`, in `"..."` if `quoted`: `'` is an ordinary character there.
+    Brace {
+        quoted: bool,
+    },
     Backtick,
 }
 
@@ -122,6 +128,9 @@ pub(crate) struct SubstScanner {
     code: Vec<CodeState>,
     mode: Mode,
     prev: Option<char>,
+    /// The last char was a `$` that can start an expansion: neither escaped
+    /// nor the second one of `$$`.
+    dollar: bool,
     /// `<` chars seen in a row in code context.
     lt_run: usize,
 }
@@ -143,6 +152,7 @@ impl SubstScanner {
             }],
             mode: Mode::Normal,
             prev: None,
+            dollar: false,
             lt_run: 0,
         }
     }
@@ -169,7 +179,7 @@ impl SubstScanner {
             Mode::Comment => {
                 if c == '\n' {
                     // Ends the command, as any newline does.
-                    return self.feed_code(c);
+                    return self.feed_code(c, false);
                 }
                 self.mode = Mode::Comment;
                 Step::Body
@@ -258,6 +268,10 @@ impl SubstScanner {
                     return self.feed_inner(c);
                 }
                 if c == '\'' || c == '"' {
+                    // `<<$'E'` ends at `E`.
+                    if self.prev == Some('$') && word.ends_with('$') {
+                        word.pop();
+                    }
                     self.mode = Mode::Delimiter {
                         strip_tabs,
                         word,
@@ -297,10 +311,22 @@ impl SubstScanner {
     }
 
     fn feed_normal(&mut self, c: char) -> Step {
+        let after_dollar = std::mem::replace(&mut self.dollar, false);
+        self.dollar = c == '$' && !after_dollar;
         match self.top() {
             Frame::Single => {
                 if c == '\'' {
                     self.stack.pop();
+                }
+                Step::Body
+            }
+            Frame::AnsiC => {
+                match c {
+                    '\\' => self.mode = Mode::Escape,
+                    '\'' => {
+                        self.stack.pop();
+                    }
+                    _ => {}
                 }
                 Step::Body
             }
@@ -310,8 +336,24 @@ impl SubstScanner {
                     '"' => {
                         self.stack.pop();
                     }
-                    '(' if self.prev == Some('$') => self.push_code(),
+                    '(' if after_dollar => self.push_code(),
+                    '{' if after_dollar => self.stack.push(Frame::Brace { quoted: true }),
                     '`' => self.stack.push(Frame::Backtick),
+                    _ => {}
+                }
+                Step::Body
+            }
+            Frame::Brace { quoted } => {
+                match c {
+                    '\\' => self.mode = Mode::Escape,
+                    '}' => {
+                        self.stack.pop();
+                    }
+                    '"' => self.stack.push(Frame::Double),
+                    '`' => self.stack.push(Frame::Backtick),
+                    '(' if after_dollar => self.push_code(),
+                    '{' if after_dollar => self.stack.push(Frame::Brace { quoted }),
+                    '\'' if !quoted => self.push_single(after_dollar),
                     _ => {}
                 }
                 Step::Body
@@ -326,7 +368,7 @@ impl SubstScanner {
                 }
                 Step::Body
             }
-            Frame::Code => self.feed_code(c),
+            Frame::Code => self.feed_code(c, after_dollar),
         }
     }
 
@@ -457,7 +499,15 @@ impl SubstScanner {
         }
     }
 
-    fn feed_code(&mut self, c: char) -> Step {
+    fn push_single(&mut self, after_dollar: bool) {
+        self.stack.push(if after_dollar {
+            Frame::AnsiC
+        } else {
+            Frame::Single
+        });
+    }
+
+    fn feed_code(&mut self, c: char, after_dollar: bool) -> Step {
         let lt_run = if c == '<' { self.lt_run + 1 } else { 0 };
         let heredoc_op = self.lt_run == 2 && c != '<' && self.arith_at().is_none();
         self.lt_run = lt_run;
@@ -470,6 +520,11 @@ impl SubstScanner {
                 quote: None,
             };
             return self.feed_inner(c);
+        }
+        if c == '{' && after_dollar {
+            self.quote_word();
+            self.stack.push(Frame::Brace { quoted: false });
+            return Step::Body;
         }
         let word_char = !c.is_whitespace()
             && !matches!(
@@ -500,7 +555,7 @@ impl SubstScanner {
             '\\' => self.mode = Mode::Escape,
             '\'' => {
                 self.quote_word();
-                self.stack.push(Frame::Single);
+                self.push_single(after_dollar);
             }
             '"' => {
                 self.quote_word();
@@ -621,6 +676,36 @@ mod tests {
             Some("echo \"$(echo ')')\"")
         );
         assert_eq!(body("echo `echo )`) x"), Some("echo `echo )`"));
+    }
+
+    #[test]
+    fn ansi_c_quotes_hide_parens() {
+        for text in [
+            r"echo $'it\'s )'",
+            r"echo a$'\')'')b'",
+            r"echo $$'a\' ''",
+            r"echo \$'a\' ''",
+            r#"echo "$'" $'\')'"#,
+            r#"echo "$(echo $'\')')""#,
+        ] {
+            assert_eq!(body(&format!("{text}) x")), Some(text));
+        }
+    }
+
+    #[test]
+    fn braces_hide_parens() {
+        for text in [
+            "echo ${x:-a)b}",
+            "echo ${x:-a # b)}",
+            "echo ${x#)} ${#x}",
+            "echo ${x:-')}'}",
+            "echo \"${x:-\"a)b\"}\"",
+            "echo \"${x:-it's)}\"",
+            "echo \"${x:-${y:-)}}\"",
+            "echo \"\\$(\" \"\\${\" $\\{",
+        ] {
+            assert_eq!(body(&format!("{text}) x")), Some(text));
+        }
     }
 
     #[test]

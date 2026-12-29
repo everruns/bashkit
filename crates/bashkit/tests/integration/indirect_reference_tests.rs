@@ -125,7 +125,6 @@ async fn indirect_reference_never_assigns() {
         "${w/a/${new=$x}}",
         "${u:-${new:=$x}}",
         "\"${new=$x}\"",
-        "$\\{new=$x}",
         "${ echo ran >&2; }",
     ] {
         for form in [
@@ -145,6 +144,16 @@ async fn indirect_reference_never_assigns() {
             }
         }
     }
+    // `$\{new=$x}` is text, an element's key in a map and an error in an array.
+    let script = r#"x='$(echo ran >&2)'; declare -A c; declare -n n=new
+r='c[$\{new=$x}]'; echo "${!r}"
+c['${new=$(echo ran >&2)}']=found; echo "${!r}"
+r='a[$\{new=$x}]'; echo "${!r}"
+echo "new=${new-unset}""#;
+    let result = Bash::new().exec(script).await.unwrap();
+    assert_eq!(result.stdout, "\nfound\nnew=unset\n");
+    assert!(!result.stderr.is_empty());
+    assert!(!result.stderr.lines().any(|l| l == "ran"));
     // A key that assigns nothing is read as in bash.
     for (key, value) in [
         ("a[${i:-1}]", "one"),

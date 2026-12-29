@@ -17,6 +17,8 @@ pub(crate) fn heredoc_eof_from_raw(raw: &str) -> (String, bool) {
             '\\' if chars.peek() == Some(&'\n') => {
                 chars.next();
             }
+            // `<<$'E'` and `<<$"E"` end at `E`. Bash also decodes `\t` there.
+            '$' if matches!(chars.peek(), Some('\'' | '"')) => {}
             '\\' => {
                 quoted = true;
                 if let Some(n) = chars.next() {

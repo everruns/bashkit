@@ -2,6 +2,7 @@
 
 ## 2026-12-29
 
+* **Quotes inside a substitution**: the scanner for the end of `$(...)` did not know `$'...'` or `${...}`, so `$(echo $'it\'s')` and `$(echo ${x:-a)b})` were syntax errors, and `"\$("` opened one. 101 of 175 generated forms differed from bash. Also `<<$'E'` ends at `E`, and `$\{a}` is text and no longer `${a}`. See [Parser](foundations/parser.md).
 * **Threat**: new TM-DOS-165. A 519-byte script of nested extglob groups took the parser 10 s and 2 GB (nightly `parser_fuzz`). The group reader had its own, simpler reading of quotes and `$`, and 16 of 38 probes differed from bash: backquotes were not run, `@($(printf '%s' 'a;b'))` ran `b`, and `*` in the value of `@("$x")` was a pattern. It uses the readers of other words now, and an unclosed group is a syntax error. See [Threat Model](security/threat-model.md).
 * **Threat**: TM-INT-001 hardened. `find -D` without a value panicked. Running it was caught, but since #3292 `analyze()` calls find's parser, so the panic reached the host. Found by the nightly `analyze_fuzz`; the test written for it found the same in `env -é`, which analysis has read since before 0.25.0. Both report the bad option now, `analyze()` turns any panic of a parser into an error, and a generated test ends every option of every such command early. See [Threat Model](security/threat-model.md).
 
