@@ -193,8 +193,9 @@ input is capped at `BASHKIT_MAX_CONFIG_BYTES` (10 MB).
 
 `profile` is a closed enum: `"hardened"`, `"standard"`, or `"interactive"`.
 It defaults to `"standard"`; fields under `limits` are explicit overrides.
-`max_file_size` also limits reads from mounted host directories; the other two
-file limits cover the in-memory filesystem.
+`max_file_size` also limits whole-file reads from mounted host directories
+(`cat`, `head`, `wc`, `grep` and others read large files in parts and are not
+bound by it); the other two file limits cover the in-memory filesystem.
 
 ## Contract
 

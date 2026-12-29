@@ -655,6 +655,13 @@ impl FileSystem for MountableFs {
         fs.read_file_bounded(&resolved, charge).await
     }
 
+    async fn open_reader(&self, path: &Path) -> Result<Option<Box<dyn super::FileReader>>> {
+        // THREAT[TM-DOS-046]: Validate path before delegation
+        self.validate_path(path)?;
+        let (fs, resolved) = self.resolve(path);
+        fs.open_reader(&resolved).await
+    }
+
     async fn write_file(&self, path: &Path, content: &[u8]) -> Result<()> {
         // THREAT[TM-DOS-046]: Validate path before delegation
         self.validate_path(path)?;

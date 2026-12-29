@@ -131,6 +131,30 @@ Do you need a custom filesystem?
 - Python validates the resolved source against the interpreter's live filesystem
   before applying `ReadOnlyFs`; wrappers must never hide self-mount identity.
 
+#### Reading in parts
+
+`FileSystem::open_reader` and `FsBackend::open_reader` return
+`Option<Box<dyn FileReader>>`: the size of the file and `read_at(offset, max)`.
+
+- The default is `Ok(None)`, "use `read_file`", so existing implementations keep
+  working. An error means the same; the error that a script sees is the one of
+  `read_file`. `RealFs` is the implementation in the crate; in-memory files are
+  whole already.
+- Every wrapper must forward the call and apply the same checks as in its
+  `read_file`. A wrapper that forgets it only loses the saving.
+  `partial_read_tests.rs` checks each one.
+- A reader holds the opened file. Replacing the path does not change what it
+  reads, as with an open descriptor, and it stops working when its execution
+  ends (`ExecutionFileReader`).
+- `FileParts` (`fs/reader.rs`) is what builtins use. It reads 64 KiB at a time
+  and charges each part as input before the command sees it, so
+  `max_aggregate_input_bytes` bounds a file of any size (TM-DOS-148).
+- `< FILE` is a file-backed `Pipe` (`Pipe::of_file`), so commands that stream
+  from a pipe do so from a file. A command that collects its stdin leases the
+  bytes and stops at `max_file_size` with `File too large`.
+- The filesystem handed between native addons (`interop/fs.rs`, ABI v1) and
+  filesystems written in Python or JavaScript have whole reads only.
+
 #### RealFs (Optional, `realfs` feature)
 - Direct access to a host directory as an `FsBackend`
 - Two modes: `ReadOnly` (safe) and `ReadWrite` (dangerous)
@@ -147,6 +171,9 @@ Do you need a custom filesystem?
   the read buffer and caps the read itself in case the size changes or is
   underreported. A larger file is `ErrorKind::FileTooLarge` (`EFBIG` in
   `python3`).
+- Files above 1 MiB, or above the ceiling if that is lower, are also offered in
+  parts, see [Reading in parts](#reading-in-parts). The ceiling does not apply
+  to those reads, since no more than a part is in memory.
 - Containment (TM-ESC-035): RealFs holds a `cap_std::fs::Dir` for the root and
   every operation passes a normalized relative path to it. Resolution happens
   inside the same kernel call as the operation (openat2 `RESOLVE_BENEATH` on

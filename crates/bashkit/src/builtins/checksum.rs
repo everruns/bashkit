@@ -81,6 +81,41 @@ async fn read_operand(ctx: &Context<'_>, file: &str) -> std::result::Result<Vec<
         .map_err(|e| crate::error::io_error_reason(&e))
 }
 
+/// The digest of a file or stdin, read in parts where that is possible.
+async fn digest_operand<D: Digest>(
+    ctx: &Context<'_>,
+    file: &str,
+) -> Result<std::result::Result<String, String>> {
+    let mut digest = D::new();
+    if file == "-" {
+        if let Some(stdin) = ctx.stdin {
+            digest.update(stdin.as_bytes());
+        }
+        if let Some(input) = ctx.stdin_stream() {
+            loop {
+                let part = input.read().await?;
+                if part.is_empty() {
+                    break;
+                }
+                digest.update(&part);
+            }
+        }
+        return Ok(Ok(hex(&digest.finalize())));
+    }
+    let Some(mut parts) = ctx.open_parts(&super::resolve_path(ctx.cwd, file)).await? else {
+        let data = read_operand(ctx, file).await;
+        return Ok(data.map(|data| hex(&D::digest(&data))));
+    };
+    loop {
+        match parts.read(crate::fs::PART_BYTES).await {
+            Ok(part) if part.is_empty() => return Ok(Ok(hex(&digest.finalize()))),
+            Ok(part) => digest.update(&part),
+            Err(e @ (crate::Error::ResourceLimit(_) | crate::Error::Cancelled)) => return Err(e),
+            Err(e) => return Ok(Err(crate::error::io_error_reason(&e))),
+        }
+    }
+}
+
 async fn checksum_execute<D: Digest>(ctx: &Context<'_>, cmd: &str) -> Result<ExecResult> {
     checksum_execute_args::<D>(ctx, cmd, ctx.args).await
 }
@@ -139,9 +174,9 @@ pub(super) async fn checksum_execute_args<D: Digest>(
     let mut output = String::new();
     let mut errors = super::OperandErrors::default();
     for file in &files {
-        match read_operand(ctx, file).await {
-            Ok(content) => {
-                output.push_str(&hex_digest::<D>(&content));
+        match digest_operand::<D>(ctx, file).await? {
+            Ok(digest) => {
+                output.push_str(&digest);
                 output.push_str("  ");
                 output.push_str(file);
                 output.push('\n');
@@ -183,10 +218,10 @@ async fn check_sums<D: Digest>(
                 }
                 continue;
             };
-            match read_operand(ctx, name).await {
-                Ok(data) => {
+            match digest_operand::<D>(ctx, name).await? {
+                Ok(digest) => {
                     verified += 1;
-                    if hex_digest::<D>(&data).eq_ignore_ascii_case(hash) {
+                    if digest.eq_ignore_ascii_case(hash) {
                         if !opts.quiet {
                             out.push_str(&format!("{name}: OK\n"));
                         }
@@ -264,9 +299,8 @@ fn parse_check_line(line: &str, hex_len: usize) -> Option<(&str, &str)> {
     (!name.is_empty()).then_some((hash, name))
 }
 
-fn hex_digest<D: Digest>(data: &[u8]) -> String {
-    let result = D::digest(data);
-    result.iter().map(|b| format!("{:02x}", b)).collect()
+fn hex(digest: &[u8]) -> String {
+    digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// `cksum` builtin - POSIX CRC-32 checksum and byte count.

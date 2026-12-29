@@ -15,6 +15,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::{Context, Poll, Waker};
 
+use crate::error::Result;
+use crate::fs::{FileParts, PART_BYTES};
+
 /// Bytes buffered before a writer waits.
 ///
 /// Linux buffers 64 KiB, but every byte a producer runs ahead costs
@@ -95,6 +98,18 @@ pub(crate) enum ReadSize {
     UpTo(usize),
 }
 
+/// A read on its way, which gives the file back when it is done.
+type FileRead =
+    std::pin::Pin<Box<dyn std::future::Future<Output = (FileParts, Result<Vec<u8>>)> + Send>>;
+
+/// What fills a pipe that is a file ([`Pipe::of_file`]).
+enum FileSide {
+    Idle(FileParts),
+    Reading(FileRead),
+    /// At the end, or it could not be read further.
+    Done(Option<crate::Error>),
+}
+
 type DirectWrite = Box<dyn Fn(&[u8]) + Send + Sync>;
 
 /// Takes the bytes of a [`Pipe`] at once, in the write itself.
@@ -136,6 +151,7 @@ impl Direct {
 #[derive(Default)]
 pub(crate) struct Pipe {
     state: Mutex<State>,
+    file: Option<Mutex<FileSide>>,
     direct: Option<Direct>,
     /// Its reader is done with everything before a write here goes ahead.
     before: std::sync::OnceLock<std::sync::Weak<Pipe>>,
@@ -187,10 +203,96 @@ impl Pipe {
                 buf: Vec::with_capacity(PIPE_CAPACITY),
                 ..Default::default()
             }),
-            direct: None,
-            before: Default::default(),
             _metadata_storage: Some(storage),
+            ..Self::default()
         }))
+    }
+
+    /// A pipe whose writer is an open file: what is read from it is read from
+    /// the file at that moment, a part at a time.
+    ///
+    /// Decision: everything that takes a stdin can take a pipe already, so a
+    /// large file goes the same way. Nothing runs beside the reader; the read
+    /// is kept here, so a reader that is dropped half-way loses no bytes.
+    pub(crate) fn of_file(
+        file: FileParts,
+        budget: &crate::limits::ExecutionBudget,
+    ) -> Result<Arc<Self>> {
+        // The part held here, and the copy that a reader gets of it.
+        let storage = budget.lease_bytes(std::mem::size_of::<Self>() + 2 * PART_BYTES)?;
+        Ok(Arc::new(Self {
+            file: Some(Mutex::new(FileSide::Idle(file))),
+            _metadata_storage: Some(storage),
+            ..Self::default()
+        }))
+    }
+
+    pub(crate) fn is_file(&self) -> bool {
+        self.file.is_some()
+    }
+
+    /// Bytes of the file that were not read yet, if it is still as large as
+    /// when it was opened.
+    pub(crate) fn file_rest(&self) -> Option<u64> {
+        let side = self
+            .file
+            .as_ref()?
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        match &*side {
+            FileSide::Idle(parts) => Some(parts.size().saturating_sub(parts.pos)),
+            _ => None,
+        }
+    }
+
+    /// Why the file ended early, once.
+    pub(crate) fn take_error(&self) -> Option<crate::Error> {
+        let mut side = self
+            .file
+            .as_ref()?
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        match &mut *side {
+            FileSide::Done(error) => error.take(),
+            _ => None,
+        }
+    }
+
+    /// Get the next part of the file if all of the last one is read.
+    fn poll_file(&self, file: &Mutex<FileSide>, cx: &mut Context<'_>) -> Poll<()> {
+        let mut side = file.lock().unwrap_or_else(|e| e.into_inner());
+        {
+            let s = self.lock();
+            if s.available() > 0 || s.write_closed {
+                return Poll::Ready(());
+            }
+        }
+        if let FileSide::Idle(_) = &*side
+            && let FileSide::Idle(mut parts) = std::mem::replace(&mut *side, FileSide::Done(None))
+        {
+            *side = FileSide::Reading(Box::pin(async move {
+                let part = parts.read(PART_BYTES).await;
+                (parts, part)
+            }));
+        }
+        let FileSide::Reading(read) = &mut *side else {
+            return Poll::Ready(());
+        };
+        let (parts, part) = std::task::ready!(read.as_mut().poll(cx));
+        let mut s = self.lock();
+        *side = match part {
+            Ok(part) if !part.is_empty() => {
+                s.buf = part;
+                s.pos = 0;
+                FileSide::Idle(parts)
+            }
+            end => {
+                s.write_closed = true;
+                FileSide::Done(end.err())
+            }
+        };
+        s.wake_reader();
+        Poll::Ready(())
     }
 
     /// Two pipes whose readers see the writes of both in the order in which
@@ -369,6 +471,10 @@ impl Pipe {
 
     /// Whether data or the end of input is there.
     pub(crate) fn is_readable(&self) -> bool {
+        // A file never makes its reader wait for someone else.
+        if self.is_file() {
+            return true;
+        }
         let s = self.lock();
         s.available() > 0 || s.write_closed
     }
@@ -395,6 +501,11 @@ impl Pipe {
     }
 
     fn poll_chunk(&self, cx: &mut Context<'_>, size: ReadSize) -> Poll<Vec<u8>> {
+        if let Some(file) = &self.file
+            && !matches!(size, ReadSize::UpTo(0))
+        {
+            std::task::ready!(self.poll_file(file, cx));
+        }
         let mut s = self.lock();
         let mut n = s.available();
         match size {

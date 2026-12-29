@@ -985,6 +985,22 @@ impl FileSystem for PythonLazyFilesFs {
         self.overlay.read_file_bounded(path, charge).await
     }
 
+    async fn open_reader(
+        &self,
+        path: &Path,
+    ) -> bashkit::Result<Option<Box<dyn bashkit::FileReader>>> {
+        // A lazy file is in memory once its provider ran: `read_file` does that.
+        if self
+            .providers
+            .read()
+            .unwrap()
+            .contains_key(&Self::normalize_path(path))
+        {
+            return Ok(None);
+        }
+        self.overlay.open_reader(path).await
+    }
+
     async fn write_file(&self, path: &Path, content: &[u8]) -> bashkit::Result<()> {
         self.remove_provider_paths(path, false);
         self.overlay.write_file(path, content).await

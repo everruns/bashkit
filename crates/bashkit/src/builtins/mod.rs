@@ -1317,6 +1317,13 @@ impl StdinStream {
 
     async fn read_sized(&self, size: ReadSize) -> Result<Vec<u8>> {
         let bytes = self.budget.run(self.pipe.read_chunk(size)).await?;
+        if self.pipe.is_file() {
+            // Counted as it was read from the file.
+            return match self.pipe.take_error().filter(|_| bytes.is_empty()) {
+                Some(e) => Err(e),
+                None => Ok(bytes),
+            };
+        }
         // THREAT[TM-DOS-096]: streaming consumers share the same input ledger
         // as buffered utilities and public CommandInput readers.
         self.budget.consume_input(bytes.len())?;
@@ -1377,6 +1384,8 @@ pub(crate) struct InputChunks<'c> {
     owned: input_pieces::InputPieces,
     budget: Option<crate::ExecutionBudget>,
     input: Option<StdinStream>,
+    /// Read in place of `input`.
+    file: Option<crate::fs::FileParts>,
     /// How far each read of `input` goes.
     read_size: ReadSize,
     eof: bool,
@@ -1395,6 +1404,7 @@ impl<'c> InputChunks<'c> {
             owned: ctx.take_owned_stdin().unwrap_or_default().into(),
             budget,
             input: ctx.stdin_stream(),
+            file: None,
             read_size: ReadSize::Any,
             eof: false,
         })
@@ -1414,6 +1424,7 @@ impl<'c> InputChunks<'c> {
             owned: input.owned,
             budget: input.budget,
             input: input.input,
+            file: input.file,
             read_size: input.read_size,
             eof: input.eof,
         })
@@ -1431,8 +1442,21 @@ impl<'c> InputChunks<'c> {
             owned: Default::default(),
             budget,
             input: None,
+            file: None,
             read_size: ReadSize::Any,
             eof: false,
+        })
+    }
+
+    /// A large file, of which `start` has been read already.
+    pub(crate) fn file(
+        ctx: &Context<'c>,
+        start: Vec<u8>,
+        file: crate::fs::FileParts,
+    ) -> Result<Self> {
+        Ok(Self {
+            file: Some(file),
+            ..Self::bytes(ctx, start)?
         })
     }
 
@@ -1506,9 +1530,10 @@ impl<'c> InputChunks<'c> {
                 self.buf.try_extend_from_slice(&piece)?;
                 continue;
             }
-            let more = match &self.input {
-                Some(input) => input.read_sized(self.read_size).await?,
-                None => Vec::new(),
+            let more = match (&self.input, &mut self.file) {
+                (Some(input), _) => input.read_sized(self.read_size).await?,
+                (None, Some(file)) => file.read(crate::fs::PART_BYTES).await?,
+                (None, None) => Vec::new(),
             };
             if let ReadSize::UpTo(most) = &mut self.read_size {
                 *most -= more.len();
@@ -1993,6 +2018,13 @@ impl<'a> Context<'a> {
         if let Some(slot) = self.shell.as_ref().and_then(|s| s.stdin_owned.as_ref()) {
             slot.put(rest);
         }
+    }
+
+    /// Open the file `path` to read it in parts. `None`: read it whole, which
+    /// also reports what is wrong with it.
+    pub(crate) async fn open_parts(&self, path: &Path) -> Result<Option<crate::fs::FileParts>> {
+        let budget = self.shell.as_ref().map(|s| s.execution_budget);
+        crate::fs::FileParts::open(&*self.fs, path, budget).await
     }
 
     /// All of stdin, including what is still in a streaming stdin pipe, for

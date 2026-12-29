@@ -236,6 +236,8 @@ the dependency on stdlib http.client/email.
   HTTP. See [HTTP bridge](#http-bridge).
 - Files are whole in-memory buffers written back on close/sync/exit. Buffers
   are bounded by `max_file_size` and, in total, by the call's memory budget.
+  A file opened only for reading that the filesystem offers in parts is not
+  buffered: `fd_read` and `fd_pread` fetch what the guest asks for.
 - Paths normalize lexically and clamp at `/`. Symlinks resolve inside the
   VFS only (TM-ESC-002); `path_filestat_get` honors WASI `SYMLINK_FOLLOW`, so
   `lstat`/`os.path.islink` see the link itself, and unlink/rmdir act on the

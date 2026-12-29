@@ -895,7 +895,13 @@ enum Source {
     Stdin(String),
     /// File contents, with the name to print.
     File(String, Vec<u8>),
+    /// A large file: its start, which tells whether it is binary, and the
+    /// rest to read as the search goes on.
+    Parts(String, Vec<u8>, crate::fs::FileParts),
 }
+
+/// What GNU grep looks at to tell whether a file is binary.
+const FIRST_BUFFER: u64 = 96 * 1024;
 
 /// Feed one input through a [`FileScan`]. Output goes to `stream` as it is
 /// produced when given (a pipeline stage), else accumulates in `out`.
@@ -917,6 +923,10 @@ async fn scan_input(
             let nul = bytes.contains(&0);
             (name, super::InputChunks::bytes(ctx, bytes)?, nul)
         }
+        Source::Parts(name, start, rest) => {
+            let nul = start.contains(&0);
+            (name, super::InputChunks::file(ctx, start, rest)?, nul)
+        }
     };
     let mut scan = FileScan::new(&name, opts);
     if whole_binary {
@@ -930,11 +940,17 @@ async fn scan_input(
         if !scan.binary && piece.contains(&0) {
             scan.set_binary(opts);
         }
-        for record in piece.split_inclusive(|&b| b == term) {
+        let scan_nul = scan.binary;
+        // In a binary file a NUL ends a line for GNU grep, too.
+        let ends = |b: u8| b == term || b == 0 && scan_nul;
+        for record in piece.split_inclusive(|&b| ends(b)) {
             if scan.done {
                 break;
             }
-            let record = record.strip_suffix(&[term]).unwrap_or(record);
+            let record = match record {
+                [text @ .., end] if ends(*end) => text,
+                _ => record,
+            };
             let mark = out.len();
             scan.feed(sh, record, out);
             if sh.matcher.gave_up() {
@@ -960,10 +976,13 @@ async fn scan_input(
             return Ok((scan.nlines, false));
         }
     }
+    // Without `-m`, a grep that ends at its first match reports how far it
+    // read; the shell rounds that up to the block it is part of.
+    let used = scan.max_at.or(scan.done.then_some(scan.byte_pos));
     // `-m N` leaves a shared stdin right after its last match, whatever
     // context follows (`while grep -m1 x; do ...; done < file`).
     if from_stdin
-        && let Some(at) = scan.max_at
+        && let Some(at) = used
         && let Some(stdin) = ctx.stdin
         && let Some(slot) = ctx.shell.as_ref().and_then(|s| s.stdin_consumed.as_ref())
     {
@@ -1344,6 +1363,21 @@ async fn scan_file(
             }
         },
     };
+    if size > crate::fs::PART_BYTES as u64
+        && let Some(mut parts) = ctx.open_parts(path).await?
+    {
+        let start = match parts.read_range(0, FIRST_BUFFER).await {
+            Ok(start) => start,
+            Err(e @ (crate::Error::ResourceLimit(_) | crate::Error::Cancelled)) => return Err(e),
+            Err(e) => {
+                read_error(sh.opts, name, &e, errors, read_failed);
+                return Ok((0, false));
+            }
+        };
+        let (start, _lease) = start.into_parts();
+        let source = Source::Parts(name.to_string(), start, parts);
+        return scan_input(ctx, sh, source, out, errors, stream).await;
+    }
     let size = usize::try_from(size).unwrap_or(usize::MAX);
     ctx.consume_budget_input(size)?;
     let _lease = ctx.lease_budget_bytes(size)?;

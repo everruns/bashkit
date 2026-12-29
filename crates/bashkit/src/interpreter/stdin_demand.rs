@@ -359,6 +359,12 @@ pub(super) fn follows_stdin(name: &str, args: &[String]) -> bool {
     };
     let parsed = Parsed::new(args, &options);
     match name {
+        // `wc -` names its input, so only without an operand.
+        "wc" => parsed.operands.is_empty() && !parsed.has(&["files0-from"]),
+        // The list of `-c` is read whole.
+        "md5sum" | "sha1sum" | "sha224sum" | "sha256sum" | "sha384sum" | "sha512sum" | "b2sum" => {
+            !parsed.has(&["c", "check"]) && matches!(parsed.operands[..], [] | ["-"])
+        }
         // `-N` leaves the rest to the next reader, `-S` looks back.
         "od" if parsed.has(&["N", "read-bytes", "S", "strings"]) => false,
         // Two sorted inputs, read in turns.
@@ -657,6 +663,32 @@ pub(super) fn pipe_block(name: &str, args: &[String]) -> Option<usize> {
         "sed" if !builtins::sed_is_unbuffered(args) => Some(4 * 1024),
         "grep" | "egrep" | "fgrep" => Some(64 * 1024),
         _ => None,
+    }
+}
+
+/// The same for a file. Most tools put its position back where they stopped;
+/// `grep` does so for `-m` only.
+pub(super) fn file_block(name: &str, args: &[String]) -> Option<usize> {
+    let grep = matches!(name, "grep" | "egrep" | "fgrep");
+    let counts = |a: &String| {
+        a.starts_with("--m") || a.starts_with('-') && !a.starts_with("--") && a.contains('m')
+    };
+    (grep && !args.iter().any(counts)).then_some(96 * 1024)
+}
+
+/// Whether `name args`, which streams its stdin, may end before the input
+/// does and then leaves the rest of a file to the next reader. In doubt, yes.
+pub(super) fn may_stop_early(name: &str, args: &[String]) -> bool {
+    match name {
+        "head" => matches!(head_demand(args), StdinDemand::Lines(_)),
+        // `q` and `Q`, or a script that is not here to look at.
+        "sed" => args
+            .iter()
+            .any(|a| a.contains(['q', 'Q']) || a.starts_with("-f") || a.starts_with("--file")),
+        "grep" | "egrep" | "fgrep" => args
+            .iter()
+            .any(|a| a.starts_with("--") || a.starts_with('-') && a.contains(['m', 'q', 'l', 'L'])),
+        _ => false,
     }
 }
 

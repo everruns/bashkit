@@ -1567,14 +1567,20 @@ async fn max_file_size_limits_reads_from_every_kind_of_mount() {
         (Some(u64::MAX), vec!["large", "huge"], vec![]),
     ] {
         for (at, mut bash) in shells(max) {
-            for name in &reads {
+            // Reading in parts does not depend on the size of the file.
+            for name in reads.iter().chain(&refuses) {
                 let script = format!("head -c 8 {at}{name}; echo; head -c 3 < {at}{name}");
                 let result = bash.exec(&script).await.unwrap();
                 assert_eq!(result.stdout, "xxxxxxxx\nxxx", "{max:?} {at}{name}");
             }
+            for name in &reads {
+                let script = format!("sort {at}{name} | head -c 8");
+                let result = bash.exec(&script).await.unwrap();
+                assert_eq!(result.stdout, "xxxxxxxx", "{max:?} {at}{name}");
+            }
             for name in &refuses {
-                let result = bash.exec(&format!("head -c 8 {at}{name}")).await.unwrap();
-                assert_eq!(result.exit_code, 1, "{max:?} {at}{name}");
+                let result = bash.exec(&format!("sort {at}{name}")).await.unwrap();
+                assert_ne!(result.exit_code, 0, "{max:?} {at}{name}");
                 assert!(
                     result.stderr.contains("exceeds read limit"),
                     "{}",

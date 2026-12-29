@@ -406,8 +406,10 @@ impl RealFs {
     /// [`FsLimits::max_file_size`]. Call it only for a backend that you open
     /// yourself.
     ///
-    /// Every read holds the whole file in memory, so keep the value within
-    /// what one tenant may allocate.
+    /// This bounds reads that hold the whole file in memory, so keep the
+    /// value within what one tenant may allocate. Commands that read in parts
+    /// ([`FileSystem::open_reader`](super::FileSystem::open_reader)) take
+    /// larger files too.
     #[must_use]
     pub fn with_max_read_size(mut self, bytes: u64) -> Self {
         self.max_read_size = bytes;
@@ -519,6 +521,36 @@ impl RealFs {
         Ok(entries)
     }
 
+    /// Open a regular file for reading, with its size.
+    async fn open_regular(&self, path: &Path) -> Result<(std::fs::File, u64)> {
+        let rel = Self::relative(path)?;
+        // Resolve and open beneath the root handle; only the opened file
+        // leaves the blocking worker, so the read cannot be redirected.
+        self.with_dir(move |dir| {
+            let metadata = symlink_metadata(dir, &rel)?;
+            if metadata.is_symlink() {
+                return Err(IoError::new(ErrorKind::NotFound, "file not found"));
+            }
+            if metadata.is_dir() {
+                return Err(IoError::new(ErrorKind::IsADirectory, "is a directory"));
+            }
+            if !metadata.is_file() {
+                return Err(IoError::new(
+                    ErrorKind::InvalidInput,
+                    "cannot read non-regular host file",
+                ));
+            }
+            let file = dir.open(at(&rel))?.into_std();
+            let metadata = file.metadata()?;
+            if metadata.is_dir() {
+                return Err(IoError::new(ErrorKind::IsADirectory, "is a directory"));
+            }
+            Ok((file, metadata.len()))
+        })
+        .await
+        .map_err(Into::into)
+    }
+
     /// Check that the mode allows writes. Returns PermissionDenied if readonly.
     fn check_writable(&self) -> std::io::Result<()> {
         if self.mode == RealFsMode::ReadOnly {
@@ -599,6 +631,54 @@ fn symlink_metadata(dir: &Dir, rel: &Path) -> std::io::Result<cap_std::fs::Metad
     }
 }
 
+/// An open host file. Writes through `RealFs` replace files, so this one
+/// keeps its contents unless the host changes them in place.
+struct RealFileReader {
+    file: Arc<std::fs::File>,
+    size: u64,
+}
+
+#[async_trait]
+impl super::FileReader for RealFileReader {
+    async fn read_at(&mut self, offset: u64, max_len: usize) -> Result<Vec<u8>> {
+        const MOST: usize = 1 << 20;
+        let file = Arc::clone(&self.file);
+        let part = tokio::task::spawn_blocking(move || {
+            let mut part = vec![0; max_len.min(MOST)];
+            let mut len = 0;
+            while len < part.len() {
+                #[cfg(unix)]
+                let read = std::os::unix::fs::FileExt::read_at(
+                    &*file,
+                    &mut part[len..],
+                    offset + len as u64,
+                );
+                #[cfg(windows)]
+                let read = std::os::windows::fs::FileExt::seek_read(
+                    &*file,
+                    &mut part[len..],
+                    offset + len as u64,
+                );
+                match read {
+                    Ok(0) => break,
+                    Ok(n) => len += n,
+                    Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                    Err(e) => return Err(e),
+                }
+            }
+            part.truncate(len);
+            Ok(part)
+        })
+        .await
+        .map_err(|error| IoError::other(format!("realfs worker failed: {error}")))??;
+        Ok(part)
+    }
+
+    fn size(&self) -> u64 {
+        self.size
+    }
+}
+
 #[async_trait]
 impl FsBackend for RealFs {
     async fn read(&self, path: &Path) -> Result<Vec<u8>> {
@@ -609,31 +689,7 @@ impl FsBackend for RealFs {
         use tokio::io::AsyncReadExt;
 
         let limit = self.max_read_size;
-        let rel = Self::relative(path)?;
-        // Resolve and open beneath the root handle; only the opened file
-        // leaves the blocking worker, so the read cannot be redirected.
-        let std_file = self
-            .with_dir(move |dir| {
-                let metadata = symlink_metadata(dir, &rel)?;
-                if metadata.is_symlink() {
-                    return Err(IoError::new(ErrorKind::NotFound, "file not found"));
-                }
-                if metadata.is_dir() {
-                    return Err(IoError::new(ErrorKind::IsADirectory, "is a directory"));
-                }
-                if !metadata.is_file() {
-                    return Err(IoError::new(
-                        ErrorKind::InvalidInput,
-                        "cannot read non-regular host file",
-                    ));
-                }
-                let file = dir.open(at(&rel))?.into_std();
-                if file.metadata()?.is_dir() {
-                    return Err(IoError::new(ErrorKind::IsADirectory, "is a directory"));
-                }
-                Ok(file)
-            })
-            .await?;
+        let (std_file, size) = self.open_regular(path).await?;
 
         let too_large = || {
             IoError::new(
@@ -642,7 +698,6 @@ impl FsBackend for RealFs {
             )
         };
         let mut file = tokio::fs::File::from_std(std_file);
-        let size = file.metadata().await?.len();
         if size > limit {
             return Err(too_large().into());
         }
@@ -681,6 +736,19 @@ impl FsBackend for RealFs {
             return Err(too_large().into());
         }
         Ok(data)
+    }
+
+    async fn open_reader(&self, path: &Path) -> Result<Option<Box<dyn super::FileReader>>> {
+        let (file, size) = self.open_regular(path).await?;
+        // A smaller read limit moves the line: what `read` refuses can still
+        // be read in parts.
+        if size <= super::reader::IN_PARTS_ABOVE.min(self.max_read_size) {
+            return Ok(None);
+        }
+        Ok(Some(Box::new(RealFileReader {
+            file: Arc::new(file),
+            size,
+        })))
     }
 
     async fn write(&self, path: &Path, content: &[u8]) -> Result<()> {

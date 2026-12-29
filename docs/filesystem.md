@@ -179,9 +179,16 @@ bashkit --mount-ro /host/data:/data -c 'ls /data'   # read-only
 bashkit --mount-rw /host/out:/out  -c 'echo hi > /out/f'  # writable (dangerous)
 ```
 
-A script can read files up to `FsLimits::max_file_size`, 10 MB by default, also
-from a host directory. For larger files raise the limit where you create the
-shell; the shell's other limits on memory and input still hold:
+Files over 1 MB in a host directory are read in parts by `cat`, `head`, `tail`,
+`dd`, `wc`, `grep`, the checksum commands, `< FILE` and `open()` in `python3` on
+CPython. `head -c 100` on an 8 GB file reads 64 KiB of it. What a script reads in
+total stays below `ExecutionLimits::max_aggregate_input_bytes` (100 MB by
+default).
+
+Commands that need the whole file, such as `sort`, `jq` or `tac`, read files up
+to `FsLimits::max_file_size`, 10 MB by default. For larger files raise the limit
+where you create the shell; the shell's other limits on memory and input still
+hold:
 
 ```rust
 use bashkit::{Bash, FsLimits};
@@ -195,6 +202,11 @@ let bash = Bash::builder()
 In Python it is `Bash(fs_limits={"max_file_size": 200_000_000})`, in Node.js
 `new Bash({ fsLimits: { maxFileSize: 200_000_000 } })`. A `FileSystem.real(...)`
 that you create yourself takes `max_file_size` (`maxFileSize`).
+
+A filesystem of your own can offer the same through `open_reader`, on
+`FileSystem` or `FsBackend`. It returns a `FileReader`, which has the file's size
+and reads up to a given number of bytes from an offset. The default returns
+`None`, and then every command reads through `read_file`.
 
 On a read-write host mount, scripts can modify entries inside the mounted
 directory. Bashkit rejects attempts to remove or rename the mounted directory

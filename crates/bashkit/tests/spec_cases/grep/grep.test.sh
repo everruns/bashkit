@@ -780,3 +780,10 @@ grep -R x /tmp/grepaliases/d | sort
 /tmp/grepaliases/d/a/f:x
 /tmp/grepaliases/d/b/f:x
 ### end
+
+### grep_binary_nul_ends_line
+# In a binary file a NUL ends a line, as in GNU grep
+printf 'ax\0x\xff\n' | grep -c x
+### expect
+2
+### end

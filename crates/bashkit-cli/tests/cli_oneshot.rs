@@ -986,25 +986,33 @@ fn filesystem_limit_flags_are_enforced() {
 }
 
 /// One setting for what a script writes and what it reads from the host (#3305).
+/// `sort` needs the whole file; `head` reads a large one in parts.
 #[cfg(feature = "realfs")]
 #[test]
 fn max_file_size_flag_bounds_reads_from_mounts() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("big"), vec![b'x'; 10_000_001]).unwrap();
     let mount = format!("{}:/data", dir.path().display());
-    let read = |limit: &[&str]| {
+    let read = |limit: &[&str], script: &str| {
         let mut args = limit.to_vec();
-        args.extend(["--mount-ro", &mount, "-c", "head -c 3 /data/big"]);
+        args.extend(["--mount-ro", &mount, "-c", script]);
         run(&args)
     };
-    let out = read(&[]);
-    assert_eq!(code(&out), 1);
+    for script in ["head -c 3 /data/big", "head -c 3 < /data/big"] {
+        let out = read(&[], script);
+        assert_eq!((code(&out), &*stdout(&out)), (0, "xxx"), "{}", stderr(&out));
+    }
+    let out = read(&[], "sort -o /tmp/sorted /data/big");
+    assert_ne!(code(&out), 0);
     assert!(
         stderr(&out).contains("exceeds read limit"),
         "{}",
         stderr(&out)
     );
-    let out = read(&["--max-file-size", "20000000"]);
+    let out = read(
+        &["--max-file-size", "20000000"],
+        "sort /data/big | head -c 3",
+    );
     assert_eq!((code(&out), &*stdout(&out)), (0, "xxx"), "{}", stderr(&out));
 }
 

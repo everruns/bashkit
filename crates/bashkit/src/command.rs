@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::interpreter::open_file::OpenFile;
 use crate::interpreter::output::{OutputScope, Stream};
-use crate::interpreter::pipe::{PIPE_CAPACITY, Pipe};
+use crate::interpreter::pipe::{PIPE_CAPACITY, Pipe, ReadSize};
 use crate::{
     Builtin, BuiltinContext, Error, ExecResult, ExecutionBudget, FileSystem, Result, StreamData,
 };
@@ -86,6 +86,8 @@ impl CommandInput {
     /// Read at most one pipe-sized chunk. `None` means EOF.
     pub async fn read_chunk(&self) -> Result<Option<Vec<u8>>> {
         self.budget.check()?;
+        // Whether the bytes were counted when they were read from a file.
+        let mut counted = false;
         let bytes = self
             .budget
             .run(async {
@@ -94,14 +96,22 @@ impl CommandInput {
                     let end = (state.offset + PIPE_CAPACITY).min(state.buffered.len());
                     let bytes = state.buffered.as_bytes()[state.offset..end].to_vec();
                     state.offset = end;
-                    bytes
+                    Ok(bytes)
                 } else if let Some(pipe) = &state.pipe {
-                    pipe.read_some().await
+                    let bytes = pipe.read_chunk(ReadSize::UpTo(PIPE_CAPACITY)).await;
+                    counted = pipe.is_file();
+                    match pipe.take_error().filter(|_| bytes.is_empty()) {
+                        Some(e) => Err(e),
+                        None => Ok(bytes),
+                    }
                 } else {
-                    Vec::new()
+                    Ok(Vec::new())
                 }
             })
-            .await?;
+            .await??;
+        if counted {
+            return Ok((!bytes.is_empty()).then_some(bytes));
+        }
         self.budget.consume_input(bytes.len())?;
         self.budget
             .consume_work(1 + bytes.len().div_ceil(1024) as u64)?;

@@ -86,7 +86,8 @@ def test_write_cost_does_not_grow_with_the_number_of_files() -> None:
 
 
 # Issue #3305: the limit for one file holds for reads from host directories too.
-# It was 10 MB there, whatever fs_limits said.
+# It was 10 MB there, whatever fs_limits said. `sort` needs the whole file; `head`
+# reads a large one in parts, so its size does not matter.
 
 
 @pytest.fixture
@@ -97,9 +98,11 @@ def host_dir(tmp_path):
 
 
 def _reads(bash, path: str) -> bool:
-    result = bash.execute_sync(f"head -c 3 {path}")
-    assert result.stdout == ("xxx" if result.exit_code == 0 else "")
-    return result.exit_code == 0
+    for script in (f"head -c 3 {path}", f"head -c 3 < {path}"):
+        assert bash.execute_sync(script).stdout == "xxx"
+    result = bash.execute_sync(f"sort {path} | head -c 3")
+    assert result.stdout in ("xxx", "")
+    return result.stdout == "xxx"
 
 
 @pytest.mark.parametrize("factory", [Bash, BashTool])

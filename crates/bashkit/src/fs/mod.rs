@@ -412,6 +412,7 @@ mod namespace;
 mod overlay;
 mod posix;
 mod proc_sub_fds;
+mod reader;
 mod readonly;
 #[cfg(feature = "realfs")]
 mod realfs;
@@ -434,6 +435,8 @@ pub use posix::PosixFs;
 pub(crate) use proc_sub_fds::{
     PROC_SUB_FIRST_FD, ProcSubBuffer, ProcSubData, ProcSubFs, proc_sub_fd,
 };
+pub use reader::FileReader;
+pub(crate) use reader::{FileParts, PART_BYTES};
 pub use readonly::ReadOnlyFs;
 #[cfg(feature = "realfs")]
 pub use realfs::{RealFs, RealFsMode};

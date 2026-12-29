@@ -223,6 +223,13 @@ impl FileSystem for StdStreamsFs {
             _ => self.inner.read_file_bounded(path, charge).await,
         }
     }
+    async fn open_reader(&self, path: &Path) -> Result<Option<Box<dyn super::FileReader>>> {
+        match std_stream_fd(path) {
+            Some(_) => Ok(None),
+            None => self.inner.open_reader(path).await,
+        }
+    }
+
     async fn write_file(&self, path: &Path, content: &[u8]) -> Result<()> {
         match std_stream_fd(path) {
             Some(fd @ (1 | 2)) => self.write_stream(fd, content),
