@@ -555,7 +555,7 @@ wasm-bindgen-futures = { version = "0.4", optional = true }
 # it as a known cfg so `unexpected_cfgs` (denied via -D warnings in CI) does
 # not flag the vendored code. See knowledge/runtimes/coreutils-args-port.md.
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("i18n-decimal"))'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("i18n-decimal"))', 'cfg(bashkit_asan)'] }
 
 # The process feature is native test infrastructure only; keep WASM builds
 # on the workspace Tokio feature set without changing versions or the lock.

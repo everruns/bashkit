@@ -66,7 +66,7 @@ impl Builtin for Bracket {
     async fn execute(&self, ctx: Context<'_>) -> Result<ExecResult> {
         // Check for closing ]
         if ctx.args.is_empty() || ctx.args.last() != Some(&"]".to_string()) {
-            return Ok(ExecResult::err("missing ]\n".to_string(), 2));
+            return Ok(usage_error("[", TestError("missing `]'".to_string())));
         }
 
         // Remove the trailing ]
@@ -812,7 +812,7 @@ mod tests {
         let ctx = Context::new_for_test(&args, &env, &mut variables, &mut cwd, fs.clone(), None);
         let result = Bracket.execute(ctx).await.unwrap();
         assert_eq!(result.exit_code, 2);
-        assert!(result.stderr.contains("missing ]"));
+        assert_eq!(result.stderr.to_string(), "[: missing `]'\n");
     }
 
     #[tokio::test]

@@ -75,8 +75,10 @@ fn with_memory(limits: MemoryLimits) -> Bash {
     Bash::builder().memory_limits(limits).build()
 }
 
+/// The time limit is not under test here, and ASan builds are slow.
 fn with_execution(limits: ExecutionLimits) -> Bash {
-    Bash::builder().limits(limits).build()
+    let timeout = std::time::Duration::from_secs(600);
+    Bash::builder().limits(limits.timeout(timeout)).build()
 }
 
 async fn sweep(limit: &str, values: &[usize], shell: impl Fn(usize) -> Bash) {

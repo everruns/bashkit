@@ -239,7 +239,7 @@ jobs:
 
       - name: Run tests with AddressSanitizer
         env:
-          RUSTFLAGS: "-Z sanitizer=address"
+          RUSTFLAGS: "-Z sanitizer=address --cfg bashkit_asan"
           ASAN_OPTIONS: "detect_stack_use_after_return=1:detect_leaks=0"
         run: |
           cargo +nightly-2026-10-30 test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan' || '' }}" -Z build-std --target x86_64-unknown-linux-gnu --lib --tests \
@@ -247,7 +247,7 @@ jobs:
 
       - name: Run owned jq lifecycle and compatibility tests with AddressSanitizer
         env:
-          RUSTFLAGS: "-Z sanitizer=address"
+          RUSTFLAGS: "-Z sanitizer=address --cfg bashkit_asan"
           ASAN_OPTIONS: "detect_stack_use_after_return=1:detect_leaks=0"
         run: |
           # The default ASan pass above owns the long throughput workloads
@@ -267,7 +267,7 @@ jobs:
       # The `python` filter also picks up python_tenant_stress_tests.
       - name: Run python3 (Monty) tests with AddressSanitizer
         env:
-          RUSTFLAGS: "-Z sanitizer=address"
+          RUSTFLAGS: "-Z sanitizer=address --cfg bashkit_asan"
           ASAN_OPTIONS: "detect_stack_use_after_return=1:detect_leaks=0"
         run: |
           cargo +nightly-2026-10-30 test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan' || '' }}" -Z build-std --target x86_64-unknown-linux-gnu \
@@ -279,7 +279,7 @@ jobs:
       # bare `ts` would match every `tests` module path).
       - name: Run ts (ZapCode) tests with AddressSanitizer
         env:
-          RUSTFLAGS: "-Z sanitizer=address"
+          RUSTFLAGS: "-Z sanitizer=address --cfg bashkit_asan"
           ASAN_OPTIONS: "detect_stack_use_after_return=1:detect_leaks=0"
         run: |
           cargo +nightly-2026-10-30 test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan' || '' }}" -Z build-std --target x86_64-unknown-linux-gnu \

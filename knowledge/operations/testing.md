@@ -585,6 +585,13 @@ streaming-ceiling test and the 3 MB `od` cases in `matrix-devices.test.sh` hit
 the 30 s default. Those tests pin 600 s, and the spec runner gives every case
 `SPEC_CASE_TIMEOUT` (600 s) through `spec_bash()`; a hung case still fails.
 
+ASan has to know which stack the code is on. The parser and evaluators such as
+jq switch to stacks of their own (`grow_stack.rs`), and a panic that unwinds
+there leaves marks that ASan clears only within the bounds it knows. The same
+memory then reports valid writes as `stack-buffer-overflow`, next to the warning
+`ASan is ignoring requested __asan_handle_no_return`. Build with
+`--cfg bashkit_asan`, as `nightly.yml` does: it announces each switch.
+
 A hermetic test must not wait on the host either. A `NetworkAllowlist` blocks
 private IPs by default, and that precheck resolves the host with real DNS even
 when an in-process `HttpTransport` answers the request. The mcpfs HTTP tests
