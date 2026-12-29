@@ -24,10 +24,10 @@ use crate::interpreter::Interpreter;
 use crate::interpreter::brace_expansion::BraceBudget;
 use crate::parser::Parser;
 use crate::parser::{
-    AssignmentValue, Command, CommandList, CompoundCommand, ParameterOp, Redirect, RedirectKind,
-    Script, SimpleCommand, Word, WordPart,
+    AssignmentValue, Command, CommandList, CompoundCommand, ListOperator, ParameterOp, Redirect,
+    RedirectKind, Script, SimpleCommand, Word, WordPart,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Maximum number of recorded commands plus redirects.
 ///
@@ -252,21 +252,22 @@ pub fn analyze_with_limits(
     max_depth: usize,
     max_fuel: usize,
 ) -> Result<ScriptAnalysis> {
-    analyze_in_shell(script, max_depth, max_fuel, false)
+    analyze_in_shell(script, max_depth, max_fuel, false).map(|(analysis, _)| analysis)
 }
 
-/// [`analyze_with_limits`] for a shell that may already be `tracing`.
+/// [`analyze_with_limits`] for a shell that may already be `tracing`. Also
+/// returns the functions of the script that every call by their name reaches.
 pub(crate) fn analyze_in_shell(
     script: &str,
     max_depth: usize,
     max_fuel: usize,
     tracing: bool,
-) -> Result<ScriptAnalysis> {
+) -> Result<(ScriptAnalysis, Vec<String>)> {
     reject_reserved_control_bytes(script)?;
     let ast = Parser::with_limits(script, max_depth, max_fuel).parse()?;
-    let analysis = analyze_ast_with_limits(&ast, max_depth, max_fuel, tracing);
+    let (analysis, functions) = analyze_ast_with_limits(&ast, max_depth, max_fuel, tracing);
     validate_command_names(script, &analysis)?;
-    Ok(analysis)
+    Ok((analysis, functions))
 }
 
 /// Decision: analysis rejects raw bytes used internally as lexer/expansion
@@ -345,6 +346,7 @@ pub(crate) fn analyze_ast(script: &Script) -> ScriptAnalysis {
         crate::parser::DEFAULT_MAX_PARSER_OPERATIONS,
         false,
     )
+    .0
 }
 
 fn analyze_ast_with_limits(
@@ -352,18 +354,21 @@ fn analyze_ast_with_limits(
     max_depth: usize,
     max_fuel: usize,
     tracing: bool,
-) -> ScriptAnalysis {
+) -> (ScriptAnalysis, Vec<String>) {
     let mut walker = Walker {
         may_trace: tracing,
         max_depth,
         max_fuel,
         ..Walker::default()
     };
-    walker.walk_commands(&script.commands, CommandPlacement::Direct);
+    for command in &script.commands {
+        walker.walk_top_level(command);
+    }
     if walker.computed_write && walker.may_trace {
         walker.out.has_interpreter_reentry = true;
     }
-    walker.out
+    let functions = walker.reached_functions();
+    (walker.out, functions)
 }
 
 /// True when a command hands a script back to the interpreter: `eval`,
@@ -420,6 +425,20 @@ struct Walker {
     /// Words and bytes brace expansion has produced so far.
     brace_words: usize,
     brace_bytes: usize,
+    /// See [`Walker::reached_functions`].
+    definitions: Vec<Definition>,
+    /// Names that `command f`, `exec f` or `unset f` keeps from reaching a
+    /// function; `None` for all (`unset "$x"`).
+    skipped: HashSet<Option<String>>,
+}
+
+/// A function that the script defines unless an error comes first.
+struct Definition {
+    name: String,
+    /// How many of `ScriptAnalysis::commands` come before it.
+    at: usize,
+    /// Set if it counts only for the calls in this range of them.
+    line: Option<std::ops::Range<usize>>,
 }
 
 /// THREAT[TM-DOS-022]: brace expansion multiplies text (`{1..9999}`), so one
@@ -442,6 +461,93 @@ impl Walker {
         for command in commands {
             self.walk_command(command, ctx);
         }
+    }
+
+    /// Walks a command of the script itself and notes the functions that it
+    /// surely defines: not those in an `if`, a subshell or `a && b`.
+    fn walk_top_level(&mut self, command: &Command) {
+        let Command::List(list) = command else {
+            if let Command::Function(def) = command {
+                self.define(&def.name, None);
+            }
+            return self.walk_command(command, CommandPlacement::Direct);
+        };
+        let known = self.definitions.len();
+        // Where the definitions after the last other command begin.
+        let mut start = None;
+        let commands = std::iter::once(&*list.first).chain(list.rest.iter().map(|(_, c)| c));
+        let ends = |i: usize| matches!(list.rest.get(i), None | Some((ListOperator::Semicolon, _)));
+        for (i, command) in commands.enumerate() {
+            let alone = (i == 0 || ends(i - 1)) && ends(i);
+            if let Command::Function(def) = command
+                && alone
+            {
+                self.define(&def.name, start);
+                self.walk_command(command, CommandPlacement::Direct);
+            } else {
+                self.walk_command(command, CommandPlacement::Direct);
+                start = Some(self.out.commands.len());
+            }
+        }
+        // An error in `a` abandons the rest of `a; f() { :; }`, but not the
+        // next line. So this `f` counts only for calls that come after `a` on
+        // its own line: `a` may fail with a `g() { f; }` before it defined.
+        let end = self.out.commands.len();
+        for definition in &mut self.definitions[known..] {
+            if let Some(line) = &mut definition.line {
+                line.end = end;
+            }
+        }
+    }
+
+    /// Notes a function, for calls from `start` on its line if that is given.
+    fn define(&mut self, name: &str, start: Option<usize>) {
+        if crate::interpreter::function_name_is_refused(name) {
+            return;
+        }
+        self.definitions.push(Definition {
+            name: name.to_owned(),
+            at: self.out.commands.len(),
+            line: start.map(|start| start..start),
+        });
+    }
+
+    /// Functions that every call by their name reaches.
+    ///
+    /// THREAT[TM-ESC-032]: a name that is neither a builtin nor a function at
+    /// that moment runs a script file from `PATH`, which analysis cannot see.
+    /// So a function counts only if it is surely defined, and if no call can
+    /// come first: neither a direct one nor one in the body of a function that
+    /// ran before the definition.
+    fn reached_functions(&self) -> Vec<String> {
+        if self.skipped.contains(&None) {
+            return Vec::new();
+        }
+        let functions: HashSet<&str> = self.out.functions.iter().map(String::as_str).collect();
+        // First and last call of each function, as indexes into `commands`.
+        let mut calls: HashMap<&str, (usize, usize)> = HashMap::new();
+        let mut first_run = usize::MAX;
+        for (at, command) in self.out.commands.iter().enumerate() {
+            if let Some(name) = command.name.as_deref()
+                && functions.contains(name)
+            {
+                calls.entry(name).or_insert((at, at)).1 = at;
+                if command.context != CommandPlacement::FunctionBody {
+                    first_run = first_run.min(at);
+                }
+            }
+        }
+        let reached = self.definitions.iter().filter(|definition| {
+            let Some(&(first, last)) = calls.get(definition.name.as_str()) else {
+                return true;
+            };
+            let too_early = first < definition.at && first_run < definition.at;
+            let line = definition.line.as_ref();
+            !too_early
+                && line.is_none_or(|line| line.contains(&first) && line.contains(&last))
+                && !self.skipped.contains(&Some(definition.name.clone()))
+        });
+        reached.map(|definition| definition.name.clone()).collect()
     }
 
     fn walk_command(&mut self, command: &Command, ctx: CommandPlacement) {
@@ -1075,6 +1181,11 @@ impl Walker {
             "read" | "getopts" => self.check_name_operands(args),
             // `unset 'c[$(cmd)]'` expands the key of an associative array.
             "unset" => {
+                // Without `-v` it can remove a function.
+                if !args.first().is_some_and(|a| a.is("-v")) {
+                    let names = args.iter().filter(|a| a.splits || !a.prefix.contains('['));
+                    self.skipped.extend(names.map(|a| a.literal.clone()));
+                }
                 for name in args.iter().filter_map(|a| a.literal.as_deref()) {
                     self.check_arithmetic(name);
                 }
@@ -1130,6 +1241,9 @@ impl Walker {
                             context: ctx,
                             assignments: Vec::new(),
                         });
+                    }
+                    if matches!(name, "command" | "exec") {
+                        self.skipped.extend(inner.clone().map(Some));
                     }
                     match inner {
                         Some(inner) => self.inspect_command(&inner, rest, ctx, depth + 1),
