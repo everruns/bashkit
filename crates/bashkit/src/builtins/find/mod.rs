@@ -54,6 +54,28 @@ use crate::error::Result;
 use crate::fs::{DirEntry, FileSystem, Metadata, vfs_join};
 use crate::interpreter::ExecResult;
 
+/// The commands `find ARGS` runs with `-exec` and `-execdir`, for static
+/// analysis (TM-ESC-032). Shares the parser with execution. `Err` when the
+/// arguments do not parse.
+pub(crate) fn exec_commands(args: &[String]) -> std::result::Result<Vec<Vec<String>>, ()> {
+    if super::check_help_version(args, HELP, Some("")).is_some() {
+        return Ok(Vec::new());
+    }
+    let ident = Identity {
+        username: None,
+        uid: 1000,
+        gid: 1000,
+    };
+    let parsed = parse::parse(args, &ident).map_err(|_| ())?;
+    let mut commands = Vec::new();
+    parsed.expr.walk(&mut |e| {
+        if let Expr::Exec { argv, .. } = e {
+            commands.push(argv.clone());
+        }
+    });
+    Ok(commands)
+}
+
 const HELP: &str = "Usage: find [-H] [-L] [-P] [PATH...] [EXPRESSION]\nSearch for files in a directory hierarchy.\n\nOperators: ( EXPR ), ! EXPR, -not EXPR, EXPR -a EXPR, EXPR -o EXPR, EXPR , EXPR\nOptions: -maxdepth N -mindepth N -depth -follow -daystart -regextype TYPE -xdev\nTests: -name -iname -path -ipath -lname -regex -iregex -type -xtype -size -empty\n       -mtime -mmin -atime -amin -ctime -cmin -newer -newerXY -perm -readable\n       -writable -executable -user -group -uid -gid -nouser -nogroup -true -false\nActions: -print -print0 -printf FMT -delete -prune -quit\n         -exec CMD {} ; -exec CMD {} + -execdir CMD {} ; -execdir CMD {} +\n      --help\tdisplay this help and exit\n      --version\toutput version information and exit\n";
 
 /// Paths passed per `-exec ... {} +` invocation before a new one starts.
@@ -85,7 +107,7 @@ impl Find {
 
     async fn build(&self, ctx: &Context<'_>) -> std::result::Result<FindRun, String> {
         let ident = Identity {
-            username: &self.username,
+            username: Some(&self.username),
             uid: VIRTUAL_UID,
             gid: VIRTUAL_GID,
         };
@@ -1102,7 +1124,7 @@ impl Builtin for Find {
 
     async fn execution_plan(&self, ctx: &Context<'_>) -> Result<Option<ExecutionPlan>> {
         let ident = Identity {
-            username: &self.username,
+            username: Some(&self.username),
             uid: VIRTUAL_UID,
             gid: VIRTUAL_GID,
         };

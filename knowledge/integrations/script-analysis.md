@@ -99,12 +99,14 @@ the command they run as its own `AnalyzedCommand` (same `context`, no
 assignments), so an allowlist over `commands` covers `sudo rm`, and
 `builtin eval` sets `has_interpreter_reentry`. The prefix wrappers use the
 builtins' own argument parsers (`env_wrapped_command`,
-`timeout_wrapped_command`, `runner_wrapped_command`, `xargs_wrapped_command`)
+`timeout_wrapped_command`, `runner_wrapped_command`, `xargs_wrapped_command`),
+and `find` its own expression parser (`find::exec_commands`),
 so analysis cannot drift from execution. A computed argument at or before the
 wrapped command's name (`env $opt rm`, `timeout $t rm`, `xargs -I{} {}`)
 makes the script dynamic: it could be an option, or split into several words.
 `xargs` and `find` inner commands get a trailing/substituted `null` argument
-for what stdin or the walk supplies. `command_wrappers()` and
+for what stdin or the walk supplies, also where `-I` or `{}` replaces a word
+that itself names a command (`xargs -I ls env ls`). `command_wrappers()` and
 `COMMAND_WRAPPERS` stay published for hosts that inspect wrappers themselves;
 `time` is absent by design (a keyword, so the timed command is already the
 reported name).
