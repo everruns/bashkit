@@ -764,6 +764,25 @@ impl Interpreter {
         false
     }
 
+    /// Whether a word can stand for files, as bash's `glob_pattern_p` decides
+    /// it: a `[` counts only with a `]` after it in the same path component.
+    /// `[ a`, `a[b` and `[a/b]` are plain text, also under `nullglob`.
+    fn is_path_pattern(s: &str) -> bool {
+        let mut open = false;
+        let mut chars = s.chars();
+        while let Some(ch) = chars.next() {
+            match ch {
+                '*' | '?' => return true,
+                '[' => open = true,
+                ']' if open => return true,
+                '/' => open = false,
+                '\\' => _ = chars.next(),
+                _ => {}
+            }
+        }
+        false
+    }
+
     /// Check if dotglob shopt is enabled
     pub(crate) fn is_dotglob(&self) -> bool {
         self.scoped
@@ -838,7 +857,7 @@ impl Interpreter {
                 s.to_string()
             }
         };
-        if !(self.contains_glob_chars(item) || self.contains_extglob(item)) || self.is_noglob() {
+        if !(Self::is_path_pattern(item) || self.contains_extglob(item)) || self.is_noglob() {
             return Ok(vec![literal(item)]);
         }
         let mut glob_matches = self.expand_glob(item).await.unwrap_or_default();
@@ -1102,7 +1121,7 @@ impl Interpreter {
                         return Ok(Vec::new());
                     }
                 }
-            } else if self.contains_glob_chars(component) || self.contains_extglob(component) {
+            } else if Self::is_path_pattern(component) || self.contains_extglob(component) {
                 // Dotfiles are hidden per component unless dotglob is set or this
                 // component explicitly starts with '.'.
                 let component_starts_with_dot = component.starts_with('.');
@@ -1187,7 +1206,7 @@ impl Interpreter {
             }
             candidates = next;
             literal_prefix &=
-                !(self.contains_glob_chars(component) || self.contains_extglob(component));
+                !(Self::is_path_pattern(component) || self.contains_extglob(component));
         }
 
         // Sort matches alphabetically (bash behavior)
