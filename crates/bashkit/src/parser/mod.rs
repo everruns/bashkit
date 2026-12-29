@@ -651,8 +651,8 @@ impl<'a> Parser<'a> {
         )
     }
 
-    /// Top-level command loop. Each command is stored with the line its
-    /// terminator (newline, `;`, `&` or EOF) sits on.
+    /// Top-level command loop. Each command is stored with the last line read
+    /// for it, see [`Script::command_end_lines`].
     fn parse_script_into(&mut self, commands: &mut Vec<(Command, usize)>) -> Result<()> {
         // Check if the very first token is an error
         self.check_error_token()?;
@@ -677,7 +677,7 @@ impl<'a> Parser<'a> {
             self.top_level_list = true;
             let parsed = self.parse_command_list()?.map(|cmd| {
                 self.top_starts.push((start_offset, start_line));
-                commands.push((*cmd, self.current_span.start.line));
+                commands.push((*cmd, self.last_line_read()));
             });
             if parsed.is_none()
                 && self.current_token.is_some()
@@ -695,6 +695,19 @@ impl<'a> Parser<'a> {
             return Err(err);
         }
         Ok(())
+    }
+
+    /// The last line read for the command that ends at the current token: its
+    /// terminator's, or that of the here-document bodies after it.
+    fn last_line_read(&self) -> usize {
+        let line = self.current_span.start.line;
+        if self.peeked_token.is_some()
+            || !matches!(self.current_token, Some(tokens::Token::Newline))
+        {
+            return line;
+        }
+        let next = self.lexer.position();
+        line.max(next.line - usize::from(next.column == 1))
     }
 
     fn advance(&mut self) {
