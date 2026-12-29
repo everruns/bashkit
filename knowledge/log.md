@@ -2,6 +2,7 @@
 
 ## 2026-12-29
 
+* **Nightly ASan in parts**: with every test passing, the job ran past its 90 minutes. Its slow sweeps and the other-feature runs are parallel jobs now. See [Testing](operations/testing.md).
 * **One setting for the size of a file (#3305)**: reads from a host directory stopped at 10 MB whatever `FsLimits::max_file_size` said, in the builder, the runtime mounts and all bindings. The mounts take the shell's limit now; `RealFs::with_max_read_size`, `FileSystem.real(max_file_size=)` and `FileSystem.real({ maxFileSize })` set it for one used alone, `FileSystem.lazy` takes `fsLimits`, and the C API's `limits` has the three filesystem quotas. The CLI has flags for the same three, and the browser package takes `fsLimits`, so no surface is left on the defaults. A lower limit holds for host files too. `python3` reports `EFBIG` and no longer "No space left". See [Virtual Filesystem](foundations/vfs.md).
 * **`TZ` for every command (#3304)**: `python3` on CPython was always in UTC, `time.tzset` was missing and `ZoneInfo` found nothing. The guest asks the host now, which answers from the code behind `date`. `ls -l`, `touch -t` and `uptime` ignored `TZ` as well. See [CPython WebAssembly Runtime](runtimes/cpython-wasm.md#time-zones).
 * **Async commands that wait for each other (#3306)**: under `execute_sync()` the Python binding ran callbacks one after the other, so `one | two` hung until the timeout. See [Python Package](runtimes/python-package.md).
