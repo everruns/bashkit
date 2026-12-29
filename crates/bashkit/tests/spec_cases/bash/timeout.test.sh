@@ -89,6 +89,33 @@ echo $?
 124
 ### end
 
+### timeout_leaves_the_script_on_stdin_alone
+# What a child shell read before it was cut off, or `read` takes after that, is data and must not run
+bash <<'Q'
+timeout 0.05 bash -c 'read a; sleep 5'
+echo DATA
+timeout 0.05 bash -c 'sleep 5'
+read x
+echo DATA
+echo "x=$x"
+Q
+### expect
+x=echo DATA
+### end
+
+### timeout_cuts_off_interactive_shell
+### bash_diff: `bash -i` ignores SIGTERM and stops when started from a terminal, so real bash waits here
+### exit_code: 1
+# The shell itself is still not interactive, and has its history
+history -s keepme
+timeout 0.05 bash -ic 'sleep 5' 2>/dev/null
+history | grep -c keepme
+echo "${nope?must be set}" 2>/dev/null
+echo NOT REACHED
+### expect
+1
+### end
+
 ### timeout_zero
 ### bash_diff: Bashkit timeout 0 times out immediately, real bash runs command with no timeout
 # Timeout of 0 should timeout immediately

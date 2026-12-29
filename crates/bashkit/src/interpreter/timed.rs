@@ -47,6 +47,10 @@ struct Place {
     own_stderr: crate::StreamData,
     proc_subs: usize,
     current_line: usize,
+    interactive: bool,
+    region_on_terminal: bool,
+    line_reader: Option<Box<history::LineReader>>,
+    parent_histories: usize,
     // Words being expanded.
     subst_depth: usize,
     prompt_depth: usize,
@@ -292,6 +296,10 @@ impl Interpreter {
             current_line: self.current_line,
             subst_depth: self.counters.subst_depth,
             prompt_depth: self.counters.prompt_depth,
+            interactive: self.interactive,
+            region_on_terminal: self.region_on_terminal,
+            line_reader: self.line_reader.clone(),
+            parent_histories: self.parent_histories.len(),
             reentry_depth: self.reentry_depth,
             operand_tilde: self.operand_tilde,
             operand_expand_depth: self.operand_expand_depth,
@@ -335,6 +343,10 @@ impl Interpreter {
         self.current_line = place.current_line;
         self.counters.subst_depth = place.subst_depth;
         self.counters.prompt_depth = place.prompt_depth;
+        self.interactive = place.interactive;
+        self.region_on_terminal = place.region_on_terminal;
+        self.line_reader = place.line_reader;
+        self.return_to_history(place.parent_histories);
         self.reentry_depth = place.reentry_depth;
         self.operand_tilde = place.operand_tilde;
         self.operand_expand_depth = place.operand_expand_depth;

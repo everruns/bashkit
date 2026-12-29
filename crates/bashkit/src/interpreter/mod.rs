@@ -2336,6 +2336,10 @@ pub struct Interpreter {
     /// Reader of the shell's own input (top-level script, `bash` child):
     /// records history lines, runs PROMPT_COMMAND in `bash -i`.
     line_reader: Option<Box<history::LineReader>>,
+    /// Histories of the shells around the running `bash -i` children.
+    parent_histories: Vec<history::ParentHistory>,
+    /// `interactive` as the host set it.
+    host_interactive: bool,
     /// Top-level command lines read so far (prompt `\#`).
     command_number: u64,
     /// Sandbox identity for prompt escapes (`\u`, `\h`): the configured
@@ -3062,6 +3066,8 @@ impl Interpreter {
             history_loaded: false,
             bash_hist: history::BashHistory::default(),
             line_reader: None,
+            parent_histories: Vec::new(),
+            host_interactive: false,
             command_number: 0,
             prompt_user: username_val.clone(),
             prompt_host: hostname_val.clone(),
@@ -3330,6 +3336,8 @@ impl Interpreter {
             history_loaded: true,
             bash_hist: history::BashHistory::default(),
             line_reader: None,
+            parent_histories: Vec::new(),
+            host_interactive: false,
             command_number: self.command_number,
             prompt_user: self.prompt_user.clone(),
             prompt_host: self.prompt_host.clone(),
@@ -3723,6 +3731,12 @@ impl Interpreter {
         self.loop_depth = 0;
         self.return_depth = 0;
         self.wrapper_depth = 0;
+        self.child_shell_depth = 0;
+        self.script_depth = 0;
+        self.c_string_depth = 0;
+        self.interactive = self.host_interactive;
+        self.region_on_terminal = false;
+        self.return_to_history(0);
         self.reentry_depth = 0;
         self.source_depth = 0;
         self.operand_expand_depth = 0;
@@ -3783,6 +3797,7 @@ impl Interpreter {
     /// `bash: msg` instead of `bash: line N: msg`, as with `bash -i`.
     pub(crate) fn set_interactive(&mut self, interactive: bool) {
         self.interactive = interactive;
+        self.host_interactive = interactive;
     }
 
     /// The name bash puts in front of a diagnostic: the file being read
@@ -7536,13 +7551,11 @@ impl Interpreter {
         // The child reads its own input: script file or stdin, line by line
         // (`bash -c` strings are not recorded in the history).
         let saved_reader = self.line_reader.take();
-        let (parent_history, rc_result) = if invocation.interactive {
-            let (parent, rc) = self
-                .enter_interactive_shell(invocation.rcfile.clone(), invocation.norc)
-                .await;
-            (Some(parent), rc)
+        let rc_result = if invocation.interactive {
+            self.enter_interactive_shell(invocation.rcfile.clone(), invocation.norc)
+                .await
         } else {
-            (None, None)
+            None
         };
         let rc_exit = rc_result.as_ref().and_then(|r| match r.control_flow {
             ControlFlow::Exit(code) => Some(code),
@@ -7579,8 +7592,8 @@ impl Interpreter {
                 (_, result) => result,
             }
         };
-        if let Some(parent) = parent_history {
-            self.leave_interactive_shell(parent).await;
+        if invocation.interactive {
+            self.leave_interactive_shell().await;
         }
         self.line_reader = saved_reader;
         self.loop_depth = saved_loop_depth;
