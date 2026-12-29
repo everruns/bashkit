@@ -1,8 +1,10 @@
 # <matrix> <most cases allowed to differ from bash>
 devices 0
+early-readers 0
 edges 0
 err-trap 16
 errexit 1
+errexit-nested-eval 0
 exec-output 1
 exec-substitution 0
 exit-trap 0
@@ -28,5 +30,6 @@ script-on-stdin 0
 shared-stdin 0
 shell-start 0
 special-chars 0
+string-errors 0
 subshell-nesting 0
 transformations 18

@@ -399,3 +399,55 @@ async fn zones_cover_history_the_far_future_and_the_clock_extremes() {
         assert_eq!(result.stdout, expected, "{epoch}");
     }
 }
+
+/// `date` followed `TZ`, but `ls -l`, `touch -t` and `uptime` used UTC (#3304).
+#[tokio::test]
+async fn every_command_that_shows_or_reads_local_time_follows_tz() {
+    let script = "
+touch -d @1705315200 a && ls -l a | cut -d' ' -f2-
+ls -l | grep -o '20[0-9-]* [0-9:]*'
+touch -t 202401151040 b && stat -c %Y b
+touch -t 01151040.30 b && stat -c %Y b
+touch -d '2024-07-01 12:00' b && stat -c %Y b
+uptime | cut -d' ' -f2
+uptime -s
+printf '%(%H:%M)T\\n' 1705315200
+echo | awk '{ print strftime(\"%H:%M\", 1705315200) }'
+find a -printf '%TH:%TM\\n'";
+    let utc = "       0 2024-01-15 10:40 a\n2024-01-15 10:40\n\
+         1705315200\n1705315230\n1719835200\n10:40:00\n2024-01-15 10:40:00\n10:40\n10:40\n10:40\n";
+    let chicago = "       0 2024-01-15 04:40 a\n2024-01-15 04:40\n\
+         1705336800\n1705336830\n1719853200\n04:40:00\n2024-01-15 04:40:00\n04:40\n04:40\n04:40\n";
+    let script = format!("mkdir -p /tmp/z; cd /tmp/z{script}");
+    for (tz, expected) in [
+        (None, utc),
+        (Some("America/Chicago"), chicago),
+        (Some(":America/Chicago"), utc),
+    ] {
+        let result = fixed_date(tz, &script).await;
+        assert_eq!(result.stdout, expected, "{tz:?} {}", result.stderr);
+    }
+    // A time that the zone skips.
+    let result = fixed_date(Some("America/New_York"), "touch -t 202403100230 x").await;
+    assert_eq!(result.exit_code, 1);
+    assert_eq!(result.stderr, "touch: invalid date format '202403100230'\n");
+}
+
+/// Local mean time has seconds in its offset. Recorded from GNU date 9.4.
+#[tokio::test]
+async fn an_offset_with_seconds_is_cut_not_rounded() {
+    let mut bash = Bash::builder().build();
+    let script = "for z in Africa/Monrovia America/New_York; do for t in 0 -3000000000; do
+        TZ=$z date -d @$t '+%F %T %z %:z %::z %:::z %Z %%z %%:z é%z'; done; done
+        TZ=Africa/Monrovia date -R -d @0; TZ=Africa/Monrovia date -Iseconds -d @0";
+    let result = bash.exec(script).await.unwrap();
+    assert_eq!(
+        result.stdout,
+        "1969-12-31 23:15:30 -0044 -00:44 -00:44:30 -00:44:30 MMT %z %:z é-0044\n\
+         1874-12-07 17:56:52 -0043 -00:43 -00:43:08 -00:43:08 LMT %z %:z é-0043\n\
+         1969-12-31 19:00:00 -0500 -05:00 -05:00:00 -05 EST %z %:z é-0500\n\
+         1874-12-07 13:43:58 -0456 -04:56 -04:56:02 -04:56:02 LMT %z %:z é-0456\n\
+         Wed, 31 Dec 1969 23:15:30 -0044\n\
+         1969-12-31T23:15:30-00:44\n"
+    );
+}

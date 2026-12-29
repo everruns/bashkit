@@ -129,3 +129,24 @@ for (const [label, create] of [
     );
   });
 }
+
+test("async commands in one pipeline wait for each other", async (t) => {
+  const shell = new Bash({ timeoutMs: 5000 });
+  shell.addCommand("one", async (ctx) => {
+    await ctx.stdout.write(new TextEncoder().encode("a\nb\n"));
+    return 0;
+  });
+  shell.addCommand("two", async (ctx) => {
+    let count = 0;
+    for await (const chunk of ctx.stdin) count += chunk.length;
+    await ctx.stdout.write(new TextEncoder().encode(`read ${count} bytes\n`));
+    return 0;
+  });
+  for (const script of ["one | two", 'x=$(one | two); echo "$x"', "one | cat | two"]) {
+    t.is((await shell.execute(script)).stdout, "read 4 bytes\n", script);
+  }
+  // The event loop that the commands need is blocked, so it refuses at once.
+  const refused = shell.executeSync("one | two");
+  t.is(refused.exitCode, 1);
+  t.regex(refused.stderr, /require execute\(\)/);
+});

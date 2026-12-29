@@ -28,6 +28,17 @@ bash = "pop_var_context: head of shell_variables not a function context"
 note = "A bug in bash: it prints this when `set -e` ends an `eval` or a sourced file inside a function."
 
 [[known]]
+behaviour = "volume"
+kind = "limit"
+contexts = "([a-z_]*(stage|process_substitution|coproc)\\b.*){3}"
+note = "Three commands that pass the output on read it three times, and with the first and the last reader that is more than 100 MB of input."
+
+[[known]]
+kind = "output"
+contexts = "substitution > (.* > )?function > exit_trap > bash_c$"
+note = "The bug of the entry below: `bash -c` is the program that ends the function."
+
+[[known]]
 behaviour = ["read_rest", "head_one", "line_count"]
 kind = "output"
 contexts = "substitution > (.* > )?function > exit_trap"

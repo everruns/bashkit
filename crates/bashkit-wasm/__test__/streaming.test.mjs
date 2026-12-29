@@ -5,6 +5,23 @@ import {readFileSync} from "node:fs";
 import {Bash, initBashkit} from "../pkg/index.js";
 await initBashkit(readFileSync(new URL("../pkg/bashkit_wasm_bg.wasm", import.meta.url)));
 
+test("async commands in one pipeline wait for each other", {timeout: 5000}, async () => {
+  const encoder = new TextEncoder();
+  const shell = new Bash({commands: {
+    async one(ctx) {await ctx.stdout.write(encoder.encode("a\nb\n")); return 0;},
+    async two(ctx) {
+      let count = 0;
+      for await (const bytes of ctx.stdin) count += bytes.length;
+      await ctx.stdout.write(encoder.encode(`read ${count} bytes\n`));
+      return 0;
+    },
+  }});
+  for (const script of ["one | two", "x=$(one | two); echo \"$x\"", "one | cat | two"]) {
+    assert.equal((await shell.execute(script)).stdout, "read 4 bytes\n", script);
+  }
+  assert.throws(() => shell.executeSync("one | two"), /require async execute/);
+});
+
 test("live final filter, bounded capture and request-scoped binary I/O", {timeout: 5000}, async () => {
   let release;
   const gate = new Promise((resolve) => {release = resolve;});

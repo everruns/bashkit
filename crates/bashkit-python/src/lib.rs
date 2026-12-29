@@ -99,7 +99,7 @@ type CallerLoopLocals = std::convert::Infallible;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, OnceLock, RwLock, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::runtime::{Handle, Runtime};
@@ -2311,9 +2311,9 @@ impl PyFileSystem {
     // See knowledge/runtimes/emscripten-wheels.md.
     #[cfg(not(target_family = "wasm"))]
     #[staticmethod]
-    #[pyo3(signature = (host_path, writable=false))]
+    #[pyo3(signature = (host_path, writable=false, max_file_size=None))]
     #[allow(deprecated)] // Python constructors cannot await RealFs::open.
-    fn real(host_path: String, writable: bool) -> PyResult<Self> {
+    fn real(host_path: String, writable: bool, max_file_size: Option<u64>) -> PyResult<Self> {
         let rt = make_runtime()?;
         let canonical_host = std::fs::canonicalize(&host_path).map_err(|e| {
             PyRuntimeError::new_err(format!("invalid host_path '{host_path}': {e}"))
@@ -2330,7 +2330,8 @@ impl PyFileSystem {
             RealFsMode::ReadOnly
         };
         let backend = RealFs::new(&canonical_host, mode)
-            .map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
+            .map_err(|e| PyRuntimeError::new_err(e.to_string()))?
+            .with_max_read_size(max_file_size.unwrap_or(FsLimits::default().max_file_size));
         let fs: Arc<dyn FileSystem> = PosixFs::new(backend).into();
         Ok(Self::from_real(fs, rt, canonical_host))
     }
@@ -3292,7 +3293,7 @@ fn make_py_builtin_context(
 // one shared private loop because persistent custom builtins may retain
 // loop-bound asyncio state across execute_sync() calls. ScriptedTool sessions
 // use a per-execution private loop so concurrent execute_sync() calls on one
-// tool never race on run_until_complete.
+// tool never share a loop.
 struct PyCallbackSessionState {
     context: Py<PyAny>,
     caller_loop_locals: Option<CallerLoopLocals>,
@@ -3304,9 +3305,11 @@ enum PySyncLoopMode {
     PerSession,
 }
 
-// Work item sent to the dedicated private-loop worker thread.
-// The worker owns the asyncio event loop and runs awaitables sequentially on
-// the same OS thread, satisfying asyncio's thread-affinity requirement.
+// Work item for the dedicated private-loop worker thread.
+// The worker owns the asyncio event loop and runs every awaitable as a task on
+// it, so all of them stay on one OS thread, as asyncio requires. Tasks take
+// turns, as on a caller's loop: in `one | two` the reader waits for what the
+// writer has still to write, so neither may run to its end first (#3306).
 struct PrivateLoopWorkItem {
     awaitable: Py<PyAny>,
     context: Py<PyAny>,
@@ -3335,7 +3338,7 @@ impl Drop for PrivateLoopCallGuard {
         if interpreter_at_exit() {
             return;
         }
-        let Some(event_loop) = self.private_loop.event_loop.get() else {
+        let Some(event_loop) = self.private_loop.shared.event_loop.get() else {
             return;
         };
         Python::attach(|py| {
@@ -3357,32 +3360,211 @@ impl Drop for PrivateLoopCallGuard {
     }
 }
 
-// The lazily spawned worker behind a PyPrivateAsyncLoop: channel sender plus
-// the join handle used for deterministic teardown.
-struct PrivateLoopWorker {
-    // Unbounded so send() never blocks with the GIL held (TM-PY-030 root-cause fix).
-    tx: std::sync::mpsc::Sender<PrivateLoopWorkItem>,
-    handle: std::thread::JoinHandle<()>,
+// A callback that runs on the private loop, and who waits for its result.
+struct PrivateLoopTask {
+    task: Py<PyAny>,
+    call: Arc<PrivateLoopCallState>,
+    result_tx: std::sync::mpsc::SyncSender<PyResult<Py<PyAny>>>,
+}
+
+#[derive(Default)]
+struct PrivateLoopQueue {
+    items: Vec<PrivateLoopWorkItem>,
+    // The worker is inside `run_forever`. It sees new items only when the loop
+    // is told to look (`PrivateLoopShared::submit`), not through `wake`.
+    running: bool,
+    // Set by shutdown(): the worker ends once it has nothing to do.
+    closed: bool,
+}
+
+// What the worker thread, the callers and the loop's own callbacks share.
+//
+// THREAT[TM-PY-030]: neither lock is ever held across a Python call, a
+// reference drop or a GIL wait, so taking one with the GIL held cannot
+// deadlock.
+#[derive(Default)]
+struct PrivateLoopShared {
+    queue: StdMutex<PrivateLoopQueue>,
+    wake: std::sync::Condvar,
+    // Tasks that have not ended, by a number of their own.
+    tasks: StdMutex<HashMap<u64, PrivateLoopTask>>,
+    next_task: AtomicU64,
+    // The worker's asyncio loop, set once by the worker thread after it
+    // creates the loop. Other threads only call `call_soon_threadsafe` on it.
+    event_loop: OnceLock<Py<PyAny>>,
+    // Set by shutdown(); queued items are rejected so that a teardown join is
+    // bounded by the (cancelled) running tasks only.
+    closing: AtomicBool,
+}
+
+impl PrivateLoopShared {
+    /// Queue `item` for the worker. Does not block.
+    fn submit(self: &Arc<Self>, py: Python<'_>, item: PrivateLoopWorkItem) -> PyResult<()> {
+        let running = {
+            let mut queue = self.queue.lock().expect("private loop queue");
+            queue.items.push(item);
+            queue.running
+        };
+        if !running {
+            self.wake.notify_one();
+            return Ok(());
+        }
+        let Some(event_loop) = self.event_loop.get() else {
+            return Ok(());
+        };
+        let shared = self.clone();
+        let start_queued = pyo3::types::PyCFunction::new_closure(
+            py,
+            None,
+            None,
+            move |args: &Bound<'_, PyTuple>, _: Option<&Bound<'_, PyDict>>| {
+                shared.start_queued(args.py());
+            },
+        )?;
+        event_loop
+            .bind(py)
+            .call_method1("call_soon_threadsafe", (start_queued,))?;
+        Ok(())
+    }
+
+    /// Wait for items, on the worker thread and without the GIL. `false` when
+    /// the loop was shut down and nothing is left to answer.
+    fn wait_for_items(&self) -> bool {
+        let mut queue = self
+            .wake
+            .wait_while(self.queue.lock().expect("private loop queue"), |queue| {
+                queue.items.is_empty() && !queue.closed
+            })
+            .expect("private loop queue");
+        queue.running = !queue.items.is_empty();
+        queue.running
+    }
+
+    /// Nothing runs any more. `false` when items came in meanwhile, which the
+    /// worker then has to start itself.
+    fn go_idle(&self) -> bool {
+        let mut queue = self.queue.lock().expect("private loop queue");
+        queue.running = !queue.items.is_empty();
+        !queue.running
+    }
+
+    /// Start every queued item as a task. Runs on the worker thread.
+    fn start_queued(self: &Arc<Self>, py: Python<'_>) {
+        let items = std::mem::take(&mut self.queue.lock().expect("private loop queue").items);
+        for item in items {
+            let result_tx = item.result_tx.clone();
+            if let Err(error) = self.start(py, item) {
+                // Send errors mean that the caller timed out and moved on.
+                let _ = result_tx.send(Err(error));
+            }
+        }
+    }
+
+    fn start(self: &Arc<Self>, py: Python<'_>, item: PrivateLoopWorkItem) -> PyResult<()> {
+        if self.closing.load(Ordering::Acquire) {
+            return Err(PyRuntimeError::new_err("private loop is shutting down"));
+        }
+        let event_loop = self.event_loop.get().expect("private loop is set").bind(py);
+        // Create the task under the captured context so ContextVars propagate
+        // (asyncio.Task snapshots the current context at creation).
+        let task = entry_context(item.context.bind(py))?.call_method1(
+            "run",
+            (event_loop.getattr("create_task")?, item.awaitable.bind(py)),
+        )?;
+        let id = self.next_task.fetch_add(1, Ordering::Relaxed);
+        // Publish the task so that a timeout or teardown can cancel it.
+        *item.call.task.lock().expect("private call task slot") = Some(task.clone().unbind());
+        if item.call.cancelled.load(Ordering::Acquire) {
+            let _ = task.call_method0("cancel");
+        }
+        self.tasks.lock().expect("private loop tasks").insert(
+            id,
+            PrivateLoopTask {
+                task: task.clone().unbind(),
+                call: item.call,
+                result_tx: item.result_tx,
+            },
+        );
+        // A teardown that began meanwhile did not see this task.
+        if self.closing.load(Ordering::Acquire) {
+            let _ = task.call_method0("cancel");
+        }
+        let shared = self.clone();
+        let added = pyo3::types::PyCFunction::new_closure(
+            py,
+            None,
+            None,
+            move |args: &Bound<'_, PyTuple>, _: Option<&Bound<'_, PyDict>>| {
+                shared.finish(args.py(), id);
+            },
+        )
+        .and_then(|done| task.call_method1("add_done_callback", (done,)));
+        if let Err(error) = added {
+            let _ = task.call_method0("cancel");
+            self.tasks.lock().expect("private loop tasks").remove(&id);
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    /// Hand the result of an ended task to its caller. The loop stops with the
+    /// last one: what a callback left behind with `create_task` makes progress
+    /// only while some callback runs.
+    fn finish(&self, py: Python<'_>, id: u64) {
+        let (ended, idle) = {
+            let mut tasks = self.tasks.lock().expect("private loop tasks");
+            (tasks.remove(&id), tasks.is_empty())
+        };
+        if let Some(PrivateLoopTask {
+            task,
+            call,
+            result_tx,
+        }) = ended
+        {
+            let slot = call.task.lock().expect("private call task slot").take();
+            drop(slot);
+            let result = task.call_method0(py, "result");
+            drop(task);
+            // Send errors mean that the caller timed out and moved on.
+            let _ = result_tx.send(result);
+        }
+        if idle && let Some(event_loop) = self.event_loop.get() {
+            let _ = event_loop.call_method0(py, "stop");
+        }
+    }
+
+    /// Start what is queued and run the loop until every task has ended.
+    fn run_to_idle(self: &Arc<Self>, py: Python<'_>) {
+        let event_loop = self.event_loop.get().expect("private loop is set").bind(py);
+        self.start_queued(py);
+        while !self.tasks.lock().expect("private loop tasks").is_empty() {
+            // SystemExit and KeyboardInterrupt in a task also leave
+            // run_forever. The task has ended then, and its result is
+            // delivered when the loop goes on.
+            if event_loop.call_method0("run_forever").is_err()
+                && event_loop
+                    .call_method0("is_closed")
+                    .and_then(|closed| closed.is_truthy())
+                    .unwrap_or(true)
+            {
+                // A callback got hold of the loop and closed it. Dropping the
+                // senders tells the callers.
+                let lost = std::mem::take(&mut *self.tasks.lock().expect("private loop tasks"));
+                drop(lost);
+            }
+        }
+    }
 }
 
 struct PyPrivateAsyncLoop {
     // Dedicated worker thread that owns the asyncio event loop. Lazily
     // started on first use; `None` before the first call and after shutdown.
     // Decision: single dedicated thread per PyPrivateAsyncLoop instance so that
-    // all run_until_complete calls happen on the thread that created the loop,
-    // satisfying asyncio's thread-affinity requirement (review comment on
-    // spawn_blocking scheduling successive callbacks on different OS threads).
-    worker: StdMutex<Option<PrivateLoopWorker>>,
-    // The worker's asyncio loop, set once by the worker thread after it
-    // creates the loop. Read by cancel_inflight() to schedule a threadsafe
-    // task cancellation; never run from any other thread.
-    event_loop: Arc<OnceLock<Py<PyAny>>>,
-    // The asyncio.Task currently driven by run_until_complete, if any.
-    // Published by the worker around each item so teardown can cancel it.
-    current_task: Arc<StdMutex<Option<Py<PyAny>>>>,
-    // Set by shutdown(); the worker rejects queued-but-unstarted items so a
-    // teardown join is bounded by the (cancelled) in-flight item only.
-    closing: Arc<AtomicBool>,
+    // the loop always runs on the thread that created it, satisfying asyncio's
+    // thread-affinity requirement (review comment on spawn_blocking scheduling
+    // successive callbacks on different OS threads).
+    worker: StdMutex<Option<std::thread::JoinHandle<()>>>,
+    shared: Arc<PrivateLoopShared>,
     // Cached Python helper for background-thread fallback (Jupyter/IPython compatibility).
     bg_thread_runner: StdMutex<Option<Py<PyAny>>>,
 }
@@ -3391,9 +3573,7 @@ impl PyPrivateAsyncLoop {
     fn new() -> Arc<Self> {
         let private_loop = Arc::new(Self {
             worker: StdMutex::new(None),
-            event_loop: Arc::new(OnceLock::new()),
-            current_task: Arc::new(StdMutex::new(None)),
-            closing: Arc::new(AtomicBool::new(false)),
+            shared: Arc::default(),
             bg_thread_runner: StdMutex::new(None),
         });
         #[cfg(not(target_family = "wasm"))]
@@ -3401,81 +3581,38 @@ impl PyPrivateAsyncLoop {
         private_loop
     }
 
-    // Lazily start the dedicated worker thread and return a clone of its sender.
-    // The worker thread creates the asyncio event loop on its own OS thread and
-    // keeps it there for the lifetime of the PyPrivateAsyncLoop. This pins all
-    // run_until_complete calls to a single thread, matching asyncio's thread-
-    // affinity contract.
-    fn ensure_worker_tx(&self) -> PyResult<std::sync::mpsc::Sender<PrivateLoopWorkItem>> {
+    // Lazily start the dedicated worker thread. It creates the asyncio event
+    // loop on its own OS thread and keeps it there for the lifetime of the
+    // PyPrivateAsyncLoop.
+    fn ensure_worker(&self) -> PyResult<()> {
         let mut guard = self.worker.lock().expect("private loop worker lock");
-        if let Some(ref worker) = *guard {
-            return Ok(worker.tx.clone());
-        }
-        if self.closing.load(Ordering::Acquire) {
+        if self.shared.closing.load(Ordering::Acquire) {
             return Err(PyRuntimeError::new_err("private loop is shutting down"));
         }
-        // Unbounded channel: send() never blocks, so GIL need not be released
-        // around the send (TM-PY-030 root-cause fix). Queue depth ≤ 1 in practice
-        // because the caller blocks on result_rx.recv() before issuing another send.
-        let (tx, rx) = std::sync::mpsc::channel::<PrivateLoopWorkItem>();
-        let event_loop_slot = self.event_loop.clone();
-        let current_task = self.current_task.clone();
-        let closing = self.closing.clone();
+        if guard.is_some() {
+            return Ok(());
+        }
+        let shared = self.shared.clone();
         let handle = std::thread::Builder::new()
             .name("bashkit-py-loop".into())
             .spawn(move || {
-                // Create the event loop on this thread and keep it here for its
-                // entire lifetime; this is the only thread that calls run_until_complete.
-                let event_loop: Py<PyAny> = Python::attach(|py| {
+                Python::attach(|py| {
                     let event_loop = py
                         .import("asyncio")
                         .and_then(|a| a.call_method0("new_event_loop"))
                         .expect("asyncio.new_event_loop()");
-                    // Publish the loop so cancel_inflight() can schedule a
-                    // threadsafe cancellation from other threads.
-                    let _ = event_loop_slot.set(event_loop.clone().unbind());
-                    event_loop.unbind()
+                    // Publish the loop so that other threads can wake it and
+                    // cancel its tasks.
+                    let _ = shared.event_loop.set(event_loop.unbind());
                 });
 
-                while let Ok(item) = rx.recv() {
-                    if closing.load(Ordering::Acquire) {
-                        // Teardown started: reject without touching the
-                        // awaitable so the join is not extended by queued
-                        // work. Dropping the item's Py refs unattached is
-                        // safe (pyo3 defers the decrefs).
-                        let _ = item.result_tx.send(Err(PyRuntimeError::new_err(
-                            "private loop is shutting down",
-                        )));
-                        continue;
-                    }
-                    let result = Python::attach(|py| {
-                        // Create the task under the captured context so
-                        // ContextVars propagate (asyncio.Task snapshots the
-                        // current context at creation), then publish it so
-                        // teardown can cancel a long-running callback.
-                        let task = entry_context(item.context.bind(py))?.call_method1(
-                            "run",
-                            (
-                                event_loop.bind(py).getattr("create_task")?,
-                                item.awaitable.bind(py),
-                            ),
-                        )?;
-                        *current_task.lock().expect("private loop task slot") =
-                            Some(task.clone().unbind());
-                        *item.call.task.lock().expect("private call task slot") =
-                            Some(task.clone().unbind());
-                        if item.call.cancelled.load(Ordering::Acquire) {
-                            let _ = task.call_method0("cancel");
+                while shared.wait_for_items() {
+                    loop {
+                        Python::attach(|py| shared.run_to_idle(py));
+                        if shared.go_idle() {
+                            break;
                         }
-                        let result = event_loop
-                            .bind(py)
-                            .call_method1("run_until_complete", (task,));
-                        *current_task.lock().expect("private loop task slot") = None;
-                        *item.call.task.lock().expect("private call task slot") = None;
-                        result.map(|v| v.unbind())
-                    });
-                    // Ignore send errors: the caller timed out and moved on.
-                    let _ = item.result_tx.send(result);
+                    }
                 }
 
                 // THREAT[TM-PY-030]: while the interpreter is alive, close the
@@ -3486,66 +3623,71 @@ impl PyPrivateAsyncLoop {
                 // attaching then crashes CPython (PyGILState_Release fatal;
                 // Python::try_attach cannot detect finalization before 3.13).
                 // The atexit-set flag flips strictly before that phase.
-                if !interpreter_at_exit() {
+                if !interpreter_at_exit()
+                    && let Some(event_loop) = shared.event_loop.get()
+                {
                     Python::attach(|py| {
                         let _ = event_loop.bind(py).call_method0("close");
                     });
                 }
                 // Unattached drop is safe either way (deferred decref).
-                drop(event_loop);
+                drop(shared);
             })
             .map_err(|e| {
                 PyRuntimeError::new_err(format!("failed to spawn private loop thread: {e}"))
             })?;
-        let tx_clone = tx.clone();
-        *guard = Some(PrivateLoopWorker { tx, handle });
-        Ok(tx_clone)
+        *guard = Some(handle);
+        Ok(())
     }
 
-    /// Cancel the asyncio task currently running on the worker, if any.
-    /// Cooperative: the callback observes `asyncio.CancelledError` at its
+    /// Cancel the asyncio tasks currently running on the worker, if any.
+    /// Cooperative: each callback observes `asyncio.CancelledError` at its
     /// next await point. Callers must ensure the interpreter is alive.
     fn cancel_inflight(&self) {
-        let Some(event_loop) = self.event_loop.get() else {
+        let Some(event_loop) = self.shared.event_loop.get() else {
             return;
         };
         Python::attach(|py| {
-            let task = self
-                .current_task
+            let tasks: Vec<Py<PyAny>> = self
+                .shared
+                .tasks
                 .lock()
-                .expect("private loop task slot")
-                .as_ref()
-                .map(|t| t.clone_ref(py));
-            let Some(task) = task else { return };
+                .expect("private loop tasks")
+                .values()
+                .map(|running| running.task.clone_ref(py))
+                .collect();
             // call_soon_threadsafe is the only thread-safe entry point into a
             // loop running on another thread. Errors (loop already closed,
             // task already done) mean there is nothing left to cancel.
-            if let Ok(cancel) = task.bind(py).getattr("cancel") {
-                let _ = event_loop
-                    .bind(py)
-                    .call_method1("call_soon_threadsafe", (cancel,));
+            for task in tasks {
+                if let Ok(cancel) = task.bind(py).getattr("cancel") {
+                    let _ = event_loop
+                        .bind(py)
+                        .call_method1("call_soon_threadsafe", (cancel,));
+                }
             }
         });
     }
 
     /// Deterministic teardown: stop accepting work, cancel the in-flight
-    /// callback, and join the worker (which closes its loop) before
-    /// returning. Idempotent. At interpreter exit this degrades to dropping
-    /// the channel — joining is unsafe then (the worker may no longer attach)
+    /// callbacks, and join the worker (which closes its loop) before
+    /// returning. Idempotent. At interpreter exit this degrades to telling the
+    /// worker to end: joining is unsafe then (the worker may no longer attach)
     /// and the OS reclaims everything at process exit.
     fn shutdown(&self) {
-        self.closing.store(true, Ordering::Release);
+        self.shared.closing.store(true, Ordering::Release);
         let worker = self.worker.lock().expect("private loop worker lock").take();
-        let Some(PrivateLoopWorker { tx, handle }) = worker else {
+        let Some(handle) = worker else {
             return;
         };
-        drop(tx);
+        self.shared.queue.lock().expect("private loop queue").closed = true;
+        self.shared.wake.notify_one();
         if interpreter_at_exit() {
             return;
         }
         self.cancel_inflight();
         // THREAT[TM-PY-030]: the worker needs the GIL to finish the cancelled
-        // item and close its loop, so the join must not hold it.
+        // items and close its loop, so the join must not hold it.
         join_without_gil(move || {
             let _ = handle.join();
         });
@@ -3613,26 +3755,23 @@ def _run(coro, ctx):
         }
 
         // Dispatch to the dedicated worker thread that owns the asyncio event loop.
-        // This ensures all run_until_complete calls happen on the same OS thread,
-        // preserving asyncio thread-affinity. The GIL is released while waiting so
-        // the worker thread can acquire it to run Python.
-        let tx = self.ensure_worker_tx()?;
-        let (result_tx, result_rx) = std::sync::mpsc::sync_channel(0);
-        let item = PrivateLoopWorkItem {
-            awaitable: awaitable.clone_ref(py),
-            context: context.clone_ref(py),
-            call,
-            result_tx,
-        };
-        // THREAT[TM-PY-030]: send() is non-blocking (unbounded channel), so the
-        // GIL need not be released around the send. Only result_rx.recv() blocks;
-        // detach releases the GIL so the worker can acquire it to run Python.
+        // THREAT[TM-PY-030]: submit() does not block, so the GIL need not be
+        // released around it. Only result_rx.recv() blocks; detach releases the
+        // GIL so the worker can acquire it to run Python. The channel has room
+        // for the result, so the loop never waits for its caller either.
         // `move` ensures result_rx (Send, not Sync) is owned by the closure.
-        let send_result = tx
-            .send(item)
-            .map_err(|_| PyRuntimeError::new_err("private loop worker channel closed"));
+        self.ensure_worker()?;
+        let (result_tx, result_rx) = std::sync::mpsc::sync_channel(1);
+        self.shared.submit(
+            py,
+            PrivateLoopWorkItem {
+                awaitable: awaitable.clone_ref(py),
+                context: context.clone_ref(py),
+                call,
+                result_tx,
+            },
+        )?;
         py.detach(move || {
-            send_result?;
             result_rx
                 .recv()
                 .map_err(|_| PyRuntimeError::new_err("private loop worker disconnected"))

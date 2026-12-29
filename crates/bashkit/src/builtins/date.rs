@@ -125,6 +125,53 @@ mod iana {
             self.0
         }
 
+        /// The offset that holds when `dst` is the other way round, for
+        /// `mktime` with a wrong `tm_isdst`: that of the nearest such time.
+        #[cfg(feature = "cpython")]
+        pub(super) fn other_offset(&self, seconds: i64) -> i32 {
+            let at = timestamp(seconds);
+            let now = self.0.to_offset_info(at);
+            let other = |dst: jiff::tz::Dst| dst != now.dst();
+            // A zone changes a few times a year at most.
+            self.0
+                .following(at)
+                .take(8)
+                .find(|next| other(next.dst()))
+                .or_else(|| self.0.preceding(at).take(8).find(|last| other(last.dst())))
+                .map_or(now.offset(), |found| found.offset())
+                .seconds()
+        }
+
+        #[cfg(feature = "cpython")]
+        pub(super) fn is_dst(&self, seconds: i64) -> bool {
+            self.0.to_offset_info(timestamp(seconds)).dst().is_dst()
+        }
+
+        /// A time at which the offset for this wall time holds: in a gap the
+        /// one before it, and the first one of a repeated time.
+        #[cfg(feature = "cpython")]
+        pub(super) fn seconds_of_wall(&self, wall: i64) -> i64 {
+            let civil = JiffOffset::UTC.to_datetime(timestamp(wall));
+            let offset = match self.0.to_ambiguous_timestamp(civil).offset() {
+                AmbiguousOffset::Unambiguous { offset } => offset,
+                // By the later offset a time in the gap is before it.
+                AmbiguousOffset::Gap { after, .. } => after,
+                AmbiguousOffset::Fold { before, .. } => before,
+            };
+            wall.saturating_sub(i64::from(offset.seconds()))
+        }
+
+        #[cfg(feature = "cpython")]
+        pub(super) fn local_time(&self, seconds: i64) -> super::LocalTime {
+            let at = self.offset_at(seconds);
+            super::LocalTime {
+                dst: self.is_dst(seconds),
+                offset: at.fixed.local_minus_utc(),
+                other_offset: self.other_offset(seconds),
+                abbreviation: at.abbreviation,
+            }
+        }
+
         fn offset_at(&self, seconds: i64) -> ZoneOffset {
             let info = self.0.to_offset_info(timestamp(seconds));
             ZoneOffset {
@@ -198,6 +245,63 @@ mod iana {
     }
 }
 
+/// What `TZ` observes at one time, for a guest with a libc of its own.
+#[cfg(feature = "cpython")]
+pub(crate) struct LocalTime {
+    pub(crate) dst: bool,
+    /// Seconds east of UTC.
+    pub(crate) offset: i32,
+    /// The offset when daylight saving time is the other way round.
+    pub(crate) other_offset: i32,
+    pub(crate) abbreviation: String,
+}
+
+/// The zone that `TZ` names, by the rules of `date` (#3304).
+#[cfg(feature = "cpython")]
+pub(crate) struct GuestZone(SandboxTimezone);
+
+#[cfg(feature = "cpython")]
+impl GuestZone {
+    pub(crate) fn from_env(tz: String) -> Self {
+        Self(SandboxTimezone::from_env(Some(&tz)).unwrap_or(SandboxTimezone::Utc))
+    }
+
+    /// At `seconds` since the epoch, or at that wall time.
+    #[cfg_attr(not(feature = "tzdata"), allow(unused_variables))]
+    pub(crate) fn at(&self, seconds: i64, wall: bool) -> LocalTime {
+        match &self.0 {
+            SandboxTimezone::Utc => LocalTime {
+                dst: false,
+                offset: 0,
+                other_offset: 0,
+                abbreviation: "UTC".to_string(),
+            },
+            #[cfg(feature = "tzdata")]
+            SandboxTimezone::Iana(zone) if wall => zone.local_time(zone.seconds_of_wall(seconds)),
+            #[cfg(feature = "tzdata")]
+            SandboxTimezone::Iana(zone) => zone.local_time(seconds),
+        }
+    }
+
+    /// The TZif data of a zone. THREAT[TM-INF-018]: from the binary.
+    #[cfg_attr(not(feature = "tzdata"), allow(unused_variables))]
+    pub(crate) fn data(name: &str) -> Option<&'static [u8]> {
+        #[cfg(feature = "tzdata")]
+        return jiff_tzdb::get(name)
+            .filter(|(found, _)| *found == name)
+            .map(|(_, data)| data);
+        #[cfg(not(feature = "tzdata"))]
+        return None;
+    }
+
+    pub(crate) fn names() -> Vec<&'static str> {
+        #[cfg(feature = "tzdata")]
+        return jiff_tzdb::available().collect();
+        #[cfg(not(feature = "tzdata"))]
+        return Vec::new();
+    }
+}
+
 impl SandboxTimezone {
     /// Resolve the sandbox's `TZ`.
     ///
@@ -265,7 +369,14 @@ impl SandboxTimezone {
         match self {
             Self::Utc => dt.format(format).to_string(),
             #[cfg(feature = "tzdata")]
-            Self::Iana(tz) => dt.with_timezone(tz).format(format).to_string(),
+            Self::Iana(tz) => {
+                let local = dt.with_timezone(tz);
+                let offset = local.offset().fix().local_minus_utc();
+                if offset % 60 == 0 {
+                    return local.format(format).to_string();
+                }
+                local.format(&with_offset(format, offset)).to_string()
+            }
         }
     }
 
@@ -751,6 +862,41 @@ fn translate_gnu_format(format: &str) -> String {
             result.push(ch);
         }
     }
+    result
+}
+
+/// Write an offset that has seconds, as local mean times do, into `format`.
+/// GNU cuts them off and chrono rounds them, and `%:::z` has them only in GNU.
+#[cfg(feature = "tzdata")]
+fn with_offset(format: &str, offset: i32) -> String {
+    let sign = if offset < 0 { '-' } else { '+' };
+    let seconds = offset.unsigned_abs();
+    let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    let mut result = String::with_capacity(format.len());
+    let mut rest = format;
+    while let Some(at) = rest.find('%') {
+        result.push_str(&rest[..at]);
+        rest = &rest[at..];
+        if let Some(after) = rest.strip_prefix("%z") {
+            result.push_str(&format!("{sign}{h:02}{m:02}"));
+            rest = after;
+        } else if let Some(after) = rest.strip_prefix("%:z") {
+            result.push_str(&format!("{sign}{h:02}:{m:02}"));
+            rest = after;
+        } else if let Some(after) = rest
+            .strip_prefix("%::z")
+            .or_else(|| rest.strip_prefix("%:::z"))
+        {
+            result.push_str(&format!("{sign}{h:02}:{m:02}:{s:02}"));
+            rest = after;
+        } else {
+            // `%` and what follows it, so that the `z` of `%%z` stays.
+            let len = rest.chars().take(2).map(char::len_utf8).sum();
+            result.push_str(&rest[..len]);
+            rest = &rest[len..];
+        }
+    }
+    result.push_str(rest);
     result
 }
 

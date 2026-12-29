@@ -24,7 +24,7 @@ A dash means the feature is intentionally unsupported and has a recorded reason 
 | Host-configurable execution resource limits | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Cap on iterations over all loops of one execution | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — | — |
 | Cap on the script size of one execution | ✅ | ✅ | ✅ | — | ✅ | ✅ | — | ✅ |
-| Quotas for the built-in filesystem | ✅ | ✅ | — | — | ✅ | ✅ | — | — |
+| Quotas for the built-in filesystem | ✅ | ✅ | — | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Filesystem that scripts can read and not change | ✅ | ✅ | — | — | ✅ | ✅ | — | ✅ |
 | Host-triggered cancellation of in-flight execution | ✅ | — | — | — | ✅ | ✅ | ✅ | ✅ |
 | Execution deadlines or timeouts | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -88,7 +88,6 @@ A dash means the feature is intentionally unsupported and has a recorded reason 
 ### CLI
 
 - `input_size_limit`: No flag; the selected profile's script size limit applies.
-- `filesystem_limits`: No flag; the selected profile's filesystem quotas apply.
 - `readonly_filesystem`: No flag; host mounts are read-only unless mounted read-write.
 - `runtime_env`: The CLI owns the shell lifecycle end to end and exposes no post-construction host API.
 - `cancellation`: No programmatic cancellation API exists at the process boundary.
@@ -120,7 +119,6 @@ A dash means the feature is intentionally unsupported and has a recorded reason 
 
 - `total_loop_limit`: The slim wasm options expose only per-loop, command, memory and time limits; the default total applies.
 - `input_size_limit`: The slim wasm options expose no script size limit; the default applies.
-- `filesystem_limits`: The slim wasm options expose no filesystem quotas; the defaults apply.
 - `readonly_filesystem`: The slim wasm options expose no read-only switch.
 - `runtime_env`: The slim wasm package exposes no post-construction host mutation API; env is construction-only.
 - `stdin`: execute() accepts only a command string; pipelines still provide builtin stdin.
@@ -134,7 +132,6 @@ A dash means the feature is intentionally unsupported and has a recorded reason 
 ### C ABI
 
 - `total_loop_limit`: C ABI v1 configures commands, input, output and time; the profile's loop limits apply.
-- `filesystem_limits`: C ABI v1 has no quota fields; the profile's filesystem quotas apply.
 - `runtime_env`: The C ABI exposes no post-construction configuration surface.
 - `stdin`: ABI v1 execute accepts script bytes only.
 - `custom_builtins`: ABI v1 has no callback registration table.

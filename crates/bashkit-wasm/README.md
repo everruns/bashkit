@@ -177,6 +177,7 @@ new Bash({
   username, hostname, cwd,
   env: { KEY: "value" },
   maxCommands, maxLoopIterations, maxMemory,
+  fsLimits: { maxFileSize: 50_000_000 }, // quotas of the in-memory filesystem
   files: { "/config.json": '{"debug":true}' },
   customBuiltins: { name: (ctx) => "..." },
   fs: hostFileSystem, // host-backed filesystem; see below

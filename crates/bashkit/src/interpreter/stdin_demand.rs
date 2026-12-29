@@ -648,6 +648,18 @@ fn dump_demand(args: &[String], count: &[&str], skip: &[&str], valued: &[&str]) 
 
 /// `head [-n N | -c N | -N]`: a counted prefix of stdin, nothing with file
 /// operands, and everything for a count not understood (`-n -1`, `1K`).
+/// What a tool that can stop early reads from a pipe at once. A reader after
+/// it on the same pipe misses the rest of its last block. Sizes measured with
+/// the GNU tools. Others read all, a counted number of bytes, or byte by byte.
+pub(super) fn pipe_block(name: &str, args: &[String]) -> Option<usize> {
+    match name {
+        "head" if matches!(head_demand(args), StdinDemand::Lines(_)) => Some(8 * 1024),
+        "sed" if !builtins::sed_is_unbuffered(args) => Some(4 * 1024),
+        "grep" | "egrep" | "fgrep" => Some(64 * 1024),
+        _ => None,
+    }
+}
+
 fn head_demand(args: &[String]) -> StdinDemand {
     let mut demand = StdinDemand::Lines(10);
     let (mut files, mut dash, mut options) = (false, false, true);

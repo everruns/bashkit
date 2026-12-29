@@ -27,6 +27,7 @@
 
 mod http;
 mod wasi;
+mod zone;
 
 use crate::shared_sort::SharedSort as _;
 pub(crate) use http::check_request_invariants as check_http_request_invariants;
@@ -204,6 +205,7 @@ fn link(engine: Engine, slots: Option<tokio::sync::Semaphore>) -> wasmtime::Resu
     let mut linker = Linker::new(&engine);
     wasi::add_to_linker(&mut linker)?;
     http::add_to_linker(&mut linker)?;
+    zone::add_to_linker(&mut linker)?;
     let pre = linker.instantiate_pre(&module)?;
     Ok(Runtime { engine, pre, slots })
 }

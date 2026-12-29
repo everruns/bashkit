@@ -1,0 +1,38 @@
+description = "What a tool that stops early leaves for the next reader: all of the rest on a file, nothing of the block it read on a pipe (#3302)"
+emit_every = 5
+emit_paused_time = true
+setup = """
+printf '1\\n2\\n3\\n4\\n5\\n' > list
+seq 1 30000 > large
+"""
+template = "{source}"
+
+[axes]
+# Files, pipes that hold all of it already, and here-documents (a pipe, or a
+# file when they are over 64 KiB).
+source = [
+  "{holder} < list",
+  "exec < list; {holder}",
+  "{holder} < list | cat",
+  "cat list | { sleep 0.05; {holder}; }",
+  "cat list | cat | { sleep 0.05; {holder}; } | cat",
+  "( ( { cat list; } | cat ) ) | { sleep 0.05; {holder}; }",
+  "{holder} <<< \"$(cat list)\"",
+  "{holder} <<EOF\n$(cat list)\nEOF",
+  "{ sleep 0.05; {holder}; } < <(cat list)",
+  "{ {early}; {next}; } < large | cksum",
+  "{ {early}; {next}; } <<< \"$(cat large)\" | cksum",
+  "bash -c '{early}; {next}' < list",
+  "cat list | { sleep 0.05; bash -c '{early}; {next}'; }",
+]
+holder = [
+  "{ {early}; {next}; }",
+  "( {early}; {next} )",
+  "f() { {early}; {next}; }; f",
+  "while read -r n; do echo \"r$n\"; {early}; done",
+]
+early = [
+  "head -n 1", "head -n 0", "head -c 2", "sed 1q", "sed -n 2p\\;2q", "sed -u 1q", "sed --unbuffered 2q",
+  "grep -m1 2", "read -r x", "command head -n 1", "env head -n 1", "timeout 5 sed 1q", "/usr/bin/head -n 1",
+]
+next = ["cat", "head -n 1", "read -r y; echo \"y$y\""]

@@ -18,6 +18,7 @@
 #undef Py_BUILD_CORE
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <wasi/api.h>
 
 extern void __wasm_call_ctors(void);
@@ -400,12 +401,148 @@ done:
     return result;
 }
 
+// --- time zones --------------------------------------------------------------
+// wasi-libc has no zones: its `__secs_to_zone`, which `localtime_r` and
+// `mktime` ask, always answers UTC. These definitions take the place of its
+// `__tz.o` and ask the host, which resolves `TZ` for `date` too (#3304).
+
+__attribute__((import_module("bashkit"), import_name("tz_set")))
+void bk_host_tz_set(const char *name, int32_t len);
+// Writes `isdst, offset, other offset` (i32) and the NUL-terminated name.
+__attribute__((import_module("bashkit"), import_name("tz_info")))
+int32_t bk_host_tz_info(int64_t seconds, int32_t wall, uint8_t *out);
+// Size of the zone's TZif data, or -1. Copies it if `cap` is enough. The
+// empty name gives the list of all names, one per line.
+__attribute__((import_module("bashkit"), import_name("tz_data")))
+int32_t bk_host_tz_data(const char *name, int32_t len, uint8_t *buf, int32_t cap);
+
+enum { BK_ZONE_NAME = 16, BK_ZONE_INFO = 12 + BK_ZONE_NAME };
+
+const char __utc[] = "UTC";
+// Whether the host has a zone for this call. Never so in the snapshot, whose
+// build has no host to ask.
+static int bk_zone_set = 0;
+
+// `struct tm` points to its zone's name for as long as it lives, so names are
+// kept. There are a few hundred in all zones together.
+static const char *bk_zone_name(const char *name) {
+    static struct bk_name {
+        struct bk_name *next;
+        char name[BK_ZONE_NAME];
+    } *names;
+    for (struct bk_name *n = names; n != NULL; n = n->next) {
+        if (strcmp(n->name, name) == 0) {
+            return n->name;
+        }
+    }
+    struct bk_name *n = malloc(sizeof *n);
+    if (n == NULL) {
+        return "";
+    }
+    memcpy(n->name, name, BK_ZONE_NAME);
+    n->next = names;
+    names = n;
+    return n->name;
+}
+
+void __secs_to_zone(long long t, int local, int *isdst, int *offset, long *oppoff,
+                    const char **zonename) {
+    struct {
+        int32_t isdst, offset, other;
+        char name[BK_ZONE_NAME];
+    } info;
+    _Static_assert(sizeof info == BK_ZONE_INFO, "layout shared with the host");
+    if (!bk_zone_set || bk_host_tz_info(t, local, (uint8_t *)&info) != 0) {
+        *isdst = 0;
+        *offset = 0;
+        if (oppoff != NULL) {
+            *oppoff = 0;
+        }
+        *zonename = __utc;
+        return;
+    }
+    *isdst = info.isdst;
+    *offset = info.offset;
+    if (oppoff != NULL) {
+        *oppoff = info.other;
+    }
+    *zonename = bk_zone_name(info.name);
+}
+
+// Zone names without and with daylight saving time (`time.tzname`).
+static const char *bk_tzname[2] = {__utc, __utc};
+
+// `%Z` of strftime. As in glibc, a `struct tm` that no zone made has the name
+// that its `tm_isdst` says.
+const char *__tm_to_tzname(const struct tm *tm) {
+    if (tm->__tm_zone != NULL) {
+        return tm->__tm_zone;
+    }
+    return tm->tm_isdst < 0 ? "" : bk_tzname[tm->tm_isdst > 0];
+}
+
+// _bashkit.set_tzname(winter, summer) -> None
+static PyObject *bk_set_tzname(PyObject *self, PyObject *args) {
+    (void)self;
+    const char *names[2];
+    if (!PyArg_ParseTuple(args, "ss:set_tzname", &names[0], &names[1])) {
+        return NULL;
+    }
+    for (int i = 0; i < 2; i++) {
+        char name[BK_ZONE_NAME] = {0};
+        strncpy(name, names[i], BK_ZONE_NAME - 1);
+        bk_tzname[i] = bk_zone_name(name);
+    }
+    Py_RETURN_NONE;
+}
+
+// _bashkit.tzset() -> None: hand `TZ` to the host. The module constants are
+// set in `_bashkit_boot.py`.
+static PyObject *bk_tzset(PyObject *self, PyObject *unused) {
+    (void)self;
+    (void)unused;
+    const char *tz = getenv("TZ");
+    if (tz == NULL) {
+        tz = "";
+    }
+    size_t len = strlen(tz);
+    bk_zone_set = len > 0 && len <= INT32_MAX;
+    if (bk_zone_set) {
+        bk_host_tz_set(tz, (int32_t)len);
+    }
+    Py_RETURN_NONE;
+}
+
+// _bashkit.tzdata(name) -> bytes | None
+static PyObject *bk_tzdata(PyObject *self, PyObject *arg) {
+    (void)self;
+    Py_ssize_t len;
+    const char *name = PyUnicode_AsUTF8AndSize(arg, &len);
+    if (name == NULL) {
+        return NULL;
+    }
+    int32_t size = len > 255 ? -1 : bk_host_tz_data(name, (int32_t)len, NULL, 0);
+    if (size < 0) {
+        Py_RETURN_NONE;
+    }
+    PyObject *data = PyBytes_FromStringAndSize(NULL, size);
+    if (data != NULL &&
+        bk_host_tz_data(name, (int32_t)len, (uint8_t *)PyBytes_AS_STRING(data), size) != size) {
+        Py_DECREF(data);
+        return PyErr_Format(PyExc_OSError, "time zone data changed");
+    }
+    return data;
+}
+
 static PyMethodDef bk_methods[] = {
     {"argv", bk_argv, METH_NOARGS, "WASI argv for this call."},
     {"environ", bk_environ, METH_NOARGS, "WASI environment for this call."},
     {"load_environ", bk_load_environ, METH_NOARGS, "Install this call's environment."},
     {"immortalize", bk_immortalize, METH_O, "Make snapshot objects immortal."},
     {"http", bk_http, METH_VARARGS, "Send one HTTP request through the host."},
+    {"tzset", bk_tzset, METH_NOARGS, "Use the zone that TZ names."},
+    {"set_tzname", bk_set_tzname, METH_VARARGS, "Names for %Z without a zone."},
+    {"tzdata", bk_tzdata, METH_O, "TZif data of a zone, or None."},
     {NULL, NULL, 0, NULL},
 };
 

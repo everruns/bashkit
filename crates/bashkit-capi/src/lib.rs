@@ -213,6 +213,9 @@ struct LimitsConfigV1 {
     max_commands: Option<u64>,
     max_input_bytes: Option<u64>,
     max_output_bytes: Option<u64>,
+    max_file_size: Option<u64>,
+    max_total_file_bytes: Option<u64>,
+    max_file_count: Option<u64>,
 }
 
 fn checked_usize(value: u64, name: &str) -> Result<usize, ApiFailure> {
@@ -334,6 +337,7 @@ fn apply_config_mounts(
                 format!("failed to open mount root {:?}: {error}", mount.root),
             )
         })?;
+        let fs = fs.with_max_read_size(bash.fs().limits().max_file_size);
         let fs: Arc<dyn FileSystem> = Arc::new(PosixFs::new(fs));
         bash.mount(Path::new(&mount.path), fs)
             .map_err(ApiFailure::from_bash)?;
@@ -385,9 +389,20 @@ fn build_from_config(
         python_limits = python_limits.max_duration(Duration::from_millis(value));
         typescript_limits = typescript_limits.max_duration(Duration::from_millis(value));
     }
+    let mut fs_limits = profile.filesystem_limits().clone();
+    if let Some(value) = config.limits.max_file_size {
+        fs_limits = fs_limits.max_file_size(value);
+    }
+    if let Some(value) = config.limits.max_total_file_bytes {
+        fs_limits = fs_limits.max_total_bytes(value);
+    }
+    if let Some(value) = config.limits.max_file_count {
+        fs_limits = fs_limits.max_file_count(value);
+    }
     let mut builder = Bash::builder()
         .profile(profile)
         .limits(limits)
+        .filesystem_limits(fs_limits)
         .readonly_filesystem(config.readonly_filesystem);
     if let Some(cwd) = config.cwd {
         builder = builder.cwd(cwd);
@@ -1069,6 +1084,7 @@ pub unsafe extern "C" fn bashkit_mount(
                     format!("failed to open mount root {host_root:?}: {error}"),
                 )
             })?;
+            let fs = fs.with_max_read_size(state.bash.fs().limits().max_file_size);
             let fs: Arc<dyn FileSystem> = Arc::new(PosixFs::new(fs));
             state
                 .bash

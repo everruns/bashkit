@@ -35,7 +35,7 @@ use exec::{Feed, InputLine, Machine, ReadFile};
 use super::atomic_write::{AtomicFailpoints, atomic_replace};
 use super::input_pieces::TextPieces;
 use super::streamed_files::StreamedFiles;
-use super::{Builtin, Context, InputChunks};
+use super::{Builtin, Context, InputChunks, ReadSize};
 use crate::error::Result;
 use crate::fs::vfs_join;
 use crate::interpreter::ExecResult;
@@ -82,6 +82,11 @@ struct Options {
 
 fn usage_error(message: impl std::fmt::Display) -> Box<ExecResult> {
     Box::new(ExecResult::err(format!("sed: {message}\n"), 1))
+}
+
+/// Whether `sed args` reads its input byte by byte (`-u`).
+pub(crate) fn is_unbuffered(args: &[String]) -> bool {
+    Options::parse(args).is_ok_and(|options| options.unbuffered)
 }
 
 impl Options {
@@ -441,7 +446,11 @@ impl Builtin for Sed {
                         slot.store(used, std::sync::atomic::Ordering::Release);
                     }
                     feed = Some(Feed {
-                        input: InputChunks::stdin(&ctx)?,
+                        input: InputChunks::stdin(&ctx)?.with_read_size(if opts.unbuffered {
+                            ReadSize::Until(sep as u8)
+                        } else {
+                            ReadSize::Any
+                        }),
                         out: ctx
                             .stdout_stream()
                             .map(|out| out.unbuffered(opts.unbuffered)),

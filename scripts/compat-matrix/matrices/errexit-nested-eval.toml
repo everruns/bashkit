@@ -1,0 +1,44 @@
+description = "`eval` and `source` in a condition turn `set -e` off for all they run, also for an `eval` that is a pipeline stage in there (#3302)"
+emit_every = 4
+setup = """
+echo 'false; echo a' > s
+echo '. ./s | cat' > t
+f() { eval 'false; echo a' | cat; }
+"""
+template = "set -e\n{condition}\necho \"end $?\""
+
+# Not `builtin eval`: a bash bug has `set -e` end the shell in its condition.
+[axes]
+condition = [
+  "if {outer}; then echo y; else echo n; fi",
+  "if ! {outer}; then echo y; else echo n; fi",
+  "while {outer}; do echo b; break; done",
+  "until {outer}; do echo b; break; done",
+  "{outer} || echo n",
+  "! {outer}",
+  "{outer}",
+  "h() { {outer}; }; if h; then echo y; else echo n; fi",
+  "if :; then {outer}; fi",
+  "if { {outer}; }; then echo y; else echo n; fi",
+  "if {outer}; then echo y; fi; {outer}",
+]
+outer = [
+  "eval \"{inner}\"",
+  "command eval \"{inner}\"",
+  "eval \"set -e; {inner}\"",
+  "eval \"{ {inner}; }\"",
+  "eval \"({inner})\"",
+  "eval \"{inner}\" | cat",
+  "eval 'eval \"{inner}\"'",
+]
+inner = [
+  "eval 'false; echo a' | cat",
+  ": | eval 'false; echo a'",
+  "eval 'false; echo a' & wait \\$!",
+  ". ./s | cat",
+  "source ./t",
+  "f",
+  "bash -c 'set -e; false; echo a'",
+  "echo \\$(eval 'false; echo a' | cat)",
+  "cat <(eval 'false; echo a')",
+]

@@ -103,7 +103,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::backend::FsBackend;
-use super::limits::{FsLimits, FsUsage};
+use super::limits::{DEFAULT_MAX_FILE_SIZE, FsLimits, FsUsage};
 use super::traits::{DirEntry, FileType, Metadata};
 use crate::error::Result;
 
@@ -148,6 +148,8 @@ pub struct RealFs {
     /// Handle on the root. Every host operation resolves beneath it.
     dir: Arc<Dir>,
     mode: RealFsMode,
+    /// Largest file one read may return, in bytes.
+    max_read_size: u64,
 }
 
 /// The current directory of a [`Dir`]: the mount root itself.
@@ -391,7 +393,25 @@ impl RealFs {
             root,
             dir: Arc::new(dir),
             mode,
+            max_read_size: DEFAULT_MAX_FILE_SIZE,
         })
+    }
+
+    /// Set the largest file a read may return, in bytes. Default: 10,000,000.
+    ///
+    /// Reading a larger file fails with `FileTooLarge`. Writes, appends and
+    /// copies go straight to the host and are not limited.
+    ///
+    /// `BashBuilder` sets this for its real mounts from
+    /// [`FsLimits::max_file_size`]. Call it only for a backend that you open
+    /// yourself.
+    ///
+    /// Every read holds the whole file in memory, so keep the value within
+    /// what one tenant may allocate.
+    #[must_use]
+    pub fn with_max_read_size(mut self, bytes: u64) -> Self {
+        self.max_read_size = bytes;
+        self
     }
 
     /// Create a new RealFs backend rooted at the given directory.
@@ -586,9 +606,9 @@ impl FsBackend for RealFs {
     }
 
     async fn read_bounded(&self, path: &Path, charge: super::ReadCharge<'_>) -> Result<Vec<u8>> {
-        use super::limits::DEFAULT_MAX_FILE_SIZE;
         use tokio::io::AsyncReadExt;
 
+        let limit = self.max_read_size;
         let rel = Self::relative(path)?;
         // Resolve and open beneath the root handle; only the opened file
         // leaves the blocking worker, so the read cannot be redirected.
@@ -618,20 +638,21 @@ impl FsBackend for RealFs {
         let too_large = || {
             IoError::new(
                 ErrorKind::FileTooLarge,
-                format!("host file exceeds read limit of {DEFAULT_MAX_FILE_SIZE} bytes"),
+                format!("host file exceeds read limit of {limit} bytes"),
             )
         };
         let mut file = tokio::fs::File::from_std(std_file);
         let size = file.metadata().await?.len();
-        if size > DEFAULT_MAX_FILE_SIZE {
+        if size > limit {
             return Err(too_large().into());
         }
+        let size = usize::try_from(size).map_err(|_| too_large())?;
 
         // THREAT[TM-DOS-148]: Bound actual reads as the file can grow after
         // metadata is sampled or report a size smaller than its contents.
         if charge.is_some() {
-            super::charge_read(charge, size as usize)?;
-            let mut data = Vec::with_capacity(size as usize);
+            super::charge_read(charge, size)?;
+            let mut data = Vec::with_capacity(size);
             let mut chunk = [0; 8192];
             loop {
                 let count = file.read(&mut chunk).await?;
@@ -639,24 +660,24 @@ impl FsBackend for RealFs {
                     return Ok(data);
                 }
                 let required = data.len() + count;
-                if required as u64 > DEFAULT_MAX_FILE_SIZE {
+                if required as u64 > limit {
                     return Err(too_large().into());
                 }
                 if required > data.capacity() {
                     let capacity = required
                         .max(data.capacity().saturating_mul(2))
-                        .min(DEFAULT_MAX_FILE_SIZE as usize);
+                        .min(usize::try_from(limit).unwrap_or(usize::MAX));
                     super::charge_read(charge, capacity - data.capacity())?;
                     data.reserve_exact(capacity - data.len());
                 }
                 data.extend_from_slice(&chunk[..count]);
             }
         }
-        let mut data = Vec::with_capacity(size as usize + 1);
-        file.take(DEFAULT_MAX_FILE_SIZE + 1)
+        let mut data = Vec::with_capacity(size.saturating_add(1));
+        file.take(limit.saturating_add(1))
             .read_to_end(&mut data)
             .await?;
-        if data.len() as u64 > DEFAULT_MAX_FILE_SIZE {
+        if data.len() as u64 > limit {
             return Err(too_large().into());
         }
         Ok(data)
@@ -1000,8 +1021,6 @@ mod tests {
 
     #[tokio::test]
     async fn read_enforces_host_file_size_limit() {
-        use super::super::limits::DEFAULT_MAX_FILE_SIZE;
-
         let dir = setup();
         let host_file = std::fs::File::create(dir.path().join("data")).unwrap();
         let path = Path::new("/data");
@@ -1020,6 +1039,44 @@ mod tests {
                 matches!(error, crate::Error::Io(ref err) if err.kind() == ErrorKind::FileTooLarge)
             );
         }
+    }
+
+    #[tokio::test]
+    async fn read_limit_is_configurable() {
+        let dir = setup();
+        let host_file = std::fs::File::create(dir.path().join("data")).unwrap();
+        let path = Path::new("/data");
+        let allow = |_| Ok(());
+        for limit in [0, 16, DEFAULT_MAX_FILE_SIZE + 5] {
+            let fs = RealFs::open(dir.path(), RealFsMode::ReadOnly)
+                .await
+                .unwrap()
+                .with_max_read_size(limit);
+            host_file.set_len(limit).unwrap();
+            assert_eq!(fs.read(path).await.unwrap().len() as u64, limit);
+            let bounded = fs.read_bounded(path, Some(&allow)).await.unwrap();
+            assert_eq!(bounded.len() as u64, limit);
+
+            host_file.set_len(limit + 1).unwrap();
+            for error in [
+                fs.read(path).await.unwrap_err(),
+                fs.read_bounded(path, Some(&allow)).await.unwrap_err(),
+            ] {
+                assert_eq!(
+                    error.to_string(),
+                    format!("io error: host file exceeds read limit of {limit} bytes")
+                );
+            }
+        }
+        // No limit: the arithmetic around the limit must not overflow.
+        let fs = RealFs::open(dir.path(), RealFsMode::ReadOnly)
+            .await
+            .unwrap()
+            .with_max_read_size(u64::MAX);
+        assert_eq!(
+            fs.read(Path::new("/hello.txt")).await.unwrap(),
+            b"hello world"
+        );
     }
 
     #[tokio::test]

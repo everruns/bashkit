@@ -85,6 +85,16 @@ impl State {
     }
 }
 
+/// How far one read goes. The rest stays in the pipe for the next reader.
+#[derive(Clone, Copy)]
+pub(crate) enum ReadSize {
+    /// All there is.
+    Any,
+    /// No further than the next byte of this value.
+    Until(u8),
+    UpTo(usize),
+}
+
 type DirectWrite = Box<dyn Fn(&[u8]) + Send + Sync>;
 
 /// Takes the bytes of a [`Pipe`] at once, in the write itself.
@@ -366,29 +376,36 @@ impl Pipe {
     /// Wait for data or end of input; returns the available bytes, empty at
     /// end of input.
     pub(crate) async fn read_some(&self) -> Vec<u8> {
-        self.read_chunk(false).await
+        self.read_chunk(ReadSize::Any).await
     }
 
     /// Like [`read_some`](Self::read_some), but stops after the first
     /// newline, leaving the rest in the pipe (and the writer paused).
     pub(crate) async fn read_line_chunk(&self) -> Vec<u8> {
-        self.read_chunk(true).await
+        self.read_chunk(ReadSize::Until(b'\n')).await
     }
 
-    async fn read_chunk(&self, line: bool) -> Vec<u8> {
-        poll_fn(|cx: &mut Context<'_>| self.poll_chunk(cx, line)).await
+    pub(crate) async fn read_chunk(&self, size: ReadSize) -> Vec<u8> {
+        poll_fn(|cx: &mut Context<'_>| self.poll_chunk(cx, size)).await
     }
 
     /// See [`read_some`](Self::read_some). Empty at the end of input.
     pub(crate) fn poll_some(&self, cx: &mut Context<'_>) -> Poll<Vec<u8>> {
-        self.poll_chunk(cx, false)
+        self.poll_chunk(cx, ReadSize::Any)
     }
 
-    fn poll_chunk(&self, cx: &mut Context<'_>, line: bool) -> Poll<Vec<u8>> {
+    fn poll_chunk(&self, cx: &mut Context<'_>, size: ReadSize) -> Poll<Vec<u8>> {
         let mut s = self.lock();
         let mut n = s.available();
-        if line && let Some(i) = s.buf[s.pos..].iter().position(|&b| b == b'\n') {
-            n = i + 1;
+        match size {
+            ReadSize::Any => {}
+            ReadSize::Until(end) => {
+                if let Some(i) = s.buf[s.pos..].iter().position(|&b| b == end) {
+                    n = i + 1;
+                }
+            }
+            ReadSize::UpTo(0) => return Poll::Ready(Vec::new()),
+            ReadSize::UpTo(most) => n = n.min(most),
         }
         if n > 0 {
             Poll::Ready(s.take(n))

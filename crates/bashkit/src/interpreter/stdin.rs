@@ -25,6 +25,9 @@ pub(super) struct Source {
     /// `None`: no input was ever given (not the same as an empty one).
     pub(super) buffered: Option<StreamData>,
     pub(super) pipe: Option<Arc<Pipe>>,
+    /// The input is a file: a reader that stops early puts its position back.
+    /// On a pipe the rest of the block it read is lost (`ShellStdin::used_up`).
+    seekable: bool,
 }
 
 /// A handle on a stdin source; clones share it.
@@ -79,8 +82,23 @@ impl JobStdin {
 }
 
 impl ShellStdin {
-    pub(super) fn new(buffered: Option<StreamData>, pipe: Option<Arc<Pipe>>) -> Self {
-        Self(Arc::new(Mutex::new(Source { buffered, pipe })))
+    pub(super) fn new(mut buffered: Option<StreamData>, pipe: Option<Arc<Pipe>>) -> Self {
+        let seekable = buffered.as_mut().is_some_and(StreamData::take_seekable);
+        Self(Arc::new(Mutex::new(Source {
+            buffered,
+            pipe,
+            seekable,
+        })))
+    }
+
+    /// How much of `len` bytes is gone after a tool that reads `block` bytes
+    /// at a time used `used` of them: from a pipe, all of its last block
+    /// (#3302). A tool without a block reads no further than it needs.
+    pub(super) fn used_up(&self, used: usize, len: usize, block: Option<usize>) -> usize {
+        match block {
+            Some(block) if !self.lock().seekable => used.next_multiple_of(block).min(len),
+            _ => used,
+        }
     }
 
     /// Never held across an await.

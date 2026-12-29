@@ -257,6 +257,20 @@ test("output is capped and reports truncation", () => {
   assert.equal(r.stdoutTruncated, true);
 });
 
+test("options: fsLimits change the quotas of the in-memory filesystem", () => {
+  const write = "head -c 11000000 /dev/zero > big && head -c 3 big | wc -c";
+  assert.notEqual(new Bash().executeSync(write).exitCode, 0);
+  const large = new Bash({ fsLimits: { maxFileSize: 20_000_000, maxFileCount: undefined } });
+  assert.equal(large.executeSync(write).stdout.trim(), "3");
+  assert.notEqual(new Bash({ fsLimits: { maxFileSize: 1 } }).executeSync("echo ab > f").exitCode, 0);
+  assert.notEqual(new Bash({ fsLimits: { maxFileCount: 0 } }).executeSync("echo a > f").exitCode, 0);
+  large.reset();
+  assert.equal(large.executeSync(write).stdout.trim(), "3");
+  for (const fsLimits of [5, [], null, { maxSize: 1 }, { maxFileSize: -1 }, { maxFileSize: 1.5 }, { maxFileSize: "1" }]) {
+    assert.throws(() => new Bash({ fsLimits }), /fsLimits/);
+  }
+});
+
 test("options: seeded files", () => {
   const bash = new Bash({ files: { "/config.json": '{"debug":true}' } });
   assert.equal(

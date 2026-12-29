@@ -97,9 +97,11 @@ if [ ! -f "$HOST_BUILD/libpython3.14.a" ]; then
     (
         cd "$SRC"
         export PATH="$WT_DIR:$PATH" WASI_SDK_PATH="$SDK"
+        # The native Python links the build machine's zlib: ours is wasm.
+        python3 Tools/wasm/wasi build-python --quiet
         export ZLIB_CFLAGS="-I$DEPS/include" ZLIB_LIBS="-L$DEPS/lib -lz"
         export LIBSQLITE3_CFLAGS="-I$DEPS/include" LIBSQLITE3_LIBS="-L$DEPS/lib -lsqlite3"
-        python3 Tools/wasm/wasi build --quiet -- --disable-test-modules
+        python3 Tools/wasm/wasi build-host --quiet -- --disable-test-modules
     )
 fi
 if [ ! -x "$BUILD_PY" ]; then
@@ -150,6 +152,40 @@ cp -r "$HERE/requests" "$WORK/stdlib/requests"
     # HTTP goes through the host's egress pipeline, not sockets
     # (_bashkit_http.py); http.client patches itself when first imported.
     printf '\n# bashkit: connections go through the host (see _bashkit_http).\nimport _bashkit_http\n_bashkit_http.patch_http_client(globals())\ndel _bashkit_http\n' >>http/client.py
+    # Zone data comes from the host, after TZPATH, where CPython looks for the
+    # tzdata package.
+    cat >>zoneinfo/_common.py <<'PY'
+
+
+# bashkit: the host has the data.
+def load_tzdata(key):
+    import io
+
+    import _bashkit
+
+    try:
+        data = _bashkit.tzdata(key) if key else None
+    except UnicodeEncodeError:
+        data = None
+    if data is None:
+        raise ZoneInfoNotFoundError(f"No time zone found with key {key}")
+    return io.BytesIO(data)
+PY
+    cat >>zoneinfo/_tzpath.py <<'PY'
+
+
+# bashkit: the host has the data.
+_zones_on_tzpath = available_timezones
+
+
+def available_timezones():
+    import _bashkit
+
+    return _zones_on_tzpath() | set(_bashkit.tzdata("").decode().split())
+
+
+available_timezones.__doc__ = _zones_on_tzpath.__doc__
+PY
     # Pure-Python twins of C modules the guest always has.
     rm -f _pydecimal.py _pyio.py _pydatetime.py
     find . -name __pycache__ -prune -exec rm -rf {} +

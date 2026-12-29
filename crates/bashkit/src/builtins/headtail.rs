@@ -14,7 +14,7 @@
 
 use async_trait::async_trait;
 
-use super::{Builtin, Context};
+use super::{Builtin, Context, ReadSize};
 use crate::error::Result;
 use crate::fs::{DEVICE_READ_MAX, EndlessDevice, vfs_join};
 use crate::interpreter::ExecResult;
@@ -384,7 +384,14 @@ async fn run(cmd: &str, ctx: Context<'_>) -> Result<ExecResult> {
                     out.extend_from_slice(part.take(piece));
                     !part.is_done()
                 };
-                match super::filter_live(&ctx, <[u8]>::len, step).await? {
+                // GNU asks for no more bytes than it prints with `-c N`, but
+                // reads ahead for lines.
+                let size = match (opts.unit, opts.selection) {
+                    (Unit::Bytes, Selection::First(n)) => ReadSize::UpTo(n),
+                    _ => ReadSize::Any,
+                };
+                let input = super::InputChunks::stdin(&ctx)?.with_read_size(size);
+                match super::filter_live_input(&ctx, input, <[u8]>::len, step).await? {
                     Some(rest) => out.extend(rest),
                     None => return Ok(super::broken_pipe()),
                 }

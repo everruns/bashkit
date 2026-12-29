@@ -21,6 +21,9 @@
 use super::*;
 use crate::error::io_error_reason;
 
+/// The most that bash puts into a pipe for a here-document or here-string.
+const HERE_DOC_PIPE_BYTES: usize = 64 * 1024;
+
 /// A redirect target that brace expansion, word splitting or pathname
 /// expansion could turn into other than one word (`> $f`, `> out-*`,
 /// `> a-{1,2}`), or one with a quoted expansion. Plain words skip the
@@ -422,7 +425,12 @@ impl Interpreter {
         budget.consume_input(bytes.len().saturating_sub(size))?;
         raw.merge(budget.lease_bytes(bytes.capacity().saturating_sub(size))?);
         let (stream, text) = crate::StreamData::from_admitted_bytes(bytes, budget)?;
-        Ok(stream.with_storage([Some(raw), text]))
+        let stream = stream.with_storage([Some(raw), text]);
+        Ok(if buffered.is_some() {
+            stream
+        } else {
+            stream.marked_seekable()
+        })
     }
 
     fn input_stream_from_text(
@@ -444,8 +452,15 @@ impl Interpreter {
                 .checked_mul(2)
                 .ok_or_else(|| LimitExceeded::Memory("input redirection size overflow".into()))?,
         )?;
+        // bash writes a here-document into a pipe if it fits, else into a file.
+        let fits_pipe = text.len() <= HERE_DOC_PIPE_BYTES;
         let (stream, storage) = crate::StreamData::from_budgeted_string(text, Some(budget))?;
-        Ok(stream.with_storage(storage))
+        let stream = stream.with_storage(storage);
+        Ok(if fits_pipe {
+            stream
+        } else {
+            stream.marked_seekable()
+        })
     }
 
     /// Expand a redirect's target word.

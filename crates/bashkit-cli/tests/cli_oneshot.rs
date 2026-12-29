@@ -973,6 +973,42 @@ fn max_total_loop_iterations_flag_is_enforced() {
 }
 
 #[test]
+fn filesystem_limit_flags_are_enforced() {
+    for (flag, value, script) in [
+        ("--max-file-size", "10", "printf %011d 0 > f"),
+        ("--max-total-file-bytes", "0", "echo a > f"),
+        ("--max-file-count", "0", "echo a > f"),
+    ] {
+        let out = run(&[flag, value, "-c", script]);
+        assert_ne!(code(&out), 0, "{flag}: {}", stderr(&out));
+        assert!(!stderr(&out).is_empty(), "{flag}");
+    }
+}
+
+/// One setting for what a script writes and what it reads from the host (#3305).
+#[cfg(feature = "realfs")]
+#[test]
+fn max_file_size_flag_bounds_reads_from_mounts() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("big"), vec![b'x'; 10_000_001]).unwrap();
+    let mount = format!("{}:/data", dir.path().display());
+    let read = |limit: &[&str]| {
+        let mut args = limit.to_vec();
+        args.extend(["--mount-ro", &mount, "-c", "head -c 3 /data/big"]);
+        run(&args)
+    };
+    let out = read(&[]);
+    assert_eq!(code(&out), 1);
+    assert!(
+        stderr(&out).contains("exceeds read limit"),
+        "{}",
+        stderr(&out)
+    );
+    let out = read(&["--max-file-size", "20000000"]);
+    assert_eq!((code(&out), &*stdout(&out)), (0, "xxx"), "{}", stderr(&out));
+}
+
+#[test]
 fn timeout_flag_is_enforced() {
     let out = run(&["--timeout", "1", "-c", "sleep 30"]);
     assert_ne!(code(&out), 0);

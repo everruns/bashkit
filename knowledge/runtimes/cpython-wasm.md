@@ -292,6 +292,28 @@ seeds from `os.urandom` on first use in a call (~0.2 ms saved on calls that
 never use it). asyncio's self-pipe is disabled
 (no sockets, threads or signals exist to need it).
 
+### Time zones
+
+wasi-libc knows only UTC. `localtime_r` and `mktime` ask its internal
+`__secs_to_zone`, so `bashkit_main.c` defines that symbol (and the others of
+its `__tz.o`) and asks the host: `bashkit.tz_set(name)`, `tz_info(seconds,
+wall)` for offset, DST and abbreviation, `tz_data(name)` for TZif data. The
+host answers from `GuestZone` in `builtins/date.rs`, the code behind `date`
+(#3304). So `python3` and `date` follow one set of rules (L-DATE-001,
+TM-INF-018), and no zone code is interpreted.
+
+- `time.tzset()` and the constants `time.tzname`, `timezone`, `altzone` and
+  `daylight` are set in `_bashkit_boot.py`; CPython leaves `tzset` out on WASI.
+  A call without `TZ` keeps the snapshot's UTC and costs nothing.
+- `zoneinfo` looks along `TZPATH` in the VFS first and then asks the host,
+  where CPython looks for the `tzdata` package. `build.sh` appends that to
+  `zoneinfo/_common.py` and `_tzpath.py`. No zone files appear in the VFS.
+- `mktime` of a repeated hour with `tm_isdst=-1` is the earlier time, as for
+  `date`; glibc's answer depends on the calls before it.
+- `build.sh` builds the native Python before it sets the flags for our zlib
+  and SQLite. Those are wasm archives: on a machine with the zlib headers the
+  native link picked them up and failed.
+
 ## Testing
 
 | Layer | Location |
@@ -300,6 +322,7 @@ never use it). asyncio's self-pipe is disabled
 | Integration (CLI, stdio, env, VFS, isolation, bash interop) | `tests/integration/cpython_integration_tests.rs` |
 | Capability (~85 language/stdlib programs) | `tests/integration/cpython_capability_tests.rs`; the same table is diffed against the host `python3` when present |
 | Security (threats below, limits, crash containment, proptest fuzz) | `tests/integration/cpython_security_tests.rs` |
+| Time zones (values of the real Python; agreement with `date` over the zone list) | `tests/integration/cpython_timezone_tests.rs` |
 | HTTP bridge, requests, httpx | `tests/integration/cpython_http_tests.rs` (fake transport: allowlist, redirects, cookies/auth scoping, caps, timeouts) |
 | requests/httpx API parity | `guest/tests/differential.py`: the same scenarios against upstream `requests`/`httpx` (patched transport, shared fake server), outputs must match |
 | Fuzz | `crates/bashkit/fuzz/fuzz_targets/cpython_fuzz.rs`, `cpython_http_fuzz.rs` (`--features cpython`, nightly job) |

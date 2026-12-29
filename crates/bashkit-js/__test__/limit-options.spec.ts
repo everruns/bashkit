@@ -1,4 +1,7 @@
 import test from "ava";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   Bash,
   BashTool,
@@ -6,6 +9,7 @@ import {
   FileSystem,
   type BashOptions,
 } from "../wrapper.js";
+import { removeTempDir } from "./temp-dir.js";
 
 // Limits that both native bindings accept (#3249). A host that ports its setup
 // from Python must not lose a bound, so each one is checked on every way to
@@ -138,4 +142,59 @@ test("maxInputBytes: a longer script is refused on every build path", (t) => {
     }
     t.is(ran, "", name);
   }
+});
+
+// Issue #3305: the limit for one file holds for reads from host directories
+// too. It was 10 MB there, whatever fsLimits said.
+test("fsLimits: maxFileSize holds for mounted host directories", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "bashkit-limit-"));
+  try {
+    writeFileSync(join(dir, "large"), Buffer.alloc(10_000_001, "x"));
+    writeFileSync(join(dir, "small"), "x".repeat(11));
+    const reads = (bash: Bash | BashTool, path: string) =>
+      bash.executeSync(`head -c 3 ${path}`).stdout === "xxx";
+    for (const [fsLimits, large, small] of [
+      [undefined, false, true],
+      [{ maxFileSize: 20_000_000 }, true, true],
+      [{ maxFileSize: 10 }, false, false],
+    ] as const) {
+      for (const Shell of [Bash, BashTool]) {
+        const bash = new Shell({
+          fsLimits,
+          mounts: [{ path: "/data", root: dir }],
+          allowedMountPaths: [dir],
+        });
+        bash.mount(dir, "/late");
+        for (const at of ["/data", "/late"]) {
+          t.is(reads(bash, `${at}/large`), large, `${Shell.name} ${at}`);
+          t.is(reads(bash, `${at}/small`), small, `${Shell.name} ${at}`);
+        }
+      }
+    }
+    const real = (maxFileSize?: number) =>
+      FileSystem.real(dir, { allowedMountPaths: [dir], maxFileSize });
+    t.throws(() => real().readFile("/large"), { message: /read limit/ });
+    t.is(real(20_000_000).readFile("/large").length, 10_000_001);
+    t.throws(() => real(10).readFile("/small"), { message: /read limit/ });
+    t.throws(() => real(-1), { instanceOf: TypeError });
+  } finally {
+    removeTempDir(dir);
+  }
+});
+
+test("fsLimits: a lazy FileSystem takes them", (t) => {
+  const source = {
+    readDir: (path: string) =>
+      path === "/" ? [{ name: "f", type: "file" as const, size: 11 }] : null,
+    readFile: (path: string) => (path === "/f" ? Buffer.alloc(11, "x") : null),
+  };
+  const read = (fsLimits?: { maxFileSize: number }) => {
+    const bash = new Bash();
+    bash.mount("/l", FileSystem.lazy(source, { fsLimits }));
+    return bash.execute("cat /l/f");
+  };
+  return Promise.all([read(), read({ maxFileSize: 10 })]).then(([all, none]) => {
+    t.is(all.stdout.length, 11);
+    t.not(none.exitCode, 0);
+  });
 });
