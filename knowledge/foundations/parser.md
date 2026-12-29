@@ -261,8 +261,8 @@ Deferred `$(...)` errors carry no reliable position, so they never run a
 prefix.
 
 **End of `$(...)`.** `parser/subst_scan.rs` is the one scanner the lexer and
-`parse_word` share to find the closing `)`: it tracks quotes, escapes,
-backticks, nested `$(`, comments and heredoc bodies (`<<`, `<<-`, quoted
+`parse_word` share to find the closing `)`: it tracks quotes (`$'...'` too),
+`${...}`, escapes, backticks, nested `$(`, comments and heredoc bodies (`<<`, `<<-`, quoted
 delimiters; `<<<` and arithmetic `<<` excluded). A heredoc belongs to the `$(`
 that it is in: a newline of a nested one does not start its body. It also follows `case`
 in command position (subject, `in`, pattern, body; `;;`/`;&`/`;;&` back to
