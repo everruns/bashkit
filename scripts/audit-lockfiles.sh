@@ -52,8 +52,16 @@ set -uo pipefail
 # The earlier RUSTSEC-2023-0071 (rsa Marvin Attack, TM-CRY-002) exception was
 # retired once RustSec marked `>= 0.10.0` patched and Cargo.lock resolved `rsa`
 # 0.10.0.
+#
+# RUSTSEC-2026-0733: `eventsource-stream` panics when a stream starts with a
+# byte order mark. Its newest release, 0.2.3, is affected. Only
+# contrib/llm/Cargo.lock has it, through the Everruns drivers, and the shell
+# catches the panic, so one `llm` command fails (tested in
+# contrib/llm/tests/llm.rs). Remove once a fixed release is out or the drivers
+# leave the crate.
 IGNORED_ADVISORIES=(
     RUSTSEC-2026-0543
+    RUSTSEC-2026-0733
 )
 
 # npm advisories, by GHSA/CVE id. Same bar as the cargo list above: every
