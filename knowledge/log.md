@@ -2,6 +2,8 @@
 
 ## 2026-12-29
 
+* **`[` is a file pattern only with its `]`**: under `nullglob`, `echo a[b` printed nothing and `command [ a = a ]` ran `a`; `failglob` refused both. `is_path_pattern` decides it as bash does, per path component. Found by the nightly search as a command that `analyze()` did not name.
+* **Nightly red without a memory error**: ASan did not know that evaluators run on a stack of their own, so after a panic there (jq's stop) it reported valid writes as overflows. `grow_stack.rs` tells it now, under `--cfg bashkit_asan`. See [Testing](operations/testing.md).
 * **Advisory without a fix**: RUSTSEC-2026-0733 (`eventsource-stream`, only in `contrib/llm`) turned the audit red. A provider's reply that starts with a byte order mark panics; the shell catches it and only that `llm` command fails, which a test now shows. Suppressed until a fixed release. See [Threat Model](security/threat-model.md).
 * **Quotes inside a substitution**: the scanner for the end of `$(...)` did not know `$'...'` or `${...}`, so `$(echo $'it\'s')` and `$(echo ${x:-a)b})` were syntax errors, and `"\$("` opened one. 101 of 175 generated forms differed from bash. Also `<<$'E'` ends at `E`, and `$\{a}` is text and no longer `${a}`. See [Parser](foundations/parser.md).
 * **Threat**: new TM-DOS-165. A 519-byte script of nested extglob groups took the parser 10 s and 2 GB (nightly `parser_fuzz`). The group reader had its own, simpler reading of quotes and `$`, and 16 of 38 probes differed from bash: backquotes were not run, `@($(printf '%s' 'a;b'))` ran `b`, and `*` in the value of `@("$x")` was a pattern. It uses the readers of other words now, and an unclosed group is a syntax error. See [Threat Model](security/threat-model.md).

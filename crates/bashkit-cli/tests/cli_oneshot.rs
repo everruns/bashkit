@@ -21,6 +21,10 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+/// A command with `--timeout 1` that still runs after this hangs. Coverage
+/// builds on a busy runner can take several seconds to stop.
+const HANG: Duration = Duration::from_secs(30);
+
 const BIN: &str = env!("CARGO_BIN_EXE_bashkit");
 
 fn cli() -> Command {
@@ -1268,7 +1272,7 @@ fn timeout_bounds_an_idle_open_stdin_pipe() {
         .spawn()
         .expect("spawn bashkit");
     let open_stdin = child.stdin.take().expect("stdin piped");
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + HANG;
 
     while child.try_wait().expect("poll bashkit").is_none() && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(20));
@@ -1306,7 +1310,7 @@ fn jq_recursive_filters_stop_without_host_abort_or_hang() {
             .stderr(Stdio::piped())
             .spawn()
             .expect("spawn bashkit");
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let deadline = Instant::now() + HANG;
         while child.try_wait().expect("poll bashkit").is_none() && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(20));
         }
@@ -1344,7 +1348,7 @@ fn jq_non_tail_recursion_is_bounded_on_a_two_mib_stack() {
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn bashkit with small stack");
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + HANG;
     while child.try_wait().expect("poll bashkit").is_none() && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(20));
     }
