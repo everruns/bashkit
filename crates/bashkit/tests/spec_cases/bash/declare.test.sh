@@ -208,3 +208,31 @@ toupper "hello world"
 ### expect
 HELLO WORLD
 ### end
+
+### declare_value_is_one_word
+# No part of the value splits off as another name
+y="a b=2"; c=(p 'b=4'); set -- p 'b=3'
+declare v=$y""; echo "[$v][$b]"
+declare v=""$y; echo "[$v][$b]"
+declare v="q"$y; echo "[$v][$b]"
+declare v=$y"$y"; echo "[$v][$b]"
+declare v="$y"*; echo "[$v][$b]"
+i=1; declare w[$i]=$y; echo "[${w[1]}][$b]"
+export v="${c[@]}"; echo "[$v][$b]"
+export v="x$@"; echo "[$v][$b]"
+declare "v="$y; echo "[$v][$b]"; unset b
+declare v={x,y}$y; echo "[$v][$b]"; unset b
+declare {v,w}=$y; echo "[$v][$w][$b]"
+### expect
+[a b=2][]
+[a b=2][]
+[qa b=2][]
+[a b=2a b=2][]
+[a b=2*][]
+[a b=2][]
+[p b=4][]
+[xp b=3][]
+[a][2]
+[ya][2]
+[a][a][2]
+### end

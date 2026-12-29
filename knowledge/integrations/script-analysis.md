@@ -77,7 +77,12 @@ opaque (`is_opaque()`). It cannot name what a script computes, so it flags:
   function or an alias defined before (an alias if `expand_aliases` is on or the
   script calls `shopt`; one of a keyword always counts then), a nameref, a
   prompt variable holding `$(…)`, a pending trap, or a command name that is no
-  builtin and so can only resolve to a script file through `PATH`
+  builtin and so can only resolve to a script file through `PATH`. A function
+  of this name in the script explains the call only if it is surely defined by
+  then (`Walker::reached_functions`): not for `command f`, `exec f`, or
+  `f; f() { …; }`, a definition in an `if`, a subshell or another function,
+  after a command on the same line for calls on later lines (an error abandons the line), or if
+  the script has `unset f`
 - a script that may trace (`set -x`, `set $opts`) and also writes a variable it
   does not name (a nameref, `read "$v"`, `printf "$opt" …`, `dotenv`): it could be `PS4`.
   Without tracing such a write runs nothing, so `local -n out=$1` alone stays
@@ -94,12 +99,14 @@ the command they run as its own `AnalyzedCommand` (same `context`, no
 assignments), so an allowlist over `commands` covers `sudo rm`, and
 `builtin eval` sets `has_interpreter_reentry`. The prefix wrappers use the
 builtins' own argument parsers (`env_wrapped_command`,
-`timeout_wrapped_command`, `runner_wrapped_command`, `xargs_wrapped_command`)
+`timeout_wrapped_command`, `runner_wrapped_command`, `xargs_wrapped_command`),
+and `find` its own expression parser (`find::exec_commands`),
 so analysis cannot drift from execution. A computed argument at or before the
 wrapped command's name (`env $opt rm`, `timeout $t rm`, `xargs -I{} {}`)
 makes the script dynamic: it could be an option, or split into several words.
 `xargs` and `find` inner commands get a trailing/substituted `null` argument
-for what stdin or the walk supplies. `command_wrappers()` and
+for what stdin or the walk supplies, also where `-I` or `{}` replaces a word
+that itself names a command (`xargs -I ls env ls`). `command_wrappers()` and
 `COMMAND_WRAPPERS` stay published for hosts that inspect wrappers themselves;
 `time` is absent by design (a keyword, so the timed command is already the
 reported name).
@@ -119,6 +126,21 @@ Two later reports needed three things at once (a quote, in an operand, in an
 assignment), which lists that combine two things never drew.
 `analysis_differential_tests::drawn_scripts_hide_nothing` composes them at
 random, several levels deep.
+
+Three more (#3289, #3291, #3292) had one command change what another one means:
+a function defined too late to be called, a declared value that splits into one
+more name, a runner that rewrites the words it runs. They were found from
+outside, because every generated script varied the words of a single command and
+CI drew the same scripts each time. `drawn_programs_hide_nothing` draws whole
+programs, and a nightly run draws new ones. Against the code before those three
+fixes it reports about 220 of 2,800 scripts, from all three groups.
+
+**Decision: ask the parser that runs the command.** A second reader in
+`analysis.rs` drifts from the first: awk (#3285) and `find -exec` (#3292) were
+both such copies. A builtin that runs commands or writes variables exposes its
+own option parser to analysis (`via_parser`, `find::exec_commands`). `command`,
+`exec`, `builtin`, `trap`, `printf -v` and `man` are still read by hand there;
+`Draw::any_command` gives these and the other builtins hostile words.
 
 The API reports these as *unknown*, never as *safe*: a command whose name is
 not statically determined has `name == null`, and the script-level
@@ -316,7 +338,7 @@ allowlist is the boundary.
   `before_tool` backstop pairing.
 - `crates/bashkit/tests/integration/analysis_differential_tests.rs`, the
   generated guard that looks for gaps nobody has reported: it analyzes and runs
-  about 11,000 scripts (every command runner with each argument respelled,
+  more than 18,000 scripts (random programs, every command runner with each argument respelled,
   every expansion in every word position, all bash spec cases) and fails on a
   dispatched command that is neither named nor opaque. It also fails when a
   builtin starts to return an `ExecutionPlan` without being listed. Add new

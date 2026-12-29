@@ -1025,8 +1025,14 @@ Each of these covers a class of reports instead of the reported scripts:
   to every language and format that a builtin parses.
 - `analysis_differential_tests.rs` (TM-ESC-032) compares what `analyze()` says
   with what ran. `drawn_scripts_hide_nothing` nests quotes, operands, places and
-  commands at random, from a fixed seed;
-  `BASHKIT_ANALYSIS_DRAWS=200000 BASHKIT_ANALYSIS_SEED=7` searches further.
+  commands at random. `drawn_programs_hide_nothing` draws programs in which one
+  command changes what another means: functions that are defined, called and
+  unset in any order, declarations whose value splits, runners inside runners.
+  CI uses a fixed seed;
+  `BASHKIT_ANALYSIS_DRAWS=200000 BASHKIT_ANALYSIS_SEED=7` searches further, and
+  the `Analysis` job of `compat-search.yml` does so nightly with the run id as
+  the seed. That job fails on a finding: a hidden command is a security bug, not
+  an entry for the findings issue.
 
 ## Limit, Budget and Growth Sweeps
 
