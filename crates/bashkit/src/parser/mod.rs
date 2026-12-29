@@ -541,7 +541,7 @@ impl<'a> Parser<'a> {
             "unterminated single quote" => '\'',
             "unterminated subscript" => ']',
             "unterminated command substitution" => return Some(self.unclosed_at_end(')')),
-            lexer::UNCLOSED_ARITHMETIC | UNCLOSED_ARRAY => ')',
+            lexer::UNCLOSED_ARITHMETIC | lexer::UNCLOSED_GROUP | UNCLOSED_ARRAY => ')',
             lexer::UNCLOSED_PARAMETER => '}',
             lexer::UNCLOSED_BACKTICK => '`',
             _ => {
@@ -5987,6 +5987,30 @@ fn cond_term(t: &[CondTok], pos: &mut usize, depth: usize) -> std::result::Resul
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    /// THREAT[TM-DOS-165]: 326 bytes of these took 3 s, 519 took 2 GB: each
+    /// level read a longer text than the one around it.
+    #[test]
+    fn nested_extglob_groups_parse_in_time() {
+        for (open, close) in [
+            ("@(\u{1e}@($(!(.$(", "))))))"),
+            ("@(>( $(@($(", ")))))"),
+            ("!($(@($()>($(", "))))))"),
+            ("2@($(@(2$(@+", "))))"),
+        ] {
+            for tail in ["", "\"${\\)(,\t}}}}"] {
+                let script = open.repeat(24) + tail + &close.repeat(24);
+                let start = Instant::now();
+                let _ = std::thread::Builder::new()
+                    .stack_size(16 << 20)
+                    .spawn(move || Parser::new(&script).parse().is_ok())
+                    .unwrap()
+                    .join()
+                    .unwrap();
+                assert!(start.elapsed().as_secs() < 3, "{open:?} {tail:?}");
+            }
+        }
+    }
 
     #[test]
     fn parameter_subscript_consumption_preserves_escaped_and_quoted_brackets() {

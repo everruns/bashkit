@@ -2337,6 +2337,26 @@ mod tests {
     }
 
     #[test]
+    fn substitutions_in_an_extglob_group_are_walked() {
+        for script in [
+            "echo @(`rm x`)",
+            "echo @(\"`rm x`\")",
+            "echo @($(echo '('; rm x))",
+            "echo \"p\"@(a|$(echo \"it's\"; rm x))",
+        ] {
+            let found = a(script);
+            assert!(found.has_command_substitution, "{script}");
+            assert!(
+                found
+                    .commands
+                    .iter()
+                    .any(|c| c.name.as_deref() == Some("rm")),
+                "{script}"
+            );
+        }
+    }
+
+    #[test]
     fn backtick_substitution_is_walked() {
         let analysis = a("echo `curl http://x`");
         assert!(analysis.has_command_substitution);
