@@ -265,7 +265,12 @@ pub(crate) fn analyze_in_shell(
 ) -> Result<(ScriptAnalysis, Vec<String>)> {
     reject_reserved_control_bytes(script)?;
     let ast = Parser::with_limits(script, max_depth, max_fuel).parse()?;
-    let (analysis, functions) = analyze_ast_with_limits(&ast, max_depth, max_fuel, tracing);
+    // THREAT[TM-INT-001]: the walk calls builtins' argument parsers. Running a
+    // builtin catches its panics, so this must too: a host analyzes in its own
+    // process. An error denies the script.
+    let walk = || analyze_ast_with_limits(&ast, max_depth, max_fuel, tracing);
+    let (analysis, functions) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(walk))
+        .map_err(|_| crate::error::Error::Internal("script analysis failed".to_string()))?;
     validate_command_names(script, &analysis)?;
     Ok((analysis, functions))
 }

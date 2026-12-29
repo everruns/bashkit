@@ -1,5 +1,9 @@
 # Bashkit Knowledge Update Log
 
+## 2026-12-29
+
+* **Threat**: TM-INT-001 hardened. `find -D` without a value panicked. Running it was caught, but since #3292 `analyze()` calls find's parser, so the panic reached the host. Found by the nightly `analyze_fuzz`; the test written for it found the same in `env -é`, which analysis has read since before 0.25.0. Both report the bad option now, `analyze()` turns any panic of a parser into an error, and a generated test ends every option of every such command early. See [Threat Model](security/threat-model.md).
+
 ## 2026-12-28
 
 * **Random programs for `analyze()` (after #3289, #3291, #3292)**: the generated tests varied the words of one command, and CI drew the same scripts every time, so three ways in which one command changes what another means were found from outside. `drawn_programs_hide_nothing` draws functions, declarations and nested runners together, and `compat-search.yml` runs both random tests nightly with a new seed. State the rule that analysis asks the parser that runs the command. See [Script Analysis](integrations/script-analysis.md) and [Threat Model](security/threat-model.md).

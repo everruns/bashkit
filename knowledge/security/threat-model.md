@@ -1306,6 +1306,9 @@ prevents unbounded native VM threads and Tokio-worker starvation (TM-TS-028).
 **Current Risk**: LOW. Implementation: `interpreter/mod.rs` wraps every builtin call in
 `AssertUnwindSafe(..).catch_unwind()` (TM-INT-001) and converts panics to the sanitized
 `bash: <name>: builtin failed unexpectedly` error, never exposing panic details (TM-INT-002).
+`analyze()` calls the same argument parsers outside of a builtin, in the host's process, so it has
+its own `catch_unwind` and returns an internal error, which denies the script
+(`analysis_differential_tests::unfinished_options_do_not_panic`).
 Last-chance command resolution applies the same boundary around embedder resolver code
 before builtin dispatch (TM-INT-011).
 

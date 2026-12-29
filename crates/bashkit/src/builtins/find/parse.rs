@@ -235,7 +235,12 @@ pub(super) fn parse(args: &[String], ident: &Identity<'_>) -> PResult<Parsed> {
             "-P" => opts.follow = Follow::Never,
             "-H" => opts.follow = Follow::Roots,
             "-L" => opts.follow = Follow::Always,
-            "-D" => i += 1,
+            "-D" => {
+                i += 1;
+                if i == args.len() {
+                    return Err("find: Missing argument after the -D option.\n".to_string());
+                }
+            }
             a if a.starts_with("-O") && a[2..].chars().all(|c| c.is_ascii_digit()) => {}
             _ => break,
         }
