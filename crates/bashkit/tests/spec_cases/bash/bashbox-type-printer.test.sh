@@ -480,3 +480,15 @@ b ()
 s=1
 function
 ### end
+
+### bashbox_type_backquote_in_an_operand
+# A backquoted command in an unquoted operand keeps its single backquotes
+f() { echo ${x:-`echo a`}; }
+type f
+### expect
+f is a function
+f () 
+{ 
+    echo ${x:-`echo a`}
+}
+### end

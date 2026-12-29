@@ -68,6 +68,9 @@ struct CodeState {
     /// Paren depth at which an arithmetic `((` started in this frame; `<<`
     /// inside it is a shift, not a heredoc.
     arith_at: Option<usize>,
+    /// Here-documents whose bodies start after this frame's next newline: a
+    /// newline inside a nested `$(` is not the end of their line.
+    heredocs: Vec<Heredoc>,
 }
 
 /// Longest keyword we need to recognise (`case`, `esac`).
@@ -121,7 +124,6 @@ pub(crate) struct SubstScanner {
     prev: Option<char>,
     /// `<` chars seen in a row in code context.
     lt_run: usize,
-    pending_heredocs: Vec<Heredoc>,
 }
 
 impl Default for SubstScanner {
@@ -142,7 +144,6 @@ impl SubstScanner {
             mode: Mode::Normal,
             prev: None,
             lt_run: 0,
-            pending_heredocs: Vec::new(),
         }
     }
 
@@ -158,13 +159,19 @@ impl SubstScanner {
 
     fn feed_inner(&mut self, c: char) -> Step {
         match std::mem::replace(&mut self.mode, Mode::Normal) {
-            Mode::Escape => Step::Body,
+            Mode::Escape => {
+                // `\<newline>` is no part of a word: a comment can follow.
+                if c != '\n' && self.top() == Frame::Code {
+                    self.quote_word();
+                }
+                Step::Body
+            }
             Mode::Comment => {
                 if c == '\n' {
-                    self.on_newline();
-                } else {
-                    self.mode = Mode::Comment;
+                    // Ends the command, as any newline does.
+                    return self.feed_code(c);
                 }
+                self.mode = Mode::Comment;
                 Step::Body
             }
             Mode::Body { mut line } => {
@@ -173,20 +180,17 @@ impl SubstScanner {
                     self.mode = Mode::Body { line };
                     return Step::Body;
                 }
-                let doc = &self.pending_heredocs[0];
+                let docs = &mut self.code.last_mut().expect("code frame").heredocs;
+                let doc = &docs[0];
                 let candidate = if doc.strip_tabs {
                     line.trim_start_matches('\t')
                 } else {
                     line.as_str()
                 };
                 if candidate == doc.delimiter {
-                    self.pending_heredocs.remove(0);
+                    docs.remove(0);
                 }
-                if !self.pending_heredocs.is_empty() {
-                    self.mode = Mode::Body {
-                        line: String::new(),
-                    };
-                }
+                self.on_newline();
                 Step::Body
             }
             Mode::Delimiter {
@@ -195,6 +199,19 @@ impl SubstScanner {
                 started,
                 quote,
             } => {
+                if quote == Some('\\') {
+                    // One literal character; `\<newline>` is none at all.
+                    if c != '\n' {
+                        word.push(c);
+                    }
+                    self.mode = Mode::Delimiter {
+                        strip_tabs,
+                        word,
+                        started: started || c != '\n',
+                        quote: None,
+                    };
+                    return Step::Body;
+                }
                 if let Some(q) = quote {
                     if c != q {
                         word.push(c);
@@ -229,8 +246,10 @@ impl SubstScanner {
                 let ends =
                     c.is_whitespace() || matches!(c, ';' | '|' | '&' | '(' | ')' | '<' | '>');
                 if ends {
-                    if !word.is_empty() {
-                        self.pending_heredocs.push(Heredoc {
+                    if !word.is_empty()
+                        && let Some(st) = self.code.last_mut()
+                    {
+                        st.heredocs.push(Heredoc {
                             delimiter: word,
                             strip_tabs,
                         });
@@ -247,9 +266,16 @@ impl SubstScanner {
                     };
                     return Step::Body;
                 }
-                if c != '\\' {
-                    word.push(c);
+                if c == '\\' {
+                    self.mode = Mode::Delimiter {
+                        strip_tabs,
+                        word,
+                        started,
+                        quote: Some(c),
+                    };
+                    return Step::Body;
                 }
+                word.push(c);
                 self.mode = Mode::Delimiter {
                     strip_tabs,
                     word,
@@ -263,7 +289,7 @@ impl SubstScanner {
     }
 
     fn on_newline(&mut self) {
-        if !self.pending_heredocs.is_empty() {
+        if self.code.last().is_some_and(|st| !st.heredocs.is_empty()) {
             self.mode = Mode::Body {
                 line: String::new(),
             };
@@ -471,10 +497,7 @@ impl SubstScanner {
             return Step::Body;
         }
         match c {
-            '\\' => {
-                self.quote_word();
-                self.mode = Mode::Escape;
-            }
+            '\\' => self.mode = Mode::Escape,
             '\'' => {
                 self.quote_word();
                 self.stack.push(Frame::Single);
