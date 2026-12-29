@@ -263,7 +263,8 @@ prefix.
 **End of `$(...)`.** `parser/subst_scan.rs` is the one scanner the lexer and
 `parse_word` share to find the closing `)`: it tracks quotes, escapes,
 backticks, nested `$(`, comments and heredoc bodies (`<<`, `<<-`, quoted
-delimiters; `<<<` and arithmetic `<<` excluded). It also follows `case`
+delimiters; `<<<` and arithmetic `<<` excluded). A heredoc belongs to the `$(`
+that it is in: a newline of a nested one does not start its body. It also follows `case`
 in command position (subject, `in`, pattern, body; `;;`/`;&`/`;;&` back to
 pattern), so a pattern's `)` and an optional leading `(` do not change the
 paren depth. Keywords are recognised only as whole unquoted words in command
@@ -275,6 +276,10 @@ break, so words and further redirects after it parse normally:
 `cat <<A <<B` (the last one is stdin), `paste - <<A 3<<B` (`N<<` is
 `Token::HereDocFd`; a non-zero fd does not feed stdin) and
 `done <<A >out`. The fd-redirect lookahead reads re-injected text first.
+A copy of the lexer finds the end of that line: it reads tokens up to the
+newline token, so a quote in a comment (`cat <<A # don't`) opens nothing and
+`$(` over several lines belongs to the line. It does not know the aliases that
+the parser expands after `<<A`, nor a newline inside `(( ))`.
 While the re-injected rest is read, the lexer position walks that line again
 from where it was first read (`Lexer::heredoc_resume` holds the input
 position after the body, restored when the rest is used up), so spans,

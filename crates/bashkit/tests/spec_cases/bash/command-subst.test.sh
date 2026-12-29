@@ -338,3 +338,31 @@ printf '[%s]' 'x'`echo "1 2"`; echo
 ### expect
 [x1][2]
 ### end
+
+### subst_case_after_a_comment
+# A comment ends its command, so `case` starts one on the next line
+echo $(echo a # one
+case b in b) echo b;; esac)
+### expect
+a b
+### end
+
+### subst_comment_after_a_continued_line
+# A quote in it opens nothing
+echo $(echo a \
+# it's
+)
+### expect
+a
+### end
+
+### subst_heredoc_line_goes_on_in_a_nested_subst
+# The body starts after the line that the nested substitution ends on
+echo $(cat <<E; echo $(echo a
+)
+body )
+E
+)
+### expect
+body ) a
+### end

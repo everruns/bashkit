@@ -3310,7 +3310,7 @@ impl<'a> Parser<'a> {
                 let printed = if quoted {
                     single_quote(&eof)
                 } else {
-                    raw.to_string()
+                    eof.clone()
                 };
                 (eof, quoted, printed)
             }

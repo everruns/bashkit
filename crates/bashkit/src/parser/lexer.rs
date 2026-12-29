@@ -262,6 +262,9 @@ impl<'a> Lexer<'a> {
             self.position.column = self.position.column.saturating_sub(1).max(1);
         }
         self.reinject_buf.push_front(ch);
+        if self.raw_buf.ends_with(ch) {
+            self.raw_buf.pop();
+        }
     }
 
     fn peek_char(&mut self) -> Option<char> {
@@ -3357,36 +3360,46 @@ impl<'a> Lexer<'a> {
         // For `cat <<EOF | sort`, this captures ` | sort` so the parser can
         // tokenize the pipe and subsequent command after the heredoc body.
         //
-        // Quoted strings may span multiple lines (e.g., `cat <<EOF; echo "two\nthree"`),
-        // so we track quoting state and continue across newlines until quotes close.
+        // Decision: tokens say where that line ends, as in bash, which reads
+        // the bodies when it reads the newline token. A copy of the lexer
+        // looks for it, so comments, quotes and substitutions are what they
+        // are in the rest of the script, over several lines too.
         let rest_start = self.position;
-        let mut rest_of_line = String::new();
-        let mut in_double_quote = false;
-        let mut in_single_quote = false;
-        while let Some(ch) = self.peek_char() {
-            self.advance();
-            if ch == '\n' && !in_double_quote && !in_single_quote {
-                break;
-            }
-            if ch == '"' && !in_single_quote {
-                in_double_quote = !in_double_quote;
-            } else if ch == '\'' && !in_double_quote {
-                in_single_quote = !in_single_quote;
-            } else if ch == '\\' && !in_single_quote && self.peek_char() == Some('\n') {
-                // `\<newline>` continues the command line: the body starts
-                // after the logical line (`cat <<EOF \` / `; echo two`).
-                self.advance();
-                continue;
-            } else if ch == '\\' && !in_single_quote {
-                // Escaped char (outside single quotes) — skip the next char too
-                rest_of_line.push(ch);
-                if let Some(next) = self.peek_char() {
-                    rest_of_line.push(next);
-                    self.advance();
+        let mut ahead = self.clone();
+        ahead.capture_raw = true;
+        ahead.raw_buf.clear();
+        ahead.in_backtick_check = true;
+        let mut in_cond = false;
+        loop {
+            let token = ahead.next_token();
+            ahead.extglob_bang = self.extglob_bang;
+            match token {
+                None | Some(Token::Newline | Token::Error(_)) => break,
+                // The parser takes its body as one piece as well.
+                Some(Token::ProcessSubIn | Token::ProcessSubOut) => {
+                    ahead.skip_subst_body();
                 }
-                continue;
+                Some(Token::DoubleLeftBracket) => in_cond = true,
+                Some(Token::DoubleRightBracket) => in_cond = false,
+                // The parser reads these operands in their own way too: `#`
+                // in `[[ $x =~ ^(#|$) ]]` and `[[ $x == !(#*) ]]` is no comment.
+                Some(Token::Word(w)) if in_cond => match w.as_str() {
+                    "=~" => {
+                        ahead.read_cond_regex();
+                    }
+                    "==" | "!=" | "=" => ahead.extglob_bang = true,
+                    _ => {}
+                },
+                _ => {}
             }
-            rest_of_line.push(ch);
+        }
+        let mut rest_of_line = ahead.raw_buf;
+        for _ in rest_of_line.chars() {
+            self.advance();
+        }
+        // The newline is added again below.
+        if rest_of_line.ends_with('\n') {
+            rest_of_line.pop();
         }
         let alias_rest = self.detach_alias_text();
 

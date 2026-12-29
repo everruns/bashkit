@@ -13,6 +13,10 @@ pub(crate) fn heredoc_eof_from_raw(raw: &str) -> (String, bool) {
     let mut chars = raw.chars().peekable();
     while let Some(c) = chars.next() {
         match c {
+            // `\<newline>` is no part of the word: `cat <<E\`, `; echo a`.
+            '\\' if chars.peek() == Some(&'\n') => {
+                chars.next();
+            }
             '\\' => {
                 quoted = true;
                 if let Some(n) = chars.next() {
