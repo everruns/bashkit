@@ -592,6 +592,11 @@ memory then reports valid writes as `stack-buffer-overflow`, next to the warning
 `ASan is ignoring requested __asan_handle_no_return`. Build with
 `--cfg bashkit_asan`, as `nightly.yml` does: it announces each switch.
 
+The ASan job runs in three parts per engine (`main`, `sweeps`, `engines`). Once
+all tests passed, one job took longer than its 90 minutes. `ASAN_SWEEPS` in
+`nightly.yml` names the slow integration modules: `sweeps` runs them and `main`
+skips the same list, so nothing falls between the two.
+
 A hermetic test must not wait on the host either. A `NetworkAllowlist` blocks
 private IPs by default, and that precheck resolves the host with real DNS even
 when an in-process `HttpTransport` answers the request. The mcpfs HTTP tests
