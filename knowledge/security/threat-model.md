@@ -498,6 +498,16 @@ the option or the name that makes a command run another one (`timeout {5,cmd}`, 
 `analyze()` brace-expands arguments with the interpreter's own expander, bounded per analysis
 (TM-DOS-022), and treats a glob as computed. `compgen -W` lists and `fc -s` count as code. The
 generated tests in `analysis_differential_tests` compare `analyze()` with what really ran.
+
+**Commands that change what another one means** (TM-ESC-032): a name that is no builtin runs a
+script file from `PATH` unless a function has it at that moment, so a function explains a call only
+if every call surely reaches it (`Walker::reached_functions`; not `f; f() { :; }`, `command f`).
+A declared value that splits (`declare {v,w}=$y`, `declare "v="$y`) can name `PS4`, so it is a
+write to an unknown name. A runner may rewrite the words it runs (`busybox /x/cmd`,
+`xargs -I ls env ls`, `find … -exec` up to a `+` after `{}`), so analysis reads them with the
+runner's own parser. Regression tests:
+`analysis_opacity_security_tests::{calls_that_may_miss_their_function_are_opaque, a_declared_value_sets_no_other_variable, rewritten_command_words_are_seen_through}`;
+`analysis_differential_tests::drawn_programs_hide_nothing` searches for more, nightly with a new seed.
 The interpreter also changes the quotes of an operand (`${n:-\$$(cmd)}`) before it parses it.
 `analyze()` reads operands with the same code (`Interpreter::operand_as_expanded`).
 

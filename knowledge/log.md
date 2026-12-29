@@ -2,6 +2,7 @@
 
 ## 2026-12-28
 
+* **Random programs for `analyze()` (after #3289, #3291, #3292)**: the generated tests varied the words of one command, and CI drew the same scripts every time, so three ways in which one command changes what another means were found from outside. `drawn_programs_hide_nothing` draws functions, declarations and nested runners together, and `compat-search.yml` runs both random tests nightly with a new seed. State the rule that analysis asks the parser that runs the command. See [Script Analysis](integrations/script-analysis.md) and [Threat Model](security/threat-model.md).
 * **`timeout` puts the nesting count back**: the limit on `command command …` (TM-DOS-163) counts words that run each other, and a command cut by `timeout` never counted down, so after 16 cuts every `exec` and `command` failed with `nested too deeply`. The two changes met on main. State that a running command puts back itself belongs in `Place` (`interpreter/timed.rs`). The jq threads are TM-DOS-164, since both changes had taken 163.
 * **Faster builds**: a bashkit compile took 94 seconds on 4 cores and takes 44. Half of it was rustc proving again and again that futures holding a reqwest client or an ssh session are `Send`. See [Testing](operations/testing.md#ci-time).
 * **Recorded cases without real sleeps**: the matrices `late-jobs` and `exec-substitution` gave a background job 40 ms of slack, too little on a busy Windows runner. Their 623 cases run on a simulated clock (`emit_paused_time`). See [Testing](operations/testing.md).
