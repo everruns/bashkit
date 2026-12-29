@@ -403,8 +403,11 @@ async fn sed_carries_one_line_as_long_as_the_live_byte_limit() {
 #[tokio::test]
 async fn filters_that_take_stdin_leave_what_they_do_not_read() {
     for (script, expected) in [
-        ("{ sed 1q; cat; } <<< $'1\n2\n3'", "1\n2\n3\n"),
-        ("{ sed -n 2q; tr 3 z; } <<< $'1\n2\n3'", "z\n"),
+        ("{ sed 1q; cat; } < /three", "1\n2\n3\n"),
+        ("{ sed -n 2q; tr 3 z; } < /three", "z\n"),
+        // A here-string is a pipe, where sed takes a whole block.
+        ("{ sed 1q; cat; } <<< $'1\n2\n3'", "1\n"),
+        ("{ sed -u 1q; cat; } <<< $'1\n2\n3'", "1\n2\n3\n"),
         ("{ expand /f; cat; } <<< in", "f\nin\n"),
         ("{ dd bs=1 count=2 status=none; cat; } <<< abcd", "abcd\n"),
         ("{ tr a b; cat; echo end; } <<< a", "b\nend\n"),
@@ -423,10 +426,12 @@ async fn filters_that_take_stdin_leave_what_they_do_not_read() {
         ("builtin command tr a b <<< a", "b\n"),
     ] {
         let mut bash = Bash::new();
-        bash.fs()
-            .write_file(std::path::Path::new("/f"), b"f\n")
-            .await
-            .unwrap();
+        for (name, content) in [("/f", "f\n"), ("/three", "1\n2\n3\n")] {
+            bash.fs()
+                .write_file(std::path::Path::new(name), content.as_bytes())
+                .await
+                .unwrap();
+        }
         let r = bash.exec(script).await.unwrap();
         assert_eq!(r.stdout, expected, "{script} {}", r.stderr);
     }

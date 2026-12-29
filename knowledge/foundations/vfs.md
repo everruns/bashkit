@@ -140,10 +140,13 @@ Do you need a custom filesystem?
   and canonicalization semantics without blocking a current-thread runtime
 - The synchronous `RealFs::new` constructor is deprecated and retained only as
   a migration shim
-- Whole-file reads enforce the default 10,000,000-byte file size ceiling in
-  both modes. RealFs checks the opened file size before allocating the read
-  buffer and caps the read itself in case the size changes or is underreported.
-  This ceiling is independent of the retained-content quotas in `FsLimits`.
+- Whole-file reads have a ceiling in both modes: `FsLimits::max_file_size` of
+  the shell that the directory is mounted in, by `BashBuilder` or at runtime
+  (default 10,000,000 bytes). A `RealFs` used alone takes it from
+  `with_max_read_size`. RealFs checks the opened file size before allocating
+  the read buffer and caps the read itself in case the size changes or is
+  underreported. A larger file is `ErrorKind::FileTooLarge` (`EFBIG` in
+  `python3`).
 - Containment (TM-ESC-035): RealFs holds a `cap_std::fs::Dir` for the root and
   every operation passes a normalized relative path to it. Resolution happens
   inside the same kernel call as the operation (openat2 `RESOLVE_BENEATH` on
@@ -616,7 +619,8 @@ files:  { "/path": "content" }                # text files (writable, in-memory)
 mounts: [{ host_path, vfs_path?, writable? }] # real FS (read-only by default)
 readonly_filesystem: bool                     # deny all VFS mutations after setup
 FileSystem()                                  # standalone in-memory filesystem
-FileSystem.real(host_path, writable=false)    # standalone real filesystem
+FileSystem.real(host_path, writable=false,    # standalone real filesystem
+                max_file_size=10_000_000)     # largest file it reads
                                               # JS requires allowed_mount_paths
 ```
 

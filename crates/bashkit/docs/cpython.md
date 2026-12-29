@@ -86,6 +86,10 @@ Both can be compiled in: the builder method called last owns
 - Local modules next to the script or in the working directory import as
   usual.
 - `asyncio` (single-threaded event loop, timers, queues, gather).
+- Time zones: `TZ` sets the local zone for `time` and `datetime` as it does for
+  `date`, `time.tzset()` picks up a change, and `zoneinfo.ZoneInfo` has all
+  IANA zones. Without `TZ`, or with a name that is none, it is UTC; the host's
+  zone is never used. The data comes with the default `tzdata` feature.
 
 ## Limits
 

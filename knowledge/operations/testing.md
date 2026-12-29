@@ -984,6 +984,10 @@ repo so the next class is found first. See `scripts/compat-matrix/README.md`.
   `expansion-errors` (`set -u`, `${x?m}` and arithmetic errors in every place that
   holds a word), `redirect-errexit` (`set -e` in a substitution outside a simple
   command) and `err-trap` (control flow in a handler) (#3268),
+  `errexit-nested-eval` (`eval` and `source` that turn `set -e` off for all they
+  run), `string-errors` (the status of a fatal error in `bash -c` with and
+  without `set -e`) and `early-readers` (what `head`, `sed` and `grep` leave of
+  a file, a pipe and a here-document) (#3302),
   `errexit` (#3220), `exit-trap-redirect` and `shell-start` (#3213),
   `exec-output`, `saved-output`, `late-jobs` and `exec-substitution` (where
   output goes once fd 1 or 2 is changed or copied: #3250). An axis of *nesting* belongs in every

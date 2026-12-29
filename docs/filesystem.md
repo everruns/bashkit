@@ -179,6 +179,23 @@ bashkit --mount-ro /host/data:/data -c 'ls /data'   # read-only
 bashkit --mount-rw /host/out:/out  -c 'echo hi > /out/f'  # writable (dangerous)
 ```
 
+A script can read files up to `FsLimits::max_file_size`, 10 MB by default, also
+from a host directory. For larger files raise the limit where you create the
+shell; the shell's other limits on memory and input still hold:
+
+```rust
+use bashkit::{Bash, FsLimits};
+
+let bash = Bash::builder()
+    .filesystem_limits(FsLimits::new().max_file_size(200_000_000))
+    .mount_real_readonly_at("/host/data", "/data")
+    .build();
+```
+
+In Python it is `Bash(fs_limits={"max_file_size": 200_000_000})`, in Node.js
+`new Bash({ fsLimits: { maxFileSize: 200_000_000 } })`. A `FileSystem.real(...)`
+that you create yourself takes `max_file_size` (`maxFileSize`).
+
 On a read-write host mount, scripts can modify entries inside the mounted
 directory. Bashkit rejects attempts to remove or rename the mounted directory
 itself, including when a shell command opts out of its own root check.

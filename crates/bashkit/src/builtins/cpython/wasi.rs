@@ -184,6 +184,8 @@ pub(crate) struct GuestState {
     pub(crate) flush_error: Option<Errno>,
     /// HTTP bridge state (`bashkit.http_request`).
     pub(crate) http: super::http::HttpState,
+    /// The zone of the last `tzset`; none is UTC.
+    pub(crate) zone: Option<crate::builtins::date::GuestZone>,
 }
 
 /// Exit requested through `proc_exit`.
@@ -247,6 +249,7 @@ impl GuestState {
             max_file_size,
             flush_error: None,
             http: config.http,
+            zone: None,
         }
     }
 
@@ -399,6 +402,7 @@ fn map_fs_error(e: &crate::Error) -> Errno {
             ErrorKind::AlreadyExists => return EEXIST,
             ErrorKind::PermissionDenied => return EACCES,
             ErrorKind::InvalidInput => return EINVAL,
+            ErrorKind::FileTooLarge => return EFBIG,
             _ => {}
         }
     }

@@ -268,6 +268,7 @@ pub use retry::Retry;
 pub use rg::Rg;
 pub(crate) use rg::reads_stdin as rg_reads_stdin;
 pub use sed::Sed;
+pub(crate) use sed::is_unbuffered as sed_is_unbuffered;
 pub use semver::Semver;
 pub use seq::Seq;
 pub use shellenv::{Enable, Locale, Ulimit, Umask};
@@ -356,6 +357,7 @@ use std::sync::Arc;
 use crate::error::Result;
 use crate::fs::FileSystem;
 use crate::interpreter::ExecResult;
+pub(crate) use crate::interpreter::pipe::ReadSize;
 #[cfg(any(feature = "cpython", feature = "git", feature = "sqlite"))]
 use crate::time_compat::SandboxClock;
 
@@ -1310,7 +1312,11 @@ pub(crate) struct StdinStream {
 impl StdinStream {
     /// Next chunk of input; empty at end of input.
     pub(crate) async fn read(&self) -> Result<Vec<u8>> {
-        let bytes = self.budget.run(self.pipe.read_some()).await?;
+        self.read_sized(ReadSize::Any).await
+    }
+
+    async fn read_sized(&self, size: ReadSize) -> Result<Vec<u8>> {
+        let bytes = self.budget.run(self.pipe.read_chunk(size)).await?;
         // THREAT[TM-DOS-096]: streaming consumers share the same input ledger
         // as buffered utilities and public CommandInput readers.
         self.budget.consume_input(bytes.len())?;
@@ -1371,6 +1377,8 @@ pub(crate) struct InputChunks<'c> {
     owned: input_pieces::InputPieces,
     budget: Option<crate::ExecutionBudget>,
     input: Option<StdinStream>,
+    /// How far each read of `input` goes.
+    read_size: ReadSize,
     eof: bool,
 }
 
@@ -1387,6 +1395,7 @@ impl<'c> InputChunks<'c> {
             owned: ctx.take_owned_stdin().unwrap_or_default().into(),
             budget,
             input: ctx.stdin_stream(),
+            read_size: ReadSize::Any,
             eof: false,
         })
     }
@@ -1405,6 +1414,7 @@ impl<'c> InputChunks<'c> {
             owned: input.owned,
             budget: input.budget,
             input: input.input,
+            read_size: input.read_size,
             eof: input.eof,
         })
     }
@@ -1421,8 +1431,16 @@ impl<'c> InputChunks<'c> {
             owned: Default::default(),
             budget,
             input: None,
+            read_size: ReadSize::Any,
             eof: false,
         })
+    }
+
+    /// For a tool that leaves the rest of a pipe to the next reader
+    /// (`sed -u`, `head -c N`), where others lose what they read ahead.
+    pub(crate) fn with_read_size(mut self, size: ReadSize) -> Self {
+        self.read_size = size;
+        self
     }
 
     /// Whether more input may come later, from a streaming stdin pipe.
@@ -1489,9 +1507,12 @@ impl<'c> InputChunks<'c> {
                 continue;
             }
             let more = match &self.input {
-                Some(input) => input.read().await?,
+                Some(input) => input.read_sized(self.read_size).await?,
                 None => Vec::new(),
             };
+            if let ReadSize::UpTo(most) = &mut self.read_size {
+                *most -= more.len();
+            }
             if more.is_empty() {
                 self.eof = true;
             } else {
@@ -1509,10 +1530,19 @@ impl<'c> InputChunks<'c> {
 pub(crate) async fn filter_live(
     ctx: &Context<'_>,
     cut: impl Fn(&[u8]) -> usize,
+    step: impl FnMut(&[u8], &mut Vec<u8>) -> bool,
+) -> Result<Option<Vec<u8>>> {
+    filter_live_input(ctx, InputChunks::stdin(ctx)?, cut, step).await
+}
+
+/// [`filter_live`] over a stdin that the caller set up.
+pub(crate) async fn filter_live_input(
+    ctx: &Context<'_>,
+    mut input: InputChunks<'_>,
+    cut: impl Fn(&[u8]) -> usize,
     mut step: impl FnMut(&[u8], &mut Vec<u8>) -> bool,
 ) -> Result<Option<Vec<u8>>> {
     let out = ctx.stdout_stream();
-    let mut input = InputChunks::stdin(ctx)?;
     let mut output = Vec::new();
     while let Some(piece) = input.next(&cut).await? {
         let more = step(&piece, &mut output);

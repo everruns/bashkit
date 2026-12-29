@@ -228,18 +228,18 @@ impl Builtin for Uptime {
         ) {
             return Ok(r);
         }
-        let (secs, _) = self.clock.now_epoch();
-        let now = chrono::DateTime::from_timestamp(secs, 0).unwrap_or_default();
+        let now = |format: &str| {
+            self.clock
+                .strftime(ctx.env.get("TZ"), None, format)
+                .unwrap_or_default()
+        };
         match ctx.args.first().map(String::as_str) {
             None => Ok(ExecResult::ok(format!(
                 " {} up 0 min,  0 users,  load average: 0.00, 0.00, 0.00\n",
-                now.format("%H:%M:%S")
+                now("%H:%M:%S")
             ))),
             Some("-p" | "--pretty") => Ok(ExecResult::ok("up 0 minutes\n".to_string())),
-            Some("-s" | "--since") => Ok(ExecResult::ok(format!(
-                "{}\n",
-                now.format("%Y-%m-%d %H:%M:%S")
-            ))),
+            Some("-s" | "--since") => Ok(ExecResult::ok(format!("{}\n", now("%Y-%m-%d %H:%M:%S")))),
             Some(a) => Ok(super::invalid_option("uptime", a, 1)),
         }
     }

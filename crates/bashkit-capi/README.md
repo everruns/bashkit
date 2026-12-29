@@ -175,7 +175,10 @@ x86-64 application cannot load an ARM64 Bashkit library.
     "parser_timeout_ms": 5000,
     "max_commands": 10000,
     "max_input_bytes": 10000000,
-    "max_output_bytes": 1048576
+    "max_output_bytes": 1048576,
+    "max_file_size": 10000000,
+    "max_total_file_bytes": 100000000,
+    "max_file_count": 10000
   },
   "username": "sandbox",
   "hostname": "bashkit",
@@ -190,6 +193,8 @@ input is capped at `BASHKIT_MAX_CONFIG_BYTES` (10 MB).
 
 `profile` is a closed enum: `"hardened"`, `"standard"`, or `"interactive"`.
 It defaults to `"standard"`; fields under `limits` are explicit overrides.
+`max_file_size` also limits reads from mounted host directories; the other two
+file limits cover the in-memory filesystem.
 
 ## Contract
 

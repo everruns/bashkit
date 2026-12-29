@@ -24,6 +24,9 @@ Decisions:
 - asyncio's selector loop normally wakes itself through a socketpair. WASI
   has no sockets and the guest has no threads or signals that could need a
   wakeup, so the self-pipe is disabled (patched once, in the snapshot).
+- `TZ` is the host's business (`_bashkit.tzset`): it resolves the name as it
+  does for `date`. CPython leaves `time.tzset` out on WASI, so it is defined
+  here, and a call without `TZ` keeps the snapshot's UTC at no cost.
 - Options that only matter at interpreter init (-E, -I, -s, -S, -B, -u, -O,
   -q, -b, -d, -v, -R, -P, -X) are accepted and ignored; the snapshot already
   runs isolated, unbuffered output is irrelevant because the host captures
@@ -81,6 +84,7 @@ def preload():
         except Exception:  # pragma: no cover - optional modules
             pass
     _patch_asyncio()
+    _install_tzset()
     _install_lazy_random()
     # Move every object the snapshot holds into the permanent generation.
     # The collector then never traverses (or writes to) snapshot memory, so
@@ -162,6 +166,35 @@ def _install_lazy_random():
     inst.__class__ = _LazyRandom
     for name in _RANDOM_API:
         setattr(random, name, getattr(inst, name))
+
+
+def _install_tzset():
+    import time
+
+    import _bashkit
+
+    half_year = (365 * 24 + 6) * 3600 // 2
+
+    def tzset():
+        """tzset()
+
+        Initialize, or reinitialize, the local timezone to the value stored in
+        os.environ['TZ']."""
+        _bashkit.tzset()
+        # As CPython does it: what holds in winter and in summer.
+        year = int(time.time()) // (2 * half_year) * (2 * half_year)
+        winter, summer = time.localtime(year), time.localtime(year + half_year)
+        if winter.tm_gmtoff > summer.tm_gmtoff:
+            winter, summer = summer, winter
+        time.timezone = -winter.tm_gmtoff
+        time.altzone = -summer.tm_gmtoff
+        time.daylight = int(winter.tm_gmtoff != summer.tm_gmtoff)
+        time.tzname = (winter.tm_zone, summer.tm_zone)
+        _bashkit.set_tzname(*time.tzname)
+
+    tzset.__module__ = "time"
+    tzset.__qualname__ = "tzset"
+    time.tzset = tzset
 
 
 def _patch_asyncio():
@@ -257,6 +290,10 @@ def _refresh_process_state():
             sys.setrecursionlimit(max(50, int(limit)))
         except (ValueError, RecursionError):
             pass
+    if os.environ.get("TZ"):
+        import time
+
+        time.tzset()
     pwd = os.environ.get("PWD")
     if pwd:
         try:

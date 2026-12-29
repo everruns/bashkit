@@ -322,8 +322,12 @@ impl Builtin for Ls {
                 if output.len() > opts.output_limit {
                     break;
                 }
-                let mut entry =
-                    format_long_entry(&quote_name(path_str, opts.quoting), metadata, opts.human);
+                let mut entry = format_long_entry(
+                    &quote_name(path_str, opts.quoting),
+                    metadata,
+                    opts.human,
+                    ctx.env.get("TZ"),
+                );
                 push_link_target(&ctx, path, metadata, &mut entry).await;
                 if opts.classify {
                     // Insert suffix before the trailing newline
@@ -446,6 +450,7 @@ async fn list_directory(
                 &quote_name(&entry.name, opts.quoting),
                 &entry.metadata,
                 opts.human,
+                ctx.env.get("TZ"),
             );
             push_link_target(
                 ctx,
@@ -601,7 +606,12 @@ pub(super) fn format_columns(entries: &[String], terminal_width: usize) -> Strin
     output
 }
 
-pub(super) fn format_long_entry(name: &str, metadata: &crate::fs::Metadata, human: bool) -> String {
+pub(super) fn format_long_entry(
+    name: &str,
+    metadata: &crate::fs::Metadata,
+    human: bool,
+    tz: Option<&String>,
+) -> String {
     let file_type = match metadata.file_type {
         FileType::Directory => 'd',
         FileType::Symlink => 'l',
@@ -617,10 +627,12 @@ pub(super) fn format_long_entry(name: &str, metadata: &crate::fs::Metadata, huma
         format!("{:>8}", metadata.size)
     };
 
-    // Format modified time as UTC in long-iso style (YYYY-MM-DD HH:MM)
-    let modified = crate::time_compat::to_chrono_utc(metadata.modified)
-        .format("%Y-%m-%d %H:%M")
-        .to_string();
+    // Modified time in the sandbox `TZ`, long-iso style (YYYY-MM-DD HH:MM).
+    let at = crate::time_compat::to_chrono_utc(metadata.modified);
+    let style = "%Y-%m-%d %H:%M";
+    let modified = crate::builtins::Date::default()
+        .strftime(tz, Some(at.timestamp()), style)
+        .unwrap_or_else(|_| at.format(style).to_string());
 
     format!("{}{} {} {} {}\n", file_type, perms, size, modified, name)
 }

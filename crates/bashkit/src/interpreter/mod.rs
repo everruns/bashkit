@@ -2044,6 +2044,11 @@ struct DeferredProcSub {
     commands: Vec<Command>,
 }
 
+/// An `eval` or `source` where `set -e` is ignored turns it off for all it
+/// runs, as in bash: also for an `eval` that is a pipeline stage in there,
+/// which else forgets the context (`enter_forked_command`, #3302).
+const EVAL_IGNORES_ERREXIT: usize = 1 << 24;
+
 /// How this shell context ends: when its EXIT trap runs and with which status
 /// a fatal expansion error (`set -u`, `${v?m}`) ends it.
 ///
@@ -2051,8 +2056,8 @@ struct DeferredProcSub {
 /// script, a `( )`, a pipeline stage and a job run the trap where the shell
 /// exits, so `{ exit 3; } > out` writes the handler's output to `out`. A
 /// `bash -c` string and `$( )`, `<( )`, `>( )` lists undo the redirects first.
-/// The same `-c` string ends with 127 after an expansion error, everything
-/// else with 1.
+/// The same `-c` string ends with 127 after an expansion error unless
+/// `set -e` is on then, everything else with 1.
 #[derive(Clone, Copy)]
 struct ShellEnding {
     /// Redirects are undone before the EXIT trap runs.
@@ -2095,6 +2100,11 @@ impl ShellEnding {
         unwinds: true,
         ..Self::SCRIPT
     };
+
+    /// The status of a fatal expansion error.
+    fn expansion_error_status(self, errexit: bool) -> i32 {
+        if errexit { 1 } else { self.expansion_status }
+    }
 
     /// A pipeline stage, job or coproc started from this shell.
     fn forked(self) -> Self {
@@ -2399,6 +2409,8 @@ pub struct Interpreter {
     /// Important decision: condition context is tracked as interpreter state so
     /// nested AND-OR lists can suppress ERR traps without weakening top-level
     /// final-command errexit behavior.
+    /// Has `EVAL_IGNORES_ERREXIT` added inside an `eval` or `source` in such a
+    /// context, so whatever saves or resets the depth covers that as well.
     condition_sequence_depth: usize,
     /// Deferred output process substitutions: after a command writes to the
     /// substitution's fd, run these commands with what it wrote as stdin.
@@ -3889,7 +3901,8 @@ impl Interpreter {
     /// or redirect. Must be called after `reset_transient_state`, which clears
     /// it between executions.
     pub(crate) fn set_pipeline_stdin(&mut self, stdin: crate::StreamData) {
-        self.stdin = stdin::ShellStdin::new(Some(stdin), None);
+        // The host gives all of it at once, as a file would.
+        self.stdin = stdin::ShellStdin::new(Some(stdin.marked_seekable()), None);
     }
 
     /// Set an environment variable.
@@ -5660,7 +5673,8 @@ impl Interpreter {
             1
         } else {
             self.ending.expansion_failed = true;
-            self.ending.expansion_status
+            self.ending
+                .expansion_error_status(self.is_errexit_enabled())
         };
         self.last_exit_code = status;
         ExecResult {
@@ -5709,7 +5723,11 @@ impl Interpreter {
         };
         self.take_arith_error();
         let (message, status) = match self.take_arith_unbound() {
-            Some(message) if !self.interactive => (message, self.ending.expansion_status),
+            Some(message) if !self.interactive => (
+                message,
+                self.ending
+                    .expansion_error_status(self.is_errexit_enabled()),
+            ),
             Some(message) => (message, 1),
             None => (message, 1),
         };
@@ -7775,7 +7793,8 @@ impl Interpreter {
     /// Entering the subshell of a pipeline stage or job. When it is itself
     /// `eval`, `source` or `.`, bash forgets there that an `if`, `||` or `!`
     /// around it ignores `set -e` (#3220). For any other command, also an
-    /// `eval` in a group or function, it remembers.
+    /// `eval` in a group or function, it remembers. Inside another `eval`
+    /// that ignores it, it stays ignored.
     ///
     /// In `bash -c` a fatal expansion error gives such a command, and any
     /// compound one, status 1 there; a simple command or function ends with
@@ -7796,8 +7815,20 @@ impl Interpreter {
             matches!(name, "eval" | "source" | ".") && !self.scoped.functions.contains_key(name)
         }) {
             self.ending.expansion_status = 1;
-            self.condition_sequence_depth = 0;
+            if self.condition_sequence_depth < EVAL_IGNORES_ERREXIT {
+                self.condition_sequence_depth = 0;
+            }
         }
+    }
+
+    /// Entering `eval` or `source`: what to take off the condition depth
+    /// after it (`EVAL_IGNORES_ERREXIT`).
+    fn enter_ignoring_eval(&mut self) -> usize {
+        let ignores =
+            self.is_in_condition_sequence() && self.condition_sequence_depth < EVAL_IGNORES_ERREXIT;
+        let added = usize::from(ignores) * EVAL_IGNORES_ERREXIT;
+        self.condition_sequence_depth += added;
+        added
     }
 
     /// The stdin of `cmd &`.
@@ -8489,10 +8520,13 @@ impl Interpreter {
 
     /// What the command left of the shell's stdin is for the next reader.
     #[inline(never)]
-    fn take_back_stdin(&mut self, input: HandedOver) {
+    fn take_back_stdin(&mut self, input: HandedOver, block: Option<usize>) {
         let (slot, len) = input;
-        let rest = slot.take().unwrap_or_default();
-        let used = len.saturating_sub(rest.len());
+        let mut rest = slot.take().unwrap_or_default();
+        let mut used = len.saturating_sub(rest.len());
+        let gone = self.stdin.used_up(used, len, block);
+        rest.consume_front(gone - used);
+        used = gone;
         self.stdin.lock().buffered = Some(rest);
         // A limit hit here shows at the next budget check.
         let _ = self.execution_budget.consume_input(used);
@@ -8792,6 +8826,9 @@ impl Interpreter {
                 Some(StdinDemand::Record(_) | StdinDemand::Nothing) | None => 0,
             }
         };
+        let used = self
+            .stdin
+            .used_up(used, ps.len(), self.pipe_block(reader, args));
         drop(ps);
         self.stdin.consume_front(used);
         // A limit hit here shows at the next budget check.
@@ -8812,6 +8849,11 @@ impl Interpreter {
     /// Whether `name` is the command bashkit ships, not one of the host's.
     fn is_bundled(&self, name: &str) -> bool {
         !self.custom_builtin_names.contains(name) && !self.has_host_builtin(name)
+    }
+
+    /// See [`stdin_demand::pipe_block`].
+    fn pipe_block(&self, name: &str, args: &[String]) -> Option<usize> {
+        stdin_demand::pipe_block(name, args).filter(|_| self.is_bundled(name))
     }
 
     /// How much of its stdin `name args` needs before it runs.
@@ -10147,6 +10189,7 @@ impl Interpreter {
             };
             let reader = self.command_of_path(reader);
             let reader_is_read = reader == "read";
+            let pipe_block = self.pipe_block(reader, reader_args);
             // A command that reads the streaming pipe itself shares it with
             // the shell instead of taking it: what it does not read stays for
             // the next reader (#3141). Not when it has an input of its own:
@@ -10351,6 +10394,15 @@ impl Interpreter {
                 (stdin, None)
             };
             let consumer = consumer.filter(|_| handed_over.is_none());
+            // A command's output is a pipe, also when it is its input as it was.
+            let stdin = if runs_commands {
+                stdin
+            } else {
+                stdin.map(|mut stdin| {
+                    stdin.take_seekable();
+                    stdin
+                })
+            };
 
             // TRACE: Record command start event
             let trace_start = if self.trace.mode() != crate::trace::TraceMode::Off {
@@ -10415,7 +10467,7 @@ impl Interpreter {
             self.builtin_stdin_consumed = None;
             self.builtin_stdin_owned = None;
             if inherited && let Some(input) = handed_over {
-                self.take_back_stdin(input);
+                self.take_back_stdin(input, pipe_block);
             }
             if let Some((slot, reader, reader_args)) = consumer {
                 self.consume_inherited_stdin(
@@ -11382,6 +11434,7 @@ impl Interpreter {
             ),
             "bash" | "sh" => Some(self.execute_shell(name, args, stdin, redirects).await),
             "source" | "." => {
+                let ignores_errexit = self.enter_ignoring_eval();
                 let stdin_scope = self.enter_given_stdin(stdin);
                 let result = self
                     .in_output_region(redirects, move |shell, _| {
@@ -11389,14 +11442,19 @@ impl Interpreter {
                     })
                     .await;
                 self.leave_stdin(stdin_scope);
+                self.condition_sequence_depth -= ignores_errexit;
                 Some(result)
             }
-            "eval" => Some(
-                self.in_output_region(redirects, move |shell, _| {
-                    Box::pin(shell.execute_eval(args, stdin, redirects))
-                })
-                .await,
-            ),
+            "eval" => {
+                let ignores_errexit = self.enter_ignoring_eval();
+                let result = self
+                    .in_output_region(redirects, move |shell, _| {
+                        Box::pin(shell.execute_eval(args, stdin, redirects))
+                    })
+                    .await;
+                self.condition_sequence_depth -= ignores_errexit;
+                Some(result)
+            }
             "command" => Some(Box::pin(self.execute_command_builtin(args, stdin, redirects)).await),
             "builtin" => Some(self.execute_builtin_builtin(args, stdin, redirects).await),
             "declare" | "typeset" => Some(
