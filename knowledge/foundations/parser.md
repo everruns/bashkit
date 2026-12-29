@@ -334,6 +334,8 @@ backquotes to `$(...)`; a body that does not parse becomes
 anything else. `$(...)` keeps rejecting the script at parse time.
 Quote continuations use the same backquote reader as ordinary words, so
 `'x'` followed immediately by a backquoted command is one mixed word.
+`read_dquote_body` reads every `"..."` and `$"..."` of a word, at its start or
+later, so all of them know the same expansions.
 Unquoted substitution output still splits; static analysis reports nested
 commands in substitution context, dispatch hooks still gate them, and nested
 execution shares the parent's budget. Missing closing backquotes fail parsing.
