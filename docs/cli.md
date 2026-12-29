@@ -113,6 +113,9 @@ Override with:
 | `--max-commands N` | Max commands per run |
 | `--max-loop-iterations N` | Max iterations in a single loop |
 | `--max-total-loop-iterations N` | Max iterations across all loops |
+| `--max-file-size BYTES` | Largest file, also when read from a mounted host directory (default 10,000,000, hardened 2,000,000) |
+| `--max-total-file-bytes BYTES` | Max bytes over all in-memory files |
+| `--max-file-count N` | Max number of in-memory files |
 | `--timeout SECONDS` | Wall-clock execution timeout; also the limit of each embedded Python and SQLite run (default 30) |
 | `--http-timeout SECONDS` | Longest single HTTP request, 1 to 600 (default 30, hardened 10); `curl --max-time` overrides it |
 

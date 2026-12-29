@@ -181,6 +181,21 @@ export type TypeScriptExternalHandler = (
   context: HostFunctionContext,
 ) => RuntimeValue | undefined | Promise<RuntimeValue | undefined>;
 
+/** Quotas for the built-in in-memory filesystem ({@link BashOptions.fsLimits}). */
+export interface FsLimits {
+  /** Bytes over all files. */
+  maxTotalBytes?: number;
+  /** Bytes in one file. */
+  maxFileSize?: number;
+  maxFileCount?: number;
+  maxDirCount?: number;
+  maxPathDepth?: number;
+  /** Bytes in one path component. */
+  maxFilenameLength?: number;
+  /** Bytes in a whole path. */
+  maxPathLength?: number;
+}
+
 export interface BashOptions {
   /** Requires the optional /runtimes bundle; disabled by default. */
   python?: boolean;
@@ -207,6 +222,11 @@ export interface BashOptions {
   timeoutMs?: number;
   /** Max interpreter memory in bytes. */
   maxMemory?: number;
+  /**
+   * Quotas for the built-in in-memory filesystem; omitted ones keep the
+   * profile's value. Cannot be combined with {@link BashOptions.fs}.
+   */
+  fsLimits?: FsLimits;
   /** Pre-created files seeded into the virtual filesystem (string contents). */
   files?: Record<string, string>;
   /**
