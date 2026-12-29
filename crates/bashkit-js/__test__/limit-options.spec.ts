@@ -145,14 +145,15 @@ test("maxInputBytes: a longer script is refused on every build path", (t) => {
 });
 
 // Issue #3305: the limit for one file holds for reads from host directories
-// too. It was 10 MB there, whatever fsLimits said.
+// too. It was 10 MB there, whatever fsLimits said. `sort` needs the whole file;
+// `head` reads a large one in parts, so its size does not matter.
 test("fsLimits: maxFileSize holds for mounted host directories", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "bashkit-limit-"));
   try {
     writeFileSync(join(dir, "large"), Buffer.alloc(10_000_001, "x"));
     writeFileSync(join(dir, "small"), "x".repeat(11));
     const reads = (bash: Bash | BashTool, path: string) =>
-      bash.executeSync(`head -c 3 ${path}`).stdout === "xxx";
+      bash.executeSync(`sort ${path} | head -c 3`).stdout === "xxx";
     for (const [fsLimits, large, small] of [
       [undefined, false, true],
       [{ maxFileSize: 20_000_000 }, true, true],
@@ -166,6 +167,11 @@ test("fsLimits: maxFileSize holds for mounted host directories", (t) => {
         });
         bash.mount(dir, "/late");
         for (const at of ["/data", "/late"]) {
+          for (const part of [
+            `head -c 3 ${at}/large`,
+            `head -c 3 < ${at}/large`,
+          ])
+            t.is(bash.executeSync(part).stdout, "xxx", part);
           t.is(reads(bash, `${at}/large`), large, `${Shell.name} ${at}`);
           t.is(reads(bash, `${at}/small`), small, `${Shell.name} ${at}`);
         }

@@ -147,6 +147,13 @@ pub trait FsBackend: Send + Sync {
         self.read(path).await
     }
 
+    /// Open a file to read it in parts. `Ok(None)`, the default, means "use
+    /// [`read`](Self::read)"; see
+    /// [`FileSystem::open_reader`](super::FileSystem::open_reader).
+    async fn open_reader(&self, _path: &Path) -> Result<Option<Box<dyn super::FileReader>>> {
+        Ok(None)
+    }
+
     /// Write raw bytes to a path.
     ///
     /// Creates file if it doesn't exist, overwrites if it does.

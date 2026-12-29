@@ -22,12 +22,22 @@ use crate::parser::{Command, CompoundCommand, Redirect, RedirectKind};
 
 #[derive(Default)]
 pub(super) struct Source {
+    room: Option<FileRoom>,
     /// `None`: no input was ever given (not the same as an empty one).
     pub(super) buffered: Option<StreamData>,
     pub(super) pipe: Option<Arc<Pipe>>,
     /// The input is a file: a reader that stops early puts its position back.
     /// On a pipe the rest of the block it read is lost (`ShellStdin::used_up`).
     seekable: bool,
+    /// Why `pipe`, a file, could not be read to its end.
+    error: Option<crate::Error>,
+}
+
+/// What reading a file into memory for a command may take.
+#[derive(Clone)]
+struct FileRoom {
+    max_file_size: u64,
+    budget: crate::limits::ExecutionBudget,
 }
 
 /// A handle on a stdin source; clones share it.
@@ -88,16 +98,59 @@ impl ShellStdin {
             buffered,
             pipe,
             seekable,
+            ..Source::default()
         })))
+    }
+
+    /// An open file that is read in parts. `shared`: others read on after the
+    /// first command, from where it stopped.
+    pub(super) fn of_file(
+        file: crate::fs::FileParts,
+        shared: bool,
+        max_file_size: u64,
+        budget: &crate::limits::ExecutionBudget,
+    ) -> crate::error::Result<Self> {
+        Ok(Self(Arc::new(Mutex::new(Source {
+            pipe: Some(Pipe::of_file(file, budget)?),
+            seekable: shared,
+            room: Some(FileRoom {
+                max_file_size,
+                budget: budget.clone(),
+            }),
+            ..Source::default()
+        }))))
+    }
+
+    /// The pipe for a command that reads it as it goes. Not a file that
+    /// others read on in when the command may stop early: it reads ahead,
+    /// and only `fill` can give back what it did not use.
+    pub(super) fn pipe_to_stream(&self, may_stop: impl FnOnce() -> bool) -> Option<Arc<Pipe>> {
+        let source = self.lock();
+        let pipe = source.pipe.clone()?;
+        let rereads = source.seekable && pipe.is_file();
+        drop(source);
+        (!rereads || !may_stop()).then_some(pipe)
+    }
+
+    /// Why the last `fill` got less than there is.
+    pub(super) fn take_error(&self) -> Option<crate::Error> {
+        self.lock().error.take()
     }
 
     /// How much of `len` bytes is gone after a tool that reads `block` bytes
     /// at a time used `used` of them: from a pipe, all of its last block
     /// (#3302). A tool without a block reads no further than it needs.
-    pub(super) fn used_up(&self, used: usize, len: usize, block: Option<usize>) -> usize {
-        match block {
-            Some(block) if !self.lock().seekable => used.next_multiple_of(block).min(len),
-            _ => used,
+    pub(super) fn used_up(
+        &self,
+        used: usize,
+        len: usize,
+        pipe_block: Option<usize>,
+        file_block: Option<usize>,
+    ) -> usize {
+        let seekable = self.lock().seekable;
+        match if seekable { file_block } else { pipe_block } {
+            Some(block) => used.next_multiple_of(block).min(len),
+            None => used,
         }
     }
 
@@ -226,7 +279,17 @@ impl ShellStdin {
         let Some(pipe) = self.pipe() else {
             return;
         };
+        let room = self.lock().room.clone();
         let mut filler = self.filler();
+        if let Some(room) = &room
+            && let Err(e) = filler.admit(room, want, pipe.file_rest().unwrap_or(0))
+        {
+            drop(filler);
+            let mut source = self.lock();
+            source.error = Some(e);
+            source.pipe = None;
+            return;
+        }
         let mut eof = false;
         let mut meter = DemandMeter::new(want);
         while !meter.satisfied(&filler.buf) {
@@ -239,11 +302,22 @@ impl ShellStdin {
                 eof = true;
                 break;
             }
+            if let Some(room) = &room
+                && let Err(e) = filler.grow(room, chunk.len())
+            {
+                drop(filler);
+                let mut source = self.lock();
+                source.error = Some(e);
+                source.pipe = None;
+                return;
+            }
             filler.buf.extend_from_slice(&chunk);
         }
         drop(filler);
         if eof || want == StdinDemand::All {
-            self.lock().pipe = None;
+            let mut source = self.lock();
+            source.error = pipe.take_error();
+            source.pipe = None;
         }
     }
 
@@ -251,13 +325,55 @@ impl ShellStdin {
     /// puts it back, also when the reading command is cancelled mid-read.
     pub(super) fn filler(&self) -> Filler<'_> {
         let buf = self.lock().buffered.take().unwrap_or_default().into_bytes();
-        Filler { stdin: self, buf }
+        Filler {
+            stdin: self,
+            buf,
+            storage: None,
+        }
     }
 }
 
 pub(super) struct Filler<'a> {
     stdin: &'a ShellStdin,
     pub(super) buf: Vec<u8>,
+    /// Holds the memory of a file's bytes (`FileRoom`).
+    storage: Option<crate::limits::ExecutionBudgetLease>,
+}
+
+fn too_large() -> crate::Error {
+    std::io::Error::new(std::io::ErrorKind::FileTooLarge, "File too large").into()
+}
+
+impl Filler<'_> {
+    /// Before a file is read: whether what is `left` of it may be held.
+    // THREAT[TM-DOS-103]: a command that needs all of its input takes it
+    // under the same limits as a file that is read whole.
+    fn admit(&mut self, room: &FileRoom, want: StdinDemand, left: u64) -> crate::error::Result<()> {
+        self.storage = Some(room.budget.lease_bytes(self.buf.len())?);
+        if want == StdinDemand::All {
+            if left > room.max_file_size {
+                return Err(too_large());
+            }
+            // Room for all of it at once, not by doubling. Only a hint: a
+            // file that shrank has less.
+            let left = usize::try_from(left).unwrap_or(usize::MAX);
+            drop(room.budget.lease_bytes(left)?);
+            self.buf.reserve_exact(left);
+        }
+        Ok(())
+    }
+
+    fn grow(&mut self, room: &FileRoom, more: usize) -> crate::error::Result<()> {
+        if (self.buf.len() + more) as u64 > room.max_file_size {
+            return Err(too_large());
+        }
+        let more = room.budget.lease_bytes(more)?;
+        match &mut self.storage {
+            Some(storage) => storage.merge(more),
+            None => self.storage = Some(more),
+        }
+        Ok(())
+    }
 }
 
 impl Drop for Filler<'_> {
@@ -268,7 +384,11 @@ impl Drop for Filler<'_> {
         if let Some(later) = source.buffered.take() {
             buf.extend_from_slice(later.as_bytes());
         }
-        source.buffered = Some(buf.into());
+        let data = crate::StreamData::from(buf);
+        source.buffered = Some(match self.storage.take() {
+            Some(storage) => data.with_storage([Some(storage), None]),
+            None => data,
+        });
     }
 }
 

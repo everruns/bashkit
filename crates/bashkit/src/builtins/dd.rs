@@ -342,6 +342,9 @@ impl Builtin for Dd {
 
         // Read the input.
         let mut capped = false;
+        // What `skip=` leaves out before `input` starts.
+        let mut skip_bytes = skip_bytes;
+        let mut _input_storage = None;
         let mut input: InputPieces = match o.input.as_deref() {
             None | Some("-") | Some("/dev/stdin") => ctx.take_stdin().unwrap_or_default().into(),
             Some(path) => {
@@ -354,7 +357,29 @@ impl Builtin for Dd {
                     Some(Err(e)) => return Ok(ExecResult::err(format!("{e}\n"), 1)),
                     None => {
                         let p = super::resolve_path(ctx.cwd, path);
-                        match ctx.fs.read_file(&p).await {
+                        let read = match ctx.open_parts(&p).await? {
+                            Some(mut parts) => {
+                                // One byte past the most dd copies shows that
+                                // there is more.
+                                let len =
+                                    want.map_or(DD_MAX_BYTES + 1, |w| w.min(DD_MAX_BYTES + 1));
+                                let from = std::mem::take(&mut skip_bytes) as u64;
+                                let to = from.saturating_add(len as u64);
+                                match parts.read_range(from, to).await {
+                                    Err(
+                                        e @ (crate::Error::ResourceLimit(_)
+                                        | crate::Error::Cancelled),
+                                    ) => return Err(e),
+                                    part => part.map(|part| {
+                                        let (part, storage) = part.into_parts();
+                                        _input_storage = storage;
+                                        part
+                                    }),
+                                }
+                            }
+                            None => ctx.fs.read_file(&p).await,
+                        };
+                        match read {
                             Ok(b) => b.into(),
                             Err(_) => {
                                 return Ok(ExecResult::err(

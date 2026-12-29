@@ -513,6 +513,7 @@ macro_rules! compound_redirect_body {
                     $redirects,
                     InputUse {
                         share: true,
+                        parts: InParts::Shared,
                         ..InputUse::of(StdinDemand::All)
                     },
                 )

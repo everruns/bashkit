@@ -157,6 +157,17 @@ impl<B: FsBackend + 'static> FileSystem for PosixFs<B> {
         self.backend.read_bounded(&path, charge).await
     }
 
+    async fn open_reader(&self, path: &Path) -> Result<Option<Box<dyn super::FileReader>>> {
+        let path = Self::normalize(path)?;
+        // Opened first, so a backend without a reader costs no `stat`.
+        let Some(reader) = self.backend.open_reader(&path).await? else {
+            return Ok(None);
+        };
+        // THREAT[TM-ESC-002]: as `read_file_bounded`, links stay inert.
+        let meta = self.backend.stat(&path).await?;
+        Ok(meta.file_type.is_file().then_some(reader))
+    }
+
     async fn write_file(&self, path: &Path, content: &[u8]) -> Result<()> {
         let path = Self::normalize(path)?;
         // Check parent exists

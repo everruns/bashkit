@@ -770,9 +770,12 @@ impl Interpreter {
         source: &super::stdin::ShellStdin,
         demand: StdinDemand,
         read_args: Option<&[String]>,
-    ) -> Option<crate::StreamData> {
+    ) -> Result<Option<crate::StreamData>> {
         self.fill_input(source, demand, read_args).await;
-        source.take(|bytes| match (read_args, demand) {
+        if let Some(e) = source.take_error() {
+            return Err(self.read_error(None, e));
+        }
+        Ok(source.take(|bytes| match (read_args, demand) {
             (_, StdinDemand::Nothing) => 0,
             (Some(args), _) => builtins::read_consumed_len(bytes, args),
             (None, StdinDemand::All) => bytes.len(),
@@ -782,6 +785,20 @@ impl Interpreter {
                 .end(bytes)
                 .unwrap_or(bytes.len()),
             (None, StdinDemand::Lines(n)) => lines_len(bytes, n),
-        })
+        }))
+    }
+
+    /// A file opened by a redirect could not be read to its end, or not
+    /// under the limits.
+    pub(super) fn read_error(&self, command: Option<&str>, error: crate::Error) -> crate::Error {
+        if matches!(
+            error,
+            crate::Error::ResourceLimit(_) | crate::Error::Cancelled
+        ) {
+            return error;
+        }
+        let reason = crate::error::io_error_reason(&error);
+        let command = command.map(|c| format!("{c}: ")).unwrap_or_default();
+        crate::Error::CommandFailure(self.diag(format!("{command}read error: {reason}\n")))
     }
 }

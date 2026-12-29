@@ -137,3 +137,24 @@ printf 'héllo' | wc -c
 ### expect
 6
 ### end
+
+### wc_max_line_length_tabs
+# A tab goes to the next multiple of 8
+printf 'a\tb\n' | wc -L
+### expect
+9
+### end
+
+### wc_max_line_length_control
+# NUL and control characters have no width
+printf 'a\0b\x01c\n' | wc -L
+### expect
+3
+### end
+
+### wc_words_control
+# A word needs a printable character
+printf '\x01 \x02a b\n' | wc -w
+### expect
+2
+### end

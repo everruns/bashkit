@@ -628,7 +628,8 @@ fn config_mounts_expose_host_dir_read_only() {
     }
 }
 
-/// #3305: a host could not raise the 10 MB limit for one file from C.
+/// #3305: a host could not raise the 10 MB limit for one file from C. `sort`
+/// needs the whole file; `head` reads a large one in parts.
 #[test]
 fn max_file_size_limits_reads_from_mounts() {
     unsafe {
@@ -656,7 +657,12 @@ fn max_file_size_limits_reads_from_mounts() {
                 bashkit_mount(bash, bytes(b"/late"), bytes(root.as_bytes()), 0, &mut error),
                 BashkitStatus::Ok
             );
-            for script in [&b"head -c 3 /data/f"[..], b"head -c 3 /late/f"] {
+            for (script, expected) in [
+                (&b"head -c 3 /data/f"[..], &b"xxx"[..]),
+                (b"head -c 3 < /late/f", b"xxx"),
+                (b"sort /data/f | head -c 3", expected),
+                (b"sort /late/f | head -c 3", expected),
+            ] {
                 let mut result = ptr::null_mut();
                 assert_eq!(
                     bashkit_execute(bash, bytes(script), &mut result, &mut error),

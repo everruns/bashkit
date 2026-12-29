@@ -969,6 +969,18 @@ struct InputUse<'a> {
     /// The command runs others (a compound, a function, `eval`): they share
     /// the fd and read from it as they go.
     share: bool,
+    parts: InParts,
+}
+
+/// Whether a file that `< FILE` opens may be read in parts.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InParts {
+    /// The command needs all of it at once.
+    No,
+    /// One command reads it.
+    Once,
+    /// Several read on from where the one before stopped.
+    Shared,
 }
 
 impl InputUse<'static> {
@@ -977,6 +989,11 @@ impl InputUse<'static> {
             demand,
             read_args: None,
             share: false,
+            parts: if demand == StdinDemand::Nothing {
+                InParts::Once
+            } else {
+                InParts::No
+            },
         }
     }
 }
@@ -1055,7 +1072,20 @@ const LINE_TOOLS: &[&str] = &[
     "paste", "numfmt", "strings", "comm", "join", "pr", "od", "factor", "bc", "dd",
 ];
 
-/// Of these, the ones that handle file operands on a live stdin themselves.
+/// Tools that print one result at the end and need no more than a part of
+/// their input at a time.
+const COUNTING_TOOLS: &[&str] = &[
+    "wc",
+    "md5sum",
+    "sha1sum",
+    "sha224sum",
+    "sha256sum",
+    "sha384sum",
+    "sha512sum",
+    "b2sum",
+];
+
+/// Of `LINE_TOOLS`, the ones that handle file operands on a live stdin themselves.
 const MIXES_FILES_AND_STDIN: &[&str] = &["cut", "tee", "sed", "awk"];
 
 /// Bundled commands that can write stdout as they go.
@@ -7272,7 +7302,15 @@ impl Interpreter {
             } else {
                 self.input_fds.get(&fd)?.source.clone()
             };
-            let text = self.take_input(&source, StdinDemand::All, None).await;
+            let text = match self.take_input(&source, StdinDemand::All, None).await {
+                Ok(text) => text,
+                Err(e) => {
+                    if let crate::Error::CommandFailure(msg) = e {
+                        self.queue_shell_stderr(&msg.into());
+                    }
+                    None
+                }
+            };
             Some(text.map_or_else(String::new, |text| text.text_lossy().into_owned()))
         })
     }
@@ -8454,7 +8492,8 @@ impl Interpreter {
     fn streams_stdin(name: &str, args: &[String]) -> bool {
         (matches!(name, "cat" | "grep" | "tr" | "jq" | "xargs")
             || MIXES_FILES_AND_STDIN.contains(&name)
-            || LINE_TOOLS.contains(&name) && stdin_demand::follows_stdin(name, args))
+            || LINE_TOOLS.contains(&name) && stdin_demand::follows_stdin(name, args)
+            || COUNTING_TOOLS.contains(&name) && stdin_demand::follows_stdin(name, args))
             && !args.iter().any(|a| stdin_demand::is_stdin_path(a))
     }
 
@@ -8524,7 +8563,8 @@ impl Interpreter {
         let (slot, len) = input;
         let mut rest = slot.take().unwrap_or_default();
         let mut used = len.saturating_sub(rest.len());
-        let gone = self.stdin.used_up(used, len, block);
+        // Not for `grep`, the only tool with a block on files.
+        let gone = self.stdin.used_up(used, len, block, None);
         rest.consume_front(gone - used);
         used = gone;
         self.stdin.lock().buffered = Some(rest);
@@ -8826,9 +8866,9 @@ impl Interpreter {
                 Some(StdinDemand::Record(_) | StdinDemand::Nothing) | None => 0,
             }
         };
-        let used = self
-            .stdin
-            .used_up(used, ps.len(), self.pipe_block(reader, args));
+        let pipe_block = self.pipe_block(reader, args);
+        let file_block = pipe_block.and_then(|_| stdin_demand::file_block(reader, args));
+        let used = self.stdin.used_up(used, ps.len(), pipe_block, file_block);
         drop(ps);
         self.stdin.consume_front(used);
         // A limit hit here shows at the next budget check.
@@ -10201,7 +10241,8 @@ impl Interpreter {
                 && (self.is_streaming_host_command(reader)
                     || Self::streams_stdin(reader, reader_args))
             {
-                self.stdin.pipe()
+                self.stdin
+                    .pipe_to_stream(|| stdin_demand::may_stop_early(reader, reader_args))
             } else {
                 None
             };
@@ -10257,6 +10298,19 @@ impl Interpreter {
 
             // A command that only runs others leaves the input to them.
             let runs_commands = runs_shell_code || self.runs_other_commands(reader, reader_args);
+            let demand = self.stdin_demand(reader, reader_args);
+            // A large file is read as the command goes, unless it needs all
+            // of it at once anyway.
+            let parts = if runs_commands {
+                InParts::Shared
+            } else if demand != StdinDemand::All
+                || self.is_streaming_host_command(reader)
+                || self.is_bundled(reader) && Self::streams_stdin(reader, reader_args)
+            {
+                InParts::Once
+            } else {
+                InParts::No
+            };
             // Handle input redirections first
             let stdin_setup = match self
                 .process_input_redirections(
@@ -10272,8 +10326,9 @@ impl Interpreter {
                         demand: if name == "exec" {
                             StdinDemand::Nothing
                         } else {
-                            self.stdin_demand(reader, reader_args)
+                            demand
                         },
+                        parts,
                         read_args: (reader == "read").then_some(reader_args),
                         share: runs_commands && name != "exec",
                     },
@@ -10309,6 +10364,7 @@ impl Interpreter {
                         && (self.is_streaming_host_command(reader)
                             || (Self::streams_stdin(reader, reader_args)
                                 && !LINE_TOOLS.contains(&reader)
+                                && !COUNTING_TOOLS.contains(&reader)
                                 && reader != "xargs")) =>
                 {
                     let pipe = pipe::Pipe::new_admitted(&self.execution_budget)?;
@@ -10335,7 +10391,13 @@ impl Interpreter {
                     Some(fd) => {
                         let read_args = (reader == "read").then_some(reader_args);
                         let demand = self.stdin_demand(reader, reader_args);
-                        Box::pin(self.take_input(&fd.source, demand, read_args)).await
+                        match Box::pin(self.take_input(&fd.source, demand, read_args)).await {
+                            Err(crate::error::Error::CommandFailure(msg)) => {
+                                let result = ExecResult::err(msg, 1);
+                                return self.redirect_result(result, &command.redirects).await;
+                            }
+                            taken => taken?,
+                        }
                     }
                     // Open for writing only.
                     None => Some(crate::StreamData::new()),
@@ -10351,6 +10413,15 @@ impl Interpreter {
             if stdin.is_none() && !reads_pipe_itself && self.stdin.pipe().is_some() {
                 let read_args = (reader == "read").then_some(reader_args);
                 Box::pin(self.fill_input(&self.stdin, demand, read_args)).await;
+                if let Some(e) = self.stdin.take_error() {
+                    return match self.read_error(Some(reader), e) {
+                        crate::error::Error::CommandFailure(msg) => {
+                            let result = ExecResult::err(msg, 1);
+                            self.redirect_result(result, &command.redirects).await
+                        }
+                        e => Err(e),
+                    };
+                }
             }
 
             // Without an input of its own the command reads the shell's

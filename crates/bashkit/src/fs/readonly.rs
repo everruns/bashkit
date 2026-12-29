@@ -43,6 +43,10 @@ impl FileSystem for ReadOnlyFs {
         self.inner.read_file_bounded(path, charge).await
     }
 
+    async fn open_reader(&self, path: &Path) -> Result<Option<Box<dyn super::FileReader>>> {
+        self.inner.open_reader(path).await
+    }
+
     async fn write_file(&self, _path: &Path, _content: &[u8]) -> Result<()> {
         Err(Self::readonly_error())
     }

@@ -132,7 +132,13 @@ impl Builtin for Wc {
 
         if files.is_empty() {
             // Read from stdin
-            if let Some(stdin) = ctx.stdin {
+            if ctx.stdin_stream().is_some() {
+                let input = super::InputChunks::stdin(&ctx)?;
+                let counts = count_parts(&ctx, input, &flags).await?;
+                let width = if flags.active_count() > 1 { 7 } else { 1 };
+                output.push_str(&format_counts(&counts, &flags, None, width));
+                output.push('\n');
+            } else if let Some(stdin) = ctx.stdin {
                 let counts = count_data(stdin.as_bytes(), &flags);
                 // Real bash: no padding for single-value stdin, padded for multiple values
                 let width = if flags.active_count() > 1 { 7 } else { 1 };
@@ -152,6 +158,30 @@ impl Builtin for Wc {
                 let meta = ctx.fs.stat(&path).await.ok();
                 let regular = meta.as_ref().is_some_and(|m| m.file_type.is_file());
                 let directory = meta.as_ref().is_some_and(|m| m.file_type.is_dir());
+                if let Some(parts) = ctx.open_parts(&path).await? {
+                    let counts = if flags.active_count() == 1 && flags.bytes {
+                        TextCounts {
+                            bytes: usize::try_from(parts.size()).unwrap_or(usize::MAX),
+                            ..TextCounts::default()
+                        }
+                    } else {
+                        let input = super::InputChunks::file(&ctx, Vec::new(), parts)?;
+                        match count_parts(&ctx, input, &flags).await {
+                            Ok(counts) => counts,
+                            Err(e @ (crate::Error::ResourceLimit(_) | crate::Error::Cancelled)) => {
+                                return Err(e);
+                            }
+                            Err(e) => {
+                                let reason = crate::error::io_error_reason(&e);
+                                errors.note(format!("wc: {file}: {reason}"));
+                                continue;
+                            }
+                        }
+                    };
+                    named.push(*file);
+                    counted.push((counts, regular));
+                    continue;
+                }
                 // Counting bytes/lines needs no decoded StreamData cache.
                 match ctx.fs.read_file(&path).await {
                     Ok(data) => {
@@ -205,6 +235,22 @@ impl Builtin for Wc {
     }
 }
 
+/// Count input that arrives in parts. A line or a word may span several of
+/// them, so neither has to fit in memory.
+async fn count_parts(
+    ctx: &Context<'_>,
+    mut input: super::InputChunks<'_>,
+    flags: &WcFlags,
+) -> Result<TextCounts> {
+    let mut counter = Counter::default();
+    while let Some(piece) = input.next(super::cut_utf8).await? {
+        ctx.consume_budget_work(1)?;
+        counter.push(&piece, flags);
+    }
+    Ok(counter.finish())
+}
+
+#[derive(Debug, Default, PartialEq)]
 struct TextCounts {
     lines: usize,
     words: usize,
@@ -213,47 +259,90 @@ struct TextCounts {
     max_line_length: usize,
 }
 
-/// Count stream data. Invalid UTF-8 is one character per byte, matching the
-/// byte-oriented C locale instead of inventing Unicode replacement characters.
-fn count_data(bytes: &[u8], flags: &WcFlags) -> TextCounts {
-    // Decode only for counts that require text. In particular, `-c` is an
-    // O(1) length query over the borrowed bytes, even for invalid UTF-8.
-    let text = if flags.words || flags.max_line_length {
-        String::from_utf8_lossy(bytes)
-    } else {
-        std::borrow::Cow::Borrowed("")
-    };
-    // wc -l counts newline characters, not logical lines
-    let lines = if flags.lines {
-        bytes.iter().filter(|&&byte| byte == b'\n').count()
-    } else {
-        0
-    };
-    let words = if flags.words {
-        text.split_whitespace().count()
-    } else {
-        0
-    };
-    let byte_count = bytes.len();
-    let chars = if flags.chars {
-        std::str::from_utf8(bytes)
-            .map(|valid| valid.chars().count())
-            .unwrap_or(byte_count)
-    } else {
-        0
-    };
-    let max_line_length = if flags.max_line_length {
-        text.lines().map(|l| l.chars().count()).max().unwrap_or(0)
-    } else {
-        0
-    };
-    TextCounts {
-        lines,
-        words,
-        bytes: byte_count,
-        chars,
-        max_line_length,
+/// Counts so far, and what the next piece of input continues.
+#[derive(Default)]
+struct Counter {
+    counts: TextCounts,
+    in_word: bool,
+    /// Column that the current line has reached.
+    column: usize,
+    invalid: bool,
+}
+
+impl Counter {
+    /// Count the next piece, which ends between two characters. Only what
+    /// `flags` ask for is counted: `-c` looks at no byte.
+    fn push(&mut self, bytes: &[u8], flags: &WcFlags) {
+        self.counts.bytes += bytes.len();
+        if flags.lines {
+            self.counts.lines += bytes.iter().filter(|&&byte| byte == b'\n').count();
+        }
+        if flags.chars {
+            match std::str::from_utf8(bytes) {
+                Ok(valid) => self.counts.chars += valid.chars().count(),
+                Err(_) => self.invalid = true,
+            }
+        }
+        if flags.words || flags.max_line_length {
+            for c in bytes.utf8_chunks().flat_map(|chunk| {
+                let invalid = (!chunk.invalid().is_empty()).then_some(char::REPLACEMENT_CHARACTER);
+                chunk.valid().chars().chain(invalid)
+            }) {
+                self.text(c);
+            }
+        }
     }
+
+    /// Words and columns, as GNU counts them: `\r` and `\f` begin a line anew,
+    /// a tab goes on to the next multiple of 8, and a control character is
+    /// neither part of a word nor wide.
+    fn text(&mut self, c: char) {
+        match c {
+            '\n' | '\r' | '\x0c' => {
+                self.end_line();
+                self.end_word();
+            }
+            '\t' => {
+                self.column += 8 - self.column % 8;
+                self.end_word();
+            }
+            _ if c.is_whitespace() => {
+                self.column += usize::from(!c.is_control());
+                self.end_word();
+            }
+            _ if c.is_control() => {}
+            _ => {
+                self.column += 1;
+                self.in_word = true;
+            }
+        }
+    }
+
+    fn end_word(&mut self) {
+        self.counts.words += usize::from(std::mem::take(&mut self.in_word));
+    }
+
+    fn end_line(&mut self) {
+        let column = std::mem::take(&mut self.column);
+        self.counts.max_line_length = self.counts.max_line_length.max(column);
+    }
+
+    /// Invalid UTF-8 is one character per byte, matching the byte-oriented C
+    /// locale instead of inventing Unicode replacement characters.
+    fn finish(mut self) -> TextCounts {
+        self.end_line();
+        self.end_word();
+        if self.invalid {
+            self.counts.chars = self.counts.bytes;
+        }
+        self.counts
+    }
+}
+
+fn count_data(bytes: &[u8], flags: &WcFlags) -> TextCounts {
+    let mut counter = Counter::default();
+    counter.push(bytes, flags);
+    counter.finish()
 }
 
 /// GNU wc's `compute_number_width`: one file with one count is unpadded;
