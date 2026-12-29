@@ -386,6 +386,38 @@ fn prompt_variables_set_by_env_are_opaque() {
     }
 }
 
+/// No part of a declared value becomes one more variable.
+#[test]
+fn a_declared_value_sets_no_other_variable() {
+    for operand in [
+        "v=$y\"\"",
+        "v=\"\"$y",
+        "v=x${y}''",
+        "v+=$y\"\"",
+        "a[0]=$y\"\"",
+        "a[$#]=$y",
+        "a[$#]+=$y\"\"",
+        "v=\"${c[@]}\"",
+        "v=\"x$@\"",
+        // These split in bash too, so they are opaque.
+        "{v,w}=$y",
+        "v={a,b}$y\"\"",
+        "'v='$y",
+        "\"v=${c[@]}\"",
+        "v\"=\"$y",
+    ] {
+        for declare in ["declare", "export", "readonly", "typeset", "local"] {
+            let mut probe = Probe::new();
+            probe.exec("x='$(canary)'; y=\"a PS4=$x\"; c=(a \"PS4=$x\")");
+            let script = format!("f() {{ {declare} {operand}; set -x; :; }}; f a \"PS4=$x\"");
+            let (_, hidden) = probe.check(&script);
+            assert!(hidden.is_empty(), "{script} ran {hidden:?} unreported");
+        }
+    }
+    let analysis = bashkit::analysis::analyze("set -x; declare v=* w=$x; export u=$y").unwrap();
+    assert!(!analysis.is_opaque(), "{analysis:?}");
+}
+
 /// Data that a builtin expands again runs nothing, so a transparent script
 /// stays honest.
 #[test]

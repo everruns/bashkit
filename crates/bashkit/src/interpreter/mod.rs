@@ -14855,8 +14855,25 @@ impl Interpreter {
 
     /// `export v=*`: a declaration operand that is an assignment.
     #[inline(never)]
-    fn is_decl_assignment_word(word: &Word) -> bool {
-        matches!(word.parts.first(), Some(WordPart::Literal(s)) if Self::is_assignment_prefix(s))
+    pub(crate) fn is_decl_assignment_word(word: &Word) -> bool {
+        let Some(WordPart::Literal(first)) = word.parts.first() else {
+            return false;
+        };
+        // For bash `"v="$y` is an ordinary word.
+        if Self::part_is_quoted(word, 0) {
+            return false;
+        }
+        // `a[$i]=v`: the subscript ends in a later part.
+        let computed_subscript = || {
+            first
+                .split_once('[')
+                .is_some_and(|(name, _)| Self::is_assignment_prefix(&format!("{name}=")))
+                && word.parts.iter().enumerate().skip(1).any(|(i, part)| {
+                    matches!(part, WordPart::Literal(s) if s.contains("]=") || s.contains("]+="))
+                        && !Self::part_is_quoted(word, i)
+                })
+        };
+        Self::is_assignment_prefix(first) || computed_subscript()
     }
 
     /// An assignment operand after brace expansion, as the word that a plain
