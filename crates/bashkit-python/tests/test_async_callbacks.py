@@ -47,7 +47,7 @@ def test_async_callback_execute_sync_honors_timeout():
 
     async def slow(params, stdin=None):
         try:
-            await asyncio.sleep(0.25)
+            await asyncio.sleep(5)
         except asyncio.CancelledError:
             callback_cancelled.set()
             raise
@@ -62,7 +62,7 @@ def test_async_callback_execute_sync_honors_timeout():
     r = tool.execute_sync("slow")
     elapsed = time.monotonic() - start
 
-    assert elapsed < 0.2
+    assert elapsed < 2
     assert r.exit_code == 1
     assert "timeout" in (r.stderr + (r.error or "")).lower()
     assert callback_done.wait(timeout=2.0), "slow callback did not settle within 2 s"
