@@ -5841,28 +5841,41 @@ pub(crate) fn arith_exec_text(raw: &str) -> String {
     out + rest
 }
 
-/// `` `cmd` `` is command substitution, as `$(cmd)`; inside it `\``, `\$` and
-/// `\\` lose their backslash. The opening backtick was consumed.
-fn backtick_as_subst(
-    chars: &mut std::iter::Peekable<impl Iterator<Item = char>>,
+/// Read a backquoted command up to its closing `` ` ``, the opening one was
+/// consumed. Returns whether it closed. `\``, `\$`, `\\` and, in `dquote`,
+/// `\"` lose their backslash. `\` and a newline are gone, even in `'...'` and
+/// comments: bash drops them before it parses the command.
+pub(crate) fn read_backtick_body(
+    mut chars: impl Iterator<Item = char>,
+    dquote: bool,
     out: &mut String,
-) {
-    out.push_str("$(");
-    // `` `(cmd)` `` must not read as `$((`.
-    if chars.peek() == Some(&'(') {
-        out.push(' ');
-    }
-    while let Some(ch) = chars.next() {
-        match ch {
-            '`' => break,
-            '\\' if matches!(chars.peek(), Some('`' | '$' | '\\')) => out.extend(chars.next()),
-            '\\' if chars.peek() == Some(&'\n') => {
-                chars.next();
-            }
-            _ => out.push(ch),
+) -> bool {
+    let start = out.len();
+    let closed = loop {
+        match chars.next() {
+            None => break false,
+            Some('`') => break true,
+            Some('\\') => match chars.next() {
+                Some('\n') => {}
+                Some(c) if matches!(c, '`' | '$' | '\\') || (dquote && c == '"') => out.push(c),
+                c => {
+                    out.push('\\');
+                    out.extend(c);
+                }
+            },
+            Some(c) => out.push(c),
         }
+    };
+    // `` `(cmd)` `` must not read as `$((`.
+    if out[start..].starts_with('(') {
+        out.insert(start, ' ');
     }
-    out.push(')');
+    // A `\` at the very end stands for itself.
+    let body = &out[start..];
+    if (body.len() - body.trim_end_matches('\\').len()) % 2 == 1 {
+        out.push('\\');
+    }
+    closed
 }
 
 /// One `[[ ]]` token for [`check_conditional`]: a word (with its text when

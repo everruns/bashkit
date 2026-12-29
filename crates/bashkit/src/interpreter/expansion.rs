@@ -1453,19 +1453,9 @@ impl Interpreter {
     /// One `$...` or `` `...` `` inside arithmetic as a quoted word.
     fn arith_expansion_word(&self, source: &str) -> Word {
         let parts = match source.strip_prefix('`') {
-            // `\``, `\\` and `\$` lose their backslash.
             Some(body) => {
                 let mut command = String::new();
-                let mut chars = body.strip_suffix('`').unwrap_or(body).chars().peekable();
-                while let Some(c) = chars.next() {
-                    match chars.peek() {
-                        Some(&n @ ('`' | '\\' | '$')) if c == '\\' => {
-                            command.push(n);
-                            chars.next();
-                        }
-                        _ => command.push(c),
-                    }
-                }
+                crate::parser::read_backtick_body(body.chars(), false, &mut command);
                 let commands = self
                     .parse_shell_text(&command)
                     .map(|script| script.commands)
