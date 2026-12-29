@@ -96,7 +96,11 @@ Example:
 Bash.add_command(name: str, callback: CommandCallback) -> None
 ```
 
-Register a live byte command; requires native async execute().
+Register a live byte command.
+
+``execute()`` runs it on the caller's event loop, ``execute_sync()`` on
+a private one. The commands of one pipeline run at the same time on
+either.
 
 ### `execute`
 
@@ -679,7 +683,11 @@ bash
 BashTool.add_command(name: str, callback: CommandCallback) -> None
 ```
 
-Register a live byte command; requires native async execute().
+Register a live byte command.
+
+``execute()`` runs it on the caller's event loop, ``execute_sync()`` on
+a private one. The commands of one pipeline run at the same time on
+either.
 
 ### `execute`
 
@@ -1241,7 +1249,7 @@ False
 ### `real`
 
 ```python
-FileSystem.real(host_path: str, writable: bool = False) -> FileSystem
+FileSystem.real(host_path: str, writable: bool = False, max_file_size: int | None = None) -> FileSystem
 ```
 
 Create a filesystem backed by a real host directory.
@@ -1250,6 +1258,7 @@ Create a filesystem backed by a real host directory.
 
 - **`host_path`** — Absolute path on the host to expose.
 - **`writable`** — Allow write operations (default read-only).
+- **`max_file_size`** — Largest file a read may return, in bytes (default 10,000,000). Writes are not limited. Directories mounted with ``Bash(mounts=...)`` use ``fs_limits["max_file_size"]`` instead.
 
 Example:
 
