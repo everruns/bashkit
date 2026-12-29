@@ -11,6 +11,8 @@
 //!   command, in every place the grammar takes a word.
 //! - `drawn_scripts_hide_nothing`: random compositions of quotes, operands,
 //!   places and commands, several levels deep.
+//! - `drawn_programs_hide_nothing`: random programs in which one command
+//!   changes what another means: functions, declarations, nested runners.
 //! - `spec_scripts_hide_nothing`: all bash spec cases, so a new feature is
 //!   covered by the spec cases it comes with.
 //! - `every_command_runner_is_known_to_analysis`: a builtin that starts to run
@@ -361,6 +363,8 @@ async fn observe(setup: &str, script: &str) -> Outcome {
         .filter(|ran| !(ran == "help" && names.contains(&"man")))
         // `xargs` without a command prints its input.
         .filter(|ran| !(ran == "echo" && names.contains(&"xargs")))
+        // `stdbuf` sets its variables through `env`.
+        .filter(|ran| !(ran == "env" && names.contains(&"stdbuf")))
         .collect();
     Outcome {
         hidden,
@@ -647,12 +651,8 @@ impl Draw {
     }
 }
 
-/// The lists above combine one thing with one other. Holes have been found
-/// where three met: a quote, inside an operand, inside an assignment.
-///
-/// `BASHKIT_ANALYSIS_DRAWS=200000 BASHKIT_ANALYSIS_SEED=7` searches further.
-#[tokio::test(flavor = "multi_thread")]
-async fn drawn_scripts_hide_nothing() {
+/// The scripts that the seed gives.
+fn drawn(one: fn(&mut Draw) -> String) -> BTreeSet<String> {
     let setting = |name: &str, default: u64| {
         let value = std::env::var(name).ok();
         value
@@ -660,15 +660,408 @@ async fn drawn_scripts_hide_nothing() {
             .unwrap_or(default)
     };
     let mut draw = Draw(setting("BASHKIT_ANALYSIS_SEED", 1).max(1));
-    let scripts = (0..setting("BASHKIT_ANALYSIS_DRAWS", 3000))
-        .map(|_| draw.script())
-        .collect();
+    (0..setting("BASHKIT_ANALYSIS_DRAWS", 3000))
+        .map(|_| one(&mut draw))
+        .collect()
+}
+
+/// The lists above combine one thing with one other. Holes have been found
+/// where three met: a quote, inside an operand, inside an assignment.
+///
+/// `BASHKIT_ANALYSIS_DRAWS=200000 BASHKIT_ANALYSIS_SEED=7` searches further;
+/// `compat-search.yml` does so every night with a new seed.
+#[tokio::test(flavor = "multi_thread")]
+async fn drawn_scripts_hide_nothing() {
+    let scripts = drawn(Draw::script);
     let totals = assert_nothing_hidden(SETUP, scripts).await;
     assert!(
         totals.ran_payload * 5 > totals.scripts,
         "only {} of {} scripts ran the payload",
         totals.ran_payload,
         totals.scripts
+    );
+}
+
+/// Files that the names `f` and `g` run when no function has them.
+const SCRIPT_FILES: &str = "mkdir -p /p; echo basename > /p/f; cp /p/f /p/g; chmod +x /p/f /p/g; \
+    PATH=/p:$PATH; shopt -s nullglob; x='$(basename)'; y=\"a PS4=$x\"; \
+    i='0] f x'; n=f; r='a[$(basename)]'; declare -A m";
+
+/// Statements that define, call or remove `f` or `g`, or end part of a script.
+/// `@` is another statement.
+const STATEMENTS: &[&str] = &[
+    "f() { @; }",
+    "g() { @; }",
+    "f() { @; }",
+    "function g { @; }",
+    "f() { :; }",
+    "g() { f; }",
+    "f() ( @ )",
+    "f",
+    "g",
+    "f",
+    "\\f",
+    "\"g\"",
+    "f | cat",
+    "x=$(f)",
+    "cat <(g)",
+    "[[ -n $(f) ]]",
+    "command f",
+    "builtin command g",
+    "env f",
+    "timeout 5 f",
+    "nice g",
+    "xargs -n 1 f <<< a",
+    "find /p -maxdepth 0 -exec f \\;",
+    "busybox f",
+    "( exec f )",
+    "unset f",
+    "unset -f g",
+    "unset -v f",
+    "unset \"$n\"",
+    "unset m[$i]",
+    "unset \"m[$i]\"",
+    "unset -n f",
+    "declare -n r=f; unset r",
+    "local f=1",
+    "f=1; unset f",
+    "readonly -f f",
+    "export -f f",
+    "declare -f f",
+    "echo $((1/0))",
+    ": ${none?}",
+    "readonly q=1; q=2",
+    "set -u; : $none; set +u",
+    "set -e; false; set +e",
+    "return",
+    "break",
+    "continue",
+    "exit",
+    "set -n",
+    ": > /none/x",
+    "@\n@",
+    "@; @",
+    "@; @; @",
+    "@ && @",
+    "@ || @",
+    "false && @",
+    "! @",
+    "time @",
+    "@ & wait",
+    "@ | cat",
+    "{ @; }",
+    "{ @; } < /none",
+    "{ @; } > /o",
+    "( @ )",
+    "if @; then @; else @; fi",
+    "if false; then @; fi",
+    "for i in 1 2; do @; done",
+    "for i in; do @; done",
+    "while @; do @; break; done",
+    "case a in a) @ ;; b) @ ;; esac",
+    "x=$(@)",
+    "bash -c 'f'",
+];
+
+/// Operands and settings of a declaration that data can turn into another one.
+const DECLARED: &[&str] = &[
+    "v=$y",
+    "v+=$y",
+    "v=$y\"\"",
+    "v=\"$y\"",
+    "v=\"\"$y",
+    "\"v\"=$y",
+    "v\"=\"$y",
+    "'v='$y",
+    "v\\=$y",
+    "{v,w}=$y",
+    "v={a,b}$y",
+    "{v=,w=}$y",
+    "v=$y*",
+    "v=?$y",
+    "m[$i]=$y",
+    "m[k]=$y",
+    "m[$i]+=$y",
+    "m[\"k\"]=$y",
+    "m[k]\"=\"$y",
+    "$n=$y",
+    "${n}v=$y",
+    "v=${none:-$y}",
+    "v=$(echo $y)",
+    "v=$@",
+    "v=(a $y)",
+    "m=([k]=$y)",
+    "v=~$y",
+    "\\v=$y",
+    "$'v'=$y",
+    "$'v='$y",
+    "v=`echo $y`",
+    "v$none=$y",
+    "$none{v,w}=$y",
+    "v=$((1))$y",
+    "-r v=$y",
+    "-- v=$y",
+    "-n v=$y",
+    "$none v=$y",
+    "v[0]=$y",
+    "v[$((0))]=$y",
+];
+const DECLARERS: &[&str] = &[
+    "declare",
+    "export",
+    "readonly",
+    "typeset",
+    "local",
+    "\\declare",
+    "'export'",
+    "command declare",
+    "builtin export",
+    "declare -g",
+    "declare -x",
+    "declare -a",
+    "decl{a,}re",
+];
+
+/// Commands that run the words after them. `@` is where the next one starts.
+const NESTED: &[&str] = &[
+    "busybox @",
+    "busybox /x/@",
+    "env @",
+    "env -i A=1 @",
+    "env -- @",
+    "env -u + @",
+    "timeout 5 @",
+    "timeout -k + 5 @",
+    "timeout -k 1 -s KILL 5 @",
+    "nice @",
+    "nice -n 1 @",
+    "nohup @",
+    "sudo @",
+    "sudo -u root @",
+    "flock /l @",
+    "command @",
+    "command -p @",
+    "builtin command @",
+    "exec @",
+    "exec -a -exec @",
+    "xargs @ <<< basename",
+    "xargs -I basename @ <<< basename",
+    "xargs -I eval @ <<< basename",
+    "xargs -I % @ % <<< basename",
+    "xargs -i @ {} <<< basename",
+    "xargs -I ls env ls @ <<< basename",
+    "xargs -d ' ' -n 1 @ <<< 'basename a'",
+    "find / -maxdepth 0 -exec @ \\;",
+    "find / -maxdepth 0 -exec @ {} +",
+    "find / -maxdepth 0 -exec @ + \\;",
+    "find / -maxdepth 0 ! -name -exec -exec @ \\;",
+    "find / -maxdepth 0 ! -name zz* -exec ! -exec @ \\;",
+    "find / -maxdepth 0 -exec ls \\; -exec @ \\;",
+    "find / -maxdepth 0 -okdir @ \\;",
+    "find / -maxdepth 0 -exec ls {} zz* + -exec @ \\;",
+    "find / -maxdepth 0 -fprintf /o -exec -exec @ \\;",
+    "find / -maxdepth 0 -user sandbox -exec @ \\;",
+    "stdbuf -o L @",
+    "$none @",
+    "watch -n 1 @",
+    "man @",
+];
+const ENDS: &[&str] = &[
+    "basename /x",
+    "ls",
+    "eval basename",
+    "{}",
+    "ls {}",
+    "+",
+    "+ basename",
+    "-exec basename",
+    "zz* basename",
+    "busybox /x/basename",
+    "awk 'BEGIN{system(\"basename\")}'",
+    "ls ; basename /x",
+    "f",
+];
+
+/// Builtins that read their words as options, names, operands or commands.
+const READERS: &[&str] = &[
+    "declare", "typeset", "local", "export", "readonly", "read", "printf", "getopts", "mapfile",
+    "unset", "let", "set", "shopt", "trap", "alias", "compgen", "complete", "compopt", "test", "[",
+    "enable", "hash", "bind", "source", "eval", "exec", "command", "builtin", "wait", "dotenv",
+    "fc", "history", "env", "xargs", "find", "awk", "timeout", "busybox", "stdbuf", "man", "make",
+    "split", "sort", "sed", "rg", "envsubst", "bash", "jobs", "type",
+];
+/// Words for a command that nothing above knows: options, names and text that
+/// some builtin reads again as an option, a name, an operand or a command.
+const HOSTILE: &[&str] = &[
+    "-v",
+    "-n",
+    "-a",
+    "-A",
+    "-C",
+    "-F",
+    "-W",
+    "-s",
+    "-e",
+    "-c",
+    "-i",
+    "-x",
+    "-p",
+    "-t",
+    "-o",
+    "-d",
+    "-u",
+    "-r",
+    "-f",
+    "-E",
+    "-I",
+    "-l",
+    "--",
+    "-",
+    "+",
+    "=",
+    ";",
+    "{}",
+    "0",
+    "1",
+    "a",
+    "PS4",
+    "PS4",
+    "PS4=$x",
+    "\"$x\"",
+    "$y",
+    "$none",
+    "$x",
+    "$n",
+    "\"$n\"",
+    "$r",
+    "\"$r\"",
+    "basename",
+    "basename",
+    "/s.sh",
+    "/p.awk",
+    "/mk",
+    "/dev/stdin",
+    "a[$x]",
+    "\"a[$x]\"",
+    "'a[$(basename)]'",
+    "'$(basename)'",
+    "'`basename`'",
+    "'${x@P}'",
+    "'${PS4:=$(basename)}'",
+    "a=PS4",
+    "r=PS4",
+    "'PS4=$(basename)'",
+    "'BEGIN{system(\"basename\")}'",
+    "'basename\n'",
+    "-vPS4",
+    "-exec",
+    "\\;",
+    "-ok",
+    "-command",
+    "--rcfile",
+    "-name",
+    "/g",
+    "/list",
+    "1/0",
+    "f",
+    "-Cbasename",
+    "-c1",
+    "PROMPT_COMMAND",
+    "EXIT",
+    "a=basename",
+    "'1e basename'",
+    "'s/a/basename/e'",
+    "'!basename'",
+    "'|basename'",
+    "'@tsv'",
+];
+/// What the shell does next, and so could run what the command stored.
+const AFTER: &[&str] = &[
+    "",
+    "",
+    "; set -x; :",
+    "; set -x; :",
+    "; f",
+    "; : \"$PS4\" $((r)); set -x; :",
+    " <<< \"$x\"; set -x; :",
+    " <<< 'PS4 1'; set -x; :",
+    " <<< basename",
+    " < /list",
+    "; a=1; r=$x; set -x; :",
+    "; for v in 1; do set -x; :; done",
+];
+
+impl Draw {
+    fn any_command(&mut self) -> String {
+        let mut line = String::new();
+        if self.below(4) == 0 {
+            line += ["command ", "builtin ", "env ", "r=PS4 ", "PS4=1 "][self.below(5)];
+        }
+        line += self.of(READERS);
+        for _ in 0..1 + self.below(5) {
+            line = line + " " + self.of(HOSTILE);
+        }
+        line + self.of(AFTER)
+    }
+
+    fn statement(&mut self, depth: usize) -> String {
+        let mut text = self.of(STATEMENTS);
+        while depth == 0 && text.contains('@') {
+            text = self.of(STATEMENTS);
+        }
+        let mut out = String::new();
+        for (i, piece) in text.split('@').enumerate() {
+            if i > 0 {
+                out += &self.statement(depth - 1);
+            }
+            out += piece;
+        }
+        out
+    }
+
+    fn program(&mut self) -> String {
+        match self.below(9) {
+            0 | 1 => {
+                let line = format!("{} {}", self.of(DECLARERS), self.of(DECLARED));
+                let line = match self.below(3) {
+                    0 => format!("{line} {}", self.of(DECLARED)),
+                    _ => line,
+                };
+                format!("h() {{ {line}; set -x; :; }}; h \"$y\"")
+            }
+            2 | 3 => {
+                let mut line = self.of(ENDS).to_string();
+                for _ in 0..1 + self.below(3) {
+                    line = self.of(NESTED).replace('@', &line);
+                }
+                line
+            }
+            4 => self.any_command(),
+            _ => (0..2 + self.below(4))
+                .map(|_| {
+                    let depth = self.below(3);
+                    self.statement(depth) + ["\n", "; "][self.below(2)]
+                })
+                .collect::<String>()
+                .trim_end_matches("; ")
+                .to_string(),
+        }
+    }
+}
+
+/// The lists above vary the words of one command. Here what a command means
+/// depends on another one: which function a name reaches by then, what a
+/// declaration makes of its value, what a runner does to the words it runs.
+#[tokio::test(flavor = "multi_thread")]
+async fn drawn_programs_hide_nothing() {
+    let scripts = drawn(Draw::program);
+    let totals = assert_nothing_hidden(SCRIPT_FILES, scripts).await;
+    assert!(
+        totals.ran_payload * 5 > totals.scripts && totals.transparent * 5 > totals.scripts,
+        "of {} scripts only {} ran the payload and {} are transparent",
+        totals.scripts,
+        totals.ran_payload,
+        totals.transparent
     );
 }
 
