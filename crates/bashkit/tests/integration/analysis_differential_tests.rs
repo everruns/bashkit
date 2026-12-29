@@ -15,6 +15,8 @@
 //!   changes what another means: functions, declarations, nested runners.
 //! - `spec_scripts_hide_nothing`: all bash spec cases, so a new feature is
 //!   covered by the spec cases it comes with.
+//! - `unfinished_options_do_not_panic`: the parsers that analysis shares with
+//!   commands, on every option without its value.
 //! - `every_command_runner_is_known_to_analysis`: a builtin that starts to run
 //!   commands must be taught to the analyzer.
 //!
@@ -1083,6 +1085,47 @@ async fn spec_scripts_hide_nothing() {
         totals.transparent,
         totals.scripts
     );
+}
+
+/// THREAT[TM-INT-001]: no parser that analysis shares with a command may panic,
+/// whatever ends its words: an option without its value (`find -D`), or one cut
+/// inside a character. `analyze()` turns a panic into an internal error.
+#[tokio::test]
+async fn unfinished_options_do_not_panic() {
+    let mut scripts = 0;
+    let mut failures = Vec::new();
+    for name in READERS.iter().chain(&["nohup", "nice", "flock", "sudo"]) {
+        // Every option that the command documents, and every letter.
+        let help = Bash::new().exec(&format!("{name} --help")).await;
+        let help = help.map(|r| r.stdout.to_string()).unwrap_or_default();
+        let documented = help
+            .split(|c: char| !(c.is_ascii_alphanumeric() || "-_".contains(c)))
+            .filter(|word| word.starts_with('-'))
+            .map(String::from);
+        let letters = ('!'..='~').flat_map(|c| [format!("-{c}"), format!("{c}")]);
+        let options: BTreeSet<String> = documented.chain(letters).collect();
+        for option in &options {
+            for tail in [
+                "", " ''", " é", "é", "=", "=é", "1é", " -", " --", " + é", " {} +", " 1 -D",
+            ] {
+                for head in ["", "a ", "-- "] {
+                    let words = format!("{head}{}{tail}", quoted(option));
+                    let script = format!("{name} {words}");
+                    let result = bashkit::analysis::analyze(&script);
+                    if matches!(result, Err(bashkit::Error::Internal(_))) {
+                        failures.push(script);
+                    }
+                    scripts += 1;
+                }
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} scripts panic: {failures:#?}",
+        failures.len()
+    );
+    assert!(scripts > 100_000, "only {scripts} scripts");
 }
 
 /// Builtins run commands only through an `ExecutionPlan`. Each file that

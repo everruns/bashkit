@@ -70,7 +70,10 @@ fn parse_env_args(args: &[String]) -> std::result::Result<EnvArgs, String> {
                 a if a.starts_with("-u") => parsed.unset.push(a[2..].to_string()),
                 a if a.starts_with("-C") => parsed.chdir = Some(a[2..].to_string()),
                 a if a.starts_with("--") => return Err(format!("env: unrecognized option '{a}'")),
-                a => return Err(format!("env: invalid option -- '{}'", &a[1..2])),
+                a => {
+                    let option: String = a.chars().skip(1).take(1).collect();
+                    return Err(format!("env: invalid option -- '{option}'"));
+                }
             }
             i += 1;
             continue;

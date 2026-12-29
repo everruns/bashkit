@@ -141,3 +141,14 @@ echo $'\u0041\u0042\u0043'
 ### expect
 ABC
 ### end
+
+### unicode_unknown_option_letter
+# An option letter of more than one byte is an ordinary invalid option
+env -é ls 2>/dev/null; echo $?
+touch -é 2>/dev/null; echo $?
+ls -é 2>/dev/null; echo $?
+### expect
+125
+1
+2
+### end

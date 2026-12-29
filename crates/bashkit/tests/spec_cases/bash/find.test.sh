@@ -490,3 +490,14 @@ d/a
 a|
 0
 ### end
+
+### find_debug_option_without_value
+# -D needs an argument
+find -D 2>&1 | head -1
+find -L -D 2>/dev/null; echo $?
+find -D none / -maxdepth 0 2>/dev/null
+### expect
+find: Missing argument after the -D option.
+1
+/
+### end

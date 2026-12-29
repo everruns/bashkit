@@ -2491,7 +2491,8 @@ pub(crate) fn coreutils_usage_error(name: &str, error: clap::Error, status: i32)
         ErrorKind::UnknownArgument => match context(ContextKind::InvalidArg) {
             Some(arg) if arg.starts_with("--") => format!("unrecognized option '{arg}'"),
             Some(arg) if arg.starts_with('-') && arg.len() > 1 => {
-                format!("invalid option -- '{}'", &arg[1..2])
+                let option: String = arg.chars().skip(1).take(1).collect();
+                format!("invalid option -- '{option}'")
             }
             Some(arg) => format!("extra operand '{arg}'"),
             None => "invalid option".to_string(),
