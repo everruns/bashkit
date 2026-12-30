@@ -12,6 +12,7 @@
 * **Windows nightly**: two tests of reading in parts mounted a temporary folder without `allowed_mount_paths`. On Windows it is below `C:\Users`, which is refused by default (TM-FS-013).
 * **minimatch 11.0.28 and tar 8.2.2 in `crates/bashkit-js` for three advisories**: GHSA-p9q2-3w37-w9wr (moderate), GHSA-h4px-73qx-fmc4 and GHSA-q375-c72j-q2hj (low), published 2026-12-30, turned `Audit` red on every branch. AVA's tools use both; no published package does. The existing overrides allow the new versions, so only the lockfile changes.
 * **`markkit` and `fetchkit` in `contrib/`**: the two commands are crates of their own now, `bashkit-markkit` and `bashkit-fetchkit`, and no longer features of `bashkit`. 76 crates leave the root lockfile. `bashkit` cannot offer them as features, since they depend on it. See [markkit and fetchkit Commands](integrations/markkit-fetchkit-commands.md).
+* **The rust-dependencies bump (#3335)**: the seven-crate bump (tokio 1.55.1, async-trait 0.1.95, flate2 1.2.0, signal-hook 0.4.7, syn 3.0.11, proc-macro2 1.0.113, prettyplease 0.3.1) carries its cargo-vet coverage in `supply-chain/` - delta audits for tokio, signal-hook, syn and crc32fast 1.5.6, exemption moves for async-trait, flate2, prettyplease and proc-macro2, and new exemptions for sirocco 0.4.3 and adler32furious 0.1.2, which flate2 1.2.0's optional sirocco backend pulls into the graph. Everything reviewed from the published crates; Dependabot cannot write `supply-chain/`, so its bump alone fails the Audit job.
 
 ## 2026-12-29
 

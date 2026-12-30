@@ -148,6 +148,12 @@ criteria = "safe-to-deploy"
 delta = "1.5.0 -> 1.5.1"
 notes = "Reviewed SIMD load guards and initialized tail buffers; CPU dispatch checks required features and AArch64 slices remain bounded. Wide CRC casts have documented indeterminate upper lanes but pinned Rust1.95 stdarch zeroes these lanes; re-review this assumption on toolchain change. No new ambient runtime access."
 
+[[audits.crc32fast]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "1.5.1 -> 1.5.6"
+notes = "Reviewed delta 1.5.1->1.5.6 from the published crates: the Hasher becomes stateless update functions, the baseline gains short-input fast paths, the pclmulqdq kernel is refactored behind a generic width parameter, and aarch64 gains a PMULL folding path selected only when runtime detection finds crc+aes. Unsafe stays confined to the two SIMD modules (the crate root now denies unsafe_code); intrinsics consume bounded slices, and the only new env read is a cfg(test) kernel-selection check. Production dependencies are unchanged (dev-only bencher->criterion)."
+
 [[audits.crypto-bigint]]
 who = "Bashkit maintenance review"
 criteria = "safe-to-deploy"
@@ -987,6 +993,12 @@ criteria = "safe-to-deploy"
 delta = "0.4.4 -> 0.4.5"
 notes = "Reviewed complete published package diff: no new dependencies, no build scripts, no new host access beyond the libc signal and pipe calls the crate already made. low_level/pipe.rs hoists the raw file descriptor out of the borrowed pipe before the unsafe libc::send wake, so the descriptor is read once rather than through a borrow held across the call, and the unsafe block is narrowed to the call itself. signal_details.rs and the iterator test follow. No new unsafe blocks and no change to which signals are handled."
 
+[[audits.signal-hook]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "0.4.6 -> 0.4.7"
+notes = "Reviewed delta 0.4.6->0.4.7 from the published crates: WakeFd, owning the pipe write end with its send-or-nonblocking-write method, is now shared between the signal registry and the iterator backend, replacing the backend's generic AsFd SelfPipeWrite impl. No new dependencies or build script, and no new unsafe beyond the existing errno-checked pipe/send calls."
+
 [[audits.smallvec]]
 who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"
@@ -1022,6 +1034,12 @@ who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"
 delta = "3.0.9 -> 3.0.10"
 notes = "Reviewed the complete published delta: one production file (src/fixup.rs) plus a version stamp and tests. `rightmost_subexpression_precedence` is split into an impl taking a `scan` flag; the four internal callers in `scan_right` pass false because they already know the subexpression would not consume, while the public entry keeps true. The condition is rewritten from a nested `if let` into a flat `&&` chain and stays equivalent: `Scan` has exactly Fail/Bailout/Consume, so `!= Consume` is the old `Bailout | Fail` arm. Only ToTokens grouping decisions are affected; parsing is untouched. No unsafe change (227 occurrences in both), no new dependency, no build script, no std::fs/net/process/env addition."
+
+[[audits.syn]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "3.0.10 -> 3.0.11"
+notes = "Reviewed delta 3.0.10->3.0.11 from the published crates: const generic arguments written as `const { ... }` are now treated like block expressions in the expr and generics visitors and ToTokens when they carry no attributes, instead of falling back to verbatim. No new unsafe code or ambient access and no production dependency changes (dev-only walkdir 2->3)."
 
 [[audits.thin-vec]]
 who = "Mykhailo Chalyi <mykhailo.chalyi-contractor@procore.com>"
@@ -1088,6 +1106,12 @@ criteria = "safe-to-deploy"
 delta = "1.54.2 -> 1.55.0"
 importable = false
 notes = "Reviewed the changelog and every added unsafe block of 1.54.2->1.55.0. `full` no longer enables parking_lot (this tree does not enable it either). New unsafe outside the I/O shims: hand-written waker vtables for the runtime handle and for JoinSet entries, both strong-count pairs over Arc::as_ptr pointers; a oneshot take_task helper and SetOnce::get_mut, both behind the existing state checks; read_line builds its String after validating the appended bytes. unix::Permissions adds fchmod on a socket the caller owns. Windows bindings are generated in-tree instead of coming from windows-sys. No new dependency besides windows-link and no new ambient capability."
+
+[[audits.tokio]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "1.55.0 -> 1.55.1"
+notes = "Reviewed the changelog and the complete published delta 1.55.0->1.55.1: ReadDir resets to a Done state after a JoinError instead of re-polling a panicked task; copy_buf never reads again after EOF while a flush is pending; CachedParkThread takes the thread-local parker out with Cell::take and restores it on drop, so nested block_on calls get a dedicated parker instead of sharing CURRENT_PARKER while in use; broadcast drops queued values outside its mutexes. The io-uring panic catch and the histogram bucket floor sit on unstable/test paths. No dependency or feature changes, and the one added unsafe block is in a new io-uring test."
 
 [[audits.tokio-rustls]]
 who = "Mykhailo Chalyi <mike@chaliy.name>"
