@@ -318,6 +318,41 @@ echo "$#"
 3
 ### end
 
+### subst_backtick_in_quotes_after_the_start_of_a_word
+# "`cmd`" runs in every word, not only in one that starts with the quote
+x="`echo a  b`"; echo "$x"
+x+="-`echo c`-"; echo "$x"
+export y="`echo '*'`"; echo "$y"
+f() { local z="`echo d`"; echo "$z"; }; f
+v="`echo e`" bash -c 'echo "$v"'
+declare -A m=([k]="`echo f`"); echo "${m[k]}"
+printf '<%s>' --o="`echo 'g  h'`" $x"`echo i`"; echo
+echo "\`echo j\`" k"\`echo k\`"
+### expect
+a b
+a b-c-
+*
+d
+e
+f
+<--o=g  h><a><b-c-i>
+`echo j` k`echo k`
+### end
+
+### subst_backtick_in_locale_quotes
+# $"..." is read as "..."
+echo $"`echo a`" b$"`echo c`"
+### expect
+a bc
+### end
+
+### subst_backtick_after_a_dollar
+# This `$` is text, not a part of `$$` or `$(`
+price="$`echo 5`"; echo "$price" "$`echo 6`"
+### expect
+$5 $6
+### end
+
 ### subst_backtick_after_quoted_prefix
 # Backquotes glued to a quoted segment, like "a"$(cmd)
 echo 'b='`echo X`
@@ -337,6 +372,64 @@ aXc
 printf '[%s]' 'x'`echo "1 2"`; echo
 ### expect
 [x1][2]
+### end
+
+### subst_backtick_line_continuation
+# A line that continues inside backquotes, bare and in a list
+x=`printf '%s-%s' one \
+  two`; echo "$x"
+a=(`echo b \
+  c` d); echo "${#a[@]}"
+if `tr\
+ue`; then echo yes; fi
+echo `echo \`echo i \
+  j\``
+### expect
+one-two
+3
+yes
+i j
+### end
+
+### subst_backtick_continuation_in_quotes_and_comments
+# Bash drops the backslash and the newline before it parses the command
+echo `echo 'a\
+b'` "`echo 'c\
+d'`" "${none:-`echo 'e\
+f'`}" $((`echo '1\
+2'` + 1))
+echo `echo g # comment \
+echo h`
+echo "`echo 'i\\
+j'`"
+### expect
+ab cd ef 13
+g
+i\
+j
+### end
+
+### subst_backtick_continuation_before_a_subshell
+# This is `$( (cmd) )`, not `$((cmd))`
+cat <<E
+`\
+(echo a)`
+E
+### expect
+a
+### end
+
+### subst_backtick_last_character
+# A comment, a backslash or a here-document may end the command
+echo "${none:-`echo a # comment`} b"
+echo "`echo c \\`"
+echo `cat <<E
+body
+E`
+### expect
+a b
+c \
+body
 ### end
 
 ### subst_case_after_a_comment

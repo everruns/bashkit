@@ -5,6 +5,8 @@ import { readFile } from "node:fs/promises";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { Worker } from "node:worker_threads";
 import { execFileSync } from "node:child_process";
+import { FakeHost, fsError } from "./host-fs-fixture.mjs";
+
 const variant = process.env.BASHKIT_WASM_VARIANT;
 if (variant === "runtimes") {
   const { initBashkit, Bash } = await import("../pkg/runtimes/index.js");
@@ -31,6 +33,117 @@ if (variant === "runtimes") {
             typescriptExternalHandler: (name, args, context) =>
               handler(name, args.slice(0, 1), { multiplier: args[1] }, context),
           };
+    test(`${language} host fs: bounded reads preserve content and entry names`, async () => {
+      const encoder = new TextEncoder();
+      const fs = new FakeHost();
+      fs.addFile("/workspace/text.txt", "café 雪 𐐷");
+      fs.addFile("/workspace/view.txt", encoder.encode("!view?").subarray(1, -1));
+      fs.addFile("/workspace/buffer-雪.txt", encoder.encode("buffer").buffer);
+      const bash = new Bash({ fs, [language]: true });
+      const script =
+        language === "python"
+          ? `python -c 'from pathlib import Path
+print(Path("/workspace/text.txt").read_text())
+print(Path("/workspace/view.txt").read_text())
+print(Path("/workspace/buffer-雪.txt").read_text())
+for entry in Path("/workspace").iterdir():
+    print(entry.name)'`
+          : `ts -c 'const text = await readFile("/workspace/text.txt");
+const view = await readFile("/workspace/view.txt");
+const buffer = await readFile("/workspace/buffer-雪.txt");
+const names = await readDir("/workspace");
+[text, view, buffer, names.join("\\n")].join("\\n")'`;
+      const result = await bash.execute(script);
+      assert.equal(result.exitCode, 0, result.stderr);
+      assert.equal(result.stderr, "");
+      const [text, view, buffer, ...listing] = result.stdout.split("\n");
+      assert.deepEqual([text, view, buffer], ["café 雪 𐐷", "view", "buffer"]);
+      assert.equal(listing.pop(), "");
+      assert.deepEqual(listing.sort(), ["buffer-雪.txt", "text.txt", "view.txt"]);
+    });
+
+    test(`${language} host fs: rejects an oversized file response`, async () => {
+      const fs = new FakeHost();
+      // The hardened profile allows 8,000,000 live intermediate bytes.
+      fs.addFile("/workspace/large", new Uint8Array(9_000_000));
+      const bash = new Bash({ fs, [language]: true, profile: "hardened" });
+      const script =
+        language === "python"
+          ? `python -c 'from pathlib import Path; print(Path("/workspace/large").read_text())'`
+          : `ts -c 'await readFile("/workspace/large")'`;
+      await assert.rejects(bash.execute(script), /live intermediate bytes/);
+    });
+
+    test(`${language} host fs: shows the start of the host's error text`, async () => {
+      const fs = new FakeHost();
+      fs.read = async (path) => {
+        if (path.endsWith("long")) throw fsError("EACCES", "é".repeat(5_000_000));
+        throw fsError("EACCES", "token expired, log in again");
+      };
+      fs.addFile("/workspace/short", "x");
+      fs.addFile("/workspace/long", "x");
+      const bash = new Bash({ fs, [language]: true, profile: "hardened" });
+      const read = async (path) => {
+        const result = await bash.execute(
+          language === "python"
+            ? `python -c 'open("${path}").read()'`
+            : `ts -c 'await readFile("${path}")'`,
+        );
+        return result.stdout + result.stderr;
+      };
+      assert.match(await read("/workspace/short"), /token expired, log in again/);
+      const long = await read("/workspace/long");
+      assert.ok(long.includes("é".repeat(256) + "..."), long.slice(0, 200));
+      assert.ok(!long.includes("é".repeat(257)));
+    });
+
+    test(`${language} host fs: stops listing after a rejected entry`, async () => {
+      const fs = new FakeHost();
+      // Reject the first name before copying it or visiting the next entry.
+      const entries = [{ name: "雪".repeat(3_000_000), type: "file" }];
+      let readLaterEntry = false;
+      Object.defineProperty(entries, 1, {
+        get() {
+          readLaterEntry = true;
+          return { name: "unread.txt", type: "file" };
+        },
+      });
+      const readDir = fs.readDir.bind(fs);
+      fs.readDir = async (path) => (path === "/workspace" ? entries : readDir(path));
+      const bash = new Bash({ fs, [language]: true, profile: "hardened" });
+      const script =
+        language === "python"
+          ? `python -c 'from pathlib import Path; print(len(list(Path("/workspace").iterdir())))'`
+          : `ts -c 'await readDir("/workspace")'`;
+      const result = await bash.execute(script);
+      assert.match(result.stderr + result.stdout, /VFS read exceeds the runtime memory limit/);
+      assert.equal(readLaterEntry, false);
+    });
+
+    if (language === "python") {
+      test("python host fs: the host's error code selects the exception", async () => {
+        const fs = new FakeHost();
+        fs.read = async (path) => {
+          throw fsError(path.slice("/workspace/".length), "worded by the host");
+        };
+        const bash = new Bash({ fs, python: true });
+        for (const [code, name] of [
+          ["ENOENT", "FileNotFoundError"],
+          ["EACCES", "PermissionError"],
+          ["EISDIR", "IsADirectoryError"],
+          ["ENOTDIR", "NotADirectoryError"],
+          ["EIO", "OSError"],
+        ]) {
+          fs.addFile(`/workspace/${code}`, "x");
+          const result = await bash.execute(`python -c 'try:
+    open("/workspace/${code}").read()
+except Exception as e:
+    print(type(e).__name__)'`);
+          assert.equal(result.stdout, `${name}\n`, result.stderr);
+        }
+      });
+    }
+
     test(`${language} browser host functions, reset and VFS`, async () => {
       const bash = new Bash(
         options(async (name, args, kwargs, { signal }) => {

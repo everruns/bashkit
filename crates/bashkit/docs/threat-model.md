@@ -1031,6 +1031,7 @@ an embedder-supplied JavaScript object.
 | Unintended directory mutation (TM-FS-018) | An empty file operand can resolve to the working directory or VFS root | File operands are checked before path resolution. Filesystem adapters reject empty paths. RealFs protects the host mount root from removal and rename | MITIGATED |
 | Java filesystem widens the sandbox (TM-FS-019) | `fileSystem(path)` gives a script the embedder's `java.nio` filesystem | The default root is private and in memory; a caller-supplied root is the embedder's to scope, and gets only the filesystem limits the embedder sets | ACCEPTED |
 | Java `username` escapes a caller-supplied root (TM-FS-020) | `username("../../x")` made the binding create directories outside the root | `username` must be one path segment | MITIGATED |
+| Builder files change the mode of host mounts (TM-FS-021) | With any `mount_text` file, writes into a read-only host mount succeeded in memory and writes into a writable one never reached the host | The copy-on-write layer of those files is below the host mounts; only the given files show through | MITIGATED |
 
 ### Unicode Security (TM-UNI-*)
 

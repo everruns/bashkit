@@ -114,6 +114,14 @@ can also be selected independently. Build the slim bundle first, then use
 `BASHKIT_WASM_VARIANT=runtimes BASHKIT_WASM_FEATURES=terminal,python,typescript`
 with `scripts/build.sh`; CI and publication include both in one npm archive.
 
+Python and TypeScript can read files and list directories through the same
+`HostFileSystem` as Bash. The host owns storage for the JavaScript values it
+returns. The bridge reserves the runtime budget before copying bytes into
+WebAssembly or growing a directory listing. Hosts should still bound their
+own I/O and allocations before returning results. The guest sees the first 256
+UTF-16 units of the host's error text, and `error.code` selects the Python
+exception (`ENOENT` is `FileNotFoundError`, `EACCES` is `PermissionError`).
+
 Bash accepts the native JS SDK's function-name/dispatcher options. Dispatchers
 receive JSON-subset values (depth 64, finite/safe JS numbers, string-key objects),
 Python kwargs, and an execution-local AbortSignal. Host code grants service

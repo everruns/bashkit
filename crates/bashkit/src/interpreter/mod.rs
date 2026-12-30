@@ -311,9 +311,9 @@ fn compat_bash_versinfo_array() -> arrays::IndexedArray {
 pub type OutputCallback = Box<dyn FnMut(&crate::StreamData, &crate::StreamData) + Send + Sync>;
 use crate::parser::{
     ArithmeticForCommand, Assignment, AssignmentValue, CaseCommand, Command, CommandList,
-    CompoundCommand, CoprocCommand, ForCommand, FunctionDef, IfCommand, ListOperator, ParameterOp,
-    Parser, Pipeline, Redirect, RedirectKind, Script, SelectCommand, SimpleCommand, Span,
-    TimeCommand, UntilCommand, WhileCommand, Word, WordPart,
+    CompoundCommand, CondRegexText, CoprocCommand, ForCommand, FunctionDef, IfCommand,
+    ListOperator, ParameterOp, Parser, Pipeline, Redirect, RedirectKind, Script, SelectCommand,
+    SimpleCommand, Span, TimeCommand, UntilCommand, WhileCommand, Word, WordPart,
 };
 
 #[cfg(feature = "failpoints")]
@@ -2085,7 +2085,8 @@ const EVAL_IGNORES_ERREXIT: usize = 1 << 24;
 /// Important decision (#3213): these follow the kind of shell, as in bash. A
 /// script, a `( )`, a pipeline stage and a job run the trap where the shell
 /// exits, so `{ exit 3; } > out` writes the handler's output to `out`. A
-/// `bash -c` string and `$( )`, `<( )`, `>( )` lists undo the redirects first.
+/// `bash -c` string and `$( )`, `<( )`, `>( )` lists undo the redirects first,
+/// and so does the text of `eval` or `source` with those inside it (#3316).
 /// The same `-c` string ends with 127 after an expansion error unless
 /// `set -e` is on then, everything else with 1.
 #[derive(Clone, Copy)]
@@ -2096,8 +2097,12 @@ struct ShellEnding {
     /// redirects; `exit` there does not.
     errexit_unwinds: bool,
     expansion_status: i32,
-    /// A fatal expansion error is ending this shell: that always unwinds.
+    /// A fatal expansion error is ending this shell: that always unwinds,
+    /// except under `set -e`.
     expansion_failed: bool,
+    /// That error left the `eval` or `source` text it happened in: from there
+    /// on the redirects count as they do for `exit`.
+    text_left: bool,
     /// The EXIT trap already ran, inside a redirect.
     trap_ran: bool,
     /// In a function called by this shell: nothing unwinds there, and
@@ -2115,6 +2120,7 @@ impl ShellEnding {
         errexit_unwinds: false,
         expansion_status: 1,
         expansion_failed: false,
+        text_left: false,
         trap_ran: false,
         in_function: false,
         errexit_failed: false,
@@ -5703,6 +5709,7 @@ impl Interpreter {
             1
         } else {
             self.ending.expansion_failed = true;
+            self.ending.text_left = false;
             self.ending
                 .expansion_error_status(self.is_errexit_enabled())
         };
@@ -6401,6 +6408,38 @@ impl Interpreter {
         Ok(format!("{}{rest}", regex::escape(&dir)))
     }
 
+    /// `[[ s =~ ^"$x"$y ]]`: what a quoted part expands to matches itself, the
+    /// value of an unquoted one is regex syntax.
+    async fn expand_regex_operand(&mut self, word: &Word) -> Result<String> {
+        let mut regex = CondRegexText::default();
+        for (i, (part, &quoted)) in word.parts.iter().zip(&word.part_quoted).enumerate() {
+            match part {
+                WordPart::Literal(text) if i == 0 && !quoted && text.starts_with("~/") => {
+                    let dir = self.tilde_regex_operand(&Word::literal(text)).await?;
+                    regex.push_value(&dir);
+                }
+                WordPart::Literal(text) => regex.push_source(text, quoted),
+                part => {
+                    let value = self
+                        .expand_word(&Word {
+                            parts: vec![part.clone()],
+                            quoted,
+                            has_unquoted_glob: false,
+                            part_quoted: vec![quoted],
+                            raw: None,
+                        })
+                        .await?;
+                    if quoted {
+                        regex.push_quoted(&value);
+                    } else {
+                        regex.push_value(&value);
+                    }
+                }
+            }
+        }
+        Ok(regex.finish())
+    }
+
     /// The source of an operand like `c[$k]`, when `c` is an associative array.
     fn assoc_operand_source<'w>(&self, word: &'w Word) -> Option<&'w str> {
         if self.scoped.assoc_arrays.is_empty() {
@@ -6463,14 +6502,17 @@ impl Interpreter {
                         words[i - 1].parts.as_slice(),
                         [WordPart::Literal(op)] if matches!(op.as_str(), "==" | "=" | "!=")
                     );
-                let tilde_regex = i > 0
+                let is_regex = i > 0
                     && Self::conditional_word_literal(&words[i - 1]) == Some("=~")
-                    && !word.quoted
+                    && !word.quoted;
+                let tilde_regex = is_regex
                     && matches!(word.parts.as_slice(), [WordPart::Literal(l)] if l.starts_with('~'));
                 expanded.push(if is_pattern {
                     self.expand_pattern_word(word).await?
                 } else if tilde_regex {
                     Box::pin(self.tilde_regex_operand(word)).await?
+                } else if is_regex && word.part_quoted.len() == word.parts.len() {
+                    Box::pin(self.expand_regex_operand(word)).await?
                 } else {
                     self.expand_word(word).await?
                 });
@@ -7837,7 +7879,11 @@ impl Interpreter {
     /// In `bash -c` a fatal expansion error gives such a command, and any
     /// compound one, status 1 there; a simple command or function ends with
     /// 127 as the string itself does (#3268).
+    ///
+    /// Where such a command ends without its EXIT trap, a redirect inside it
+    /// must not run the trap either (#3316).
     fn enter_forked_command(&mut self, command: &Command) {
+        self.ending.trap_ran = !forked_command_runs_exit_trap(command);
         let Command::Simple(simple) = command else {
             self.ending.expansion_status = 1;
             return;
@@ -12191,7 +12237,9 @@ impl Interpreter {
         // trap recursion cycle cannot grow the parent future with each
         // nesting level; the shared depth charge above then trips first.
         let unwinds = self.enter_redirected_call(redirects);
+        let outside = self.enter_text();
         let mut exec_result = Box::pin(self.execute_script_body(&script, false, true)).await;
+        self.leave_text(outside);
         if !redirects.is_empty() {
             self.run_exit_trap_in_place(&mut exec_result, false).await;
         }
@@ -12331,7 +12379,9 @@ impl Interpreter {
         self.xtrace_depth += 1;
         // Boxed so each eval level keeps a small frame on the polling stack.
         let unwinds = self.enter_redirected_call(redirects);
+        let outside = self.enter_text();
         let mut result = Box::pin(self.execute_script_body(&script, false, true)).await;
+        self.leave_text(outside);
         if !redirects.is_empty() {
             self.run_exit_trap_in_place(&mut result, false).await;
         }
@@ -12555,7 +12605,7 @@ impl Interpreter {
         self.ending.errexit_unwinds = unwinds;
         self.ending.in_function = in_function;
         if let Ok(r) = &mut result {
-            if matches!(r.control_flow, ControlFlow::Exit(_)) {
+            if matches!(r.control_flow, ControlFlow::Exit(_)) && !self.ending.expansion_failed {
                 self.ending.unwinds = false;
             }
             // Still in the function: the handler sees its locals.
@@ -14201,9 +14251,15 @@ impl Interpreter {
                 && res.exit_code != 0
                 && !res.errexit_suppressed
                 && self.errexit_active();
+            // Under `set -e` a fatal expansion error undoes no redirect.
+            let in_place = ending.expansion_failed && self.is_errexit_enabled();
+            let unwinds = if ending.expansion_failed {
+                ending.unwinds || !ending.text_left
+            } else {
+                ending.unwinds && !ending.in_function
+            };
             if !(exits || fails)
-                || (ending.unwinds && !ending.in_function)
-                || ending.expansion_failed
+                || (unwinds && !in_place)
                 || ending.trap_ran
                 || !self.owns_exit_trap()
                 // A host hook may still refuse the exit.
@@ -14247,6 +14303,18 @@ impl Interpreter {
         let outer = self.ending.errexit_unwinds;
         self.ending.errexit_unwinds |= !redirects.is_empty();
         outer
+    }
+
+    /// Around the text of `eval` or `source`: what ends the shell there undoes
+    /// the redirects inside the text, not those around it (#3316). Returns the
+    /// value for [`Self::leave_text`].
+    fn enter_text(&mut self) -> bool {
+        std::mem::replace(&mut self.ending.unwinds, true)
+    }
+
+    fn leave_text(&mut self, outside: bool) {
+        self.ending.unwinds &= outside;
+        self.ending.text_left = true;
     }
 
     /// Entering a subshell environment (`( )`, `$( )`, a pipeline stage):

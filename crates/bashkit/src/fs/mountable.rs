@@ -161,6 +161,9 @@ pub struct MountableFs {
     /// a change refuse to answer, so callers walk instead of trusting an index
     /// that no longer covers the whole subtree.
     generation: Arc<AtomicU64>,
+    /// Paths below a mount that the root filesystem keeps serving. Set once,
+    /// when the shell is built. See [`MountableFs::with_root_paths`].
+    root_paths: Vec<PathBuf>,
 }
 
 enum CrossMountEntry {
@@ -306,7 +309,115 @@ impl MountableFs {
             root,
             mounts: RwLock::new(BTreeMap::new()),
             generation: Arc::new(AtomicU64::new(0)),
+            root_paths: Vec::new(),
         }
+    }
+
+    /// Keep serving `paths` from the root filesystem, also below a mount.
+    ///
+    /// This is how files given to the builder (`mount_text`) appear inside a
+    /// host directory while everything else there stays the mount's: its mode
+    /// decides about writes, and those reach the host. A directory that only
+    /// such a file needs (`sub` in `/mnt/sub/file`) is listed as well, but it
+    /// is made in the mount before anything else can go into it.
+    #[cfg(feature = "realfs")]
+    pub(crate) fn with_root_paths(mut self, paths: impl IntoIterator<Item = PathBuf>) -> Self {
+        self.root_paths = paths
+            .into_iter()
+            .map(|path| Self::normalize_path(&path))
+            .collect();
+        self
+    }
+
+    /// Whether the root filesystem serves `path` (normalized) although a mount
+    /// covers it. A mount at or below the kept path is more specific and wins.
+    fn is_root_path(&self, path: &Path, mount: &Path) -> bool {
+        self.root_paths
+            .iter()
+            .any(|kept| path.starts_with(kept) && kept.starts_with(mount) && kept != mount)
+    }
+
+    /// Whether a kept path sits strictly below `path` (normalized), which a
+    /// mount serves, and still exists.
+    async fn holds_root_paths(&self, path: &Path) -> bool {
+        if self.root_paths.is_empty() {
+            return false;
+        }
+        let Some(mount) = self.mount_point_of(path) else {
+            return false;
+        };
+        for kept in &self.root_paths {
+            if kept != path
+                && kept.starts_with(path)
+                && self.mount_point_of(kept).is_none()
+                && kept.starts_with(&mount)
+                && self.root.exists(kept).await.unwrap_or(false)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Like `fs.exists`, for a directory that only a kept path needs.
+    async fn only_for_root_paths(
+        &self,
+        path: &Path,
+        fs: &Arc<dyn FileSystem>,
+        resolved: &Path,
+    ) -> Result<bool> {
+        Ok(self.holds_root_paths(path).await && !fs.exists(resolved).await?)
+    }
+
+    /// Make the directory above `path` in its mount if only a kept path needs
+    /// it so far. A mount that refuses writes refuses here.
+    async fn ensure_parent(&self, path: &Path) -> Result<()> {
+        if self.root_paths.is_empty() {
+            return Ok(());
+        }
+        let path = Self::normalize_path(path);
+        let Some(parent) = path.parent() else {
+            return Ok(());
+        };
+        let (fs, resolved) = self.resolve(parent);
+        if self.mount_point_of(&path) == self.mount_point_of(parent)
+            && self.only_for_root_paths(parent, &fs, &resolved).await?
+        {
+            fs.mkdir(&resolved, true).await?;
+        }
+        Ok(())
+    }
+
+    /// Refuse to move a directory away from under a kept path.
+    async fn refuse_holder(&self, path: &Path) -> Result<()> {
+        if self.holds_root_paths(&Self::normalize_path(path)).await {
+            return Err(IoError::new(ErrorKind::ResourceBusy, "Device or resource busy").into());
+        }
+        Ok(())
+    }
+
+    /// Children of `path` that are kept paths or lead to one, from the root.
+    async fn root_path_children(&self, path: &Path) -> Vec<DirEntry> {
+        let mut children: Vec<DirEntry> = Vec::new();
+        for kept in &self.root_paths {
+            let Ok(rest) = kept.strip_prefix(path) else {
+                continue;
+            };
+            let Some(name) = rest.components().next() else {
+                continue;
+            };
+            let name = name.as_os_str().to_string_lossy().into_owned();
+            if self.mount_point_of(kept).is_some()
+                || children.iter().any(|child| child.name == name)
+                || !self.root.exists(kept).await.unwrap_or(false)
+            {
+                continue;
+            }
+            if let Ok(metadata) = self.root.stat(&vfs_join(path, &name)).await {
+                children.push(DirEntry { name, metadata });
+            }
+        }
+        children
     }
 
     /// Mount a filesystem at the given path.
@@ -457,7 +568,7 @@ impl MountableFs {
             }
         }
 
-        match best_mount {
+        match best_mount.filter(|(mount, _)| !self.is_root_path(&path, mount)) {
             Some((mount_path, fs)) => {
                 // Calculate relative path within mount
                 let relative = path
@@ -488,12 +599,20 @@ impl MountableFs {
             .keys()
             .filter(|m| path.starts_with(m))
             .max_by_key(|m| m.components().count())
+            .filter(|m| !self.is_root_path(path, m))
             .cloned()
     }
 
-    /// Whether a mount sits strictly below `path`, so one backend cannot
-    /// answer a subtree query for it alone.
+    /// Whether a mount or a kept path sits strictly below `path`, so one
+    /// backend cannot answer a subtree query for it alone.
     fn has_mount_below(&self, path: &Path) -> bool {
+        if self
+            .root_paths
+            .iter()
+            .any(|kept| kept != path && kept.starts_with(path))
+        {
+            return true;
+        }
         let mounts = self.mounts.read().unwrap();
         mounts.keys().any(|m| m != path && m.starts_with(path))
     }
@@ -508,10 +627,35 @@ impl MountableFs {
         let path = Self::normalize_path(path);
         let (fs, resolved) = self.resolve(&path);
 
-        let mut entries = match limit {
-            Some(limit) => fs.read_dir_limited(&resolved, limit).await?,
-            None => fs.read_dir_bounded(&resolved, charge).await?,
+        let kept = if self.root_paths.is_empty() || self.mount_point_of(&path).is_none() {
+            Vec::new()
+        } else {
+            self.root_path_children(&path).await
         };
+        let listed = match limit {
+            Some(limit) => fs.read_dir_limited(&resolved, limit).await,
+            None => fs.read_dir_bounded(&resolved, charge).await,
+        };
+        let mut entries = match listed {
+            Err(crate::Error::Io(e)) if e.kind() == ErrorKind::NotFound && !kept.is_empty() => {
+                Vec::new()
+            }
+            listed => listed?,
+        };
+        for child in kept {
+            match entries.iter_mut().find(|e| e.name == child.name) {
+                // The mount's own directory on the way to a kept path.
+                Some(_) if !self.root_paths.contains(&vfs_join(&path, &child.name)) => {}
+                Some(entry) => *entry = child,
+                None => {
+                    if limit == Some(entries.len()) {
+                        return Err(super::traits::fs_errors::directory_entry_limit());
+                    }
+                    super::charge_dir_entry(charge, child.name.len())?;
+                    entries.push(child);
+                }
+            }
+        }
 
         // Add mount points that are direct children of this directory. Their
         // entry carries the mounted root's metadata, the same `stat` returns,
@@ -672,38 +816,80 @@ impl FileSystem for MountableFs {
     async fn write_file(&self, path: &Path, content: &[u8]) -> Result<()> {
         // THREAT[TM-DOS-046]: Validate path before delegation
         self.validate_path(path)?;
+        self.ensure_parent(path).await?;
         let (fs, resolved) = self.resolve(path);
         fs.write_file(&resolved, content).await
     }
 
     async fn append_file(&self, path: &Path, content: &[u8]) -> Result<()> {
         self.validate_path(path)?;
+        self.ensure_parent(path).await?;
         let (fs, resolved) = self.resolve(path);
         fs.append_file(&resolved, content).await
     }
 
     async fn mkdir(&self, path: &Path, recursive: bool) -> Result<()> {
         self.validate_path(path)?;
+        self.ensure_parent(path).await?;
         let (fs, resolved) = self.resolve(path);
+        if !recursive
+            && self
+                .only_for_root_paths(&Self::normalize_path(path), &fs, &resolved)
+                .await?
+        {
+            return Err(IoError::new(ErrorKind::AlreadyExists, "directory exists").into());
+        }
         fs.mkdir(&resolved, recursive).await
     }
 
     async fn remove(&self, path: &Path, recursive: bool) -> Result<()> {
         self.validate_path(path)?;
         let (fs, resolved) = self.resolve(path);
-        fs.remove(&resolved, recursive).await
+        let path = Self::normalize_path(path);
+        if !self.holds_root_paths(&path).await {
+            return fs.remove(&resolved, recursive).await;
+        }
+        if !recursive {
+            return Err(IoError::new(ErrorKind::DirectoryNotEmpty, "directory not empty").into());
+        }
+        // The mount first: when it refuses, the kept files stay as well.
+        if fs.exists(&resolved).await? {
+            fs.remove(&resolved, true).await?;
+        }
+        for kept in &self.root_paths {
+            if kept.starts_with(&path) && self.root.exists(kept).await? {
+                self.root.remove(kept, true).await?;
+            }
+        }
+        Ok(())
     }
 
     async fn stat(&self, path: &Path) -> Result<Metadata> {
         self.validate_path(path)?;
         let (fs, resolved) = self.resolve(path);
-        fs.stat(&resolved).await
+        match fs.stat(&resolved).await {
+            Err(crate::Error::Io(e))
+                if e.kind() == ErrorKind::NotFound
+                    && self.holds_root_paths(&Self::normalize_path(path)).await =>
+            {
+                self.root.stat(path).await
+            }
+            found => found,
+        }
     }
 
     async fn lstat(&self, path: &Path) -> Result<Metadata> {
         self.validate_path(path)?;
         let (fs, resolved) = self.resolve(path);
-        fs.lstat(&resolved).await
+        match fs.lstat(&resolved).await {
+            Err(crate::Error::Io(e))
+                if e.kind() == ErrorKind::NotFound
+                    && self.holds_root_paths(&Self::normalize_path(path)).await =>
+            {
+                self.root.lstat(path).await
+            }
+            found => found,
+        }
     }
 
     async fn read_dir(&self, path: &Path) -> Result<Vec<DirEntry>> {
@@ -751,12 +937,15 @@ impl FileSystem for MountableFs {
         }
 
         let (fs, resolved) = self.resolve(&path);
-        fs.exists(&resolved).await
+        Ok(fs.exists(&resolved).await? || self.holds_root_paths(&path).await)
     }
 
     async fn rename(&self, from: &Path, to: &Path) -> Result<()> {
         self.validate_path(from)?;
         self.validate_path(to)?;
+        self.refuse_holder(from).await?;
+        self.refuse_holder(to).await?;
+        self.ensure_parent(to).await?;
         let (from_fs, from_resolved) = self.resolve(from);
         let (to_fs, to_resolved) = self.resolve(to);
 
@@ -770,6 +959,7 @@ impl FileSystem for MountableFs {
     async fn copy(&self, from: &Path, to: &Path) -> Result<()> {
         self.validate_path(from)?;
         self.validate_path(to)?;
+        self.ensure_parent(to).await?;
         let (from_fs, from_resolved) = self.resolve(from);
         let (to_fs, to_resolved) = self.resolve(to);
 
@@ -796,6 +986,7 @@ impl FileSystem for MountableFs {
 
     async fn symlink(&self, target: &Path, link: &Path) -> Result<()> {
         self.validate_path(link)?;
+        self.ensure_parent(link).await?;
         let (fs, resolved) = self.resolve(link);
         fs.symlink(target, &resolved).await
     }
@@ -853,6 +1044,7 @@ impl FileSystemExt for MountableFs {
 
     async fn mkfifo(&self, path: &Path, mode: u32) -> Result<()> {
         self.validate_path(path)?;
+        self.ensure_parent(path).await?;
         let (fs, resolved) = self.resolve(path);
         fs.mkfifo(&resolved, mode).await
     }

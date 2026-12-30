@@ -160,6 +160,20 @@ is `$q`. Here-document bodies keep `$'...'` as written. Function listings
 (`type`, `declare -f`) print `$'...'` as the single-quoted text it decodes to
 and `$"..."` as `"..."`, as bash does (`normalize_raw_word`).
 
+**`$[expr]`.** The lexer writes it as `$((expr))`. A `$[` inside other
+arithmetic stays until the expression is evaluated
+(`dollar_brackets_to_parens`), and `parse_word` reads the form itself in text
+that did not pass the lexer, such as an associative key.
+
+**The operand of `=~`.** The lexer reads it in parts
+(`Lexer::read_cond_regex_parts`) with the readers that other words use: regex
+syntax, text that matches itself (`'...'`, `\c`), `"..."`, and unquoted
+expansions. Without expansions the word is one literal, the finished regex.
+Otherwise `Word::part_quoted` tells the parts apart, and the interpreter joins
+them with `CondRegexText`: a quoted value matches itself, an unquoted one is
+regex syntax. Inside `[...]` quotes are only removed, as in bash, so
+`["a-c"]` is a range.
+
 **Extglob groups.** A group (`@(...)`, `!(...)`, ...) is read whole; quotes
 inside it make their text literal (`@(a|'b)')` has the alternative `b)`), and
 `\|` stays a literal bar. An unbalanced group is plain text.
@@ -332,11 +346,22 @@ after a heredoc on the same line lex the same as anywhere else.
 backquotes to `$(...)`; a body that does not parse becomes
 `$(eval 'body')`, which reports the syntax error at run time and never runs
 anything else. `$(...)` keeps rejecting the script at parse time.
+`read_backtick_body` is the one reader of the text between backquotes, for
+words, double quotes, here-documents and arithmetic. As in bash it drops `\`
+with a newline everywhere, also in `'...'` and in comments.
 Quote continuations use the same backquote reader as ordinary words, so
 `'x'` followed immediately by a backquoted command is one mixed word.
+`read_dquote_body` reads every `"..."` and `$"..."` of a word, at its start or
+later, so all of them know the same expansions.
 Unquoted substitution output still splits; static analysis reports nested
 commands in substitution context, dispatch hooks still gate them, and nested
 execution shares the parent's budget. Missing closing backquotes fail parsing.
+
+**A command keeps its own quotes.** Whatever looks for the end of the text
+around a command (an array index, the `=` after one, `(( ))`, the parts of
+`for (( ))`) steps over `$(...)` and backquotes as a whole, so a quote or
+bracket in a comment there (`` ${a[`cmd # it's`]} ``) counts for nothing
+outside. The `backquotes` matrix runs each form in each of these places.
 
 **Process substitution end.** `<(...)`/`>(...)` bodies end where the shared
 `subst_scan` scanner closes them (`Lexer::skip_subst_body`), so

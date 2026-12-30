@@ -1028,6 +1028,165 @@ async fn mixed_readonly_and_text_mounts() {
     assert_eq!(result.stdout, "key = 'value'\n");
 }
 
+/// Files given to the builder do not change what a host mount is (#3314): a
+/// read-only one refuses every write, a writable one passes it on. Each script
+/// prints the same with and without a file, whatever the file's path is.
+#[tokio::test]
+async fn text_mounts_leave_the_mode_of_host_mounts_alone() {
+    let script = "cd /mnt/host
+        echo x > new; echo $?; echo x >> hello.txt; echo $?; mkdir d; echo $?
+        rm hello.txt; echo $?; mv subdir moved; echo $?; ln -s a l; echo $?
+        chmod 600 subdir/nested.txt; echo $?; touch -d @0 subdir; echo $?
+        (cd subdir; for i in 1; do echo y | tee deep; done >/dev/null; echo $?); rm -rf subdir; echo $?
+        cp /mnt/host/hello.txt /mnt/host/copy; echo $?; ls -R /mnt/host";
+    let listing = |dir: &Path| {
+        let mut names: Vec<_> = walk_host(dir);
+        names.sort();
+        names
+    };
+    for writable in [false, true] {
+        let run = async |files: &[&str]| {
+            let dir = setup_host_dir();
+            let mut builder = builder_allowing_host_paths(&[dir.path()]);
+            builder = if writable {
+                builder.mount_real_readwrite_at(dir.path(), "/mnt/host")
+            } else {
+                builder.mount_real_readonly_at(dir.path(), "/mnt/host")
+            };
+            for file in files {
+                builder = builder.mount_text(*file, "text\n");
+            }
+            let before = listing(dir.path());
+            let result = builder.build().exec(script).await.unwrap();
+            let after = listing(dir.path());
+            assert_eq!(before == after, !writable, "{files:?}: {after:?}");
+            (result.stdout.to_string(), after)
+        };
+        let alone = run(&[]).await;
+        for files in [
+            &["/note.txt"][..],
+            &["/etc/passwd"],
+            &["/mnt/other"],
+            &["/mnt/host2/x", "/a/b/c"],
+        ] {
+            assert_eq!(run(files).await, alone, "{files:?}, writable: {writable}");
+        }
+    }
+}
+
+fn walk_host(dir: &Path) -> Vec<std::path::PathBuf> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            found.extend(walk_host(&path).iter().map(|p| {
+                p.strip_prefix(dir)
+                    .map_or_else(|_| path.file_name().unwrap().into(), |p| p.to_path_buf())
+            }));
+        }
+        found.push(path.file_name().unwrap().into());
+    }
+    found
+}
+
+/// A file given for a path inside a host mount is there, in memory. Its
+/// neighbours are still the mount's.
+#[tokio::test]
+async fn text_mounts_inside_a_host_mount() {
+    let dir = setup_host_dir();
+    let mut bash = builder_allowing_host_paths(&[dir.path()])
+        .mount_real_readonly_at(dir.path(), "/mnt/host")
+        .mount_text("/mnt/host/seed", "seed\n")
+        .mount_text("/mnt/host/hello.txt", "shadow\n")
+        .mount_text("/mnt/host/only/here/f", "deep\n")
+        .build();
+    for (script, want) in [
+        (
+            "cd /mnt/host; cat seed hello.txt only/here/f",
+            "seed\nshadow\ndeep\n",
+        ),
+        (
+            "ls /mnt/host | tr '\\n' ' '",
+            "data.csv hello.txt only seed subdir ",
+        ),
+        (
+            "cd /mnt/host; find only | sort | tr '\\n' ' '",
+            "only only/here only/here/f ",
+        ),
+        (
+            "cd /mnt/host; echo only/*/f; grep -rl deep .",
+            "only/here/f\n./only/here/f\n",
+        ),
+        ("[ -d /mnt/host/only/here ]; echo $?", "0\n"),
+        ("cd /mnt/host; echo more >> seed; cat seed", "seed\nmore\n"),
+        (
+            "cd /mnt/host; echo x > new; echo x > only/new; mkdir only/d; mkdir only; echo $?; ls only",
+            "1\nhere\n",
+        ),
+        (
+            "cd /mnt/host; mv seed moved; echo $?; mv only gone; echo $?; cat seed",
+            "1\n1\nseed\nmore\n",
+        ),
+        (
+            "cd /mnt/host; rmdir only/here; echo $?; rm -r only; echo $?; ls | tr '\\n' ' '",
+            "1\n0\ndata.csv hello.txt seed subdir ",
+        ),
+        (
+            "cd /mnt/host; rm seed; echo $?; cat seed; echo again > seed; cat seed",
+            "0\nagain\n",
+        ),
+    ] {
+        let result = bash.exec(script).await.unwrap();
+        assert_eq!(result.stdout, want, "{script}: {}", result.stderr);
+    }
+    assert_eq!(walk_host(dir.path()).len(), 4);
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("hello.txt")).unwrap(),
+        "hello world\n"
+    );
+}
+
+/// In a writable mount, what is not the given file goes to the host, also into
+/// a directory that only the file needed so far.
+#[tokio::test]
+async fn text_mounts_inside_a_writable_host_mount() {
+    let dir = setup_host_dir();
+    let mut bash = builder_allowing_host_paths(&[dir.path()])
+        .mount_real_readwrite_at(dir.path(), "/mnt/host")
+        .mount_text("/mnt/host/only/f", "mem\n")
+        .mount_text("/mnt/host/subdir/g", "mem\n")
+        .build();
+    let script = "cd /mnt/host; echo host > only/new; cat only/f only/new; echo x >> only/f
+        ls only subdir | tr '\\n' ' '; mv only/new subdir/moved; cp only/f copy; cat copy";
+    let result = bash.exec(script).await.unwrap();
+    assert_eq!(
+        result.stdout,
+        "mem\nhost\nonly:\nf\nnew\n\nsubdir:\ng\nnested.txt\n"
+            .replace('\n', " ")
+            .replacen("mem host ", "mem\nhost\n", 1)
+            + "mem\nx\n",
+        "{}",
+        result.stderr
+    );
+    assert!(!dir.path().join("only/f").exists());
+    assert!(!dir.path().join("only/new").exists());
+    assert!(!dir.path().join("subdir/g").exists());
+    assert_eq!(
+        std::fs::read(dir.path().join("subdir/moved")).unwrap(),
+        b"host\n"
+    );
+    let result = bash
+        .exec("rm -r /mnt/host/subdir; echo $?; ls /mnt/host")
+        .await
+        .unwrap();
+    assert_eq!(
+        result.stdout, "0\ncopy\ndata.csv\nhello.txt\nonly\n",
+        "{}",
+        result.stderr
+    );
+    assert!(!dir.path().join("subdir").exists());
+}
+
 // --- Security: path traversal ---
 
 #[tokio::test]

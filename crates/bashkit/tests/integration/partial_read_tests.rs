@@ -464,6 +464,7 @@ mod real {
             ("sort /d/big; echo $?", "2\n"),
         ] {
             let mut bash = Bash::builder()
+                .allowed_mount_paths([dir.path()])
                 .mount_real_readonly_at(dir.path(), "/d")
                 .build();
             let result = bash.exec(script).await.unwrap();
@@ -479,6 +480,7 @@ mod real {
     async fn a_replaced_file_is_read_on_as_it_was() {
         let dir = host_file(3_000_000);
         let mut bash = Bash::builder()
+            .allowed_mount_paths([dir.path()])
             .mount_real_readwrite_at(dir.path(), "/d")
             .build();
         let script = "{ read -r a; echo new > /d/big; wc -c; } < /d/big; cat /d/big";

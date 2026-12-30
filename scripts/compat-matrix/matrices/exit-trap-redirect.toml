@@ -1,5 +1,5 @@
-description = "An EXIT trap runs with the redirects of the command that ended the shell still in place (#3213)"
-emit_every = 2
+description = "An EXIT trap runs with the redirects of the command that ended the shell still in place (#3213, #3316)"
+emit_every = 4
 setup = """
 echo L > in
 echo 'exit 3' > leave
@@ -16,6 +16,12 @@ shell = [
   "{ {trap}\n{end}\necho after\n} | cat",
   "{ {trap}\n{end}\necho after\n} & wait $!",
   "cat <( {trap}\n{end}\necho after )",
+  "echo a | for x in 1; do {trap}\n{end}\necho after\ndone",
+  "if :; then {trap}\n{end}\necho after\nfi | cat",
+  "case a in a) {trap}\n{end}\necho after;; esac & wait $!",
+  "cat > t <<'X'\neval '{trap}\n{end}\necho after'\nX\nbash t",
+  "cat > s <<'X'\n{trap}\n{end}\necho after\nX\n( . ./s > out3 ); cat out3",
+  "g() { eval '{trap}\n{end}\necho after'; }; ( g )",
 ]
 trap = [
   "trap \"echo bye\" EXIT",

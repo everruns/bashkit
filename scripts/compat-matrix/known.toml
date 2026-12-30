@@ -43,3 +43,22 @@ behaviour = ["read_rest", "head_one", "line_count"]
 kind = "output"
 contexts = "substitution > (.* > )?function > exit_trap"
 note = "A bug in bash: a function's EXIT trap does not run when `$( )` ends with a program in that function; with `:` after the program it does."
+
+[[known]]
+behaviour = ["head_all", "long_split_read", "word_split", "array_literal", "array_append", "local_array", "brace_range"]
+kind = "limit"
+contexts = "((while_pipe|while_file|for)\\b.*){3}"
+note = "Three loops run it up to 216 times, and at 100,000 numbers (0.6 MB) a time that is more than 100 MB of input (#3316)."
+
+[[known]]
+behaviour = "unbound"
+kind = "output"
+contexts = "(discard|redirect).* > exit_trap"
+bash = "bye"
+note = "A bug in bash: when an expansion error ends a `( )`, its EXIT handler writes past the redirect of a group around the subshell, here to the terminal in place of /dev/null (#3316)."
+
+[[known]]
+kind = "output"
+contexts = "errexit.*(eval_stage|(stage|while_pipe)\\b.* > (eval|source)$)"
+bash = "status 1"
+note = "A bug in bash: `set -e` in an `eval` that is a pipeline stage ends the stage with 1, whatever the status of the failed command was (#3316)."

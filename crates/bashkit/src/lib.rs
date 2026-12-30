@@ -555,8 +555,8 @@ pub use fs::{
     LazyFs, LazyLoader, LazyProvider, Metadata, MountableFs, NamespaceAccess, NamespaceFs,
     NamespaceFsBuilder, OverlayFs, PosixFs, ReadCharge, ReadOnlyFs, SearchCapabilities,
     SearchCapable, SearchMatch, SearchProvider, SearchQuery, SearchResults, VfsEntry, VfsEntryKind,
-    VfsSnapshot, WalkOptions, normalize_path, verify_filesystem_requirements, vfs_join,
-    walk_with_read_dir,
+    VfsSnapshot, WalkOptions, charge_dir_entry, charge_read, normalize_path,
+    verify_filesystem_requirements, vfs_join, walk_with_read_dir,
 };
 #[cfg(feature = "realfs")]
 pub use fs::{RealFs, RealFsMode};
@@ -2194,6 +2194,10 @@ impl HostMounts {
             .map(|(_, host)| host)
     }
 }
+
+/// Host directories that passed the checks, each with its mount point.
+#[cfg(feature = "realfs")]
+type MountPoints = Vec<(PathBuf, Arc<dyn FileSystem>)>;
 
 /// A real host directory to mount in the VFS during builder construction.
 #[cfg(feature = "realfs")]
@@ -3843,6 +3847,9 @@ impl BashBuilder {
     /// - The base filesystem remains unchanged
     /// - Mounted files take precedence over base filesystem files
     /// - Works with any filesystem implementation
+    /// - Host directories at a mount point (`mount_real_*_at`) are not part of
+    ///   that base: they keep their mode, and writes to a writable one reach
+    ///   the host. A mounted file inside such a directory stays in memory.
     ///
     /// # Example
     ///
@@ -3895,35 +3902,24 @@ impl BashBuilder {
             ))
         };
 
-        // Layer 1: Apply real filesystem mounts (if any)
+        // Layer 1: host directories mounted over the whole root.
         #[cfg(feature = "realfs")]
-        let (base_fs, host_mounts) = Self::apply_real_mounts(
+        let (base_fs, mount_points, host_mounts) = Self::apply_real_mounts(
             &self.real_mounts,
             self.mount_path_allowlist.as_deref(),
             self.filesystem_limits.max_file_size,
             base_fs,
             &clock,
         );
+        #[cfg(feature = "realfs")]
+        let file_paths: Vec<PathBuf> = (self.mounted_files.iter().map(|file| file.path.clone()))
+            .chain(self.mounted_lazy_files.iter().map(|file| file.path.clone()))
+            .collect();
 
-        // Layer 1.5: default root filesystem layout (/etc, /proc, /usr/bin).
-        let rootfs = (!self.no_rootfs).then(|| {
-            Arc::new(fs::RootFs::new(
-                base_fs.clone(),
-                self.username
-                    .as_deref()
-                    .unwrap_or(builtins::DEFAULT_USERNAME),
-                self.hostname
-                    .as_deref()
-                    .unwrap_or(builtins::DEFAULT_HOSTNAME),
-                clock.wall(),
-            ))
-        });
-        let base_fs: Arc<dyn FileSystem> = match &rootfs {
-            Some(root) => Arc::clone(root) as Arc<dyn FileSystem>,
-            None => base_fs,
-        };
-
-        // Layer 2: If there are mounted text/lazy files, wrap in an OverlayFs
+        // Layer 2: If there are mounted text/lazy files, wrap in an OverlayFs.
+        // THREAT[TM-FS-021]: it answers every write itself, so it has to stay below the host
+        // mounts: above them, a read-only mount accepted writes and a writable
+        // one lost them (#3314).
         let has_mounts = !self.mounted_files.is_empty() || !self.mounted_lazy_files.is_empty();
         let base_fs: Arc<dyn FileSystem> = if has_mounts {
             let overlay =
@@ -3941,18 +3937,41 @@ impl BashBuilder {
             base_fs
         };
 
-        // Layer 3: Optionally deny all filesystem mutations after setup.
+        // Layer 3: host directories at their mount points. Files given for a
+        // path inside one stay visible there.
+        #[cfg(feature = "realfs")]
+        let base_fs = Self::mount_real_dirs(base_fs, mount_points, file_paths);
+
+        // Layer 4: default root filesystem layout (/etc, /proc, /usr/bin).
+        let rootfs = (!self.no_rootfs).then(|| {
+            Arc::new(fs::RootFs::new(
+                base_fs.clone(),
+                self.username
+                    .as_deref()
+                    .unwrap_or(builtins::DEFAULT_USERNAME),
+                self.hostname
+                    .as_deref()
+                    .unwrap_or(builtins::DEFAULT_HOSTNAME),
+                clock.wall(),
+            ))
+        });
+        let base_fs: Arc<dyn FileSystem> = match &rootfs {
+            Some(root) => Arc::clone(root) as Arc<dyn FileSystem>,
+            None => base_fs,
+        };
+
+        // Layer 5: Optionally deny all filesystem mutations after setup.
         let base_fs: Arc<dyn FileSystem> = if self.readonly_filesystem {
             Arc::new(ReadOnlyFs::new(base_fs))
         } else {
             base_fs
         };
 
-        // Layer 4: Wrap in MountableFs for post-build live mount/unmount
+        // Layer 6: Wrap in MountableFs for post-build live mount/unmount
         let mountable = Arc::new(MountableFs::new(base_fs));
         let fs: Arc<dyn FileSystem> = Arc::clone(&mountable) as Arc<dyn FileSystem>;
 
-        // Layer 5: follow symlinks across every layer and mount.
+        // Layer 7: follow symlinks across every layer and mount.
         let fs: Arc<dyn FileSystem> = if self.no_follow_symlinks {
             fs
         } else {
@@ -4103,13 +4122,13 @@ impl BashBuilder {
         max_read_size: u64,
         base_fs: Arc<dyn FileSystem>,
         clock: &SandboxClock,
-    ) -> (Arc<dyn FileSystem>, HostMounts) {
+    ) -> (Arc<dyn FileSystem>, MountPoints, HostMounts) {
         if real_mounts.is_empty() {
-            return (base_fs, HostMounts::default());
+            return (base_fs, Vec::new(), HostMounts::default());
         }
 
         let mut current_fs = base_fs;
-        let mut mount_points: Vec<(PathBuf, Arc<dyn FileSystem>)> = Vec::new();
+        let mut mount_points = MountPoints::new();
         // Only mounts that actually applied are recorded: a path skipped by the
         // allowlist or a failed canonicalize must not look resolvable.
         let mut host_mounts = HostMounts::default();
@@ -4214,22 +4233,35 @@ impl BashBuilder {
             }
         }
 
-        // If there are specific mount points, wrap in MountableFs
-        if !mount_points.is_empty() {
-            let mountable = MountableFs::new(current_fs);
-            for (path, fs) in mount_points {
-                if let Err(e) = mountable.mount(&path, fs) {
-                    eprintln!(
-                        "bashkit: warning: failed to mount at {}: {}",
-                        path.display(),
-                        e
-                    );
-                }
-            }
-            (Arc::new(mountable), host_mounts)
-        } else {
-            (current_fs, host_mounts)
+        (current_fs, mount_points, host_mounts)
+    }
+
+    /// Mount host directories at their mount points, over `base_fs`. Files at
+    /// `file_paths` are still answered by `base_fs` when a mount covers them.
+    #[cfg(feature = "realfs")]
+    fn mount_real_dirs(
+        base_fs: Arc<dyn FileSystem>,
+        mount_points: MountPoints,
+        mut file_paths: Vec<PathBuf>,
+    ) -> Arc<dyn FileSystem> {
+        if mount_points.is_empty() {
+            return base_fs;
         }
+        file_paths.retain(|file| {
+            let file = normalize_path(file);
+            (mount_points.iter()).any(|(mount, _)| file.starts_with(normalize_path(mount)))
+        });
+        let mountable = MountableFs::new(base_fs).with_root_paths(file_paths);
+        for (path, fs) in mount_points {
+            if let Err(e) = mountable.mount(&path, fs) {
+                eprintln!(
+                    "bashkit: warning: failed to mount at {}: {}",
+                    path.display(),
+                    e
+                );
+            }
+        }
+        Arc::new(mountable)
     }
 
     /// Internal helper to build Bash with a configured filesystem.

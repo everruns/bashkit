@@ -86,3 +86,22 @@ def test_tool_read_only_self_mount_is_rejected():
     tool = BashTool()
     with pytest.raises(RuntimeError, match="cannot mount filesystem into itself"):
         tool.mount("/", tool.fs(), read_only=True)
+
+
+@pytest.mark.parametrize("cls", [Bash, BashTool])
+@pytest.mark.parametrize("writable", [False, True])
+@pytest.mark.parametrize("files", [{}, {"/note.txt": "n\n"}, {"/project/seed": "s\n"}])
+def test_files_leave_the_mode_of_host_mounts_alone(tmp_path, cls, writable, files):
+    """`files=` must not change what `mounts=` gives (issue #3314)."""
+    (tmp_path / "a").write_text("a\n")
+    mount = {"host_path": str(tmp_path), "vfs_path": "/project", "writable": writable}
+    bash = cls(mounts=[mount], allowed_mount_paths=[str(tmp_path)], files=files)
+    for _ in range(2):
+        r = bash.execute_sync("cd /project; echo x > new; echo $?; mkdir d; echo $?; rm a; echo $?; cat /project/seed")
+        assert r.stdout.startswith("0\n0\n0\n" if writable else "1\n1\n1\n")
+        assert r.stdout.endswith("s\n") == ("/project/seed" in files)
+        assert sorted(p.name for p in tmp_path.iterdir()) == (["d", "new"] if writable else ["a"])
+        if writable:
+            (tmp_path / "d").rmdir()
+            (tmp_path / "a").write_text("a\n")
+        bash.reset()

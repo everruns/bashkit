@@ -1181,6 +1181,7 @@ impl ArithEval<'_> {
         if !expr.contains('$') && !expr.contains('"') {
             return self.copy_text(expr);
         }
+        let expr = &*crate::parser::dollar_brackets_to_parens(expr);
         let mut unquoted = self.new_text()?;
         for ch in expr.chars().filter(|ch| *ch != '"') {
             Self::append_text(self.interp, &mut unquoted, ch.encode_utf8(&mut [0; 4]))?;
