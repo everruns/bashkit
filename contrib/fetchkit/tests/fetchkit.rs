@@ -1,13 +1,18 @@
-//! `fetchkit` builtin: same CLI as the standalone binary, every request through
-//! the sandbox HTTP client. See knowledge/runtimes/markkit-fetchkit-builtins.md.
-
-#![cfg(feature = "fetchkit")]
+//! `fetchkit` command: same CLI as the standalone binary, every request through
+//! the sandbox HTTP client. See knowledge/integrations/markkit-fetchkit-commands.md.
 
 use async_trait::async_trait;
 use bashkit::{
-    Bash, HttpResponse, HttpTransport, HttpTransportError, HttpTransportRequest, NetworkAllowlist,
+    Bash, BashBuilder, HttpResponse, HttpTransport, HttpTransportError, HttpTransportRequest,
+    NetworkAllowlist,
 };
+use bashkit_fetchkit::Fetchkit;
 use std::sync::{Arc, Mutex};
+
+/// A shell with the command registered.
+fn shell() -> BashBuilder {
+    Bash::builder().builtin("fetchkit", Box::new(Fetchkit))
+}
 
 const PAGE: &str =
     "<html><head><title>T</title></head><body><h1>Hello</h1><p>From the sandbox.</p></body></html>";
@@ -65,7 +70,7 @@ impl HttpTransport for Site {
 }
 
 fn bash(site: &Site) -> Bash {
-    Bash::builder()
+    shell()
         .network(NetworkAllowlist::new().allow(BASE))
         .http_transport(Arc::new(site.clone()))
         .build()
@@ -73,7 +78,7 @@ fn bash(site: &Site) -> Bash {
 
 #[tokio::test]
 async fn help_and_version_are_the_fetchkit_cli_output() {
-    let mut bash = Bash::new();
+    let mut bash = shell().build();
     let help = bash.exec("fetchkit --help").await.unwrap();
     assert_eq!(help.exit_code, 0);
     assert_eq!(
@@ -94,7 +99,7 @@ async fn help_and_version_are_the_fetchkit_cli_output() {
 
 #[tokio::test]
 async fn usage_error_exits_2() {
-    let mut bash = Bash::new();
+    let mut bash = shell().build();
     let r = bash.exec("fetchkit fetch --nope x").await.unwrap();
     assert_eq!(r.exit_code, 2);
     assert!(r.stderr.contains("--nope"), "{}", r.stderr);
@@ -163,7 +168,7 @@ async fn redirect_off_allowlist_is_blocked() {
 
 #[tokio::test]
 async fn without_network_fails_closed() {
-    let mut bash = Bash::new();
+    let mut bash = shell().build();
     let r = bash
         .exec("fetchkit fetch https://example.com/")
         .await
@@ -198,7 +203,7 @@ async fn host_only_flags_and_mcp_are_refused_before_any_request() {
         );
         assert!(site.urls().is_empty(), "{flag}");
     }
-    let mut bash = Bash::new();
+    let mut bash = shell().build();
     let r = bash.exec("fetchkit mcp < /dev/null").await.unwrap();
     assert_eq!(r.exit_code, 1);
     assert_eq!(
@@ -227,7 +232,7 @@ async fn tenants_are_isolated() {
     let a = Site::default();
     let b = Site::default();
     let mut bash_a = bash(&a);
-    let mut bash_b = Bash::builder()
+    let mut bash_b = shell()
         .network(NetworkAllowlist::new().allow("http://93.184.216.35"))
         .http_transport(Arc::new(b.clone()))
         .build();
@@ -241,4 +246,29 @@ async fn tenants_are_isolated() {
     );
     assert!(!a.urls().is_empty());
     assert!(b.urls().is_empty());
+}
+
+/// fetchkit internals that must never reach stderr (TM-INF-022).
+const BANNED: &[&str] = &[
+    "RequestError(",
+    "TransportError",
+    "FetchError",
+    "reqwest::",
+    "Stack backtrace",
+    "src/",
+];
+
+#[tokio::test]
+async fn errors_do_not_leak_internals() {
+    for script in [
+        "fetchkit fetch https://example.com/",
+        "fetchkit fetch 'http://['",
+        "fetchkit fetch file:///etc/passwd",
+        "fetchkit fetch https://x.test --render-rakers",
+        "fetchkit fetch https://x.test --converter nope",
+    ] {
+        let r = shell().build().exec(script).await.unwrap();
+        assert_ne!(r.exit_code, 0, "{script}");
+        bashkit::testing::assert_no_leak(&r, script, BANNED);
+    }
 }

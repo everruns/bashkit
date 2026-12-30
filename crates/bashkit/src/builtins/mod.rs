@@ -61,8 +61,6 @@ mod export;
 mod expr;
 mod factor;
 mod fc;
-#[cfg(all(feature = "fetchkit", not(target_family = "wasm")))]
-mod fetchkit;
 mod fileops;
 pub(crate) mod find;
 mod flow;
@@ -91,8 +89,6 @@ mod ls;
 mod make;
 mod man;
 mod mapfile;
-#[cfg(all(feature = "markkit", not(target_family = "wasm")))]
-mod markkit;
 mod mkfifo;
 #[cfg(feature = "terminal")]
 mod nano;
@@ -213,8 +209,6 @@ pub use export::Export;
 pub use expr::Expr;
 pub use factor::Factor;
 pub use fc::Fc;
-#[cfg(all(feature = "fetchkit", not(target_family = "wasm")))]
-pub use fetchkit::Fetchkit;
 pub use fileops::{Chown, Cp, Ln, Mkdir, Mktemp, Mv, Rm, Touch};
 pub use find::Find;
 pub use flow::{Break, Colon, Continue, Exit, False, Return, True};
@@ -247,8 +241,6 @@ pub use make::Make;
 pub use man::Man;
 pub use mapfile::Mapfile;
 pub(crate) use mapfile::record_count as mapfile_record_count;
-#[cfg(all(feature = "markkit", not(target_family = "wasm")))]
-pub use markkit::Markkit;
 pub use mkfifo::Mkfifo;
 pub use navigation::{Cd, Pwd};
 pub use nl::Nl;

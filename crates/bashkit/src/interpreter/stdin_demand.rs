@@ -758,7 +758,7 @@ mod tests {
             "busybox", "parallel", "retry", // A dialogue on stdin.
             "ssh", "sftp", "scp", "vi", "nano", "openssl", "select",
             // Reads a request body from stdin.
-            "http", "fetchkit", "markkit",
+            "http",
         ];
         let shell = crate::Bash::new();
         let missing: Vec<String> = shell

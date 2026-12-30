@@ -52,6 +52,11 @@ Repo-root `docs/` is for user-facing site articles.
   another project into the shell (`llm`, `markkit`, `fetchkit`). Such a page
   shows how to use the command and how a host sets it up from the API, with
   secrets, limits and tests.
+- A command that is off by default is listed twice: with its setup on each
+  platform in `site/src/data/optional-commands.json`, which the site's builtins
+  page shows, and in `docs/optional-commands.md`.
+  `scripts/tests/test_optional_commands.py` fails when a feature in
+  `builtins.json` or a crate in `contrib/` is missing from either.
 - Inline SVG diagrams must not contain blank lines between `<svg>` and `</svg>`.
   CommonMark ends raw HTML blocks at blank lines, which renders the remaining
   SVG elements as code. `site/scripts/verify-inline-svg.mjs` enforces this for

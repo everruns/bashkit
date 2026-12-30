@@ -12,6 +12,15 @@ use crate::{
     types::PyTrait,
     value::{Marker, Value},
 };
+// bashkit fork: extra imports for the sys.stdout/stderr stream methods
+// (`stdio_call_attr`) added below.
+use crate::{
+    bytecode::CallResult,
+    exception_private::ExcTypeExt,
+    heap::DropWithContext,
+    types::{Type, file::extract_str_payload},
+    value::EitherStr,
+};
 
 /// Implementation of the print() builtin function.
 ///
@@ -86,6 +95,91 @@ fn print_stream(file: &Value, vm: &VM<'_>) -> RunResult<PrintStream> {
             ),
         )
         .into()),
+    }
+}
+
+/// bashkit fork: method dispatch for the `sys.stdout` / `sys.stderr` markers,
+/// so scripts can write through the streams instead of only `print()`.
+///
+/// Methods and no-arg queries on the `sys.stdout` / `sys.stderr` markers.
+///
+/// The standard streams are opaque markers rather than file objects (see the
+/// note on [`print_stream`]), so there is no `_io.TextIOWrapper` to carry a
+/// method table. This routes the writable `TextIOBase` surface — `write`,
+/// `flush`, and the capability predicates — to the VM's print writer, so
+/// `sys.stdout.write("x")` and friends work the way scripts expect instead of
+/// raising `AttributeError`. `marker` is always a stdout/stderr marker; the
+/// caller (`PyValue::py_call_attr`) matches those before dispatching here.
+pub(crate) fn stdio_call_attr(
+    marker: Marker,
+    attr: &EitherStr,
+    args: ArgValues,
+    vm: &mut VM<'_>,
+) -> RunResult<CallResult> {
+    let stream = match marker.0 {
+        StaticStrings::Stdout => PrintStream::Stdout,
+        StaticStrings::Stderr => PrintStream::Stderr,
+        // Unreachable: only stdout/stderr markers are dispatched here.
+        _ => {
+            args.drop_with(vm);
+            return Err(ExcType::attribute_error(Type::TextIOWrapper, attr.as_str(vm.interns)));
+        }
+    };
+
+    // Owned so the method match doesn't hold an `interns` borrow across the
+    // `&mut vm` argument handling below.
+    let method = attr.as_str(vm.interns).to_owned();
+    match method.as_str() {
+        // `write(s)` writes `s` verbatim (no added newline) and returns the
+        // number of characters written, like CPython's text stream.
+        "write" => {
+            let data = args.get_one_arg("write", vm.heap)?;
+            defer_drop!(data, vm);
+            if !data.is_str(vm.heap) {
+                return Err(ExcType::type_error(format!(
+                    "write() argument must be str, not {}",
+                    data.py_type_name(vm)
+                )));
+            }
+            let text = extract_str_payload(data, vm).expect("is_str guard accepted a str value");
+            let count = text.chars().count() as i64;
+            vm.print_writer.write(stream, text.into())?;
+            Ok(CallResult::Value(Value::Int(count)))
+        }
+        // No buffering to flush — accept and no-op, like `print(flush=...)`.
+        "flush" => {
+            args.check_zero_args("flush", vm.heap)?;
+            Ok(CallResult::Value(Value::None))
+        }
+        "writable" => {
+            args.check_zero_args("writable", vm.heap)?;
+            Ok(CallResult::Value(Value::Bool(true)))
+        }
+        "readable" => {
+            args.check_zero_args("readable", vm.heap)?;
+            Ok(CallResult::Value(Value::Bool(false)))
+        }
+        "seekable" => {
+            args.check_zero_args("seekable", vm.heap)?;
+            Ok(CallResult::Value(Value::Bool(false)))
+        }
+        "isatty" => {
+            args.check_zero_args("isatty", vm.heap)?;
+            Ok(CallResult::Value(Value::Bool(false)))
+        }
+        // The real file descriptors behind the standard streams.
+        "fileno" => {
+            args.check_zero_args("fileno", vm.heap)?;
+            let fd = match stream {
+                PrintStream::Stdout => 1,
+                PrintStream::Stderr => 2,
+            };
+            Ok(CallResult::Value(Value::Int(fd)))
+        }
+        _ => {
+            args.drop_with(vm);
+            Err(ExcType::attribute_error(Type::TextIOWrapper, &method))
+        }
     }
 }
 

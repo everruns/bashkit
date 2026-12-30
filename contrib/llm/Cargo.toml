@@ -9,6 +9,12 @@
 [workspace]
 members = ["../../examples/chat-agent", "../../examples/linear-agent"]
 
+# The members take this crate from here, not by a path of their own. Dependabot
+# reads a path from a member back to this folder as a second name of this
+# manifest, loses the first one and fails with "No Cargo.toml!".
+[workspace.dependencies]
+bashkit-llm = { path = "." }
+
 [package]
 name = "bashkit-llm"
 version = "0.0.0"

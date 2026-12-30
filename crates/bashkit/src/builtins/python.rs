@@ -23,9 +23,9 @@ use async_trait::async_trait;
 use chrono::{Datelike, Timelike};
 use monty::{MontyRepl, ReplProgress, ReplStartError};
 use monty_types::{
-    CompileOptions, ExcType, ExtFunctionResult, FileMode, MontyDate, MontyDateTime, MontyException,
-    MontyFileHandle, MontyObject, NameLookupResult, OsFunctionCall, PrintWriter, ResourceLimits,
-    ResourceTracker, dir_stat, file_stat, symlink_stat,
+    CollectedStreams, CompileOptions, ExcType, ExtFunctionResult, FileMode, MontyDate,
+    MontyDateTime, MontyException, MontyFileHandle, MontyObject, NameLookupResult, OsFunctionCall,
+    PrintStream, PrintWriter, ResourceLimits, ResourceTracker, dir_stat, file_stat, symlink_stat,
 };
 use std::collections::HashMap;
 use std::future::Future;
@@ -620,15 +620,18 @@ async fn run_python(
     let python_deadline = Instant::now().checked_add(py_limits.common.max_duration);
 
     // Run the synchronous start() phase, then extract collected output.
-    // PrintWriter::CollectString is not Send, so we scope it to avoid holding across .await.
+    // `CollectStreams` keeps stdout and stderr apart so `print(file=sys.stderr)`
+    // and `sys.stderr.write(...)` reach bash stderr instead of being folded into
+    // stdout. The collector is not Send, so we scope it to avoid holding across
+    // `.await`.
     let (source, source_name) = modules.next().expect("a user module is always present");
     let (mut progress, mut buf) = {
-        let mut buf = String::new();
+        let mut buf = CollectedStreams::default();
         match in_vm!(runner.feed_start_module(
             source,
             source_name,
             monty_types::NamedValues::new(),
-            PrintWriter::CollectString(&mut buf, print_cap),
+            PrintWriter::CollectStreams(&mut buf, print_cap),
         )) {
             Ok(p) => (p, buf),
             Err(e) => {
@@ -678,7 +681,7 @@ async fn run_python(
                     budget.check()?;
                 }
                 match in_vm!(
-                    os_call.resume(result, PrintWriter::CollectString(&mut buf, print_cap))
+                    os_call.resume(result, PrintWriter::CollectStreams(&mut buf, print_cap))
                 ) {
                     Ok(next) => {
                         progress = next;
@@ -715,7 +718,8 @@ async fn run_python(
                     ))
                 };
 
-                match in_vm!(call.resume(result, PrintWriter::CollectString(&mut buf, print_cap))) {
+                match in_vm!(call.resume(result, PrintWriter::CollectStreams(&mut buf, print_cap)))
+                {
                     Ok(next) => {
                         progress = next;
                     }
@@ -739,8 +743,9 @@ async fn run_python(
                     NameLookupResult::Undefined
                 };
 
-                match in_vm!(lookup.resume(result, PrintWriter::CollectString(&mut buf, print_cap)))
-                {
+                match in_vm!(
+                    lookup.resume(result, PrintWriter::CollectStreams(&mut buf, print_cap))
+                ) {
                     Ok(next) => {
                         progress = next;
                     }
@@ -759,7 +764,7 @@ async fn run_python(
             }
             ReplProgress::Complete { mut repl, .. } => {
                 let Some((source, source_name)) = modules.next() else {
-                    return Ok(ExecResult::ok(buf));
+                    return Ok(exec_result_from_streams(&buf));
                 };
                 // A new feed resets Monty's VM clock. Give it only the wall
                 // time left from initialization, never a fresh invocation budget.
@@ -778,7 +783,7 @@ async fn run_python(
                     source,
                     source_name,
                     monty_types::NamedValues::new(),
-                    PrintWriter::CollectString(&mut buf, print_cap),
+                    PrintWriter::CollectStreams(&mut buf, print_cap),
                 )) {
                     Ok(next) => next,
                     Err(e) => return Ok(format_repl_exception(e, &buf, time_limit)),
@@ -1314,7 +1319,11 @@ async fn open_vfs_file(path: &Path, mode: FileMode, fs: &Arc<dyn FileSystem>) ->
         FileMode::Read(_) | FileMode::ReadUpdate(_) => {
             let meta = fs.stat(path).await?;
             if meta.file_type.is_dir() {
-                return Err(std::io::Error::other("is a directory").into());
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::IsADirectory,
+                    "is a directory",
+                )
+                .into());
             }
         }
         FileMode::Write(_) | FileMode::WriteUpdate(_) => {
@@ -1324,7 +1333,11 @@ async fn open_vfs_file(path: &Path, mode: FileMode, fs: &Arc<dyn FileSystem>) ->
             if fs.exists(path).await.unwrap_or(false) {
                 let meta = fs.stat(path).await?;
                 if meta.file_type.is_dir() {
-                    return Err(std::io::Error::other("is a directory").into());
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::IsADirectory,
+                        "is a directory",
+                    )
+                    .into());
                 }
             } else {
                 fs.write_file(path, b"").await?;
@@ -1451,12 +1464,42 @@ fn virtual_utc_now() -> chrono::DateTime<chrono::Utc> {
 
 /// Inspect the VM's consumed budget, not exception text: a script can raise
 /// `TimeoutError` itself. REPL errors retain the tracker even after failure.
-fn format_repl_exception(error: Box<ReplStartError>, printed: &str, limit: Duration) -> ExecResult {
+fn format_repl_exception(
+    error: Box<ReplStartError>,
+    streams: &CollectedStreams,
+    limit: Duration,
+) -> ExecResult {
     let tracker = error.repl.tracker();
     let expired = tracker
         .max_feed_duration()
         .is_some_and(|maximum| tracker.feed_elapsed() >= maximum);
-    format_exception_with_output(error.error, printed, expired.then_some(limit))
+    format_exception_with_output(error.error, streams, expired.then_some(limit))
+}
+
+/// Partitions collected `print`/stream output into `(stdout, stderr)` by its
+/// `PrintStream` label. Output written to `sys.stderr` (via `print(file=...)`
+/// or `sys.stderr.write`) lands in bash stderr, not stdout.
+fn split_streams(streams: &CollectedStreams) -> (String, String) {
+    let mut stdout = String::new();
+    let mut stderr = String::new();
+    for (stream, text) in streams.entries() {
+        match stream {
+            PrintStream::Stdout => stdout.push_str(text),
+            PrintStream::Stderr => stderr.push_str(text),
+        }
+    }
+    (stdout, stderr)
+}
+
+/// Builds the success result, routing collected stdout and stderr to their
+/// respective result streams.
+fn exec_result_from_streams(streams: &CollectedStreams) -> ExecResult {
+    let (stdout, stderr) = split_streams(streams);
+    let mut result = ExecResult::ok(stdout);
+    if !stderr.is_empty() {
+        result.stderr = stderr.into();
+    }
+    result
 }
 
 /// Format exception, preserving any output produced before the error.
@@ -1469,24 +1512,26 @@ fn format_repl_exception(error: Box<ReplStartError>, printed: &str, limit: Durat
 /// message.
 fn format_exception_with_output(
     e: MontyException,
-    printed: &str,
+    streams: &CollectedStreams,
     time_limit: Option<Duration>,
 ) -> ExecResult {
+    let (stdout, stderr_out) = split_streams(streams);
     if let Some(time_limit) = time_limit
         && e.exc_type() == ExcType::TimeoutError
     {
-        let mut result = ExecResult::with_code(printed.to_string(), 124);
+        let mut result = ExecResult::with_code(stdout, 124);
         result.stderr = format!(
-            "python3: execution timed out after {:.1}s\n",
+            "{stderr_out}python3: execution timed out after {:.1}s\n",
             time_limit.as_secs_f64()
         )
         .into();
         return result;
     }
-    let stderr = format!("{e}\n");
+    // Any stderr the script already produced precedes the traceback.
+    let stderr = format!("{stderr_out}{e}\n");
     let mut result = ExecResult::err(stderr, 1);
-    if !printed.is_empty() {
-        result.stdout = printed.to_string().into();
+    if !stdout.is_empty() {
+        result.stdout = stdout.into();
     }
     result
 }

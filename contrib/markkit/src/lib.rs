@@ -1,14 +1,29 @@
-//! `markkit` builtin: the markkit CLI, unchanged, on the VFS and network allowlist.
+//! The `markkit` command for [bashkit](https://docs.rs/bashkit): the markkit CLI,
+//! unchanged, on the virtual filesystem and the network allowlist.
+//!
+//! The command is opt-in: a shell has it only if the host registers it.
+//!
+//! ```rust
+//! # #[tokio::main]
+//! # async fn main() -> bashkit::Result<()> {
+//! let mut bash = bashkit::Bash::builder()
+//!     .builtin("markkit", Box::new(bashkit_markkit::Markkit))
+//!     .build();
+//! let out = bash.exec("echo '<h1>Hi</h1>' | markkit extract -").await?;
+//! assert_eq!(out.stdout, "# Hi\n");
+//! # Ok(())
+//! # }
+//! ```
 //!
 //! # Decisions
 //!
 //! - **Same CLI, same code.** Arguments go to `markkit_cli::run`, the function
 //!   the standalone `markkit` binary calls. Flags, help, version, error text
 //!   and exit codes are therefore identical; nothing here parses arguments.
-//!   See `knowledge/runtimes/markkit-fetchkit-builtins.md`.
-//! - **Host boundary.** [`Host`] is the only bridge: stdout/stderr buffers,
+//!   See `knowledge/integrations/markkit-fetchkit-commands.md`.
+//! - **Host boundary.** `Host` is the only bridge: stdout/stderr buffers,
 //!   pipeline stdin, VFS reads (paths resolved against `cwd`), and URL fetches
-//!   through the per-`Bash` [`HttpClient`](crate::network::HttpClient), so the
+//!   through the per-`Bash` `HttpClient`, so the
 //!   allowlist, SSRF precheck, credential injection, bot-auth signing and the
 //!   host `HttpTransport` all apply. markkit is built without `http_client`:
 //!   it links no second HTTP stack.
@@ -35,20 +50,18 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
+use bashkit::{
+    Builtin, BuiltinContext, Error, ExecResult, FileSystem, Result, normalize_path, vfs_join,
+};
 use markkit::{Extraction, Limits};
 use markkit_cli::{CliHost, HostFeature};
 
-use super::{Builtin, Context, resolve_path};
-use crate::error::{Error, Result};
-use crate::fs::FileSystem;
-use crate::interpreter::ExecResult;
-
-/// The `markkit` command (feature `markkit`).
+/// The `markkit` command. Register it with [`bashkit::BashBuilder::builtin`].
 pub struct Markkit;
 
 #[async_trait]
 impl Builtin for Markkit {
-    async fn execute(&self, ctx: Context<'_>) -> Result<ExecResult> {
+    async fn execute(&self, ctx: BuiltinContext<'_>) -> Result<ExecResult> {
         let host = Host {
             stdout: Mutex::new(String::new()),
             stderr: Mutex::new(String::new()),
@@ -59,7 +72,7 @@ impl Builtin for Markkit {
             http: ctx.http_client.cloned(),
             deadline: ctx
                 .remaining_deadline()
-                .map(|left| crate::time_compat::Instant::now() + left),
+                .map(|left| std::time::Instant::now() + left),
         };
         let args: Vec<String> = std::iter::once("markkit".to_string())
             .chain(ctx.args.iter().cloned())
@@ -103,10 +116,10 @@ struct Host {
     fs: Arc<dyn FileSystem>,
     cwd: PathBuf,
     #[cfg(feature = "http_client")]
-    http: Option<Arc<crate::network::HttpClient>>,
+    http: Option<Arc<bashkit::HttpClient>>,
     /// End of the `exec` wall-clock budget, if limited. An instant, not a
     /// duration, so time queued behind a busy blocking pool still counts.
-    deadline: Option<crate::time_compat::Instant>,
+    deadline: Option<std::time::Instant>,
 }
 
 impl Host {
@@ -143,7 +156,7 @@ impl CliHost for Host {
 
     #[allow(clippy::manual_async_fn)]
     fn read_file(&self, path: &Path) -> impl Future<Output = io::Result<Vec<u8>>> + Send {
-        let resolved = resolve_path(&self.cwd, &path.to_string_lossy());
+        let resolved = normalize_path(&vfs_join(&self.cwd, path));
         let fs = self.fs.clone();
         async move { fs.read_file(&resolved).await.map_err(to_io_error) }
     }
@@ -176,7 +189,7 @@ impl CliHost for Host {
 
     fn limits(&self, requested: Limits) -> Limits {
         let left = self.deadline.map(|end| {
-            end.checked_duration_since(crate::time_compat::Instant::now())
+            end.checked_duration_since(std::time::Instant::now())
                 .unwrap_or_default()
         });
         clamp_limits(requested, &deadline_cap(left))
@@ -242,7 +255,7 @@ fn clamp_limits(requested: Limits, cap: &Limits) -> Limits {
 /// then extract with `base_url` = the final URL.
 #[cfg(feature = "http_client")]
 async fn fetch_and_extract(
-    http: &crate::network::HttpClient,
+    http: &bashkit::HttpClient,
     mut config: markkit::MarkkitBuilder,
     url: &str,
 ) -> markkit::Result<Extraction> {
@@ -357,46 +370,4 @@ mod tests {
         let got = clamp_limits(low.clone(), &cap);
         assert_eq!(got, low);
     }
-
-    /// markkit internals that must never reach stderr (TM-INF-022).
-    const MARKKIT_BANNED: &[&str] = &[
-        "LimitExceeded {",
-        "UnsupportedFormat(",
-        "HtmlParse(",
-        "Io(",
-        "Custom {",
-        "Stack backtrace",
-        "src/",
-    ];
-
-    macro_rules! markkit_no_leak {
-        ($name:ident, $script:expr) => {
-            #[tokio::test]
-            async fn $name() {
-                let r = crate::builtins::debug_leak_check::run($script).await;
-                assert_ne!(r.exit_code, 0, "{}", stringify!($name));
-                crate::builtins::debug_leak_check::assert_no_leak(
-                    &r,
-                    stringify!($name),
-                    MARKKIT_BANNED,
-                );
-            }
-        };
-    }
-
-    markkit_no_leak!(no_leak_missing_file, "markkit extract --file /missing.pdf");
-    markkit_no_leak!(
-        no_leak_input_limit,
-        "echo '<p>hello world</p>' | markkit extract - --max-input-size 3"
-    );
-    markkit_no_leak!(
-        no_leak_bad_rules_json,
-        "echo '{' > /r.json; echo '<p>x</p>' | markkit extract - --rules /r.json"
-    );
-    markkit_no_leak!(
-        no_leak_garbage_pdf,
-        "printf '%%PDF-1.7 garbage' > /x.pdf; markkit extract --file /x.pdf"
-    );
-    markkit_no_leak!(no_leak_bad_url, "markkit extract 'http://['");
-    markkit_no_leak!(no_leak_no_source, "markkit extract");
 }

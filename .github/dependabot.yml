@@ -299,6 +299,54 @@ updates:
     ignore:
       - dependency-name: "wasmtime"
 
+  # The opt-in `markkit` command. markkit and markkit-cli move together.
+  - package-ecosystem: "cargo"
+    directory: "/contrib/markkit"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 3
+    commit-message:
+      prefix: "chore(deps)"
+    allow:
+      - dependency-name: "markkit"
+      - dependency-name: "markkit-cli"
+      - dependency-name: "async-trait"
+      - dependency-name: "tokio"
+      - dependency-name: "url"
+      - dependency-name: "anyhow"
+      - dependency-name: "serde_json"
+    groups:
+      contrib-markkit:
+        patterns:
+          - "*"
+    ignore:
+      - dependency-name: "wasmtime"
+
+  # The opt-in `fetchkit` command. fetchkit and fetchkit-cli move together.
+  - package-ecosystem: "cargo"
+    directory: "/contrib/fetchkit"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 3
+    commit-message:
+      prefix: "chore(deps)"
+    allow:
+      - dependency-name: "fetchkit"
+      - dependency-name: "fetchkit-cli"
+      - dependency-name: "async-trait"
+      - dependency-name: "bytes"
+      - dependency-name: "futures-util"
+      - dependency-name: "tokio"
+      - dependency-name: "anyhow"
+    groups:
+      contrib-fetchkit:
+        patterns:
+          - "*"
+    ignore:
+      - dependency-name: "wasmtime"
+
   # npm / pnpm.
   #
   # Important decision: the five pnpm lockfiles in this repo had no

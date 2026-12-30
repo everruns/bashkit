@@ -43,9 +43,12 @@ result = await bash.execute("echo hi | my_async_tool")
 
 ## Embedded Python and TypeScript
 
+[Optional commands](optional-commands.md) lists every command that you can turn on.
+
 Native wheels can run Python and TypeScript *inside* the shell. Both runtimes
 are disabled by default; opt in with `python=True` and `typescript=True`.
-Python also requires a host-supplied environment gate:
+With `BashTool`, Python also requires a host-supplied environment gate; `Bash`
+needs only `python=True`:
 
 ```python
 from bashkit import BashTool

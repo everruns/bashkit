@@ -422,7 +422,7 @@ impl OverlayFs {
         // Overlay precedence: upper layer decides path type when present.
         let is_dir_upper = if let Ok(meta) = self.upper.stat(&path).await {
             if !meta.file_type.is_dir() {
-                return Err(IoError::other("not a directory").into());
+                return Err(IoError::new(ErrorKind::NotADirectory, "not a directory").into());
             }
             true
         } else {
@@ -431,7 +431,7 @@ impl OverlayFs {
         let is_dir_lower = if let Ok(meta) = self.lower.stat(&path).await {
             if !meta.file_type.is_dir() {
                 if !is_dir_upper {
-                    return Err(IoError::other("not a directory").into());
+                    return Err(IoError::new(ErrorKind::NotADirectory, "not a directory").into());
                 }
                 false
             } else {
@@ -847,7 +847,9 @@ impl FileSystem for OverlayFs {
             if let Ok(destination) = self.stat(&to).await
                 && (!destination.file_type.is_dir() || !self.read_dir(&to).await?.is_empty())
             {
-                return Err(IoError::other("directory not empty").into());
+                return Err(
+                    IoError::new(ErrorKind::DirectoryNotEmpty, "directory not empty").into(),
+                );
             }
 
             enum CapturedEntry {

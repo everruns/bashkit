@@ -106,7 +106,7 @@ workspace version; a Maven release sets it from `Cargo.toml` with
 
 ## Not included
 
-SSH, SQLite, fetchkit and markkit, CPython, bot auth, and Maven Central
+SSH, SQLite, the fetchkit and markkit commands, CPython, bot auth, and Maven Central
 publishing.
 
 ## Verification

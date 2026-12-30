@@ -1,7 +1,7 @@
 ---
 type: Subsystem Design
-title: Markkit and Fetchkit Builtins
-description: The markkit and fetchkit CLIs as bashkit builtins, with the identical interface, on the VFS and network allowlist.
+title: markkit and fetchkit Commands
+description: Opt-in markkit and fetchkit commands in their own crates (contrib/), with the CLIs' identical interface, on the VFS and network allowlist.
 tags:
   - bashkit
   - builtins
@@ -10,16 +10,19 @@ tags:
   - network
 ---
 
-# `markkit` and `fetchkit` Builtins
+# `markkit` and `fetchkit` Commands
 
 ## Status
-Implemented, off by default (features `markkit`, `fetchkit`), native only.
+Implemented in `contrib/markkit` (`bashkit-markkit`) and `contrib/fetchkit`
+(`bashkit-fetchkit`), native only. Rust hosts only so far: no binding or
+`bashkit-cli` flag registers them. Up to 0.26 they were the `markkit` and
+`fetchkit` features of `bashkit`.
 
 ## Decision
 
-Bashkit ships [markkit](https://github.com/everruns/markkit) (document to
+Bashkit offers [markkit](https://github.com/everruns/markkit) (document to
 Markdown) and [fetchkit](https://github.com/everruns/fetchkit) (URL to LLM-ready
-Markdown) as builtins with the **exact same CLI** as their standalone binaries.
+Markdown) as commands with the **exact same CLI** as their standalone binaries.
 
 ```bash
 markkit extract report.pdf --file
@@ -28,11 +31,25 @@ fetchkit fetch https://docs.rs/tokio --content-focus agent
 fetchkit fetch https://example.com -o json | jq .status_code
 ```
 
+### Own crates, one for each command
+
+A host opts in by adding the crate and registering the command:
+`.builtin("markkit", Box::new(bashkit_markkit::Markkit))`. Each is a workspace of
+its own, like `contrib/llm`, so the document parsers stay out of bashkit's tree
+and lockfile. `bashkit` cannot have a feature for them, since they depend on it.
+They use public APIs only.
+
+Decided for the packages (user, 2026-12-30): every command is a separate opt-in
+with its own binary, `pip install "bashkit[markkit]"` and
+`@everruns/bashkit-markkit`, so nobody downloads a command they did not pick.
+Custom commands of the bindings have no access to the shell's `HttpClient`. They
+need it before markkit and fetchkit can open URLs there (TM-NET-030).
+
 ### Same CLI by sharing code, not copying flags
 
 Both upstream CLIs are libraries: `markkit_cli::run(args, &impl CliHost)` and
 `fetchkit_cli::run(args, &dyn CliHost)` return an exit code. The standalone
-binaries are thin wrappers over the same functions. The builtins pass `argv`
+binaries are thin wrappers over the same functions. The commands pass `argv`
 through untouched, so flags, `--help`, `--version`, error text and exit codes
 (0 ok, 1 runtime error, 2 usage error) cannot drift. Integration tests assert
 `--help`/`--version` equal the libraries' clap output. Both upstream crates
@@ -41,7 +58,7 @@ features unify across the dependency graph.
 
 The `CliHost` trait is the only boundary:
 
-| Host method | markkit builtin | fetchkit builtin |
+| Host method | markkit | fetchkit |
 |---|---|---|
 | stdout / stderr | buffered into `ExecResult` | same |
 | stdin | pipeline stdin | n/a |
@@ -87,7 +104,7 @@ is sent. Hosts refuse unknown future host features too (fail closed).
 
 ### Isolation and startup
 
-Builtins are stateless; all policy comes from the `Bash` instance's context.
+The commands are stateless; all policy comes from the `Bash` instance's context.
 The only shared values are the upstream crates' immutable clap trees. No
 startup cost: registration is a map insert, nothing is loaded until a call.
 
@@ -95,33 +112,28 @@ startup cost: registration is a map insert, nothing is loaded until a call.
 
 - Native only (`not(target_family = "wasm")`): both CLI crates need tokio's
   multi-thread runtime.
-- Off by default everywhere (core, bashkit-cli, Python, Node) until a separate
-  decision turns them on (user, 2026-11-01).
+- Always opt-in (user, 2026-11-01 and 2026-12-30).
+- Both crates have bashkit's version and move with it. They keep its Rust 1.96
+  floor, which CI checks.
 - Upstream versions: markkit >= 0.3, fetchkit >= 0.7 (the `CliHost` releases).
-  fetchkit must depend on the same markkit minor as bashkit, or bashkit links
-  two markkit copies.
+  fetchkit must depend on the same markkit minor as `bashkit-markkit`, or a host
+  with both links two markkit copies.
 - Email (`.eml`) conversion is not built in: markkit's `email` feature pulls
   `mail-parser ^1.0`, which requires Rust 1.98 (above Bashkit's Rust 1.96
   consumer floor; see [Dependencies](../operations/dependencies.md)).
-- Supply chain: the 85 crates these trees add (PDF/DOCX/zip/image parsers,
-  html5ever, fetchkit's own deps) entered `supply-chain/config.toml` as
-  `safe-to-deploy` exemptions, not audits, when the features landed. They are
-  only compiled with `markkit`/`fetchkit` on; audit them before turning either
-  feature on by default.
+- Supply chain: `cargo vet` covers only the root lockfile, so it no longer sees
+  the parsers. `cargo audit` and the license check cover both lockfiles.
 
 ## Tests
 
-- `tests/integration/markkit_builtin_tests.rs`,
-  `tests/integration/fetchkit_builtin_tests.rs`: help/version parity, usage
-  errors, VFS + stdin, allowlist and redirect enforcement, refused flags, limit
-  clamping, tenant isolation.
-- `no_leak_*` in `builtins/markkit.rs` and `builtins/fetchkit.rs` (TM-INF-022).
-- `crates/bashkit/examples/markkit_fetchkit.rs`: self-checking smoke (VFS, stdin, URL with
-  redirect, JSON + jq, allowlist denial, refused flag) over an in-process
-  `HttpTransport`; run in the CI Examples job. `LIVE_URL=<url>` adds a real
-  fetch (checked by hand on 2026-11-01 against example.com, docs.rs and a W3C
-  PDF). User guide: `crates/bashkit/docs/markkit-fetchkit.md` (rustdoc
-  `markkit_fetchkit_guide`, site page `/docs/markkit-fetchkit`).
+- `contrib/markkit/tests/markkit.rs`, `contrib/fetchkit/tests/fetchkit.rs`:
+  help/version parity, usage errors, VFS + stdin, allowlist and redirect
+  enforcement, refused flags, limit clamping, tenant isolation, and no internals
+  in errors (TM-INF-022).
+- `examples/markkit.rs` and `examples/fetchkit.rs` in each crate: self-checking
+  smoke over an in-process `HttpTransport`. `LIVE_URL=<url>` adds a real fetch.
+- CI job `contrib-documents`: fmt, clippy, tests, docs, example, Rust 1.96 check.
+  User guide: `docs/markkit-fetchkit.md` (site page `/docs/markkit-fetchkit`).
 - Upstream: `crates/*-cli/tests/host.rs` in each repo (binary vs `run()` byte
   parity, host routing, `Send` futures).
 

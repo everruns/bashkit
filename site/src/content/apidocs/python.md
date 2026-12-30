@@ -1267,6 +1267,64 @@ Example:
 >>> fs.write_file("/tmp/project/out.txt", b"data")
 ```
 
+### `host`
+
+```python
+FileSystem.host(host: Any, max_file_size: int | None = None) -> FileSystem
+```
+
+Create a filesystem that a Python object answers.
+
+Every file operation of a script calls a method of ``host``. Nothing is
+copied in and nothing is cached. The methods have the names, arguments
+and results of this class, so a ``FileSystem`` is a valid host.
+
+Required: ``stat(path)``, ``read_dir(path)`` and ``read_file(path)``.
+
+Optional: ``read_range(path, offset, size) -> bytes`` (large files are
+then read in parts), ``exists``, ``read_link``, and for changes
+``write_file``, ``append_file``, ``mkdir(path, recursive)``,
+``remove(path, recursive)``, ``rename``, ``copy``, ``symlink`` and
+``chmod``. Without ``write_file`` the filesystem is read-only.
+
+Metadata is a dict with ``file_type`` (``"file"``, ``"directory"`` or
+``"symlink"``) and optionally ``size``, ``mode``, ``modified``,
+``created``, ``uid`` and ``gid``.
+
+Raise ``FileNotFoundError``, ``PermissionError`` or another ``OSError``
+with an ``errno`` for a failure: the script sees the usual text for
+it, never the text of the exception. Any other exception goes to
+``sys.unraisablehook``. Paths are absolute within this filesystem.
+
+The methods must not be ``async``. They run on the thread that runs
+the script, which with ``await bash.execute()`` is not the caller's.
+
+**Parameters:**
+
+- **`host`** — Object with the methods above.
+- **`max_file_size`** — Largest file ``read_file`` may return, in bytes (default 10,000,000). ``read_range`` is not limited by it.
+
+Example:
+
+```python
+>>> class Notes:
+...     notes = {"a.txt": b"alpha"}
+...     def stat(self, path):
+...         if path == "/":
+...             return {"file_type": "directory"}
+...         if path[1:] not in self.notes:
+...             raise FileNotFoundError(path)
+...         return {"file_type": "file", "size": len(self.notes[path[1:]])}
+...     def read_dir(self, path):
+...         return [{"name": n, "metadata": self.stat("/" + n)} for n in self.notes]
+...     def read_file(self, path):
+...         return self.notes[path[1:]]
+>>> bash = Bash()
+>>> bash.mount("/notes", FileSystem.host(Notes()), read_only=True)
+>>> bash.execute_sync("cat /notes/*.txt").stdout
+'alpha'
+```
+
 ### `from_capsule`
 
 ```python
