@@ -217,7 +217,8 @@ test("real filesystem requires and enforces allowedMountPaths", (t) => {
 
 // `files` must not change what `mounts` gives (issue #3314).
 for (const writable of [false, true]) {
-  for (const files of [{}, { "/note.txt": "n\n" }, { "/project/seed": "s\n" }]) {
+  const sets: Record<string, string>[] = [{}, { "/note.txt": "n\n" }, { "/project/seed": "s\n" }];
+  for (const files of sets) {
     const given = Object.keys(files).join() || "none";
     test(`host mount keeps its mode with files: ${given}, writable: ${writable}`, (t) => {
       const dir = mkdtempSync(path.join(tmpdir(), "bashkit-files-mounts-"));
