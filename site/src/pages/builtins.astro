@@ -1,39 +1,42 @@
 ---
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import builtinGroups from "../data/builtin-groups.json";
 import optionalCommands from "../data/optional-commands.json";
 import BaseLayout from "../layouts/BaseLayout.astro";
 
-// Decision: build the public builtins index from the generated inventory
-// knowledge/status/builtins.json (`just regen-builtins`), so the page reflects
-// what the code actually registers. The builtins-drift workflow keeps the
-// committed JSON in sync with the source.
+// Decision: which commands exist comes from the generated inventory
+// knowledge/status/builtins.json (`just regen-builtins`, drift-checked in CI).
+// Their groups and descriptions, and the setup of optional ones, are written by
+// hand in site/src/data. scripts/tests/test_optional_commands.py fails when a
+// command is missing there.
+// Decision: the filter works on rendered rows, so the whole list is in the HTML
+// for readers and crawlers without JavaScript.
 
-type BuiltinEntry = { name: string; feature: string | null };
-
-const inventory = JSON.parse(
-  readFileSync(resolve(process.cwd(), "../knowledge/status/builtins.json"), "utf8"),
-) as { builtins: BuiltinEntry[] };
-
-// Optional commands and how to turn each on. scripts/tests/test_optional_commands.py
-// keeps this list in step with the inventory and with contrib/.
 type OptionalEntry = {
   id: string;
   commands: string[];
   kind: "feature" | "add-on";
-  tone: string;
+  crate?: string;
   summary: string;
   guide: string;
-  rust: string;
-  rustRegister?: string;
+  rust?: string;
   python: string | null;
-  pythonRegister?: string;
+  pythonExtra?: string;
   node: string | null;
-  nodeRegister?: string;
+  nodePackage?: string;
   cli: string | null;
 };
 
+const inventory = JSON.parse(
+  readFileSync(resolve(process.cwd(), "../knowledge/status/builtins.json"), "utf8"),
+) as { builtins: { name: string }[] };
+const builtinCount = new Set(inventory.builtins.map((entry) => entry.name)).size;
+
 const optional = optionalCommands as OptionalEntry[];
+const optionalLookup = new Map(
+  optional.flatMap((entry) => entry.commands.map((name) => [name, entry] as const)),
+);
 const optionalGroups = [
   {
     kind: "feature",
@@ -44,21 +47,21 @@ const optionalGroups = [
     kind: "add-on",
     title: "Add-ons",
     detail:
-      "Separate packages with a binary each, so you download only the ones you pick. Install one, then pass its command to a shell. The Python and Node packages come with Bashkit 0.27.",
+      "Separate packages with a binary each, so you download only the ones you pick. For Python and Node from Bashkit 0.27.",
   },
 ].map((group) => ({
   ...group,
   entries: optional.filter((entry) => entry.kind === group.kind),
 }));
-const optionalLookup = new Map(
-  optional.flatMap((entry) => entry.commands.map((name) => [name, entry] as const)),
-);
 
-const inventoryNames = new Set(inventory.builtins.map((entry) => entry.name));
-const builtinCount = inventoryNames.size;
-const builtins = [...new Set([...inventoryNames, ...optionalLookup.keys()])].sort(
-  (left, right) => left.localeCompare(right),
-);
+type CommandGroup = { id: string; title: string; commands: Record<string, string> };
+const groups = (builtinGroups as unknown as CommandGroup[]).map((group) => ({
+  ...group,
+  // In the written order: common commands first, aliases next to their command.
+  commands: Object.entries(group.commands),
+}));
+const addOnCount = optional.filter((entry) => entry.kind === "add-on").length;
+const listedCount = groups.reduce((total, group) => total + group.commands.length, 0);
 
 const platforms = [
   ["Python", "python"],
@@ -66,19 +69,9 @@ const platforms = [
   ["CLI", "cli"],
 ] as const;
 
-const groupedBuiltins = Object.entries(
-  builtins.reduce<Record<string, string[]>>((groups, builtin) => {
-    const first = builtin[0]?.toUpperCase() ?? "#";
-    const key = /[A-Z]/.test(first) ? first : "#";
-    groups[key] ??= [];
-    groups[key].push(builtin);
-    return groups;
-  }, {}),
-).sort(([left], [right]) => left.localeCompare(right));
+const isCode = (value: string) => /[(:=]/.test(value);
 
-const builtinsSpecHref =
-  "https://github.com/everruns/bashkit/blob/main/knowledge/foundations/builtins.md";
-const builtinsJsonHref =
+const inventoryHref =
   "https://github.com/everruns/bashkit/blob/main/knowledge/status/builtins.json";
 ---
 
@@ -86,423 +79,521 @@ const builtinsJsonHref =
   title={`Bashkit builtins — ${builtinCount} commands in the virtual runtime`}
   description="Browse Bashkit builtins for the in-process virtual shell runtime: text, files, archives, networking, shell control, and how to turn on optional commands such as Python, SQLite, markkit, and llm."
 >
-  <section class="builtins-hero section">
-    <div class="container builtins-hero__grid">
-      <div class="builtins-hero__copy">
-        <span class="builtins-eyebrow">Builtins index</span>
-        <h1>{builtinCount} builtin commands.</h1>
-        <p>
-          Bashkit reimplements the shell surface inside the runtime: text
-          processing, files, archives, network, and shell control. Some commands are off until you turn
-          them on: <a href="#optional">see how to set up each one</a>.
-        </p>
+  <div class="container builtins">
+    <header class="intro">
+      <h1>Builtin commands</h1>
+      <p>
+        {builtinCount} commands and {addOnCount} add-ons, written in Rust and run
+        inside your process. Most work with no setup. The ones marked{" "}
+        <span class="tag">optional</span>{" "}are off until <a href="#optional">your program turns them on</a>.
+      </p>
+      <div class="filter" id="filter" hidden>
+        <label for="filter-input">Find a command</label>
+        <input
+          id="filter-input"
+          type="search"
+          placeholder="Name or task, such as json or checksum"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+        />
+        <p id="filter-status" role="status">{listedCount} commands</p>
       </div>
+    </header>
 
-      <aside class="builtins-hero__panel">
-        <div>
-          <span class="builtins-eyebrow">Source of truth</span>
-          <h2>Generated from the code, drift-checked in CI.</h2>
-        </div>
-        <p>
-          The count and command names come from{" "}
-          <a href={builtinsJsonHref} target="_blank" rel="noopener noreferrer"><code>knowledge/status/builtins.json</code></a>,
-          regenerated from the builtin registry via <code>just regen-builtins</code>.
-        </p>
-        <div class="builtins-legend">
-          <span class="builtins-eyebrow">Legend</span>
-          <span class="builtins-legend__item builtins-legend__item--always">always on</span>
-          <span class="builtins-legend__item builtins-tone-gold">optional, links to its setup</span>
-        </div>
-        <div class="builtins-actions">
-          <a href={builtinsJsonHref} target="_blank" rel="noopener noreferrer">
-            Generated inventory
-          </a>
-          <a href={builtinsSpecHref} target="_blank" rel="noopener noreferrer">
-            Builtins spec
-          </a>
-        </div>
-      </aside>
-    </div>
-  </section>
+    <div class="index">
+      <nav class="groups-nav" aria-label="Command groups">
+        <ul>
+          {
+            groups.map((group) => (
+              <li data-nav={group.id}>
+                <a href={`#${group.id}`}>{group.title}</a>
+              </li>
+            ))
+          }
+          <li class="groups-nav__optional"><a href="#optional">Set up optional commands</a></li>
+        </ul>
+      </nav>
 
-  <section id="optional" class="builtins-optional section">
-    <div class="container">
-      <div class="builtins-optional__intro">
-        <h2>Optional commands</h2>
-        <p>
-          Your program turns these on; a script cannot. The{" "}
-          <a href="/docs/optional-commands/">setup guide</a> has complete
-          examples for each platform.
-        </p>
-      </div>
-      {
-        optionalGroups.map((group) => (
-          <div class="builtins-optional__group">
-            <h3>{group.title}</h3>
-            <p>{group.detail}</p>
-            <div class="builtins-optional__list">
-              {group.entries.map((entry) => (
-                <article id={`optional-${entry.id}`} class="builtins-optional__item">
-                  <div class="builtins-optional__names">
-                    {entry.commands.map((name) => (
-                      <code class={`builtins-chip builtins-tone-${entry.tone}`}>{name}</code>
-                    ))}
-                  </div>
-                  <p>
-                    {entry.summary} <a href={`/docs/${entry.guide}/`}>Read the {entry.id} guide</a>
-                  </p>
-                  <dl>
-                    <div>
-                      <dt>Rust</dt>
+      <div class="groups">
+        {
+          groups.map((group) => (
+            <section id={group.id} class="group" data-group>
+              <h2>{group.title}</h2>
+              <dl>
+                {group.commands.map(([name, detail]) => {
+                  const entry = optionalLookup.get(name);
+                  return (
+                    <div data-command={`${name} ${detail}`.toLowerCase()}>
+                      <dt>
+                        <code>{name}</code>
+                      </dt>
                       <dd>
-                        <code>{entry.rust}</code>
-                        {entry.rustRegister && <code>{entry.rustRegister}</code>}
+                        {detail}
+                        {entry && (
+                          <a
+                            class="tag"
+                            href={`#optional-${entry.id}`}
+                            aria-label={`${name} is optional, see its setup`}
+                          >
+                            optional
+                          </a>
+                        )}
                       </dd>
                     </div>
-                    {platforms
-                      .filter(([, key]) => entry.kind === "feature" || entry[key])
-                      .map(([label, key]) => (
-                        <div>
-                          <dt>{label}</dt>
-                          <dd>
-                            {entry[key] === null ? (
-                              <span class="builtins-optional__none">Not available</span>
-                            ) : /^(On|In) /.test(entry[key] ?? "") ? (
-                              entry[key]
-                            ) : (
-                              <code>{entry[key]}</code>
-                            )}
-                            {key !== "cli" && entry[`${key}Register`] && (
-                              <code>{entry[`${key}Register`]}</code>
-                            )}
-                          </dd>
-                        </div>
-                      ))}
-                  </dl>
-                </article>
-              ))}
-            </div>
-          </div>
-        ))
-      }
-    </div>
-  </section>
-
-  <section class="builtins-index section section-alt">
-    <div class="container">
-      <div class="builtins-index__jump">
-        {
-          groupedBuiltins.map(([letter]) => (
-            <a href={`#group-${letter}`}>{letter}</a>
-          ))
-        }
-      </div>
-
-      <div class="builtins-groups">
-        {
-          groupedBuiltins.map(([letter, names]) => (
-            <section id={`group-${letter}`} class="builtins-group">
-              <div class="builtins-group__heading">
-                <span class="builtins-eyebrow">Group</span>
-                <h2>{letter}</h2>
-                <p>{names.length} commands</p>
-              </div>
-              <div class="builtins-group__grid">
-                {
-                  names.map((name) => {
-                    const entry = optionalLookup.get(name);
-                    return entry ? (
-                      <a class="builtins-chip-link" href={`#optional-${entry.id}`}>
-                        <code class={`builtins-chip builtins-tone-${entry.tone}`}>{name}</code>
-                      </a>
-                    ) : (
-                      <code class="builtins-chip">{name}</code>
-                    );
-                  })
-                }
-              </div>
+                  );
+                })}
+              </dl>
             </section>
           ))
         }
+        <p id="filter-empty" class="empty" hidden>
+          No builtin matches. You can
+          <a href="/docs/custom-builtins/">add your own command</a>.
+        </p>
       </div>
     </div>
-  </section>
+
+    <section id="optional" class="optional">
+      <h2>Set up optional commands</h2>
+      <p>
+        Your program turns these on; a script cannot. The{" "}
+        <a href="/docs/optional-commands/">setup guide</a> has complete examples for
+        each platform.
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Command</th>
+            <th scope="col">Rust</th>
+            {platforms.map(([label]) => <th scope="col">{label}</th>)}
+          </tr>
+        </thead>
+        {
+          optionalGroups.map((group) => (
+            <tbody>
+              <tr class="kind">
+                <th colspan="5" scope="rowgroup">
+                  {group.title} <span>{group.detail}</span>
+                </th>
+              </tr>
+              {group.entries.map((entry) => (
+                <tr id={`optional-${entry.id}`}>
+                  <th scope="row">
+                    <a href={`/docs/${entry.guide}/`}>{entry.commands.join(", ")}</a>
+                    <span>{entry.summary}</span>
+                  </th>
+                  <td data-label="Rust">
+                    <span>
+                      {entry.crate ? "crate " : "feature "}
+                      <code>{entry.crate ?? entry.id}</code>
+                    </span>
+                    {entry.rust && (
+                      <code>
+                        {entry.rust.split(/(?=\.env\()|(?<=, )/).map((part) => (
+                          <Fragment>
+                            {part}
+                            <wbr />
+                          </Fragment>
+                        ))}
+                      </code>
+                    )}
+                  </td>
+                  {platforms.map(([label, key]) => {
+                    const value = entry[key];
+                    const [kind, name] =
+                      key === "python"
+                        ? ["extra", entry.pythonExtra]
+                        : ["package", key === "node" ? entry.nodePackage : undefined];
+                    return (
+                      <td data-label={label}>
+                        {name && (
+                          <span>
+                            {kind} <code>{name}</code>
+                          </span>
+                        )}
+                        {value === null ? (
+                          <span class="none">no</span>
+                        ) : value.startsWith("feature ") ? (
+                          <span>
+                            feature <code>{value.slice(8)}</code>
+                          </span>
+                        ) : isCode(value) ? (
+                          <code>{value}</code>
+                        ) : (
+                          value
+                        )}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          ))
+        }
+      </table>
+    </section>
+
+    <footer class="more">
+      <h2>Need another command?</h2>
+      <p>
+        Add your own in <a href="/docs/custom-builtins/">Rust</a>,
+        <a href="/docs/custom-builtins-js/">JavaScript</a> or{" "}
+        <a href="/docs/start-python/">Python</a>. The list on this page is checked
+        against{" "}<a href={inventoryHref}>the commands the code registers</a>.
+      </p>
+    </footer>
+  </div>
 </BaseLayout>
 
+<script>
+  const filter = document.querySelector<HTMLElement>("#filter");
+  const input = document.querySelector<HTMLInputElement>("#filter-input");
+  const status = document.querySelector<HTMLElement>("#filter-status");
+  const empty = document.querySelector<HTMLElement>("#filter-empty");
+  const groups = [...document.querySelectorAll<HTMLElement>("[data-group]")];
+
+  if (filter && input && status && empty) {
+    filter.hidden = false;
+
+    const apply = () => {
+      const words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
+      let shown = 0;
+      for (const group of groups) {
+        let inGroup = 0;
+        for (const row of group.querySelectorAll<HTMLElement>("[data-command]")) {
+          const text = row.dataset.command ?? "";
+          const match = words.every((word) => text.includes(word));
+          row.hidden = !match;
+          if (match) inGroup += 1;
+        }
+        group.hidden = inGroup === 0;
+        const link = document.querySelector<HTMLElement>(`[data-nav="${group.id}"]`);
+        if (link) link.hidden = inGroup === 0;
+        shown += inGroup;
+      }
+      empty.hidden = shown > 0;
+      status.textContent = shown === 1 ? "1 command" : `${shown} commands`;
+    };
+
+    input.addEventListener("input", apply);
+    // A browser can restore the text after going back.
+    window.addEventListener("pageshow", apply);
+
+    // A link to a filtered-out place must still work.
+    window.addEventListener("hashchange", () => {
+      const target = document.getElementById(location.hash.slice(1));
+      if (target?.hidden) {
+        input.value = "";
+        apply();
+        target.scrollIntoView();
+      }
+    });
+  }
+</script>
+
 <style>
-  .builtins-hero {
-    background: linear-gradient(180deg, #f8f6ef 0%, var(--color-white) 100%);
+  .builtins {
+    --line: rgb(10 22 54 / 0.12);
+    padding-top: 3rem;
+    padding-bottom: var(--space-xl);
   }
-  .builtins-hero__grid {
+  .builtins [hidden] {
+    display: none !important;
+  }
+  .builtins a {
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 2px;
+  }
+  .builtins a:focus-visible,
+  .filter input:focus-visible {
+    outline: 2px solid var(--color-navy);
+    outline-offset: 2px;
+  }
+  .builtins h2 {
+    font-size: 1.375rem;
+    letter-spacing: -0.01em;
+    text-wrap: balance;
+  }
+
+  .intro {
     display: grid;
-    grid-template-columns: minmax(0, 1.15fr) minmax(320px, 0.85fr);
-    gap: 1.25rem;
-    align-items: start;
+    gap: var(--space-md);
+    padding-bottom: var(--space-lg);
   }
-  .builtins-hero__copy,
-  .builtins-hero__panel,
-  .builtins-group,
-  .builtins-index__jump {
-    border: 1px solid rgb(10 22 54 / 0.12);
-    background: rgb(255 255 255 / 0.84);
-    box-shadow: 0 16px 40px rgb(10 22 54 / 0.04);
-  }
-  .builtins-hero__copy,
-  .builtins-hero__panel {
-    display: grid;
-    gap: 0.85rem;
-    padding: 1.35rem;
-  }
-  .builtins-eyebrow {
-    display: inline-flex;
-    font-size: 0.78rem;
-    font-weight: 600;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--color-navy);
-  }
-  .builtins-hero h1,
-  .builtins-group__heading h2 {
-    font-size: clamp(2.2rem, 5vw, 4.4rem);
-    line-height: 0.98;
-    letter-spacing: -0.03em;
-  }
-  .builtins-hero h2 {
-    font-size: clamp(1.5rem, 2.6vw, 2rem);
-    line-height: 1.08;
+  .intro h1 {
     letter-spacing: -0.02em;
   }
-  .builtins-hero p,
-  .builtins-group__heading p {
-    color: rgb(64 64 64 / 0.92);
-    font-size: 1.02rem;
-  }
-  .builtins-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.75rem;
-  }
-  .builtins-legend > .builtins-eyebrow {
+  .intro > p {
+    max-width: 65ch;
     color: var(--color-slate);
+    text-wrap: pretty;
   }
-  .builtins-legend {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.55rem;
+  .tag,
+  .builtins a.tag {
+    padding: 0.05rem 0.4rem;
+    border: 1px solid rgb(212 164 58 / 0.55);
+    background: rgb(212 164 58 / 0.14);
+    color: #6b4800;
+    font-size: 0.8125rem;
+    white-space: nowrap;
+    text-decoration: none;
   }
-  .builtins-legend__item {
-    display: inline-flex;
+  .builtins a.tag:hover {
+    background: rgb(212 164 58 / 0.32);
+  }
+
+  .filter {
+    display: grid;
+    grid-template-columns: minmax(0, 32rem) auto;
     align-items: center;
-    min-height: 2rem;
-    padding: 0.3rem 0.65rem;
-    font-size: 0.8rem;
+    gap: 0.35rem 1rem;
+    margin-top: var(--space-sm);
+  }
+  .filter label {
+    grid-column: 1 / -1;
     font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
   }
-  .builtins-actions a,
-  .builtins-index__jump a {
-    display: inline-flex;
-    align-items: center;
-    min-height: 2.7rem;
-    padding: 0.65rem 0.95rem;
-    border: 1px solid rgb(10 22 54 / 0.16);
-    background: rgb(255 255 255 / 0.72);
+  .filter input {
+    width: 100%;
+    min-height: 3rem;
+    padding: 0 0.9rem;
+    border: 1px solid rgb(10 22 54 / 0.45);
+    border-radius: var(--radius);
+    background: var(--color-white);
     color: var(--color-obsidian);
-    font-weight: 500;
+    font: inherit;
+  }
+  .filter input::placeholder {
+    color: #5c5c5c;
+    opacity: 1;
+  }
+  .filter p {
+    color: var(--color-slate);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .index {
+    display: grid;
+    grid-template-columns: 13rem minmax(0, 1fr);
+    gap: 3rem;
+    align-items: start;
+    padding-top: var(--space-lg);
+    border-top: 1px solid var(--line);
+  }
+  .groups-nav {
+    position: sticky;
+    top: calc(var(--header-height) + 1.5rem);
+  }
+  .groups-nav ul {
+    list-style: none;
+  }
+  .groups-nav a {
+    display: block;
+    padding: 0.3rem 0;
+    color: var(--color-slate);
+    font-size: 0.9375rem;
     text-decoration: none;
   }
-  .builtins-actions a:hover,
-  .builtins-index__jump a:hover {
-    text-decoration: none;
-    border-color: rgb(10 22 54 / 0.3);
+  .groups-nav a:hover {
+    color: var(--color-navy);
+    text-decoration: underline;
   }
-  .builtins-index__jump {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.75rem;
-    padding: 1rem;
-    margin-bottom: 1rem;
+  .groups-nav__optional {
+    margin-top: 0.6rem;
+    padding-top: 0.6rem;
+    border-top: 1px solid var(--line);
   }
-  .builtins-groups {
+
+  .groups {
     display: grid;
-    gap: 1rem;
-  }
-  .builtins-group {
-    display: grid;
-    grid-template-columns: minmax(0, 12rem) minmax(0, 1fr);
-    gap: 1rem;
-    padding: 1rem;
-  }
-  .builtins-group__heading {
-    display: grid;
-    gap: 0.45rem;
+    gap: 2.75rem;
+    min-height: 60vh;
     align-content: start;
   }
-  .builtins-group__heading h2 {
-    font-size: clamp(2rem, 3vw, 2.75rem);
+  .group,
+  .optional,
+  .optional tr[id] {
+    scroll-margin-top: calc(var(--header-height) + 1.25rem);
   }
-  .builtins-group__grid {
-    display: flex;
-    flex-wrap: wrap;
-    align-content: start;
-    gap: 0.65rem;
+  .group dl {
+    columns: 2 22rem;
+    column-gap: 2.5rem;
+    margin-top: 0.75rem;
   }
-  .builtins-chip {
-    display: inline-flex;
-    align-items: center;
-    min-height: 2.2rem;
-    padding: 0.4rem 0.75rem;
-    background: #10151f;
-    color: #edf2fb;
-    font-family: var(--font-mono);
-    font-size: 0.84rem;
-  }
-  .builtins-tone-gold {
-    border: 1px solid rgb(212 164 58 / 0.28);
-    background: rgb(212 164 58 / 0.12);
-    color: #7a5200;
-  }
-  .builtins-tone-mint {
-    border: 1px solid rgb(24 125 89 / 0.24);
-    background: rgb(24 125 89 / 0.12);
-    color: #0d5b40;
-  }
-  .builtins-tone-sky {
-    border: 1px solid rgb(31 102 179 / 0.24);
-    background: rgb(31 102 179 / 0.12);
-    color: #0b4f97;
-  }
-  .builtins-tone-rose {
-    border: 1px solid rgb(176 62 108 / 0.24);
-    background: rgb(176 62 108 / 0.12);
-    color: #8c2350;
-  }
-  .builtins-tone-violet {
-    border: 1px solid rgb(106 76 201 / 0.24);
-    background: rgb(106 76 201 / 0.12);
-    color: #5b3db1;
-  }
-  .builtins-tone-amber {
-    border: 1px solid rgb(196 110 32 / 0.28);
-    background: rgb(196 110 32 / 0.12);
-    color: #8a4a08;
-  }
-  .builtins-tone-teal {
-    border: 1px solid rgb(15 118 128 / 0.24);
-    background: rgb(15 118 128 / 0.12);
-    color: #0a5961;
-  }
-  .builtins-tone-slate {
-    border: 1px solid rgb(71 85 105 / 0.28);
-    background: rgb(71 85 105 / 0.12);
-    color: #364152;
-  }
-  .builtins-tone-plum {
-    border: 1px solid rgb(134 46 156 / 0.24);
-    background: rgb(134 46 156 / 0.12);
-    color: #6f2183;
-  }
-  .builtins-legend__item--always {
-    background: #10151f;
-    color: #edf2fb;
-  }
-  .builtins-chip-link {
-    text-decoration: none;
-  }
-  .builtins-chip-link:hover .builtins-chip {
-    border-color: currentColor;
-  }
-  .builtins-optional .container,
-  .builtins-optional__group {
+  .group dl > div {
     display: grid;
+    grid-template-columns: 6.75rem minmax(0, 1fr);
     gap: 0.75rem;
+    align-items: baseline;
+    padding: 0.45rem 0;
+    border-bottom: 1px solid var(--line);
+    break-inside: avoid;
   }
-  .builtins-optional .container {
-    gap: 2rem;
-  }
-  .builtins-optional h2 {
-    font-size: clamp(1.8rem, 3vw, 2.5rem);
-    line-height: 1.08;
-    letter-spacing: -0.02em;
-  }
-  .builtins-optional__intro {
-    display: grid;
-    gap: 0.75rem;
-  }
-  .builtins-optional h3 {
-    font-size: 1.3rem;
-  }
-  .builtins-optional p {
-    max-width: 42rem;
-    color: rgb(64 64 64 / 0.92);
-  }
-  .builtins-optional__list {
-    border-top: 1px solid rgb(10 22 54 / 0.12);
-  }
-  .builtins-optional__item {
-    display: grid;
-    grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
-    grid-template-rows: auto 1fr;
-    gap: 0.6rem 2rem;
-    padding: 1.25rem 0;
-    border-bottom: 1px solid rgb(10 22 54 / 0.12);
-    scroll-margin-top: 5rem;
-  }
-  .builtins-optional__names {
-    display: flex;
-    flex-wrap: wrap;
-    align-content: start;
-    gap: 0.5rem;
-  }
-  .builtins-optional__item > p {
-    grid-column: 1;
-    grid-row: 2;
-  }
-  .builtins-optional__item dl {
-    grid-column: 2;
-    grid-row: 1 / span 2;
-    display: grid;
-    align-content: start;
-    gap: 0.5rem;
-    margin: 0;
-  }
-  .builtins-optional__item dl > div {
-    display: grid;
-    grid-template-columns: 4.5rem minmax(0, 1fr);
-    gap: 0.75rem;
-  }
-  .builtins-optional__item dt {
+  .group dt code {
+    padding: 0;
+    background: none;
+    font-size: 0.9375rem;
     font-weight: 600;
   }
-  .builtins-optional__item dd {
-    display: grid;
-    justify-items: start;
-    gap: 0.3rem;
-    margin: 0;
+  .group dd {
+    color: var(--color-slate);
+    font-size: 0.9375rem;
+    line-height: 1.45;
   }
-  .builtins-optional__item dd code {
-    font-family: var(--font-mono);
-    font-size: 0.84rem;
-    overflow-wrap: anywhere;
+  .group dd .tag {
+    margin-left: 0.4rem;
   }
-  .builtins-optional__none {
+  .empty {
     color: var(--color-slate);
   }
+
+  .optional {
+    margin-top: var(--space-xl);
+    padding-top: var(--space-lg);
+    border-top: 1px solid var(--line);
+  }
+  .optional > p,
+  .more p {
+    max-width: 65ch;
+    margin-top: 0.5rem;
+    color: var(--color-slate);
+  }
+  .optional table {
+    width: 100%;
+    margin-top: 1.25rem;
+    border-collapse: collapse;
+    font-size: 0.9375rem;
+  }
+  .optional th,
+  .optional td {
+    padding: 0.7rem 1rem 0.7rem 0;
+    border-bottom: 1px solid var(--line);
+    text-align: left;
+    vertical-align: top;
+  }
+  .optional thead th {
+    font-weight: 600;
+  }
+  .optional .kind th {
+    padding-top: 1.5rem;
+    font-weight: 600;
+  }
+  .optional .kind span,
+  .optional tr[id] th span {
+    color: var(--color-slate);
+    font-weight: 400;
+  }
+  .optional .kind span {
+    margin-left: 0.5rem;
+  }
+  .optional thead th:nth-child(2) {
+    width: 32%;
+  }
+  .optional td:nth-child(n + 3) code,
+  .optional td > span code {
+    white-space: nowrap;
+  }
+  .optional tr[id] th {
+    width: 24%;
+    font-weight: 400;
+  }
+  .optional tr[id] th a {
+    font-family: var(--font-mono);
+    font-size: 0.875rem;
+    font-weight: 600;
+  }
+  .optional tr[id] th span {
+    display: block;
+    margin-top: 0.2rem;
+    line-height: 1.4;
+  }
+  .optional tr:target {
+    background: rgb(212 164 58 / 0.14);
+  }
+  .optional td > span:not(.none) {
+    display: block;
+    margin-bottom: 0.25rem;
+  }
+  .optional td code {
+    font-size: 0.8125rem;
+    overflow-wrap: anywhere;
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+  }
+  .none {
+    color: #5c5c5c;
+  }
+
+  .more {
+    margin-top: var(--space-xl);
+  }
+
   @media (max-width: 900px) {
-    .builtins-optional__item {
+    .index {
       grid-template-columns: minmax(0, 1fr);
-      grid-template-rows: none;
+      gap: 1.75rem;
     }
-    .builtins-optional__item > p,
-    .builtins-optional__item dl {
-      grid-column: 1;
-      grid-row: auto;
+    .groups-nav {
+      position: static;
     }
-    .builtins-hero__grid,
-    .builtins-group {
-      grid-template-columns: 1fr;
+    .groups-nav ul {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0 1.25rem;
+    }
+    .groups-nav a {
+      padding: 0.5rem 0;
+    }
+    .groups-nav__optional {
+      margin-top: 0;
+      padding-top: 0;
+      border-top: none;
+    }
+    .filter {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .optional thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    .optional table,
+    .optional tbody,
+    .optional tr,
+    .optional th,
+    .optional td {
+      display: block;
+    }
+    .optional tr[id] {
+      padding: 0.9rem 0;
+      border-bottom: 1px solid var(--line);
+    }
+    .optional tr[id] th,
+    .optional td {
+      width: auto;
+      padding: 0.15rem 0;
+      border-bottom: none;
+    }
+    .optional td {
+      position: relative;
+      padding-left: 4.75rem;
+    }
+    .optional td::before {
+      content: attr(data-label);
+      position: absolute;
+      left: 0;
+      font-weight: 600;
+    }
+    .optional td:nth-child(n + 3) code {
+      white-space: normal;
+    }
+    .optional .kind span {
+      display: block;
+      margin-left: 0;
     }
   }
 </style>

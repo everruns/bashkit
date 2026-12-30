@@ -320,7 +320,8 @@ later I/O. Cancellation does not roll back host side effects already performed.
 | Rust tools and scripted tools | Existing informational output streams and final tool results | Existing tool queues do not provide end-to-end bounded backpressure. Native Python/JS `BashTool.execute` byte sinks are supported separately. |
 | Native C ABI | `bashkit_execute_streaming`, byte callbacks and optional capture | Callbacks are synchronous; no custom-command registration. See [C API](c-api.md#streaming-output). |
 | Pyodide / JupyterLite | Existing synchronous execution | Async commands and byte sinks are unavailable. |
-| WASI libraries | Shared core library | No published streaming embedding API. |
+| Java (experimental) | `Bash.builder().command` | Commands stream; `exec` returns captured output. See the [package guide](../crates/bashkit-java/README.md). |
+| Other WASI libraries | Shared core library | No published streaming embedding API. |
 | Non-JS component / Hyperlight | Experimental component API | No streaming interface across the component boundary. |
 | Native npm package's threaded WASI/browser fallback | Existing generated addon API | Public command/sink wrapper helpers are not exposed through its browser entry. Use `@everruns/bashkit-wasm` for these APIs. |
 

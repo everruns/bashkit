@@ -1,152 +1,161 @@
 [
   {
     "id": "jq",
-    "commands": ["jq", "yq"],
+    "commands": [
+      "jq",
+      "yq"
+    ],
     "kind": "feature",
-    "tone": "gold",
     "summary": "Query and edit JSON and YAML.",
     "guide": "jq",
-    "rust": "cargo add bashkit --features jq",
-    "python": "On by default",
-    "node": "On by default",
-    "cli": "On by default"
+    "python": "on",
+    "node": "on",
+    "cli": "on"
   },
   {
     "id": "git",
-    "commands": ["git"],
+    "commands": [
+      "git"
+    ],
     "kind": "feature",
-    "tone": "mint",
     "summary": "Git repositories on the virtual filesystem.",
     "guide": "git",
-    "rust": "cargo add bashkit --features git",
-    "rustRegister": ".git(GitConfig::new())",
+    "rust": ".git(GitConfig::new())",
     "python": null,
     "node": null,
-    "cli": "On by default"
+    "cli": "on"
   },
   {
     "id": "ssh",
-    "commands": ["scp", "sftp", "ssh"],
+    "commands": [
+      "scp",
+      "sftp",
+      "ssh"
+    ],
     "kind": "feature",
-    "tone": "sky",
     "summary": "Remote commands and file transfer to hosts you allow.",
     "guide": "ssh",
-    "rust": "cargo add bashkit --features ssh",
-    "rustRegister": ".ssh(SshConfig::new().allow(\"host\"))",
+    "rust": ".ssh(SshConfig::new().allow(\"host\"))",
     "python": null,
     "node": null,
     "cli": null
   },
   {
     "id": "python",
-    "commands": ["python", "python3"],
+    "commands": [
+      "python",
+      "python3"
+    ],
     "kind": "feature",
-    "tone": "rose",
     "summary": "Python inside the shell.",
     "guide": "python",
-    "rust": "cargo add bashkit --features python",
-    "rustRegister": ".python().env(\"BASHKIT_ALLOW_INPROCESS_PYTHON\", \"1\")",
+    "rust": ".python().env(\"BASHKIT_ALLOW_INPROCESS_PYTHON\", \"1\")",
     "python": "Bash(python=True)",
-    "node": "new Bash({ python: true })",
-    "cli": "On by default"
+    "node": "python: true",
+    "cli": "on"
   },
   {
     "id": "typescript",
-    "commands": ["bun", "deno", "node", "ts", "typescript"],
+    "commands": [
+      "bun",
+      "deno",
+      "node",
+      "ts",
+      "typescript"
+    ],
     "kind": "feature",
-    "tone": "violet",
     "summary": "TypeScript and JavaScript inside the shell.",
     "guide": "builtin_typescript",
-    "rust": "cargo add bashkit --features typescript",
-    "rustRegister": ".typescript()",
+    "rust": ".typescript()",
     "python": "BashTool(typescript=True)",
-    "node": "new Bash({ typescript: true })",
+    "node": "typescript: true",
     "cli": null
   },
   {
     "id": "sqlite",
-    "commands": ["sqlite", "sqlite3"],
+    "commands": [
+      "sqlite",
+      "sqlite3"
+    ],
     "kind": "feature",
-    "tone": "amber",
     "summary": "SQLite databases on the virtual filesystem.",
     "guide": "sqlite",
-    "rust": "cargo add bashkit --features sqlite",
-    "rustRegister": ".sqlite().env(\"BASHKIT_ALLOW_INPROCESS_SQLITE\", \"1\")",
+    "rust": ".sqlite().env(\"BASHKIT_ALLOW_INPROCESS_SQLITE\", \"1\")",
     "python": "Bash(sqlite=True)",
-    "node": "new Bash({ sqlite: true })",
-    "cli": "On by default"
+    "node": "sqlite: true",
+    "cli": "on"
   },
   {
     "id": "mcpfs",
-    "commands": ["mcpfs"],
+    "commands": [
+      "mcpfs"
+    ],
     "kind": "feature",
-    "tone": "teal",
     "summary": "MCP servers mounted as files and commands.",
     "guide": "mcpfs",
-    "rust": "cargo add bashkit --features mcpfs",
-    "rustRegister": ".mcp_mount(\"/mcp\", mount)",
+    "rust": ".mcp_mount(\"/mcp\", mount)",
     "python": "Bash(mcp=[...])",
-    "node": "new Bash({ mcp: [...] })",
-    "cli": "cargo install bashkit-cli --features mcpfs"
+    "node": "mcp: [...]",
+    "cli": "feature mcpfs"
   },
   {
     "id": "terminal",
-    "commands": ["vi"],
+    "commands": [
+      "vi"
+    ],
     "kind": "feature",
-    "tone": "slate",
     "summary": "A screen editor, inside a terminal session.",
     "guide": "terminal",
-    "rust": "cargo add bashkit --features terminal",
-    "python": "In a Terminal session",
-    "node": "In a Terminal session",
+    "python": "in a Terminal",
+    "node": "in a Terminal",
     "cli": null
   },
   {
     "id": "markkit",
-    "commands": ["markkit"],
+    "commands": [
+      "markkit"
+    ],
     "kind": "add-on",
-    "tone": "plum",
+    "crate": "bashkit-markkit",
     "summary": "PDF, DOCX, XLSX, HTML and more to Markdown.",
     "guide": "markkit-fetchkit",
-    "crate": "bashkit-markkit",
-    "rust": "bashkit-markkit = { git = \"https://github.com/everruns/bashkit\" }",
-    "rustRegister": ".command(\"markkit\", bashkit_markkit::Markkit)",
-    "python": "pip install \"bashkit[markkit]\"",
-    "pythonRegister": "Bash(commands=[markkit()])",
-    "node": "npm install @everruns/bashkit-markkit",
-    "nodeRegister": "new Bash({ commands: [markkit()] })",
+    "rust": ".command(\"markkit\", Markkit)",
+    "pythonExtra": "markkit",
+    "python": "Bash(commands=[markkit()])",
+    "nodePackage": "@everruns/bashkit-markkit",
+    "node": "new Bash({ commands: [markkit()] })",
     "cli": null
   },
   {
     "id": "fetchkit",
-    "commands": ["fetchkit"],
+    "commands": [
+      "fetchkit"
+    ],
     "kind": "add-on",
-    "tone": "plum",
+    "crate": "bashkit-fetchkit",
     "summary": "Web pages as Markdown, from URLs you allow.",
     "guide": "markkit-fetchkit",
-    "crate": "bashkit-fetchkit",
-    "rust": "bashkit-fetchkit = { git = \"https://github.com/everruns/bashkit\" }",
-    "rustRegister": ".command(\"fetchkit\", bashkit_fetchkit::Fetchkit)",
-    "python": "pip install \"bashkit[fetchkit]\"",
-    "pythonRegister": "Bash(commands=[fetchkit()])",
-    "node": "npm install @everruns/bashkit-fetchkit",
-    "nodeRegister": "new Bash({ commands: [fetchkit()] })",
+    "rust": ".command(\"fetchkit\", Fetchkit)",
+    "pythonExtra": "fetchkit",
+    "python": "Bash(commands=[fetchkit()])",
+    "nodePackage": "@everruns/bashkit-fetchkit",
+    "node": "new Bash({ commands: [fetchkit()] })",
     "cli": null
   },
   {
     "id": "llm",
-    "commands": ["llm"],
+    "commands": [
+      "llm"
+    ],
     "kind": "add-on",
-    "tone": "plum",
+    "crate": "bashkit-llm",
     "summary": "Language model calls, with keys held by the host.",
     "guide": "llm-command",
-    "crate": "bashkit-llm",
-    "rust": "bashkit-llm = { git = \"https://github.com/everruns/bashkit\" }",
-    "rustRegister": ".command(\"llm\", llm)",
-    "python": "pip install \"bashkit[llm]\"",
-    "pythonRegister": "Bash(commands=[llm(anthropic_key=key)])",
-    "node": "npm install @everruns/bashkit-llm",
-    "nodeRegister": "new Bash({ commands: [llm({ anthropicKey: key })] })",
+    "rust": ".command(\"llm\", llm)",
+    "pythonExtra": "llm",
+    "python": "Bash(commands=[llm(anthropic_key=key)])",
+    "nodePackage": "@everruns/bashkit-llm",
+    "node": "new Bash({ commands: [llm({ anthropicKey: key })] })",
     "cli": null
   }
 ]

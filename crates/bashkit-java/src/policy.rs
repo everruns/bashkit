@@ -11,7 +11,7 @@ use url::{Host, Url};
 
 use crate::wire::Reader;
 
-const FORMAT: u8 = 2;
+const FORMAT: u8 = 3;
 
 pub struct Config {
     pub profile: ExecutionProfileName,
@@ -25,6 +25,8 @@ pub struct Config {
     pub caller_root: bool,
     pub http: Vec<HttpGrant>,
     pub hooks: HashSet<String>,
+    /// Commands that Java implements.
+    pub host_commands: Vec<String>,
 }
 
 impl Config {
@@ -82,6 +84,7 @@ impl Config {
         let hooks = (0..r.u32()?)
             .map(|_| r.str())
             .collect::<Result<HashSet<_>, _>>()?;
+        let host_commands = (0..r.u32()?).map(|_| r.str()).collect::<Result<_, _>>()?;
         Ok(Config {
             profile,
             username,
@@ -93,6 +96,7 @@ impl Config {
             caller_root,
             http,
             hooks,
+            host_commands,
         })
     }
 }

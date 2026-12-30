@@ -57,6 +57,9 @@ Repo-root `docs/` is for user-facing site articles.
   page shows, and in `docs/optional-commands.md`.
   `scripts/tests/test_optional_commands.py` fails when a feature in
   `builtins.json` or a crate in `contrib/` is missing from either.
+- The site's builtins page groups the commands by task and describes each one.
+  Both come from `site/src/data/builtin-groups.json`; the same test fails when a
+  new command has no entry there.
 - Inline SVG diagrams must not contain blank lines between `<svg>` and `</svg>`.
   CommonMark ends raw HTML blocks at blank lines, which renders the remaining
   SVG elements as code. `site/scripts/verify-inline-svg.mjs` enforces this for
