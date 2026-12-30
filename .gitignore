@@ -45,4 +45,4 @@ node_modules/
 # Nested example workspaces
 /examples/hyperlight/target/
 /examples/hyperlight/host/target/
-/contrib/llm/target/
+/contrib/*/target/

@@ -66,6 +66,9 @@ cargo binstall bashkit-cli
 | `realfs` | off | `--mount-ro` / `--mount-rw` host filesystem mounts |
 | `mcpfs` | off | `--mcp` MCP servers mounted as files ([guide](../crates/bashkit/docs/mcpfs.md#cli)) |
 
+[Optional commands](optional-commands.md) compares this with the Rust, Python and
+Node packages.
+
 Build without interactive (library-only deps):
 
 ```bash

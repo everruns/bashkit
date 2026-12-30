@@ -8,4 +8,5 @@
 * [Interactive Shell](interactive-shell.md) - Interactive REPL design with rustyline-based line editing.
 * [In-Process Terminal](in-process-terminal.md) - PTY-like in-memory terminal around a Bash session, with a screen model, raw-mode device, and the vi builtin.
 * [llm Command](llm-command.md) - Opt-in `llm` command in `contrib/llm`, compatible with the llm CLI, on Everruns model drivers.
+* [markkit and fetchkit Commands](markkit-fetchkit-commands.md) - Opt-in `markkit` and `fetchkit` commands in `contrib/`, with the identical interface of the CLIs, on the VFS and network allowlist.
 * [MCP Filesystem](mcp-filesystem.md) - mcpfs-compatible mounting of MCP servers as read-only resources, skills and executable tools (feature `mcpfs`).

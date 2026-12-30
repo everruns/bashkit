@@ -1,17 +1,14 @@
-//! `markkit` and `fetchkit` builtins: the standalone CLIs inside the sandbox.
-//!
-//! Run with:
+//! The `fetchkit` command in a shell: the standalone CLI inside the sandbox.
 //!
 //! ```bash
-//! cargo run --example markkit_fetchkit --features markkit,fetchkit
+//! cargo run --example fetchkit
 //! # also fetch a real page through the network allowlist:
-//! LIVE_URL=https://example.com cargo run --example markkit_fetchkit --features markkit,fetchkit
+//! LIVE_URL=https://example.com cargo run --example fetchkit
 //! ```
 //!
 //! The offline part serves a page from an in-process `HttpTransport`, so it is
 //! deterministic in CI and still exercises the real request path (allowlist,
-//! redirects, response limits). Each step asserts its result, so the example
-//! fails loudly if the builtins regress.
+//! redirects, response limits). Each step asserts its result.
 
 use std::sync::Arc;
 
@@ -19,6 +16,7 @@ use async_trait::async_trait;
 use bashkit::{
     Bash, HttpResponse, HttpTransport, HttpTransportError, HttpTransportRequest, NetworkAllowlist,
 };
+use bashkit_fetchkit::Fetchkit;
 
 /// Stand-in for a web server: `/docs` redirects to `/docs/intro`, which serves HTML.
 struct DocsSite;
@@ -68,38 +66,12 @@ fn step(title: &str, r: &bashkit::ExecResult) {
 async fn main() -> anyhow::Result<()> {
     const SITE: &str = "http://93.184.216.34";
     let mut bash = Bash::builder()
+        .builtin("fetchkit", Box::new(Fetchkit))
         .network(NetworkAllowlist::new().allow(SITE))
         .http_transport(Arc::new(DocsSite))
         .build();
 
-    // 1. A file in the VFS -> Markdown.
-    let r = bash
-        .exec(
-            r#"mkdir -p /work && cd /work
-               printf '<h1>Report</h1><ul><li>alpha</li><li>beta</li></ul>' > report.html
-               markkit extract report.html --file"#,
-        )
-        .await?;
-    step("markkit extract report.html --file", &r);
-    anyhow::ensure!(r.exit_code == 0 && r.stdout.contains("# Report"));
-    anyhow::ensure!(r.stdout.contains("- alpha"));
-
-    // 2. Pipeline stdin, JSON output, piped into jq.
-    let r = bash
-        .exec(r#"echo '<p>Hello <b>world</b></p>' | markkit extract - --json | jq -r .markdown"#)
-        .await?;
-    step("markkit extract - --json | jq", &r);
-    anyhow::ensure!(r.exit_code == 0 && r.stdout.contains("Hello **world**"));
-
-    // 3. markkit on a URL: the redirect hop is re-checked against the allowlist.
-    let r = bash
-        .exec(&format!("markkit extract {SITE}/docs --main-content"))
-        .await?;
-    step("markkit extract URL --main-content", &r);
-    anyhow::ensure!(r.exit_code == 0 && r.stdout.contains("# Getting started"));
-    anyhow::ensure!(!r.stdout.contains("skip me"));
-
-    // 4. fetchkit: Markdown with YAML frontmatter, then JSON status via jq.
+    // 1. fetchkit: Markdown with YAML frontmatter, then JSON status via jq.
     let r = bash.exec(&format!("fetchkit fetch {SITE}/docs")).await?;
     step("fetchkit fetch URL", &r);
     anyhow::ensure!(r.exit_code == 0 && r.stdout.starts_with("---"));
@@ -113,12 +85,12 @@ async fn main() -> anyhow::Result<()> {
     step("fetchkit fetch -o json | jq .status_code", &r);
     anyhow::ensure!(r.stdout.trim() == "200");
 
-    // 5. Off the allowlist: refused before any request leaves the sandbox.
+    // 2. Off the allowlist: refused before any request leaves the sandbox.
     let r = bash.exec("fetchkit fetch https://evil.example/").await?;
     step("fetchkit fetch (not allowlisted)", &r);
     anyhow::ensure!(r.exit_code != 0);
 
-    // 6. Host-only flags parse but fail closed.
+    // 3. Host-only flags parse but fail closed.
     let r = bash
         .exec(&format!("fetchkit fetch {SITE}/docs --render-rakers"))
         .await?;
@@ -127,16 +99,14 @@ async fn main() -> anyhow::Result<()> {
 
     // Optional: a real page over the network, e.g. LIVE_URL=https://example.com
     if let Ok(url) = std::env::var("LIVE_URL") {
-        let origin = url::Url::parse(&url)?.origin().ascii_serialization();
+        let origin = url.split('/').take(3).collect::<Vec<_>>().join("/");
         let mut live = Bash::builder()
+            .builtin("fetchkit", Box::new(Fetchkit))
             .network(NetworkAllowlist::new().allow(&origin))
             .build();
         let r = live.exec(&format!("fetchkit fetch {url}")).await?;
         step("LIVE fetchkit fetch", &r);
         anyhow::ensure!(r.exit_code == 0, "live fetchkit failed");
-        let r = live.exec(&format!("markkit extract {url}")).await?;
-        step("LIVE markkit extract", &r);
-        anyhow::ensure!(r.exit_code == 0, "live markkit failed");
     }
 
     println!("ok");

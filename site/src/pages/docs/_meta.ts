@@ -110,6 +110,16 @@ export const DOC_META: DocMeta[] = [
     section: "Getting started",
   },
   {
+    slug: "optional-commands",
+    title: "Optional commands",
+    summary: "Turn on git, Python, SQLite, markkit, fetchkit, llm and more, per platform.",
+    seoTitle: "Turn on optional Bashkit commands",
+    seoDescription:
+      "Set up the optional Bashkit commands in Rust, Python, Node and the CLI: git, ssh, Python, TypeScript, SQLite, MCP files, markkit, fetchkit and llm.",
+    section: "Getting started",
+    editPath: "docs/optional-commands.md",
+  },
+  {
     slug: "llm-tools",
     title: "LLM tools",
     summary: "Expose Bashkit as a sandboxed tool for agent frameworks.",
@@ -316,13 +326,12 @@ export const DOC_META: DocMeta[] = [
   {
     slug: "markkit-fetchkit",
     title: "markkit and fetchkit",
-    summary: "Document-to-Markdown and URL fetching builtins with the standalone CLIs' interface.",
-    seoTitle: "Bashkit markkit and fetchkit builtins",
+    summary: "Opt-in: document-to-Markdown and URL fetching commands with the standalone CLIs' interface.",
+    seoTitle: "Bashkit markkit and fetchkit commands",
     seoDescription:
       "Convert PDF, DOCX and HTML to Markdown and fetch URLs inside Bashkit with the exact markkit and fetchkit CLIs, sandboxed.",
     section: "External CLIs",
-    collection: "rustdocs",
-    editPath: "crates/bashkit/docs/markkit-fetchkit.md",
+    editPath: "docs/markkit-fetchkit.md",
   },
   {
     slug: "compatibility",

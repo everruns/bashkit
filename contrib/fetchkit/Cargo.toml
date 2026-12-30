@@ -1,0 +1,42 @@
+# `fetchkit` for bashkit: the fetchkit CLI (URL to Markdown) as a command.
+#
+# Important decision: own workspace, like contrib/llm and contrib/markkit, to
+# keep its parsers out of bashkit's own dependency tree and lockfile.
+# Versioned in step with bashkit. See knowledge/integrations/markkit-fetchkit-commands.md.
+[workspace]
+
+[package]
+name = "bashkit-fetchkit"
+version = "0.26.0"
+edition = "2024"
+rust-version = "1.96"
+license = "MIT"
+authors = ["Mykhailo Chalyi <mike@chaliy.name>", "Everruns"]
+repository = "https://github.com/everruns/bashkit"
+description = "The fetchkit command for bashkit: URLs to Markdown through the network allowlist"
+keywords = ["bash", "markdown", "fetch", "agent", "everruns"]
+categories = ["command-line-utilities", "web-programming::http-client"]
+readme = "README.md"
+
+[features]
+default = ["ring"]
+# Crypto backend of bashkit's HTTP client: exactly as in bashkit.
+ring = ["bashkit/ring"]
+aws-lc-rs = ["bashkit/aws-lc-rs"]
+
+[dependencies]
+bashkit = { version = "0.26.0", path = "../../crates/bashkit", default-features = false, features = ["http_client"] }
+async-trait = "0.1"
+bytes = "1"
+# Important decision: depend on `fetchkit-cli`'s library (`fetchkit_cli::run`)
+# rather than re-declaring its flags. No `reqwest-tls`: all traffic goes through
+# bashkit's HttpClient, so fetchkit adds no TLS stack.
+fetchkit-cli = { version = "0.7.2", default-features = false, features = ["docs-pdf", "docs-markkit"] }
+fetchkit = { version = "0.7.2", default-features = false, features = ["docs-pdf", "docs-markkit"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread"] }
+
+[dev-dependencies]
+bashkit = { path = "../../crates/bashkit", default-features = false, features = ["jq"] }
+anyhow = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

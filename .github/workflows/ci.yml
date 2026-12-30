@@ -497,16 +497,6 @@ jobs:
           cargo test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" -p bashkit --features terminal --test integration -- terminal_tests l_term_
           cargo test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" -p bashkit --features terminal --doc terminal
 
-      # markkit/fetchkit builtins are `cfg(markkit|fetchkit)` (off by default),
-      # so the main "Run tests" step compiles them out entirely.
-      - name: Run markkit/fetchkit builtin tests
-        if: matrix.suite == 'features'
-        run: |
-          cargo test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" -p bashkit --features markkit,fetchkit --lib -- builtins::markkit:: builtins::fetchkit::
-          cargo test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" -p bashkit --features markkit,fetchkit --test integration -- markkit_builtin_tests fetchkit_builtin_tests
-          cargo test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" -p bashkit --features markkit --test integration -- markkit_builtin_tests
-          cargo test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" -p bashkit --features markkit,fetchkit --doc -- markkit_fetchkit_guide
-
       # mcpfs mounts are `cfg(mcpfs)` (off by default). Covers parity with
       # real mcpfs (goldens), laziness, isolation, limits; with and without
       # http_client (Streamable HTTP transport, credential injection).
@@ -722,7 +712,6 @@ jobs:
           cargo run --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" --example realfs_readwrite --features realfs
           cargo run --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" --example sqlite_basic --features sqlite
           cargo run --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" --example sqlite_workflow --features sqlite
-          cargo run --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" --example markkit_fetchkit --features markkit,fetchkit
           cargo run --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" --example mcpfs_single --features mcpfs
           cargo run --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" --example mcpfs_multi --features mcpfs
           cargo run --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" --example mcpfs_events --features mcpfs,jq
@@ -855,6 +844,64 @@ jobs:
       - name: License check (cargo-deny)
         run: cargo deny --config ../../deny.toml check licenses sources
 
+  # The opt-in `markkit` and `fetchkit` commands, each a workspace of its own.
+  contrib-documents:
+    name: Contrib ${{ matrix.crate }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        crate: [markkit, fetchkit]
+    defaults:
+      run:
+        working-directory: contrib/${{ matrix.crate }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@9522411a9bce8484da960823fc2f46e52f981f71 # 1.100.0
+        with:
+          components: rustfmt, clippy
+
+      - name: Check formatting
+        run: cargo fmt -- --check
+
+      - name: Run clippy
+        run: cargo clippy --locked --all-targets --all-features -- -D warnings
+
+      - name: Run tests
+        run: cargo test --locked
+
+      # markkit also works in a shell without an HTTP client.
+      - name: Run tests without the HTTP client
+        if: matrix.crate == 'markkit'
+        run: cargo test --locked --no-default-features
+
+      - name: Build documentation
+        run: cargo doc --locked --no-deps
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+
+      - name: Run the example
+        run: cargo run --locked --example ${{ matrix.crate }}
+
+      # Both crates keep bashkit's floor for consumers.
+      - name: Install the consumer floor toolchain
+        uses: dtolnay/rust-toolchain@d86e0fa8f147d6539442c26a61ebba8becc19489 # 1.96.0
+
+      - name: Check on the consumer Rust floor
+        run: cargo +1.96.0 check --locked
+
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2
+        with:
+          tool: cargo-deny
+
+      - name: License check (cargo-deny)
+        run: cargo deny --config ../../deny.toml check licenses sources
+
   fuzz-check:
     name: Fuzz build and smoke (plan=${{ matrix.execution_plan }}, ${{ matrix.shard }})
     runs-on: ubuntu-latest
@@ -909,7 +956,7 @@ jobs:
   check:
     name: Check
     if: always()
-    needs: [msrv, lint, audit, test, jq-native, cpython-platforms, windows-containment, test-windows, examples, fuzz-check, contrib-llm, wasm, wasm-component, wasm-web]
+    needs: [msrv, lint, audit, test, jq-native, cpython-platforms, windows-containment, test-windows, examples, fuzz-check, contrib-llm, contrib-documents, wasm, wasm-component, wasm-web]
     runs-on: ubuntu-latest
     steps:
       - name: Verify all jobs passed
@@ -925,6 +972,7 @@ jobs:
              [[ "${{ needs.examples.result }}" != "success" ]] || \
              [[ "${{ needs.fuzz-check.result }}" != "success" ]] || \
              [[ "${{ needs.contrib-llm.result }}" != "success" ]] || \
+             [[ "${{ needs.contrib-documents.result }}" != "success" ]] || \
              [[ "${{ needs.wasm.result }}" != "success" ]] || \
              [[ "${{ needs.wasm-component.result }}" != "success" ]] || \
              [[ "${{ needs.wasm-web.result }}" != "success" ]]; then

@@ -41,7 +41,7 @@
 //! | Structured data | `json`, `csv`, `tomlq`, `semver` |
 //! | Network | `curl`, `wget`, `http` (requires [`NetworkAllowlist`]) |
 //! | Arithmetic | `bc` |
-//! | Optional / feature-gated | `python`, `python3` (`python` or `cpython`), `git` (`git`), `ts`, `typescript`, `node`, `deno`, `bun` (`typescript`), `ssh`, `scp`, `sftp` (`ssh`), `sqlite`, `sqlite3` (`sqlite`), `markkit` (`markkit`), `fetchkit` (`fetchkit`), `vi` (`terminal`) |
+//! | Optional / feature-gated | `python`, `python3` (`python` or `cpython`), `git` (`git`), `ts`, `typescript`, `node`, `deno`, `bun` (`typescript`), `ssh`, `scp`, `sftp` (`ssh`), `sqlite`, `sqlite3` (`sqlite`), `vi` (`terminal`) |
 //!
 //! # Shell Features
 //!
@@ -4666,22 +4666,6 @@ pub mod sqlite_guide {}
 #[cfg(feature = "mcpfs")]
 #[doc = include_str!("../docs/mcpfs.md")]
 pub mod mcpfs_guide {}
-
-/// Guide for the `markkit` and `fetchkit` builtins (features `markkit`, `fetchkit`).
-///
-/// Topics covered:
-/// - Same CLI as the standalone tools (`markkit extract`, `fetchkit fetch`)
-/// - VFS files, pipeline stdin, and the network allowlist
-/// - Limits that can only be lowered
-/// - Flags refused in the sandbox (`mcp`, `--ocr`, `--render-rakers`, ...)
-///
-/// **Related:** `BashBuilder::network`, `NetworkAllowlist`, [`threat_model`]
-#[cfg(all(
-    any(feature = "markkit", feature = "fetchkit"),
-    not(target_family = "wasm")
-))]
-#[doc = include_str!("../docs/markkit-fetchkit.md")]
-pub mod markkit_fetchkit_guide {}
 
 /// Guide for embedded TypeScript execution via the ZapCode interpreter.
 ///
