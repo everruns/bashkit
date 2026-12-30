@@ -36,6 +36,12 @@ impl CommandStatus {
 pub trait Command: Send + Sync {
     /// Consume input and write output before returning completion.
     async fn execute(&self, ctx: CommandContext<'_>) -> Result<CommandStatus>;
+
+    /// One line for a model on how to use the command, as
+    /// [`Builtin::llm_hint`].
+    fn llm_hint(&self) -> Option<&'static str> {
+        None
+    }
 }
 
 /// Capabilities available for one command invocation.
@@ -553,6 +559,10 @@ impl Drop for CommandIo {
 impl Builtin for CommandAdapter {
     fn streams_io(&self) -> bool {
         true
+    }
+
+    fn llm_hint(&self) -> Option<&'static str> {
+        self.command.llm_hint()
     }
 
     async fn execute(&self, ctx: BuiltinContext<'_>) -> Result<ExecResult> {

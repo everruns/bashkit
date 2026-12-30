@@ -31,6 +31,10 @@ impl Drop for CountDrop {
 
 #[async_trait]
 impl Command for Probe {
+    fn llm_hint(&self) -> Option<&'static str> {
+        Some("probe: test command")
+    }
+
     async fn execute(&self, ctx: CommandContext<'_>) -> Result<CommandStatus> {
         let arg = |i: usize| ctx.args.get(i).map(String::as_str).unwrap_or_default();
         match arg(0) {
@@ -112,7 +116,7 @@ impl Command for Probe {
 }
 
 fn import(command: impl Command + 'static) -> ImportedCommand {
-    let info = CommandInfo::new("probe", "1.2.3").hint("probe: test command");
+    let info = CommandInfo::new("probe", "1.2.3");
     let exported = export_command(info, command);
     // SAFETY: made by `export_command` and still held.
     unsafe { import_command(&exported.handle) }.unwrap()

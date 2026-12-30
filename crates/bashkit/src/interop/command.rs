@@ -217,7 +217,7 @@ pub struct CommandInfo {
     /// Version of the add-on.
     #[serde(default)]
     pub version: String,
-    /// One line for a model on how to use the command.
+    /// The command's [`Command::llm_hint`], filled in by [`export_command`].
     #[serde(default)]
     pub hint: Option<String>,
 }
@@ -230,12 +230,6 @@ impl CommandInfo {
             version: version.into(),
             hint: None,
         }
-    }
-
-    /// Set [`hint`](Self::hint).
-    pub fn hint(mut self, hint: impl Into<String>) -> Self {
-        self.hint = Some(hint.into());
-        self
     }
 }
 
@@ -635,6 +629,7 @@ pub struct ImportedCommand {
     owned: Arc<BashkitCommandAbiOwnedHandleV1>,
     vtable: BashkitCommandAbiVTableV1,
     info: CommandInfo,
+    hint: Option<&'static str>,
 }
 
 impl ImportedCommand {
@@ -642,6 +637,27 @@ impl ImportedCommand {
     pub fn info(&self) -> &CommandInfo {
         &self.info
     }
+
+    /// The command as a builtin with this name, for APIs that take one.
+    pub fn into_builtin(self, name: impl Into<String>) -> Box<dyn crate::Builtin> {
+        Box::new(crate::command::CommandAdapter {
+            name: name.into(),
+            command: Arc::new(self),
+        })
+    }
+}
+
+/// `llm_hint` returns `&'static str`. Add-ons bring few distinct hints, so each
+/// is kept once for the rest of the process.
+fn keep_hint(hint: &str) -> &'static str {
+    static HINTS: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+    let mut hints = HINTS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(kept) = hints.iter().find(|kept| **kept == hint) {
+        return kept;
+    }
+    let kept: &'static str = Box::leak(hint.into());
+    hints.push(kept);
+    kept
 }
 
 /// Use a command from another binary in this one.
@@ -692,6 +708,7 @@ pub unsafe fn import_command(
     Ok(ImportedCommand {
         owned,
         vtable,
+        hint: info.hint.as_deref().map(keep_hint),
         info,
     })
 }
@@ -733,6 +750,10 @@ impl ImportedCommand {
 
 #[async_trait]
 impl Command for ImportedCommand {
+    fn llm_hint(&self) -> Option<&'static str> {
+        self.hint
+    }
+
     async fn execute(&self, ctx: CommandContext<'_>) -> Result<CommandStatus> {
         #[cfg(feature = "http_client")]
         let http = ctx.http_client.as_ref().map(|http| WireHttp {
@@ -843,9 +864,12 @@ impl Drop for Exported {
 /// named [`BASHKIT_COMMAND_CAPSULE_NAME`] for Python, or an External with
 /// [`BASHKIT_COMMAND_ABI_NAPI_TYPE_TAG`] for Node.
 pub fn export_command(
-    info: CommandInfo,
+    mut info: CommandInfo,
     command: impl Command + 'static,
 ) -> BashkitCommandAbiOwnedHandleV1 {
+    if info.hint.is_none() {
+        info.hint = command.llm_hint().map(str::to_string);
+    }
     let exported = Arc::new(Exported {
         info,
         command: Arc::new(command),
