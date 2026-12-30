@@ -46,9 +46,10 @@ use serde::Deserialize;
 /// Upper bound on one raw `readDir` response. The TS dispatcher keeps the
 /// encoded listing below [`MAX_LISTING_ENTRY_BYTES`] so this never trips on
 /// a valid listing.
-const MAX_LISTING_RESPONSE_BYTES: u64 = 128 * 1024 * 1024;
+pub(crate) const MAX_LISTING_RESPONSE_BYTES: u64 = 128 * 1024 * 1024;
 /// Byte budget the TS dispatcher applies to a listing's encoded entries.
-const MAX_LISTING_ENTRY_BYTES: u64 = MAX_LISTING_RESPONSE_BYTES - RESPONSE_OVERHEAD_BYTES;
+pub(crate) const MAX_LISTING_ENTRY_BYTES: u64 =
+    MAX_LISTING_RESPONSE_BYTES - RESPONSE_OVERHEAD_BYTES;
 /// JSON escapes one content byte to at most six (`\u0001`); base64 needs 4/3.
 const MAX_JSON_EXPANSION: u64 = 6;
 /// Room for the response envelope and bounded error messages.
@@ -143,7 +144,7 @@ struct WireResponse {
     oversize: Option<f64>,
 }
 
-fn invalid(msg: impl Into<String>) -> bashkit::Error {
+pub(crate) fn invalid(msg: impl Into<String>) -> bashkit::Error {
     IoError::new(ErrorKind::InvalidData, msg.into()).into()
 }
 
@@ -153,7 +154,10 @@ fn callback_failed() -> bashkit::Error {
 
 /// Dispatch one request to JS under the process-wide callback semaphore and
 /// return the raw JSON response.
-async fn dispatch(callback: Arc<LazyFsTsfn>, request: String) -> bashkit::Result<String> {
+pub(crate) async fn dispatch(
+    callback: Arc<LazyFsTsfn>,
+    request: String,
+) -> bashkit::Result<String> {
     // Bound concurrent JS callbacks across all instances (issue #982).
     let _permit = crate::callback_semaphore()
         .acquire()
@@ -170,12 +174,12 @@ async fn dispatch(callback: Arc<LazyFsTsfn>, request: String) -> bashkit::Result
 }
 
 /// Non-negative finite number truncated to an integer, else `None`.
-fn whole(n: Option<f64>) -> Option<u64> {
+pub(crate) fn whole(n: Option<f64>) -> Option<u64> {
     n.filter(|v| v.is_finite() && *v >= 0.0).map(|v| v as u64)
 }
 
 /// Largest raw response accepted for a `readFile` of up to `max_bytes` bytes.
-fn max_file_response_bytes(max_bytes: u64) -> u64 {
+pub(crate) fn max_file_response_bytes(max_bytes: u64) -> u64 {
     max_bytes
         .saturating_mul(MAX_JSON_EXPANSION)
         .saturating_add(RESPONSE_OVERHEAD_BYTES)

@@ -248,7 +248,7 @@ are visible as directories. Files and symlinks can be copied across mounts;
 cross-mount rename reports a typed cross-device error because copy-delete is not
 atomic.
 
-## Host-backed filesystem (JS)
+## Host-backed filesystem (WASM)
 
 The wasm bindings accept an `fs` object, so scripts run directly against storage
 you own, a Durable Object, an OPFS handle, IndexedDB, instead of the in-memory
@@ -282,7 +282,7 @@ object exposes. Reads and writes bypass the in-memory quotas. See
 [`@everruns/bashkit-wasm`](https://github.com/everruns/bashkit/blob/main/crates/bashkit-wasm/README.md#host-backed-filesystem)
 for the full method table and error-code list.
 
-## Host-backed filesystem (Python)
+## Host-backed filesystem (Python and Node)
 
 `FileSystem.host(obj)` mounts an object with the methods `stat`, `read_dir` and
 `read_file` like any other filesystem, so `ls`, `find`, `cat`, `grep`, globs and
@@ -296,13 +296,17 @@ bash.execute_sync("grep -rl TODO /project | head -5")
 
 `read_range` lets large files be read in parts, and `write_file` makes the
 filesystem writable. An `OSError` raised by a method becomes the usual message of
-its `errno`. As in JS, the object is the security boundary. The methods are plain
+its `errno`. As with WASM, the object is the security boundary. The methods are plain
 ones, not `async`. See the
 [Python README](https://github.com/everruns/bashkit/blob/main/crates/bashkit-python/README.md#a-file-system-answered-by-python).
 
-In Node, `FileSystem.lazy({ readDir, readFile })` mounts a read-only tree from
-two callbacks and caches what they return. An error with a known `code`
-(`EACCES`, …) is reported as that error.
+In Node, `FileSystem.host(obj)` takes the object that the wasm bindings take as
+`fs`, described above. `read`, `stat` and `readDir` are enough for a read-only
+filesystem, and the methods may be `async`. Use `execute()`, not `executeSync()`.
+`FileSystem.lazy({ readDir, readFile })` is for large read-only trees: it caches
+what two callbacks return.
+
+In Java, `fs(Path)` takes a path of any `java.nio.file` file system.
 
 ## System directories
 
@@ -356,9 +360,9 @@ in memory, and hides a host file of that name.
 
 The wasm bindings additionally accept `fs`, an embedder-supplied filesystem
 that replaces the in-memory VFS entirely. See
-[Host-backed filesystem (JS)](#host-backed-filesystem-js) above. In Python and
+[Host-backed filesystem (WASM)](#host-backed-filesystem-wasm) above. In Python and
 Node, `FileSystem.host()` and `FileSystem.lazy()` are mounted instead, see
-[Host-backed filesystem (Python)](#host-backed-filesystem-python).
+[Host-backed filesystem (Python and Node)](#host-backed-filesystem-python-and-node).
 
 ## See also
 

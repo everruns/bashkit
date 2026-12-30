@@ -722,8 +722,12 @@ call is synchronous and cheap: nothing is cached, so the host may change its
 content at any time, `stat` is asked directly, ranged reads (`read_range`) and
 writes are possible, and `execute_sync()` works. The methods run on the thread
 that runs the script; `async` ones are refused, since an event loop that waits for
-the script could not run them. The WASM `fs` object replaces the whole
-filesystem and cannot be mounted; the Node binding has no writable host.
+the script could not run them. In Node, `FileSystem.host(obj)` takes the object of the WASM bindings, so one
+object works in both, with `read`, `stat` and `readDir` as the required part. It
+uses the transport of `FileSystem.lazy()` and its rules: `execute()` only, no
+calls from helper threads, no C ABI export. The WASM `fs` object replaces the
+whole filesystem and cannot be mounted. Java's `fs(Path)` takes any
+`java.nio.file` file system. The C API mounts host directories only.
 All three bindings turn errno names into errors with one table,
 `fs/errno.rs`.
 

@@ -13,6 +13,7 @@
 //! work. This prevents CodeQL `rust/access-invalid-pointer` alerts caused by
 //! holding a raw-pointer-derived `&self` across `block_on` or `.await` points.
 
+mod host_fs;
 mod lazy_fs;
 mod mcp;
 mod runtime_functions;
@@ -239,7 +240,7 @@ enum FileSystemHandle {
 // receives mutable handle bytes or function pointers.
 pub struct NativeFileSystemState {
     inner: FileSystemHandle,
-    /// A `FileSystem.lazy()` handle: waits on JS promises, so it must never
+    /// A `FileSystem.lazy()` or `FileSystem.host()` handle: waits on JS promises, so it must never
     /// cross the blocking C ABI bridge (see `mount_lazy_file_system`).
     is_lazy: bool,
     /// Lazy-mount bookkeeping of the owning instance, for `bash.fs()` and
@@ -454,7 +455,7 @@ impl NativeFileSystemState {
     fn to_external(&self, env: Env) -> napi::Result<Unknown<'static>> {
         if self.is_lazy {
             return Err(napi::Error::from_reason(
-                "lazy filesystems cannot be exported with toExternal(); mount them with bash.mount() instead",
+                "lazy and host filesystems cannot be exported with toExternal(); mount them with bash.mount() instead",
             ));
         }
         let export = || {
@@ -685,6 +686,30 @@ pub fn lazy_file_system(
         standalone_fs_limits(fs_limits.as_ref()),
     )));
     let fs: Arc<dyn BashFileSystem> = Arc::new(ReadOnlyFs::new(lazy));
+    Ok(External::new(NativeFileSystemState::lazy(fs)))
+}
+
+/// Create a filesystem that a JS object answers, see `host_fs.rs`. `methods`
+/// names the methods the object has.
+#[napi(
+    js_name = "__hostFileSystem",
+    ts_args_type = "dispatcher: (request: string) => Promise<string>, methods: string[], fsLimits?: JsFsLimits"
+)]
+pub fn host_file_system(
+    dispatcher: napi::bindgen_prelude::Function<String, napi::bindgen_prelude::Promise<String>>,
+    methods: Vec<String>,
+    fs_limits: Option<JsFsLimits>,
+) -> napi::Result<External<NativeFileSystemState>> {
+    let tsfn: lazy_fs::LazyFsTsfn = dispatcher
+        .build_threadsafe_function::<String>()
+        .weak::<true>()
+        .build()?;
+    let max_file_size = standalone_fs_limits(fs_limits.as_ref()).max_file_size;
+    let fs: Arc<dyn BashFileSystem> = Arc::new(PosixFs::new(host_fs::JsHostFs::new(
+        tsfn,
+        methods,
+        max_file_size,
+    )));
     Ok(External::new(NativeFileSystemState::lazy(fs)))
 }
 
@@ -2897,7 +2922,7 @@ impl Bash {
     ) -> napi::Result<()> {
         if !fs.is_lazy {
             return Err(napi::Error::from_reason(
-                "mountLazyFileSystem requires a FileSystem.lazy() handle",
+                "mountLazyFileSystem requires a FileSystem.lazy() or FileSystem.host() handle",
             ));
         }
         let mounted_fs = fs.export_fs()?;
@@ -3732,7 +3757,7 @@ impl BashTool {
     ) -> napi::Result<()> {
         if !fs.is_lazy {
             return Err(napi::Error::from_reason(
-                "mountLazyFileSystem requires a FileSystem.lazy() handle",
+                "mountLazyFileSystem requires a FileSystem.lazy() or FileSystem.host() handle",
             ));
         }
         let mounted_fs = fs.export_fs()?;
