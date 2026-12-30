@@ -378,3 +378,88 @@ date -d '2026-12-22 10:00 +2 days' +%F
 ### exit_code: 1
 ### expect
 ### end
+
+### date_tz_offset
+# The offset is what has to be added to local time to get UTC
+for tz in CET-1 EST5 EST+5 UTC0 UTC+3 IST-5:30 '<+0330>-3:30' '<-03>3'; do
+  TZ=$tz date -d @0 '+%F %H:%M %Z %z'
+done
+### expect
+1970-01-01 01:00 CET +0100
+1969-12-31 19:00 EST -0500
+1969-12-31 19:00 EST -0500
+1970-01-01 00:00 UTC +0000
+1969-12-31 21:00 UTC -0300
+1970-01-01 05:30 IST +0530
+1970-01-01 03:30 +0330 +0330
+1969-12-31 21:00 -03 -0300
+### end
+
+### date_tz_offset_and_dst_name
+# Without a rule, daylight saving time has the dates of the USA
+TZ=CET-1CEST date -d @0 +%H
+for tz in CET-1CEST PST8PDT NST3:30NDT AAA-2BBB-4; do
+  TZ=$tz date -d @1705315200 '+%F %H:%M %Z %z'
+  TZ=$tz date -d @1721040000 '+%F %H:%M %Z %z'
+done
+### expect
+01
+2024-01-15 11:40 CET +0100
+2024-07-15 12:40 CEST +0200
+2024-01-15 02:40 PST -0800
+2024-07-15 03:40 PDT -0700
+2024-01-15 07:10 NST -0330
+2024-07-15 08:10 NDT -0230
+2024-01-15 12:40 AAA +0200
+2024-07-15 14:40 BBB +0400
+### end
+
+### date_tz_rule
+# The last second before each change and the first one after it
+export TZ=CET-1CEST,M3.5.0,M10.5.0/3
+for t in 1711846799 1711846800 1729990799 1729990800; do date -d @$t '+%F %T %Z'; done
+TZ=AEST-10AEDT,M10.1.0,M4.1.0/3 date -d @1705315200 '+%F %T %Z'
+TZ=IST-1GMT0,M10.5.0,M3.5.0/1 date -d @1705315200 '+%F %T %Z'
+date -d '2024-07-15 12:00' +%s
+### expect
+2024-03-31 01:59:59 CET
+2024-03-31 03:00:00 CEST
+2024-10-27 02:59:59 CEST
+2024-10-27 02:00:00 CET
+2024-01-15 21:40:00 AEDT
+2024-01-15 10:40:00 GMT
+1721037600
+### end
+
+### date_tz_none_or_invalid
+# No zone and an invalid one are UTC, without an error
+unset TZ; TZ= date -d @0 '+%H %Z %z'
+TZ=UTC date -d @0 '+%H %Z %z'
+for tz in Not/A_Zone A-1 5 -1 CET- 'CET -1'; do TZ=$tz date -d @0 '+%H %z'; done
+### expect
+00 UTC +0000
+00 UTC +0000
+00 +0000
+00 +0000
+00 +0000
+00 +0000
+00 +0000
+00 +0000
+### end
+
+### date_tz_offset_in_other_commands
+# ls -l is in date_timezone_tests.rs, because its layout differs
+cd /tmp && export TZ=CET-1CEST
+touch -d @1705315200 tz_file
+date -r tz_file +%H:%M
+stat -c %y tz_file
+find tz_file -printf '%TH:%TM %T@\n'
+printf '%(%H:%M %Z)T\n' 1705315200
+touch -t 202401151140 tz_file && stat -c %Y tz_file
+### expect
+11:40
+2024-01-15 11:40:00.000000000 +0100
+11:40 1705315200.0000000000
+11:40 CET
+1705315200
+### end

@@ -66,6 +66,19 @@ print(time.strftime('%Z', (2024, 7, 1, 0, 0, 0, 0, 183, 1)))";
     assert_eq!(python(Some(&long), code).await, utc);
 }
 
+/// `TZ` can be a rule instead of a name.
+#[tokio::test]
+async fn a_posix_rule_sets_the_zone() {
+    let code = "
+import time
+print(time.tzname, time.timezone, time.altzone)
+print(*(time.strftime('%H:%M %Z', time.localtime(t)) for t in (1705315200, 1721040000)))";
+    assert_eq!(
+        python(Some("CET-1CEST"), code).await,
+        "('CET', 'CEST') -3600 -7200\n11:40 CET 12:40 CEST\n"
+    );
+}
+
 /// Daylight saving time that starts and ends, offsets of half an hour, one
 /// below zero (Dublin), a skipped day (Apia), and times far away.
 #[tokio::test]

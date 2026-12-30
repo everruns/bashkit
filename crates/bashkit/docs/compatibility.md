@@ -154,7 +154,7 @@ compliance spec for details.
 | `watch` | `INTERVAL COMMAND` | Execute periodically (virtual mode) |
 | `file` | (none) | Detect file type via magic bytes |
 | `less` | (none) | View file (behaves like cat in virtual mode) |
-| `stat` | `-c FORMAT` | Display file metadata |
+| `stat` | `-c FORMAT` (`%n %N %s %a %A %F`, times `%x %y %z %w` and `%X %Y %Z %W`) | Display file metadata |
 | `tar` | `-c`, `-x`, `-t`, `-v`, `-f`, `-z`/`--gzip`, `-j`/`--bzip2`, `-C`, `-O`, `-P`/`--absolute-names`, `-T`/`--files-from`, `--strip-components`, `--exclude`, `--` | Archive operations; auto-detects gzip/bzip2 while reading |
 | `gzip` | `-d`, `-k`, `-f` | Compress files |
 | `gunzip` | `-k`, `-f` | Decompress files |
@@ -196,14 +196,16 @@ unchanged. Hardened profiles expose elapsed time in 100 ms lower-bound buckets.
 
 `date` defaults to UTC when the shell environment has no `TZ`; it never reads
 the host process timezone. A valid IANA identifier or alias in `TZ` (for example
-`America/Chicago`, `Etc/GMT+6`, or `UTC`) controls display and the interpretation
+`America/Chicago`, `Etc/GMT+6`, or `UTC`) or a POSIX rule (`CET-1`,
+`CET-1CEST,M3.5.0,M10.5.0/3`) controls display and the interpretation
 of timezone-naive `-d` values. Explicit input offsets and `Z` identify an instant
 independently of `TZ`; the output is then rendered in the selected zone. `-u`
 always renders UTC while naive input still uses the selected sandbox zone.
 
-IANA transition rules apply at DST boundaries. Nonexistent local wall times
+The rules of the zone apply at DST boundaries. `CET-1CEST`, without a rule, has
+DST at the dates of the USA, as in glibc without a `posixrules` file. Nonexistent local wall times
 fail; repeated wall times choose the earlier instant deterministically. Empty,
-invalid, POSIX-rule, and path-style `TZ` values fail closed to UTC. Formats use
+invalid, and path-style `TZ` values fail closed to UTC. Formats use
 Chrono's validated strftime implementation, plus GNU `%N`, `%3N`, `%6N`, and
 `%9N` fractional-second forms.
 
