@@ -934,49 +934,30 @@ impl<'a> Lexer<'a> {
     /// Consume a backtick command substitution at the cursor and append it
     /// to `word` as `$(cmd)`.
     fn read_backtick_into(&mut self, word: &mut String) -> Result<(), String> {
+        if self.read_backtick(word, false) {
+            Ok(())
+        } else {
+            Err(UNCLOSED_BACKTICK.to_string())
+        }
+    }
+
+    /// Returns whether the closing `` ` `` was there.
+    fn read_backtick(&mut self, out: &mut String, dquote: bool) -> bool {
         self.advance(); // consume opening `
-        word.push_str("$(");
-        // `` `(cmd)` `` must not read as `$((`.
-        if self.peek_char() == Some('(') {
-            word.push(' ');
+        out.push_str("$(");
+        let body_start = out.len();
+        let closed = super::read_backtick_body(std::iter::from_fn(|| self.advance()), dquote, out);
+        // What follows an open backquote is text, so its `$(` stays open, too.
+        if closed {
+            defer_backtick_syntax_error(
+                out,
+                body_start,
+                self.max_subst_depth,
+                self.in_backtick_check,
+            );
+            out.push_str("\n)"); // the body may end with a comment
         }
-        let body_start = word.len();
-        let mut closed = false;
-        while let Some(c) = self.peek_char() {
-            if c == '`' {
-                self.advance(); // consume closing `
-                closed = true;
-                break;
-            }
-            if c == '\\' {
-                // In backticks, backslash only escapes $, `, \, newline
-                self.advance();
-                if let Some(next) = self.peek_char() {
-                    if matches!(next, '$' | '`' | '\\' | '\n') {
-                        word.push(next);
-                        self.advance();
-                    } else {
-                        word.push('\\');
-                        word.push(next);
-                        self.advance();
-                    }
-                }
-            } else {
-                word.push(c);
-                self.advance();
-            }
-        }
-        if !closed {
-            return Err(UNCLOSED_BACKTICK.to_string());
-        }
-        defer_backtick_syntax_error(
-            word,
-            body_start,
-            self.max_subst_depth,
-            self.in_backtick_check,
-        );
-        word.push(')');
-        Ok(())
+        closed
     }
 
     fn read_word(&mut self) -> Option<Token> {
@@ -2438,46 +2419,9 @@ impl<'a> Lexer<'a> {
     /// yet consumed) into `content` as `$(...)`. `\"` is `"` there, but keeps
     /// its backslash when the command is in a `${...}`.
     fn read_dquote_backtick_into(&mut self, content: &mut String, in_operand: bool) {
-        self.advance(); // consume opening `
-        content.push_str("$(");
-        if self.peek_char() == Some('(') {
-            content.push(' ');
-        }
-        let body_start = content.len();
-        let mut closed = false;
-        while let Some(c) = self.peek_char() {
-            if c == '`' {
-                self.advance();
-                closed = true;
-                break;
-            }
-            if c == '\\' {
-                self.advance();
-                if let Some(next) = self.peek_char() {
-                    if matches!(next, '$' | '`' | '\\') || (next == '"' && !in_operand) {
-                        content.push(next);
-                        self.advance();
-                    } else {
-                        content.push('\\');
-                        content.push(next);
-                        self.advance();
-                    }
-                }
-            } else {
-                content.push(c);
-                self.advance();
-            }
-        }
-        if !closed {
+        if !self.read_backtick(content, !in_operand) {
             self.unclosed(UNCLOSED_BACKTICK);
         }
-        defer_backtick_syntax_error(
-            content,
-            body_start,
-            self.max_subst_depth,
-            self.in_backtick_check,
-        );
-        content.push(')');
     }
 
     /// Read a double-quoted body after the opening `"` (consumed) up to
@@ -3121,10 +3065,15 @@ impl<'a> Lexer<'a> {
                     }
                     _ => out.push('$'),
                 },
-                '`' => super::backtick_as_subst(
-                    &mut std::iter::from_fn(|| lexer.advance()).peekable(),
-                    &mut out,
-                ),
+                '`' => {
+                    out.push_str("$(");
+                    super::read_backtick_body(
+                        std::iter::from_fn(|| lexer.advance()),
+                        false,
+                        &mut out,
+                    );
+                    out.push_str("\n)");
+                }
                 _ => push_literal_char(&mut out, c),
             }
         }

@@ -332,6 +332,9 @@ after a heredoc on the same line lex the same as anywhere else.
 backquotes to `$(...)`; a body that does not parse becomes
 `$(eval 'body')`, which reports the syntax error at run time and never runs
 anything else. `$(...)` keeps rejecting the script at parse time.
+`read_backtick_body` is the one reader of the text between backquotes, for
+words, double quotes, here-documents and arithmetic. As in bash it drops `\`
+with a newline everywhere, also in `'...'` and in comments.
 Quote continuations use the same backquote reader as ordinary words, so
 `'x'` followed immediately by a backquoted command is one mixed word.
 Unquoted substitution output still splits; static analysis reports nested
