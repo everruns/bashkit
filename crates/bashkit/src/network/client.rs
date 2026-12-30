@@ -227,6 +227,20 @@ impl Method {
         }
     }
 
+    /// The method with this name, in any case. `None` if it is not supported.
+    pub fn from_name(name: &str) -> Option<Self> {
+        [
+            Self::Get,
+            Self::Post,
+            Self::Put,
+            Self::Delete,
+            Self::Head,
+            Self::Patch,
+        ]
+        .into_iter()
+        .find(|method| method.as_str().eq_ignore_ascii_case(name))
+    }
+
     /// The method name in canonical uppercase form (`"GET"`, `"POST"`, ...).
     pub fn as_str(self) -> &'static str {
         match self {
@@ -667,6 +681,12 @@ impl HttpClient {
     /// Make a HEAD request to get headers without body.
     pub async fn head(&self, url: &str) -> Result<Response> {
         self.request(Method::Head, url, None).await
+    }
+
+    /// The time limit of a request that sets none.
+    #[cfg(feature = "interop")]
+    pub(crate) fn default_timeout(&self) -> Duration {
+        self.default_timeout
     }
 
     /// Get the maximum response size in bytes.

@@ -56,10 +56,21 @@ pub struct CommandContext<'a> {
     pub stdout: CommandOutput,
     /// Standard error after shell routing.
     pub stderr: CommandOutput,
+    /// The shell's HTTP client, with its allowlist and credentials. `None`
+    /// without network access.
+    #[cfg(feature = "http_client")]
+    pub http_client: Option<Arc<crate::HttpClient>>,
     extensions: Arc<crate::ExecutionExtensions>,
 }
 
 impl CommandContext<'_> {
+    /// Remaining wall-clock budget of the current `exec*` call, if limited.
+    pub fn remaining_deadline(&self) -> Option<std::time::Duration> {
+        self.execution_extension::<crate::builtins::ExecutionDeadline>()?
+            .try_with(crate::builtins::ExecutionDeadline::remaining)
+            .ok()
+    }
+
     /// A revocable request-scoped host extension.
     pub fn execution_extension<T: Send + Sync + 'static>(
         &self,
@@ -68,10 +79,22 @@ impl CommandContext<'_> {
     }
 }
 
+/// Standard streams of a command whose shell is in another binary
+/// ([`crate::interop::command`]). Budgets and routing stay with that shell.
+#[cfg(feature = "interop")]
+#[async_trait]
+pub(crate) trait RemoteIo: Send + Sync {
+    /// The next chunk of stdin; empty at its end.
+    async fn read(&self) -> Result<Vec<u8>>;
+    async fn write(&self, stream: Stream, bytes: &[u8]) -> Result<()>;
+}
+
 struct InputState {
     buffered: StreamData,
     offset: usize,
     pipe: Option<Arc<Pipe>>,
+    #[cfg(feature = "interop")]
+    remote: Option<Arc<dyn RemoteIo>>,
     _storage: crate::ExecutionBudgetLease,
 }
 
@@ -83,6 +106,20 @@ pub struct CommandInput {
 }
 
 impl CommandInput {
+    #[cfg(feature = "interop")]
+    fn remote(io: Arc<dyn RemoteIo>, budget: &ExecutionBudget) -> Result<Self> {
+        Ok(Self {
+            state: Arc::new(tokio::sync::Mutex::new(InputState {
+                buffered: StreamData::default(),
+                offset: 0,
+                pipe: None,
+                remote: Some(io),
+                _storage: budget.lease_bytes(0)?,
+            })),
+            budget: budget.clone(),
+        })
+    }
+
     /// Read at most one pipe-sized chunk. `None` means EOF.
     pub async fn read_chunk(&self) -> Result<Option<Vec<u8>>> {
         self.budget.check()?;
@@ -92,6 +129,10 @@ impl CommandInput {
             .budget
             .run(async {
                 let mut state = self.state.lock().await;
+                #[cfg(feature = "interop")]
+                if let Some(remote) = &state.remote {
+                    return remote.read().await;
+                }
                 if state.offset < state.buffered.len() {
                     let end = (state.offset + PIPE_CAPACITY).min(state.buffered.len());
                     let bytes = state.buffered.as_bytes()[state.offset..end].to_vec();
@@ -179,6 +220,8 @@ enum Destination {
     Pipe(Arc<Pipe>),
     Capture(Arc<Mutex<Capture>>),
     Scope(Arc<OutputScope>, Stream),
+    #[cfg(feature = "interop")]
+    Remote(Arc<dyn RemoteIo>, Stream),
 }
 
 /// An async output destination. Clones share ordering and request lifetime.
@@ -212,6 +255,10 @@ impl CommandOutput {
                     .await??;
             }
             Destination::Discard => {}
+            #[cfg(feature = "interop")]
+            Destination::Remote(remote, stream) => {
+                self.budget.run(remote.write(*stream, bytes)).await??
+            }
             Destination::Scope(scope, stream) => {
                 scope.push(*stream, &StreamData::from(bytes), &self.budget)?;
             }
@@ -271,6 +318,63 @@ impl CommandOutput {
     pub(crate) fn count_work(&self) -> Result<()> {
         self.budget.check()?;
         Ok(self.budget.consume_work(1)?)
+    }
+}
+
+/// What [`crate::interop::command`] rebuilds a context from, beside its fields.
+#[cfg(feature = "interop")]
+pub(crate) struct RemoteCall<'a> {
+    pub name: &'a str,
+    pub args: &'a [String],
+    pub env: &'a HashMap<String, String>,
+    pub cwd: &'a Path,
+    pub fs: Arc<dyn FileSystem>,
+    pub io: Arc<dyn RemoteIo>,
+    #[cfg(feature = "http_client")]
+    pub http_client: Option<Arc<crate::HttpClient>>,
+    pub deadline: Option<std::time::Duration>,
+}
+
+#[cfg(feature = "interop")]
+impl<'a> RemoteCall<'a> {
+    /// The context of a command whose shell is in another binary. Nothing is
+    /// counted here: the shell charges each read, write and request itself.
+    pub(crate) fn context(self) -> Result<CommandContext<'a>> {
+        let budget = ExecutionBudget::new(
+            &crate::ExecutionLimits {
+                max_work_units: u64::MAX,
+                max_aggregate_input_bytes: u64::MAX,
+                max_live_intermediate_bytes: u64::MAX,
+                timeout: std::time::Duration::MAX,
+                ..Default::default()
+            },
+            Arc::default(),
+        );
+        let mut extensions = crate::ExecutionExtensions::new().with(budget.clone());
+        if let Some(deadline) = self.deadline {
+            let _ = extensions.insert(crate::builtins::ExecutionDeadline::new(
+                crate::time_compat::RunTime::start(),
+                deadline,
+            ));
+        }
+        extensions.bind(crate::execution_capability::ExecutionScope::new());
+        let output = |stream| CommandOutput {
+            destination: Destination::Remote(self.io.clone(), stream),
+            budget: budget.clone(),
+        };
+        Ok(CommandContext {
+            name: self.name,
+            args: self.args,
+            env: self.env,
+            cwd: self.cwd,
+            fs: self.fs,
+            stdin: CommandInput::remote(self.io.clone(), &budget)?,
+            stdout: output(Stream::Out),
+            stderr: output(Stream::Err),
+            #[cfg(feature = "http_client")]
+            http_client: self.http_client,
+            extensions: Arc::new(extensions),
+        })
     }
 }
 
@@ -464,6 +568,8 @@ impl Builtin for CommandAdapter {
                 buffered,
                 offset: 0,
                 pipe: input_pipe,
+                #[cfg(feature = "interop")]
+                remote: None,
                 _storage: input_storage,
             })),
         };
@@ -479,6 +585,8 @@ impl Builtin for CommandAdapter {
             stdin: input,
             stdout: io.stdout.clone(),
             stderr: io.stderr.clone(),
+            #[cfg(feature = "http_client")]
+            http_client: ctx.http_client.cloned(),
             extensions: ctx
                 .shell
                 .as_ref()
