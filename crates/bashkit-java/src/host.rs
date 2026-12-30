@@ -13,6 +13,13 @@ unsafe extern "C" {
     fn host_http(ptr: *const u8, len: u32) -> u64;
     #[link_name = "hook"]
     fn host_hook(ptr: *const u8, len: u32) -> u64;
+    #[link_name = "command"]
+    fn host_command(ptr: *const u8, len: u32) -> u64;
+}
+
+/// See `commands.rs` for the requests.
+pub fn command(request: Writer) -> Vec<u8> {
+    call(host_command, request)
 }
 
 pub fn hook(request: Writer) -> Vec<u8> {

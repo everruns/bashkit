@@ -13,6 +13,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -50,19 +51,25 @@ public final class Bash implements AutoCloseable {
     private final WasiPreview1 wasi;
     private final HttpTransport httpTransport;
     private final Hooks hooks;
+    private final Commands commands;
     private final Bashkit_ModuleExports exports;
     private final Memory memory;
-    private boolean busy;
+
+    /** Volatile: a {@link Command} may call back from its own thread. */
+    private volatile boolean busy;
+
     private String aborted;
 
     private Bash(Builder builder) {
         policy = builder.policy.build();
         hooks = builder.hooks.copy();
+        commands = new Commands(builder.commands);
         byte[] config =
                 GuestConfig.encode(
                         policy,
                         resolve(policy, builder.secrets),
                         hooks.points(),
+                        commands.names(),
                         builder.root != null);
         if (builder.root == null) {
             ownedFs =
@@ -101,7 +108,8 @@ public final class Bash implements AutoCloseable {
                                                 hostFunction(
                                                         "http",
                                                         r -> HostCalls.http(httpTransport, r)),
-                                                hostFunction("hook", hooks::call))
+                                                hostFunction("hook", hooks::call),
+                                                hostFunction("command", commands::call))
                                         .build())
                         .build();
         exports = new Bashkit_ModuleExports(instance);
@@ -134,7 +142,16 @@ public final class Bash implements AutoCloseable {
 
     /** Runs a script; a non-zero exit code is a result, not an exception. */
     public ExecResult exec(String script) {
-        long packed = guarded(() -> withInput(script.getBytes(UTF_8), exports::bashkitExec));
+        long packed =
+                guarded(
+                        () -> {
+                            try {
+                                return withInput(script.getBytes(UTF_8), exports::bashkitExec);
+                            } finally {
+                                // The guest closes its commands, but not after a trap.
+                                commands.closeAll();
+                            }
+                        });
         if (packed == 0) {
             throw new IllegalStateException(lastError());
         }
@@ -192,7 +209,7 @@ public final class Bash implements AutoCloseable {
         }
     }
 
-    /** Rejects calls from inside a callback, such as a {@link Hook}, into the same shell. */
+    /** Rejects calls from inside a callback, a {@link Hook} or {@link Command}, into the same shell. */
     private long guarded(LongSupplier call) {
         if (busy) {
             throw new IllegalStateException("this Bash is running and can't be called back");
@@ -318,6 +335,7 @@ public final class Bash implements AutoCloseable {
         private Path root;
         private HttpTransport httpTransport;
         private final Hooks hooks = new Hooks();
+        private final Map<String, Command> commands = new LinkedHashMap<>();
 
         private Builder(Policy.Builder policy) {
             this.policy = policy;
@@ -392,6 +410,18 @@ public final class Bash implements AutoCloseable {
         /** Replaces the {@link HttpTransport#jdk() default transport}. */
         public Builder httpTransport(HttpTransport transport) {
             this.httpTransport = transport;
+            return this;
+        }
+
+        /**
+         * Adds a command that Java implements, see {@link Command}. It replaces a built-in one of
+         * that name, and {@link #commands(String...)} doesn't affect it.
+         */
+        public Builder command(String name, Command command) {
+            if (name.isEmpty() || !name.chars().allMatch(c -> c > ' ' && c != '/' && c != 0x7f)) {
+                throw new IllegalArgumentException("not a command name: '" + name + "'");
+            }
+            commands.put(name, Objects.requireNonNull(command));
             return this;
         }
 

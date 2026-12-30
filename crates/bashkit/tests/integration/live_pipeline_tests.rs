@@ -1476,3 +1476,55 @@ async fn jq_threads_are_bounded() {
     let out = bash.exec("seq 2 | jq -n inputs").await.unwrap();
     assert_eq!(out.stdout, "1\n2\n", "{}", out.stderr);
 }
+
+/// A stage that waits must not hold up the stages after it. The number is the
+/// second at which bash prints each line, and the one at which it is done.
+#[tokio::test(start_paused = true)]
+async fn a_stage_that_waits_does_not_hold_up_the_others() {
+    for (script, printed, total) in [
+        ("sleep 10 | now a", "a@0", 10),
+        ("/bin/sleep 10 | now a", "a@0", 10),
+        ("sleep 10 | now a | { cat; now b; }", "a@0 b@0", 10),
+        ("echo x | sleep 10 | now a", "a@0", 10),
+        ("sleep 10 | sleep 10 | sleep 10; now a", "a@10", 10),
+        ("sleep 10 | cat | now a", "a@0", 10),
+        ("sleep 10 | true; now a", "a@10", 10),
+        ("sleep 10 | { cat; now a; }", "a@10", 10),
+        ("{ sleep 10; echo z; } | { sort | now a; }", "a@0", 10),
+        ("{ sleep 10; } | { read x | now a; }", "a@0", 10),
+        ("{ sleep 10; } | { mapfile | now a; }", "a@0", 10),
+        ("echo $(sleep 10) | now a", "a@0", 10),
+        ("x=$(sleep 10) | now a", "a@0", 10),
+        ("slow | now a", "a@0", 10),
+        ("slow | cat", "slow", 10),
+        // A `Builtin` gets its input as a whole, so the second starts later.
+        ("slow | slow; now a", "slow a@20", 20),
+        (
+            "sleep 10 | (exit 3) | sleep 5; echo ${PIPESTATUS[@]}",
+            "0 3 0",
+            10,
+        ),
+    ] {
+        let mut bash = Bash::builder().builtin("slow", Box::new(Slow)).build();
+        bash.exec("now() { echo $1@$((SECONDS - S)); }")
+            .await
+            .unwrap();
+        let start = tokio::time::Instant::now();
+        let result = bash.exec(&format!("S=$SECONDS; {script}")).await.unwrap();
+        let printed_here: Vec<_> = result.stdout.split_whitespace().collect();
+        assert_eq!(printed_here.join(" "), printed, "{script}");
+        assert_eq!(result.stderr, "", "{script}");
+        assert_eq!(start.elapsed().as_secs(), total, "{script}");
+    }
+}
+
+/// A command of the host that takes ten seconds.
+struct Slow;
+
+#[async_trait::async_trait]
+impl bashkit::Builtin for Slow {
+    async fn execute(&self, _ctx: bashkit::BuiltinContext<'_>) -> bashkit::Result<ExecResult> {
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        Ok(ExecResult::ok("slow\n".to_string()))
+    }
+}

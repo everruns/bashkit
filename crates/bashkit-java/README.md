@@ -108,6 +108,38 @@ that throws fails only its request. The script sees only `hook failed`; the exce
 `System.Logger` named `com.everruns.bashkit.Hooks`. `beforeHttp` sees injected credentials, and the policy checks
 the request before and after it.
 
+### Commands
+
+`command(name, handler)` adds a command implemented in Java. It works in pipelines, loops and
+`xargs`, and `type` and `which` find it:
+
+```java
+Bash bash = Bash.builder()
+        .command("orders", c -> {
+            var out = new PrintStream(c.stdout(), true);
+            try (var rows = db.orders(c.args().get(0))) {
+                while (rows.hasNext() && !out.checkError()) {
+                    out.println(rows.next());
+                }
+            }
+            return 0;                        // the exit code
+        })
+        .build();
+bash.exec("orders open | grep urgent | head -5");
+```
+
+The handler gets `args()`, `env()`, `cwd()`, `stdin()`, `stdout()` and `stderr()`. Output reaches
+the next stage while the handler runs, at most 4 KiB ahead of it, and `stdin` is read only as the
+handler asks. When nobody reads any more, as after `head -5`, the next write throws an
+`IOException` and the handler's thread is interrupted; the same happens on a timeout. A
+`PrintStream` or `PrintWriter` hides that exception, so check `checkError()` as above.
+
+Each run has a daemon thread of its own, so what handlers share must be thread-safe, and a
+handler can't call back into the same `Bash`. One that ignores interrupts goes on after the shell
+has left it. If a handler throws, it exits 1 and the script sees only `orders: command failed`;
+the exception goes to the `System.Logger` named `com.everruns.bashkit.Commands`. A command
+replaces a built-in one of its name, and `commands(...)` doesn't affect it.
+
 ### Files
 
 The shell's `/` is a `java.nio.file.Path`, so Java and the shell share files:
@@ -177,8 +209,8 @@ rustup target add wasm32-wasip1
 just build-java
 ```
 
-This builds the guest (`src/`, a cdylib that wraps Bashkit and imports `http` and `hook` from
-Java) with `cargo build -p bashkit-java --target wasm32-wasip1 --profile wasm-release`, then the
+This builds the guest (`src/`, a cdylib that wraps Bashkit and imports `http`, `hook` and
+`command` from Java) with `cargo build -p bashkit-java --target wasm32-wasip1 --profile wasm-release`, then the
 Maven project in this directory, whose `core` module translates it to bytecode and runs the
 tests, and installs `com.everruns:bashkit:999-SNAPSHOT` in the local Maven repository. To test
 another build of the guest, pass `-Dbashkit.wasm=<path>` to Maven.

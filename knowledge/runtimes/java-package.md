@@ -1,7 +1,7 @@
 ---
 type: Package Design
 title: Java Package
-description: Java binding that runs a wasm32-wasip1 build of bashkit as JVM bytecode, with HTTP and hooks served by Java.
+description: Java binding that runs a wasm32-wasip1 build of bashkit as JVM bytecode, with HTTP, hooks and commands served by Java.
 tags:
   - bashkit
   - java
@@ -25,8 +25,8 @@ for the JIT into smaller methods. Every dependency is target-gated to
 `target_os = "wasi"` and the crate is empty elsewhere, so workspace builds and
 tests are unaffected.
 
-**Narrow host interface.** The guest imports two functions from the
-`bashkit_java` module, `http` and `hook`, both `(ptr, len) -> ptr << 32 | len`
+**Narrow host interface.** The guest imports three functions from the
+`bashkit_java` module, `http`, `hook` and `command`, all `(ptr, len) -> ptr << 32 | len`
 over a small little-endian wire format (`wire.rs`, `Wire.java`). Enums cross it
 by name, never by position, so reordering an enum on either side can't change
 a profile, a grant or a hook point. It exports
@@ -84,11 +84,24 @@ extension.
 when Java has a hook for it. A hook runs on the thread calling `exec`; calling
 back into the same `Bash` throws.
 
+**Commands of the host run on threads of their own.** The guest has one thread, so
+an import that blocked until a command is done could neither stream nor let the
+next pipeline stage run. `Commands.java` starts a daemon thread per run, and
+`commands.rs`, a `bashkit::Command`, asks for its events in a loop: output, "wants
+input", nothing yet, exit. Output waits in a 4 KiB buffer, so a full pipe holds
+the command back. Input is read only when asked for, beside the output, so a
+command can write or end while another of its threads reads. Except for one
+millisecond, pauses are in the guest's timer, not in Java, so other stages and
+the deadline run. Dropping the run closes it: writes fail and the thread is
+interrupted. `Bash` also closes what a trap leaves. The operations share one
+import, since they share the wire format; #3326 suggested four.
+
 **Nothing from Java unwinds through the guest.** A hook that throws, returns
 `null` or returns no event cancels; a transport that throws or returns `null`
 fails the request, like an `IOException`. A hook's exception stays on the host:
 the script gets the fixed reason `hook failed` and the exception goes to the
-`com.everruns.bashkit.Hooks` `System.Logger`. A hook request the host can't
+`com.everruns.bashkit.Hooks` `System.Logger`. A command's gives
+`name: command failed`, status 1 and the logger `com.everruns.bashkit.Commands`. A hook request the host can't
 decode, such as an unknown hook point, cancels that event. With no transport
 configured, the host answers `denied` itself instead of relying on the guest's
 policy check. Only the JVM's own errors
@@ -114,8 +127,8 @@ publishing.
 `.github/workflows/java.yml` builds the guest once with clippy, then runs the
 Maven tests on Java 11 and 25 against it: shell basics and limits, commands
 narrowing, Python, TypeScript and git, the filesystem shared with Java,
-snapshots, HTTP grants, credentials and placeholders, a local HTTP server, and
-each hook point.
+snapshots, HTTP grants, credentials and placeholders, a local HTTP server,
+each hook point, and commands of the host.
 
 ## See also
 

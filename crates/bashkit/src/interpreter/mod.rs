@@ -275,6 +275,12 @@ fn word_has_process_substitution(word: &Word) -> bool {
         .any(|part| matches!(part, WordPart::ProcessSubstitution { .. }))
 }
 
+fn word_has_command_substitution(word: &Word) -> bool {
+    word.parts
+        .iter()
+        .any(|part| matches!(part, WordPart::CommandSubstitution { .. }))
+}
+
 fn word_is_literal_dev_null(word: &Word) -> bool {
     word_literal_text(word) == Some(DEV_NULL)
 }
@@ -1084,6 +1090,9 @@ const COUNTING_TOOLS: &[&str] = &[
     "sha512sum",
     "b2sum",
 ];
+
+/// Bundled commands that wait for time or the network.
+const WAITING_COMMANDS: &[&str] = &["sleep", "curl", "wget", "http", "ssh", "scp", "sftp"];
 
 /// Of `LINE_TOOLS`, the ones that handle file operands on a live stdin themselves.
 const MIXES_FILES_AND_STDIN: &[&str] = &["cut", "tee", "sed", "awk"];
@@ -8237,8 +8246,9 @@ impl Interpreter {
     ///
     /// Leading stages that are single commands run first, one after another,
     /// handing over complete output. From the first stage that runs shell
-    /// code (a loop, group, function), the rest run concurrently over
-    /// bounded pipes (`execute_streaming_stages`), unless concurrency is off.
+    /// code (a loop, group, function) or can wait (`stage_waits`), the rest
+    /// run concurrently over bounded pipes (`execute_streaming_stages`),
+    /// unless concurrency is off.
     // THREAT[TM-DOS-089]: keep pipeline state out of execute_command's poll
     // frame, which repeats even for simple commands inside nested $(...).
     // Cancellation guards make that state large enough to overflow instrumented
@@ -8393,7 +8403,8 @@ impl Interpreter {
         {
             pipeline.commands[..count - 1]
                 .iter()
-                .position(|c| !self.is_single_command_stage(c))
+                .enumerate()
+                .position(|(i, c)| !self.is_single_command_stage(c) || self.stage_waits(c, i == 0))
         } else {
             None
         };
@@ -8508,6 +8519,52 @@ impl Interpreter {
             && !(Self::streams_stdout(simple)
                 && (name == "awk" && cfg!(not(target_family = "wasm"))
                     || !LINE_TOOLS.contains(&name)))
+    }
+
+    /// Whether a builtin stage can wait for something other than the output of
+    /// the stage before it: time, the network, the host, a `$( )`, or input of
+    /// the shell (`first`) that is still being written. The stages after it
+    /// must not wait with it: `sleep 9 | echo x` prints at once, and three
+    /// `sleep 1` take a second.
+    fn stage_waits(&self, command: &Command, first: bool) -> bool {
+        let Command::Simple(simple) = command else {
+            return false;
+        };
+        // `executeSync` in the browser polls an execution only once, and stages
+        // that run side by side need more. A `sleep` can't work there anyway.
+        if cfg!(all(target_family = "wasm", not(target_os = "wasi"))) {
+            return word_literal_text(&simple.name) == Some("sleep")
+                && simple
+                    .args
+                    .iter()
+                    .any(|w| word_literal_text(w) != Some("0"));
+        }
+        let runs_commands = simple.args.iter().any(word_has_command_substitution)
+            || simple.assignments.iter().any(|a| {
+                matches!(&a.value, AssignmentValue::Scalar(w) if word_has_command_substitution(w))
+            });
+        if runs_commands {
+            return true;
+        }
+        let [WordPart::Literal(name)] = simple.name.parts.as_slice() else {
+            return false;
+        };
+        let name = self.command_of_path(name);
+        if !self.is_bundled(name) {
+            return true;
+        }
+        let remote = |w: &Word| {
+            matches!(
+                word_literal_text(w),
+                Some("clone" | "fetch" | "pull" | "push" | "ls-remote")
+            )
+        };
+        WAITING_COMMANDS.contains(&name)
+            || name == "git" && simple.args.iter().any(remote)
+            || first
+                && self.stdin.pipe().is_some_and(|pipe| !pipe.is_file())
+                && stdin::JobStdin::of_redirects(&simple.redirects) == stdin::JobStdin::Empty
+                && stdin_demand::known_demand(name, &[], true) != Some(StdinDemand::Nothing)
     }
 
     /// Builtins that write their stdout to a pipeline as they go
