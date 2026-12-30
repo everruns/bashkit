@@ -195,7 +195,7 @@ pub(super) fn render_printf_bytes(
     format: &str,
     args: &[String],
 ) -> std::result::Result<Vec<u8>, String> {
-    let format = drop_zero_flag_on_strings(format.as_ref());
+    let format = drop_zero_flag_on_strings(format);
     let format = format.as_ref();
     let values = format_arguments(args);
     validate_format_caps(format.as_bytes(), args)?;
