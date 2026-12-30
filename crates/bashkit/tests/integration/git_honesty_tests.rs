@@ -110,7 +110,7 @@ async fn real_repository_is_refused_and_unchanged() {
         let before = state(&mut bash).await;
         for command in COMMANDS {
             let r = bash.exec(&format!("cd /r && git {command}")).await.unwrap();
-            assert_ne!(r.exit_code, 0, "shape {n}: git {command}");
+            assert_eq!(r.exit_code, 128, "shape {n}: git {command}");
             assert_eq!(r.stdout, "", "shape {n}: git {command}");
             assert!(
                 r.stderr
@@ -303,7 +303,7 @@ async fn commit_moves_the_current_branch() {
 
     // The branches differ now, and the files of `main` are not known.
     let r = bash.exec("cd /r && git checkout main").await.unwrap();
-    assert_eq!(r.exit_code, 1);
+    assert_eq!(r.exit_code, 128);
     assert!(r.stderr.contains("different commit"), "{}", r.stderr);
     let r = bash
         .exec("cd /r && git rev-parse --abbrev-ref HEAD; cat f")

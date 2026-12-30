@@ -75,6 +75,14 @@ fn git_err(e: crate::error::Error) -> Result<ExecResult> {
     Ok(ExecResult::err(error_text(e), 128))
 }
 
+/// Like [`git_err`], for commands where only a `fatal:` error exits 128.
+#[cfg(feature = "git")]
+fn git_fail(e: crate::error::Error) -> Result<ExecResult> {
+    let text = error_text(e);
+    let code = if text.starts_with("fatal:") { 128 } else { 1 };
+    Ok(ExecResult::err(text, code))
+}
+
 /// The text of an error, without the `internal error:` that its `Display` adds.
 #[cfg(feature = "git")]
 fn error_text(e: crate::error::Error) -> String {
@@ -518,7 +526,7 @@ async fn git_commit(
     {
         Ok(_) if quiet => Ok(ExecResult::ok(String::new())),
         Ok(output) => Ok(ExecResult::ok(output)),
-        Err(e) => Ok(ExecResult::err(error_text(e), 1)),
+        Err(e) => git_fail(e),
     }
 }
 
@@ -991,7 +999,7 @@ async fn git_branch(
         }
         match git_client.branch_delete(&ctx.fs, ctx.cwd, &args[1]).await {
             Ok(()) => Ok(ExecResult::ok(format!("Deleted branch {}.\n", args[1]))),
-            Err(e) => Ok(ExecResult::err(error_text(e), 1)),
+            Err(e) => git_fail(e),
         }
     } else if let Some(e) =
         unknown_option("branch", args, &[]).or_else(|| too_many("branch", args, 1))
@@ -1037,7 +1045,7 @@ async fn git_checkout(
         // Then checkout
         match git_client.checkout(&ctx.fs, ctx.cwd, &args[1]).await {
             Ok(output) => Ok(ExecResult::ok(output)),
-            Err(e) => Ok(ExecResult::err(error_text(e), 1)),
+            Err(e) => git_fail(e),
         }
     } else if let Some(e) =
         unknown_option("checkout", args, &[]).or_else(|| too_many("checkout", args, 1))
@@ -1046,7 +1054,7 @@ async fn git_checkout(
     } else {
         match git_client.checkout(&ctx.fs, ctx.cwd, &args[0]).await {
             Ok(output) => Ok(ExecResult::ok(output)),
-            Err(e) => Ok(ExecResult::err(error_text(e), 1)),
+            Err(e) => git_fail(e),
         }
     }
 }
@@ -1248,7 +1256,7 @@ async fn git_merge_base(
         .await
     {
         Ok(output) => Ok(ExecResult::ok(output)),
-        Err(e) => Ok(ExecResult::err(error_text(e), 1)),
+        Err(e) => git_fail(e),
     }
 }
 
