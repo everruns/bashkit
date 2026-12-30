@@ -351,3 +351,262 @@ stat -c '%n %Y' mt-old
 mt-old 1000000000
 older
 ### end
+
+### mv_no_clobber_keeps_existing
+# mv -n and --update=none leave an existing file alone and move the others
+mkdir d; echo old > d/a; echo old > c; echo A > a; echo B > b
+mv -n a b d; cat a d/a d/b
+mv --no-clobber a c; mv -n --update=all a c; mv --update=none -f a c; cat a c
+### expect
+A
+old
+B
+A
+old
+### end
+
+### mv_last_of_force_interactive_no_clobber_wins
+echo old > f; echo 1 > a
+mv -f -n a f; mv -i -n a f; cat a f
+mv -n -i a f 2>&1 </dev/null; echo " $?"; mv -f -i a f 2>&1 </dev/null; echo " $?"
+mv -n -f a f; cat f; ls
+### expect
+1
+old
+mv: overwrite 'f'?  1
+mv: overwrite 'f'?  1
+1
+f
+### end
+
+### mv_interactive_reads_the_answer
+# a line that starts with y is yes; anything else and the end of input are no
+mkdir d; for f in a b c d/a d/b d/c; do echo $f > $f; done
+printf 'no\nYes\n' | mv -i a b c d 2>&1; echo " $?"; cat d/*; ls
+mv -i a new </dev/null; echo $?
+### expect
+mv: overwrite 'd/a'? mv: overwrite 'd/b'? mv: overwrite 'd/c'?  1
+d/a
+b
+d/c
+a
+c
+d
+0
+### end
+
+### mv_interactive_leaves_the_rest_of_stdin
+# only the answer is read from a file that the loop reads too
+for f in a b d; do echo $f > $f; done
+printf 'a\ny\nb\nn\nd\n' > list
+while read -r f; do echo "[$f]"; [ $f = d ] || mv -i $f d 2>/dev/null; done < list; cat d; ls
+### expect
+[a]
+[b]
+[d]
+a
+b
+d
+list
+### end
+
+### mv_update_keeps_newer
+echo old > o; echo new > n; touch -d @1000000000 o; touch -d @1100000000 n
+mv -u o n; mv --update o n; mv --update=older o n; cat o n
+mv -iu o n </dev/null; mv -u n o; cat o; ls
+echo x > p; touch -d @1000000000 p; mv --update=all p o; cat o
+### expect
+old
+new
+new
+o
+x
+### end
+
+### mv_target_directory
+mkdir d e; echo A > a; echo B > b; echo C > c
+mv -t d a; mv -vtd b; mv --target-directory=d -T c 2>&1; echo $?
+mv -t nope c 2>&1; mv -t c d/a 2>&1; mv -t d -t e c 2>&1; ls . d
+### expect
+renamed 'b' -> 'd/b'
+mv: cannot combine --target-directory (-t) and --no-target-directory (-T)
+1
+mv: target directory 'nope': No such file or directory
+mv: target directory 'c': Not a directory
+mv: multiple target directories specified
+.:
+c
+d
+e
+
+d:
+a
+b
+### end
+
+### mv_no_target_directory
+mkdir d e; echo A > a; echo B > d/b
+mv -T a d 2>&1; echo $?; mv -Tv d e; ls . e
+### expect
+mv: cannot overwrite directory 'd' with non-directory 'a'
+1
+renamed 'd' -> 'e'
+.:
+a
+e
+
+e:
+b
+### end
+
+### mv_verbose_names_what_moved
+mkdir d; echo A > a; echo B > b; echo old > d/b
+mv -v a b d/; mv -vn d/a d/b; mv -v nope d 2>&1
+### expect
+renamed 'a' -> 'd/a'
+renamed 'b' -> 'd/b'
+mv: cannot stat 'nope': No such file or directory
+### end
+
+### mv_update_none_fail
+### bash_diff: needs coreutils 9.5
+echo A > a; echo B > b
+mv --update=none-fail a b 2>&1; echo $?; mv --update=some a b 2>&1; cat a b
+### expect
+mv: not replacing 'b'
+1
+mv: invalid argument 'some' for '--update'
+Valid arguments are:
+  - 'all'
+  - 'none'
+  - 'none-fail'
+  - 'older'
+Try 'mv --help' for more information.
+A
+B
+### end
+
+### mv_cp_refuse_what_they_do_not_do
+### bash_diff: bashkit makes no backups and copies neither attributes nor parents alone
+mkdir d; echo A > a; echo B > b
+for o in -b --backup=numbered '-S .bak'; do mv $o a b 2>&1; cp $o a b 2>&1; done
+cp --attributes-only a b 2>&1; cp --parents a d 2>&1; echo $?; cat a b; ls d
+### expect
+mv: --backup: option not supported by bashkit
+cp: --backup: option not supported by bashkit
+mv: --backup: option not supported by bashkit
+cp: --backup: option not supported by bashkit
+mv: --suffix: option not supported by bashkit
+cp: --suffix: option not supported by bashkit
+cp: --attributes-only: option not supported by bashkit
+cp: --parents: option not supported by bashkit
+1
+A
+B
+### end
+
+### cp_interactive_reads_the_answer
+# cp -f does not undo -i; in a tree every existing file has its question
+mkdir d; echo A > a; echo B > b; echo 1 > d/x; cp -r d e
+cp -i -f a b 2>&1 </dev/null; echo " $?"; cat b
+cp -n -i a b 2>&1 <<< y; echo " $?"; cat b
+echo 3 > d/x; echo 4 > d/y; echo n | cp -ri d/. e 2>&1; echo " $?"; cat e/x e/y
+### expect
+cp: overwrite 'b'?  1
+B
+cp: overwrite 'b'?  0
+A
+cp: overwrite 'e/./x'?  1
+1
+4
+### end
+
+### cp_interactive_asks_in_the_order_of_names
+### bash_diff: cp asks in the order that the filesystem lists
+mkdir d; for f in c a d b; do echo old > d/$f; done; cp -r d e
+for f in d/*; do echo new > $f; done
+printf 'y\nn\ny\n' | cp -ri d/. e 2>&1; echo; cat e/*
+### expect
+cp: overwrite 'e/./a'? cp: overwrite 'e/./b'? cp: overwrite 'e/./c'? cp: overwrite 'e/./d'? 
+new
+old
+new
+old
+### end
+
+### cp_update_keeps_newer
+mkdir d e; echo old > d/f; echo new > e/f; echo g > d/g
+touch -d @1000000000 d/f; touch -d @1100000000 e/f
+cp -u d/f e; cp -u d/f e/f; cp -ru d/. e; cat e/f e/g; cp -u e/f d; cat d/f
+### expect
+new
+g
+new
+### end
+
+### cp_target_directory
+mkdir d e; echo A > a; echo B > b; echo X > d/x
+cp -t d a; cp -td a b; cat b; cp -T a d 2>&1; echo $?; cp -rT d e; ls d e
+### expect
+B
+cp: cannot overwrite directory 'd' with non-directory 'a'
+1
+d:
+a
+b
+x
+
+e:
+a
+b
+x
+### end
+
+### cp_links_do_not_replace
+# cp -l and -s refuse an existing file; --remove-destination replaces a link
+echo A > a; echo B > b; ln -s b l
+cp -l a b 2>/dev/null; echo $?; cp -s a b 2>/dev/null; echo $?; cat b
+cp --remove-destination a l; cat b l; [ -L l ] || echo file
+### expect
+1
+1
+B
+B
+A
+file
+### end
+
+### rm_interactive_reads_the_answer
+echo A > a; echo B > b; : > c; ln -s a l; mkdir d
+printf 'y\nn\ny\ny\ny\n' | rm -id a b c l d 2>&1; echo " $?"; ls
+rm -i b </dev/null 2>/dev/null; echo $?; rm -fi b </dev/null 2>/dev/null; ls; rm -if b; ls
+### expect
+rm: remove regular file 'a'? rm: remove regular file 'b'? rm: remove regular empty file 'c'? rm: remove symbolic link 'l'? rm: remove directory 'd'?  0
+b
+0
+b
+### end
+
+### rm_interactive_once
+mkdir d; touch a b c e d/f
+rm -I a b c e </dev/null 2>&1; echo " $?"; rm -rI d </dev/null 2>&1; echo; ls
+rm --interactive=once a b c </dev/null; echo y | rm -Ir d e 2>&1; echo; ls
+### expect
+rm: remove 4 arguments?  0
+rm: remove 1 argument recursively? 
+a
+b
+c
+d
+e
+rm: remove 2 arguments recursively? 
+### end
+
+### rm_interactive_recursive_is_refused
+### bash_diff: bashkit does not ask about each file in a directory
+mkdir d; touch d/f a; yes | head -5 | rm -ri d a 2>&1; echo " $?"; ls d
+### expect
+rm: cannot remove 'd': -i for the contents of a directory is not supported by bashkit
+rm: remove regular empty file 'a'?  1
+f
+### end

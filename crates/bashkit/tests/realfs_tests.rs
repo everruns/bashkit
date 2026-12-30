@@ -792,6 +792,50 @@ async fn readonly_filesystem_blocks_copy_from_mount_to_tmp() {
 
 // --- Use case 3: readwrite mount ---
 
+/// The options that protect files hold on the host too, for moves within the
+/// mount and from the memory of the shell into it.
+#[tokio::test]
+async fn protected_host_files_are_not_replaced() {
+    for from in ["/workspace", "/tmp"] {
+        for command in [
+            "mv -n FROM/a /workspace/kept",
+            "mv -i FROM/a /workspace/kept < /dev/null",
+            "mv -u FROM/a /workspace/kept",
+            "mv --update=none-fail FROM/a /workspace/kept",
+            "mv -b FROM/a /workspace/kept",
+            "mv -T FROM/a /workspace/dir",
+            "mv -nt /workspace/dir FROM/a",
+            "cp -n FROM/a /workspace/kept",
+            "cp -i FROM/a /workspace/kept < /dev/null",
+            "cp -u FROM/a /workspace/kept",
+            "cp -it /workspace/dir FROM/a < /dev/null",
+            "rm -i /workspace/kept < /dev/null",
+            "rm -rI /workspace/dir < /dev/null",
+            "rm -ri /workspace/dir < /dev/null",
+            "tar -C /tmp -cf /tmp/t.tar kept; tar -C /workspace -xkf /tmp/t.tar",
+            "tar -C /tmp -cf /tmp/t.tar kept; tar -C /workspace -xf /tmp/t.tar --skip-old-files",
+        ] {
+            let host = tempfile::tempdir().unwrap();
+            let mut bash = Bash::builder()
+                .mount_real_readwrite_at(host.path(), "/workspace")
+                .build();
+            let command = command.replace("FROM", from);
+            let script = format!(
+                "cd /workspace; mkdir dir; echo new > /tmp/kept; echo new > {from}/a
+                 touch -d @1000000000 {from}/a; echo old > kept; echo old > dir/a
+                 {command}; echo y | mv -i {from}/a kept; mv -vn kept dir/b"
+            );
+            let result = bash.exec(&script).await.unwrap();
+            let read = |name: &str| std::fs::read_to_string(host.path().join(name)).ok();
+            assert_eq!(read("dir/a").as_deref(), Some("old\n"), "{command}");
+            // Kept by the command, then replaced after a yes, and moved.
+            assert_eq!(read("dir/b").as_deref(), Some("new\n"), "{command}");
+            assert_eq!(read("kept"), None, "{command}");
+            assert_eq!(result.stdout, "renamed 'kept' -> 'dir/b'\n", "{command}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn readwrite_mount_modifies_host() {
     let dir = setup_host_dir();

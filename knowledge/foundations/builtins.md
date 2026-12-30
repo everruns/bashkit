@@ -84,6 +84,16 @@ no-clobber and self/descendant-copy rejection. Behavioral and GNU differential
 regressions live in `cp_directory_dot_tests`; the public
 [filesystem guide](../../docs/filesystem.md) shows the layout.
 
+### Files that are there already
+
+An option that protects files is done or refused, never accepted and ignored:
+`mv -n` once overwrote without a word. `builtins/overwrite.rs` holds the
+options that `cp` and `mv` share (`-i`, `-n`, `-u`, `--update=`, `-t`, `-T`) and
+reads the answers of `-i` from stdin, for `rm` as well; the end of the input is
+no. An option that neither command does fails with `option not supported by
+bashkit`. So does any new entry in `CP_LONG` or `MV_LONG` until it is matched.
+Gaps are L-FS-009 in [Known Limitations](../operations/limitations.md).
+
 ### Navigation resource accounting
 
 `cd` borrows its target and `CDPATH` rather than cloning them. It searches

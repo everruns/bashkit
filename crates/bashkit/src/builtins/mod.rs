@@ -99,6 +99,7 @@ mod nano;
 mod navigation;
 mod nl;
 mod numfmt;
+mod overwrite;
 #[cfg(feature = "terminal")]
 mod pager;
 mod parallel;

@@ -722,7 +722,11 @@ async fn git_clone_local(
         ctx.fs.mkdir(parent, true).await?;
     }
 
-    if let Err(msg) = crate::builtins::fileops::copy_tree(ctx, &src, &dest, false).await? {
+    let mut overwrite = crate::builtins::overwrite::Overwrite::default();
+    let shown = String::new();
+    if let Err(msg) =
+        crate::builtins::fileops::copy_tree(ctx, &src, &dest, shown, &mut overwrite).await?
+    {
         return Ok(ExecResult::err(format!("fatal: {msg}\n"), 128));
     }
     let remotes = crate::fs::vfs_join(&dest, ".git/remotes");
