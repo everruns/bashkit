@@ -37,12 +37,12 @@ fn import(external: Unknown<'_>) -> napi::Result<ImportedCommand> {
         unsafe { sys::napi_get_value_external(value.env, value.value, &mut data) },
         "read command external",
     )?;
-    if data.is_null() {
-        return Err(other());
-    }
+    let handle = ptr::NonNull::new(data.cast::<BashkitCommandAbiOwnedHandleV1>())
+        .filter(|handle| handle.is_aligned())
+        .ok_or_else(other)?;
     // SAFETY: the tag says that `data` is a handle, which lives as long as the
     // External. The import takes its own reference.
-    unsafe { import_command(&(*data.cast::<BashkitCommandAbiOwnedHandleV1>()).handle) }
+    unsafe { import_command(&handle.as_ref().handle) }
         .map_err(|e| napi::Error::from_reason(e.to_string()))
 }
 

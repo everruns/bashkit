@@ -1,20 +1,20 @@
 import { createRequire } from "node:module";
 
-const { NativeLlm } = createRequire(import.meta.url)("./native.cjs");
+const native = createRequire(import.meta.url)("./native.cjs");
 
 export const llm = (options) => {
-  const native = new NativeLlm(JSON.stringify(options ?? {}));
+  const metered = native.createLlm(JSON.stringify(options ?? {}));
   return Object.freeze({
     name: "llm",
-    external: native.createCommand(),
+    external: native.createCommand(metered),
     get callsUsed() {
-      return native.callsUsed;
+      return native.usage(metered).calls;
     },
     get tokensUsed() {
-      return native.tokensUsed;
+      return native.usage(metered).tokens;
     },
     get costUsd() {
-      return native.costUsd;
+      return native.usage(metered).costUsd;
     },
   });
 };
