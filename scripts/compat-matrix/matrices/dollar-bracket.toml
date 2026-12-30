@@ -1,0 +1,34 @@
+description = "$[expr], the old form of $((expr)), in every place that expands"
+setup = "u=; one=1; s=abcdef; a=(1 2 3); declare -A m=([3]=t)"
+template = "{use}\necho \"rc=$?\""
+
+[axes]
+use = [
+  "echo {e}",
+  "echo x{e}y",
+  "echo \"{e}\"",
+  "echo \"x\"{e}\"y\"",
+  "echo ''{e}",
+  "echo ${u:-{e}}",
+  "echo \"${u:-x{e}}\"",
+  "echo \"${u:-\"{e}\"}\"",
+  "echo ${one:+\"{e}\"}",
+  "cat <<X\nx{e} ${u:-{e}}\nX",
+  "cat <<< {e}",
+  "v={e}; echo $v",
+  "v=x\"{e}\"; echo $v",
+  "echo $((1+{e}))",
+  "echo $[1+{e}]",
+  "((v={e}*2)); echo $v",
+  "let \"v={e}\"; echo $v",
+  "echo ${s:{e}:1} \"${s:{e}}\"",
+  "echo ${a[{e}-1]} \"${a[{e}-1]}\"",
+  "a[{e}]=z; echo ${a[*]}",
+  "echo \"<${m[{e}]}>\"",
+  "for ((i={e}; i<{e}+2; i++)); do echo $i; done",
+  "for i in {e} x{e}; do echo $i; done",
+  "[[ {e} -eq 3 ]]; echo $?",
+  "[[ 3 =~ ^{e}$ ]]; echo $?",
+  "case {e} in 3) echo t;; *) echo o;; esac",
+]
+e = ["$[1+2]", "$[a[1]+1]", "$[$[1]+1]", "$[${a[0]}*2]", "$[ $(echo 2) ]", "$[ (1+1) ]", "$[one]"]

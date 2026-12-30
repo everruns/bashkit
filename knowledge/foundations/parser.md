@@ -160,6 +160,20 @@ is `$q`. Here-document bodies keep `$'...'` as written. Function listings
 (`type`, `declare -f`) print `$'...'` as the single-quoted text it decodes to
 and `$"..."` as `"..."`, as bash does (`normalize_raw_word`).
 
+**`$[expr]`.** The lexer writes it as `$((expr))`. A `$[` inside other
+arithmetic stays until the expression is evaluated
+(`dollar_brackets_to_parens`), and `parse_word` reads the form itself in text
+that did not pass the lexer, such as an associative key.
+
+**The operand of `=~`.** The lexer reads it in parts
+(`Lexer::read_cond_regex_parts`) with the readers that other words use: regex
+syntax, text that matches itself (`'...'`, `\c`), `"..."`, and unquoted
+expansions. Without expansions the word is one literal, the finished regex.
+Otherwise `Word::part_quoted` tells the parts apart, and the interpreter joins
+them with `CondRegexText`: a quoted value matches itself, an unquoted one is
+regex syntax. Inside `[...]` quotes are only removed, as in bash, so
+`["a-c"]` is a range.
+
 **Extglob groups.** A group (`@(...)`, `!(...)`, ...) is read whole; quotes
 inside it make their text literal (`@(a|'b)')` has the alternative `b)`), and
 `\|` stays a literal bar. An unbalanced group is plain text.

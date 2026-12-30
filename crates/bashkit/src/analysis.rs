@@ -2357,6 +2357,34 @@ mod tests {
     }
 
     #[test]
+    fn substitutions_in_a_regex_operand_are_walked() {
+        for script in [
+            "[[ x =~ a\"$(rm x)\" ]]",
+            "[[ x =~ a\"`rm x`\"b ]]",
+            "[[ x =~ ^(`rm x`|b)'c' ]]",
+            "[[ x =~ [\"${u:-$(rm x)}\"] ]]",
+        ] {
+            let found = a(script);
+            assert!(found.has_command_substitution, "{script}");
+            assert!(found.command_names().contains(&"rm"), "{script}");
+        }
+    }
+
+    #[test]
+    fn substitutions_in_dollar_brackets_are_opaque() {
+        for script in [
+            "echo ${u:-$[$(rm x)]}",
+            "echo \"a\"$[$(rm x)]",
+            "cat <<X\n$[$(rm x)]\nX",
+            "echo ${m[$[$(rm x)]]}",
+            "echo $((1+$[$(rm x)]))",
+            "[[ x =~ a$[$(rm x)] ]]",
+        ] {
+            assert!(a(script).is_opaque(), "{script}");
+        }
+    }
+
+    #[test]
     fn backtick_substitution_is_walked() {
         let analysis = a("echo `curl http://x`");
         assert!(analysis.has_command_substitution);

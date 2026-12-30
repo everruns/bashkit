@@ -1,0 +1,41 @@
+description = "The right side of [[ =~ ]]: quoted parts match themselves, unquoted values are regex syntax"
+setup = "u=; s='a.b*c d'; r='a.b'; st='*'; cl='a-c'; arr=('a.b' x)"
+template = "[[ {subject} =~ {op} ]]\necho \"$? <${BASH_REMATCH[0]}> <${BASH_REMATCH[1]}>\""
+
+[axes]
+subject = ["\"$s\"", "axb", "'a.b'", "b", "\"a b\"", "\"$u\""]
+op = [
+  "a\"$u\".b",
+  "\"$r\"",
+  "$r",
+  "^\"$r\"",
+  "^\"$r\"$",
+  "^$r$",
+  "^(\"$r\")",
+  "^($r)$",
+  "(x|\"$r\")",
+  "b\"$st\"c",
+  "a.b\"$st\"",
+  "a$st",
+  "^[\"$cl\"]$",
+  "^[$cl]$",
+  "^[^\"$cl\"]",
+  "[[:alpha:]\"$u\"]b",
+  "a\"$(echo .)\"b",
+  "a$(echo .)b",
+  "a\"`echo .`\"b",
+  "`echo a.b`",
+  "a\"$(echo ' ')\"b",
+  "a${u:- }b",
+  "a\"${u:-.}\"b",
+  "\"${arr[0]}\"",
+  "^\"${arr[@]}\"$",
+  "a'.'\"$u\"b",
+  "a\\.\"$u\"b",
+  "a\\ $u\"b\"",
+  "$'a.'\"$u\"b",
+  "$\"$r\"",
+  "\"$u\"",
+  "$u",
+  "^\"$u\"$",
+]
