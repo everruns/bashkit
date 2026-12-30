@@ -582,6 +582,45 @@ A
 A
 ### end
 
+### cp_links_do_not_write_through_a_link
+### bash_diff: GNU replaces the link; bashkit has no hard links and refuses
+echo A > a; echo B > b; ln -s a l; mkdir s e; echo S > s/f; ln -s ../a e/f
+echo y | cp -li b l 2>&1; cp -lf b l 2>&1; cp -sf b l 2>&1; cp -rlf s/. e 2>/dev/null
+echo $?; cat a; readlink l e/f
+### expect
+cp: replacing the link 'l' with -l or -s is not supported by bashkit
+cp: replacing the link 'l' with -l or -s is not supported by bashkit
+cp: replacing the link 'l' with -l or -s is not supported by bashkit
+1
+A
+a
+../a
+### end
+
+### link_with_a_slash_as_source_replaces_nothing
+# `rel/` is a directory, so the link must not take the place of another file
+mkdir r1 r2 e; ln -s r1 rel; ln -s r2 current; echo keep > e/rel
+cp -aT rel/ current 2>/dev/null; echo $?; mv -T rel/ current 2>/dev/null; echo $?
+cp -r rel/ e 2>/dev/null; echo $?; mv rel/ e 2>/dev/null; echo $?
+readlink current rel; cat e/rel
+### expect
+1
+1
+1
+1
+r2
+r1
+keep
+### end
+
+### cp_tree_onto_a_dot_below_a_link
+mkdir s d; echo S > s/f; ln -s d l; cd l
+cp -rT ../s . && cat f; cp -rT ../s ./ && ls ../d
+### expect
+S
+f
+### end
+
 ### cp_tree_puts_no_link_in_place_of_a_directory
 mkdir d dst src src/q; echo d > d/f; echo old > dst/f; ln -s d ld
 cp -aT ld dst 2>/dev/null; echo $?; cat dst/f

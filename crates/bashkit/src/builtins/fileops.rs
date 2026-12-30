@@ -367,7 +367,7 @@ impl Builtin for Cp {
             Err(usage) => return Ok(usage),
         };
         let mut overwrite = Overwrite::new("cp");
-        let (mut recursive, mut force, mut link) = (false, false, None);
+        let mut recursive = false;
         for opt in &opts {
             match overwrite.option(opt) {
                 Ok(true) => continue,
@@ -376,16 +376,15 @@ impl Builtin for Cp {
             }
             match opt.key {
                 'a' | 'r' | 'R' => recursive = true,
-                'f' => force = true,
-                'l' => link = Some("hard"),
-                's' => link = Some("symbolic"),
+                'f' => overwrite.forced = true,
+                'l' => overwrite.makes_link = Some("hard"),
+                's' => overwrite.makes_link = Some("symbolic"),
                 // Ignored: they change the new copy (a link or its file,
                 // the times), never what happens to another file.
                 'd' | 'H' | 'L' | 'P' | 'p' | 'v' | 'x' | 'Z' => {}
                 key => return Ok(unsupported("cp", CP_LONG, key)),
             }
         }
-        overwrite.makes_link = link.filter(|_| !force);
         let dest = match overwrite
             .destination(&ctx, &mut sources, |_| {
                 "cannot create regular file '': No such file or directory".to_string()
@@ -432,6 +431,10 @@ impl Builtin for Cp {
                     ));
                     continue;
                 }
+                let (from, to) = ((source.as_str(), &*src_path), (&*shown, &*final_dest));
+                if overwrite.refuses_link(&ctx, from, to).await {
+                    continue;
+                }
                 if let Err(msg) =
                     copy_tree(&ctx, &src_path, &final_dest, shown, &mut overwrite).await?
                 {
@@ -440,7 +443,7 @@ impl Builtin for Cp {
                 continue;
             }
 
-            let there = Overwrite::look_through(&ctx, &final_dest).await;
+            let there = overwrite.look_for_file(&ctx, &shown, &final_dest).await;
             let from = (source.as_str(), &*src_path, &meta);
             if !overwrite.allows(&ctx, from, (&shown, &final_dest), there) {
                 continue;
@@ -609,7 +612,7 @@ fn copy_tree_entry<'a>(
             let there = if is_link {
                 Overwrite::look(ctx, &shown, dst).await
             } else {
-                Overwrite::look_through(ctx, dst).await
+                overwrite.look_for_file(ctx, &shown, dst).await
             };
             let name = src.to_string_lossy();
             if !overwrite.allows(ctx, (&name, src, &meta), (&shown, dst), there) {
@@ -717,6 +720,10 @@ impl Builtin for Mv {
                 }
             };
             let (final_dest, shown) = dest.of(&last_component(source));
+            let to = (&*shown, &*final_dest);
+            if overwrite.refuses_link(&ctx, (source, &src_path), to).await {
+                continue;
+            }
             let there = Overwrite::look(&ctx, &shown, &final_dest).await;
             let from = (source.as_str(), &*src_path, &meta);
             if !overwrite.allows(&ctx, from, (&shown, &final_dest), there) {

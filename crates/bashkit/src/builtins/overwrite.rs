@@ -96,8 +96,10 @@ pub(crate) struct Overwrite {
     update: Update,
     no_clobber: bool,
     ask: bool,
-    /// `cp -l` or `-s` without `-f`: `hard` or `symbolic`.
+    /// `cp -l` or `-s`: `hard` or `symbolic`.
     pub(crate) makes_link: Option<&'static str>,
+    /// `cp -f`
+    pub(crate) forced: bool,
     /// `-t DIR`
     target_dir: Option<String>,
     /// `-T`
@@ -107,6 +109,11 @@ pub(crate) struct Overwrite {
     answers: Answers,
     stderr: String,
     failed: bool,
+}
+
+/// Whether `name` means the directory that a link leads to, not the link.
+fn names_directory(name: &str) -> bool {
+    matches!(name.rsplit('/').next(), Some("" | "." | ".."))
 }
 
 /// Where the operands of `cp` or `mv` go.
@@ -244,9 +251,9 @@ impl Overwrite {
     }
 
     /// What is at `path`, itself and not what a link leads to, unless `shown`
-    /// ends in `/` or `/.`.
+    /// ends in `/`, `.` or `..`.
     pub(crate) async fn look(ctx: &Context<'_>, shown: &str, path: &Path) -> Result<Metadata> {
-        if shown.ends_with('/') || shown.ends_with("/.") {
+        if names_directory(shown) {
             Self::look_through(ctx, path).await
         } else {
             ctx.fs.lstat(path).await
@@ -259,6 +266,47 @@ impl Overwrite {
             Ok(meta) => Ok(meta),
             Err(_) => ctx.fs.lstat(path).await,
         }
+    }
+
+    /// The same for a file that is copied: `cp` writes it through a link, but
+    /// a link that `-l` or `-s` makes would take the place of the old one.
+    pub(crate) async fn look_for_file(
+        &self,
+        ctx: &Context<'_>,
+        shown: &str,
+        path: &Path,
+    ) -> Result<Metadata> {
+        if self.makes_link.is_some() {
+            Self::look(ctx, shown, path).await
+        } else {
+            Self::look_through(ctx, path).await
+        }
+    }
+
+    /// `cp -aT link/ dst`: the source is a directory, but bashkit copies and
+    /// moves the link. That must not take the place of what is at `dst`.
+    pub(crate) async fn refuses_link(
+        &mut self,
+        ctx: &Context<'_>,
+        source: (&str, &Path),
+        dst: (&str, &Path),
+    ) -> bool {
+        let refuses = names_directory(source.0)
+            && ctx
+                .fs
+                .lstat(source.1)
+                .await
+                .is_ok_and(|m| m.file_type.is_symlink())
+            && ctx.fs.lstat(dst.1).await.is_ok()
+            // The same link already, as after an earlier copy.
+            && ctx.fs.read_link(source.1).await.ok() != ctx.fs.read_link(dst.1).await.ok();
+        if refuses {
+            self.fail(format!(
+                "cannot overwrite '{}' with the link '{}'",
+                dst.0, source.0
+            ));
+        }
+        refuses
     }
 
     /// Remember that this command wrote `source` to `dst`.
@@ -302,6 +350,16 @@ impl Overwrite {
             }
             Update::Older | Update::All => {}
         }
+        // The copy that stands for the new link would go through the old one.
+        if self.makes_link.is_some()
+            && there.file_type.is_symlink()
+            && !source.2.file_type.is_symlink()
+        {
+            self.fail(format!(
+                "replacing the link '{shown}' with -l or -s is not supported by bashkit"
+            ));
+            return false;
+        }
         if self.ask {
             let question = format!("{}: overwrite '{shown}'", self.cmd);
             if !self.answers.ask(ctx, &mut self.stderr, &question) {
@@ -334,7 +392,7 @@ impl Overwrite {
         }
         // A yes to `-i` replaces for `-l`, but not for `-s`.
         if let Some(kind) = self.makes_link
-            && !(self.ask && kind == "hard")
+            && !(self.forced || self.ask && kind == "hard")
         {
             self.fail(format!(
                 "cannot create {kind} link '{shown}' to '{}': File exists",

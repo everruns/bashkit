@@ -93,7 +93,7 @@ reads the answers of `-i` from stdin, for `rm` as well; the end of the input is
 no. An option that neither command does fails with `option not supported by
 bashkit`. So does any new entry in `CP_LONG` or `MV_LONG` until it is matched.
 A destination is looked at itself, not through a link, unless its name ends in
-`/` or `/.` or a regular file is copied onto it, as in GNU. Types are checked
+`/`, `.` or `..` or a regular file is copied onto it, as in GNU. Types are checked
 here, because the in-memory filesystem puts a link in the place of a directory.
 Gaps are L-FS-009 in [Known Limitations](../operations/limitations.md).
 
