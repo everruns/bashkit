@@ -999,8 +999,16 @@ impl<'a> Lexer<'a> {
                 }
                 // Word already has content — concatenate the quoted segment
                 // This handles: VAR="val", date +"%Y", echo foo"bar"
-                let quote_char = ch;
                 self.advance(); // consume opening quote
+                if ch == '"' {
+                    let seg_start = word.len();
+                    if let Err(msg) = self.read_dquote_segment(&mut word, &mut quoted_ranges) {
+                        return Some(Token::Error(msg));
+                    }
+                    // Suppress IFS splitting (+"$fmt" stays one field).
+                    has_quoted_expansion |= Self::has_unescaped_dollar(&word[seg_start..]);
+                    continue;
+                }
                 let mut closed = false;
                 // Both quote kinds mark their span, so the quoted text is
                 // never IFS-split (`$x'a b'`) and an empty pair still makes
@@ -1008,74 +1016,12 @@ impl<'a> Lexer<'a> {
                 word.push('\u{1e}');
                 let seg_start = word.len();
                 while let Some(c) = self.peek_char() {
-                    if c == quote_char {
+                    if c == '\'' {
                         self.advance(); // consume closing quote
                         closed = true;
                         break;
                     }
-                    if c == '\\' && quote_char == '"' {
-                        self.advance();
-                        if let Some(next) = self.peek_char() {
-                            match next {
-                                '\n' => {
-                                    // \<newline> is line continuation: discard both
-                                    self.advance();
-                                }
-                                '$' => {
-                                    // Use NUL sentinel so parse_word() treats this
-                                    // as a literal '$' rather than a variable expansion.
-                                    word.push('\x00');
-                                    word.push('$');
-                                    self.advance();
-                                }
-                                '"' | '\\' | '`' => {
-                                    word.push(next);
-                                    self.advance();
-                                }
-                                _ => {
-                                    word.push('\\');
-                                    push_literal_char(&mut word, next);
-                                    self.advance();
-                                }
-                            }
-                            continue;
-                        }
-                    }
-                    // Handle $(...) inside double-quoted word segments
-                    // to preserve single-quoted strings within command substitutions
-                    if c == '$' && quote_char == '"' {
-                        self.advance();
-                        if self.take_dquote_dollar(&mut word) {
-                            has_quoted_expansion = true;
-                            continue;
-                        }
-                        // Mark that this word contains a quoted expansion so IFS
-                        // splitting is suppressed (e.g. +"$fmt" stays one field).
-                        if self.peek_char().is_some_and(|nc| {
-                            nc.is_ascii_alphanumeric()
-                                || nc == '_'
-                                || matches!(nc, '{' | '(' | '?' | '#' | '@' | '*' | '!' | '$' | '-')
-                        }) {
-                            has_quoted_expansion = true;
-                        }
-                        if self.peek_char() == Some('(') {
-                            word.push('(');
-                            self.advance();
-                            self.read_command_subst_into(&mut word);
-                            continue;
-                        }
-                        if self.peek_char() == Some('{') {
-                            // `${...}` body in double-quote context, so a
-                            // `$'...'` operand inside it stays ANSI-C quoting.
-                            word.push('{');
-                            self.advance();
-                            if let Err(msg) = self.read_param_expansion_into(&mut word) {
-                                return Some(Token::Error(msg));
-                            }
-                        }
-                        continue;
-                    }
-                    if quote_char == '\'' && c == '$' {
+                    if c == '$' {
                         // Preserve literal '$' semantics from single-quoted
                         // segments when concatenated into an existing word
                         // (e.g. foo'$(id)' or VAR='${HOME}').
@@ -1086,14 +1032,7 @@ impl<'a> Lexer<'a> {
                     self.advance();
                 }
                 if !closed {
-                    return Some(Token::Error(format!(
-                        "unterminated {} quote",
-                        if quote_char == '\'' {
-                            "single"
-                        } else {
-                            "double"
-                        }
-                    )));
+                    return Some(Token::Error("unterminated single quote".to_string()));
                 }
                 quoted_ranges.push((seg_start, word.len()));
                 word.push('\u{1f}');
@@ -1124,69 +1063,9 @@ impl<'a> Lexer<'a> {
                     self.advance(); // consume opening "
                     // Locale quotes are double-quote semantics: quoted context.
                     has_quoted_expansion = true;
-                    word.push('\u{1e}');
-                    let seg_start = word.len();
-                    let mut closed = false;
-                    while let Some(c) = self.peek_char() {
-                        if c == '"' {
-                            self.advance();
-                            closed = true;
-                            break;
-                        }
-                        if c == '\\' {
-                            self.advance();
-                            if let Some(next) = self.peek_char() {
-                                match next {
-                                    '\n' => {
-                                        self.advance();
-                                    }
-                                    '$' => {
-                                        word.push('\x00');
-                                        word.push('$');
-                                        self.advance();
-                                    }
-                                    '"' | '\\' | '`' => {
-                                        word.push(next);
-                                        self.advance();
-                                    }
-                                    _ => {
-                                        word.push('\\');
-                                        push_literal_char(&mut word, next);
-                                        self.advance();
-                                    }
-                                }
-                                continue;
-                            }
-                        }
-                        if c == '$' {
-                            self.advance();
-                            if self.take_dquote_dollar(&mut word) {
-                                continue;
-                            }
-                            // As in `"..."`: read `$(...)`/`${...}` whole so
-                            // quotes inside them keep their own meaning.
-                            if self.peek_char() == Some('(') {
-                                word.push('(');
-                                self.advance();
-                                self.read_command_subst_into(&mut word);
-                            } else if self.peek_char() == Some('{') {
-                                word.push('{');
-                                self.advance();
-                                if let Err(msg) = self.read_param_expansion_into(&mut word) {
-                                    return Some(Token::Error(msg));
-                                }
-                            }
-                            continue;
-                        }
-                        // A marker byte is data here too (#3231).
-                        push_literal_char(&mut word, c);
-                        self.advance();
+                    if let Err(msg) = self.read_dquote_segment(&mut word, &mut quoted_ranges) {
+                        return Some(Token::Error(msg));
                     }
-                    if !closed {
-                        return Some(Token::Error("unterminated double quote".to_string()));
-                    }
-                    quoted_ranges.push((seg_start, word.len()));
-                    word.push('\u{1f}');
                     continue;
                 }
 
@@ -2137,7 +2016,7 @@ impl<'a> Lexer<'a> {
 
     fn take_dquote_dollar(&mut self, word: &mut String) -> bool {
         let next = self.peek_char();
-        if matches!(next, Some('\'' | '"') | None) {
+        if matches!(next, Some('\'' | '"' | '`') | None) {
             word.push('\x00');
         }
         word.push('$');
@@ -2493,6 +2372,23 @@ impl<'a> Lexer<'a> {
         }
 
         Ok(closed)
+    }
+
+    /// Append a double-quoted part of a longer word (opening `"` consumed)
+    /// between quote markers.
+    fn read_dquote_segment(
+        &mut self,
+        word: &mut String,
+        quoted_ranges: &mut Vec<(usize, usize)>,
+    ) -> Result<(), String> {
+        word.push('\u{1e}');
+        let start = word.len();
+        if !self.read_dquote_body(word)? {
+            return Err("unterminated double quote".to_string());
+        }
+        quoted_ranges.push((start, word.len()));
+        word.push('\u{1f}');
+        Ok(())
     }
 
     fn read_double_quoted_string(&mut self) -> Option<Token> {

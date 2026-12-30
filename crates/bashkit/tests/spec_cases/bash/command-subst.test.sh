@@ -318,6 +318,41 @@ echo "$#"
 3
 ### end
 
+### subst_backtick_in_quotes_after_the_start_of_a_word
+# "`cmd`" runs in every word, not only in one that starts with the quote
+x="`echo a  b`"; echo "$x"
+x+="-`echo c`-"; echo "$x"
+export y="`echo '*'`"; echo "$y"
+f() { local z="`echo d`"; echo "$z"; }; f
+v="`echo e`" bash -c 'echo "$v"'
+declare -A m=([k]="`echo f`"); echo "${m[k]}"
+printf '<%s>' --o="`echo 'g  h'`" $x"`echo i`"; echo
+echo "\`echo j\`" k"\`echo k\`"
+### expect
+a b
+a b-c-
+*
+d
+e
+f
+<--o=g  h><a><b-c-i>
+`echo j` k`echo k`
+### end
+
+### subst_backtick_in_locale_quotes
+# $"..." is read as "..."
+echo $"`echo a`" b$"`echo c`"
+### expect
+a bc
+### end
+
+### subst_backtick_after_a_dollar
+# This `$` is text, not a part of `$$` or `$(`
+price="$`echo 5`"; echo "$price" "$`echo 6`"
+### expect
+$5 $6
+### end
+
 ### subst_backtick_after_quoted_prefix
 # Backquotes glued to a quoted segment, like "a"$(cmd)
 echo 'b='`echo X`
