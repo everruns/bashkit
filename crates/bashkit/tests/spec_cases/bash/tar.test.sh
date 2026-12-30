@@ -214,3 +214,18 @@ tar: '--skip-old-files' cannot be used with '--keep-old-files'
 2
 1
 ### end
+
+### tar_keep_old_files_on_the_way
+# with -k a link that leads nowhere and a file in place of a directory stay
+mkdir -p src/s; echo F > src/s/f; echo G > g; tar -cf x.tar src/s/f g; rm -r src g
+ln -s nowhere src; tar -xkf x.tar 2>/dev/null; echo $?; ls; rm src g
+echo file > src; tar -xf x.tar --skip-old-files 2>&1 | head -n 1; cat src g
+### expect
+2
+g
+src
+x.tar
+tar: src/s/f: Cannot open: Not a directory
+file
+G
+### end

@@ -723,7 +723,8 @@ async fn git_clone_local(
     }
 
     let mut overwrite = crate::builtins::overwrite::Overwrite::default();
-    let shown = String::new();
+    // `/.`: an empty directory behind a link is a destination, too.
+    let shown = format!("{dest_arg}/.");
     if let Err(msg) =
         crate::builtins::fileops::copy_tree(ctx, &src, &dest, shown, &mut overwrite).await?
     {

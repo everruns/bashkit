@@ -1209,6 +1209,23 @@ fn tar_strip(name: &str, n: usize) -> Option<String> {
     Some(out)
 }
 
+/// Why the directory `dir` below `base` cannot be made without replacing
+/// something: a file on the way, or a link that leads nowhere, for which
+/// `mkdir -p` would make a directory in another place.
+async fn blocked(ctx: &Context<'_>, base: &Path, dir: &Path) -> Option<&'static str> {
+    for part in dir.ancestors().take_while(|part| *part != base) {
+        match ctx.fs.stat(part).await {
+            Ok(meta) if meta.file_type.is_dir() => return None,
+            Ok(_) => return Some("Not a directory"),
+            Err(_) if ctx.fs.lstat(part).await.is_ok() => {
+                return Some("No such file or directory");
+            }
+            Err(_) => {}
+        }
+    }
+    None
+}
+
 async fn extract_tar(
     ctx: &Context<'_>,
     archive_name: &str,
@@ -1382,6 +1399,12 @@ async fn extract_tar(
                 // Directory
                 if !to_stdout {
                     let dir_path = resolve_path(&extract_base, &name);
+                    if keeps_old && blocked(ctx, &extract_base, &dir_path).await.is_some() {
+                        verbose_output
+                            .try_push_str(&format!("tar: {name}: Cannot mkdir: File exists\n"))?;
+                        exit_code = 2;
+                        continue;
+                    }
                     let kept = keeps_old && ctx.fs.exists(&dir_path).await?;
                     ctx.fs.mkdir(&dir_path, true).await?;
                     if mode != 0o755 && !kept {
@@ -1424,6 +1447,16 @@ async fn extract_tar(
                 } else {
                     let file_path = resolve_path(&extract_base, &name);
 
+                    if keeps_old
+                        && let Some(parent) = file_path.parent()
+                        && let Some(why) = blocked(ctx, &extract_base, parent).await
+                    {
+                        verbose_output
+                            .try_push_str(&format!("tar: {name}: Cannot open: {why}\n"))?;
+                        exit_code = 2;
+                        offset = content_end;
+                        continue;
+                    }
                     let exists = keeps_old
                         && match ctx.fs.lstat(&file_path).await {
                             Ok(_) => true,

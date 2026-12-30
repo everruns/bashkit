@@ -5,6 +5,7 @@
 //! ignored. `mv -n` that overwrites loses data without a word. The options of
 //! both commands meet here, so that one cannot forget what the other does.
 
+use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -95,12 +96,14 @@ pub(crate) struct Overwrite {
     update: Update,
     no_clobber: bool,
     ask: bool,
-    /// `cp --remove-destination`: replace a link, do not write through it.
-    pub(crate) replace_links: bool,
+    /// `cp -l` or `-s` without `-f`: `hard` or `symbolic`.
+    pub(crate) makes_link: Option<&'static str>,
     /// `-t DIR`
     target_dir: Option<String>,
     /// `-T`
     no_target_dir: bool,
+    /// Files written by this command, each with its source.
+    made: HashMap<PathBuf, PathBuf>,
     answers: Answers,
     stderr: String,
     failed: bool,
@@ -165,17 +168,10 @@ impl Overwrite {
         (self.ask, self.no_clobber) = (false, false);
     }
 
-    /// `cp -l` and `cp -s` make no link over an existing file.
-    pub(crate) fn keep_existing(&mut self) {
-        if self.update == Update::All {
-            self.update = Update::NoneFail;
-        }
-    }
-
     /// Whether an existing file is treated in another way than plain `cp` and
     /// `mv` do, so that a copy has to look for it first.
     pub(crate) fn looks_first(&self) -> bool {
-        self.no_clobber || self.ask || self.replace_links || self.update != Update::All
+        self.no_clobber || self.ask || self.makes_link.is_some() || self.update != Update::All
     }
 
     fn error(&self, message: &str) -> ExecResult {
@@ -226,8 +222,17 @@ impl Overwrite {
         let Some(path) = resolve_file_operand(ctx.cwd, &shown) else {
             return Err(self.error(&empty_dest(&operands[0])));
         };
-        let is_dir =
-            !self.no_target_dir && ctx.fs.stat(&path).await.is_ok_and(|m| m.file_type.is_dir());
+        let found = match self.no_target_dir {
+            true => None,
+            false => ctx.fs.stat(&path).await.ok().map(|m| m.file_type),
+        };
+        // `stat` follows links. Below a mount at `/a/b` without an `/a` it
+        // does not, and `mv -n a link` would take a directory for a file that
+        // is there, and do nothing without a word.
+        if self.looks_first() && found.is_some_and(|f| f.is_symlink()) {
+            return Err(self.error(&format!("cannot tell where the link '{shown}' leads")));
+        }
+        let is_dir = found.is_some_and(|f| f.is_dir());
         if operands.len() > 1 && !is_dir {
             return Err(self.error(&format!("target '{shown}' is not a directory")));
         }
@@ -238,12 +243,35 @@ impl Overwrite {
         })
     }
 
+    /// What is at `path`, itself and not what a link leads to, unless `shown`
+    /// ends in `/` or `/.`.
+    pub(crate) async fn look(ctx: &Context<'_>, shown: &str, path: &Path) -> Result<Metadata> {
+        if shown.ends_with('/') || shown.ends_with("/.") {
+            Self::look_through(ctx, path).await
+        } else {
+            ctx.fs.lstat(path).await
+        }
+    }
+
+    /// The file behind a link, or a link that leads nowhere.
+    pub(crate) async fn look_through(ctx: &Context<'_>, path: &Path) -> Result<Metadata> {
+        match ctx.fs.stat(path).await {
+            Ok(meta) => Ok(meta),
+            Err(_) => ctx.fs.lstat(path).await,
+        }
+    }
+
+    /// Remember that this command wrote `source` to `dst`.
+    pub(crate) fn wrote(&mut self, source: &Path, dst: PathBuf) {
+        self.made.insert(dst, source.to_path_buf());
+    }
+
     /// Whether to write `source` to `dst`. If not, what there is to say has
     /// been said. `there` is what a look at `dst` gave.
-    pub(crate) async fn allows(
+    pub(crate) fn allows(
         &mut self,
         ctx: &Context<'_>,
-        source: (&str, &Metadata),
+        source: (&str, &Path, &Metadata),
         dst: (&str, &Path),
         there: Result<Metadata>,
     ) -> bool {
@@ -261,7 +289,7 @@ impl Overwrite {
                 return false;
             }
         };
-        let source_is_dir = source.1.file_type.is_dir();
+        let source_is_dir = source.2.file_type.is_dir();
         match self.update {
             _ if self.no_clobber => return false,
             Update::None => return false,
@@ -269,7 +297,7 @@ impl Overwrite {
                 self.fail(format!("not replacing '{shown}'"));
                 return false;
             }
-            Update::Older if !source_is_dir && there.modified >= source.1.modified => {
+            Update::Older if !source_is_dir && there.modified >= source.2.modified => {
                 return false;
             }
             Update::Older | Update::All => {}
@@ -293,12 +321,25 @@ impl Overwrite {
             ));
             return false;
         }
-        if self.replace_links
-            && let Ok(meta) = ctx.fs.lstat(path).await
-            && meta.file_type.is_symlink()
-            && let Err(e) = ctx.fs.remove(path, false).await
+        // `mv a s/a d`: the second would take the place of the first.
+        if !source_is_dir && let Some(first) = self.made.get(path) {
+            // `cp a a d` is no loss.
+            if first != source.1 {
+                self.fail(format!(
+                    "will not overwrite just-created '{shown}' with '{}'",
+                    source.0
+                ));
+            }
+            return false;
+        }
+        // A yes to `-i` replaces for `-l`, but not for `-s`.
+        if let Some(kind) = self.makes_link
+            && !(self.ask && kind == "hard")
         {
-            self.fail(format!("cannot remove '{shown}': {}", io_error_reason(&e)));
+            self.fail(format!(
+                "cannot create {kind} link '{shown}' to '{}': File exists",
+                source.0
+            ));
             return false;
         }
         true

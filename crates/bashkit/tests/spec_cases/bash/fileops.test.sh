@@ -487,10 +487,11 @@ B
 ### end
 
 ### mv_cp_refuse_what_they_do_not_do
-### bash_diff: bashkit makes no backups and copies neither attributes nor parents alone
+### bash_diff: bashkit has none of these options
 mkdir d; echo A > a; echo B > b
 for o in -b --backup=numbered '-S .bak'; do mv $o a b 2>&1; cp $o a b 2>&1; done
-cp --attributes-only a b 2>&1; cp --parents a d 2>&1; echo $?; cat a b; ls d
+cp --attributes-only a b 2>&1; cp --parents a d 2>&1; cp --remove-destination a b 2>&1
+echo $?; cat a b; ls d
 ### expect
 mv: --backup: option not supported by bashkit
 cp: --backup: option not supported by bashkit
@@ -500,6 +501,7 @@ mv: --suffix: option not supported by bashkit
 cp: --suffix: option not supported by bashkit
 cp: --attributes-only: option not supported by bashkit
 cp: --parents: option not supported by bashkit
+cp: --remove-destination: option not supported by bashkit
 1
 A
 B
@@ -563,17 +565,77 @@ x
 ### end
 
 ### cp_links_do_not_replace
-# cp -l and -s refuse an existing file; --remove-destination replaces a link
-echo A > a; echo B > b; ln -s b l
-cp -l a b 2>/dev/null; echo $?; cp -s a b 2>/dev/null; echo $?; cat b
-cp --remove-destination a l; cat b l; [ -L l ] || echo file
+# cp -l and -s refuse an existing file, also with -u; a yes to -i replaces for -l
+echo A > a; echo B > b; echo old > o; touch -d @1000000000 o
+cp -l a b 2>&1; cp -s a b 2>&1; cp -lu a o 2>&1; cp -lu o a; echo $?; cat a b o
+cp -li a b </dev/null 2>/dev/null; cat b; echo y | cp -li a b 2>/dev/null; cat b; cp -lf a o; cat o
 ### expect
-1
-1
+cp: cannot create hard link 'b' to 'a': File exists
+cp: cannot create symbolic link 'b' to 'a': File exists
+cp: cannot create hard link 'o' to 'a': File exists
+0
+A
 B
+old
 B
 A
-file
+A
+### end
+
+### cp_tree_puts_no_link_in_place_of_a_directory
+mkdir d dst src src/q; echo d > d/f; echo old > dst/f; ln -s d ld
+cp -aT ld dst 2>/dev/null; echo $?; cat dst/f
+mkdir e; ln -s ../d src/s; mkdir e/s; echo keep > e/s/f; cp -r src/. e 2>/dev/null; echo $?; cat e/s/f; ls e
+cp -r ld ld; cp -a ld ld 2>/dev/null; cat ld/f
+### expect
+1
+old
+1
+keep
+q
+s
+d
+### end
+
+### cp_tree_does_not_write_through_a_link_to_a_directory
+mkdir d src src/sub e; echo old > d/f; echo new > src/f; echo new > src/sub/f; ln -s d ld; ln -s ../d e/sub
+cp -rT src ld 2>/dev/null; echo $?; cat d/f
+cp -r src/sub e 2>/dev/null; echo $?; cat d/f
+cp -r src/. ld; cat d/f; cp -rT src/sub ld/; ls d
+### expect
+1
+old
+1
+old
+new
+f
+sub
+### end
+
+### mv_cp_do_not_overwrite_what_they_made
+mkdir s d e; echo 1 > a; echo 2 > s/a
+cp a s/a e 2>&1; echo $?; cat e/a; cp a a e 2>/dev/null; echo $?
+mv a s/a d 2>&1; echo $?; cat d/a s/a
+### expect
+cp: will not overwrite just-created 'e/a' with 's/a'
+1
+1
+0
+mv: will not overwrite just-created 'd/a' with 's/a'
+1
+1
+2
+### end
+
+### mv_no_target_directory_with_a_slash
+# `ld/` is the directory that the link names
+mkdir d; ln -s d ld; echo A > a
+mv -T a ld/ 2>&1; echo $?; readlink ld; cat a
+### expect
+mv: cannot overwrite directory 'ld/' with non-directory 'a'
+1
+d
+A
 ### end
 
 ### rm_interactive_reads_the_answer

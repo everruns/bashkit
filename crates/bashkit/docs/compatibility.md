@@ -123,9 +123,9 @@ compliance spec for details.
 | `basename` | `NAME [SUFFIX]` | Strip directory from path |
 | `dirname` | `NAME` | Strip last path component |
 | `mkdir` | `-p` | Create directories |
-| `rm` | `-rf` | Remove files/directories |
-| `cp` | `-r` | Copy files |
-| `mv` | - | Move/rename files |
+| `rm` | `-rf`, `-d`, `-i`, `-I`, `--interactive` | Remove files/directories |
+| `cp` | `-r`, `-a`, `-n`, `-i`, `-f`, `-u`/`--update`, `-t`, `-T` | Copy files |
+| `mv` | `-n`, `-i`, `-f`, `-u`/`--update`, `-t`, `-T`, `-v` | Move/rename files |
 | `touch` | `-c`, `-d`/`--date`, `-r`/`--reference`, `-t`, `-a`/`-m` | Create files, set modification time |
 | `chmod` | `MODE` | Change permissions (octal only) |
 | `wc` | `-l`, `-w`, `-c` | Count lines/words/bytes |
@@ -155,7 +155,7 @@ compliance spec for details.
 | `file` | (none) | Detect file type via magic bytes |
 | `less` | (none) | View file (behaves like cat in virtual mode) |
 | `stat` | `-c FORMAT` | Display file metadata |
-| `tar` | `-c`, `-x`, `-t`, `-v`, `-f`, `-z`/`--gzip`, `-j`/`--bzip2`, `-C`, `-O`, `-P`/`--absolute-names`, `-T`/`--files-from`, `--strip-components`, `--exclude`, `--` | Archive operations; auto-detects gzip/bzip2 while reading |
+| `tar` | `-c`, `-x`, `-t`, `-v`, `-f`, `-z`/`--gzip`, `-j`/`--bzip2`, `-C`, `-O`, `-P`/`--absolute-names`, `-T`/`--files-from`, `--strip-components`, `--exclude`, `-k`/`--keep-old-files`, `--skip-old-files`, `--` | Archive operations; auto-detects gzip/bzip2 while reading |
 | `gzip` | `-d`, `-k`, `-f` | Compress files |
 | `gunzip` | `-k`, `-f` | Decompress files |
 | `bzip2` | `-c`, `-d`, `-z`, `-k`, `-f` | Compress or decompress bzip2 streams/files |

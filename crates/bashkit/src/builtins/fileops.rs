@@ -356,7 +356,7 @@ impl Builtin for Cp {
     async fn execute(&self, ctx: Context<'_>) -> Result<ExecResult> {
         if let Some(r) = super::check_help_version(
             ctx.args,
-            "Usage: cp [OPTION]... SOURCE... DEST\n  or:  cp [OPTION]... -t DIRECTORY SOURCE...\nCopy SOURCE to DEST, or multiple SOURCE(s) to DIRECTORY.\n\n  -i, --interactive\task before overwriting (overrides an earlier -n)\n  -n, --no-clobber\tdo not overwrite an existing file (overrides an earlier -i)\n  -r, -R\t\tcopy directories recursively\n      --remove-destination\treplace a link at the destination\n  -t, --target-directory=DIR\tcopy all SOURCE arguments into DIR\n  -T, --no-target-directory\ttreat DEST as a normal file\n      --update[=WHICH]\toverwrite which existing files:\n\t\t\tall, none, none-fail or older (default)\n  -u\t\t\tlike --update=older\n      --help\tdisplay this help and exit\n      --version\toutput version information and exit\n",
+            "Usage: cp [OPTION]... SOURCE... DEST\n  or:  cp [OPTION]... -t DIRECTORY SOURCE...\nCopy SOURCE to DEST, or multiple SOURCE(s) to DIRECTORY.\n\n  -i, --interactive\task before overwriting (overrides an earlier -n)\n  -n, --no-clobber\tdo not overwrite an existing file (overrides an earlier -i)\n  -r, -R\t\tcopy directories recursively\n  -t, --target-directory=DIR\tcopy all SOURCE arguments into DIR\n  -T, --no-target-directory\ttreat DEST as a normal file\n      --update[=WHICH]\toverwrite which existing files:\n\t\t\tall, none, none-fail or older (default)\n  -u\t\t\tlike --update=older\n      --help\tdisplay this help and exit\n      --version\toutput version information and exit\n",
             Some("cp (bashkit) 0.1"),
         ) {
             return Ok(r);
@@ -367,7 +367,7 @@ impl Builtin for Cp {
             Err(usage) => return Ok(usage),
         };
         let mut overwrite = Overwrite::new("cp");
-        let (mut recursive, mut force, mut links) = (false, false, false);
+        let (mut recursive, mut force, mut link) = (false, false, None);
         for opt in &opts {
             match overwrite.option(opt) {
                 Ok(true) => continue,
@@ -377,17 +377,15 @@ impl Builtin for Cp {
             match opt.key {
                 'a' | 'r' | 'R' => recursive = true,
                 'f' => force = true,
-                'l' | 's' => links = true,
-                'D' => overwrite.replace_links = true,
+                'l' => link = Some("hard"),
+                's' => link = Some("symbolic"),
                 // Ignored: they change the new copy (a link or its file,
                 // the times), never what happens to another file.
                 'd' | 'H' | 'L' | 'P' | 'p' | 'v' | 'x' | 'Z' => {}
                 key => return Ok(unsupported("cp", CP_LONG, key)),
             }
         }
-        if links && !force {
-            overwrite.keep_existing();
-        }
+        overwrite.makes_link = link.filter(|_| !force);
         let dest = match overwrite
             .destination(&ctx, &mut sources, |_| {
                 "cannot create regular file '': No such file or directory".to_string()
@@ -442,15 +440,16 @@ impl Builtin for Cp {
                 continue;
             }
 
-            let there = existing(&ctx, &final_dest).await;
-            if !overwrite
-                .allows(&ctx, (source, &meta), (&shown, &final_dest), there)
-                .await
-            {
+            let there = Overwrite::look_through(&ctx, &final_dest).await;
+            let from = (source.as_str(), &*src_path, &meta);
+            if !overwrite.allows(&ctx, from, (&shown, &final_dest), there) {
                 continue;
             }
-            if let Err(e) = ctx.fs.copy(&src_path, &final_dest).await {
-                overwrite.fail(format!("cannot copy '{source}': {}", io_error_reason(&e)));
+            match ctx.fs.copy(&src_path, &final_dest).await {
+                Ok(()) => overwrite.wrote(&src_path, final_dest),
+                Err(e) => {
+                    overwrite.fail(format!("cannot copy '{source}': {}", io_error_reason(&e)));
+                }
             }
         }
 
@@ -496,12 +495,31 @@ fn last_component(source: &str) -> String {
         .map_or_else(|| source.to_string(), |s| s.to_string_lossy().into_owned())
 }
 
-/// What `cp` finds at `path`: the file behind a link, or a dangling link.
-async fn existing(ctx: &Context<'_>, path: &Path) -> Result<Metadata> {
-    match ctx.fs.stat(path).await {
-        Ok(meta) => Ok(meta),
-        Err(_) => ctx.fs.lstat(path).await,
+/// Make a link to `target` at `dst`. A file that is there stays if the link
+/// cannot be made, as on a mount that refuses the target.
+async fn place_link(ctx: &Context<'_>, target: &Path, dst: &Path) -> Result<()> {
+    match ctx.fs.lstat(dst).await {
+        Err(_) => return ctx.fs.symlink(target, dst).await,
+        Ok(there) if there.file_type.is_symlink() => {
+            // It may be the source itself, by another path.
+            if ctx.fs.read_link(dst).await.is_ok_and(|t| t == target) {
+                return Ok(());
+            }
+        }
+        Ok(_) => {}
     }
+    let parent = dst.parent().unwrap_or(Path::new("/"));
+    let beside = vfs_join(parent, format!(".cp-{}", mktemp_random(0, 10)));
+    ctx.fs.symlink(target, &beside).await?;
+    // A mounted directory does not rename over a link.
+    let mut placed = ctx.fs.remove(dst, false).await;
+    if placed.is_ok() {
+        placed = ctx.fs.rename(&beside, dst).await;
+    }
+    if placed.is_err() {
+        let _ = ctx.fs.remove(&beside, false).await;
+    }
+    placed
 }
 
 /// Future returned by [`copy_tree`]: outer `Err` aborts, inner `Err` is a
@@ -544,12 +562,12 @@ fn copy_tree_entry<'a>(
             },
         };
         if meta.file_type.is_dir() {
-            match ctx.fs.stat(dst).await {
+            // Not through a link: what it leads to is another directory.
+            match Overwrite::look(ctx, &shown, dst).await {
                 Ok(m) if m.file_type.is_dir() => {}
                 Ok(_) => {
                     return Ok(Err(format!(
-                        "cannot overwrite non-directory '{}' with directory '{}'",
-                        dst.display(),
+                        "cannot overwrite non-directory '{shown}' with directory '{}'",
                         src.display()
                     )));
                 }
@@ -584,15 +602,17 @@ fn copy_tree_entry<'a>(
             }
             return Ok(Ok(()));
         }
-        if overwrite.looks_first() {
-            // A link is copied as a link, over one that is there.
-            let there = if meta.file_type.is_symlink() {
-                ctx.fs.lstat(dst).await
+        // A link is copied as a link, so the types always count: some
+        // filesystems put a link in the place of a whole directory.
+        let is_link = meta.file_type.is_symlink();
+        if is_link || overwrite.looks_first() {
+            let there = if is_link {
+                Overwrite::look(ctx, &shown, dst).await
             } else {
-                existing(ctx, dst).await
+                Overwrite::look_through(ctx, dst).await
             };
-            let (source, dst) = ((&*src.to_string_lossy(), &meta), (&*shown, dst));
-            if !overwrite.allows(ctx, source, dst, there).await {
+            let name = src.to_string_lossy();
+            if !overwrite.allows(ctx, (&name, src, &meta), (&shown, dst), there) {
                 return Ok(Ok(()));
             }
         }
@@ -606,14 +626,9 @@ fn copy_tree_entry<'a>(
                     )));
                 }
             };
-            if ctx.fs.lstat(dst).await.is_ok() {
-                let _ = ctx.fs.remove(dst, false).await;
-            }
-            return Ok(ctx
-                .fs
-                .symlink(&target, dst)
+            return Ok(place_link(ctx, &target, dst)
                 .await
-                .map_err(|e| format!("cannot create symbolic link '{}': {e}", dst.display())));
+                .map_err(|e| format!("cannot create symbolic link '{shown}': {e}")));
         }
         Ok(ctx.fs.copy(src, dst).await.map_err(|e| {
             format!(
@@ -702,16 +717,18 @@ impl Builtin for Mv {
                 }
             };
             let (final_dest, shown) = dest.of(&last_component(source));
-            let there = ctx.fs.lstat(&final_dest).await;
-            if !overwrite
-                .allows(&ctx, (source, &meta), (&shown, &final_dest), there)
-                .await
-            {
+            let there = Overwrite::look(&ctx, &shown, &final_dest).await;
+            let from = (source.as_str(), &*src_path, &meta);
+            if !overwrite.allows(&ctx, from, (&shown, &final_dest), there) {
                 continue;
             }
             match ctx.fs.rename(&src_path, &final_dest).await {
-                Ok(()) if verbose => out.push_str(&format!("renamed '{source}' -> '{shown}'\n")),
-                Ok(()) => {}
+                Ok(()) => {
+                    if verbose {
+                        out.push_str(&format!("renamed '{source}' -> '{shown}'\n"));
+                    }
+                    overwrite.wrote(&src_path, final_dest);
+                }
                 Err(e) => overwrite.fail(format!(
                     "cannot move '{source}' to '{shown}': {}",
                     io_error_reason(&e)
