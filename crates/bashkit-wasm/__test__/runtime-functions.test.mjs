@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { Worker } from "node:worker_threads";
 import { execFileSync } from "node:child_process";
-import { FakeHost } from "./host-fs-fixture.mjs";
+import { FakeHost, fsError } from "./host-fs-fixture.mjs";
 
 const variant = process.env.BASHKIT_WASM_VARIANT;
 if (variant === "runtimes") {
@@ -74,6 +74,29 @@ const names = await readDir("/workspace");
       await assert.rejects(bash.execute(script), /live intermediate bytes/);
     });
 
+    test(`${language} host fs: shows the start of the host's error text`, async () => {
+      const fs = new FakeHost();
+      fs.read = async (path) => {
+        if (path.endsWith("long")) throw fsError("EACCES", "é".repeat(5_000_000));
+        throw fsError("EACCES", "token expired, log in again");
+      };
+      fs.addFile("/workspace/short", "x");
+      fs.addFile("/workspace/long", "x");
+      const bash = new Bash({ fs, [language]: true, profile: "hardened" });
+      const read = async (path) => {
+        const result = await bash.execute(
+          language === "python"
+            ? `python -c 'open("${path}").read()'`
+            : `ts -c 'await readFile("${path}")'`,
+        );
+        return result.stdout + result.stderr;
+      };
+      assert.match(await read("/workspace/short"), /token expired, log in again/);
+      const long = await read("/workspace/long");
+      assert.ok(long.includes("é".repeat(256) + "..."), long.slice(0, 200));
+      assert.ok(!long.includes("é".repeat(257)));
+    });
+
     test(`${language} host fs: stops listing after a rejected entry`, async () => {
       const fs = new FakeHost();
       // Reject the first name before copying it or visiting the next entry.
@@ -96,6 +119,30 @@ const names = await readDir("/workspace");
       assert.match(result.stderr + result.stdout, /VFS read exceeds the runtime memory limit/);
       assert.equal(readLaterEntry, false);
     });
+
+    if (language === "python") {
+      test("python host fs: the host's error code selects the exception", async () => {
+        const fs = new FakeHost();
+        fs.read = async (path) => {
+          throw fsError(path.slice("/workspace/".length), "worded by the host");
+        };
+        const bash = new Bash({ fs, python: true });
+        for (const [code, name] of [
+          ["ENOENT", "FileNotFoundError"],
+          ["EACCES", "PermissionError"],
+          ["EISDIR", "IsADirectoryError"],
+          ["ENOTDIR", "NotADirectoryError"],
+          ["EIO", "OSError"],
+        ]) {
+          fs.addFile(`/workspace/${code}`, "x");
+          const result = await bash.execute(`python -c 'try:
+    open("/workspace/${code}").read()
+except Exception as e:
+    print(type(e).__name__)'`);
+          assert.equal(result.stdout, `${name}\n`, result.stderr);
+        }
+      });
+    }
 
     test(`${language} browser host functions, reset and VFS`, async () => {
       const bash = new Bash(

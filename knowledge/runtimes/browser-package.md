@@ -118,7 +118,9 @@ Python and TypeScript can read files and list directories through the same
 `HostFileSystem` as Bash. The host owns storage for the JavaScript values it
 returns. The bridge reserves the runtime budget before copying bytes into
 WebAssembly or growing a directory listing. Hosts should still bound their
-own I/O and allocations before returning results.
+own I/O and allocations before returning results. The guest sees the first 256
+UTF-16 units of the host's error text, and `error.code` selects the Python
+exception (`ENOENT` is `FileNotFoundError`, `EACCES` is `PermissionError`).
 
 Bash accepts the native JS SDK's function-name/dispatcher options. Dispatchers
 receive JSON-subset values (depth 64, finite/safe JS numbers, string-key objects),

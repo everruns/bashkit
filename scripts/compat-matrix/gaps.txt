@@ -1,4 +1,5 @@
 # <matrix> <most cases allowed to differ from bash>
+backquotes 0
 devices 0
 early-readers 0
 edges 0

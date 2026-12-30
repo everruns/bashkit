@@ -415,14 +415,10 @@ fn parse_dir_entries(value: &JsValue, charge: ReadCharge<'_>) -> BashkitResult<V
 /// error"). Hosts opt in by setting `error.code`; anything else is `Other`.
 fn host_error(method: &str, value: &JsValue, charge: ReadCharge<'_>) -> bashkit::Error {
     let code = get(value, "code").and_then(|v| short_string(&v, 9));
-    // Keep the host's error kind, but never copy an arbitrary diagnostic
-    // into the guest when the runtime requested a bounded response.
-    let message = if charge.is_some() {
-        None
-    } else {
-        error_message(value)
-    }
-    .unwrap_or_else(|| format!("fs.{method} failed"));
+    // A runtime that bounds its response gets the start of the host's text:
+    // its length is up to the host, and it is copied before any charge.
+    let max_units = charge.map_or(u32::MAX, |_| MAX_BOUNDED_MESSAGE_UNITS);
+    let message = error_message(value, max_units).unwrap_or_else(|| format!("fs.{method} failed"));
     let kind = match code.as_deref() {
         Some("ENOENT") => ErrorKind::NotFound,
         Some("EEXIST") => ErrorKind::AlreadyExists,
@@ -437,10 +433,18 @@ fn host_error(method: &str, value: &JsValue, charge: ReadCharge<'_>) -> bashkit:
     std::io::Error::new(kind, message).into()
 }
 
-fn error_message(value: &JsValue) -> Option<String> {
-    value
-        .as_string()
-        .or_else(|| get(value, "message")?.as_string())
+/// Longest host error text, in UTF-16 units, for a bounded read or listing.
+const MAX_BOUNDED_MESSAGE_UNITS: u32 = 256;
+
+fn error_message(value: &JsValue, max_units: u32) -> Option<String> {
+    let text = value
+        .dyn_ref::<js_sys::JsString>()
+        .cloned()
+        .or_else(|| get(value, "message")?.dyn_into().ok())?;
+    if text.length() <= max_units {
+        return Some(text.into());
+    }
+    Some(String::from(text.slice(0, max_units)) + "...")
 }
 
 fn invalid(message: &str) -> bashkit::Error {

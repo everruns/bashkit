@@ -1184,7 +1184,15 @@ impl<'a> Parser<'a> {
         let mut depth = 1usize;
         let mut quote: Option<char> = None;
         let mut escaped = false;
+        let mut after = 0usize;
         for (i, c) in rest.char_indices() {
+            if i < after {
+                continue;
+            }
+            if !escaped && quote != Some('\'') && starts_command(&rest[i..]) {
+                after = i + closed_command_len(&rest[i..])?;
+                continue;
+            }
             if escaped {
                 escaped = false;
                 continue;
@@ -2869,14 +2877,23 @@ impl<'a> Parser<'a> {
         let mut in_single_quote = false;
         let mut in_double_quote = false;
         let mut escaped = false;
+        let mut after = 0usize;
 
         for (pos, c) in word.char_indices() {
+            if pos < after {
+                continue;
+            }
             if escaped {
                 escaped = false;
                 continue;
             }
+            // Backquotes are `$(...)` in a word already; a `` ` `` is text.
+            if bracket_depth > 0 && !in_single_quote && c == '$' && starts_command(&word[pos..]) {
+                after = pos + closed_command_len(&word[pos..])?;
+                continue;
+            }
 
-            if bracket_depth > 0 && c == '\\' {
+            if bracket_depth > 0 && matches!(c, '\\' | '\x00') {
                 escaped = true;
                 continue;
             }
@@ -5316,11 +5333,30 @@ fn scan_parameter_subscript(
     let mut quote = None;
     let mut escaped = false;
     let mut consumed = 0usize;
-    for c in chars.by_ref() {
+    // `$`, then `$(`, was just read. What follows `$(` is a command, unless
+    // it is the second `(` of `$((`.
+    let mut dollar = false;
+    let mut opened = false;
+    while let Some(c) = chars.next() {
         consumed += c.len_utf8();
+        let was_dollar = std::mem::take(&mut dollar);
+        let in_command = std::mem::take(&mut opened) && c != '(';
+        if in_command || (c == '`' && !escaped && quote != Some('\'')) {
+            // Quotes and brackets of a command are its own: `# it's`.
+            emit(c);
+            let mut rest = chars.by_ref().inspect(|c| consumed += c.len_utf8());
+            if in_command {
+                skip_command_body(c, &mut rest, &mut emit)?;
+            } else {
+                skip_backtick_body(&mut rest, &mut emit)?;
+            }
+            continue;
+        }
         if escaped {
             escaped = false;
         } else {
+            dollar = c == '$' && quote != Some('\'');
+            opened = c == '(' && was_dollar;
             match (quote, c) {
                 (Some('\''), '\'') => quote = None,
                 (Some('\''), _) => {}
@@ -5339,6 +5375,67 @@ fn scan_parameter_subscript(
         emit(c);
     }
     None
+}
+
+/// Pass on a `$(...)` body, whose `first` character was emitted, with its `)`.
+/// `None` when it does not close.
+fn skip_command_body(
+    first: char,
+    chars: &mut impl Iterator<Item = char>,
+    emit: &mut impl FnMut(char),
+) -> Option<()> {
+    let mut scanner = subst_scan::SubstScanner::new();
+    // `$()` is empty.
+    let mut step = scanner.feed(first);
+    while step != subst_scan::Step::Close {
+        let c = chars.next()?;
+        emit(c);
+        step = scanner.feed(c);
+    }
+    Some(())
+}
+
+/// Pass on the text up to the closing `` ` `` and that itself.
+fn skip_backtick_body(
+    chars: &mut impl Iterator<Item = char>,
+    emit: &mut impl FnMut(char),
+) -> Option<()> {
+    loop {
+        let c = chars.next()?;
+        emit(c);
+        match c {
+            '`' => return Some(()),
+            '\\' => emit(chars.next()?),
+            _ => {}
+        }
+    }
+}
+
+/// Whether `text` starts with `` ` `` or `$(`, but not `$((`: a command, whose
+/// quotes and brackets are its own.
+fn starts_command(text: &str) -> bool {
+    text.starts_with('`') || (text.starts_with("$(") && !text.starts_with("$(("))
+}
+
+/// Byte length of the command that `text` starts with ([`starts_command`]).
+/// `None` when it does not close, so that a caller stops there and does not
+/// scan the rest once for every `$(` in it.
+fn closed_command_len(text: &str) -> Option<usize> {
+    let mut len = 0usize;
+    let mut emit = |c: char| len += c.len_utf8();
+    let mut chars = text.chars();
+    if chars.next()? == '`' {
+        emit('`');
+        skip_backtick_body(&mut chars, &mut emit)?;
+    } else {
+        chars.next()?;
+        emit('$');
+        emit('(');
+        let first = chars.next()?;
+        emit(first);
+        skip_command_body(first, &mut chars, &mut emit)?;
+    }
+    Some(len)
 }
 
 /// `${!}`, `${!-x}`, `${!:0:2}`: nothing or an operator follows the `!`, so this is
@@ -5804,8 +5901,17 @@ fn split_arith_for_parts(body: &str) -> Vec<String> {
     let mut parts = Vec::new();
     let mut cur = String::new();
     let mut depth = 0usize;
-    for c in body.chars() {
+    let mut after = 0usize;
+    for (i, c) in body.char_indices() {
+        if i < after {
+            cur.push(c);
+            continue;
+        }
+        if starts_command(&body[i..]) {
+            after = i + expansion_len(&body[i..]);
+        }
         match c {
+            _ if after > i => {}
             '(' => depth += 1,
             ')' => depth = depth.saturating_sub(1),
             ';' if depth == 0 => {

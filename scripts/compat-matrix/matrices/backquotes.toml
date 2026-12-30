@@ -1,0 +1,64 @@
+description = "Backquoted commands: line continuations, comments and quotes in every place that takes one (#3317)"
+setup = "u=; a=(x y z); one=1"
+emit_every = 6
+template = "{use}\necho \"rc=$?\""
+
+# Every command prints 1, so that it also fits arithmetic and subscripts.
+# Bash drops `\` with a newline before it parses the command, so it is gone in
+# quotes and comments, too. Quotes and brackets of a comment belong to nothing
+# around the command.
+# `case` has `(1)`: an unmatched `)` ends `$(( ))` early in bash. In `$( )` its
+# `;;` breaks `$(( ))` even so, so that form is left out.
+[axes]
+use = [
+  "echo {c}",
+  "echo \"[{c}]\"",
+  "echo a{c}b{c}",
+  "v={c}; echo \"$v\"",
+  "v=a{c}b; echo \"$v\"",
+  "b=({c} 2 {c}); echo \"${#b[@]} ${b[*]}\"",
+  "echo ${u:-{c}} \"${u:-{c}}\"",
+  "echo $(({c} + 1))",
+  "(( {c} == 1 )); echo $?",
+  "for ((i={c}; i<{c}+2; i+={c})); do echo $i; done",
+  "echo ${a[{c}]}",
+  "echo \"${a[{c}]}\"",
+  "echo ${#a[{c}]} ${a[{c}]:-none}",
+  "echo $((a[{c}] = 5)) ${a[1]}",
+  "a[{c}]=w; echo ${a[@]}",
+  "declare -A m=([1]=v); echo ${m[{c}]}",
+  "echo ${one#{c}}, ${one/{c}/2}",
+  "s=abcd; echo ${s:{c}:{c}}",
+  "for i in {c} 2; do echo $i; done",
+  "case {c} in {c}) echo m;; esac",
+  "[[ {c} == 1 ]] && echo t",
+  "if [ {c} = 1 ]; then echo t; fi",
+  "cat <<< {c}",
+  "cat <<E\n{c} b\nE",
+  "f() { echo {c} \"$1\"; }; f {c}",
+  "eval 'echo {c}'",
+  "echo $(echo {c})",
+]
+c = [
+  "`echo 1`",
+  "`echo \\\n1`",
+  "`ec\\\nho 1`",
+  "`printf %s \\\n  1`",
+  "`echo 1 # c`",
+  "`echo 1 # it is`",
+  "`echo 1 # don\"t`",
+  "`echo 1 # ] } ) (`",
+  "`# c \\\necho 0\necho 1`",
+  "`(echo 1)`",
+  "`\\\n(echo 1)`",
+  "`echo 1;`",
+  "`:; echo 1`",
+  "`case 1 in (1) echo 1;; esac`",
+  "`echo \\`echo \\\n1\\``",
+  "`cat <<F\n1\nF`",
+  "$(echo 1)",
+  "$(echo \\\n1)",
+  "$(echo 1 # don\"t\n)",
+  "$(echo 1 # ] } ) (\n)",
+  "$(cat <<F\n1\nF\n)",
+]

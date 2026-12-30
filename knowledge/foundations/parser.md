@@ -341,6 +341,12 @@ Unquoted substitution output still splits; static analysis reports nested
 commands in substitution context, dispatch hooks still gate them, and nested
 execution shares the parent's budget. Missing closing backquotes fail parsing.
 
+**A command keeps its own quotes.** Whatever looks for the end of the text
+around a command (an array index, the `=` after one, `(( ))`, the parts of
+`for (( ))`) steps over `$(...)` and backquotes as a whole, so a quote or
+bracket in a comment there (`` ${a[`cmd # it's`]} ``) counts for nothing
+outside. The `backquotes` matrix runs each form in each of these places.
+
 **Process substitution end.** `<(...)`/`>(...)` bodies end where the shared
 `subst_scan` scanner closes them (`Lexer::skip_subst_body`), so
 `<(case a in a) ...;; esac)` keeps the pattern's `)`; the body is still
