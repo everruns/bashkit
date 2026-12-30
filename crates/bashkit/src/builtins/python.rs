@@ -1319,7 +1319,11 @@ async fn open_vfs_file(path: &Path, mode: FileMode, fs: &Arc<dyn FileSystem>) ->
         FileMode::Read(_) | FileMode::ReadUpdate(_) => {
             let meta = fs.stat(path).await?;
             if meta.file_type.is_dir() {
-                return Err(std::io::Error::other("is a directory").into());
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::IsADirectory,
+                    "is a directory",
+                )
+                .into());
             }
         }
         FileMode::Write(_) | FileMode::WriteUpdate(_) => {
@@ -1329,7 +1333,11 @@ async fn open_vfs_file(path: &Path, mode: FileMode, fs: &Arc<dyn FileSystem>) ->
             if fs.exists(path).await.unwrap_or(false) {
                 let meta = fs.stat(path).await?;
                 if meta.file_type.is_dir() {
-                    return Err(std::io::Error::other("is a directory").into());
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::IsADirectory,
+                        "is a directory",
+                    )
+                    .into());
                 }
             } else {
                 fs.write_file(path, b"").await?;

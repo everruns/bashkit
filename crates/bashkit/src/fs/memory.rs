@@ -41,7 +41,8 @@
 
 use crate::time_compat::{SandboxClock, SystemTime};
 use async_trait::async_trait;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
 use std::io::{Error as IoError, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
@@ -188,9 +189,14 @@ pub struct InMemoryFs {
 /// O(N^2) (#3163). Every mutation goes through `insert`, `remove`, `clear`
 /// or `update`, which re-measure the one entry they touch; reads use the
 /// map directly through `Deref`.
+///
+/// The names in each directory are kept for the same reason: a listing used to
+/// walk every entry of the filesystem, so `find` over N directories cost
+/// O(N^2) (#3322).
 #[derive(Default)]
 struct EntryMap {
     map: HashMap<PathBuf, FsEntry>,
+    children: HashMap<PathBuf, HashSet<OsString>>,
     totals: EntryTotals,
 }
 
@@ -241,6 +247,17 @@ impl std::ops::Deref for EntryMap {
 impl EntryMap {
     fn insert(&mut self, path: PathBuf, entry: FsEntry) -> Option<FsEntry> {
         self.totals.add(EntryTotals::of(&entry));
+        if !self.map.contains_key(&path)
+            && let (Some(parent), Some(name)) = (path.parent(), path.file_name())
+        {
+            match self.children.get_mut(parent) {
+                Some(names) => _ = names.insert(name.to_os_string()),
+                None => {
+                    let names = HashSet::from([name.to_os_string()]);
+                    self.children.insert(parent.to_path_buf(), names);
+                }
+            }
+        }
         let old = self.map.insert(path, entry);
         if let Some(old) = &old {
             self.totals.sub(EntryTotals::of(old));
@@ -252,12 +269,33 @@ impl EntryMap {
         let old = self.map.remove(path);
         if let Some(old) = &old {
             self.totals.sub(EntryTotals::of(old));
+            if let (Some(parent), Some(name)) = (path.parent(), path.file_name())
+                && let Some(names) = self.children.get_mut(parent)
+            {
+                names.remove(name);
+                if names.is_empty() {
+                    self.children.remove(parent);
+                }
+            }
         }
         old
     }
 
+    /// The entries directly in `dir`, with their names.
+    fn children_of<'a>(
+        &'a self,
+        dir: &'a Path,
+    ) -> impl Iterator<Item = (&'a OsString, &'a FsEntry)> {
+        self.children
+            .get(dir)
+            .into_iter()
+            .flatten()
+            .filter_map(move |name| Some((name, self.map.get(&vfs_join(dir, name))?)))
+    }
+
     fn clear(&mut self) {
         self.map.clear();
+        self.children.clear();
         self.totals = EntryTotals::default();
     }
 
@@ -1312,35 +1350,26 @@ impl InMemoryFs {
             Some(FsEntry::Directory { .. }) => {
                 let mut result = Vec::new();
 
-                for (entry_path, entry) in entries.iter() {
-                    if entry_path.parent() == Some(&path) && entry_path != &path {
-                        if result.len() == max_entries {
-                            return Err(super::traits::fs_errors::directory_entry_limit());
-                        }
-                        super::charge_dir_entry(
-                            charge,
-                            entry_path.file_name().map_or(0, |name| name.len()),
-                        )?;
-                        let name = entry_path
-                            .file_name()
-                            .map(|n| n.to_string_lossy().to_string())
-                            .unwrap_or_default();
-
-                        let metadata = match entry {
-                            FsEntry::File { metadata, .. }
-                            | FsEntry::LazyFile { metadata, .. }
-                            | FsEntry::Directory { metadata }
-                            | FsEntry::Symlink { metadata, .. }
-                            | FsEntry::Fifo { metadata, .. } => metadata.clone(),
-                        };
-
-                        result.push(DirEntry { name, metadata });
+                for (name, entry) in entries.children_of(&path) {
+                    if result.len() == max_entries {
+                        return Err(super::traits::fs_errors::directory_entry_limit());
                     }
+                    super::charge_dir_entry(charge, name.len())?;
+                    let name = name.to_string_lossy().into_owned();
+                    let metadata = match entry {
+                        FsEntry::File { metadata, .. }
+                        | FsEntry::LazyFile { metadata, .. }
+                        | FsEntry::Directory { metadata }
+                        | FsEntry::Symlink { metadata, .. }
+                        | FsEntry::Fifo { metadata, .. } => metadata.clone(),
+                    };
+
+                    result.push(DirEntry { name, metadata });
                 }
 
                 Ok(result)
             }
-            Some(_) => Err(IoError::other("not a directory").into()),
+            Some(_) => Err(IoError::new(ErrorKind::NotADirectory, "not a directory").into()),
             None => Err(IoError::new(ErrorKind::NotFound, "not found").into()),
         }
     }
@@ -1408,7 +1437,7 @@ impl FileSystem for InMemoryFs {
                     return Ok(content.clone());
                 }
                 Some(FsEntry::Directory { .. }) => {
-                    return Err(IoError::other("is a directory").into());
+                    return Err(IoError::new(ErrorKind::IsADirectory, "is a directory").into());
                 }
                 Some(FsEntry::Symlink { .. }) => {
                     return Err(IoError::new(ErrorKind::NotFound, "file not found").into());
@@ -1460,7 +1489,7 @@ impl FileSystem for InMemoryFs {
                 return Ok(content.clone());
             }
             Some(FsEntry::Directory { .. }) => {
-                return Err(IoError::other("is a directory").into());
+                return Err(IoError::new(ErrorKind::IsADirectory, "is a directory").into());
             }
             Some(FsEntry::Symlink { .. }) => {
                 // Symlinks are intentionally not followed for security (TM-ESC-002, TM-DOS-011)
@@ -1525,7 +1554,7 @@ impl FileSystem for InMemoryFs {
 
         // Cannot write to a directory
         if let Some(FsEntry::Directory { .. }) = entries.get(&path) {
-            return Err(IoError::other("is a directory").into());
+            return Err(IoError::new(ErrorKind::IsADirectory, "is a directory").into());
         }
 
         // Check limits before writing
@@ -1586,7 +1615,7 @@ impl FileSystem for InMemoryFs {
 
         match entries.get(&path) {
             Some(FsEntry::Directory { .. }) => {
-                return Err(IoError::other("is a directory").into());
+                return Err(IoError::new(ErrorKind::IsADirectory, "is a directory").into());
             }
             Some(FsEntry::Symlink { .. }) => {
                 return Err(IoError::new(ErrorKind::NotFound, "file not found").into());
@@ -1835,12 +1864,12 @@ impl FileSystem for InMemoryFs {
                     }
                 } else {
                     // Check if directory is empty
-                    let has_children = entries
-                        .keys()
-                        .any(|p| p != &path && p.parent() == Some(&path));
-
-                    if has_children {
-                        return Err(IoError::other("directory not empty").into());
+                    if entries.children_of(&path).next().is_some() {
+                        return Err(IoError::new(
+                            ErrorKind::DirectoryNotEmpty,
+                            "directory not empty",
+                        )
+                        .into());
                     }
 
                     entries.remove(&path);
@@ -1949,12 +1978,10 @@ impl FileSystem for InMemoryFs {
 
         if matches!(entry, FsEntry::Directory { .. }) {
             match entries.get(&to) {
-                Some(FsEntry::Directory { .. })
-                    if entries
-                        .keys()
-                        .any(|path| path != &to && path.parent() == Some(&to)) =>
-                {
-                    return Err(IoError::other("directory not empty").into());
+                Some(FsEntry::Directory { .. }) if entries.children_of(&to).next().is_some() => {
+                    return Err(
+                        IoError::new(ErrorKind::DirectoryNotEmpty, "directory not empty").into(),
+                    );
                 }
                 Some(FsEntry::Directory { .. }) | None => {}
                 Some(_) => {

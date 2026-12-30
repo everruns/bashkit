@@ -258,7 +258,7 @@ that reach for them fail with `ENOSYS` when the host omits them.
 Your host implements raw storage only, POSIX semantics (parent-directory
 checks, "is a directory", symlink resolution) are enforced above it. Throw an
 `Error` carrying a `code` (`ENOENT`, `EEXIST`, `EACCES`, `EPERM`, `EISDIR`,
-`ENOTDIR`, `ENOTEMPTY`, `EXDEV`, `ENOSYS`) so bash reports the failure the way a
+`ENOTDIR`, `ENOTEMPTY`, `EXDEV`, `ENOSYS`, `EROFS`, `EFBIG`, `ENOSPC`, …) so bash reports the failure the way a
 real shell does.
 
 Two contract notes:

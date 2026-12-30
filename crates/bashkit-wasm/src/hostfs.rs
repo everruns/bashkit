@@ -414,22 +414,14 @@ fn parse_dir_entries(value: &JsValue, charge: ReadCharge<'_>) -> BashkitResult<V
 /// the message bash users expect ("No such file or directory", not "host
 /// error"). Hosts opt in by setting `error.code`; anything else is `Other`.
 fn host_error(method: &str, value: &JsValue, charge: ReadCharge<'_>) -> bashkit::Error {
-    let code = get(value, "code").and_then(|v| short_string(&v, 9));
+    let code = get(value, "code").and_then(|v| short_string(&v, 12));
     // A runtime that bounds its response gets the start of the host's text:
     // its length is up to the host, and it is copied before any charge.
     let max_units = charge.map_or(u32::MAX, |_| MAX_BOUNDED_MESSAGE_UNITS);
     let message = error_message(value, max_units).unwrap_or_else(|| format!("fs.{method} failed"));
-    let kind = match code.as_deref() {
-        Some("ENOENT") => ErrorKind::NotFound,
-        Some("EEXIST") => ErrorKind::AlreadyExists,
-        Some("EACCES") | Some("EPERM") => ErrorKind::PermissionDenied,
-        Some("EISDIR") => ErrorKind::IsADirectory,
-        Some("ENOTDIR") => ErrorKind::NotADirectory,
-        Some("ENOTEMPTY") => ErrorKind::DirectoryNotEmpty,
-        Some("EXDEV") => ErrorKind::CrossesDevices,
-        Some("ENOSYS") => ErrorKind::Unsupported,
-        _ => ErrorKind::Other,
-    };
+    let kind = code
+        .and_then(|code| bashkit::from_errno_name(&code))
+        .map_or(ErrorKind::Other, |error| error.kind());
     std::io::Error::new(kind, message).into()
 }
 

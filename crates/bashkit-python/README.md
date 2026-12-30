@@ -254,6 +254,59 @@ bash.execute_sync("echo 'hello' > /workspace/demo.txt")
 bash.unmount("/workspace")
 ```
 
+### A File System Answered by Python
+
+`FileSystem.host(obj)` turns an object with a few methods into a filesystem, for
+content that is not a directory on disk: a database, an archive, a project that
+exists only in memory. Every file operation of the script calls the object.
+Nothing is copied in, and nothing is cached.
+
+```python
+from bashkit import Bash, FileSystem
+
+
+class Notes:
+    notes = {"a.txt": b"alpha\n", "b.txt": b"beta\n"}
+
+    def stat(self, path):
+        if path == "/":
+            return {"file_type": "directory"}
+        if path[1:] not in self.notes:
+            raise FileNotFoundError(path)
+        return {"file_type": "file", "size": len(self.notes[path[1:]]), "mode": 0o644}
+
+    def read_dir(self, path):
+        return [{"name": n, "metadata": self.stat("/" + n)} for n in self.notes]
+
+    def read_file(self, path):
+        return self.notes[path[1:]]
+
+
+bash = Bash()
+bash.mount("/notes", FileSystem.host(Notes()), read_only=True)
+print(bash.execute_sync("grep -l et /notes/*").stdout)  # /notes/b.txt
+```
+
+- **Methods.** `stat`, `read_dir` and `read_file` are required, with the same
+  results as the methods of `FileSystem`. Add `read_range(path, offset, size)`
+  and files above 1 MiB are read in parts, so `head -c 20` costs one small read.
+  `exists` and `read_link` are optional.
+- **Writes.** Without `write_file` the filesystem is read-only. With it,
+  `append_file`, `mkdir(path, recursive)`, `remove(path, recursive)`, `rename`,
+  `copy`, `symlink(target, link)` and `chmod(path, mode)` are optional.
+  Appending, copying and renaming a file are made from the others if missing.
+- **Errors.** Raise `FileNotFoundError`, `PermissionError` or another `OSError`
+  with an `errno`. The script sees the usual text ("Permission denied"), never
+  the text of the exception. Other exceptions are bugs of the host: they go to
+  `sys.unraisablehook`, and the script sees only their type.
+- **Threads.** The methods are plain ones, not `async`. They run on the thread
+  that runs the script: the caller's with `execute_sync()`, a worker thread with
+  `await bash.execute()`. An object tied to one thread, such as a `sqlite3`
+  connection, needs `check_same_thread=False` for the latter.
+- **Limits.** `max_file_size` is the largest file that `read_file` may return
+  (default 10,000,000 bytes). One directory may have 100,000 entries. A running
+  method is not interrupted by the execution timeout.
+
 ## Network Access
 
 `curl`, `wget`, and `http` are gated behind an explicit allowlist. Without a
@@ -830,8 +883,12 @@ Returned by `analyze(script)`.
 - `chmod(path, mode)`
 - `read_link(path) -> str`
 - `FileSystem.real(host_path, writable=False, max_file_size=None) -> FileSystem`; `max_file_size` is the largest file a read may return (default 10,000,000 bytes)
+- `FileSystem.host(obj, *, max_file_size=None) -> FileSystem`; a filesystem that the methods of `obj` answer, see [above](#a-file-system-answered-by-python)
 - `FileSystem.from_capsule(capsule) -> FileSystem`
 - `FileSystem.to_capsule() -> object`
+
+A failed operation raises `RuntimeError`. Its `errno` attribute, where the
+failure has one, tells which it is: `errno.ENOENT`, `errno.EISDIR`.
 
 ### ExecResult and BashError
 

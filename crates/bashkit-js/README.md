@@ -255,6 +255,9 @@ await bash.execute("grep -rl TODO /repo/src"); // lists /, /src, then reads matc
 
 - Paths are absolute within the lazy filesystem, so a mount at `/repo`
   passes `/src` for `/repo/src`.
+- An error with a known `code`, such as `EACCES`, is that error for the command
+  (`cat: /repo/x: Permission denied`). Of any other error the script sees the
+  message, without paths and addresses.
 - Results are cached per handle and shared by every instance that mounts it.
   Concurrent first reads of one path share one call, and missing paths are
   remembered. The cache is bounded by 100 MB and 10,000 files of content and
@@ -297,6 +300,59 @@ await bash.execute("grep -rl TODO /repo/src"); // lists /, /src, then reads matc
 - Use `files: { path: () => content }` for a small, fixed set of paths; it is
   resolved when the instance is created. Use `FileSystem.lazy()` when the
   layout itself should be loaded on demand.
+
+
+### Host Filesystems
+
+`FileSystem.host()` turns an object into a filesystem, writes included. Every
+file operation of a script calls a method of the object; nothing is copied in
+and nothing is cached. Use it for content that the host changes while scripts
+run, or that scripts may change. For a large read-only tree, `FileSystem.lazy()`
+needs fewer calls.
+
+```typescript
+import { Bash, FileSystem } from "@everruns/bashkit";
+
+const notes = new Map([["a.txt", "alpha\n"]]);
+const missing = () =>
+  Object.assign(new Error("no such note"), { code: "ENOENT" });
+
+const fs = FileSystem.host({
+  stat(path) {
+    if (path === "/") return { type: "dir" };
+    const note = notes.get(path.slice(1));
+    if (note === undefined) throw missing();
+    return { type: "file", size: note.length };
+  },
+  readDir: () => [...notes.keys()].map((name) => ({ name, type: "file" })),
+  read(path) {
+    const note = notes.get(path.slice(1));
+    if (note === undefined) throw missing();
+    return note;
+  },
+  write: (path, bytes) => {
+    notes.set(path.slice(1), new TextDecoder().decode(bytes));
+  },
+});
+
+const bash = new Bash();
+bash.mount("/notes", fs);
+await bash.execute("echo beta >> /notes/a.txt; cat /notes/a.txt");
+```
+
+- `read`, `stat` and `readDir` are required, and each method may return its
+  value or a `Promise`. Without `write` the filesystem is read-only. `mkdir`,
+  `remove`, `rename`, `append`, `copy`, `symlink`, `readLink`, `chmod` and
+  `exists` are optional. The same object works as `fs` of
+  `@everruns/bashkit-wasm`, which needs `write`, `mkdir`, `remove` and `exists`
+  as well.
+- With `readRange(path, offset, size)`, files above 1 MiB are read in parts.
+- An `Error` with a `code` such as `EACCES` is that error for the command.
+- `read` may return at most `maxFileSize` bytes (`FileSystem.host(obj, {
+  maxFileSize })`, default 10,000,000), and `readDir` 100,000 entries.
+- The rules of lazy filesystems for `execute()`, helper threads, pending calls
+  and `toExternal()` hold here too. A write that is pending when `timeoutMs`
+  ends the command may still complete.
 
 ## MCP Servers as Files
 

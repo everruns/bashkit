@@ -403,6 +403,7 @@
 
 mod backend;
 mod devices;
+mod errno;
 mod follow;
 mod lazy;
 mod limits;
@@ -424,6 +425,7 @@ mod traits;
 pub use backend::FsBackend;
 #[allow(unused_imports)]
 pub(crate) use devices::{DEVICE_READ_MAX, EndlessDevice};
+pub use errno::{errno_name, from_errno_name};
 pub(crate) use follow::{FollowFs, MAX_SYMLINK_HOPS};
 pub use lazy::{LazyDirEntry, LazyEntryKind, LazyFileContent, LazyFs, LazyProvider};
 pub use limits::{FsLimitExceeded, FsLimits, FsUsage};
