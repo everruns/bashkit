@@ -1,5 +1,9 @@
 # Bashkit Knowledge Update Log
 
+## 2026-12-30
+
+* **minimatch 11.0.28 and tar 8.2.2 in `crates/bashkit-js` for three advisories**: GHSA-p9q2-3w37-w9wr (moderate), GHSA-h4px-73qx-fmc4 and GHSA-q375-c72j-q2hj (low), published 2026-12-30, turned `Audit` red on every branch. AVA's tools use both; no published package does. The existing overrides allow the new versions, so only the lockfile changes.
+
 ## 2026-12-29
 
 * **Nightly ASan in parts**: with every test passing, the job ran past its 90 minutes. Its slow sweeps and the other-feature runs are parallel jobs now. See [Testing](operations/testing.md).
