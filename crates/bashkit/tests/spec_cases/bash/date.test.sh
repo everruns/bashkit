@@ -433,18 +433,24 @@ date -d '2024-07-15 12:00' +%s
 
 ### date_tz_none_or_invalid
 # No zone and an invalid one are UTC, without an error
-unset TZ; TZ= date -d @0 '+%H %Z %z'
-TZ=UTC date -d @0 '+%H %Z %z'
-for tz in Not/A_Zone A-1 5 -1 CET- 'CET -1'; do TZ=$tz date -d @0 '+%H %z'; done
+unset TZ; TZ=UTC date -d @0 '+%H %Z %z'
+for tz in '' Not/A_Zone A-1 5 -1 CET- 'CET -1'; do TZ=$tz date -d @0 '+%H %z'; done
 ### expect
 00 UTC +0000
+00 +0000
+00 +0000
+00 +0000
+00 +0000
+00 +0000
+00 +0000
+00 +0000
+### end
+
+### date_tz_empty_has_the_name_utc
+### bash_diff: glibc says Universal if the zone file of that name is missing, as on Ubuntu 24.04 without tzdata-legacy
+TZ= date -d @0 '+%H %Z %z'
+### expect
 00 UTC +0000
-00 +0000
-00 +0000
-00 +0000
-00 +0000
-00 +0000
-00 +0000
 ### end
 
 ### date_tz_offset_in_other_commands
