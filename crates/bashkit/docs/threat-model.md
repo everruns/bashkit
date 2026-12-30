@@ -890,6 +890,7 @@ to the virtual filesystem.
 | Host git config (TM-GIT-003) | Read ~/.gitconfig | No host filesystem access | MITIGATED |
 | Credential theft (TM-GIT-004) | Access credential store | No host filesystem access | MITIGATED |
 | Repository escape (TM-GIT-005) | Clone outside VFS | All paths in VFS | MITIGATED |
+| Real repository destroyed (TM-GIT-016) | `git add`/`git commit` on a writable mount of a real clone | Repositories made by real git are recognized and refused | **MITIGATED** |
 
 **Git DoS:**
 
