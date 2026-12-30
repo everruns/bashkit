@@ -2668,15 +2668,13 @@ export class Bash {
   ): Bash {
     const instance = Object.create(Bash.prototype) as Bash;
     const resolved = resolveFilesSync(options?.files);
-    instance.native = NativeBash.fromSnapshot(
-      Buffer.from(data),
-      toNativeOptions(options, resolved),
-      toNativeSnapshotOptions(snapshotOptions),
-    );
+    instance.native = new NativeBash(toNativeOptions(options, resolved));
     instance.native = configureRuntimeFunctions(instance.native, options);
+    // Before the restore, which checks that the snapshot's commands are there.
     registerCustomBuiltins(instance.native, options?.customBuiltins);
-    registerMcpMounts(instance.native, options?.mcp);
     registerCommands(instance.native, options?.commands);
+    instance.restoreSnapshot(data, snapshotOptions);
+    registerMcpMounts(instance.native, options?.mcp);
     instance.maxInputBytes = options?.maxInputBytes ?? DEFAULT_MAX_INPUT_BYTES;
     instance.builtinTimeoutMs = options?.timeoutMs;
     return instance;
@@ -2692,15 +2690,13 @@ export class Bash {
   ): Bash {
     const instance = Object.create(Bash.prototype) as Bash;
     const resolved = resolveFilesSync(options?.files);
-    instance.native = NativeBash.fromSnapshotKeyed(
-      Buffer.from(data),
-      Buffer.from(key),
-      toNativeOptions(options, resolved),
-    );
+    instance.native = new NativeBash(toNativeOptions(options, resolved));
     instance.native = configureRuntimeFunctions(instance.native, options);
+    // Before the restore, which checks that the snapshot's commands are there.
     registerCustomBuiltins(instance.native, options?.customBuiltins);
-    registerMcpMounts(instance.native, options?.mcp);
     registerCommands(instance.native, options?.commands);
+    instance.restoreSnapshotKeyed(data, key);
+    registerMcpMounts(instance.native, options?.mcp);
     instance.maxInputBytes = options?.maxInputBytes ?? DEFAULT_MAX_INPUT_BYTES;
     instance.builtinTimeoutMs = options?.timeoutMs;
     return instance;
@@ -3209,15 +3205,13 @@ export class BashTool {
     requireSnapshotHmacKey(snapshotOptions);
     const resolved = resolveFilesSync(options?.files);
     const instance = Object.create(BashTool.prototype) as BashTool;
-    instance.native = NativeBashTool.fromSnapshot(
-      Buffer.from(data),
-      toNativeOptions(options, resolved),
-      toNativeSnapshotOptions(snapshotOptions),
-    );
+    instance.native = new NativeBashTool(toNativeOptions(options, resolved));
     instance.native = configureRuntimeFunctions(instance.native, options);
+    // Before the restore, which checks that the snapshot's commands are there.
     registerCustomBuiltins(instance.native, options?.customBuiltins);
-    registerMcpMounts(instance.native, options?.mcp);
     registerCommands(instance.native, options?.commands);
+    instance.restoreSnapshot(data, snapshotOptions);
+    registerMcpMounts(instance.native, options?.mcp);
     instance.maxInputBytes = options?.maxInputBytes ?? DEFAULT_MAX_INPUT_BYTES;
     instance.builtinTimeoutMs = options?.timeoutMs;
     return instance;
@@ -3233,15 +3227,13 @@ export class BashTool {
   ): BashTool {
     const resolved = resolveFilesSync(options?.files);
     const instance = Object.create(BashTool.prototype) as BashTool;
-    instance.native = NativeBashTool.fromSnapshotKeyed(
-      Buffer.from(data),
-      Buffer.from(key),
-      toNativeOptions(options, resolved),
-    );
+    instance.native = new NativeBashTool(toNativeOptions(options, resolved));
     instance.native = configureRuntimeFunctions(instance.native, options);
+    // Before the restore, which checks that the snapshot's commands are there.
     registerCustomBuiltins(instance.native, options?.customBuiltins);
-    registerMcpMounts(instance.native, options?.mcp);
     registerCommands(instance.native, options?.commands);
+    instance.restoreSnapshotKeyed(data, key);
+    registerMcpMounts(instance.native, options?.mcp);
     instance.maxInputBytes = options?.maxInputBytes ?? DEFAULT_MAX_INPUT_BYTES;
     instance.builtinTimeoutMs = options?.timeoutMs;
     return instance;

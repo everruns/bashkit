@@ -3051,7 +3051,28 @@ impl BashTool {
                 builder = builder.mcp_mount(vfs_path, mount.clone());
             }
         }
+        let mut names = state.host_registry.names();
+        names.sort();
+        for name in names {
+            if let Some(command) = state.host_registry.lookup(&name) {
+                builder = builder.builtin(name, Box::new(Registered(command)));
+            }
+        }
         builder.limits(build_limits(state)).build()
+    }
+}
+
+/// A command of the registry for the tool that writes the help.
+struct Registered(Arc<dyn Builtin>);
+
+#[async_trait]
+impl Builtin for Registered {
+    async fn execute(&self, ctx: BuiltinContext<'_>) -> bashkit::Result<RustExecResult> {
+        self.0.execute(ctx).await
+    }
+
+    fn llm_hint(&self) -> Option<&'static str> {
+        self.0.llm_hint()
     }
 }
 

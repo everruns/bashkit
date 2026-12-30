@@ -1,0 +1,174 @@
+"""The add-on packages with the bashkit package, as a user installs them.
+
+    pytest contrib/tests
+
+A package that is not installed is skipped, unless ADD_ONS names it.
+"""
+
+import importlib
+import io
+import json
+import os
+import sys
+import threading
+import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+
+from bashkit import Bash, BashTool
+
+REQUIRED = os.environ.get("ADD_ONS", "").split()
+
+
+def add_on(name):
+    module = f"bashkit_{name}"
+    if name in REQUIRED:
+        return getattr(importlib.import_module(module), name)
+    return getattr(pytest.importorskip(module), name)
+
+
+def docx(text):
+    main = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    office = "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"
+    types = "http://schemas.openxmlformats.org/package/2006/content-types"
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr(
+            "[Content_Types].xml",
+            f'<Types xmlns="{types}"><Override PartName="/word/document.xml" ContentType="{office}"/></Types>',
+        )
+        archive.writestr(
+            "word/document.xml",
+            f'<w:document xmlns:w="{main}"><w:body><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:body></w:document>',
+        )
+    return out.getvalue()
+
+
+class Handler(BaseHTTPRequestHandler):
+    """A page, and the responses endpoint of OpenRouter."""
+
+    protocol_version = "HTTP/1.1"
+    asked = []
+
+    def reply(self, content_type, body):
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        self.reply("text/html", b"<html><body><main><h1>Title</h1><p>Some text.</p></main></body></html>")
+
+    def do_POST(self):
+        request = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        self.asked.append((self.headers["authorization"], request))
+        response = {
+            "id": "x",
+            "object": "response",
+            "created_at": 0,
+            "model": request["model"],
+            "status": "completed",
+            "output": [],
+            "usage": {"input_tokens": 7, "output_tokens": 3, "total_tokens": 10, "cost": 0.5},
+        }
+        events = [
+            {"type": "response.output_text.delta", "delta": "four"},
+            {"type": "response.completed", "sequence_number": 2, "response": response},
+        ]
+        self.reply("text/event-stream", "".join(f"data: {json.dumps(e)}\n\n" for e in events).encode())
+
+    def log_message(self, *args):
+        pass
+
+
+@pytest.fixture(scope="module")
+def server():
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_port}"
+    server.shutdown()
+
+
+@pytest.mark.parametrize("name", ["markkit", "fetchkit"])
+def test_package(name):
+    command = add_on(name)()
+    assert command.name == name
+    assert command.version == importlib.import_module(f"bashkit_{name}").__version__
+    assert Bash().execute_sync(f"{name} --version").exit_code == 127
+    assert Bash(commands=[command]).execute_sync(f"{name} --version").exit_code == 0
+    assert f"- {name}: " in BashTool(commands=[command]).help()
+
+
+def test_markkit(server):
+    bash = Bash(commands=[add_on("markkit")()], network={"allow": [server], "block_private_ips": False})
+    result = bash.execute_sync("echo '<h1>Hi</h1>' | markkit extract -")
+    assert (result.stdout, result.exit_code) == ("# Hi\n", 0)
+    bash.fs().write_file("/tmp/a.docx", docx("Hello from a document"))
+    assert "Hello from a document" in bash.execute_sync("cd /tmp && markkit extract --file a.docx").stdout
+    assert "# Title" in bash.execute_sync(f"markkit extract {server}/page").stdout
+    denied = bash.execute_sync("markkit extract http://not-allowed.example/")
+    assert denied.exit_code != 0
+    assert "access denied" in denied.stderr
+
+
+def test_fetchkit(server):
+    bash = Bash(commands=[add_on("fetchkit")()], network={"allow": [server], "block_private_ips": False})
+    result = bash.execute_sync(f"fetchkit fetch {server}/page")
+    assert "Some text." in result.stdout, result.stderr
+    denied = bash.execute_sync("fetchkit fetch http://not-allowed.example/")
+    assert denied.exit_code != 0
+    assert "access denied" in denied.stderr
+
+
+def test_llm(server):
+    llm = add_on("llm")
+    command = llm(
+        openrouter_key="secret",
+        base_urls={"openrouter": f"{server}/v1"},
+        default_model="openai/gpt-6-luna",
+        max_calls=2,
+    )
+    bash = Bash(commands=[command])
+    result = bash.execute_sync("echo 2+2 | llm -s 'Only the number'")
+    assert (result.stdout, result.exit_code) == ("four\n", 0), result.stderr
+    auth, request = Handler.asked[-1]
+    assert auth == "Bearer secret"
+    assert "2+2" in json.dumps(request)
+    assert (command.calls_used, command.tokens_used) == (1, 10)
+    assert command.cost_usd > 0
+    # The limit is of the command, so a second shell does not renew it.
+    assert Bash(commands=[command]).execute_sync("llm hi").exit_code == 0
+    assert Bash(commands=[command]).execute_sync("llm hi").exit_code != 0
+    assert "secret" not in bash.execute_sync("env; set; find / -type f | xargs cat").stdout + repr(command)
+
+
+@pytest.mark.asyncio
+async def test_llm_async(server):
+    command = add_on("llm")(openrouter_key="k", base_urls={"openrouter": server}, default_model="openai/gpt-6-luna")
+    result = await Bash(commands=[command]).execute("for i in 1 2 3; do llm $i & done; wait")
+    assert result.stdout.count("four") == 3, result.stderr
+
+
+def test_llm_refuses_bad_options():
+    llm = add_on("llm")
+    with pytest.raises(ValueError, match="at least one provider"):
+        llm()
+    with pytest.raises(ValueError, match="gemini"):
+        llm(openai_key="k", base_urls={"gemini": "http://x"})
+    with pytest.raises(ValueError, match="claude-haiku-4.5"):
+        llm(openai_key="k", default_model="claude-haiku-4.5")
+
+
+@pytest.mark.skipif(not hasattr(os, "fork") or sys.platform == "darwin", reason="needs a safe fork")
+@pytest.mark.filterwarnings("ignore::DeprecationWarning")
+def test_works_after_fork():
+    command = add_on("markkit")()
+    script = "echo '# a' | markkit extract -"
+    assert Bash(commands=[command]).execute_sync(script).exit_code == 0
+    pid = os.fork()
+    if pid == 0:
+        os._exit(Bash(commands=[command]).execute_sync(script).exit_code)
+    assert os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]) == 0

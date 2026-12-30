@@ -211,20 +211,6 @@ test("a live command has the client", async (t) => {
   t.is(result.stdout.trim(), "20", result.stderr);
 });
 
-test("Bash.fromSnapshot keeps the commands option", async (t) => {
-  const commands = {
-    hi: async (ctx: { stdout: { write(b: Uint8Array): Promise<void> } }) => {
-      await ctx.stdout.write(new TextEncoder().encode("hi"));
-      return 0;
-    },
-  };
-  const data = new Bash().snapshot();
-  t.is(
-    (await Bash.fromSnapshot(data, {}, { commands }).execute("hi")).stdout,
-    "hi",
-  );
-});
-
 test("commands refuses other values", (t) => {
   const callback = async () => 0;
   t.throws(() => new Bash({ commands: [callback] as never }), {

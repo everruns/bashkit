@@ -1,6 +1,6 @@
 import test from "ava";
 import { Bash, BashTool } from "../wrapper.js";
-import type { BuiltinContext } from "../wrapper.js";
+import type { BuiltinContext, CommandContext } from "../wrapper.js";
 
 // ----------------------------------------------------------------------------
 // Constructor-time registration
@@ -479,3 +479,25 @@ for (const keyed of [false, true]) {
     t.is((await restored.execute("greet Bob")).stdout, "hello Bob\n");
   });
 }
+
+test("a snapshot of a shell with callbacks restores with the same options", async (t) => {
+  const options = {
+    customBuiltins: { hello: () => "hello\n" },
+    commands: {
+      live: async (ctx: CommandContext) => {
+        await ctx.stdout.write(new TextEncoder().encode("live\n"));
+        return 0;
+      },
+    },
+  };
+  const key = Buffer.alloc(32, 1);
+  for (const Shell of [Bash, BashTool]) {
+    const shell = new Shell(options);
+    const restored = [
+      Shell.fromSnapshot(shell.snapshot({ hmacKey: key }), { hmacKey: key }, options),
+      Shell.fromSnapshotKeyed(shell.snapshotKeyed(key), key, options),
+    ];
+    for (const copy of restored)
+      t.is((await copy.execute("hello; live")).stdout, "hello\nlive\n");
+  }
+});
