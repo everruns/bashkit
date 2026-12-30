@@ -244,7 +244,7 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "bashkit"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "aho-corasick",
  "async-trait",
@@ -309,7 +309,7 @@ dependencies = [
 
 [[package]]
 name = "bashkit-cpython-wasm"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "lzma-rs",
  "wasmtime",
@@ -327,7 +327,7 @@ dependencies = [
 
 [[package]]
 name = "bashkit-monty"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "ahash",
  "bashkit-monty-types",
@@ -367,7 +367,7 @@ dependencies = [
 
 [[package]]
 name = "bashkit-monty-types"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "chrono",
  "jiff",
