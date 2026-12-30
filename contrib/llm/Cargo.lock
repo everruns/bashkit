@@ -255,7 +255,7 @@ dependencies = [
 
 [[package]]
 name = "bashkit"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "aho-corasick",
  "anyhow",

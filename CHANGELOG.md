@@ -1,5 +1,109 @@
 # Changelog
 
+## [0.26.0] - 2026-12-30
+
+### Highlights
+
+- **MCP events as commands.** An `mcpfs` mount now shows the event types of an MCP server. `./subscribe` prints one JSON object per line while events happen, so `jq`, `grep`, `head`, `while read` and `timeout` work on it ([#3260](https://github.com/everruns/bashkit/pull/3260)).
+- **Live pipelines.** `sed`, `awk`, `jq`, `cut`, `tee` and most other filters handle input as it arrives instead of waiting for all of it. A command in a terminal session shows its output while it runs ([#3260](https://github.com/everruns/bashkit/pull/3260), [#3269](https://github.com/everruns/bashkit/pull/3269)).
+- **Stronger isolation and script analysis.** `Bash::analyze()` now sees commands that expansions, aliases, awk programs and command runners hid from it. Data in arguments no longer runs as a command, and nested scripts, expressions and jq programs can no longer overflow the stack and end the host process ([#3198](https://github.com/everruns/bashkit/pull/3198), [#3225](https://github.com/everruns/bashkit/pull/3225), [#3261](https://github.com/everruns/bashkit/pull/3261), [#3273](https://github.com/everruns/bashkit/pull/3273), [#3285](https://github.com/everruns/bashkit/pull/3285)).
+- **Smaller packages.** `@everruns/bashkit` downloads the binary for one platform, about 20 MB instead of 99 MB on Linux x64. The browser package is also smaller ([#3286](https://github.com/everruns/bashkit/pull/3286), [#3274](https://github.com/everruns/bashkit/pull/3274), [#3277](https://github.com/everruns/bashkit/pull/3277)).
+- **Large files in parts.** `cat`, `head`, `grep`, `wc`, checksums, `< file` and others read files on host mounts 64 KiB at a time, so memory use no longer depends on the file size. Custom filesystems can support this with `FileSystem::open_reader` ([#3313](https://github.com/everruns/bashkit/pull/3313)).
+
+### Breaking Changes
+
+- **`ShellState::functions` is now `HashMap<String, String>`**, from function name to source text. It held `FunctionDef` before. Snapshots saved since 0.1.20 still load; older ones that hold functions are refused ([#3282](https://github.com/everruns/bashkit/pull/3282), [#3219](https://github.com/everruns/bashkit/pull/3219)).
+- **`GitClient::commit` takes one more argument**, the time of the commit (`chrono::DateTime<Utc>`) ([#3273](https://github.com/everruns/bashkit/pull/3273)).
+- **`analyze()` reports more scripts as opaque**, for example a call that may miss the function it names, `${!ref@op}`, an unquoted `awk -v n=$n`, and globs among the arguments of a command runner. Quote values, and define functions at the top level before their first call. A redirect to a glob has no `path`; treat a missing path as unknown ([#3198](https://github.com/everruns/bashkit/pull/3198), [#3225](https://github.com/everruns/bashkit/pull/3225), [#3285](https://github.com/everruns/bashkit/pull/3285), [#3288](https://github.com/everruns/bashkit/pull/3288), [#3291](https://github.com/everruns/bashkit/pull/3291)).
+- **A command inside a quoted key or list argument is refused.** Before: `unset 'm[$(cmd)]'`. After: `k=$(cmd); unset 'm[$k]'` ([#3198](https://github.com/everruns/bashkit/pull/3198)).
+- **Limits and unreadable files are errors.** Array literals, word splitting, brace expansion, globbing, `sed` loops, regex backtracking, `xargs -a`, `bc FILE` and others no longer return a partial result with status 0. `expr`, `test` and `find` expressions nest at most 200 levels, and `command`, `builtin` and `exec` at most 16 ([#3206](https://github.com/everruns/bashkit/pull/3206), [#3244](https://github.com/everruns/bashkit/pull/3244), [#3273](https://github.com/everruns/bashkit/pull/3273), [#3279](https://github.com/everruns/bashkit/pull/3279)).
+- **Input, output and shell state go where bash sends them.** Background jobs read the input of the loop around them, a script on stdin shares it with its commands, `exec > file` applies inside functions and subshells, and `&` in `${v//a/&}` stands for the match (`shopt -u patsub_replacement` restores the old reading) ([#3252](https://github.com/everruns/bashkit/pull/3252), [#3254](https://github.com/everruns/bashkit/pull/3254), [#3265](https://github.com/everruns/bashkit/pull/3265)).
+- **File size limits on host mounts changed.** `max_file_size` now also applies to reads that need the whole file, so a value below 10 MB refuses files that were readable before. Commands that read in parts are bounded by `max_aggregate_input_bytes` instead, so `max_file_size` no longer keeps scripts from reading a large mounted file ([#3311](https://github.com/everruns/bashkit/pull/3311), [#3313](https://github.com/everruns/bashkit/pull/3313)).
+- **HTTP clients held by custom Rust builtins expire with the execution**, as filesystem handles already did. Builtins registered as trusted keep session access ([#3241](https://github.com/everruns/bashkit/pull/3241)).
+- **HTTPS works on Linux without system certificates.** Bashkit falls back to the Mozilla roots it was built with. A host that emptied its default certificate store to block HTTPS loses that block; the network allowlist still applies, and `SSL_CERT_FILE` and `SSL_CERT_DIR` are never replaced ([#3204](https://github.com/everruns/bashkit/pull/3204)).
+- **Clocks and time zones come from the sandbox.** File times, `git commit` and `sqlite3` follow `fixed_epoch` and `epoch_offset`, and `ls -l`, `touch -t`, `uptime`, jq and CPython `python3` follow the script's `TZ` ([#3263](https://github.com/everruns/bashkit/pull/3263), [#3273](https://github.com/everruns/bashkit/pull/3273), [#3311](https://github.com/everruns/bashkit/pull/3311)).
+- **The npm package needs its optional dependencies.** With `npm install --omit=optional`, or `node_modules` copied from another platform, the native binary is missing and the error names the package to install ([#3286](https://github.com/everruns/bashkit/pull/3286)).
+
+### Contributors
+
+Thank you to **[@tuschla](https://github.com/tuschla)** for 22 pull requests in this release: hardening of `analyze()`, arguments, `PS4`, arithmetic, jq and the parser, associative array keys, `ls` sorting, calendar arithmetic in `date -d`, and smaller time zone data.
+
+### What's Changed
+
+* feat(fs): read large files in parts ([#3313](https://github.com/everruns/bashkit/pull/3313)) by @chaliy
+* ci: run the nightly AddressSanitizer job in parallel parts ([#3312](https://github.com/everruns/bashkit/pull/3312)) by @chaliy
+* fix: early-stopping readers, async pipelines, mount read limits and TZ in python3 ([#3311](https://github.com/everruns/bashkit/pull/3311)) by @chaliy
+* fix(glob): treat `[` as a file pattern only with its `]` ([#3309](https://github.com/everruns/bashkit/pull/3309)) by @chaliy
+* fix(parser): know quotes and braces when looking for the end of a substitution ([#3307](https://github.com/everruns/bashkit/pull/3307)) by @chaliy
+* fix(parser): find the end of a here-document's line with tokens ([#3303](https://github.com/everruns/bashkit/pull/3303)) by @tuschla
+* fix(parser): end a command after the body of its here-document ([#3299](https://github.com/everruns/bashkit/pull/3299)) by @tuschla
+* fix(interpreter): restore the script on stdin after `timeout` stops a child shell ([#3297](https://github.com/everruns/bashkit/pull/3297)) by @tuschla
+* perf(builtins): search a long line only once ([#3298](https://github.com/everruns/bashkit/pull/3298)) by @tuschla
+* fix(parser): read quotes and expansions in extglob groups as in other words ([#3301](https://github.com/everruns/bashkit/pull/3301)) by @chaliy
+* fix(analysis): report an unfinished option instead of panicking ([#3300](https://github.com/everruns/bashkit/pull/3300)) by @chaliy
+* test(analysis): draw whole programs, nightly with a new seed ([#3296](https://github.com/everruns/bashkit/pull/3296)) by @chaliy
+* fix(security): see what a declaration still splits ([#3289](https://github.com/everruns/bashkit/pull/3289)) by @tuschla
+* fix(analysis): follow what runners do to the words of a command ([#3292](https://github.com/everruns/bashkit/pull/3292)) by @tuschla
+* fix(analysis): see calls that miss the function they name ([#3291](https://github.com/everruns/bashkit/pull/3291)) by @tuschla
+* ci: run the slow jobs in parallel parts and fit the build caches in 10 GB ([#3293](https://github.com/everruns/bashkit/pull/3293)) by @chaliy
+* fix(interpreter): follow bash for `${v@op}` on every kind of parameter ([#3288](https://github.com/everruns/bashkit/pull/3288)) by @chaliy
+* docs(examples): link the narrated Linear agent video ([#3295](https://github.com/everruns/bashkit/pull/3295)) by @chaliy
+* feat(examples): add an agent for Linear ([#3290](https://github.com/everruns/bashkit/pull/3290)) by @chaliy
+* chore(deps): bump libc from 0.2.191 to 0.2.192 in the rust-dependencies group (with fixes) ([#3287](https://github.com/everruns/bashkit/pull/3287)) by @everruns-housekeeping[bot]
+* feat(mcpfs): mount MCP events with a subscribe command ([#3260](https://github.com/everruns/bashkit/pull/3260)) by @chaliy
+* feat(js): publish one npm package per platform ([#3286](https://github.com/everruns/bashkit/pull/3286)) by @chaliy
+* fix(analysis): read awk programs with the parser of awk ([#3285](https://github.com/everruns/bashkit/pull/3285)) by @tuschla
+* fix(security): assign nothing from the target of `${!t}` ([#3281](https://github.com/everruns/bashkit/pull/3281)) by @tuschla
+* fix(security): count what the nesting limit of jq missed ([#3280](https://github.com/everruns/bashkit/pull/3280)) by @tuschla
+* fix(security): do not overflow the stack on `command command …` and long `[[ ]]` ([#3279](https://github.com/everruns/bashkit/pull/3279)) by @tuschla
+* refactor(examples): move the chat agent to the top-level examples ([#3278](https://github.com/everruns/bashkit/pull/3278)) by @chaliy
+* fix(parser): keep quoted text literal next to a glob in every kind of word ([#3284](https://github.com/everruns/bashkit/pull/3284)) by @chaliy
+* perf(snapshot): store shell functions as source text only ([#3282](https://github.com/everruns/bashkit/pull/3282)) by @chaliy
+* fix(analysis): see aliases that the script turns on ([#3276](https://github.com/everruns/bashkit/pull/3276)) by @tuschla
+* fix(parser): drop the backslash before a quoted comma in `v=…` ([#3275](https://github.com/everruns/bashkit/pull/3275)) by @tuschla
+* perf(jq): keep the time zone database out of the browser package ([#3277](https://github.com/everruns/bashkit/pull/3277)) by @chaliy
+* chore(ci): bump softprops/action-gh-release from 3.1.0 to 3.1.1 in the github-actions group across 1 directory ([#3272](https://github.com/everruns/bashkit/pull/3272)) by @app/dependabot
+* feat(examples): add a chat agent in one bash loop with llm and mcpfs ([#3271](https://github.com/everruns/bashkit/pull/3271)) by @chaliy
+* perf(size): shrink the browser package and native binaries without behaviour changes ([#3274](https://github.com/everruns/bashkit/pull/3274)) by @chaliy
+* fix(security): guard whole classes of host leaks, hidden commands and aborts ([#3273](https://github.com/everruns/bashkit/pull/3273)) by @chaliy
+* fix: live terminal output, expansion errors in every place, and ERR handlers ([#3269](https://github.com/everruns/bashkit/pull/3269)) by @chaliy
+* feat(llm): add an opt-in llm command on Everruns drivers ([#3267](https://github.com/everruns/bashkit/pull/3267)) by @chaliy
+* fix(security): give jq the time zone and the clock of the sandbox ([#3263](https://github.com/everruns/bashkit/pull/3263)) by @tuschla
+* fix(security): analyze reads operands as they expand ([#3264](https://github.com/everruns/bashkit/pull/3264)) by @tuschla
+* fix(analysis): see `PS4` set by `env` and by `dotenv` ([#3262](https://github.com/everruns/bashkit/pull/3262)) by @tuschla
+* fix(security): one arithmetic budget for references inside references ([#3261](https://github.com/everruns/bashkit/pull/3261)) by @tuschla
+* fix(interpreter): close the open gaps in quoting, child shells, descriptors and filters ([#3265](https://github.com/everruns/bashkit/pull/3265)) by @chaliy
+* fix(interpreter): wait only for input a command reads, and report silent limits ([#3258](https://github.com/everruns/bashkit/pull/3258)) by @chaliy
+* chore(deps): update markkit to 0.3.5 ([#3256](https://github.com/everruns/bashkit/pull/3256)) by @chaliy
+* fix(interpreter): let collected pipelines use the whole live-byte limit ([#3255](https://github.com/everruns/bashkit/pull/3255)) by @chaliy
+* fix(interpreter): send output to the descriptor of the command that writes it ([#3254](https://github.com/everruns/bashkit/pull/3254)) by @chaliy
+* fix(interpreter): share shell state with jobs, stages and child shells ([#3252](https://github.com/everruns/bashkit/pull/3252)) by @chaliy
+* chore(maintenance): deep maintenance pass ([#3248](https://github.com/everruns/bashkit/pull/3248)) by @chaliy
+* fix(interpreter): expand nested text with the word expander ([#3247](https://github.com/everruns/bashkit/pull/3247)) by @chaliy
+* chore(deps): bump the example-cargo group across 1 directory with 3 updates ([#3233](https://github.com/everruns/bashkit/pull/3233)) by @app/dependabot
+* chore(deps): bump tokio from 1.54.2 to 1.55.0 in /experiments/mixed-execution-plan in the compiler-benchmark-dependencies group ([#3232](https://github.com/everruns/bashkit/pull/3232)) by @app/dependabot
+* chore(deps): bump the examples-npm group across 2 directories with 7 updates ([#3239](https://github.com/everruns/bashkit/pull/3239)) by @app/dependabot
+* chore(deps): bump the site-npm group in /site with 2 updates ([#3238](https://github.com/everruns/bashkit/pull/3238)) by @app/dependabot
+* chore(deps): bump the js-npm group in /crates/bashkit-js with 5 updates ([#3236](https://github.com/everruns/bashkit/pull/3236)) by @app/dependabot
+* chore(deps): bump the docs-grep-agent-uv group in /examples/docs-grep-agent with 3 updates ([#3235](https://github.com/everruns/bashkit/pull/3235)) by @app/dependabot
+* fix(builtins): fail loudly at limits and missing files, keep every character ([#3244](https://github.com/everruns/bashkit/pull/3244)) by @chaliy
+* fix(security): serialize overlay quota checks and scope builtin HTTP access ([#3241](https://github.com/everruns/bashkit/pull/3241)) by @chaliy
+* perf(date): read named time zones from jiff-tzdb instead of chrono-tz ([#3224](https://github.com/everruns/bashkit/pull/3224)) by @tuschla
+* chore(wasm): raise the default size cap ([#3226](https://github.com/everruns/bashkit/pull/3226)) by @chaliy
+* fix(date): count calendar months and years in -d ([#3223](https://github.com/everruns/bashkit/pull/3223)) by @tuschla
+* feat(ls): sort by size and extension, and in reverse ([#3222](https://github.com/everruns/bashkit/pull/3222)) by @tuschla
+* fix(analysis): see through brace and glob expansion, compgen -W and fc -s ([#3225](https://github.com/everruns/bashkit/pull/3225)) by @chaliy
+* fix(security): run no command from expanded arguments, see indirect writes to PS4 ([#3198](https://github.com/everruns/bashkit/pull/3198)) by @tuschla
+* fix(interpreter): expand associative array keys on read ([#3189](https://github.com/everruns/bashkit/pull/3189)) by @tuschla
+* ci: search nightly for differences from bash, and fix what it found in process substitution ([#3218](https://github.com/everruns/bashkit/pull/3218)) by @chaliy
+* fix: preserve shell input, validate snapshot restores and align builtins with Bash ([#3219](https://github.com/everruns/bashkit/pull/3219)) by @chaliy
+* fix(interpreter): share stdin and ids across forked shells, make limits loud, arrays linear ([#3206](https://github.com/everruns/bashkit/pull/3206)) by @chaliy
+* chore(wasm): raise the execution-plan size cap ([#3205](https://github.com/everruns/bashkit/pull/3205)) by @chaliy
+* fix(network): fall back to bundled CA roots when the system has none ([#3204](https://github.com/everruns/bashkit/pull/3204)) by @chaliy
+* ci(js): mount CA certificates in the npm release test container ([#3197](https://github.com/everruns/bashkit/pull/3197)) by @chaliy
+
+**Full Changelog**: https://github.com/everruns/bashkit/compare/v0.25.0...v0.26.0
+
 ## [0.25.0] - 2026-12-23
 
 ### Highlights
