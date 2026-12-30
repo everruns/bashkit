@@ -1994,25 +1994,42 @@ mod monty_regressions {
     }
 
     #[tokio::test]
-    async fn stderr_write_matches_print_file_routing() {
-        // `sys.stderr.write` routes to the same place as `print(file=sys.stderr)`.
-        // Monty currently folds both standard streams into bash stdout (a
-        // pre-existing mapping unrelated to this method support), so assert the
-        // two stay in step rather than baking in a stream that isn't wired yet.
+    async fn stderr_write_goes_to_stderr() {
         let mut bash = bash_python();
-        let via_write = bash
-            .exec("python3 -c \"import sys\nsys.stderr.write('err\\n')\"")
+        let r = bash
+            .exec(
+                "python3 -c \"import sys\nsys.stderr.write('err\\n')\nsys.stdout.write('out\\n')\"",
+            )
             .await
             .unwrap();
-        let via_print = bash
-            .exec("python3 -c \"import sys\nprint('err', file=sys.stderr)\"")
+        assert_eq!(r.exit_code, 0, "stderr: {}", r.stderr);
+        assert_eq!(r.stdout, "out\n");
+        assert_eq!(r.stderr, "err\n");
+    }
+
+    #[tokio::test]
+    async fn print_file_stderr_goes_to_stderr() {
+        let mut bash = bash_python();
+        let r = bash
+            .exec("python3 -c \"import sys\nprint('to out')\nprint('to err', file=sys.stderr)\"")
             .await
             .unwrap();
-        assert_eq!(via_write.exit_code, 0, "stderr: {}", via_write.stderr);
-        assert_eq!(via_print.exit_code, 0, "stderr: {}", via_print.stderr);
-        assert_eq!(via_write.stdout, via_print.stdout);
-        assert_eq!(via_write.stderr, via_print.stderr);
-        assert_eq!(via_write.stdout, "err\n");
+        assert_eq!(r.exit_code, 0, "stderr: {}", r.stderr);
+        assert_eq!(r.stdout, "to out\n");
+        assert_eq!(r.stderr, "to err\n");
+    }
+
+    #[tokio::test]
+    async fn stderr_output_precedes_traceback_on_error() {
+        let mut bash = bash_python();
+        let r = bash
+            .exec("python3 -c \"import sys\nsys.stderr.write('before\\n')\nraise ValueError('boom')\"")
+            .await
+            .unwrap();
+        assert_ne!(r.exit_code, 0);
+        // The script's own stderr output comes before the traceback.
+        assert!(r.stderr.starts_with("before\n"), "stderr: {}", r.stderr);
+        assert!(r.stderr.contains("boom"), "stderr: {}", r.stderr);
     }
 
     #[tokio::test]

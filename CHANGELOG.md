@@ -5,6 +5,7 @@
 ### Fixed
 
 - **`sys.stdout` / `sys.stderr` are writable in `python3`.** The embedded Monty interpreter now supports `sys.stdout.write()` and `sys.stderr.write()` (returning the character count, no added newline), along with `flush()`, `writable()`, `readable()`, `seekable()`, `isatty()` and `fileno()`. Previously any method on the standard streams raised `AttributeError: '_io.TextIOWrapper' object has no attribute 'write'`, so scripts that wrote through `sys.stdout` instead of `print()` failed.
+- **`python3` output to stderr now reaches bash stderr.** `print(..., file=sys.stderr)` and `sys.stderr.write(...)` previously folded into the command's stdout. They are now collected per stream, so redirections such as `python3 … 2>/dev/null` behave as expected. Output the script wrote to stderr before an error precedes the traceback.
 
 ## [0.26.0] - 2026-12-30
 
