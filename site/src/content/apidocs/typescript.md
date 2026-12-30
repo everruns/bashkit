@@ -44,7 +44,7 @@ Survives `reset()`.
 ### `addCommand`
 
 ```typescript
-bash.addCommand(name: string, callback: CommandCallback): void
+bash.addCommand(name: string, command: AddOnCommand | CommandCallback): void
 ```
 
 Register a live command with async byte I/O and separate exit status.
@@ -525,7 +525,7 @@ Register a JS callback as a custom builtin. See `Bash.addBuiltin`.
 ### `addCommand`
 
 ```typescript
-bashTool.addCommand(name: string, callback: CommandCallback): void
+bashTool.addCommand(name: string, command: AddOnCommand | CommandCallback): void
 ```
 
 Register a live command with async byte I/O and separate exit status.
@@ -1332,6 +1332,18 @@ snapshotReachable(commitId: string, objects: Record<string, Buffer<ArrayBufferLi
 
 Every object this commit reaches, for host-side garbage collection.
 
+## AddOnCommand
+
+A command of an add-on package, such as `markkit()` of
+`@everruns/bashkit-markkit`.
+
+### Fields
+
+- **`external`** — `unknown`
+
+  Native handle.
+- **`name`** — `string`
+
 ## AnalyzedCommand
 
 One simple command found by `analyze()`.
@@ -1409,7 +1421,12 @@ Options for creating a Bash or BashTool instance.
 
   Required for `mounts` and runtime `mount()` APIs. Mount targets must
   resolve under one of these prefixes; otherwise the call is rejected.
-- **`commands?`** — `Record<string, CommandCallback>`
+- **`commands?`** — `Record<string, AddOnCommand | CommandCallback> | AddOnCommand[]`
+
+  Commands with live byte I/O by name, or the commands of add-on packages.
+
+  Installing an add-on package turns nothing on: a shell has its command only
+  if it is listed here. A key gives an add-on another name.
 - **`customBuiltins?`** — `Record<string, BuiltinCallback>`
 
   Custom JS callbacks registered as bash builtins.
@@ -1574,6 +1591,9 @@ virtual filesystem.
   executing script sees. Reads observe earlier script writes and writes
   are visible to subsequent commands. Inherits mounts and read-only
   configuration.
+- **`http`** — `null | ShellHttpClient`
+
+  The shell's own HTTP client, or `null` without the `network` option.
 - **`name`** — `string`
 
   The command name as invoked.
@@ -1595,6 +1615,9 @@ fetch(input: any, init?: any): Promise<Response>
 
 Cancellation-aware fetch: combines `signal` with `init.signal`
 so either source aborts the request.
+
+This is the `fetch` of Node: it reaches every host. For requests that
+keep to the shell's `network` allowlist use `BuiltinContext.http`.
 
 ### `onCancel`
 
@@ -1634,6 +1657,9 @@ Request-scoped byte I/O for a live shell command.
 - **`cwd`** — `string`
 - **`env`** — `Record<string, string>`
 - **`fs`** — `FileSystem`
+- **`http`** — `null | ShellHttpClient`
+
+  The shell's own HTTP client, or `null` without the `network` option.
 - **`name`** — `string`
 - **`stderr`** — `{ write:  }`
 - **`stdin`** — `AsyncIterable<Uint8Array<ArrayBufferLike>, any, any> & { readChunk:  }`
@@ -2164,6 +2190,25 @@ the builtin registry, the network allowlist, and the mount policy.
 - **`uploads`** — `AnalyzedUpload[]`
 
   Local files that `curl`, `wget`, or `scp` would send, in source order.
+
+## ShellHttpClient
+
+The HTTP client of the shell that runs a callback.
+
+The `network` option applies as to `curl`: allowlist, private address check,
+credentials and timeout. The client stops working when the execution ends.
+
+### `fetch`
+
+```typescript
+fetch(input: string | URL | Request, init?: RequestInit): Promise<Response>
+```
+
+Like the global `fetch`, with these differences: a refused URL rejects with
+the error `code` `"EACCES"`, a timeout with `"ETIMEDOUT"`; redirects are not
+followed (read `location` and make another request, which is checked in
+turn); the body arrives whole; the methods are GET, POST, PUT, DELETE, HEAD
+and PATCH.
 
 ## ShellState
 
@@ -2761,7 +2806,12 @@ Options for configuring the bash tool adapter.
 
   Required for `mounts` and runtime `mount()` APIs. Mount targets must
   resolve under one of these prefixes; otherwise the call is rejected.
-- **`commands?`** — `Record<string, CommandCallback>`
+- **`commands?`** — `Record<string, AddOnCommand | CommandCallback> | AddOnCommand[]`
+
+  Commands with live byte I/O by name, or the commands of add-on packages.
+
+  Installing an add-on package turns nothing on: a shell has its command only
+  if it is listed here. A key gives an add-on another name.
 - **`customBuiltins?`** — `Record<string, BuiltinCallback>`
 
   Custom JS callbacks registered as bash builtins.
@@ -3031,7 +3081,12 @@ Options for configuring the bash tool adapter.
 
   Required for `mounts` and runtime `mount()` APIs. Mount targets must
   resolve under one of these prefixes; otherwise the call is rejected.
-- **`commands?`** — `Record<string, CommandCallback>`
+- **`commands?`** — `Record<string, AddOnCommand | CommandCallback> | AddOnCommand[]`
+
+  Commands with live byte I/O by name, or the commands of add-on packages.
+
+  Installing an add-on package turns nothing on: a shell has its command only
+  if it is listed here. A key gives an add-on another name.
 - **`customBuiltins?`** — `Record<string, BuiltinCallback>`
 
   Custom JS callbacks registered as bash builtins.
@@ -3282,7 +3337,12 @@ Options for configuring the bash tool adapter.
 
   Required for `mounts` and runtime `mount()` APIs. Mount targets must
   resolve under one of these prefixes; otherwise the call is rejected.
-- **`commands?`** — `Record<string, CommandCallback>`
+- **`commands?`** — `Record<string, AddOnCommand | CommandCallback> | AddOnCommand[]`
+
+  Commands with live byte I/O by name, or the commands of add-on packages.
+
+  Installing an add-on package turns nothing on: a shell has its command only
+  if it is listed here. A key gives an add-on another name.
 - **`customBuiltins?`** — `Record<string, BuiltinCallback>`
 
   Custom JS callbacks registered as bash builtins.
