@@ -1,5 +1,5 @@
 import test from "ava";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Bash, FileSystem } from "../wrapper.js";
@@ -214,3 +214,30 @@ test("real filesystem requires and enforces allowedMountPaths", (t) => {
     removeTempDir(denied);
   }
 });
+
+// `files` must not change what `mounts` gives (issue #3314).
+for (const writable of [false, true]) {
+  const sets: Record<string, string>[] = [{}, { "/note.txt": "n\n" }, { "/project/seed": "s\n" }];
+  for (const files of sets) {
+    const given = Object.keys(files).join() || "none";
+    test(`host mount keeps its mode with files: ${given}, writable: ${writable}`, (t) => {
+      const dir = mkdtempSync(path.join(tmpdir(), "bashkit-files-mounts-"));
+      try {
+        writeFileSync(path.join(dir, "a"), "a\n");
+        const bash = new Bash({
+          files,
+          mounts: [{ path: "/project", root: dir, writable }],
+          allowedMountPaths: [dir],
+        });
+        const result = bash.executeSync(
+          "cd /project; echo x > new; echo $?; mkdir d; echo $?; rm a; echo $?; cat /project/seed",
+        );
+        const seed = "/project/seed" in files ? "s\n" : "";
+        t.is(result.stdout, (writable ? "0\n0\n0\n" : "1\n1\n1\n") + seed);
+        t.deepEqual(readdirSync(dir).sort(), writable ? ["d", "new"] : ["a"]);
+      } finally {
+        removeTempDir(dir);
+      }
+    });
+  }
+}

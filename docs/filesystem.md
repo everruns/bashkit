@@ -65,16 +65,16 @@ over an in-memory base, and swap mounts at runtime.
     <rect x="40" y="68" width="280" height="44" rx="4" fill="#f5f5f5" stroke="#0a1636" stroke-opacity="0.3"/>
     <text x="180" y="94" text-anchor="middle" fill="#0a1636">ReadOnlyFs · optional</text>
     <rect x="40" y="120" width="280" height="44" rx="4" fill="#f5f5f5" stroke="#0a1636" stroke-opacity="0.3"/>
-    <text x="180" y="146" text-anchor="middle" fill="#0a1636">OverlayFs · text mounts</text>
+    <text x="180" y="146" text-anchor="middle" fill="#0a1636">MountableFs · real mounts</text>
     <rect x="40" y="172" width="280" height="44" rx="4" fill="#f5f5f5" stroke="#0a1636" stroke-opacity="0.3"/>
-    <text x="180" y="198" text-anchor="middle" fill="#0a1636">MountableFs · real mounts</text>
+    <text x="180" y="198" text-anchor="middle" fill="#0a1636">OverlayFs · text mounts</text>
     <rect x="40" y="224" width="280" height="44" rx="4" fill="#fff" stroke="#d4a43a" stroke-width="1.5"/>
     <text x="180" y="250" text-anchor="middle" fill="#0a1636">base · InMemoryFs or custom</text>
     <g font-size="11" fill="#404040">
       <text x="338" y="42">Bash::mount() / unmount()</text>
       <text x="338" y="94">readonly_filesystem()</text>
-      <text x="338" y="146">mount_text()</text>
-      <text x="338" y="198">mount_real_*_at()</text>
+      <text x="338" y="146">mount_real_*_at()</text>
+      <text x="338" y="198">mount_text()</text>
       <text x="338" y="250">Bash::new()</text>
     </g>
     <g stroke="#0a1636" stroke-opacity="0.25">
@@ -326,6 +326,11 @@ files:  { "/path": "content" }                 # writable in-memory text files
 mounts: [{ host_path, vfs_path?, writable? }]  # real FS (read-only by default)
 readonly_filesystem: bool                       # deny all VFS mutations after setup
 ```
+
+The options do not affect each other. A host directory keeps its mode when
+`files` is given: a read-only one refuses writes, and writes to a writable one
+reach the host. A file given for a path inside a mounted directory is there too,
+in memory, and hides a host file of that name.
 
 The wasm bindings additionally accept `fs`, an embedder-supplied filesystem
 that replaces the in-memory VFS entirely. See
