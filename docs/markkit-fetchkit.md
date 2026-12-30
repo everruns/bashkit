@@ -1,7 +1,7 @@
 # markkit and fetchkit
 
-Bashkit can ship two document tools as builtins, with the **same command line
-as their standalone binaries**:
+Two opt-in commands turn documents and web pages into Markdown, with the **same
+command line as their standalone binaries**:
 
 - [`markkit`](https://github.com/everruns/markkit) converts HTML, PDF, DOCX,
   PPTX, XLSX/XLS/ODS, ODT, EPUB, notebooks and more to Markdown. Email
@@ -11,11 +11,43 @@ as their standalone binaries**:
   LLM-ready Markdown with YAML frontmatter (or JSON), with site-aware fetchers
   and bounded crawling.
 
-Both are **off by default**. Enable the Cargo features:
+## Set it up
+
+Each command is a crate of its own, for Rust hosts:
+[`contrib/markkit`](https://github.com/everruns/bashkit/tree/main/contrib/markkit)
+and [`contrib/fetchkit`](https://github.com/everruns/bashkit/tree/main/contrib/fetchkit).
+Add the ones you want by path or git. Take `bashkit` from the same source, so
+that all use one copy:
 
 ```toml
-bashkit = { version = "0.26.0", features = ["markkit", "fetchkit"] }
+[dependencies]
+bashkit = { git = "https://github.com/everruns/bashkit" }
+bashkit-markkit = { git = "https://github.com/everruns/bashkit" }
+bashkit-fetchkit = { git = "https://github.com/everruns/bashkit" }
 ```
+
+Then register them:
+
+```rust,no_run
+use bashkit::{Bash, NetworkAllowlist};
+
+# #[tokio::main]
+# async fn main() -> bashkit::Result<()> {
+let mut bash = Bash::builder()
+    .builtin("markkit", Box::new(bashkit_markkit::Markkit))
+    .builtin("fetchkit", Box::new(bashkit_fetchkit::Fetchkit))
+    .network(NetworkAllowlist::new().allow("https://docs.rs"))
+    .build();
+let out = bash.exec("fetchkit fetch https://docs.rs/tokio").await?;
+assert_eq!(out.exit_code, 0);
+# Ok(())
+# }
+```
+
+Up to 0.26 they were the Cargo features `markkit` and `fetchkit` of `bashkit`. To
+move, drop the features, add the crates and register the commands as above.
+
+## Use
 
 ```bash
 markkit extract report.pdf --file
@@ -34,7 +66,7 @@ print: bashkit calls the same library code, so flags never drift.
 - **Files** come from the virtual filesystem (paths relative to the shell's
   working directory). The host filesystem is never read.
 - **Network** goes through the same default-deny allowlist as `curl`
-  ([Networking](../../../docs/networking.md)). Every redirect hop is checked again.
+  ([Networking](networking.md)). Every redirect hop is checked again.
   Credential injection, request signing and a custom `HttpTransport` apply.
   Without a `NetworkAllowlist`, URLs fail with `network access not configured`.
 - **Limits**: markkit's `--max-*` and `--timeout` flags can lower its limits but
@@ -42,28 +74,15 @@ print: bashkit calls the same library code, so flags never drift.
 - **Environment**: fetchkit reads variables from the shell, never from the
   host process.
 
-```rust,no_run
-use bashkit::{Bash, NetworkAllowlist};
-
-# #[tokio::main]
-# async fn main() -> bashkit::Result<()> {
-let mut bash = Bash::builder()
-    .network(NetworkAllowlist::new().allow("https://docs.rs"))
-    .build();
-let out = bash.exec("fetchkit fetch https://docs.rs/tokio").await?;
-assert_eq!(out.exit_code, 0);
-# Ok(())
-# }
-```
-
-A runnable, self-checking example lives in
-[`examples/markkit_fetchkit.rs`](../examples/markkit_fetchkit.rs). It serves pages from an
-in-process `HttpTransport`, so it needs no network. Set `LIVE_URL` to also
-fetch a real page:
+Runnable, self-checking examples are in
+[`contrib/markkit/examples`](https://github.com/everruns/bashkit/blob/main/contrib/markkit/examples/markkit.rs)
+and [`contrib/fetchkit/examples`](https://github.com/everruns/bashkit/blob/main/contrib/fetchkit/examples/fetchkit.rs).
+They serve pages from an in-process `HttpTransport`, so they need no network. Set
+`LIVE_URL` to also fetch a real page:
 
 ```bash
-cargo run --example markkit_fetchkit --features markkit,fetchkit
-LIVE_URL=https://example.com cargo run --example markkit_fetchkit --features markkit,fetchkit
+cd contrib/fetchkit
+LIVE_URL=https://example.com cargo run --example fetchkit
 ```
 
 Specialized fetchers follow the same rule. For example, fetchkit's arXiv
@@ -81,13 +100,13 @@ exit code 1 and `Error: <flag> is not available in bashkit`:
 | markkit | `--ocr` | needs a host Tesseract binary or model files |
 | fetchkit | `--allow-env-proxy` | host proxy settings |
 | fetchkit | `--render-rakers` | embedded JavaScript renderer |
-| fetchkit | `--bot-auth-key`, `--bot-auth-agent` | bashkit already signs requests ([Request signing](../../../docs/request-signing.md)) |
+| fetchkit | `--bot-auth-key`, `--bot-auth-agent` | bashkit already signs requests ([Request signing](request-signing.md)) |
 | fetchkit | `--allow-remote-conversion` | uploads documents to a third party |
 
-Both builtins are native only; the browser (wasm) package does not include them.
+Both commands are native only; the browser (wasm) package does not include them.
 
 ## See also
 
-- [Networking & HTTP](../../../docs/networking.md)
-- [Credential injection](credential-injection.md)
-- [Security](../../../docs/security.md)
+- [Networking & HTTP](networking.md)
+- [Credential injection](../crates/bashkit/docs/credential-injection.md)
+- [Security](security.md)

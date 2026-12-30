@@ -50,15 +50,17 @@ silently failed.
 3. **Update version across all manifests** (must match the workspace version):
    workspace `Cargo.toml`, the `bashkit` path-dep pins in
    `crates/bashkit-cli/Cargo.toml` and `crates/bashkit-scripted-tool/Cargo.toml`,
+   `package.version` and the `bashkit` requirement in
+   `contrib/markkit/Cargo.toml` and `contrib/fetchkit/Cargo.toml`,
    `crates/bashkit-js/package.json`,
    `crates/bashkit-wasm/package.json`, and `Cargo.lock`
    (`cargo update -p bashkit -p bashkit-cli -p bashkit-scripted-tool ...`).
    - Refresh the **auxiliary lockfiles** too. `crates/bashkit/fuzz`,
-     `contrib/llm`, `examples/hyperlight`, `examples/hyperlight/host`, `experiments/mixed-execution-plan` and the two
+     `contrib/llm`, `contrib/markkit`, `contrib/fetchkit`, `examples/hyperlight`, `examples/hyperlight/host`, `experiments/mixed-execution-plan` and the two
      `test-fixtures/random-fs` workspaces are separate
      workspaces whose lockfiles pin `bashkit` through a path dependency, so a
      workspace version bump leaves each one stale:
-     `for m in contrib/llm crates/bashkit/fuzz examples/hyperlight examples/hyperlight/host
+     `for m in contrib/llm contrib/markkit contrib/fetchkit crates/bashkit/fuzz examples/hyperlight examples/hyperlight/host
      experiments/mixed-execution-plan crates/bashkit-js/test-fixtures/random-fs crates/bashkit-python/test-fixtures/random-fs;
      do cargo metadata --manifest-path "$m/Cargo.toml" --format-version 1
      >/dev/null; done`, then commit the result.
@@ -175,6 +177,10 @@ absent index entry is a missing version; other lookup or parse errors fail the
 job. This makes a partially published release recoverable without retagging:
 merge a workflow fix to `main`, then dispatch `publish.yml` from `main` with the
 existing `vX.Y.Z` tag. The workflow still publishes the original tag commit.
+
+`bashkit-markkit` and `bashkit-fetchkit` (`contrib/`) are ready to publish but not
+in `publish.yml` yet: they wait for the bootstrap below. Do it before releasing
+0.27.0, which drops the `markkit` and `fetchkit` features of `bashkit`.
 
 A new crate needs its first version published by an owner with a suitably scoped
 API token before crates.io permits a trusted publisher. Complete that bootstrap

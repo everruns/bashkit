@@ -316,13 +316,12 @@ export const DOC_META: DocMeta[] = [
   {
     slug: "markkit-fetchkit",
     title: "markkit and fetchkit",
-    summary: "Document-to-Markdown and URL fetching builtins with the standalone CLIs' interface.",
-    seoTitle: "Bashkit markkit and fetchkit builtins",
+    summary: "Opt-in: document-to-Markdown and URL fetching commands with the standalone CLIs' interface.",
+    seoTitle: "Bashkit markkit and fetchkit commands",
     seoDescription:
       "Convert PDF, DOCX and HTML to Markdown and fetch URLs inside Bashkit with the exact markkit and fetchkit CLIs, sandboxed.",
     section: "External CLIs",
-    collection: "rustdocs",
-    editPath: "crates/bashkit/docs/markkit-fetchkit.md",
+    editPath: "docs/markkit-fetchkit.md",
   },
   {
     slug: "compatibility",

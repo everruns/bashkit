@@ -1,9 +1,13 @@
-//! `markkit` builtin: same CLI as the standalone binary, on the VFS and the
-//! network allowlist. See knowledge/runtimes/markkit-fetchkit-builtins.md.
+//! `markkit` command: same CLI as the standalone binary, on the VFS and the
+//! network allowlist. See knowledge/integrations/markkit-fetchkit-commands.md.
 
-#![cfg(feature = "markkit")]
+use bashkit::{Bash, BashBuilder};
+use bashkit_markkit::Markkit;
 
-use bashkit::Bash;
+/// A shell with the command registered.
+fn shell() -> BashBuilder {
+    Bash::builder().builtin("markkit", Box::new(Markkit))
+}
 
 const PAGE: &str = "<html><head><title>T</title></head><body><h1>Hello</h1><p><a href=\"/next\">next</a></p></body></html>";
 
@@ -13,7 +17,7 @@ async fn run(bash: &mut Bash, script: &str) -> bashkit::ExecResult {
 
 #[tokio::test]
 async fn help_and_version_are_the_markkit_cli_output() {
-    let mut bash = Bash::new();
+    let mut bash = shell().build();
     let help = run(&mut bash, "markkit --help").await;
     assert_eq!(help.exit_code, 0);
     assert_eq!(
@@ -37,7 +41,7 @@ async fn help_and_version_are_the_markkit_cli_output() {
 
 #[tokio::test]
 async fn usage_error_exits_2() {
-    let mut bash = Bash::new();
+    let mut bash = shell().build();
     let r = run(&mut bash, "markkit extract --no-such-flag x").await;
     assert_eq!(r.exit_code, 2);
     assert!(r.stderr.contains("--no-such-flag"), "{}", r.stderr);
@@ -46,7 +50,7 @@ async fn usage_error_exits_2() {
 
 #[tokio::test]
 async fn extracts_file_from_vfs_relative_to_cwd() {
-    let mut bash = Bash::new();
+    let mut bash = shell().build();
     let script = format!(
         "mkdir -p /work && cd /work && printf '%s' '{PAGE}' > doc.html && markkit extract --file doc.html"
     );
@@ -57,7 +61,7 @@ async fn extracts_file_from_vfs_relative_to_cwd() {
 
 #[tokio::test]
 async fn extracts_from_pipeline_stdin_and_json() {
-    let mut bash = Bash::new();
+    let mut bash = shell().build();
     let r = run(
         &mut bash,
         &format!("printf '%s' '{PAGE}' | markkit extract - --json"),
@@ -71,7 +75,7 @@ async fn extracts_from_pipeline_stdin_and_json() {
 
 #[tokio::test]
 async fn rules_file_read_from_vfs() {
-    let mut bash = Bash::new();
+    let mut bash = shell().build();
     let script = format!(
         "printf '%s' '[{{\"selector\": \"h1\", \"action\": \"skip\"}}]' > /r.json; printf '%s' '{PAGE}' | markkit extract - --rules /r.json"
     );
@@ -82,7 +86,7 @@ async fn rules_file_read_from_vfs() {
 
 #[tokio::test]
 async fn missing_vfs_file_is_one_line_error() {
-    let mut bash = Bash::new();
+    let mut bash = shell().build();
     let r = run(&mut bash, "markkit extract --file /nope.html").await;
     assert_eq!(r.exit_code, 1);
     assert!(r.stderr.starts_with("Error: "), "{}", r.stderr);
@@ -96,14 +100,14 @@ async fn missing_vfs_file_is_one_line_error() {
 #[tokio::test]
 async fn host_files_are_not_reachable() {
     // The VFS answers, never the host filesystem.
-    let mut bash = Bash::new();
+    let mut bash = shell().build();
     let r = run(&mut bash, "markkit extract --file /proc/self/environ").await;
     assert_eq!(r.exit_code, 1, "{}", r.stdout);
 }
 
 #[tokio::test]
 async fn ocr_and_mcp_are_refused() {
-    let mut bash = Bash::new();
+    let mut bash = shell().build();
     let r = run(&mut bash, "echo x | markkit extract - --ocr").await;
     assert_eq!(r.exit_code, 1);
     assert_eq!(r.stderr, "Error: --ocr is not available in bashkit\n");
@@ -117,7 +121,7 @@ async fn ocr_and_mcp_are_refused() {
 
 #[tokio::test]
 async fn url_without_network_is_blocked() {
-    let mut bash = Bash::new();
+    let mut bash = shell().build();
     let r = run(&mut bash, "markkit extract https://example.com/").await;
     assert_eq!(r.exit_code, 1);
     assert!(
@@ -171,7 +175,7 @@ mod network {
     }
 
     fn bash(site: &Site) -> Bash {
-        Bash::builder()
+        shell()
             .network(NetworkAllowlist::new().allow("http://93.184.216.34"))
             .http_transport(Arc::new(site.clone()))
             .build()
@@ -260,7 +264,7 @@ async fn extraction_stops_at_exec_deadline() {
     use bashkit::ExecutionLimits;
     use std::time::{Duration, Instant};
 
-    let mut bash = Bash::builder()
+    let mut bash = shell()
         .limits(ExecutionLimits::new().timeout(Duration::from_millis(300)))
         .build();
     let page = "<div><p>word <b>bold</b> <a href=\"/x\">link</a></p></div>".repeat(170_000);
@@ -289,7 +293,7 @@ async fn extraction_stops_at_exec_deadline() {
 // its block and a Markdown reader saw live HTML.
 #[tokio::test]
 async fn page_code_cannot_leave_its_block_as_raw_html() {
-    let mut bash = Bash::new();
+    let mut bash = shell().build();
     let page = "<ul><li><pre>a&#13;&lt;script>alert(1)&lt;/script></pre></li></ul>\
                 <blockquote><pre>b&#13;&lt;img src=x></pre></blockquote>";
     bash.fs()
@@ -308,4 +312,49 @@ async fn page_code_cannot_leave_its_block_as_raw_html() {
     };
     assert!(line("<script>").starts_with("  "), "{}", r.stdout);
     assert!(line("<img").starts_with('>'), "{}", r.stdout);
+}
+
+/// markkit internals that must never reach stderr (TM-INF-022).
+const BANNED: &[&str] = &[
+    "LimitExceeded {",
+    "UnsupportedFormat(",
+    "HtmlParse(",
+    "Io(",
+    "Custom {",
+    "Stack backtrace",
+    "src/",
+];
+
+#[tokio::test]
+async fn errors_do_not_leak_internals() {
+    for script in [
+        "markkit extract --file /missing.pdf",
+        "echo '<p>hello world</p>' | markkit extract - --max-input-size 3",
+        "echo '{' > /r.json; echo '<p>x</p>' | markkit extract - --rules /r.json",
+        "printf '%%PDF-1.7 garbage' > /x.pdf; markkit extract --file /x.pdf",
+        "markkit extract 'http://['",
+        "markkit extract",
+    ] {
+        let r = shell().build().exec(script).await.unwrap();
+        assert_ne!(r.exit_code, 0, "{script}");
+        bashkit::testing::assert_no_leak(&r, script, BANNED);
+    }
+}
+
+#[tokio::test]
+async fn dots_in_a_path_stay_in_the_vfs() {
+    let mut bash = shell().build();
+    let script = format!(
+        "mkdir -p /a/b && cd /a/b && printf '%s' '{PAGE}' > /a/doc.html && markkit extract --file ./../b/../doc.html && markkit extract --file ../../../../a/doc.html"
+    );
+    let r = run(&mut bash, &script).await;
+    assert_eq!(r.exit_code, 0, "{}", r.stderr);
+    assert_eq!(r.stdout.matches("# Hello").count(), 2, "{}", r.stdout);
+}
+
+#[tokio::test]
+async fn a_shell_without_it_registered_has_no_markkit() {
+    let mut bash = Bash::new();
+    let r = run(&mut bash, "markkit --version").await;
+    assert_eq!(r.exit_code, 127);
 }

@@ -2838,10 +2838,6 @@ impl Interpreter {
         builtins.insert("nano".to_string(), Arc::new(builtins::Nano));
         #[cfg(feature = "terminal")]
         builtins.insert("more".to_string(), Arc::new(builtins::More));
-        #[cfg(all(feature = "markkit", not(target_family = "wasm")))]
-        builtins.insert("markkit".to_string(), Arc::new(builtins::Markkit));
-        #[cfg(all(feature = "fetchkit", not(target_family = "wasm")))]
-        builtins.insert("fetchkit".to_string(), Arc::new(builtins::Fetchkit));
 
         // Custom-construction builtins that need parameters
 

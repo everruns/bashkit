@@ -353,13 +353,12 @@ pinned toolchain in one deliberate change, not inside an aggregated
 ## markkit builds without email for the consumer Rust floor
 
 markkit's `email` feature pulls `mail-parser ^1.0` (since markkit 0.3.2), and
-every mail-parser 1.x declares `rust-version = 1.98`. A fresh external
-consumer resolved on Rust 1.96 — the required `msrv` job, which deliberately
-ignores this repository's `Cargo.lock` — would stop at `rustc 1.96.0 is not
-supported by mail-parser`. So `crates/bashkit/Cargo.toml` lists markkit's
+every mail-parser 1.x declares `rust-version = 1.98`. `bashkit-markkit`
+keeps bashkit's 1.96 floor, checked by its CI job. So
+`contrib/markkit/Cargo.toml` lists markkit's
 formats explicitly (`html`, `pdf`, `docx`, `pptx`, `spreadsheet`, `markdown`,
 `odt`, `epub`, plus `email-body` on markkit) instead of `all_formats`, and the
-`markkit` builtin does not read `.eml` input.
+`markkit` command does not read `.eml` input.
 
 This replaced a version cap (`>=0.3.1, <0.3.2`) that held markkit on calamine
 0.38 after RUSTSEC-2026-0628 (crafted .xls/.xlsb/.ods panics and unbounded
@@ -370,7 +369,7 @@ dropping the feature instead of the version lets markkit track normal releases.
 `markkit` and `markkit-cli` still move in lockstep: markkit-cli 0.3.x requires
 the matching markkit patch release.
 `test_dependabot_coverage.py::test_markkit_never_enables_mail_parser` fails if
-`email` or `all_formats` returns or mail-parser reappears in `Cargo.lock`.
+`email` or `all_formats` returns or mail-parser reappears in `contrib/markkit/Cargo.lock`.
 Add `email` back only with a deliberate floor raise to 1.98 or later. See
 [Testing](testing.md#rust-toolchain-and-consumer-compatibility).
 
@@ -380,7 +379,7 @@ Add `email` back only with a deliberate floor raise to 1.98 or later. See
   with 0.8.3 locked made Dependabot treat 0.9.0-pre.2 as in range and fail the
   whole "/" job. Require the stable version; bump to a prerelease by hand.
 - Directories that path-depend on `crates/bashkit` (hyperlight guest,
-  `contrib/llm`, the two random-fs fixtures) see bashkit's workspace deps as their own. Their entry
+  the `contrib/` crates, the two random-fs fixtures) see bashkit's workspace deps as their own. Their entry
   `allow`s only the crates their manifests declare, with
   committed lockfiles (cargo accepts only `auto`/`lockfile-only` as
   `versioning-strategy`; `increase` made the whole config fail to parse).

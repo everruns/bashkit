@@ -1,15 +1,33 @@
-//! `fetchkit` builtin: the fetchkit CLI, unchanged, on the network allowlist.
+//! The `fetchkit` command for [bashkit](https://docs.rs/bashkit): the fetchkit
+//! CLI, unchanged, on the network allowlist.
+//!
+//! The command is opt-in: a shell has it only if the host registers it.
+//!
+//! ```rust,no_run
+//! use bashkit::{Bash, NetworkAllowlist};
+//!
+//! # #[tokio::main]
+//! # async fn main() -> bashkit::Result<()> {
+//! let mut bash = Bash::builder()
+//!     .builtin("fetchkit", Box::new(bashkit_fetchkit::Fetchkit))
+//!     .network(NetworkAllowlist::new().allow("https://docs.rs"))
+//!     .build();
+//! let out = bash.exec("fetchkit fetch https://docs.rs/tokio").await?;
+//! assert_eq!(out.exit_code, 0);
+//! # Ok(())
+//! # }
+//! ```
 //!
 //! # Decisions
 //!
 //! - **Same CLI, same code.** Arguments go to `fetchkit_cli::run`, the function
 //!   the standalone `fetchkit` binary calls, so flags, help, version, errors,
 //!   output and exit codes are identical. Nothing here parses arguments. See
-//!   `knowledge/runtimes/markkit-fetchkit-builtins.md`.
+//!   `knowledge/integrations/markkit-fetchkit-commands.md`.
 //! - **One egress path.** Every request fetchkit makes (the page, redirect
 //!   hops, specialized-fetcher API calls, agent-discovery probes) goes through
-//!   [`SandboxTransport`], a fetchkit `HttpTransport` over this `Bash`'s
-//!   [`HttpClient`]: allowlist, SSRF precheck, credential injection, bot-auth
+//!   `SandboxTransport`, a fetchkit `HttpTransport` over this `Bash`'s
+//!   `HttpClient`: allowlist, SSRF precheck, credential injection, bot-auth
 //!   signing, hooks and the host `HttpTransport` all apply. fetchkit is built
 //!   without `reqwest-tls`, so it adds no TLS stack.
 //! - **fetchkit DNS policy is off** (`block_private_ips(false)`): bashkit's
@@ -30,23 +48,19 @@ use std::io;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
+use bashkit::{Builtin, BuiltinContext, Error, ExecResult, HttpClient, HttpMethod, Result};
 use fetchkit::{
     HttpTransport, ToolBuilder, TransportError, TransportMethod, TransportRequest,
     TransportResponse,
 };
 use fetchkit_cli::{CliHost, HostFeature};
 
-use super::{Builtin, Context};
-use crate::error::{Error, Result};
-use crate::interpreter::ExecResult;
-use crate::network::{HttpClient, Method};
-
-/// The `fetchkit` command (feature `fetchkit`).
+/// The `fetchkit` command. Register it with [`bashkit::BashBuilder::builtin`].
 pub struct Fetchkit;
 
 #[async_trait]
 impl Builtin for Fetchkit {
-    async fn execute(&self, ctx: Context<'_>) -> Result<ExecResult> {
+    async fn execute(&self, ctx: BuiltinContext<'_>) -> Result<ExecResult> {
         let host = Host {
             stdout: Mutex::new(String::new()),
             stderr: Mutex::new(String::new()),
@@ -54,7 +68,7 @@ impl Builtin for Fetchkit {
             http: ctx.http_client.cloned(),
             deadline: ctx
                 .remaining_deadline()
-                .map(|left| crate::time_compat::Instant::now() + left),
+                .map(|left| std::time::Instant::now() + left),
         };
         let args: Vec<String> = std::iter::once("fetchkit".to_string())
             .chain(ctx.args.iter().cloned())
@@ -89,7 +103,7 @@ struct Host {
     env: std::collections::HashMap<String, String>,
     http: Option<Arc<HttpClient>>,
     /// End of the `exec` wall-clock budget, if limited.
-    deadline: Option<crate::time_compat::Instant>,
+    deadline: Option<std::time::Instant>,
 }
 
 /// Runs the CLI on tokio's blocking pool (TM-DOS-143). `Handle::block_on`
@@ -145,7 +159,7 @@ impl CliHost for Host {
 /// fetchkit follows redirects itself, so every hop is re-checked here.
 struct SandboxTransport {
     http: Option<Arc<HttpClient>>,
-    deadline: Option<crate::time_compat::Instant>,
+    deadline: Option<std::time::Instant>,
 }
 
 #[async_trait]
@@ -160,12 +174,12 @@ impl HttpTransport for SandboxTransport {
             ));
         };
         let method = match req.method {
-            TransportMethod::Get => Method::Get,
-            TransportMethod::Head => Method::Head,
+            TransportMethod::Get => HttpMethod::Get,
+            TransportMethod::Head => HttpMethod::Head,
         };
         // bashkit clamps the deadline to its own bounds; round sub-second up.
         let left = self.deadline.map(|end| {
-            end.checked_duration_since(crate::time_compat::Instant::now())
+            end.checked_duration_since(std::time::Instant::now())
                 .unwrap_or_default()
         });
         let timeout = match (req.timeout, left) {
@@ -193,44 +207,4 @@ fn to_transport_error(err: Error) -> TransportError {
         Error::Network(msg) => TransportError::Request(msg),
         other => TransportError::Other(other.to_string()),
     }
-}
-
-#[cfg(test)]
-mod tests {
-    /// fetchkit internals that must never reach stderr (TM-INF-022).
-    const FETCHKIT_BANNED: &[&str] = &[
-        "RequestError(",
-        "TransportError",
-        "FetchError",
-        "reqwest::",
-        "Stack backtrace",
-        "src/",
-    ];
-
-    macro_rules! fetchkit_no_leak {
-        ($name:ident, $script:expr) => {
-            #[tokio::test]
-            async fn $name() {
-                let r = crate::builtins::debug_leak_check::run($script).await;
-                assert_ne!(r.exit_code, 0, "{}", stringify!($name));
-                crate::builtins::debug_leak_check::assert_no_leak(
-                    &r,
-                    stringify!($name),
-                    FETCHKIT_BANNED,
-                );
-            }
-        };
-    }
-
-    fetchkit_no_leak!(no_leak_no_network, "fetchkit fetch https://example.com/");
-    fetchkit_no_leak!(no_leak_bad_url, "fetchkit fetch 'http://['");
-    fetchkit_no_leak!(no_leak_bad_scheme, "fetchkit fetch file:///etc/passwd");
-    fetchkit_no_leak!(
-        no_leak_refused_flag,
-        "fetchkit fetch https://x.test --render-rakers"
-    );
-    fetchkit_no_leak!(
-        no_leak_bad_converter,
-        "fetchkit fetch https://x.test --converter nope"
-    );
 }

@@ -1,0 +1,57 @@
+# `markkit` for bashkit: the markkit CLI (document to Markdown) as a command.
+#
+# Important decision: own workspace, like contrib/llm. The document parsers stay
+# out of bashkit's own dependency tree and lockfile. `bashkit` cannot offer it as
+# a feature, because this crate depends on `bashkit`.
+# Versioned in step with bashkit. See knowledge/integrations/markkit-fetchkit-commands.md.
+[workspace]
+
+[package]
+name = "bashkit-markkit"
+version = "0.26.0"
+edition = "2024"
+rust-version = "1.96"
+license = "MIT"
+authors = ["Mykhailo Chalyi <mike@chaliy.name>", "Everruns"]
+repository = "https://github.com/everruns/bashkit"
+description = "The markkit command for bashkit: documents to Markdown on the virtual filesystem"
+keywords = ["bash", "markdown", "pdf", "agent", "everruns"]
+categories = ["command-line-utilities", "text-processing"]
+readme = "README.md"
+
+[features]
+default = ["http_client", "ring"]
+# URL sources, through the shell's own HTTP client and allowlist. Needs a crypto
+# backend: `ring` (default) or `aws-lc-rs`, as in bashkit.
+http_client = ["bashkit/http_client", "dep:url"]
+ring = ["bashkit/ring"]
+aws-lc-rs = ["bashkit/aws-lc-rs"]
+
+[dependencies]
+bashkit = { version = "0.26.0", path = "../../crates/bashkit", default-features = false }
+async-trait = "0.1"
+# Important decision: depend on `markkit-cli`'s library (`markkit_cli::run`)
+# rather than re-declaring its flags, so the interface cannot drift. markkit is
+# built without `http_client` (no second HTTP/TLS stack) and without OCR (host
+# Tesseract / model files).
+#
+# Every markkit format except `email`, to hold the consumer Rust floor of 1.96:
+# markkit's `email` feature pulls `mail-parser ^1.0`, which declares 1.98.
+# markkit-cli forwards only some format features, so `html` and `email-body` are
+# set on markkit, and Cargo feature unification gives the CLI the same set.
+# test_dependabot_coverage.py::test_markkit_never_enables_mail_parser reads these
+# two lines. See knowledge/operations/dependencies.md.
+markkit-cli = { version = "0.3.5", default-features = false, features = ["pdf", "docx", "pptx", "spreadsheet", "markdown", "odt", "epub"] }
+markkit = { version = "0.3.5", default-features = false, features = ["html", "pdf", "docx", "pptx", "spreadsheet", "markdown", "odt", "epub", "email-body"] }
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "time"] }
+url = { version = "2", optional = true }
+
+[dev-dependencies]
+bashkit = { path = "../../crates/bashkit", default-features = false, features = ["jq"] }
+anyhow = "1"
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
+[[example]]
+name = "markkit"
+required-features = ["http_client"]
