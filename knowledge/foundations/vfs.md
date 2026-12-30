@@ -212,15 +212,25 @@ the interpreter.
 ├──────────────────────────────────┤
 │  ReadOnlyFs (optional)           │  ← BashBuilder::readonly_filesystem()
 ├──────────────────────────────────┤
-│  OverlayFs (text mounts)         │  ← BashBuilder::mount_text()
+│  RootFs (system layout, default) │  ← BashBuilder::rootfs(false) to drop
 ├──────────────────────────────────┤
 │  MountableFs (real mounts)       │  ← BashBuilder::mount_real_*_at()
 ├──────────────────────────────────┤
-│  RootFs (system layout, default) │  ← BashBuilder::rootfs(false) to drop
+│  OverlayFs (text mounts)         │  ← BashBuilder::mount_text()
 ├──────────────────────────────────┤
 │  Base filesystem                 │  ← InMemoryFs or custom
 └──────────────────────────────────┘
 ```
+
+Decision (#3314, TM-FS-021): the text mounts are below the real mounts. Their
+`OverlayFs` answers every write itself, so above a host mount it accepted writes
+that a read-only one refuses and kept those meant for a writable one. A text
+file inside a real mount stays visible, in memory, through
+`MountableFs::with_root_paths`; every other path there is the mount's. A
+directory that only such a file needs is listed, cannot be moved, and is made
+in the mount before something else goes into it, so a read-only mount refuses.
+The base filesystem (`.fs()`) and a host directory at `/` are still below the
+overlay and stay unchanged.
 
 ### Root Filesystem Layout (`RootFs`)
 

@@ -1,5 +1,11 @@
 # Bashkit Knowledge Update Log
 
+## 2026-12-30
+
+* **Threat**: new TM-FS-021 (#3314). Files given to the builder (`mount_text`, `files` in the bindings) changed what a host mount is: a read-only one took writes, in memory, and a writable one no longer wrote to the host. The copy-on-write layer of the files is below the host mounts now, and files given for a path inside a mount show through it. Missed because the only test with both read from each and wrote to neither. See [Virtual Filesystem](foundations/vfs.md#fs-layering-stack) and [Threat Model](security/threat-model.md).
+* **EXIT handlers and redirects (#3316)**: (1) a loop, `if` or `case` that is a pipeline stage or a job ends without its EXIT trap, as in bash, but `{ exit; } > file` inside it ran the handler. (2) The text of `eval` or `source` undoes its own redirects before the handler runs, so `eval '{ exit 3; } > out'` writes the handler's output outside `out`. (3) Under `set -e` a fatal expansion error undoes none. The other findings are two bugs in bash and the input budget (`known.toml`). Missed because `exit-trap-redirect` had no compound stage or job and no `eval` around the redirect. See [Testing](operations/testing.md).
+* **Windows nightly**: two tests of reading in parts mounted a temporary folder without `allowed_mount_paths`. On Windows it is below `C:\Users`, which is refused by default (TM-FS-013).
+
 ## 2026-12-29
 
 * **Nightly ASan in parts**: with every test passing, the job ran past its 90 minutes. Its slow sweeps and the other-feature runs are parallel jobs now. See [Testing](operations/testing.md).
