@@ -37,11 +37,11 @@ serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
 reqwest.workspace = true
-# Direct rustls dep so we can install the `ring` crypto provider before
+# Direct rustls dep so we can install the `aws-lc-rs` crypto provider before
 # any HTTPS request — paired with reqwest's `rustls-no-provider`. See
 # bashkit::network::client for the same pattern in the http_client path.
-# The workspace dep picks no backend, so name `ring` here.
-rustls = { workspace = true, features = ["ring"] }
+# The workspace dep picks no backend, so name bashkit's default here.
+rustls = { workspace = true, features = ["aws-lc-rs"] }
 regex.workspace = true
 async-trait.workspace = true
 chrono.workspace = true

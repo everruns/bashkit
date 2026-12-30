@@ -26,12 +26,14 @@ Most of them also need a call on the builder. [Optional commands](optional-comma
 shows both steps for each one, and for the add-ons `markkit`, `fetchkit` and `llm`.
 
 `http_client` enables `curl`/`wget` and the network allowlist; it uses rustls
-and needs a crypto backend, `ring` (enabled by default) or `aws-lc-rs`. With
+and needs a crypto backend, `aws-lc-rs` (enabled by default) or `ring`. `aws-lc-rs`
+offers post-quantum key exchange and needs a C compiler to build. `ring` has no
+post-quantum key exchange. If both are on, `aws-lc-rs` is used. With
 `--no-default-features`, name one explicitly:
 
 ```bash
-cargo add bashkit --no-default-features --features http_client,ring
 cargo add bashkit --no-default-features --features http_client,aws-lc-rs
+cargo add bashkit --no-default-features --features http_client,ring
 ```
 
 `python` embeds the [Monty](https://github.com/pydantic/monty) interpreter, see the
