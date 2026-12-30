@@ -15,7 +15,8 @@
 
 mod add_ons;
 mod host_fs;
-mod http;
+// Public, because without the napi exports (lib tests) nothing else uses it.
+pub mod http;
 mod lazy_fs;
 mod mcp;
 mod runtime_functions;
