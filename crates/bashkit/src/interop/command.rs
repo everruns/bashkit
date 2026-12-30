@@ -837,7 +837,7 @@ struct Exported {
 impl Exported {
     fn runtime(&self) -> Result<Handle> {
         let mut slot = self.runtime.lock().unwrap_or_else(|e| e.into_inner());
-        let process = std::process::id();
+        let process = std::process::id(); // host-state-ok: notices a fork
         if let Some((made_in, runtime)) = &*slot
             && *made_in == process
         {
@@ -862,6 +862,7 @@ impl Drop for Exported {
         let slot = self.runtime.get_mut().unwrap_or_else(|e| e.into_inner());
         if let Some((made_in, runtime)) = slot.take() {
             if made_in == std::process::id() {
+                // host-state-ok: notices a fork
                 // The last reference can go on any thread, also an async one.
                 runtime.shutdown_background();
             } else {
