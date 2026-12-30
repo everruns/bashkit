@@ -255,6 +255,9 @@ await bash.execute("grep -rl TODO /repo/src"); // lists /, /src, then reads matc
 
 - Paths are absolute within the lazy filesystem, so a mount at `/repo`
   passes `/src` for `/repo/src`.
+- An error with a known `code`, such as `EACCES`, is that error for the command
+  (`cat: /repo/x: Permission denied`). Of any other error the script sees the
+  message, without paths and addresses.
 - Results are cached per handle and shared by every instance that mounts it.
   Concurrent first reads of one path share one call, and missing paths are
   remembered. The cache is bounded by 100 MB and 10,000 files of content and

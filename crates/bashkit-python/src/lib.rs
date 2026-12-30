@@ -83,6 +83,7 @@ use pyo3::types::{
 use pyo3_async_runtimes::TaskLocals;
 #[cfg(not(target_family = "wasm"))]
 mod async_bridge;
+mod host_fs;
 #[cfg(not(target_family = "wasm"))]
 mod mcp;
 #[cfg(not(target_family = "wasm"))]
@@ -820,12 +821,27 @@ fn clone_file_mounts(py: Python<'_>, mounts: &[PyFileMount]) -> Vec<PyFileMount>
         .collect()
 }
 
-fn map_fs_error_to_py(err: impl ToString) -> PyErr {
+fn map_fs_error_to_py(err: bashkit::Error) -> PyErr {
+    let name = match &err {
+        bashkit::Error::Io(e) => bashkit::errno_name(e),
+        _ => None,
+    };
     let msg = err.to_string();
     if let Some((_, rest)) = msg.split_once(PY_FILE_PROVIDER_TYPE_ERROR_PREFIX) {
         PyTypeError::new_err(rest.to_string())
     } else {
-        PyRuntimeError::new_err(msg)
+        let err = PyRuntimeError::new_err(msg);
+        // Which failure it is, without a look at the text. The class stays
+        // RuntimeError for code that catches it. `FileSystem.host()` reads it.
+        if let Some(name) = name {
+            Python::attach(|py| {
+                let number = py.import("errno").and_then(|m| m.getattr(name));
+                if let Ok(number) = number {
+                    let _ = err.value(py).setattr("errno", number);
+                }
+            });
+        }
+        err
     }
 }
 
@@ -2319,6 +2335,15 @@ impl PyFileSystem {
             None => InMemoryFs::new(),
         };
         Ok(Self::from_static(Arc::new(fs), rt))
+    }
+
+    /// A file system that `host`, a Python object, answers (#3322).
+    #[staticmethod]
+    #[pyo3(signature = (host, *, max_file_size=None))]
+    fn host(host: &Bound<'_, PyAny>, max_file_size: Option<u64>) -> PyResult<Self> {
+        let limit = max_file_size.unwrap_or(FsLimits::default().max_file_size);
+        let fs = PosixFs::new(host_fs::PyHostFs::new(host, limit)?);
+        Ok(Self::from_static(fs.into(), make_runtime()?))
     }
 
     // `FileSystem.real()` needs the realfs backend (host FS), and the capsule

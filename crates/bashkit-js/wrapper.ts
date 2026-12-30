@@ -1239,7 +1239,11 @@ function makeLazyFsDispatcher(
       }
       throw new Error("unknown lazy filesystem operation");
     } catch (error) {
-      return JSON.stringify({ error: sanitizeLazyFsError(error) });
+      const code = (error as { code?: unknown } | null | undefined)?.code;
+      return JSON.stringify({
+        error: sanitizeLazyFsError(error),
+        code: typeof code === "string" ? code.slice(0, 32) : undefined,
+      });
     }
   };
 }

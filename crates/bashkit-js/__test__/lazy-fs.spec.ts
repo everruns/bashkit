@@ -958,3 +958,31 @@ test("lazy: over-limit paths fail before invoking callbacks", async (t) => {
   t.not(r.exitCode, 0);
   t.is(calls, 0);
 });
+
+test("lazy: a code of a callback error is the error of the command", async (t) => {
+  const failing = (code: unknown) => {
+    const bash = new Bash();
+    bash.mount(
+      "/r",
+      FileSystem.lazy({
+        readDir: () => [{ name: "f", type: "file" }],
+        readFile: () => {
+          throw Object.assign(new Error("backend /home/host/x"), { code });
+        },
+      }),
+    );
+    return bash.execute("cat /r/f");
+  };
+  for (const [code, text] of [
+    ["EACCES", "Permission denied"],
+    ["ENOENT", "No such file or directory"],
+    ["EIO", "Input/output error"],
+    // Not an errno name that is known here: the message, as before.
+    ["ERR_BACKEND", "backend <path>"],
+    [13, "backend <path>"],
+  ] as const) {
+    const r = await failing(code);
+    t.is(r.stderr, `cat: /r/f: ${text}\n`);
+    t.is(r.exitCode, 1);
+  }
+});

@@ -560,6 +560,8 @@ pub use fs::{
 };
 #[cfg(feature = "realfs")]
 pub use fs::{RealFs, RealFsMode};
+#[doc(hidden)]
+pub use fs::{errno_name, from_errno_name};
 pub use host_call::{ExecutionEvent, ExecutionHandle, HostCallId, HostCallRequest};
 pub use interpreter::{
     ControlFlow, ExecResult, HistoryEntry, OutputCallback, ShellFeatures, ShellState,

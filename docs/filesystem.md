@@ -282,6 +282,28 @@ object exposes. Reads and writes bypass the in-memory quotas. See
 [`@everruns/bashkit-wasm`](https://github.com/everruns/bashkit/blob/main/crates/bashkit-wasm/README.md#host-backed-filesystem)
 for the full method table and error-code list.
 
+## Host-backed filesystem (Python)
+
+`FileSystem.host(obj)` mounts an object with the methods `stat`, `read_dir` and
+`read_file` like any other filesystem, so `ls`, `find`, `cat`, `grep`, globs and
+`[ -f x ]` work on content that is not on disk. `/tmp`, `/dev` and the rest stay
+the interpreter's own.
+
+```python
+bash.mount("/project", FileSystem.host(project), read_only=True)
+bash.execute_sync("grep -rl TODO /project | head -5")
+```
+
+`read_range` lets large files be read in parts, and `write_file` makes the
+filesystem writable. An `OSError` raised by a method becomes the usual message of
+its `errno`. As in JS, the object is the security boundary. The methods are plain
+ones, not `async`. See the
+[Python README](https://github.com/everruns/bashkit/blob/main/crates/bashkit-python/README.md#a-file-system-answered-by-python).
+
+In Node, `FileSystem.lazy({ readDir, readFile })` mounts a read-only tree from
+two callbacks and caches what they return. An error with a known `code`
+(`EACCES`, …) is reported as that error.
+
 ## System directories
 
 By default a read-only system layer sits just above the base, so scripts see a
@@ -334,7 +356,9 @@ in memory, and hides a host file of that name.
 
 The wasm bindings additionally accept `fs`, an embedder-supplied filesystem
 that replaces the in-memory VFS entirely. See
-[Host-backed filesystem (JS)](#host-backed-filesystem-js) above.
+[Host-backed filesystem (JS)](#host-backed-filesystem-js) above. In Python and
+Node, `FileSystem.host()` and `FileSystem.lazy()` are mounted instead, see
+[Host-backed filesystem (Python)](#host-backed-filesystem-python).
 
 ## See also
 

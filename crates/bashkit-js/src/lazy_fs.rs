@@ -134,6 +134,8 @@ struct WireResponse {
     missing: bool,
     /// Already sanitized and bounded by the TS dispatcher (TM-INF-036).
     error: Option<String>,
+    /// `error.code`, when it is a string.
+    code: Option<String>,
     entries: Option<Vec<WireEntry>>,
     text: Option<String>,
     base64: Option<String>,
@@ -228,6 +230,11 @@ impl JsLazyProvider {
         let resp: WireResponse = serde_json::from_str(&raw)
             .map_err(|_| invalid("lazy filesystem callback returned a malformed response"))?;
         if let Some(message) = resp.error {
+            // A known errno name (`EACCES`) is the error of the read; its text
+            // is ours, so nothing of the host's message is in it.
+            if let Some(error) = resp.code.as_deref().and_then(bashkit::from_errno_name) {
+                return Err(error.into());
+            }
             return Err(IoError::other(message).into());
         }
         Ok(resp)
