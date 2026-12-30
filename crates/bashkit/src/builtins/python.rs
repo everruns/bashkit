@@ -1356,7 +1356,23 @@ fn map_vfs_error(e: crate::Error, path: &Path) -> ExtFunctionResult {
     let msg = e.to_string();
     let path_str = path.display().to_string();
 
-    let (exc_type, errno) = if msg.contains("not found") || msg.contains("No such file") {
+    // The kind comes first: the text is the backend's own, and a host of the
+    // WASM package words it freely. Some of our errors only have the text.
+    let kind = match &e {
+        crate::Error::Io(e) => e.kind(),
+        _ => std::io::ErrorKind::Other,
+    };
+    let (exc_type, errno) = if kind == std::io::ErrorKind::PermissionDenied {
+        (ExcType::PermissionError, 13)
+    } else if kind == std::io::ErrorKind::NotFound {
+        (ExcType::FileNotFoundError, 2)
+    } else if kind == std::io::ErrorKind::IsADirectory {
+        (ExcType::IsADirectoryError, 21)
+    } else if kind == std::io::ErrorKind::NotADirectory {
+        (ExcType::NotADirectoryError, 20)
+    } else if kind == std::io::ErrorKind::AlreadyExists {
+        (ExcType::FileExistsError, 17)
+    } else if msg.contains("not found") || msg.contains("No such file") {
         (ExcType::FileNotFoundError, 2)
     } else if msg.contains("is a directory") {
         (ExcType::IsADirectoryError, 21)

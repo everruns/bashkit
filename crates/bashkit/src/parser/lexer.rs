@@ -3165,6 +3165,28 @@ impl<'a> Lexer<'a> {
         let mut depth = 0usize;
         while let Some(c) = self.advance() {
             match c {
+                // A command has its own quotes, comments and parentheses.
+                '`' => {
+                    body.push(c);
+                    loop {
+                        let n = self.advance().ok_or(false)?;
+                        body.push(n);
+                        match n {
+                            '`' => break,
+                            '\\' => body.extend(self.advance()),
+                            _ => {}
+                        }
+                    }
+                    continue;
+                }
+                '$' if self.peek_char() == Some('(') && self.lookahead().nth(1) != Some('(') => {
+                    body.push(c);
+                    body.extend(self.advance());
+                    if !self.read_command_subst_body(&mut body) {
+                        return Err(false);
+                    }
+                    continue;
+                }
                 '(' => depth += 1,
                 ')' if depth == 0 && self.peek_char() == Some(')') => {
                     self.advance();
