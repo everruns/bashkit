@@ -1,0 +1,61 @@
+description = "Text in double quotes at every position in a word, with every expansion in it (#3320)"
+setup = "h=v; u=; one=1; q=q"
+template = "{use}\necho \"rc=$?\""
+
+# `"..."` means the same at the start of a word, after other text, after
+# another quoted part and inside `${...}`. `{q}` is the quoted part.
+[axes]
+use = [
+  "echo {q}",
+  "echo a{q}",
+  "echo {q}b",
+  "echo ''{q}",
+  "echo \"x\"{q}'y'",
+  "echo ${u:-{q}}",
+  "echo ${u:-a{q}b}",
+  "echo \"${u:-{q}}\"",
+  "echo \"${u:-a{q}}\"",
+  "echo ${one:+a{q}}",
+  "v={q}; echo \"$v\"",
+  "v=a{q}; echo \"$v\"",
+  "v=1; v+={q}; echo \"$v\"",
+  "export v={q}; echo \"$v\"",
+  "f() { local v={q}; echo \"$v\"; }; f",
+  "v={q} eval 'echo \"$v\"'",
+  "echo --o={q}",
+  "b=(a{q} {q}); echo ${#b[@]} \"${b[@]}\"",
+  "declare -A m=([k]={q}); echo \"${m[k]}\"",
+  "declare -A m; m[k]=a{q}; echo \"${m[k]}\"",
+  "[[ {q} == {q} ]]; echo $?",
+  "v={q}; [[ a$v == a{q} ]]; echo $?",
+  "v={q}; [[ xa$v =~ a{q} ]]; echo $?",
+  "v={q}; [[ a$v =~ ^a{q}$ ]]; echo $?",
+  "v={q}; [[ $v =~ {q} ]]; echo $?",
+  "case a{q} in a{q}) echo m;; esac",
+  "cat <<< a{q}",
+  "for i in a{q}; do echo \"<$i>\"; done",
+  "v={q}; w=a${v}b; echo \"${w#a{q}}\"",
+  "v={q}; w=a${v}b; echo \"${w/{q}/-}\"",
+]
+q = [
+  "\"`echo q`\"",
+  "\"`echo \"a  b\"`\"",
+  "\"`echo \\\"a  b\\\"`\"",
+  "\"$(echo \"a  b\")\"",
+  "\"\\`echo q\\`\"",
+  "\"`echo '$h'`\"",
+  "\"$`echo 5`\"",
+  "\"$[1+2]\"",
+  "\"$((1+2))\"",
+  "\"$h`echo $h`${h}\"",
+  "\"`echo c.d`\"",
+  "\"${u:-`echo q`}\"",
+  "\"\\$h \\\\ \\a\"",
+  "\"a\\\nb\"",
+  "\"$ $\"",
+  "$\"`echo q`$[1+2]\"",
+  "\"\"$[1+2]",
+  "\"a\"$[1+2]\"b\"",
+  "\"a\"`echo q`$h",
+  "\"a\"$`echo 5`",
+]

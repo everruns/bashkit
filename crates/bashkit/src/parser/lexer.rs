@@ -137,6 +137,53 @@ type Lookahead<'s, 'a> = std::iter::Peekable<
     >,
 >;
 
+/// One part of a `=~` operand.
+#[derive(Debug)]
+pub(crate) enum CondRegexPiece {
+    /// Regex syntax, as written.
+    Syntax(String),
+    /// Text that matches itself: `'...'`, `$'...'` and `\c`.
+    Literal(String),
+    /// The body of `"..."`, in the form `parse_word` expands. It matches
+    /// itself as well, also what its expansions give.
+    Quoted(String),
+    /// An unquoted expansion, in the same form. Its value is regex syntax.
+    Expansion(String),
+}
+
+/// A `=~` operand (see [`Lexer::read_cond_regex_parts`]).
+#[derive(Debug, Default)]
+pub(crate) struct CondRegex {
+    pub(crate) pieces: Vec<CondRegexPiece>,
+    /// Source text as written. Empty when no operand follows.
+    pub(crate) raw: String,
+    /// Input ran out inside a `(` group (bash: `unexpected EOF while looking
+    /// for matching `)'`).
+    pub(crate) unclosed: bool,
+}
+
+impl CondRegex {
+    fn push_syntax(&mut self, c: char) {
+        match self.pieces.last_mut() {
+            Some(CondRegexPiece::Syntax(text)) => text.push(c),
+            _ => self.pieces.push(CondRegexPiece::Syntax(c.to_string())),
+        }
+    }
+
+    fn start_literal(&mut self) {
+        if !matches!(self.pieces.last(), Some(CondRegexPiece::Literal(_))) {
+            self.pieces.push(CondRegexPiece::Literal(String::new()));
+        }
+    }
+
+    fn push_literal(&mut self, c: char) {
+        self.start_literal();
+        if let Some(CondRegexPiece::Literal(text)) = self.pieces.last_mut() {
+            text.push(c);
+        }
+    }
+}
+
 /// Lexer for bash scripts.
 #[derive(Clone)]
 pub struct Lexer<'a> {
@@ -1431,7 +1478,11 @@ impl<'a> Lexer<'a> {
                     // Check for $'...' ANSI-C quoting in continuation
                     let mut lookahead = self.lookahead();
                     lookahead.next(); // skip $
-                    if lookahead.next() == Some('\'') {
+                    let next = lookahead.next();
+                    if next == Some('"') {
+                        // `$"..."` is a double-quoted string.
+                        self.advance();
+                    } else if next == Some('\'') {
                         self.advance(); // consume $
                         self.advance(); // consume opening '
                         let start = content.len();
@@ -1549,6 +1600,7 @@ impl<'a> Lexer<'a> {
                 self.advance();
                 self.read_unquoted_param_body(content)?;
             }
+            Some('[') => self.read_dollar_bracket_arith(content),
             _ => {}
         }
         Ok(())
@@ -1729,6 +1781,7 @@ impl<'a> Lexer<'a> {
                                 }
                                 continue;
                             }
+                            '$' if self.take_operand_dollar(word) => continue,
                             '`' => {
                                 self.unread_char('`');
                                 self.read_dquote_backtick_into(word, false);
@@ -1772,6 +1825,9 @@ impl<'a> Lexer<'a> {
                         return Err("unterminated command substitution".to_string());
                     }
                 }
+                // `$"..."` is a double-quoted string.
+                '$' if subscript == 0 && self.peek_char() == Some('"') => {}
+                '$' if subscript == 0 && self.take_operand_dollar(word) => {}
                 '`' => {
                     self.unread_char('`');
                     self.read_backtick_into(word)?;
@@ -1980,6 +2036,21 @@ impl<'a> Lexer<'a> {
         let mut lexer = Lexer::new(s);
         let (text, closed) = lexer.read_dollar_single_quoted_content();
         closed.then_some((text, lexer.position.offset))
+    }
+
+    /// After a `$` in `${...}` or a here-document (consumed): read `$[expr]`, or the `$` of
+    /// ``$`cmd` ``, which is text. Returns whether it was one of the two.
+    /// Every reader of operand text calls this, so they agree on both.
+    fn take_operand_dollar(&mut self, content: &mut String) -> bool {
+        match self.peek_char() {
+            Some('[') => {
+                content.push('$');
+                self.read_dollar_bracket_arith(content);
+            }
+            Some('`') => content.push_str("\x00$"),
+            _ => return false,
+        }
+        true
     }
 
     /// Push a `$` just consumed inside double quotes. Before `'`
@@ -2213,7 +2284,12 @@ impl<'a> Lexer<'a> {
     /// `$\{a}` is no `${a}`, and `$\x` no `$x`.
     fn dollar_is_literal(&self) -> bool {
         let mut next = self.lookahead();
-        next.next() == Some('\\') && next.next().is_some_and(|c| c != '\n')
+        match next.next() {
+            Some('\\') => next.next().is_some_and(|c| c != '\n'),
+            // The backquote becomes `$(`, and `$$(` would be the process id.
+            Some('`') => true,
+            _ => false,
+        }
     }
 
     /// Copy the name of `$?`, `$*` and the like when `word` ends with its
@@ -2749,6 +2825,7 @@ impl<'a> Lexer<'a> {
                                 content.push_str("$(");
                                 self.read_command_subst_into(content);
                             }
+                            '$' if self.take_operand_dollar(content) => {}
                             '`' => {
                                 self.unread_char('`');
                                 self.read_dquote_backtick_into(content, true);
@@ -2806,6 +2883,7 @@ impl<'a> Lexer<'a> {
                                         }
                                         // Not the start of `$'...'`.
                                         Some('\'') => content.push_str("\x00$"),
+                                        _ if self.take_operand_dollar(content) => {}
                                         _ => content.push('$'),
                                     }
                                     continue;
@@ -2863,8 +2941,14 @@ impl<'a> Lexer<'a> {
                 }
                 '`' => self.read_dquote_backtick_into(content, true),
                 '$' => {
-                    content.push('$');
                     self.advance();
+                    if subscript == 0
+                        && (self.take_operand_dollar(content)
+                            || (!self.here_doc && self.peek_char() == Some('"')))
+                    {
+                        continue;
+                    }
+                    content.push('$');
                     if self.peek_char() == Some('(') {
                         content.push('(');
                         self.advance();
@@ -2925,6 +3009,7 @@ impl<'a> Lexer<'a> {
         // or it is read as a marker and dropped. See `push_literal_char`.
         if !content.contains(['\\', '`', '\u{1e}', '\u{1f}'])
             && !content.contains("$'")
+            && !content.contains("$[")
             && !content.contains("${")
         {
             return content.to_string();
@@ -2959,6 +3044,7 @@ impl<'a> Lexer<'a> {
                         // An open end is left for `parse_word` to judge.
                         let _ = lexer.read_param_expansion_into(&mut out);
                     }
+                    _ if lexer.take_operand_dollar(&mut out) => {}
                     _ => out.push('$'),
                 },
                 '`' => {
@@ -3120,81 +3206,145 @@ impl<'a> Lexer<'a> {
         Err(false)
     }
 
-    /// Read the raw source of a `[[ ... =~ REGEX ]]` operand, as bash does:
-    /// one word that ends at unquoted whitespace or `;&<>` outside
-    /// parentheses. Inside parentheses spaces belong to the regex; `|` and
-    /// `#` are ordinary characters (`^(#+) (.+)$`, `x|y`). Quotes and
-    /// backslashes are kept verbatim for the caller to interpret. Returns
-    /// `None` when no operand follows.
+    /// Read the raw source of a `[[ ... =~ REGEX ]]` operand. Returns `None`
+    /// when no operand follows.
     pub fn read_cond_regex(&mut self) -> Option<String> {
-        self.read_cond_regex_checked().0
+        let raw = self.read_cond_regex_parts().ok()?.raw;
+        (!raw.is_empty()).then_some(raw)
     }
 
-    /// [`Self::read_cond_regex`], also telling whether input ran out inside
-    /// an unclosed `(` group (bash: `unexpected EOF while looking for
-    /// matching `)'`).
-    pub(crate) fn read_cond_regex_checked(&mut self) -> (Option<String>, bool) {
+    /// Read the operand of `[[ ... =~ REGEX ]]`, as bash does: one word that
+    /// ends at unquoted whitespace or `;&<>` outside parentheses. Inside
+    /// parentheses spaces belong to the regex; `|` and `#` are ordinary
+    /// characters (`^(#+) (.+)$`, `x|y`). Quotes and expansions are read by
+    /// the readers that every other word uses.
+    pub(crate) fn read_cond_regex_parts(&mut self) -> Result<CondRegex, String> {
         while matches!(self.peek_char(), Some(' ' | '\t')) {
             self.advance();
         }
-        let mut raw = String::new();
+        let capturing = self.capture_raw;
+        self.capture_raw = true;
+        let start = self.raw_buf.len();
+        let mut regex = CondRegex::default();
+        let result = self.read_cond_regex_pieces(&mut regex);
+        self.capture_raw = capturing;
+        regex.raw = self.raw_buf.get(start..).unwrap_or_default().to_string();
+        if !capturing && !self.track_plain {
+            self.raw_buf.truncate(start);
+        }
+        result.map(|()| regex)
+    }
+
+    fn read_cond_regex_pieces(&mut self, regex: &mut CondRegex) -> Result<(), String> {
         let mut depth = 0usize;
         while let Some(ch) = self.peek_char() {
             if depth == 0 {
-                if matches!(ch, ' ' | '\t' | '\n' | ';' | '&' | '<' | '>') {
-                    break;
-                }
-                if ch == ')' {
+                if matches!(ch, ' ' | '\t' | '\n' | ';' | '&' | '<' | '>' | ')') {
                     break;
                 }
                 if ch == '|' {
                     // `||` ends the operand; a lone `|` is alternation.
                     let mut ahead = self.lookahead();
                     ahead.next();
-                    if self.reinject_buf.is_empty() && ahead.peek() == Some(&'|') {
+                    if ahead.next() == Some('|') {
                         break;
                     }
                 }
             }
-            match ch {
-                '(' => depth += 1,
-                ')' => depth -= 1,
-                '\n' => {} // only reachable inside parentheses
-                _ => {}
+            if ch == '`' {
+                let mut text = String::new();
+                self.read_backtick_into(&mut text)?;
+                regex.pieces.push(CondRegexPiece::Expansion(text));
+                continue;
             }
-            raw.push(ch);
             self.advance();
             match ch {
-                '\\' => {
-                    if let Some(next) = self.peek_char() {
-                        raw.push(next);
+                '\\' => match self.peek_char() {
+                    // Line continuation.
+                    Some('\n') => {
                         self.advance();
                     }
-                }
+                    Some(next) => {
+                        self.advance();
+                        regex.push_literal(next);
+                    }
+                    None => regex.push_literal('\\'),
+                },
                 '\'' => {
-                    while let Some(c) = self.advance() {
-                        raw.push(c);
-                        if c == '\'' {
-                            break;
+                    regex.start_literal();
+                    loop {
+                        match self.advance() {
+                            Some('\'') => break,
+                            Some(c) => regex.push_literal(c),
+                            None => return Err("unterminated single quote".to_string()),
                         }
                     }
                 }
-                '"' => {
-                    while let Some(c) = self.advance() {
-                        raw.push(c);
-                        if c == '\\' {
-                            if let Some(n) = self.advance() {
-                                raw.push(n);
-                            }
-                        } else if c == '"' {
-                            break;
+                '"' => self.read_cond_regex_dquote(regex)?,
+                '$' => match self.peek_char() {
+                    Some('\'') => {
+                        self.advance();
+                        let (text, closed) = self.read_dollar_single_quoted_content();
+                        if !closed {
+                            return Err("unterminated single quote".to_string());
                         }
+                        regex.start_literal();
+                        text.chars().for_each(|c| regex.push_literal(c));
                     }
+                    // `$"..."` is a double-quoted string.
+                    Some('"') => {
+                        self.advance();
+                        self.read_cond_regex_dquote(regex)?;
+                    }
+                    Some('(' | '{' | '[') => {
+                        let mut text = String::from("$");
+                        self.read_continuation_expansion(&mut text)?;
+                        regex.pieces.push(CondRegexPiece::Expansion(text));
+                    }
+                    Some(c)
+                        if matches!(c, '?' | '#' | '@' | '*' | '!' | '$' | '-')
+                            || c.is_ascii_digit() =>
+                    {
+                        self.advance();
+                        regex
+                            .pieces
+                            .push(CondRegexPiece::Expansion(format!("${c}")));
+                    }
+                    Some(c) if c.is_ascii_alphabetic() || c == '_' => {
+                        let mut text = String::from("$");
+                        while let Some(c) = self.peek_char()
+                            && (c.is_ascii_alphanumeric() || c == '_')
+                        {
+                            text.push(c);
+                            self.advance();
+                        }
+                        regex.pieces.push(CondRegexPiece::Expansion(text));
+                    }
+                    // The end anchor (`^a$`, `(x$|y$)`).
+                    _ => regex.push_syntax('$'),
+                },
+                _ => {
+                    match ch {
+                        '(' => depth += 1,
+                        ')' => depth -= 1,
+                        _ => {}
+                    }
+                    regex.push_syntax(ch);
                 }
-                _ => {}
             }
         }
-        ((!raw.is_empty()).then_some(raw), depth > 0)
+        regex.unclosed = depth > 0;
+        Ok(())
+    }
+
+    /// The `"..."` part of a regex operand, opening quote consumed.
+    fn read_cond_regex_dquote(&mut self, regex: &mut CondRegex) -> Result<(), String> {
+        let mut text = String::new();
+        if !self.read_dquote_body(&mut text)? {
+            return Err("unterminated double quote".to_string());
+        }
+        regex.pieces.push(CondRegexPiece::Quoted(text));
+        Ok(())
     }
 
     fn is_word_char(&self, ch: char) -> bool {
@@ -3262,7 +3412,7 @@ impl<'a> Lexer<'a> {
                 // in `[[ $x =~ ^(#|$) ]]` and `[[ $x == !(#*) ]]` is no comment.
                 Some(Token::Word(w)) if in_cond => match w.as_str() {
                     "=~" => {
-                        ahead.read_cond_regex();
+                        let _ = ahead.read_cond_regex_parts();
                     }
                     "==" | "!=" | "=" => ahead.extglob_bang = true,
                     _ => {}

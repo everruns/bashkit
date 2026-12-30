@@ -311,9 +311,9 @@ fn compat_bash_versinfo_array() -> arrays::IndexedArray {
 pub type OutputCallback = Box<dyn FnMut(&crate::StreamData, &crate::StreamData) + Send + Sync>;
 use crate::parser::{
     ArithmeticForCommand, Assignment, AssignmentValue, CaseCommand, Command, CommandList,
-    CompoundCommand, CoprocCommand, ForCommand, FunctionDef, IfCommand, ListOperator, ParameterOp,
-    Parser, Pipeline, Redirect, RedirectKind, Script, SelectCommand, SimpleCommand, Span,
-    TimeCommand, UntilCommand, WhileCommand, Word, WordPart,
+    CompoundCommand, CondRegexText, CoprocCommand, ForCommand, FunctionDef, IfCommand,
+    ListOperator, ParameterOp, Parser, Pipeline, Redirect, RedirectKind, Script, SelectCommand,
+    SimpleCommand, Span, TimeCommand, UntilCommand, WhileCommand, Word, WordPart,
 };
 
 #[cfg(feature = "failpoints")]
@@ -6404,6 +6404,38 @@ impl Interpreter {
         Ok(format!("{}{rest}", regex::escape(&dir)))
     }
 
+    /// `[[ s =~ ^"$x"$y ]]`: what a quoted part expands to matches itself, the
+    /// value of an unquoted one is regex syntax.
+    async fn expand_regex_operand(&mut self, word: &Word) -> Result<String> {
+        let mut regex = CondRegexText::default();
+        for (i, (part, &quoted)) in word.parts.iter().zip(&word.part_quoted).enumerate() {
+            match part {
+                WordPart::Literal(text) if i == 0 && !quoted && text.starts_with("~/") => {
+                    let dir = self.tilde_regex_operand(&Word::literal(text)).await?;
+                    regex.push_value(&dir);
+                }
+                WordPart::Literal(text) => regex.push_source(text, quoted),
+                part => {
+                    let value = self
+                        .expand_word(&Word {
+                            parts: vec![part.clone()],
+                            quoted,
+                            has_unquoted_glob: false,
+                            part_quoted: vec![quoted],
+                            raw: None,
+                        })
+                        .await?;
+                    if quoted {
+                        regex.push_quoted(&value);
+                    } else {
+                        regex.push_value(&value);
+                    }
+                }
+            }
+        }
+        Ok(regex.finish())
+    }
+
     /// The source of an operand like `c[$k]`, when `c` is an associative array.
     fn assoc_operand_source<'w>(&self, word: &'w Word) -> Option<&'w str> {
         if self.scoped.assoc_arrays.is_empty() {
@@ -6466,14 +6498,17 @@ impl Interpreter {
                         words[i - 1].parts.as_slice(),
                         [WordPart::Literal(op)] if matches!(op.as_str(), "==" | "=" | "!=")
                     );
-                let tilde_regex = i > 0
+                let is_regex = i > 0
                     && Self::conditional_word_literal(&words[i - 1]) == Some("=~")
-                    && !word.quoted
+                    && !word.quoted;
+                let tilde_regex = is_regex
                     && matches!(word.parts.as_slice(), [WordPart::Literal(l)] if l.starts_with('~'));
                 expanded.push(if is_pattern {
                     self.expand_pattern_word(word).await?
                 } else if tilde_regex {
                     Box::pin(self.tilde_regex_operand(word)).await?
+                } else if is_regex && word.part_quoted.len() == word.parts.len() {
+                    Box::pin(self.expand_regex_operand(word)).await?
                 } else {
                     self.expand_word(word).await?
                 });

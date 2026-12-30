@@ -1,6 +1,7 @@
 # <matrix> <most cases allowed to differ from bash>
 backquotes 0
 devices 0
+dollar-bracket 0
 early-readers 0
 edges 0
 err-trap 16
@@ -25,7 +26,9 @@ output-contexts 0
 partial-output 0
 process-substitution 0
 quoted-glob-words 0
+quoted-text 0
 redirect-errexit 0
+regex-operand 0
 saved-output 0
 script-on-stdin 0
 shared-stdin 0

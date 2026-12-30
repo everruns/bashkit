@@ -33,6 +33,7 @@ mod tokens;
 
 pub use ast::*;
 pub use budget::{BudgetError, validate as validate_budget};
+use lexer::CondRegexPiece;
 pub use lexer::{Lexer, SpannedToken};
 pub use print_cmd::function_string;
 pub(crate) use print_cmd::word_text;
@@ -2233,8 +2234,16 @@ impl<'a> Parser<'a> {
                         // pattern text, not comments or operators.
                         words.push(Word::literal("=~"));
                         kinds.push(CondTok::Word(Some("=~".to_string())));
-                        let (raw, unclosed) = self.lexer.read_cond_regex_checked();
-                        if unclosed {
+                        let regex = match self.lexer.read_cond_regex_parts() {
+                            Ok(regex) => regex,
+                            Err(msg) => {
+                                self.current_token = Some(tokens::Token::Error(msg));
+                                return Err(self
+                                    .lexer_error()
+                                    .unwrap_or_else(|| self.error("syntax error")));
+                            }
+                        };
+                        if regex.unclosed {
                             // bash reads the group to end of input, then the
                             // conditional grammar rejects the missing operand
                             // there: two diagnostics, the second on the line
@@ -2249,9 +2258,9 @@ impl<'a> Parser<'a> {
                                 self.current_span.start.column,
                             ));
                         }
-                        if let Some(raw) = raw {
-                            let mut word = self.cond_regex_word(raw.clone());
-                            word.raw = Some(raw.trim().to_string());
+                        if !regex.raw.is_empty() {
+                            let mut word = self.cond_regex_word(regex.pieces);
+                            word.raw = Some(regex.raw);
                             words.push(word);
                             kinds.push(CondTok::Word(None));
                         }
@@ -2388,39 +2397,39 @@ impl<'a> Parser<'a> {
         Ok(CompoundCommand::Conditional(words))
     }
 
-    /// Build the `=~` operand from its raw source (see
-    /// [`Lexer::read_cond_regex`]). Plain text stays a literal pattern;
-    /// unquoted `$` parts expand; quoted forms keep the token-by-token
-    /// concatenation used before raw reading.
-    fn cond_regex_word(&self, raw: String) -> Word {
-        if !cond_regex_expands(&raw) {
-            return Word::literal(cond_regex_literal(&raw));
+    /// Build the `=~` operand from its parts (see [`Lexer::read_cond_regex_parts`]).
+    /// Without expansions it is one literal, the regex. Otherwise
+    /// `part_quoted` tells the parts that match themselves from regex syntax,
+    /// and the interpreter joins them once the values are known.
+    fn cond_regex_word(&self, pieces: Vec<CondRegexPiece>) -> Word {
+        let mut parts = Vec::new();
+        let mut part_quoted = Vec::new();
+        for piece in pieces {
+            let (new, quoted) = match piece {
+                CondRegexPiece::Syntax(text) => (vec![WordPart::Literal(text)], false),
+                CondRegexPiece::Literal(text) => (vec![WordPart::Literal(text)], true),
+                CondRegexPiece::Quoted(text) => (self.parse_word(text).parts, true),
+                CondRegexPiece::Expansion(text) => (self.parse_word(text).parts, false),
+            };
+            part_quoted.resize(part_quoted.len() + new.len(), quoted);
+            parts.extend(new);
         }
-        if !raw.contains(['\'', '"']) {
-            return self.parse_word(raw);
-        }
-        // Quotes mixed with expansions: keep the token-by-token
-        // concatenation used before raw reading.
-        let mut lexer = Lexer::new(&raw);
-        let mut pattern = String::new();
-        let mut last_end = None;
-        while let Some(st) = lexer.next_spanned_token() {
-            if last_end.is_some_and(|end| st.span.start.offset > end) {
-                pattern.push(' ');
+        if parts.iter().all(|p| matches!(p, WordPart::Literal(_))) {
+            let mut regex = CondRegexText::default();
+            for (part, quoted) in parts.iter().zip(part_quoted) {
+                if let WordPart::Literal(text) = part {
+                    regex.push_source(text, quoted);
+                }
             }
-            last_end = Some(st.span.end.offset);
-            match st.token {
-                tokens::Token::Word(w)
-                | tokens::Token::LiteralWord(w)
-                | tokens::Token::QuotedWord(w)
-                | tokens::Token::QuotedGlobWord(w) => pattern.push_str(&w),
-                tokens::Token::LeftParen => pattern.push('('),
-                tokens::Token::RightParen => pattern.push(')'),
-                tokens::Token::Pipe => pattern.push('|'),
-                _ => {}
-            }
+            return Word::literal(regex.finish());
         }
-        Word::literal(&pattern)
+        Word {
+            parts,
+            quoted: false,
+            has_unquoted_glob: false,
+            part_quoted,
+            raw: None,
+        }
     }
 
     /// Collect a regex pattern after =~ in [[ ]], handling parens and special chars.
@@ -4873,6 +4882,7 @@ impl<'a> Parser<'a> {
 
     fn parse_word(&self, s: String) -> Word {
         let mut parts = Vec::new();
+        let mut open_bracket = false;
         let mut part_quoted = Vec::new();
         let mut chars = s.chars().peekable();
         let mut current = String::new();
@@ -5028,6 +5038,24 @@ impl<'a> Parser<'a> {
                                 let first = self.deferred_error.take();
                                 self.deferred_error.set(first.or(Some(err)));
                             }
+                        }
+                    }
+                } else if chars.peek() == Some(&'[') {
+                    // The lexer writes `$[expr]` as `$((expr))`; text that did
+                    // not pass it (an associative key) still has this form.
+                    // One search to the end is enough: a word full of open
+                    // `$[` must not start one at each.
+                    match (!open_bracket)
+                        .then(|| dollar_bracket_body(&chars))
+                        .flatten()
+                    {
+                        Some((expr, rest)) => {
+                            chars = rest;
+                            push_part!(WordPart::ArithmeticExpansion(expr));
+                        }
+                        None => {
+                            open_bracket = true;
+                            current.push('$');
                         }
                     }
                 } else if chars.peek() == Some(&'{') {
@@ -5494,6 +5522,65 @@ fn copy_paren_expansion(chars: &mut impl Iterator<Item = char>, out: &mut String
     }
 }
 
+/// The `expr` of a `$[expr]` whose `$` was just read, and what follows it.
+fn dollar_bracket_body<'a>(
+    chars: &std::iter::Peekable<std::str::Chars<'a>>,
+) -> Option<(String, std::iter::Peekable<std::str::Chars<'a>>)> {
+    if chars.clone().next() != Some('[') {
+        return None;
+    }
+    let mut rest = chars.clone();
+    rest.next();
+    let mut expr = String::new();
+    let mut depth = 0usize;
+    while let Some(c) = rest.next() {
+        match c {
+            '[' => depth += 1,
+            ']' if depth == 0 => return Some((expr, rest)),
+            ']' => depth -= 1,
+            _ => {}
+        }
+        expr.push(c);
+    }
+    None
+}
+
+/// Arithmetic text with every `$[expr]` in it written as `$((expr))`, the
+/// only form the evaluators read. Other expansions keep their text: what is
+/// inside them is read when they run.
+pub(crate) fn dollar_brackets_to_parens(expr: &str) -> std::borrow::Cow<'_, str> {
+    if !expr.contains("$[") {
+        return expr.into();
+    }
+    let mut out = String::with_capacity(expr.len() + 8);
+    // For each open `[`, whether it is that of a `$[`.
+    let mut open = Vec::new();
+    let mut at = 0;
+    while let Some(c) = expr[at..].chars().next() {
+        let mut len = c.len_utf8();
+        match c {
+            '$' if expr[at..].starts_with("$[") => {
+                open.push(true);
+                out.push_str("$((");
+                at += 2;
+                continue;
+            }
+            '$' | '`' => len = expansion_len(&expr[at..]).max(1),
+            '\\' => len += expr[at + 1..].chars().next().map_or(0, char::len_utf8),
+            '[' => open.push(false),
+            ']' if open.pop() == Some(true) => {
+                out.push_str("))");
+                at += 1;
+                continue;
+            }
+            _ => {}
+        }
+        out.push_str(&expr[at..at + len]);
+        at += len;
+    }
+    out.into()
+}
+
 /// Byte length of the expansion that `text` starts with (`$x`, `${...}`,
 /// `$(...)`, `$((...))`, `$'...'` or a backtick pair); 1 for a lone `$`.
 pub(crate) fn expansion_len(text: &str) -> usize {
@@ -5560,8 +5647,6 @@ pub(crate) fn parameter_subscript_end(value: &str, open: usize) -> Option<usize>
     scan_parameter_subscript(&mut rest.chars(), |_| {}).map(|used| open + 1 + used)
 }
 
-/// Whether a raw `=~` operand holds an expansion. A `$` that cannot start
-/// one (`^a$`, `(x$|y$)`) is the regex end anchor; single quotes hide both.
 /// Text inside `${...}` when bash would reject it with "bad substitution"
 /// at expansion time (`${x!}`, `${}`, `${#x:2}`, `${ x}`), else `None`.
 ///
@@ -5720,151 +5805,94 @@ fn next_is_bad(next: Option<char>, length_prefix: bool) -> bool {
     }
 }
 
-fn cond_regex_expands(raw: &str) -> bool {
-    let mut chars = raw.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '\\' => {
-                chars.next();
-            }
-            '\'' => {
-                for q in chars.by_ref() {
-                    if q == '\'' {
-                        break;
-                    }
-                }
-            }
-            '`' => return true,
-            '$' if chars.peek().is_some_and(|n| {
-                n.is_alphanumeric()
-                    || matches!(n, '_' | '{' | '(' | '@' | '*' | '#' | '?' | '!' | '-')
-            }) =>
-            {
-                return true;
-            }
-            _ => {}
-        }
-    }
-    false
+/// Joins the parts of a `=~` operand into the regex bash compiles: quoted
+/// text matches itself, the rest is regex syntax (`^a'.'\.b$` matches `a.`
+/// then `.b`).
+#[derive(Default)]
+pub(crate) struct CondRegexText {
+    out: String,
+    /// Inside a bracket expression bash only removes the quotes: `["a-z"]`
+    /// is the range `[a-z]`. This holds where its members begin.
+    bracket: Option<usize>,
+    /// The `[:`, `[.` or `[=` that is open inside a bracket.
+    class: Option<char>,
 }
 
-/// Turn a `=~` operand without expansions into the regex bash compiles:
-/// quoted text and backslash-escaped characters match literally, the rest
-/// is regex syntax (`^a'.'\.b$` matches `a.` then `.b`).
-fn cond_regex_literal(raw: &str) -> String {
-    let mut out = String::new();
-    let chars: Vec<char> = raw.chars().collect();
-    // Inside a bracket expression bash only removes the quotes: `["a-z"]`
-    // is the range `[a-z]`. `bracket_start` is where its members begin.
-    let mut in_bracket = false;
-    let mut bracket_start = 0usize;
-    let literal = |out: &mut String, c: char, in_bracket: bool| {
-        if in_bracket {
-            if matches!(c, '\\' | '[' | ']') {
-                out.push('\\');
-            }
-            out.push(c);
-        } else if c.is_alphanumeric() || c == '_' || c == ' ' {
-            out.push(c);
+impl CondRegexText {
+    /// Text from the script, quoted or regex syntax.
+    pub(crate) fn push_source(&mut self, text: &str, quoted: bool) {
+        if quoted {
+            self.push_quoted(text);
         } else {
-            out.push('\\');
-            out.push(c);
-        }
-    };
-    let mut i = 0usize;
-    while i < chars.len() {
-        let c = chars[i];
-        i += 1;
-        match c {
-            '\\' => match chars.get(i) {
-                Some(&n) => {
-                    i += 1;
-                    literal(&mut out, n, in_bracket);
-                }
-                None => out.push_str("\\\\"),
-            },
-            '$' if chars.get(i) == Some(&'\'') => {
-                let rest: String = chars[i + 1..].iter().collect();
-                match Lexer::decode_ansi_c_body(&rest) {
-                    Some((text, used)) => {
-                        for q in text.chars() {
-                            literal(&mut out, q, in_bracket);
-                        }
-                        i += 1 + rest[..used].chars().count();
-                    }
-                    None => out.push(c),
-                }
-            }
-            // `$"..."` is a double-quoted string.
-            '$' if chars.get(i) == Some(&'"') => {}
-            '\'' => {
-                while i < chars.len() {
-                    let q = chars[i];
-                    i += 1;
-                    if q == '\'' {
-                        break;
-                    }
-                    literal(&mut out, q, in_bracket);
-                }
-            }
-            '"' => {
-                while i < chars.len() {
-                    let q = chars[i];
-                    i += 1;
-                    match q {
-                        '"' => break,
-                        '\\' => match chars.get(i) {
-                            Some(&n @ ('"' | '\\' | '$' | '`')) => {
-                                i += 1;
-                                literal(&mut out, n, in_bracket);
-                            }
-                            Some(&n) => {
-                                i += 1;
-                                literal(&mut out, '\\', in_bracket);
-                                literal(&mut out, n, in_bracket);
-                            }
-                            None => literal(&mut out, '\\', in_bracket),
-                        },
-                        _ => literal(&mut out, q, in_bracket),
-                    }
-                }
-            }
-            '[' if !in_bracket => {
-                out.push(c);
-                in_bracket = true;
-                if chars.get(i) == Some(&'^') {
-                    out.push('^');
-                    i += 1;
-                }
-                bracket_start = out.len();
-            }
-            '[' if matches!(chars.get(i), Some(':' | '.' | '=')) => {
-                // `[:space:]` inside a bracket: copy through its `:]`.
-                let kind = chars[i];
-                out.push(c);
-                while i < chars.len() {
-                    let q = chars[i];
-                    i += 1;
-                    out.push(q);
-                    if q == ']' && out.len() >= 2 && out[..out.len() - 1].ends_with(kind) {
-                        break;
-                    }
-                }
-            }
-            ']' if in_bracket && out.len() > bracket_start => {
-                out.push(c);
-                in_bracket = false;
-            }
-            // A leading `]` or a bare `[` is a member (`[][{}]`); the regex
-            // engine wants both escaped.
-            '[' | ']' if in_bracket => {
-                out.push('\\');
-                out.push(c);
-            }
-            _ => out.push(c),
+            self.push_syntax(text, true);
         }
     }
-    out
+
+    /// Text that matches itself.
+    pub(crate) fn push_quoted(&mut self, text: &str) {
+        for c in text.chars() {
+            let escape = match self.bracket {
+                Some(_) => matches!(c, '\\' | '[' | ']'),
+                None => !(c.is_alphanumeric() || c == '_' || c == ' '),
+            };
+            if escape {
+                self.out.push('\\');
+            }
+            self.out.push(c);
+        }
+    }
+
+    /// The value of an unquoted expansion: regex syntax, kept as it is.
+    pub(crate) fn push_value(&mut self, text: &str) {
+        self.push_syntax(text, false);
+    }
+
+    fn push_syntax(&mut self, text: &str, normalize: bool) {
+        let mut chars = text.chars().peekable();
+        while let Some(c) = chars.next() {
+            let Some(start) = self.bracket else {
+                self.out.push(c);
+                match c {
+                    '[' => {
+                        self.out.extend(chars.next_if_eq(&'^'));
+                        self.bracket = Some(self.out.len());
+                    }
+                    '\\' => self.out.extend(chars.next()),
+                    _ => {}
+                }
+                continue;
+            };
+            if let Some(kind) = self.class {
+                // `[:space:]` inside a bracket: copy through its `:]`.
+                if c == ']' && self.out.ends_with(kind) {
+                    self.class = None;
+                }
+                self.out.push(c);
+                continue;
+            }
+            match c {
+                '[' if matches!(chars.peek(), Some(':' | '.' | '=')) => {
+                    self.class = chars.peek().copied();
+                    self.out.push(c);
+                }
+                ']' if self.out.len() > start => {
+                    self.out.push(c);
+                    self.bracket = None;
+                }
+                // A leading `]` or a bare `[` is a member (`[][{}]`); the
+                // regex engine wants both escaped.
+                '[' | ']' if normalize => {
+                    self.out.push('\\');
+                    self.out.push(c);
+                }
+                _ => self.out.push(c),
+            }
+        }
+    }
+
+    pub(crate) fn finish(self) -> String {
+        self.out
+    }
 }
 
 /// [`unescape_glob_literal`] for the literal text of a `QuotedGlobWord` that
