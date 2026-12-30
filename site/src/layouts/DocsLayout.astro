@@ -315,6 +315,13 @@ const editUrl =
     width: 100%;
     font-size: 0.95rem;
   }
+  /* Wide tables scroll on their own, not the whole page. */
+  @media (max-width: 900px) {
+    .doc__body :global(table) {
+      display: block;
+      overflow-x: auto;
+    }
+  }
   .doc__body :global(th),
   .doc__body :global(td) {
     text-align: left;

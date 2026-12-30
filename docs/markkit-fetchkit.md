@@ -13,6 +13,8 @@ command line as their standalone binaries**:
 
 ## Set it up
 
+[Optional commands](optional-commands.md) compares all commands that are off by default.
+
 Each command is a crate of its own, for Rust hosts:
 [`contrib/markkit`](https://github.com/everruns/bashkit/tree/main/contrib/markkit)
 and [`contrib/fetchkit`](https://github.com/everruns/bashkit/tree/main/contrib/fetchkit).

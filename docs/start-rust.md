@@ -22,6 +22,9 @@ cargo add bashkit --features realfs
 cargo add bashkit-scripted-tool   # ScriptedTool / ToolDef / ToolRegistry
 ```
 
+Most of them also need a call on the builder. [Optional commands](optional-commands.md)
+shows both steps for each one, and for the add-ons `markkit`, `fetchkit` and `llm`.
+
 `http_client` enables `curl`/`wget` and the network allowlist; it uses rustls
 and needs a crypto backend, `ring` (enabled by default) or `aws-lc-rs`. With
 `--no-default-features`, name one explicitly:

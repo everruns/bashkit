@@ -19,6 +19,8 @@ Bashkit without this crate contains no model code. Calls go through the
 
 ## Set it up
 
+[Optional commands](optional-commands.md) compares all commands that are off by default.
+
 Add the crate by path or git. It needs Rust 1.100 or later. Take `bashkit` from
 the same source, so that both use one copy:
 

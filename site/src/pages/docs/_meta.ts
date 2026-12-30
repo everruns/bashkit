@@ -110,6 +110,16 @@ export const DOC_META: DocMeta[] = [
     section: "Getting started",
   },
   {
+    slug: "optional-commands",
+    title: "Optional commands",
+    summary: "Turn on git, Python, SQLite, markkit, fetchkit, llm and more, per platform.",
+    seoTitle: "Turn on optional Bashkit commands",
+    seoDescription:
+      "Set up the optional Bashkit commands in Rust, Python, Node and the CLI: git, ssh, Python, TypeScript, SQLite, MCP files, markkit, fetchkit and llm.",
+    section: "Getting started",
+    editPath: "docs/optional-commands.md",
+  },
+  {
     slug: "llm-tools",
     title: "LLM tools",
     summary: "Expose Bashkit as a sandboxed tool for agent frameworks.",
