@@ -191,6 +191,34 @@ class DependabotCoverageTests(unittest.TestCase):
         # `path = ".."` and its job is green, so it is not matched).
         self.assertGreaterEqual(checked, 6)
 
+    def test_no_outside_member_has_a_path_back_to_its_workspace_root(self):
+        # Dependabot names files relative to the entry's directory. A member
+        # outside it (`../../examples/x`) with a path dependency on the root
+        # package gives the root manifest a second name. The grouped job keeps
+        # one name per file, the last, and aborts with "No Cargo.toml!". This
+        # stopped every update of contrib/llm. Such a member has to use
+        # `workspace = true`.
+        checked = 0
+        for directory in configured_dirs('cargo'):
+            root = (ROOT / directory.lstrip('/')).resolve()
+            workspace = tomllib.loads((root / 'Cargo.toml').read_text()).get('workspace', {})
+            for member in workspace.get('members', []):
+                folder = (root / member).resolve()
+                if '*' in member or folder.is_relative_to(root):
+                    continue
+                checked += 1
+                data = tomllib.loads((folder / 'Cargo.toml').read_text())
+                back = [
+                    name
+                    for table in ('dependencies', 'build-dependencies', 'dev-dependencies')
+                    for name, spec in (data.get(table) or {}).items()
+                    if isinstance(spec, dict) and 'path' in spec
+                    and (folder / spec['path']).resolve() == root
+                ]
+                with self.subTest(member=folder.name):
+                    self.assertEqual(back, [])
+        self.assertGreaterEqual(checked, 2)
+
     def test_root_requirements_are_not_prereleases_over_a_stable_lock(self):
         # `turso_core = "0.8.0-pre.1"` with 0.8.3 locked made Dependabot think
         # 0.9.0-pre.2 was in range; its lockfile-only update then failed in

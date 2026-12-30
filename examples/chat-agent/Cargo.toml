@@ -13,7 +13,7 @@ workspace = "../../contrib/llm"
 
 [dependencies]
 bashkit = { path = "../../crates/bashkit", default-features = false, features = ["jq", "mcpfs"] }
-bashkit-llm = { path = "../../contrib/llm" }
+bashkit-llm.workspace = true
 everruns-llmsim = "0.55"
 serde_json = "1"
 tokio = { version = "1", features = ["io-std", "io-util", "macros", "rt-multi-thread"] }
