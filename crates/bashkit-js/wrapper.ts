@@ -16,6 +16,7 @@ export type {
   RuntimeValue,
 } from "./runtime-functions.js";
 import { AsyncResource } from "node:async_hooks";
+import { types } from "node:util";
 import type {
   Bash as NativeBashType,
   BashTool as NativeBashToolType,
@@ -73,6 +74,14 @@ const nativeCommandWrite: (
   output: unknown,
   bytes: Uint8Array,
 ) => Promise<void> = native.__commandWrite;
+const nativeHttpRequest: (
+  client: unknown,
+  method: string,
+  url: string,
+  headers: string[][],
+  body?: Uint8Array,
+) => Promise<{ status: number; headers: string[][]; body: Uint8Array }> =
+  native.__httpRequest;
 const nativeCreateFileSystem: (fsLimits?: FsLimits) => any =
   native.__createFileSystem;
 const nativeRealFileSystem: (
@@ -220,8 +229,40 @@ export interface BuiltinContext {
   /**
    * Cancellation-aware fetch: combines `signal` with `init.signal`
    * so either source aborts the request.
+   *
+   * This is the `fetch` of Node: it reaches every host. For requests that
+   * keep to the shell's `network` allowlist use {@link BuiltinContext.http}.
    */
   fetch(input: any, init?: any): Promise<Response>;
+  /** The shell's own HTTP client, or `null` without the `network` option. */
+  readonly http: ShellHttpClient | null;
+}
+
+/**
+ * The HTTP client of the shell that runs a callback.
+ *
+ * The `network` option applies as to `curl`: allowlist, private address check,
+ * credentials and timeout. The client stops working when the execution ends.
+ */
+export interface ShellHttpClient {
+  /**
+   * Like the global `fetch`, with these differences: a refused URL rejects with
+   * the error `code` `"EACCES"`, a timeout with `"ETIMEDOUT"`; redirects are not
+   * followed (read `location` and make another request, which is checked in
+   * turn); the body arrives whole; the methods are GET, POST, PUT, DELETE, HEAD
+   * and PATCH.
+   */
+  fetch(input: string | URL | Request, init?: RequestInit): Promise<Response>;
+}
+
+/**
+ * A command of an add-on package, such as `markkit()` of
+ * `@everruns/bashkit-markkit`.
+ */
+export interface AddOnCommand {
+  readonly name: string;
+  /** Native handle. */
+  readonly external: unknown;
 }
 
 /**
@@ -473,7 +514,19 @@ export interface BashOptions extends RuntimeFunctionOptions {
    * ```
    */
   customBuiltins?: Record<string, BuiltinCallback>;
-  commands?: Record<string, CommandCallback>;
+  /**
+   * Commands with live byte I/O by name, or the commands of add-on packages.
+   *
+   * Installing an add-on package turns nothing on: a shell has its command only
+   * if it is listed here. A key gives an add-on another name.
+   *
+   * @example
+   * ```typescript
+   * import { markkit } from "@everruns/bashkit-markkit";
+   * const bash = new Bash({ commands: [markkit()] });
+   * ```
+   */
+  commands?: AddOnCommand[] | Record<string, CommandCallback | AddOnCommand>;
   /**
    * MCP servers mounted as files, with the openai/mcpfs interface.
    *
@@ -580,6 +633,8 @@ export interface CommandContext {
   };
   stdout: { write(bytes: Uint8Array): Promise<void> };
   stderr: { write(bytes: Uint8Array): Promise<void> };
+  /** The shell's own HTTP client, or `null` without the `network` option. */
+  http: ShellHttpClient | null;
 }
 export type CommandCallback = (
   ctx: CommandContext,
@@ -1725,8 +1780,9 @@ function makeCommandDispatcher(
   callback: CommandCallback,
   ownerRef: WeakRef<object>,
 ) {
-  return async ([payload, fs, input, stdout, stderr]: [
+  return async ([payload, fs, input, stdout, stderr, http]: [
     string,
+    unknown,
     unknown,
     unknown,
     unknown,
@@ -1752,6 +1808,7 @@ function makeCommandDispatcher(
         stdin,
         stdout: { write: (bytes) => nativeCommandWrite(stdout, bytes) },
         stderr: { write: (bytes) => nativeCommandWrite(stderr, bytes) },
+        http: shellHttpClient(http),
       });
       const code = typeof status === "number" ? status : status?.exitCode;
       if (!Number.isInteger(code) || code < -0x80000000 || code > 0x7fffffff)
@@ -1767,13 +1824,96 @@ function makeCommandDispatcher(
 
 function registerCommands(
   native: NativeBashType | NativeBashToolType,
-  commands?: Record<string, CommandCallback>,
+  commands?: BashOptions["commands"],
 ) {
-  for (const [name, callback] of Object.entries(commands ?? {}))
-    native.addCommand(
-      name,
-      makeCommandDispatcher(callback, new WeakRef(native)),
+  if (Array.isArray(commands)) {
+    for (const command of commands) registerCommand(native, undefined, command);
+    return;
+  }
+  for (const [name, command] of Object.entries(commands ?? {}))
+    registerCommand(native, name, command);
+}
+
+function registerCommand(
+  native: NativeBashType | NativeBashToolType,
+  name: string | undefined,
+  command: CommandCallback | AddOnCommand,
+): void {
+  if (typeof command === "object" && command !== null && "external" in command) {
+    native.addAddOn(command.external, name);
+    return;
+  }
+  if (name === undefined || typeof command !== "function") {
+    throw new TypeError(
+      typeof command === "function"
+        ? "commands: call the add-on's function, as in [markkit()], or name a callback, as in { name: callback }"
+        : "commands: expected a command of an add-on package or a function",
     );
+  }
+  native.addCommand(
+    name,
+    makeCommandDispatcher(command, new WeakRef(native)),
+  );
+}
+
+const NULL_BODY_STATUS = new Set([204, 205, 304]);
+
+function shellHttpError(error: unknown): Error {
+  const message = error instanceof Error ? error.message : String(error);
+  const code = message.includes("access denied")
+    ? "EACCES"
+    : message.includes("timed out")
+      ? "ETIMEDOUT"
+      : undefined;
+  return Object.assign(new Error(message), code ? { code } : {});
+}
+
+function shellHttpClient(
+  handle: unknown,
+  signal?: AbortSignal,
+): ShellHttpClient | null {
+  if (handle == null) return null;
+  return {
+    async fetch(input, init) {
+      // `Request` gives the body, headers and method their `fetch` meaning.
+      const request = new Request(input, init);
+      const abort = signal
+        ? combineWithBuiltinSignal(signal, request.signal)
+        : request.signal;
+      abort.throwIfAborted();
+      const body = request.body
+        ? new Uint8Array(await request.arrayBuffer())
+        : undefined;
+      let onAbort = () => {};
+      const aborted = new Promise<never>((_, reject) => {
+        onAbort = () => reject(abort.reason);
+        abort.addEventListener("abort", onAbort, { once: true });
+      });
+      const sent = nativeHttpRequest(
+        handle,
+        request.method,
+        request.url,
+        [...request.headers],
+        body,
+      ).catch((error: unknown) => {
+        throw shellHttpError(error);
+      });
+      try {
+        const reply = await Promise.race([sent, aborted]);
+        return new Response(
+          NULL_BODY_STATUS.has(reply.status)
+            ? null
+            : (reply.body as Uint8Array<ArrayBuffer>),
+          {
+            status: reply.status,
+            headers: reply.headers as [string, string][],
+          },
+        );
+      } finally {
+        abort.removeEventListener("abort", onAbort);
+      }
+    },
+  };
 }
 
 const liveSinkOwners = new WeakMap<object, Set<symbol>>();
@@ -1917,6 +2057,13 @@ function executeNative(
     .finally(() => liveSinkOwners.delete(native));
 }
 
+/** The native side reads no message from other values, `DOMException` included. */
+function nativeError(e: unknown): Error {
+  if (types.isNativeError(e)) return e;
+  const { name, message } = (e ?? {}) as { name?: unknown; message?: unknown };
+  return new Error(message ? `${name ?? "Error"}: ${message}` : String(e));
+}
+
 /**
  * Wrap a {@link BuiltinCallback} for the native `addBuiltin` ABI.
  *
@@ -1935,13 +2082,13 @@ function executeNative(
 function makeBuiltinDispatcher(
   callback: BuiltinCallback,
   resolveSignal?: () => AbortSignal,
-): (requestPair: [string, unknown]) => Promise<string> {
-  return (requestPair: [string, unknown]) => {
+): (requestPair: [string, unknown, unknown]) => Promise<string> {
+  return (requestPair: [string, unknown, unknown]) => {
     try {
-      const [payload, fsHandle] = requestPair;
+      const [payload, fsHandle, httpHandle] = requestPair;
       const parsed = JSON.parse(payload) as Omit<
         BuiltinContext,
-        "fs" | "signal" | "throwIfCancelled" | "onCancel" | "fetch"
+        "fs" | "signal" | "throwIfCancelled" | "onCancel" | "fetch" | "http"
       >;
       const signal = resolveSignal?.() ?? NEVER_ABORTED_SIGNAL;
       const throwIfCancelled = (): void => {
@@ -1966,10 +2113,13 @@ function makeBuiltinDispatcher(
             ...init,
             signal: combineWithBuiltinSignal(signal, init?.signal),
           }),
+        http: shellHttpClient(httpHandle, signal),
       };
-      return Promise.resolve(callback(ctx));
+      return Promise.resolve(callback(ctx)).catch((e) => {
+        throw nativeError(e);
+      });
     } catch (e) {
-      return Promise.reject(e);
+      return Promise.reject(nativeError(e));
     }
   };
 }
@@ -1982,7 +2132,7 @@ function registerCustomBuiltins(
   native: {
     addBuiltin(
       name: string,
-      dispatch: (requestPair: [string, unknown]) => Promise<string>,
+      dispatch: (requestPair: [string, unknown, unknown]) => Promise<string>,
     ): void;
   },
   builtins: Record<string, BuiltinCallback> | undefined,
@@ -1995,6 +2145,8 @@ function registerCustomBuiltins(
     );
   }
 }
+
+const TIMEOUT_MIRROR_SLACK_MS = 50;
 
 /**
  * Run `fn` with an execution-scoped AbortController registered for `native`.
@@ -2015,7 +2167,8 @@ async function withBuiltinCancellation(
   else callerSignal?.addEventListener("abort", onCallerAbort, { once: true });
   // Mirror the native execution timeout so hanging builtins using
   // `ctx.signal`/`ctx.fetch` abort promptly. This never calls
-  // `native.cancel()`; the native timeout still produces exit 124.
+  // `native.cancel()`; the native timeout still produces exit 124. It gets a
+  // head start: an abort that came first made the callback fail with exit 1.
   let timeout: ReturnType<typeof setTimeout> | undefined;
   // Monotonic: the mirror is a `setTimeout`, so compare against the same
   // kind of clock rather than a wall clock a host time change could move.
@@ -2024,7 +2177,7 @@ async function withBuiltinCancellation(
     timeout = setTimeout(() => {
       timeoutFiredControllers.add(controller);
       onCallerAbort();
-    }, timeoutMs);
+    }, timeoutMs + TIMEOUT_MIRROR_SLACK_MS);
   }
   let settled: ExecResult | undefined;
   try {
@@ -2124,11 +2277,8 @@ export class Bash {
   }
 
   /** Register a live command with async byte I/O and separate exit status. */
-  addCommand(name: string, callback: CommandCallback): void {
-    this.native.addCommand(
-      name,
-      makeCommandDispatcher(callback, new WeakRef(this.native)),
-    );
+  addCommand(name: string, command: CommandCallback | AddOnCommand): void {
+    registerCommand(this.native, name, command);
   }
 
   /**
@@ -2526,6 +2676,7 @@ export class Bash {
     instance.native = configureRuntimeFunctions(instance.native, options);
     registerCustomBuiltins(instance.native, options?.customBuiltins);
     registerMcpMounts(instance.native, options?.mcp);
+    registerCommands(instance.native, options?.commands);
     instance.maxInputBytes = options?.maxInputBytes ?? DEFAULT_MAX_INPUT_BYTES;
     instance.builtinTimeoutMs = options?.timeoutMs;
     return instance;
@@ -2549,6 +2700,7 @@ export class Bash {
     instance.native = configureRuntimeFunctions(instance.native, options);
     registerCustomBuiltins(instance.native, options?.customBuiltins);
     registerMcpMounts(instance.native, options?.mcp);
+    registerCommands(instance.native, options?.commands);
     instance.maxInputBytes = options?.maxInputBytes ?? DEFAULT_MAX_INPUT_BYTES;
     instance.builtinTimeoutMs = options?.timeoutMs;
     return instance;
@@ -2776,11 +2928,8 @@ export class BashTool {
   }
 
   /** Register a live command with async byte I/O and separate exit status. */
-  addCommand(name: string, callback: CommandCallback): void {
-    this.native.addCommand(
-      name,
-      makeCommandDispatcher(callback, new WeakRef(this.native)),
-    );
+  addCommand(name: string, command: CommandCallback | AddOnCommand): void {
+    registerCommand(this.native, name, command);
   }
 
   /** Register a JS callback as a custom builtin. See {@link Bash.addBuiltin}. */

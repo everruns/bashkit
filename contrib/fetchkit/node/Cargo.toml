@@ -1,0 +1,24 @@
+# npm package `@everruns/bashkit-fetchkit`. Its own binary, so nobody downloads the
+# commands that they did not pick.
+[package]
+name = "bashkit-fetchkit-node"
+version = "0.26.0"
+edition = "2024"
+rust-version = "1.96"
+license = "MIT"
+publish = false
+description = "The fetchkit command for the bashkit Node package"
+repository = "https://github.com/everruns/bashkit"
+
+[lib]
+crate-type = ["cdylib"]
+doc = false
+
+[dependencies]
+bashkit-fetchkit = { path = ".." }
+bashkit-add-on = { path = "../../add-on", features = ["node"] }
+napi = { version = "3.0.0", default-features = false, features = ["napi8"] }
+napi-derive = "3.0.0"
+
+[build-dependencies]
+napi-build = "2.3.1"

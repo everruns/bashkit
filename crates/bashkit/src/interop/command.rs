@@ -195,6 +195,19 @@ pub struct BashkitCommandAbiOwnedHandleV1 {
     pub handle: BashkitCommandAbiHandleV1,
 }
 
+impl Clone for BashkitCommandAbiOwnedHandleV1 {
+    /// Another reference to the same command.
+    fn clone(&self) -> Self {
+        if let Some(retain) = self.handle.retain {
+            // SAFETY: `self` holds a reference, so the instance is alive.
+            unsafe { retain(self.handle.instance) };
+        }
+        Self {
+            handle: self.handle,
+        }
+    }
+}
+
 impl Drop for BashkitCommandAbiOwnedHandleV1 {
     fn drop(&mut self) {
         if let Some(release) = self.handle.release {

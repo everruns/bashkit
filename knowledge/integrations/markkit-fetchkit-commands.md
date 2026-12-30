@@ -34,7 +34,7 @@ fetchkit fetch https://example.com -o json | jq .status_code
 ### Own crates, one for each command
 
 A host opts in by adding the crate and registering the command:
-`.builtin("markkit", Box::new(bashkit_markkit::Markkit))`. Each is a workspace of
+`.command("markkit", bashkit_markkit::Markkit)`. Each is a workspace of
 its own, like `contrib/llm`, so the document parsers stay out of bashkit's tree
 and lockfile. `bashkit` cannot have a feature for them, since they depend on it.
 They use public APIs only.

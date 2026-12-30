@@ -8,8 +8,9 @@
 // package.json they would name versions that are not on npm until the release,
 // and the frozen lockfile could not resolve them.
 //
-// Usage: node scripts/platform-packages.mjs [--local]
+// Usage: node scripts/platform-packages.mjs [--local] [DIR]
 //   --local   allow missing bindings, for a machine that built only its own
+//   DIR       the package, by default this one; or an add-on, contrib/*/node
 
 import { execFileSync } from "node:child_process";
 import {
@@ -22,10 +23,11 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const root = fileURLToPath(new URL("..", import.meta.url));
+const [dir] = process.argv.slice(2).filter((arg) => !arg.startsWith("--"));
+const root = dir ? resolve(dir) : fileURLToPath(new URL("..", import.meta.url));
 const local = process.argv.includes("--local");
 const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 const out = join(root, "npm");

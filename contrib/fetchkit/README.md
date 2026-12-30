@@ -13,7 +13,7 @@ The command is opt-in: a shell has it only if the host registers it.
 
 ```rust
 let mut bash = bashkit::Bash::builder()
-    .builtin("fetchkit", Box::new(bashkit_fetchkit::Fetchkit))
+    .command("fetchkit", bashkit_fetchkit::Fetchkit)
     .network(bashkit::NetworkAllowlist::new().allow("https://docs.rs"))
     .build();
 ```

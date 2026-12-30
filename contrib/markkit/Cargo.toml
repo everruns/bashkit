@@ -5,6 +5,7 @@
 # a feature, because this crate depends on `bashkit`.
 # Versioned in step with bashkit. See knowledge/integrations/markkit-fetchkit-commands.md.
 [workspace]
+members = ["python", "node"]
 
 [package]
 name = "bashkit-markkit"

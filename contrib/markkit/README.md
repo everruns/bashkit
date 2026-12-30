@@ -13,7 +13,7 @@ The command is opt-in: a shell has it only if the host registers it.
 
 ```rust
 let mut bash = bashkit::Bash::builder()
-    .builtin("markkit", Box::new(bashkit_markkit::Markkit))
+    .command("markkit", bashkit_markkit::Markkit)
     .build();
 ```
 

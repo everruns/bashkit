@@ -86,7 +86,7 @@ use bashkit::Bash;
 # #[tokio::main]
 # async fn main() -> bashkit::Result<()> {
 let mut bash = Bash::builder()
-    .builtin("markkit", Box::new(bashkit_markkit::Markkit))
+    .command("markkit", bashkit_markkit::Markkit)
     .build();
 bash.exec("markkit extract report.pdf --file").await?;
 # Ok(())

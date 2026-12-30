@@ -4,6 +4,7 @@
 # keep its parsers out of bashkit's own dependency tree and lockfile.
 # Versioned in step with bashkit. See knowledge/integrations/markkit-fetchkit-commands.md.
 [workspace]
+members = ["python", "node"]
 
 [package]
 name = "bashkit-fetchkit"

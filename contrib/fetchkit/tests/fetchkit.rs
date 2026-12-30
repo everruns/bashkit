@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 /// A shell with the command registered.
 fn shell() -> BashBuilder {
-    Bash::builder().builtin("fetchkit", Box::new(Fetchkit))
+    Bash::builder().command("fetchkit", Fetchkit)
 }
 
 const PAGE: &str =

@@ -188,6 +188,9 @@ pub struct HttpClient {
     scope: Option<Arc<crate::execution_capability::ExecutionScope>>,
     #[cfg(not(target_family = "wasm"))]
     client: Arc<dyn PooledClient>,
+    /// Connections for [`Self::for_other_runtime`].
+    #[cfg(not(target_family = "wasm"))]
+    outside_client: Arc<dyn PooledClient>,
     allowlist: Arc<NetworkAllowlist>,
     default_timeout: Duration,
     /// Maximum response body size in bytes
@@ -294,8 +297,18 @@ impl HttpClient {
     ) -> Arc<Self> {
         Arc::new(Self {
             scope: Some(scope),
+            ..self.share()
+        })
+    }
+
+    /// The same client: policy, hooks and connections.
+    fn share(&self) -> Self {
+        Self {
+            scope: self.scope.clone(),
             #[cfg(not(target_family = "wasm"))]
             client: self.client.clone(),
+            #[cfg(not(target_family = "wasm"))]
+            outside_client: self.outside_client.clone(),
             allowlist: self.allowlist.clone(),
             default_timeout: self.default_timeout,
             max_response_bytes: self.max_response_bytes,
@@ -304,7 +317,23 @@ impl HttpClient {
             bot_auth: self.bot_auth.clone(),
             before_http: self.before_http.clone(),
             after_http: self.after_http.clone(),
-        })
+        }
+    }
+
+    /// This client for requests that run on another async runtime than the
+    /// shell's, as those of a host callback do.
+    ///
+    /// Policy, hooks and limits are the same, the open connections are not. A
+    /// connection is driven by the runtime that opened it, and a synchronous
+    /// callback blocks the shell's: a request on one of its connections would
+    /// wait for the callback that waits for it.
+    #[must_use]
+    pub fn for_other_runtime(&self) -> Self {
+        Self {
+            #[cfg(not(target_family = "wasm"))]
+            client: self.outside_client.clone(),
+            ..self.share()
+        }
     }
 
     fn check_scope(&self) -> Result<()> {
@@ -351,6 +380,8 @@ impl HttpClient {
         Self {
             #[cfg(not(target_family = "wasm"))]
             client: Arc::new(OnceLock::<BuiltClient>::new()),
+            #[cfg(not(target_family = "wasm"))]
+            outside_client: Arc::new(OnceLock::<BuiltClient>::new()),
             scope: None,
             allowlist: Arc::new(allowlist),
             default_timeout: timeout,

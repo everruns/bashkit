@@ -36,8 +36,8 @@ use bashkit::{Bash, NetworkAllowlist};
 # #[tokio::main]
 # async fn main() -> bashkit::Result<()> {
 let mut bash = Bash::builder()
-    .builtin("markkit", Box::new(bashkit_markkit::Markkit))
-    .builtin("fetchkit", Box::new(bashkit_fetchkit::Fetchkit))
+    .command("markkit", bashkit_markkit::Markkit)
+    .command("fetchkit", bashkit_fetchkit::Fetchkit)
     .network(NetworkAllowlist::new().allow("https://docs.rs"))
     .build();
 let out = bash.exec("fetchkit fetch https://docs.rs/tokio").await?;
