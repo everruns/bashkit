@@ -1006,6 +1006,42 @@ FileSystem.fromExternal(external: unknown): FileSystem
 FileSystem.fromNative(nativeFs: any, owner?: object): FileSystem
 ```
 
+### `host`
+
+```typescript
+FileSystem.host(host: HostFileSystem, options?: { maxFileSize?: number }): FileSystem
+```
+
+Create a filesystem that an object of the host answers.
+
+Every file operation of a script calls a method of `host`. Nothing is
+copied in, and unlike `FileSystem.lazy` nothing is cached. `read`,
+`stat` and `readDir` are required. With `write` the filesystem is writable.
+`@everruns/bashkit-wasm` takes the same object as `fs`.
+
+The methods run on the JS event loop, so use `execute()`. Synchronous
+access (`executeSync()`, `bash.readFile()`) fails with an error instead of
+deadlocking. Such a filesystem cannot be exported with `toExternal()`.
+
+```typescript
+const notes = new Map([["a.txt", "alpha\n"]]);
+const fs = FileSystem.host({
+  stat: (path) => {
+    if (path === "/") return { type: "dir" };
+    const note = notes.get(path.slice(1));
+    if (note !== undefined) return { type: "file", size: note.length };
+    throw Object.assign(new Error("no such note"), { code: "ENOENT" });
+  },
+  readDir: () => [...notes.keys()].map((name) => ({ name, type: "file" })),
+  read: (path) => notes.get(path.slice(1))!,
+});
+bash.mount("/notes", fs);
+await bash.execute("cat /notes/a.txt");
+```
+
+`options.maxFileSize` is the largest file that `read` may return, in bytes
+(default 10,000,000). `readRange` is not limited by it.
+
 ### `lazy`
 
 ```typescript
@@ -1707,6 +1743,153 @@ The same set as the Python binding's `fs_limits=`.
 - **`maxTotalBytes?`** — `number`
 
   Bytes over all files.
+
+## HostDirEntry
+
+One entry returned by `HostFileSystem.readDir`.
+
+### Fields
+
+- **`gid?`** — `number`
+- **`mode?`** — `number`
+
+  Permission bits, e.g. `0o644`.
+- **`mtimeMs?`** — `number`
+
+  Modification time in milliseconds since the Unix epoch.
+- **`name`** — `string`
+
+  Entry name: a single path component (no `/`, `\` or control characters, not `.` or `..`).
+- **`size?`** — `number`
+
+  Size in bytes (default 0).
+- **`type`** — `"file" | "dir" | "symlink"`
+- **`uid?`** — `number`
+
+## HostFileStat
+
+What `HostFileSystem.stat` returns.
+
+### Fields
+
+- **`gid?`** — `number`
+- **`mode?`** — `number`
+
+  Permission bits, e.g. `0o644`.
+- **`mtimeMs?`** — `number`
+
+  Modification time in milliseconds since the Unix epoch.
+- **`size?`** — `number`
+
+  Size in bytes (default 0).
+- **`type`** — `"file" | "dir" | "symlink"`
+- **`uid?`** — `number`
+
+## HostFileSystem
+
+The object behind `FileSystem.host`: the same one that
+`@everruns/bashkit-wasm` takes as `fs`. Each method may return its value or a
+`Promise`. Paths are absolute within this filesystem.
+
+Throw an `Error` with a `code` (`ENOENT`, `EACCES`, ...) for a failure.
+
+### `append`
+
+```typescript
+append(path: string, content: Uint8Array): MaybePromise<void>
+```
+
+Default: `read` and `write`.
+
+### `chmod`
+
+```typescript
+chmod(path: string, mode: number): MaybePromise<void>
+```
+
+Default: accepted and ignored.
+
+### `copy`
+
+```typescript
+copy(from: string, to: string): MaybePromise<void>
+```
+
+Default: `read` and `write`.
+
+### `exists`
+
+```typescript
+exists(path: string): MaybePromise<boolean>
+```
+
+Default: whether `stat` succeeds.
+
+### `mkdir`
+
+```typescript
+mkdir(path: string, recursive: boolean): MaybePromise<void>
+```
+
+### `read`
+
+```typescript
+read(path: string): MaybePromise<string | ArrayBuffer | Uint8Array<ArrayBufferLike>>
+```
+
+### `readDir`
+
+```typescript
+readDir(path: string): MaybePromise<HostDirEntry[]>
+```
+
+### `readLink`
+
+```typescript
+readLink(path: string): MaybePromise<string>
+```
+
+### `readRange`
+
+```typescript
+readRange(path: string, offset: number, size: number): MaybePromise<ArrayBuffer | Uint8Array<ArrayBufferLike>>
+```
+
+With it, files above 1 MiB are read in parts of at most `size` bytes.
+
+### `remove`
+
+```typescript
+remove(path: string, recursive: boolean): MaybePromise<void>
+```
+
+### `rename`
+
+```typescript
+rename(from: string, to: string): MaybePromise<void>
+```
+
+Default, for files: `copy` and `remove`.
+
+### `stat`
+
+```typescript
+stat(path: string): MaybePromise<HostFileStat>
+```
+
+### `symlink`
+
+```typescript
+symlink(target: string, link: string): MaybePromise<void>
+```
+
+### `write`
+
+```typescript
+write(path: string, content: Uint8Array): MaybePromise<void>
+```
+
+Without it the filesystem is read-only.
 
 ## HostFunctionContext
 
