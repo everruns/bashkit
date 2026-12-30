@@ -356,13 +356,22 @@ older
 # mv -n and --update=none leave an existing file alone and move the others
 mkdir d; echo old > d/a; echo old > c; echo A > a; echo B > b
 mv -n a b d; cat a d/a d/b
-mv --no-clobber a c; mv -n --update=all a c; mv --update=none -f a c; cat a c
+mv --no-clobber a c; mv -n --update=all a c; mv --update=none a c; cat a c
 ### expect
 A
 old
 B
 A
 old
+### end
+
+### mv_cp_update_none_beats_force
+### bash_diff: needs coreutils 9.6; from 9.3 to 9.5 a later -f overwrites, a bug by its NEWS
+echo A > a; echo B > b
+mv --update=none -f a b; cp --update=none -f a b; cat a b
+### expect
+A
+B
 ### end
 
 ### mv_last_of_force_interactive_no_clobber_wins
@@ -446,9 +455,9 @@ b
 
 ### mv_no_target_directory
 mkdir d e; echo A > a; echo B > d/b
-mv -T a d 2>&1; echo $?; mv -Tv d e; ls . e
+mv -T a d 2>&1 | sed "s/ 'a'$//"; echo ${PIPESTATUS[0]}; mv -Tv d e; ls . e
 ### expect
-mv: cannot overwrite directory 'd' with non-directory 'a'
+mv: cannot overwrite directory 'd' with non-directory
 1
 renamed 'd' -> 'e'
 .:
@@ -508,10 +517,11 @@ B
 ### end
 
 ### cp_interactive_reads_the_answer
-# cp -f does not undo -i; in a tree every existing file has its question
+# cp -f does not undo -i; in a tree every existing file has its question.
+# sed: cp 9.4 of Debian and Ubuntu warns about -n.
 mkdir d; echo A > a; echo B > b; echo 1 > d/x; cp -r d e
 cp -i -f a b 2>&1 </dev/null; echo " $?"; cat b
-cp -n -i a b 2>&1 <<< y; echo " $?"; cat b
+cp -n -i a b 2>&1 <<< y | sed '/^cp: warning: /d'; echo " ${PIPESTATUS[0]}"; cat b
 echo 3 > d/x; echo 4 > d/y; echo n | cp -ri d/. e 2>&1; echo " $?"; cat e/x e/y
 ### expect
 cp: overwrite 'b'?  1
@@ -548,10 +558,10 @@ new
 
 ### cp_target_directory
 mkdir d e; echo A > a; echo B > b; echo X > d/x
-cp -t d a; cp -td a b; cat b; cp -T a d 2>&1; echo $?; cp -rT d e; ls d e
+cp -t d a; cp -td a b; cat b; cp -T a d 2>&1 | sed "s/ 'a'$//"; echo ${PIPESTATUS[0]}; cp -rT d e; ls d e
 ### expect
 B
-cp: cannot overwrite directory 'd' with non-directory 'a'
+cp: cannot overwrite directory 'd' with non-directory
 1
 d:
 a
@@ -562,6 +572,16 @@ e:
 a
 b
 x
+### end
+
+### mv_cp_name_the_file_that_a_directory_refuses
+### bash_diff: coreutils before 9.5 do not name 'a'; the cases that cut it off are compared
+mkdir d; ln -s d ld; echo A > a
+mv -T a d 2>&1; mv -T a ld/ 2>&1; cp -T a d 2>&1
+### expect
+mv: cannot overwrite directory 'd' with non-directory 'a'
+mv: cannot overwrite directory 'ld/' with non-directory 'a'
+cp: cannot overwrite directory 'd' with non-directory 'a'
 ### end
 
 ### cp_links_do_not_replace
@@ -669,9 +689,9 @@ mv: will not overwrite just-created 'd/a' with 's/a'
 ### mv_no_target_directory_with_a_slash
 # `ld/` is the directory that the link names
 mkdir d; ln -s d ld; echo A > a
-mv -T a ld/ 2>&1; echo $?; readlink ld; cat a
+mv -T a ld/ 2>&1 | sed "s/ 'a'$//"; echo ${PIPESTATUS[0]}; readlink ld; cat a
 ### expect
-mv: cannot overwrite directory 'ld/' with non-directory 'a'
+mv: cannot overwrite directory 'ld/' with non-directory
 1
 d
 A
