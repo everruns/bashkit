@@ -12,6 +12,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 ENTRIES = json.loads((ROOT / "site/src/data/optional-commands.json").read_text())
+GROUPS = json.loads((ROOT / "site/src/data/builtin-groups.json").read_text())
 GUIDE = (ROOT / "docs/optional-commands.md").read_text()
 
 
@@ -25,6 +26,15 @@ class OptionalCommands(unittest.TestCase):
         # `vi` works only in a Terminal, so the inventory leaves it out.
         self.assertEqual(listed.pop("terminal"), ["vi"])
         self.assertEqual(listed, {k: sorted(v) for k, v in gated.items()})
+
+    def test_every_command_is_described_once(self):
+        # The builtins page shows its commands by group, with a description.
+        described = [name for group in GROUPS for name in group["commands"]]
+        inventory = json.loads((ROOT / "knowledge/status/builtins.json").read_text())
+        expected = {entry["name"] for entry in inventory["builtins"]}
+        expected |= {name for entry in ENTRIES for name in entry["commands"]}
+        self.assertEqual(len(described), len(set(described)))
+        self.assertEqual(set(described), expected)
 
     def test_add_ons_match_contrib(self):
         crates = {
