@@ -1966,4 +1966,126 @@ mod monty_regressions {
         assert_eq!(r.exit_code, 0);
         assert_eq!(r.stdout, "A\nB\nTrue\n");
     }
+
+    // --- sys.stdout / sys.stderr stream methods ------------------------------
+
+    #[tokio::test]
+    async fn stdout_write_emits_and_returns_count() {
+        let mut bash = bash_python();
+        // write() must not add a newline and returns the character count.
+        let r = bash
+            .exec("python3 -c \"import sys\nn = sys.stdout.write('hi')\nprint()\nprint(n)\"")
+            .await
+            .unwrap();
+        assert_eq!(r.exit_code, 0, "stderr: {}", r.stderr);
+        assert_eq!(r.stdout, "hi\n2\n");
+    }
+
+    #[tokio::test]
+    async fn stdout_write_counts_unicode_characters() {
+        let mut bash = bash_python();
+        // Count is codepoints, not bytes: "é✓" is 2 chars / 4 UTF-8 bytes.
+        let r = bash
+            .exec("python3 -c \"import sys\nn = sys.stdout.write('\\u00e9\\u2713')\nprint()\nprint(n)\"")
+            .await
+            .unwrap();
+        assert_eq!(r.exit_code, 0, "stderr: {}", r.stderr);
+        assert_eq!(r.stdout, "\u{e9}\u{2713}\n2\n");
+    }
+
+    #[tokio::test]
+    async fn stderr_write_goes_to_stderr() {
+        let mut bash = bash_python();
+        let r = bash
+            .exec(
+                "python3 -c \"import sys\nsys.stderr.write('err\\n')\nsys.stdout.write('out\\n')\"",
+            )
+            .await
+            .unwrap();
+        assert_eq!(r.exit_code, 0, "stderr: {}", r.stderr);
+        assert_eq!(r.stdout, "out\n");
+        assert_eq!(r.stderr, "err\n");
+    }
+
+    #[tokio::test]
+    async fn print_file_stderr_goes_to_stderr() {
+        let mut bash = bash_python();
+        let r = bash
+            .exec("python3 -c \"import sys\nprint('to out')\nprint('to err', file=sys.stderr)\"")
+            .await
+            .unwrap();
+        assert_eq!(r.exit_code, 0, "stderr: {}", r.stderr);
+        assert_eq!(r.stdout, "to out\n");
+        assert_eq!(r.stderr, "to err\n");
+    }
+
+    #[tokio::test]
+    async fn stderr_output_precedes_traceback_on_error() {
+        let mut bash = bash_python();
+        let r = bash
+            .exec("python3 -c \"import sys\nsys.stderr.write('before\\n')\nraise ValueError('boom')\"")
+            .await
+            .unwrap();
+        assert_ne!(r.exit_code, 0);
+        // The script's own stderr output comes before the traceback.
+        assert!(r.stderr.starts_with("before\n"), "stderr: {}", r.stderr);
+        assert!(r.stderr.contains("boom"), "stderr: {}", r.stderr);
+    }
+
+    #[tokio::test]
+    async fn stdout_flush_is_noop() {
+        let mut bash = bash_python();
+        let r = bash
+            .exec("python3 -c \"import sys\nprint('x')\nsys.stdout.flush()\"")
+            .await
+            .unwrap();
+        assert_eq!(r.exit_code, 0, "stderr: {}", r.stderr);
+        assert_eq!(r.stdout, "x\n");
+    }
+
+    #[tokio::test]
+    async fn stream_capability_predicates() {
+        let mut bash = bash_python();
+        let r = bash
+            .exec(concat!(
+                "python3 -c \"import sys\n",
+                "print(sys.stdout.writable(), sys.stdout.readable(), sys.stdout.seekable())\n",
+                "print(sys.stdout.isatty(), sys.stdout.fileno(), sys.stderr.fileno())\"",
+            ))
+            .await
+            .unwrap();
+        assert_eq!(r.exit_code, 0, "stderr: {}", r.stderr);
+        assert_eq!(r.stdout, "True False False\nFalse 1 2\n");
+    }
+
+    #[tokio::test]
+    async fn stdout_write_rejects_non_str() {
+        let mut bash = bash_python();
+        let r = bash
+            .exec("python3 -c \"import sys\nsys.stdout.write(5)\"")
+            .await
+            .unwrap();
+        assert_ne!(r.exit_code, 0);
+        assert!(
+            r.stderr.contains("write() argument must be str, not int"),
+            "stderr: {}",
+            r.stderr
+        );
+    }
+
+    #[tokio::test]
+    async fn unknown_stream_attr_still_errors() {
+        let mut bash = bash_python();
+        let r = bash
+            .exec("python3 -c \"import sys\nsys.stdout.nope()\"")
+            .await
+            .unwrap();
+        assert_ne!(r.exit_code, 0);
+        assert!(
+            r.stderr
+                .contains("'_io.TextIOWrapper' object has no attribute 'nope'"),
+            "stderr: {}",
+            r.stderr
+        );
+    }
 }
