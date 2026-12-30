@@ -618,7 +618,9 @@ When you use `await bash.execute(...)` or `await bash_tool.execute(...)`,
 async callbacks are scheduled back onto the caller's active asyncio loop, so
 loop-bound primitives like `asyncio.Event` and framework-owned clients keep
 working. `execute_sync()` still supports async callbacks, but it drives them on
-an internal private loop and should not be called from an async endpoint.
+an internal private loop and should not be called from an async endpoint. The
+commands of one pipeline run at the same time on that loop too, so
+`producer | consumer` works with two commands from `add_command`.
 
 ## ScriptedTool
 
@@ -827,7 +829,7 @@ Returned by `analyze(script)`.
 - `symlink(target, link)`
 - `chmod(path, mode)`
 - `read_link(path) -> str`
-- `FileSystem.real(host_path, writable=False) -> FileSystem`
+- `FileSystem.real(host_path, writable=False, max_file_size=None) -> FileSystem`; `max_file_size` is the largest file a read may return (default 10,000,000 bytes)
 - `FileSystem.from_capsule(capsule) -> FileSystem`
 - `FileSystem.to_capsule() -> object`
 

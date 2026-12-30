@@ -84,6 +84,7 @@ pub mod cpython_capability_tests;
 pub mod cpython_http_tests;
 pub mod cpython_integration_tests;
 pub mod cpython_security_tests;
+pub mod cpython_timezone_tests;
 // Oracle suite: compares against host GNU `date`/zoneinfo, Unix only.
 #[cfg(all(unix, feature = "tzdata"))]
 pub mod date_timezone_differential_tests;
@@ -157,6 +158,7 @@ pub mod od_resource_tests;
 pub mod output_truncation_tests;
 pub mod parallel_sessions_tests;
 pub mod partial_parse_tests;
+pub mod partial_read_tests;
 pub mod pipeline_admission_tests;
 pub mod pipeline_tests;
 pub mod pr_resource_tests;

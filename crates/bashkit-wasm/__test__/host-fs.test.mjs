@@ -206,6 +206,13 @@ test("host fs: executeSync reports the suspension instead of blocking", async ()
   );
 });
 
+test("host fs: fsLimits and fs cannot be combined", () => {
+  assert.throws(
+    () => new Bash({ fs: new FakeHost(), fsLimits: { maxFileSize: 1 } }),
+    /cannot be combined/,
+  );
+});
+
 test("host fs: files and fs cannot be combined", () => {
   assert.throws(
     () => new Bash({ fs: new FakeHost(), files: { "/workspace/a.txt": "x" } }),

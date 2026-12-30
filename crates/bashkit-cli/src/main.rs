@@ -163,6 +163,20 @@ struct Args {
     #[arg(long)]
     max_total_loop_iterations: Option<usize>,
 
+    /// Largest file in bytes (default 10000000, or 2000000 with the hardened
+    /// profile). It also bounds what a script reads from one file of a
+    /// mounted host directory.
+    #[arg(long, value_name = "BYTES")]
+    max_file_size: Option<u64>,
+
+    /// Maximum bytes over all files of the in-memory filesystem
+    #[arg(long, value_name = "BYTES")]
+    max_total_file_bytes: Option<u64>,
+
+    /// Maximum number of files in the in-memory filesystem
+    #[arg(long)]
+    max_file_count: Option<u64>,
+
     /// Execution timeout in seconds (unlimited for interactive mode).
     /// Embedded Python and SQLite runs get the same limit instead of their
     /// default 30 seconds.
@@ -219,6 +233,7 @@ fn execution_profile(args: &Args, mode: CliMode) -> bashkit::ExecutionProfile {
 fn configure_bash(args: &Args, mode: CliMode) -> bashkit::BashBuilder {
     let profile = execution_profile(args, mode);
     let mut limits = profile.execution_limits().clone();
+    let mut fs_limits = profile.filesystem_limits().clone();
     let timeout = args.timeout.map(std::time::Duration::from_secs);
     #[cfg(feature = "python")]
     let python_limits = timeout.map(|t| profile.python_limits().clone().max_duration(t));
@@ -295,6 +310,17 @@ fn configure_bash(args: &Args, mode: CliMode) -> bashkit::BashBuilder {
         limits = limits.timeout(timeout);
     }
     builder = builder.limits(limits);
+
+    if let Some(v) = args.max_file_size {
+        fs_limits = fs_limits.max_file_size(v);
+    }
+    if let Some(v) = args.max_total_file_bytes {
+        fs_limits = fs_limits.max_total_bytes(v);
+    }
+    if let Some(v) = args.max_file_count {
+        fs_limits = fs_limits.max_file_count(v);
+    }
+    builder = builder.filesystem_limits(fs_limits);
 
     // As for any program: `[ -t 1 ]`, and tools print line by line to a terminal
     // and in blocks to a pipe or a file.

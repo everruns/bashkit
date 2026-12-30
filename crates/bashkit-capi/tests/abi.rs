@@ -628,6 +628,55 @@ fn config_mounts_expose_host_dir_read_only() {
     }
 }
 
+/// #3305: a host could not raise the 10 MB limit for one file from C. `sort`
+/// needs the whole file; `head` reads a large one in parts.
+#[test]
+fn max_file_size_limits_reads_from_mounts() {
+    unsafe {
+        let host = temp_dir("mount-size");
+        std::fs::write(host.join("f"), vec![b'x'; 10_000_001]).unwrap();
+        for (limits, expected) in [
+            (serde_json::json!({}), &b""[..]),
+            (serde_json::json!({"max_file_size": 20_000_000}), b"xxx"),
+        ] {
+            let root = host.to_string_lossy();
+            let config = serde_json::json!({
+                "schema_version": 1,
+                "allowed_mount_paths": [root],
+                "mounts": [{"path": "/data", "root": root}],
+                "limits": limits,
+            })
+            .to_string();
+            let mut bash = ptr::null_mut();
+            let mut error = ptr::null_mut();
+            assert_eq!(
+                bashkit_create_json(bytes(config.as_bytes()), &mut bash, &mut error),
+                BashkitStatus::Ok
+            );
+            assert_eq!(
+                bashkit_mount(bash, bytes(b"/late"), bytes(root.as_bytes()), 0, &mut error),
+                BashkitStatus::Ok
+            );
+            for (script, expected) in [
+                (&b"head -c 3 /data/f"[..], &b"xxx"[..]),
+                (b"head -c 3 < /late/f", b"xxx"),
+                (b"sort /data/f | head -c 3", expected),
+                (b"sort /late/f | head -c 3", expected),
+            ] {
+                let mut result = ptr::null_mut();
+                assert_eq!(
+                    bashkit_execute(bash, bytes(script), &mut result, &mut error),
+                    BashkitStatus::Ok
+                );
+                assert_eq!(borrowed(bashkit_result_stdout(result)), expected);
+                bashkit_result_free(result);
+            }
+            bashkit_free(bash);
+        }
+        let _ = std::fs::remove_dir_all(&host);
+    }
+}
+
 #[test]
 fn runtime_mount_and_unmount_round_trip() {
     unsafe {

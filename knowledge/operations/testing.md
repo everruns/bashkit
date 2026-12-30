@@ -585,6 +585,18 @@ streaming-ceiling test and the 3 MB `od` cases in `matrix-devices.test.sh` hit
 the 30 s default. Those tests pin 600 s, and the spec runner gives every case
 `SPEC_CASE_TIMEOUT` (600 s) through `spec_bash()`; a hung case still fails.
 
+ASan has to know which stack the code is on. The parser and evaluators such as
+jq switch to stacks of their own (`grow_stack.rs`), and a panic that unwinds
+there leaves marks that ASan clears only within the bounds it knows. The same
+memory then reports valid writes as `stack-buffer-overflow`, next to the warning
+`ASan is ignoring requested __asan_handle_no_return`. Build with
+`--cfg bashkit_asan`, as `nightly.yml` does: it announces each switch.
+
+The ASan job runs in three parts per engine (`main`, `sweeps`, `engines`). Once
+all tests passed, one job took longer than its 90 minutes. `ASAN_SWEEPS` in
+`nightly.yml` names the slow integration modules: `sweeps` runs them and `main`
+skips the same list, so nothing falls between the two.
+
 A hermetic test must not wait on the host either. A `NetworkAllowlist` blocks
 private IPs by default, and that precheck resolves the host with real DNS even
 when an in-process `HttpTransport` answers the request. The mcpfs HTTP tests
@@ -984,6 +996,10 @@ repo so the next class is found first. See `scripts/compat-matrix/README.md`.
   `expansion-errors` (`set -u`, `${x?m}` and arithmetic errors in every place that
   holds a word), `redirect-errexit` (`set -e` in a substitution outside a simple
   command) and `err-trap` (control flow in a handler) (#3268),
+  `errexit-nested-eval` (`eval` and `source` that turn `set -e` off for all they
+  run), `string-errors` (the status of a fatal error in `bash -c` with and
+  without `set -e`) and `early-readers` (what `head`, `sed` and `grep` leave of
+  a file, a pipe and a here-document) (#3302),
   `errexit` (#3220), `exit-trap-redirect` and `shell-start` (#3213),
   `exec-output`, `saved-output`, `late-jobs` and `exec-substitution` (where
   output goes once fd 1 or 2 is changed or copied: #3250). An axis of *nesting* belongs in every

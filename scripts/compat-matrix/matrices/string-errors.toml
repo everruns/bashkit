@@ -1,0 +1,27 @@
+description = "The status of a fatal expansion error in `bash -c`: 127, but 1 where `set -e` is on at that moment (#3302)"
+emit_every = 4
+setup = "echo x > x\n"
+template = "bash -c '{options}; {place}\necho never'\necho \"status $?\""
+
+[axes]
+options = [
+  "set -u", "set -eu", "set -u; set -e", "set -eu; set +e", "set -ue -o pipefail", ":", "set -e",
+]
+place = [
+  "{error}",
+  "f() { {error}; }; f",
+  "f() { set -e; {error}; }; f",
+  "eval \"{error}\"",
+  "if {error}; then :; fi",
+  "{error} || echo or",
+  "( {error} ); echo \"sub $?\"",
+  "{error} | cat; echo \"pipe $?\"",
+  "x=$({error}); echo \"cs $?\"",
+  "{ {error}; } > out",
+  "trap \"echo bye\" EXIT; {error}",
+  "for i in 1; do {error}; done",
+  "bash -c \"{error}\"; echo \"nested $?\"",
+]
+error = [
+  "echo $nope", "echo ${nope?msg}", "echo ${nope:?}", "echo $((nope))", "cat < $nope", "x=$nope", "echo ${nope[0]}", "[[ $nope ]]",
+]

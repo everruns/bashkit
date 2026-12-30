@@ -7,7 +7,7 @@
 use super::clap_cache::cached_command;
 use crate::time_compat::{SandboxClock, SystemTime, WallClock};
 use async_trait::async_trait;
-use chrono::{DateTime, Datelike, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, Timelike, Utc};
 use std::io::ErrorKind;
 use std::path::Path;
 
@@ -729,7 +729,12 @@ impl Touch {
     }
 }
 
-fn parse_touch_timestamp(raw: &str, clock: WallClock) -> std::result::Result<SystemTime, String> {
+/// `[[CC]YY]MMDDhhmm[.ss]` in the sandbox `TZ`.
+fn parse_touch_timestamp(
+    raw: &str,
+    clock: WallClock,
+    tz: Option<&String>,
+) -> std::result::Result<SystemTime, String> {
     let (main, seconds) = match raw.split_once('.') {
         Some((main, seconds)) => {
             if seconds.len() != 2 || !seconds.chars().all(|ch| ch.is_ascii_digit()) {
@@ -779,7 +784,19 @@ fn parse_touch_timestamp(raw: &str, clock: WallClock) -> std::result::Result<Sys
         .and_then(|date| date.and_hms_opt(hour, minute, seconds))
         .ok_or_else(|| format!("touch: invalid date format '{}'\n", raw))?;
 
-    let utc = DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc);
+    let fields = [
+        naive.year().into(),
+        naive.month().into(),
+        naive.day().into(),
+        naive.hour().into(),
+        naive.minute().into(),
+        naive.second().into(),
+    ];
+    // Without a value it is a time that the zone skips.
+    let utc = super::Date::with_clock(clock)
+        .mktime(tz, fields)
+        .and_then(|seconds| DateTime::<Utc>::from_timestamp(seconds, 0))
+        .ok_or_else(|| format!("touch: invalid date format '{}'\n", raw))?;
     Ok(crate::time_compat::from_chrono(utc))
 }
 
@@ -866,7 +883,7 @@ impl Builtin for Touch {
                         let Some(v) = value() else {
                             return fail("touch: option requires an argument -- 't'\n".into());
                         };
-                        match parse_touch_timestamp(&v, self.clock.wall()) {
+                        match parse_touch_timestamp(&v, self.clock.wall(), ctx.env.get("TZ")) {
                             Ok(parsed) => target_time = parsed,
                             Err(err) => return fail(err),
                         }

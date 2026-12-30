@@ -269,6 +269,13 @@ impl FileSystem for ProcSubFs {
             Slot::Closed => Err(closed_error()),
         }
     }
+    async fn open_reader(&self, path: &Path) -> Result<Option<Box<dyn super::FileReader>>> {
+        match self.slot(path) {
+            Slot::Vfs => self.inner.open_reader(path).await,
+            _ => Ok(None),
+        }
+    }
+
     async fn write_file(&self, path: &Path, content: &[u8]) -> Result<()> {
         match self.write_pipe(path, content) {
             Some(r) => r,

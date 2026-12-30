@@ -294,6 +294,20 @@ pub trait FileSystem: FileSystemExt {
         self.read_file(path).await
     }
 
+    /// Open a file to read it in parts, for commands that need only some of a
+    /// large file at a time (`head`, `wc`, `grep`, `< FILE`).
+    ///
+    /// `Ok(None)`, the default, means "use [`read_file`](Self::read_file)".
+    /// Return it for small files too, and whenever the contents are in memory
+    /// already. An error also makes the caller go on with `read_file`, whose
+    /// error is the one that is reported.
+    ///
+    /// A wrapper that restricts paths must check them here as it does in
+    /// `read_file`, or keep the default.
+    async fn open_reader(&self, _path: &Path) -> Result<Option<Box<dyn super::FileReader>>> {
+        Ok(None)
+    }
+
     /// Write contents to a file, creating it if necessary.
     ///
     /// If the file exists, its contents are replaced. If it doesn't exist,

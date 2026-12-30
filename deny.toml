@@ -46,6 +46,11 @@ ignore = [
     # remains in the graph. Recheck at each release via cargo-deny and the
     # lockfile audit; remove when it is gone.
     "RUSTSEC-2026-0543",
+    # eventsource-stream panics on a stream that starts with a byte order mark;
+    # no fixed release. Only contrib/llm has it, where the shell catches the
+    # panic. Remove once a release above 0.2.3 fixes it or the Everruns drivers
+    # leave the crate.
+    "RUSTSEC-2026-0733",
 ]
 
 [bans]

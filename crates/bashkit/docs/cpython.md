@@ -19,7 +19,7 @@ Enable the `cpython` cargo feature and register the builtins:
 
 ```toml
 [dependencies]
-bashkit = { version = "0.25.0", features = ["cpython"] }
+bashkit = { version = "0.26.0", features = ["cpython"] }
 ```
 
 ```rust
@@ -86,6 +86,10 @@ Both can be compiled in: the builder method called last owns
 - Local modules next to the script or in the working directory import as
   usual.
 - `asyncio` (single-threaded event loop, timers, queues, gather).
+- Time zones: `TZ` sets the local zone for `time` and `datetime` as it does for
+  `date`, `time.tzset()` picks up a change, and `zoneinfo.ZoneInfo` has all
+  IANA zones. Without `TZ`, or with a name that is none, it is UTC; the host's
+  zone is never used. The data comes with the default `tzdata` feature.
 
 ## Limits
 
@@ -242,7 +246,7 @@ executable memory. Enable `cpython-native` instead of `cpython` to compile it
 to machine code for your target at build time:
 
 ```toml
-bashkit = { version = "0.25.0", features = ["cpython-native"] }
+bashkit = { version = "0.26.0", features = ["cpython-native"] }
 ```
 
 Calls get 4-10x faster (`print(1)` ~1 ms instead of ~4 ms; CPU-bound code

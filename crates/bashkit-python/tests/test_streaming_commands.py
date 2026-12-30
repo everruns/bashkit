@@ -214,3 +214,122 @@ async def test_collected_command_output_is_not_cut_at_one_mib():
         assert result.stdout.strip() == str(48 * len(line)), script
         assert result.exit_code == 0
         assert not result.stdout_truncated
+
+
+# Issue #3306: under execute_sync() the callbacks run on the binding's private
+# loop. Commands that wait for each other must take turns there, as they do on
+# the caller's loop.
+
+
+def _pipeline_shell(factory=Bash, **options):
+    shell = factory(timeout_seconds=10, **options)
+
+    async def one(ctx):
+        await ctx.stdout.write(b"a\nb\n")
+        return 0
+
+    async def many(ctx):
+        for _ in range(64):
+            await ctx.stdout.write(b"x" * 16384)
+        return 0
+
+    async def up(ctx):
+        async for chunk in ctx.stdin:
+            await ctx.stdout.write(chunk.upper())
+        return 0
+
+    async def two(ctx):
+        count = 0
+        async for chunk in ctx.stdin:
+            count += len(chunk)
+        await ctx.stdout.write(f"read {count} bytes\n".encode())
+        return 0
+
+    async def first(ctx):
+        chunk = await ctx.stdin.read_chunk()
+        await ctx.stdout.write(f"first chunk: {len(chunk or b'')} bytes\n".encode())
+        return 0
+
+    async def deaf(ctx):
+        await ctx.stdout.write(b"deaf\n")
+        return 0
+
+    async def fail(ctx):
+        await ctx.stdout.write(b"abc")
+        raise ValueError("boom")
+
+    for callback in (one, many, up, two, first, deaf, fail):
+        shell.add_command(callback.__name__, callback)
+    return shell
+
+
+SYNC_PIPELINES = [
+    ("one | two", "read 4 bytes\n"),
+    ("one | cat | two", "read 4 bytes\n"),
+    ("one | two | cat", "read 4 bytes\n"),
+    ("one | first", "first chunk: 4 bytes\n"),
+    ("one | { two; }", "read 4 bytes\n"),
+    ('x=$(one | two); echo "[$x]"', "[read 4 bytes]\n"),
+    ("one", "a\nb\n"),
+    ("one | cat", "a\nb\n"),
+    ("echo x | two", "read 2 bytes\n"),
+    ("one | deaf", "deaf\n"),
+    ('one | while read -r line; do echo "got $line"; done', "got a\ngot b\n"),
+    ("one > f; two < f", "read 4 bytes\n"),
+    ("two < <(one)", "read 4 bytes\n"),
+    # More stages than two, more data than a pipe holds, pipelines in a row.
+    ("one | up | up | up | two", "read 4 bytes\n"),
+    ("many | up | two", "read 1048576 bytes\n"),
+    ("one | two; one | up; one | two", "read 4 bytes\nA\nB\nread 4 bytes\n"),
+    ("one | two & one | two & wait", "read 4 bytes\nread 4 bytes\n"),
+    ("one | up | (up | { x=$(one | two); echo $x; two; })", "read 4 bytes\nread 4 bytes\n"),
+    # The reader sees the end of the input when the writer fails.
+    ("fail 2> /dev/null | two", "read 3 bytes\n"),
+]
+
+
+@pytest.mark.parametrize(("script", "expected"), SYNC_PIPELINES)
+def test_execute_sync_runs_commands_of_one_pipeline_together(script, expected):
+    result = _pipeline_shell().execute_sync(script)
+    assert (result.exit_code, result.stdout) == (0, expected), result.error
+
+
+@pytest.mark.parametrize(("script", "expected"), SYNC_PIPELINES)
+async def test_execute_gives_the_same_as_execute_sync(script, expected):
+    result = await _pipeline_shell().execute(script)
+    assert (result.exit_code, result.stdout) == (0, expected), result.error
+
+
+def test_execute_sync_pipeline_repeats_and_works_in_a_tool():
+    for factory in (Bash, BashTool):
+        shell = _pipeline_shell(factory)
+        for _ in range(20):
+            assert shell.execute_sync("one | up | two").stdout == "read 4 bytes\n"
+
+
+async def test_execute_sync_pipeline_on_a_thread_with_a_running_loop():
+    assert _pipeline_shell().execute_sync("one | two").stdout == "read 4 bytes\n"
+
+
+def test_execute_sync_timeout_cancels_every_command_of_a_pipeline():
+    shell = Bash(timeout_seconds=1)
+    events = []
+
+    async def hang(ctx):
+        events.append("started")
+        try:
+            await asyncio.sleep(60)
+        finally:
+            events.append("ended")
+        return 0
+
+    async def ok(ctx):
+        await ctx.stdout.write(b"ok")
+        return 0
+
+    shell.add_command("hang", hang)
+    shell.add_command("ok", ok)
+    assert shell.execute_sync("hang | hang | hang").exit_code == 124
+    # The loop is usable again, and nothing of the first call is left on it.
+    assert shell.execute_sync("ok").stdout == "ok"
+    assert events.count("started") == events.count("ended") == 3

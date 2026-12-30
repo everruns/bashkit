@@ -238,6 +238,10 @@ impl FileSystem for FollowFs {
             .await)
     }
 
+    async fn open_reader(&self, path: &Path) -> Result<Option<Box<dyn super::FileReader>>> {
+        retry_resolved!(self, followed, path, |p| self.inner.open_reader(p).await)
+    }
+
     async fn write_file(&self, path: &Path, content: &[u8]) -> Result<()> {
         let target = self.write_target(path).await?;
         self.inner.write_file(&target, content).await

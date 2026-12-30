@@ -120,6 +120,12 @@ impl Builtin for Cat {
                 } else {
                     vfs_join(ctx.cwd, file).to_string_lossy().into_owned()
                 };
+                if let Some(mut parts) = ctx.open_parts(Path::new(&path)).await? {
+                    while let Some(part) = next_part(&mut parts, file, &mut stderr).await? {
+                        append(&mut raw, &mut head, &part)?;
+                    }
+                    continue;
+                }
                 match ctx.fs.read_file(Path::new(&path)).await {
                     Ok(bytes) => append(&mut raw, &mut head, &bytes)?,
                     // GNU cat reports the operand and goes on with the rest.
@@ -148,6 +154,24 @@ impl Builtin for Cat {
             result.exit_code = 1;
         }
         Ok(result)
+    }
+}
+
+/// The next part of a large file, `None` at its end. A read that fails is
+/// reported; what came before it stays.
+async fn next_part(
+    parts: &mut crate::fs::FileParts,
+    file: &str,
+    stderr: &mut String,
+) -> Result<Option<Vec<u8>>> {
+    match parts.read(crate::fs::PART_BYTES).await {
+        Ok(part) => Ok((!part.is_empty()).then_some(part)),
+        Err(e @ (crate::Error::ResourceLimit(_) | crate::Error::Cancelled)) => Err(e),
+        Err(e) => {
+            let reason = crate::error::io_error_reason(&e);
+            stderr.push_str(&format!("cat: {file}: {reason}\n"));
+            Ok(None)
+        }
     }
 }
 
@@ -226,6 +250,18 @@ async fn stream_plain(
                 }
                 stderr.push_str(&crate::fs::EndlessDevice::limit_message("cat", file));
                 code = 1;
+                continue;
+            }
+            if let Some(mut parts) = ctx.open_parts(Path::new(&path)).await? {
+                let before = stderr.len();
+                while let Some(part) = next_part(&mut parts, file, &mut stderr).await? {
+                    if !send(ctx, stream, &part).await? {
+                        return Ok(ExecResult::err(stderr, 141));
+                    }
+                }
+                if stderr.len() > before {
+                    code = 1;
+                }
                 continue;
             }
             match ctx.fs.read_file(Path::new(&path)).await {

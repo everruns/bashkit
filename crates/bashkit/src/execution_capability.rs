@@ -368,6 +368,26 @@ impl ExecutionFileSystem {
     }
 }
 
+/// An open file of [`ExecutionFileSystem`], revoked with it.
+struct ExecutionFileReader {
+    inner: Box<dyn crate::FileReader>,
+    scope: Arc<ExecutionScope>,
+}
+
+#[async_trait::async_trait]
+impl crate::FileReader for ExecutionFileReader {
+    async fn read_at(&mut self, offset: u64, max_len: usize) -> crate::Result<Vec<u8>> {
+        self.scope
+            .run(self.inner.read_at(offset, max_len))
+            .await
+            .map_err(|_| ExecutionFileSystem::revoked())?
+    }
+
+    fn size(&self) -> u64 {
+        self.inner.size()
+    }
+}
+
 #[async_trait::async_trait]
 impl crate::FileSystemExt for ExecutionFileSystem {
     fn usage(&self) -> crate::FsUsage {
@@ -419,6 +439,19 @@ impl crate::FileSystem for ExecutionFileSystem {
         charge: crate::ReadCharge<'_>,
     ) -> crate::Result<Vec<u8>> {
         self.run(self.inner.read_file_bounded(path, charge)).await?
+    }
+
+    async fn open_reader(
+        &self,
+        path: &std::path::Path,
+    ) -> crate::Result<Option<Box<dyn crate::FileReader>>> {
+        let reader = self.run(self.inner.open_reader(path)).await??;
+        Ok(reader.map(|inner| {
+            Box::new(ExecutionFileReader {
+                inner,
+                scope: Arc::clone(&self.scope),
+            }) as Box<dyn crate::FileReader>
+        }))
     }
 
     async fn write_file(&self, path: &std::path::Path, content: &[u8]) -> crate::Result<()> {

@@ -85,6 +85,10 @@ pub struct FsLimits {
 
     /// Maximum size of a single file in bytes.
     /// Default: 10MB (10,000,000 bytes)
+    ///
+    /// Also the most that one command may hold of a file. Commands that read a
+    /// mounted host file in parts (`cat`, `head`, `wc`, `grep`, ...) are bounded
+    /// by `ExecutionLimits::max_aggregate_input_bytes` instead.
     pub max_file_size: u64,
 
     /// Maximum number of files (not including directories).

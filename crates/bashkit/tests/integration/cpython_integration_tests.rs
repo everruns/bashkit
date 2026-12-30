@@ -756,3 +756,36 @@ async fn bashkit_snapshot_round_trips_python_output() {
         .unwrap();
     assert_eq!(r.stdout, "42 1 /tmp\n", "{}", r.stderr);
 }
+
+/// #3305: a host file over the limit is `EFBIG`, not "No space left". Opened
+/// for reading only, it is read in parts and has no limit of its own.
+#[cfg(feature = "realfs")]
+#[tokio::test]
+async fn a_mounted_file_is_read_up_to_max_file_size() {
+    use bashkit::FsLimits;
+
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("f"), vec![b'x'; 10_000_001]).unwrap();
+    let code = r#"python3 -c '
+for mode in "rb", "r+b":
+    try:
+        print(len(open("/m/f", mode).read()))
+    except OSError as e:
+        import errno; print(errno.errorcode[e.errno])'"#;
+    for (limits, expected) in [
+        (FsLimits::new(), "10000001\nEFBIG\n"),
+        (
+            FsLimits::new().max_file_size(20_000_000),
+            "10000001\n10000001\n",
+        ),
+    ] {
+        let mut bash = Bash::builder()
+            .allowed_mount_paths([dir.path()])
+            .filesystem_limits(limits)
+            .mount_real_readwrite_at(dir.path(), "/m")
+            .cpython()
+            .build();
+        let result = bash.exec(code).await.unwrap();
+        assert_eq!(result.stdout, expected, "{}", result.stderr);
+    }
+}

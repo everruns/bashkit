@@ -411,6 +411,13 @@ alive until released, stashing it extends resource lifetime past `del bash`
 | `execute_sync()`, no running loop | **Private event loop** shared across calls on the same `Bash` instance |
 | `execute_sync()`, running loop present (e.g. Jupyter / IPython) | **Background daemon thread** with its own fresh event loop |
 
+The private loop runs the callbacks of one call as tasks beside each other,
+like the caller's loop does (#3306). It took them one by one before, so in
+`one | two` the reader waited for a writer that was still in the queue, until
+the execution timeout. The worker runs the loop while any callback is active
+(`PrivateLoopShared` in `src/lib.rs`) and stops it when the last one ends, so
+a task that a callback leaves behind goes on only while another callback runs.
+
 The background-thread path is selected via `asyncio.get_running_loop()`
 succeeding; the awaitable's `run_until_complete` is wrapped in
 `context.run()` so ContextVars propagate despite the thread switch. The

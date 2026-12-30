@@ -220,6 +220,10 @@ console.log(bash.executeSync("ls /workspace").stdout);
 bash.unmount("/workspace");
 ```
 
+A script can read files up to 10 MB from a real directory. Pass `maxFileSize`
+to `FileSystem.real()` to change that. A host path given to `new Bash({ mounts })`
+or `bash.mount()` uses the `fsLimits.maxFileSize` of the `Bash`.
+
 ### Lazy Filesystems
 
 `FileSystem.lazy()` loads a tree on demand from two callbacks, so a large
@@ -253,15 +257,17 @@ await bash.execute("grep -rl TODO /repo/src"); // lists /, /src, then reads matc
   passes `/src` for `/repo/src`.
 - Results are cached per handle and shared by every instance that mounts it.
   Concurrent first reads of one path share one call, and missing paths are
-  remembered. The cache is bounded by the default filesystem limits (100 MB
-  and 10,000 files of content, and 1,000,000 directory entries) and evicts
-  oldest entries first. There is no invalidation: create a new handle to see
-  changes in the source.
+  remembered. The cache is bounded by 100 MB and 10,000 files of content and
+  1,000,000 directory entries, and evicts oldest entries first. Change the
+  first two with `maxTotalBytes` and `maxFileCount` in
+  `FileSystem.lazy(source, { fsLimits })`. There is no invalidation: create a
+  new handle to see changes in the source.
 - The filesystem is read-only. Scripts can only reach paths a parent listing
   declared, entry names follow the same rules as in-memory files (no `/`,
   `\`, control characters or bidi overrides), and files
-  whose declared `size` exceeds the 10 MB file limit fail with
-  `File too large` without being fetched. Content that turns out larger is
+  whose declared `size` exceeds the file limit (10 MB, or
+  `fsLimits.maxFileSize`) fail with `File too large` without being fetched.
+  Content that turns out larger is
   rejected after `readFile` returns it, so declare `size` when you know it.
 - Callback errors reach the script as a short message with host paths and
   IPv4 addresses removed; stacks are never exposed. Other text (hostnames,

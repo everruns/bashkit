@@ -323,7 +323,7 @@
 //!
 //! ```toml
 //! [dependencies]
-//! bashkit = { version = "0.25.0", features = ["git"] }
+//! bashkit = { version = "0.26.0", features = ["git"] }
 //! ```
 //!
 //! ```rust,ignore
@@ -354,7 +354,7 @@
 //!
 //! ```toml
 //! [dependencies]
-//! bashkit = { version = "0.25.0", features = ["python"] }
+//! bashkit = { version = "0.26.0", features = ["python"] }
 //! ```
 //!
 //! ```rust,ignore
@@ -550,9 +550,9 @@ pub enum ExperimentalPlanBenchmarkControl {
     InterpreterOnly,
 }
 pub use fs::{
-    DirEntry, DirListing, FileSystem, FileSystemExt, FileType, FsBackend, FsLimitExceeded,
-    FsLimits, FsUsage, InMemoryFs, LazyDirEntry, LazyEntryKind, LazyFileContent, LazyFs,
-    LazyLoader, LazyProvider, Metadata, MountableFs, NamespaceAccess, NamespaceFs,
+    DirEntry, DirListing, FileReader, FileSystem, FileSystemExt, FileType, FsBackend,
+    FsLimitExceeded, FsLimits, FsUsage, InMemoryFs, LazyDirEntry, LazyEntryKind, LazyFileContent,
+    LazyFs, LazyLoader, LazyProvider, Metadata, MountableFs, NamespaceAccess, NamespaceFs,
     NamespaceFsBuilder, OverlayFs, PosixFs, ReadCharge, ReadOnlyFs, SearchCapabilities,
     SearchCapable, SearchMatch, SearchProvider, SearchQuery, SearchResults, VfsEntry, VfsEntryKind,
     VfsSnapshot, WalkOptions, charge_dir_entry, charge_read, normalize_path,
@@ -2358,6 +2358,10 @@ impl BashBuilder {
     }
 
     /// Override quotas for the builder-managed in-memory filesystem.
+    ///
+    /// `max_file_size` is also the largest file that a script can read from a
+    /// real directory mounted through this builder (`mount_real_*`). The other
+    /// limits do not apply to real mounts.
     pub fn filesystem_limits(mut self, limits: FsLimits) -> Self {
         self.filesystem_limits = limits;
         self
@@ -3896,6 +3900,7 @@ impl BashBuilder {
         let (base_fs, host_mounts) = Self::apply_real_mounts(
             &self.real_mounts,
             self.mount_path_allowlist.as_deref(),
+            self.filesystem_limits.max_file_size,
             base_fs,
             &clock,
         );
@@ -4095,6 +4100,7 @@ impl BashBuilder {
     fn apply_real_mounts(
         real_mounts: &[MountedRealDir],
         mount_allowlist: Option<&[PathBuf]>,
+        max_read_size: u64,
         base_fs: Arc<dyn FileSystem>,
         clock: &SandboxClock,
     ) -> (Arc<dyn FileSystem>, HostMounts) {
@@ -4171,7 +4177,7 @@ impl BashBuilder {
             }
 
             let real_backend = match fs::RealFs::new(&canonical_host, m.mode) {
-                Ok(b) => b,
+                Ok(b) => b.with_max_read_size(max_read_size),
                 Err(e) => {
                     eprintln!(
                         "bashkit: warning: failed to mount {}: {}",

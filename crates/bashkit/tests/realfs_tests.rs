@@ -1527,3 +1527,66 @@ async fn root_real_mount_keeps_filesystem_limits() {
         );
     }
 }
+
+/// #3305: `FsLimits::max_file_size` is the limit for reads from the host too,
+/// for every way to mount a directory. It was 10 MB whatever the host set.
+#[tokio::test]
+async fn max_file_size_limits_reads_from_every_kind_of_mount() {
+    use bashkit::FsLimits;
+
+    let dir = tempfile::tempdir().unwrap();
+    let write = |name: &str, len: usize| {
+        std::fs::write(dir.path().join(name), vec![b'x'; len]).unwrap();
+    };
+    write("small", 100);
+    write("exact", 1000);
+    write("over", 1001);
+    write("large", 10_000_001);
+    write("huge", 20_000_001);
+
+    let shells = |max: Option<u64>| {
+        let host = dir.path();
+        let builder = || {
+            let builder = builder_allowing_host_paths(&[host]);
+            match max {
+                Some(max) => builder.filesystem_limits(FsLimits::new().max_file_size(max)),
+                None => builder,
+            }
+        };
+        [
+            ("/m/", builder().mount_real_readonly_at(host, "/m").build()),
+            ("/m/", builder().mount_real_readwrite_at(host, "/m").build()),
+            ("/", builder().mount_real_readonly(host).build()),
+            ("/", builder().mount_real_readwrite(host).build()),
+        ]
+    };
+    for (max, reads, refuses) in [
+        (None, vec!["small", "over"], vec!["large"]),
+        (Some(1000), vec!["small", "exact"], vec!["over", "large"]),
+        (Some(20_000_000), vec!["over", "large"], vec!["huge"]),
+        (Some(u64::MAX), vec!["large", "huge"], vec![]),
+    ] {
+        for (at, mut bash) in shells(max) {
+            // Reading in parts does not depend on the size of the file.
+            for name in reads.iter().chain(&refuses) {
+                let script = format!("head -c 8 {at}{name}; echo; head -c 3 < {at}{name}");
+                let result = bash.exec(&script).await.unwrap();
+                assert_eq!(result.stdout, "xxxxxxxx\nxxx", "{max:?} {at}{name}");
+            }
+            for name in &reads {
+                let script = format!("sort {at}{name} | head -c 8");
+                let result = bash.exec(&script).await.unwrap();
+                assert_eq!(result.stdout, "xxxxxxxx", "{max:?} {at}{name}");
+            }
+            for name in &refuses {
+                let result = bash.exec(&format!("sort {at}{name}")).await.unwrap();
+                assert_ne!(result.exit_code, 0, "{max:?} {at}{name}");
+                assert!(
+                    result.stderr.contains("exceeds read limit"),
+                    "{}",
+                    result.stderr
+                );
+            }
+        }
+    }
+}

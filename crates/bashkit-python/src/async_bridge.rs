@@ -20,7 +20,7 @@ static PRIVATE_LOOPS: Mutex<(bool, Vec<Weak<super::PyPrivateAsyncLoop>>)> =
 pub(super) fn register_private_loop(private_loop: &Arc<super::PyPrivateAsyncLoop>) {
     let mut registry = PRIVATE_LOOPS.lock().expect("private loops registry lock");
     if registry.0 {
-        private_loop.closing.store(true, Ordering::Release);
+        private_loop.shared.closing.store(true, Ordering::Release);
     } else {
         registry.1.retain(|entry| entry.strong_count() > 0);
         registry.1.push(Arc::downgrade(private_loop));
@@ -132,7 +132,7 @@ pub(super) fn shutdown(py: Python<'_>) {
             .collect::<Vec<_>>()
     };
     for private_loop in &private_loops {
-        private_loop.closing.store(true, Ordering::Release);
+        private_loop.shared.closing.store(true, Ordering::Release);
         private_loop.cancel_inflight();
     }
     for private_loop in private_loops {

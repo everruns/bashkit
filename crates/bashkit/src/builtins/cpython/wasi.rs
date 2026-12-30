@@ -128,6 +128,18 @@ struct OpenFile {
     append: bool,
     dirty: bool,
     modified: SystemTime,
+    /// A large file opened only for reading: read as the guest asks, and
+    /// `data` stays empty.
+    parts: Option<Box<dyn crate::fs::FileReader>>,
+}
+
+impl OpenFile {
+    fn len(&self) -> u64 {
+        match &self.parts {
+            Some(parts) => parts.size(),
+            None => self.data.len() as u64,
+        }
+    }
 }
 
 struct OpenDir {
@@ -184,6 +196,8 @@ pub(crate) struct GuestState {
     pub(crate) flush_error: Option<Errno>,
     /// HTTP bridge state (`bashkit.http_request`).
     pub(crate) http: super::http::HttpState,
+    /// The zone of the last `tzset`; none is UTC.
+    pub(crate) zone: Option<crate::builtins::date::GuestZone>,
 }
 
 /// Exit requested through `proc_exit`.
@@ -247,6 +261,7 @@ impl GuestState {
             max_file_size,
             flush_error: None,
             http: config.http,
+            zone: None,
         }
     }
 
@@ -399,6 +414,7 @@ fn map_fs_error(e: &crate::Error) -> Errno {
             ErrorKind::AlreadyExists => return EEXIST,
             ErrorKind::PermissionDenied => return EACCES,
             ErrorKind::InvalidInput => return EINVAL,
+            ErrorKind::FileTooLarge => return EFBIG,
             _ => {}
         }
     }
@@ -813,7 +829,7 @@ pub(crate) fn add_to_linker(linker: &mut Linker<GuestState>) -> wasmtime::Result
                     let stat = match c.data().fd(fd as u32)? {
                         Fd::File(f) => Stat {
                             filetype: FILETYPE_REGULAR_FILE,
-                            size: f.data.len() as u64,
+                            size: f.len(),
                             mtime: nanos(f.modified),
                             ino: inode(&f.path),
                         },
@@ -885,23 +901,27 @@ pub(crate) fn add_to_linker(linker: &mut Linker<GuestState>) -> wasmtime::Result
     )?;
 
     // fd: data
-    linker.func_wrap(
+    linker.func_wrap_async(
         MODULE,
         "fd_read",
-        |mut c: Caller<'_, GuestState>, fd: i32, iovs: i32, n: i32, nread: i32| {
-            ret(fd_read(&mut c, fd as u32, iovs, n, None)
-                .and_then(|k| write_u32(&mut c, nread, k as u32)))
+        |mut c: Caller<'_, GuestState>, (fd, iovs, n, nread): (i32, i32, i32, i32)| {
+            Box::new(async move {
+                let r = fd_read(&mut c, fd as u32, iovs, n, None).await;
+                ret(r.and_then(|k| write_u32(&mut c, nread, k as u32)))
+            })
         },
     )?;
-    linker.func_wrap(
+    linker.func_wrap_async(
         MODULE,
         "fd_pread",
-        |mut c: Caller<'_, GuestState>, fd: i32, iovs: i32, n: i32, offset: i64, nread: i32| {
-            let r = u64::try_from(offset)
-                .map_err(|_| EINVAL)
-                .and_then(|off| fd_read(&mut c, fd as u32, iovs, n, Some(off)))
-                .and_then(|k| write_u32(&mut c, nread, k as u32));
-            ret(r)
+        |mut c: Caller<'_, GuestState>, (fd, iovs, n, offset, nread): (i32, i32, i32, i64, i32)| {
+            Box::new(async move {
+                let r = match u64::try_from(offset) {
+                    Ok(offset) => fd_read(&mut c, fd as u32, iovs, n, Some(offset)).await,
+                    Err(_) => Err(EINVAL),
+                };
+                ret(r.and_then(|k| write_u32(&mut c, nread, k as u32)))
+            })
         },
     )?;
     linker.func_wrap(
@@ -936,7 +956,7 @@ pub(crate) fn add_to_linker(linker: &mut Linker<GuestState>) -> wasmtime::Result
                 let base: i128 = match whence {
                     0 => 0,
                     1 => i128::from(file.pos),
-                    2 => file.data.len() as i128,
+                    2 => i128::from(file.len()),
                     _ => return Err(EINVAL),
                 };
                 let next = base + i128::from(offset);
@@ -1259,7 +1279,7 @@ fn write_string_table(
     write_bytes(c, buf, &blob)
 }
 
-fn fd_read(
+async fn fd_read(
     c: &mut Caller<'_, GuestState>,
     fd: u32,
     iovs: i32,
@@ -1268,6 +1288,23 @@ fn fd_read(
 ) -> Result<usize, Errno> {
     let iovs = read_iovs(c, iovs, n)?;
     let want = total_len(&iovs);
+    if let Fd::File(f) = c.data_mut().fd_mut(fd)?
+        && f.read
+        && let Some(mut parts) = f.parts.take()
+    {
+        let pos = offset.unwrap_or(f.pos);
+        let read = parts.read_at(pos, want).await;
+        if let Ok(Fd::File(f)) = c.data_mut().fd_mut(fd) {
+            f.parts = Some(parts);
+            if offset.is_none()
+                && let Ok(chunk) = &read
+            {
+                f.pos = pos + chunk.len() as u64;
+            }
+        }
+        let chunk = read.map_err(|e| map_fs_error(&e))?;
+        return scatter(c, &iovs, &chunk);
+    }
     let chunk: Vec<u8> = {
         let state = c.data_mut();
         match state.fd_mut(fd)? {
@@ -1515,6 +1552,7 @@ async fn path_open(
             append: false,
             dirty: false,
             modified: UNIX_EPOCH,
+            parts: None,
         })));
     }
 
@@ -1540,7 +1578,13 @@ async fn path_open(
             if creat && excl {
                 return Err(EEXIST);
             }
-            let data = if trunc {
+            // What fails here fails again below, with the right error.
+            let parts = if write || trunc {
+                None
+            } else {
+                fs.open_reader(&path).await.ok().flatten()
+            };
+            let data = if trunc || parts.is_some() {
                 Vec::new()
             } else {
                 let bytes = fs.read_file(&path).await.map_err(|e| map_fs_error(&e))?;
@@ -1556,6 +1600,7 @@ async fn path_open(
                 append,
                 dirty: trunc && m.size > 0,
                 modified: m.modified,
+                parts,
             })))
         }
         Err(e) => {
@@ -1592,6 +1637,7 @@ async fn path_open(
                 append,
                 dirty: false,
                 modified,
+                parts: None,
             })))
         }
     }
@@ -1639,9 +1685,7 @@ async fn poll_oneoff(
                 let fd = u32::from_le_bytes(sub[16..20].try_into().map_err(|_| EINVAL)?);
                 let (error, nbytes) = match c.data().fd(fd) {
                     Ok(Fd::Stdin) => (SUCCESS, (c.data().stdin.len() - c.data().stdin_pos) as u64),
-                    Ok(Fd::File(f)) => {
-                        (SUCCESS, f.data.len().saturating_sub(f.pos as usize) as u64)
-                    }
+                    Ok(Fd::File(f)) => (SUCCESS, f.len().saturating_sub(f.pos)),
                     Ok(_) => (SUCCESS, 0),
                     Err(e) => (e, 0),
                 };

@@ -420,6 +420,7 @@ impl NativeFileSystemState {
         host_path: String,
         writable: Option<bool>,
         allowed_mount_paths: Option<Vec<String>>,
+        fs_limits: Option<&JsFsLimits>,
     ) -> napi::Result<Self> {
         let is_writable = writable.unwrap_or(false);
         if is_writable {
@@ -439,7 +440,8 @@ impl NativeFileSystemState {
             RealFsMode::ReadOnly
         };
         let backend = RealFs::new(&canonical_host, mode)
-            .map_err(|e| napi::Error::from_reason(e.to_string()))?;
+            .map_err(|e| napi::Error::from_reason(e.to_string()))?
+            .with_max_read_size(standalone_fs_limits(fs_limits).max_file_size);
         let fs: Arc<dyn BashFileSystem> = Arc::new(PosixFs::new(backend));
         Ok(Self::from_static(fs))
     }
@@ -650,11 +652,13 @@ pub fn real_file_system(
     host_path: String,
     writable: Option<bool>,
     allowed_mount_paths: Option<Vec<String>>,
+    fs_limits: Option<JsFsLimits>,
 ) -> napi::Result<External<NativeFileSystemState>> {
     Ok(External::new(NativeFileSystemState::real(
         host_path,
         writable,
         allowed_mount_paths,
+        fs_limits.as_ref(),
     )?))
 }
 
@@ -665,17 +669,21 @@ pub fn real_file_system(
 /// `bashkit::LazyFs` owns caching and validation.
 #[napi(
     js_name = "__lazyFileSystem",
-    ts_args_type = "dispatcher: (request: string) => Promise<string>"
+    ts_args_type = "dispatcher: (request: string) => Promise<string>, fsLimits?: JsFsLimits"
 )]
 pub fn lazy_file_system(
     dispatcher: napi::bindgen_prelude::Function<String, napi::bindgen_prelude::Promise<String>>,
+    fs_limits: Option<JsFsLimits>,
 ) -> napi::Result<External<NativeFileSystemState>> {
     let tsfn: lazy_fs::LazyFsTsfn = dispatcher
         .build_threadsafe_function::<String>()
         .weak::<true>()
         .build()?;
     let provider = lazy_fs::JsLazyProvider::new(tsfn);
-    let lazy: Arc<dyn BashFileSystem> = Arc::new(PosixFs::new(LazyFs::new(provider)));
+    let lazy: Arc<dyn BashFileSystem> = Arc::new(PosixFs::new(LazyFs::with_limits(
+        provider,
+        standalone_fs_limits(fs_limits.as_ref()),
+    )));
     let fs: Arc<dyn BashFileSystem> = Arc::new(ReadOnlyFs::new(lazy));
     Ok(External::new(NativeFileSystemState::lazy(fs)))
 }
@@ -2823,7 +2831,8 @@ impl Bash {
             };
             let real_backend = RealFs::open(&canonical_host, mode)
                 .await
-                .map_err(|e| napi::Error::from_reason(e.to_string()))?;
+                .map_err(|e| napi::Error::from_reason(e.to_string()))?
+                .with_max_read_size(bash.fs().limits().max_file_size);
             let fs: Arc<dyn BashFileSystem> = Arc::new(PosixFs::new(real_backend));
             bash.mount(Path::new(&vfs_path), fs)
                 .map_err(|e| napi::Error::from_reason(e.to_string()))?;
@@ -3657,7 +3666,8 @@ impl BashTool {
             };
             let real_backend = RealFs::open(&canonical_host, mode)
                 .await
-                .map_err(|e| napi::Error::from_reason(e.to_string()))?;
+                .map_err(|e| napi::Error::from_reason(e.to_string()))?
+                .with_max_read_size(bash.fs().limits().max_file_size);
             let fs: Arc<dyn BashFileSystem> = Arc::new(PosixFs::new(real_backend));
             bash.mount(Path::new(&vfs_path), fs)
                 .map_err(|e| napi::Error::from_reason(e.to_string()))?;
@@ -4295,6 +4305,14 @@ fn build_limits(state: &SharedState) -> ExecutionLimits {
 
 /// Layer `fsLimits` over `base` (the profile's quotas, or the defaults for a
 /// standalone `FileSystem`). Omitted names keep the base value.
+/// Limits of a filesystem that is made outside a `Bash`.
+fn standalone_fs_limits(overrides: Option<&JsFsLimits>) -> FsLimits {
+    let defaults = FsLimits::default();
+    overrides.map_or(defaults.clone(), |limits| {
+        build_fs_limits(&defaults, limits)
+    })
+}
+
 fn build_fs_limits(base: &FsLimits, overrides: &JsFsLimits) -> FsLimits {
     let mut limits = base.clone();
     if let Some(v) = overrides.max_total_bytes {

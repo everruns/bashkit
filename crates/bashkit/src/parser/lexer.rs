@@ -1209,6 +1209,9 @@ impl<'a> Lexer<'a> {
                     continue;
                 }
 
+                if self.dollar_is_literal() {
+                    word.push('\x00');
+                }
                 has_unquoted_expansion = true;
                 word.push(ch); // push the '$'
 
@@ -1580,9 +1583,12 @@ impl<'a> Lexer<'a> {
                         Self::push_literal_with_escaped_dollar(content, &segment);
                         flags.quoted_ranges.push((start, content.len()));
                     } else {
+                        self.advance();
+                        if self.dollar_is_literal() {
+                            content.push('\x00');
+                        }
                         flags.has_unquoted_expansion = true;
                         content.push('$');
-                        self.advance();
                         // `"a"$(cmd)`, `"a"$((n))`, `"a"${x:-a b}`: read the
                         // whole expansion, as `read_word` does.
                         if let Err(e) = self.read_continuation_expansion(content) {
@@ -2200,6 +2206,9 @@ impl<'a> Lexer<'a> {
                         // `$"..."` is `"..."`: the next turn reads it.
                         Some('"') => {}
                         next => {
+                            if self.dollar_is_literal() {
+                                word.push('\x00');
+                            }
                             word.push('$');
                             if next == Some('[') {
                                 self.read_dollar_bracket_arith(word);
@@ -2219,13 +2228,7 @@ impl<'a> Lexer<'a> {
                             self.advance();
                         }
                         Some(esc) => {
-                            // Keep `\$` literal through parse_word.
-                            if matches!(esc, '$' | '`') {
-                                word.push('\x00');
-                            } else {
-                                word.push('\\');
-                            }
-                            push_literal_char(word, esc);
+                            Self::push_extglob_literal(word, esc);
                             self.advance();
                             escaped = true;
                         }
@@ -2344,6 +2347,13 @@ impl<'a> Lexer<'a> {
             }
         }
         Ok(false)
+    }
+
+    /// Whether a character is escaped right after an unquoted `$`:
+    /// `$\{a}` is no `${a}`, and `$\x` no `$x`.
+    fn dollar_is_literal(&self) -> bool {
+        let mut next = self.lookahead();
+        next.next() == Some('\\') && next.next().is_some_and(|c| c != '\n')
     }
 
     /// Copy the name of `$?`, `$*` and the like when `word` ends with its

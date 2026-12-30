@@ -21,6 +21,9 @@
 use super::*;
 use crate::error::io_error_reason;
 
+/// The most that bash puts into a pipe for a here-document or here-string.
+const HERE_DOC_PIPE_BYTES: usize = 64 * 1024;
+
 /// A redirect target that brace expansion, word splitting or pathname
 /// expansion could turn into other than one word (`> $f`, `> out-*`,
 /// `> a-{1,2}`), or one with a quoted expansion. Plain words skip the
@@ -206,9 +209,15 @@ impl Interpreter {
             .process_input_redirections(
                 None,
                 std::slice::from_ref(&as_stdin),
-                InputUse::of(StdinDemand::Nothing),
+                InputUse {
+                    parts: InParts::Shared,
+                    ..InputUse::of(StdinDemand::Nothing)
+                },
             )
             .await?;
+        if let Some(fd) = setup.shared {
+            return Ok(Some(fd));
+        }
         Ok(Some(match setup.stdin {
             Some(data) => coproc::InputFd::new(data),
             // `3</dev/stdin`.
@@ -364,6 +373,25 @@ impl Interpreter {
         })())
     }
 
+    /// Open the target of `< path` to be read in parts. `None`: read it whole
+    /// (`read_input_stream`), which also reports what is wrong with it.
+    async fn open_input_parts(
+        &self,
+        path: &Path,
+        parts: InParts,
+    ) -> Result<Option<super::stdin::ShellStdin>> {
+        if parts == InParts::No || self.proc_subs.input_len(path).is_some() {
+            return Ok(None);
+        }
+        let budget = &self.execution_budget;
+        let Some(file) = crate::fs::FileParts::open(&*self.fs, path, Some(budget)).await? else {
+            return Ok(None);
+        };
+        let shared = parts == InParts::Shared;
+        let max = self.fs.limits().max_file_size;
+        super::stdin::ShellStdin::of_file(file, shared, max, budget).map(Some)
+    }
+
     /// Admit a backend read before loading and retain its capacity through decoding.
     // THREAT[TM-DOS-103]: metadata and device ceilings precede VFS allocation.
     async fn read_input_stream(&self, path: &Path, create: bool) -> Result<crate::StreamData> {
@@ -422,7 +450,12 @@ impl Interpreter {
         budget.consume_input(bytes.len().saturating_sub(size))?;
         raw.merge(budget.lease_bytes(bytes.capacity().saturating_sub(size))?);
         let (stream, text) = crate::StreamData::from_admitted_bytes(bytes, budget)?;
-        Ok(stream.with_storage([Some(raw), text]))
+        let stream = stream.with_storage([Some(raw), text]);
+        Ok(if buffered.is_some() {
+            stream
+        } else {
+            stream.marked_seekable()
+        })
     }
 
     fn input_stream_from_text(
@@ -444,8 +477,15 @@ impl Interpreter {
                 .checked_mul(2)
                 .ok_or_else(|| LimitExceeded::Memory("input redirection size overflow".into()))?,
         )?;
+        // bash writes a here-document into a pipe if it fits, else into a file.
+        let fits_pipe = text.len() <= HERE_DOC_PIPE_BYTES;
         let (stream, storage) = crate::StreamData::from_budgeted_string(text, Some(budget))?;
-        Ok(stream.with_storage(storage))
+        let stream = stream.with_storage(storage);
+        Ok(if fits_pipe {
+            stream
+        } else {
+            stream.marked_seekable()
+        })
     }
 
     /// Expand a redirect's target word.
@@ -558,9 +598,8 @@ impl Interpreter {
                         self.fd_alias(&path).and_then(|n| self.input_fds.get(&n))
                     {
                         let fd = fd.clone();
-                        let content =
-                            Box::pin(self.take_input(&fd.source, demand, input.read_args)).await;
-                        stdin = content;
+                        stdin =
+                            Box::pin(self.take_input(&fd.source, demand, input.read_args)).await?;
                     } else if is_dev_null(&path) {
                         stdin = Some(crate::StreamData::new()); // EOF
                     } else if !self.shell_features.has_file_redirects() {
@@ -573,6 +612,12 @@ impl Interpreter {
                         // `head -c N < /dev/zero`: exactly what is asked (#3159).
                         let content = endless?;
                         stdin = Some(content);
+                    } else if let Some(source) =
+                        Box::pin(self.open_input_parts(&path, input.parts)).await?
+                    {
+                        if high_fd.is_none() {
+                            shared = Some((index, coproc::InputFd::sharing(source)));
+                        }
                     } else {
                         // Lexical check only: no extra VFS round trip for
                         // ordinary files.
@@ -649,7 +694,7 @@ impl Interpreter {
                         Some(fd) => {
                             let mut content =
                                 Box::pin(self.take_input(&fd.source, demand, input.read_args))
-                                    .await;
+                                    .await?;
                             if let Some(content) = &mut content {
                                 content.admit_storage(&self.execution_budget)?;
                             }
@@ -1027,6 +1072,20 @@ impl Interpreter {
                         self.diag(format!("{target_path}: {}\n", io_error_reason(&e))),
                         1,
                     )));
+                }
+                if !read_write
+                    && let Some(source) =
+                        Box::pin(self.open_input_parts(&path, InParts::Shared)).await?
+                {
+                    match fd {
+                        Some(n) => {
+                            self.ensure_persistent_fd_capacity(n)?;
+                            self.close_fd(n);
+                            self.input_fds.insert(n, coproc::InputFd::sharing(source));
+                        }
+                        None => self.stdin = source,
+                    }
+                    return Ok(None);
                 }
                 let content = match Box::pin(self.read_input_stream(&path, false)).await {
                     Ok(c) => c,

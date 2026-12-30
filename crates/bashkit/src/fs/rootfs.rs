@@ -498,6 +498,13 @@ impl FileSystem for RootFs {
         }
     }
 
+    async fn open_reader(&self, path: &Path) -> Result<Option<Box<dyn super::FileReader>>> {
+        match self.served_by_sys(path).await {
+            Some(_) => Ok(None),
+            None => self.inner.open_reader(path).await,
+        }
+    }
+
     async fn write_file(&self, path: &Path, content: &[u8]) -> Result<()> {
         self.guard_sys_only(path).await?;
         self.ensure_parent(path).await?;

@@ -861,3 +861,56 @@ async fn runs_on_the_everruns_simulator() {
         "Hello from the simulator.\n",
     );
 }
+
+/// RUSTSEC-2026-0733: the event stream parser under the drivers panics when a
+/// reply starts with a byte order mark. That fails the one command: the host,
+/// the script, and later calls go on.
+#[cfg(feature = "anthropic")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reply_that_starts_with_a_byte_order_mark_fails_one_command() {
+    use std::io::{Read, Write};
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1/messages", server.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in server.incoming() {
+            let mut stream = stream.unwrap();
+            let mut request = Vec::new();
+            let mut byte = [0];
+            while !request.ends_with(b"\r\n\r\n") && stream.read(&mut byte).unwrap() == 1 {
+                request.push(byte[0]);
+            }
+            let head = String::from_utf8(request).unwrap().to_lowercase();
+            let length = head
+                .lines()
+                .find_map(|line| line.strip_prefix("content-length: "))
+                .map_or(0, |length| length.parse().unwrap());
+            stream.read_exact(&mut vec![0; length]).unwrap();
+            let body = "\u{feff}event: ping\ndata: {\"type\": \"ping\"}\n\n";
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\
+                 content-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        }
+    });
+    let provider = Provider::new(
+        "bom",
+        bashkit_llm::drivers::anthropic::AnthropicChatDriver::new(),
+    )
+    .base_url(url);
+    let fake = Fake::text("fine");
+    let mut bash = shell(
+        Llm::builder()
+            .provider(provider)
+            .provider(fake.provider("fake")),
+    );
+    let result = run(
+        &mut bash,
+        "llm -m bom/x hi; echo \"status $?\"; llm -m fake/x hi | cat; echo end",
+    )
+    .await;
+    assert_eq!(result.stdout, "status 1\nfine\nend\n", "{}", result.stderr);
+    assert_eq!(result.stderr, "command failed unexpectedly\n");
+}

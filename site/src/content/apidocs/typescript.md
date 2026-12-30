@@ -1009,7 +1009,7 @@ FileSystem.fromNative(nativeFs: any, owner?: object): FileSystem
 ### `lazy`
 
 ```typescript
-FileSystem.lazy(source: LazyFileSystemSource): FileSystem
+FileSystem.lazy(source: LazyFileSystemSource, options?: { fsLimits?: FsLimits }): FileSystem
 ```
 
 Create a filesystem whose layout and contents are loaded on demand.
@@ -1039,6 +1039,9 @@ const bash = new Bash();
 bash.mount("/repo", repo);
 await bash.execute("grep -rl TODO /repo/src");
 ```
+
+`options.fsLimits` changes the limits: `maxFileSize` bounds one file,
+`maxTotalBytes` and `maxFileCount` bound the cached content.
 
 ### `real`
 
@@ -1674,6 +1677,11 @@ Standalone filesystem handle for direct VFS operations and native addon interop.
 ### Fields
 
 - **`allowedMountPaths`** — `string[]`
+- **`maxFileSize?`** — `number`
+
+  Largest file a read may return, in bytes (default 10,000,000). Writes are
+  not limited. `Bash` mounts of a host path use `fsLimits.maxFileSize` of
+  the `Bash` instead.
 - **`writable?`** — `boolean`
 
 ## FsLimits

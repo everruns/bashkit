@@ -79,11 +79,13 @@ const nativeRealFileSystem: (
   hostPath: string,
   writable?: boolean,
   allowedMountPaths?: string[],
+  fsLimits?: FsLimits,
 ) => any = native.__realFileSystem;
 const nativeImportFileSystem: (external: unknown) => any =
   native.__importFileSystem;
 const nativeLazyFileSystem: (
   dispatcher: (request: string) => Promise<string>,
+  fsLimits?: FsLimits,
 ) => any = native.__lazyFileSystem;
 const nativeFileSystemToExternal: (fs: any) => unknown =
   native.__fileSystemToExternal;
@@ -1037,6 +1039,12 @@ function isFileSystemLike(value: unknown): value is { toExternal(): unknown } {
 export interface FileSystemRealOptions {
   writable?: boolean;
   allowedMountPaths: string[];
+  /**
+   * Largest file a read may return, in bytes (default 10,000,000). Writes are
+   * not limited. `Bash` mounts of a host path use `fsLimits.maxFileSize` of
+   * the `Bash` instead.
+   */
+  maxFileSize?: number;
 }
 
 /** One entry returned by {@link LazyFileSystemSource.readDir}. */
@@ -1270,6 +1278,11 @@ export class FileSystem {
         hostPath,
         options.writable,
         options.allowedMountPaths,
+        checkedFsLimits(
+          options.maxFileSize === undefined
+            ? undefined
+            : { maxFileSize: options.maxFileSize },
+        ),
       ),
     );
   }
@@ -1303,8 +1316,14 @@ export class FileSystem {
    * bash.mount("/repo", repo);
    * await bash.execute("grep -rl TODO /repo/src");
    * ```
+   *
+   * `options.fsLimits` changes the limits: `maxFileSize` bounds one file,
+   * `maxTotalBytes` and `maxFileCount` bound the cached content.
    */
-  static lazy(source: LazyFileSystemSource): FileSystem {
+  static lazy(
+    source: LazyFileSystemSource,
+    options?: { fsLimits?: FsLimits },
+  ): FileSystem {
     if (
       !source ||
       typeof source.readDir !== "function" ||
@@ -1314,7 +1333,10 @@ export class FileSystem {
         "FileSystem.lazy requires readDir and readFile callbacks",
       );
     }
-    const native = nativeLazyFileSystem(makeLazyFsDispatcher(source));
+    const native = nativeLazyFileSystem(
+      makeLazyFsDispatcher(source),
+      checkedFsLimits(options?.fsLimits),
+    );
     const fs = FileSystem.fromNative(native);
     lazyFileSystemNatives.set(fs, native);
     return fs;

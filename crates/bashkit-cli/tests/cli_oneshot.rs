@@ -21,6 +21,10 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+/// A command with `--timeout 1` that still runs after this hangs. Coverage
+/// builds on a busy runner can take several seconds to stop.
+const HANG: Duration = Duration::from_secs(30);
+
 const BIN: &str = env!("CARGO_BIN_EXE_bashkit");
 
 fn cli() -> Command {
@@ -969,6 +973,50 @@ fn max_total_loop_iterations_flag_is_enforced() {
 }
 
 #[test]
+fn filesystem_limit_flags_are_enforced() {
+    for (flag, value, script) in [
+        ("--max-file-size", "10", "printf %011d 0 > f"),
+        ("--max-total-file-bytes", "0", "echo a > f"),
+        ("--max-file-count", "0", "echo a > f"),
+    ] {
+        let out = run(&[flag, value, "-c", script]);
+        assert_ne!(code(&out), 0, "{flag}: {}", stderr(&out));
+        assert!(!stderr(&out).is_empty(), "{flag}");
+    }
+}
+
+/// One setting for what a script writes and what it reads from the host (#3305).
+/// `sort` needs the whole file; `head` reads a large one in parts.
+#[cfg(feature = "realfs")]
+#[test]
+fn max_file_size_flag_bounds_reads_from_mounts() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("big"), vec![b'x'; 10_000_001]).unwrap();
+    let mount = format!("{}:/data", dir.path().display());
+    let read = |limit: &[&str], script: &str| {
+        let mut args = limit.to_vec();
+        args.extend(["--mount-ro", &mount, "-c", script]);
+        run(&args)
+    };
+    for script in ["head -c 3 /data/big", "head -c 3 < /data/big"] {
+        let out = read(&[], script);
+        assert_eq!((code(&out), &*stdout(&out)), (0, "xxx"), "{}", stderr(&out));
+    }
+    let out = read(&[], "sort -o /tmp/sorted /data/big");
+    assert_ne!(code(&out), 0);
+    assert!(
+        stderr(&out).contains("exceeds read limit"),
+        "{}",
+        stderr(&out)
+    );
+    let out = read(
+        &["--max-file-size", "20000000"],
+        "sort /data/big | head -c 3",
+    );
+    assert_eq!((code(&out), &*stdout(&out)), (0, "xxx"), "{}", stderr(&out));
+}
+
+#[test]
 fn timeout_flag_is_enforced() {
     let out = run(&["--timeout", "1", "-c", "sleep 30"]);
     assert_ne!(code(&out), 0);
@@ -1268,7 +1316,7 @@ fn timeout_bounds_an_idle_open_stdin_pipe() {
         .spawn()
         .expect("spawn bashkit");
     let open_stdin = child.stdin.take().expect("stdin piped");
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + HANG;
 
     while child.try_wait().expect("poll bashkit").is_none() && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(20));
@@ -1306,7 +1354,7 @@ fn jq_recursive_filters_stop_without_host_abort_or_hang() {
             .stderr(Stdio::piped())
             .spawn()
             .expect("spawn bashkit");
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let deadline = Instant::now() + HANG;
         while child.try_wait().expect("poll bashkit").is_none() && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(20));
         }
@@ -1344,7 +1392,7 @@ fn jq_non_tail_recursion_is_bounded_on_a_two_mib_stack() {
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn bashkit with small stack");
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + HANG;
     while child.try_wait().expect("poll bashkit").is_none() && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(20));
     }

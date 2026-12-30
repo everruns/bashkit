@@ -83,3 +83,48 @@ def test_write_cost_does_not_grow_with_the_number_of_files() -> None:
     # Was ~16x slower at 9,000 files than at 1,000 (each write walked every
     # entry); allow generous noise.
     assert late < early * 4 + 0.05, (early, late)
+
+
+# Issue #3305: the limit for one file holds for reads from host directories too.
+# It was 10 MB there, whatever fs_limits said. `sort` needs the whole file; `head`
+# reads a large one in parts, so its size does not matter.
+
+
+@pytest.fixture
+def host_dir(tmp_path):
+    (tmp_path / "large").write_bytes(b"x" * 10_000_001)
+    (tmp_path / "small").write_bytes(b"x" * 11)
+    return str(tmp_path)
+
+
+def _reads(bash, path: str) -> bool:
+    for script in (f"head -c 3 {path}", f"head -c 3 < {path}"):
+        assert bash.execute_sync(script).stdout == "xxx"
+    result = bash.execute_sync(f"sort {path} | head -c 3")
+    assert result.stdout in ("xxx", "")
+    return result.stdout == "xxx"
+
+
+@pytest.mark.parametrize("factory", [Bash, BashTool])
+@pytest.mark.parametrize(
+    ("limits", "large", "small"),
+    [(None, False, True), ({"max_file_size": 20_000_000}, True, True), ({"max_file_size": 10}, False, False)],
+)
+def test_max_file_size_holds_for_mounted_host_directories(factory, host_dir, limits, large, small) -> None:
+    given = factory(
+        fs_limits=limits,
+        mounts=[{"host_path": host_dir, "vfs_path": "/data"}],
+        allowed_mount_paths=[host_dir],
+    )
+    assert (_reads(given, "/data/large"), _reads(given, "/data/small")) == (large, small)
+    given.reset()
+    assert (_reads(given, "/data/large"), _reads(given, "/data/small")) == (large, small)
+
+
+def test_standalone_real_filesystem_takes_max_file_size(host_dir) -> None:
+    for limit, large in [(None, False), (20_000_000, True)]:
+        bash = Bash()
+        bash.mount("/data", FileSystem.real(host_dir, max_file_size=limit))
+        assert _reads(bash, "/data/large") is large
+    with pytest.raises(Exception, match="exceeds read limit"):
+        FileSystem.real(host_dir, max_file_size=10).read_file("/small")

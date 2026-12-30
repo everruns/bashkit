@@ -418,6 +418,7 @@ struct Config {
     max_loop_iterations: Option<usize>,
     timeout_ms: Option<u64>,
     max_memory: Option<usize>,
+    fs_limits: bashkit::FsLimits,
     files: Vec<(String, String)>,
     builtins: Vec<CustomBuiltinConfig>,
     /// Host-backed filesystem from `options.fs`, already wrapped in `PosixFs`.
@@ -982,6 +983,7 @@ fn core_builder(config: &Config, sync_flag: &Arc<AtomicBool>) -> bashkit::BashBu
         }
         builder = builder.limits(limits);
     }
+    builder = builder.filesystem_limits(config.fs_limits.clone());
     if let Some(bytes) = config.max_memory {
         builder = builder.max_memory(bytes);
     }
@@ -1074,6 +1076,7 @@ fn parse_options(options: &JsValue) -> Result<Config, JsError> {
             max_loop_iterations: None,
             timeout_ms: None,
             max_memory: None,
+            fs_limits: Default::default(),
             files: Vec::new(),
             builtins: Vec::new(),
             host_fs: None,
@@ -1125,6 +1128,19 @@ fn parse_options(options: &JsValue) -> Result<Config, JsError> {
             Some(Arc::new(PosixFs::new(backend)) as Arc<dyn FileSystemTrait>)
         }
         _ => None,
+    };
+
+    let profile_limits = bashkit::ExecutionProfile::named(profile)
+        .filesystem_limits()
+        .clone();
+    let fs_limits = match read_fs_limits(options, &profile_limits)? {
+        Some(_) if host_fs.is_some() => {
+            return Err(JsError::new(
+                "options.fsLimits cannot be combined with options.fs: the host \
+                 filesystem enforces its own quotas",
+            ));
+        }
+        limits => limits.unwrap_or(profile_limits),
     };
 
     let flag = |key: &str| -> Result<bool, JsError> {
@@ -1192,10 +1208,55 @@ fn parse_options(options: &JsValue) -> Result<Config, JsError> {
         max_loop_iterations: get_usize("maxLoopIterations"),
         timeout_ms: get_usize("timeoutMs").map(|value| value as u64),
         max_memory: get_usize("maxMemory"),
+        fs_limits,
         files,
         builtins,
         host_fs,
     })
+}
+
+/// `options.fsLimits`: the profile's quotas with the given ones changed. A
+/// misspelled or malformed quota is refused, since ignoring it drops a bound.
+fn read_fs_limits(
+    options: &JsValue,
+    base: &bashkit::FsLimits,
+) -> Result<Option<bashkit::FsLimits>, JsError> {
+    let value = js_sys::Reflect::get(options, &JsValue::from_str("fsLimits"))
+        .map_err(|_| JsError::new("cannot read fsLimits"))?;
+    if value.is_undefined() {
+        return Ok(None);
+    }
+    if !value.is_object() || js_sys::Array::is_array(&value) {
+        return Err(JsError::new("fsLimits must be an object"));
+    }
+    let mut limits = base.clone();
+    let object = js_sys::Object::from(value);
+    for key in js_sys::Object::keys(&object).iter() {
+        let name = key.as_string().unwrap_or_default();
+        let quota = js_sys::Reflect::get(&object, &key)
+            .map_err(|_| JsError::new("cannot read fsLimits"))?;
+        if quota.is_undefined() {
+            continue;
+        }
+        let number = quota
+            .as_f64()
+            .filter(|n| *n >= 0.0 && js_sys::Number::is_safe_integer(&quota))
+            .ok_or_else(|| {
+                JsError::new(&format!("fsLimits.{name} must be a non-negative integer"))
+            })?;
+        // `as` saturates, so a quota above `usize` is the largest one.
+        match name.as_str() {
+            "maxTotalBytes" => limits.max_total_bytes = number as u64,
+            "maxFileSize" => limits.max_file_size = number as u64,
+            "maxFileCount" => limits.max_file_count = number as u64,
+            "maxDirCount" => limits.max_dir_count = number as u64,
+            "maxPathDepth" => limits.max_path_depth = number as usize,
+            "maxFilenameLength" => limits.max_filename_length = number as usize,
+            "maxPathLength" => limits.max_path_length = number as usize,
+            _ => return Err(JsError::new(&format!("unknown fsLimits key {name:?}"))),
+        }
+    }
+    Ok(Some(limits))
 }
 
 fn is_async_function(func: &js_sys::Function) -> bool {

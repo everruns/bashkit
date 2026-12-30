@@ -697,6 +697,19 @@ impl FileSystem for OverlayFs {
         self.lower.read_file_bounded(&path, charge).await
     }
 
+    async fn open_reader(&self, path: &Path) -> Result<Option<Box<dyn super::FileReader>>> {
+        // THREAT[TM-DOS-039]: Validate path before use
+        self.limits
+            .validate_path(path)
+            .map_err(|e| IoError::new(ErrorKind::InvalidInput, e.to_string()))?;
+        let path = Self::normalize_path(path);
+        // The upper layer is in memory and decides first.
+        if self.is_whiteout(&path) || self.upper.exists(&path).await.unwrap_or(false) {
+            return Ok(None);
+        }
+        self.lower.open_reader(&path).await
+    }
+
     async fn write_file(&self, path: &Path, content: &[u8]) -> Result<()> {
         let _guard = self.mutation_lock.lock().await;
         self.write_file_locked(path, content).await

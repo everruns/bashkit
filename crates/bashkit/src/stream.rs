@@ -56,6 +56,8 @@ pub struct StreamData {
     origin: usize,
     // A closed fd 0 reports EBADF on read. Empty input reports EOF.
     closed_input: bool,
+    /// Read from a file, so what a reader leaves can be given back.
+    seekable: bool,
 }
 
 // Host-facing stream values can be cloned outside any request. Clones share
@@ -70,6 +72,7 @@ impl Clone for StreamData {
             storage: None,
             origin: self.origin,
             closed_input: self.closed_input,
+            seekable: self.seekable,
         }
     }
 }
@@ -242,6 +245,7 @@ impl StreamData {
             truncated: false,
             origin: 0,
             closed_input: false,
+            seekable: false,
         }
     }
     pub(crate) fn closed_stdin() -> Self {
@@ -281,6 +285,15 @@ impl StreamData {
     }
     pub(crate) fn set_origin(&mut self, origin: usize) {
         self.origin = origin;
+    }
+    pub(crate) fn marked_seekable(mut self) -> Self {
+        self.seekable = true;
+        self
+    }
+    /// Whether this input came from a file. Its owner keeps the answer: a
+    /// command that passes the data on writes to a pipe.
+    pub(crate) fn take_seekable(&mut self) -> bool {
+        std::mem::take(&mut self.seekable)
     }
     pub(crate) fn was_truncated(&self) -> bool {
         self.truncated
@@ -496,6 +509,7 @@ impl StreamData {
         if self.is_empty() {
             other.truncated |= self.truncated;
             other.origin = 0;
+            other.seekable = false;
             other.admit_storage(budget)?;
             *self = other;
             return Ok(self.truncated);
