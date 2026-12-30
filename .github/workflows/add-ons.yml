@@ -40,7 +40,7 @@ env:
 jobs:
   build:
     name: Build ${{ matrix.add_on }} (${{ matrix.platform.name }})
-    if: true
+    if: inputs.release
     runs-on: ${{ matrix.platform.runs-on }}
     strategy:
       fail-fast: false
@@ -215,7 +215,7 @@ jobs:
           pnpm run build:ts
 
       - name: Build the add-ons
-        if: false
+        if: ${{ !inputs.release }}
         run: |
           for name in $ADD_ONS; do
             python -m maturin build --locked -m "contrib/$name/python/Cargo.toml" --out dist
@@ -224,14 +224,14 @@ jobs:
           done
 
       - name: Download the add-ons
-        if: true
+        if: inputs.release
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: "*-${{ matrix.platform.name }}"
           path: built
 
       - name: Put the downloaded add-ons in place
-        if: true
+        if: inputs.release
         run: |
           for name in $ADD_ONS; do
             cp built/pypi_*-"$name"-*/*.whl dist/
