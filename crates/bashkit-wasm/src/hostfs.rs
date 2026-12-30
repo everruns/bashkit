@@ -25,7 +25,10 @@
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use bashkit::{DirEntry, FileType, FsBackend, Metadata, Result as BashkitResult, async_trait};
+use bashkit::{
+    DirEntry, FileType, FsBackend, Metadata, ReadCharge, Result as BashkitResult, async_trait,
+    charge_dir_entry, charge_read,
+};
 use send_wrapper::SendWrapper;
 use wasm_bindgen::prelude::*;
 // `Metadata` timestamps are `web_time::SystemTime` on wasm32 (bashkit's
@@ -89,12 +92,23 @@ impl HostFs {
 
     /// Call a host method, awaiting the result when it returns a `Promise`.
     async fn call(&self, name: &str, args: &[Arg]) -> BashkitResult<SendWrapper<JsValue>> {
-        let invoked = self.invoke(name, args).map_err(|e| host_error(name, &e))?;
+        self.call_bounded(name, args, None).await
+    }
+
+    async fn call_bounded(
+        &self,
+        name: &str,
+        args: &[Arg],
+        charge: ReadCharge<'_>,
+    ) -> BashkitResult<SendWrapper<JsValue>> {
+        let invoked = self
+            .invoke(name, args)
+            .map_err(|e| host_error(name, &e, charge))?;
         match invoked {
             Invoked::Done(value) => Ok(value),
             Invoked::Pending(future) => match future.await {
                 Ok(value) => Ok(SendWrapper::new(value)),
-                Err(e) => Err(host_error(name, &e)),
+                Err(e) => Err(host_error(name, &e, charge)),
             },
         }
     }
@@ -136,9 +150,14 @@ impl Arg {
 #[async_trait]
 impl FsBackend for HostFs {
     async fn read(&self, path: &Path) -> BashkitResult<Vec<u8>> {
-        let value = self.call("read", &[Arg::path(path)]).await?;
-        to_bytes(&value)
-            .ok_or_else(|| invalid("fs.read must resolve to a Uint8Array, ArrayBuffer, or string"))
+        self.read_bounded(path, None).await
+    }
+
+    async fn read_bounded(&self, path: &Path, charge: ReadCharge<'_>) -> BashkitResult<Vec<u8>> {
+        let value = self
+            .call_bounded("read", &[Arg::path(path)], charge)
+            .await?;
+        to_bytes(&value, charge)
     }
 
     async fn write(&self, path: &Path, content: &[u8]) -> BashkitResult<()> {
@@ -179,9 +198,18 @@ impl FsBackend for HostFs {
     }
 
     async fn read_dir(&self, path: &Path) -> BashkitResult<Vec<DirEntry>> {
-        let value = self.call("readDir", &[Arg::path(path)]).await?;
-        parse_dir_entries(&value)
-            .ok_or_else(|| invalid("fs.readDir must resolve to an array of dirent objects"))
+        self.read_dir_bounded(path, None).await
+    }
+
+    async fn read_dir_bounded(
+        &self,
+        path: &Path,
+        charge: ReadCharge<'_>,
+    ) -> BashkitResult<Vec<DirEntry>> {
+        let value = self
+            .call_bounded("readDir", &[Arg::path(path)], charge)
+            .await?;
+        parse_dir_entries(&value, charge)
     }
 
     async fn exists(&self, path: &Path) -> BashkitResult<bool> {
@@ -257,25 +285,60 @@ fn method(obj: &js_sys::Object, name: &str) -> Option<js_sys::Function> {
         .and_then(|v| v.dyn_into::<js_sys::Function>().ok())
 }
 
-fn to_bytes(value: &JsValue) -> Option<Vec<u8>> {
-    if let Some(text) = value.as_string() {
-        return Some(text.into_bytes());
+fn to_bytes(value: &JsValue, charge: ReadCharge<'_>) -> BashkitResult<Vec<u8>> {
+    if let Some(text) = value.dyn_ref::<js_sys::JsString>() {
+        if charge.is_some() {
+            // Reject oversized inputs before scanning them. Each UTF-16 unit
+            // needs at least one UTF-8 byte. Count the rest without copying.
+            let units = text.length() as usize;
+            charge_read(charge, units)?;
+            let chars = || {
+                char::decode_utf16(text.iter()).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
+            };
+            let bytes = chars()
+                .map(char::len_utf8)
+                .fold(0usize, usize::saturating_add);
+            if bytes > units {
+                charge_read(charge, bytes - units)?;
+            }
+            // wasm-bindgen's string conversion can allocate up to three times
+            // the input length. Encode into exactly the storage we reserved.
+            let mut result = String::with_capacity(bytes);
+            for c in chars() {
+                result.push(c);
+            }
+            return Ok(result.into_bytes());
+        }
+        return Ok(String::from(text).into_bytes());
     }
-    if let Some(array) = value.dyn_ref::<js_sys::Uint8Array>() {
-        return Some(array.to_vec());
-    }
-    if let Some(buffer) = value.dyn_ref::<js_sys::ArrayBuffer>() {
-        return Some(js_sys::Uint8Array::new(buffer).to_vec());
-    }
-    None
+    let view;
+    let array = if let Some(array) = value.dyn_ref::<js_sys::Uint8Array>() {
+        array
+    } else if let Some(buffer) = value.dyn_ref::<js_sys::ArrayBuffer>() {
+        view = js_sys::Uint8Array::new(buffer);
+        &view
+    } else {
+        return Err(invalid(
+            "fs.read must resolve to a Uint8Array, ArrayBuffer, or string",
+        ));
+    };
+    charge_read(charge, array.length() as usize)?;
+    Ok(array.to_vec())
 }
 
 fn get(value: &JsValue, key: &str) -> Option<JsValue> {
     js_sys::Reflect::get(value, &JsValue::from_str(key)).ok()
 }
 
+// Check host-controlled metadata and diagnostic lengths before wasm-bindgen
+// copies the strings. Invalid fields must not trigger an unbounded allocation.
+fn short_string(value: &JsValue, max_units: u32) -> Option<String> {
+    let text = value.dyn_ref::<js_sys::JsString>()?;
+    (text.length() <= max_units).then(|| String::from(text))
+}
+
 fn file_type(value: &JsValue) -> Option<FileType> {
-    match get(value, "type")?.as_string()?.as_str() {
+    match short_string(&get(value, "type")?, 9)?.as_str() {
         "file" => Some(FileType::File),
         "dir" | "directory" => Some(FileType::Directory),
         "symlink" => Some(FileType::Symlink),
@@ -320,17 +383,27 @@ fn from_epoch_ms(ms: f64) -> SystemTime {
     UNIX_EPOCH + std::time::Duration::from_millis(ms as u64)
 }
 
-fn parse_dir_entries(value: &JsValue) -> Option<Vec<DirEntry>> {
-    let array: &js_sys::Array = value.dyn_ref::<js_sys::Array>()?;
-    let mut entries = Vec::with_capacity(array.length() as usize);
+fn parse_dir_entries(value: &JsValue, charge: ReadCharge<'_>) -> BashkitResult<Vec<DirEntry>> {
+    let malformed = || invalid("fs.readDir must resolve to an array of dirent objects");
+    let array = value.dyn_ref::<js_sys::Array>().ok_or_else(malformed)?;
+    // Never preallocate from a host-supplied length on the metered path.
+    let mut entries = if charge.is_some() {
+        Vec::new()
+    } else {
+        Vec::with_capacity(array.length() as usize)
+    };
     for item in array.iter() {
-        let name = get(&item, "name")?.as_string()?;
+        let name = get(&item, "name")
+            .and_then(|v| v.dyn_into::<js_sys::JsString>().ok())
+            .ok_or_else(malformed)?;
+        // Three UTF-8 bytes per UTF-16 unit covers even lone surrogates.
+        charge_dir_entry(charge, (name.length() as usize).saturating_mul(3))?;
         entries.push(DirEntry {
-            name,
-            metadata: parse_metadata(&item)?,
+            name: name.into(),
+            metadata: parse_metadata(&item).ok_or_else(malformed)?,
         });
     }
-    Some(entries)
+    Ok(entries)
 }
 
 // ---------------------------------------------------------------------------
@@ -340,9 +413,16 @@ fn parse_dir_entries(value: &JsValue) -> Option<Vec<DirEntry>> {
 /// Map a thrown/rejected host error onto an `io::ErrorKind` so builtins print
 /// the message bash users expect ("No such file or directory", not "host
 /// error"). Hosts opt in by setting `error.code`; anything else is `Other`.
-fn host_error(method: &str, value: &JsValue) -> bashkit::Error {
-    let code = get(value, "code").and_then(|v| v.as_string());
-    let message = error_message(value).unwrap_or_else(|| format!("fs.{method} failed"));
+fn host_error(method: &str, value: &JsValue, charge: ReadCharge<'_>) -> bashkit::Error {
+    let code = get(value, "code").and_then(|v| short_string(&v, 9));
+    // Keep the host's error kind, but never copy an arbitrary diagnostic
+    // into the guest when the runtime requested a bounded response.
+    let message = if charge.is_some() {
+        None
+    } else {
+        error_message(value)
+    }
+    .unwrap_or_else(|| format!("fs.{method} failed"));
     let kind = match code.as_deref() {
         Some("ENOENT") => ErrorKind::NotFound,
         Some("EEXIST") => ErrorKind::AlreadyExists,
@@ -358,10 +438,9 @@ fn host_error(method: &str, value: &JsValue) -> bashkit::Error {
 }
 
 fn error_message(value: &JsValue) -> Option<String> {
-    if let Some(text) = value.as_string() {
-        return Some(text);
-    }
-    get(value, "message")?.as_string()
+    value
+        .as_string()
+        .or_else(|| get(value, "message")?.as_string())
 }
 
 fn invalid(message: &str) -> bashkit::Error {
