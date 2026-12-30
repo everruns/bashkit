@@ -1393,6 +1393,7 @@ impl Interpreter {
     }
 
     async fn expand_arith_source_inner(&mut self, expr: &str) -> Result<String> {
+        let expr = &*crate::parser::dollar_brackets_to_parens(expr);
         let mut out = String::with_capacity(expr.len());
         // THREAT[TM-DOS-115]: a value is charged while it is part of `out`.
         let mut leases = Vec::new();
