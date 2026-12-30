@@ -33,7 +33,7 @@ Embedding hosts (reference consumer: [everruns](https://github.com/everruns/ever
 8. **Disabled by default, unchanged.** The transport does not widen network access: without the `http_client` feature *and* a `BashBuilder::network(allowlist)` call, HTTP builtins cannot make requests and the transport is never invoked.
 9. **`HttpHandler` removed, not deprecated.** Per repo policy (no compatibility shims), the legacy `HttpHandler`/`set_handler`/`http_handler` surface is deleted in the same release; `HttpTransport` is the single extension point. Migration is mechanical: wrap the old `(method, url, body, headers)` logic in `execute(HttpTransportRequest)` and return typed errors.
 10. **`Arc`, not `Box`.** Hosts that build one `Bash` per execution share a single transport across instances.
-11. **The rustls crypto backend is a feature, not a hard-coded choice.** reqwest is taken with `rustls-no-provider` and bashkit installs the provider itself, so the backend is selected by the `ring` (default) / `aws-lc-rs` features rather than pinned in the dependency. `ring` stays the default because it keeps the tree free of C-compiled crypto, which is what keeps cross-compiled aarch64 manylinux wheel builds green (`aws-lc-sys` trips over the missing `AT_HWCAP2` in that cross sysroot). `aws-lc-rs` exists for consumers who need a FIPS-capable backend, or who already link aws-lc-rs elsewhere and do not want two crypto libraries in one binary.
+11. **The rustls crypto backend is a feature, not a hard-coded choice.** reqwest is taken with `rustls-no-provider` and bashkit installs the provider itself, so the backend is selected by the `aws-lc-rs` (default) / `ring` features rather than pinned in the dependency. `aws-lc-rs` is the default because it offers post-quantum key exchange (TM-NET-039). `ring` exists for toolchains that cannot build aws-lc-sys. See [Dependencies](../operations/dependencies.md) for the history.
 12. **On wasm, transport-only.** wasm has no sockets, so reqwest and rustls are native-only dependencies and `http_client` builds on wasm without them. Every policy step above still runs; the request then goes to the embedder's `HttpTransport` (the Java binding's, on WASI), and without one it fails with a clear error. The DNS private-IP precheck has no resolver there and takes the documented fail-open path, so the host transport owns SSRF filtering (`is_private_ip` is public for that). The deadline uses `time_compat::timeout`, because tokio's timer panics on wasm32-unknown-unknown. Header syntax is checked by a local function that a test pins to reqwest's rules, so the same check runs on every target.
 13. **System certificates first, bundled Mozilla roots only when there are none.** On Linux the TLS verifier cannot be created without a root, so in images without `ca-certificates` (`node:slim`, `debian:slim`) every request failed, plain `http://` included. `network/bundled_roots.rs` then retries with `webpki-root-certs`. The system store wins whenever it has certificates, so private CAs and local distrust decisions hold. A store the host names with `SSL_CERT_FILE` or `SSL_CERT_DIR` is never replaced: if it yields nothing, the request fails and the error names the variable (TM-NET-038). macOS, Windows and Android verify through the OS and do not carry the data. Bundled roots change only with a bashkit release.
 
@@ -41,10 +41,10 @@ Embedding hosts (reference consumer: [everruns](https://github.com/everruns/ever
 
 ## Crypto Backend Selection
 
-- `default = ["bash_tool", "ring"]`; `http_client` implies no backend, and the backend features are `rustls?/ring` / `rustls?/aws-lc-rs`, so enabling `ring` without `http_client` pulls nothing.
+- `default` includes `aws-lc-rs`; `http_client` implies no backend, and the backend features are `rustls?/ring` / `rustls?/aws-lc-rs`, so enabling one without `http_client` pulls nothing.
 - `http_client` with neither backend is a `compile_error!` in `lib.rs`, so the failure lands at build time instead of at the first TLS handshake.
-- `ring` wins when both are enabled. Cargo features are additive: a consumer selecting `aws-lc-rs` while another crate in the graph re-enables `ring` must still compile and must still install exactly one provider.
-- Consumers on `default-features = false` that want `http_client` must name a backend. In-tree: `bashkit-cli` names `ring`; `bashkit-eval` names `ring` on its own direct `rustls` dep (the workspace dep selects no backend).
+- `aws-lc-rs` wins when both are enabled. Cargo features are additive: when another crate in the graph enables `ring`, the build must still compile, install exactly one provider, and keep post-quantum key exchange.
+- Consumers on `default-features = false` that want `http_client` must name a backend. In-tree: `bashkit-cli` names `aws-lc-rs`; `bashkit-eval` names it on its own direct `rustls` dep (the workspace dep selects no backend).
 
 ## Request Pipeline
 
@@ -88,7 +88,7 @@ of existing files.
 
 ## Testing
 
-- Backend selection (`network/client.rs`): `test_build_client_installs_crypto_provider` and `test_install_default_crypto_provider_is_idempotent` are per-backend, run under both the default set and `--no-default-features --features http_client,aws-lc-rs`.
+- Backend selection (`network/client.rs`): `test_build_client_installs_crypto_provider` and `test_install_default_crypto_provider_is_idempotent` are per-backend, run under both the default set and `--no-default-features --features http_client,ring`. `threat_https_offers_post_quantum_key_exchange_first` reads the ClientHello from a local socket.
 - Unit (`network/client.rs`, `network/transport.rs`): merged signing headers reach the transport, pinned addrs for IP literals, timeout/cap forwarding, deadline + size enforcement around misbehaving transports; error Display ↔ exit-code contract.
 - Integration (`tests/integration/network_security_tests.rs`, `custom_transport` module): curl/wget end-to-end through a mock transport, allowlist still enforced ahead of the transport, `Denied`→7 / `Timeout`→28 / `TooLarge`→63 / `Transport`→1 exit codes.
 

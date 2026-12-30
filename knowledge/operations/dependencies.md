@@ -298,36 +298,36 @@ no runtime surface by itself.
 
 Remove it when `branches` compiles on nightly without `std`.
 
-## rustls keeps the *ring* provider past its deprecation
+## The rustls backend is `aws-lc-rs`, for post-quantum key exchange
 
 `bashkit` pairs reqwest's `rustls-no-provider` with an explicit
-`install_default` so the crypto backend is Bashkit's choice and exactly one
+`install_default`, so the crypto backend is Bashkit's choice and exactly one
 provider ever races for the process-wide slot. The backend comes from the
-`ring` (default) / `aws-lc-rs` features, `ring` wins when both are on, and
-`ring` is the default because it keeps C-compiled crypto out of the graph: no
-`aws-lc-sys`, which is what keeps cross-compiled wheels green (notably aarch64
-manylinux, whose cross sysroot has no `AT_HWCAP2`).
+`aws-lc-rs` (default) / `ring` features, and `aws-lc-rs` wins when both are on.
 
-rustls 0.23.48 deprecated `crypto::ring::default_provider` with the note "no
-support for post-quantum algorithms", and made hybrid PQ key exchange
-unconditional for the other provider: `prefer-post-quantum` became a no-op and
-X25519MLKEM768 now leads `aws_lc_rs::DEFAULT_KX_GROUPS`. The note is accurate
-and does not move the decision. Hybrid PQ key exchange lives in `aws-lc-rs`,
-which is precisely what the `aws-lc-rs` feature is for, so a consumer who needs
-it enables that feature and gets a provider that offers it; a pure-Rust
-provider with PQ key exchange does not exist to switch to.
+`aws-lc-rs` offers the hybrid X25519MLKEM768 key exchange first. *ring* offers
+P-384, X25519 and P-256 only, which is why rustls 0.23.48 deprecated its
+provider. The US [statement of 2026-12-30](https://www.nist.gov/news-events/news/2026/12/usg-follow-joint-statement-post-quantum-cryptography)
+asks for a quick move off prime-field curves other than P-384 and P-521, and
+traffic recorded today can be decrypted later (TM-NET-039).
 
-So the deprecation is allowed rather than worked around, at all six
-`ring::default_provider` call sites (`bashkit`'s network client and its test,
-`bashkit-eval`'s provider and main, the `agent_tool` example), each pointing at
-the reasoning on `network::client::install_default_crypto_provider`. Revisit
-when a C-free provider ships PQ key exchange, or when rustls removes the *ring*
-provider outright — a 0.24 break, not a patch, so `-D warnings` will not be the
-thing that tells us.
+*ring* was the default from 0.2.1 to 0.26.0, only because of one build:
 
-The same release reordered both providers' default key exchange groups, putting
-SECP384R1 ahead of X25519. Every group involved was already offered and still
-is; nothing here depends on the order.
+- 0.2.0 cross-compiled the aarch64 manylinux wheel on x86_64, and aws-lc-sys
+  0.39.1 failed there: `AT_HWCAP2` is missing from glibc 2.17 headers. #1493
+  moved to *ring*.
+- 0.2.1 then failed in the same cross build with *ring* (`ARM assembler must
+  define __ARM_ARCH`). #1495 fixed the cause by building on an arm64 runner.
+- aws-lc-sys now defines `AT_HWCAP2` itself where the headers omit it.
+
+WASM was not a reason. reqwest and rustls are native-only dependencies, so no
+wasm target builds either backend. HTTP was left out there because wasm has no
+sockets (#1811, #2141).
+
+`ring` stays as an opt-in for toolchains that cannot build aws-lc-sys. Both
+compile C and assembly; aws-lc-sys is larger, and some targets need CMake. Its deprecation is allowed at those call sites
+(`bashkit`'s network client and its test, the `agent_tool` example). A
+rustls 0.24 may remove the provider.
 
 ## oxc is held at 0.117.x by the vendored ZapCode parser
 

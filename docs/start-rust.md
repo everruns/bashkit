@@ -27,8 +27,8 @@ shows both steps for each one, and for the add-ons `markkit`, `fetchkit` and `ll
 
 `http_client` enables `curl`/`wget` and the network allowlist; it uses rustls
 and needs a crypto backend, `aws-lc-rs` (enabled by default) or `ring`. `aws-lc-rs`
-offers post-quantum key exchange and needs a C compiler to build. `ring` has no
-post-quantum key exchange. If both are on, `aws-lc-rs` is used. With
+offers post-quantum key exchange, `ring` does not. `ring` builds faster and on more
+toolchains. If both are on, `aws-lc-rs` is used. With
 `--no-default-features`, name one explicitly:
 
 ```bash

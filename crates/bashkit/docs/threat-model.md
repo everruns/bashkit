@@ -449,6 +449,7 @@ Network access is disabled by default. When enabled, strict controls apply.
 | Bot-auth header smuggling & duplicate-header placeholder bypass (TM-NET-035) | Caller `Signature*` headers collide with RFC 9421 signing, or duplicate `Authorization` headers repeat a placeholder | Strip caller `Signature*` headers when bot-auth is active, canonicalize `@target-uri`, and enforce request-wide single-occurrence placeholder counting | MITIGATED |
 | JDK transport rebind window (TM-NET-036) | A host name allowed in the Java binding resolves to a public IP for the check, then to a private one for the connect | The guest and `JdkHttpTransport` refuse private IPs with the same ranges; `java.net.http` can't pin the connect-time lookup, so embedders who need that pass a transport that filters addresses at connect time | PARTIAL |
 | Bundled roots override host trust (TM-NET-038) | A Linux host empties its certificate store, and the client falls back to bundled Mozilla roots | Bundled roots apply only when the default locations hold no certificate; an empty store named by `SSL_CERT_FILE`/`SSL_CERT_DIR` is an error. Use the URL allowlist to block HTTPS | MITIGATED |
+| Recorded HTTPS traffic decrypted later (TM-NET-039) | An observer stores traffic now and breaks its elliptic-curve key exchange later | The default `aws-lc-rs` backend offers post-quantum key exchange first; the server must support it. The opt-in `ring` backend has none | MITIGATED |
 
 **Credential Injection (TM-NET-024–027, TM-NET-037):**
 
