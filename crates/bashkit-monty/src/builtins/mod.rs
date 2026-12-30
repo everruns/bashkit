@@ -31,7 +31,7 @@ mod oct;
 pub(crate) mod open;
 mod ord;
 mod pow;
-mod print;
+pub(crate) mod print;
 mod repr;
 mod reversed;
 mod round;

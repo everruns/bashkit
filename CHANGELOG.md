@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **`sys.stdout` / `sys.stderr` are writable in `python3`.** The embedded Monty interpreter now supports `sys.stdout.write()` and `sys.stderr.write()` (returning the character count, no added newline), along with `flush()`, `writable()`, `readable()`, `seekable()`, `isatty()` and `fileno()`. Previously any method on the standard streams raised `AttributeError: '_io.TextIOWrapper' object has no attribute 'write'`, so scripts that wrote through `sys.stdout` instead of `print()` failed.
+
 ## [0.26.0] - 2026-12-30
 
 ### Highlights
