@@ -31,6 +31,7 @@ mod oct;
 pub(crate) mod open;
 mod ord;
 mod pow;
+// bashkit fork: `pub(crate)` so `py_value` can reach `print::stdio_call_attr`.
 pub(crate) mod print;
 mod repr;
 mod reversed;

@@ -552,8 +552,9 @@ impl<'h> PyTrait<'h> for PyValue<'h> {
     fn py_call_attr(&mut self, vm: &mut VM<'h>, attr: &EitherStr, args: ArgValues) -> RunResult<CallResult> {
         forward_py_value!(self, |value| value.py_call_attr(vm, attr, args), {
             Self::Module(value) => value.py_call_attr(vm, attr, args),
-            // The `sys.stdout` / `sys.stderr` markers carry the writable text
-            // stream surface (`write`, `flush`, ...), routed to the print writer.
+            // bashkit fork: the `sys.stdout` / `sys.stderr` markers carry the
+            // writable text stream surface (`write`, `flush`, ...), routed to the
+            // print writer instead of raising AttributeError.
             Self::Marker(marker @ Marker(StaticStrings::Stdout | StaticStrings::Stderr)) => {
                 crate::builtins::print::stdio_call_attr(*marker, attr, args, vm)
             }

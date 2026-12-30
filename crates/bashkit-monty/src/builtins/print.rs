@@ -4,14 +4,22 @@ use monty_types::PrintStream;
 
 use crate::{
     args::{ArgValues, FromArgs},
-    bytecode::{CallResult, VM},
+    bytecode::VM,
     defer_drop,
-    exception_private::{ExcType, ExcTypeExt, RunResult, SimpleException},
-    heap::DropWithContext,
+    exception_private::{ExcType, RunResult, SimpleException},
     intern::StaticStrings,
     py_value::PyValue,
-    types::{PyTrait, Type, file::extract_str_payload},
-    value::{EitherStr, Marker, Value},
+    types::PyTrait,
+    value::{Marker, Value},
+};
+// bashkit fork: extra imports for the sys.stdout/stderr stream methods
+// (`stdio_call_attr`) added below.
+use crate::{
+    bytecode::CallResult,
+    exception_private::ExcTypeExt,
+    heap::DropWithContext,
+    types::{Type, file::extract_str_payload},
+    value::EitherStr,
 };
 
 /// Implementation of the print() builtin function.
@@ -90,6 +98,9 @@ fn print_stream(file: &Value, vm: &VM<'_>) -> RunResult<PrintStream> {
     }
 }
 
+/// bashkit fork: method dispatch for the `sys.stdout` / `sys.stderr` markers,
+/// so scripts can write through the streams instead of only `print()`.
+///
 /// Methods and no-arg queries on the `sys.stdout` / `sys.stderr` markers.
 ///
 /// The standard streams are opaque markers rather than file objects (see the
