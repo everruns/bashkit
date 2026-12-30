@@ -2,6 +2,7 @@
 //! `(ptr, len)` pairs packed as `ptr << 32 | len`.
 #![cfg(target_os = "wasi")]
 
+mod commands;
 mod hooks;
 mod host;
 mod policy;
@@ -72,19 +73,22 @@ fn build(config: &[u8]) -> Result<Bash, String> {
         builder = builder.env(name, value);
     }
 
-    let commands = p.commands;
-    if commands.runtime("python") {
+    let builtins = p.commands;
+    if builtins.runtime("python") {
         builder = builder
             .python_with_limits(limits.python)
             .env("BASHKIT_ALLOW_INPROCESS_PYTHON", "1");
     }
-    if commands.runtime("typescript") {
+    if builtins.runtime("typescript") {
         builder = builder.typescript_with_limits(limits.typescript);
     }
-    if commands.runtime("git") {
+    if builtins.runtime("git") {
         builder = builder.git(GitConfig::new());
     }
-    builder = builder.builtin_filter(move |name| commands.keeps(name));
+    builder = builder.builtin_filter(move |name| builtins.keeps(name));
+    for name in p.host_commands {
+        builder = builder.command(name, commands::JavaCommand);
+    }
     builder = hooks::register(builder, p.hooks)?;
 
     if !p.http.is_empty() {
