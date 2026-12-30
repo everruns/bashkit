@@ -27,7 +27,9 @@ type OptionalEntry = {
   rust: string;
   rustRegister?: string;
   python: string | null;
+  pythonRegister?: string;
   node: string | null;
+  nodeRegister?: string;
   cli: string | null;
 };
 
@@ -42,7 +44,7 @@ const optionalGroups = [
     kind: "add-on",
     title: "Add-ons",
     detail:
-      "Separate crates, so Bashkit stays small without them. For Rust hosts today.",
+      "Separate packages with a binary each, so you download only the ones you pick. Install one, then pass its command to a shell. The Python and Node packages come with Bashkit 0.27.",
   },
 ].map((group) => ({
   ...group,
@@ -169,6 +171,9 @@ const builtinsJsonHref =
                               entry[key]
                             ) : (
                               <code>{entry[key]}</code>
+                            )}
+                            {key !== "cli" && entry[`${key}Register`] && (
+                              <code>{entry[`${key}Register`]}</code>
                             )}
                           </dd>
                         </div>

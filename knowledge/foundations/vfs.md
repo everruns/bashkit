@@ -745,6 +745,7 @@ Interop contract:
 - Node interop values carry stable handle bytes plus an owner token
 - On import, bashkit reconstructs a binding-owned `FileSystem` wrapper from the
   stable handle payload
+- Commands cross in the same way, see [Add-on Packages](../integrations/add-on-packages.md)
 
 Safety: real mounts are **read-only by default**. Text files are writable
 (sandboxed) unless the final session is wrapped with `readonly_filesystem`.

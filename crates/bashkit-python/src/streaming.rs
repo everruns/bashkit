@@ -121,11 +121,7 @@ impl Command for PyCommand {
                         py,
                         PyFileSystem::from_static(ctx.fs.clone(), self.rt.clone()),
                     )?,
-                    http: http::PyHttpClient::from_context(
-                        py,
-                        ctx.http_client.as_ref(),
-                        None,
-                    )?,
+                    http: http::PyHttpClient::from_context(py, ctx.http_client.as_ref(), None)?,
                     stdin: Py::new(
                         py,
                         PyCommandInput {

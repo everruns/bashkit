@@ -522,6 +522,11 @@ The callback receives a `BuiltinContext`:
 - `env: Record<string, string>`, environment variables (only exported names)
 - `cwd: string`, current working directory
 - `fs: FileSystem`, live handle to the instance's virtual filesystem
+- `http: ShellHttpClient | null`, the shell's own HTTP client, `null` without `network`
+
+`ctx.http.fetch(url, init)` keeps to the shell's allowlist and gives a standard
+`Response`. `ctx.fetch` is Node's global `fetch` with the abort signal wired in,
+and applies none of the `network` options.
 
 `ctx.fs` is the same VFS the executing script sees: reads observe earlier
 script writes, and writes are visible to subsequent commands. It inherits
@@ -542,15 +547,36 @@ Override precedence: shell function > POSIX special builtin > custom builtin
 > baked-in builtin > `PATH`. Custom builtins can override baked-in commands
 > (e.g. wrap `cat`), but shell functions defined in the script still win.
 
-Custom builtins survive `reset()`. They are host-side configuration and are
-**not** preserved by `snapshot()` / `restoreSnapshot()`, pass
-`customBuiltins` again or call `addBuiltin` after restoring.
+Custom builtins survive `reset()`. They are host-side configuration and **not**
+part of a snapshot: pass `customBuiltins` again to `fromSnapshot()`, or register
+the same names before `restoreSnapshot()`.
 
 Use `execute()` (async). If the script invokes a custom builtin under
 `executeSync()` the builtin fails fast with exit code 1 and stderr
 `"<name>: custom builtins require execute() (async). ..."` instead of
 deadlocking, the JS event loop is blocked while the synchronous call is
 in flight, so the underlying `Promise<string>` callback could never run.
+
+## Add-on Commands
+
+`markkit` (documents to Markdown), `fetchkit` (web pages to Markdown) and `llm`
+(language models) are packages of their own, each with its own native binary:
+
+```bash
+npm install @everruns/bashkit-markkit
+```
+
+```typescript
+import { Bash } from "@everruns/bashkit";
+import { markkit } from "@everruns/bashkit-markkit";
+
+const bash = new Bash({ commands: [markkit()] });
+bash.executeSync("markkit extract report.pdf --file");
+```
+
+A shell has a command only if you pass it in `commands`. It uses that shell's
+files, pipes, network allowlist and limits, and works with `executeSync()`.
+Setup for all of them: [Optional commands](../../docs/optional-commands.md#node-add-ons).
 
 ## Script Analysis
 
@@ -823,7 +849,7 @@ import {
 - `typescriptExternalHandler?: TypeScriptExternalHandler`, dispatcher `(name, args, { signal })`
 
 - `customBuiltins?: Record<string, (ctx: BuiltinContext) => string | Promise<string>>`, JS callbacks registered as bash builtins (see [Custom Builtins](#custom-builtins))
-- `commands?: Record<string, CommandCallback>`, streaming commands, as with `addCommand`
+- `commands?: AddOnCommand[] | Record<string, CommandCallback | AddOnCommand>`, commands of [add-on packages](#add-on-commands), and streaming commands as with `addCommand`
 - `mcp?: McpMountConfig[]`, MCP servers mounted as files (see [MCP Servers as Files](#mcp-servers-as-files))
 - `profile?: ExecutionProfileName`, preset of the limits above
 - `network?: NetworkOptions`, outbound HTTP configuration (see [Network](#network))
@@ -851,6 +877,7 @@ Returned by `analyze(script)`.
 - `env: Record<string, string>`, exported environment variables
 - `cwd: string`, current working directory
 - `fs: FileSystem`, live handle to the instance's virtual filesystem
+- `http: ShellHttpClient | null`, the shell's own HTTP client, `null` without `network`
 
 ### ExecuteOptions
 

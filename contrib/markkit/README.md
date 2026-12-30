@@ -9,7 +9,9 @@ markkit extract report.pdf --file
 cat page.html | markkit extract - --json | jq -r .markdown
 ```
 
-The command is opt-in: a shell has it only if the host registers it.
+The command is opt-in: a shell has it only if the host registers it. Python and
+Node hosts install a package, [`bashkit[markkit]`](python/README.md) or
+[`@everruns/bashkit-markkit`](node/README.md). In Rust:
 
 ```rust
 let mut bash = bashkit::Bash::builder()

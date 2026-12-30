@@ -151,9 +151,13 @@ mod tests {
         assert!(refused("{}").contains("at least one provider"));
         assert!(refused(r#"{"openaiKey":" "}"#).contains("key for openai is empty"));
         assert!(refused(r#"{"openAiKey":"k"}"#).contains("unknown field"));
-        assert!(refused(r#"{"openaiKey":"k","baseUrls":{"gemini":"http://x"}}"#).contains("gemini"));
+        assert!(
+            refused(r#"{"openaiKey":"k","baseUrls":{"gemini":"http://x"}}"#).contains("gemini")
+        );
         assert!(refused(r#"{"openaiKey":"k","timeoutSeconds":-1}"#).contains("timeout"));
-        assert!(refused(r#"{"openaiKey":"k","defaultModel":"claude-haiku-4.5"}"#).contains("claude"));
+        assert!(
+            refused(r#"{"openaiKey":"k","defaultModel":"claude-haiku-4.5"}"#).contains("claude")
+        );
         let all = r#"{"anthropicKey":"a","openaiKey":"b","geminiKey":"c","openrouterKey":"d",
             "maxCalls":2,"aliases":{"fast":"gpt-6-luna"},"allowModels":["fast"]}"#;
         let metered = serde_json::from_str::<LlmOptions>(all)

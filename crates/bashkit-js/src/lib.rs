@@ -14,8 +14,8 @@
 //! holding a raw-pointer-derived `&self` across `block_on` or `.await` points.
 
 mod add_ons;
-mod http;
 mod host_fs;
+mod http;
 mod lazy_fs;
 mod mcp;
 mod runtime_functions;
@@ -2308,7 +2308,10 @@ impl Bash {
     }
 
     /// Register the command of an add-on package.
-    #[napi(js_name = "addAddOn", ts_args_type = "external: unknown, name?: string")]
+    #[napi(
+        js_name = "addAddOn",
+        ts_args_type = "external: unknown, name?: string"
+    )]
     pub fn add_add_on(&self, external: Unknown<'_>, name: Option<String>) -> napi::Result<()> {
         add_ons::register(&self.state, name, external)
     }
@@ -3256,7 +3259,10 @@ impl BashTool {
     }
 
     /// Register the command of an add-on package.
-    #[napi(js_name = "addAddOn", ts_args_type = "external: unknown, name?: string")]
+    #[napi(
+        js_name = "addAddOn",
+        ts_args_type = "external: unknown, name?: string"
+    )]
     pub fn add_add_on(&self, external: Unknown<'_>, name: Option<String>) -> napi::Result<()> {
         add_ons::register(&self.state, name, external)
     }
@@ -3971,8 +3977,7 @@ impl Builtin for JsCustomBuiltinAdapter {
         // execution timeouts abort the wait instead of hanging: timeouts
         // surface as exit 124, cancellation propagates as an error.
         let callback = self.callback.clone();
-        let dispatch =
-            callback.call_async((request_str, fs_handle, http::handle(ctx.http_client)));
+        let dispatch = callback.call_async((request_str, fs_handle, http::handle(ctx.http_client)));
         let promise = match ctx.run_budgeted(dispatch).await {
             Ok(Ok(p)) => p,
             Ok(Err(e)) => {

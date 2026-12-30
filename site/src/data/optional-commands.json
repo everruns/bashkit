@@ -110,9 +110,11 @@
     "guide": "markkit-fetchkit",
     "crate": "bashkit-markkit",
     "rust": "bashkit-markkit = { git = \"https://github.com/everruns/bashkit\" }",
-    "rustRegister": ".builtin(\"markkit\", Box::new(Markkit))",
-    "python": null,
-    "node": null,
+    "rustRegister": ".command(\"markkit\", bashkit_markkit::Markkit)",
+    "python": "pip install \"bashkit[markkit]\"",
+    "pythonRegister": "Bash(commands=[markkit()])",
+    "node": "npm install @everruns/bashkit-markkit",
+    "nodeRegister": "new Bash({ commands: [markkit()] })",
     "cli": null
   },
   {
@@ -124,9 +126,11 @@
     "guide": "markkit-fetchkit",
     "crate": "bashkit-fetchkit",
     "rust": "bashkit-fetchkit = { git = \"https://github.com/everruns/bashkit\" }",
-    "rustRegister": ".builtin(\"fetchkit\", Box::new(Fetchkit))",
-    "python": null,
-    "node": null,
+    "rustRegister": ".command(\"fetchkit\", bashkit_fetchkit::Fetchkit)",
+    "python": "pip install \"bashkit[fetchkit]\"",
+    "pythonRegister": "Bash(commands=[fetchkit()])",
+    "node": "npm install @everruns/bashkit-fetchkit",
+    "nodeRegister": "new Bash({ commands: [fetchkit()] })",
     "cli": null
   },
   {
@@ -139,8 +143,10 @@
     "crate": "bashkit-llm",
     "rust": "bashkit-llm = { git = \"https://github.com/everruns/bashkit\" }",
     "rustRegister": ".command(\"llm\", llm)",
-    "python": null,
-    "node": null,
+    "python": "pip install \"bashkit[llm]\"",
+    "pythonRegister": "Bash(commands=[llm(anthropic_key=key)])",
+    "node": "npm install @everruns/bashkit-llm",
+    "nodeRegister": "new Bash({ commands: [llm({ anthropicKey: key })] })",
     "cli": null
   }
 ]

@@ -14,8 +14,9 @@ tags:
 
 ## Status
 Implemented in `contrib/markkit` (`bashkit-markkit`) and `contrib/fetchkit`
-(`bashkit-fetchkit`), native only. Rust hosts only so far: no binding or
-`bashkit-cli` flag registers them. Up to 0.26 they were the `markkit` and
+(`bashkit-fetchkit`), native only, for Rust, Python and Node hosts (see
+[Add-on Packages](add-on-packages.md)). `bashkit-cli` gets features for them once
+the crates are on crates.io, since a published crate cannot depend on a path. Up to 0.26 they were the `markkit` and
 `fetchkit` features of `bashkit`.
 
 ## Decision
@@ -38,12 +39,6 @@ A host opts in by adding the crate and registering the command:
 its own, like `contrib/llm`, so the document parsers stay out of bashkit's tree
 and lockfile. `bashkit` cannot have a feature for them, since they depend on it.
 They use public APIs only.
-
-Decided for the packages (user, 2026-12-30): every command is a separate opt-in
-with its own binary, `pip install "bashkit[markkit]"` and
-`@everruns/bashkit-markkit`, so nobody downloads a command they did not pick.
-Custom commands of the bindings have no access to the shell's `HttpClient`. They
-need it before markkit and fetchkit can open URLs there (TM-NET-030).
 
 ### Same CLI by sharing code, not copying flags
 
@@ -104,6 +99,8 @@ is sent. Hosts refuse unknown future host features too (fail closed).
 
 ### Isolation and startup
 
+Both are a [`Command`](../foundations/builtins.md), not a `Builtin`, so standard
+input is read only when the arguments ask for it, up to markkit's input limit.
 The commands are stateless; all policy comes from the `Bash` instance's context.
 The only shared values are the upstream crates' immutable clap trees. No
 startup cost: registration is a map insert, nothing is loaded until a call.

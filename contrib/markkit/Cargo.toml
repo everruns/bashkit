@@ -7,6 +7,12 @@
 [workspace]
 members = ["python", "node"]
 
+# As in the root workspace: the binaries of python/ and node/ are downloads.
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+
 [package]
 name = "bashkit-markkit"
 version = "0.26.0"

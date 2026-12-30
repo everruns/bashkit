@@ -30,9 +30,21 @@ class OptionalCommands(unittest.TestCase):
         crates = {
             path.parent.name: re.search(r'^name = "([^"]+)"', path.read_text(), re.M)[1]
             for path in (ROOT / "contrib").glob("*/Cargo.toml")
+            if path.parent.name != "add-on"  # shared code of the packages
         }
         listed = {e["id"]: e["crate"] for e in ENTRIES if e["kind"] == "add-on"}
         self.assertEqual(listed, crates)
+
+    def test_add_on_packages_exist(self):
+        """Each binding's setup line names the package that contrib/ builds."""
+        for entry in (e for e in ENTRIES if e["kind"] == "add-on"):
+            with self.subTest(entry["id"]):
+                base = ROOT / "contrib" / entry["id"]
+                python = (base / "python/pyproject.toml").read_text()
+                self.assertIn(f'name = "{entry["crate"]}"', python)
+                self.assertIn(f'bashkit[{entry["id"]}]', entry["python"])
+                node = json.loads((base / "node/package.json").read_text())
+                self.assertIn(node["name"], entry["node"])
 
     def test_guide_names_every_command(self):
         for entry in ENTRIES:

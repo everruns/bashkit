@@ -15,6 +15,12 @@ members = ["python", "node", "../../examples/chat-agent", "../../examples/linear
 [workspace.dependencies]
 bashkit-llm = { path = "." }
 
+# As in the root workspace: the binaries of python/ and node/ are downloads.
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+
 [package]
 name = "bashkit-llm"
 version = "0.0.0"

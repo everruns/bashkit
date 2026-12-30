@@ -5,7 +5,11 @@ use pyo3::prelude::*;
 
 #[pyfunction]
 fn fetchkit() -> AddOnCommand {
-    AddOnCommand::new("fetchkit", env!("CARGO_PKG_VERSION"), bashkit_fetchkit::Fetchkit)
+    AddOnCommand::new(
+        "fetchkit",
+        env!("CARGO_PKG_VERSION"),
+        bashkit_fetchkit::Fetchkit,
+    )
 }
 
 #[pymodule]

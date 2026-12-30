@@ -9,7 +9,9 @@ fetchkit fetch https://docs.rs/tokio --content-focus agent
 fetchkit fetch https://example.com -o json | jq .status_code
 ```
 
-The command is opt-in: a shell has it only if the host registers it.
+The command is opt-in: a shell has it only if the host registers it. Python and
+Node hosts install a package, [`bashkit[fetchkit]`](python/README.md) or
+[`@everruns/bashkit-fetchkit`](node/README.md). In Rust:
 
 ```rust
 let mut bash = bashkit::Bash::builder()

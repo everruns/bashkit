@@ -267,6 +267,10 @@ updates:
     ignore:
       - dependency-name: "wasmtime"
 
+  # python/ and node/ of each contrib folder are left out of `allow`: their pyo3 and
+  # napi have to match contrib/add-on, which has no lockfile, so all are raised by
+  # hand together.
+
   # The opt-in `llm` command. `allow` names the crates its manifest declares, for
   # the reason given at the examples entry above. The everruns crates move
   # together, hence one group.

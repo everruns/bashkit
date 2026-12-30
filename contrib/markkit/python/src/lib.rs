@@ -5,7 +5,11 @@ use pyo3::prelude::*;
 
 #[pyfunction]
 fn markkit() -> AddOnCommand {
-    AddOnCommand::new("markkit", env!("CARGO_PKG_VERSION"), bashkit_markkit::Markkit)
+    AddOnCommand::new(
+        "markkit",
+        env!("CARGO_PKG_VERSION"),
+        bashkit_markkit::Markkit,
+    )
 }
 
 #[pymodule]

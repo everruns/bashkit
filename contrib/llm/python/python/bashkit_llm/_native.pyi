@@ -1,5 +1,4 @@
 from collections.abc import Mapping, Sequence
-from typing import Optional
 
 __version__: str
 
@@ -26,20 +25,20 @@ class LlmCommand(AddOnCommand):
 
 def llm(
     *,
-    anthropic_key: Optional[str] = None,
-    openai_key: Optional[str] = None,
-    gemini_key: Optional[str] = None,
-    openrouter_key: Optional[str] = None,
-    base_urls: Optional[Mapping[str, str]] = None,
-    default_model: Optional[str] = None,
-    aliases: Optional[Mapping[str, str]] = None,
-    allow_models: Optional[Sequence[str]] = None,
-    max_calls: Optional[int] = None,
-    max_total_tokens: Optional[int] = None,
-    max_output_tokens: Optional[int] = None,
-    max_input_bytes: Optional[int] = None,
-    max_response_bytes: Optional[int] = None,
-    timeout_seconds: Optional[float] = None,
+    anthropic_key: str | None = None,
+    openai_key: str | None = None,
+    gemini_key: str | None = None,
+    openrouter_key: str | None = None,
+    base_urls: Mapping[str, str] | None = None,
+    default_model: str | None = None,
+    aliases: Mapping[str, str] | None = None,
+    allow_models: Sequence[str] | None = None,
+    max_calls: int | None = None,
+    max_total_tokens: int | None = None,
+    max_output_tokens: int | None = None,
+    max_input_bytes: int | None = None,
+    max_response_bytes: int | None = None,
+    timeout_seconds: float | None = None,
 ) -> LlmCommand:
     """The ``llm`` command, for ``Bash(commands=[llm(...)])``.
 

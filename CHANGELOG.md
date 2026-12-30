@@ -2,8 +2,22 @@
 
 ## [Unreleased]
 
+### Added
+
+- **`markkit`, `fetchkit` and `llm` in Python and Node.** Each is a package with a binary of its own, so `pip install "bashkit[markkit,llm]"` or `npm install @everruns/bashkit-markkit` downloads only the ones you pick. A shell has a command only if you pass it: `Bash(commands=[markkit()])`, `new Bash({ commands: [markkit()] })`. See [Optional commands](docs/optional-commands.md).
+- **`ctx.http` for command callbacks in Python and Node.** It is the HTTP client of the shell, so requests keep to the `network` allowlist, credentials and limits. `ctx.fetch` in Node stays the global `fetch`.
+- **Commands from another native library** (`bashkit::interop::command`, feature `interop`): `export_command` and `import_command` pass a Rust `Command` between two binaries with their own copies of bashkit.
+
+### Changed
+
+- `bashkit_markkit::Markkit` and `bashkit_fetchkit::Fetchkit` implement `Command`. Register them with `.command("markkit", Markkit)`.
+
 ### Fixed
 
+- **Node: `fromSnapshot` restores shells with `customBuiltins` or `commands`.** It failed with "missing builtins", and `Bash.fromSnapshot` ignored `commands`.
+- **Node: `BashTool.help()` lists the commands added with `commands` and `addCommand`.**
+- **Node: a request in a callback that is still open at the shell's timeout** ends the script with 124, as other timeouts do, and no longer with 1 at times.
+- **`printf '\x00'` prints the NUL byte.**
 - **`sys.stdout` / `sys.stderr` are writable in `python3`.** The embedded Monty interpreter now supports `sys.stdout.write()` and `sys.stderr.write()` (returning the character count, no added newline), along with `flush()`, `writable()`, `readable()`, `seekable()`, `isatty()` and `fileno()`. Previously any method on the standard streams raised `AttributeError: '_io.TextIOWrapper' object has no attribute 'write'`, so scripts that wrote through `sys.stdout` instead of `print()` failed.
 - **`python3` output to stderr now reaches bash stderr.** `print(..., file=sys.stderr)` and `sys.stderr.write(...)` previously folded into the command's stdout. They are now collected per stream, so redirections such as `python3 … 2>/dev/null` behave as expected. Output the script wrote to stderr before an error precedes the traceback.
 

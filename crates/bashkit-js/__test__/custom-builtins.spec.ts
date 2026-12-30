@@ -491,13 +491,14 @@ test("a snapshot of a shell with callbacks restores with the same options", asyn
     },
   };
   const key = Buffer.alloc(32, 1);
-  for (const Shell of [Bash, BashTool]) {
-    const shell = new Shell(options);
-    const restored = [
-      Shell.fromSnapshot(shell.snapshot({ hmacKey: key }), { hmacKey: key }, options),
-      Shell.fromSnapshotKeyed(shell.snapshotKeyed(key), key, options),
-    ];
-    for (const copy of restored)
-      t.is((await copy.execute("hello; live")).stdout, "hello\nlive\n");
-  }
+  const hmac = { hmacKey: key };
+  const bash = new Bash(options);
+  const tool = new BashTool(options);
+  for (const copy of [
+    Bash.fromSnapshot(bash.snapshot(), undefined, options),
+    Bash.fromSnapshotKeyed(bash.snapshotKeyed(key), key, options),
+    BashTool.fromSnapshot(tool.snapshot(hmac), options, hmac),
+    BashTool.fromSnapshotKeyed(tool.snapshotKeyed(key), key, options),
+  ])
+    t.is((await copy.execute("hello; live")).stdout, "hello\nlive\n");
 });

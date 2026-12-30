@@ -15,7 +15,48 @@ command line as their standalone binaries**:
 
 [Optional commands](optional-commands.md) compares all commands that are off by default.
 
-Each command is a crate of its own, for Rust hosts:
+### Python
+
+```bash
+pip install "bashkit[markkit,fetchkit]"
+```
+
+```python
+from bashkit import Bash
+from bashkit_fetchkit import fetchkit
+from bashkit_markkit import markkit
+
+bash = Bash(
+    commands=[markkit(), fetchkit()],
+    network={"allow": ["https://docs.rs"]},
+)
+print(bash.execute_sync("fetchkit fetch https://docs.rs/tokio").stdout)
+```
+
+### Node
+
+```bash
+npm install @everruns/bashkit @everruns/bashkit-markkit @everruns/bashkit-fetchkit
+```
+
+```typescript
+import { Bash } from "@everruns/bashkit";
+import { fetchkit } from "@everruns/bashkit-fetchkit";
+import { markkit } from "@everruns/bashkit-markkit";
+
+const bash = new Bash({
+  commands: [markkit(), fetchkit()],
+  network: { allow: ["https://docs.rs"] },
+});
+const page = await bash.execute("fetchkit fetch https://docs.rs/tokio");
+```
+
+The Python and Node packages come with Bashkit 0.27. Pick only the ones you need:
+each has a binary of its own.
+
+### Rust
+
+Each command is a crate of its own:
 [`contrib/markkit`](https://github.com/everruns/bashkit/tree/main/contrib/markkit)
 and [`contrib/fetchkit`](https://github.com/everruns/bashkit/tree/main/contrib/fetchkit).
 Add the ones you want by path or git. Take `bashkit` from the same source, so

@@ -1,0 +1,257 @@
+# The add-on packages of contrib/ (markkit, fetchkit, llm) for Python and Node:
+# each one builds on its own, installs beside bashkit, and runs in its shell.
+#
+# publish-add-ons.yml calls this with `release: true`. Then `build` makes the
+# binaries of every platform and `test` takes those instead of building its own.
+
+name: Add-ons
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - "contrib/**"
+      - "crates/bashkit/src/interop/**"
+      - "crates/bashkit/src/command.rs"
+      - "crates/bashkit-python/src/**"
+      - "crates/bashkit-js/src/**"
+      - "crates/bashkit-js/scripts/**"
+      - ".github/workflows/add-ons.yml"
+  pull_request:
+    branches: [main]
+    paths: *paths
+  workflow_call:
+    inputs:
+      release:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  MATURIN_VERSION: ">=1.4,<2.0"
+  # aws-lc, which llm links, has assembly for NASM. Its objects come prebuilt.
+  AWS_LC_SYS_PREBUILT_NASM: "1"
+
+jobs:
+  build:
+    name: Build ${{ matrix.add_on }} (${{ matrix.platform.name }})
+    if: inputs.release
+    runs-on: ${{ matrix.platform.runs-on }}
+    strategy:
+      fail-fast: false
+      matrix:
+        add_on: [markkit, fetchkit, llm]
+        # The targets of publish-python.yml without riscv64, and all of publish-js.yml.
+        platform:
+          - name: linux-x64
+            runs-on: ubuntu-latest
+            wheels: x86_64
+            node: x86_64-unknown-linux-gnu --use-napi-cross
+          - name: linux-arm64
+            runs-on: ubuntu-24.04-arm
+            wheels: aarch64
+            node: aarch64-unknown-linux-gnu
+          - name: musl-x64
+            runs-on: ubuntu-latest
+            wheels: x86_64
+            manylinux: musllinux_1_1
+          - name: musl-arm64
+            runs-on: ubuntu-24.04-arm
+            wheels: aarch64
+            manylinux: musllinux_1_1
+          - name: macos-x64
+            runs-on: macos-latest
+            wheels: x86_64
+            node: x86_64-apple-darwin
+          - name: macos-arm64
+            runs-on: macos-latest
+            wheels: aarch64
+            node: aarch64-apple-darwin
+          - name: windows-x64
+            runs-on: windows-latest
+            wheels: x86_64
+            node: x86_64-pc-windows-msvc
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "10.13"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      # Wheels only: a source package would need this whole repository.
+      - name: Build wheel
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1
+        with:
+          target: ${{ matrix.platform.wheels }}
+          manylinux: ${{ matrix.platform.manylinux || 'auto' }}
+          args: --release --locked --out dist -i 3.12
+          rust-toolchain: stable
+          docker-options: -e CI
+          working-directory: contrib/${{ matrix.add_on }}/python
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          # Unsigned Windows wheels must never match the publisher's pattern.
+          name: ${{ matrix.platform.name == 'windows-x64' && 'pypi_unsigned' || 'pypi_files' }}-${{ matrix.add_on }}-${{ matrix.platform.name }}
+          path: contrib/${{ matrix.add_on }}/python/dist
+          if-no-files-found: error
+
+      - name: Setup pnpm
+        if: matrix.platform.node
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10.33.0
+
+      - name: Setup node
+        if: matrix.platform.node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
+        with:
+          node-version: "24.22.1"
+
+      - name: Install Rust
+        if: matrix.platform.node
+        uses: dtolnay/rust-toolchain@9522411a9bce8484da960823fc2f46e52f981f71 # 1.100.0
+
+      # A target folder of its own: on Linux the wheel's belongs to a container.
+      - name: Build Node binding
+        if: matrix.platform.node
+        shell: bash
+        working-directory: crates/bashkit-js
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/node-target
+        run: |
+          pnpm install --frozen-lockfile
+          target="${{ matrix.platform.node }}"
+          rustup target add "${target%% *}"
+          pnpm exec napi build --platform --release --target $target \
+            --cwd "../../contrib/${{ matrix.add_on }}/node" --js native.cjs --dts native.d.ts
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: matrix.platform.node
+        with:
+          name: npm_files-${{ matrix.add_on }}-${{ matrix.platform.name }}
+          # The loader is the same on every platform.
+          path: |
+            contrib/${{ matrix.add_on }}/node/*.node
+            contrib/${{ matrix.add_on }}/node/native.cjs
+          if-no-files-found: error
+
+  test:
+    name: Test (${{ matrix.platform.name }})
+    needs: [build]
+    if: ${{ !cancelled() && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
+    runs-on: ${{ matrix.platform.runs-on }}
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - name: linux-x64
+            runs-on: ubuntu-latest
+          - name: linux-arm64
+            runs-on: ubuntu-24.04-arm
+          - name: macos-arm64
+            runs-on: macos-latest
+          - name: windows-x64
+            runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      ADD_ONS: markkit fetchkit llm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@9522411a9bce8484da960823fc2f46e52f981f71 # 1.100.0
+        with:
+          # The ones of rust-toolchain.toml; see callback-platforms in python.yml.
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: |
+            .
+            contrib/markkit
+            contrib/fetchkit
+            contrib/llm
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10.33.0
+
+      - name: Setup node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
+        with:
+          node-version: "24.22.1"
+
+      - name: Build the Python package
+        run: |
+          python -m pip install "maturin$MATURIN_VERSION"
+          python -m maturin build -m crates/bashkit-python/Cargo.toml --out dist
+
+      - name: Build the Node package
+        working-directory: crates/bashkit-js
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec napi build --platform
+          pnpm run build:cjs
+          pnpm run build:ts
+
+      - name: Build the add-ons
+        if: ${{ !inputs.release }}
+        run: |
+          for name in $ADD_ONS; do
+            python -m maturin build --locked -m "contrib/$name/python/Cargo.toml" --out dist
+            (cd crates/bashkit-js && pnpm exec napi build --platform \
+              --cwd "../../contrib/$name/node" --js native.cjs --dts native.d.ts)
+          done
+
+      - name: Download the add-ons
+        if: inputs.release
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: "*-${{ matrix.platform.name }}"
+          path: built
+
+      - name: Put the downloaded add-ons in place
+        if: inputs.release
+        run: |
+          for name in $ADD_ONS; do
+            cp built/pypi_*-"$name"-*/*.whl dist/
+            cp built/npm_files-"$name"-*/* "contrib/$name/node/"
+          done
+
+      - name: Test the Python packages
+        run: |
+          python -m pip install pytest pytest-asyncio
+          python -m pip install --no-index --find-links dist bashkit bashkit-markkit bashkit-fetchkit bashkit-llm
+          python -m pytest contrib/tests -c contrib/tests/pytest.ini -v
+
+      - name: Test the Node packages
+        run: node --test contrib/tests/add-ons.test.mjs
+
+      - name: Install the staged npm packages from a local registry
+        working-directory: crates/bashkit-js
+        run: |
+          node scripts/platform-packages.mjs --local
+          for name in $ADD_ONS; do
+            node scripts/platform-packages.mjs --local "../../contrib/$name/node"
+          done
+          node scripts/test-install.mjs npm ../../contrib/{markkit,fetchkit,llm}/node

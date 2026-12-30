@@ -18,7 +18,9 @@ impl Command for Probe {
                 }
             }
             ["save", path] => {
-                ctx.fs.write_file(&ctx.cwd.join(Path::new(path)), b"saved\n").await?;
+                ctx.fs
+                    .write_file(&ctx.cwd.join(Path::new(path)), b"saved\n")
+                    .await?;
             }
             ["get", url] => {
                 let Some(http) = &ctx.http_client else {
@@ -28,7 +30,9 @@ impl Command for Probe {
                 match http.request(HttpMethod::Get, url, None).await {
                     Ok(response) => ctx.stdout.write_all(&response.body).await?,
                     Err(error) => {
-                        ctx.stderr.write_all(format!("probe: {error}\n").as_bytes()).await?;
+                        ctx.stderr
+                            .write_all(format!("probe: {error}\n").as_bytes())
+                            .await?;
                         return Ok(CommandStatus::with_code(1));
                     }
                 }

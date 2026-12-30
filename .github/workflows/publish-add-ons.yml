@@ -1,0 +1,147 @@
+# Publishes the add-on packages of contrib/ to PyPI and npm.
+#
+# release.yml starts this at the release tag, once the repository variable
+# PUBLISH_ADD_ONS is `true`. What to set up before that is in
+# knowledge/operations/release-process.md, "Add-on packages".
+#
+# Auth is trusted publishing (GitHub OIDC) only, for this workflow's file name.
+# If a job fails half way, use "Re-run failed jobs": the retained binaries that
+# are public already pass.
+
+name: Publish add-ons
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-source:
+    name: Verify publish source
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.source.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve publish source
+        id: source
+        run: bash scripts/resolve_publish_source.sh
+
+      - name: Require a release tag with the version of every package
+        env:
+          VERSION: ${{ steps.source.outputs.version }}
+        run: |
+          test -n "$VERSION" || { echo "::error::run this at a vX.Y.Z tag"; exit 1; }
+          for name in markkit fetchkit llm; do
+            grep -qx "version = \"$VERSION\"" "contrib/$name/python/Cargo.toml"
+            test "$(jq -r .version "contrib/$name/node/package.json")" = "$VERSION"
+          done
+
+  build:
+    name: Build and test
+    needs: [verify-source]
+    uses: ./.github/workflows/add-ons.yml
+    with:
+      release: true
+
+  sign-windows:
+    name: Sign Windows wheel (${{ matrix.add_on }})
+    needs: [build]
+    strategy:
+      matrix:
+        add_on: [markkit, fetchkit, llm]
+    uses: ./.github/workflows/sign-windows-wheel.yml
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      unsigned-artifact-name: pypi_unsigned-${{ matrix.add_on }}-windows-x64
+      signed-artifact-name: pypi_files-${{ matrix.add_on }}-windows-x64
+
+  publish-python:
+    name: Publish bashkit-${{ matrix.add_on }} to PyPI
+    needs: [build, sign-windows]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        add_on: [markkit, fetchkit, llm]
+    environment:
+      name: release-python
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: pypi_files-${{ matrix.add_on }}-*
+          merge-multiple: true
+          path: dist
+
+      - name: Require a wheel for every platform
+        run: |
+          ls -lh dist
+          test "$(ls dist/*.whl | wc -l)" -eq 7
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - run: uvx twine check dist/*
+
+      - name: Publish to PyPI
+        run: uv publish --trusted-publishing always dist/*
+
+  publish-npm:
+    name: Publish @everruns/bashkit-${{ matrix.add_on }} to npm
+    needs: [build]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        add_on: [markkit, fetchkit, llm]
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10.33.0
+
+      - name: Setup node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
+        with:
+          node-version: "24.22.1"
+
+      - name: Require npm with trusted publishing (>= 11.5.1)
+        run: |
+          npm_ok() {
+            node -e 'const [a,b,c]=process.argv[1].split(".").map(Number);process.exit(a>11||(a==11&&(b>5||(b==5&&c>=1)))?0:1)' "$(npm --version)"
+          }
+          npm_ok || npm install -g npm@11.6.2
+          npm_ok || { echo "::error::npm $(npm --version) lacks trusted publishing"; exit 1; }
+
+      - name: Install the napi command line
+        run: pnpm install --frozen-lockfile --ignore-scripts
+        working-directory: crates/bashkit-js
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: npm_files-${{ matrix.add_on }}-*
+          merge-multiple: true
+          path: contrib/${{ matrix.add_on }}/node
+
+      # The platform packages go first: the main one depends on them. The script
+      # verifies each on the registry before the next.
+      - name: Publish to npm
+        run: |
+          node ../../../crates/bashkit-js/scripts/platform-packages.mjs .
+          python3 ../../../scripts/publish_npm.py --tag latest npm/*-* npm/bashkit
+        working-directory: contrib/${{ matrix.add_on }}/node
