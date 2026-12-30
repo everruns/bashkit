@@ -245,6 +245,6 @@ CI: "Run mcpfs tests" step and the three examples in the Examples step.
 - [Virtual Filesystem](../foundations/vfs.md), mount stack and remote round-trip rules
 - [Credential Injection](../security/credential-injection.md)
 - [HTTP Transport](../security/http-transport.md)
-- [Markkit and Fetchkit Builtins](../runtimes/markkit-fetchkit-builtins.md), why `mcp` servers never run inside the sandbox
+- [markkit and fetchkit Commands](markkit-fetchkit-commands.md), why `mcp` servers never run inside the sandbox
 - [Threat Model](../security/threat-model.md)
 - User guide: `crates/bashkit/docs/mcpfs.md` (rustdoc `mcpfs_guide`, site `/docs/mcpfs`)

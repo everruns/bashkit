@@ -42,6 +42,7 @@ resource limits, filesystem backends, identity, and the network allowlist.
 
 ## Next steps
 
+- [Optional commands](optional-commands.md), turn on git, Python, SQLite, markkit, llm and others.
 - [LLM tools](llm-tools.md), expose Bashkit as a sandboxed tool for agent frameworks.
 - [Sandbox configuration & limits](configuration.md), resource limits and sandbox options.
 - [Security](security.md), sandbox boundaries and what scripts cannot do.

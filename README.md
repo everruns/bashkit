@@ -49,6 +49,10 @@ cargo add bashkit --features sqlite           # Embedded SQLite engine (Turso)
 cargo add bashkit --features realfs           # Real filesystem backend
 ```
 
+The commands `markkit`, `fetchkit` and `llm` are add-on crates in [`contrib/`](contrib).
+[Optional commands](docs/optional-commands.md) shows how to turn on each command in
+Rust, Python, Node and the CLI.
+
 Tool orchestration (`ScriptedTool`, `ToolDef`, `ToolRegistry`) is a separate crate:
 
 ```bash

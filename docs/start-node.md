@@ -21,6 +21,11 @@ const result = bash.executeSync('echo "Hello, World!"');
 console.log(result.stdout);
 ```
 
+## Optional commands
+
+`python`, `typescript` and `sqlite` are off until you turn them on, for example
+`new Bash({ sqlite: true })`. See [Optional commands](optional-commands.md).
+
 ## Python and TypeScript host functions
 
 Enable either embedded runtime and register named host functions. The same options
@@ -91,9 +96,9 @@ const bash = new Bash({
 
 See [Sandbox configuration & limits](configuration.md) for the full set.
 
-To run against storage you own rather than the in-memory filesystem, pass an
-`fs` object, see
-[Host-backed filesystem](filesystem.md#host-backed-filesystem-js).
+To run against storage you own rather than the in-memory filesystem, mount an
+object with `FileSystem.host(obj)`, see
+[Host-backed filesystem](filesystem.md#host-backed-filesystem-python-and-node).
 
 ## Examples
 

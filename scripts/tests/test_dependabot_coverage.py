@@ -187,9 +187,37 @@ class DependabotCoverageTests(unittest.TestCase):
                 with self.subTest(directory=d):
                     self.assertTrue(allowed, f'{d} path-depends on bashkit but its entry has no allow list')
                     self.assertFalse(own - allowed, f'{d}: direct deps missing from allow: {sorted(own - allowed)}')
-        # hyperlight guest, contrib/llm + the two random-fs fixtures (the fuzz crate uses
+        # hyperlight guest, the three contrib crates + the two random-fs fixtures (the fuzz crate uses
         # `path = ".."` and its job is green, so it is not matched).
-        self.assertGreaterEqual(checked, 4)
+        self.assertGreaterEqual(checked, 6)
+
+    def test_no_outside_member_has_a_path_back_to_its_workspace_root(self):
+        # Dependabot names files relative to the entry's directory. A member
+        # outside it (`../../examples/x`) with a path dependency on the root
+        # package gives the root manifest a second name. The grouped job keeps
+        # one name per file, the last, and aborts with "No Cargo.toml!". This
+        # stopped every update of contrib/llm. Such a member has to use
+        # `workspace = true`.
+        checked = 0
+        for directory in configured_dirs('cargo'):
+            root = (ROOT / directory.lstrip('/')).resolve()
+            workspace = tomllib.loads((root / 'Cargo.toml').read_text()).get('workspace', {})
+            for member in workspace.get('members', []):
+                folder = (root / member).resolve()
+                if '*' in member or folder.is_relative_to(root):
+                    continue
+                checked += 1
+                data = tomllib.loads((folder / 'Cargo.toml').read_text())
+                back = [
+                    name
+                    for table in ('dependencies', 'build-dependencies', 'dev-dependencies')
+                    for name, spec in (data.get(table) or {}).items()
+                    if isinstance(spec, dict) and 'path' in spec
+                    and (folder / spec['path']).resolve() == root
+                ]
+                with self.subTest(member=folder.name):
+                    self.assertEqual(back, [])
+        self.assertGreaterEqual(checked, 2)
 
     def test_root_requirements_are_not_prereleases_over_a_stable_lock(self):
         # `turso_core = "0.8.0-pre.1"` with 0.8.3 locked made Dependabot think
@@ -261,6 +289,8 @@ class DependabotCoverageTests(unittest.TestCase):
             'crates/bashkit-js/test-fixtures/random-fs',
             'crates/bashkit-python/test-fixtures/random-fs',
             'contrib/llm',
+            'contrib/markkit',
+            'contrib/fetchkit',
             'examples/hyperlight',
             'examples/hyperlight/host',
         ):
@@ -279,6 +309,8 @@ class DependabotCoverageTests(unittest.TestCase):
             'crates/bashkit-js/test-fixtures/random-fs',
             'crates/bashkit-python/test-fixtures/random-fs',
             'contrib/llm',
+            'contrib/markkit',
+            'contrib/fetchkit',
             'examples/hyperlight',
         ):
             lock = tomllib.loads((ROOT / d / 'Cargo.lock').read_text())
@@ -289,7 +321,17 @@ class DependabotCoverageTests(unittest.TestCase):
             with self.subTest(directory=d):
                 self.assertEqual(pinned, [version], f'{d}/Cargo.lock is stale; refresh it')
                 checked += 1
-        self.assertEqual(checked, 5)
+        self.assertEqual(checked, 7)
+
+    def test_contrib_crates_move_with_bashkit(self):
+        # Their own workspaces cannot inherit the version, and a crate that asks
+        # for an older bashkit brings a second copy into the host's build.
+        version = tomllib.loads((ROOT / 'Cargo.toml').read_text())['workspace']['package']['version']
+        for name in ('markkit', 'fetchkit'):
+            manifest = tomllib.loads((ROOT / 'contrib' / name / 'Cargo.toml').read_text())
+            with self.subTest(crate=name):
+                self.assertEqual(manifest['package']['version'], version)
+                self.assertEqual(manifest['dependencies']['bashkit']['version'], version)
 
     def test_cargo_versioning_strategy_is_one_cargo_accepts(self):
         # #2852 set `increase` on a cargo entry; Dependabot rejected the whole
@@ -305,13 +347,12 @@ class DependabotCoverageTests(unittest.TestCase):
 
     def test_markkit_never_enables_mail_parser(self):
         # markkit's `email` feature pulls `mail-parser ^1.0`, and every
-        # mail-parser 1.x declares `rust-version = 1.98`, so a fresh consumer
-        # resolved on 1.96 stops there and the required `msrv` job goes red.
-        # crates/bashkit therefore lists markkit's formats without `email`
+        # mail-parser 1.x declares `rust-version = 1.98`, above the 1.96 floor
+        # that contrib/markkit shares with bashkit. It therefore lists markkit's formats without `email`
         # instead of capping the version (a cap held markkit at 0.3.1, on
         # calamine 0.38 / RUSTSEC-2026-0628, and dependabot kept widening it:
         # #3034, #3036). `all_formats` includes `email`, so it is banned too.
-        with (ROOT / 'crates/bashkit/Cargo.toml').open('rb') as handle:
+        with (ROOT / 'contrib/markkit/Cargo.toml').open('rb') as handle:
             manifest = tomllib.load(handle)
         declared = {}
         for table in manifest.get('target', {}).values():
@@ -323,7 +364,7 @@ class DependabotCoverageTests(unittest.TestCase):
             requirement = declared.get(name)
             self.assertIsInstance(
                 requirement, dict,
-                f'{name} is no longer declared in crates/bashkit')
+                f'{name} is no longer declared in contrib/markkit')
             with self.subTest(dependency=name):
                 self.assertIs(
                     requirement.get('default-features'), False,
@@ -342,8 +383,8 @@ class DependabotCoverageTests(unittest.TestCase):
 
         self.assertNotIn(
             'name = "mail-parser"',
-            (ROOT / 'Cargo.lock').read_text(),
-            'mail-parser is back in the workspace graph; something enables '
+            (ROOT / 'contrib/markkit/Cargo.lock').read_text(),
+            'mail-parser is back in the graph; something enables '
             'markkit/email')
 
     def test_config_is_a_well_formed_dependabot_v2_file(self):

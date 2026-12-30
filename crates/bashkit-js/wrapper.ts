@@ -87,6 +87,11 @@ const nativeLazyFileSystem: (
   dispatcher: (request: string) => Promise<string>,
   fsLimits?: FsLimits,
 ) => any = native.__lazyFileSystem;
+const nativeHostFileSystem: (
+  dispatcher: (request: string) => Promise<string>,
+  methods: string[],
+  fsLimits?: FsLimits,
+) => any = native.__hostFileSystem;
 const nativeFileSystemToExternal: (fs: any) => unknown =
   native.__fileSystemToExternal;
 const nativeFileSystemReadFile: (fs: any, path: string) => string =
@@ -1074,8 +1079,77 @@ export interface LazyFileSystemSource {
   readFile(path: string): MaybePromise<string | Uint8Array | null | undefined>;
 }
 
+/** What {@link HostFileSystem.stat} returns. */
+export interface HostFileStat {
+  type: "file" | "dir" | "symlink";
+  /** Size in bytes (default 0). */
+  size?: number;
+  /** Permission bits, e.g. `0o644`. */
+  mode?: number;
+  /** Modification time in milliseconds since the Unix epoch. */
+  mtimeMs?: number;
+  uid?: number;
+  gid?: number;
+}
+
+/** One entry returned by {@link HostFileSystem.readDir}. */
+export interface HostDirEntry extends HostFileStat {
+  /** Entry name: a single path component (no `/`, `\` or control characters, not `.` or `..`). */
+  name: string;
+}
+
 /**
- * Native handles of `FileSystem.lazy()` instances. Module-private so lazy
+ * The object behind {@link FileSystem.host}: the same one that
+ * `@everruns/bashkit-wasm` takes as `fs`. Each method may return its value or a
+ * `Promise`. Paths are absolute within this filesystem.
+ *
+ * Throw an `Error` with a `code` (`ENOENT`, `EACCES`, ...) for a failure.
+ */
+export interface HostFileSystem {
+  read(path: string): MaybePromise<string | Uint8Array | ArrayBuffer>;
+  stat(path: string): MaybePromise<HostFileStat>;
+  readDir(path: string): MaybePromise<HostDirEntry[]>;
+  /** With it, files above 1 MiB are read in parts of at most `size` bytes. */
+  readRange?(
+    path: string,
+    offset: number,
+    size: number,
+  ): MaybePromise<Uint8Array | ArrayBuffer>;
+  /** Default: whether `stat` succeeds. */
+  exists?(path: string): MaybePromise<boolean>;
+  readLink?(path: string): MaybePromise<string>;
+  /** Without it the filesystem is read-only. */
+  write?(path: string, content: Uint8Array): MaybePromise<void>;
+  /** Default: `read` and `write`. */
+  append?(path: string, content: Uint8Array): MaybePromise<void>;
+  mkdir?(path: string, recursive: boolean): MaybePromise<void>;
+  remove?(path: string, recursive: boolean): MaybePromise<void>;
+  /** Default, for files: `copy` and `remove`. */
+  rename?(from: string, to: string): MaybePromise<void>;
+  /** Default: `read` and `write`. */
+  copy?(from: string, to: string): MaybePromise<void>;
+  symlink?(target: string, link: string): MaybePromise<void>;
+  /** Default: accepted and ignored. */
+  chmod?(path: string, mode: number): MaybePromise<void>;
+}
+
+const HOST_FS_REQUIRED = ["read", "stat", "readDir"] as const;
+const HOST_FS_OPTIONAL = [
+  "readRange",
+  "exists",
+  "readLink",
+  "write",
+  "append",
+  "mkdir",
+  "remove",
+  "rename",
+  "copy",
+  "symlink",
+  "chmod",
+] as const;
+
+/**
+ * Native handles of `FileSystem.lazy()` and `FileSystem.host()` instances. Module-private so lazy
  * handles mount directly (see `mountLazyFileSystem`) without exposing a
  * public accessor; other filesystems keep the `toExternal()` path.
  */
@@ -1106,6 +1180,17 @@ function bytesToBase64(bytes: Uint8Array): string {
     binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
   }
   return btoa(binary);
+}
+
+function base64ToBytes(base64: string): Uint8Array {
+  const NodeBuffer = (
+    globalThis as {
+      Buffer?: { from(s: string, e: string): ArrayLike<number> };
+    }
+  ).Buffer;
+  // A copy: a small Buffer is a view of a pool that the host must not see.
+  if (NodeBuffer) return new Uint8Array(NodeBuffer.from(base64, "base64"));
+  return Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
 }
 
 /**
@@ -1163,6 +1248,69 @@ const LAZY_UNSAFE_NAME = /[\u0000-\u001f\u007f\\]/;
 const LAZY_ENTRY_OVERHEAD_BYTES = 512;
 
 /**
+ * Entries of a listing for the native side. The encoded size is bounded before
+ * it is built: names are kept up to 1024 UTF-16 units each, so the entry count
+ * alone does not bound it.
+ */
+function encodeListing<E extends { name: string; type: string }>(
+  entries: E[],
+  limit: number,
+  maxBytes: number | undefined,
+  details: (entry: E) => Record<string, number | undefined>,
+): object[] {
+  if (entries.length > limit) {
+    throw new Error(`filesystem readDir returned more than ${limit} entries`);
+  }
+  const budget = maxBytes ?? Number.MAX_SAFE_INTEGER;
+  let encodedBytes = 0;
+  const wire = new Array(entries.length);
+  for (let i = 0; i < entries.length; i++) {
+    const e = entries[i];
+    const name =
+      typeof e?.name === "string"
+        ? toWellFormedText(e.name.slice(0, LAZY_MAX_NAME_UNITS))
+        : "";
+    if (LAZY_UNSAFE_NAME.test(name)) {
+      throw new Error("filesystem readDir returned an invalid entry name");
+    }
+    encodedBytes += 2 * utf8ByteLength(name) + LAZY_ENTRY_OVERHEAD_BYTES;
+    if (encodedBytes > budget) {
+      throw new Error("filesystem readDir response is too large");
+    }
+    wire[i] = {
+      name,
+      type: typeof e?.type === "string" ? e.type.slice(0, 32) : "",
+      ...details(e),
+    };
+  }
+  return wire;
+}
+
+/** Content for the native side; `undefined` if it is neither text nor bytes. */
+function encodeContent(content: unknown, limit: number): string | undefined {
+  if (typeof content === "string") {
+    const size = utf8ByteLength(content);
+    if (size > limit) return JSON.stringify({ oversize: size });
+    return JSON.stringify({ text: toWellFormedText(content) });
+  }
+  if (content instanceof Uint8Array) {
+    if (content.byteLength > limit) {
+      return JSON.stringify({ oversize: content.byteLength });
+    }
+    return JSON.stringify({ base64: bytesToBase64(content) });
+  }
+  return undefined;
+}
+
+function encodeFsError(error: unknown): string {
+  const code = (error as { code?: unknown } | null | undefined)?.code;
+  return JSON.stringify({
+    error: sanitizeLazyFsError(error),
+    code: typeof code === "string" ? code.slice(0, 32) : undefined,
+  });
+}
+
+/**
  * Adapt {@link LazyFileSystemSource} to the native JSON dispatcher ABI.
  *
  * THREAT[TM-DOS-159]: file sizes, entry counts and a listing's encoded size
@@ -1186,60 +1334,132 @@ function makeLazyFsDispatcher(
         if (!Array.isArray(entries)) {
           throw new TypeError("readDir must return an array");
         }
-        if (entries.length > limit) {
-          throw new Error(
-            `lazy filesystem readDir returned more than ${limit} entries`,
-          );
-        }
-        // Bound the encoded listing before building it: names are kept up to
-        // 1024 UTF-16 units each, so the entry count alone does not bound it.
-        const budget = maxBytes ?? Number.MAX_SAFE_INTEGER;
-        let encodedBytes = 0;
-        const wire = new Array(entries.length);
-        for (let i = 0; i < entries.length; i++) {
-          const e = entries[i];
-          const name =
-            typeof e?.name === "string"
-              ? toWellFormedText(e.name.slice(0, LAZY_MAX_NAME_UNITS))
-              : "";
-          if (LAZY_UNSAFE_NAME.test(name)) {
-            throw new Error(
-              "lazy filesystem readDir returned an invalid entry name",
-            );
-          }
-          encodedBytes += 2 * utf8ByteLength(name) + LAZY_ENTRY_OVERHEAD_BYTES;
-          if (encodedBytes > budget) {
-            throw new Error("lazy filesystem readDir response is too large");
-          }
-          wire[i] = {
-            name,
-            type: typeof e?.type === "string" ? e.type.slice(0, 32) : "",
-            size: numberOrUndefined(e?.size),
-            mode: numberOrUndefined(e?.mode),
-            modified: numberOrUndefined(e?.modified),
-          };
-        }
+        const wire = encodeListing(entries, limit, maxBytes, (e) => ({
+          size: numberOrUndefined(e?.size),
+          mode: numberOrUndefined(e?.mode),
+          modified: numberOrUndefined(e?.modified),
+        }));
         return JSON.stringify({ entries: wire });
       }
       if (op === "readFile") {
         const content = await source.readFile(path);
         if (content == null) return JSON.stringify({ missing: true });
-        if (typeof content === "string") {
-          const size = utf8ByteLength(content);
-          if (size > limit) return JSON.stringify({ oversize: size });
-          return JSON.stringify({ text: toWellFormedText(content) });
-        }
-        if (content instanceof Uint8Array) {
-          if (content.byteLength > limit) {
-            return JSON.stringify({ oversize: content.byteLength });
-          }
-          return JSON.stringify({ base64: bytesToBase64(content) });
-        }
+        const encoded = encodeContent(content, limit);
+        if (encoded !== undefined) return encoded;
         throw new TypeError("readFile must return a string or Uint8Array");
       }
       throw new Error("unknown lazy filesystem operation");
     } catch (error) {
-      return JSON.stringify({ error: sanitizeLazyFsError(error) });
+      return encodeFsError(error);
+    }
+  };
+}
+
+function hostDetails(
+  e: HostFileStat | undefined,
+): Record<string, number | undefined> {
+  return {
+    size: numberOrUndefined(e?.size),
+    mode: numberOrUndefined(e?.mode),
+    modified: numberOrUndefined(e?.mtimeMs),
+    uid: numberOrUndefined(e?.uid),
+    gid: numberOrUndefined(e?.gid),
+  };
+}
+
+/** Adapt {@link HostFileSystem} to the native JSON dispatcher ABI. */
+function makeHostFsDispatcher(
+  host: HostFileSystem,
+): (request: string) => Promise<string> {
+  return async (request: string) => {
+    try {
+      const r = JSON.parse(request) as {
+        op: string;
+        path: string;
+        to: string;
+        limit: number;
+        maxBytes?: number;
+        offset: number;
+        base64: string;
+        recursive: boolean;
+        mode: number;
+      };
+      switch (r.op) {
+        case "read":
+        case "readRange": {
+          const value =
+            r.op === "read"
+              ? await host.read(r.path)
+              : await host.readRange!(r.path, r.offset, r.limit);
+          const content =
+            value instanceof ArrayBuffer ? new Uint8Array(value) : value;
+          const encoded = encodeContent(content, r.limit);
+          if (encoded !== undefined) return encoded;
+          throw new TypeError(
+            `${r.op} must return a string, Uint8Array or ArrayBuffer`,
+          );
+        }
+        case "stat": {
+          const stat = await host.stat(r.path);
+          if (typeof stat?.type !== "string") {
+            throw new TypeError("stat must return an object with a type");
+          }
+          const type = stat.type.slice(0, 32);
+          return JSON.stringify({ stat: { type, ...hostDetails(stat) } });
+        }
+        case "readDir": {
+          const entries = await host.readDir(r.path);
+          if (!Array.isArray(entries)) {
+            throw new TypeError("readDir must return an array");
+          }
+          return JSON.stringify({
+            entries: encodeListing(entries, r.limit, r.maxBytes, hostDetails),
+          });
+        }
+        case "exists": {
+          const exists = await host.exists!(r.path);
+          if (typeof exists !== "boolean") {
+            throw new TypeError("exists must return a boolean");
+          }
+          return JSON.stringify({ exists });
+        }
+        case "readLink": {
+          const link = await host.readLink!(r.path);
+          if (typeof link !== "string" || link.length > 4096) {
+            throw new TypeError("readLink must return a path");
+          }
+          return JSON.stringify({ link: toWellFormedText(link) });
+        }
+        case "write":
+          await host.write!(r.path, base64ToBytes(r.base64));
+          break;
+        case "append":
+          await host.append!(r.path, base64ToBytes(r.base64));
+          break;
+        case "mkdir":
+          await host.mkdir!(r.path, r.recursive);
+          break;
+        case "remove":
+          await host.remove!(r.path, r.recursive);
+          break;
+        case "rename":
+          await host.rename!(r.path, r.to);
+          break;
+        case "copy":
+          await host.copy!(r.path, r.to);
+          break;
+        case "symlink":
+          await host.symlink!(r.path, r.to);
+          break;
+        case "chmod":
+          await host.chmod!(r.path, r.mode);
+          break;
+        default:
+          throw new Error("unknown host filesystem operation");
+      }
+      return "{}";
+    } catch (error) {
+      return encodeFsError(error);
     }
   };
 }
@@ -1336,6 +1556,66 @@ export class FileSystem {
     const native = nativeLazyFileSystem(
       makeLazyFsDispatcher(source),
       checkedFsLimits(options?.fsLimits),
+    );
+    const fs = FileSystem.fromNative(native);
+    lazyFileSystemNatives.set(fs, native);
+    return fs;
+  }
+
+  /**
+   * Create a filesystem that an object of the host answers.
+   *
+   * Every file operation of a script calls a method of `host`. Nothing is
+   * copied in, and unlike {@link FileSystem.lazy} nothing is cached. `read`,
+   * `stat` and `readDir` are required. With `write` the filesystem is writable.
+   * `@everruns/bashkit-wasm` takes the same object as `fs`.
+   *
+   * The methods run on the JS event loop, so use `execute()`. Synchronous
+   * access (`executeSync()`, `bash.readFile()`) fails with an error instead of
+   * deadlocking. Such a filesystem cannot be exported with `toExternal()`.
+   *
+   * @example
+   * ```typescript
+   * const notes = new Map([["a.txt", "alpha\n"]]);
+   * const fs = FileSystem.host({
+   *   stat: (path) => {
+   *     if (path === "/") return { type: "dir" };
+   *     const note = notes.get(path.slice(1));
+   *     if (note !== undefined) return { type: "file", size: note.length };
+   *     throw Object.assign(new Error("no such note"), { code: "ENOENT" });
+   *   },
+   *   readDir: () => [...notes.keys()].map((name) => ({ name, type: "file" })),
+   *   read: (path) => notes.get(path.slice(1))!,
+   * });
+   * bash.mount("/notes", fs);
+   * await bash.execute("cat /notes/a.txt");
+   * ```
+   *
+   * `options.maxFileSize` is the largest file that `read` may return, in bytes
+   * (default 10,000,000). `readRange` is not limited by it.
+   */
+  static host(
+    host: HostFileSystem,
+    options?: { maxFileSize?: number },
+  ): FileSystem {
+    const has = (name: string) =>
+      typeof (host as unknown as Record<string, unknown> | null)?.[name] ===
+      "function";
+    for (const name of HOST_FS_REQUIRED) {
+      if (!has(name)) {
+        throw new TypeError(
+          `FileSystem.host needs an object with the method '${name}'`,
+        );
+      }
+    }
+    const native = nativeHostFileSystem(
+      makeHostFsDispatcher(host),
+      HOST_FS_OPTIONAL.filter(has),
+      checkedFsLimits(
+        options?.maxFileSize === undefined
+          ? undefined
+          : { maxFileSize: options.maxFileSize },
+      ),
     );
     const fs = FileSystem.fromNative(native);
     lazyFileSystemNatives.set(fs, native);
