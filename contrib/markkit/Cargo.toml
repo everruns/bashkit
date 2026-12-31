@@ -20,9 +20,9 @@ categories = ["command-line-utilities", "text-processing"]
 readme = "README.md"
 
 [features]
-default = ["http_client", "ring"]
+default = ["http_client", "aws-lc-rs"]
 # URL sources, through the shell's own HTTP client and allowlist. Needs a crypto
-# backend: `ring` (default) or `aws-lc-rs`, as in bashkit.
+# backend: `aws-lc-rs` (default) or `ring`, as in bashkit.
 http_client = ["bashkit/http_client", "dep:url"]
 ring = ["bashkit/ring"]
 aws-lc-rs = ["bashkit/aws-lc-rs"]

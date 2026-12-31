@@ -15,24 +15,20 @@ pub use anthropic::AnthropicProvider;
 pub use openai::OpenAiProvider;
 pub use openai_responses::OpenAiResponsesProvider;
 
-// `ring::default_provider` is deprecated since rustls 0.23.48 for lacking
-// post-quantum key exchange. bashkit-eval follows bashkit's default backend
-// choice (a C-free dependency tree); see
+// bashkit-eval follows bashkit's default backend; see
 // `bashkit::network::client::install_default_crypto_provider`.
-#[allow(deprecated)]
 pub fn ensure_rustls_crypto_provider() -> anyhow::Result<()> {
     static INSTALL_RESULT: OnceLock<anyhow::Result<()>> = OnceLock::new();
 
-    let install_result =
-        INSTALL_RESULT.get_or_init(|| {
-            match rustls::crypto::ring::default_provider().install_default() {
-                Ok(()) => Ok(()),
-                Err(_) if rustls::crypto::CryptoProvider::get_default().is_some() => Ok(()),
-                Err(_) => Err(anyhow::anyhow!(
-                    "failed to install rustls ring crypto provider"
-                )),
-            }
-        });
+    let install_result = INSTALL_RESULT.get_or_init(|| {
+        match rustls::crypto::aws_lc_rs::default_provider().install_default() {
+            Ok(()) => Ok(()),
+            Err(_) if rustls::crypto::CryptoProvider::get_default().is_some() => Ok(()),
+            Err(_) => Err(anyhow::anyhow!(
+                "failed to install rustls aws-lc-rs crypto provider"
+            )),
+        }
+    });
 
     install_result
         .as_ref()
@@ -46,8 +42,7 @@ mod tests {
 
     #[test]
     fn ensure_rustls_provider_succeeds_when_already_installed() {
-        #[allow(deprecated)] // ring's provider: see ensure_rustls_crypto_provider
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let result = ensure_rustls_crypto_provider();
         assert!(result.is_ok());
     }
