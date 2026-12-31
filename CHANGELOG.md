@@ -19,7 +19,7 @@
 
 ### Changed
 
-- **The [playground](https://bashkit.sh/playground/) runs bashkit 0.26.0** in a full terminal, with `vi` and `less`; it was still on 0.17.1. It has examples with files, `markkit`, `fetchkit`, and `llm` and an agent that use your own OpenRouter key.
+- **The [playground](https://bashkit.sh/playground/) runs bashkit 0.26.0** in a full terminal, with `vi` and `less`; it was still on 0.17.1. It has examples with files, `markkit`, `fetchkit`, and `llm` and an agent that use your own OpenRouter key ([#3376](https://github.com/everruns/bashkit/pull/3376)).
 - **`RealFs::new` is no longer deprecated.** It blocks, for callers that cannot await. In async code use `RealFs::open` ([#3361](https://github.com/everruns/bashkit/pull/3361)).
 - **The agent skill on bashkit.sh** is packed from the repository at every site build. The published one was from July ([#3361](https://github.com/everruns/bashkit/pull/3361)).
 
