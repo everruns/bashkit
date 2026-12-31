@@ -1148,7 +1148,7 @@ impl HttpClient {
 /// leave two providers racing for the default slot nor downgrade the key
 /// exchange.
 ///
-/// THREAT[TM-NET-039]: `aws-lc-rs` offers the hybrid X25519MLKEM768 key
+/// THREAT[TM-NET-040]: `aws-lc-rs` offers the hybrid X25519MLKEM768 key
 /// exchange first, so recorded traffic stays closed to a later break of
 /// elliptic curves. `ring` has no post-quantum key exchange, which is why
 /// rustls deprecated its provider; it stays as an opt-in for toolchains that
@@ -1520,7 +1520,7 @@ mod tests {
     #[cfg(feature = "aws-lc-rs")]
     #[tokio::test]
     async fn threat_https_offers_post_quantum_key_exchange_first() {
-        // THREAT[TM-NET-039]: read what the client really sends. With `ring`
+        // THREAT[TM-NET-040]: read what the client really sends. With `ring`
         // on as well (as under --all-features) this must hold too.
         use tokio::io::AsyncReadExt;
         const X25519MLKEM768: u16 = 0x11ec;

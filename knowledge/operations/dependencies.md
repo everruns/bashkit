@@ -309,7 +309,7 @@ provider ever races for the process-wide slot. The backend comes from the
 P-384, X25519 and P-256 only, which is why rustls 0.23.48 deprecated its
 provider. The US [statement of 2026-12-30](https://www.nist.gov/news-events/news/2026/12/usg-follow-joint-statement-post-quantum-cryptography)
 asks for a quick move off prime-field curves other than P-384 and P-521, and
-traffic recorded today can be decrypted later (TM-NET-039).
+traffic recorded today can be decrypted later (TM-NET-040).
 
 *ring* was the default from 0.2.1 to 0.26.0, only because of one build:
 
