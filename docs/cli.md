@@ -65,6 +65,8 @@ cargo binstall bashkit-cli
 | `sqlite` | on | `sqlite`/`sqlite3` builtin via Turso (BETA upstream) |
 | `realfs` | off | `--mount-ro` / `--mount-rw` host filesystem mounts |
 | `mcpfs` | off | `--mcp` MCP servers mounted as files ([guide](../crates/bashkit/docs/mcpfs.md#cli)) |
+| `markkit` | off | `markkit` command: documents to Markdown ([guide](markkit-fetchkit.md)). From 0.27 |
+| `fetchkit` | off | `fetchkit` command: web pages to Markdown ([guide](markkit-fetchkit.md)). From 0.27 |
 
 [Optional commands](optional-commands.md) compares this with the Rust, Python and
 Node packages.
@@ -79,7 +81,7 @@ cargo build -p bashkit-cli --no-default-features
 
 Builtins enabled out of the box:
 
-- **Git** (`git`), local VFS operations (init, add, commit, log, …)
+- **Git** (`git`), real repositories on the VFS and on mounted folders, see [Git](git.md)
 - **Python** (`python`, `python3`), embedded via [Monty](https://github.com/pydantic/monty) (requires `python` feature)
 - **SQLite** (`sqlite`, `sqlite3`), embedded via [Turso](https://github.com/tursodatabase/turso) (requires `sqlite` feature). The CLI auto-injects `BASHKIT_ALLOW_INPROCESS_SQLITE=1` so the runtime opt-in is satisfied transparently.
 
@@ -93,7 +95,7 @@ Disable per-run:
 |------|--------|
 | `--http-allow-all` | Enable curl/wget with unrestricted outbound access (trusted scripts only) |
 | `--no-http` | Force-disable curl/wget builtins |
-| `--no-git` | Disable git builtin |
+| `--no-git` | Disable git |
 | `--no-python` | Disable python/python3 builtins |
 | `--no-sqlite` | Disable sqlite/sqlite3 builtins |
 | `--no-stdin` | Do not forward the host's stdin to the script |
@@ -257,6 +259,8 @@ Git on the VFS:
 
 ```bash
 bashkit -c '
+git config --global user.name "Ada"
+git config --global user.email "ada@example.com"
 git init /repo
 cd /repo
 echo "# readme" > README.md

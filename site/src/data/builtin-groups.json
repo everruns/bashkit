@@ -117,7 +117,7 @@
       "typescript": "Another name for ts",
       "sqlite": "Query SQLite databases",
       "sqlite3": "Query SQLite databases",
-      "git": "Version control on the virtual filesystem",
+      "git": "Version control on real repositories",
       "make": "Build targets from a Makefile",
       "llm": "Ask a language model",
       "markkit": "Convert PDF, DOCX and more to Markdown",

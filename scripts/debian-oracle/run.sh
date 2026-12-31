@@ -41,7 +41,7 @@ fi
 TB="$SRC/testbench"
 rm -rf "$TB/crates/bk-oracle"
 cp -r "$HERE/adapter" "$TB/crates/bk-oracle"
-sed -i "s|@BASHKIT@|$ROOT/crates/bashkit|" "$TB/crates/bk-oracle/Cargo.toml"
+sed -i "s|@BASHKIT@|$ROOT|g" "$TB/crates/bk-oracle/Cargo.toml"
 
 # The bench's .cargo/config.toml links with mold, which runners lack.
 rm -f "$SRC/.cargo/config.toml"

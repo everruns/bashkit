@@ -7,7 +7,7 @@
 //! # #[tokio::main]
 //! # async fn main() -> bashkit::Result<()> {
 //! let mut bash = bashkit::Bash::builder()
-//!     .builtin("markkit", Box::new(bashkit_markkit::Markkit))
+//!     .command("markkit", bashkit_markkit::Markkit)
 //!     .build();
 //! let out = bash.exec("echo '<h1>Hi</h1>' | markkit extract -").await?;
 //! assert_eq!(out.stdout, "# Hi\n");
@@ -22,7 +22,7 @@
 //!   and exit codes are therefore identical; nothing here parses arguments.
 //!   See `knowledge/integrations/markkit-fetchkit-commands.md`.
 //! - **Host boundary.** `Host` is the only bridge: stdout/stderr buffers,
-//!   pipeline stdin, VFS reads (paths resolved against `cwd`), and URL fetches
+//!   pipeline stdin (read only when asked for, up to markkit's input limit), VFS reads (paths resolved against `cwd`), and URL fetches
 //!   through the per-`Bash` `HttpClient`, so the
 //!   allowlist, SSRF precheck, credential injection, bot-auth signing and the
 //!   host `HttpTransport` all apply. markkit is built without `http_client`:
@@ -51,25 +51,26 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use bashkit::{
-    Builtin, BuiltinContext, Error, ExecResult, FileSystem, Result, normalize_path, vfs_join,
+    Command, CommandContext, CommandInput, CommandStatus, Error, FileSystem, Result,
+    normalize_path, vfs_join,
 };
 use markkit::{Extraction, Limits};
 use markkit_cli::{CliHost, HostFeature};
 
-/// The `markkit` command. Register it with [`bashkit::BashBuilder::builtin`].
+/// The `markkit` command. Register it with [`bashkit::BashBuilder::command`].
 pub struct Markkit;
 
 #[async_trait]
-impl Builtin for Markkit {
-    async fn execute(&self, ctx: BuiltinContext<'_>) -> Result<ExecResult> {
+impl Command for Markkit {
+    async fn execute(&self, ctx: CommandContext<'_>) -> Result<CommandStatus> {
         let host = Host {
             stdout: Mutex::new(String::new()),
             stderr: Mutex::new(String::new()),
-            stdin: ctx.stdin.map(|s| s.as_bytes().to_vec()).unwrap_or_default(),
+            stdin: ctx.stdin.clone(),
             fs: ctx.fs.clone(),
-            cwd: ctx.cwd.clone(),
+            cwd: ctx.cwd.to_path_buf(),
             #[cfg(feature = "http_client")]
-            http: ctx.http_client.cloned(),
+            http: ctx.http_client.clone(),
             deadline: ctx
                 .remaining_deadline()
                 .map(|left| std::time::Instant::now() + left),
@@ -79,12 +80,9 @@ impl Builtin for Markkit {
             .collect();
         let host = Arc::new(host);
         let exit_code = run_off_worker(args, host.clone()).await;
-        Ok(ExecResult {
-            stdout: host.take_stdout().into(),
-            stderr: host.take_stderr().into(),
-            exit_code,
-            ..Default::default()
-        })
+        ctx.stderr.write_all(host.take_stderr().as_bytes()).await?;
+        ctx.stdout.write_all(host.take_stdout().as_bytes()).await?;
+        Ok(CommandStatus::with_code(exit_code))
     }
 
     fn llm_hint(&self) -> Option<&'static str> {
@@ -112,7 +110,7 @@ async fn run_off_worker(args: Vec<String>, host: Arc<Host>) -> i32 {
 struct Host {
     stdout: Mutex<String>,
     stderr: Mutex<String>,
-    stdin: Vec<u8>,
+    stdin: CommandInput,
     fs: Arc<dyn FileSystem>,
     cwd: PathBuf,
     #[cfg(feature = "http_client")]
@@ -151,7 +149,17 @@ impl CliHost for Host {
     #[allow(clippy::manual_async_fn)]
     fn read_stdin(&self) -> impl Future<Output = io::Result<Vec<u8>>> + Send {
         let stdin = self.stdin.clone();
-        async move { Ok(stdin) }
+        async move {
+            // One byte past the limit is enough for markkit to refuse it.
+            let limit = Limits::default().max_input_size;
+            let mut input = Vec::new();
+            while input.len() <= limit
+                && let Some(chunk) = stdin.read_chunk().await.map_err(to_io_error)?
+            {
+                input.extend_from_slice(&chunk);
+            }
+            Ok(input)
+        }
     }
 
     #[allow(clippy::manual_async_fn)]

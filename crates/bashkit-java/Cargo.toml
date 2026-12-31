@@ -16,7 +16,8 @@ crate-type = ["cdylib"]
 # Everything is WASI-only: on other targets the crate is empty, so workspace
 # builds and tests are unaffected.
 [target.'cfg(target_os = "wasi")'.dependencies]
-bashkit = { path = "../bashkit", default-features = false, features = ["git", "http_client", "jq", "python", "typescript", "tzdata"] }
+bashkit-git = { path = "../../contrib/git", default-features = false, features = ["http_client"] }
+bashkit = { path = "../bashkit", default-features = false, features = ["http_client", "jq", "python", "typescript", "tzdata"] }
 async-trait = { workspace = true }
 tokio = { workspace = true }
 url = "2"

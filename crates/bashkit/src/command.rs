@@ -36,6 +36,22 @@ impl CommandStatus {
 pub trait Command: Send + Sync {
     /// Consume input and write output before returning completion.
     async fn execute(&self, ctx: CommandContext<'_>) -> Result<CommandStatus>;
+
+    /// One line for a model on how to use the command, as
+    /// [`Builtin::llm_hint`].
+    fn llm_hint(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// A plan that runs other commands, for invocations that need one, such as
+    /// `git commit` opening `$EDITOR`. `Some` replaces [`execute`](Self::execute)
+    /// for this invocation, as [`Builtin::execution_plan`] does.
+    async fn execution_plan(
+        &self,
+        _ctx: &BuiltinContext<'_>,
+    ) -> Result<Option<crate::ExecutionPlan>> {
+        Ok(None)
+    }
 }
 
 /// Capabilities available for one command invocation.
@@ -56,10 +72,36 @@ pub struct CommandContext<'a> {
     pub stdout: CommandOutput,
     /// Standard error after shell routing.
     pub stderr: CommandOutput,
+    /// The shell's HTTP client, with its allowlist and credentials. `None`
+    /// without network access.
+    #[cfg(feature = "http_client")]
+    pub http_client: Option<Arc<crate::HttpClient>>,
+    now: crate::time_compat::SystemTime,
+    home: Option<String>,
     extensions: Arc<crate::ExecutionExtensions>,
 }
 
 impl CommandContext<'_> {
+    /// Remaining wall-clock budget of the current `exec*` call, if limited.
+    pub fn remaining_deadline(&self) -> Option<std::time::Duration> {
+        self.execution_extension::<crate::builtins::ExecutionDeadline>()?
+            .try_with(crate::builtins::ExecutionDeadline::remaining)
+            .ok()
+    }
+
+    /// The time the script sees, which a host can fix or shift
+    /// (THREAT[TM-INF-018]). Never read the host clock for a time that a
+    /// script can observe.
+    pub fn now(&self) -> crate::time_compat::SystemTime {
+        self.now
+    }
+
+    /// The user's home directory, `$HOME`. The shell sets it without exporting
+    /// it, so [`env`](Self::env) has it only when the host or script does.
+    pub fn home(&self) -> Option<&str> {
+        self.home.as_deref()
+    }
+
     /// A revocable request-scoped host extension.
     pub fn execution_extension<T: Send + Sync + 'static>(
         &self,
@@ -68,11 +110,30 @@ impl CommandContext<'_> {
     }
 }
 
+/// Standard streams of a command whose shell is in another binary
+/// ([`crate::interop::command`]). Budgets and routing stay with that shell.
+#[cfg(feature = "interop")]
+#[async_trait]
+pub(crate) trait RemoteIo: Send + Sync {
+    /// The next chunk of stdin; empty at its end.
+    async fn read(&self) -> Result<Vec<u8>>;
+    async fn write(&self, stream: Stream, bytes: &[u8]) -> Result<()>;
+}
+
 struct InputState {
     buffered: StreamData,
     offset: usize,
     pipe: Option<Arc<Pipe>>,
+    #[cfg(feature = "interop")]
+    remote: Option<Arc<dyn RemoteIo>>,
     _storage: crate::ExecutionBudgetLease,
+}
+
+fn budget_of(ctx: &BuiltinContext<'_>) -> Result<ExecutionBudget> {
+    ctx.execution_budget()
+        .ok_or_else(|| Error::Internal("missing command budget".into()))?
+        .try_with(Clone::clone)
+        .map_err(|_| Error::Cancelled)
 }
 
 /// A clone shares the input cursor; every operation checks its request budget.
@@ -83,6 +144,39 @@ pub struct CommandInput {
 }
 
 impl CommandInput {
+    #[cfg(feature = "interop")]
+    fn remote(io: Arc<dyn RemoteIo>, budget: &ExecutionBudget) -> Result<Self> {
+        Ok(Self {
+            state: Arc::new(tokio::sync::Mutex::new(InputState {
+                buffered: StreamData::default(),
+                offset: 0,
+                pipe: None,
+                remote: Some(io),
+                _storage: budget.lease_bytes(0)?,
+            })),
+            budget: budget.clone(),
+        })
+    }
+
+    /// The input of a builtin, for the driver of an
+    /// [`ExecutionPlan`](crate::ExecutionPlan): it outlives the context, and
+    /// the commands it runs do not share this input.
+    pub fn of(ctx: &BuiltinContext<'_>) -> Result<Self> {
+        let budget = budget_of(ctx)?;
+        let storage = budget.lease_bytes(ctx.stdin.map_or(0, StreamData::len))?;
+        Ok(Self {
+            budget,
+            state: Arc::new(tokio::sync::Mutex::new(InputState {
+                buffered: ctx.stdin.cloned().unwrap_or_default(),
+                offset: 0,
+                pipe: ctx.shell.as_ref().and_then(|s| s.stdin_pipe.clone()),
+                #[cfg(feature = "interop")]
+                remote: None,
+                _storage: storage,
+            })),
+        })
+    }
+
     /// Read at most one pipe-sized chunk. `None` means EOF.
     pub async fn read_chunk(&self) -> Result<Option<Vec<u8>>> {
         self.budget.check()?;
@@ -92,6 +186,10 @@ impl CommandInput {
             .budget
             .run(async {
                 let mut state = self.state.lock().await;
+                #[cfg(feature = "interop")]
+                if let Some(remote) = &state.remote {
+                    return remote.read().await;
+                }
                 if state.offset < state.buffered.len() {
                     let end = (state.offset + PIPE_CAPACITY).min(state.buffered.len());
                     let bytes = state.buffered.as_bytes()[state.offset..end].to_vec();
@@ -179,6 +277,8 @@ enum Destination {
     Pipe(Arc<Pipe>),
     Capture(Arc<Mutex<Capture>>),
     Scope(Arc<OutputScope>, Stream),
+    #[cfg(feature = "interop")]
+    Remote(Arc<dyn RemoteIo>, Stream),
 }
 
 /// An async output destination. Clones share ordering and request lifetime.
@@ -212,6 +312,10 @@ impl CommandOutput {
                     .await??;
             }
             Destination::Discard => {}
+            #[cfg(feature = "interop")]
+            Destination::Remote(remote, stream) => {
+                self.budget.run(remote.write(*stream, bytes)).await??
+            }
             Destination::Scope(scope, stream) => {
                 scope.push(*stream, &StreamData::from(bytes), &self.budget)?;
             }
@@ -274,6 +378,67 @@ impl CommandOutput {
     }
 }
 
+/// What [`crate::interop::command`] rebuilds a context from, beside its fields.
+#[cfg(feature = "interop")]
+pub(crate) struct RemoteCall<'a> {
+    pub name: &'a str,
+    pub args: &'a [String],
+    pub env: &'a HashMap<String, String>,
+    pub cwd: &'a Path,
+    pub fs: Arc<dyn FileSystem>,
+    pub io: Arc<dyn RemoteIo>,
+    #[cfg(feature = "http_client")]
+    pub http_client: Option<Arc<crate::HttpClient>>,
+    pub now: crate::time_compat::SystemTime,
+    pub home: Option<String>,
+    pub deadline: Option<std::time::Duration>,
+}
+
+#[cfg(feature = "interop")]
+impl<'a> RemoteCall<'a> {
+    /// The context of a command whose shell is in another binary. Nothing is
+    /// counted here: the shell charges each read, write and request itself.
+    pub(crate) fn context(self) -> Result<CommandContext<'a>> {
+        let budget = ExecutionBudget::new(
+            &crate::ExecutionLimits {
+                max_work_units: u64::MAX,
+                max_aggregate_input_bytes: u64::MAX,
+                max_live_intermediate_bytes: u64::MAX,
+                timeout: std::time::Duration::MAX,
+                ..Default::default()
+            },
+            Arc::default(),
+        );
+        let mut extensions = crate::ExecutionExtensions::new().with(budget.clone());
+        if let Some(deadline) = self.deadline {
+            let _ = extensions.insert(crate::builtins::ExecutionDeadline::new(
+                crate::time_compat::RunTime::start(),
+                deadline,
+            ));
+        }
+        extensions.bind(crate::execution_capability::ExecutionScope::new());
+        let output = |stream| CommandOutput {
+            destination: Destination::Remote(self.io.clone(), stream),
+            budget: budget.clone(),
+        };
+        Ok(CommandContext {
+            name: self.name,
+            args: self.args,
+            env: self.env,
+            cwd: self.cwd,
+            fs: self.fs,
+            stdin: CommandInput::remote(self.io.clone(), &budget)?,
+            stdout: output(Stream::Out),
+            stderr: output(Stream::Err),
+            #[cfg(feature = "http_client")]
+            http_client: self.http_client,
+            now: self.now,
+            home: self.home,
+            extensions: Arc::new(extensions),
+        })
+    }
+}
+
 // Failure to report an ordinary I/O error through a closed stderr must not
 // abort the shell. Request-budget failures remain fatal during diagnostics.
 async fn write_diagnostic(output: &CommandOutput, bytes: &[u8]) -> Result<()> {
@@ -299,11 +464,7 @@ pub(crate) struct CommandIo {
 
 impl CommandIo {
     pub(crate) fn new(ctx: &BuiltinContext<'_>) -> Result<Self> {
-        let budget = ctx
-            .execution_budget()
-            .ok_or_else(|| Error::Internal("missing command budget".into()))?
-            .try_with(Clone::clone)
-            .map_err(|_| Error::Cancelled)?;
+        let budget = budget_of(ctx)?;
         // Collected output is on its way to a redirect, a variable or the
         // caller's accumulator, not yet the final result: it is bounded by the
         // request's live-memory budget (an error when exceeded), as a
@@ -451,22 +612,22 @@ impl Builtin for CommandAdapter {
         true
     }
 
+    fn llm_hint(&self) -> Option<&'static str> {
+        self.command.llm_hint()
+    }
+
+    async fn execution_plan(
+        &self,
+        ctx: &BuiltinContext<'_>,
+    ) -> Result<Option<crate::ExecutionPlan>> {
+        self.command.execution_plan(ctx).await
+    }
+
     async fn execute(&self, ctx: BuiltinContext<'_>) -> Result<ExecResult> {
         let io = CommandIo::new(&ctx)?;
         let budget = io.stdout.budget.clone();
-        let input_pipe = ctx.shell.as_ref().and_then(|s| s.stdin_pipe.clone());
         let consumed_slot = ctx.shell.as_ref().and_then(|s| s.stdin_consumed.clone());
-        let input_storage = budget.lease_bytes(ctx.stdin.map_or(0, StreamData::len))?;
-        let buffered = ctx.stdin.cloned().unwrap_or_default();
-        let input = CommandInput {
-            budget: budget.clone(),
-            state: Arc::new(tokio::sync::Mutex::new(InputState {
-                buffered,
-                offset: 0,
-                pipe: input_pipe,
-                _storage: input_storage,
-            })),
-        };
+        let input = CommandInput::of(&ctx)?;
         // The shell keeps what the command did not read for the next reader
         // (`seq 3 | while read n; do cmd; done`).
         let input_state = Arc::clone(&input.state);
@@ -479,6 +640,14 @@ impl Builtin for CommandAdapter {
             stdin: input,
             stdout: io.stdout.clone(),
             stderr: io.stderr.clone(),
+            #[cfg(feature = "http_client")]
+            http_client: ctx.http_client.cloned(),
+            now: ctx.now(),
+            home: ctx
+                .env
+                .get("HOME")
+                .or_else(|| ctx.variables.get("HOME"))
+                .cloned(),
             extensions: ctx
                 .shell
                 .as_ref()

@@ -1,0 +1,424 @@
+$ # clone, from repositories next to ours.
+> git init -q ../up; cd ../up; mkdir d; commit one a; commit two d/b; git branch topic HEAD~1; git tag -a -m 'version 1' v1.0; git checkout -q -b fix/deep; commit three c; git tag light; git checkout -q main; cd ..
+
+$ git clone up r; cd r; git status; git branch -a -vv; cat .git/config; cat .git/packed-refs; git reflog; cat .git/logs/refs/remotes/origin/HEAD | cut -d' ' -f1-4,7-
+| On branch main
+| Your branch is up to date with 'origin/main'.
+| 
+| nothing to commit, working tree clean
+| * main                    34d437f [origin/main] two
+|   remotes/origin/HEAD     -> origin/main
+|   remotes/origin/fix/deep cf6a816 three
+|   remotes/origin/main     34d437f two
+|   remotes/origin/topic    cc90686 one
+| [core]
+| 	repositoryformatversion = 0
+| 	filemode = true
+| 	bare = false
+| 	logallrefupdates = true
+| [remote "origin"]
+| 	url = /w/up
+| 	fetch = +refs/heads/*:refs/remotes/origin/*
+| [branch "main"]
+| 	remote = origin
+| 	merge = refs/heads/main
+| # pack-refs with: peeled fully-peeled sorted 
+| cf6a816fddf6c2e367f4d3eee71f4ca8e55c1462 refs/remotes/origin/fix/deep
+| 34d437f846c9d679d4a32ab625df10b47042ab60 refs/remotes/origin/main
+| cc90686f552eb0166d8d53bd0cca30884e2571b2 refs/remotes/origin/topic
+| cf6a816fddf6c2e367f4d3eee71f4ca8e55c1462 refs/tags/light
+| c1acb3fdc132116c2c7d921975fc7a663f1d0928 refs/tags/v1.0
+| ^34d437f846c9d679d4a32ab625df10b47042ab60
+| 34d437f HEAD@{0}: clone: from /w/up
+| 0000000000000000000000000000000000000000 34d437f846c9d679d4a32ab625df10b47042ab60 C O 1700000240 +0200	clone: from /w/up
+! Cloning into 'r'...
+! done.
+
+$ git fsck; git log --oneline --all; ls -A . d; git tag
+| cf6a816 three
+| 34d437f two
+| cc90686 one
+| .:
+| .git
+| a
+| d
+| 
+| d:
+| b
+| light
+| v1.0
+
+$ git clone nowhere; git clone ../up ../r; git clone 'x y'
+! fatal: repository 'nowhere' does not exist
+! fatal: destination path '../r' already exists and is not an empty directory.
+! fatal: repository 'x y' does not exist
+= 128
+
+$ mkdir ../c; cd ../c; git clone ../up; cd up; git clone . ../self; cd ..; cat self/.git/config
+| [core]
+| 	repositoryformatversion = 0
+| 	filemode = true
+| 	bare = false
+| 	logallrefupdates = true
+| [remote "origin"]
+| 	url = /w/c/up/.
+| 	fetch = +refs/heads/*:refs/remotes/origin/*
+| [branch "main"]
+| 	remote = origin
+| 	merge = refs/heads/main
+! Cloning into 'up'...
+! done.
+! Cloning into '../self'...
+! done.
+
+$ git clone --bare ../up; cat up.git/config up.git/packed-refs up.git/HEAD
+| [core]
+| 	repositoryformatversion = 0
+| 	filemode = true
+| 	bare = true
+| [remote "origin"]
+| 	url = /w/c/../up
+| # pack-refs with: peeled fully-peeled sorted 
+| cf6a816fddf6c2e367f4d3eee71f4ca8e55c1462 refs/heads/fix/deep
+| 34d437f846c9d679d4a32ab625df10b47042ab60 refs/heads/main
+| cc90686f552eb0166d8d53bd0cca30884e2571b2 refs/heads/topic
+| cf6a816fddf6c2e367f4d3eee71f4ca8e55c1462 refs/tags/light
+| c1acb3fdc132116c2c7d921975fc7a663f1d0928 refs/tags/v1.0
+| ^34d437f846c9d679d4a32ab625df10b47042ab60
+| ref: refs/heads/main
+! Cloning into bare repository 'up.git'...
+! done.
+
+$ git clone --mirror ../up m.git; cat m.git/config; git -C m.git for-each-ref
+| [core]
+| 	repositoryformatversion = 0
+| 	filemode = true
+| 	bare = true
+| [remote "origin"]
+| 	url = /w/c/../up
+| 	tagOpt = --no-tags
+| 	fetch = +refs/*:refs/*
+| 	mirror = true
+| cf6a816fddf6c2e367f4d3eee71f4ca8e55c1462 commit	refs/heads/fix/deep
+| 34d437f846c9d679d4a32ab625df10b47042ab60 commit	refs/heads/main
+| cc90686f552eb0166d8d53bd0cca30884e2571b2 commit	refs/heads/topic
+| cf6a816fddf6c2e367f4d3eee71f4ca8e55c1462 commit	refs/tags/light
+| c1acb3fdc132116c2c7d921975fc7a663f1d0928 tag	refs/tags/v1.0
+! Cloning into bare repository 'm.git'...
+! done.
+
+$ git clone -b topic ../up t1; git -C t1 status -sb; git -C t1 reflog; git clone -q -b v1.0 ../up t2; git -C t2 status; git clone -b nope ../up t3; ls -d t3
+| ## topic...origin/topic
+| cc90686 HEAD@{0}: clone: from /w/c/../up
+| Not currently on any branch.
+| nothing to commit, working tree clean
+! Cloning into 't1'...
+! done.
+! warning: refs/tags/v1.0 c1acb3fdc132116c2c7d921975fc7a663f1d0928 is not a commit!
+! Note: switching to '34d437f846c9d679d4a32ab625df10b47042ab60'.
+! 
+! You are in 'detached HEAD' state. You can look around, make experimental
+! changes and commit them, and you can discard any commits you make in this
+! state without impacting any branches by switching back to a branch.
+! 
+! If you want to create a new branch to retain commits you create, you may
+! do so (now or later) by using -c with the switch command. Example:
+! 
+!   git switch -c <new-branch-name>
+! 
+! Or undo this operation with:
+! 
+!   git switch -
+! 
+! Turn off this advice by setting config variable advice.detachedHead to false
+! 
+! Cloning into 't3'...
+! fatal: Remote branch nope not found in upstream origin
+! ls: cannot access 't3': No such file or directory
+= 2
+
+$ git clone --single-branch ../up t4; git -C t4 for-each-ref; git -C t4 config remote.origin.fetch; git clone -q --single-branch -b fix/deep ../up t5; git -C t5 for-each-ref; git -C t5 config --get-all remote.origin.fetch
+| 34d437f846c9d679d4a32ab625df10b47042ab60 commit	refs/heads/main
+| 34d437f846c9d679d4a32ab625df10b47042ab60 commit	refs/remotes/origin/HEAD
+| 34d437f846c9d679d4a32ab625df10b47042ab60 commit	refs/remotes/origin/main
+| cf6a816fddf6c2e367f4d3eee71f4ca8e55c1462 commit	refs/tags/light
+| c1acb3fdc132116c2c7d921975fc7a663f1d0928 tag	refs/tags/v1.0
+| +refs/heads/main:refs/remotes/origin/main
+| cf6a816fddf6c2e367f4d3eee71f4ca8e55c1462 commit	refs/heads/fix/deep
+| cf6a816fddf6c2e367f4d3eee71f4ca8e55c1462 commit	refs/remotes/origin/fix/deep
+| cf6a816fddf6c2e367f4d3eee71f4ca8e55c1462 commit	refs/tags/light
+| c1acb3fdc132116c2c7d921975fc7a663f1d0928 tag	refs/tags/v1.0
+| +refs/heads/fix/deep:refs/remotes/origin/fix/deep
+! Cloning into 't4'...
+! done.
+
+$ git clone -q --no-tags -o other ../up t6; cat t6/.git/config; git -C t6 for-each-ref; git clone -o 'a b' ../up t7
+| [core]
+| 	repositoryformatversion = 0
+| 	filemode = true
+| 	bare = false
+| 	logallrefupdates = true
+| [remote "other"]
+| 	url = /w/c/../up
+| 	tagOpt = --no-tags
+| 	fetch = +refs/heads/*:refs/remotes/other/*
+| [branch "main"]
+| 	remote = other
+| 	merge = refs/heads/main
+| 34d437f846c9d679d4a32ab625df10b47042ab60 commit	refs/heads/main
+| 34d437f846c9d679d4a32ab625df10b47042ab60 commit	refs/remotes/other/HEAD
+| cf6a816fddf6c2e367f4d3eee71f4ca8e55c1462 commit	refs/remotes/other/fix/deep
+| 34d437f846c9d679d4a32ab625df10b47042ab60 commit	refs/remotes/other/main
+| cc90686f552eb0166d8d53bd0cca30884e2571b2 commit	refs/remotes/other/topic
+! Cloning into 't7'...
+! fatal: 'a b' is not a valid remote name
+= 128
+
+$ git clone -n ../up t7; git -C t7 status -s; git clone -q --depth 1 ../up t8; git -C t8 log --oneline
+| D  a
+| D  d/b
+| 34d437f two
+| cc90686 one
+! Cloning into 't7'...
+! done.
+! warning: --depth is ignored in local clones; use file:// instead.
+
+$ git clone --depth 1 file:///w/up t9; git -C t9 log --oneline --all; cat t9/.git/shallow t9/.git/config; git -C t9 fsck; git clone --depth 1 --no-single-branch file:///w/up t10; git -C t10 log --oneline --all; git -C t10 for-each-ref
+| 34d437f two
+| 34d437f846c9d679d4a32ab625df10b47042ab60
+| [core]
+| 	repositoryformatversion = 0
+| 	filemode = true
+| 	bare = false
+| 	logallrefupdates = true
+| [remote "origin"]
+| 	url = file:///w/up
+| 	fetch = +refs/heads/main:refs/remotes/origin/main
+| [branch "main"]
+| 	remote = origin
+| 	merge = refs/heads/main
+| cf6a816 three
+| 34d437f two
+| cc90686 one
+| 34d437f846c9d679d4a32ab625df10b47042ab60 commit	refs/heads/main
+| 34d437f846c9d679d4a32ab625df10b47042ab60 commit	refs/remotes/origin/HEAD
+| cf6a816fddf6c2e367f4d3eee71f4ca8e55c1462 commit	refs/remotes/origin/fix/deep
+| 34d437f846c9d679d4a32ab625df10b47042ab60 commit	refs/remotes/origin/main
+| cc90686f552eb0166d8d53bd0cca30884e2571b2 commit	refs/remotes/origin/topic
+| cf6a816fddf6c2e367f4d3eee71f4ca8e55c1462 commit	refs/tags/light
+| c1acb3fdc132116c2c7d921975fc7a663f1d0928 tag	refs/tags/v1.0
+! Cloning into 't9'...
+! Cloning into 't10'...
+
+$ git clone t9 t11; sort -u t11/.git/shallow; git -C t11 log --oneline; git clone --reject-shallow t9 t12; git clone --depth 0 ../up t12; git clone --depth x ../up t12
+| 34d437f846c9d679d4a32ab625df10b47042ab60
+| 34d437f two
+! Cloning into 't11'...
+! Cloning into 't12'...
+! fatal: source repository is shallow, reject to clone.
+! fatal: depth 0 is not a positive number
+! fatal: depth x is not a positive number
+= 128
+
+$ git -C t9 fetch --unshallow; git -C t9 log --oneline | wc -l
+| 2
+
+$ git clone -s /w/up t13; cat t13/.git/objects/info/alternates; git -C t13 log --oneline -1; find t13/.git/objects -type f; git clone t13 t14; cat t14/.git/objects/info/alternates; git clone -q --reference /w/up t13 t15; cat t15/.git/objects/info/alternates; git clone --reference nope ../up t16; git clone -q --reference ../up --dissociate file:///w/up t17; ls t17/.git/objects/info/alternates; git -C t17 fsck
+| /w/up/.git/objects
+| 34d437f two
+| t13/.git/objects/info/alternates
+| /w/up/.git/objects
+| /w/up/.git/objects
+! Cloning into 't13'...
+! done.
+! Cloning into 't14'...
+! done.
+! Cloning into 't16'...
+! fatal: reference repository 'nope' is not a local repository.
+! ls: cannot access 't17/.git/objects/info/alternates': No such file or directory
+
+$ git clone --no-local ../up t18; git -C t18 log --oneline -1; git clone -l file:///w/up t19
+| 34d437f two
+! Cloning into 't18'...
+! Cloning into 't19'...
+! warning: --local is ignored
+
+$ git clone -c user.name=Me -c core.Eol=lf --config a.b.c=1 ../up t20; cat t20/.git/config; git clone -c bad ../up t21; ls -d t21
+| [core]
+| 	repositoryformatversion = 0
+| 	filemode = true
+| 	bare = false
+| 	logallrefupdates = true
+| 	eol = lf
+| [user]
+| 	name = Me
+| [a "b"]
+| 	c = 1
+| [remote "origin"]
+| 	url = /w/c/../up
+| 	fetch = +refs/heads/*:refs/remotes/origin/*
+| [branch "main"]
+| 	remote = origin
+| 	merge = refs/heads/main
+! Cloning into 't20'...
+! done.
+! Cloning into 't21'...
+! error: key does not contain a section: bad
+! fatal: unable to write parameters to config file
+! ls: cannot access 't21': No such file or directory
+= 2
+
+$ git clone --separate-git-dir real.git ../up t22; cat t22/.git; git -C t22 status -sb; git clone --bare --separate-git-dir x ../up t23
+| gitdir: /w/c/real.git
+| ## main...origin/main
+! Cloning into 't22'...
+! done.
+! fatal: options '--bare' and '--separate-git-dir' cannot be used together
+= 128
+
+$ git clone --revision refs/heads/topic ../up t24; git -C t24 for-each-ref; git -C t24 log --oneline; cat t24/.git/config; git clone --revision nope ../up t25; git clone --revision main -b main ../up t25
+| cc90686 one
+| [core]
+| 	repositoryformatversion = 0
+| 	filemode = true
+| 	bare = false
+| 	logallrefupdates = true
+| [remote "origin"]
+| 	url = /w/c/../up
+! Cloning into 't24'...
+! done.
+! Note: switching to 'cc90686f552eb0166d8d53bd0cca30884e2571b2'.
+! 
+! You are in 'detached HEAD' state. You can look around, make experimental
+! changes and commit them, and you can discard any commits you make in this
+! state without impacting any branches by switching back to a branch.
+! 
+! If you want to create a new branch to retain commits you create, you may
+! do so (now or later) by using -c with the switch command. Example:
+! 
+!   git switch -c <new-branch-name>
+! 
+! Or undo this operation with:
+! 
+!   git switch -
+! 
+! Turn off this advice by setting config variable advice.detachedHead to false
+! 
+! Cloning into 't25'...
+! fatal: Remote revision nope not found in upstream origin
+! Cloning into 't25'...
+! fatal: options '--revision' and '--branch' cannot be used together
+= 128
+
+$ git init -q empty; git clone empty e1; cat e1/.git/config e1/.git/HEAD; git init -q -b odd odd; git clone odd e2; cat e2/.git/HEAD; git clone --bare odd e3; git clone -b x empty e4
+| [core]
+| 	repositoryformatversion = 0
+| 	filemode = true
+| 	bare = false
+| 	logallrefupdates = true
+| [remote "origin"]
+| 	url = /w/c/empty
+| 	fetch = +refs/heads/*:refs/remotes/origin/*
+| [branch "main"]
+| 	remote = origin
+| 	merge = refs/heads/main
+| ref: refs/heads/main
+| ref: refs/heads/odd
+! Cloning into 'e1'...
+! warning: You appear to have cloned an empty repository.
+! done.
+! Cloning into 'e2'...
+! warning: You appear to have cloned an empty repository.
+! done.
+! Cloning into bare repository 'e3'...
+! warning: You appear to have cloned an empty repository.
+! done.
+! Cloning into 'e4'...
+! fatal: Remote branch x not found in upstream origin
+= 128
+
+$ git -C ../up checkout -q --detach topic; git clone ../up h1; git -C h1 status; git -C h1 branch -a; git -C ../up symbolic-ref HEAD refs/heads/gone; git clone ../up h2; git -C h2 status; git -C h2 branch -a
+| On branch topic
+| Your branch is up to date with 'origin/topic'.
+| 
+| nothing to commit, working tree clean
+| * topic
+|   remotes/origin/HEAD -> origin/topic
+|   remotes/origin/fix/deep
+|   remotes/origin/main
+|   remotes/origin/topic
+| On branch gone
+| 
+| No commits yet
+| 
+| nothing to commit (create/copy files and use "git add" to track)
+|   remotes/origin/fix/deep
+|   remotes/origin/main
+|   remotes/origin/topic
+! Cloning into 'h1'...
+! done.
+! Cloning into 'h2'...
+! done.
+! warning: remote HEAD refers to nonexistent ref, unable to checkout
+
+$ mkdir full empty2; touch full/x; git clone ../up full; git clone -q empty empty2; ls -A empty2
+| .git
+! fatal: destination path 'full' already exists and is not an empty directory.
+! warning: You appear to have cloned an empty repository.
+
+$ git init -q x+y; git clone "file://$PWD/x+y" u1; git clone "file://$PWD/x%2By" u2; git clone x%2By u3; git init -q "x y"; git clone "file://$PWD/x%20y" u4; git clone "file://$PWD/x%2" u5
+! Cloning into 'u1'...
+! warning: You appear to have cloned an empty repository.
+! Cloning into 'u2'...
+! warning: You appear to have cloned an empty repository.
+! fatal: repository 'x%2By' does not exist
+! Cloning into 'u4'...
+! warning: You appear to have cloned an empty repository.
+! Cloning into 'u5'...
+! fatal: '/w/c/x%2' does not appear to be a git repository
+! fatal: Could not read from remote repository.
+! 
+! Please make sure you have the correct access rights
+! and the repository exists.
+= 128
+
+$ git clone -q ../up deep/er/dir; ls deep/er/dir; git clone -q -v ../up v1; git clone --quiet ../up/ v2/; ls v2; cd ../r; git status -s
+! warning: remote HEAD refers to nonexistent ref, unable to checkout
+! Cloning into 'v1'...
+! done.
+! warning: remote HEAD refers to nonexistent ref, unable to checkout
+! warning: remote HEAD refers to nonexistent ref, unable to checkout
+
+$ cd /w/r; git for-each-ref
+| 34d437f846c9d679d4a32ab625df10b47042ab60 commit	refs/heads/main
+| 34d437f846c9d679d4a32ab625df10b47042ab60 commit	refs/remotes/origin/HEAD
+| cf6a816fddf6c2e367f4d3eee71f4ca8e55c1462 commit	refs/remotes/origin/fix/deep
+| 34d437f846c9d679d4a32ab625df10b47042ab60 commit	refs/remotes/origin/main
+| cc90686f552eb0166d8d53bd0cca30884e2571b2 commit	refs/remotes/origin/topic
+| cf6a816fddf6c2e367f4d3eee71f4ca8e55c1462 commit	refs/tags/light
+| c1acb3fdc132116c2c7d921975fc7a663f1d0928 tag	refs/tags/v1.0
+
+$ git status --porcelain=v2 --branch
+| # branch.oid 34d437f846c9d679d4a32ab625df10b47042ab60
+| # branch.head main
+| # branch.upstream origin/main
+| # branch.ab +0 -0
+
+$ git ls-files -s
+| 100644 5626abf0f72e58d7a153368ba57db4c673c0e171 0	a
+| 100644 f719efd430d52bcfc8566a43b2eb655688d38871 0	d/b
+
+$ git reflog show --all 2>/dev/null | sort
+| 34d437f HEAD@{0}: clone: from /w/up
+| 34d437f refs/heads/main@{0}: clone: from /w/up
+| 34d437f refs/remotes/origin/HEAD@{0}: clone: from /w/up
+
+$ find . -name .git -prune -o -type f -print | LC_ALL=C sort | while read -r f; do printf '== %s\n' "$f"; cat "$f"; done
+| == ./a
+| one
+| == ./d/b
+| two
+
+$ cat .git/HEAD
+| ref: refs/heads/main
+

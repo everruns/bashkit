@@ -10,7 +10,8 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-bashkit = { path = "../../../bashkit", features = ["interop"] }
+bashkit = { path = "../../../bashkit", features = ["interop", "http_client"] }
+bashkit-add-on = { path = "../../../../contrib/add-on", features = ["node"] }
 napi = { version = "3.0.0", default-features = false, features = ["napi8", "compat-mode"] }
 napi-derive = "3.0.0"
 

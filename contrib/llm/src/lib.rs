@@ -22,6 +22,13 @@ mod error;
 mod files;
 mod log;
 mod models;
+#[cfg(all(
+    feature = "anthropic",
+    feature = "openai",
+    feature = "gemini",
+    feature = "openrouter"
+))]
+pub mod options;
 mod prompt;
 mod schema;
 mod template;
@@ -294,6 +301,13 @@ impl std::error::Error for LlmConfigError {}
 
 #[bashkit::async_trait]
 impl Command for Llm {
+    fn llm_hint(&self) -> Option<&'static str> {
+        Some(
+            "llm: Ask a language model (`llm 'PROMPT'`, `cat FILE | llm -s 'INSTRUCTION'`, \
+             `-m MODEL`, `llm models`). Costs money; calls are limited.",
+        )
+    }
+
     async fn execute(&self, ctx: CommandContext<'_>) -> bashkit::Result<CommandStatus> {
         match cli::run(&self.config, &ctx).await {
             Ok(()) => Ok(CommandStatus::success()),

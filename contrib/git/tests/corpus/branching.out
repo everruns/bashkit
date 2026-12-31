@@ -1,0 +1,755 @@
+$ git init -q --bare ../up; git init -q . && git config maintenance.auto false && commit one a && commit two b && git remote add origin ../up && git push -q origin main main:side main:topic/x && git fetch -q && git branch wip HEAD~1 && git tag v1
+
+$ git branch -f main; git branch -f 'bad..name'; git branch ok nope; git branch ''; git branch HEAD; git branch -f main HEAD~1
+! fatal: cannot force update the branch 'main' used by worktree at '/w/r'
+! fatal: 'bad..name' is not a valid branch name
+! hint: See 'git help check-ref-format'
+! hint: Disable this message with "git config set --global advice.refSyntax false"
+! fatal: not a valid object name: 'nope'
+! fatal: '' is not a valid branch name
+! hint: See 'git help check-ref-format'
+! hint: Disable this message with "git config set --global advice.refSyntax false"
+! fatal: 'HEAD' is not a valid branch name
+! hint: See 'git help check-ref-format'
+! hint: Disable this message with "git config set --global advice.refSyntax false"
+! fatal: cannot force update the branch 'main' used by worktree at '/w/r'
+= 128
+
+$ git branch --track t1 origin/side; git config --get-regexp '^branch.t1'; git branch --track=inherit t2 t1; git config --get-regexp '^branch.t2'; git branch --track=direct t3 main; git config --get-regexp '^branch.t3'; git branch --track t4 v1; git branch --track t5 HEAD~1; git branch --track t6 nope
+| branch 't1' set up to track 'origin/side'.
+| branch.t1.remote origin
+| branch.t1.merge refs/heads/side
+| branch 't2' set up to track 'origin/side'.
+| branch.t2.remote origin
+| branch.t2.merge refs/heads/side
+| branch 't3' set up to track 'main'.
+| branch.t3.remote .
+| branch.t3.merge refs/heads/main
+! fatal: cannot set up tracking information; starting point 'v1' is not a branch
+! fatal: cannot set up tracking information; starting point 'HEAD~1' is not a branch
+! fatal: the requested upstream branch 'nope' does not exist
+! hint:
+! hint: If you are planning on basing your work on an upstream
+! hint: branch that already exists at the remote, you may need to
+! hint: run "git fetch" to retrieve it.
+! hint:
+! hint: If you are planning to push out a new local branch that
+! hint: will track its remote counterpart, you may want to use
+! hint: "git push -u" to set the upstream config as you push.
+! hint: Disable this message with "git config set --global advice.setUpstreamFailure false"
+= 128
+
+$ git -c branch.autoSetupMerge=always branch a1 main; git -c branch.autoSetupMerge=false branch a2 origin/side; git -c branch.autoSetupMerge=simple branch a3 origin/side; git -c branch.autoSetupMerge=simple branch side origin/side; git -c branch.autoSetupMerge=inherit branch a4 side; git config --get-regexp '^branch'
+| branch 'a1' set up to track 'main'.
+| branch 'side' set up to track 'origin/side'.
+| branch 'a4' set up to track 'origin/side'.
+| branch.t1.remote origin
+| branch.t1.merge refs/heads/side
+| branch.t2.remote origin
+| branch.t2.merge refs/heads/side
+| branch.t3.remote .
+| branch.t3.merge refs/heads/main
+| branch.a1.remote .
+| branch.a1.merge refs/heads/main
+| branch.side.remote origin
+| branch.side.merge refs/heads/side
+| branch.a4.remote origin
+| branch.a4.merge refs/heads/side
+
+$ for v in never local remote always bogus; do git -c branch.autoSetupRebase=$v branch r-$v origin/side; git -c branch.autoSetupRebase=$v branch --track l-$v main; done; git config --get-regexp 'rebase$'
+| branch 'r-never' set up to track 'origin/side'.
+| branch 'l-never' set up to track 'main'.
+| branch 'r-local' set up to track 'origin/side'.
+| branch 'l-local' set up to track 'main' by rebasing.
+| branch 'r-remote' set up to track 'origin/side' by rebasing.
+| branch 'l-remote' set up to track 'main'.
+| branch 'r-always' set up to track 'origin/side' by rebasing.
+| branch 'l-always' set up to track 'main' by rebasing.
+| branch.l-local.rebase true
+| branch.r-remote.rebase true
+| branch.r-always.rebase true
+| branch.l-always.rebase true
+! error: malformed value for branch.autosetuprebase
+! fatal: unable to parse 'branch.autosetuprebase' from command-line config
+! error: malformed value for branch.autosetuprebase
+! fatal: unable to parse 'branch.autosetuprebase' from command-line config
+
+$ git branch -u origin/side wip; git branch -u nope wip; git branch -u origin/nope; git branch -u v1 wip; git branch -u main main; git branch -u side; git branch --unset-upstream; git branch --unset-upstream; git branch --unset-upstream nope; git branch -u origin side; git branch -u origin/side a b; git branch --unset-upstream a b; git branch -u side nope
+| branch 'wip' set up to track 'origin/side'.
+| branch 'main' set up to track 'side'.
+| branch 'side' set up to track 'origin/main'.
+! fatal: the requested upstream branch 'nope' does not exist
+! hint:
+! hint: If you are planning on basing your work on an upstream
+! hint: branch that already exists at the remote, you may need to
+! hint: run "git fetch" to retrieve it.
+! hint:
+! hint: If you are planning to push out a new local branch that
+! hint: will track its remote counterpart, you may want to use
+! hint: "git push -u" to set the upstream config as you push.
+! hint: Disable this message with "git config set --global advice.setUpstreamFailure false"
+! fatal: the requested upstream branch 'origin/nope' does not exist
+! hint:
+! hint: If you are planning on basing your work on an upstream
+! hint: branch that already exists at the remote, you may need to
+! hint: run "git fetch" to retrieve it.
+! hint:
+! hint: If you are planning to push out a new local branch that
+! hint: will track its remote counterpart, you may want to use
+! hint: "git push -u" to set the upstream config as you push.
+! hint: Disable this message with "git config set --global advice.setUpstreamFailure false"
+! fatal: cannot set up tracking information; starting point 'v1' is not a branch
+! warning: not setting branch 'main' as its own upstream
+! fatal: branch 'main' has no upstream information
+! fatal: branch 'nope' has no upstream information
+! fatal: too many arguments to set new upstream
+! fatal: too many arguments to unset upstream
+! fatal: branch 'nope' does not exist
+= 128
+
+$ git branch -vv; git branch -avv; git branch -v --abbrev=0 -r; git branch -v --no-abbrev wip; git branch --list -v 'w*'; git branch -q -vv 't*'
+|   a1       30d9b65 [main] two
+|   a2       30d9b65 two
+|   a3       30d9b65 two
+|   a4       30d9b65 [origin/side] two
+|   l-always 30d9b65 [main] two
+|   l-local  30d9b65 [main] two
+|   l-never  30d9b65 [main] two
+|   l-remote 30d9b65 [main] two
+| * main     30d9b65 two
+|   r-always 30d9b65 [origin/side] two
+|   r-local  30d9b65 [origin/side] two
+|   r-never  30d9b65 [origin/side] two
+|   r-remote 30d9b65 [origin/side] two
+|   side     30d9b65 [origin/main] two
+|   t1       30d9b65 [origin/side] two
+|   t2       30d9b65 [origin/side] two
+|   t3       30d9b65 [main] two
+|   wip      cc90686 [origin/side: behind 1] one
+|   a1                     30d9b65 [main] two
+|   a2                     30d9b65 two
+|   a3                     30d9b65 two
+|   a4                     30d9b65 [origin/side] two
+|   l-always               30d9b65 [main] two
+|   l-local                30d9b65 [main] two
+|   l-never                30d9b65 [main] two
+|   l-remote               30d9b65 [main] two
+| * main                   30d9b65 two
+|   r-always               30d9b65 [origin/side] two
+|   r-local                30d9b65 [origin/side] two
+|   r-never                30d9b65 [origin/side] two
+|   r-remote               30d9b65 [origin/side] two
+|   side                   30d9b65 [origin/main] two
+|   t1                     30d9b65 [origin/side] two
+|   t2                     30d9b65 [origin/side] two
+|   t3                     30d9b65 [main] two
+|   wip                    cc90686 [origin/side: behind 1] one
+|   remotes/origin/HEAD    -> origin/main
+|   remotes/origin/main    30d9b65 two
+|   remotes/origin/side    30d9b65 two
+|   remotes/origin/topic/x 30d9b65 two
+|   origin/HEAD    -> origin/main
+|   origin/main    30d9b65882d4b6ef6f785531b79411b481d02a94 two
+|   origin/side    30d9b65882d4b6ef6f785531b79411b481d02a94 two
+|   origin/topic/x 30d9b65882d4b6ef6f785531b79411b481d02a94 two
+|   wip cc90686 [behind 1] one
+! fatal: a branch named 'wip' already exists
+! fatal: 't*' is not a valid branch name
+! hint: See 'git help check-ref-format'
+! hint: Disable this message with "git config set --global advice.refSyntax false"
+= 128
+
+$ commit three c; git branch -vv; git push -q origin main; commit four d; git reset -q --hard HEAD~2; commit five e; git branch -u origin/main; git branch -vv | grep '^\*'; git status -sb; git push -q origin :side; git fetch -q -p; git branch -vv; git status -sb
+|   a1       30d9b65 [main: behind 1] two
+|   a2       30d9b65 two
+|   a3       30d9b65 two
+|   a4       30d9b65 [origin/side] two
+|   l-always 30d9b65 [main: behind 1] two
+|   l-local  30d9b65 [main: behind 1] two
+|   l-never  30d9b65 [main: behind 1] two
+|   l-remote 30d9b65 [main: behind 1] two
+| * main     ead360d three
+|   r-always 30d9b65 [origin/side] two
+|   r-local  30d9b65 [origin/side] two
+|   r-never  30d9b65 [origin/side] two
+|   r-remote 30d9b65 [origin/side] two
+|   side     30d9b65 [origin/main] two
+|   t1       30d9b65 [origin/side] two
+|   t2       30d9b65 [origin/side] two
+|   t3       30d9b65 [main: behind 1] two
+|   wip      cc90686 [origin/side: behind 1] one
+| branch 'main' set up to track 'origin/main'.
+| * main     08357df [origin/main: ahead 1, behind 1] five
+| ## main...origin/main [ahead 1, behind 1]
+|   a1       30d9b65 [main: behind 1] two
+|   a2       30d9b65 two
+|   a3       30d9b65 two
+|   a4       30d9b65 [origin/side: gone] two
+|   l-always 30d9b65 [main: behind 1] two
+|   l-local  30d9b65 [main: behind 1] two
+|   l-never  30d9b65 [main: behind 1] two
+|   l-remote 30d9b65 [main: behind 1] two
+| * main     08357df [origin/main: ahead 1, behind 1] five
+|   r-always 30d9b65 [origin/side: gone] two
+|   r-local  30d9b65 [origin/side: gone] two
+|   r-never  30d9b65 [origin/side: gone] two
+|   r-remote 30d9b65 [origin/side: gone] two
+|   side     30d9b65 [origin/main: behind 1] two
+|   t1       30d9b65 [origin/side: gone] two
+|   t2       30d9b65 [origin/side: gone] two
+|   t3       30d9b65 [main: behind 1] two
+|   wip      cc90686 [origin/side: gone] one
+| ## main...origin/main [ahead 1, behind 1]
+
+$ git branch -d wip; git branch -d main; git branch -d nope wip; git branch -D nope; git branch -d t1 t1; git branch -d t1 t2; git branch -r -d origin/nope origin/topic/x; git branch -a -d t3; git branch -d; git branch -D; git branch -d -r
+| Deleted branch wip (was cc90686).
+| Deleted branch t1 (was 30d9b65).
+| Deleted branch t2 (was 30d9b65).
+| Deleted remote-tracking branch origin/topic/x (was 30d9b65).
+! error: cannot delete branch 'main' used by worktree at '/w/r'
+! error: branch 'nope' not found
+! error: branch 'wip' not found
+! error: branch 'nope' not found
+! error: could not delete references: multiple updates for ref 'refs/heads/t1' not allowed
+! error: remote-tracking branch 'origin/nope' not found
+! fatal: cannot use -a with -d
+! fatal: branch name required
+! fatal: branch name required
+! fatal: branch name required
+= 128
+
+$ git checkout -q -b un; commit un u; git checkout -q main; git branch -d un; git -c advice.forceDeleteBranch=false branch -d un; git branch -u un un; git branch -u main un; git branch -d un; git branch -D un; git checkout -q -b un2; commit un2 u; git push -q -u origin un2; git checkout -q main; git branch -d un2; git branch -d side; git checkout -q -b up2 origin/un2; git checkout -q main; git merge -q --no-edit un2; git reset -q --hard HEAD~1
+| branch 'un' set up to track 'main'.
+| Deleted branch un (was 720e1fd).
+| Deleted branch un2 (was 28ccc2c).
+| Deleted branch side (was 30d9b65).
+! error: the branch 'un' is not fully merged
+! hint: If you are sure you want to delete it, run 'git branch -D un'
+! hint: Disable this message with "git config set --global advice.forceDeleteBranch false"
+! error: the branch 'un' is not fully merged
+! warning: not setting branch 'un' as its own upstream
+! error: the branch 'un' is not fully merged
+! hint: If you are sure you want to delete it, run 'git branch -D un'
+! hint: Disable this message with "git config set --global advice.forceDeleteBranch false"
+! warning: deleting branch 'un2' that has been merged to
+!          'refs/remotes/origin/un2', but not yet merged to HEAD
+! merge: un2 - not something we can merge
+! 
+! Did you mean this?
+! 	origin/un2
+
+$ git branch -m wip2; git branch -m wip2 main; git branch -m nope other; git branch -m main 'bad..x'; git branch -m t3 main; git branch -M t3 main; git branch -m a b c; git branch -c a b c; git branch -c main cp; git config --get-regexp '^branch.cp'; git reflog show cp | cat; git branch -C a1 cp; git reflog show cp; git branch -c cp; git branch -c nope cp3; git branch -m a1; git branch; git branch -m main
+| branch.cp.remote origin
+| branch.cp.merge refs/heads/main
+| 30d9b65 cp@{0}: Branch: copied refs/heads/main to refs/heads/cp
+| 30d9b65 cp@{1}: Branch: renamed refs/heads/wip2 to refs/heads/main
+| 30d9b65 cp@{2}: Branch: renamed refs/heads/main to refs/heads/wip2
+| 30d9b65 cp@{3}: reset: moving to HEAD~1
+| 08357df cp@{4}: commit: five
+| 30d9b65 cp@{5}: reset: moving to HEAD~2
+| f20a10c cp@{6}: commit: four
+| ead360d cp@{7}: commit: three
+| 30d9b65 cp@{8}: commit: two
+| cc90686 cp@{9}: commit (initial): one
+| 30d9b65 cp@{0}: Branch: copied refs/heads/a1 to refs/heads/cp
+| 30d9b65 cp@{1}: branch: Created from main
+|   a1
+|   a2
+|   a3
+|   a4
+|   cp
+|   l-always
+|   l-local
+|   l-never
+|   l-remote
+| * main
+|   r-always
+|   r-local
+|   r-never
+|   r-remote
+|   t3
+|   up2
+! fatal: no branch named 'nope'
+! fatal: 'bad..x' is not a valid branch name
+! hint: See 'git help check-ref-format'
+! hint: Disable this message with "git config set --global advice.refSyntax false"
+! fatal: a branch named 'main' already exists
+! fatal: cannot force update the branch 'main' used by worktree at '/w/r'
+! fatal: too many arguments for a rename operation
+! fatal: too many branches for a copy operation
+! fatal: a branch named 'cp' already exists
+! fatal: no branch named 'nope'
+! fatal: a branch named 'a1' already exists
+
+$ git symbolic-ref refs/heads/sym refs/heads/main; git branch -a; git branch -m sym sym2; git branch -c sym sym3; git branch -d sym; git branch; git for-each-ref --format='%(refname) %(symref)' refs/heads/sym
+|   a1
+|   a2
+|   a3
+|   a4
+|   cp
+|   l-always
+|   l-local
+|   l-never
+|   l-remote
+| * main
+|   r-always
+|   r-local
+|   r-never
+|   r-remote
+|   sym -> main
+|   t3
+|   up2
+|   remotes/origin/HEAD -> origin/main
+|   remotes/origin/main
+|   remotes/origin/un2
+| Deleted branch sym (was refs/heads/main).
+|   a1
+|   a2
+|   a3
+|   a4
+|   cp
+|   l-always
+|   l-local
+|   l-never
+|   l-remote
+| * main
+|   r-always
+|   r-local
+|   r-never
+|   r-remote
+|   t3
+|   up2
+! error: refname refs/heads/sym is a symbolic ref, renaming it is not supported
+! fatal: branch rename failed
+! error: refname refs/heads/sym is a symbolic ref, copying it is not supported
+! fatal: branch copy failed
+
+$ git worktree add -q ../wt -b inwt; git branch; git branch -v | grep inwt; git branch -vv | grep inwt; git branch -d inwt; git branch -f inwt HEAD~1; git branch -m inwt inwt2; git -C ../wt status -sb; git -C ../wt branch | grep '^[*+]'; git worktree remove ../wt; git branch -D inwt2
+|   a1
+|   a2
+|   a3
+|   a4
+|   cp
+| + inwt
+|   l-always
+|   l-local
+|   l-never
+|   l-remote
+| * main
+|   r-always
+|   r-local
+|   r-never
+|   r-remote
+|   t3
+|   up2
+| + inwt     30d9b65 two
+| + inwt     30d9b65 (/w/wt) two
+| ## inwt2
+| * inwt2
+| + main
+| Deleted branch inwt2 (was 30d9b65).
+! error: cannot delete branch 'inwt' used by worktree at '/w/wt'
+! fatal: cannot force update the branch 'inwt' used by worktree at '/w/wt'
+
+$ git branch --contains HEAD~1; git branch --no-contains HEAD; git branch --merged; git branch --merged HEAD~1; git branch --no-merged HEAD~1; git branch --merged main --no-merged HEAD~1; git branch --contains; git branch --contains nope; git branch --points-at main; git branch --points-at v1 --format='%(refname:short)'; git branch --merged HEAD~1 extra; git branch --contains v1 --contains main
+|   a1
+|   a2
+|   a3
+|   a4
+|   cp
+|   l-always
+|   l-local
+|   l-never
+|   l-remote
+| * main
+|   r-always
+|   r-local
+|   r-never
+|   r-remote
+|   t3
+|   up2
+|   a1
+|   a2
+|   a3
+|   a4
+|   cp
+|   l-always
+|   l-local
+|   l-never
+|   l-remote
+| * main
+|   r-always
+|   r-local
+|   r-never
+|   r-remote
+|   t3
+|   a1
+|   a2
+|   a3
+|   a4
+|   cp
+|   l-always
+|   l-local
+|   l-never
+|   l-remote
+| * main
+|   r-always
+|   r-local
+|   r-never
+|   r-remote
+|   t3
+|   up2
+|   a1
+|   a2
+|   a3
+|   a4
+|   cp
+|   l-always
+|   l-local
+|   l-never
+|   l-remote
+| * main
+|   r-always
+|   r-local
+|   r-never
+|   r-remote
+|   t3
+|   a1
+|   a2
+|   a3
+|   a4
+|   cp
+|   l-always
+|   l-local
+|   l-never
+|   l-remote
+| * main
+|   r-always
+|   r-local
+|   r-never
+|   r-remote
+|   t3
+|   up2
+|   a1
+|   a2
+|   a3
+|   a4
+|   cp
+|   l-always
+|   l-local
+|   l-never
+|   l-remote
+| * main
+|   r-always
+|   r-local
+|   r-never
+|   r-remote
+|   t3
+| a1
+| a2
+| a3
+| a4
+| cp
+| l-always
+| l-local
+| l-never
+| l-remote
+| main
+| r-always
+| r-local
+| r-never
+| r-remote
+| t3
+|   a1
+|   a2
+|   a3
+|   a4
+|   cp
+|   l-always
+|   l-local
+|   l-never
+|   l-remote
+| * main
+|   r-always
+|   r-local
+|   r-never
+|   r-remote
+|   t3
+|   up2
+! error: malformed object name nope
+
+$ git branch --sort=-committerdate --format='%(refname:short) %(upstream:short) %(upstream:track) %(HEAD)|'; git branch --sort=nope; git branch --format='%(nope)'; git -c branch.sort=-refname branch; git branch -i --list 'T*'; git branch --omit-empty --format='%(upstream)'; git branch --column=always; git branch --column --verbose; git -c column.ui=always branch; git -c column.branch=always,dense branch
+| up2 origin/un2   |
+| a1 main   |
+| a2    |
+| a3    |
+| a4 origin/side [gone]  |
+| cp origin/main [behind 1]  |
+| l-always main   |
+| l-local main   |
+| l-never main   |
+| l-remote main   |
+| main origin/main [behind 1] *|
+| r-always origin/side [gone]  |
+| r-local origin/side [gone]  |
+| r-never origin/side [gone]  |
+| r-remote origin/side [gone]  |
+| t3 main   |
+|   up2
+|   t3
+|   r-remote
+|   r-never
+|   r-local
+|   r-always
+| * main
+|   l-remote
+|   l-never
+|   l-local
+|   l-always
+|   cp
+|   a4
+|   a3
+|   a2
+|   a1
+|   t3
+| refs/heads/main
+| refs/remotes/origin/side
+| refs/remotes/origin/main
+| refs/heads/main
+| refs/heads/main
+| refs/heads/main
+| refs/heads/main
+| refs/remotes/origin/main
+| refs/remotes/origin/side
+| refs/remotes/origin/side
+| refs/remotes/origin/side
+| refs/remotes/origin/side
+| refs/heads/main
+| refs/remotes/origin/un2
+|   a1         a4         l-local  * main       r-never    up2
+|   a2         cp         l-never    r-always   r-remote
+|   a3         l-always   l-remote   r-local    t3
+|   a1         a4         l-local  * main       r-never    up2
+|   a2         cp         l-never    r-always   r-remote
+|   a3         l-always   l-remote   r-local    t3
+|   a1   a3   cp         l-local   l-remote   r-always   r-never    t3
+|   a2   a4   l-always   l-never * main       r-local    r-remote   up2
+! fatal: unknown field name: nope
+! fatal: unknown field name: nope
+! fatal: options '--column' and '--verbose' cannot be used together
+
+$ git branch --show-current; git checkout -q --detach; git branch; git branch --show-current; git branch -v | head -1; git branch --unset-upstream; git branch -u main; git branch -m x; git branch -d a2; git checkout -q HEAD~1; git branch | head -1; git branch --format='%(refname)|%(objectname:short)' | head -1; commit det z; git branch | head -1; git branch keep; git branch --edit-description; git checkout -q main
+| main
+| * (HEAD detached at 30d9b65)
+|   a1
+|   a2
+|   a3
+|   a4
+|   cp
+|   l-always
+|   l-local
+|   l-never
+|   l-remote
+|   main
+|   r-always
+|   r-local
+|   r-never
+|   r-remote
+|   t3
+|   up2
+| * (HEAD detached at 30d9b65) 30d9b65 two
+| Deleted branch a2 (was 30d9b65).
+| * (HEAD detached at cc90686)
+| (HEAD detached at cc90686)|cc90686
+| * (HEAD detached from cc90686)
+! fatal: could not unset upstream of HEAD when it does not point to any branch
+! fatal: could not set upstream of HEAD to main when it does not point to any branch
+! fatal: cannot rename the current branch while not on any
+! fatal: cannot give description to detached HEAD
+
+$ GIT_EDITOR='sed -i 1s/^/about/' git branch --edit-description; git config branch.main.description; GIT_EDITOR=true git branch --edit-description nope; GIT_EDITOR=true git branch --edit-description main; GIT_EDITOR='sed -i d' git branch --edit-description main; git config branch.main.description; GIT_EDITOR=true git branch --edit-description a b; GIT_EDITOR=false git branch --edit-description
+| about
+| 
+! error: no branch named 'nope'
+! fatal: cannot edit description of more than one branch
+! error: there was a problem with the editor 'false'
+= 1
+
+$ git checkout -q -b rb; git bisect start -q main main~1; git branch | head -2; git branch -d rb; git branch -m rb rb2; git bisect reset -q; git checkout -q rb; GIT_SEQUENCE_EDITOR='sed -i 1s/pick/edit/' git rebase -q -i HEAD~1; git branch | head -1; git branch -m rb rb3; git branch -D rb; git checkout -q main; git rebase --abort; git checkout -q --detach; GIT_SEQUENCE_EDITOR='sed -i 1s/pick/edit/' git rebase -q -i HEAD~1; git branch | head -1; git status | head -5; git rebase --abort; git checkout -q main
+| status: waiting for both 'good' and 'bad' commits
+|   a1
+|   a3
+| * (no branch, rebasing rb2)
+| * (no branch, rebasing detached HEAD 30d9b65)
+| interactive rebase in progress; onto cc90686
+| Last command done (1 command done):
+|    edit 30d9b65 # two
+| No commands remaining.
+| You are currently editing a commit during a rebase.
+! error: cannot delete branch 'rb' used by worktree at '/w/r' for bisect
+! error: '-q' is not a valid commit
+! error: pathspec 'rb' did not match any file(s) known to git
+! Stopped at 30d9b65...  # two
+! You can amend the commit now, with
+! 
+!   git commit --amend 
+! 
+! Once you are satisfied with your changes, run
+! 
+!   git rebase --continue
+! fatal: no branch named 'rb'
+! error: cannot delete branch 'rb' used by worktree at '/w/r' for bisect
+! Stopped at 30d9b65...  # two
+! You can amend the commit now, with
+! 
+!   git commit --amend 
+! 
+! Once you are satisfied with your changes, run
+! 
+!   git rebase --continue
+
+$ git -c core.logAllRefUpdates=false branch nolog; git reflog exists refs/heads/nolog; echo $?; git branch -l lg; git branch --create-reflog lg2; git reflog show lg2; git branch --no-create-reflog lg3; git branch -q --track q1 origin/main; git branch --no-track q2 origin/main; git config branch.q2.merge; git branch --recurse-submodules x
+| 1
+| 30d9b65 lg2@{0}: branch: Created from main
+! fatal: branch with --recurse-submodules can only be used if submodule.propagateBranches is enabled
+= 128
+
+$ git init -q ../empty; cd ../empty; git branch; git branch x; git branch -m trunk; git symbolic-ref HEAD; git branch -c y; git branch -d trunk; git branch --show-current; git branch -vv; git branch -a; git branch -u x; git status -sb; cd ../r
+| refs/heads/trunk
+| trunk
+| ## No commits yet on trunk
+! fatal: not a valid object name: 'main'
+! fatal: no commit on branch 'trunk' yet
+! error: cannot delete branch 'trunk' used by worktree at '/w/empty'
+! fatal: no commit on branch 'trunk' yet
+
+$ git clone -q ../up ../c2; cd ../c2; git branch --track m2 origin/main; git branch -r; git branch --delete-merged origin/main; git branch --dry-run -d m2; git branch --dry-run --delete-merged origin/main; git branch -r --merged main; git branch -a --no-merged main; cd ../r
+| branch 'm2' set up to track 'origin/main'.
+|   origin/HEAD -> origin/main
+|   origin/main
+|   origin/topic/x
+|   origin/un2
+| Deleted branch m2 (was ead360d).
+|   origin/HEAD -> origin/main
+|   origin/main
+|   origin/topic/x
+|   remotes/origin/un2
+! fatal: --dry-run requires --delete-merged
+
+$ cd /w/r; git for-each-ref
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 commit	refs/heads/a1
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 commit	refs/heads/a3
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 commit	refs/heads/a4
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 commit	refs/heads/cp
+| 8f59f74aa7a222a87f8ad6146171c9f2fbbe8304 commit	refs/heads/keep
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 commit	refs/heads/l-always
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 commit	refs/heads/l-local
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 commit	refs/heads/l-never
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 commit	refs/heads/l-remote
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 commit	refs/heads/lg2
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 commit	refs/heads/lg3
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 commit	refs/heads/main
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 commit	refs/heads/nolog
+| ead360d696616b692e4a07fe9351a78dbd3be980 commit	refs/heads/q1
+| ead360d696616b692e4a07fe9351a78dbd3be980 commit	refs/heads/q2
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 commit	refs/heads/r-always
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 commit	refs/heads/r-local
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 commit	refs/heads/r-never
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 commit	refs/heads/r-remote
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 commit	refs/heads/rb2
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 commit	refs/heads/t3
+| 28ccc2c67dc5f1efc00c6c9723285ae17c564947 commit	refs/heads/up2
+| ead360d696616b692e4a07fe9351a78dbd3be980 commit	refs/remotes/origin/HEAD
+| ead360d696616b692e4a07fe9351a78dbd3be980 commit	refs/remotes/origin/main
+| 28ccc2c67dc5f1efc00c6c9723285ae17c564947 commit	refs/remotes/origin/un2
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 commit	refs/tags/v1
+
+$ git status --porcelain=v2 --branch
+| # branch.oid 30d9b65882d4b6ef6f785531b79411b481d02a94
+| # branch.head main
+| # branch.upstream origin/main
+| # branch.ab +0 -1
+
+$ git ls-files -s
+| 100644 5626abf0f72e58d7a153368ba57db4c673c0e171 0	a
+| 100644 f719efd430d52bcfc8566a43b2eb655688d38871 0	b
+
+$ git reflog show --all 2>/dev/null | sort
+| 08357df HEAD@{22}: checkout: moving from up2 to main
+| 08357df HEAD@{24}: checkout: moving from un2 to main
+| 08357df HEAD@{26}: checkout: moving from main to un2
+| 08357df HEAD@{27}: checkout: moving from un to main
+| 08357df HEAD@{29}: checkout: moving from main to un
+| 08357df HEAD@{30}: commit: five
+| 08357df refs/heads/main@{4}: commit: five
+| 28ccc2c HEAD@{23}: checkout: moving from main to up2
+| 28ccc2c HEAD@{25}: commit: un2
+| 28ccc2c refs/heads/up2@{0}: branch: Created from origin/un2
+| 28ccc2c refs/remotes/origin/un2@{0}: update by push
+| 30d9b65 HEAD@{0}: checkout: moving from 30d9b65882d4b6ef6f785531b79411b481d02a94 to main
+| 30d9b65 HEAD@{10}: checkout: moving from main to rb
+| 30d9b65 HEAD@{11}: checkout: moving from 8f59f74aa7a222a87f8ad6146171c9f2fbbe8304 to main
+| 30d9b65 HEAD@{14}: checkout: moving from main to HEAD
+| 30d9b65 HEAD@{15}: Branch: renamed refs/heads/main to refs/heads/main
+| 30d9b65 HEAD@{17}: Branch: renamed refs/heads/wip2 to refs/heads/main
+| 30d9b65 HEAD@{19}: Branch: renamed refs/heads/main to refs/heads/wip2
+| 30d9b65 HEAD@{1}: rebase: fast-forward
+| 30d9b65 HEAD@{21}: reset: moving to HEAD~1
+| 30d9b65 HEAD@{31}: reset: moving to HEAD~2
+| 30d9b65 HEAD@{34}: commit: two
+| 30d9b65 HEAD@{3}: checkout: moving from rb2 to HEAD
+| 30d9b65 HEAD@{4}: rebase (abort): returning to refs/heads/rb2
+| 30d9b65 HEAD@{5}: checkout: moving from 30d9b65882d4b6ef6f785531b79411b481d02a94 to main
+| 30d9b65 HEAD@{6}: rebase: fast-forward
+| 30d9b65 HEAD@{8}: Branch: renamed refs/heads/rb to refs/heads/rb2
+| 30d9b65 refs/heads/a1@{0}: branch: Created from main
+| 30d9b65 refs/heads/a3@{0}: branch: Created from origin/side
+| 30d9b65 refs/heads/a4@{0}: branch: Created from side
+| 30d9b65 refs/heads/cp@{0}: Branch: copied refs/heads/a1 to refs/heads/cp
+| 30d9b65 refs/heads/cp@{1}: branch: Created from main
+| 30d9b65 refs/heads/l-always@{0}: branch: Created from main
+| 30d9b65 refs/heads/l-local@{0}: branch: Created from main
+| 30d9b65 refs/heads/l-never@{0}: branch: Created from main
+| 30d9b65 refs/heads/l-remote@{0}: branch: Created from main
+| 30d9b65 refs/heads/lg2@{0}: branch: Created from main
+| 30d9b65 refs/heads/lg3@{0}: branch: Created from main
+| 30d9b65 refs/heads/main@{0}: Branch: renamed refs/heads/main to refs/heads/main
+| 30d9b65 refs/heads/main@{1}: Branch: renamed refs/heads/wip2 to refs/heads/main
+| 30d9b65 refs/heads/main@{2}: Branch: renamed refs/heads/main to refs/heads/wip2
+| 30d9b65 refs/heads/main@{3}: reset: moving to HEAD~1
+| 30d9b65 refs/heads/main@{5}: reset: moving to HEAD~2
+| 30d9b65 refs/heads/main@{8}: commit: two
+| 30d9b65 refs/heads/r-always@{0}: branch: Created from origin/side
+| 30d9b65 refs/heads/r-local@{0}: branch: Created from origin/side
+| 30d9b65 refs/heads/r-never@{0}: branch: Created from origin/side
+| 30d9b65 refs/heads/r-remote@{0}: branch: Created from origin/side
+| 30d9b65 refs/heads/rb2@{0}: Branch: renamed refs/heads/rb to refs/heads/rb2
+| 30d9b65 refs/heads/rb2@{1}: branch: Created from HEAD
+| 30d9b65 refs/heads/t3@{0}: branch: Created from main
+| 30d9b65 refs/remotes/origin/HEAD@{0}: fetch
+| 30d9b65 refs/remotes/origin/main@{1}: update by push
+| 720e1fd HEAD@{28}: commit: un
+| 8f59f74 HEAD@{12}: commit: det
+| 8f59f74 refs/heads/keep@{0}: branch: Created from HEAD
+| cc90686 HEAD@{13}: checkout: moving from 30d9b65882d4b6ef6f785531b79411b481d02a94 to HEAD~1
+| cc90686 HEAD@{2}: rebase (start): checkout HEAD~1
+| cc90686 HEAD@{35}: commit (initial): one
+| cc90686 HEAD@{7}: rebase (start): checkout HEAD~1
+| cc90686 refs/heads/main@{9}: commit (initial): one
+| ead360d HEAD@{33}: commit: three
+| ead360d refs/heads/main@{7}: commit: three
+| ead360d refs/heads/q1@{0}: branch: Created from origin/main
+| ead360d refs/heads/q2@{0}: branch: Created from origin/main
+| ead360d refs/remotes/origin/main@{0}: update by push
+| f20a10c HEAD@{32}: commit: four
+| f20a10c refs/heads/main@{6}: commit: four
+
+$ find . -name .git -prune -o -type f -print | LC_ALL=C sort | while read -r f; do printf '== %s\n' "$f"; cat "$f"; done
+| == ./a
+| one
+| == ./b
+| two
+
+$ cat .git/HEAD
+| ref: refs/heads/main
+

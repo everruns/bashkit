@@ -1,4 +1,7 @@
-//! Downstream-style PyO3 fixture that validates the public filesystem capsule ABI.
+//! Downstream-style PyO3 fixture that validates the public filesystem and command
+//! capsule ABIs.
+
+mod probe_command;
 
 use bashkit::interop::fs::export_filesystem;
 use bashkit::{
@@ -186,9 +189,16 @@ fn create_random_filesystem_capsule(py: Python<'_>, seed: u64) -> PyResult<Py<Py
     Ok(capsule.unbind())
 }
 
+/// `Bash(commands=[probe()])`.
+#[pyfunction]
+fn probe() -> bashkit_add_on::python::AddOnCommand {
+    bashkit_add_on::python::AddOnCommand::new("probe", "1.2.3", probe_command::Probe)
+}
+
 #[pymodule]
 fn bashkit_random_fs(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(create_random_filesystem_capsule, module)?)?;
     module.add_function(wrap_pyfunction!(expected_random_text, module)?)?;
+    module.add_function(wrap_pyfunction!(probe, module)?)?;
     Ok(())
 }

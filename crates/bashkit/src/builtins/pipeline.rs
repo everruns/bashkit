@@ -1372,8 +1372,6 @@ mod tests {
             stdin: Some(crate::builtins::test_stream("foo bar baz")),
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -1399,8 +1397,6 @@ mod tests {
             stdin: Some(crate::builtins::test_stream("file1 file2")),
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -1426,8 +1422,6 @@ mod tests {
             stdin: Some(crate::builtins::test_stream("a b c")),
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -1463,8 +1457,6 @@ mod tests {
             stdin: Some(crate::builtins::test_stream("file1\nfile2")),
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -1491,8 +1483,6 @@ mod tests {
             stdin: Some(crate::builtins::test_stream("a:b:c")),
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -1518,8 +1508,6 @@ mod tests {
             stdin: Some(crate::builtins::test_stream("")),
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -1546,8 +1534,6 @@ mod tests {
             stdin: Some(crate::builtins::test_stream("  \n")),
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -1573,8 +1559,6 @@ mod tests {
             stdin: Some(crate::builtins::test_stream("test")),
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -1600,8 +1584,6 @@ mod tests {
             stdin: Some(crate::builtins::test_stream("file1 file2")),
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -1632,8 +1614,6 @@ mod tests {
             stdin: Some(crate::builtins::test_stream("a b c")),
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -1667,8 +1647,6 @@ mod tests {
             stdin: Some(crate::builtins::test_stream("a b c")),
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -1694,8 +1672,6 @@ mod tests {
             stdin: Some(crate::builtins::test_stream("a")),
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -1734,8 +1710,6 @@ mod tests {
             stdin: Some(crate::builtins::test_stream("a b c d")),
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -1777,8 +1751,6 @@ mod tests {
             stdin: Some(crate::builtins::test_stream("a b")),
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -1814,8 +1786,6 @@ mod tests {
             stdin: Some(crate::builtins::test_stream("a b c")),
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -1862,8 +1832,6 @@ mod tests {
             stdin: Some(crate::builtins::test_stream("a b c d")),
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -1895,8 +1863,6 @@ mod tests {
             stdin: Some(crate::builtins::test_stream("Hello, world!")),
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -1925,8 +1891,6 @@ mod tests {
             stdin: Some(crate::builtins::test_stream("content")),
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -1961,8 +1925,6 @@ mod tests {
             stdin: Some(crate::builtins::test_stream("appended")),
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -1990,8 +1952,6 @@ mod tests {
             stdin: Some(crate::builtins::test_stream("pass through")),
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -2017,8 +1977,6 @@ mod tests {
             stdin: Some(crate::builtins::test_stream("test")),
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -2047,8 +2005,6 @@ mod tests {
             stdin: None,
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -2075,8 +2031,6 @@ mod tests {
             stdin: None,
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -2103,8 +2057,6 @@ mod tests {
             stdin: None,
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -2130,8 +2082,6 @@ mod tests {
             stdin: None,
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,

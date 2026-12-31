@@ -22,7 +22,7 @@
 //!   `vi`/`vim`/`nano` (any directory, any args after the name) are accepted
 //!   as `$VISUAL`/`$EDITOR`; anything else is reported, not run.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use async_trait::async_trait;
 
@@ -73,44 +73,6 @@ impl Builtin for Vi {
         let path = file.map(|f| resolve_path(ctx.cwd, f));
         run_on(&tty, &ctx, path, file.cloned()).await
     }
-}
-
-/// Open `path` in the editor on the session terminal, like a program
-/// running `$EDITOR path`. Returns `None` outside a terminal session, else
-/// the editor's exit status (0 on `:wq`/`:q`, 1 on `:cq`), or an error
-/// message when `$VISUAL`/`$EDITOR` names an editor bashkit does not have.
-#[cfg_attr(not(feature = "git"), allow(dead_code))]
-pub(crate) async fn edit_file(
-    ctx: &Context<'_>,
-    path: &Path,
-) -> Result<Option<std::result::Result<i32, String>>> {
-    let Some(tty) = ctx.execution_extension::<Tty>() else {
-        return Ok(None);
-    };
-    let tty = tty.try_with(Clone::clone).map_err(|_| Error::Cancelled)?;
-    let editor = ["VISUAL", "EDITOR"]
-        .iter()
-        .find_map(|k| ctx.env.get(*k).or_else(|| ctx.variables.get(*k)))
-        .map(|v| v.trim())
-        .filter(|v| !v.is_empty());
-    if let Some(editor) = editor {
-        let program = editor.split_whitespace().next().unwrap_or(editor);
-        let name = program.rsplit('/').next().unwrap_or(program);
-        if name == "nano" {
-            let shown = path.display().to_string();
-            let result =
-                super::nano::run_on(&tty, ctx, Some(path.to_path_buf()), Some(shown)).await?;
-            return Ok(Some(Ok(result.exit_code)));
-        }
-        if !matches!(name, "vi" | "vim") {
-            return Ok(Some(Err(format!(
-                "editor '{editor}' is not available (supported: vi, nano)"
-            ))));
-        }
-    }
-    let shown = path.display().to_string();
-    let result = run_on(&tty, ctx, Some(path.to_path_buf()), Some(shown)).await?;
-    Ok(Some(Ok(result.exit_code)))
 }
 
 async fn run_on(

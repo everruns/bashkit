@@ -1,0 +1,811 @@
+$ git init -q . && commit one a && commit two b && tick && git tag -a v1 -m $'release one\n\nthe body\nspans lines' && git tag light && git branch topic HEAD~1 && git update-ref refs/remotes/origin/main HEAD~1 && git config branch.main.remote origin && git config branch.main.merge refs/heads/main && git config remote.origin.url /x && git config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
+
+$ git for-each-ref
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 commit	refs/heads/main
+| cc90686f552eb0166d8d53bd0cca30884e2571b2 commit	refs/heads/topic
+| cc90686f552eb0166d8d53bd0cca30884e2571b2 commit	refs/remotes/origin/main
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 commit	refs/tags/light
+| 0c66088b3baa0fdd7d61e51e76f90b8cab3e8149 tag	refs/tags/v1
+
+$ git for-each-ref --format='%(refname) %(refname:short) %(refname:lstrip=1) %(refname:rstrip=1) %(refname:strip=2) %(refname:lstrip=-1)'
+| refs/heads/main main heads/main refs/heads main main
+| refs/heads/topic topic heads/topic refs/heads topic topic
+| refs/remotes/origin/main origin/main remotes/origin/main refs/remotes/origin origin/main main
+| refs/tags/light light tags/light refs/tags light light
+| refs/tags/v1 v1 tags/v1 refs/tags v1 v1
+
+$ git for-each-ref --format='%(objecttype) %(objectsize) %(objectname:short) %(objectname:short=10) %(deltabase) %(*objectname) %(*objecttype)'
+| commit 215 30d9b65 30d9b65882 0000000000000000000000000000000000000000  
+| commit 167 cc90686 cc90686f55 0000000000000000000000000000000000000000  
+| commit 167 cc90686 cc90686f55 0000000000000000000000000000000000000000  
+| commit 215 30d9b65 30d9b65882 0000000000000000000000000000000000000000  
+| tag 161 0c66088 0c66088b3b 0000000000000000000000000000000000000000 30d9b65882d4b6ef6f785531b79411b481d02a94 commit
+
+$ git for-each-ref --format='%(tree) %(tree:short) %(parent) %(parent:short) %(numparent)' refs/heads
+| 280bd343acd3b99e6f369110283329b8c3c5be24 280bd34 cc90686f552eb0166d8d53bd0cca30884e2571b2 cc90686 1
+| b1ea253509c6004817f83cd7659ab4e6c38b2981 b1ea253   0
+
+$ git for-each-ref --format='%(author)|%(authorname)|%(authoremail)|%(authoremail:trim)|%(authoremail:localpart)|%(authordate)' refs/heads
+| A U Thor <author@example.com> 1700000180 +0200|A U Thor|<author@example.com>|author@example.com|author|Wed Nov 15 00:16:20 2023 +0200
+| A U Thor <author@example.com> 1700000120 +0200|A U Thor|<author@example.com>|author@example.com|author|Wed Nov 15 00:15:20 2023 +0200
+
+$ git for-each-ref --format='%(committer)|%(committername)|%(committeremail)|%(committerdate:iso)|%(committerdate:unix)' refs/heads/main
+| C O Mitter <committer@example.com> 1700000180 +0200|C O Mitter|<committer@example.com>|2023-11-15 00:16:20 +0200|1700000180
+
+$ git for-each-ref --format='%(tag)|%(type)|%(object)|%(tagger)|%(taggername)|%(taggeremail)|%(taggerdate:short)|%(creator)|%(creatordate:rfc)' refs/tags
+| |||||||C O Mitter <committer@example.com> 1700000180 +0200|Wed, 15 Nov 2023 00:16:20 +0200
+| v1|commit|30d9b65882d4b6ef6f785531b79411b481d02a94|C O Mitter <committer@example.com> 1700000240 +0200|C O Mitter|<committer@example.com>|2023-11-15|C O Mitter <committer@example.com> 1700000240 +0200|Wed, 15 Nov 2023 00:17:20 +0200
+
+$ git for-each-ref --format='%(subject)|%(subject:sanitize)|%(body)|%(contents:subject)|%(contents:body)|%(contents:size)|%(contents:lines=2)|%(contents:signature)' refs/tags
+| two|two||two||4|two|
+| release one|release-one|the body
+| spans lines
+| |release one|the body
+| spans lines
+| |34|release one
+|     |
+
+$ git for-each-ref --format='%(refname:short) %(upstream) %(upstream:short) %(upstream:track) %(upstream:trackshort) %(upstream:track,nobracket) %(upstream:remotename) %(upstream:remoteref) %(push) %(push:short)' refs/heads
+| main refs/remotes/origin/main origin/main [ahead 1] > ahead 1 origin refs/heads/main refs/remotes/origin/main origin/main
+| topic         
+
+$ git for-each-ref --format='%(HEAD)%(if)%(HEAD)%(then)now%(else)not%(end) %(if:equals=topic)%(refname:short)%(then)T%(end) %(if:notequals=topic)%(refname:short)%(then)N%(end)' refs/heads
+| *now  N
+|  not T 
+
+$ git for-each-ref --format='%(align:12)%(refname:short)%(end)|%(align:12,right)%(refname:short)%(end)|%(align:width=12,position=middle)%(refname:short)%(end)|%%|%41' refs/heads
+| main        |        main|    main    |%|A
+| topic       |       topic|   topic    |%|A
+
+$ git for-each-ref --format='%(color:red)%(refname:short)%(color:reset)' --color=always refs/heads | cat -v
+| ^[[31mmain^[[m
+| ^[[31mtopic^[[m
+
+$ git for-each-ref --sort=-refname --format='%(refname)'
+| refs/tags/v1
+| refs/tags/light
+| refs/remotes/origin/main
+| refs/heads/topic
+| refs/heads/main
+
+$ git for-each-ref --sort=objecttype --sort=-creatordate --format='%(refname)'
+| refs/tags/v1
+| refs/heads/main
+| refs/tags/light
+| refs/heads/topic
+| refs/remotes/origin/main
+
+$ git tag v10 && git tag v2 && git for-each-ref --sort=version:refname --format='%(refname:short)' refs/tags
+| light
+| v1
+| v2
+| v10
+
+$ git tag --sort=-v:refname
+| v10
+| v2
+| v1
+| light
+
+$ git for-each-ref --count=2 --format='%(refname)'
+| refs/heads/main
+| refs/heads/topic
+
+$ git for-each-ref --points-at=HEAD~1 --format='%(refname)'
+| refs/heads/topic
+| refs/remotes/origin/main
+
+$ git for-each-ref --contains=HEAD --format='%(refname)'
+| refs/heads/main
+| refs/tags/light
+| refs/tags/v1
+| refs/tags/v10
+| refs/tags/v2
+
+$ git for-each-ref --no-contains=HEAD --format='%(refname)'
+| refs/heads/topic
+| refs/remotes/origin/main
+
+$ git for-each-ref --merged=topic --format='%(refname)'
+| refs/heads/topic
+| refs/remotes/origin/main
+
+$ git for-each-ref --no-merged=topic --format='%(refname)'
+| refs/heads/main
+| refs/tags/light
+| refs/tags/v1
+| refs/tags/v10
+| refs/tags/v2
+
+$ git for-each-ref --exclude=refs/tags --format='%(refname)'
+| refs/heads/main
+| refs/heads/topic
+| refs/remotes/origin/main
+
+$ git for-each-ref --ignore-case 'refs/heads/T*'
+| cc90686f552eb0166d8d53bd0cca30884e2571b2 commit	refs/heads/topic
+
+$ git for-each-ref --shell --format='x=%(subject)'
+| x='two'
+| x='one'
+| x='one'
+| x='two'
+| x='release one'
+| x='two'
+| x='two'
+
+$ git for-each-ref --perl --format='x=%(refname);' refs/heads
+| x='refs/heads/main';
+| x='refs/heads/topic';
+
+$ git for-each-ref --python --format='%(refname)' refs/heads
+| 'refs/heads/main'
+| 'refs/heads/topic'
+
+$ git for-each-ref --tcl --format='%(refname)' refs/heads
+| "refs/heads/main"
+| "refs/heads/topic"
+
+$ git for-each-ref --format='%(nope)'
+! fatal: unknown field name: nope
+= 128
+
+$ git for-each-ref --sort=nope
+! fatal: unknown field name: nope
+= 128
+
+$ git for-each-ref --format='%(if)x'
+! fatal: format: %(end) atom missing
+= 128
+
+$ git for-each-ref --format='%(refname:nope)'
+! fatal: unrecognized %(refname) argument: nope
+= 128
+
+$ git for-each-ref --format='%(align)x%(end)'
+! fatal: expected format: %(align:<width>,<position>)
+= 128
+
+$ printf 'refs/heads/main\nrefs/tags\n' | git for-each-ref --stdin --format='%(refname)'
+| refs/heads/main
+| refs/tags/light
+| refs/tags/v1
+| refs/tags/v10
+| refs/tags/v2
+
+$ git for-each-ref --format='%(ahead-behind:topic) %(describe) %(raw:size)' refs/heads
+| 1 0 v1 215
+| 0 0  167
+
+$ git for-each-ref --include-root-refs --format='%(refname) %(symref)' | sort
+| HEAD refs/heads/main
+| refs/heads/main 
+| refs/heads/topic 
+| refs/remotes/origin/main 
+| refs/tags/light 
+| refs/tags/v1 
+| refs/tags/v10 
+| refs/tags/v2 
+
+$ git for-each-ref --omit-empty --format='%(if:equals=main)%(refname:short)%(then)here%(end)'
+| here
+
+$ git show-ref
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 refs/heads/main
+| cc90686f552eb0166d8d53bd0cca30884e2571b2 refs/heads/topic
+| cc90686f552eb0166d8d53bd0cca30884e2571b2 refs/remotes/origin/main
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 refs/tags/light
+| 0c66088b3baa0fdd7d61e51e76f90b8cab3e8149 refs/tags/v1
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 refs/tags/v10
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 refs/tags/v2
+
+$ git show-ref --head -d | sort
+| 0c66088b3baa0fdd7d61e51e76f90b8cab3e8149 refs/tags/v1
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 HEAD
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 refs/heads/main
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 refs/tags/light
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 refs/tags/v10
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 refs/tags/v1^{}
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 refs/tags/v2
+| cc90686f552eb0166d8d53bd0cca30884e2571b2 refs/heads/topic
+| cc90686f552eb0166d8d53bd0cca30884e2571b2 refs/remotes/origin/main
+
+$ git show-ref --heads
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 refs/heads/main
+| cc90686f552eb0166d8d53bd0cca30884e2571b2 refs/heads/topic
+
+$ git show-ref --branches --tags -s
+| 30d9b65882d4b6ef6f785531b79411b481d02a94
+| cc90686f552eb0166d8d53bd0cca30884e2571b2
+| 30d9b65882d4b6ef6f785531b79411b481d02a94
+| 0c66088b3baa0fdd7d61e51e76f90b8cab3e8149
+| 30d9b65882d4b6ef6f785531b79411b481d02a94
+| 30d9b65882d4b6ef6f785531b79411b481d02a94
+
+$ git show-ref --abbrev=8 main
+| 30d9b658 refs/heads/main
+| cc90686f refs/remotes/origin/main
+
+$ git show-ref nope
+= 1
+
+$ git show-ref --verify refs/heads/main
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 refs/heads/main
+
+$ git show-ref --verify -q refs/heads/nope
+= 1
+
+$ git show-ref --verify main
+! fatal: 'main' - not a valid ref
+= 128
+
+$ git show-ref --exists refs/heads/main
+
+$ git show-ref --exists refs/heads/nope
+! error: reference does not exist
+= 2
+
+$ printf 'x refs/heads/main\ny refs/heads/new\n' | git show-ref --exclude-existing
+| y refs/heads/new
+
+$ git update-ref refs/heads/new HEAD && git update-ref -m 'why not' --create-reflog refs/heads/new HEAD~1 HEAD && git reflog show new
+| cc90686 new@{0}: why not
+| 30d9b65 new@{1}: 
+
+$ git update-ref refs/heads/new HEAD HEAD
+! fatal: update_ref failed for ref 'refs/heads/new': cannot lock ref 'refs/heads/new': is at cc90686f552eb0166d8d53bd0cca30884e2571b2 but expected 30d9b65882d4b6ef6f785531b79411b481d02a94
+= 128
+
+$ git update-ref -d refs/heads/new HEAD
+! error: cannot lock ref 'refs/heads/new': is at cc90686f552eb0166d8d53bd0cca30884e2571b2 but expected 30d9b65882d4b6ef6f785531b79411b481d02a94
+= 1
+
+$ git update-ref -d refs/heads/new
+
+$ git rev-parse -q --verify new
+= 1
+
+$ git update-ref refs/heads/x nope
+! fatal: nope: not a valid SHA1
+= 128
+
+$ git update-ref refs/heads/a..b HEAD
+! fatal: update_ref failed for ref 'refs/heads/a..b': refusing to update ref with bad name 'refs/heads/a..b'
+= 128
+
+$ git update-ref nope HEAD
+
+$ git update-ref refs/heads/main/deep HEAD
+! fatal: update_ref failed for ref 'refs/heads/main/deep': cannot lock ref 'refs/heads/main/deep': 'refs/heads/main' exists; cannot create 'refs/heads/main/deep'
+= 128
+
+$ git update-ref refs/heads/blob HEAD:a
+! fatal: update_ref failed for ref 'refs/heads/blob': trying to write non-commit object 5626abf0f72e58d7a153368ba57db4c673c0e171 to branch 'refs/heads/blob'
+= 128
+
+$ printf 'create refs/heads/s1 HEAD\nupdate refs/heads/s2 HEAD~1\nverify refs/heads/topic HEAD~1\n' | git update-ref --stdin && git for-each-ref refs/heads
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 commit	refs/heads/main
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 commit	refs/heads/s1
+| cc90686f552eb0166d8d53bd0cca30884e2571b2 commit	refs/heads/s2
+| cc90686f552eb0166d8d53bd0cca30884e2571b2 commit	refs/heads/topic
+
+$ printf 'start\nupdate refs/heads/s1 HEAD~1 HEAD\ndelete refs/heads/s2\nprepare\ncommit\n' | git update-ref --stdin && git for-each-ref refs/heads
+| start: ok
+| prepare: ok
+| commit: ok
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 commit	refs/heads/main
+| cc90686f552eb0166d8d53bd0cca30884e2571b2 commit	refs/heads/s1
+| cc90686f552eb0166d8d53bd0cca30884e2571b2 commit	refs/heads/topic
+
+$ printf 'start\ncreate refs/heads/s3 HEAD\nabort\n' | git update-ref --stdin
+| start: ok
+| abort: ok
+
+$ printf 'create refs/heads/s1 HEAD\n' | git update-ref --stdin
+! fatal: cannot lock ref 'refs/heads/s1': reference already exists
+= 128
+
+$ printf 'verify refs/heads/s1 HEAD\n' | git update-ref --stdin
+! fatal: cannot lock ref 'refs/heads/s1': is at cc90686f552eb0166d8d53bd0cca30884e2571b2 but expected 30d9b65882d4b6ef6f785531b79411b481d02a94
+= 128
+
+$ printf 'nope x\n' | git update-ref --stdin
+! fatal: unknown command: nope x
+! 
+= 128
+
+$ printf 'update refs/heads/s1\n' | git update-ref --stdin
+! fatal: update refs/heads/s1: missing <new-oid>
+= 128
+
+$ printf 'update refs/heads/s1\0HEAD\0\0' | git update-ref -z --stdin && git rev-parse s1
+| 30d9b65882d4b6ef6f785531b79411b481d02a94
+
+$ printf 'symref-create refs/heads/sym refs/heads/main\n' | git update-ref --stdin && git symbolic-ref refs/heads/sym
+| refs/heads/main
+
+$ printf 'symref-update refs/heads/sym refs/heads/topic\n' | git update-ref --no-deref --stdin
+
+$ git symbolic-ref refs/heads/sym
+| refs/heads/topic
+
+$ printf 'symref-delete refs/heads/sym\n' | git update-ref --no-deref --stdin
+
+$ git symbolic-ref refs/heads/sym
+! fatal: ref refs/heads/sym is not a symbolic ref
+= 128
+
+$ git symbolic-ref HEAD
+| refs/heads/main
+
+$ git symbolic-ref --short HEAD
+| main
+
+$ git symbolic-ref -m moved HEAD refs/heads/topic
+
+$ git symbolic-ref HEAD
+| refs/heads/topic
+
+$ git symbolic-ref HEAD refs/heads/main
+
+$ git symbolic-ref HEAD x
+! fatal: Refusing to point HEAD outside of refs/
+= 128
+
+$ git symbolic-ref refs/heads/main
+! fatal: ref refs/heads/main is not a symbolic ref
+= 128
+
+$ git symbolic-ref -q refs/heads/main
+= 1
+
+$ git symbolic-ref refs/heads/alias refs/heads/topic && git update-ref refs/heads/alias HEAD && git rev-parse topic && git update-ref --no-deref refs/heads/alias HEAD~1 && git rev-parse topic alias
+| 30d9b65882d4b6ef6f785531b79411b481d02a94
+| 30d9b65882d4b6ef6f785531b79411b481d02a94
+| cc90686f552eb0166d8d53bd0cca30884e2571b2
+
+$ git symbolic-ref -d refs/heads/alias
+! fatal: Cannot delete refs/heads/alias, not a symbolic ref
+= 128
+
+$ git symbolic-ref refs/heads/alias refs/heads/topic && git symbolic-ref --delete refs/heads/alias
+
+$ git symbolic-ref --delete HEAD
+! fatal: deleting 'HEAD' is not allowed
+= 128
+
+$ for n in heads/ok a..b 'a b' a. .a a.lock a/ /a a//b '@' '@{x' 'a~1' 'a^' 'a:b' 'a?' 'a*' 'a[' a@b; do git check-ref-format "refs/$n"; echo "$n $?"; done
+| heads/ok 0
+| a..b 1
+| a b 1
+| a. 1
+| .a 1
+| a.lock 1
+| a/ 1
+| /a 1
+| a//b 1
+| @ 0
+| @{x 1
+| a~1 1
+| a^ 1
+| a:b 1
+| a? 1
+| a* 1
+| a[ 1
+| a@b 0
+
+$ git check-ref-format --normalize refs//heads//x
+| refs/heads/x
+
+$ git check-ref-format --allow-onelevel main; echo $?
+| 0
+
+$ git check-ref-format main; echo $?
+| 1
+
+$ git check-ref-format --refspec-pattern 'refs/*'; echo $?
+| 0
+
+$ git check-ref-format --branch main
+| main
+
+$ git check-ref-format --branch '@{-1}'
+! fatal: '@{-1}' is not a valid branch name
+= 128
+
+$ git check-ref-format --branch -x
+! fatal: '-x' is not a valid branch name
+= 128
+
+$ git pack-refs --all && cat .git/packed-refs && git for-each-ref | wc -l && git update-ref -d refs/tags/v2 && git tag -d v10 && cat .git/packed-refs
+| # pack-refs with: peeled fully-peeled sorted 
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 refs/heads/main
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 refs/heads/s1
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 refs/heads/topic
+| cc90686f552eb0166d8d53bd0cca30884e2571b2 refs/remotes/origin/main
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 refs/tags/light
+| 0c66088b3baa0fdd7d61e51e76f90b8cab3e8149 refs/tags/v1
+| ^30d9b65882d4b6ef6f785531b79411b481d02a94
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 refs/tags/v10
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 refs/tags/v2
+| 8
+| Deleted tag 'v10' (was 30d9b65)
+| # pack-refs with: peeled fully-peeled sorted 
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 refs/heads/main
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 refs/heads/s1
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 refs/heads/topic
+| cc90686f552eb0166d8d53bd0cca30884e2571b2 refs/remotes/origin/main
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 refs/tags/light
+| 0c66088b3baa0fdd7d61e51e76f90b8cab3e8149 refs/tags/v1
+| ^30d9b65882d4b6ef6f785531b79411b481d02a94
+
+$ git pack-refs --include='refs/heads/t*' --no-prune
+
+$ git pack-refs --auto
+
+$ git tag -l
+| light
+| v1
+
+$ git tag -l 'v*' -n
+| v1              release one
+
+$ git tag -l -n3
+| light           two
+| v1              release one
+|     
+|     the body
+
+$ git tag --points-at HEAD
+| light
+| v1
+
+$ git tag --contains HEAD~1
+| light
+| v1
+
+$ git tag --no-contains HEAD
+
+$ git tag --merged
+| light
+| v1
+
+$ git tag --column=always
+| light  v1
+
+$ git tag -l --format='%(refname:short) %(objecttype)'
+| light commit
+| v1 tag
+
+$ git tag light
+! fatal: tag 'light' already exists
+= 128
+
+$ git tag -f light HEAD~1
+| Updated tag 'light' (was 30d9b65)
+
+$ git tag -d nope
+! error: tag 'nope' not found.
+= 1
+
+$ git tag 'a b'
+! fatal: 'a b' is not a valid tag name.
+= 128
+
+$ git tag new nope
+
+$ git tag -a empty -m ''
+
+$ git tag -a -F a filetag && git cat-file -p filetag
+| object 30d9b65882d4b6ef6f785531b79411b481d02a94
+| type commit
+| tag filetag
+| tagger C O Mitter <committer@example.com> 1700000240 +0200
+| 
+| one
+
+$ git tag -m implied annot && git cat-file -t annot
+| tag
+
+$ git tag -v light
+! error: light: cannot verify a non-tag object of type commit.
+= 1
+
+$ git tag -v v1
+| object 30d9b65882d4b6ef6f785531b79411b481d02a94
+| type commit
+| tag v1
+| tagger C O Mitter <committer@example.com> 1700000240 +0200
+| 
+| release one
+| 
+| the body
+| spans lines
+! error: no signature found
+= 1
+
+$ git tag -a trailer -m subj --trailer 'Reviewed-by: X' && git cat-file -p trailer
+| object 30d9b65882d4b6ef6f785531b79411b481d02a94
+| type commit
+| tag trailer
+| tagger C O Mitter <committer@example.com> 1700000240 +0200
+| 
+| subj
+| 
+| Reviewed-by: X
+
+$ git tag --cleanup=verbatim -a verb -m '# kept' && git cat-file -p verb
+| object 30d9b65882d4b6ef6f785531b79411b481d02a94
+| type commit
+| tag verb
+| tagger C O Mitter <committer@example.com> 1700000240 +0200
+| 
+| # kept\
+
+$ git tag -a nested -m x v1 && git cat-file -p nested | head -3
+| object 0c66088b3baa0fdd7d61e51e76f90b8cab3e8149
+| type tag
+| tag nested
+! hint: You have created a nested tag. The object referred to by your new tag is
+! hint: already a tag. If you meant to tag the object that it points to, use:
+! hint:
+! hint: 	git tag -f nested v1^{}
+! hint: Disable this message with "git config set --global advice.nestedTag false"
+
+$ git tag --create-reflog logged && git reflog show logged
+| 30d9b65 refs/tags/logged@{0}: tag: tagging 30d9b65 (two, 2023-11-14)
+
+$ git show v1
+| tag v1
+| Tagger: C O Mitter <committer@example.com>
+| Date:   Wed Nov 15 00:17:20 2023 +0200
+| 
+| release one
+| 
+| the body
+| spans lines
+| 
+| commit 30d9b65882d4b6ef6f785531b79411b481d02a94
+| Author: A U Thor <author@example.com>
+| Date:   Wed Nov 15 00:16:20 2023 +0200
+| 
+|     two
+| 
+| diff --git a/b b/b
+| new file mode 100644
+| index 0000000..f719efd
+| --- /dev/null
+| +++ b/b
+| @@ -0,0 +1 @@
+| +two
+
+$ git show light
+| commit cc90686f552eb0166d8d53bd0cca30884e2571b2
+| Author: A U Thor <author@example.com>
+| Date:   Wed Nov 15 00:15:20 2023 +0200
+| 
+|     one
+| 
+| diff --git a/a b/a
+| new file mode 100644
+| index 0000000..5626abf
+| --- /dev/null
+| +++ b/a
+| @@ -0,0 +1 @@
+| +one
+
+$ git show nested
+| tag nested
+| Tagger: C O Mitter <committer@example.com>
+| Date:   Wed Nov 15 00:17:20 2023 +0200
+| 
+| x
+| 
+| tag v1
+| Tagger: C O Mitter <committer@example.com>
+| Date:   Wed Nov 15 00:17:20 2023 +0200
+| 
+| release one
+| 
+| the body
+| spans lines
+| 
+| commit 30d9b65882d4b6ef6f785531b79411b481d02a94
+| Author: A U Thor <author@example.com>
+| Date:   Wed Nov 15 00:16:20 2023 +0200
+| 
+|     two
+| 
+| diff --git a/b b/b
+| new file mode 100644
+| index 0000000..f719efd
+| --- /dev/null
+| +++ b/b
+| @@ -0,0 +1 @@
+| +two
+
+$ git name-rev HEAD HEAD~1
+| HEAD tags/logged
+| HEAD~1 tags/light
+
+$ git name-rev --name-only HEAD
+| tags/logged
+
+$ git name-rev --tags HEAD
+| HEAD tags/logged
+
+$ git name-rev --refs='refs/heads/*' HEAD~1
+| HEAD~1 main~1
+
+$ git name-rev --all
+| cc90686f552eb0166d8d53bd0cca30884e2571b2 tags/light
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 tags/logged
+
+$ git name-rev --no-undefined --refs='x*' HEAD
+| HEAD \
+! fatal: cannot describe '30d9b65882d4b6ef6f785531b79411b481d02a94'
+= 128
+
+$ git name-rev --always --refs='x*' HEAD
+| HEAD undefined
+
+$ git name-rev --exclude='v*' --tags HEAD
+| HEAD tags/logged
+
+$ git rev-parse HEAD | sed 's/$/ and text/' | git name-rev --annotate-stdin
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 (tags/logged) and text
+
+$ git rev-parse HEAD | git name-rev --annotate-stdin --name-only
+| tags/logged
+
+$ git name-rev nope
+| nope tags/logged
+
+$ git reflog
+| 30d9b65 HEAD@{0}: 
+| cc90686 HEAD@{1}: moved
+| 30d9b65 HEAD@{2}: commit: two
+| cc90686 HEAD@{3}: commit (initial): one
+
+$ git reflog show HEAD@{0} -1
+| 30d9b65 HEAD@{0}: 
+
+$ git reflog list
+| HEAD
+| refs/heads/main
+| refs/heads/s1
+| refs/heads/topic
+| refs/remotes/origin/main
+| refs/tags/logged
+
+$ git reflog exists refs/heads/main
+
+$ git reflog exists refs/heads/nope
+= 1
+
+$ git reflog delete main@{1}
+
+$ git reflog show main
+| 30d9b65 main@{0}: commit: two
+
+$ git reflog delete --rewrite --updateref main@{0}
+
+$ git reflog expire --expire=now --all -n --verbose
+| would prune commit (initial): one
+| would prune commit: two
+| would prune moved
+| would prune 
+| would prune 
+| would prune 
+| would prune 
+| would prune branch: Created from HEAD~1
+| would prune 
+| would prune 
+| would prune tag: tagging 30d9b65 (two, 2023-11-14)
+
+$ git reflog expire --expire=all --all
+
+$ git reflog
+
+$ git reflog delete
+! error: no reflog specified to delete
+= 255
+
+$ git reflog delete main
+! error: not a reflog: main
+= 255
+
+$ git reflog nope
+
+$ git show-branch
+| * [main] two
+|  ! [s1] two
+|   ! [topic] two
+| ---
+| *++ [main] two
+
+$ git show-branch --all --sha1-name
+| * [main] two
+|  ! [s1] two
+|   ! [topic] two
+|    ! [origin/main] one
+| ----
+| *++  [30d9b65] two
+| *+++ [cc90686] one
+
+$ git show-branch --topo-order main topic
+| * [main] two
+|  ! [topic] two
+| --
+| *+ [main] two
+
+$ git show-branch --more=2 main
+| [main] two
+| [main^] one
+
+$ git show-branch --list
+| * [main] two
+|   [s1] two
+|   [topic] two
+
+$ git show-branch --merge-base main topic
+| 30d9b65882d4b6ef6f785531b79411b481d02a94
+
+$ git show-branch --independent main topic
+| 30d9b65882d4b6ef6f785531b79411b481d02a94
+
+$ git show-branch --current topic
+| ! [topic] two
+|  * [main] two
+| --
+| +* [topic] two
+
+$ git show-branch --no-name main topic
+| * [main] two
+|  ! [topic] two
+| --
+| *+ two
+
+$ git show-branch --sparse --topics main topic
+| * [main] two
+|  ! [topic] two
+| --
+| *+ [main] two
+
+$ cd /w/r; git for-each-ref
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 commit	refs/heads/main
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 commit	refs/heads/s1
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 commit	refs/heads/topic
+| cc90686f552eb0166d8d53bd0cca30884e2571b2 commit	refs/remotes/origin/main
+| 321063a883ee213e00ad1b08209022910294a2e9 tag	refs/tags/annot
+| 7ae20324ab9f893ca544a273edc663893c6025c8 tag	refs/tags/empty
+| 5897ca3d3539edf2b171671b458cdc1e00a5be6d tag	refs/tags/filetag
+| cc90686f552eb0166d8d53bd0cca30884e2571b2 commit	refs/tags/light
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 commit	refs/tags/logged
+| a1a1e51f3c54177a41ebaefb91a89cf9bfa6cc3b tag	refs/tags/nested
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 commit	refs/tags/new
+| 52f67a657660a2b1738ce2c5a79c017a67fdb8bc tag	refs/tags/trailer
+| 0c66088b3baa0fdd7d61e51e76f90b8cab3e8149 tag	refs/tags/v1
+| c82e12c0b2e3ce1c9593651c46e16f766a892d58 tag	refs/tags/verb
+
+$ git status --porcelain=v2 --branch
+| # branch.oid 30d9b65882d4b6ef6f785531b79411b481d02a94
+| # branch.head main
+| # branch.upstream origin/main
+| # branch.ab +1 -0
+
+$ git ls-files -s
+| 100644 5626abf0f72e58d7a153368ba57db4c673c0e171 0	a
+| 100644 f719efd430d52bcfc8566a43b2eb655688d38871 0	b
+
+$ git reflog show --all 2>/dev/null | sort
+
+$ find . -name .git -prune -o -type f -print | LC_ALL=C sort | while read -r f; do printf '== %s\n' "$f"; cat "$f"; done
+| == ./a
+| one
+| == ./b
+| two
+
+$ cat .git/HEAD
+| ref: refs/heads/main
+

@@ -38,8 +38,6 @@ async fn test_ls_empty_dir() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -73,8 +71,6 @@ async fn test_ls_with_files() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -109,8 +105,6 @@ async fn test_ls_hidden_files() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -132,8 +126,6 @@ async fn test_ls_hidden_files() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -164,8 +156,6 @@ async fn test_ls_long_format() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -193,8 +183,6 @@ async fn test_ls_nonexistent() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -220,8 +208,6 @@ async fn test_ls_invalid_option() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -263,8 +249,6 @@ async fn test_ls_sort_by_time() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -296,8 +280,6 @@ async fn test_ls_file() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -331,8 +313,6 @@ async fn test_ls_recursive() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -383,8 +363,6 @@ async fn ls_ignores_host_time_style_and_tabsize() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -436,8 +414,6 @@ async fn ls_honors_virtual_env_time_style() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -482,8 +458,6 @@ async fn ls_argv_time_style_overrides_virtual_env() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -527,8 +501,6 @@ async fn test_ls_recursive_deep() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -566,8 +538,6 @@ async fn test_rmdir_empty() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -598,8 +568,6 @@ async fn test_rmdir_not_empty() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -625,8 +593,6 @@ async fn test_rmdir_nonexistent() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -656,8 +622,6 @@ async fn test_rmdir_not_directory() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -685,8 +649,6 @@ async fn test_rmdir_parents() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -714,8 +676,6 @@ async fn test_rmdir_missing_operand() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -764,8 +724,6 @@ async fn test_ls_recursive_with_overlay_fs() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -816,8 +774,6 @@ async fn test_ls_recursive_with_mountable_fs() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -859,8 +815,6 @@ async fn test_ls_root_directory() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -897,8 +851,6 @@ async fn test_ls_dot_from_root() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -933,8 +885,6 @@ async fn test_ls_default_from_root() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -973,8 +923,6 @@ async fn test_ls_root_with_overlay_fs() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -1013,8 +961,6 @@ async fn test_ls_dot_from_root_with_overlay_fs() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -1066,8 +1012,6 @@ async fn test_ls_nonexistent_path() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -1100,8 +1044,6 @@ async fn test_ls_path_traversal_normalized() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -1135,8 +1077,6 @@ async fn test_ls_excessive_dotdot_stays_at_root() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -1172,8 +1112,6 @@ async fn test_ls_dot_in_middle_of_path() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -1211,8 +1149,6 @@ async fn test_ls_long_format_shows_correct_file_size() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -1246,8 +1182,6 @@ async fn test_ls_long_format_empty_file_shows_zero_size() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -1282,8 +1216,6 @@ async fn test_ls_long_format_directory_shows_zero_size() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -1330,8 +1262,6 @@ async fn test_ls_long_format_multiple_files_correct_sizes() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -1424,8 +1354,6 @@ async fn test_ls_directory_flag() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -1456,8 +1384,6 @@ async fn test_ls_directory_long_flag() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -1491,8 +1417,6 @@ async fn test_ls_directory_multiple() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -1525,8 +1449,6 @@ async fn test_ls_directory_classify() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -1564,8 +1486,6 @@ async fn ls_long_date_for(mtime_secs: u64) -> String {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,

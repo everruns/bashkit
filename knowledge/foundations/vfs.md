@@ -745,6 +745,7 @@ Interop contract:
 - Node interop values carry stable handle bytes plus an owner token
 - On import, bashkit reconstructs a binding-owned `FileSystem` wrapper from the
   stable handle payload
+- Commands cross in the same way, see [Add-on Packages](../integrations/add-on-packages.md)
 
 Safety: real mounts are **read-only by default**. Text files are writable
 (sandboxed) unless the final session is wrapped with `readonly_filesystem`.
@@ -758,6 +759,6 @@ Safety: real mounts are **read-only by default**. Text files are writable
 
 - [Bashkit Architecture](architecture.md), how the VFS is owned and shared
 - [Threat Model](../security/threat-model.md), path-escape threats the sandbox invariants answer
-- [Git Support](../integrations/git-support.md), Git operations layered on the VFS
+- [The git Command](../integrations/git-command.md), real repositories on the VFS
 - [SQLite Builtin](../runtimes/sqlite-builtin.md), VfsIO backend bridging SQLite onto the VFS
 - [Python Package](../runtimes/python-package.md), binding-side mount API parity

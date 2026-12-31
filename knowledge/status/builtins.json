@@ -318,10 +318,6 @@
       "name": "getopts"
     },
     {
-      "feature": "git",
-      "name": "git"
-    },
-    {
       "feature": null,
       "name": "glob"
     },
@@ -930,5 +926,5 @@
       "name": "zip"
     }
   ],
-  "count": 232
+  "count": 231
 }

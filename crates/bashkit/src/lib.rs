@@ -14,7 +14,6 @@
 //! - **Network allowlist** - Control HTTP access per-domain
 //! - **Custom builtins** - Extend with domain-specific commands
 //! - **Async-first** - Built on tokio
-//! - **Experimental: Git** - Virtual git operations on the VFS (`git` feature)
 //! - **Experimental: Python** - Embedded Python via [Monty](https://github.com/pydantic/monty) (`python` feature)
 //! - **Python (CPython)** - Real CPython 3.14 in a WebAssembly sandbox (`cpython` feature)
 //! - **Experimental: SQLite** - Embedded SQLite-compatible engine via [Turso](https://github.com/tursodatabase/turso) (`sqlite` feature)
@@ -41,7 +40,7 @@
 //! | Structured data | `json`, `csv`, `tomlq`, `semver` |
 //! | Network | `curl`, `wget`, `http` (requires [`NetworkAllowlist`]) |
 //! | Arithmetic | `bc` |
-//! | Optional / feature-gated | `python`, `python3` (`python` or `cpython`), `git` (`git`), `ts`, `typescript`, `node`, `deno`, `bun` (`typescript`), `ssh`, `scp`, `sftp` (`ssh`), `sqlite`, `sqlite3` (`sqlite`), `vi` (`terminal`) |
+//! | Optional / feature-gated | `python`, `python3` (`python` or `cpython`), `ts`, `typescript`, `node`, `deno`, `bun` (`typescript`), `ssh`, `scp`, `sftp` (`ssh`), `sqlite`, `sqlite3` (`sqlite`), `vi` (`terminal`) |
 //!
 //! # Shell Features
 //!
@@ -316,35 +315,20 @@
 //!
 //! See [`NetworkAllowlist`] for allowlist configuration options.
 //!
-//! # Experimental: Git Support
+//! # Git
 //!
-//! Enable the `git` feature for virtual git operations. All git data lives in
-//! the virtual filesystem.
-//!
-//! ```toml
-//! [dependencies]
-//! bashkit = { version = "0.26.0", features = ["git"] }
-//! ```
+//! `git` is a crate of its own, [`bashkit-git`](https://docs.rs/bashkit-git):
+//! repositories in git's own format, which git itself can go on working in,
+//! with clone, fetch and push over HTTPS.
 //!
 //! ```rust,ignore
-//! use bashkit::{Bash, GitConfig};
+//! use bashkit::Bash;
+//! use bashkit_git::Git;
 //!
-//! let mut bash = Bash::builder()
-//!     .git(GitConfig::new()
-//!         .author("Deploy Bot", "deploy@example.com"))
-//!     .build();
-//!
-//! bash.exec("git init").await?;
-//! bash.exec("echo 'hello' > file.txt").await?;
-//! bash.exec("git add file.txt").await?;
-//! bash.exec("git commit -m 'initial'").await?;
-//! bash.exec("git log").await?;
+//! let git = Git::new().author("Deploy Bot", "deploy@example.com");
+//! let mut bash = Bash::builder().command("git", git).build();
+//! bash.exec("git init; echo hello > f; git add f; git commit -m initial").await?;
 //! ```
-//!
-//! Supported: `init`, `config`, `add`, `commit`, `status`, `log`, `branch`,
-//! `checkout`, `diff`, `reset`, `remote`, `clone`/`push`/`pull`/`fetch` (virtual mode).
-//!
-//! See [`GitConfig`] for configuration options.
 //!
 //! # Experimental: Python Support
 //!
@@ -393,7 +377,6 @@
 //! - `virtual_identity.rs` - Customizing username/hostname
 //! - `text_processing.rs` - Using grep, sed, awk, and jq
 //! - `agent_tool.rs` - LLM agent integration
-//! - `git_workflow.rs` - Git operations on the virtual filesystem
 //! - `python_scripts.rs` - Embedded Python with VFS bridging
 //! - `python_external_functions.rs` - Python callbacks into host functions
 //! - `namespace_sandbox.rs` - Static read-only/read-write build namespace
@@ -521,11 +504,10 @@ pub use analysis::{
     ScriptAnalysis,
 };
 pub use async_trait::async_trait;
-pub use builtins::git::GitConfig;
 pub use builtins::ssh::{SshAllowlist, SshConfig, TrustedHostKey};
 pub use builtins::{
     BashkitContext, Builtin, BuiltinRegistry, ClapBuiltin, CommandResolver,
-    Context as BuiltinContext, ExecutionPlan, Extension, SubCommand,
+    Context as BuiltinContext, ExecutionPlan, Extension, PlanDriver, PlanStep, SubCommand,
 };
 pub use clap;
 #[cfg(feature = "http_client")]
@@ -614,9 +596,6 @@ pub use network::Response as HttpResponse;
 
 #[cfg(feature = "bot-auth")]
 pub use network::{BotAuthConfig, BotAuthError, BotAuthPublicKey, derive_bot_auth_public_key};
-
-#[cfg(feature = "git")]
-pub use builtins::git::GitClient;
 
 #[cfg(feature = "ssh")]
 pub use builtins::ssh::{SshClient, SshHandler, SshOutput, SshTarget};
@@ -2259,9 +2238,6 @@ pub struct BashBuilder {
     /// Logging configuration
     #[cfg(feature = "logging")]
     log_config: Option<logging::LogConfig>,
-    /// Git configuration for git builtins
-    #[cfg(feature = "git")]
-    git_config: Option<GitConfig>,
     /// SSH configuration for ssh/scp/sftp builtins
     #[cfg(feature = "ssh")]
     ssh_config: Option<SshConfig>,
@@ -2743,40 +2719,6 @@ impl BashBuilder {
     #[cfg(feature = "logging")]
     pub fn log_config(mut self, config: logging::LogConfig) -> Self {
         self.log_config = Some(config);
-        self
-    }
-
-    /// Configure git support for git commands.
-    ///
-    /// Git access is disabled by default. Use this method to enable git
-    /// commands with the specified configuration.
-    ///
-    /// # Security
-    ///
-    /// - All operations are confined to the virtual filesystem
-    /// - Author identity is sandboxed (configurable, never from host)
-    /// - Remote operations (Phase 2) require URL allowlist
-    /// - No access to host git config or credentials
-    ///
-    /// # Example
-    ///
-    /// ```rust
-    /// use bashkit::{Bash, GitConfig};
-    ///
-    /// let bash = Bash::builder()
-    ///     .git(GitConfig::new()
-    ///         .author("CI Bot", "ci@example.com"))
-    ///     .build();
-    /// ```
-    ///
-    /// # Threat Mitigations
-    ///
-    /// - TM-GIT-002: Host identity leak - uses configured author, never host
-    /// - TM-GIT-003: Host config access - no filesystem access outside VFS
-    /// - TM-GIT-005: Repository escape - all paths within VFS
-    #[cfg(feature = "git")]
-    pub fn git(mut self, config: GitConfig) -> Self {
-        self.git_config = Some(config);
         self
     }
 
@@ -4030,8 +3972,6 @@ impl BashBuilder {
             self.bot_auth_config,
             #[cfg(feature = "logging")]
             self.log_config,
-            #[cfg(feature = "git")]
-            self.git_config,
             #[cfg(feature = "ssh")]
             self.ssh_config,
             #[cfg(feature = "ssh")]
@@ -4294,7 +4234,6 @@ impl BashBuilder {
         #[cfg(feature = "http_client")] http_transport: Option<Arc<dyn network::HttpTransport>>,
         #[cfg(feature = "bot-auth")] bot_auth_config: Option<network::BotAuthConfig>,
         #[cfg(feature = "logging")] log_config: Option<logging::LogConfig>,
-        #[cfg(feature = "git")] git_config: Option<GitConfig>,
         #[cfg(feature = "ssh")] ssh_config: Option<SshConfig>,
         #[cfg(feature = "ssh")] ssh_handler: Option<Box<dyn builtins::ssh::SshHandler>>,
     ) -> Bash {
@@ -4360,13 +4299,6 @@ impl BashBuilder {
                 client.set_bot_auth(bot_auth);
             }
             interpreter.set_http_client(client);
-        }
-
-        // Configure git client for git builtins
-        #[cfg(feature = "git")]
-        if let Some(config) = git_config {
-            let client = builtins::git::GitClient::new(config);
-            interpreter.set_git_client(client);
         }
 
         // Configure SSH client for ssh/scp/sftp builtins

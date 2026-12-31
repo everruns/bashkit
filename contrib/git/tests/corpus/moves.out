@@ -1,0 +1,1293 @@
+$ git init -q . && git config maintenance.auto false && commit one a "$(seq 1 9)" && commit two b && git tag t1 && commit three a "$(seq 0 9)" && git init -q --bare ../up && git remote add origin ../up && git push -q origin main
+
+$ git branch
+| * main
+
+$ git branch new
+
+$ git branch new
+! fatal: a branch named 'new' already exists
+= 128
+
+$ git branch -f new HEAD~1
+
+$ git branch -v
+| * main 2685f91 three
+|   new  f2d2691 two
+
+$ git branch -vv
+| * main 2685f91 three
+|   new  f2d2691 two
+
+$ git branch -a
+| * main
+|   new
+|   remotes/origin/main
+
+$ git branch -r
+|   origin/main
+
+$ git branch --list 'n*'
+|   new
+
+$ git branch nope..x
+! fatal: 'nope..x' is not a valid branch name
+! hint: See 'git help check-ref-format'
+! hint: Disable this message with "git config set --global advice.refSyntax false"
+= 128
+
+$ git branch x nope
+! fatal: not a valid object name: 'nope'
+= 128
+
+$ git branch -d new
+| Deleted branch new (was f2d2691).
+
+$ git branch new HEAD~1
+
+$ git branch -m new newer
+
+$ git branch -m nope x
+! fatal: no branch named 'nope'
+= 128
+
+$ git branch -M newer main
+! fatal: cannot force update the branch 'main' used by worktree at '/w/r'
+= 128
+
+$ git branch -c newer copy
+
+$ git branch -c newer copy
+! fatal: a branch named 'copy' already exists
+= 128
+
+$ git branch -C newer copy
+
+$ git branch -D nope
+! error: branch 'nope' not found
+= 1
+
+$ git branch -d copy newer
+| Deleted branch copy (was f2d2691).
+| Deleted branch newer (was f2d2691).
+
+$ git branch -d main
+! error: cannot delete branch 'main' used by worktree at '/w/r'
+= 1
+
+$ git branch -m main
+
+$ git branch -m trunk
+
+$ git branch --show-current
+| trunk
+
+$ git branch -m main
+
+$ git branch --contains HEAD~1
+| * main
+
+$ git branch --no-contains t1
+
+$ git branch --merged
+| * main
+
+$ git branch --no-merged
+
+$ git branch --points-at HEAD
+| * main
+
+$ git branch --format='%(refname:short)%(HEAD)'
+| main*
+
+$ git branch --sort=-committerdate
+| * main
+
+$ git branch --column
+| * main
+
+$ git branch -q -d x
+! error: branch 'x' not found
+= 1
+
+$ git branch --abbrev=4 -v
+| * main 2685 three
+
+$ git branch --no-abbrev -v
+| * main 2685f91f9d41cba8bc0586805473716e86c8d073 three
+
+$ git branch -i --list 'M*'
+| * main
+
+$ git branch --color=always | cat -v
+| * ^[[32mmain^[[m
+
+$ git branch tr origin/main
+| branch 'tr' set up to track 'origin/main'.
+
+$ git branch -vv
+| * main 2685f91 three
+|   tr   2685f91 [origin/main] three
+
+$ git branch -t tr2 main
+| branch 'tr2' set up to track 'main'.
+
+$ git branch --no-track tr3 origin/main
+
+$ git branch -u origin/main
+| branch 'main' set up to track 'origin/main'.
+
+$ git branch -vv | cut -c1-60
+| * main 2685f91 [origin/main] three
+|   tr   2685f91 [origin/main] three
+|   tr2  2685f91 [main] three
+|   tr3  2685f91 three
+
+$ git branch --set-upstream-to=nope
+! fatal: the requested upstream branch 'nope' does not exist
+! hint:
+! hint: If you are planning on basing your work on an upstream
+! hint: branch that already exists at the remote, you may need to
+! hint: run "git fetch" to retrieve it.
+! hint:
+! hint: If you are planning to push out a new local branch that
+! hint: will track its remote counterpart, you may want to use
+! hint: "git push -u" to set the upstream config as you push.
+! hint: Disable this message with "git config set --global advice.setUpstreamFailure false"
+= 128
+
+$ git branch --set-upstream-to=origin/main tr3
+| branch 'tr3' set up to track 'origin/main'.
+
+$ git branch --unset-upstream tr3
+
+$ git branch --unset-upstream tr3
+! fatal: branch 'tr3' has no upstream information
+= 128
+
+$ git status -sb
+| ## main...origin/main
+
+$ commit four c; git status -sb
+| ## main...origin/main [ahead 1]
+
+$ git status | head -4
+| On branch main
+| Your branch is ahead of 'origin/main' by 1 commit.
+|   (use "git push" to publish your local commits)
+| 
+
+$ git branch -v
+| * main 82cdba7 [ahead 1] four
+|   tr   2685f91 three
+|   tr2  2685f91 [behind 1] three
+|   tr3  2685f91 three
+
+$ git for-each-ref --format='%(upstream:track)' refs/heads/main
+| [ahead 1]
+
+$ git reset -q --hard HEAD~2; git status | head -4
+| On branch main
+| Your branch is behind 'origin/main' by 1 commit, and can be fast-forwarded.
+|   (use "git pull" to update your local branch)
+| 
+
+$ git checkout -q -; git branch --edit-description
+! error: pathspec '-' did not match any file(s) known to git
+
+$ EDITOR='sh -c "echo about >\$1" x' git branch --edit-description
+
+$ git config branch.main.description
+| about
+| 
+
+$ git branch -D tr tr2 tr3
+| Deleted branch tr (was 2685f91).
+| Deleted branch tr2 (was 2685f91).
+| Deleted branch tr3 (was 2685f91).
+
+$ git reset -q --hard origin/main; git checkout
+| Your branch is up to date with 'origin/main'.
+
+$ git checkout -b s1
+! Switched to a new branch 's1'
+
+$ git checkout main
+| Your branch is up to date with 'origin/main'.
+! Switched to branch 'main'
+
+$ git checkout -b s1
+! fatal: a branch named 's1' already exists
+= 128
+
+$ git checkout -B s1 HEAD~1
+! Switched to and reset branch 's1'
+
+$ git checkout -
+| Your branch is up to date with 'origin/main'.
+! Switched to branch 'main'
+
+$ git checkout nope
+! error: pathspec 'nope' did not match any file(s) known to git
+= 1
+
+$ git checkout t1
+! Note: switching to 't1'.
+! 
+! You are in 'detached HEAD' state. You can look around, make experimental
+! changes and commit them, and you can discard any commits you make in this
+! state without impacting any branches by switching back to a branch.
+! 
+! If you want to create a new branch to retain commits you create, you may
+! do so (now or later) by using -c with the switch command. Example:
+! 
+!   git switch -c <new-branch-name>
+! 
+! Or undo this operation with:
+! 
+!   git switch -
+! 
+! Turn off this advice by setting config variable advice.detachedHead to false
+! 
+! HEAD is now at f2d2691 two
+
+$ git status | head -2
+| HEAD detached at t1
+| nothing to commit, working tree clean
+
+$ git branch
+| * (HEAD detached at t1)
+|   main
+|   s1
+
+$ git checkout -q main; git checkout --detach
+! HEAD is now at 2685f91 three
+
+$ git checkout -q main; git checkout HEAD~1 -- a
+
+$ git status --short
+| M  a
+
+$ git checkout HEAD -- .
+
+$ echo x >>a; git checkout a
+! Updated 1 path from the index
+
+$ git checkout -- a
+
+$ git checkout s1
+! Switched to branch 's1'
+
+$ echo x >>a; git checkout main
+! error: Your local changes to the following files would be overwritten by checkout:
+! 	a
+! Please commit your changes or stash them before you switch branches.
+! Aborting
+= 1
+
+$ git checkout -f main
+| Your branch is up to date with 'origin/main'.
+! Switched to branch 'main'
+
+$ git checkout -q s1; echo x >>a; git checkout -m main
+| Your branch is up to date with 'origin/main'.
+| The following paths have local changes:
+| M	a
+! Applied autostash.
+! Switched to branch 'main'
+
+$ git status --short
+|  M a
+
+$ git diff
+| diff --git a/a b/a
+| index 8b1acc1..e6bfc2a 100644
+| --- a/a
+| +++ b/a
+| @@ -8,3 +8,4 @@
+|  7
+|  8
+|  9
+| +x
+
+$ git reset -q --hard; git checkout --orphan orp
+! Switched to a new branch 'orp'
+
+$ git status --short
+| A  a
+| A  b
+
+$ git commit -qm orp; git log --oneline
+| 90c2f6c orp
+
+$ git checkout -q main; git branch -D orp
+| Deleted branch orp (was 90c2f6c).
+
+$ git checkout -t origin/main
+! fatal: a branch named 'main' already exists
+= 128
+
+$ git checkout -b tt -t origin/main
+| branch 'tt' set up to track 'origin/main'.
+! Switched to a new branch 'tt'
+
+$ git checkout -q --no-track -b tu origin/main; git checkout -q main; git push -q origin s1:rem
+
+$ git fetch -q
+
+$ git branch -r
+|   origin/HEAD -> origin/main
+|   origin/main
+|   origin/rem
+
+$ git checkout rem
+| branch 'rem' set up to track 'origin/rem'.
+! Switched to a new branch 'rem'
+
+$ git checkout --no-guess rem2
+! error: pathspec 'rem2' did not match any file(s) known to git
+= 1
+
+$ git checkout main
+| Your branch is up to date with 'origin/main'.
+! Switched to branch 'main'
+
+$ git checkout --nope
+! error: unknown option `nope'
+! usage: git ...
+= 129
+
+$ git checkout -b
+! error: switch `b' requires a value
+= 129
+
+$ git checkout -b a..b
+! fatal: 'a..b' is not a valid branch name
+! hint: See 'git help check-ref-format'
+! hint: Disable this message with "git config set --global advice.refSyntax false"
+= 128
+
+$ git checkout -l -q -b logged
+
+$ git checkout -q main; git checkout --ignore-other-worktrees main
+| Your branch is up to date with 'origin/main'.
+! Already on 'main'
+
+$ git checkout main a nope
+! error: pathspec 'nope' did not match any file(s) known to git
+= 1
+
+$ git checkout -p </dev/null
+| No changes.
+
+$ git checkout --overwrite-ignore -q s1
+
+$ git checkout -q main; git checkout HEAD~1 HEAD
+! error: pathspec 'HEAD' did not match any file(s) known to git
+= 1
+
+$ git checkout --pathspec-from-file=nope
+! fatal: could not open 'nope' for reading: No such file or directory
+= 128
+
+$ git switch s1
+! Switched to branch 's1'
+
+$ git switch -
+| Your branch is up to date with 'origin/main'.
+! Switched to branch 'main'
+
+$ git switch nope
+! fatal: invalid reference: nope
+= 128
+
+$ git switch -c s2
+! Switched to a new branch 's2'
+
+$ git switch -c s2
+! fatal: a branch named 's2' already exists
+= 128
+
+$ git switch -C s2 HEAD~1
+! Reset branch 's2'
+
+$ git switch HEAD~1
+! fatal: a branch is expected, got commit 'HEAD~1'
+! hint: If you want to detach HEAD at the commit, try again with the --detach option.
+= 128
+
+$ git switch --detach HEAD~1
+! HEAD is now at b45a589 one
+
+$ git switch -d main
+! Previous HEAD position was b45a589 one
+! HEAD is now at 2685f91 three
+
+$ git switch main
+| Your branch is up to date with 'origin/main'.
+! Switched to branch 'main'
+
+$ git switch --orphan orp2
+! Switched to a new branch 'orp2'
+
+$ ls
+
+$ git switch -f main
+| Your branch is up to date with 'origin/main'.
+! Switched to branch 'main'
+
+$ git switch t1
+! fatal: a branch is expected, got tag 't1'
+! hint: If you want to detach HEAD at the commit, try again with the --detach option.
+= 128
+
+$ git switch
+! fatal: missing branch or commit argument
+= 128
+
+$ git switch -c x nope
+! fatal: invalid reference: nope
+= 128
+
+$ git switch --guess rem
+| Your branch is up to date with 'origin/rem'.
+! Switched to branch 'rem'
+
+$ git switch --discard-changes main
+| Your branch is up to date with 'origin/main'.
+! Switched to branch 'main'
+
+$ echo u >c2; git switch -q s1
+
+$ git switch -q main
+
+$ git switch a
+! fatal: invalid reference: a
+= 128
+
+$ git switch -c tt2 --track origin/main
+| branch 'tt2' set up to track 'origin/main'.
+! Switched to a new branch 'tt2'
+
+$ git switch main
+| Your branch is up to date with 'origin/main'.
+! Switched to branch 'main'
+
+$ git merge --no-commit --no-ff s2
+| Already up to date.
+
+$ git switch s1
+! Switched to branch 's1'
+
+$ git switch -c dirty
+! Switched to a new branch 'dirty'
+
+$ git merge --abort
+! fatal: There is no merge to abort (MERGE_HEAD missing).
+= 128
+
+$ git switch -q main
+
+$ git checkout -q -b m1 HEAD~1; echo m1 >m1; git add m1; tick; git commit -qm m1; git checkout -q main; tick; git merge m1; git log --oneline --graph -3
+| Merge made by the 'ort' strategy.
+|  m1 | 1 +
+|  1 file changed, 1 insertion(+)
+|  create mode 100644 m1
+| *   9068e39 Merge branch 'm1'
+| |\  
+| | * 991abec m1
+| * | 2685f91 three
+| |/  
+
+$ git merge m1
+| Already up to date.
+
+$ git reset -q --hard HEAD^; tick; git merge --no-edit -m named m1; git log -1 --format=%B
+| Merge made by the 'ort' strategy.
+|  m1 | 1 +
+|  1 file changed, 1 insertion(+)
+|  create mode 100644 m1
+| named
+| 
+
+$ git reset -q --hard HEAD^; git merge --ff-only m1
+! hint: Diverging branches can't be fast-forwarded, you need to either:
+! hint:
+! hint: 	git merge --no-ff
+! hint:
+! hint: or:
+! hint:
+! hint: 	git rebase
+! hint:
+! hint: Disable this message with "git config set --global advice.diverging false"
+! fatal: Not possible to fast-forward, aborting.
+= 128
+
+$ git merge --squash m1
+| Squash commit -- not updating HEAD
+! Automatic merge went well; stopped before committing as requested
+
+$ git status --short
+| A  m1
+| ?? c2
+
+$ git commit -qm sq; git merge --no-ff --no-commit m1
+! Automatic merge went well; stopped before committing as requested
+
+$ git merge --continue
+| [main 313b020] Merge branch 'm1'
+|  Author: A U Thor <author@example.com>
+
+$ git log -1 --format=%s
+| Merge branch 'm1'
+
+$ git merge --log m1
+| Already up to date.
+
+$ git merge nope
+! merge: nope - not something we can merge
+= 1
+
+$ git merge --abort
+! fatal: There is no merge to abort (MERGE_HEAD missing).
+= 128
+
+$ git merge --continue
+! fatal: There is no merge in progress (MERGE_HEAD missing).
+= 128
+
+$ git merge
+| Already up to date.
+
+$ git merge -s nope m1
+! Could not find merge strategy 'nope'.
+! Available strategies are: octopus ours recursive resolve subtree.
+= 1
+
+$ git merge -s ours --no-edit s1 -m ours
+| Already up to date.
+
+$ git diff HEAD^1 --stat
+
+$ git merge --stat --no-ff --no-edit t1
+| Already up to date.
+
+$ git merge --into-name=other --no-edit s2
+| Already up to date.
+
+$ git merge --quit
+
+$ git merge --ff-only --no-ff m1
+| Already up to date.
+
+$ git merge -m x -F y m1
+! error: could not read file 'y'
+= 129
+
+$ git checkout -q -b c1 t1; echo one1 >f; echo k >k; git add .; tick; git commit -qm c1; git checkout -q -b c2 t1; echo two2 >f; echo k >k; git add .; tick; git commit -qm c2; tick; git merge c1; cat f
+| Auto-merging f
+| CONFLICT (add/add): Merge conflict in f
+| Automatic merge failed; fix conflicts and then commit the result.
+| <<<<<<< HEAD
+| two2
+| =======
+| one1
+| >>>>>>> c1
+
+$ git status
+| On branch c2
+| You have unmerged paths.
+|   (fix conflicts and run "git merge --continue")
+|   (use "git merge --abort" to abort the merge)
+| 
+| Changes to be committed:
+| 	new file:   c2
+| 
+| Unmerged paths:
+|   (use "git add <file>..." to mark resolution)
+| 	both added:      f
+| 
+
+$ git merge c1
+! error: Merging is not possible because you have unmerged files.
+! hint: Fix them up in the work tree, and then use 'git add/rm <file>'
+! hint: as appropriate to mark resolution and make a commit.
+! fatal: Exiting because of an unresolved conflict.
+= 128
+
+$ git commit -m x
+| U	f
+! error: Committing is not possible because you have unmerged files.
+! hint: Fix them up in the work tree, and then use 'git add/rm <file>'
+! hint: as appropriate to mark resolution and make a commit.
+! fatal: Exiting because of an unresolved conflict.
+= 128
+
+$ git merge --abort
+
+$ git status --short
+
+$ git merge -X ours -q c1 -m xo
+| Auto-merging f
+
+$ cat f
+| two2
+
+$ git reset -q --hard HEAD^; git merge -X theirs --no-edit c1
+| Auto-merging f
+| Merge made by the 'ort' strategy.
+|  c2 | 1 +
+|  f  | 2 +-
+|  2 files changed, 2 insertions(+), 1 deletion(-)
+|  create mode 100644 c2
+
+$ cat f
+| one1
+
+$ git reset -q --hard HEAD^; git -c merge.conflictStyle=diff3 merge -q c1
+| Auto-merging f
+| CONFLICT (add/add): Merge conflict in f
+| Automatic merge failed; fix conflicts and then commit the result.
+= 1
+
+$ cat f
+| <<<<<<< HEAD
+| two2
+| ||||||| f2d2691
+| =======
+| one1
+| >>>>>>> c1
+
+$ git merge --abort
+
+$ git -c merge.conflictStyle=zdiff3 merge c1 >/dev/null
+= 1
+
+$ cat f
+| <<<<<<< HEAD
+| two2
+| ||||||| f2d2691
+| =======
+| one1
+| >>>>>>> c1
+
+$ git rerere 2>/dev/null
+
+$ echo fixed >f; git add f; git merge --continue
+| [c2 90a9d34] Merge branch 'c1' into c2
+|  Author: A U Thor <author@example.com>
+
+$ git log -1 --format=%B
+| Merge branch 'c1' into c2
+| 
+
+$ git reset -q --hard HEAD^; git merge -X nope c1
+! fatal: unknown strategy option: -Xnope
+= 128
+
+$ git merge --no-verify --signoff --no-edit -X ours c1
+| Auto-merging f
+| Merge made by the 'ort' strategy.
+|  c2 | 1 +
+|  1 file changed, 1 insertion(+)
+|  create mode 100644 c2
+
+$ git log -1 --format=%B
+| Merge branch 'c1' into c2
+| 
+| Signed-off-by: C O Mitter <committer@example.com>
+| 
+
+$ git merge --allow-unrelated-histories --autostash m1 --no-edit
+| Merge made by the 'ort' strategy.
+|  m1 | 1 +
+|  1 file changed, 1 insertion(+)
+|  create mode 100644 m1
+
+$ git checkout -q -b d1 t1; git mv a A2
+
+$ git rm -q b
+
+$ tick; git commit -qm mv; git checkout -q -b d2 t1; sed -i 's/^5$/five/' a; echo bb >>b; tick; git commit -qam mod; tick; git merge d1; git status --short
+| CONFLICT (modify/delete): b deleted in d1 and modified in HEAD.  Version HEAD of b left in tree.
+| Automatic merge failed; fix conflicts and then commit the result.
+| R  a -> A2
+| UD b
+
+$ git ls-files -s
+| 100644 4c5701d775286e43e9f53ee570f38b6070b09616 0	A2
+| 100644 f719efd430d52bcfc8566a43b2eb655688d38871 1	b
+| 100644 a5e9b6a98ee52d9975d17b5f09c961555c29b173 2	b
+
+$ ls
+| A2
+| b
+
+$ git diff
+| * Unmerged path b
+
+$ git rm -q b
+
+$ tick; git commit -qm 'keep d1'; git show --stat --format=%s
+| keep d1
+| 
+|  a => A2 | 0
+|  b       | 2 --
+|  2 files changed, 2 deletions(-)
+
+$ git checkout -q -b e1 t1; mkdir dd; echo 1 >dd/f; git add .; tick; git commit -qm dir; git checkout -q -b e2 t1; echo 2 >dd; git add .; tick; git commit -qm file; git merge e1
+| CONFLICT (file/directory): directory in the way of dd from HEAD; moving it to dd~HEAD instead.
+| Automatic merge failed; fix conflicts and then commit the result.
+= 1
+
+$ git status --short
+| D  dd
+| A  dd/f
+| AU dd~HEAD
+
+$ git merge --abort
+
+$ git checkout -q -b g1 t1; tick; git commit -q --allow-empty -m g1; git checkout -q -b g2 t1; echo g2 >g2; git add .; tick; git commit -qm g2; git checkout -q main; tick; git merge --no-edit g1 g2; git log -1 --format='%s %p' | wc -w
+| Trying simple merge with g1
+| Trying simple merge with g2
+| Merge made by the 'octopus' strategy.
+|  g2 | 1 +
+|  1 file changed, 1 insertion(+)
+|  create mode 100644 g2
+| 8
+
+$ git merge -s octopus --no-edit c1 c2
+| Trying really trivial in-index merge...
+| Wonderful.
+| In-index merge
+|  c2 | 1 +
+|  f  | 1 +
+|  k  | 1 +
+|  3 files changed, 3 insertions(+)
+|  create mode 100644 c2
+|  create mode 100644 f
+|  create mode 100644 k
+
+$ git status --short
+
+$ git reset -q --hard main; git checkout -q main; git cherry-pick c1
+| Auto-merging f
+| CONFLICT (add/add): Merge conflict in f
+! error: could not apply 8597c85... c1
+! hint: After resolving the conflicts, mark them with
+! hint: "git add/rm <pathspec>", then run
+! hint: "git cherry-pick --continue".
+! hint: You can instead skip this commit with "git cherry-pick --skip".
+! hint: To abort and get back to the state before "git cherry-pick",
+! hint: run "git cherry-pick --abort".
+! hint: Disable this message with "git config set --global advice.mergeConflict false"
+= 1
+
+$ git status --short | head -2
+| AA f
+
+$ git cherry-pick --abort
+
+$ git cherry-pick -x m1
+| On branch main
+| Your branch is ahead of 'origin/main' by 11 commits.
+|   (use "git push" to publish your local commits)
+| 
+| You are currently cherry-picking commit 991abec.
+|   (all conflicts fixed: run "git cherry-pick --continue")
+|   (use "git cherry-pick --skip" to skip this patch)
+|   (use "git cherry-pick --abort" to cancel the cherry-pick operation)
+| 
+| nothing to commit, working tree clean
+! The previous cherry-pick is now empty, possibly due to conflict resolution.
+! If you wish to commit it anyway, use:
+! 
+!     git commit --allow-empty
+! 
+! Otherwise, please use 'git cherry-pick --skip'
+= 1
+
+$ git log -1 --format=%B
+| Merge branch 'c2'
+| 
+
+$ git cherry-pick m1
+| On branch main
+| Your branch is ahead of 'origin/main' by 11 commits.
+|   (use "git push" to publish your local commits)
+| 
+| You are currently cherry-picking commit 991abec.
+|   (all conflicts fixed: run "git cherry-pick --continue")
+|   (use "git cherry-pick --skip" to skip this patch)
+|   (use "git cherry-pick --abort" to cancel the cherry-pick operation)
+| 
+| nothing to commit, working tree clean
+! The previous cherry-pick is now empty, possibly due to conflict resolution.
+! If you wish to commit it anyway, use:
+! 
+!     git commit --allow-empty
+! 
+! Otherwise, please use 'git cherry-pick --skip'
+= 1
+
+$ git cherry-pick --skip
+
+$ git cherry-pick --allow-empty m1 -q
+! usage: git ...
+= 129
+
+$ git cherry-pick --empty=drop m1
+! dropping 991abec4a5841b63d69a4690e2f1e6d6bde0e595 m1 -- patch contents already upstream
+
+$ git cherry-pick -n s2
+
+$ git status --short
+
+$ git reset -q --hard; git cherry-pick -s g2
+| On branch main
+| Your branch is ahead of 'origin/main' by 11 commits.
+|   (use "git push" to publish your local commits)
+| 
+| You are currently cherry-picking commit e2a34ad.
+|   (all conflicts fixed: run "git cherry-pick --continue")
+|   (use "git cherry-pick --skip" to skip this patch)
+|   (use "git cherry-pick --abort" to cancel the cherry-pick operation)
+| 
+| nothing to commit, working tree clean
+! The previous cherry-pick is now empty, possibly due to conflict resolution.
+! If you wish to commit it anyway, use:
+! 
+!     git commit --allow-empty
+! 
+! Otherwise, please use 'git cherry-pick --skip'
+= 1
+
+$ git log -1 --format=%B
+| Merge branch 'c2'
+| 
+
+$ git cherry-pick nope
+! fatal: bad revision 'nope'
+= 128
+
+$ git cherry-pick t1..c2
+| On branch main
+| Your branch is ahead of 'origin/main' by 11 commits.
+|   (use "git push" to publish your local commits)
+| 
+| You are currently cherry-picking commit 991abec.
+|   (all conflicts fixed: run "git cherry-pick --continue")
+|   (use "git cherry-pick --skip" to skip this patch)
+|   (use "git cherry-pick --abort" to cancel the cherry-pick operation)
+| 
+| nothing to commit, working tree clean
+! The previous cherry-pick is now empty, possibly due to conflict resolution.
+! If you wish to commit it anyway, use:
+! 
+!     git commit --allow-empty
+! 
+! Otherwise, please use 'git cherry-pick --skip'
+= 1
+
+$ cat f
+| two2
+
+$ echo r >f; git add f; git cherry-pick --continue --no-edit
+| [main 910c8b2] m1
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:19:20 2023 +0200
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+| Auto-merging f
+| CONFLICT (add/add): Merge conflict in f
+! error: could not apply 8597c85... c1
+! hint: After resolving the conflicts, mark them with
+! hint: "git add/rm <pathspec>", then run
+! hint: "git cherry-pick --continue".
+! hint: You can instead skip this commit with "git cherry-pick --skip".
+! hint: To abort and get back to the state before "git cherry-pick",
+! hint: run "git cherry-pick --abort".
+! hint: Disable this message with "git config set --global advice.mergeConflict false"
+= 1
+
+$ git log --oneline -1
+| 910c8b2 m1
+
+$ git cherry-pick --continue
+| U	f
+! error: Committing is not possible because you have unmerged files.
+! hint: Fix them up in the work tree, and then use 'git add/rm <file>'
+! hint: as appropriate to mark resolution and make a commit.
+! fatal: Exiting because of an unresolved conflict.
+= 128
+
+$ git cherry-pick --abort
+
+$ git cherry-pick --quit
+
+$ git cherry-pick -m 1 HEAD
+| On branch main
+| Your branch is ahead of 'origin/main' by 11 commits.
+|   (use "git push" to publish your local commits)
+| 
+| You are currently cherry-picking commit e8c8c0a.
+|   (all conflicts fixed: run "git cherry-pick --continue")
+|   (use "git cherry-pick --skip" to skip this patch)
+|   (use "git cherry-pick --abort" to cancel the cherry-pick operation)
+| 
+| nothing to commit, working tree clean
+! The previous cherry-pick is now empty, possibly due to conflict resolution.
+! If you wish to commit it anyway, use:
+! 
+!     git commit --allow-empty
+! 
+! Otherwise, please use 'git cherry-pick --skip'
+= 1
+
+$ git cherry-pick -e --keep-redundant-commits g1 -q
+! usage: git ...
+= 129
+
+$ git cherry-pick
+! usage: git ...
+= 129
+
+$ git cherry-pick c1
+| Auto-merging f
+| CONFLICT (add/add): Merge conflict in f
+! error: could not apply 8597c85... c1
+! hint: After resolving the conflicts, mark them with
+! hint: "git add/rm <pathspec>", then run
+! hint: "git cherry-pick --continue".
+! hint: You can instead skip this commit with "git cherry-pick --skip".
+! hint: To abort and get back to the state before "git cherry-pick",
+! hint: run "git cherry-pick --abort".
+! hint: Disable this message with "git config set --global advice.mergeConflict false"
+= 1
+
+$ git cherry-pick --quit
+
+$ git reset -q --hard; git revert --no-edit HEAD
+! error: commit e8c8c0a1a8ebaed64476be8179a59343a7a29ac1 is a merge but no -m option was given.
+! fatal: revert failed
+= 128
+
+$ git log -1 --format=%B
+| Merge branch 'c2'
+| 
+
+$ git revert --no-edit HEAD
+! error: commit e8c8c0a1a8ebaed64476be8179a59343a7a29ac1 is a merge but no -m option was given.
+! fatal: revert failed
+= 128
+
+$ git log -1 --format=%s
+| Merge branch 'c2'
+
+$ git revert -n HEAD
+! error: commit e8c8c0a1a8ebaed64476be8179a59343a7a29ac1 is a merge but no -m option was given.
+! fatal: revert failed
+= 128
+
+$ git status
+| On branch main
+| Your branch is ahead of 'origin/main' by 11 commits.
+|   (use "git push" to publish your local commits)
+| 
+| nothing to commit, working tree clean
+
+$ git revert --abort
+! error: no cherry-pick or revert in progress
+! fatal: revert failed
+= 128
+
+$ git status -s
+
+$ git revert nope
+! fatal: bad revision 'nope'
+= 128
+
+$ git revert --no-edit HEAD~1..HEAD
+! error: commit e8c8c0a1a8ebaed64476be8179a59343a7a29ac1 is a merge but no -m option was given.
+! fatal: revert failed
+= 128
+
+$ git revert --no-edit --reference HEAD
+! error: commit e8c8c0a1a8ebaed64476be8179a59343a7a29ac1 is a merge but no -m option was given.
+! fatal: revert failed
+= 128
+
+$ git log -1 --format=%B
+| Merge branch 'c2'
+| 
+
+$ git revert -s --no-edit HEAD
+! error: commit e8c8c0a1a8ebaed64476be8179a59343a7a29ac1 is a merge but no -m option was given.
+! fatal: revert failed
+= 128
+
+$ git log -1 --format=%B
+| Merge branch 'c2'
+| 
+
+$ echo zz >>f; git commit -qam zz; echo yy >f; git commit -qam yy; git revert --no-edit HEAD~1
+| Auto-merging f
+| CONFLICT (content): Merge conflict in f
+! error: could not revert 4e6fe76... zz
+! hint: After resolving the conflicts, mark them with
+! hint: "git add/rm <pathspec>", then run
+! hint: "git revert --continue".
+! hint: You can instead skip this commit with "git revert --skip".
+! hint: To abort and get back to the state before "git revert",
+! hint: run "git revert --abort".
+! hint: Disable this message with "git config set --global advice.mergeConflict false"
+= 1
+
+$ git status --short
+| UU f
+
+$ git revert --skip
+! error: commit 813720d978ff5bba2d2f59caa1729476659e5038 is a merge but no -m option was given.
+! fatal: revert failed
+= 128
+
+$ git revert --continue
+! error: commit 0befee39c723bed8345f22b324068142e61f0452 is a merge but no -m option was given.
+! fatal: revert failed
+= 128
+
+$ git log --merges --format=%h -1 | wc -l
+| 1
+
+$ cd /w/r; git for-each-ref
+| 8597c8502530a8e33e82bf897e22991df59ab68b commit	refs/heads/c1
+| 813720d978ff5bba2d2f59caa1729476659e5038 commit	refs/heads/c2
+| 729701c0c3af18ceca9b377144460ac7a974eaeb commit	refs/heads/d1
+| 88c161db29d07a8f9b2cdea2d463848a8a351a88 commit	refs/heads/d2
+| f2d269134983e5a07b8d42a3936261a04d7c7f8e commit	refs/heads/dirty
+| 812eca0ea0ea7aaff270f0d3d85969615a03c6b2 commit	refs/heads/e1
+| 157fecba75096773751d32db3d62c57dbe2e1538 commit	refs/heads/e2
+| 8a970d8ed08c3ee41da9919e50d239b08b80937f commit	refs/heads/g1
+| e2a34ad895334b760aad7b02c5ffbfd529c27f09 commit	refs/heads/g2
+| 2685f91f9d41cba8bc0586805473716e86c8d073 commit	refs/heads/logged
+| 991abec4a5841b63d69a4690e2f1e6d6bde0e595 commit	refs/heads/m1
+| ec6e393d7c12469a5a6136cbcb04f269d99249aa commit	refs/heads/main
+| f2d269134983e5a07b8d42a3936261a04d7c7f8e commit	refs/heads/rem
+| f2d269134983e5a07b8d42a3936261a04d7c7f8e commit	refs/heads/s1
+| f2d269134983e5a07b8d42a3936261a04d7c7f8e commit	refs/heads/s2
+| 2685f91f9d41cba8bc0586805473716e86c8d073 commit	refs/heads/tt
+| 2685f91f9d41cba8bc0586805473716e86c8d073 commit	refs/heads/tt2
+| 2685f91f9d41cba8bc0586805473716e86c8d073 commit	refs/heads/tu
+| 2685f91f9d41cba8bc0586805473716e86c8d073 commit	refs/remotes/origin/HEAD
+| 2685f91f9d41cba8bc0586805473716e86c8d073 commit	refs/remotes/origin/main
+| f2d269134983e5a07b8d42a3936261a04d7c7f8e commit	refs/remotes/origin/rem
+| f2d269134983e5a07b8d42a3936261a04d7c7f8e commit	refs/tags/t1
+
+$ git status --porcelain=v2 --branch
+| # branch.oid ec6e393d7c12469a5a6136cbcb04f269d99249aa
+| # branch.head main
+| # branch.upstream origin/main
+| # branch.ab +13 -0
+
+$ git ls-files -s
+| 100644 8b1acc12b635c26f3decadeaa251729d3ce512e9 0	a
+| 100644 f719efd430d52bcfc8566a43b2eb655688d38871 0	b
+| 100644 4ae8ef021bf6fcfff43a13be5abfa52bb6fb5dbc 0	c2
+| 100644 6baf3dd9220eddda0eeac88b638208695db43e5c 0	f
+| 100644 247c4abd244a429297a4c4b091592ae13bbf4677 0	g2
+| 100644 b68fde2a051d9af2fe3ff4c96c0898e5a3212e4d 0	k
+| 100644 63a911f26fe84ea7fd8a863a636cfac908895ec9 0	m1
+
+$ git reflog show --all 2>/dev/null | sort
+| 0befee3 HEAD@{29}: merge c1: Merge made by the 'ort' strategy.
+| 0befee3 refs/heads/c2@{1}: merge c1: Merge made by the 'ort' strategy.
+| 157fecb HEAD@{18}: reset: moving to HEAD
+| 157fecb HEAD@{19}: commit: file
+| 157fecb refs/heads/e2@{0}: commit: file
+| 2685f91 HEAD@{101}: Branch: renamed refs/heads/main to refs/heads/main
+| 2685f91 HEAD@{103}: commit: three
+| 2685f91 HEAD@{44}: reset: moving to HEAD^
+| 2685f91 HEAD@{46}: reset: moving to HEAD^
+| 2685f91 HEAD@{48}: checkout: moving from m1 to main
+| 2685f91 HEAD@{51}: checkout: moving from dirty to main
+| 2685f91 HEAD@{54}: checkout: moving from tt2 to main
+| 2685f91 HEAD@{55}: checkout: moving from main to tt2
+| 2685f91 HEAD@{56}: checkout: moving from s1 to main
+| 2685f91 HEAD@{58}: checkout: moving from rem to main
+| 2685f91 HEAD@{60}: checkout: moving from orp2 to main
+| 2685f91 HEAD@{61}: checkout: moving from 2685f91f9d41cba8bc0586805473716e86c8d073 to main
+| 2685f91 HEAD@{62}: checkout: moving from b45a589a92fb8f2b929be0a13880576d6e194884 to main
+| 2685f91 HEAD@{66}: checkout: moving from main to s2
+| 2685f91 HEAD@{67}: checkout: moving from s1 to main
+| 2685f91 HEAD@{69}: checkout: moving from s1 to main
+| 2685f91 HEAD@{71}: checkout: moving from main to main
+| 2685f91 HEAD@{72}: checkout: moving from logged to main
+| 2685f91 HEAD@{73}: checkout: moving from main to logged
+| 2685f91 HEAD@{74}: checkout: moving from rem to main
+| 2685f91 HEAD@{76}: checkout: moving from tu to main
+| 2685f91 HEAD@{77}: checkout: moving from tt to tu
+| 2685f91 HEAD@{78}: checkout: moving from main to tt
+| 2685f91 HEAD@{79}: checkout: moving from orp to main
+| 2685f91 HEAD@{81}: reset: moving to HEAD
+| 2685f91 HEAD@{82}: checkout: moving from s1 to main
+| 2685f91 HEAD@{84}: checkout: moving from s1 to main
+| 2685f91 HEAD@{86}: checkout: moving from 2685f91f9d41cba8bc0586805473716e86c8d073 to main
+| 2685f91 HEAD@{87}: checkout: moving from main to HEAD
+| 2685f91 HEAD@{88}: checkout: moving from f2d269134983e5a07b8d42a3936261a04d7c7f8e to main
+| 2685f91 HEAD@{90}: checkout: moving from s1 to main
+| 2685f91 HEAD@{92}: checkout: moving from s1 to main
+| 2685f91 HEAD@{93}: checkout: moving from main to s1
+| 2685f91 HEAD@{94}: reset: moving to origin/main
+| 2685f91 HEAD@{97}: Branch: renamed refs/heads/trunk to refs/heads/main
+| 2685f91 HEAD@{99}: Branch: renamed refs/heads/main to refs/heads/trunk
+| 2685f91 refs/heads/logged@{0}: branch: Created from HEAD
+| 2685f91 refs/heads/main@{10}: reset: moving to HEAD^
+| 2685f91 refs/heads/main@{12}: reset: moving to origin/main
+| 2685f91 refs/heads/main@{15}: Branch: renamed refs/heads/trunk to refs/heads/main
+| 2685f91 refs/heads/main@{16}: Branch: renamed refs/heads/main to refs/heads/trunk
+| 2685f91 refs/heads/main@{17}: Branch: renamed refs/heads/main to refs/heads/main
+| 2685f91 refs/heads/main@{18}: commit: three
+| 2685f91 refs/heads/main@{8}: reset: moving to HEAD^
+| 2685f91 refs/heads/s1@{1}: branch: Created from HEAD
+| 2685f91 refs/heads/s2@{1}: branch: Created from HEAD
+| 2685f91 refs/heads/tt2@{0}: branch: Created from origin/main
+| 2685f91 refs/heads/tt@{0}: branch: Created from origin/main
+| 2685f91 refs/heads/tu@{0}: branch: Created from origin/main
+| 2685f91 refs/remotes/origin/HEAD@{0}: fetch
+| 2685f91 refs/remotes/origin/main@{0}: update by push
+| 313b020 HEAD@{13}: checkout: moving from g2 to main
+| 313b020 HEAD@{42}: commit (merge): Merge branch 'm1'
+| 313b020 refs/heads/main@{6}: commit (merge): Merge branch 'm1'
+| 4e6fe76 HEAD@{2}: commit: zz
+| 4e6fe76 refs/heads/main@{1}: commit: zz
+| 51668d0 HEAD@{45}: merge m1: Merge made by the 'ort' strategy.
+| 51668d0 refs/heads/main@{9}: merge m1: Merge made by the 'ort' strategy.
+| 729701c HEAD@{26}: commit: mv
+| 729701c refs/heads/d1@{0}: commit: mv
+| 739b5ab HEAD@{24}: commit: mod
+| 739b5ab refs/heads/d2@{1}: commit: mod
+| 812eca0 HEAD@{21}: commit: dir
+| 812eca0 refs/heads/e1@{0}: commit: dir
+| 813720d HEAD@{28}: merge m1: Merge made by the 'ort' strategy.
+| 813720d refs/heads/c2@{0}: merge m1: Merge made by the 'ort' strategy.
+| 82cdba7 HEAD@{96}: commit: four
+| 82cdba7 refs/heads/main@{14}: commit: four
+| 8597c85 HEAD@{40}: commit: c1
+| 8597c85 refs/heads/c1@{0}: commit: c1
+| 88c161d HEAD@{23}: commit (merge): keep d1
+| 88c161d refs/heads/d2@{0}: commit (merge): keep d1
+| 8a970d8 HEAD@{16}: commit: g1
+| 8a970d8 refs/heads/g1@{0}: commit: g1
+| 9068e39 HEAD@{47}: merge m1: Merge made by the 'ort' strategy.
+| 9068e39 refs/heads/main@{11}: merge m1: Merge made by the 'ort' strategy.
+| 90a9d34 HEAD@{31}: commit (merge): Merge branch 'c1' into c2
+| 90a9d34 refs/heads/c2@{3}: commit (merge): Merge branch 'c1' into c2
+| 90c2f6c HEAD@{80}: commit (initial): orp
+| 910c8b2 HEAD@{5}: commit (cherry-pick): m1
+| 910c8b2 refs/heads/main@{3}: commit (cherry-pick): m1
+| 94218b9 HEAD@{30}: reset: moving to HEAD^
+| 94218b9 HEAD@{32}: reset: moving to HEAD
+| 94218b9 HEAD@{33}: reset: moving to HEAD^
+| 94218b9 HEAD@{35}: reset: moving to HEAD^
+| 94218b9 HEAD@{37}: reset: moving to HEAD
+| 94218b9 HEAD@{38}: commit: c2
+| 94218b9 refs/heads/c2@{2}: reset: moving to HEAD^
+| 94218b9 refs/heads/c2@{4}: reset: moving to HEAD^
+| 94218b9 refs/heads/c2@{6}: reset: moving to HEAD^
+| 94218b9 refs/heads/c2@{8}: commit: c2
+| 991abec HEAD@{49}: commit: m1
+| 991abec refs/heads/m1@{0}: commit: m1
+| b45a589 HEAD@{105}: commit (initial): one
+| b45a589 HEAD@{63}: checkout: moving from s2 to HEAD~1
+| b45a589 refs/heads/main@{20}: commit (initial): one
+| cdb00cf HEAD@{43}: commit: sq
+| cdb00cf refs/heads/main@{7}: commit: sq
+| e2a34ad HEAD@{14}: commit: g2
+| e2a34ad refs/heads/g2@{0}: commit: g2
+| e55801c HEAD@{34}: merge c1: Merge made by the 'ort' strategy.
+| e55801c refs/heads/c2@{5}: merge c1: Merge made by the 'ort' strategy.
+| e8c8c0a HEAD@{10}: reset: moving to main
+| e8c8c0a HEAD@{11}: merge c2: In-index merge
+| e8c8c0a HEAD@{3}: reset: moving to HEAD
+| e8c8c0a HEAD@{4}: reset: moving to e8c8c0a1a8ebaed64476be8179a59343a7a29ac1
+| e8c8c0a HEAD@{6}: reset: moving to HEAD
+| e8c8c0a HEAD@{7}: reset: moving to e8c8c0a1a8ebaed64476be8179a59343a7a29ac1
+| e8c8c0a HEAD@{8}: reset: moving to e8c8c0a1a8ebaed64476be8179a59343a7a29ac1
+| e8c8c0a HEAD@{9}: checkout: moving from main to main
+| e8c8c0a refs/heads/main@{2}: reset: moving to e8c8c0a1a8ebaed64476be8179a59343a7a29ac1
+| e8c8c0a refs/heads/main@{4}: merge c2: In-index merge
+| ec6e393 HEAD@{0}: reset: moving to ec6e393d7c12469a5a6136cbcb04f269d99249aa
+| ec6e393 HEAD@{1}: commit: yy
+| ec6e393 refs/heads/main@{0}: commit: yy
+| f2d2691 HEAD@{104}: commit: two
+| f2d2691 HEAD@{15}: checkout: moving from g1 to g2
+| f2d2691 HEAD@{17}: checkout: moving from e2 to g1
+| f2d2691 HEAD@{20}: checkout: moving from e1 to e2
+| f2d2691 HEAD@{22}: checkout: moving from d2 to e1
+| f2d2691 HEAD@{25}: checkout: moving from d1 to d2
+| f2d2691 HEAD@{27}: checkout: moving from c2 to d1
+| f2d2691 HEAD@{39}: checkout: moving from c1 to c2
+| f2d2691 HEAD@{41}: checkout: moving from main to c1
+| f2d2691 HEAD@{50}: checkout: moving from main to m1
+| f2d2691 HEAD@{52}: checkout: moving from s1 to dirty
+| f2d2691 HEAD@{53}: checkout: moving from main to s1
+| f2d2691 HEAD@{57}: checkout: moving from main to s1
+| f2d2691 HEAD@{59}: checkout: moving from main to rem
+| f2d2691 HEAD@{64}: checkout: moving from s2 to s2
+| f2d2691 HEAD@{65}: branch: Reset to HEAD~1
+| f2d2691 HEAD@{68}: checkout: moving from main to s1
+| f2d2691 HEAD@{70}: checkout: moving from main to s1
+| f2d2691 HEAD@{75}: checkout: moving from main to rem
+| f2d2691 HEAD@{83}: checkout: moving from main to s1
+| f2d2691 HEAD@{85}: checkout: moving from main to s1
+| f2d2691 HEAD@{89}: checkout: moving from main to t1
+| f2d2691 HEAD@{91}: checkout: moving from main to s1
+| f2d2691 HEAD@{95}: reset: moving to HEAD~2
+| f2d2691 refs/heads/c1@{1}: branch: Created from t1
+| f2d2691 refs/heads/c2@{9}: branch: Created from t1
+| f2d2691 refs/heads/d1@{1}: branch: Created from t1
+| f2d2691 refs/heads/d2@{2}: branch: Created from t1
+| f2d2691 refs/heads/dirty@{0}: branch: Created from HEAD
+| f2d2691 refs/heads/e1@{1}: branch: Created from t1
+| f2d2691 refs/heads/e2@{1}: branch: Created from t1
+| f2d2691 refs/heads/g1@{1}: branch: Created from t1
+| f2d2691 refs/heads/g2@{1}: branch: Created from t1
+| f2d2691 refs/heads/m1@{1}: branch: Created from HEAD~1
+| f2d2691 refs/heads/main@{13}: reset: moving to HEAD~2
+| f2d2691 refs/heads/main@{19}: commit: two
+| f2d2691 refs/heads/rem@{0}: branch: Created from refs/remotes/origin/rem
+| f2d2691 refs/heads/s1@{0}: branch: Reset to HEAD~1
+| f2d2691 refs/heads/s2@{0}: branch: Reset to HEAD~1
+| f2d2691 refs/remotes/origin/rem@{0}: update by push
+| ff79e19 HEAD@{12}: merge g1 g2: Merge made by the 'octopus' strategy.
+| ff79e19 refs/heads/main@{5}: merge g1 g2: Merge made by the 'octopus' strategy.
+| ffd00ab HEAD@{36}: merge c1: Merge made by the 'ort' strategy.
+| ffd00ab refs/heads/c2@{7}: merge c1: Merge made by the 'ort' strategy.
+
+$ find . -name .git -prune -o -type f -print | LC_ALL=C sort | while read -r f; do printf '== %s\n' "$f"; cat "$f"; done
+| == ./a
+| 0
+| 1
+| 2
+| 3
+| 4
+| 5
+| 6
+| 7
+| 8
+| 9
+| == ./b
+| two
+| == ./c2
+| u
+| == ./f
+| yy
+| == ./g2
+| g2
+| == ./k
+| k
+| == ./m1
+| m1
+
+$ cat .git/HEAD
+| ref: refs/heads/main
+

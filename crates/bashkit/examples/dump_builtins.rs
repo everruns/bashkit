@@ -18,7 +18,6 @@ use std::collections::BTreeMap;
 /// `Bash` whenever the feature is on).
 const CFG_REGISTERED: &[(&str, &[&str])] = &[
     ("jq", &["jq", "yq"]),
-    ("git", &["git"]),
     ("ssh", &["ssh", "scp", "sftp"]),
     ("mcpfs", &["mcpfs"]),
 ];

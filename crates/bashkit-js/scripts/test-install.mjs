@@ -4,7 +4,8 @@
 // The registry serves every platform package, so the package manager has to
 // choose. A request for another platform's archive fails the test.
 //
-// Usage: node scripts/test-install.mjs [npm|pnpm|bun|deno ...]   (default: npm)
+// Usage: node scripts/test-install.mjs [npm|pnpm|bun|deno ...] [DIR ...]
+//   Default: npm. DIR is a staged add-on (contrib/*/node), installed as well.
 
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -18,23 +19,30 @@ import {
 } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const staged = fileURLToPath(new URL("../npm", import.meta.url));
 const work = mkdtempSync(join(tmpdir(), "bashkit-install-"));
 const windows = process.platform === "win32";
-const managers = process.argv.slice(2);
+const isAddOn = (arg) => /[\\/]/.test(arg);
+const managers = process.argv.slice(2).filter((arg) => !isAddOn(arg));
+// `contrib/markkit/node` is the add-on `markkit`.
+const addOnDirs = process.argv.slice(2).filter(isAddOn).map((dir) => resolve(dir));
+const addOns = addOnDirs.map((dir) => basename(dirname(dir)));
 if (managers.length === 0) managers.push("npm");
 
 const packages = new Map();
-for (const dir of readdirSync(staged)) {
+const stagedDirs = [staged, ...addOnDirs.map((dir) => join(dir, "npm"))].flatMap(
+  (npm) => readdirSync(npm).map((dir) => join(npm, dir)),
+);
+for (const dir of stagedDirs) {
   const [packed] = JSON.parse(
     execFileSync(
       "npm",
       ["pack", "--json", "--ignore-scripts", "--pack-destination", work],
       {
-        cwd: join(staged, dir),
+        cwd: dir,
         encoding: "utf8",
         shell: windows,
         stdio: ["ignore", "pipe", "ignore"],
@@ -42,7 +50,7 @@ for (const dir of readdirSync(staged)) {
     ),
   );
   const manifest = JSON.parse(
-    readFileSync(join(staged, dir, "package.json"), "utf8"),
+    readFileSync(join(dir, "package.json"), "utf8"),
   );
   packages.set(manifest.name, {
     manifest,
@@ -132,11 +140,20 @@ async function install(manager, flags) {
   );
   writeFileSync(
     join(dir, "app.js"),
-    'import { Bash } from "@everruns/bashkit";\nconsole.log(new Bash().executeSync("echo works").stdout);\n',
+    [
+      'import { Bash } from "@everruns/bashkit";',
+      ...addOns.map((n) => `import { ${n} } from "@everruns/bashkit-${n}";`),
+      // llm wants a key. The script does not use it.
+      `const commands = [${addOns.map((n) => `${n}({ openaiKey: "none" })`)}];`,
+      `const script = ${JSON.stringify([...addOns.map((n) => `${n} --version >/dev/null`), "echo works"].join(" && "))};`,
+      "console.log(new Bash({ commands }).executeSync(script).stdout);",
+    ].join("\n"),
   );
   const verb = manager === "npm" ? "install" : "add";
-  const name = `${manager === "deno" ? "npm:" : ""}@everruns/bashkit`;
-  const result = await run(manager, [verb, name, ...flags], dir);
+  const names = ["bashkit", ...addOns.map((n) => `bashkit-${n}`)].map(
+    (name) => `${manager === "deno" ? "npm:" : ""}@everruns/${name}`,
+  );
+  const result = await run(manager, [verb, ...names, ...flags], dir);
   check(result.code === 0, `${manager} failed:\n${result.output}`);
   const runtimes = { bun: ["bun"], deno: ["deno", "run", "-A"] };
   const [command, ...args] = runtimes[manager] ?? [process.execPath];
@@ -152,15 +169,15 @@ try {
       app.code === 0 && app.output.trim() === "works",
       `${manager}: ${app.output}`,
     );
-    check(fetched.size === 2, `${manager} fetched ${[...fetched].join(", ")}`);
+    check(fetched.size === 2 * (1 + addOns.length), `${manager} fetched ${[...fetched].join(", ")}`);
     for (const name of fetched)
       check(!packages.get(name).empty, `${manager} chose ${name}`);
     console.log(`${manager}: ok, fetched ${[...fetched].join(" and ")}`);
   }
   // Without the platform package the error has to name it and the way out.
   const app = await install("npm", ["--omit=optional"]);
-  const [platform] = [...fetched].filter(
-    (name) => name !== "@everruns/bashkit",
+  const [platform] = [...fetched].filter((name) =>
+    /^@everruns\/bashkit-(linux|darwin|win32)-/.test(name),
   );
   check(app.code !== 0, "bashkit loaded without its platform package");
   check(app.output.includes(`needs the package ${platform}`), app.output);

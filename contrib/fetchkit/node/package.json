@@ -1,0 +1,32 @@
+{
+  "name": "@everruns/bashkit-fetchkit",
+  "version": "0.26.0",
+  "description": "The fetchkit command for @everruns/bashkit: URLs to Markdown",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "type": "module",
+  "author": "Mykhailo Chalyi <mike@chaliy.name>",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/everruns/bashkit"
+  },
+  "keywords": ["bash", "sandbox", "ai", "agent", "markdown"],
+  "napi": {
+    "binaryName": "bashkit-fetchkit",
+    "targets": [
+      "x86_64-apple-darwin",
+      "aarch64-apple-darwin",
+      "x86_64-unknown-linux-gnu",
+      "aarch64-unknown-linux-gnu",
+      "x86_64-pc-windows-msvc"
+    ]
+  },
+  "files": ["index.js", "index.d.ts", "native.cjs"],
+  "peerDependencies": {
+    "@everruns/bashkit": "*"
+  },
+  "engines": {
+    "node": ">= 18"
+  }
+}

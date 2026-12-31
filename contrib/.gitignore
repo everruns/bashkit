@@ -1,0 +1,7 @@
+# Build output of the add-on packages (*/python, */node).
+target/
+dist/
+npm/
+*.node
+native.cjs
+native.d.ts

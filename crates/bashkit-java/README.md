@@ -46,6 +46,7 @@ Bash bash = Bash.builder()
 are part of the shell language, such as `export`, `eval` and `source`, always remain. `python`
 (Monty), `typescript` (ZapCode) and `git` exist only when named, and naming one of their commands
 brings all of them: `node` also brings `ts`, `typescript`, `deno` and `bun`.
+A script that commits sets `user.name` and `user.email` with `git config` first.
 
 ### Policy
 

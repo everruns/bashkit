@@ -11,8 +11,10 @@ tags:
 # llm Command
 
 ## Status
-Implemented in `contrib/llm` (`bashkit-llm`, `publish = false`). Rust hosts
-only: no binding or `bashkit-cli` flag registers it.
+Implemented in `contrib/llm` (`bashkit-llm`, `publish = false`), for Rust, Python
+and Node hosts (see [Add-on Packages](add-on-packages.md)). `bashkit-cli` has no
+feature for it: the drivers need Rust 1.100, and the root workspace keeps a 1.96
+consumer floor.
 
 ## Decisions
 
@@ -34,6 +36,11 @@ only: no binding or `bashkit-cli` flag registers it.
   `Provider` values and re-exports `everruns-drivers` and `everruns-contracts`,
   so versions match. There is no key option, no key file and no lookup of key
   variables.
+- **The bindings pass options as data** (`LlmOptions`, unknown names refused): keys
+  for four providers, names of models, and the limits. `on_call`, `ProviderAuth`
+  and other drivers need Rust. The result has the running totals instead.
+- **Model calls do not go through the shell's `HttpClient`.** The drivers have a
+  client of their own, and the host names the endpoints, not the script.
 - **Models come from Everruns' profile table,** also for prices and for checks
   before a paid call. A name that is not in the table goes to the provider whose
   vendor prefix fits, or to a gateway, because new models come out faster than

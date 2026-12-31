@@ -14,6 +14,9 @@
 // wasm rather than scattering per-item cfgs through shared conversion helpers.
 #![cfg_attr(target_family = "wasm", allow(dead_code, unused_imports))]
 
+mod add_ons;
+#[cfg(not(target_family = "wasm"))]
+mod http;
 #[cfg(not(target_family = "wasm"))]
 mod streaming;
 mod terminal;
@@ -3242,7 +3245,7 @@ fn prepare_output_handler(
 // shared runtime thread so they are safe from within the callback.
 //
 // Still deliberately omitted: mutable shell variables, mutable `cwd`, and
-// feature-gated network/git/ssh clients from Rust `BuiltinContext`. Reasonable
+// feature-gated git/ssh clients from Rust `BuiltinContext`. Reasonable
 // follow-ups, kept out to keep the Python surface small and shell-first.
 /// Execution context passed to Python-backed custom builtins.
 ///
@@ -3263,6 +3266,9 @@ struct PyBuiltinContext {
     cwd: String,
     #[pyo3(get)]
     fs: Py<PyFileSystem>,
+    /// `HttpClient`, or `None` for a shell without `network=`.
+    #[pyo3(get)]
+    http: Py<PyAny>,
     /// Live handle on the surrounding execution budget for
     /// [`is_cancelled`](#) / [`throw_if_cancelled`](#).
     budget: Option<bashkit::ExecutionCapability<bashkit::ExecutionBudget>>,
@@ -3310,6 +3316,11 @@ fn make_py_builtin_context(
     // write the same filesystem without re-locking the interpreter.
     let fs = Py::new(py, PyFileSystem::from_static(ctx.fs.clone(), rt.clone()))
         .map_err(|e| e.to_string())?;
+    #[cfg(not(target_family = "wasm"))]
+    let http = http::PyHttpClient::from_context(py, ctx.http_client, ctx.execution_budget())
+        .map_err(|e| e.to_string())?;
+    #[cfg(target_family = "wasm")]
+    let http = py.None();
     Py::new(
         py,
         PyBuiltinContext {
@@ -3319,6 +3330,7 @@ fn make_py_builtin_context(
             env: ctx.env.clone(),
             cwd: ctx.cwd.to_string_lossy().into_owned(),
             fs,
+            http,
             budget: ctx.execution_budget(),
         },
     )
@@ -4014,6 +4026,9 @@ struct PyCustomBuiltinEntry {
     name: String,
     callback: Py<PyAny>,
     is_async: bool,
+    /// An add-on's command. `callback` is then the add-on's Python object.
+    #[cfg(not(target_family = "wasm"))]
+    native: Option<bashkit::interop::command::ImportedCommand>,
 }
 
 fn capture_callback_state(
@@ -4312,6 +4327,8 @@ fn build_py_custom_builtin_entry(
         name,
         callback,
         is_async,
+        #[cfg(not(target_family = "wasm"))]
+        native: None,
     })
 }
 
@@ -4616,10 +4633,18 @@ fn build_runtime_custom_builtin_impls(
     py: Python<'_>,
     builtins: &[PyCustomBuiltinEntry],
     rt: &PyRuntime,
-) -> Vec<PyCustomBuiltinAdapter> {
+) -> Vec<(String, Box<dyn Builtin>)> {
     builtins
         .iter()
-        .map(|entry| PyCustomBuiltinAdapter::from_entry(py, entry, rt))
+        .map(|entry| {
+            let name = entry.name.clone();
+            #[cfg(not(target_family = "wasm"))]
+            if let Some(native) = &entry.native {
+                return (name.clone(), native.clone().into_builtin(name));
+            }
+            let adapter = PyCustomBuiltinAdapter::from_entry(py, entry, rt);
+            (name, Box::new(adapter) as Box<dyn Builtin>)
+        })
         .collect()
 }
 
@@ -4635,8 +4660,8 @@ fn populate_registry_from_entries(
     builtins: &[PyCustomBuiltinEntry],
     rt: &PyRuntime,
 ) {
-    for builtin in build_runtime_custom_builtin_impls(py, builtins, rt) {
-        registry.insert(builtin.name.clone(), Arc::new(builtin));
+    for (name, builtin) in build_runtime_custom_builtin_impls(py, builtins, rt) {
+        registry.insert(name, Arc::from(builtin));
     }
 }
 
@@ -5636,6 +5661,7 @@ impl PyBash {
         fs_limits=None,
         max_total_loop_iterations=None,
         max_input_bytes=None,
+        commands=None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -5666,6 +5692,7 @@ impl PyBash {
         fs_limits: Option<&Bound<'_, PyDict>>,
         max_total_loop_iterations: Option<u64>,
         max_input_bytes: Option<u64>,
+        commands: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let core_profile = profile.core();
         let mut builder = Bash::builder().profile(core_profile.clone());
@@ -5711,7 +5738,8 @@ impl PyBash {
 
         let files = parse_files(files)?;
         let real_mounts = parse_mounts(mounts)?;
-        let custom_builtins = parse_custom_builtins(py, custom_builtins)?;
+        let mut custom_builtins = parse_custom_builtins(py, custom_builtins)?;
+        add_ons::parse(commands, &mut custom_builtins)?;
         let network = parse_network_config(network)?;
         #[cfg(not(target_family = "wasm"))]
         let mcp = mcp::parse_mcp_config(mcp)?;
@@ -6316,6 +6344,7 @@ impl PyBash {
         fs_limits=None,
         max_total_loop_iterations=None,
         max_input_bytes=None,
+        commands=None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn from_snapshot(
@@ -6346,6 +6375,7 @@ impl PyBash {
         fs_limits: Option<&Bound<'_, PyDict>>,
         max_total_loop_iterations: Option<u64>,
         max_input_bytes: Option<u64>,
+        commands: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let bash = Self::new(
             py,
@@ -6375,6 +6405,7 @@ impl PyBash {
             fs_limits,
             max_total_loop_iterations,
             max_input_bytes,
+            commands,
         )?;
         bash.restore_snapshot(py, data)?;
         Ok(bash)
@@ -6410,6 +6441,7 @@ impl PyBash {
         fs_limits=None,
         max_total_loop_iterations=None,
         max_input_bytes=None,
+        commands=None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn from_snapshot_keyed(
@@ -6441,6 +6473,7 @@ impl PyBash {
         fs_limits: Option<&Bound<'_, PyDict>>,
         max_total_loop_iterations: Option<u64>,
         max_input_bytes: Option<u64>,
+        commands: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let bash = Self::new(
             py,
@@ -6470,6 +6503,7 @@ impl PyBash {
             fs_limits,
             max_total_loop_iterations,
             max_input_bytes,
+            commands,
         )?;
         bash.restore_snapshot_keyed(py, data, key)?;
         Ok(bash)
@@ -6956,9 +6990,8 @@ impl BashTool {
                 Python::attach(|py| build_runtime_custom_builtin_impls(py, &guard, &self.rt))
             }
         };
-        for builtin in builtins {
-            let name = builtin.name.clone();
-            builder = builder.builtin(name, Box::new(builtin));
+        for (name, builtin) in builtins {
+            builder = builder.builtin(name, builtin);
         }
         #[cfg(not(target_family = "wasm"))]
         if let Some(ref mcp) = self.mcp {
@@ -7002,6 +7035,7 @@ impl BashTool {
         fs_limits=None,
         max_total_loop_iterations=None,
         max_input_bytes=None,
+        commands=None,
     ))]
     fn new(
         py: Python<'_>,
@@ -7033,6 +7067,7 @@ impl BashTool {
         fs_limits: Option<&Bound<'_, PyDict>>,
         max_total_loop_iterations: Option<u64>,
         max_input_bytes: Option<u64>,
+        commands: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let core_profile = profile.core();
         let mut builder = Bash::builder().profile(core_profile.clone());
@@ -7129,7 +7164,8 @@ impl BashTool {
 
         let files = parse_files(files)?;
         let real_mounts = parse_mounts(mounts)?;
-        let custom_builtins = parse_custom_builtins(py, custom_builtins)?;
+        let mut custom_builtins = parse_custom_builtins(py, custom_builtins)?;
+        add_ons::parse(commands, &mut custom_builtins)?;
         let network = parse_network_config(network)?;
         #[cfg(not(target_family = "wasm"))]
         let mcp = mcp::parse_mcp_config(mcp)?;
@@ -7606,6 +7642,7 @@ impl BashTool {
         fs_limits=None,
         max_total_loop_iterations=None,
         max_input_bytes=None,
+        commands=None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn from_snapshot(
@@ -7638,6 +7675,7 @@ impl BashTool {
         fs_limits: Option<&Bound<'_, PyDict>>,
         max_total_loop_iterations: Option<u64>,
         max_input_bytes: Option<u64>,
+        commands: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let tool = Self::new(
             py,
@@ -7669,6 +7707,7 @@ impl BashTool {
             fs_limits,
             max_total_loop_iterations,
             max_input_bytes,
+            commands,
         )?;
         tool.restore_snapshot(py, data)?;
         Ok(tool)
@@ -7706,6 +7745,7 @@ impl BashTool {
         fs_limits=None,
         max_total_loop_iterations=None,
         max_input_bytes=None,
+        commands=None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn from_snapshot_keyed(
@@ -7739,6 +7779,7 @@ impl BashTool {
         fs_limits: Option<&Bound<'_, PyDict>>,
         max_total_loop_iterations: Option<u64>,
         max_input_bytes: Option<u64>,
+        commands: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let tool = Self::new(
             py,
@@ -7770,6 +7811,7 @@ impl BashTool {
             fs_limits,
             max_total_loop_iterations,
             max_input_bytes,
+            commands,
         )?;
         tool.restore_snapshot_keyed(py, data, key)?;
         Ok(tool)
@@ -8502,6 +8544,10 @@ fn _bashkit(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<AnalyzedRedirect>()?;
     m.add_class::<AnalyzedUpload>()?;
     m.add_class::<PyBuiltinContext>()?;
+    #[cfg(not(target_family = "wasm"))]
+    m.add_class::<http::PyHttpClient>()?;
+    #[cfg(not(target_family = "wasm"))]
+    m.add_class::<http::PyHttpResponse>()?;
     #[cfg(not(target_family = "wasm"))]
     streaming::add_classes(m)?;
     m.add_class::<PyFileSystem>()?;

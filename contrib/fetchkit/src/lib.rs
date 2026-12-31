@@ -9,7 +9,7 @@
 //! # #[tokio::main]
 //! # async fn main() -> bashkit::Result<()> {
 //! let mut bash = Bash::builder()
-//!     .builtin("fetchkit", Box::new(bashkit_fetchkit::Fetchkit))
+//!     .command("fetchkit", bashkit_fetchkit::Fetchkit)
 //!     .network(NetworkAllowlist::new().allow("https://docs.rs"))
 //!     .build();
 //! let out = bash.exec("fetchkit fetch https://docs.rs/tokio").await?;
@@ -48,24 +48,24 @@ use std::io;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use bashkit::{Builtin, BuiltinContext, Error, ExecResult, HttpClient, HttpMethod, Result};
+use bashkit::{Command, CommandContext, CommandStatus, Error, HttpClient, HttpMethod, Result};
 use fetchkit::{
     HttpTransport, ToolBuilder, TransportError, TransportMethod, TransportRequest,
     TransportResponse,
 };
 use fetchkit_cli::{CliHost, HostFeature};
 
-/// The `fetchkit` command. Register it with [`bashkit::BashBuilder::builtin`].
+/// The `fetchkit` command. Register it with [`bashkit::BashBuilder::command`].
 pub struct Fetchkit;
 
 #[async_trait]
-impl Builtin for Fetchkit {
-    async fn execute(&self, ctx: BuiltinContext<'_>) -> Result<ExecResult> {
+impl Command for Fetchkit {
+    async fn execute(&self, ctx: CommandContext<'_>) -> Result<CommandStatus> {
         let host = Host {
             stdout: Mutex::new(String::new()),
             stderr: Mutex::new(String::new()),
             env: ctx.env.clone(),
-            http: ctx.http_client.cloned(),
+            http: ctx.http_client.clone(),
             deadline: ctx
                 .remaining_deadline()
                 .map(|left| std::time::Instant::now() + left),
@@ -75,12 +75,9 @@ impl Builtin for Fetchkit {
             .collect();
         let host = Arc::new(host);
         let exit_code = run_off_worker(args, host.clone()).await;
-        Ok(ExecResult {
-            stdout: take(&host.stdout).into(),
-            stderr: take(&host.stderr).into(),
-            exit_code,
-            ..Default::default()
-        })
+        ctx.stderr.write_all(take(&host.stderr).as_bytes()).await?;
+        ctx.stdout.write_all(take(&host.stdout).as_bytes()).await?;
+        Ok(CommandStatus::with_code(exit_code))
     }
 
     fn llm_hint(&self) -> Option<&'static str> {

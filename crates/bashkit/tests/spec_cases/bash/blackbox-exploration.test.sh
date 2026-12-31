@@ -1461,10 +1461,13 @@ echo "!!"
 ### end
 
 ### nul_byte_handling
-### bash_diff: NUL bytes stripped in VFS string context — bash outputs 3 bytes, bashkit outputs 2
-# printf with NUL bytes — bash: 3 (includes NUL byte), bashkit: 2 (NUL stripped)
+# printf writes NUL bytes; a command substitution drops them
 printf "a\x00b" | wc -c
+printf '%b' 'a\x00b' | wc -c
+x=$( (printf 'a\x00\x0b') 2>/dev/null) 2>/dev/null; echo "${#x}"
 ### expect
+3
+3
 2
 ### end
 

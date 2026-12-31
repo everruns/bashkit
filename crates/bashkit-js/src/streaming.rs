@@ -11,6 +11,7 @@ type CommandArgs = (
     External<CommandInput>,
     External<CommandOutput>,
     External<CommandOutput>,
+    Option<External<crate::http::JsHttpClient>>,
 );
 pub type Callback<'env> = Function<'env, CommandArgs, Promise<i32>>;
 type CommandTsfn = napi::threadsafe_function::ThreadsafeFunction<
@@ -59,6 +60,7 @@ impl Command for JsCommand {
             External::new(ctx.stdin.clone()),
             External::new(ctx.stdout.clone()),
             External::new(ctx.stderr.clone()),
+            crate::http::handle(ctx.http_client.as_ref()),
         );
         let result = async {
             let promise = self.callback.call_async(args).await?;

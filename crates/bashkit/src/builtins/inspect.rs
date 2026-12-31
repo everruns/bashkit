@@ -8,6 +8,7 @@ use super::{Builtin, Context, resolve_path};
 use crate::error::Result;
 use crate::fs::FileType;
 use crate::interpreter::ExecResult;
+use crate::time_compat::SystemTime;
 
 /// The less builtin - view file contents with paging.
 ///
@@ -249,7 +250,12 @@ fn determine_file_content_type(content: &[u8]) -> String {
 ///   %a   Octal permissions
 ///   %A   Human-readable permissions
 ///   %F   File type
-///   %y   Last-modified timestamp (per VFS metadata, when available)
+///   %x %y %z   Time of the last access, modification and change, in `TZ`
+///   %w   Time of creation, in `TZ`
+///   %X %Y %Z %W   The same times in seconds since the epoch
+///
+/// The VFS keeps no access and change times: those show the modification time,
+/// as in `find -printf` and `stat -t`.
 ///
 /// Argument surface is generated from uutils/coreutils' `uu_app()` via
 /// the `bashkit-coreutils-port` codegen tool — see
@@ -307,6 +313,7 @@ impl Builtin for Stat {
             return Ok(ExecResult::err("stat: missing operand\n".to_string(), 1));
         }
 
+        let tz = ctx.env.get("TZ");
         let mut output = String::new();
         let mut errors = super::OperandErrors::default();
 
@@ -338,12 +345,12 @@ impl Builtin for Stat {
                 } else {
                     None
                 };
-                output.push_str(&format_stat(file, &metadata, fmt, target.as_deref()));
+                output.push_str(&format_stat(file, &metadata, fmt, target.as_deref(), tz));
                 output.push('\n');
             } else if terse {
                 output.push_str(&terse_stat_format(file, &metadata));
             } else {
-                output.push_str(&default_stat_format(file, &metadata));
+                output.push_str(&default_stat_format(file, &metadata, tz));
             }
         }
 
@@ -357,6 +364,7 @@ fn format_stat(
     metadata: &crate::fs::Metadata,
     format: &str,
     link_target: Option<&str>,
+    tz: Option<&String>,
 ) -> String {
     let mut result = String::new();
     let mut chars = format.chars().peekable();
@@ -379,15 +387,12 @@ fn format_stat(
                     'a' => result.push_str(&format!("{:o}", metadata.mode & 0o7777)),
                     'A' => result.push_str(&format_permissions(metadata)),
                     'F' => result.push_str(&format_file_type(metadata.file_type)),
-                    // Modification time, seconds since the epoch.
-                    'Y' => result.push_str(
-                        &metadata
-                            .modified
-                            .duration_since(crate::time_compat::UNIX_EPOCH)
-                            .map(|d| d.as_secs())
-                            .unwrap_or(0)
-                            .to_string(),
-                    ),
+                    'x' | 'y' | 'z' => result.push_str(&stat_time(metadata.modified, tz)),
+                    'X' | 'Y' | 'Z' => {
+                        result.push_str(&epoch_seconds(metadata.modified).to_string());
+                    }
+                    'w' => result.push_str(&stat_time(metadata.created, tz)),
+                    'W' => result.push_str(&epoch_seconds(metadata.created).to_string()),
                     '%' => result.push('%'),
                     _ => {
                         result.push('%');
@@ -418,6 +423,18 @@ fn format_stat(
     }
 
     result
+}
+
+/// `2024-01-15 10:40:00.000000000 +0000`
+fn stat_time(time: SystemTime, tz: Option<&String>) -> String {
+    let at = crate::time_compat::to_chrono_utc(time);
+    let nanos = at.timestamp_subsec_nanos();
+    super::Date::file_time(tz, at, &format!("%Y-%m-%d %H:%M:%S.{nanos:09} %z"))
+}
+
+/// Negative before 1970.
+fn epoch_seconds(time: SystemTime) -> i64 {
+    crate::time_compat::to_chrono_utc(time).timestamp()
 }
 
 /// Format file type for stat
@@ -454,12 +471,7 @@ fn terse_stat_format(name: &str, m: &crate::fs::Metadata) -> String {
         FileType::Symlink => 0o120000,
         FileType::Fifo => 0o010000,
     };
-    let seconds = |time: crate::time_compat::SystemTime| {
-        time.duration_since(crate::time_compat::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs()
-    };
-    let modified = seconds(m.modified);
+    let modified = epoch_seconds(m.modified);
     format!(
         "{name} {} {} {:x} {} {} 0 0 1 0 0 {modified} {modified} {modified} {} 4096\n",
         m.size,
@@ -467,18 +479,12 @@ fn terse_stat_format(name: &str, m: &crate::fs::Metadata) -> String {
         kind | (m.mode & 0o7777),
         m.uid,
         m.gid,
-        seconds(m.created)
+        epoch_seconds(m.created)
     )
 }
 
 /// Default stat format
-fn default_stat_format(name: &str, metadata: &crate::fs::Metadata) -> String {
-    let modified = metadata
-        .modified
-        .duration_since(crate::time_compat::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-
+fn default_stat_format(name: &str, metadata: &crate::fs::Metadata, tz: Option<&String>) -> String {
     let access_str = format!(
         "{:04o}/{}",
         metadata.mode & 0o7777,
@@ -492,7 +498,7 @@ fn default_stat_format(name: &str, metadata: &crate::fs::Metadata) -> String {
         metadata.size.div_ceil(512),
         format_file_type(metadata.file_type),
         access_str,
-        modified,
+        stat_time(metadata.modified, tz),
     )
 }
 #[cfg(test)]
@@ -535,8 +541,6 @@ mod tests {
             stdin: None,
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -562,8 +566,6 @@ mod tests {
             stdin: Some(crate::builtins::test_stream("stdin content")),
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -596,8 +598,6 @@ mod tests {
             stdin: None,
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -626,8 +626,6 @@ mod tests {
             stdin: None,
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -655,8 +653,6 @@ mod tests {
             stdin: None,
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -688,8 +684,6 @@ mod tests {
             stdin: None,
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -718,8 +712,6 @@ mod tests {
             stdin: None,
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -747,8 +739,6 @@ mod tests {
             stdin: None,
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -778,8 +768,6 @@ mod tests {
             stdin: None,
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -809,8 +797,6 @@ mod tests {
             stdin: None,
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -836,8 +822,6 @@ mod tests {
             stdin: None,
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -863,8 +847,6 @@ mod tests {
             stdin: None,
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -896,8 +878,6 @@ mod tests {
             stdin: None,
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -928,8 +908,6 @@ mod tests {
             stdin: None,
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -959,8 +937,6 @@ mod tests {
             stdin: None,
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -991,8 +967,6 @@ mod tests {
             stdin: None,
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -1020,8 +994,6 @@ mod tests {
             stdin: None,
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -1047,8 +1019,6 @@ mod tests {
             stdin: None,
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -1074,8 +1044,6 @@ mod tests {
             stdin: None,
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -1101,8 +1069,6 @@ mod tests {
             stdin: None,
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,

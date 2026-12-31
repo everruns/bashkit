@@ -13,4 +13,5 @@ publish = false
 harness = { workspace = true }
 anyhow = "1"
 tokio = { version = "1", features = ["rt", "time"] }
-bashkit = { path = "@BASHKIT@", features = ["jq", "git", "sqlite"] }
+bashkit = { path = "@BASHKIT@/crates/bashkit", features = ["jq", "sqlite"] }
+bashkit-git = { path = "@BASHKIT@/contrib/git" }

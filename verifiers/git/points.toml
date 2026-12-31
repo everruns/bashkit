@@ -1,0 +1,150 @@
+# The points of the git verifier. Weights add to 100. A failing gate caps the
+# score at 25.
+#
+# C: like real git. H: together with it. S: does no harm. E: end to end.
+# P: speed. U: keeping up with real git. T: our own tests.
+
+[[point]]
+id = "C1"
+title = "Written steps print, change and return the same as in real git"
+weight = 8
+direction = "at_least"
+target = "goal.like.corpus_share"
+unit = "share of steps"
+cheapest = "L1"
+built_from = "contrib/git/tests/corpus.rs; record.py --check records them again from real git"
+watches = ["contrib/git/src", "contrib/git/tests/corpus"]
+
+[[point]]
+id = "C2"
+title = "Random sessions of 40 commands are the same to the end: output, errors, exit code, index, references, files"
+weight = 14
+direction = "at_least"
+target = "goal.like.session_share"
+unit = "share of sessions"
+cheapest = "L2"
+built_from = "twins.py"
+watches = ["contrib/git/src"]
+
+[[point]]
+id = "C3"
+title = "Real git's own test suite passes"
+weight = 18
+direction = "at_least"
+target = "goal.like.upstream_share"
+unit = "share of tests that need a working git"
+cheapest = "L2"
+built_from = "upstream.py: tests that pass with real git and fail with a program that does nothing"
+watches = ["contrib/git/src"]
+
+[[point]]
+id = "C4"
+title = "The options of the commands that we have are known"
+weight = 5
+direction = "at_least"
+target = "goal.like.option_share"
+unit = "share of options"
+cheapest = "L2"
+built_from = "options.py: what --git-completion-helper-all of real git lists"
+watches = ["contrib/git/src"]
+
+[[point]]
+id = "H1"
+title = "Real git and ours take turns in one repository, and it goes on as with real git alone"
+weight = 6
+direction = "at_least"
+target = "goal.like.handover_share"
+unit = "share of sessions"
+cheapest = "L2"
+built_from = "handover.py"
+watches = ["contrib/git/src"]
+
+[[point]]
+id = "S1"
+title = "Real git finds no fault with any repository that ours wrote"
+weight = 10
+gate = true
+direction = "at_most"
+target = "0"
+unit = "repositories that fsck --strict complains about"
+cheapest = "L2"
+built_from = "twins.py and handover.py"
+watches = ["contrib/git/src"]
+
+[[point]]
+id = "S2"
+title = "Hostile repositories, and commands cut off by a limit at any point, do no harm"
+weight = 8
+gate = true
+direction = "at_least"
+target = "1"
+unit = "share of tests"
+cheapest = "L2"
+built_from = "contrib/git/tests/hostile.rs and limits.rs"
+watches = ["contrib/git/src", "contrib/git/tests/hostile.rs", "contrib/git/tests/limits.rs"]
+
+[[point]]
+id = "E1"
+title = "Clone, fetch, push and pull over HTTP"
+weight = 7
+direction = "at_least"
+target = "1"
+unit = "share of checks"
+cheapest = "L2"
+built_from = "contrib/git/tests/http.rs against real git's server; a public repository"
+watches = ["contrib/git/src/transport.rs", "contrib/git/src/cmd/clone.rs", "contrib/git/src/cmd/fetch.rs", "contrib/git/src/cmd/push.rs", "contrib/git/src/receive.rs"]
+
+[[point]]
+id = "E2"
+title = "Works on every kind of folder: overlays, mounts, files made when read, an MCP server, snapshots"
+weight = 4
+direction = "at_least"
+target = "1"
+unit = "share of tests"
+cheapest = "L2"
+built_from = "contrib/git/tests/folders.rs"
+watches = ["contrib/git/src/work.rs", "contrib/git/src/host.rs", "contrib/git/tests/folders.rs"]
+
+[[point]]
+id = "P1"
+title = "Everyday commands take about as long as in real git"
+weight = 5
+direction = "at_most"
+target = "goal.speed.usual_ratio"
+unit = "times real git, geometric mean"
+cheapest = "L2"
+built_from = "contrib/git/benches/git.rs on a made-up repository"
+watches = ["contrib/git/src"]
+
+[[point]]
+id = "P2"
+title = "A very large repository is usable (Linux: 12 million objects, 98,000 files)"
+weight = 5
+direction = "at_least"
+target = "goal.speed.big_share"
+unit = "share of commands within the limit"
+cheapest = "L2"
+built_from = "contrib/git/benches/git.rs --big"
+watches = ["contrib/git/src"]
+
+[[point]]
+id = "U1"
+title = "Every source file of real git is mapped to ours or left out for a reason, and reviewed at its version"
+weight = 3
+direction = "at_least"
+target = "goal.care.upstream_accounted"
+unit = "share of files"
+cheapest = "L2"
+built_from = "drift.py"
+watches = ["contrib/git/upstream.toml", "contrib/git/upstream.lock"]
+
+[[point]]
+id = "T1"
+title = "Our own tests run the code, since this verifier does not run in CI"
+weight = 7
+direction = "at_least"
+target = "goal.care.line_coverage"
+unit = "share of lines"
+cheapest = "L2"
+built_from = "cargo llvm-cov"
+watches = ["contrib/git/src", "contrib/git/tests"]

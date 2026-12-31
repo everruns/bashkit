@@ -1,0 +1,2013 @@
+$ git init -q . && git config maintenance.auto false && seq 1 40 >a && printf 'x\n' >b && printf 'gone\n' >c && printf '#!/bin/sh\n' >m && printf 'a\0b' >bin && git add . && git commit -qm one; change() { sed -i 's/^3$/three/;s/^5$/five/;s/^7$/seven/;s/^20$/twenty/;s/^38$/last/' a; }; unset HOME
+
+$ git add -p; echo "$?"; change; git add -p </dev/null; echo "$?"; git status -s
+| No changes.
+| 0
+| diff --git a/a b/a
+| index 1c99002..4a92cd8 100644
+| --- a/a
+| +++ b/a
+| @@ -1,10 +1,10 @@
+|  1
+|  2
+| -3
+| +three
+|  4
+| -5
+| +five
+|  6
+| -7
+| +seven
+|  8
+|  9
+|  10
+| (1/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,s,e,p,P,?]? 
+| 0
+|  M a
+
+$ printf 'y\nn\ny\n' | git add -p; git diff --cached --stat; git diff | grep '^[-+]'; git reset -q; printf 'n\ny\nn\n' | git add -p a; git diff --cached | grep '^[-+@]'; git reset -q --hard
+| diff --git a/a b/a
+| index 1c99002..4a92cd8 100644
+| --- a/a
+| +++ b/a
+| @@ -1,10 +1,10 @@
+|  1
+|  2
+| -3
+| +three
+|  4
+| -5
+| +five
+|  6
+| -7
+| +seven
+|  8
+|  9
+|  10
+| (1/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,s,e,p,P,?]? @@ -17,7 +17,7 @@
+|  17
+|  18
+|  19
+| -20
+| +twenty
+|  21
+|  22
+|  23
+| (2/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? @@ -35,6 +35,6 @@
+|  35
+|  36
+|  37
+| -38
+| +last
+|  39
+|  40
+| (3/3) Stage this hunk [y,n,q,a,d,K,J,g,/,e,p,P,?]? 
+|  a | 8 ++++----
+|  1 file changed, 4 insertions(+), 4 deletions(-)
+| --- a/a
+| +++ b/a
+| -20
+| +twenty
+| diff --git a/a b/a
+| index 1c99002..4a92cd8 100644
+| --- a/a
+| +++ b/a
+| @@ -1,10 +1,10 @@
+|  1
+|  2
+| -3
+| +three
+|  4
+| -5
+| +five
+|  6
+| -7
+| +seven
+|  8
+|  9
+|  10
+| (1/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,s,e,p,P,?]? @@ -17,7 +17,7 @@
+|  17
+|  18
+|  19
+| -20
+| +twenty
+|  21
+|  22
+|  23
+| (2/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? @@ -35,6 +35,6 @@
+|  35
+|  36
+|  37
+| -38
+| +last
+|  39
+|  40
+| (3/3) Stage this hunk [y,n,q,a,d,K,J,g,/,e,p,P,?]? 
+| --- a/a
+| +++ b/a
+| @@ -17,7 +17,7 @@
+| -20
+| +twenty
+
+$ change; printf 's\ny\nn\ny\nq\n' | git add -p; git diff --cached; git diff; git reset -q; printf 's\nn\ny\nn\nn\ny\n' | git add -p; git diff --cached; printf 'a\n' | git add -p; git diff --cached --stat; git reset -q
+| diff --git a/a b/a
+| index 1c99002..4a92cd8 100644
+| --- a/a
+| +++ b/a
+| @@ -1,10 +1,10 @@
+|  1
+|  2
+| -3
+| +three
+|  4
+| -5
+| +five
+|  6
+| -7
+| +seven
+|  8
+|  9
+|  10
+| (1/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,s,e,p,P,?]? Split into 3 hunks.
+| @@ -1,4 +1,4 @@
+|  1
+|  2
+| -3
+| +three
+|  4
+| (1/5) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? @@ -4,3 +4,3 @@
+|  4
+| -5
+| +five
+|  6
+| (2/5) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? @@ -6,5 +6,5 @@
+|  6
+| -7
+| +seven
+|  8
+|  9
+|  10
+| (3/5) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? @@ -17,7 +17,7 @@
+|  17
+|  18
+|  19
+| -20
+| +twenty
+|  21
+|  22
+|  23
+| (4/5) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? 
+| diff --git a/a b/a
+| index 1c99002..78fea24 100644
+| --- a/a
+| +++ b/a
+| @@ -1,10 +1,10 @@
+|  1
+|  2
+| -3
+| +three
+|  4
+|  5
+|  6
+| -7
+| +seven
+|  8
+|  9
+|  10
+| diff --git a/a b/a
+| index 78fea24..4a92cd8 100644
+| --- a/a
+| +++ b/a
+| @@ -2,7 +2,7 @@
+|  2
+|  three
+|  4
+| -5
+| +five
+|  6
+|  seven
+|  8
+| @@ -17,7 +17,7 @@ seven
+|  17
+|  18
+|  19
+| -20
+| +twenty
+|  21
+|  22
+|  23
+| @@ -35,6 +35,6 @@ seven
+|  35
+|  36
+|  37
+| -38
+| +last
+|  39
+|  40
+| diff --git a/a b/a
+| index 1c99002..4a92cd8 100644
+| --- a/a
+| +++ b/a
+| @@ -1,10 +1,10 @@
+|  1
+|  2
+| -3
+| +three
+|  4
+| -5
+| +five
+|  6
+| -7
+| +seven
+|  8
+|  9
+|  10
+| (1/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,s,e,p,P,?]? Split into 3 hunks.
+| @@ -1,4 +1,4 @@
+|  1
+|  2
+| -3
+| +three
+|  4
+| (1/5) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? @@ -4,3 +4,3 @@
+|  4
+| -5
+| +five
+|  6
+| (2/5) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? @@ -6,5 +6,5 @@
+|  6
+| -7
+| +seven
+|  8
+|  9
+|  10
+| (3/5) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? @@ -17,7 +17,7 @@
+|  17
+|  18
+|  19
+| -20
+| +twenty
+|  21
+|  22
+|  23
+| (4/5) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? @@ -35,6 +35,6 @@
+|  35
+|  36
+|  37
+| -38
+| +last
+|  39
+|  40
+| (5/5) Stage this hunk [y,n,q,a,d,K,J,g,/,e,p,P,?]? 
+| diff --git a/a b/a
+| index 1c99002..a3704ab 100644
+| --- a/a
+| +++ b/a
+| @@ -2,7 +2,7 @@
+|  2
+|  3
+|  4
+| -5
+| +five
+|  6
+|  7
+|  8
+| @@ -35,6 +35,6 @@
+|  35
+|  36
+|  37
+| -38
+| +last
+|  39
+|  40
+| diff --git a/a b/a
+| index a3704ab..4a92cd8 100644
+| --- a/a
+| +++ b/a
+| @@ -1,10 +1,10 @@
+|  1
+|  2
+| -3
+| +three
+|  4
+|  five
+|  6
+| -7
+| +seven
+|  8
+|  9
+|  10
+| (1/2) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,s,e,p,P,?]? 
+|  a | 10 +++++-----
+|  1 file changed, 5 insertions(+), 5 deletions(-)
+
+$ printf 'd\n' | git add -p; printf 'q\n' | git add -p; printf '?\nq\n' | git add -p; printf 'x\nyes\n\nz\ns\ns\n?\nn\n' | git add -p; git status -s
+| diff --git a/a b/a
+| index 1c99002..4a92cd8 100644
+| --- a/a
+| +++ b/a
+| @@ -1,10 +1,10 @@
+|  1
+|  2
+| -3
+| +three
+|  4
+| -5
+| +five
+|  6
+| -7
+| +seven
+|  8
+|  9
+|  10
+| (1/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,s,e,p,P,?]? 
+| diff --git a/a b/a
+| index 1c99002..4a92cd8 100644
+| --- a/a
+| +++ b/a
+| @@ -1,10 +1,10 @@
+|  1
+|  2
+| -3
+| +three
+|  4
+| -5
+| +five
+|  6
+| -7
+| +seven
+|  8
+|  9
+|  10
+| (1/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,s,e,p,P,?]? 
+| diff --git a/a b/a
+| index 1c99002..4a92cd8 100644
+| --- a/a
+| +++ b/a
+| @@ -1,10 +1,10 @@
+|  1
+|  2
+| -3
+| +three
+|  4
+| -5
+| +five
+|  6
+| -7
+| +seven
+|  8
+|  9
+|  10
+| (1/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,s,e,p,P,?]? y - stage this hunk
+| n - do not stage this hunk
+| q - quit; do not stage this hunk or any of the remaining ones
+| a - stage this hunk and all later hunks in the file
+| d - do not stage this hunk or any of the later hunks in the file
+| j - go to the next undecided hunk, roll over at the bottom
+| J - go to the next hunk, roll over at the bottom
+| k - go to the previous undecided hunk, roll over at the top
+| K - go to the previous hunk, roll over at the top
+| g - select a hunk to go to
+| / - search for a hunk matching the given regex
+| s - split the current hunk into smaller hunks
+| e - manually edit the current hunk
+| p - print the current hunk
+| P - print the current hunk using the pager
+| ? - print help
+| (1/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,s,e,p,P,?]? 
+| diff --git a/a b/a
+| index 1c99002..4a92cd8 100644
+| --- a/a
+| +++ b/a
+| @@ -1,10 +1,10 @@
+|  1
+|  2
+| -3
+| +three
+|  4
+| -5
+| +five
+|  6
+| -7
+| +seven
+|  8
+|  9
+|  10
+| (1/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,s,e,p,P,?]? Unknown command 'x' (use '?' for help)
+| (1/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,s,e,p,P,?]? Only one letter is expected, got 'yes'
+| (1/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,s,e,p,P,?]? (1/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,s,e,p,P,?]? Unknown command 'z' (use '?' for help)
+| (1/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,s,e,p,P,?]? Split into 3 hunks.
+| @@ -1,4 +1,4 @@
+|  1
+|  2
+| -3
+| +three
+|  4
+| (1/5) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? Sorry, cannot split this hunk
+| (1/5) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? y - stage this hunk
+| n - do not stage this hunk
+| q - quit; do not stage this hunk or any of the remaining ones
+| a - stage this hunk and all later hunks in the file
+| d - do not stage this hunk or any of the later hunks in the file
+| j - go to the next undecided hunk, roll over at the bottom
+| J - go to the next hunk, roll over at the bottom
+| k - go to the previous undecided hunk, roll over at the top
+| K - go to the previous hunk, roll over at the top
+| g - select a hunk to go to
+| / - search for a hunk matching the given regex
+| e - manually edit the current hunk
+| p - print the current hunk
+| P - print the current hunk using the pager
+| ? - print help
+| (1/5) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? @@ -4,3 +4,3 @@
+|  4
+| -5
+| +five
+|  6
+| (2/5) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? 
+|  M a
+
+$ printf 'J\nJ\nJ\nK\nK\nj\nk\nn\nk\ny\nj\np\nP\nn\n' | git add -p; git diff --cached --stat; git reset -q; printf 'g2\ng\n1\ng\n\n3\ng 9\ngx\n/last\n/nothing\n/\ntwenty\n/(\nq\n' | git add -p 2>&1 | sed 's/Malformed.*/Malformed/'; printf 'y\nK\nn\n?\nq\n' | git add -p; git diff --cached --stat; git reset -q
+| diff --git a/a b/a
+| index 1c99002..4a92cd8 100644
+| --- a/a
+| +++ b/a
+| @@ -1,10 +1,10 @@
+|  1
+|  2
+| -3
+| +three
+|  4
+| -5
+| +five
+|  6
+| -7
+| +seven
+|  8
+|  9
+|  10
+| (1/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,s,e,p,P,?]? @@ -17,7 +17,7 @@
+|  17
+|  18
+|  19
+| -20
+| +twenty
+|  21
+|  22
+|  23
+| (2/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? @@ -35,6 +35,6 @@
+|  35
+|  36
+|  37
+| -38
+| +last
+|  39
+|  40
+| (3/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? @@ -1,10 +1,10 @@
+|  1
+|  2
+| -3
+| +three
+|  4
+| -5
+| +five
+|  6
+| -7
+| +seven
+|  8
+|  9
+|  10
+| (1/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,s,e,p,P,?]? @@ -35,6 +35,6 @@
+|  35
+|  36
+|  37
+| -38
+| +last
+|  39
+|  40
+| (3/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? @@ -17,7 +17,7 @@
+|  17
+|  18
+|  19
+| -20
+| +twenty
+|  21
+|  22
+|  23
+| (2/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? @@ -35,6 +35,6 @@
+|  35
+|  36
+|  37
+| -38
+| +last
+|  39
+|  40
+| (3/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? @@ -17,7 +17,7 @@
+|  17
+|  18
+|  19
+| -20
+| +twenty
+|  21
+|  22
+|  23
+| (2/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? @@ -35,6 +35,6 @@
+|  35
+|  36
+|  37
+| -38
+| +last
+|  39
+|  40
+| (3/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? @@ -1,10 +1,10 @@
+|  1
+|  2
+| -3
+| +three
+|  4
+| -5
+| +five
+|  6
+| -7
+| +seven
+|  8
+|  9
+|  10
+| (1/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,s,e,p,P,?]? @@ -35,6 +35,6 @@
+|  35
+|  36
+|  37
+| -38
+| +last
+|  39
+|  40
+| (3/3) Stage this hunk [y,n,q,a,d,K,J,g,/,e,p,P,?]? No other undecided hunk
+| (3/3) Stage this hunk [y,n,q,a,d,K,J,g,/,e,p,P,?]? @@ -35,6 +35,6 @@
+|  35
+|  36
+|  37
+| -38
+| +last
+|  39
+|  40
+| (3/3) Stage this hunk [y,n,q,a,d,K,J,g,/,e,p,P,?]? @@ -35,6 +35,6 @@
+|  35
+|  36
+|  37
+| -38
+| +last
+|  39
+|  40
+| (3/3) Stage this hunk [y,n,q,a,d,K,J,g,/,e,p,P,?]? 
+|  a | 6 +++---
+|  1 file changed, 3 insertions(+), 3 deletions(-)
+| diff --git a/a b/a
+| index 1c99002..4a92cd8 100644
+| --- a/a
+| +++ b/a
+| @@ -1,10 +1,10 @@
+|  1
+|  2
+| -3
+| +three
+|  4
+| -5
+| +five
+|  6
+| -7
+| +seven
+|  8
+|  9
+|  10
+| (1/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,s,e,p,P,?]? @@ -17,7 +17,7 @@
+|  17
+|  18
+|  19
+| -20
+| +twenty
+|  21
+|  22
+|  23
+| (2/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]?   1:  -1,10 +1,10        -3
+|   2:  -17,7 +17,7        -20
+|   3:  -35,6 +35,6        -38
+| go to which hunk? @@ -1,10 +1,10 @@
+|  1
+|  2
+| -3
+| +three
+|  4
+| -5
+| +five
+|  6
+| -7
+| +seven
+|  8
+|  9
+|  10
+| (1/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,s,e,p,P,?]?   1:  -1,10 +1,10        -3
+|   2:  -17,7 +17,7        -20
+|   3:  -35,6 +35,6        -38
+| go to which hunk? go to which hunk? @@ -35,6 +35,6 @@
+|  35
+|  36
+|  37
+| -38
+| +last
+|  39
+|  40
+| (3/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? Sorry, only 3 hunks available.
+| (3/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? Invalid number: 'x'
+| (3/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? (3/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? No hunk matches the given pattern
+| (3/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? search for regex? @@ -17,7 +17,7 @@
+|  17
+|  18
+|  19
+| -20
+| +twenty
+|  21
+|  22
+|  23
+| (2/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? Malformed
+| (2/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? 
+| diff --git a/a b/a
+| index 1c99002..4a92cd8 100644
+| --- a/a
+| +++ b/a
+| @@ -1,10 +1,10 @@
+|  1
+|  2
+| -3
+| +three
+|  4
+| -5
+| +five
+|  6
+| -7
+| +seven
+|  8
+|  9
+|  10
+| (1/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,s,e,p,P,?]? @@ -17,7 +17,7 @@
+|  17
+|  18
+|  19
+| -20
+| +twenty
+|  21
+|  22
+|  23
+| (2/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? @@ -1,10 +1,10 @@
+|  1
+|  2
+| -3
+| +three
+|  4
+| -5
+| +five
+|  6
+| -7
+| +seven
+|  8
+|  9
+|  10
+| (1/3) Stage this hunk (was: y) [y,n,q,a,d,k,K,j,J,g,/,s,e,p,P,?]? @@ -17,7 +17,7 @@
+|  17
+|  18
+|  19
+| -20
+| +twenty
+|  21
+|  22
+|  23
+| (2/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? y - stage this hunk
+| n - do not stage this hunk
+| q - quit; do not stage this hunk or any of the remaining ones
+| a - stage this hunk and all later hunks in the file
+| d - do not stage this hunk or any of the later hunks in the file
+| j - go to the next undecided hunk, roll over at the bottom
+| J - go to the next hunk, roll over at the bottom
+| k - go to the previous undecided hunk, roll over at the top
+| K - go to the previous hunk, roll over at the top
+| g - select a hunk to go to
+| / - search for a hunk matching the given regex
+| e - manually edit the current hunk
+| p - print the current hunk
+| P - print the current hunk using the pager
+| ? - print help
+| (2/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? 
+
+$ GIT_EDITOR="sed -i 's/^+three/+THREE/'" ; export GIT_EDITOR; printf 'e\nn\nn\n' | git add -p; git diff --cached | grep '^[-+]'; git reset -q; GIT_EDITOR="sed -i /^+five/d" ; printf 'e\nn\nn\n' | git add -p; git diff --cached; git reset -q; GIT_EDITOR="sed -i d"; printf 'e\nn\nn\nn\n' | git add -p; GIT_EDITOR="sed -i 's/^ 4/ 44/'"; printf 'e\nmaybe\nn\nn\nn\nn\n' | git add -p; git status -s; GIT_EDITOR=cat; printf 's\ne\nn\ne\nn\nn\n' | git add -p | grep '^#'; git diff --cached --stat; unset GIT_EDITOR; git reset -q --hard
+| diff --git a/a b/a
+| index 1c99002..4a92cd8 100644
+| --- a/a
+| +++ b/a
+| @@ -1,10 +1,10 @@
+|  1
+|  2
+| -3
+| +three
+|  4
+| -5
+| +five
+|  6
+| -7
+| +seven
+|  8
+|  9
+|  10
+| (1/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,s,e,p,P,?]? @@ -17,7 +17,7 @@
+|  17
+|  18
+|  19
+| -20
+| +twenty
+|  21
+|  22
+|  23
+| (2/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? @@ -35,6 +35,6 @@
+|  35
+|  36
+|  37
+| -38
+| +last
+|  39
+|  40
+| (3/3) Stage this hunk [y,n,q,a,d,K,J,g,/,e,p,P,?]? 
+| --- a/a
+| +++ b/a
+| -3
+| +THREE
+| -5
+| +five
+| -7
+| +seven
+| diff --git a/a b/a
+| index 1c99002..4a92cd8 100644
+| --- a/a
+| +++ b/a
+| @@ -1,10 +1,10 @@
+|  1
+|  2
+| -3
+| +three
+|  4
+| -5
+| +five
+|  6
+| -7
+| +seven
+|  8
+|  9
+|  10
+| (1/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,s,e,p,P,?]? @@ -17,7 +17,7 @@
+|  17
+|  18
+|  19
+| -20
+| +twenty
+|  21
+|  22
+|  23
+| (2/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? @@ -35,6 +35,6 @@
+|  35
+|  36
+|  37
+| -38
+| +last
+|  39
+|  40
+| (3/3) Stage this hunk [y,n,q,a,d,K,J,g,/,e,p,P,?]? 
+| diff --git a/a b/a
+| index 1c99002..c44817e 100644
+| --- a/a
+| +++ b/a
+| @@ -1,10 +1,9 @@
+|  1
+|  2
+| -3
+| +three
+|  4
+| -5
+|  6
+| -7
+| +seven
+|  8
+|  9
+|  10
+| diff --git a/a b/a
+| index 1c99002..4a92cd8 100644
+| --- a/a
+| +++ b/a
+| @@ -1,10 +1,10 @@
+|  1
+|  2
+| -3
+| +three
+|  4
+| -5
+| +five
+|  6
+| -7
+| +seven
+|  8
+|  9
+|  10
+| (1/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,s,e,p,P,?]? (1/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,s,e,p,P,?]? @@ -17,7 +17,7 @@
+|  17
+|  18
+|  19
+| -20
+| +twenty
+|  21
+|  22
+|  23
+| (2/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? @@ -35,6 +35,6 @@
+|  35
+|  36
+|  37
+| -38
+| +last
+|  39
+|  40
+| (3/3) Stage this hunk [y,n,q,a,d,K,J,g,/,e,p,P,?]? 
+| diff --git a/a b/a
+| index 1c99002..4a92cd8 100644
+| --- a/a
+| +++ b/a
+| @@ -1,10 +1,10 @@
+|  1
+|  2
+| -3
+| +three
+|  4
+| -5
+| +five
+|  6
+| -7
+| +seven
+|  8
+|  9
+|  10
+| (1/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,s,e,p,P,?]? Your edited hunk does not apply. Edit again (saying "no" discards!) [y/n]? Your edited hunk does not apply. Edit again (saying "no" discards!) [y/n]? (1/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,s,e,p,P,?]? @@ -17,7 +17,7 @@
+|  17
+|  18
+|  19
+| -20
+| +twenty
+|  21
+|  22
+|  23
+| (2/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? @@ -35,6 +35,6 @@
+|  35
+|  36
+|  37
+| -38
+| +last
+|  39
+|  40
+| (3/3) Stage this hunk [y,n,q,a,d,K,J,g,/,e,p,P,?]? 
+|  M a
+| # ---
+| # To remove '-' lines, make them ' ' lines (context).
+| # To remove '+' lines, delete them.
+| # Lines starting with # will be removed.
+| # If the patch applies cleanly, the edited hunk will immediately be marked for staging.
+| # If it does not apply cleanly, you will be given an opportunity to
+| # edit again.  If all lines of the hunk are removed, then the edit is
+| # aborted and the hunk is left unchanged.
+| # ---
+| # To remove '-' lines, make them ' ' lines (context).
+| # To remove '+' lines, delete them.
+| # Lines starting with # will be removed.
+| # If the patch applies cleanly, the edited hunk will immediately be marked for staging.
+| # If it does not apply cleanly, you will be given an opportunity to
+| # edit again.  If all lines of the hunk are removed, then the edit is
+| # aborted and the hunk is left unchanged.
+|  a | 4 ++--
+|  1 file changed, 2 insertions(+), 2 deletions(-)
+! error: patch failed: a:1
+! error: a: patch does not apply
+! error: 'git apply --cached' failed
+
+$ rm c; chmod +x m; echo y >>m; echo z >>b; printf 'c\0d' >bin; printf 'y\nn\ny\ny\ny\n' | git add -p; git status -s; git diff --cached | cat; git reset -q; printf 'n\ny\nn\nn\n?\nq\n' | git add -p c m; git status -s; printf 'y\n' | git add -p bin; git reset -q --hard
+| diff --git a/b b/b
+| index 587be6b..206b378 100644
+| --- a/b
+| +++ b/b
+| @@ -1 +1,2 @@
+|  x
+| +z
+| (1/1) Stage this hunk [y,n,q,a,d,e,p,P,?]? 
+| diff --git a/c b/c
+| deleted file mode 100644
+| index 286c5f5..0000000
+| --- a/c
+| +++ /dev/null
+| @@ -1 +0,0 @@
+| -gone
+| (1/1) Stage deletion [y,n,q,a,d,p,P,?]? 
+| diff --git a/m b/m
+| index 1a24852..e2f4b7c
+| --- a/m
+| +++ b/m
+| old mode 100644
+| new mode 100755
+| (1/2) Stage mode change [y,n,q,a,d,k,K,j,J,g,/,p,P,?]? @@ -1 +1,2 @@
+|  #!/bin/sh
+| +y
+| (2/2) Stage this hunk [y,n,q,a,d,K,J,g,/,e,p,P,?]? 
+| M  b
+|  M bin
+|  D c
+| M  m
+| diff --git a/b b/b
+| index 587be6b..206b378 100644
+| --- a/b
+| +++ b/b
+| @@ -1 +1,2 @@
+|  x
+| +z
+| diff --git a/m b/m
+| old mode 100644
+| new mode 100755
+| index 1a24852..e2f4b7c
+| --- a/m
+| +++ b/m
+| @@ -1 +1,2 @@
+|  #!/bin/sh
+| +y
+| diff --git a/c b/c
+| deleted file mode 100644
+| index 286c5f5..0000000
+| --- a/c
+| +++ /dev/null
+| @@ -1 +0,0 @@
+| -gone
+| (1/1) Stage deletion [y,n,q,a,d,p,P,?]? 
+| diff --git a/m b/m
+| index 1a24852..e2f4b7c
+| --- a/m
+| +++ b/m
+| old mode 100644
+| new mode 100755
+| (1/2) Stage mode change [y,n,q,a,d,k,K,j,J,g,/,p,P,?]? @@ -1 +1,2 @@
+|  #!/bin/sh
+| +y
+| (2/2) Stage this hunk [y,n,q,a,d,K,J,g,/,e,p,P,?]? 
+|  M b
+|  M bin
+|  D c
+| MM m
+| Only binary files changed.
+
+$ echo new >n; : >empty; git add -N n empty; printf 'y\ny\n' | git add -p; git status -s; git reset -q; rm n empty; printf 'no newline' >b; printf 'y\n' | git add -p; git diff --cached; git reset -q --hard
+| diff --git a/empty b/empty
+| new file mode 100644
+| index 0000000..e69de29
+| (1/1) Stage addition [y,n,q,a,d,?]? 
+| diff --git a/n b/n
+| new file mode 100644
+| index 0000000..3e75765
+| --- /dev/null
+| +++ b/n
+| @@ -0,0 +1 @@
+| +new
+| (1/1) Stage addition [y,n,q,a,d,e,p,P,?]? 
+| A  empty
+| A  n
+| diff --git a/b b/b
+| index 587be6b..20cbb4d 100644
+| --- a/b
+| +++ b/b
+| @@ -1 +1 @@
+| -x
+| +no newline
+| \ No newline at end of file
+| (1/1) Stage this hunk [y,n,q,a,d,e,p,P,?]? 
+| diff --git a/b b/b
+| index 587be6b..20cbb4d 100644
+| --- a/b
+| +++ b/b
+| @@ -1 +1 @@
+| -x
+| +no newline
+| \ No newline at end of file
+
+$ change; git add a; printf 's\ny\nn\nn\ny\nn\n' | git reset -p; git diff --cached; git diff; printf 'y\ny\ny\n' | git reset -p HEAD; git status -s; git add a; printf '?\nq\n' | git reset -p; git commit -qm two; printf 'y\nn\nn\n' | git reset -p HEAD~1; git status -s; git diff --cached; printf '?\nq\n' | git reset -p HEAD~1; git reset -q --hard; echo i >i; git add i; printf 'y\n' | git reset -p; git status -s; rm -f i
+| diff --git a/a b/a
+| index 1c99002..4a92cd8 100644
+| --- a/a
+| +++ b/a
+| @@ -1,10 +1,10 @@
+|  1
+|  2
+| -3
+| +three
+|  4
+| -5
+| +five
+|  6
+| -7
+| +seven
+|  8
+|  9
+|  10
+| (1/3) Unstage this hunk [y,n,q,a,d,k,K,j,J,g,/,s,e,p,P,?]? Split into 3 hunks.
+| @@ -1,4 +1,4 @@
+|  1
+|  2
+| -3
+| +three
+|  4
+| (1/5) Unstage this hunk [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? @@ -4,3 +4,3 @@
+|  4
+| -5
+| +five
+|  6
+| (2/5) Unstage this hunk [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? @@ -6,5 +6,5 @@
+|  6
+| -7
+| +seven
+|  8
+|  9
+|  10
+| (3/5) Unstage this hunk [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? @@ -17,7 +17,7 @@
+|  17
+|  18
+|  19
+| -20
+| +twenty
+|  21
+|  22
+|  23
+| (4/5) Unstage this hunk [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? @@ -35,6 +35,6 @@
+|  35
+|  36
+|  37
+| -38
+| +last
+|  39
+|  40
+| (5/5) Unstage this hunk [y,n,q,a,d,K,J,g,/,e,p,P,?]? 
+| diff --git a/a b/a
+| index 1c99002..40bc9ca 100644
+| --- a/a
+| +++ b/a
+| @@ -2,9 +2,9 @@
+|  2
+|  3
+|  4
+| -5
+| +five
+|  6
+| -7
+| +seven
+|  8
+|  9
+|  10
+| @@ -35,6 +35,6 @@
+|  35
+|  36
+|  37
+| -38
+| +last
+|  39
+|  40
+| diff --git a/a b/a
+| index 40bc9ca..4a92cd8 100644
+| --- a/a
+| +++ b/a
+| @@ -1,6 +1,6 @@
+|  1
+|  2
+| -3
+| +three
+|  4
+|  five
+|  6
+| @@ -17,7 +17,7 @@ seven
+|  17
+|  18
+|  19
+| -20
+| +twenty
+|  21
+|  22
+|  23
+| diff --git a/a b/a
+| index 1c99002..40bc9ca 100644
+| --- a/a
+| +++ b/a
+| @@ -2,9 +2,9 @@
+|  2
+|  3
+|  4
+| -5
+| +five
+|  6
+| -7
+| +seven
+|  8
+|  9
+|  10
+| (1/2) Unstage this hunk [y,n,q,a,d,k,K,j,J,g,/,s,e,p,P,?]? @@ -35,6 +35,6 @@
+|  35
+|  36
+|  37
+| -38
+| +last
+|  39
+|  40
+| (2/2) Unstage this hunk [y,n,q,a,d,K,J,g,/,e,p,P,?]? 
+|  M a
+| diff --git a/a b/a
+| index 1c99002..4a92cd8 100644
+| --- a/a
+| +++ b/a
+| @@ -1,10 +1,10 @@
+|  1
+|  2
+| -3
+| +three
+|  4
+| -5
+| +five
+|  6
+| -7
+| +seven
+|  8
+|  9
+|  10
+| (1/3) Unstage this hunk [y,n,q,a,d,k,K,j,J,g,/,s,e,p,P,?]? y - unstage this hunk
+| n - do not unstage this hunk
+| q - quit; do not unstage this hunk or any of the remaining ones
+| a - unstage this hunk and all later hunks in the file
+| d - do not unstage this hunk or any of the later hunks in the file
+| j - go to the next undecided hunk, roll over at the bottom
+| J - go to the next hunk, roll over at the bottom
+| k - go to the previous undecided hunk, roll over at the top
+| K - go to the previous hunk, roll over at the top
+| g - select a hunk to go to
+| / - search for a hunk matching the given regex
+| s - split the current hunk into smaller hunks
+| e - manually edit the current hunk
+| p - print the current hunk
+| P - print the current hunk using the pager
+| ? - print help
+| (1/3) Unstage this hunk [y,n,q,a,d,k,K,j,J,g,/,s,e,p,P,?]? 
+| diff --git b/a a/a
+| index 4a92cd8..1c99002 100644
+| --- b/a
+| +++ a/a
+| @@ -1,10 +1,10 @@
+|  1
+|  2
+| -three
+| +3
+|  4
+| -five
+| +5
+|  6
+| -seven
+| +7
+|  8
+|  9
+|  10
+| (1/3) Apply this hunk to index [y,n,q,a,d,k,K,j,J,g,/,s,e,p,P,?]? @@ -17,7 +17,7 @@ seven
+|  17
+|  18
+|  19
+| -twenty
+| +20
+|  21
+|  22
+|  23
+| (2/3) Apply this hunk to index [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? @@ -35,6 +35,6 @@ twenty
+|  35
+|  36
+|  37
+| -last
+| +38
+|  39
+|  40
+| (3/3) Apply this hunk to index [y,n,q,a,d,K,J,g,/,e,p,P,?]? 
+| MM a
+| diff --git a/a b/a
+| index 4a92cd8..cf2e6f3 100644
+| --- a/a
+| +++ b/a
+| @@ -1,10 +1,10 @@
+|  1
+|  2
+| -three
+| +3
+|  4
+| -five
+| +5
+|  6
+| -seven
+| +7
+|  8
+|  9
+|  10
+| diff --git b/a a/a
+| index cf2e6f3..1c99002 100644
+| --- b/a
+| +++ a/a
+| @@ -17,7 +17,7 @@
+|  17
+|  18
+|  19
+| -twenty
+| +20
+|  21
+|  22
+|  23
+| (1/2) Apply this hunk to index [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? y - apply this hunk to index
+| n - do not apply this hunk to index
+| q - quit; do not apply this hunk or any of the remaining ones
+| a - apply this hunk and all later hunks in the file
+| d - do not apply this hunk or any of the later hunks in the file
+| j - go to the next undecided hunk, roll over at the bottom
+| J - go to the next hunk, roll over at the bottom
+| k - go to the previous undecided hunk, roll over at the top
+| K - go to the previous hunk, roll over at the top
+| g - select a hunk to go to
+| / - search for a hunk matching the given regex
+| e - manually edit the current hunk
+| p - print the current hunk
+| P - print the current hunk using the pager
+| ? - print help
+| (1/2) Apply this hunk to index [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? 
+| diff --git a/i b/i
+| new file mode 100644
+| index 0000000..0ddf2ba
+| --- /dev/null
+| +++ b/i
+| @@ -0,0 +1 @@
+| +i
+| (1/1) Unstage addition [y,n,q,a,d,e,p,P,?]? 
+| ?? i
+
+$ git reset -q --hard HEAD~1; change; printf 'y\nn\n?\ny\n' | git checkout -p; git diff | grep '^[-+@]'; git add a; sed -i 's/^10$/ten/' a; printf 'y\ny\ny\n' | git checkout -p HEAD; git status -s; git reset -q --hard; change; printf 's\nn\ny\nn\nn\n?\nq\n' | git checkout -p HEAD a; git status -s; git diff | grep '^[-+@]'; git reset -q --hard
+| diff --git a/a b/a
+| index 1c99002..4a92cd8 100644
+| --- a/a
+| +++ b/a
+| @@ -1,10 +1,10 @@
+|  1
+|  2
+| -3
+| +three
+|  4
+| -5
+| +five
+|  6
+| -7
+| +seven
+|  8
+|  9
+|  10
+| (1/3) Discard this hunk from worktree [y,n,q,a,d,k,K,j,J,g,/,s,e,p,P,?]? @@ -17,7 +17,7 @@
+|  17
+|  18
+|  19
+| -20
+| +twenty
+|  21
+|  22
+|  23
+| (2/3) Discard this hunk from worktree [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? @@ -35,6 +35,6 @@
+|  35
+|  36
+|  37
+| -38
+| +last
+|  39
+|  40
+| (3/3) Discard this hunk from worktree [y,n,q,a,d,K,J,g,/,e,p,P,?]? y - discard this hunk from worktree
+| n - do not discard this hunk from worktree
+| q - quit; do not discard this hunk or any of the remaining ones
+| a - discard this hunk and all later hunks in the file
+| d - do not discard this hunk or any of the later hunks in the file
+| J - go to the next hunk, roll over at the bottom
+| K - go to the previous hunk, roll over at the top
+| g - select a hunk to go to
+| / - search for a hunk matching the given regex
+| e - manually edit the current hunk
+| p - print the current hunk
+| P - print the current hunk using the pager
+| ? - print help
+| (3/3) Discard this hunk from worktree [y,n,q,a,d,K,J,g,/,e,p,P,?]? 
+| --- a/a
+| +++ b/a
+| @@ -17,7 +17,7 @@
+| -20
+| +twenty
+| diff --git a/a b/a
+| index 1c99002..6c0c265 100644
+| --- a/a
+| +++ b/a
+| @@ -7,7 +7,7 @@
+|  7
+|  8
+|  9
+| -10
+| +ten
+|  11
+|  12
+|  13
+| (1/2) Discard this hunk from index and worktree [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? @@ -17,7 +17,7 @@
+|  17
+|  18
+|  19
+| -20
+| +twenty
+|  21
+|  22
+|  23
+| (2/2) Discard this hunk from index and worktree [y,n,q,a,d,K,J,g,/,e,p,P,?]? The selected hunks do not apply to the index!
+| Apply them to the worktree anyway? 
+| MM a
+| diff --git a/a b/a
+| index 1c99002..4a92cd8 100644
+| --- a/a
+| +++ b/a
+| @@ -1,10 +1,10 @@
+|  1
+|  2
+| -3
+| +three
+|  4
+| -5
+| +five
+|  6
+| -7
+| +seven
+|  8
+|  9
+|  10
+| (1/3) Discard this hunk from index and worktree [y,n,q,a,d,k,K,j,J,g,/,s,e,p,P,?]? Split into 3 hunks.
+| @@ -1,4 +1,4 @@
+|  1
+|  2
+| -3
+| +three
+|  4
+| (1/5) Discard this hunk from index and worktree [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? @@ -4,3 +4,3 @@
+|  4
+| -5
+| +five
+|  6
+| (2/5) Discard this hunk from index and worktree [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? @@ -6,5 +6,5 @@
+|  6
+| -7
+| +seven
+|  8
+|  9
+|  10
+| (3/5) Discard this hunk from index and worktree [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? @@ -17,7 +17,7 @@
+|  17
+|  18
+|  19
+| -20
+| +twenty
+|  21
+|  22
+|  23
+| (4/5) Discard this hunk from index and worktree [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? @@ -35,6 +35,6 @@
+|  35
+|  36
+|  37
+| -38
+| +last
+|  39
+|  40
+| (5/5) Discard this hunk from index and worktree [y,n,q,a,d,K,J,g,/,e,p,P,?]? y - discard this hunk from index and worktree
+| n - do not discard this hunk from index and worktree
+| q - quit; do not discard this hunk or any of the remaining ones
+| a - discard this hunk and all later hunks in the file
+| d - do not discard this hunk or any of the later hunks in the file
+| J - go to the next hunk, roll over at the bottom
+| K - go to the previous hunk, roll over at the top
+| g - select a hunk to go to
+| / - search for a hunk matching the given regex
+| e - manually edit the current hunk
+| p - print the current hunk
+| P - print the current hunk using the pager
+| ? - print help
+| (5/5) Discard this hunk from index and worktree [y,n,q,a,d,K,J,g,/,e,p,P,?]? The selected hunks do not apply to the index!
+| Apply them to the worktree anyway? Nothing was applied.
+| 
+| 
+|  M a
+| --- a/a
+| +++ b/a
+| @@ -1,10 +1,10 @@
+| -3
+| +three
+| -5
+| +five
+| -7
+| +seven
+| @@ -17,7 +17,7 @@
+| -20
+| +twenty
+| @@ -35,6 +35,6 @@
+| -38
+| +last
+! error: patch failed: a:7
+! error: a: patch does not apply
+! error: patch failed: a:4
+! error: a: patch does not apply
+
+$ change; git commit -qam two; printf 'y\nn\n?\nn\n' | git checkout -p HEAD~1; git status -s; git diff HEAD | grep '^[-+@]'; git reset -q --hard; printf 'y\nn\nn\n' | git restore -p --source=HEAD~1; git status -s; git reset -q --hard; printf 'y\nn\nn\n' | git restore -p --source=HEAD~1 --staged; git status -s; git reset -q --hard; sed -i 1d a; printf 'y\n' | git restore -p; git status -s; sed -i 1d a; printf 'y\n' | git restore -p -s HEAD a; git status -s; sed -i 1d a; git add a; printf 'y\n' | git restore -p --staged a; git status -s; git restore -p --staged --worktree a </dev/null; git reset -q --hard
+| diff --git b/a a/a
+| index 4a92cd8..1c99002 100644
+| --- b/a
+| +++ a/a
+| @@ -1,10 +1,10 @@
+|  1
+|  2
+| -three
+| +3
+|  4
+| -five
+| +5
+|  6
+| -seven
+| +7
+|  8
+|  9
+|  10
+| (1/3) Apply this hunk to index and worktree [y,n,q,a,d,k,K,j,J,g,/,s,e,p,P,?]? @@ -17,7 +17,7 @@ seven
+|  17
+|  18
+|  19
+| -twenty
+| +20
+|  21
+|  22
+|  23
+| (2/3) Apply this hunk to index and worktree [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? @@ -35,6 +35,6 @@ twenty
+|  35
+|  36
+|  37
+| -last
+| +38
+|  39
+|  40
+| (3/3) Apply this hunk to index and worktree [y,n,q,a,d,K,J,g,/,e,p,P,?]? y - apply this hunk to index and worktree
+| n - do not apply this hunk to index and worktree
+| q - quit; do not apply this hunk or any of the remaining ones
+| a - apply this hunk and all later hunks in the file
+| d - do not apply this hunk or any of the later hunks in the file
+| J - go to the next hunk, roll over at the bottom
+| K - go to the previous hunk, roll over at the top
+| g - select a hunk to go to
+| / - search for a hunk matching the given regex
+| e - manually edit the current hunk
+| p - print the current hunk
+| P - print the current hunk using the pager
+| ? - print help
+| (3/3) Apply this hunk to index and worktree [y,n,q,a,d,K,J,g,/,e,p,P,?]? 
+| M  a
+| --- a/a
+| +++ b/a
+| @@ -1,10 +1,10 @@
+| -three
+| +3
+| -five
+| +5
+| -seven
+| +7
+| diff --git b/a a/a
+| index 4a92cd8..1c99002 100644
+| --- b/a
+| +++ a/a
+| @@ -1,10 +1,10 @@
+|  1
+|  2
+| -three
+| +3
+|  4
+| -five
+| +5
+|  6
+| -seven
+| +7
+|  8
+|  9
+|  10
+| (1/3) Apply this hunk to worktree [y,n,q,a,d,k,K,j,J,g,/,s,e,p,P,?]? @@ -17,7 +17,7 @@ seven
+|  17
+|  18
+|  19
+| -twenty
+| +20
+|  21
+|  22
+|  23
+| (2/3) Apply this hunk to worktree [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? @@ -35,6 +35,6 @@ twenty
+|  35
+|  36
+|  37
+| -last
+| +38
+|  39
+|  40
+| (3/3) Apply this hunk to worktree [y,n,q,a,d,K,J,g,/,e,p,P,?]? 
+|  M a
+| diff --git b/a a/a
+| index 4a92cd8..1c99002 100644
+| --- b/a
+| +++ a/a
+| @@ -1,10 +1,10 @@
+|  1
+|  2
+| -three
+| +3
+|  4
+| -five
+| +5
+|  6
+| -seven
+| +7
+|  8
+|  9
+|  10
+| (1/3) Apply this hunk to index [y,n,q,a,d,k,K,j,J,g,/,s,e,p,P,?]? @@ -17,7 +17,7 @@ seven
+|  17
+|  18
+|  19
+| -twenty
+| +20
+|  21
+|  22
+|  23
+| (2/3) Apply this hunk to index [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? @@ -35,6 +35,6 @@ twenty
+|  35
+|  36
+|  37
+| -last
+| +38
+|  39
+|  40
+| (3/3) Apply this hunk to index [y,n,q,a,d,K,J,g,/,e,p,P,?]? 
+| MM a
+| diff --git a/a b/a
+| index 4a92cd8..9740ad5 100644
+| --- a/a
+| +++ b/a
+| @@ -1,4 +1,3 @@
+| -1
+|  2
+|  three
+|  4
+| (1/1) Discard this hunk from worktree [y,n,q,a,d,e,p,P,?]? 
+| diff --git a/a b/a
+| index 4a92cd8..9740ad5 100644
+| --- a/a
+| +++ b/a
+| @@ -1,4 +1,3 @@
+| -1
+|  2
+|  three
+|  4
+| (1/1) Discard this hunk from worktree [y,n,q,a,d,e,p,P,?]? 
+| diff --git a/a b/a
+| index 4a92cd8..9740ad5 100644
+| --- a/a
+| +++ b/a
+| @@ -1,4 +1,3 @@
+| -1
+|  2
+|  three
+|  4
+| (1/1) Unstage this hunk [y,n,q,a,d,e,p,P,?]? 
+|  M a
+| diff --git a/a b/a
+| index 4a92cd8..9740ad5 100644
+| --- a/a
+| +++ b/a
+| @@ -1,4 +1,3 @@
+| -1
+|  2
+|  three
+|  4
+| (1/1) Discard this hunk from index and worktree [y,n,q,a,d,e,p,P,?]? 
+
+$ git reset -q --hard HEAD~1; change; printf 'y\nn\nn\n' | git commit -p -m part; git show --stat --format=%s; git status -s; printf 'n\nn\n' | git commit -p -m none; printf 'y\nn\n' | git commit -q -p --amend --no-edit; git show --format=%s; printf 'y\n' | git stash -p; git stash show -p; git status -s; git stash drop -q; git reset -q --hard; seq 1 40 >a; echo z >>b; printf 'n\nn\nn\ny\n' | git stash push -p -m only; git status -s; git stash show -p; git reset -q --hard
+| diff --git a/a b/a
+| index 1c99002..4a92cd8 100644
+| --- a/a
+| +++ b/a
+| @@ -1,10 +1,10 @@
+|  1
+|  2
+| -3
+| +three
+|  4
+| -5
+| +five
+|  6
+| -7
+| +seven
+|  8
+|  9
+|  10
+| (1/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,s,e,p,P,?]? @@ -17,7 +17,7 @@
+|  17
+|  18
+|  19
+| -20
+| +twenty
+|  21
+|  22
+|  23
+| (2/3) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? @@ -35,6 +35,6 @@
+|  35
+|  36
+|  37
+| -38
+| +last
+|  39
+|  40
+| (3/3) Stage this hunk [y,n,q,a,d,K,J,g,/,e,p,P,?]? 
+| [main b8731e3] part
+|  Author: A U Thor <author@example.com>
+|  1 file changed, 3 insertions(+), 3 deletions(-)
+| part
+| 
+|  a | 6 +++---
+|  1 file changed, 3 insertions(+), 3 deletions(-)
+|  M a
+| diff --git a/a b/a
+| index a7094e7..4a92cd8 100644
+| --- a/a
+| +++ b/a
+| @@ -17,7 +17,7 @@ seven
+|  17
+|  18
+|  19
+| -20
+| +twenty
+|  21
+|  22
+|  23
+| (1/2) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? @@ -35,6 +35,6 @@ seven
+|  35
+|  36
+|  37
+| -38
+| +last
+|  39
+|  40
+| (2/2) Stage this hunk [y,n,q,a,d,K,J,g,/,e,p,P,?]? 
+| On branch main
+| Changes not staged for commit:
+|   (use "git add <file>..." to update what will be committed)
+|   (use "git restore <file>..." to discard changes in working directory)
+| 	modified:   a
+| 
+| no changes added to commit (use "git add" and/or "git commit -a")
+| diff --git a/a b/a
+| index a7094e7..4a92cd8 100644
+| --- a/a
+| +++ b/a
+| @@ -17,7 +17,7 @@ seven
+|  17
+|  18
+|  19
+| -20
+| +twenty
+|  21
+|  22
+|  23
+| (1/2) Stage this hunk [y,n,q,a,d,k,K,j,J,g,/,e,p,P,?]? @@ -35,6 +35,6 @@ seven
+|  35
+|  36
+|  37
+| -38
+| +last
+|  39
+|  40
+| (2/2) Stage this hunk [y,n,q,a,d,K,J,g,/,e,p,P,?]? 
+| part
+| 
+| diff --git a/a b/a
+| index 1c99002..edc1063 100644
+| --- a/a
+| +++ b/a
+| @@ -1,10 +1,10 @@
+|  1
+|  2
+| -3
+| +three
+|  4
+| -5
+| +five
+|  6
+| -7
+| +seven
+|  8
+|  9
+|  10
+| @@ -17,7 +17,7 @@
+|  17
+|  18
+|  19
+| -20
+| +twenty
+|  21
+|  22
+|  23
+| diff --git a/a b/a
+| index edc1063..4a92cd8 100644
+| --- a/a
+| +++ b/a
+| @@ -35,6 +35,6 @@ twenty
+|  35
+|  36
+|  37
+| -38
+| +last
+|  39
+|  40
+| (1/1) Stash this hunk [y,n,q,a,d,e,p,P,?]? 
+| Saved working directory and index state WIP on main: 2a50e05 part
+| diff --git a/a b/a
+| index edc1063..4a92cd8 100644
+| --- a/a
+| +++ b/a
+| @@ -35,6 +35,6 @@ twenty
+|  35
+|  36
+|  37
+| -38
+| +last
+|  39
+|  40
+| diff --git a/a b/a
+| index edc1063..1c99002 100644
+| --- a/a
+| +++ b/a
+| @@ -1,10 +1,10 @@
+|  1
+|  2
+| -three
+| +3
+|  4
+| -five
+| +5
+|  6
+| -seven
+| +7
+|  8
+|  9
+|  10
+| (1/2) Stash this hunk [y,n,q,a,d,k,K,j,J,g,/,s,e,p,P,?]? @@ -17,7 +17,7 @@ seven
+|  17
+|  18
+|  19
+| -twenty
+| +20
+|  21
+|  22
+|  23
+| (2/2) Stash this hunk [y,n,q,a,d,K,J,g,/,e,p,P,?]? 
+| diff --git a/b b/b
+| index 587be6b..206b378 100644
+| --- a/b
+| +++ b/b
+| @@ -1 +1,2 @@
+|  x
+| +z
+| (1/1) Stash this hunk [y,n,q,a,d,e,p,P,?]? 
+|  M a
+|  M b
+! No changes selected
+! No stash entries found.
+
+$ change; printf 'q\n' | git add -p -U0; printf 'q\n' | git add -p -U1 --inter-hunk-context=20; git -c diff.context=1 add -p </dev/null; git add -U1; git commit -U1 -m x; git reset -U1; git add -p -U-1; git add -p nope; git reset -p --hard; git reset --mixed -p; git checkout -p nope; git -c diff.noprefix=true add -p </dev/null; sed -i 's/$/\r/' b; printf 'y\n' | git add -p b; git status -s; git reset -q --hard
+| diff --git a/a b/a
+| index edc1063..4a92cd8 100644
+| --- a/a
+| +++ b/a
+| @@ -38 +38 @@ twenty
+| -38
+| +last
+| (1/1) Stage this hunk [y,n,q,a,d,e,p,P,?]? 
+| diff --git a/a b/a
+| index edc1063..4a92cd8 100644
+| --- a/a
+| +++ b/a
+| @@ -37,3 +37,3 @@ twenty
+|  37
+| -38
+| +last
+|  39
+| (1/1) Stage this hunk [y,n,q,a,d,e,p,P,?]? 
+| diff --git a/a b/a
+| index edc1063..4a92cd8 100644
+| --- a/a
+| +++ b/a
+| @@ -37,3 +37,3 @@ twenty
+|  37
+| -38
+| +last
+|  39
+| (1/1) Stage this hunk [y,n,q,a,d,e,p,P,?]? 
+| diff --git a/a b/a
+| index edc1063..4a92cd8 100644
+| --- a/a
+| +++ b/a
+| @@ -35,6 +35,6 @@ twenty
+|  35
+|  36
+|  37
+| -38
+| +last
+|  39
+|  40
+| (1/1) Stage this hunk [y,n,q,a,d,e,p,P,?]? 
+| No changes.
+| No changes.
+| diff --git a/a b/a
+| index edc1063..4a92cd8 100644
+| --- a/a
+| +++ b/a
+| @@ -35,6 +35,6 @@ twenty
+|  35
+|  36
+|  37
+| -38
+| +last
+|  39
+|  40
+| (1/1) Stage this hunk [y,n,q,a,d,e,p,P,?]? 
+| diff --git a/b b/b
+| index 587be6b..db127bf 100644
+| --- a/b
+| +++ b/b
+| @@ -1 +1 @@
+| -x
+| +x\x0d
+| (1/1) Stage this hunk [y,n,q,a,d,e,p,P,?]? 
+|  M a
+| M  b
+! fatal: the option '--unified' requires '--interactive/--patch'
+! fatal: the option '--unified' requires '--interactive/--patch'
+! fatal: the option '--unified' requires '--patch'
+! fatal: options '--patch' and '--{hard,mixed,soft}' cannot be used together
+! fatal: options '--patch' and '--{hard,mixed,soft}' cannot be used together
+! <stdin>:7: trailing whitespace.
+! x\x0d
+! warning: 1 line adds whitespace errors.
+
+$ git checkout -q -b other; sed -i 's/^20$/SIDE/' a; git commit -qam side; git checkout -q -; sed -i 's/^20$/MAIN/' a; git commit -qam mainly; git merge other; printf 'y\n' | git add -p; git status -s; git reset -q --hard; ln -s a l; git add l; git commit -qm l; rm l; echo f >l; printf 'y\ny\n' | git add -p; git status -s; git log -1 --format=%T
+| On branch other
+| nothing to commit, working tree clean
+| On branch main
+| nothing to commit, working tree clean
+| Already up to date.
+| No changes.
+| diff --git a/l b/l
+| deleted file mode 120000
+| index 2e65efe..0000000
+| --- a/l
+| +++ /dev/null
+| @@ -1 +0,0 @@
+| -a
+| \ No newline at end of file
+| (1/1) Stage deletion [y,n,q,a,d,p,P,?]? 
+| diff --git a/l b/l
+| new file mode 100644
+| index 0000000..6a69f92
+| --- /dev/null
+| +++ b/l
+| @@ -0,0 +1 @@
+| +f
+| (1/1) Stage addition [y,n,q,a,d,e,p,P,?]? 
+| T  l
+| 72f251820dfe33cf9f60b37a8648d847cf1b3231
+
+$ cd /w/r; git for-each-ref
+| b6f1bdec56e67584a08fb5c771dda4fbc9de17c3 commit	refs/heads/main
+| 2a50e056514d6a07dd8f4b4899bedb5229dd65ed commit	refs/heads/other
+
+$ git status --porcelain=v2 --branch
+| # branch.oid b6f1bdec56e67584a08fb5c771dda4fbc9de17c3
+| # branch.head main
+| 1 T. N... 120000 100644 100644 2e65efe2a145dda7ee51d1741299f848e5bf752e 6a69f92020f5df77af6e8813ff1232493383b708 l
+
+$ git ls-files -s
+| 100644 edc1063e75c89ef887af29b00c2dfacdc3eba0b2 0	a
+| 100644 587be6b4c3f93f93c489c0111bba5596147a26cb 0	b
+| 100644 20b5be91886d0b6f26dc98a225c0dac05fe2c86e 0	bin
+| 100644 286c5f5776916d7d7d5849988ca9d83e722cf9c2 0	c
+| 100644 6a69f92020f5df77af6e8813ff1232493383b708 0	l
+| 100644 1a2485251c33a70432394c93fb89330ef214bfc9 0	m
+
+$ git reflog show --all 2>/dev/null | sort
+| 1979835 HEAD@{15}: reset: moving to HEAD
+| 1979835 HEAD@{16}: reset: moving to HEAD
+| 1979835 HEAD@{17}: reset: moving to HEAD~1
+| 1979835 HEAD@{20}: reset: moving to HEAD
+| 1979835 HEAD@{21}: reset: moving to HEAD
+| 1979835 HEAD@{22}: reset: moving to HEAD
+| 1979835 HEAD@{23}: reset: moving to HEAD
+| 1979835 HEAD@{24}: reset: moving to HEAD
+| 1979835 HEAD@{25}: reset: moving to HEAD
+| 1979835 HEAD@{26}: reset: moving to HEAD
+| 1979835 HEAD@{27}: reset: moving to HEAD
+| 1979835 HEAD@{28}: reset: moving to HEAD
+| 1979835 HEAD@{29}: reset: moving to HEAD
+| 1979835 HEAD@{30}: reset: moving to HEAD
+| 1979835 HEAD@{31}: reset: moving to HEAD
+| 1979835 HEAD@{32}: reset: moving to HEAD
+| 1979835 HEAD@{33}: commit (initial): one
+| 1979835 HEAD@{9}: reset: moving to HEAD~1
+| 1979835 refs/heads/main@{3}: reset: moving to HEAD~1
+| 1979835 refs/heads/main@{5}: reset: moving to HEAD~1
+| 1979835 refs/heads/main@{7}: commit (initial): one
+| 2a50e05 HEAD@{1}: reset: moving to HEAD
+| 2a50e05 HEAD@{2}: checkout: moving from other to main
+| 2a50e05 HEAD@{3}: checkout: moving from main to other
+| 2a50e05 HEAD@{4}: reset: moving to HEAD
+| 2a50e05 HEAD@{5}: reset: moving to HEAD
+| 2a50e05 HEAD@{6}: reset: moving to HEAD
+| 2a50e05 HEAD@{7}: commit (amend): part
+| 2a50e05 refs/heads/main@{1}: commit (amend): part
+| 2a50e05 refs/heads/other@{0}: branch: Created from HEAD
+| b6f1bde HEAD@{0}: commit: l
+| b6f1bde refs/heads/main@{0}: commit: l
+| b8731e3 HEAD@{8}: commit: part
+| b8731e3 refs/heads/main@{2}: commit: part
+| e217775 HEAD@{10}: reset: moving to HEAD
+| e217775 HEAD@{11}: reset: moving to HEAD
+| e217775 HEAD@{12}: reset: moving to HEAD
+| e217775 HEAD@{13}: reset: moving to HEAD
+| e217775 HEAD@{14}: commit: two
+| e217775 HEAD@{18}: reset: moving to HEAD
+| e217775 HEAD@{19}: commit: two
+| e217775 refs/heads/main@{4}: commit: two
+| e217775 refs/heads/main@{6}: commit: two
+
+$ find . -name .git -prune -o -type f -print | LC_ALL=C sort | while read -r f; do printf '== %s\n' "$f"; cat "$f"; done
+| == ./a
+| 1
+| 2
+| three
+| 4
+| five
+| 6
+| seven
+| 8
+| 9
+| 10
+| 11
+| 12
+| 13
+| 14
+| 15
+| 16
+| 17
+| 18
+| 19
+| twenty
+| 21
+| 22
+| 23
+| 24
+| 25
+| 26
+| 27
+| 28
+| 29
+| 30
+| 31
+| 32
+| 33
+| 34
+| 35
+| 36
+| 37
+| 38
+| 39
+| 40
+| == ./b
+| x
+| == ./bin
+| a\x00b== ./c
+| gone
+| == ./l
+| f
+| == ./m
+| #!/bin/sh
+
+$ cat .git/HEAD
+| ref: refs/heads/main
+

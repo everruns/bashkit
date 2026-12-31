@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import pathlib
 import re
+import subprocess
+import tempfile
+import tomllib
 import unittest
 
+import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
@@ -17,6 +21,9 @@ INSTALLER = "scripts/install-binaryen.sh"
 # max-age=300`, so a CDN edge can answer with the pre-publish document for
 # five minutes. Any post-publish verification has to outlast that.
 NPM_PACKUMENT_MAX_AGE_SECONDS = 300
+
+
+ADD_ONS = ("markkit", "fetchkit", "llm")
 
 
 class ReleaseWorkflowTests(unittest.TestCase):
@@ -52,10 +59,36 @@ class ReleaseWorkflowTests(unittest.TestCase):
         for package_manifest in (
             "crates/bashkit-js/package.json",
             "crates/bashkit-wasm/package.json",
+            *(f"contrib/{name}/node/package.json" for name in ADD_ONS),
         ):
             manifest = (ROOT / package_manifest).read_text()
             with self.subTest(package_manifest=package_manifest):
                 self.assertIn(f'"version": "{workspace_version}"', manifest)
+
+    def test_add_ons_are_published_only_after_their_names_are_claimed(self) -> None:
+        """An extra of a published bashkit that names a free PyPI project would let
+        anybody run code in our users' installs, so both follow one switch."""
+        release = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
+        steps = [s for job in release["jobs"].values() for s in job["steps"]]
+        trigger = [s for s in steps if "publish-add-ons.yml" in s.get("run", "")]
+        self.assertEqual([s["if"] for s in trigger], ["vars.PUBLISH_ADD_ONS == 'true'"])
+
+        manifest = (ROOT / "crates/bashkit-python/pyproject.toml").read_text()
+        jobs = yaml.safe_load((ROOT / ".github/workflows/publish-python.yml").read_text())["jobs"]
+        for name in ("build-sdist", "build", "build-emscripten"):
+            with self.subTest(job=name):
+                drop = jobs[name]["steps"][1]
+                self.assertEqual(drop["if"], "vars.PUBLISH_ADD_ONS != 'true'")
+                with tempfile.TemporaryDirectory() as directory:
+                    path = pathlib.Path(directory) / "crates/bashkit-python/pyproject.toml"
+                    path.parent.mkdir(parents=True)
+                    path.write_text(manifest)
+                    subprocess.run(["bash", "-ec", drop["run"]], cwd=directory, check=True)
+                    left = path.read_text()
+                self.assertNotRegex(left, r'"bashkit-')
+                self.assertIn("deepagents = ", left)
+        for name in ADD_ONS:
+            self.assertIn(f'\n{name} = ["bashkit-{name}"]\n', manifest)
 
     def test_publish_js_skips_ava_on_node_20(self) -> None:
         """ava >= 8 needs Node 22.20+; publish-js must split like ci's js.yml.
@@ -144,6 +177,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
     def test_release_check_verifies_the_exact_unpublished_package_graph(self) -> None:
         justfile = (ROOT / "justfile").read_text()
         recipe = justfile.split("\nrelease-check:\n", 1)[1].split("\n# Create and push", 1)[0]
+        staged, unstaged = recipe.split("# The other contrib crates", 1)
 
         # New internal dependencies are absent from crates.io until publication.
         # Cargo stages them together only when every release package is selected.
@@ -152,14 +186,67 @@ class ReleaseWorkflowTests(unittest.TestCase):
             "bashkit-monty-types",
             "bashkit-monty",
             "bashkit",
-            "bashkit-cli",
+            "bashkit-git",
             "bashkit-scripted-tool",
         ):
-            self.assertRegex(recipe, rf"-p {package}(?:\s|$)")
-        self.assertIn("--dry-run", recipe)
-        self.assertNotIn("--no-verify", recipe)
+            self.assertRegex(staged, rf"-p {package}(?:\s|$)")
+        self.assertIn("--dry-run", staged)
+        self.assertNotIn("--no-verify", staged)
+        # Cargo can't stage these two dependencies of the CLI, so a
+        # dry run of the CLI would look for their new version on crates.io.
+        self.assertNotIn("-p bashkit-cli", staged)
+        self.assertRegex(
+            unstaged, r"cargo package -p bashkit-cli .*--no-verify --exclude-lockfile"
+        )
         self.assertNotIn("LATEST_CORE", recipe)
         self.assertNotIn("cli_publish_proxy", recipe)
+
+    def test_contrib_crates_are_released_with_bashkit(self) -> None:
+        """Every publishable crate in contrib/ has bashkit's version and a job
+        in publish.yml. Most have a workspace of their own, so a version bump
+        of the root workspace does not reach them."""
+        version = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["package"]["version"]
+        publish = (ROOT / ".github/workflows/publish.yml").read_text()
+        jobs = yaml.safe_load(publish)["jobs"]
+        recipe = (ROOT / "justfile").read_text().split("\nrelease-check:\n", 1)[1]
+        verified = jobs["verify-publish"]["steps"][-1]["run"].split()
+        found = []
+        for path in sorted(ROOT.glob("contrib/*/Cargo.toml")):
+            manifest = tomllib.loads(path.read_text())
+            package = manifest["package"]
+            if package.get("publish", True) is False:
+                continue
+            name, folder = package["name"], path.parent.name
+            if package["version"] == {"workspace": True}:
+                # A member of the root workspace is staged with the others.
+                self.assertRegex(recipe, rf"-p {name}(?:\s|$)")
+                self.assertIn(f"publish-{name}", jobs["publish-bashkit-cli"]["needs"])
+                self.assertIn(f"publish-{name}", jobs["verify-publish"]["needs"])
+                self.assertIn(name, verified)
+                continue
+            found.append(name)
+            with self.subTest(crate=name):
+                self.assertEqual(package["version"], version)
+                self.assertEqual(manifest["dependencies"]["bashkit"]["version"], version)
+                job = jobs[f"publish-{name}"]
+                self.assertIn("publish-bashkit", job["needs"])
+                self.assertEqual(
+                    job["defaults"]["run"]["working-directory"], f"contrib/{folder}"
+                )
+                self.assertIn(f"publish-{name}", jobs["verify-publish"]["needs"])
+                self.assertIn(name, verified)
+                self.assertRegex(recipe, rf"for crate in [^;]*\b{folder}\b")
+        self.assertIn("bashkit-markkit", found)
+        self.assertIn("bashkit-fetchkit", found)
+
+        # crates.io refuses a crate whose dependency isn't there, an optional
+        # one too, so the CLI comes after every contrib crate it can turn on.
+        cli = tomllib.loads((ROOT / "crates/bashkit-cli/Cargo.toml").read_text())
+        used = [name for name in found if name in cli["dependencies"]]
+        self.assertEqual(used, ["bashkit-fetchkit", "bashkit-markkit"])
+        for name in used:
+            self.assertEqual(cli["dependencies"][name]["version"], version)
+            self.assertIn(f"publish-{name}", jobs["publish-bashkit-cli"]["needs"])
 
     def test_homebrew_release_metadata_matches_repository_policy(self) -> None:
         workflow = (ROOT / ".github/workflows/cli-binaries.yml").read_text()
@@ -184,7 +271,11 @@ class ReleaseWorkflowTests(unittest.TestCase):
         misleading 404. setup-node's registry-url writes an .npmrc carrying a
         placeholder NODE_AUTH_TOKEN, so it stays off too.
         """
-        for name, job in (("publish-js.yml", "release-js"), ("publish-wasm.yml", "publish-wasm")):
+        for name, job in (
+            ("publish-js.yml", "release-js"),
+            ("publish-wasm.yml", "publish-wasm"),
+            ("publish-add-ons.yml", "publish-npm"),
+        ):
             workflow = (ROOT / ".github/workflows" / name).read_text()
             with self.subTest(workflow=name):
                 self.assertNotIn("secrets.NPM_TOKEN", workflow)

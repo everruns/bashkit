@@ -1,0 +1,239 @@
+# Which files of real git each of our files answers to.
+#
+# This crate is no port: nothing here is copied from git, which is under the
+# GPL. It does what git does, so when git changes, the file on the right says
+# what to read, and the one on the left where it may matter.
+#
+#   python3 -I verifiers/git/drift.py --source ~/git               is it still so?
+#   python3 -I verifiers/git/drift.py --source ~/git --to v2.99.0  what changed
+#   … --to v2.99.0 --accept                                        after a review
+#
+# upstream.lock holds the version that was last reviewed and the id of each
+# file in it. For `builtin/x.c` the page Documentation/git-x.adoc counts too.
+# Every C file and shell script of git is in one of the lists below.
+
+url = "https://github.com/git/git"
+
+# ---- objects and packs ----
+
+[[part]]
+ours = ["src/hash.rs"]
+theirs = ["hash.c", "hex.c", "hex-ll.c", "sha1dc_git.c"]
+
+[[part]]
+ours = ["src/object.rs"]
+theirs = ["object.c", "commit.c", "tag.c", "tree.c", "tree-walk.c", "tree-verify.c", "blob.c", "ident.c", "utf8.c"]
+
+[[part]]
+ours = ["src/odb.rs"]
+theirs = ["odb.c", "object-file.c", "packfile.c", "packfile-list.c", "patch-delta.c", "varint.c", "Documentation/gitformat-pack.adoc", "Documentation/gitformat-loose.adoc"]
+
+[[part]]
+ours = ["src/pack.rs"]
+theirs = ["pack-write.c", "pack-check.c", "csum-file.c"]
+
+# ---- the repository ----
+
+[[part]]
+ours = ["src/repo.rs", "src/cmd/setup.rs"]
+theirs = ["setup.c", "repository.c", "repo-settings.c", "environment.c", "path.c", "worktree.c", "shallow.c", "server-info.c", "builtin/init-db.c", "builtin/rev-parse.c", "builtin/worktree.c", "builtin/update-server-info.c", "Documentation/gitrepository-layout.adoc"]
+
+[[part]]
+ours = ["src/config.rs", "src/cmd/configure.rs"]
+theirs = ["config.c", "urlmatch.c", "builtin/config.c", "Documentation/config.adoc"]
+
+[[part]]
+ours = ["src/refs.rs", "src/cmd/refs.rs"]
+theirs = ["refs.c", "refs/files-backend.c", "refs/packed-backend.c", "refs/ref-cache.c", "refs/iterator.c", "lockfile.c", "builtin/check-ref-format.c", "builtin/pack-refs.c", "builtin/show-ref.c", "builtin/symbolic-ref.c", "builtin/update-ref.c", "builtin/tag.c", "Documentation/git-check-ref-format.adoc"]
+
+[[part]]
+ours = ["src/cmd/refs.rs", "src/cmd/log.rs"]
+theirs = ["reflog.c", "reflog-walk.c", "builtin/reflog.c"]
+
+[[part]]
+ours = ["src/cmd/reflist.rs"]
+theirs = ["ref-filter.c", "versioncmp.c", "builtin/for-each-ref.c"]
+
+[[part]]
+ours = ["src/index.rs"]
+theirs = ["read-cache.c", "cache-tree.c", "name-hash.c", "resolve-undo.c", "statinfo.c", "Documentation/gitformat-index.adoc"]
+
+[[part]]
+ours = ["src/work.rs"]
+theirs = ["entry.c", "unpack-trees.c", "dir.c", "symlinks.c", "convert.c", "diff-lib.c"]
+
+[[part]]
+ours = ["src/ignore.rs", "src/pathspec.rs", "src/cmd/files.rs"]
+theirs = ["dir.c", "attr.c", "wildmatch.c", "pathspec.c", "builtin/check-attr.c", "builtin/check-ignore.c", "Documentation/gitignore.adoc", "Documentation/gitattributes.adoc"]
+
+[[part]]
+ours = ["src/cmd/files.rs"]
+theirs = ["builtin/add.c", "builtin/rm.c", "builtin/mv.c", "builtin/clean.c", "builtin/ls-files.c", "builtin/update-index.c"]
+
+[[part]]
+ours = ["src/cmd/hunks.rs"]
+theirs = ["add-patch.c", "add-interactive.c"]
+
+[[part]]
+ours = ["src/cmd/objects.rs"]
+theirs = ["object-name.c", "builtin/cat-file.c", "builtin/hash-object.c", "builtin/ls-tree.c", "builtin/mktree.c", "builtin/mktag.c", "builtin/commit-tree.c", "builtin/write-tree.c", "builtin/read-tree.c", "builtin/unpack-file.c", "builtin/verify-commit.c", "builtin/verify-tag.c", "builtin/merge-tree.c", "unpack-trees.c"]
+
+[[part]]
+ours = ["src/cmd/upkeep.rs"]
+theirs = ["fsck.c", "reachable.c", "repack.c", "pack-refs.c", "connected.c", "builtin/fsck.c", "builtin/gc.c", "archive.c", "archive-tar.c", "archive-zip.c", "builtin/archive.c", "builtin/prune.c", "builtin/repack.c", "builtin/count-objects.c", "prune-packed.c", "builtin/prune-packed.c", "builtin/get-tar-commit-id.c", "Documentation/fsck-msgids.adoc"]
+
+# ---- history ----
+
+[[part]]
+ours = ["src/revs.rs", "src/cmd/revargs.rs"]
+theirs = ["revision.c", "object-name.c", "commit-reach.c", "list-objects.c", "prio-queue.c", "builtin/rev-list.c", "builtin/merge-base.c", "Documentation/gitrevisions.adoc", "Documentation/rev-list-options.adoc"]
+
+[[part]]
+ours = ["src/cmd/log.rs"]
+theirs = ["log-tree.c", "builtin/log.c", "builtin/shortlog.c", "builtin/show-branch.c", "patch-ids.c", "builtin/patch-id.c"]
+
+[[part]]
+ours = ["src/pretty.rs", "src/date.rs"]
+theirs = ["pretty.c", "mailmap.c", "date.c", "builtin/check-mailmap.c", "Documentation/pretty-formats.adoc", "Documentation/date-formats.adoc", "Documentation/gitmailmap.adoc"]
+
+[[part]]
+ours = ["src/graph.rs", "src/column.rs"]
+theirs = ["graph.c", "color.c", "column.c", "builtin/column.c"]
+
+[[part]]
+ours = ["src/cmd/describe.rs"]
+theirs = ["builtin/describe.c", "builtin/name-rev.c"]
+
+[[part]]
+ours = ["src/cmd/blame.rs"]
+theirs = ["blame.c", "line-range.c", "builtin/blame.c", "builtin/annotate.c"]
+
+[[part]]
+ours = ["src/cmd/grep.rs"]
+theirs = ["grep.c", "builtin/grep.c"]
+
+[[part]]
+ours = ["src/cmd/bisect.rs"]
+theirs = ["bisect.c", "builtin/bisect.c"]
+
+[[part]]
+ours = ["src/cmd/notes.rs"]
+theirs = ["notes.c", "notes-utils.c", "notes-merge.c", "builtin/notes.c"]
+
+# ---- differences ----
+
+[[part]]
+ours = ["src/lines.rs"]
+theirs = ["xdiff/xdiffi.c", "xdiff/xprepare.c", "xdiff/xhistogram.c", "xdiff/xutils.c"]
+
+[[part]]
+ours = ["src/diff.rs"]
+theirs = ["tree-diff.c", "diffcore-rename.c", "diffcore-delta.c", "diffcore-pickaxe.c", "diffcore-order.c", "diffcore-rotate.c", "xdiff-interface.c"]
+
+[[part]]
+ours = ["src/patch.rs", "src/combine.rs", "src/ws.rs", "src/cmd/diffs.rs"]
+theirs = ["diff.c", "combine-diff.c", "diff-merges.c", "diff-no-index.c", "diff-delta.c", "userdiff.c", "ws.c", "xdiff/xemit.c", "quote.c", "base85.c", "builtin/diff.c", "builtin/diff-files.c", "builtin/diff-index.c", "builtin/diff-tree.c", "Documentation/diff-options.adoc", "Documentation/diff-format.adoc", "Documentation/gitdiffcore.adoc"]
+
+[[part]]
+ours = ["src/cmd/apply.rs"]
+theirs = ["apply.c", "builtin/apply.c"]
+
+# ---- merges and rewriting ----
+
+[[part]]
+ours = ["src/merge.rs", "src/cmd/merging.rs"]
+theirs = ["merge-ort.c", "merge-ort-wrappers.c", "merge-ll.c", "merge.c", "xdiff/xmerge.c", "fmt-merge-msg.c", "builtin/merge.c", "builtin/merge-file.c", "builtin/merge-ours.c", "git-merge-octopus.sh", "git-merge-resolve.sh", "Documentation/merge-strategies.adoc"]
+
+[[part]]
+ours = ["src/cmd/steps.rs", "src/cmd/pick.rs"]
+theirs = ["sequencer.c", "rebase-interactive.c", "builtin/revert.c", "rerere.c", "builtin/rerere.c"]
+
+[[part]]
+ours = ["src/cmd/rebase.rs"]
+theirs = ["rebase.c", "builtin/rebase.c"]
+
+[[part]]
+ours = ["src/cmd/commit.rs", "src/cmd/status.rs"]
+theirs = ["builtin/commit.c", "wt-status.c", "hook.c", "editor.c", "builtin/stripspace.c", "Documentation/githooks.adoc"]
+
+[[part]]
+ours = ["src/cmd/branch.rs", "src/cmd/checkout.rs"]
+theirs = ["branch.c", "checkout.c", "reset.c", "advice.c", "builtin/branch.c", "builtin/checkout.c", "builtin/reset.c"]
+
+[[part]]
+ours = ["src/cmd/stash.rs"]
+theirs = ["builtin/stash.c"]
+
+[[part]]
+ours = ["src/cmd/am.rs", "src/mail.rs", "src/trailer.rs"]
+theirs = ["mailinfo.c", "trailer.c", "builtin/am.c", "builtin/mailinfo.c", "builtin/mailsplit.c", "builtin/interpret-trailers.c"]
+
+[[part]]
+ours = ["src/cmd/format.rs"]
+theirs = ["builtin/log.c", "Documentation/git-format-patch.adoc"]
+
+# ---- the network ----
+
+[[part]]
+ours = ["src/transport.rs"]
+theirs = ["http.c", "remote-curl.c", "connect.c", "fetch-pack.c", "protocol.c", "pkt-line.c", "sideband.c", "url.c", "transport.c", "fetch-negotiator.c", "negotiator/default.c", "Documentation/gitprotocol-http.adoc", "Documentation/gitprotocol-v2.adoc", "Documentation/gitprotocol-pack.adoc", "Documentation/gitprotocol-common.adoc"]
+
+[[part]]
+ours = ["src/remote.rs", "src/cmd/remotes.rs", "src/cmd/clone.rs"]
+theirs = ["remote.c", "refspec.c", "builtin/remote.c", "builtin/ls-remote.c", "builtin/clone.c"]
+
+[[part]]
+ours = ["src/cmd/fetch.rs"]
+theirs = ["builtin/fetch.c", "builtin/pull.c", "Documentation/fetch-options.adoc", "Documentation/pull-fetch-param.adoc"]
+
+[[part]]
+ours = ["src/cmd/push.rs", "src/receive.rs"]
+theirs = ["send-pack.c", "builtin/push.c", "builtin/send-pack.c", "builtin/receive-pack.c"]
+
+# ---- the program ----
+
+[[part]]
+ours = ["src/cmd/mod.rs", "src/args.rs", "src/error.rs", "src/lib.rs", "src/plan.rs", "src/host.rs", "src/roomy.rs", "src/trace.rs"]
+theirs = ["git.c", "alias.c", "help.c", "levenshtein.c", "parse-options.c", "parse-options-cb.c", "parse.c", "usage.c", "run-command.c", "trace.c", "pager.c", "builtin/help.c", "builtin/var.c", "Documentation/git.adoc", "Documentation/gitcli.adoc"]
+
+# ---- what is not here ----
+
+[[left_out]]
+why = "What Rust and its libraries do"
+files = ["abspath.c", "alloc.c", "cbtree.c", "chdir-notify.c", "copy.c", "ctype.c", "decorate.c", "dir-iterator.c", "gettext.c", "git-zlib.c", "hash-lookup.c", "hashmap.c", "json-writer.c", "kwset.c", "mem-pool.c", "oid-array.c", "oidmap.c", "oidset.c", "oidtree.c", "sigchain.c", "stable-qsort.c", "strbuf.c", "string-list.c", "strmap.c", "strvec.c", "tempfile.c", "thread-utils.c", "wrapper.c", "write-or-die.c", "progress.c", "sh-i18n--envsubst.c", "git-sh-i18n.sh", "git-sh-setup.sh", "common-exit.c", "common-init.c", "common-main.c", "exec-cmd.c", "version.c", "sub-process.c", "unimplemented.sh"]
+
+[[left_out]]
+why = "Faster ways to the same answers. A repository that has them works, they are not read"
+files = ["bloom.c", "chunk-format.c", "commit-graph.c", "builtin/commit-graph.c", "midx.c", "midx-write.c", "builtin/multi-pack-index.c", "pack-bitmap.c", "pack-bitmap-write.c", "pack-mtimes.c", "pack-objects.c", "pack-revindex.c", "pseudo-merge.c", "ewah/bitmap.c", "ewah/ewah_bitmap.c", "ewah/ewah_io.c", "ewah/ewah_rlw.c", "delta-islands.c", "repack-cruft.c", "repack-filtered.c", "repack-geometry.c", "repack-midx.c", "repack-promisor.c", "path-walk.c", "parallel-checkout.c", "builtin/checkout--worker.c", "preload-index.c", "fsmonitor.c", "fsmonitor-ipc.c", "fsmonitor-settings.c", "builtin/fsmonitor--daemon.c", "notes-cache.c", "tmp-objdir.c", "negotiator/noop.c", "negotiator/skipping.c", "builtin/pack-redundant.c"]
+
+[[left_out]]
+why = "Formats that are refused with a clear error"
+files = ["refs/reftable-backend.c", "sparse-index.c", "split-index.c", "object-file-convert.c", "loose.c", "bundle.c", "bundle-uri.c", "builtin/bundle.c"]
+
+[[left_out]]
+why = "Partial clones: all objects are fetched"
+files = ["list-objects-filter.c", "list-objects-filter-options.c", "promisor-remote.c", "builtin/backfill.c", "fetch-object-info.c"]
+
+[[left_out]]
+why = "Servers and other transports: the network is the shell's HTTP client"
+files = ["daemon.c", "http-backend.c", "http-fetch.c", "http-push.c", "http-walker.c", "walker.c", "imap-send.c", "ls-refs.c", "protocol-caps.c", "serve.c", "shell.c", "upload-pack.c", "transport-helper.c", "unix-socket.c", "unix-stream-server.c", "builtin/upload-pack.c", "builtin/upload-archive.c", "builtin/fetch-pack.c", "builtin/remote-ext.c", "builtin/remote-fd.c"]
+
+[[left_out]]
+why = "Secrets stay with the host: bashkit's HTTP client adds them"
+files = ["credential.c", "prompt.c", "builtin/credential.c", "builtin/credential-cache.c", "builtin/credential-cache--daemon.c", "builtin/credential-store.c"]
+
+[[left_out]]
+why = "Signatures need a key and a program outside the sandbox"
+files = ["gpg-interface.c"]
+
+[[left_out]]
+why = "Submodules are listed, not entered"
+files = ["submodule.c", "submodule-config.c", "builtin/submodule--helper.c", "git-submodule.sh"]
+
+[[left_out]]
+why = "Commands that are missing and would fit"
+files = ["builtin/unpack-objects.c", "builtin/index-pack.c", "builtin/pack-objects.c", "builtin/refs.c", "builtin/checkout-index.c", "builtin/sparse-checkout.c", "builtin/verify-pack.c", "builtin/show-index.c", "builtin/last-modified.c", "builtin/diff-pairs.c", "builtin/fmt-merge-msg.c", "builtin/hook.c", "range-diff.c", "linear-assignment.c", "builtin/range-diff.c", "replace-object.c", "builtin/replace.c", "line-log.c", "diffcore-break.c", "xdiff/xpatience.c", "match-trees.c", "merge-blobs.c", "builtin/merge-index.c", "builtin/merge-recursive.c", "git-merge-one-file.sh", "builtin/fast-export.c", "builtin/fast-import.c", "replay.c", "builtin/replay.c", "builtin/history.c", "builtin/repo.c", "builtin/for-each-repo.c", "builtin/url-parse.c", "git-request-pull.sh", "git-filter-branch.sh"]
+
+[[left_out]]
+why = "Other programs, and what helps to develop git"
+files = ["git-archimport.perl", "git-cvsexportcommit.perl", "git-cvsimport.perl", "git-cvsserver.perl", "git-difftool--helper.sh", "builtin/difftool.c", "git-instaweb.sh", "git-mergetool.sh", "git-mergetool--lib.sh", "git-quiltimport.sh", "git-send-email.perl", "git-svn.perl", "git-web--browse.sh", "scalar.c", "diagnose.c", "builtin/diagnose.c", "builtin/bugreport.c", "trace2.c", "refs/debug.c"]

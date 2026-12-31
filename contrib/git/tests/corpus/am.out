@@ -1,0 +1,582 @@
+$ git init -q . && git config maintenance.auto false && commit one a "$(seq 1 9)" && commit two b && git tag t && git checkout -q -b w && commit three c && commit four d && git format-patch -o ../out -q t && git checkout -q main; ls ../out
+| 0001-three.patch
+| 0002-four.patch
+
+$ for f in 0 b t true false x; do git reset -q --hard t; git am -q --no-keep --quoted-cr=$f ../out/0001*; done; git log --oneline -1
+| f2d2691 two
+! error: bad action '0' for '--quoted-cr'
+! error: bad action 'b' for '--quoted-cr'
+! error: bad action 't' for '--quoted-cr'
+! error: bad action 'true' for '--quoted-cr'
+! error: bad action 'false' for '--quoted-cr'
+! error: bad action 'x' for '--quoted-cr'
+
+$ git reset -q --hard t; git am ../out; git log --format='%an %ad %cn %s' -3
+| A U Thor Wed Nov 15 00:16:20 2023 +0200 C O Mitter two
+| A U Thor Wed Nov 15 00:15:20 2023 +0200 C O Mitter one
+
+$ git reset -q --hard t; git am -k ../out/0001*; git log -1 --format=%s; git reset -q --hard t; git am --keep-non-patch ../out/0001*; git log -1 --format=%s; git am --abort
+| Applying: [PATCH 1/2] three
+| [PATCH 1/2] three
+| Applying: three
+| three
+! fatal: Resolve operation not in progress, we are not resuming.
+= 128
+
+$ git reset -q --hard t; git am -s -m ../out/0001*; git log -1 --format=%B; git -c am.messageid=true am ../out/0002*; git log -1 --format=%B
+| Applying: three
+| three
+| 
+| Signed-off-by: C O Mitter <committer@example.com>
+| 
+| Applying: four
+| four
+| 
+
+$ git reset -q --hard t; git am --committer-date-is-author-date ../out/0001*; git log -1 --format='%ad|%cd'; git clone -q . ../ig; git -C ../ig am --ignore-date ../out/0002* | cat; git am -q ../out/0002*
+| Applying: three
+| Wed Nov 15 00:17:20 2023 +0200|Wed Nov 15 00:17:20 2023 +0200
+| Applying: four
+
+$ git reset -q --hard t; echo other >c; git add c; git commit -qm other; git am ../out; git status; git am --show-current-patch | head -5; git am --show-current-patch=diff; git am --show-current-patch=nope; git am --continue; git am --skip; git log --oneline
+| On branch main
+| nothing to commit, working tree clean
+| 525bfca other
+| f2d2691 two
+| b45a589 one
+! fatal: Resolve operation not in progress, we are not resuming.
+! fatal: Resolve operation not in progress, we are not resuming.
+! error: invalid value for '--show-current-patch': 'nope'
+! fatal: Resolve operation not in progress, we are not resuming.
+! fatal: Resolve operation not in progress, we are not resuming.
+
+$ git reset -q --hard t; echo other >c; git add c; git commit -qm other; git am -3 ../out; git status -s; cat c; git am --continue; git am ../out; git am -i ../out; echo mine >c; git add c; git am --resolved; git log --oneline
+| other
+| 525bfca other
+| f2d2691 two
+| b45a589 one
+! fatal: Resolve operation not in progress, we are not resuming.
+! fatal: Resolve operation not in progress, we are not resuming.
+
+$ git reset -q --hard t; echo other >c; git add c; git commit -qm other; git am ../out; git am --retry; echo x >d; git am --abort; git log --oneline -1; git status -s; rm -f d; git am --abort; git am --quit; git am --skip
+| 525bfca other
+| ?? d
+! fatal: Resolve operation not in progress, we are not resuming.
+! fatal: Resolve operation not in progress, we are not resuming.
+! fatal: Resolve operation not in progress, we are not resuming.
+! fatal: Resolve operation not in progress, we are not resuming.
+! fatal: Resolve operation not in progress, we are not resuming.
+= 128
+
+$ git reset -q --hard t; echo other >c; git add c; git commit -qm other; git am ../out; git commit -q --allow-empty -m moved; git am --abort; git log --oneline -1; git am ../out; git am --quit; git log --oneline -1; ls .git/rebase-apply
+| 350c01a moved
+| 350c01a moved
+! fatal: Resolve operation not in progress, we are not resuming.
+! fatal: Resolve operation not in progress, we are not resuming.
+! ls: cannot access '.git/rebase-apply': No such file or directory
+= 2
+
+$ git reset -q --hard t; echo dirty >a; git add a; git am ../out/0001*; git reset -q --hard; echo dirty >a; git am ../out/0001*; git status -s; git checkout -q a
+|  M a
+! fatal: Dirty index: cannot apply patches (dirty: a)
+! fatal: previous rebase directory .git/rebase-apply still exists but mbox given.
+
+$ git reset -q --hard t; git am --quiet ../out/0001* ../out/0001*; git status -s; git am --abort; git am -3 ../out/0001* ../out/0001*; git log --oneline
+| Applying: three
+| Applying: three
+| Using index info to reconstruct a base tree...
+| Falling back to patching base and 3-way merge...
+| No changes -- Patch already applied.
+| ac45539 three
+| f2d2691 two
+| b45a589 one
+! fatal: previous rebase directory .git/rebase-apply still exists but mbox given.
+
+$ git reset -q --hard t; printf 'From: A <a@b>\nSubject: [PATCH] nothing\nDate: Thu, 1 Jan 2015 00:00:00 +0000\n\nbody\n' >../nothing; git am ../nothing; git status; git am --allow-empty; git log -1 --format='%s|%b|%an'; for e in drop keep stop bogus; do git am --empty=$e ../nothing; done; git am --abort; git log --oneline
+| Patch is empty.
+| On branch main
+| You are in the middle of an am session.
+| The current patch is empty.
+|   (use "git am --skip" to skip this patch)
+|   (use "git am --allow-empty" to record this patch as an empty commit)
+|   (use "git am --abort" to restore the original branch)
+| 
+| nothing to commit, working tree clean
+| Applying: nothing
+| No changes - recorded it as an empty commit.
+| nothing|body
+| |A
+| Skipping: nothing
+| Creating an empty commit: nothing
+| Patch is empty.
+| 05f6fce nothing
+| 147a012 nothing
+| f2d2691 two
+| b45a589 one
+! hint: When you have resolved this problem, run "git am --continue".
+! hint: If you prefer to skip this patch, run "git am --skip" instead.
+! hint: To record the empty patch as an empty commit, run "git am --allow-empty".
+! hint: To restore the original branch and stop patching, run "git am --abort".
+! hint: Disable this message with "git config set --global advice.mergeConflict false"
+! hint: When you have resolved this problem, run "git am --continue".
+! hint: If you prefer to skip this patch, run "git am --skip" instead.
+! hint: To record the empty patch as an empty commit, run "git am --allow-empty".
+! hint: To restore the original branch and stop patching, run "git am --abort".
+! hint: Disable this message with "git config set --global advice.mergeConflict false"
+! error: invalid value for '--empty': 'bogus'
+
+$ git reset -q --hard t; git log -p --format='From: %an <%ae>%nDate: %ad%nSubject: %s%n%n%b' -1 w >../m1; git am ../m1; git log -1 --format='%an %ad %s'
+| Applying: four
+| A U Thor Wed Nov 15 00:18:20 2023 +0200 four
+
+$ git reset -q --hard t; git am ../nope; git am /dev/null; printf 'junk\n' >../junk; git am ../junk; git am --patch-format=mbox ../junk; git am --patch-format=nope ../junk; git status -s
+| Patch is empty.
+! fatal: could not open '../nope' for reading: No such file or directory
+! Patch format detection failed.
+! Patch format detection failed.
+! hint: When you have resolved this problem, run "git am --continue".
+! hint: If you prefer to skip this patch, run "git am --skip" instead.
+! hint: To record the empty patch as an empty commit, run "git am --allow-empty".
+! hint: To restore the original branch and stop patching, run "git am --abort".
+! hint: Disable this message with "git config set --global advice.mergeConflict false"
+! error: invalid value for '--patch-format': 'nope'
+
+$ git reset -q --hard t; printf 'My title\n\nAuthor: Bob <bob@x>\nDate: 2020-01-01 10:00:00 +0100\n\nmore\n---\n c | 1 +\n\ndiff --git a/c b/c\nnew file mode 100644\n--- /dev/null\n+++ b/c\n@@ -0,0 +1 @@\n+c\n' >../st; git am --patch-format=stgit ../st; git log -1 --format='%an %ae %ad%n%B'
+| A U Thor author@example.com Wed Nov 15 00:16:20 2023 +0200
+| two
+| 
+! fatal: previous rebase directory .git/rebase-apply still exists but mbox given.
+
+$ git reset -q --hard t; printf '# This series\nst\n' >../series; git am --patch-format=stgit-series ../series; git log -1 --format='%an%n%B'; git am --patch-format=stgit-series ../series ../st
+| A U Thor
+| two
+| 
+! fatal: previous rebase directory .git/rebase-apply still exists but mbox given.
+! fatal: previous rebase directory .git/rebase-apply still exists but mbox given.
+= 128
+
+$ git reset -q --hard t; printf '# HG changeset patch\n# User Carl <carl@x>\n# Date 1500000000 -3600\n# Node ID abc\n# Parent  def\nHg title\n\nbody\n\ndiff --git a/c b/c\nnew file mode 100644\n--- /dev/null\n+++ b/c\n@@ -0,0 +1,1 @@\n+c\n' >../hg; git am ../hg; git log -1 --format='%an %ad%n%B'; git reset -q --hard t; git am --patch-format=hg ../hg; git log -1 --format=%s
+| A U Thor Wed Nov 15 00:16:20 2023 +0200
+| two
+| 
+| two
+! fatal: previous rebase directory .git/rebase-apply still exists but mbox given.
+! fatal: previous rebase directory .git/rebase-apply still exists but mbox given.
+
+$ git reset -q --hard t; cat ../out/* | git am; git log --oneline -2; git reset -q --hard t; git am - <../out/0001*; git log --oneline -1
+| f2d2691 two
+| b45a589 one
+| f2d2691 two
+! fatal: previous rebase directory .git/rebase-apply still exists but mbox given.
+! fatal: previous rebase directory .git/rebase-apply still exists but mbox given.
+
+$ git reset -q --hard t; mkdir -p ../md/cur ../md/new ../md/tmp; cp ../out/0001* ../md/cur/10.x; cp ../out/0002* ../md/new/9.y; cp ../out/0002* ../md/cur/11.z; rm ../md/new/9.y; git am ../md; git log --oneline -3
+| f2d2691 two
+| b45a589 one
+! fatal: previous rebase directory .git/rebase-apply still exists but mbox given.
+
+$ git reset -q --hard t; sed '1,8s/$/\r/' ../out/0001* >../cr; git am ../cr; git log --oneline -1; git reset -q --hard t; git am --keep-cr ../cr; git am --abort; git am --no-keep-cr ../cr; git log --oneline -1
+| f2d2691 two
+| Applying: three
+| ac45539 three
+! fatal: previous rebase directory .git/rebase-apply still exists but mbox given.
+! fatal: previous rebase directory .git/rebase-apply still exists but mbox given.
+
+$ git reset -q --hard t; sed 's/^Subject:.*/Subject: [PATCH] =?UTF-8?q?caf=C3=A9_au?= =?UTF-8?q?_lait?=/' ../out/0001* >../enc; git am ../enc; git log -1 --format=%s; sed 's/^From: .*/From: "O, Q" <o@q> (note)/' ../out/0002* >../who; git am ../who; git log -1 --format='%an|%ae'
+| Applying: café au lait
+| café au lait
+| Applying: four
+| O, Q (note)|o@q
+
+$ git reset -q --hard t; printf 'From: L <l@l>\nSubject: [PATCH] iso\nDate: Thu, 1 Jan 2015 00:00:00 +0000\nContent-Type: text/plain; charset=ISO-8859-1\nContent-Transfer-Encoding: 8bit\n\ncaf\351\n---\ndiff --git a/c b/c\nnew file mode 100644\n--- /dev/null\n+++ b/c\n@@ -0,0 +1 @@\n+c\n' >../iso; git am ../iso; git log -1 --format=%B; git am --no-utf8 ../out/0002*
+| Applying: iso
+| iso
+| 
+| café
+| 
+| Applying: four
+
+$ git reset -q --hard t; printf 'From: L <l@l>\nSubject: [PATCH] mime\nDate: Thu, 1 Jan 2015 00:00:00 +0000\nMIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: base64\n\n' >../b64; printf 'body line\n---\ndiff --git a/c b/c\nnew file mode 100644\n--- /dev/null\n+++ b/c\n@@ -0,0 +1 @@\n+c\n' | base64 >>../b64; git am ../b64; git log -1 --format=%B; cat c
+| Applying: mime
+| mime
+| 
+| body line
+| 
+| c
+
+$ git reset -q --hard t; sed 's/^three$/three/;s/^---$/note\n-- >8 --\nSubject: cut title\n\nkept\n---/' ../out/0001* >../sc; git am --scissors ../sc; git log -1 --format=%B; git reset -q --hard t; git am --no-scissors ../sc; git log -1 --format=%B; git -c mailinfo.scissors=true am --abort
+| Applying: cut title
+| cut title
+| 
+| kept
+| 
+| Applying: three
+| three
+| 
+| note
+| -- >8 --
+| Subject: cut title
+| 
+| kept
+| 
+! fatal: Resolve operation not in progress, we are not resuming.
+= 128
+
+$ git reset -q --hard t; git am --directory=sub ../out/0001*; git ls-files; git am -p2 ../out/0002*; git am --abort; git am --include='z*' ../out/0002*; git status -s; git am --abort; git am -C1 --whitespace=nowarn --reject ../out/0002*; git log --oneline -1
+| Applying: three
+| a
+| b
+| sub/c
+| Applying: four
+| Patch failed at 0001 four
+| Applying: four
+| Applying: four
+| f493094 four
+! error: git diff header lacks filename information when removing 2 leading pathname components at .git/rebase-apply/patch:11
+! hint: Use 'git am --show-current-patch=diff' to see the failed patch
+! hint: When you have resolved this problem, run "git am --continue".
+! hint: If you prefer to skip this patch, run "git am --skip" instead.
+! hint: To restore the original branch and stop patching, run "git am --abort".
+! hint: Disable this message with "git config set --global advice.mergeConflict false"
+! fatal: Resolve operation not in progress, we are not resuming.
+! Checking patch d...
+! Applied patch d cleanly.
+
+$ git reset -q --hard t; mkdir -p .git/hooks; printf '#!/bin/sh\necho msg hook\nsed -i "1s/^/hooked /" "$1"\n' >.git/hooks/applypatch-msg; printf '#!/bin/sh\necho pre hook\n' >.git/hooks/pre-applypatch; printf '#!/bin/sh\necho post hook\n' >.git/hooks/post-applypatch; chmod +x .git/hooks/*; git am ../out/0001*; git log -1 --format=%s; git am -n ../out/0002*; git log -1 --format=%s
+| Applying: hooked three
+| hooked three
+| Applying: four
+| four
+! msg hook
+! pre hook
+! post hook
+! post hook
+
+$ git reset -q --hard t; printf '#!/bin/sh\nexit 1\n' >.git/hooks/pre-applypatch; git am ../out/0001*; git status -s; git am --abort; printf '#!/bin/sh\nexit 1\n' >.git/hooks/applypatch-msg; git am ../out/0001*; git am --abort; rm -f .git/hooks/applypatch-msg .git/hooks/pre-applypatch .git/hooks/post-applypatch
+| Applying: hooked three
+| A  c
+! msg hook
+
+$ git reset -q --hard t; printf 'y\n' | git am -i ../out/0001*; printf 'n\na\n' | git am -i ../out; git log --oneline -3
+| Commit Body is:
+| --------------------------
+| three
+| --------------------------
+| Apply? [y]es/[n]o/[e]dit/[v]iew patch/[a]ccept all: Applying: three
+| ac45539 three
+| f2d2691 two
+| b45a589 one
+
+$ git reset -q --hard t; printf 'v\ny\n' | git am -i ../out/0001*; printf 'e\ny\n' | GIT_EDITOR='sed -i 1s/four/edited/' git am -i ../out/0002*; git log --oneline -3
+| Commit Body is:
+| --------------------------
+| three
+| --------------------------
+| Apply? [y]es/[n]o/[e]dit/[v]iew patch/[a]ccept all: ---
+|  c | 1 +
+|  1 file changed, 1 insertion(+)
+|  create mode 100644 c
+| 
+| diff --git a/c b/c
+| new file mode 100644
+| index 0000000..2bdf67a
+| --- /dev/null
+| +++ b/c
+| @@ -0,0 +1 @@
+| +three
+| -- 
+| 2.98.0
+| 
+| Commit Body is:
+| --------------------------
+| three
+| --------------------------
+| Apply? [y]es/[n]o/[e]dit/[v]iew patch/[a]ccept all: Applying: three
+| Commit Body is:
+| --------------------------
+| four
+| --------------------------
+| Apply? [y]es/[n]o/[e]dit/[v]iew patch/[a]ccept all: Commit Body is:
+| --------------------------
+| edited
+| --------------------------
+| Apply? [y]es/[n]o/[e]dit/[v]iew patch/[a]ccept all: Applying: edited
+| 5a557af edited
+| ac45539 three
+| f2d2691 two
+
+$ git checkout -q --orphan fresh; git rm -qrf .; git am ../out/0001*; git log --oneline; git status -s
+| Applying: three
+| a60fac0 three
+! applying to an empty history
+
+$ git checkout -q main; git reset -q --hard t; sed '/^From: /d' ../out/0001* >../nofrom; git am ../nofrom; git am --abort; sed 's/^Date: .*/Date: nonsense/' ../out/0001* >../nodate; git am ../nodate; git am --abort; sed '/^Subject/d' ../out/0001* >../nosub; git am ../nosub; git log -1 --format='[%s]'
+| Applying: three
+| Applying: three
+| Applying: 
+| []
+! fatal: empty ident name (for <>) not allowed
+! fatal: invalid date format: nonsense
+
+$ git reset -q --hard t; git mailinfo m p <../out/0001*; cat m p; git mailinfo -k m p <../out/0001*; git mailinfo -b m p <../out/0001*; git mailinfo -m m p <../out/0001*; cat m; git mailinfo m; git mailinfo --scissors m p <../sc; cat m; git mailinfo -n m p <../iso | tail -3; git mailinfo --encoding=ISO-8859-1 m p <../out/0001* | head -2; git mailinfo --quoted-cr=strip m p <../cr | head -3; git mailinfo --quoted-cr=zz m p <../cr
+| Author: A U Thor
+| Email: author@example.com
+| Subject: three
+| Date: Wed, 15 Nov 2023 00:17:20 +0200
+| 
+| ---
+|  c | 1 +
+|  1 file changed, 1 insertion(+)
+|  create mode 100644 c
+| 
+| diff --git a/c b/c
+| new file mode 100644
+| index 0000000..2bdf67a
+| --- /dev/null
+| +++ b/c
+| @@ -0,0 +1 @@
+| +three
+| -- 
+| 2.98.0
+| 
+| Author: A U Thor
+| Email: author@example.com
+| Subject: [PATCH 1/2] three
+| Date: Wed, 15 Nov 2023 00:17:20 +0200
+| 
+| Author: A U Thor
+| Email: author@example.com
+| Subject: three
+| Date: Wed, 15 Nov 2023 00:17:20 +0200
+| 
+| Author: A U Thor
+| Email: author@example.com
+| Subject: three
+| Date: Wed, 15 Nov 2023 00:17:20 +0200
+| 
+| Author: A U Thor
+| Email: author@example.com
+| Subject: cut title
+| Date: Wed, 15 Nov 2023 00:17:20 +0200
+| 
+| kept
+| Subject: iso
+| Date: Thu, 1 Jan 2015 00:00:00 +0000
+| 
+| Author: A U Thor
+| Email: author@example.com
+| Author: A U Thor
+| Email: author@example.com
+| Subject: three
+! usage: git ...
+= 129
+
+$ rm -f m p; cat ../out/* >../box; mkdir ../sp; git mailsplit -o../sp ../box; ls ../sp; git mailsplit -d2 -o../sp ../box; ls ../sp; git mailsplit -f7 -d3 -o../sp <../box; ls ../sp; rm -r ../sp; mkdir ../sp; git mailsplit -o../sp ../md; ls ../sp; git mailsplit -o../sp ../md; rm -r ../sp; mkdir ../sp; git mailsplit -o../sp ../nope; git mailsplit -o../sp ../junk; git mailsplit -b -o../sp ../junk; git mailsplit -f1 -o../sp --keep-cr ../cr; git mailsplit -f2 --mboxrd -o../sp ../box; ls ../sp; mkdir ../sq; git mailsplit ../box ../sq; ls ../sq; git mailsplit; git mailsplit -dx -o../sp ../box; git mailsplit -o../sp /dev/null
+| 2
+| 0001
+| 0002
+| 0001
+| 0002
+| 2
+| 0001
+| 0002
+| 008
+| 009
+| 2
+| 0001
+| 0002
+| 1
+| 1
+| 2
+| 0001
+| 0002
+| 0003
+| 0004
+| 2
+| 0001
+| 0002
+! usage: git ...
+= 1
+
+$ cd /w/r; git for-each-ref
+| a60fac0ffc9ffa96a9f78d75d28aecd5ee62ea60 commit	refs/heads/fresh
+| f2d269134983e5a07b8d42a3936261a04d7c7f8e commit	refs/heads/main
+| 0d8ec6aac3f7e9047a7123c93092ddcb5abe2a3d commit	refs/heads/w
+| f2d269134983e5a07b8d42a3936261a04d7c7f8e commit	refs/tags/t
+
+$ git status --porcelain=v2 --branch
+| # branch.oid f2d269134983e5a07b8d42a3936261a04d7c7f8e
+| # branch.head main
+
+$ git ls-files -s
+| 100644 07193989308c972f8a2d0f1b3a15c29ea4ac565b 0	a
+| 100644 f719efd430d52bcfc8566a43b2eb655688d38871 0	b
+
+$ git reflog show --all 2>/dev/null | sort
+| 05f6fce HEAD@{49}: am --abort
+| 05f6fce HEAD@{50}: am: nothing
+| 05f6fce refs/heads/main@{31}: am: nothing
+| 0d8ec6a HEAD@{66}: am: four
+| 0d8ec6a HEAD@{84}: commit: four
+| 0d8ec6a refs/heads/main@{45}: am: four
+| 0d8ec6a refs/heads/w@{0}: commit: four
+| 0f7589f HEAD@{25}: am: cut title
+| 0f7589f refs/heads/main@{17}: am: cut title
+| 147a012 HEAD@{51}: am: nothing
+| 147a012 refs/heads/main@{32}: am: nothing
+| 1e51520 HEAD@{1}: am:
+| 1e51520 refs/heads/main@{1}: am:
+| 350c01a HEAD@{57}: commit: moved
+| 350c01a refs/heads/main@{36}: commit: moved
+| 4c6ecd2 HEAD@{19}: am: four
+| 4c6ecd2 refs/heads/main@{12}: am: four
+| 506b90a HEAD@{27}: am: mime
+| 506b90a refs/heads/main@{19}: am: mime
+| 525bfca HEAD@{58}: commit: other
+| 525bfca HEAD@{60}: commit: other
+| 525bfca HEAD@{62}: commit: other
+| 525bfca HEAD@{64}: commit: other
+| 525bfca refs/heads/main@{37}: commit: other
+| 525bfca refs/heads/main@{39}: commit: other
+| 525bfca refs/heads/main@{41}: commit: other
+| 525bfca refs/heads/main@{43}: commit: other
+| 5a557af HEAD@{5}: checkout: moving from fresh to main
+| 5a557af HEAD@{7}: am: edited
+| 5a557af refs/heads/main@{3}: am: edited
+| 5a65a92 HEAD@{47}: am: four
+| 5a65a92 refs/heads/main@{29}: am: four
+| 61d2f7b HEAD@{30}: am: iso
+| 61d2f7b refs/heads/main@{22}: am: iso
+| 6d862b9 HEAD@{67}: am: three
+| 6d862b9 HEAD@{85}: commit: three
+| 6d862b9 refs/heads/main@{46}: am: three
+| 6d862b9 refs/heads/w@{1}: commit: three
+| 88782bc HEAD@{20}: am --abort
+| 88782bc HEAD@{21}: am: three
+| 88782bc refs/heads/main@{13}: am: three
+| a60fac0 HEAD@{6}: am: three
+| a60fac0 refs/heads/fresh@{0}: am: three
+| ac45539 HEAD@{10}: am: three
+| ac45539 HEAD@{35}: am: three
+| ac45539 HEAD@{53}: am: three
+| ac45539 HEAD@{72}: am: three
+| ac45539 HEAD@{8}: am: three
+| ac45539 refs/heads/main@{27}: am: three
+| ac45539 refs/heads/main@{34}: am: three
+| ac45539 refs/heads/main@{4}: am: three
+| ac45539 refs/heads/main@{51}: am: three
+| ac45539 refs/heads/main@{6}: am: three
+| b17847e HEAD@{16}: am: hooked three
+| b17847e refs/heads/main@{9}: am: hooked three
+| b40613d HEAD@{15}: am: four
+| b40613d refs/heads/main@{8}: am: four
+| b45a589 HEAD@{88}: commit (initial): one
+| b45a589 refs/heads/main@{55}: commit (initial): one
+| bb37c37 HEAD@{33}: am: café au lait
+| bb37c37 refs/heads/main@{25}: am: café au lait
+| c79bf0d HEAD@{23}: am: three
+| c79bf0d refs/heads/main@{15}: am: three
+| d8b49d7 HEAD@{32}: am: four
+| d8b49d7 refs/heads/main@{24}: am: four
+| da5918d HEAD@{69}: am: four
+| da5918d refs/heads/main@{48}: am: four
+| eed2410 HEAD@{70}: am: three
+| eed2410 refs/heads/main@{49}: am: three
+| f2d2691 HEAD@{0}: reset: moving to t
+| f2d2691 HEAD@{11}: reset: moving to t
+| f2d2691 HEAD@{12}: am --abort
+| f2d2691 HEAD@{13}: am --abort
+| f2d2691 HEAD@{14}: reset: moving to t
+| f2d2691 HEAD@{17}: reset: moving to t
+| f2d2691 HEAD@{22}: reset: moving to t
+| f2d2691 HEAD@{24}: reset: moving to t
+| f2d2691 HEAD@{26}: reset: moving to t
+| f2d2691 HEAD@{28}: reset: moving to t
+| f2d2691 HEAD@{2}: am --abort
+| f2d2691 HEAD@{31}: reset: moving to t
+| f2d2691 HEAD@{34}: reset: moving to t
+| f2d2691 HEAD@{36}: am --abort
+| f2d2691 HEAD@{37}: reset: moving to t
+| f2d2691 HEAD@{38}: reset: moving to t
+| f2d2691 HEAD@{39}: reset: moving to t
+| f2d2691 HEAD@{3}: am --abort
+| f2d2691 HEAD@{40}: reset: moving to t
+| f2d2691 HEAD@{41}: reset: moving to t
+| f2d2691 HEAD@{42}: reset: moving to t
+| f2d2691 HEAD@{43}: reset: moving to t
+| f2d2691 HEAD@{44}: reset: moving to t
+| f2d2691 HEAD@{45}: reset: moving to t
+| f2d2691 HEAD@{46}: reset: moving to t
+| f2d2691 HEAD@{48}: reset: moving to t
+| f2d2691 HEAD@{4}: reset: moving to t
+| f2d2691 HEAD@{52}: reset: moving to t
+| f2d2691 HEAD@{54}: reset: moving to t
+| f2d2691 HEAD@{55}: reset: moving to HEAD
+| f2d2691 HEAD@{56}: reset: moving to t
+| f2d2691 HEAD@{59}: reset: moving to t
+| f2d2691 HEAD@{61}: reset: moving to t
+| f2d2691 HEAD@{63}: reset: moving to t
+| f2d2691 HEAD@{65}: reset: moving to t
+| f2d2691 HEAD@{68}: reset: moving to t
+| f2d2691 HEAD@{71}: reset: moving to t
+| f2d2691 HEAD@{73}: reset: moving to t
+| f2d2691 HEAD@{75}: reset: moving to t
+| f2d2691 HEAD@{76}: reset: moving to t
+| f2d2691 HEAD@{77}: reset: moving to t
+| f2d2691 HEAD@{78}: reset: moving to t
+| f2d2691 HEAD@{79}: reset: moving to t
+| f2d2691 HEAD@{80}: reset: moving to t
+| f2d2691 HEAD@{81}: reset: moving to t
+| f2d2691 HEAD@{82}: reset: moving to t
+| f2d2691 HEAD@{83}: checkout: moving from w to main
+| f2d2691 HEAD@{86}: checkout: moving from main to w
+| f2d2691 HEAD@{87}: commit: two
+| f2d2691 HEAD@{9}: reset: moving to t
+| f2d2691 refs/heads/main@{0}: reset: moving to t
+| f2d2691 refs/heads/main@{10}: reset: moving to t
+| f2d2691 refs/heads/main@{14}: reset: moving to t
+| f2d2691 refs/heads/main@{16}: reset: moving to t
+| f2d2691 refs/heads/main@{18}: reset: moving to t
+| f2d2691 refs/heads/main@{20}: reset: moving to t
+| f2d2691 refs/heads/main@{23}: reset: moving to t
+| f2d2691 refs/heads/main@{26}: reset: moving to t
+| f2d2691 refs/heads/main@{28}: reset: moving to t
+| f2d2691 refs/heads/main@{2}: reset: moving to t
+| f2d2691 refs/heads/main@{30}: reset: moving to t
+| f2d2691 refs/heads/main@{33}: reset: moving to t
+| f2d2691 refs/heads/main@{35}: reset: moving to t
+| f2d2691 refs/heads/main@{38}: reset: moving to t
+| f2d2691 refs/heads/main@{40}: reset: moving to t
+| f2d2691 refs/heads/main@{42}: reset: moving to t
+| f2d2691 refs/heads/main@{44}: reset: moving to t
+| f2d2691 refs/heads/main@{47}: reset: moving to t
+| f2d2691 refs/heads/main@{50}: reset: moving to t
+| f2d2691 refs/heads/main@{52}: reset: moving to t
+| f2d2691 refs/heads/main@{54}: commit: two
+| f2d2691 refs/heads/main@{5}: reset: moving to t
+| f2d2691 refs/heads/main@{7}: reset: moving to t
+| f2d2691 refs/heads/w@{2}: branch: Created from HEAD
+| f493094 HEAD@{18}: am: four
+| f493094 refs/heads/main@{11}: am: four
+| f8c8dcd HEAD@{29}: am: four
+| f8c8dcd refs/heads/main@{21}: am: four
+| f8f1bf6 HEAD@{74}: am: [PATCH 1/2] three
+| f8f1bf6 refs/heads/main@{53}: am: [PATCH 1/2] three
+
+$ find . -name .git -prune -o -type f -print | LC_ALL=C sort | while read -r f; do printf '== %s\n' "$f"; cat "$f"; done
+| == ./a
+| 1
+| 2
+| 3
+| 4
+| 5
+| 6
+| 7
+| 8
+| 9
+| == ./b
+| two
+
+$ cat .git/HEAD
+| ref: refs/heads/main
+

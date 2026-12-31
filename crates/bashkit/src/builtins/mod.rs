@@ -154,8 +154,6 @@ pub(crate) use helpers::{BuiltinHelper, invalid_option, invalid_option_text};
 pub(crate) mod limits;
 pub(crate) use limits::MAX_FORMAT_WIDTH;
 
-pub(crate) mod git;
-
 pub(crate) mod ssh;
 
 #[cfg(any(feature = "python", feature = "typescript", feature = "cpython"))]
@@ -303,17 +301,12 @@ pub(crate) use vars::{
 pub use verify::Verify;
 #[cfg(feature = "terminal")]
 pub use vi::Vi;
-#[cfg(all(feature = "terminal", feature = "git"))]
-pub(crate) use vi::edit_file;
 pub use wait::Wait;
 pub use wc::Wc;
 pub use yes::Yes;
 #[cfg(feature = "jq")]
 pub use yq::Yq;
 pub use zip_cmd::{Unzip, Zip};
-
-#[cfg(feature = "git")]
-pub use git::Git;
 
 #[cfg(feature = "ssh")]
 pub use ssh::{Scp, Sftp, Ssh};
@@ -351,8 +344,6 @@ use crate::error::Result;
 use crate::fs::FileSystem;
 use crate::interpreter::ExecResult;
 pub(crate) use crate::interpreter::pipe::ReadSize;
-#[cfg(any(feature = "cpython", feature = "git", feature = "sqlite"))]
-use crate::time_compat::SandboxClock;
 
 // Keep diagnostic-only failures off the success-path stack: ExecResult carries
 // complete shell output and control state, not just an error message.
@@ -1265,14 +1256,6 @@ pub struct Context<'a> {
     #[cfg(feature = "http_client")]
     pub http_client: Option<&'a std::sync::Arc<crate::network::HttpClient>>,
 
-    /// Git client for git operations.
-    ///
-    /// Only available when the `git` feature is enabled and
-    /// a [`GitConfig`](crate::GitConfig) is configured via
-    /// [`BashBuilder::git`](crate::BashBuilder::git).
-    #[cfg(feature = "git")]
-    pub git_client: Option<&'a crate::builtins::git::GitClient>,
-
     /// SSH client for ssh/scp/sftp operations.
     ///
     /// Only available when the `ssh` feature is enabled and
@@ -1760,12 +1743,17 @@ impl<'a> Context<'a> {
     /// The clock that the script sees. THREAT[TM-INF-018]: a builtin that shows,
     /// stores or compares a wall-clock time takes it from here, never from the
     /// host. The real clock when the builtin runs outside a shell.
-    #[cfg(any(feature = "cpython", feature = "git", feature = "sqlite"))]
-    pub(crate) fn clock(&self) -> SandboxClock {
+    pub(crate) fn clock(&self) -> crate::SandboxClock {
         self.shell
             .as_ref()
             .map(|shell| shell.clock.clone())
             .unwrap_or_default()
+    }
+
+    /// The time the script sees, which a host can fix or shift. A builtin
+    /// takes every time that a script can observe from here (TM-INF-018).
+    pub fn now(&self) -> crate::time_compat::SystemTime {
+        self.clock().wall().system_now()
     }
 
     /// Analyze a script against the live shell this builtin runs in.
@@ -2141,8 +2129,6 @@ impl<'a> Context<'a> {
             stdin,
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,

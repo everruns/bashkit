@@ -169,7 +169,7 @@ amplification and recovery; `introspect` unit tests cover lifecycle and sharing.
 
 `Builtin` trait (`execute(ctx)` + optional `execution_plan(ctx)`, default
 `Ok(None)`) and `Context` (args, env, variables, cwd, fs, stdin,
-feature-gated borrowed http/git clients, `pub(crate) shell: Option<ShellRef>`, None
+feature-gated borrowed http and ssh clients, `pub(crate) shell: Option<ShellRef>`, None
 for custom builtins, and public lease-backed `execution_extension::<T>()`): see
 `crates/bashkit/src/builtins/mod.rs` / rustdoc.
 
@@ -319,7 +319,7 @@ Rules:
   interpreter restores its prior request state.
 - Cleanup is idempotent and bounded; `ExecResult::capability_cleanup` and retained
   handles expose only a failure count, never poisoned-lock or host diagnostics.
-- Borrowed HTTP/Git/SSH clients were already lifetime-scoped and remain borrowed;
+- Borrowed HTTP/SSH clients were already lifetime-scoped and remain borrowed;
   no parallel wrapper is added for facilities safe Rust cannot retain.
 - Long-lived registrations may retain capability handles, but late access fails.
 
@@ -484,6 +484,8 @@ uses enough base digits to represent the decimal scale (TM-DOS-162).
 `stat -t` emits GNU's 16 fields. The VFS supplies owner, mode, size, creation
 and modification times. Device and inode fields use zero, link count one,
 access and change times use mtime, and the I/O block size is 4096.
+`stat -c` has the times as `%x %y %z %w` in the sandbox's `TZ` and as
+`%X %Y %Z %W` in seconds, with the same fallback.
 An explicit format takes precedence. The historical `tail -NUM` form accepts
 one input file.
 

@@ -22,7 +22,9 @@ type OptionalEntry = {
   guide: string;
   rust?: string;
   python: string | null;
+  pythonExtra?: string;
   node: string | null;
+  nodePackage?: string;
   cli: string | null;
 };
 
@@ -44,7 +46,8 @@ const optionalGroups = [
   {
     kind: "add-on",
     title: "Add-ons",
-    detail: "Separate crates, for Rust hosts today. Bashkit without them has none of their code.",
+    detail:
+      "Separate packages with a binary each, so you download only the ones you pick. For Python, Node and the CLI from Bashkit 0.27.",
   },
 ].map((group) => ({
   ...group,
@@ -187,7 +190,7 @@ const inventoryHref =
                     </span>
                     {entry.rust && (
                       <code>
-                        {entry.rust.split(/(?=\.env\()/).map((part) => (
+                        {entry.rust.split(/(?=\.env\()|(?<=, )/).map((part) => (
                           <Fragment>
                             {part}
                             <wbr />
@@ -198,8 +201,17 @@ const inventoryHref =
                   </td>
                   {platforms.map(([label, key]) => {
                     const value = entry[key];
+                    const [kind, name] =
+                      key === "python"
+                        ? ["extra", entry.pythonExtra]
+                        : ["package", key === "node" ? entry.nodePackage : undefined];
                     return (
                       <td data-label={label}>
+                        {name && (
+                          <span>
+                            {kind} <code>{name}</code>
+                          </span>
+                        )}
                         {value === null ? (
                           <span class="none">no</span>
                         ) : value.startsWith("feature ") ? (
@@ -479,7 +491,8 @@ const inventoryHref =
   .optional thead th:nth-child(2) {
     width: 32%;
   }
-  .optional td:nth-child(n + 3) code {
+  .optional td:nth-child(n + 3) code,
+  .optional td > span code {
     white-space: nowrap;
   }
   .optional tr[id] th {
@@ -574,6 +587,9 @@ const inventoryHref =
       position: absolute;
       left: 0;
       font-weight: 600;
+    }
+    .optional td:nth-child(n + 3) code {
+      white-space: normal;
     }
     .optional .kind span {
       display: block;

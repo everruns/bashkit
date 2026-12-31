@@ -493,13 +493,14 @@ jobs:
       - name: Run terminal tests
         if: matrix.suite == 'features'
         run: |
-          cargo test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" -p bashkit --features terminal,git --lib -- terminal:: interpreter::pipe:: builtins::vi:: builtins::pager:: builtins::nano::
+          cargo test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" -p bashkit --features terminal --lib -- terminal:: interpreter::pipe:: builtins::vi:: builtins::pager:: builtins::nano::
           cargo test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" -p bashkit --features terminal --test integration -- terminal_tests l_term_
           cargo test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" -p bashkit --features terminal --doc terminal
 
       # mcpfs mounts are `cfg(mcpfs)` (off by default). Covers parity with
       # real mcpfs (goldens), laziness, isolation, limits; with and without
-      # http_client (Streamable HTTP transport, credential injection).
+      # http_client (Streamable HTTP transport, credential injection). The last
+      # command also covers the add-ons that the CLI can be built with.
       - name: Run mcpfs tests
         if: matrix.suite == 'mcpfs'
         run: |
@@ -507,7 +508,7 @@ jobs:
           cargo test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" -p bashkit --features mcpfs,http_client,jq --lib --test integration -- mcpfs
           cargo test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" -p bashkit --features mcpfs,jq --test integration -- mcpfs
           cargo test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" -p bashkit --features mcpfs,http_client --doc -- mcpfs McpMount mcp_mount
-          cargo test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" -p bashkit-cli --features mcpfs -- mcp
+          cargo test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" -p bashkit-cli --features mcpfs,markkit,fetchkit -- mcp add_on
 
       # jq must keep working when another crate unifies serde_json's
       # arbitrary_precision on (issue #2964): non-integers then arrive via
@@ -684,7 +685,7 @@ jobs:
 
       - name: Build examples
         if: matrix.part == 'build'
-        run: cargo build --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" --examples --features "git,http_client,ssh,sqlite"
+        run: cargo build --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" --examples --features "http_client,ssh,sqlite"
 
       - name: Run C API examples
         if: matrix.part == 'build'
@@ -703,7 +704,7 @@ jobs:
           cargo run --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" --example resource_limits
           cargo run --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" --example text_processing
           cargo run --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" --example live_mounts
-          cargo run --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" --example git_workflow --features git
+          cargo run --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" -p bashkit-git --example git_workflow
           cargo run --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" --example python_external_functions --features python
           cargo run --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" --example python_skill_imports --features python
           cargo run --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" --example cpython_scripts --features cpython
@@ -818,7 +819,9 @@ jobs:
           components: rustfmt, clippy
 
       - name: Check formatting
-        run: cargo fmt -p bashkit-llm -p chat-agent -p linear-agent -- --check
+        run: |
+          cargo fmt -p bashkit-llm -p bashkit-llm-python -p bashkit-llm-node -p chat-agent -p linear-agent -- --check
+          cargo fmt --manifest-path ../add-on/Cargo.toml -- --check
 
       - name: Run clippy with every provider
         run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
@@ -866,10 +869,10 @@ jobs:
           components: rustfmt, clippy
 
       - name: Check formatting
-        run: cargo fmt -- --check
+        run: cargo fmt -p bashkit-${{ matrix.crate }} -p bashkit-${{ matrix.crate }}-python -p bashkit-${{ matrix.crate }}-node -- --check
 
       - name: Run clippy
-        run: cargo clippy --locked --all-targets --all-features -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 
       - name: Run tests
         run: cargo test --locked

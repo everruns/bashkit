@@ -36,6 +36,13 @@ jobs:
         with:
           persist-credentials: false
 
+      # A published extra that names a package nobody has claimed on PyPI could be
+      # claimed by a stranger. See the note at the extras in pyproject.toml.
+      - name: Drop the add-on extras until the add-ons are published
+        if: vars.PUBLISH_ADD_ONS != 'true'
+        shell: bash
+        run: perl -ni -e 'print unless /^\w+ = \["bashkit-\w+"\]$/' crates/bashkit-python/pyproject.toml
+
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
@@ -104,6 +111,13 @@ jobs:
         with:
           persist-credentials: false
 
+      # A published extra that names a package nobody has claimed on PyPI could be
+      # claimed by a stranger. See the note at the extras in pyproject.toml.
+      - name: Drop the add-on extras until the add-ons are published
+        if: vars.PUBLISH_ADD_ONS != 'true'
+        shell: bash
+        run: perl -ni -e 'print unless /^\w+ = \["bashkit-\w+"\]$/' crates/bashkit-python/pyproject.toml
+
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
@@ -144,6 +158,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # A published extra that names a package nobody has claimed on PyPI could be
+      # claimed by a stranger. See the note at the extras in pyproject.toml.
+      - name: Drop the add-on extras until the add-ons are published
+        if: vars.PUBLISH_ADD_ONS != 'true'
+        shell: bash
+        run: perl -ni -e 'print unless /^\w+ = \["bashkit-\w+"\]$/' crates/bashkit-python/pyproject.toml
 
       # Python 3.13 -> pyodide-build's modern config (Pyodide 0.29.x, Emscripten
       # 4.0.9), whose binaryen understands modern LLVM's wasm target-features and

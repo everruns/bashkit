@@ -13,19 +13,6 @@
     "cli": "on"
   },
   {
-    "id": "git",
-    "commands": [
-      "git"
-    ],
-    "kind": "feature",
-    "summary": "Git repositories on the virtual filesystem.",
-    "guide": "git",
-    "rust": ".git(GitConfig::new())",
-    "python": null,
-    "node": null,
-    "cli": "on"
-  },
-  {
     "id": "ssh",
     "commands": [
       "scp",
@@ -111,6 +98,20 @@
     "cli": null
   },
   {
+    "id": "git",
+    "commands": [
+      "git"
+    ],
+    "kind": "add-on",
+    "crate": "bashkit-git",
+    "summary": "Real Git repositories: clone, commit, merge, push.",
+    "guide": "git",
+    "rust": ".command(\"git\", Git::new())",
+    "python": null,
+    "node": null,
+    "cli": "on"
+  },
+  {
     "id": "markkit",
     "commands": [
       "markkit"
@@ -119,10 +120,12 @@
     "crate": "bashkit-markkit",
     "summary": "PDF, DOCX, XLSX, HTML and more to Markdown.",
     "guide": "markkit-fetchkit",
-    "rust": ".builtin(\"markkit\", Box::new(Markkit))",
-    "python": null,
-    "node": null,
-    "cli": null
+    "rust": ".command(\"markkit\", Markkit)",
+    "pythonExtra": "markkit",
+    "python": "Bash(commands=[markkit()])",
+    "nodePackage": "@everruns/bashkit-markkit",
+    "node": "new Bash({ commands: [markkit()] })",
+    "cli": "feature markkit"
   },
   {
     "id": "fetchkit",
@@ -133,10 +136,12 @@
     "crate": "bashkit-fetchkit",
     "summary": "Web pages as Markdown, from URLs you allow.",
     "guide": "markkit-fetchkit",
-    "rust": ".builtin(\"fetchkit\", Box::new(Fetchkit))",
-    "python": null,
-    "node": null,
-    "cli": null
+    "rust": ".command(\"fetchkit\", Fetchkit)",
+    "pythonExtra": "fetchkit",
+    "python": "Bash(commands=[fetchkit()])",
+    "nodePackage": "@everruns/bashkit-fetchkit",
+    "node": "new Bash({ commands: [fetchkit()] })",
+    "cli": "feature fetchkit"
   },
   {
     "id": "llm",
@@ -148,8 +153,10 @@
     "summary": "Language model calls, with keys held by the host.",
     "guide": "llm-command",
     "rust": ".command(\"llm\", llm)",
-    "python": null,
-    "node": null,
+    "pythonExtra": "llm",
+    "python": "Bash(commands=[llm(anthropic_key=key)])",
+    "nodePackage": "@everruns/bashkit-llm",
+    "node": "new Bash({ commands: [llm({ anthropicKey: key })] })",
     "cli": null
   }
 ]
