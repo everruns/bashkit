@@ -1,40 +1,35 @@
 ---
 import BaseLayout from "../layouts/BaseLayout.astro";
+import { EXAMPLES } from "../playground/examples";
 
-// Decision: the page shell (copy, examples, terminal frame) is static HTML so
-// it paints instantly. xterm.js and the WebAssembly module load through one
-// dynamic import after first paint, and only on this route. See
-// src/playground/client.ts for the runtime and its fallback mode.
+// Decisions:
+// - The page is a terminal and a row of commands to start with. It is there to
+//   try bashkit, so tasks, checks, keys and the agent are files and commands in
+//   the sandbox, not controls around it.
+// - The shell of the page is static HTML so it paints instantly. xterm.js and
+//   the WebAssembly module load through one dynamic import after first paint,
+//   and only on this route. See src/playground/client.ts for the runtime.
 
 const description =
-  "Try Bashkit in your browser: a sandboxed bash interpreter compiled to WebAssembly with a virtual filesystem, jq, vi and less. No server, no install, and nothing you type leaves the page.";
-
-const examples = [
-  { label: "cat README.md", cmd: "cat README.md" },
-  { label: "jq", cmd: "jq '.tools[] | select(.stars > 2) | .name' data.json" },
-  { label: "pipes", cmd: "seq 1 10 | paste -sd+ | bc" },
-  { label: "vi", cmd: "vi notes.txt", terminal: true },
-  { label: "less", cmd: "seq 1 200 | less", terminal: true },
-  { label: "loop", cmd: 'for f in *; do printf "%-12s %s bytes\\n" "$f" "$(wc -c < "$f")"; done' },
-];
+  "Try Bashkit in your browser: a sandboxed bash in WebAssembly with a virtual filesystem, jq, vi and markkit. Solve small tasks yourself, or watch an agent do it.";
 ---
 
 <BaseLayout title="Playground — Bashkit in your browser" description={description}>
   <section class="pg">
     <div class="container">
-      <header class="pg__intro">
-        <h1>Playground</h1>
-        <p>
-          Real bash, running entirely in your browser. Bashkit is compiled to WebAssembly with a
-          virtual filesystem, so there is no server and nothing you type leaves this page.
-        </p>
-      </header>
+      <h1>Playground</h1>
 
-      <div class="pg__term" data-mode="loading">
-        <div class="pg__chrome" aria-hidden="true">
-          <span class="pg__dot"></span><span class="pg__dot"></span><span class="pg__dot"></span>
-          <span class="pg__label">user@bashkit: ~</span>
-        </div>
+      <div class="pg__term" id="pg-term" data-mode="loading">
+        <button type="button" class="pg__full" id="pg-full" aria-pressed="false" title="Full screen">
+          <span class="pg__sr">Full screen</span>
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+            <path
+              d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"></path>
+          </svg>
+        </button>
         <div class="pg__screen">
           <!-- xterm mounts in an unpadded box: FitAddon sizes rows from the
                parent's height and ignores the parent's own padding. -->
@@ -44,54 +39,72 @@ const examples = [
         </div>
       </div>
 
-      <div class="pg__examples" aria-label="Example commands">
-        {
-          examples.map((ex) => (
-            <button
-              type="button"
-              class="pg__chip"
-              data-cmd={ex.cmd}
-              data-terminal-only={ex.terminal ? "" : undefined}
-              title={ex.cmd}
-            >
-              {ex.label}
-            </button>
-          ))
-        }
+      <div class="pg__examples" role="group" aria-label="Examples">
+        {EXAMPLES.map((ex) => <button type="button" data-cmd={ex.command}>{ex.title}</button>)}
       </div>
-
-      <p class="pg__note">
-        Files reset when you reload. Embed the same sandbox in your app with{" "}
-        <a href="/docs/start-browser/">@everruns/bashkit-wasm</a>, or drive a terminal session from
-        Rust with the{" "}
-        <a href="https://github.com/everruns/bashkit/blob/main/docs/terminal.md">terminal API</a>.
-      </p>
     </div>
   </section>
 </BaseLayout>
 
 <script>
   const screen = document.getElementById("pg-screen")!;
-  const frame = screen.closest<HTMLElement>(".pg__term")!;
-  const chips = document.querySelectorAll<HTMLButtonElement>(".pg__chip");
+  const term = document.getElementById("pg-term")!;
+
+  const full = document.getElementById("pg-full")!;
+
+  // Decision: a browser leaves real full screen on Escape, which vi needs. So
+  // that is used only where the page can keep the key (Chromium: hold Escape to
+  // leave). Elsewhere, and on phones, the terminal fills the window instead.
+  const keyboard = (navigator as { keyboard?: { lock?(keys: string[]): Promise<void> } }).keyboard;
+
+  // An on-screen keyboard covers the page without resizing it.
+  const fitWindow = () => {
+    const isFull = term.hasAttribute("data-full");
+    term.style.height = isFull && window.visualViewport ? `${window.visualViewport.height}px` : "";
+  };
+  window.visualViewport?.addEventListener("resize", fitWindow);
+
+  function setFull(on: boolean) {
+    term.toggleAttribute("data-full", on);
+    document.documentElement.style.overflow = on ? "hidden" : "";
+    full.setAttribute("aria-pressed", String(on));
+    full.title = on ? "Leave full screen" : "Full screen";
+    fitWindow();
+  }
+
+  full.addEventListener("click", async () => {
+    const on = !term.hasAttribute("data-full");
+    setFull(on);
+    screen.querySelector("textarea")?.focus();
+    try {
+      if (!on && document.fullscreenElement) await document.exitFullscreen();
+      if (on && keyboard?.lock && document.fullscreenEnabled) {
+        await term.requestFullscreen();
+        await keyboard.lock(["Escape"]);
+      }
+    } catch {
+      // The browser refused; the terminal still fills the window.
+    }
+  });
+  document.addEventListener("fullscreenchange", () => {
+    if (!document.fullscreenElement) setFull(false);
+  });
 
   import("../playground/client")
     .then(({ startPlayground }) => startPlayground(screen))
     .then((pg) => {
-      frame.dataset.mode = pg.mode;
-      chips.forEach((chip) => {
-        if (pg.mode !== "terminal" && chip.dataset.terminalOnly !== undefined) {
-          chip.hidden = true;
-          return;
-        }
-        chip.addEventListener("click", () => {
-          pg.run(chip.dataset.cmd ?? "");
+      term.dataset.mode = "ready";
+      for (const button of document.querySelectorAll<HTMLButtonElement>("[data-cmd]")) {
+        button.addEventListener("click", () => {
+          pg.run(button.dataset.cmd!);
           pg.focus();
         });
-      });
+      }
+      // Desktop only: focusing opens the keyboard on a phone.
+      if (matchMedia("(pointer: fine)").matches) pg.focus();
     })
     .catch((err) => {
-      frame.dataset.mode = "error";
+      term.dataset.mode = "error";
       const p = document.createElement("p");
       p.className = "pg__status";
       p.textContent = `Couldn't start the playground: ${String(err)}`;
@@ -101,49 +114,55 @@ const examples = [
 
 <style>
   .pg {
-    padding: var(--space-xl, 3rem) 0 var(--space-2xl, 4rem);
+    padding: 2rem 0 var(--space-xl);
   }
-  .pg__intro h1 {
-    margin: 0 0 0.5rem;
-  }
-  .pg__intro p {
-    max-width: 46rem;
-    margin: 0 0 1.5rem;
-    color: var(--color-slate);
-    line-height: 1.6;
+  .pg h1 {
+    margin: 0 0 1rem;
+    font-size: 1.75rem;
   }
   .pg__term {
-    border: 1px solid rgb(10 22 54 / 0.15);
-    border-radius: 10px;
-    overflow: hidden;
+    position: relative;
     background: #0d1117;
-    box-shadow: 0 16px 40px rgb(10 22 54 / 0.16);
   }
-  .pg__chrome {
+  .pg__term[data-full] {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+  }
+  /* The button has a line of its own, so that it never covers text. */
+  .pg__term[data-full] .pg__screen {
+    height: 100%;
+    padding-top: 2.4rem;
+  }
+  .pg__full {
+    position: absolute;
+    right: 0;
+    bottom: 100%;
     display: flex;
-    align-items: center;
-    gap: 0.4rem;
-    padding: 0.55rem 0.85rem;
-    background: #161b22;
-    border-bottom: 1px solid rgb(255 255 255 / 0.06);
+    padding: 0.6rem;
+    border: 0;
+    background: none;
+    color: var(--color-slate);
+    cursor: pointer;
   }
-  .pg__dot {
-    width: 0.7rem;
-    height: 0.7rem;
-    border-radius: 50%;
-    background: #3a4150;
+  .pg__term[data-full] .pg__full {
+    top: 0;
+    bottom: auto;
+    color: #c9d1d9;
   }
-  .pg__dot:nth-child(1) { background: #ff5f57; }
-  .pg__dot:nth-child(2) { background: #febc2e; }
-  .pg__dot:nth-child(3) { background: #28c840; }
-  .pg__label {
-    margin-left: 0.5rem;
-    font-family: var(--font-mono, ui-monospace, monospace);
-    font-size: 0.75rem;
-    color: #8b949e;
+  .pg__sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .pg button:focus-visible {
+    outline: 2px solid var(--color-gold);
+    outline-offset: 2px;
   }
   .pg__screen {
-    height: min(32rem, 65vh);
+    height: min(40rem, 68vh);
     padding: 0.6rem 0.4rem 0.6rem 0.8rem;
   }
   .pg__xterm {
@@ -152,42 +171,30 @@ const examples = [
   }
   .pg__status {
     margin: 0.4rem;
-    color: #8b949e;
-    font-family: var(--font-mono, ui-monospace, monospace);
+    color: #9aa4b2;
+    font-family: var(--font-mono);
     font-size: 0.85rem;
   }
   .pg__examples {
     display: flex;
     flex-wrap: wrap;
     gap: 0.5rem;
-    margin: 1rem 0 0;
+    margin-top: 1rem;
   }
-  .pg__chip {
-    appearance: none;
-    border: 1px solid rgb(10 22 54 / 0.18);
+  .pg__examples button {
+    padding: 0.45rem 0.9rem;
+    border: 1px solid var(--color-silver);
     background: var(--color-white);
-    color: inherit;
-    font-family: var(--font-mono, ui-monospace, monospace);
-    font-size: 0.8rem;
-    padding: 0.35rem 0.75rem;
-    border-radius: 999px;
+    color: var(--color-obsidian);
+    font: inherit;
+    font-size: 0.9rem;
     cursor: pointer;
   }
-  .pg__chip:hover {
-    border-color: #2f81f7;
+  .pg__examples button:hover:not(:disabled) {
+    border-color: var(--color-obsidian);
   }
-  .pg__term[data-mode="loading"] ~ .pg__examples .pg__chip {
+  .pg__term[data-mode="loading"] ~ .pg__examples button {
     opacity: 0.5;
     pointer-events: none;
-  }
-  .pg__note {
-    margin: 1.25rem 0 0;
-    font-size: 0.9rem;
-    color: var(--color-slate);
-  }
-  @media (max-width: 640px) {
-    .pg__screen {
-      height: 60vh;
-    }
   }
 </style>

@@ -34,8 +34,11 @@ importers:
         specifier: ^3.7.8
         version: 3.7.8
       '@everruns/bashkit-wasm':
-        specifier: 0.17.1
-        version: 0.17.1
+        specifier: 0.26.0
+        version: 0.26.0
+      '@everruns/markkit-wasm':
+        specifier: 0.4.0
+        version: 0.4.0
       '@xterm/addon-fit':
         specifier: 0.11.0
         version: 0.11.0
@@ -540,8 +543,11 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@everruns/bashkit-wasm@0.17.1':
-    resolution: {integrity: sha512-wAtZR7OOC/EqVik6WOXOiXfP1Zwm41XjNtCVtKQ33X47PpQCuy/qT4prJNcwnWk5cnNQwnXJyiCfND6mnIO1aA==}
+  '@everruns/bashkit-wasm@0.26.0':
+    resolution: {integrity: sha512-XoL+p4u5Ku+loMyce84J5JEBY5m7u0Nt3Tjn0vW3elrk9R11f0cFbLjCYs7gd8OHmSoyooANONNbSYxeZngDUA==}
+
+  '@everruns/markkit-wasm@0.4.0':
+    resolution: {integrity: sha512-pIUJ5BUnHvRG7Mi6de64VIV7bppA7LawS1PRO7hPOVAAK3TH2/owOLfJbDDZH/XprpT9Mr2Smcg/QtIYGm18EQ==}
 
   '@img/colour@1.1.0':
     resolution: {integrity: sha512-Td76q7j57o/tLVdgS746cYARfSyxk8iEfRxewL9h4OMzYhbW4TAcppl0mT4eyqXddh6L/jwoM75mo7ixa/pCeQ==}
@@ -2939,7 +2945,9 @@ snapshots:
   '@esbuild/win32-x64@0.28.2':
     optional: true
 
-  '@everruns/bashkit-wasm@0.17.1': {}
+  '@everruns/bashkit-wasm@0.26.0': {}
+
+  '@everruns/markkit-wasm@0.4.0': {}
 
   '@img/colour@1.1.0': {}
 

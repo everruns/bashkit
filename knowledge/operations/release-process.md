@@ -134,6 +134,9 @@ silently failed.
    on PyPI, both npm packages, Homebrew, and the C ABI archives) report the new
    version. If one fails, open a hotfix PR rather than leaving the release
    half-shipped.
+   Three days after publishing (the `minimum-release-age` of `site/.npmrc`), raise
+   `@everruns/bashkit-wasm` in `site/package.json`: the pin is exact and
+   Dependabot skips `@everruns/*`, so the playground stayed on 0.17.1 until 0.26.0.
 
 ### Release example dependency boundary
 
