@@ -4,7 +4,7 @@
 
 ### Breaking Changes
 
-- **`aws-lc-rs` is the default crypto backend for HTTPS**, in the CLI and the Python and Node packages too. `curl`, `wget` and other requests now offer post-quantum key exchange (X25519MLKEM768) first, so traffic recorded today stays closed if elliptic curves are broken later. The server has to support it too. Building `bashkit` with `http_client` now compiles `aws-lc-sys`, which takes longer than `ring` and on some targets needs CMake. When both backend features are on, `aws-lc-rs` is used; before, it was `ring`. To keep `ring`, turn the default features off: `bashkit = { default-features = false, features = ["http_client", "ring"] }`.
+- **`aws-lc-rs` is the default crypto backend for HTTPS**, in the CLI and the Python and Node packages too. `curl`, `wget` and other requests now offer post-quantum key exchange (X25519MLKEM768) first, so traffic recorded today stays closed if elliptic curves are broken later. The server has to support it too. Building `bashkit` with `http_client` now compiles `aws-lc-sys`, which takes longer than `ring` and on some targets needs CMake. When both backend features are on, `aws-lc-rs` is used; before, it was `ring`. To keep `ring`, turn the default features off: `bashkit = { default-features = false, features = ["http_client", "ring"] }` ([#3344](https://github.com/everruns/bashkit/pull/3344)).
 
 ### Fixed
 
