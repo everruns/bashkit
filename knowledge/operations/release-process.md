@@ -534,7 +534,11 @@ from `main`; build checkout remains pinned to the tag.
 Dispatched by `release.yml` from the verified release tag. Builds
 `bashkit_wasi.wasm`, runs it from the Python host, and attaches it with a
 SHA-256 file. The upload is a job of its own, so that the build and the test
-have no token that can write. Tag validation and recovery work as for the C API.
+have no token that can write. It has no tag input: it builds the commit that it is
+started at, which has to be a release tag. A run on `main` that builds another commit
+could write the caches of `main` (CodeQL `actions/cache-poisoning`). To repeat it, run
+`gh workflow run wasi-binaries.yml --ref vX.Y.Z`. A mistake in the workflow itself needs a
+patch release, or a manual upload of a build from the tag.
 When `INTERFACE_VERSION` in `crates/bashkit-wasi/src/lib.rs` differs from the one
 in the last release, the changelog names it under Breaking Changes: hosts have
 to change. See [WASI Module](../runtimes/wasi-module.md).

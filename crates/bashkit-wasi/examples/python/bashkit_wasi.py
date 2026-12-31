@@ -155,6 +155,7 @@ class Http:
             connection.sock = sock
             if secure:
                 context = ssl.create_default_context()
+                context.minimum_version = ssl.TLSVersion.TLSv1_2
                 connection.sock = context.wrap_socket(sock, server_hostname=parts.hostname)
             path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
             # No redirects: Bashkit follows them, and checks each one.

@@ -1,80 +1,52 @@
-# THREAT[TM-INF-027]: build only the immutable SHA exported by tag validation.
-# THREAT[TM-INF-038]: no job here may use the Actions cache.
+# THREAT[TM-INF-027]: build only the commit that the workflow was started at, a release tag.
+# THREAT[TM-INF-038]: no job here may use the Actions cache. Important decision: no `tag`
+# input, unlike the other binary workflows. A run on main that checks out something else
+# could write the caches of main; a run at a tag can't.
 # bashkit_wasi.wasm for WASI runtimes, dispatched from the verified release workflow.
 # The build has no write token; only `upload`, which runs no code of ours, has one.
-# Existing tags may be rebuilt only with the tagged or current main workflow definition.
+# To repeat it: gh workflow run wasi-binaries.yml --ref vX.Y.Z
 name: Publish WASI Module
 
 on:
   workflow_dispatch:
-    inputs:
-      tag:
-        description: 'Release tag (for example, v0.14.5)'
-        required: true
-        type: string
 
 permissions:
   contents: read
 
 jobs:
-  validate-tag:
-    name: Validate release tag
+  verify-tag:
+    name: Verify release tag
     runs-on: ubuntu-latest
-    outputs:
-      tag: ${{ steps.validate.outputs.tag }}
-      sha: ${{ steps.source.outputs.sha }}
     steps:
-      - name: Validate workflow input
-        id: validate
-        env:
-          INPUT_TAG: ${{ inputs.tag }}
-        run: |
-          if [[ ! "$INPUT_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "Error: tag must match vMAJOR.MINOR.PATCH." >&2
-            exit 1
-          fi
-          echo "tag=$INPUT_TAG" >> "$GITHUB_OUTPUT"
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ steps.validate.outputs.tag }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Verify tag source
-        id: source
-        env:
-          RELEASE_TAG: ${{ steps.validate.outputs.tag }}
         run: |
-          git fetch --force origin main:refs/remotes/origin/main \
-            "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG"
-          TAG_SHA=$(git rev-list -n 1 "$RELEASE_TAG")
-          # Validate and build this exact commit even if the tag later moves.
-          git checkout --detach "$TAG_SHA"
-          VERSION="${RELEASE_TAG#v}"
+          if [[ "$GITHUB_REF_TYPE" != "tag" || ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Error: run this at a release tag (vMAJOR.MINOR.PATCH), not at $GITHUB_REF" >&2
+            exit 1
+          fi
           CARGO_VERSION=$(grep '^version' Cargo.toml | head -1 | sed 's/.*"\(.*\)".*/\1/')
-          if [ "$VERSION" != "$CARGO_VERSION" ]; then
-            echo "Error: tag $RELEASE_TAG does not match Cargo.toml $CARGO_VERSION" >&2
+          if [ "$GITHUB_REF_NAME" != "v$CARGO_VERSION" ]; then
+            echo "Error: tag $GITHUB_REF_NAME does not match Cargo.toml $CARGO_VERSION" >&2
             exit 1
           fi
-          MAIN_SHA=$(git rev-parse origin/main)
-          if [ "$GITHUB_SHA" != "$TAG_SHA" ] && [ "$GITHUB_SHA" != "$MAIN_SHA" ]; then
-            echo "Error: workflow ref must be $RELEASE_TAG or current main" >&2
+          git fetch --force origin main:refs/remotes/origin/main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "Error: $GITHUB_REF_NAME is not reachable from origin/main" >&2
             exit 1
           fi
-          if ! git merge-base --is-ancestor "$TAG_SHA" origin/main; then
-            echo "Error: $RELEASE_TAG is not reachable from origin/main" >&2
-            exit 1
-          fi
-          echo "sha=$TAG_SHA" >> "$GITHUB_OUTPUT"
 
   build:
     name: Build and test the module
-    needs: validate-tag
+    needs: verify-tag
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.validate-tag.outputs.sha }}
           persist-credentials: false
 
       - name: Install Rust toolchain
@@ -110,7 +82,7 @@ jobs:
 
   upload:
     name: Upload to release
-    needs: [validate-tag, build]
+    needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -124,8 +96,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ needs.validate-tag.outputs.tag }}
         run: |
           cd dist
           sha256sum -c bashkit_wasi.wasm.sha256
-          gh release upload "$RELEASE_TAG" bashkit_wasi.wasm bashkit_wasi.wasm.sha256 --clobber
+          gh release upload "$GITHUB_REF_NAME" bashkit_wasi.wasm bashkit_wasi.wasm.sha256 --clobber
