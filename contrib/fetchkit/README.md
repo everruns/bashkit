@@ -23,7 +23,7 @@ let mut bash = bashkit::Bash::builder()
 Every request, redirects too, goes through the shell's HTTP client and allowlist.
 
 The crate has the version of the `bashkit` it works with. The crypto backend is
-`ring` by default; `aws-lc-rs` is the other choice, as in bashkit.
+`aws-lc-rs` by default; `ring` is the other choice, as in bashkit.
 
 See [the guide](https://github.com/everruns/bashkit/blob/main/docs/markkit-fetchkit.md)
 for limits and for the flags that are refused in the sandbox.

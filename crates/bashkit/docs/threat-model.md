@@ -451,6 +451,7 @@ Network access is disabled by default. When enabled, strict controls apply.
 | JDK transport rebind window (TM-NET-036) | A host name allowed in the Java binding resolves to a public IP for the check, then to a private one for the connect | The guest and `JdkHttpTransport` refuse private IPs with the same ranges; `java.net.http` can't pin the connect-time lookup, so embedders who need that pass a transport that filters addresses at connect time | PARTIAL |
 | Bundled roots override host trust (TM-NET-038) | A Linux host empties its certificate store, and the client falls back to bundled Mozilla roots | Bundled roots apply only when the default locations hold no certificate; an empty store named by `SSL_CERT_FILE`/`SSL_CERT_DIR` is an error. Use the URL allowlist to block HTTPS | MITIGATED |
 | Command callbacks skip the allowlist (TM-NET-039) | A script gives a URL to a command written in Python or JavaScript, which opens it with its own client | `ctx.http` gives callbacks the client of their shell; a callback is host code and can still use another client | MITIGATED (caller) |
+| Recorded HTTPS traffic decrypted later (TM-NET-040) | An observer stores traffic now and breaks its elliptic-curve key exchange later | The default `aws-lc-rs` backend offers post-quantum key exchange first; the server must support it. The opt-in `ring` backend has none | MITIGATED |
 
 **Credential Injection (TM-NET-024–027, TM-NET-037):**
 

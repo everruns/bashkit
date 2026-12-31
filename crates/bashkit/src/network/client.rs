@@ -1194,42 +1194,32 @@ impl HttpClient {
 ///
 /// We pair reqwest's `rustls-no-provider` feature with an explicit provider
 /// install so the backend is bashkit's choice, not a transitive one. The
-/// backend comes from the `ring` (default) / `aws-lc-rs` features; `ring` wins
-/// when both are enabled, so feature unification can never leave two providers
-/// racing for the default slot.
+/// backend comes from the `aws-lc-rs` (default) / `ring` features;
+/// `aws-lc-rs` wins when both are enabled, so feature unification can neither
+/// leave two providers racing for the default slot nor downgrade the key
+/// exchange.
 ///
-/// The `ring` default keeps the dep tree free of C-compiled crypto (no
-/// aws-lc-sys). That keeps cross-compiled wheel builds (notably aarch64
-/// manylinux, where the cross sysroot is missing `AT_HWCAP2`) green and removes
-/// a class of toolchain-specific build failures.
+/// THREAT[TM-NET-040]: `aws-lc-rs` offers the hybrid X25519MLKEM768 key
+/// exchange first, so recorded traffic stays closed to a later break of
+/// elliptic curves. `ring` has no post-quantum key exchange, which is why
+/// rustls deprecated its provider; it stays as an opt-in for toolchains that
+/// cannot build aws-lc-sys, and the deprecation is allowed for that case.
 ///
 /// Idempotent: safe to call from multiple call sites and across crates.
 /// `install_default` errors if a provider is already installed (e.g. set by
 /// the embedder); we treat that as success because *some* provider is now
-/// active, which is all rustls needs.
-///
-/// rustls 0.23.48 deprecated `crypto::ring::default_provider` with the note
-/// "no support for post-quantum algorithms". That is accurate and does not
-/// change the decision above: the reason bashkit defaults to *ring* is the
-/// C-free dependency tree, and the hybrid PQ key exchange upstream is steering
-/// toward lives in `aws-lc-rs`, which is exactly what the `aws-lc-rs` feature
-/// is for. A consumer who needs it enables that feature and gets a provider
-/// that offers it. The deprecation is therefore allowed, not worked around,
-/// at every `ring::default_provider` call site in the workspace; revisit when
-/// a pure-Rust provider ships PQ key exchange or when ring's provider is
-/// removed (a 0.24 break, not a patch).
+/// active, which is all rustls needs. An embedder's provider therefore also
+/// decides the key exchange.
 #[cfg(not(target_family = "wasm"))]
 pub(super) fn install_default_crypto_provider() {
     use std::sync::Once;
     static INIT: Once = Once::new();
     INIT.call_once(|| {
-        // See the note above: ring is deprecated for lacking PQ key exchange,
-        // which `aws-lc-rs` provides for consumers who need it.
-        #[cfg(feature = "ring")]
-        #[allow(deprecated)]
-        let _ = rustls::crypto::ring::default_provider().install_default();
-        #[cfg(all(feature = "aws-lc-rs", not(feature = "ring")))]
+        #[cfg(feature = "aws-lc-rs")]
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        #[cfg(all(feature = "ring", not(feature = "aws-lc-rs")))]
+        #[allow(deprecated)] // no PQ key exchange: see the note above
+        let _ = rustls::crypto::ring::default_provider().install_default();
     });
 }
 
@@ -1528,23 +1518,82 @@ mod tests {
         // on first TLS handshake unless a default crypto provider is installed.
         // build_client must install the selected provider via the `Once` guard
         // so every code path (default client + per-request timeout client) is
-        // safe. On the default (`ring`) backend the dep tree must NOT include
-        // aws-lc-sys/aws-lc-rs (verified by `cargo tree -i aws-lc-sys`
-        // returning no match).
+        // safe.
         let _ = build_client(Duration::from_secs(30), None, true);
         // A provider is now installed process-wide. `install_default` returns
         // Err on the second call — that's our invariant: the first install
         // succeeded.
-        #[cfg(feature = "ring")]
+        #[cfg(feature = "aws-lc-rs")]
+        let second_install = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        #[cfg(all(feature = "ring", not(feature = "aws-lc-rs")))]
         #[allow(deprecated)] // ring's provider: see install_default_crypto_provider
         let second_install = rustls::crypto::ring::default_provider().install_default();
-        #[cfg(all(feature = "aws-lc-rs", not(feature = "ring")))]
-        let second_install = rustls::crypto::aws_lc_rs::default_provider().install_default();
         assert!(
             second_install.is_err(),
             "build_client must install a default crypto provider before \
              returning, otherwise the first HTTPS request panics"
         );
+    }
+
+    /// The key exchange groups in a TLS ClientHello: those it supports, and
+    /// those it already sends a key share for.
+    #[cfg(feature = "aws-lc-rs")]
+    fn client_hello_groups(hello: &[u8]) -> (Vec<u16>, Vec<u16>) {
+        let u16_at = |i: usize| u16::from_be_bytes([hello[i], hello[i + 1]]);
+        // Record header, handshake header, version, random.
+        let mut i = 5 + 4 + 2 + 32;
+        i += 1 + hello[i] as usize; // session id
+        i += 2 + u16_at(i) as usize; // cipher suites
+        i += 1 + hello[i] as usize; // compression methods
+        i += 2; // length of all extensions
+        let (mut supported, mut shares) = (Vec::new(), Vec::new());
+        while i + 4 <= hello.len() {
+            let (kind, start) = (u16_at(i), i + 4);
+            let end = start + u16_at(i + 2) as usize;
+            match kind {
+                // supported_groups
+                10 => supported = (start + 2..end).step_by(2).map(u16_at).collect(),
+                // key_share
+                51 => {
+                    let mut at = start + 2;
+                    while at < end {
+                        shares.push(u16_at(at));
+                        at += 4 + u16_at(at + 2) as usize;
+                    }
+                }
+                _ => {}
+            }
+            i = end;
+        }
+        (supported, shares)
+    }
+
+    #[cfg(feature = "aws-lc-rs")]
+    #[tokio::test]
+    async fn threat_https_offers_post_quantum_key_exchange_first() {
+        // THREAT[TM-NET-040]: read what the client really sends. With `ring`
+        // on as well (as under --all-features) this must hold too.
+        use tokio::io::AsyncReadExt;
+        const X25519MLKEM768: u16 = 0x11ec;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("https://{}/", listener.local_addr().unwrap());
+        let client = build_client(Duration::from_secs(10), None, false).unwrap();
+        let request = tokio::spawn(async move { client.get(url).send().await });
+
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut hello = vec![0; 5];
+        stream.read_exact(&mut hello).await.unwrap();
+        assert_eq!(hello[0], 22, "a TLS handshake record");
+        let len = u16::from_be_bytes([hello[3], hello[4]]) as usize;
+        hello.resize(5 + len, 0);
+        stream.read_exact(&mut hello[5..]).await.unwrap();
+        drop(stream);
+        assert!(request.await.unwrap().is_err());
+
+        let (supported, shares) = client_hello_groups(&hello);
+        assert_eq!(supported.first(), Some(&X25519MLKEM768), "{supported:x?}");
+        assert!(shares.contains(&X25519MLKEM768), "{shares:x?}");
     }
 
     #[test]

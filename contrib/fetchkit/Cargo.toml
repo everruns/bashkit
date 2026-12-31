@@ -26,7 +26,7 @@ categories = ["command-line-utilities", "web-programming::http-client"]
 readme = "README.md"
 
 [features]
-default = ["ring"]
+default = ["aws-lc-rs"]
 # Crypto backend of bashkit's HTTP client: exactly as in bashkit.
 ring = ["bashkit/ring"]
 aws-lc-rs = ["bashkit/aws-lc-rs"]
