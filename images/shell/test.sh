@@ -68,8 +68,8 @@ check "docker stop is quick" "yes 143" \
 id=$(docker run -dit "$image"); names+=("$id"); sleep 1
 check "docker exec beside a prompt" "/home/user" "$(docker exec "$id" sh -c pwd)"
 # A log holds whole lines, so a prompt needs a terminal that is read.
-check "prompt" "yes" "$( (sleep 2; echo "echo \$((6*7))"; sleep 1; echo exit) |
-  timeout 30 script -qec "docker run -it --rm $image" /dev/null | tr -d "\r" | grep -qx 42 && echo yes)"
+check "prompt" "42" "$( (sleep 2; echo "echo \$((6*7))"; sleep 1; echo exit) |
+  timeout 30 script -qec "docker run -it --rm $image" /dev/null | tr -d "\r" | grep -x 42)"
 
 check "one file" "bin/bash bin/sh" \
   "$(docker create "$image" | tee "$tmp/c" | xargs docker export | tar -t | grep -vE '/$|^(dev|etc|proc|sys)/|^\.dockerenv$' | sort | xargs)"
