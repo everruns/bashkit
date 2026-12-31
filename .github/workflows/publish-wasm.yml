@@ -10,6 +10,7 @@
 #     automatic provenance)
 #
 # Derive the bindgen CLI from Cargo.lock; never duplicate its schema version.
+# THREAT[TM-INF-038]: no job here may use the Actions cache.
 
 name: Publish Web
 
@@ -66,8 +67,6 @@ jobs:
         uses: dtolnay/rust-toolchain@9522411a9bce8484da960823fc2f46e52f981f71 # 1.100.0
         with:
           targets: wasm32-unknown-unknown
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Install wasm-bindgen-cli
         run: bash scripts/install-wasm-bindgen.sh
@@ -147,6 +146,7 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
         with:
           node-version: "24.22.1"
+          package-manager-cache: false # TM-INF-038
 
       - name: Require npm with trusted publishing (>= 11.5.1)
         # npm trusted publishing (GitHub OIDC -> short-lived publish token)
