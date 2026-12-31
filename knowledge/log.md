@@ -2,6 +2,8 @@
 
 ## 2026-12-31
 
+* **Monty forks re-synced to 1.7.0**: classes with inheritance, `match`, and the modules `statistics`, `bisect`, `copy`, `fnmatch`, `tomllib`, `asyncio` and `time` in `python3`. The Rust floor stays at 1.96 through marked edits; 1.8 will need more. jiff moves to 1.x with it. The fork corrects dataclass inheritance, which lost the parent's fields. See [Dependencies](operations/dependencies.md#monty-forks).
+* **Python walks past the time limit**: `==` and `hash` of nested shared dataclasses, and `repr` of a graph over the memory limit, ran on after `max_duration`. The first look the same in the 1.5.0 forks. Missed because the tests of TM-PY-037 had `repr` and lists, each fixed where it was found. The check is in the recursion counter now, which every walk passes. New TM-PY-041 for binary writes at an offset. See [Python Builtin](runtimes/python-builtin.md).
 * **Cancelled runs on main**: a push to main cancelled the Bash Oracle Scoreboard of the commit before it, which GitHub shows as a failed check. Only pull requests cancel their older runs now.
 * **`bashkit-markkit` and `bashkit-fetchkit` on crates.io**: 0.26.0 was published by hand, and `publish.yml` publishes both with every release from now on. `test_release_workflow.py` fails when a publishable crate in `contrib/` has another version than bashkit or no publish job. See [Release Process](operations/release-process.md).
 * **A test that failed only around New Year**: `scripts_see_the_same_on_every_host` looks for the real date in what scripts print. A spec case computes 2027-01-01 from a fixed date, so CI turned red on 2026-12-31. A date that the case itself expects is no leak now.
