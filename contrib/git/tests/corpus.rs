@@ -14,6 +14,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use bashkit::interop::command::{CommandInfo, ImportedCommand, export_command, import_command};
 use bashkit::{
     Bash, BashBuilder, FileSystem, InMemoryFs, MountableFs, NamespaceFs, OverlayFs, PosixFs,
     RealFs, RealFsMode,
@@ -81,13 +82,16 @@ enum Place {
     Namespace,
     /// Files of the host.
     Real,
+    /// In memory, with git behind the binary interface that the Python and
+    /// Node packages use.
+    AddOn,
 }
 
 impl Place {
     async fn shell(self, dir: &tempfile::TempDir) -> BashBuilder {
         let memory = || Arc::new(InMemoryFs::new()) as Arc<dyn FileSystem>;
         let fs: Arc<dyn FileSystem> = match self {
-            Self::Memory => return Bash::builder(),
+            Self::Memory | Self::AddOn => return Bash::builder(),
             Self::Overlay => Arc::new(OverlayFs::new(memory())),
             Self::Split => {
                 let fs = MountableFs::new(memory());
@@ -112,12 +116,20 @@ impl Place {
     }
 }
 
+fn as_add_on(git: bashkit_git::Git) -> ImportedCommand {
+    let exported = export_command(CommandInfo::new("git", "0"), git);
+    // SAFETY: made by `export_command` and still held.
+    unsafe { import_command(&exported.handle) }.expect("command")
+}
+
 async fn replay(script: &str, place: Place) -> String {
     let dir = tempfile::tempdir().expect("directory");
-    let mut bash = place
-        .shell(&dir)
-        .await
-        .command("git", bashkit_git::Git::new())
+    let shell = place.shell(&dir).await;
+    let shell = match place {
+        Place::AddOn => shell.command("git", as_add_on(bashkit_git::Git::new())),
+        _ => shell.command("git", bashkit_git::Git::new()),
+    };
+    let mut bash = shell
         .username("tester")
         .env("HOME", "/w/home")
         .fixed_epoch(1_750_000_000)
@@ -265,6 +277,11 @@ fn same_with_git_dir_on_another_mount() {
 #[test]
 fn same_in_a_namespace() {
     run(&corpus(), Place::Namespace);
+}
+
+#[test]
+fn same_as_an_add_on() {
+    run(&corpus(), Place::AddOn);
 }
 
 #[cfg(unix)]

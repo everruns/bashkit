@@ -109,6 +109,22 @@ default:
 
 The execution timeout still ends the whole script, so raise it as well.
 
+## Response size
+
+One answer may have 10 MiB (2 MiB with the hardened profile). A larger one is an
+error. The host sets the limit, for example to clone a large repository:
+
+| Surface | Option |
+|---|---|
+| Rust | `Bash::builder().http_limits(HttpLimits::default().max_response_bytes(n))` |
+| Python | `network={"allow": [...], "max_response_bytes": 200_000_000}` |
+| Node | `network: { allow: [...], maxResponseBytes: 200_000_000 }` |
+| Java | `Limits.builder().httpMaxResponseBytes(n)` |
+| CLI | `--http-max-response-bytes 200000000` |
+
+A file in the virtual filesystem has a limit of its own, see
+[Configuration](configuration.md).
+
 ## TLS certificates
 
 HTTPS uses the system's certificates. On Linux, `SSL_CERT_FILE` and

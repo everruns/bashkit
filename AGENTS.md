@@ -17,6 +17,9 @@ behavior. Update the affected concepts in the same change. The
 [knowledge contract](knowledge/knowledge-contract.md) defines the OKF rules and
 `just check-okf` validates them.
 
+A command in `contrib/` follows the
+[definition of done for contrib commands](knowledge/integrations/contrib-commands.md).
+
 Use the [documentation guide](knowledge/operations/documentation.md) for public
 articles, Rustdoc, source-relative links, and agent-facing site artifacts.
 

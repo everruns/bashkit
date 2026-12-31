@@ -35,6 +35,9 @@ publish = false
 terminal = ["bashkit/terminal"]
 python = ["bashkit/python", "dep:getrandom03"]
 typescript = ["bashkit/typescript"]
+# The git command, published through the /git import. Without clone, fetch and
+# push over HTTP: this package has no network.
+git = ["dep:bashkit-git"]
 
 [lib]
 crate-type = ["cdylib", "rlib"]
@@ -49,6 +52,7 @@ bashkit = { path = "../bashkit", default-features = false, features = [
     # JS host: getrandom goes through crypto.getRandomValues.
     "wasm_js",
 ] }
+bashkit-git = { path = "../../contrib/git", default-features = false, optional = true }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"

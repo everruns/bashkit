@@ -635,7 +635,7 @@ async fn run(host: &Host, new: &Argument, old: Option<&str>) -> Res<Option<Strin
     let shown = new.cmd.clone().unwrap_or_else(|| script.clone());
     let mut all = vec!["-c".to_string(), script];
     all.extend(args);
-    let result = host.shell("sh", all, Vec::new(), &host.cwd, true).await;
+    let result = host.shell("sh", all, Vec::new(), &host.cwd, true).await?;
     if let Some(result) = &result {
         host.err(result.stderr.as_bytes()).await?;
     }

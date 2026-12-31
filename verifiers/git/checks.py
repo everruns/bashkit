@@ -143,7 +143,15 @@ def http(ctx):
 def live(ctx):
     out = E.Output()
     found = script(ctx, "live", "--git-dir", source(ctx), "--ours", program(ctx))
-    out.add("E1", "L3", found["passed"] / len(found["checks"]), note=f"{found['passed']} of {len(found['checks'])} checks on public repositories")
+    good, every = found["passed"], len(found["checks"])
+    note = f"{good} of {every} checks on public repositories"
+    # "URL BRANCH", and "--overwrite" when that branch may exist.
+    if place_to_push := os.environ.get("GIT_ROUNDTRIP", "").split():
+        url, branch, *more = place_to_push
+        found = script(ctx, "roundtrip", "--git-dir", source(ctx), "--ours", program(ctx), "--url", url, "--branch", branch, *more)
+        good, every = good + found["passed"], every + len(found["checks"])
+        note += f", {found['passed']} of {len(found['checks'])} on work pushed to {url}"
+    out.add("E1", "L3", good / every, note=note)
     return out
 
 

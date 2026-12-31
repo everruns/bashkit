@@ -223,7 +223,7 @@ console.log(r.stdout);                                       // from-function
 
 ## Commands from add-on packages
 
-`markkit`, `fetchkit` and `llm` come as native packages that you pass in
+`git`, `markkit`, `fetchkit` and `llm` come as native packages that you pass in
 `commands`. See [Optional commands](optional-commands.md#node-add-ons).
 
 ## `BashTool`

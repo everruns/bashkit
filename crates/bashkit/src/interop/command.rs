@@ -16,7 +16,13 @@
 //!   timeouts apply as they do to a command that is linked in.
 //! - **Dropping that future ends everything.** Pending and later callbacks fail
 //!   with `Cancelled`, also those of threads that the add-on left behind, and
-//!   the add-on polls [`BashkitCommandAbiHostVTableV1::cancelled`].
+//!   the add-on polls [`BashkitCommandAbiHostVTableV1::usage`].
+//! - **The add-on counts its own work and memory** against what the shell has
+//!   left of its [`ExecutionBudget`], and reports it with that poll and at its
+//!   end. So a loop of calls cannot refresh a limit; between two polls, several
+//!   commands of one pipeline may together hold more memory than the limit.
+//! - **A command that starts others** asks the shell, as a linked-in one does
+//!   ([`CommandShell`]). It says for which arguments it needs that.
 //! - **One runtime per exported command**, made on first use and again after a
 //!   `fork()`, whose child has none of its threads. It outlives the calls so
 //!   that a command can keep HTTP connections open between them.
@@ -42,12 +48,16 @@ use super::fs::{
     BashkitFsAbiHandleV1, BashkitFsAbiOwnedHandleV1, export_filesystem_on, import_filesystem,
 };
 use crate::command::{RemoteCall, RemoteIo};
+use crate::command_shell::RemoteShell;
 use crate::interpreter::output::Stream;
 use crate::time_compat::{SystemTime, UNIX_EPOCH};
 use crate::{
-    Command, CommandContext, CommandInput, CommandOutput, CommandStatus, Error, FileSystem, Result,
-    async_trait,
+    Command, CommandContext, CommandInput, CommandOutput, CommandShell, CommandStatus, Error,
+    ExecResult, ExecutionBudget, ExecutionBudgetLease, FileSystem, Result, SubCommand, async_trait,
 };
+
+/// What a command used so far, and holds now.
+pub use crate::limits::BudgetUsage as BashkitCommandAbiUsageV1;
 
 /// Version of the handle and both function tables.
 pub const BASHKIT_COMMAND_ABI_VERSION_V1: u32 = 1;
@@ -60,8 +70,8 @@ pub const BASHKIT_COMMAND_CAPSULE_NAME: &std::ffi::CStr = c"bashkit.Command.v1";
 pub const BASHKIT_COMMAND_ABI_NAPI_TYPE_TAG: (u64, u64) =
     (0x424b_434d_4441_4249, 0x5d17_e0a4_93c2_4f8b);
 
-/// How often a waiting add-on asks whether it was cancelled.
-const CANCEL_POLL: Duration = Duration::from_millis(50);
+/// How often an add-on reports what it used and asks whether to stop.
+const REPORT_EVERY: Duration = Duration::from_millis(50);
 
 const OK: u32 = 0;
 // Error codes. A reader treats one it does not know as `EXECUTION`.
@@ -134,8 +144,24 @@ pub struct BashkitCommandAbiHostVTableV1 {
             err: *mut BashkitCommandAbiError,
         ) -> u32,
     >,
-    /// 1 once the command must stop: nobody waits for it any more.
-    pub cancelled: Option<unsafe extern "C" fn(host: *const c_void) -> u32>,
+    /// Report the usage of the command. Returns 1 once it must stop: it is
+    /// over a limit, or nobody waits for it any more.
+    pub usage: Option<
+        unsafe extern "C" fn(host: *const c_void, usage: *const BashkitCommandAbiUsageV1) -> u32,
+    >,
+    /// Run a command of the shell and wait for it. Only for a call that
+    /// `runs_commands` announced.
+    pub run: Option<
+        unsafe extern "C" fn(
+            host: *const c_void,
+            request_json: BashkitCommandAbiBytes,
+            stdin: BashkitCommandAbiBytes,
+            exit_code: *mut i32,
+            stdout: *mut BashkitCommandAbiOwnedBytes,
+            stderr: *mut BashkitCommandAbiOwnedBytes,
+            err: *mut BashkitCommandAbiError,
+        ) -> u32,
+    >,
 }
 
 /// One run of a command.
@@ -169,6 +195,10 @@ pub struct BashkitCommandAbiVTableV1 {
             err: *mut BashkitCommandAbiError,
         ) -> u32,
     >,
+    /// 1 when a call with these arguments (a JSON list) may start commands of
+    /// the shell.
+    pub runs_commands:
+        Option<unsafe extern "C" fn(instance: *const c_void, args: BashkitCommandAbiBytes) -> u32>,
 }
 
 /// A command that another binary implements.
@@ -265,6 +295,28 @@ struct WireCall {
     /// `None` when the shell has no network access.
     #[serde(default)]
     http: Option<WireHttp>,
+    /// What the shell has left of its limits.
+    #[serde(default)]
+    left: Option<BashkitCommandAbiUsageV1>,
+    /// Whether the command may start others.
+    #[serde(default)]
+    shell: bool,
+}
+
+/// A command for the shell to run.
+#[derive(Serialize, Deserialize)]
+struct WireRun {
+    name: String,
+    args: Vec<String>,
+    #[serde(default)]
+    env: Vec<(String, String)>,
+    #[serde(default)]
+    cwd: Option<PathBuf>,
+    #[serde(default)]
+    has_stdin: bool,
+    /// Its output comes back only, and is not shown.
+    #[serde(default)]
+    capture: bool,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -461,6 +513,7 @@ struct ShellSide {
     stdin: CommandInput,
     stdout: CommandOutput,
     stderr: CommandOutput,
+    shell: Option<CommandShell>,
     #[cfg(feature = "http_client")]
     http: Option<Arc<crate::HttpClient>>,
 }
@@ -475,9 +528,34 @@ struct Bridge {
     closed: Arc<AtomicBool>,
     /// A limit or cancellation that a callback hit, for the command's result.
     fatal: Mutex<Option<Error>>,
+    /// What the add-on reported last, and holds in memory.
+    used: Mutex<Option<(BashkitCommandAbiUsageV1, ExecutionBudgetLease)>>,
+    budget: Option<ExecutionBudget>,
 }
 
 impl Bridge {
+    /// Charge what the add-on used since the last report.
+    fn charge(&self, now: BashkitCommandAbiUsageV1) -> Result<()> {
+        let Some(budget) = &self.budget else {
+            return Ok(());
+        };
+        let mut used = self.used.lock().unwrap_or_else(|e| e.into_inner());
+        let (last, held) = match &mut *used {
+            Some(used) => used,
+            none => none.insert((Default::default(), budget.lease_bytes(0)?)),
+        };
+        let size = |bytes: u64| usize::try_from(bytes).unwrap_or(usize::MAX);
+        budget.consume_work(now.work_units.saturating_sub(last.work_units))?;
+        budget.consume_input(size(now.input_bytes.saturating_sub(last.input_bytes)))?;
+        if now.live_bytes > last.live_bytes {
+            held.grow(size(now.live_bytes - last.live_bytes))?;
+        } else {
+            held.release_down_to(size(now.live_bytes));
+        }
+        *last = now;
+        Ok(())
+    }
+
     fn wait<T: Send + 'static>(
         &self,
         operation: impl Future<Output = Result<T>> + Send + 'static,
@@ -616,9 +694,71 @@ unsafe extern "C" fn host_http(
     unsafe { report(err, run) }
 }
 
-unsafe extern "C" fn host_cancelled(host: *const c_void) -> u32 {
-    // SAFETY: the add-on holds a reference to `host`.
-    unsafe { bridge(host) }.map_or(1, |bridge| bridge.closed.load(Ordering::Acquire).into())
+unsafe extern "C" fn host_usage(
+    host: *const c_void,
+    usage: *const BashkitCommandAbiUsageV1,
+) -> u32 {
+    let body = || {
+        // SAFETY: the add-on holds a reference to `host`, and `usage` is valid
+        // during this call.
+        let (bridge, usage) = unsafe { (bridge(host)?, *checked(usage, "usage")?) };
+        if bridge.closed.load(Ordering::Acquire) {
+            return Err(Error::Cancelled);
+        }
+        bridge.charge(usage).inspect_err(|error| {
+            if let Error::ResourceLimit(limit) = error {
+                let mut fatal = bridge.fatal.lock().unwrap_or_else(|e| e.into_inner());
+                fatal.get_or_insert(Error::ResourceLimit(limit.clone()));
+            }
+        })
+    };
+    // SAFETY: null is allowed.
+    let status = unsafe { report(std::ptr::null_mut(), body) };
+    (status != OK).into()
+}
+
+unsafe extern "C" fn host_run(
+    host: *const c_void,
+    request_json: BashkitCommandAbiBytes,
+    stdin: BashkitCommandAbiBytes,
+    exit_code: *mut i32,
+    stdout: *mut BashkitCommandAbiOwnedBytes,
+    stderr: *mut BashkitCommandAbiOwnedBytes,
+    err: *mut BashkitCommandAbiError,
+) -> u32 {
+    let body = || {
+        // SAFETY: the add-on holds a reference to `host`.
+        let bridge = unsafe { bridge(host) }?;
+        let shell = bridge.side.shell.clone().ok_or_else(|| missing("shell"))?;
+        // SAFETY: valid during this call.
+        let request: WireRun = serde_json::from_slice(unsafe { request_json.get() })
+            .map_err(|_| missing("command"))?;
+        // SAFETY: valid during this call.
+        let stdin = request.has_stdin.then(|| unsafe { stdin.get() }.to_vec());
+        let command = SubCommand {
+            name: request.name,
+            args: request.args,
+            stdin: stdin.map(Into::into),
+            assignments: request.env,
+        };
+        let done = bridge.wait(async move {
+            let run = shell.start(command, request.cwd, request.capture);
+            run.await
+        })?;
+        // SAFETY: all are valid for a write.
+        unsafe {
+            exit_code.write(done.exit_code);
+            stdout.write(BashkitCommandAbiOwnedBytes::from(
+                done.stdout.as_bytes().to_vec(),
+            ));
+            stderr.write(BashkitCommandAbiOwnedBytes::from(
+                done.stderr.as_bytes().to_vec(),
+            ));
+        }
+        Ok(())
+    };
+    // SAFETY: `err` is valid for a write.
+    unsafe { report(err, body) }
 }
 
 static HOST_VTABLE: BashkitCommandAbiHostVTableV1 = BashkitCommandAbiHostVTableV1 {
@@ -627,7 +767,8 @@ static HOST_VTABLE: BashkitCommandAbiHostVTableV1 = BashkitCommandAbiHostVTableV
     read_stdin: Some(host_read_stdin),
     write: Some(host_write),
     http: Some(host_http),
-    cancelled: Some(host_cancelled),
+    usage: Some(host_usage),
+    run: Some(host_run),
 };
 
 fn to_json(value: &impl Serialize) -> Result<Vec<u8>> {
@@ -756,15 +897,16 @@ impl ImportedCommand {
             let status = execute(self.owned.handle.instance, &call, &mut exit_code, &mut err);
             (status, err.take())
         };
-        if status == OK {
-            return Ok(exit_code);
-        }
         let fatal = bridge
             .fatal
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .take();
-        Err(fatal.unwrap_or_else(|| error_from(status, text)))
+        match fatal {
+            Some(fatal) if status != OK || matches!(fatal, Error::ResourceLimit(_)) => Err(fatal),
+            _ if status == OK => Ok(exit_code),
+            _ => Err(error_from(status, text)),
+        }
     }
 }
 
@@ -774,7 +916,23 @@ impl Command for ImportedCommand {
         self.hint
     }
 
+    fn runs_commands(&self, args: &[String]) -> bool {
+        let (Some(ask), Ok(args)) = (self.vtable.runs_commands, to_json(&args)) else {
+            return false;
+        };
+        // SAFETY: the handle was checked on import; `args` outlives the call.
+        unsafe {
+            ask(
+                self.owned.handle.instance,
+                BashkitCommandAbiBytes::new(&args),
+            ) != 0
+        }
+    }
+
     async fn execute(&self, ctx: CommandContext<'_>) -> Result<CommandStatus> {
+        let budget = ctx
+            .execution_extension::<ExecutionBudget>()
+            .and_then(|budget| budget.try_with(Clone::clone).ok());
         #[cfg(feature = "http_client")]
         let http = ctx.http_client.as_ref().map(|http| WireHttp {
             timeout_ms: millis(http.default_timeout()),
@@ -791,6 +949,8 @@ impl Command for ImportedCommand {
             home: ctx.home().map(str::to_string),
             deadline_ms: ctx.remaining_deadline().map(millis),
             http,
+            left: budget.as_ref().map(ExecutionBudget::remaining),
+            shell: ctx.shell.is_some(),
         })?;
         let (operations, mut queue) = unbounded_channel::<Operation>();
         let closed = Arc::new(AtomicBool::new(false));
@@ -803,12 +963,15 @@ impl Command for ImportedCommand {
                 stdin: ctx.stdin,
                 stdout: ctx.stdout,
                 stderr: ctx.stderr,
+                shell: ctx.shell,
                 #[cfg(feature = "http_client")]
                 http: ctx.http_client,
             },
             operations,
             closed,
             fatal: Mutex::new(None),
+            used: Mutex::new(None),
+            budget,
         });
         let command = self.clone();
         let mut call = tokio::task::spawn_blocking(move || command.call(&request, bridge, &fs));
@@ -913,7 +1076,31 @@ pub fn export_command(
 static COMMAND_VTABLE: BashkitCommandAbiVTableV1 = BashkitCommandAbiVTableV1 {
     describe: Some(command_describe),
     execute: Some(command_execute),
+    runs_commands: Some(command_runs_commands),
 };
+
+unsafe extern "C" fn command_runs_commands(
+    instance: *const c_void,
+    args: BashkitCommandAbiBytes,
+) -> u32 {
+    let mut runs = false;
+    let body = || {
+        // SAFETY: the caller holds a reference to `instance`, and `args` is
+        // valid during this call.
+        let (exported, args) = unsafe {
+            (
+                checked(instance.cast::<Exported>(), "instance")?,
+                args.get(),
+            )
+        };
+        let args: Vec<String> = serde_json::from_slice(args).map_err(|_| missing("arguments"))?;
+        runs = exported.command.runs_commands(&args);
+        Ok(())
+    };
+    // SAFETY: null is allowed.
+    let status = unsafe { report(std::ptr::null_mut(), body) };
+    (status == OK && runs).into()
+}
 
 unsafe extern "C" fn command_describe(
     instance: *const c_void,
@@ -990,6 +1177,8 @@ async fn run(
     shell: Arc<Shell>,
     fs: Arc<dyn FileSystem>,
 ) -> Result<CommandStatus> {
+    let stop = Arc::new(AtomicBool::new(false));
+    let budget = ExecutionBudget::left(request.left, stop.clone());
     let ctx = RemoteCall {
         name: &request.name,
         args: &request.args,
@@ -1002,14 +1191,33 @@ async fn run(
         now: request.now_ms.map_or_else(SystemTime::now, from_unix_ms),
         home: request.home,
         deadline: request.deadline_ms.map(Duration::from_millis),
+        budget: budget.clone(),
+        shell: request.shell.then(|| CommandShell::remote(shell.clone())),
     }
     .context()?;
     let run = std::panic::AssertUnwindSafe(command.execute(ctx))
         .catch_unwind()
         .unwrap_or_else(|_| Err(Error::Execution("command failed unexpectedly".into())));
-    tokio::select! {
+    // On another thread, so that it also reaches a command that only computes
+    // and asks its budget now and then.
+    let mut watch = AbortOnDrop(tokio::spawn({
+        let (shell, budget) = (shell.clone(), budget.clone());
+        async move { shell.until_stopped(&budget, &stop).await }
+    }));
+    let result = tokio::select! {
         result = run => result,
-        () = shell.until_cancelled() => Err(Error::Cancelled),
+        _ = &mut watch.0 => Err(Error::Cancelled),
+    };
+    drop(watch);
+    shell.report(&budget);
+    result
+}
+
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
     }
 }
 
@@ -1048,14 +1256,17 @@ impl Shell {
         })
     }
 
-    async fn until_cancelled(&self) {
-        let Some(cancelled) = self.vtable.cancelled else {
-            return std::future::pending().await;
-        };
+    /// Tell the shell what was used. `false`: the command must stop.
+    fn report(&self, budget: &ExecutionBudget) -> bool {
+        // SAFETY: `self` holds a reference to `host`.
+        (self.vtable.usage).is_none_or(|usage| unsafe { usage(self.host, &budget.usage()) } == 0)
+    }
+
+    async fn until_stopped(&self, budget: &ExecutionBudget, stop: &AtomicBool) {
         loop {
-            tokio::time::sleep(CANCEL_POLL).await;
-            // SAFETY: `self` holds a reference to `host`.
-            if unsafe { cancelled(self.host) } != 0 {
+            tokio::time::sleep(REPORT_EVERY).await;
+            if !self.report(budget) {
+                stop.store(true, Ordering::Relaxed);
                 return;
             }
         }
@@ -1107,6 +1318,35 @@ impl Shell {
         }
     }
 
+    fn run_blocking(&self, request: &WireRun, stdin: &[u8]) -> Result<ExecResult> {
+        let run = self.vtable.run.ok_or_else(|| missing("run"))?;
+        let request = to_json(request)?;
+        let mut exit_code = 1;
+        let mut stdout = BashkitCommandAbiOwnedBytes::EMPTY;
+        let mut stderr = BashkitCommandAbiOwnedBytes::EMPTY;
+        let mut err = BashkitCommandAbiOwnedBytes::EMPTY;
+        // SAFETY: as in `read_blocking`.
+        let (status, stdout, stderr, err) = unsafe {
+            let status = run(
+                self.host,
+                BashkitCommandAbiBytes::new(&request),
+                BashkitCommandAbiBytes::new(stdin),
+                &mut exit_code,
+                &mut stdout,
+                &mut stderr,
+                &mut err,
+            );
+            (status, stdout.take(), stderr.take(), err.take())
+        };
+        if status != OK {
+            return Err(error_from(status, err));
+        }
+        let mut done = ExecResult::with_code("", exit_code);
+        done.stdout = stdout.into();
+        done.stderr = stderr.into();
+        Ok(done)
+    }
+
     #[cfg(feature = "http_client")]
     fn http_blocking(&self, request: &WireRequest, body: &[u8]) -> Result<crate::HttpResponse> {
         let http = self.vtable.http.ok_or_else(|| missing("http"))?;
@@ -1153,6 +1393,31 @@ impl RemoteIo for Shell {
         let bytes = bytes.to_vec();
         self.reference()?
             .blocking(move |shell| shell.write_blocking(fd, &bytes))
+            .await
+    }
+}
+
+#[async_trait]
+impl RemoteShell for Shell {
+    async fn run(
+        &self,
+        command: SubCommand,
+        cwd: Option<PathBuf>,
+        capture: bool,
+    ) -> Result<ExecResult> {
+        let request = WireRun {
+            name: command.name,
+            args: command.args,
+            env: command.assignments,
+            cwd,
+            has_stdin: command.stdin.is_some(),
+            capture,
+        };
+        self.reference()?
+            .blocking(move |shell| {
+                let stdin = command.stdin.unwrap_or_default();
+                shell.run_blocking(&request, stdin.as_bytes())
+            })
             .await
     }
 }

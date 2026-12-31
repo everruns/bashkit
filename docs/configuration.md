@@ -199,6 +199,8 @@ three:
 |-------|------|--------|------|
 | Iterations over all loops of a call | `ExecutionLimits::max_total_loop_iterations` | `max_total_loop_iterations=` | `maxTotalLoopIterations` |
 | Script size in bytes | `ExecutionLimits::max_input_bytes` | `max_input_bytes=` | `maxInputBytes` |
+| Working memory of the commands of a call | `ExecutionLimits::max_live_intermediate_bytes` | `max_live_intermediate_bytes=` | `maxLiveIntermediateBytes` |
+| Largest HTTP answer | `HttpLimits::max_response_bytes` | `network={"max_response_bytes": n}` | `network: { maxResponseBytes: n }` |
 | Filesystem quotas | `BashBuilder::filesystem_limits` | `fs_limits=` | `fsLimits` |
 | Read-only filesystem | `BashBuilder::readonly_filesystem` | `readonly_filesystem=` | `readonlyFilesystem` |
 

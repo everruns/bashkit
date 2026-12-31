@@ -1391,7 +1391,7 @@ impl Http {
             match self
                 .host
                 .shell(program, args, Vec::new(), &self.host.cwd, true)
-                .await
+                .await?
             {
                 Some(done) if done.exit_code == 0 => {
                     return Ok(done.stdout.lines().next().unwrap_or("").to_string());
@@ -1468,7 +1468,7 @@ impl Http {
                 true,
                 Some(format!("{input}\n")),
             )
-            .await;
+            .await?;
         let Some(done) = done else {
             return Ok(None);
         };
@@ -2016,7 +2016,8 @@ impl Http {
         }
         let mut body = Vec::new();
         for oid in &repo.shallow {
-            packet(&mut body, format!("shallow {oid}"));
+            // GitHub answers 500 without the end of line.
+            packet(&mut body, format!("shallow {oid}\n"));
         }
         for (n, c) in commands.iter().enumerate() {
             let caps = if n == 0 {

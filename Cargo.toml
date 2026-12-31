@@ -4,7 +4,7 @@
 
 [workspace]
 resolver = "2"
-members = ["crates/*", "contrib/git"]
+members = ["crates/*", "contrib/git", "contrib/git/python", "contrib/git/node"]
 # The others are workspaces of their own. bashkit-cli depends on some by path.
 exclude = ["contrib"]
 
