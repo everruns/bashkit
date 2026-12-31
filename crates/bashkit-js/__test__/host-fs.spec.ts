@@ -43,7 +43,7 @@ function tree(extra: Partial<HostFileSystem> = {}): HostFileSystem {
   };
 }
 
-function mounted(host: HostFileSystem, options?: { maxFileSize?: number }) {
+function mounted(host: HostFileSystem, options?: { maxFileSize?: number; maxDirEntries?: number }) {
   const bash = new Bash();
   bash.mount("/p", FileSystem.host(host, options));
   return bash;
@@ -221,4 +221,29 @@ test("host: timeoutMs bounds a pending call", async (t) => {
   const bash = new Bash({ timeoutMs: 300 });
   bash.mount("/p", FileSystem.host(tree({ read: () => new Promise<never>(() => {}) })));
   t.not((await bash.execute("cat /p/a.txt")).exitCode, 0);
+});
+
+test("host: a glob over too many entries ends the script (issue #3360)", async (t) => {
+  const many = (count: number): HostFileSystem => ({
+    stat: (path) => ({ type: path === "/" ? "dir" : "file" }),
+    readDir: () => Array.from({ length: count }, (_, i) => ({ name: `f${i}`, type: "file" })),
+    read: () => "",
+  });
+  const refused = await mounted(many(6), { maxDirEntries: 5 })
+    .execute("echo /p/*; echo after");
+  t.is(refused.stdout, "");
+  t.not(refused.exitCode, 0);
+  t.regex(refused.stderr, /more than 5 entries/);
+  const listed = await mounted(many(5), { maxDirEntries: 5 }).execute("set -- /p/*; echo $#");
+  t.is(listed.stdout, "5\n", listed.stderr);
+  // More than the default, and more than the default size of a response.
+  const count = "ls /p | wc -l";
+  t.regex((await mounted(many(100_001)).execute(count)).stderr, /more than 100000 entries/);
+  const raised = await mounted(many(300_000), { maxDirEntries: 400_000 }).execute(count);
+  t.is(raised.stdout.trim(), "300000", raised.stderr);
+  for (const maxDirEntries of [-1, 1.5, NaN, "5"]) {
+    t.throws(() => FileSystem.host(tree(), { maxDirEntries: maxDirEntries as number }), {
+      instanceOf: TypeError,
+    });
+  }
 });

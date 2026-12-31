@@ -1133,6 +1133,7 @@ impl Interpreter {
                 for (dir, out) in &candidates {
                     let entries = match self.fs.read_dir(dir).await {
                         Ok(entries) => entries,
+                        Err(error) if self.refused_listing(&error) => return Ok(Vec::new()),
                         Err(_) => continue,
                     };
 
@@ -1183,8 +1184,13 @@ impl Interpreter {
                     let path = crate::fs::normalize_path(&vfs_join(dir, &literal));
                     // Intermediate literals are validated implicitly by the next
                     // `read_dir`; only the final component needs an existence check.
-                    if is_last && !self.fs.exists(&path).await.unwrap_or(false) {
-                        continue;
+                    if is_last {
+                        match self.fs.exists(&path).await {
+                            Ok(true) => {}
+                            // A lazy filesystem looks the name up in a listing.
+                            Err(error) if self.refused_listing(&error) => return Ok(Vec::new()),
+                            _ => continue,
+                        }
                     }
                     if is_last
                         && trailing_slash
@@ -1224,6 +1230,13 @@ impl Interpreter {
         Ok(matches)
     }
 
+    /// Whether `error` is a limit on listings. Then the script ends with it: "no
+    /// match" would pass the pattern on as a name that does not exist (#3360).
+    fn refused_listing(&self, error: &crate::error::Error) -> bool {
+        let limit = crate::fs::listing_limit(error);
+        limit.map(|limit| self.refuse(limit)).is_some()
+    }
+
     /// Every directory below `dir` (and every file too unless `dirs_only`),
     /// for a globstar `**` component. Hidden entries need `dotglob`.
     /// THREAT[TM-DOS-049]/[TM-DOS-095]: iterative, depth-capped by the
@@ -1246,8 +1259,10 @@ impl Interpreter {
             if depth >= max_depth || next.len() > max_candidates {
                 continue;
             }
-            let Ok(mut entries) = self.fs.read_dir(&dir).await else {
-                continue;
+            let mut entries = match self.fs.read_dir(&dir).await {
+                Ok(entries) => entries,
+                Err(error) if self.refused_listing(&error) => return,
+                Err(_) => continue,
             };
             entries.sort_by(|a, b| b.name.cmp(&a.name));
             for entry in entries {

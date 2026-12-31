@@ -28,7 +28,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bashkit::{
     DirEntry, FileReader, FileType, FsBackend, Metadata, ReadCharge, Result, async_trait,
-    charge_dir_entry, charge_read,
+    charge_dir_entry, charge_read, too_many_dir_entries,
 };
 use pyo3::exceptions::{
     PyFileExistsError, PyFileNotFoundError, PyIsADirectoryError, PyNotADirectoryError, PyOSError,
@@ -55,17 +55,22 @@ const OPTIONAL: [&str; 11] = [
 const IN_PARTS_ABOVE: u64 = 1 << 20;
 /// Most bytes asked of `read_range` at a time.
 const MAX_PART_BYTES: usize = 1 << 20;
-/// Most entries one `read_dir` may return, as in `LazyFs`.
-const MAX_DIR_ENTRIES: usize = 100_000;
+/// Default for the most entries one `read_dir` may return, as in `LazyFs`.
+pub(crate) const MAX_DIR_ENTRIES: usize = 100_000;
 
 /// An [`FsBackend`] over the methods of a Python object.
 pub(crate) struct PyHostFs {
     host: Arc<Py<PyAny>>,
     max_file_size: u64,
+    max_dir_entries: usize,
 }
 
 impl PyHostFs {
-    pub(crate) fn new(host: &Bound<'_, PyAny>, max_file_size: u64) -> PyResult<Self> {
+    pub(crate) fn new(
+        host: &Bound<'_, PyAny>,
+        max_file_size: u64,
+        max_dir_entries: usize,
+    ) -> PyResult<Self> {
         for name in REQUIRED {
             if method(host, name)?.is_none() {
                 return Err(PyTypeError::new_err(format!(
@@ -85,11 +90,12 @@ impl PyHostFs {
         Ok(Self {
             host: Arc::new(host.clone().unbind()),
             max_file_size,
+            max_dir_entries,
         })
     }
 
     fn has(&self, name: &str) -> Result<bool> {
-        Python::attach(|py| {
+        crate::attach_worker(|py| {
             method(self.host.bind(py), name)
                 .map(|found| found.is_some())
                 .map_err(|e| host_error(py, e))
@@ -139,7 +145,7 @@ impl PyHostFs {
             for item in value.try_iter().map_err(|_| malformed())? {
                 let item = item.map_err(|e| host_error(value.py(), e))?;
                 if entries.len() == max_entries {
-                    return Err(invalid("read_dir returned too many entries"));
+                    return Err(too_many_dir_entries(max_entries));
                 }
                 let item = item.cast::<PyDict>().map_err(|_| malformed())?;
                 let name = field(item, "name")?.ok_or_else(malformed)?;
@@ -195,7 +201,7 @@ fn call<T>(
     if crate::interpreter_at_exit() {
         return Err(IoError::other("interpreter is shutting down").into());
     }
-    Python::attach(|py| {
+    crate::attach_worker(|py| {
         let args = args
             .iter()
             .map(|arg| {
@@ -214,9 +220,10 @@ fn call<T>(
         let args = pyo3::types::PyTuple::new(py, args).map_err(|e| host_error(py, e))?;
         let value = method(host.bind(py), name)
             .map_err(|e| host_error(py, e))?
-            .ok_or_else(|| errno("ENOTSUP"))?
-            .call1(args)
-            .map_err(|e| host_error(py, e))?;
+            .ok_or_else(|| errno("ENOTSUP"))
+            .and_then(|method| {
+                crate::call_in_own_context(&method, args).map_err(|e| host_error(py, e))
+            })?;
         if value.hasattr("__await__").unwrap_or(false) {
             // Closed, or Python warns that it was never awaited.
             let _ = value.call_method0("close");
@@ -287,15 +294,15 @@ impl FsBackend for PyHostFs {
     }
 
     async fn read_dir(&self, path: &Path) -> Result<Vec<DirEntry>> {
-        self.list(path, MAX_DIR_ENTRIES, None)
+        self.list(path, self.max_dir_entries, None)
     }
 
     async fn read_dir_limited(&self, path: &Path, max_entries: usize) -> Result<Vec<DirEntry>> {
-        self.list(path, max_entries.min(MAX_DIR_ENTRIES), None)
+        self.list(path, max_entries.min(self.max_dir_entries), None)
     }
 
     async fn read_dir_bounded(&self, path: &Path, charge: ReadCharge<'_>) -> Result<Vec<DirEntry>> {
-        self.list(path, MAX_DIR_ENTRIES, charge)
+        self.list(path, self.max_dir_entries, charge)
     }
 
     async fn exists(&self, path: &Path) -> Result<bool> {

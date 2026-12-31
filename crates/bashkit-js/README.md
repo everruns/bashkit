@@ -349,7 +349,9 @@ await bash.execute("echo beta >> /notes/a.txt; cat /notes/a.txt");
 - With `readRange(path, offset, size)`, files above 1 MiB are read in parts.
 - An `Error` with a `code` such as `EACCES` is that error for the command.
 - `read` may return at most `maxFileSize` bytes (`FileSystem.host(obj, {
-  maxFileSize })`, default 10,000,000), and `readDir` 100,000 entries.
+  maxFileSize })`, default 10,000,000), and `readDir` at most `maxDirEntries`
+  entries (default 100,000). A listing above that is an error, and a glob over
+  it ends the script.
 - The rules of lazy filesystems for `execute()`, helper threads, pending calls
   and `toExternal()` hold here too. A write that is pending when `timeoutMs`
   ends the command may still complete.

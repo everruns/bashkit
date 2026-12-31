@@ -137,6 +137,11 @@ impl Container<Vec<Val>> {
         self.body.remove(index);
     }
 
+    pub(super) fn remove_ranges(&mut self, ranges: &[(usize, usize)]) {
+        super::jaq_json::delete::remove_ranges(&mut self.body, ranges);
+        self.body.resync();
+    }
+
     pub(super) fn splice(&mut self, skip: usize, take: usize, values: &Self) -> Result<(), Error> {
         for value in values {
             child(value)?;
@@ -170,6 +175,11 @@ impl Container<Vec<Val>> {
 }
 
 impl Container<Map> {
+    pub(super) fn remove_keys(&mut self, keys: &[&Val]) {
+        super::jaq_json::delete::remove_keys(&mut self.body, keys);
+        self.body.resync();
+    }
+
     pub(super) fn insert(&mut self, key: Val, value: Val) -> Result<(), Error> {
         self.update(key, |_| Ok(Some(value)))
     }

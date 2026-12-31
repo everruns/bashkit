@@ -1072,3 +1072,90 @@ jq -nc --argjson v '{"q":1,"p":2}' --slurpfile s /tmp/kv.json '[$v, $s]'
 ### expect
 [{"q":1,"p":2},[{"z":1,"y":2}]]
 ### end
+
+### jq_del_takes_every_path_from_the_value_before
+echo '[0,1,2,3,4]' | jq -c 'del(.[0,1]), del(.[1,0]), del(.[0:2],.[3]), del(.[-1],.[0]), del(.[0],.[0]), del(first,last)'
+echo '[[1,2,3],[4,5]]' | jq -c 'del(.[][0,1]), del(.[1][0],.[1]), del(.[0][1:][0]), delpaths([[0],[1]])'
+echo '{"todos":[{"id":1},{"id":2},{"id":3},{"id":4}]}' | jq -c 'del(.todos[1,2]), del(.todos[] | select(.id < 3))'
+echo '[0,1,2,3,4]' | jq -c 'del(.[1:],.[0]), del(.[3:1]), del(.[-9]), del(.[9]), del(.[1.5:3.2]), del(empty), del(.)'
+### expect
+[2,3,4]
+[2,3,4]
+[2,4]
+[1,2,3]
+[1,2,3,4]
+[1,2,3]
+[[3],[]]
+[[1,2,3]]
+[[1,3],[4,5]]
+[]
+{"todos":[{"id":1},{"id":4}]}
+{"todos":[{"id":3},{"id":4}]}
+[]
+[0,1,2,3,4]
+[0,1,2,3,4]
+[0,1,2,3,4]
+[0,4]
+[0,1,2,3,4]
+null
+### end
+
+### jq_del_keeps_the_order_and_adds_nothing
+echo '{"a":1,"b":2,"c":3,"d":[1,null]}' | jq -c 'del(.a), del(.a,.c), del(.x.y), del(.d[5].x), del(.d[1].x), delpaths([["d",9,"x"]])'
+### expect
+{"b":2,"c":3,"d":[1,null]}
+{"b":2,"d":[1,null]}
+{"a":1,"b":2,"c":3,"d":[1,null]}
+{"a":1,"b":2,"c":3,"d":[1,null]}
+{"a":1,"b":2,"c":3,"d":[1,null]}
+{"a":1,"b":2,"c":3,"d":[1,null]}
+### end
+
+### jq_delpaths_errors
+echo '{"a":1,"d":[1]}' | jq -c 'delpaths(["a"], 1, [["a",0]], [[0]], [["d","x"]], [["d",{"a":1}]])?, "ok"'
+for f in 'delpaths(["a"])' 'delpaths(1)' 'delpaths([["a",0]])' 'delpaths([[0]])' 'delpaths([["d","x"]])'; do
+echo '{"a":1,"d":[1]}' | jq "try $f catch ."; done
+### expect
+"ok"
+"Path must be specified as array, not string"
+"Paths must be specified as an array"
+"Cannot delete fields from number"
+"Cannot delete number field of object"
+"Cannot delete string element of array"
+### end
+
+### jq_pick_from_arrays
+echo '{"a":[1,{"x":2,"y":3}],"b":4}' | jq -c 'pick(.a[1].x), pick(.b,.a[0]), pick(.a[0:1]), pick(.zz)'
+echo '[1,2,3]' | jq -c 'pick(first), pick(.[1]), try pick(.[-1]) catch .'
+### expect
+{"a":[null,{"x":2}]}
+{"b":4,"a":[1]}
+{"a":[1]}
+{"zz":null}
+[1]
+[null,2]
+"Out of bounds negative array index"
+### end
+
+### jq_index_and_join
+echo '[{"id":1,"v":"a"},{"id":2,"v":"b"}]' | jq -c 'INDEX(.id), INDEX(.[]; .v), [JOIN({"1":"x"}; .[]; .id | tostring)], JOIN({"2":"y"}; .id | tostring)'
+echo '[1,2]' | jq -c '[JOIN({"1":5}; .[]; tostring; .[1])]'
+### expect
+{"1":{"id":1,"v":"a"},"2":{"id":2,"v":"b"}}
+{"a":{"id":1,"v":"a"},"b":{"id":2,"v":"b"}}
+[[{"id":1,"v":"a"},"x"],[{"id":2,"v":"b"},null]]
+[[{"id":1,"v":"a"},null],[{"id":2,"v":"b"},"y"]]
+[5,null]
+### end
+
+### jq_format_by_name
+echo '[1,"a b"]' | jq -r 'format("csv","tsv","sh","json","html","base64"), (try format("zz") catch .)'
+### expect
+1,"a b"
+1	a b
+1 'a b'
+[1,"a b"]
+[1,&quot;a b&quot;]
+WzEsImEgYiJd
+zz is not a valid format
+### end

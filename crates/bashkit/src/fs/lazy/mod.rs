@@ -544,9 +544,7 @@ impl<P: LazyProvider> LazyFs<P> {
 
     fn parse_listing(&self, dir: &Path, listed: Vec<LazyDirEntry>) -> Result<Vec<DirEntry>> {
         if listed.len() > MAX_DIR_ENTRIES {
-            return Err(invalid(format!(
-                "lazy filesystem listing has more than {MAX_DIR_ENTRIES} entries"
-            )));
+            return Err(super::too_many_dir_entries(MAX_DIR_ENTRIES));
         }
         // One timestamp per listing so mtimes stay stable across stats.
         let listed_at = SystemTime::now(); // host-state-ok: made by the host

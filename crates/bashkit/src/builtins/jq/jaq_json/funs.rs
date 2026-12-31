@@ -177,6 +177,11 @@ fn base<D: for<'a> DataT<V<'a> = Val>>() -> Box<[Filter<RunPtr<D>>]> {
             let fail = |v| Error::str(format_args!("cannot convert {v} to bytes"));
             bome(cv.1.to_bytes().map(Val::byte_str).map_err(fail))
         }),
+        // BASHKIT PATCH: `delpaths` as in jq.
+        ("_bk_delpaths", v(1), |mut cv| {
+            let paths = cv.0.pop_var();
+            Box::new(core::iter::once(super::delete::delete_paths(cv.1, &paths)))
+        }),
         ("length", v(0), |cv| bome(cv.1.length())),
         ("contains", v(1), |cv| {
             unary(cv, |x, y| Ok(Val::from(x.contains(&y))))
