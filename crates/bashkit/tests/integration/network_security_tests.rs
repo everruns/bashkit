@@ -216,7 +216,7 @@ mod curl_args {
         let mut bash = Bash::new();
 
         let result = bash.exec("curl").await.unwrap();
-        assert_eq!(result.exit_code, 3);
+        assert_eq!(result.exit_code, 2);
         assert!(result.stderr.contains("no URL specified"));
     }
 
@@ -1066,7 +1066,7 @@ mod custom_transport {
             .http_transport(Arc::new(FailingTransport(error)))
             .build();
         let result = bash
-            .exec("curl -s http://93.184.216.34 2>&1")
+            .exec("curl -sS http://93.184.216.34 2>&1")
             .await
             .unwrap();
         (result.stdout.to_string(), result.exit_code)

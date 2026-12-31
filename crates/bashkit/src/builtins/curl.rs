@@ -9,14 +9,22 @@
 //! - Response size is limited (default: 10MB) to prevent memory exhaustion
 //! - Timeouts prevent hanging on unresponsive servers
 //! - Multipart field names/filenames are sanitized to prevent header injection (issue #985)
-//! - Redirects are not followed automatically (to prevent allowlist bypass)
+//! - Each redirect is checked against the allowlist before it is followed
 //! - Compression decompression is size-limited to prevent zip bombs
 //! - Ordered data parts are size-checked before each append or file read
 
+pub(crate) mod args;
+mod options;
+#[cfg(feature = "http_client")]
+mod transfer;
+#[cfg(feature = "http_client")]
+mod wget;
+
 use async_trait::async_trait;
+use options::{CurlOptions, WgetOptions};
 
 #[cfg(feature = "http_client")]
-use super::limits::{CURL_MAX_REDIRECTS as MAX_REDIRECTS, CURL_MAX_REQUEST_BODY_BYTES};
+use super::limits::CURL_MAX_REQUEST_BODY_BYTES;
 #[cfg(feature = "http_client")]
 use super::resolve_path;
 use super::{Builtin, Context};
@@ -34,6 +42,8 @@ enum CurlDataKind {
     Raw,
     Binary,
     UrlEncode,
+    /// Verbatim like `Binary`, and joined to the part before it without `&`.
+    Json,
 }
 
 #[cfg_attr(not(feature = "http_client"), allow(dead_code))]
@@ -42,31 +52,70 @@ struct CurlDataPart {
     value: String,
 }
 
-/// The curl builtin - transfer data from URLs.
-///
-/// Usage: curl [OPTIONS] URL
-///
-/// Options:
-///   -s, --silent       Silent mode (no progress)
-///   -o FILE            Write output to FILE
-///   -X METHOD          Specify request method (GET, POST, PUT, DELETE, HEAD)
-///   -d DATA            Send data in request body (implies POST if no -X)
-///   --data-raw DATA    Send literal data without @file interpretation
-///   --data-binary DATA Send data verbatim; @file reads binary bytes
-///   --data-urlencode DATA URL-encode data or @file contents
-///   -G, --get          Append data options to the URL query
-///   -H HEADER          Add header to request (format: "Name: Value")
-///   -I, --head         Fetch headers only (HEAD request)
-///   -f, --fail         Fail silently on HTTP errors (no output)
-///   -L, --location     Follow redirects (up to 10 redirects)
-///   -w FORMAT          Write output format after transfer
-///   --compressed       Request compressed response and decompress
-///   -u, --user U:P     Basic authentication (user:password)
-///   -A, --user-agent S Custom user agent string
-///   -e, --referer URL  Referer URL
-///   -m, --max-time S   Maximum time in seconds for operation
-///   --connect-timeout S Maximum time in seconds for connection
-///   -v, --verbose      Verbose output
+const CURL_HELP: &str = "Usage: curl [OPTIONS] URL...
+Transfer data from or to a server.
+
+Short options combine (-fsSL) and take their value attached (-ofile) or as the
+next argument. An option that bashkit cannot honor is an error.
+
+Request:
+  -X, --request METHOD\trequest method
+  -I, --head\t\tfetch headers only
+  -H, --header HEADER\tadd header (\"Name: Value\"); @file reads them
+  -d, --data DATA\tsend data; @file strips CR/LF
+      --data-raw DATA\tsend literal data; @ has no special meaning
+      --data-binary DATA\tsend binary data; @file is verbatim
+      --data-urlencode DATA\tURL-encode data or @file contents
+      --json DATA\tsend JSON, with the headers for it
+  -G, --get\t\tappend data options to the URL query
+      --url-query DATA\tappend URL-encoded data to the URL query
+  -F, --form NAME=VALUE\tmultipart form data; @file, <file, ;type=, ;filename=
+      --form-string N=V\tmultipart form data, taken literally
+  -T, --upload-file FILE\tupload FILE with PUT
+  -u, --user USER:PASS\tbasic authentication
+      --oauth2-bearer TOKEN\tbearer authentication
+  -A, --user-agent STRING\tcustom user agent
+  -e, --referer URL\treferer URL
+  -b, --cookie NAME=VALUE\tsend cookies
+  -r, --range RANGE\tfetch only these bytes
+      --compressed\trequest and decompress compressed response
+      --proto, --proto-redir LIST\tallowed protocols, as =https
+
+Response:
+  -L, --location\tfollow redirects
+      --max-redirs NUM\tmaximum number of redirects
+      --post301, --post302, --post303\tkeep POST after such a redirect
+  -f, --fail\t\tno output and exit 22 on HTTP errors
+      --fail-with-body\texit 22 on HTTP errors, with the output
+      --fail-early\tstop at the first URL that fails
+  -m, --max-time SECONDS\tmaximum time for each transfer
+      --connect-timeout SECONDS\tconnection timeout
+      --max-filesize BYTES\trefuse larger responses
+      --retry NUM\ttry again after timeouts and temporary HTTP errors
+      --retry-delay, --retry-max-time SECONDS
+      --retry-all-errors, --retry-connrefused
+
+Output:
+  -o, --output FILE\twrite to FILE; one for each URL
+  -O, --remote-name\twrite to a file named as in the URL
+      --remote-name-all\t-O for every URL
+  -J, --remote-header-name\twith -O, take the name from the server
+      --output-dir DIR, --create-dirs, --no-clobber
+  -C, --continue-at OFFSET\tresume a transfer; - for the size of the file
+  -R, --remote-time\tset the time of the file as on the server
+  -i, --include\t\tput the response headers in the output
+  -D, --dump-header FILE\twrite the response headers to FILE
+  -w, --write-out FORMAT\tprint FORMAT after each transfer
+  -s, --silent\t\tdo not print errors
+  -S, --show-error\twith -s, print errors
+  -v, --verbose\t\tprint the request and response headers to stderr
+
+  -h, --help\t\tdisplay this help and exit
+  -V, --version\t\toutput version information and exit
+";
+
+/// The curl builtin - transfer data from URLs. `CURL_HELP` has the options,
+/// `args.rs` what happens with the others.
 ///
 /// Note: Network access requires the 'http_client' feature and proper
 /// URL allowlist configuration. Without configuration, all requests
@@ -83,309 +132,34 @@ pub struct Curl;
 #[async_trait]
 impl Builtin for Curl {
     async fn execute(&self, ctx: Context<'_>) -> Result<ExecResult> {
-        if let Some(r) = super::check_help_version(
-            ctx.args,
-            "Usage: curl [OPTIONS] URL\nTransfer data from or to a server.\n\n  -s, --silent\tsilent mode\n  -o FILE\twrite output to FILE\n  -X METHOD\trequest method (GET, POST, PUT, DELETE, HEAD)\n  -d, --data DATA\tsend data; @file strips CR/LF\n  --data-raw DATA\tsend literal data; @ has no special meaning\n  --data-binary DATA\tsend binary data; @file is verbatim\n  --data-urlencode DATA\tURL-encode data or @file contents\n  -G, --get\tappend data options to the URL query\n  -H, --header HEADER\tadd header (\"Name: Value\")\n  -I, --head\tfetch headers only\n  -f, --fail\tfail silently on HTTP errors\n  -L, --location\tfollow redirects\n  -w, --write-out FORMAT\twrite output format after transfer\n  --compressed\trequest and decompress compressed response\n  -u, --user USER:PASS\tbasic authentication\n  -A, --user-agent STRING\tcustom user agent\n  -e, --referer URL\treferer URL\n  -m, --max-time SECONDS\tmaximum time for operation\n  --connect-timeout SECONDS\tconnection timeout\n  -F, --form FIELD\tmultipart form data\n  -v, --verbose\tverbose output\n  --help\tdisplay this help and exit\n  --version\toutput version information and exit\n",
-            Some("curl 8.7.1 (bashkit)"),
-        ) {
-            return Ok(r);
-        }
-        // Parse arguments
-        let mut silent = false;
-        let mut verbose = false;
-        let mut output_file: Option<String> = None;
-        let mut method = "GET".to_string();
-        let mut data_parts: Vec<CurlDataPart> = Vec::new();
-        let mut headers: Vec<String> = Vec::new();
-        let mut head_only = false;
-        let mut fail_on_error = false;
-        let mut follow_redirects = false;
-        let mut write_out: Option<String> = None;
-        let mut compressed = false;
-        let mut user_auth: Option<String> = None;
-        let mut user_agent: Option<String> = None;
-        let mut referer: Option<String> = None;
-        let mut max_time: Option<u64> = None;
-        let mut connect_timeout: Option<u64> = None;
-        let mut url: Option<String> = None;
-        let mut form_fields: Vec<String> = Vec::new();
-        let mut get_mode = false;
-        let mut explicit_method = false;
-        let mut data_implies_post = false;
-
-        let mut i = 0;
-        while i < ctx.args.len() {
-            let arg = &ctx.args[i];
-            match arg.as_str() {
-                "-s" | "--silent" => silent = true,
-                "-v" | "--verbose" => verbose = true,
-                "-f" | "--fail" => fail_on_error = true,
-                "-L" | "--location" => follow_redirects = true,
-                "--compressed" => compressed = true,
-                "-I" | "--head" => {
-                    head_only = true;
-                    method = "HEAD".to_string();
-                    explicit_method = true;
-                }
-                "-o" => {
-                    i += 1;
-                    if i < ctx.args.len() {
-                        output_file = Some(ctx.args[i].clone());
-                    }
-                }
-                "-X" => {
-                    i += 1;
-                    if i < ctx.args.len() {
-                        method = ctx.args[i].clone().to_uppercase();
-                        explicit_method = true;
-                    }
-                }
-                "-d" | "--data" => {
-                    i += 1;
-                    if i < ctx.args.len() {
-                        data_parts.push(CurlDataPart {
-                            kind: CurlDataKind::Data,
-                            value: ctx.args[i].clone(),
-                        });
-                        data_implies_post = true;
-                    }
-                }
-                "--data-raw" => {
-                    i += 1;
-                    if i < ctx.args.len() {
-                        data_parts.push(CurlDataPart {
-                            kind: CurlDataKind::Raw,
-                            value: ctx.args[i].clone(),
-                        });
-                        data_implies_post = true;
-                    }
-                }
-                "--data-binary" => {
-                    i += 1;
-                    if i < ctx.args.len() {
-                        data_parts.push(CurlDataPart {
-                            kind: CurlDataKind::Binary,
-                            value: ctx.args[i].clone(),
-                        });
-                        data_implies_post = true;
-                    }
-                }
-                "--data-urlencode" => {
-                    i += 1;
-                    if i < ctx.args.len() {
-                        data_parts.push(CurlDataPart {
-                            kind: CurlDataKind::UrlEncode,
-                            value: ctx.args[i].clone(),
-                        });
-                        data_implies_post = true;
-                    }
-                }
-                "-G" | "--get" => get_mode = true,
-                "-H" | "--header" => {
-                    i += 1;
-                    if i < ctx.args.len() {
-                        headers.push(ctx.args[i].clone());
-                    }
-                }
-                "-w" | "--write-out" => {
-                    i += 1;
-                    if i < ctx.args.len() {
-                        write_out = Some(ctx.args[i].clone());
-                    }
-                }
-                "-u" | "--user" => {
-                    i += 1;
-                    if i < ctx.args.len() {
-                        user_auth = Some(ctx.args[i].clone());
-                    }
-                }
-                "-A" | "--user-agent" => {
-                    i += 1;
-                    if i < ctx.args.len() {
-                        user_agent = Some(ctx.args[i].clone());
-                    }
-                }
-                "-e" | "--referer" => {
-                    i += 1;
-                    if i < ctx.args.len() {
-                        referer = Some(ctx.args[i].clone());
-                    }
-                }
-                "-m" | "--max-time" => {
-                    i += 1;
-                    if i < ctx.args.len() {
-                        max_time = ctx.args[i].parse().ok();
-                    }
-                }
-                "--connect-timeout" => {
-                    i += 1;
-                    if i < ctx.args.len() {
-                        connect_timeout = ctx.args[i].parse().ok();
-                    }
-                }
-                "-F" | "--form" => {
-                    i += 1;
-                    if i < ctx.args.len() {
-                        form_fields.push(ctx.args[i].clone());
-                        data_implies_post = true;
-                    }
-                }
-                _ if arg.starts_with("-d") && arg.len() > 2 => {
-                    data_parts.push(CurlDataPart {
-                        kind: CurlDataKind::Data,
-                        value: arg[2..].to_string(),
-                    });
-                    data_implies_post = true;
-                }
-                _ if arg.starts_with("--data=") => {
-                    data_parts.push(CurlDataPart {
-                        kind: CurlDataKind::Data,
-                        value: arg[7..].to_string(),
-                    });
-                    data_implies_post = true;
-                }
-                _ if arg.starts_with("--data-raw=") => {
-                    data_parts.push(CurlDataPart {
-                        kind: CurlDataKind::Raw,
-                        value: arg[11..].to_string(),
-                    });
-                    data_implies_post = true;
-                }
-                _ if arg.starts_with("--data-binary=") => {
-                    data_parts.push(CurlDataPart {
-                        kind: CurlDataKind::Binary,
-                        value: arg[14..].to_string(),
-                    });
-                    data_implies_post = true;
-                }
-                _ if arg.starts_with("--data-urlencode=") => {
-                    data_parts.push(CurlDataPart {
-                        kind: CurlDataKind::UrlEncode,
-                        value: arg[17..].to_string(),
-                    });
-                    data_implies_post = true;
-                }
-                _ if !arg.starts_with('-') => {
-                    url = Some(arg.clone());
-                }
-                _ => {
-                    // Ignore unknown options for compatibility
-                }
-            }
-            i += 1;
-        }
-
-        if data_implies_post && !get_mode && !explicit_method {
-            method = "POST".to_string();
-        }
-
-        // Validate URL before resolving @file bodies. This keeps failed/no-network
-        // invocations from forcing host/VFS reads or large allocations.
-        let url = match url {
-            Some(u) => u,
-            None => {
-                return Ok(ExecResult::err("curl: no URL specified\n".to_string(), 3));
-            }
+        let options = match CurlOptions::parse(ctx.args) {
+            Ok(options) => options,
+            Err(usage) => return Ok(*usage),
         };
-
-        // Validate multipart field names early to reject injection attempts
-        // even when network is not configured (defense in depth).
-        for field in &form_fields {
-            if let Some(eq_pos) = field.find('=') {
-                let name = &field[..eq_pos];
-                if let Err(e) = sanitize_multipart_name(name, "field name") {
-                    return Ok(ExecResult::err(e, 2));
-                }
-            }
+        if options.help {
+            return Ok(ExecResult::ok(CURL_HELP));
         }
-
-        // Check if network is configured
+        if options.version {
+            return Ok(ExecResult::ok("curl 8.7.1 (bashkit)\n"));
+        }
         #[cfg(feature = "http_client")]
-        {
-            if let Some(http_client) = ctx.http_client {
-                if let Err(e) = http_client.enforce_url_security(&url).await {
-                    return Ok(curl_network_error_result(e));
-                }
-                let data_body = match resolve_data_body(
-                    &data_parts,
-                    get_mode,
-                    ctx.stdin,
-                    ctx.cwd,
-                    ctx.fs.as_ref(),
-                )
-                .await
-                {
-                    Ok(body) => body,
-                    Err(result) => return Ok(*result),
-                };
-                let request_url = if get_mode {
-                    match append_data_to_url(&url, data_body.as_deref()) {
-                        Ok(url) => url,
-                        Err(result) => return Ok(*result),
-                    }
-                } else {
-                    url.clone()
-                };
-                return execute_curl_request(
-                    http_client,
-                    &request_url,
-                    &method,
-                    (!get_mode).then_some(data_body.as_deref()).flatten(),
-                    &headers,
-                    head_only,
-                    silent,
-                    verbose,
-                    fail_on_error,
-                    follow_redirects,
-                    write_out.as_deref(),
-                    output_file.as_deref(),
-                    compressed,
-                    user_auth.as_deref(),
-                    user_agent.as_deref(),
-                    referer.as_deref(),
-                    max_time,
-                    connect_timeout,
-                    &form_fields,
-                    &ctx,
-                )
-                .await;
-            }
+        if let Some(client) = ctx.http_client {
+            return transfer::run(client, &ctx, &options).await;
         }
-
-        // Network not configured
-        let _ = (
-            silent,
-            verbose,
-            output_file,
-            method,
-            data_parts,
-            headers,
-            head_only,
-            fail_on_error,
-            follow_redirects,
-            write_out,
-            compressed,
-            user_auth,
-            user_agent,
-            referer,
-            max_time,
-            connect_timeout,
-            form_fields,
-            get_mode,
-            explicit_method,
-            data_implies_post,
-        );
-
-        Ok(ExecResult::err(
-            format!(
-                "curl: network access not configured\nURL: {}\n\
-                 Note: Network builtins require the 'http_client' feature and\n\
-                 URL allowlist configuration for security.\n",
-                url
-            ),
-            1,
-        ))
+        Ok(no_network("curl", &options.urls[0]))
     }
+}
+
+/// The answer where the host gave the shell no network.
+fn no_network(name: &str, url: &str) -> ExecResult {
+    ExecResult::err(
+        format!(
+            "{name}: network access not configured\nURL: {url}\n\
+             Note: Network builtins require the 'http_client' feature and\n\
+             URL allowlist configuration for security.\n"
+        ),
+        1,
+    )
 }
 
 #[cfg(feature = "http_client")]
@@ -445,7 +219,7 @@ async fn resolve_data_body(
     let mut body = Vec::new();
     let mut stdin_available = true;
     for (index, part) in parts.iter().enumerate() {
-        if index != 0 {
+        if index != 0 && !matches!(part.kind, CurlDataKind::Json) {
             append_curl_data_bytes(&mut body, b"&")?;
         }
         let bytes = resolve_curl_data_part(
@@ -475,7 +249,7 @@ async fn resolve_curl_data_part(
 ) -> std::result::Result<Vec<u8>, Box<ExecResult>> {
     let file = match part.kind {
         CurlDataKind::Raw => None,
-        CurlDataKind::Data | CurlDataKind::Binary => {
+        CurlDataKind::Data | CurlDataKind::Binary | CurlDataKind::Json => {
             part.value.strip_prefix('@').map(|p| (p, None))
         }
         CurlDataKind::UrlEncode => parse_urlencode_file(&part.value),
@@ -516,7 +290,7 @@ async fn resolve_curl_data_part(
                 .into_iter()
                 .filter(|byte| !matches!(byte, b'\r' | b'\n'))
                 .collect(),
-            CurlDataKind::Binary => contents,
+            CurlDataKind::Binary | CurlDataKind::Json => contents,
             CurlDataKind::UrlEncode => {
                 let mut encoded = Vec::new();
                 if let Some(name) = name {
@@ -531,9 +305,7 @@ async fn resolve_curl_data_part(
     } else {
         match part.kind {
             CurlDataKind::UrlEncode => encode_inline_urlencode(&part.value, get_mode)?,
-            CurlDataKind::Data | CurlDataKind::Raw | CurlDataKind::Binary => {
-                part.value.as_bytes().to_vec()
-            }
+            _ => part.value.as_bytes().to_vec(),
         }
     };
 
@@ -682,439 +454,6 @@ fn sanitize_multipart_name(value: &str, label: &str) -> std::result::Result<Stri
     Ok(escaped)
 }
 
-/// Execute the actual curl request when http_client feature is enabled.
-#[cfg(feature = "http_client")]
-#[allow(clippy::too_many_arguments)]
-async fn execute_curl_request(
-    http_client: &crate::network::HttpClient,
-    url: &str,
-    method: &str,
-    data: Option<&[u8]>,
-    headers: &[String],
-    head_only: bool,
-    _silent: bool,
-    verbose: bool,
-    fail_on_error: bool,
-    follow_redirects: bool,
-    write_out: Option<&str>,
-    output_file: Option<&str>,
-    compressed: bool,
-    user_auth: Option<&str>,
-    user_agent: Option<&str>,
-    referer: Option<&str>,
-    max_time: Option<u64>,
-    connect_timeout: Option<u64>,
-    form_fields: &[String],
-    ctx: &Context<'_>,
-) -> Result<ExecResult> {
-    use crate::network::Method;
-
-    // Parse method
-    let http_method = match method {
-        "GET" => Method::Get,
-        "POST" => Method::Post,
-        "PUT" => Method::Put,
-        "DELETE" => Method::Delete,
-        "HEAD" => Method::Head,
-        "PATCH" => Method::Patch,
-        _ => {
-            return Ok(ExecResult::err(
-                format!("curl: unsupported method: {}\n", method),
-                1,
-            ));
-        }
-    };
-
-    // Parse headers and add custom ones
-    let mut header_pairs: Vec<(String, String)> = Vec::new();
-    for header in headers {
-        if let Some((name, value)) = header.split_once(':') {
-            // Preserve invalid syntax for the HTTP client to reject.
-            header_pairs.push((
-                name.to_string(),
-                value.trim_matches([' ', '\t']).to_string(),
-            ));
-        }
-    }
-
-    if data.is_some() && form_fields.is_empty() && !has_header(&header_pairs, "content-type") {
-        header_pairs.push((
-            "Content-Type".to_string(),
-            "application/x-www-form-urlencoded".to_string(),
-        ));
-    }
-
-    // Add --compressed header (request gzip/deflate)
-    if compressed {
-        header_pairs.push(("Accept-Encoding".to_string(), "gzip, deflate".to_string()));
-    }
-
-    // Add basic auth header
-    if let Some(auth) = user_auth {
-        use base64::Engine;
-        let encoded = base64::engine::general_purpose::STANDARD.encode(auth);
-        header_pairs.push(("Authorization".to_string(), format!("Basic {}", encoded)));
-    }
-
-    // Add the user agent after custom -H headers so -A can override them.
-    if let Some(ua) = user_agent {
-        header_pairs.retain(|(name, _)| !name.eq_ignore_ascii_case("user-agent"));
-        header_pairs.push(("User-Agent".to_string(), ua.to_string()));
-    } else if !has_header(&header_pairs, "user-agent") {
-        header_pairs.push((
-            "User-Agent".to_string(),
-            DEFAULT_CURL_USER_AGENT.to_string(),
-        ));
-    }
-
-    // Add referer
-    if let Some(ref_url) = referer {
-        header_pairs.push(("Referer".to_string(), ref_url.to_string()));
-    }
-
-    // Verbose output buffer
-    let mut verbose_output = String::new();
-
-    // Validate the initial URL before reading upload files or buffering bodies.
-    if (!form_fields.is_empty() || data.is_some())
-        && let Err(e) = http_client.validate_url(url).await
-    {
-        return Ok(ExecResult::err(format!("curl: {}\n", e), 4));
-    }
-
-    if let Some(data) = data
-        && data.len() > CURL_MAX_REQUEST_BODY_BYTES
-    {
-        return Ok(ExecResult::err(
-            format!(
-                "curl: request body too large: exceeded {} bytes limit\n",
-                CURL_MAX_REQUEST_BODY_BYTES
-            ),
-            26,
-        ));
-    }
-
-    // Build multipart body if -F fields are present
-    let multipart_body: Option<Vec<u8>> = if !form_fields.is_empty() {
-        // Random like curl's own, so that no field can contain it by design
-        // and the request does not carry the host's clock (TM-INF-018).
-        let boundary = match super::random::random_bytes(12) {
-            Ok(bytes) => bytes.iter().fold("----bashkit".to_string(), |text, b| {
-                format!("{text}{b:02x}")
-            }),
-            Err(e) => return Ok(ExecResult::err(format!("curl: {e}\n"), 2)),
-        };
-        header_pairs.push((
-            "Content-Type".to_string(),
-            format!("multipart/form-data; boundary={}", boundary),
-        ));
-        let mut body = Vec::new();
-        for field in form_fields {
-            if let Some(eq_pos) = field.find('=') {
-                let name = &field[..eq_pos];
-                let value = &field[eq_pos + 1..];
-
-                // Sanitize field name to prevent header injection
-                let safe_name = match sanitize_multipart_name(name, "field name") {
-                    Ok(n) => n,
-                    Err(e) => return Ok(ExecResult::err(e, 2)),
-                };
-
-                if let Err(e) =
-                    append_multipart_bytes(&mut body, format!("--{}\r\n", boundary).as_bytes())
-                {
-                    return Ok(ExecResult::err(e, 26));
-                }
-                if let Some(file_path) = value.strip_prefix('@') {
-                    // File upload: key=@filepath[;type=mime]
-                    let (path, mime) = if let Some(semi) = file_path.find(';') {
-                        let p = &file_path[..semi];
-                        let rest = &file_path[semi + 1..];
-                        let m = rest
-                            .strip_prefix("type=")
-                            .unwrap_or("application/octet-stream");
-                        if m.bytes()
-                            .any(|b| b == b'\r' || b == b'\n' || b == 0 || b.is_ascii_control())
-                        {
-                            return Ok(ExecResult::err(
-                                "curl: invalid characters in multipart MIME type\n".to_string(),
-                                2,
-                            ));
-                        }
-                        (p, m.to_string())
-                    } else {
-                        (file_path, guess_mime(file_path))
-                    };
-                    let resolved = resolve_path(ctx.cwd, path);
-                    let metadata = match ctx.fs.stat(&resolved).await {
-                        Ok(metadata) => metadata,
-                        Err(e) => {
-                            return Ok(ExecResult::err(
-                                format!("curl: failed to read upload file {}: {}\n", path, e),
-                                26,
-                            ));
-                        }
-                    };
-                    let filename = std::path::Path::new(path)
-                        .file_name()
-                        .map(|n| n.to_string_lossy().to_string())
-                        .unwrap_or_else(|| "file".to_string());
-
-                    // Sanitize filename to prevent header injection
-                    let safe_filename = match sanitize_multipart_name(&filename, "filename") {
-                        Ok(n) => n,
-                        Err(e) => return Ok(ExecResult::err(e, 2)),
-                    };
-
-                    let disposition = format!(
-                        "Content-Disposition: form-data; name=\"{}\"; filename=\"{}\"\r\n",
-                        safe_name, safe_filename
-                    );
-                    let content_type = format!("Content-Type: {}\r\n\r\n", mime);
-                    let remaining = CURL_MAX_REQUEST_BODY_BYTES
-                        .saturating_sub(body.len())
-                        .saturating_sub(disposition.len())
-                        .saturating_sub(content_type.len())
-                        as u64;
-                    if metadata.size > remaining {
-                        return Ok(curl_body_too_large_error());
-                    }
-
-                    if let Err(e) = append_multipart_bytes(&mut body, disposition.as_bytes()) {
-                        return Ok(ExecResult::err(e, 26));
-                    }
-                    if let Err(e) = append_multipart_bytes(&mut body, content_type.as_bytes()) {
-                        return Ok(ExecResult::err(e, 26));
-                    }
-                    let file_content = match ctx.fs.read_file(&resolved).await {
-                        Ok(content) => content,
-                        Err(e) => {
-                            return Ok(ExecResult::err(
-                                format!("curl: failed to read upload file {}: {}\n", path, e),
-                                26,
-                            ));
-                        }
-                    };
-                    if let Err(e) = append_multipart_bytes(&mut body, &file_content) {
-                        return Ok(ExecResult::err(e, 26));
-                    }
-                } else {
-                    // Text field: key=value
-                    if let Err(e) = append_multipart_bytes(
-                        &mut body,
-                        format!(
-                            "Content-Disposition: form-data; name=\"{}\"\r\n\r\n",
-                            safe_name
-                        )
-                        .as_bytes(),
-                    ) {
-                        return Ok(ExecResult::err(e, 26));
-                    }
-                    if let Err(e) = append_multipart_bytes(&mut body, value.as_bytes()) {
-                        return Ok(ExecResult::err(e, 26));
-                    }
-                }
-                if let Err(e) = append_multipart_bytes(&mut body, b"\r\n") {
-                    return Ok(ExecResult::err(e, 26));
-                }
-            }
-        }
-        if let Err(e) =
-            append_multipart_bytes(&mut body, format!("--{}--\r\n", boundary).as_bytes())
-        {
-            return Ok(ExecResult::err(e, 26));
-        }
-        Some(body)
-    } else {
-        None
-    };
-
-    // Make the request
-    let mut current_body = if let Some(body) = multipart_body {
-        Some(body)
-    } else {
-        data.map(|d| d.to_vec())
-    };
-    let mut current_method = http_method;
-    let mut current_headers = header_pairs.clone();
-    let mut current_url = url.to_string();
-    let mut redirect_count = 0;
-
-    loop {
-        if verbose {
-            verbose_output.push_str(&format!("> {} {} HTTP/1.1\r\n", method, current_url));
-            for (name, value) in &current_headers {
-                verbose_output.push_str(&format!("> {}: {}\r\n", name, value));
-            }
-            verbose_output.push_str(">\r\n");
-        }
-
-        let result = ctx
-            .run_budgeted(http_client.request_with_timeouts(
-                current_method,
-                &current_url,
-                current_body.as_deref(),
-                &current_headers,
-                max_time,
-                connect_timeout,
-            ))
-            .await?;
-
-        match result {
-            Ok(mut response) => {
-                if verbose {
-                    verbose_output.push_str(&format!("< HTTP/1.1 {}\r\n", response.status));
-                    for (name, value) in &response.headers {
-                        verbose_output.push_str(&format!("< {}: {}\r\n", name, value));
-                    }
-                    verbose_output.push_str("<\r\n");
-                }
-
-                // Handle redirects if -L flag is set
-                if follow_redirects
-                    && (response.status == 301
-                        || response.status == 302
-                        || response.status == 303
-                        || response.status == 307
-                        || response.status == 308)
-                {
-                    redirect_count += 1;
-                    if redirect_count > MAX_REDIRECTS {
-                        return Ok(ExecResult::err(
-                            format!("curl: maximum redirects ({}) exceeded\n", MAX_REDIRECTS),
-                            47,
-                        ));
-                    }
-
-                    // Find Location header
-                    if let Some((_, location)) = response
-                        .headers
-                        .iter()
-                        .find(|(k, _)| k.eq_ignore_ascii_case("location"))
-                    {
-                        let prev_url = current_url.clone();
-                        current_url = resolve_redirect_url(&prev_url, location);
-
-                        // THREAT[TM-NET]: Strip sensitive headers on cross-origin
-                        // redirect to prevent credential leakage (issue #998).
-                        if !same_origin(&prev_url, &current_url) {
-                            current_headers.retain(|(name, _)| {
-                                !SENSITIVE_HEADERS
-                                    .iter()
-                                    .any(|s| name.eq_ignore_ascii_case(s))
-                            });
-                        }
-
-                        // THREAT[TM-NET]: Per RFC 9110 §15.4, convert POST to GET
-                        // on 301/302, and convert any non-GET/HEAD method to GET
-                        // on 303, dropping the request body in both cases.
-                        if (matches!(response.status, 301 | 302)
-                            && matches!(current_method, Method::Post))
-                            || (response.status == 303
-                                && !matches!(current_method, Method::Get | Method::Head))
-                        {
-                            current_method = Method::Get;
-                            current_body = None;
-                        }
-
-                        continue;
-                    }
-                }
-
-                // Check for HTTP errors if -f flag is set
-                if fail_on_error && response.status >= 400 {
-                    return Ok(ExecResult {
-                        stdout: crate::StreamData::new(),
-                        stderr: format!(
-                            "curl: (22) The requested URL returned error: {}\n",
-                            response.status
-                        )
-                        .into(),
-                        exit_code: 22,
-                        control_flow: crate::interpreter::ControlFlow::None,
-                        ..Default::default()
-                    });
-                }
-
-                // Get response body, potentially decompressing
-                let body_bytes = if compressed {
-                    // Check Content-Encoding header
-                    let encoding = response
-                        .headers
-                        .iter()
-                        .find(|(k, _)| k.eq_ignore_ascii_case("content-encoding"))
-                        .map(|(_, v)| v.as_str());
-
-                    match encoding {
-                        Some("gzip") => {
-                            decompress_gzip(&response.body, http_client.max_response_bytes())?
-                        }
-                        Some("deflate") => {
-                            decompress_deflate(&response.body, http_client.max_response_bytes())?
-                        }
-                        _ => std::mem::take(&mut response.body),
-                    }
-                } else {
-                    std::mem::take(&mut response.body)
-                };
-                // The compressed input is no longer needed after decoding;
-                // uncompressed bodies have already moved out without copying.
-                response.body = Vec::new();
-
-                // Keep response bytes canonical for files, redirects, and
-                // pipelines. Only text consumers may decode invalid UTF-8.
-                let output = if head_only {
-                    // For -I, output headers
-                    let mut header_output = format!("HTTP/1.1 {} OK\r\n", response.status);
-                    for (name, value) in &response.headers {
-                        header_output.push_str(&format!("{}: {}\r\n", name, value));
-                    }
-                    header_output.push_str("\r\n");
-                    header_output.into_bytes()
-                } else {
-                    body_bytes
-                };
-
-                // Write to file if -o specified
-                if let Some(file_path) = output_file {
-                    let full_path = resolve_path(ctx.cwd, file_path);
-                    if let Err(e) = ctx.fs.write_file(&full_path, &output).await {
-                        return Ok(ExecResult::err(
-                            format!("curl: failed to write to {}: {}\n", file_path, e),
-                            23,
-                        ));
-                    }
-                    // Output write-out format if specified
-                    let mut stdout = verbose_output;
-                    if let Some(fmt) = write_out {
-                        stdout.push_str(&format_write_out(fmt, &response, output.len()));
-                    }
-                    return Ok(ExecResult::ok(stdout));
-                }
-
-                // Append write-out format if specified
-                let write_out_text =
-                    write_out.map(|fmt| format_write_out(fmt, &response, output.len()));
-                let mut final_output = if verbose_output.is_empty() {
-                    output
-                } else {
-                    let mut prefixed = verbose_output.into_bytes();
-                    prefixed.extend_from_slice(&output);
-                    prefixed
-                };
-                if let Some(text) = write_out_text {
-                    final_output.extend_from_slice(text.as_bytes());
-                }
-
-                return Ok(ExecResult::ok(final_output));
-            }
-            Err(e) => {
-                return Ok(curl_network_error_result(e));
-            }
-        }
-    }
-}
-
 /// Guess MIME type from file extension
 #[cfg(feature = "http_client")]
 fn guess_mime(path: &str) -> String {
@@ -1186,25 +525,6 @@ fn has_header(headers: &[(String, String)], needle: &str) -> bool {
     headers
         .iter()
         .any(|(name, _)| name.eq_ignore_ascii_case(needle))
-}
-
-/// Format the -w/--write-out output.
-#[cfg(feature = "http_client")]
-fn format_write_out(fmt: &str, response: &crate::network::Response, size: usize) -> String {
-    let mut output = fmt.to_string();
-    output = output.replace("%{http_code}", &response.status.to_string());
-    output = output.replace("%{size_download}", &size.to_string());
-    output = output.replace("%{content_type}", {
-        response
-            .headers
-            .iter()
-            .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
-            .map(|(_, v)| v.as_str())
-            .unwrap_or("")
-    });
-    output = output.replace("\\n", "\n");
-    output = output.replace("\\t", "\t");
-    output
 }
 
 /// Decompress gzip data with size limit.
@@ -1279,20 +599,43 @@ fn decompress_deflate(data: &[u8], max_size: usize) -> Result<Vec<u8>> {
     Ok(decompressed)
 }
 
-/// The wget builtin - download files from URLs.
-///
-/// Usage: wget [OPTIONS] URL
-///
-/// Options:
-///   -q, --quiet        Quiet mode (no progress output)
-///   -O FILE            Write output to FILE (use '-' for stdout)
-///   --spider           Don't download, just check if URL exists
-///   --header "H: V"    Add custom header
-///   -U, --user-agent S Custom user agent string
-///   --post-data DATA   POST data with request
-///   -t, --tries N      Number of retries (ignored, for compatibility)
-///   -T, --timeout S    Timeout in seconds for all operations
-///   --connect-timeout S Timeout in seconds for connection
+const WGET_HELP: &str = "Usage: wget [OPTION]... [URL]...
+Download files from the web. An option that bashkit cannot honor is an error.
+
+  -q, --quiet\t\tquiet mode
+  -nv, --no-verbose\tone line for each file
+  -o, --output-file FILE\tlog messages to FILE
+  -a, --append-output FILE\tappend messages to FILE
+  -i, --input-file FILE\tdownload the URLs in FILE
+  -O, --output-document FILE\twrite documents to FILE (- for stdout)
+  -P, --directory-prefix DIR\tsave files in DIR
+  -nc, --no-clobber\tskip files that exist
+  -c, --continue\tresume getting a file
+  -S, --server-response\tprint server response
+      --spider\t\tdon't download, just check if URL exists
+  -T, --timeout SECONDS\ttimeout for all operations
+      --connect-timeout SECONDS\tconnection timeout
+  -t, --tries NUM\taccepted; a request is sent once
+      --max-redirect NUM\tmaximum number of redirects
+      --header \"H: V\"\tadd custom header
+  -U, --user-agent STRING\tcustom user agent
+      --referer URL\treferer URL
+      --user USER, --password PASS\tbasic authentication
+      --post-data DATA, --post-file FILE\tPOST data
+      --method METHOD\trequest method
+      --body-data DATA, --body-file FILE\tdata for --method
+      --no-cache\tdisallow server-cached data
+      --save-headers\tput the response headers in the file
+      --content-on-error\tsave the content of HTTP errors
+      --content-disposition\ttake the file name from the server
+      --trust-server-names\ttake the file name from the last redirect
+
+  -h, --help\t\tdisplay this help and exit
+  -V, --version\t\toutput version information and exit
+";
+
+/// The wget builtin - download files from URLs. `WGET_HELP` has the options,
+/// `args.rs` what happens with the others.
 ///
 /// Note: Network access requires the 'http_client' feature and proper
 /// URL allowlist configuration.
@@ -1300,292 +643,28 @@ fn decompress_deflate(data: &[u8], max_size: usize) -> Result<Vec<u8>> {
 /// # Security
 ///
 /// - Response size is limited to prevent memory exhaustion
-/// - Only URLs in the allowlist can be accessed
+/// - Only URLs in the allowlist can be accessed, also after a redirect
 pub struct Wget;
 
 #[async_trait]
 impl Builtin for Wget {
     async fn execute(&self, ctx: Context<'_>) -> Result<ExecResult> {
-        if let Some(r) = super::check_help_version(
-            ctx.args,
-            "Usage: wget [OPTIONS] URL\nDownload files from the web.\n\n  -q, --quiet\tquiet mode\n  -O FILE\twrite output to FILE (use '-' for stdout)\n  --spider\tdon't download, just check if URL exists\n  --header \"H: V\"\tadd custom header\n  -U, --user-agent STRING\tcustom user agent\n  --post-data DATA\tPOST data with request\n  -t, --tries NUM\tnumber of retries\n  -T, --timeout SECONDS\ttimeout for all operations\n  --connect-timeout SECONDS\tconnection timeout\n  --help\tdisplay this help and exit\n  --version\toutput version information and exit\n",
-            Some("GNU Wget 1.21 (bashkit)"),
-        ) {
-            return Ok(r);
-        }
-        // Parse arguments
-        let mut quiet = false;
-        let mut output_file: Option<String> = None;
-        let mut spider = false;
-        let mut headers: Vec<String> = Vec::new();
-        let mut user_agent: Option<String> = None;
-        let mut post_data: Option<String> = None;
-        let mut timeout: Option<u64> = None;
-        let mut connect_timeout: Option<u64> = None;
-        let mut url: Option<String> = None;
-
-        let mut i = 0;
-        while i < ctx.args.len() {
-            let arg = &ctx.args[i];
-            match arg.as_str() {
-                "-q" | "--quiet" => quiet = true,
-                "--spider" => spider = true,
-                "-O" => {
-                    i += 1;
-                    if i < ctx.args.len() {
-                        output_file = Some(ctx.args[i].clone());
-                    }
-                }
-                "--header" => {
-                    i += 1;
-                    if i < ctx.args.len() {
-                        headers.push(ctx.args[i].clone());
-                    }
-                }
-                "-U" | "--user-agent" => {
-                    i += 1;
-                    if i < ctx.args.len() {
-                        user_agent = Some(ctx.args[i].clone());
-                    }
-                }
-                "--post-data" => {
-                    i += 1;
-                    if i < ctx.args.len() {
-                        post_data = Some(ctx.args[i].clone());
-                    }
-                }
-                "-t" | "--tries" => {
-                    // Ignore retry count (for compatibility)
-                    i += 1;
-                }
-                "-T" | "--timeout" => {
-                    i += 1;
-                    if i < ctx.args.len() {
-                        timeout = ctx.args[i].parse().ok();
-                    }
-                }
-                "--connect-timeout" => {
-                    i += 1;
-                    if i < ctx.args.len() {
-                        connect_timeout = ctx.args[i].parse().ok();
-                    }
-                }
-                _ if !arg.starts_with('-') => {
-                    url = Some(arg.clone());
-                }
-                _ => {
-                    // Ignore unknown options
-                }
-            }
-            i += 1;
-        }
-
-        // Validate URL
-        let url = match url {
-            Some(u) => u,
-            None => {
-                return Ok(ExecResult::err("wget: missing URL\n".to_string(), 1));
-            }
+        let options = match WgetOptions::parse(ctx.args) {
+            Ok(options) => options,
+            Err(usage) => return Ok(*usage),
         };
-
-        // Check if network is configured
+        if options.help {
+            return Ok(ExecResult::ok(WGET_HELP));
+        }
+        if options.version {
+            return Ok(ExecResult::ok("GNU Wget 1.21 (bashkit)\n"));
+        }
         #[cfg(feature = "http_client")]
-        {
-            if let Some(http_client) = ctx.http_client {
-                return execute_wget_request(
-                    http_client,
-                    &url,
-                    quiet,
-                    spider,
-                    output_file.as_deref(),
-                    &headers,
-                    user_agent.as_deref(),
-                    post_data.as_deref(),
-                    timeout,
-                    connect_timeout,
-                    &ctx,
-                )
-                .await;
-            }
+        if let Some(client) = ctx.http_client {
+            return wget::run(client, &ctx, &options).await;
         }
-
-        // Network not configured
-        let _ = (
-            quiet,
-            output_file,
-            spider,
-            headers,
-            user_agent,
-            post_data,
-            timeout,
-            connect_timeout,
-        );
-
-        Ok(ExecResult::err(
-            format!(
-                "wget: network access not configured\nURL: {}\n\
-                 Note: Network builtins require the 'http_client' feature and\n\
-                 URL allowlist configuration for security.\n",
-                url
-            ),
-            1,
-        ))
-    }
-}
-
-/// Execute the actual wget request when http_client feature is enabled.
-#[cfg(feature = "http_client")]
-#[allow(clippy::too_many_arguments)]
-async fn execute_wget_request(
-    http_client: &crate::network::HttpClient,
-    url: &str,
-    quiet: bool,
-    spider: bool,
-    output_file: Option<&str>,
-    headers: &[String],
-    user_agent: Option<&str>,
-    post_data: Option<&str>,
-    timeout: Option<u64>,
-    connect_timeout: Option<u64>,
-    ctx: &Context<'_>,
-) -> Result<ExecResult> {
-    use crate::network::Method;
-
-    // Build header pairs
-    let mut header_pairs: Vec<(String, String)> = Vec::new();
-    for header in headers {
-        if let Some((name, value)) = header.split_once(':') {
-            // Preserve invalid syntax for the HTTP client to reject.
-            header_pairs.push((
-                name.to_string(),
-                value.trim_matches([' ', '\t']).to_string(),
-            ));
-        }
-    }
-
-    // Add custom user agent
-    if let Some(ua) = user_agent {
-        header_pairs.push(("User-Agent".to_string(), ua.to_string()));
-    }
-
-    // Determine method and body
-    let (method, body) = if spider {
-        (Method::Head, None)
-    } else if post_data.is_some() {
-        (Method::Post, post_data.map(|d| d.as_bytes()))
-    } else {
-        (Method::Get, None)
-    };
-
-    let result = ctx
-        .run_budgeted(http_client.request_with_timeouts(
-            method,
-            url,
-            body,
-            &header_pairs,
-            timeout,
-            connect_timeout,
-        ))
-        .await?;
-
-    match result {
-        Ok(response) => {
-            // Spider mode - just check if accessible
-            if spider {
-                if response.status >= 200 && response.status < 400 {
-                    let msg = if quiet {
-                        String::new()
-                    } else {
-                        format!(
-                            "Spider mode enabled. Check if remote file exists.\nHTTP request sent, awaiting response... {} OK\nRemote file exists.\n",
-                            response.status
-                        )
-                    };
-                    return Ok(ExecResult::ok(msg));
-                } else {
-                    return Ok(ExecResult::err(
-                        format!(
-                            "Remote file does not exist -- broken link!!!\n\
-                             HTTP request sent, awaiting response... {} Error\n",
-                            response.status
-                        ),
-                        8,
-                    ));
-                }
-            }
-
-            // Determine output filename
-            let output_path = if let Some(file) = output_file {
-                if file == "-" {
-                    // Output to stdout
-                    return Ok(ExecResult::ok(response.body));
-                }
-                file.to_string()
-            } else {
-                // Extract filename from URL
-                extract_filename_from_url(url)
-            };
-
-            // Progress output
-            let mut stderr_msg = String::new();
-            if !quiet {
-                stderr_msg.push_str(&format!(
-                    "Connecting to {}... connected.\n\
-                     HTTP request sent, awaiting response... {} OK\n\
-                     Length: {} [{}]\n\
-                     Saving to: '{}'\n\n",
-                    extract_host_from_url(url),
-                    response.status,
-                    response.body.len(),
-                    response
-                        .headers
-                        .iter()
-                        .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
-                        .map(|(_, v)| v.as_str())
-                        .unwrap_or("application/octet-stream"),
-                    output_path
-                ));
-            }
-
-            // Write to file
-            let full_path = resolve_path(ctx.cwd, &output_path);
-            if let Err(e) = ctx.fs.write_file(&full_path, &response.body).await {
-                return Ok(ExecResult::err(
-                    format!("wget: failed to write to {}: {}\n", output_path, e),
-                    1,
-                ));
-            }
-
-            if !quiet {
-                stderr_msg.push_str(&format!(
-                    "'{}' saved [{}/{}]\n",
-                    output_path,
-                    response.body.len(),
-                    response.body.len()
-                ));
-            }
-
-            Ok(ExecResult {
-                stdout: crate::StreamData::new(),
-                stderr: stderr_msg.into(),
-                exit_code: 0,
-                control_flow: crate::interpreter::ControlFlow::None,
-                ..Default::default()
-            })
-        }
-        Err(e) => {
-            let error_msg = e.to_string();
-
-            // Determine appropriate exit code
-            let exit_code = if error_msg.contains("access denied") || error_msg.contains("timeout")
-            {
-                4 // Network failure
-            } else {
-                1 // General error
-            };
-
-            Ok(ExecResult::err(format!("wget: {}\n", error_msg), exit_code))
-        }
+        let url = options.urls.first().map_or("", String::as_str);
+        Ok(no_network("wget", url))
     }
 }
 
@@ -1597,7 +676,11 @@ fn extract_filename_from_url(url: &str) -> String {
         if let Some(filename) = path.rsplit('/').next()
             && !filename.is_empty()
         {
-            return filename.to_string();
+            // wget keeps the query in the name.
+            return match parsed.query() {
+                Some(query) => format!("{filename}?{}", query.replace('/', "%2F")),
+                None => filename.to_string(),
+            };
         }
     }
     "index.html".to_string()
@@ -1765,7 +848,7 @@ mod tests {
     async fn test_curl_data_at_file_without_url_does_not_read() {
         let result = run_curl_with_stdin_and_fs(&["-d", "@/missing.json"], None, &[]).await;
         assert_ne!(result.exit_code, 0);
-        assert_eq!(result.exit_code, 3);
+        assert_eq!(result.exit_code, 2);
         assert!(result.stderr.contains("no URL specified"));
     }
 

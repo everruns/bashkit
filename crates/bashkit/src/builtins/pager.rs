@@ -15,6 +15,7 @@
 
 use async_trait::async_trait;
 
+use super::inspect::{less_args, more_args};
 use super::{Builtin, Context, resolve_path};
 use crate::error::{Error, Result};
 use crate::interpreter::ExecResult;
@@ -36,7 +37,10 @@ impl Builtin for More {
         }
         match terminal(&ctx)? {
             Some(tty) => page(&ctx, &tty, Pager::More).await,
-            None => super::Less.execute(ctx).await,
+            None => match more_args(ctx.args) {
+                Ok(args) => super::Less.show(&ctx, &args.files).await,
+                Err(usage) => Ok(usage),
+            },
         }
     }
 }
@@ -60,12 +64,16 @@ pub(crate) fn terminal(ctx: &Context<'_>) -> Result<Option<Tty>> {
 /// Page `ctx`'s files (or stdin) on the terminal.
 pub(crate) async fn page(ctx: &Context<'_>, tty: &Tty, kind: Pager) -> Result<ExecResult> {
     let name = if kind == Pager::Less { "less" } else { "more" };
-    let quit_if_one_screen = kind == Pager::More
-        || ctx
-            .args
-            .iter()
-            .any(|a| a.starts_with('-') && !a.starts_with("--") && a.contains('F'));
-    let files: Vec<&String> = ctx.args.iter().filter(|a| !a.starts_with('-')).collect();
+    let args = match kind {
+        Pager::Less => less_args(ctx.args),
+        Pager::More => match more_args(ctx.args) {
+            Ok(args) => args,
+            Err(usage) => return Ok(usage),
+        },
+    };
+    let warnings = args.warnings;
+    let quit_if_one_screen = args.quit_if_one_screen;
+    let files = args.files;
 
     let mut text = String::new();
     let mut title = String::new();
@@ -102,7 +110,11 @@ pub(crate) async fn page(ctx: &Context<'_>, tty: &Tty, kind: Pager) -> Result<Ex
         }
         title = files[0].to_string();
     }
-    page_text(tty, &text, title, kind, quit_if_one_screen).await
+    let result = page_text(tty, &text, title, kind, quit_if_one_screen).await?;
+    Ok(ExecResult {
+        stderr: format!("{warnings}{}", result.stderr).into(),
+        ..result
+    })
 }
 
 /// Page `text` on the terminal (used by `less`, `more` and `man`).

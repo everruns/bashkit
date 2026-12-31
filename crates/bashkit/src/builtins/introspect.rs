@@ -347,16 +347,40 @@ impl Builtin for Which {
             return Ok(ExecResult::err(String::new(), 1));
         };
 
-        if ctx.args.is_empty() {
-            return Ok(ExecResult::ok(String::new()));
+        let mut all = false;
+        let mut silent = false;
+        let mut names = ctx.args;
+        while let Some((arg, rest)) = names.split_first() {
+            if arg.len() < 2 || !arg.starts_with('-') {
+                break;
+            }
+            names = rest;
+            if arg == "--" {
+                break;
+            }
+            for option in arg.chars().skip(1) {
+                match option {
+                    'a' => all = true,
+                    's' => silent = true,
+                    _ => {
+                        return Ok(ExecResult::err(
+                            format!("which: Illegal option -{option}\nUsage: which [-as] args\n"),
+                            2,
+                        ));
+                    }
+                }
+            }
         }
 
         let mut output = String::new();
-        let mut all_found = true;
+        let mut all_found = !names.is_empty() || ctx.args.is_empty();
 
-        for name in ctx.args {
-            if let Some(path) = search_path(&ctx, name).await {
-                output.push_str(&format!("{path}\n"));
+        for name in names {
+            let paths = super::search_path_all(&ctx, name, !all).await;
+            if !paths.is_empty() {
+                for path in paths {
+                    output.push_str(&format!("{path}\n"));
+                }
             } else if shell.has_builtin(name) && !BASH_BUILTIN_NAMES.contains(&name.as_str()) {
                 // No root filesystem: the builtin is the only "executable".
                 output.push_str(&format!("{}\n", name));
@@ -365,6 +389,9 @@ impl Builtin for Which {
             }
         }
 
+        if silent {
+            output.clear();
+        }
         let exit_code = if all_found { 0 } else { 1 };
         Ok(ExecResult {
             stdout: output.into(),

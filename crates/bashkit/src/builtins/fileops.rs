@@ -21,9 +21,11 @@ use crate::interpreter::ExecResult;
 
 /// The mkdir builtin - create directories.
 ///
-/// Usage: mkdir [-p] DIRECTORY...
+/// Usage: mkdir [-pv] [-m MODE] DIRECTORY...
 ///
 /// Options:
+///   -m   Set the mode, as in chmod
+///   -v   Print a line for each created directory
 ///   -p   Create parent directories as needed, no error if existing
 pub struct Mkdir;
 
@@ -32,7 +34,7 @@ impl Builtin for Mkdir {
     async fn execute(&self, ctx: Context<'_>) -> Result<ExecResult> {
         if let Some(r) = super::check_help_version(
             ctx.args,
-            "Usage: mkdir [OPTION]... DIRECTORY...\nCreate the DIRECTORY(ies), if they do not already exist.\n\n  -p\t\tno error if existing, make parent directories as needed\n      --help\tdisplay this help and exit\n      --version\toutput version information and exit\n",
+            "Usage: mkdir [OPTION]... DIRECTORY...\nCreate the DIRECTORY(ies), if they do not already exist.\n\n  -m, --mode=MODE\tset file mode (as in chmod)\n  -p, --parents\t\tno error if existing, make parent directories as needed\n  -v, --verbose\t\tprint a message for each created directory\n      --help\tdisplay this help and exit\n      --version\toutput version information and exit\n",
             Some("mkdir (bashkit) 0.1"),
         ) {
             return Ok(r);
@@ -42,33 +44,29 @@ impl Builtin for Mkdir {
             return Ok(ExecResult::err("mkdir: missing operand\n".to_string(), 1));
         }
 
-        // Reject unknown options like GNU mkdir. Only -p/--parents has an
-        // effect in the VFS; other real-mkdir flags are accepted and ignored.
-        // '--' ends option parsing.
+        let (opts, dirs) = match gnu_getopt("mkdir", ctx.args, "m:pvZ", MKDIR_LONG, true, 1) {
+            Ok(parsed) => parsed,
+            Err(usage) => return Ok(usage),
+        };
         let mut recursive = false;
-        let mut dirs: Vec<&String> = Vec::new();
-        let mut opts_done = false;
-        for arg in ctx.args {
-            if opts_done {
-                dirs.push(arg);
-            } else if arg == "--" {
-                opts_done = true;
-            } else if let Some(long) = arg.strip_prefix("--") {
-                match long.split('=').next().unwrap_or("") {
-                    "parents" => recursive = true,
-                    "mode" | "verbose" | "context" => {}
-                    _ => return Ok(super::invalid_option("mkdir", arg, 1)),
+        let mut verbose = false;
+        let mut mode = None;
+        for opt in opts {
+            match (opt.key, opt.value) {
+                ('p', _) => recursive = true,
+                ('v', _) => verbose = true,
+                ('m', Some(spec)) => {
+                    let umask = super::shellenv::current_umask(ctx.variables);
+                    let Some(bits) = super::chmod::apply_mode(&spec, 0o777, true, umask) else {
+                        return Ok(ExecResult::err(
+                            format!("mkdir: invalid mode '{spec}'\n"),
+                            1,
+                        ));
+                    };
+                    mode = Some(bits);
                 }
-            } else if arg.starts_with('-') && arg.len() > 1 {
-                for c in arg[1..].chars() {
-                    match c {
-                        'p' => recursive = true,
-                        'm' | 'v' | 'Z' => {}
-                        _ => return Ok(super::invalid_option("mkdir", &format!("-{c}"), 1)),
-                    }
-                }
-            } else {
-                dirs.push(arg);
+                // -Z: without SELinux GNU does nothing either.
+                _ => {}
             }
         }
 
@@ -76,8 +74,9 @@ impl Builtin for Mkdir {
             return Ok(ExecResult::err("mkdir: missing operand\n".to_string(), 1));
         }
 
+        let mut out = String::new();
         let mut errors = super::OperandErrors::default();
-        for dir in dirs {
+        for dir in &dirs {
             let Some(path) = resolve_file_operand(ctx.cwd, dir) else {
                 errors.add(ExecResult::err(
                     "mkdir: cannot create directory '': No such file or directory\n",
@@ -110,7 +109,29 @@ impl Builtin for Mkdir {
                 continue;
             }
 
-            if let Err(e) = ctx.fs.mkdir(&path, recursive).await {
+            // With -p -v every directory that gets created is named.
+            let mut created = Vec::new();
+            if verbose && recursive {
+                for (end, _) in dir.trim_end_matches('/').match_indices('/') {
+                    let parent = &dir[..end];
+                    if !parent.is_empty()
+                        && !parent.ends_with('/')
+                        && !ctx
+                            .fs
+                            .exists(&resolve_path(ctx.cwd, parent))
+                            .await
+                            .unwrap_or(false)
+                    {
+                        created.push(parent);
+                    }
+                }
+            }
+
+            let mut made = ctx.fs.mkdir(&path, recursive).await;
+            if let (Ok(()), Some(mode)) = (&made, mode) {
+                made = ctx.fs.chmod(&path, mode).await;
+            }
+            if let Err(e) = made {
                 errors.add(ExecResult::err(
                     format!(
                         "mkdir: cannot create directory '{}': {}\n",
@@ -121,11 +142,23 @@ impl Builtin for Mkdir {
                 ));
                 continue;
             }
+            for name in created.into_iter().chain([dir.as_str()]) {
+                if verbose {
+                    out.push_str(&format!("mkdir: created directory '{name}'\n"));
+                }
+            }
         }
 
-        Ok(errors.finish(ExecResult::ok(String::new())))
+        Ok(errors.finish(ExecResult::ok(out)))
     }
 }
+
+const MKDIR_LONG: &[(&str, OptArg, char)] = &[
+    ("context", OptArg::Optional, 'Z'),
+    ("mode", OptArg::Required, 'm'),
+    ("parents", OptArg::No, 'p'),
+    ("verbose", OptArg::No, 'v'),
+];
 
 /// The rm builtin - remove files or directories.
 ///
@@ -152,7 +185,7 @@ impl Builtin for Rm {
     async fn execute(&self, ctx: Context<'_>) -> Result<ExecResult> {
         if let Some(r) = super::check_help_version(
             ctx.args,
-            "Usage: rm [OPTION]... [FILE]...\nRemove (unlink) the FILE(s).\n\n  -f\t\tignore nonexistent files and arguments, never prompt\n  -i\t\tprompt before every removal (not for the contents of directories)\n  -I\t\tprompt once before removing more than three files, or recursively\n      --interactive[=WHEN]\tprompt never, once (-I) or always (-i)\n  -r, -R\tremove directories and their contents recursively\n  -d, --dir\tremove empty directories\n      --no-preserve-root\tdo not treat '/' specially\n      --preserve-root\tdo not remove '/' (default)\n      --help\tdisplay this help and exit\n      --version\toutput version information and exit\n",
+            "Usage: rm [OPTION]... [FILE]...\nRemove (unlink) the FILE(s).\n\n  -f\t\tignore nonexistent files and arguments, never prompt\n  -i\t\tprompt before every removal (not for the contents of directories)\n  -I\t\tprompt once before removing more than three files, or recursively\n      --interactive[=WHEN]\tprompt never, once (-I) or always (-i)\n  -r, -R\tremove directories and their contents recursively\n  -d, --dir\tremove empty directories\n  -v, --verbose\tprint the name of each removed file\n      --no-preserve-root\tdo not treat '/' specially\n      --preserve-root\tdo not remove '/' (default)\n      --help\tdisplay this help and exit\n      --version\toutput version information and exit\n",
             Some("rm (bashkit) 0.1"),
         ) {
             return Ok(r);
@@ -170,6 +203,7 @@ impl Builtin for Rm {
         // Of -f, -i, -I and --interactive the last one counts.
         let mut prompt = Prompt::Never;
         let mut preserve_root = true;
+        let mut verbose = false;
         let mut files: Vec<&String> = Vec::new();
         let mut opts_done = false;
         for arg in ctx.args {
@@ -196,8 +230,9 @@ impl Builtin for Rm {
                         };
                         force &= prompt == Prompt::Never;
                     }
+                    "verbose" => verbose = true,
                     // A recursive removal does not enter other mounts.
-                    "verbose" | "one-file-system" => {}
+                    "one-file-system" => {}
                     _ => return Ok(super::invalid_option("rm", arg, 1)),
                 }
             } else if arg.starts_with('-') && arg.len() > 1 {
@@ -208,7 +243,7 @@ impl Builtin for Rm {
                         'd' => remove_dirs = true,
                         'i' => (force, prompt) = (false, Prompt::Always),
                         'I' => (force, prompt) = (false, Prompt::Once),
-                        'v' => {}
+                        'v' => verbose = true,
                         _ => return Ok(super::invalid_option("rm", &format!("-{c}"), 1)),
                     }
                 }
@@ -227,6 +262,7 @@ impl Builtin for Rm {
 
         // GNU rm reports each failing operand and goes on with the rest;
         // the status is 1 if any operand failed.
+        let mut out = String::new();
         let mut stderr = String::new();
         let mut failed = false;
         let mut answers = Answers::default();
@@ -333,8 +369,12 @@ impl Builtin for Rm {
 
             // -f ignores absent operands, including a disappearance after
             // lstat. Denials and host failures must never read as success.
+            let removed = match verbose {
+                true => removed_lines(&ctx, &path, file, &meta, recursive).await?,
+                false => String::new(),
+            };
             match ctx.fs.remove(&path, recursive).await {
-                Ok(()) => {}
+                Ok(()) => out.push_str(&removed),
                 Err(Error::Io(e)) if force && e.kind() == ErrorKind::NotFound => {}
                 Err(e @ Error::Io(_)) => {
                     stderr.push_str(&format!(
@@ -348,13 +388,51 @@ impl Builtin for Rm {
         }
 
         // Questions alone are no failure, whatever the answer was.
-        Ok(ExecResult::err(stderr, i32::from(failed)))
+        let mut result = ExecResult::err(stderr, i32::from(failed));
+        result.stdout = out.into();
+        Ok(result)
     }
+}
+
+/// What `rm -v` prints for `path`, shown as `name`: the contents of a
+/// directory come before the directory.
+async fn removed_lines(
+    ctx: &Context<'_>,
+    path: &Path,
+    name: &str,
+    meta: &Metadata,
+    recursive: bool,
+) -> Result<String> {
+    // Last line first, so that each directory is met before its contents.
+    let mut lines = Vec::new();
+    let mut todo = vec![(path.to_path_buf(), name.to_string(), meta.file_type)];
+    while let Some((path, name, kind)) = todo.pop() {
+        ctx.consume_budget_work(1)?;
+        if !kind.is_dir() {
+            lines.push(format!("removed '{name}'\n"));
+            continue;
+        }
+        lines.push(format!("removed directory '{name}'\n"));
+        if !recursive {
+            continue;
+        }
+        let mut entries = ctx.fs.read_dir(&path).await.unwrap_or_default();
+        entries.sort_by(|a, b| a.name.cmp(&b.name));
+        for entry in entries {
+            todo.push((
+                vfs_join(&path, &entry.name),
+                format!("{}/{}", name.trim_end_matches('/'), entry.name),
+                entry.metadata.file_type,
+            ));
+        }
+    }
+    lines.reverse();
+    Ok(lines.concat())
 }
 
 /// The cp builtin - copy files and directories.
 ///
-/// Usage: cp [-inrTu] SOURCE... DEST
+/// Usage: cp [-inrTuv] SOURCE... DEST
 ///        cp [-inru] -t DIRECTORY SOURCE...
 pub struct Cp;
 
@@ -363,7 +441,7 @@ impl Builtin for Cp {
     async fn execute(&self, ctx: Context<'_>) -> Result<ExecResult> {
         if let Some(r) = super::check_help_version(
             ctx.args,
-            "Usage: cp [OPTION]... SOURCE... DEST\n  or:  cp [OPTION]... -t DIRECTORY SOURCE...\nCopy SOURCE to DEST, or multiple SOURCE(s) to DIRECTORY.\n\n  -i, --interactive\task before overwriting (overrides an earlier -n)\n  -n, --no-clobber\tdo not overwrite an existing file (overrides an earlier -i)\n  -r, -R\t\tcopy directories recursively\n  -t, --target-directory=DIR\tcopy all SOURCE arguments into DIR\n  -T, --no-target-directory\ttreat DEST as a normal file\n      --update[=WHICH]\toverwrite which existing files:\n\t\t\tall, none, none-fail or older (default)\n  -u\t\t\tlike --update=older\n      --help\tdisplay this help and exit\n      --version\toutput version information and exit\n",
+            "Usage: cp [OPTION]... SOURCE... DEST\n  or:  cp [OPTION]... -t DIRECTORY SOURCE...\nCopy SOURCE to DEST, or multiple SOURCE(s) to DIRECTORY.\n\n  -i, --interactive\task before overwriting (overrides an earlier -n)\n  -n, --no-clobber\tdo not overwrite an existing file (overrides an earlier -i)\n  -r, -R\t\tcopy directories recursively\n  -t, --target-directory=DIR\tcopy all SOURCE arguments into DIR\n  -T, --no-target-directory\ttreat DEST as a normal file\n      --update[=WHICH]\toverwrite which existing files:\n\t\t\tall, none, none-fail or older (default)\n  -u\t\t\tlike --update=older\n  -v, --verbose\t\tprint the name of each copied file\n      --help\tdisplay this help and exit\n      --version\toutput version information and exit\n",
             Some("cp (bashkit) 0.1"),
         ) {
             return Ok(r);
@@ -386,9 +464,10 @@ impl Builtin for Cp {
                 'f' => overwrite.forced = true,
                 'l' => overwrite.makes_link = Some("hard"),
                 's' => overwrite.makes_link = Some("symbolic"),
+                'v' => overwrite.verbose = true,
                 // Ignored: they change the new copy (a link or its file,
                 // the times), never what happens to another file.
-                'd' | 'H' | 'L' | 'P' | 'p' | 'v' | 'x' | 'Z' => {}
+                'd' | 'H' | 'L' | 'P' | 'p' | 'x' | 'Z' => {}
                 key => return Ok(unsupported("cp", CP_LONG, key)),
             }
         }
@@ -442,6 +521,7 @@ impl Builtin for Cp {
                 if overwrite.refuses_link(&ctx, from, to).await {
                     continue;
                 }
+                overwrite.tree = Some((src_path.clone(), source.clone()));
                 if let Err(msg) =
                     copy_tree(&ctx, &src_path, &final_dest, shown, &mut overwrite).await?
                 {
@@ -464,14 +544,18 @@ impl Builtin for Cp {
                 continue;
             }
             match ctx.fs.copy(&src_path, &final_dest).await {
-                Ok(()) => overwrite.wrote(&src_path, final_dest),
+                Ok(()) => {
+                    overwrite.copied(source, &shown);
+                    overwrite.wrote(&src_path, final_dest);
+                }
                 Err(e) => {
                     overwrite.fail(format!("cannot copy '{source}': {}", io_error_reason(&e)));
                 }
             }
         }
 
-        Ok(overwrite.finish(String::new()))
+        let copied = std::mem::take(&mut overwrite.copied);
+        Ok(overwrite.finish(copied))
     }
 }
 
@@ -597,6 +681,7 @@ fn copy_tree_entry<'a>(
                         )));
                     }
                     let _ = ctx.fs.chmod(dst, meta.mode).await;
+                    overwrite.copied_in_tree(src, &shown);
                 }
             }
             let mut entries = match ctx.fs.read_dir(src).await {
@@ -654,17 +739,18 @@ fn copy_tree_entry<'a>(
                     )));
                 }
             };
-            return Ok(place_link(ctx, &target, dst)
-                .await
-                .map_err(|e| format!("cannot create symbolic link '{shown}': {e}")));
-        }
-        Ok(ctx.fs.copy(src, dst).await.map_err(|e| {
-            format!(
+            if let Err(e) = place_link(ctx, &target, dst).await {
+                return Ok(Err(format!("cannot create symbolic link '{shown}': {e}")));
+            }
+        } else if let Err(e) = ctx.fs.copy(src, dst).await {
+            return Ok(Err(format!(
                 "cannot copy '{}': {}",
                 src.display(),
-                crate::error::io_error_reason(&e)
-            )
-        }))
+                io_error_reason(&e)
+            )));
+        }
+        overwrite.copied_in_tree(src, &shown);
+        Ok(Ok(()))
     })
 }
 
@@ -1246,45 +1332,36 @@ impl Builtin for Chown {
             return Ok(r);
         }
 
-        // Reject unknown options like GNU chown; accept-and-ignore the rest
-        // (ownership is a no-op in the VFS). '--' ends option parsing.
-        let mut recursive = false;
-        let mut positional: Vec<&str> = Vec::new();
-        let mut opts_done = false;
-        for arg in ctx.args {
-            if opts_done {
-                positional.push(arg);
-            } else if arg == "--" {
-                opts_done = true;
-            } else if let Some(long) = arg.strip_prefix("--") {
-                match long.split('=').next().unwrap_or("") {
-                    "recursive" => recursive = true,
-                    "changes" | "dereference" | "no-dereference" | "from" | "silent" | "quiet"
-                    | "reference" | "verbose" => {}
-                    _ => return Ok(super::invalid_option("chown", arg, 1)),
-                }
-            } else if arg.starts_with('-') && arg.len() > 1 {
-                for c in arg[1..].chars() {
-                    match c {
-                        'R' => recursive = true,
-                        'c' | 'f' | 'h' | 'v' | 'H' | 'L' | 'P' => {}
-                        _ => return Ok(super::invalid_option("chown", &format!("-{c}"), 1)),
-                    }
-                }
-            } else {
-                positional.push(arg);
-            }
-        }
-        let _ = recursive; // accepted but irrelevant in VFS
+        // Ownership does not change in the VFS, so no option has an effect.
+        let (opts, positional) =
+            match gnu_getopt("chown", ctx.args, "RcfhvHLP", CHOWN_LONG, true, 1) {
+                Ok(parsed) => parsed,
+                Err(usage) => return Ok(usage),
+            };
+        let reference = opts.into_iter().rev().find(|opt| opt.key == 'r');
+        let reference = reference.and_then(|opt| opt.value);
 
-        if positional.len() < 2 {
+        if let Some(file) = &reference
+            && !ctx
+                .fs
+                .exists(&resolve_path(ctx.cwd, file))
+                .await
+                .unwrap_or(false)
+        {
+            return Ok(ExecResult::err(
+                format!("chown: failed to get attributes of '{file}': No such file or directory\n"),
+                1,
+            ));
+        }
+        // The owner is taken but not applied. `--reference` stands for it.
+        let owners = usize::from(reference.is_none());
+        if positional.len() <= owners {
             return Ok(ExecResult::err("chown: missing operand\n".to_string(), 1));
         }
 
         // Validate that target files exist
-        let _owner = positional[0]; // accepted but not applied
         let mut errors = super::OperandErrors::default();
-        for file in &positional[1..] {
+        for file in &positional[owners..] {
             let path = resolve_path(ctx.cwd, file);
             if !ctx.fs.exists(&path).await.unwrap_or(false) {
                 errors.add(ExecResult::err(
@@ -1301,6 +1378,20 @@ impl Builtin for Chown {
         Ok(errors.finish(ExecResult::ok(String::new())))
     }
 }
+
+const CHOWN_LONG: &[(&str, OptArg, char)] = &[
+    ("changes", OptArg::No, 'c'),
+    ("dereference", OptArg::No, 'd'),
+    ("from", OptArg::Required, 'F'),
+    ("no-dereference", OptArg::No, 'h'),
+    ("no-preserve-root", OptArg::No, 'n'),
+    ("preserve-root", OptArg::No, 'n'),
+    ("quiet", OptArg::No, 'f'),
+    ("recursive", OptArg::No, 'R'),
+    ("reference", OptArg::Required, 'r'),
+    ("silent", OptArg::No, 'f'),
+    ("verbose", OptArg::No, 'v'),
+];
 
 /// The mktemp builtin - create temporary files or directories.
 ///

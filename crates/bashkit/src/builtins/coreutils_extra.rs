@@ -213,7 +213,7 @@ impl Builtin for Shasum {
     async fn execute(&self, ctx: Context<'_>) -> Result<ExecResult> {
         if let Some(r) = super::check_help_version(
             ctx.args,
-            "Usage: shasum [OPTION]... [FILE]...\nPrint or check SHA checksums.\n\n  -a, --algorithm\t1 (default), 224, 256, 384, 512\n  -c, --check\tread SHA sums from the FILEs and check them\n  -b, -t\taccepted for compatibility (no effect)\n",
+            "Usage: shasum [OPTION]... [FILE]...\nPrint or check SHA checksums.\n\n  -a, --algorithm\t1 (default), 224, 256, 384, 512\n  -c, --check\tread SHA sums from the FILEs and check them\n  -b, --binary\tput '*' before each file name\n  -t, --text\tput a space before each file name (default)\n",
             Some("shasum (bashkit) 0.1"),
         ) {
             return Ok(r);
@@ -234,7 +234,6 @@ impl Builtin for Shasum {
                 },
                 a if a.starts_with("--algorithm=") => alg = a[12..].to_string(),
                 a if a.starts_with("-a") && a.len() > 2 => alg = a[2..].to_string(),
-                "-U" | "--UNIVERSAL" | "-0" | "--01" => {}
                 _ => rest.push(arg.clone()),
             }
         }

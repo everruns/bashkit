@@ -829,6 +829,9 @@ Regression fixtures use at most two rows per input and small configured budgets:
 
 `curl`, `wget`, `http` require the `http_client` feature + URL allowlist.
 Without a configured client, all three fail nonzero with a stderr diagnostic.
+`curl` and `wget` have a table with every option of the real tool
+(`builtins/curl/args.rs`), which script analysis reads too. Each row is honored,
+accepted because it cannot change the result here, or refused with exit 2.
 `http --offline` is an explicit request preview: it works without networking,
 never invokes the transport, and never writes an output file. Formatting flags
 do not turn an unconfigured request into a successful preview.

@@ -3,6 +3,7 @@
 use crate::shared_sort::SharedSort as _;
 use async_trait::async_trait;
 
+use super::arg_parser::{OptArg, gnu_getopt};
 use super::{Builtin, Context, ExecutionPlan, SubCommand};
 use crate::error::Result;
 use crate::interpreter::ExecResult;
@@ -42,64 +43,63 @@ pub(crate) fn env_assigned_names(args: &[String]) -> Vec<String> {
     }
 }
 
-fn parse_env_args(args: &[String]) -> std::result::Result<EnvArgs, String> {
+#[allow(clippy::result_large_err)]
+fn parse_env_args(args: &[String]) -> std::result::Result<EnvArgs, ExecResult> {
+    let (opts, operands) = gnu_getopt(
+        "env",
+        args,
+        "i0u:C:",
+        &[
+            ("ignore-environment", OptArg::No, 'i'),
+            ("null", OptArg::No, '0'),
+            ("unset", OptArg::Required, 'u'),
+            ("chdir", OptArg::Required, 'C'),
+        ],
+        false,
+        125,
+    )?;
     let mut parsed = EnvArgs::default();
-    let mut i = 0;
-    let mut options_done = false;
-    while i < args.len() {
-        let arg = args[i].as_str();
-        if !options_done && arg.starts_with('-') && arg != "-" && !arg.contains('=') {
-            let mut value =
-                |name: &str, inline: Option<&str>| -> std::result::Result<String, String> {
-                    if let Some(v) = inline.filter(|v| !v.is_empty()) {
-                        return Ok(v.to_string());
-                    }
-                    i += 1;
-                    args.get(i)
-                        .cloned()
-                        .ok_or_else(|| format!("env: option requires an argument -- '{name}'"))
-                };
-            match arg {
-                "--" => options_done = true,
-                "-i" | "--ignore-environment" => parsed.clear = true,
-                "-0" | "--null" => parsed.null = true,
-                "-u" | "--unset" => parsed.unset.push(value("u", None)?),
-                "-C" | "--chdir" => parsed.chdir = Some(value("C", None)?),
-                a if a.starts_with("--unset=") => parsed.unset.push(a[8..].to_string()),
-                a if a.starts_with("--chdir=") => parsed.chdir = Some(a[8..].to_string()),
-                a if a.starts_with("-u") => parsed.unset.push(a[2..].to_string()),
-                a if a.starts_with("-C") => parsed.chdir = Some(a[2..].to_string()),
-                a if a.starts_with("--") => return Err(format!("env: unrecognized option '{a}'")),
-                a => {
-                    let option: String = a.chars().skip(1).take(1).collect();
-                    return Err(format!("env: invalid option -- '{option}'"));
-                }
+    for opt in opts {
+        let value = opt.value.unwrap_or_default();
+        match opt.key {
+            'i' => parsed.clear = true,
+            '0' => parsed.null = true,
+            'u' if value.is_empty() || value.contains('=') => {
+                return Err(ExecResult::err(
+                    format!("env: cannot unset '{value}': Invalid argument\n"),
+                    125,
+                ));
             }
-            i += 1;
-            continue;
+            'u' => parsed.unset.push(value),
+            _ => parsed.chdir = Some(value),
         }
-        if arg == "-" && !options_done {
-            parsed.clear = true;
-            i += 1;
-            continue;
-        }
-        options_done = true;
-        match arg.split_once('=') {
-            Some((name, value)) if parsed.command.is_empty() && !name.is_empty() => {
-                parsed.set.push((name.to_string(), value.to_string()));
-            }
-            _ => {
-                parsed.command = args[i..].to_vec();
-                break;
-            }
-        }
-        i += 1;
     }
+    let mut operands = operands.into_iter().peekable();
+    // A lone `-` means `-i`.
+    if operands.next_if(|operand| operand == "-").is_some() {
+        parsed.clear = true;
+    }
+    while let Some((name, value)) = operands
+        .peek()
+        .and_then(|operand| operand.split_once('='))
+        .filter(|(name, _)| !name.is_empty())
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+    {
+        parsed.set.push((name, value));
+        operands.next();
+    }
+    parsed.command = operands.collect();
+    let usage = |message: &str| {
+        ExecResult::err(
+            format!("env: {message}\nTry 'env --help' for more information.\n"),
+            125,
+        )
+    };
     if parsed.null && !parsed.command.is_empty() {
-        return Err("env: cannot specify --null (-0) with command".to_string());
+        return Err(usage("cannot specify --null (-0) with command"));
     }
     if parsed.chdir.is_some() && parsed.command.is_empty() {
-        return Err("env: must specify command with --chdir (-C)".to_string());
+        return Err(usage("must specify command with --chdir (-C)"));
     }
     Ok(parsed)
 }
@@ -116,12 +116,7 @@ impl Builtin for Env {
         }
         let parsed = match parse_env_args(ctx.args) {
             Ok(p) => p,
-            Err(e) => {
-                return Ok(ExecResult::err(
-                    format!("{e}\nTry 'env --help' for more information.\n"),
-                    125,
-                ));
-            }
+            Err(usage) => return Ok(usage),
         };
         // A command is run through `execution_plan`; reaching here with one
         // means the plan path was unavailable.
@@ -185,18 +180,24 @@ impl Builtin for Printenv {
     async fn execute(&self, ctx: Context<'_>) -> Result<ExecResult> {
         if let Some(r) = super::check_help_version(
             ctx.args,
-            "Usage: printenv [VARIABLE...]\nPrint the values of the specified environment variable(s).\nIf no VARIABLE is specified, print all.\n\n  --help\tdisplay this help and exit\n  --version\toutput version information and exit\n",
+            "Usage: printenv [VARIABLE...]\nPrint the values of the specified environment variable(s).\nIf no VARIABLE is specified, print all.\n\n  -0, --null\tend each output line with NUL, not newline\n  --help\tdisplay this help and exit\n  --version\toutput version information and exit\n",
             Some("printenv (bashkit) 0.1"),
         ) {
             return Ok(r);
         }
-        if ctx.args.is_empty() {
+        let longs = [("null", OptArg::No, '0')];
+        let (opts, names) = match gnu_getopt("printenv", ctx.args, "0", &longs, false, 2) {
+            Ok(parsed) => parsed,
+            Err(usage) => return Ok(usage),
+        };
+        let end = if opts.is_empty() { '\n' } else { '\0' };
+        if names.is_empty() {
             // Print all environment variables
             let mut output = String::new();
             let mut pairs: Vec<_> = ctx.env.iter().collect();
             pairs.shared_sort_by_key(|(k, _)| *k);
             for (key, value) in pairs {
-                output.push_str(&format!("{}={}\n", key, value));
+                output.push_str(&format!("{key}={value}{end}"));
             }
             return Ok(ExecResult::ok(output));
         }
@@ -205,10 +206,10 @@ impl Builtin for Printenv {
         let mut output = String::new();
         let mut exit_code = 0;
 
-        for var_name in ctx.args {
+        for var_name in &names {
             if let Some(value) = ctx.env.get(var_name.as_str()) {
                 output.push_str(value);
-                output.push('\n');
+                output.push(end);
             } else {
                 // Variable not found - set exit code but continue
                 exit_code = 1;
