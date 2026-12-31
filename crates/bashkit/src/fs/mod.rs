@@ -764,6 +764,30 @@ pub fn charge_dir_entry(charge: ReadCharge<'_>, name_bytes: usize) -> crate::err
     )
 }
 
+/// The error of a listing that a filesystem refuses because the directory has
+/// more than `max_entries` entries. Commands report it like any failed
+/// listing. A glob over the directory ends the script with it: "no match"
+/// would leave the pattern as a name that does not exist (#3360).
+pub fn too_many_dir_entries(max_entries: usize) -> crate::error::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::QuotaExceeded,
+        format!("directory has more than {max_entries} entries"),
+    )
+    .into()
+}
+
+/// The limit that made a listing fail, or `None` for any other failure (a
+/// directory that is missing or not readable), which a glob treats as empty.
+pub(crate) fn listing_limit(error: &crate::error::Error) -> Option<crate::limits::LimitExceeded> {
+    match error {
+        crate::error::Error::ResourceLimit(limit) => Some(limit.clone()),
+        crate::error::Error::Io(e) if e.kind() == std::io::ErrorKind::QuotaExceeded => {
+            Some(crate::limits::LimitExceeded::Memory(e.to_string()))
+        }
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod vfs_join_tests {
     use super::*;

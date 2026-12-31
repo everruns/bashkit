@@ -39,7 +39,9 @@ use std::time::Duration;
 
 use base64::Engine;
 use bashkit::time::UNIX_EPOCH;
-use bashkit::{LazyDirEntry, LazyEntryKind, LazyFileContent, LazyProvider, async_trait};
+use bashkit::{
+    LazyDirEntry, LazyEntryKind, LazyFileContent, LazyProvider, async_trait, too_many_dir_entries,
+};
 use napi::bindgen_prelude::Promise;
 use serde::Deserialize;
 
@@ -142,6 +144,17 @@ struct WireResponse {
     base64: Option<String>,
     /// Byte size of content the dispatcher refused to encode.
     oversize: Option<f64>,
+    /// Why the dispatcher refused a listing, see [`listing_refused`].
+    refused: Option<String>,
+}
+
+/// The error of a listing over a limit: too many entries, or names too long to
+/// send. A glob ends the script with it instead of matching nothing (#3360).
+pub(crate) fn listing_refused(reason: &str, max_entries: usize) -> bashkit::Error {
+    if reason == "entries" {
+        return too_many_dir_entries(max_entries);
+    }
+    IoError::new(ErrorKind::QuotaExceeded, "directory listing is too large").into()
 }
 
 pub(crate) fn invalid(msg: impl Into<String>) -> bashkit::Error {
@@ -274,13 +287,14 @@ impl LazyProvider for JsLazyProvider {
         if resp.missing {
             return Ok(None);
         }
+        if let Some(refused) = resp.refused {
+            return Err(listing_refused(&refused, max_entries));
+        }
         let wire = resp
             .entries
             .ok_or_else(|| invalid("lazy filesystem readDir returned no entries"))?;
         if wire.len() > max_entries {
-            return Err(invalid(format!(
-                "lazy filesystem readDir returned more than {max_entries} entries"
-            )));
+            return Err(too_many_dir_entries(max_entries));
         }
         wire.into_iter()
             .map(entry_from_wire)

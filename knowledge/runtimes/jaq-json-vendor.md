@@ -301,6 +301,11 @@ Besides the meter, a few `BASHKIT PATCH` hunks make values behave like jq
   nothing, an index past the end pads with null (capped like jq: `Array
   index too large`), a negative index before the start fails, and `.[]` on a
   scalar says `Cannot iterate over number (1)`.
+- `delete.rs` (bashkit-only) `delpaths`: all paths are about the value before
+  the deletion, the order of the keys stays, and nothing is created (#3357).
+  `del` and `pick` in `compat.rs` are jq's definitions on top of it. An update
+  that yields nothing (`(.a[0,1]) |= empty`) still deletes one path after the
+  other, because jaq-core compiles `|=` itself.
 - `mod.rs` `from_map`: object keys must be strings
   (`Cannot use null (null) as object key`).
 - `defs.jq`: `nan`/`infinite` without dividing by zero (and the jaq-std

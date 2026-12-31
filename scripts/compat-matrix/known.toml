@@ -41,8 +41,8 @@ note = "The bug of the entry below: `bash -c` is the program that ends the funct
 [[known]]
 behaviour = ["read_rest", "head_one", "line_count"]
 kind = "output"
-contexts = "substitution > (.* > )?function > exit_trap"
-note = "A bug in bash: a function's EXIT trap does not run when `$( )` ends with a program in that function; with `:` after the program it does."
+contexts = "(substitution|here_string) > (.* > )?function > exit_trap"
+note = "A bug in bash: a function's EXIT trap does not run when `$( )`, also one in a here-string, ends with a program in that function; with `:` after the program it does."
 
 [[known]]
 behaviour = ["head_all", "long_split_read", "word_split", "array_literal", "array_append", "local_array", "brace_range"]
@@ -62,3 +62,22 @@ kind = "output"
 contexts = "errexit.*(eval_stage|(stage|while_pipe)\\b.* > (eval|source)$)"
 bash = "status 1"
 note = "A bug in bash: `set -e` in an `eval` that is a pipeline stage ends the stage with 1, whatever the status of the failed command was (#3316)."
+
+[[known]]
+behaviour = "error_midway"
+kind = "output"
+contexts = "eval_stage > (.* > )?errexit"
+bash = "after1 1"
+note = "The same bug in bash with the `set -e` inside the `eval` (#3356)."
+
+[[known]]
+behaviour = "own_id"
+kind = "output"
+contexts = "substitution > (.* > )?function > exit_trap > process_substitution"
+note = "A bug in bash: the EXIT trap of a function in `$( )` does not run when a program with a `<( )` is its last command (#3356)."
+
+[[known]]
+behaviour = "volume"
+kind = "limit"
+contexts = "last_stage.*(process_substitution|discard)|(process_substitution|discard).*last_stage"
+note = "The output of the last stage and of the group or substitution around it are two live copies (#3356)."

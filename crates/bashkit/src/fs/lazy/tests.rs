@@ -279,6 +279,50 @@ async fn oversized_listings_are_rejected() {
     assert!(err.contains("more than 100000 entries"), "{err}");
 }
 
+/// "No match" would hand the pattern on as a name (#3360).
+#[tokio::test]
+async fn a_glob_over_an_oversized_listing_ends_the_script() {
+    let many = |n| {
+        (0..n)
+            .map(|i| LazyDirEntry::file(format!("f{i}")))
+            .collect()
+    };
+    let tree = Tree::new()
+        .dir("/big", many(MAX_DIR_ENTRIES + 1))
+        .dir(
+            "/",
+            vec![LazyDirEntry::dir("big"), LazyDirEntry::dir("gone")],
+        )
+        .missing_dir("/gone");
+    let (fs, _) = lazy(tree);
+    let mut bash = crate::Bash::new();
+    bash.mount("/m", Arc::new(PosixFs::new(fs))).unwrap();
+    for script in [
+        "echo /m/big/*",
+        "echo /m/*/f1",
+        "shopt -s globstar; echo /m/**",
+        "for f in /m/big/f*; do echo $f; done",
+        "a=(/m/big/*); echo ${#a[@]}",
+    ] {
+        let error = bash.exec(script).await.map(|r| r.stdout.to_string());
+        let error = error.expect_err(script).to_string();
+        assert!(
+            error.contains("more than 100000 entries"),
+            "{script}: {error}"
+        );
+    }
+    // A directory that can't be read has no matches, as in bash.
+    let result = bash.exec("echo /m/gone/* /m/no/*").await.unwrap();
+    assert_eq!(result.stdout, "/m/gone/* /m/no/*\n");
+    // `zip -r` made an archive without the files.
+    let result = bash
+        .exec("zip -r /tmp/a.zip /m/big; ls /tmp/a.zip")
+        .await
+        .unwrap();
+    assert!(result.stderr.contains("zip: /m/big: "), "{}", result.stderr);
+    assert!(!result.stdout.contains("a.zip"), "{}", result.stdout);
+}
+
 #[tokio::test]
 async fn oversized_files_are_rejected() {
     let tree = Tree::new()
