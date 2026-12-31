@@ -20,7 +20,7 @@ tags:
 
 ## Decision
 
-Every command is a separate opt-in with a binary of its own (user, 2026-12-30):
+Every command is a separate opt-in with a binary of its own:
 `pip install "bashkit[markkit,llm]"` or `npm install @everruns/bashkit-markkit`
 downloads only what was picked. Installing turns nothing on. The host passes the
 command to a shell: `Bash(commands=[markkit()])`, `new Bash({ commands: [...] })`.

@@ -126,7 +126,7 @@
 //! pass relevant data from one call's output into the next call's script.
 //!
 //! For persistent state across calls via callbacks, use `Arc` in closures —
-//! the same `Arc<ToolCallback>` instances are reused across `execute()` calls.
+//! the same `SyncToolExec` instances are reused across `execute()` calls.
 
 mod execute;
 mod extension;
@@ -137,9 +137,7 @@ pub use extension::{ToolDefExtension, ToolDefExtensionBuilder, ToolDefInvocation
 pub use toolset::{DiscoverTool, DiscoveryMode, ScriptingToolSet, ScriptingToolSetBuilder};
 
 // Re-export foundational types from tool_def (they used to live here).
-pub use crate::tool_def::{
-    AsyncToolCallback, AsyncToolExec, SyncToolExec, ToolArgs, ToolCallback, ToolDef, ToolImpl,
-};
+pub use crate::tool_def::{AsyncToolExec, SyncToolExec, ToolArgs, ToolDef, ToolImpl};
 
 use bashkit::Builtin;
 use bashkit::{ExecutionLimits, ExecutionProfile, Tool, ToolService};

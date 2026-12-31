@@ -15,12 +15,12 @@
 set -euo pipefail
 
 RESULTS_DIR="crates/bashkit/benches/results"
-HOSTNAME=$(hostname 2>/dev/null || echo "unknown")
 OS=$(uname -s | tr '[:upper:]' '[:lower:]')
 ARCH=$(uname -m)
 CPUS=$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo "?")
 TIMESTAMP=$(date +%s)
-MONIKER="${HOSTNAME}-${OS}-${ARCH}"
+# No hostname: reports are committed, and it often holds its owner's name.
+MONIKER="${OS}-${ARCH}"
 RUNS="${RUNS:-10}"
 LOAD_LEVELS="${LOAD_LEVELS:-1 16 64 256 1024}"
 
@@ -86,7 +86,6 @@ knowledge/runtimes/cpython-wasm.md.
 ## System Information
 
 - **Moniker**: \`${MONIKER}\`
-- **Hostname**: ${HOSTNAME}
 - **OS**: ${OS}
 - **Architecture**: ${ARCH}
 - **CPUs**: ${CPUS}

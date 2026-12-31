@@ -304,7 +304,7 @@ jobs:
         run: |
           ${{ matrix.run }} openai_tool.mjs
           ${{ matrix.run }} vercel_ai_tool.mjs
-          ${{ matrix.run }} langchain_agent.mjs
+          ${{ matrix.run }} langchain_integration.mjs
 
   callback-platforms:
     name: Runtime callbacks (${{ matrix.name }}) (${{ matrix.execution_plan && 'execution-plan' || 'interpreter' }})

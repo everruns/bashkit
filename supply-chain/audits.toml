@@ -67,7 +67,7 @@ delta = "1.4.3 -> 1.4.5"
 notes = "Reviewed Build env propagation to compiler and archiver probes without shell interpretation; environment enters compiler cache key. Missing OUT_DIR uses existing random create_new temporary file, Unix0600 and owned-path cleanup. OnceLock initialized check remains before unsafe borrow."
 
 [[audits.clap]]
-who = "Mykhailo Chalyi <mykhailo.chalyi-contractor@procore.com>"
+who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"
 delta = "4.6.0 -> 4.6.1"
 notes = "Reviewed delta: version/dependency metadata plus generated env! guard for derive defaults; clap remains unsafe-forbidden and no new ambient capabilities."
@@ -106,7 +106,7 @@ importable = false
 notes = """Reviewed the complete published package diff: three source files. src/lib.rs moves the Rustdoc logo URL from the master branch to main. src/builder/command.rs rewrites get_subcommands_containing to iterate self.subcommands directly instead of indexing the vector by position, keeping the same recursion and the same push order. src/parser/parser.rs removes an unreachable!("`parse_help_subcommand` always errors") statement that followed ok!(self.parse_help_subcommand(...)) -- the ok! macro already diverges, so the statement was dead -- and reworks remove_overrides' transitive-override collection to walk the command's arguments, keeping those that are present in the matcher and that override the current argument, in place of walking the matcher's argument ids and looking each up in the command; for arguments the command knows about both forms collect the same overriders, and the new form takes the command's argument list as the source of truth. Unsafe is unchanged (the crate keeps #![forbid(unsafe_code)]) and the manifest only raises floors on crates already present (unicase 2.9.0 -> 2.10.0, unicode-width 0.2.2 -> 0.2.3) and the snapbox dev-dependency. There is no build script and no filesystem, network or process access."""
 
 [[audits.clap_derive]]
-who = "Mykhailo Chalyi <mykhailo.chalyi-contractor@procore.com>"
+who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"
 delta = "4.6.0 -> 4.6.1"
 notes = "Reviewed delta: derive macro emits compile-time env! guards for Cargo metadata and otherwise metadata/dependency updates; crate forbids unsafe code and adds no new runtime capabilities."
@@ -162,13 +162,13 @@ importable = false
 notes = "Reviewed the packaged Rust and manifest delta for the SSH dependency graph. The arithmetic updates cover carry propagation, modular inverse precision, and Montgomery squaring scratch bounded by the public limb count. The scratch is zeroized with the existing product buffer. The low-level comparison changes use integer operations and compiler barriers on affected architectures. The delta adds no unsafe code, build script, or filesystem, process, or network access. The ctutils floor moves to the separately reviewed 0.4.8."
 
 [[audits.ctor]]
-who = "Mykhailo Chalyi <mykhailo.chalyi-contractor@procore.com>"
+who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"
 delta = "0.8.0 -> 0.10.1"
 notes = "Reviewed delta: macro support refactor adds explicit unsafe/no_warn handling, priority support, and dtor integration; linker-section and atexit behavior remains explicit, documented, and does not introduce new attacker-controlled ambient capabilities."
 
 [[audits.ctor-proc-macro]]
-who = "Mykhailo Chalyi <mykhailo.chalyi-contractor@procore.com>"
+who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"
 delta = "0.0.7 -> 0.0.13"
 notes = "Reviewed delta: crate metadata only; generated code behavior is unchanged."
@@ -199,13 +199,13 @@ delta = "0.8.1 -> 0.8.2"
 notes = "Reviewed safe borrowing traits; nested reader restores state then rejects unconsumed input and marks failure. No unsafe or new I/O."
 
 [[audits.dtor]]
-who = "Mykhailo Chalyi <mykhailo.chalyi-contractor@procore.com>"
+who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"
 delta = "0.3.0 -> 0.8.1"
 notes = "Reviewed delta: native atexit/__cxa_atexit helpers are exposed with unsafe APIs and used by macros; callbacks remain caller-supplied function pointers with documented lifecycle hazards and no new untrusted input handling."
 
 [[audits.dtor-proc-macro]]
-who = "Mykhailo Chalyi <mykhailo.chalyi-contractor@procore.com>"
+who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"
 delta = "0.0.6 -> 0.0.13"
 notes = "Reviewed delta: crate metadata only; generated code behavior is unchanged."
@@ -229,7 +229,7 @@ delta = "0.14.1 -> 0.14.3"
 notes = "Reviewed the complete published delta across 0.14.2 and 0.14.3. `SecretKey::from_slice` pads a short slice at the most-significant end for the curve's `FIELD_ENDIANNESS`; big-endian curves (all those in this tree) behave as before, little-endian ones were padded at the wrong end. The rest is the `crypto-bigint` floor 0.7.5 -> 0.7.8 (already satisfied by the lockfile), MSRV 1.85 -> 1.87, doc markup and tests. `unsafe` usage is unchanged, no build script, no new dependencies, no filesystem, network, process or environment access. Source safety review of the delta, not a cryptographic proof."
 
 [[audits.fancy-regex]]
-who = "Mykhailo Chalyi <mykhailo.chalyi-contractor@procore.com>"
+who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"
 delta = "0.17.0 -> 0.18.0"
 notes = "Reviewed delta: adds Oniguruma-compatible syntax, absent repeater, CRLF/newline handling, and subroutine calls; no Rust unsafe added, parser nesting/backtracking limits remain, subroutine expansion is bounded and analysis rejects left/unbounded recursion."
@@ -289,13 +289,13 @@ delta = "1.2.2 -> 1.2.3"
 notes = "Reviewed complete source and manifest delta. Serializer::for_suffix clamps its start position to target length instead of panicking. Existing capacity and UTF-8 handling is unchanged. The percent-encoding lower bound is raised to 2.3.2, which was already resolved. No new unsafe code or ambient capabilities."
 
 [[audits.get-size-derive2]]
-who = "Mykhailo Chalyi <mykhailo.chalyi-contractor@procore.com>"
+who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"
 delta = "0.7.4 -> 0.9.0"
 notes = "Reviewed delta: published crate changes only version metadata; derive macro source is unchanged and introduces no new generated code behavior or ambient capabilities."
 
 [[audits.get-size2]]
-who = "Mykhailo Chalyi <mykhailo.chalyi-contractor@procore.com>"
+who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"
 delta = "0.7.4 -> 0.9.0"
 notes = "Reviewed delta: adds optional GetSize impls for dashmap, half, and parking_lot plus test refactors; no filesystem/process/network capabilities, and lock access is limited to normal Mutex/RwLock guards."
@@ -420,7 +420,7 @@ importable = false
 notes = "Local feature-scoped full source review: default/num-bigint only, with python forbidden by deny.toml (verified all-features graph and negative feature fixture). AArch64 loads require checked 16-byte slices, unchecked next-byte access remains inside the identified non-digit lane, and vector casts preserve initialized sizes. ASCII flags are cleared by non-ASCII bytes/Unicode escapes before unchecked UTF8; partial UTF8 uses validated prefix boundaries. Numeric loops progress and cap big integers at 4300 characters; value parsing limits nesting. No runtime filesystem/network/process access in reviewed features. EXCLUDED: optional Python FFI dereferences PyUnicode_New without checking allocation failure; this audit does not certify that feature. Re-audit before enabling it."
 
 [[audits.jiter]]
-who = "Mykhailo Chalyi <mykhailo.chalyi-contractor@procore.com>"
+who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"
 delta = "0.13.0 -> 0.15.0"
 notes = "Reviewed delta: number parsing API refactor, NumberFloat export, Rust 2024 explicit unsafe blocks, and string-cache allocation moved off stack; no new filesystem/process/network capabilities, existing SIMD/PyString unsafe paths remain bounded by parser checks and ASCII preconditions."
@@ -476,7 +476,7 @@ importable = false
 notes = "Reviewed delta 1.2.3->1.2.6. Windows NamedPipe is rewritten (17 unsafe lines added, 24 removed): each overlapped operation is a boxed, repr(C) Op handed to the kernel only after the call was accepted and reclaimed once in its completion callback; cancelled operations are recognized by address and dropped there; set_len uses the byte count the kernel reports, bounded by the reserved buffer. Unix: the length of a Unix socket address is clamped to sun_path, and abstract names starting with a null byte are no longer cut by one byte. The rest is cfg gating for Emscripten, QNX and Haiku. No dependency, build-script or new ambient capability."
 
 [[audits.napi]]
-who = "Mykhailo Chalyi <mykhailo.chalyi-contractor@procore.com>"
+who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"
 delta = "3.8.4 -> 3.8.5"
 notes = "Reviewed delta: iterator prototype setup moves to class registration, threadsafe callback error handling preserves causes and avoids shutdown panics, and new unsafe N-API calls operate on env/value handles obtained from Node without new ambient capabilities."
@@ -606,7 +606,7 @@ delta = "2.7.0 -> 2.8.0"
 notes = "Reviewed delta 2.7.0->2.8.0: wasm32-unknown-emscripten target support (#3781) and an emnapi 2.0.0-rc.1 dependency update (#3799). Build-script only; it already sets linker and include paths, and this adds no new ambient capability."
 
 [[audits.napi-derive]]
-who = "Mykhailo Chalyi <mykhailo.chalyi-contractor@procore.com>"
+who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"
 delta = "3.5.3 -> 3.5.4"
 notes = "Reviewed delta: dependency metadata updates for ctor/napi backend only; proc-macro source unchanged."
@@ -672,7 +672,7 @@ delta = "3.8.0 -> 3.9.0"
 notes = "Reviewed delta 3.8.0->3.9.0: matching codegen for napi 3.18.0 (abort listener and deferral fixes); proc-macro only, emits no runtime authority of its own."
 
 [[audits.napi-derive-backend]]
-who = "Mykhailo Chalyi <mykhailo.chalyi-contractor@procore.com>"
+who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"
 delta = "5.0.2 -> 5.0.3"
 notes = "Reviewed delta: register_class call now forwards async iterator metadata; no new filesystem/process/network capabilities and generated N-API unsafe shape remains through existing napi abstractions."
@@ -1042,7 +1042,7 @@ delta = "3.0.10 -> 3.0.12"
 notes = "Reviewed delta 3.0.10->3.0.12 from the published crates: const generic arguments written as `const { ... }` are now treated like block expressions in the expr and generics visitors and ToTokens when they carry no attributes, instead of falling back to verbatim; and the duplicated `builtin #name(args)` verbatim parsers in expr and type position move into verbatim::parse_builtin, whose peek also accepts the parenthesized form without `#`. No new unsafe code or ambient access and no production dependency changes (dev-only walkdir 2->3)."
 
 [[audits.thin-vec]]
-who = "Mykhailo Chalyi <mykhailo.chalyi-contractor@procore.com>"
+who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"
 delta = "0.2.16 -> 0.2.18"
 notes = "Reviewed delta: no_std feature compatibility fixes and std-to-core path changes in gecko-ffi code; no new allocation semantics, unsafe behavior, or ambient capabilities."
@@ -1107,7 +1107,7 @@ criteria = "safe-to-deploy"
 delta = "1.51.0 -> 1.51.1"
 
 [[audits.tokio]]
-who = "Mykhailo Chalyi <mykhailo.chalyi-contractor@procore.com>"
+who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"
 delta = "1.52.0 -> 1.52.1"
 notes = "Reviewed delta: reverts blocking-pool sharded queue to mutex/condvar VecDeque to fix spawn_blocking hang, adjusts fastrand cfg, and adds no new unsafe blocks or ambient capabilities."

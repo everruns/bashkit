@@ -617,8 +617,11 @@ impl MakeRun {
                     continue;
                 }
                 let dir = if base.is_empty() { "." } else { base.as_str() };
-                let Ok(entries) = self.fs.read_dir(&self.path(dir)).await else {
-                    continue;
+                let entries = match self.fs.read_dir(&self.path(dir)).await {
+                    Ok(entries) => entries,
+                    // Too large to list is not "no match" (#3360).
+                    Err(e) if crate::fs::listing_limit(&e).is_some() => return None,
+                    Err(_) => continue,
                 };
                 for e in entries {
                     if e.name.starts_with('.') && !comp.starts_with('.') {

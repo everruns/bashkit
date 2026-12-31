@@ -181,6 +181,8 @@ their exit code, skipping any remaining input.
 Bashkit's jq is intentionally minimal in places where the host model differs
 from upstream jq:
 
+- `paths |= empty` deletes one path after the other, so with several indices
+  of one array use `del(paths)`, which finds all of them first.
 - `--seq` reads RS as whitespace; jq's rules for abandoned text between
   separators are not reproduced.
 - Exotic numeric formatting modes (`@base32`, `@base64d`, etc.) follow

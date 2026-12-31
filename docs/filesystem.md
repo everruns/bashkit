@@ -308,6 +308,10 @@ what two callbacks return.
 
 In Java, `fs(Path)` takes a path of any `java.nio.file` file system.
 
+One listing may have 100,000 entries. `max_dir_entries` (`maxDirEntries`) changes
+that for a host filesystem. Above the limit `ls` reports an error, and a glob such
+as `/project/*` ends the script instead of matching nothing.
+
 ## System directories
 
 By default a read-only system layer sits just above the base, so scripts see a

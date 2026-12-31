@@ -6,7 +6,7 @@
 //! events/mail.received/subscribe    prints events as lines of JSON
 //! ```
 //!
-//! Decisions (user, 2026-12-27):
+//! Decisions:
 //! - **A subscription is a running command.** `subscribe` prints events until
 //!   it is stopped, or what is waiting with `--once`. The mount stays
 //!   read-only, reading a file never subscribes, two readers never disturb

@@ -419,7 +419,6 @@ fn import_external_file_system(external: Unknown<'_>) -> napi::Result<Arc<dyn Ba
 }
 
 impl NativeFileSystemState {
-    #[allow(deprecated)] // FileSystem.real is an intentionally synchronous JS factory.
     fn real(
         host_path: String,
         writable: Option<bool>,
@@ -696,12 +695,13 @@ pub fn lazy_file_system(
 /// names the methods the object has.
 #[napi(
     js_name = "__hostFileSystem",
-    ts_args_type = "dispatcher: (request: string) => Promise<string>, methods: string[], fsLimits?: JsFsLimits"
+    ts_args_type = "dispatcher: (request: string) => Promise<string>, methods: string[], fsLimits?: JsFsLimits, maxDirEntries?: number"
 )]
 pub fn host_file_system(
     dispatcher: napi::bindgen_prelude::Function<String, napi::bindgen_prelude::Promise<String>>,
     methods: Vec<String>,
     fs_limits: Option<JsFsLimits>,
+    max_dir_entries: Option<f64>,
 ) -> napi::Result<External<NativeFileSystemState>> {
     let tsfn: lazy_fs::LazyFsTsfn = dispatcher
         .build_threadsafe_function::<String>()
@@ -712,6 +712,7 @@ pub fn host_file_system(
         tsfn,
         methods,
         max_file_size,
+        max_dir_entries.map_or(host_fs::MAX_DIR_ENTRIES, |n| n as usize),
     )));
     Ok(External::new(NativeFileSystemState::lazy(fs)))
 }

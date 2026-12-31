@@ -6,6 +6,10 @@
 //!
 //! Important decisions:
 //!  - `setpath` / `leaf_paths`: not in jaq stdlib; reimplemented in jq syntax.
+//!  - `del` / `pick`: jq's definitions. jaq's `del` is `f |= empty`, which
+//!    deletes one path after the other (see `jaq_json/delete.rs`), and its
+//!    `pick` knows no arrays.
+//!  - `INDEX` / `JOIN` / `format` / `toarray`: not in jaq stdlib.
 //!  - `match` / `scan`: jaq's defaults differ subtly from jq; we override.
 //!    For `scan`, real jq's `scan(re; flags)` with empty flags is global by
 //!    default — we explicitly add `g` if not already present in `flags` to
@@ -68,12 +72,22 @@ def setpath(p; v):
     if ($path | length) == 0 then $value
     else $path[0] as $k |
       (if . == null then
-        if ($k | type) == "number" then [] else {} end
+        if ($k | type) == "number" or ($k | type) == "object" then [] else {} end
       else . end) |
       .[$k] |= _bashkit_setpath($path[1:]; $value)
     end;
   _bashkit_setpath($p; $v);
 def leaf_paths: paths(scalars);
+def delpaths($paths): _bk_delpaths($paths);
+def del(f): _bk_delpaths([path(f)]);
+def pick(f):
+  . as $top | reduce path(f) as $p (null; setpath($p; $top | getpath($p)));
+def INDEX(stream; f): reduce stream as $row ({}; .[$row | f | tostring] |= $row);
+def INDEX(f): INDEX(.[]; f);
+def JOIN($idx; f): [.[] | [., $idx[f]]];
+def JOIN($idx; stream; f): stream | [., $idx[f]];
+def JOIN($idx; stream; f; join): stream | [., $idx[f]] | join;
+def toarray: if type == "array" then . else [.] end;
 def match(re; flags):
   matches(re; flags)[] |
   .[0] as $m |
@@ -189,6 +203,14 @@ def @csv:
     else error("\(type) (\(tojson)) is not valid in a csv row")
     end
   ] | join(",");
+def format($f):
+  if $f == "text" then @text elif $f == "json" then @json
+  elif $f == "csv" then @csv elif $f == "tsv" then @tsv
+  elif $f == "html" then @html elif $f == "uri" then @uri
+  elif $f == "sh" then @sh elif $f == "base64" then @base64
+  elif $f == "base64d" then @base64d
+  elif ($f | type) == "string" then error("\($f) is not a valid format")
+  else error("\($f | type) (\($f | tojson)) is not a valid format") end;
 "#;
 
 /// Start the main expression with the helpers that read invocation globals.

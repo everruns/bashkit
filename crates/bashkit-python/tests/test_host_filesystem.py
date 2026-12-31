@@ -386,3 +386,42 @@ def test_listing_one_directory_does_not_depend_on_the_others():
 
     small, large = seconds(200), seconds(6000)
     assert large < small * 8 + 0.2
+
+
+class Many:
+    """One directory of ``count`` empty files."""
+
+    def __init__(self, count):
+        self.count = count
+
+    def stat(self, path):
+        return {"file_type": "directory" if path == "/" else "file"}
+
+    def read_dir(self, path):
+        return [{"name": f"f{i}", "metadata": {"file_type": "file"}} for i in range(self.count)]
+
+    def read_file(self, path):
+        return b""
+
+
+def test_glob_over_too_many_entries_is_an_error_not_an_empty_match():
+    # Issue #3360: the pattern stayed as a word and the script went on.
+    result = mounted(Many(6), max_dir_entries=5).execute_sync("echo /project/*; echo after")
+    assert result.stdout == ""
+    assert result.exit_code != 0
+    assert "more than 5 entries" in result.stderr
+
+    result = mounted(Many(5), max_dir_entries=5).execute_sync("set -- /project/*; echo $#")
+    assert (result.stdout, result.stderr) == ("5\n", "")
+
+
+def test_max_dir_entries_raises_the_default():
+    script = "ls /project | wc -l"
+    assert "more than 100000 entries" in mounted(Many(100_001)).execute_sync(script).stderr
+    assert mounted(Many(100_001), max_dir_entries=200_000).execute_sync(script).stdout.strip() == "100001"
+
+
+@pytest.mark.parametrize("value", [-1, "5", 1.5])
+def test_max_dir_entries_is_checked(value):
+    with pytest.raises((TypeError, OverflowError)):
+        FileSystem.host(Many(1), max_dir_entries=value)

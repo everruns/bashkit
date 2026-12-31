@@ -110,7 +110,7 @@ startup cost: registration is a map insert, nothing is loaded until a call.
 
 - Native only (`not(target_family = "wasm")`): both CLI crates need tokio's
   multi-thread runtime.
-- Always opt-in (user, 2026-11-01 and 2026-12-30).
+- Always opt-in.
 - Both crates have bashkit's version and move with it. They keep its Rust 1.96
   floor, which CI checks.
 - Upstream versions: markkit >= 0.3, fetchkit >= 0.7 (the `CliHost` releases).

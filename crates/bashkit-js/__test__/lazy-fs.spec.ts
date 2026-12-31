@@ -716,7 +716,7 @@ test.serial(
     try {
       t.regex(
         (await bash.execute("ls /r/quoted")).stderr,
-        /response is too large/,
+        /listing is too large/,
       );
       t.regex(
         (await bash.execute("ls /r/control")).stderr,

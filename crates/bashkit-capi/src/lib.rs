@@ -329,8 +329,8 @@ fn apply_config_mounts(
         } else {
             RealFsMode::ReadOnly
         };
-        #[allow(deprecated)] // The C ABI boundary is synchronous; there is no
-        // async context at this call, mirroring `apply_real_mounts`.
+        // The C ABI boundary is synchronous; there is no async context at
+        // this call, mirroring `apply_real_mounts`.
         let fs = RealFs::new(&root, mode).map_err(|error| {
             ApiFailure::new(
                 BashkitStatus::InvalidConfig,
@@ -1077,8 +1077,7 @@ pub unsafe extern "C" fn bashkit_mount(
             } else {
                 RealFsMode::ReadOnly
             };
-            #[allow(deprecated)] // The C ABI boundary is synchronous; there
-            // is no async context at this call, mirroring `apply_real_mounts`.
+            // The C ABI boundary is synchronous; there is no async context at this call, mirroring `apply_real_mounts`.
             let fs = RealFs::new(&root, mode).map_err(|error| {
                 ApiFailure::new(
                     BashkitStatus::InvalidArgument,

@@ -426,55 +426,15 @@ async function buildOilsSpec() {
   };
 }
 
-async function buildEvalRuns() {
-  const files = await listFiles(evalDir, ".json");
-  const runs = [];
-
-  for (const file of files) {
-    const data = await readJson(path.join(evalDir, file));
-    const summary = data.summary;
-    if (!summary?.total_tasks || !Number.isFinite(summary.overall_rate)) continue;
-    const timestamp = data.timestamp ?? parseJsonFileTimestamp(file);
-    const categories = Object.entries(summary.by_category ?? {})
-      .map(([category, row]) => ({
-        category,
-        tasks: row.tasks,
-        passed: row.passed,
-        rate: round(row.rate * 100, 1),
-      }))
-      .sort((a, b) => a.rate - b.rate || b.tasks - a.tasks);
-
-    const source = `crates/bashkit-eval/results/${file}`;
-    runs.push({
-      id: file.replace(/\.json$/, ""),
-      kind: file.startsWith("scripting-eval") ? "scripting-eval" : "llm-eval",
-      provider: data.provider ?? "unknown",
-      model: data.model ?? "unknown",
-      baseline: data.baseline ?? null,
-      label: `${data.provider ?? "unknown"}/${data.model ?? "unknown"}`,
-      date: dateLabel(timestamp),
-      timestamp,
-      source,
-      reportSource: await existingMarkdownReport(source),
-      tasks: summary.total_tasks,
-      passed: summary.total_passed,
-      scorePct: round(summary.overall_rate * 100, 1),
-      toolSuccessPct: round(summary.tool_call_success_rate * 100, 1),
-      avgTurns: round(summary.avg_turns_per_task, 2),
-      avgToolCalls: round(summary.avg_tool_calls_per_task, 2),
-      avgDurationMs: round(summary.avg_duration_ms, 0),
-      inputTokens: summary.total_input_tokens ?? null,
-      outputTokens: summary.total_output_tokens ?? null,
-      categories,
-    });
-  }
-
-  return runs.toSorted((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
+// Runs whose raw data left the tree: only their scores are kept. `ref` is a
+// commit that still holds the raw files, so that links keep working.
+async function buildArchivedEvalRuns() {
+  return readJson(path.join(evalDir, "eval-history.json"));
 }
 
-// mira runs (results/mira/<run_id>/report.json) hold every target of one
+// mira runs (results/mira/<run_id>/cases/) hold every target of one
 // `mira run`; split them into one eval run per target so they line up with
-// the pre-mira per-model JSON files. Only the full `bashkit_bash` eval feeds
+// the archived per-model runs. Only the full `bashkit_bash` eval feeds
 // the site. Score = tasks passed / tasks scored (a case passes iff every check
 // passes), matching the README tables. Infra errors (no scores) are excluded.
 async function buildMiraEvalRuns() {
@@ -495,17 +455,21 @@ async function buildMiraEvalRuns() {
 
   const runs = [];
   for (const runId of runIds) {
-    let report;
+    const runDir = path.join(miraDir, runId);
     let meta;
+    let caseIds;
     try {
-      report = await readJson(path.join(miraDir, runId, "report.json"));
-      meta = await readJson(path.join(miraDir, runId, "meta.json"));
+      meta = await readJson(path.join(runDir, "meta.json"));
+      caseIds = (await readdir(path.join(runDir, "cases"))).toSorted();
     } catch {
       continue;
     }
+    const allCases = await Promise.all(
+      caseIds.map((caseId) => readJson(path.join(runDir, "cases", caseId, "result.json"))),
+    );
     const timestamp = meta.started_unix ? new Date(meta.started_unix * 1000).toISOString() : null;
     const byTarget = new Map();
-    for (const item of report.cases ?? []) {
+    for (const item of allCases) {
       if (item.eval !== "bashkit_bash" || item.skipped || !item.scores?.length) continue;
       const bucket = byTarget.get(item.target) ?? [];
       bucket.push(item);
@@ -533,7 +497,7 @@ async function buildMiraEvalRuns() {
       const categories = [...byCategory.entries()]
         .map(([category, row]) => ({ ...row, category, rate: round((row.passed / row.tasks) * 100, 1) }))
         .sort((a, b) => a.rate - b.rate || b.tasks - a.tasks);
-      const source = `crates/bashkit-eval/results/mira/${runId}/report.json`;
+      const source = `crates/bashkit-eval/results/mira/${runId}`;
       runs.push({
         id: `mira-${runId}-${target.replaceAll("/", "-")}`,
         kind: "llm-eval",
@@ -544,7 +508,8 @@ async function buildMiraEvalRuns() {
         date: dateLabel(timestamp),
         timestamp,
         source,
-        reportSource: `crates/bashkit-eval/results/mira/${runId}/report.html`,
+        ref: "main",
+        reportSource: "crates/bashkit-eval/README.md",
         tasks: cases.length,
         passed,
         scorePct: round((passed / cases.length) * 100, 1),
@@ -615,6 +580,7 @@ function buildMilestones({ benchRuns, criterionRuns, evalRuns }) {
       detail: `${run.passed}/${run.tasks} tasks passed. Weakest category: ${weakest?.category ?? "n/a"} (${weakest?.rate ?? "n/a"}%).`,
       metric: run.scorePct,
       source: run.source,
+      ref: run.ref,
     });
   }
 
@@ -642,7 +608,7 @@ function buildModelTrends(evalRuns) {
 
 const benchRuns = await buildBenchRuns();
 const criterionRuns = await buildCriterionRuns();
-const evalRuns = [...(await buildEvalRuns()), ...(await buildMiraEvalRuns())].toSorted(
+const evalRuns = [...(await buildArchivedEvalRuns()), ...(await buildMiraEvalRuns())].toSorted(
   (a, b) => new Date(a.timestamp) - new Date(b.timestamp),
 );
 const pythonStartup = await buildPythonStartup();
@@ -655,7 +621,7 @@ const payload = {
   sources: {
     bench: "crates/bashkit-bench/results/*.json",
     criterion: "crates/bashkit/benches/results/*.md",
-    evals: "crates/bashkit-eval/results/*.json + results/mira/*/report.json",
+    evals: "crates/bashkit-eval/results/eval-history.json + results/mira/*/cases",
     gaps: "crates/bashkit-eval/results/gaps/gaps-*.json",
     oilsSpec: "scripts/oils-spec/results/oils-spec-*.json",
   },

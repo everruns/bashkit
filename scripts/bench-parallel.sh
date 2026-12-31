@@ -10,12 +10,12 @@ set -euo pipefail
 # Cache Criterion output in the caller's private cache directory. Avoid shared /tmp
 # paths so local users cannot pre-create symlinks or poison --dry parsing.
 RESULTS_DIR="crates/bashkit/benches/results"
-HOSTNAME=$(hostname 2>/dev/null || echo "unknown")
 OS=$(uname -s | tr '[:upper:]' '[:lower:]')
 ARCH=$(uname -m)
 CPUS=$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo "?")
 TIMESTAMP=$(date +%s)
-MONIKER="${HOSTNAME}-${OS}-${ARCH}"
+# No hostname: reports are committed, and it often holds its owner's name.
+MONIKER="${OS}-${ARCH}"
 CACHE_ROOT="${XDG_CACHE_HOME:-${HOME}/.cache}"
 CACHE_DIR="${CACHE_ROOT}/bashkit"
 OUTPUT_FILE="${CACHE_DIR}/criterion-parallel-output.txt"
@@ -75,7 +75,6 @@ cat > "$MD_PATH" <<EOF
 ## System Information
 
 - **Moniker**: \`${MONIKER}\`
-- **Hostname**: ${HOSTNAME}
 - **OS**: ${OS}
 - **Architecture**: ${ARCH}
 - **CPUs**: ${CPUS}

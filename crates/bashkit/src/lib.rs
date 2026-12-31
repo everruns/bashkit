@@ -537,7 +537,7 @@ pub use fs::{
     LazyFs, LazyLoader, LazyProvider, Metadata, MountableFs, NamespaceAccess, NamespaceFs,
     NamespaceFsBuilder, OverlayFs, PosixFs, ReadCharge, ReadOnlyFs, SearchCapabilities,
     SearchCapable, SearchMatch, SearchProvider, SearchQuery, SearchResults, VfsEntry, VfsEntryKind,
-    VfsSnapshot, WalkOptions, charge_dir_entry, charge_read, normalize_path,
+    VfsSnapshot, WalkOptions, charge_dir_entry, charge_read, normalize_path, too_many_dir_entries,
     verify_filesystem_requirements, vfs_join, walk_with_read_dir,
 };
 #[cfg(feature = "realfs")]
@@ -4057,7 +4057,6 @@ impl BashBuilder {
     }
 
     #[cfg(feature = "realfs")]
-    #[allow(deprecated)] // BashBuilder::build is intentionally synchronous.
     fn apply_real_mounts(
         real_mounts: &[MountedRealDir],
         mount_allowlist: Option<&[PathBuf]>,

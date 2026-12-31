@@ -36,6 +36,13 @@ dist/
 # Node
 node_modules/
 
+# Packed from skills/bashkit by every site build
+/site/public/.well-known/agent-skills/
+
+# mira reports, they repeat what cases/ holds
+/crates/bashkit-eval/results/mira/*/report.html
+/crates/bashkit-eval/results/mira/*/report.json
+
 # WASM build artifacts
 *.wasm
 

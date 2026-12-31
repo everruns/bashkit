@@ -11,6 +11,8 @@
 #![forbid(unsafe_code)]
 
 
+// BASHKIT PATCH: `delpaths` as in jq.
+pub(super) mod delete;
 mod funs;
 // BASHKIT PATCH: jq's wording for math and index errors.
 mod jqmsg;
@@ -686,13 +688,15 @@ impl Val {
     }
 
     fn range_int(range: val::Range<&Self>) -> Result<val::Range<num::PosUsize>, Error> {
-        let f = |i: Option<&Self>| {
-            i.as_ref()
-                .filter(|i| !matches!(i, Val::Null))
-                .map(|i| i.as_pos_usize())
-                .transpose()
+        // BASHKIT PATCH: jq rounds the bounds of a slice outwards.
+        let f = |i: Option<&Self>, round: fn(f64) -> f64| match i {
+            None | Some(Val::Null) => Ok(None),
+            Some(Val::Num(n)) if !n.is_int() && !n.as_f64().is_nan() => {
+                Ok(Num::Int(round(n.as_f64()) as isize).as_pos_usize())
+            }
+            Some(i) => i.as_pos_usize().map(Some),
         };
-        Ok(f(range.start)?..f(range.end)?)
+        Ok(f(range.start, f64::floor)?..f(range.end, f64::ceil)?)
     }
 
     fn to_json(&self) -> Vec<u8> {

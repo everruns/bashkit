@@ -1,7 +1,8 @@
 // Decision: RealFs is a FsBackend that delegates to the real host filesystem,
 // scoped to a root directory. Host filesystem work runs on Tokio's blocking
 // pool so current-thread runtimes cannot be blocked by host I/O.
-// `open` is the safe default; deprecated `new` remains only as a migration shim.
+// `open` is the default in async code; `new` blocks, for callers that cannot
+// await (constructors, the C ABI).
 // Security (TM-ESC-003, TM-ESC-035): every host operation is performed
 // relative to a directory handle for the mount root via `cap-std`, never via
 // a re-joined host pathname. Resolution happens inside the same kernel call
@@ -420,10 +421,9 @@ impl RealFs {
     ///
     /// The root path is canonicalized on creation. Returns an error if the
     /// path does not exist or is not a directory.
-    #[deprecated(
-        since = "0.15.0",
-        note = "blocks on host filesystem I/O; use RealFs::open(...).await"
-    )]
+    ///
+    /// Blocks on host filesystem I/O. It is for callers that cannot await, such
+    /// as constructors and the C ABI. In async code use [`RealFs::open`].
     pub fn new(root: impl AsRef<Path>, mode: RealFsMode) -> std::io::Result<Self> {
         let root = std::fs::canonicalize(root.as_ref())?;
         Self::from_root(root, mode)
@@ -1081,7 +1081,6 @@ impl FsBackend for RealFs {
 }
 
 #[cfg(test)]
-#[allow(deprecated)] // The suite also verifies the blocking migration shim.
 mod tests {
     use super::*;
     use tempfile::TempDir;
@@ -1493,8 +1492,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[allow(deprecated)]
-    async fn open_matches_deprecated_constructor() {
+    async fn open_matches_blocking_constructor() {
         let dir = setup();
         let sync = RealFs::new(dir.path(), RealFsMode::ReadWrite).unwrap();
         let asynchronous = RealFs::open(dir.path(), RealFsMode::ReadWrite)

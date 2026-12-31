@@ -109,7 +109,7 @@ Runnable Node examples in the repo:
 - [`data_pipeline.mjs`](https://github.com/everruns/bashkit/blob/main/examples/data_pipeline.mjs), pipes and data processing
 - [`custom_builtins.mjs`](https://github.com/everruns/bashkit/blob/main/examples/custom_builtins.mjs), registering JS callbacks as bash commands
 - [`llm_tool.mjs`](https://github.com/everruns/bashkit/blob/main/examples/llm_tool.mjs), exposing Bashkit as an LLM tool
-- Agent integrations: [LangChain](https://github.com/everruns/bashkit/blob/main/examples/langchain_agent.mjs), [Vercel AI](https://github.com/everruns/bashkit/blob/main/examples/vercel_ai_tool.mjs), [OpenAI](https://github.com/everruns/bashkit/blob/main/examples/openai_tool.mjs)
+- Agent integrations: [LangChain](https://github.com/everruns/bashkit/blob/main/examples/langchain_integration.mjs), [Vercel AI](https://github.com/everruns/bashkit/blob/main/examples/vercel_ai_tool.mjs), [OpenAI](https://github.com/everruns/bashkit/blob/main/examples/openai_tool.mjs)
 
 ## Next steps
 

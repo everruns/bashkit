@@ -69,6 +69,13 @@ Site CI runs `pnpm check` before the build. The site uses TypeScript 6
 because Astro's current checker rejects TypeScript 7. Remove the Dependabot
 version bound when the checker supports a newer TypeScript release.
 
+## Logos
+
+`logo.svg`, `logo-dark.svg` and `logo-mono.svg` live in the repository root. This
+is a contract with everything that links to them, so do not move or delete them
+even when nothing in the repository refers to them. `site/public/` holds the same
+files. `scripts/tests/test_logos.py` checks both.
+
 ## Code Examples
 
 Rust examples in guides are compiled/tested by `cargo test --doc`. Hide
@@ -99,9 +106,9 @@ the canonical docs/content:
   generated from `DOC_META` (`site/src/pages/docs/_meta.ts`) and the content
   tables in `site/src/content/home.ts`.
 - **Agent Skills discovery index**: `/.well-known/agent-skills/index.json`
-  plus the `bashkit.tar.gz` skill archive. Unlike the above, this is a separate
-  digest-locked artifact built from `skills/bashkit/` via `rosie-skills`, **not**
-  regenerated at site build; refresh it when `skills/bashkit/` changes.
+  plus the `bashkit.tar.gz` skill archive. `site/scripts/build-agent-skills.mjs`
+  packs both from `skills/bashkit/` before every site build. They are not
+  committed.
 
 ### Contract
 

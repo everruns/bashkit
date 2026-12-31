@@ -2,8 +2,8 @@
 //
 // Decisions (see knowledge/operations/eval.md#gap-telemetry):
 // - The corpus is what agents actually typed: every bash tool call stored in
-//   archived eval runs (`results/eval-*.json`, task files embedded) and mira
-//   runs (`results/mira/*/cases/*/result.json`, task files from the dataset).
+//   the mira runs kept in the tree (`results/mira/*/cases/*/result.json`, task
+//   files from the dataset).
 // - A session replays in order on one fresh `Bash` built exactly like the
 //   eval agent's (username `eval`, hostname `bashkit-eval`, task files
 //   mounted), so later calls see earlier calls' files.
@@ -16,7 +16,7 @@
 //   every fidelity PR. Output is JSON (site input) plus Markdown.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -143,33 +143,6 @@ pub fn classify(stderr: &str) -> BTreeSet<Gap> {
 // --- corpus loading -------------------------------------------------------
 
 #[derive(Deserialize)]
-struct ArchivedRun {
-    #[serde(default)]
-    model: String,
-    #[serde(default)]
-    results: Vec<ArchivedResult>,
-}
-
-#[derive(Deserialize)]
-struct ArchivedResult {
-    task: ArchivedTask,
-    trace: ArchivedTrace,
-}
-
-#[derive(Deserialize)]
-struct ArchivedTask {
-    id: String,
-    #[serde(default)]
-    files: BTreeMap<String, String>,
-}
-
-#[derive(Deserialize)]
-struct ArchivedTrace {
-    #[serde(default)]
-    tool_calls: Vec<Call>,
-}
-
-#[derive(Deserialize)]
 struct MiraCase {
     sample: String,
     #[serde(default)]
@@ -202,8 +175,8 @@ struct DatasetTask {
     files: BTreeMap<String, String>,
 }
 
-/// Load every recorded session under `results` (`eval-*.json` plus
-/// `mira/*/cases/*/result.json`). `dataset` supplies mira tasks' files.
+/// Load every recorded session under `results` (`mira/*/cases/*/result.json`).
+/// `dataset` supplies the tasks' files.
 pub fn load_corpus(results: &Path, dataset: &Path) -> Result<Vec<Session>> {
     let tasks: HashMap<String, BTreeMap<String, String>> = std::fs::read_to_string(dataset)
         .with_context(|| format!("reading {}", dataset.display()))?
@@ -214,30 +187,6 @@ pub fn load_corpus(results: &Path, dataset: &Path) -> Result<Vec<Session>> {
         .context("parsing dataset")?;
 
     let mut sessions = Vec::new();
-    let mut archived: Vec<PathBuf> = std::fs::read_dir(results)
-        .with_context(|| format!("reading {}", results.display()))?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| {
-            p.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with("eval-") && n.ends_with(".json"))
-        })
-        .collect();
-    archived.sort();
-    for path in archived {
-        let run: ArchivedRun = serde_json::from_str(&std::fs::read_to_string(&path)?)
-            .with_context(|| format!("parsing {}", path.display()))?;
-        let name = path.file_name().unwrap().to_string_lossy().into_owned();
-        for r in run.results {
-            sessions.push(Session {
-                source: format!("{name} ({})", run.model),
-                task: r.task.id,
-                files: r.task.files,
-                calls: r.trace.tool_calls,
-            });
-        }
-    }
-
     let mira = results.join("mira");
     if mira.is_dir() {
         let mut cases = Vec::new();

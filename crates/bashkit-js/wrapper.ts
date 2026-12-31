@@ -100,6 +100,7 @@ const nativeHostFileSystem: (
   dispatcher: (request: string) => Promise<string>,
   methods: string[],
   fsLimits?: FsLimits,
+  maxDirEntries?: number,
 ) => any = native.__hostFileSystem;
 const nativeFileSystemToExternal: (fs: any) => unknown =
   native.__fileSystemToExternal;
@@ -1302,6 +1303,13 @@ const LAZY_UNSAFE_NAME = /[\u0000-\u001f\u007f\\]/;
 /** Upper bound on one encoded entry besides its name: keys, type, numbers. */
 const LAZY_ENTRY_OVERHEAD_BYTES = 512;
 
+/** A listing over a limit. The native side makes the error a glob stops at. */
+class ListingRefused extends Error {
+  constructor(readonly refused: "entries" | "bytes") {
+    super("directory listing is too large");
+  }
+}
+
 /**
  * Entries of a listing for the native side. The encoded size is bounded before
  * it is built: names are kept up to 1024 UTF-16 units each, so the entry count
@@ -1314,7 +1322,7 @@ function encodeListing<E extends { name: string; type: string }>(
   details: (entry: E) => Record<string, number | undefined>,
 ): object[] {
   if (entries.length > limit) {
-    throw new Error(`filesystem readDir returned more than ${limit} entries`);
+    throw new ListingRefused("entries");
   }
   const budget = maxBytes ?? Number.MAX_SAFE_INTEGER;
   let encodedBytes = 0;
@@ -1330,7 +1338,7 @@ function encodeListing<E extends { name: string; type: string }>(
     }
     encodedBytes += 2 * utf8ByteLength(name) + LAZY_ENTRY_OVERHEAD_BYTES;
     if (encodedBytes > budget) {
-      throw new Error("filesystem readDir response is too large");
+      throw new ListingRefused("bytes");
     }
     wire[i] = {
       name,
@@ -1358,6 +1366,9 @@ function encodeContent(content: unknown, limit: number): string | undefined {
 }
 
 function encodeFsError(error: unknown): string {
+  if (error instanceof ListingRefused) {
+    return JSON.stringify({ refused: error.refused });
+  }
   const code = (error as { code?: unknown } | null | undefined)?.code;
   return JSON.stringify({
     error: sanitizeLazyFsError(error),
@@ -1648,11 +1659,21 @@ export class FileSystem {
    *
    * `options.maxFileSize` is the largest file that `read` may return, in bytes
    * (default 10,000,000). `readRange` is not limited by it.
+   * `options.maxDirEntries` is the most entries that `readDir` may return
+   * (default 100,000). A glob over a larger directory ends the script with an
+   * error.
    */
   static host(
     host: HostFileSystem,
-    options?: { maxFileSize?: number },
+    options?: { maxFileSize?: number; maxDirEntries?: number },
   ): FileSystem {
+    const maxDirEntries = options?.maxDirEntries;
+    if (
+      maxDirEntries !== undefined &&
+      !(Number.isSafeInteger(maxDirEntries) && maxDirEntries >= 0)
+    ) {
+      throw new TypeError("maxDirEntries must be a non-negative integer");
+    }
     const has = (name: string) =>
       typeof (host as unknown as Record<string, unknown> | null)?.[name] ===
       "function";
@@ -1671,6 +1692,7 @@ export class FileSystem {
           ? undefined
           : { maxFileSize: options.maxFileSize },
       ),
+      maxDirEntries,
     );
     const fs = FileSystem.fromNative(native);
     lazyFileSystemNatives.set(fs, native);
@@ -3473,24 +3495,6 @@ export class BashTool {
     return this.native.version;
   }
 }
-
-import {
-  ScriptedTool as ScriptedToolClass,
-  type ScriptedToolOptions as ScriptedToolOptionsType,
-  type ToolCallback as ToolCallbackType,
-} from "./scripted.js";
-
-// Transition aliases: ScriptedTool moved to `@everruns/bashkit/scripted`.
-// Retain for existing callers. New imports use the scripted module.
-
-/** @deprecated Import `ScriptedTool` from `@everruns/bashkit/scripted`. */
-export const ScriptedTool = ScriptedToolClass;
-/** @deprecated Import `ScriptedTool` from `@everruns/bashkit/scripted`. */
-export type ScriptedTool = ScriptedToolClass;
-/** @deprecated Import `ScriptedToolOptions` from `@everruns/bashkit/scripted`. */
-export type ScriptedToolOptions = ScriptedToolOptionsType;
-/** @deprecated Import `ToolCallback` from `@everruns/bashkit/scripted`. */
-export type ToolCallback = ToolCallbackType;
 
 /**
  * How strictly a checkout enforces the capability fingerprint recorded in a

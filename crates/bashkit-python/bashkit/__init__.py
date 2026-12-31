@@ -110,26 +110,6 @@ __all__ = [
 ]
 
 
-_MOVED = {"ScriptedTool": "bashkit.scripted"}
-
-
-def __getattr__(name: str):
-    # Transition shim: ScriptedTool moved to bashkit.scripted.
-    # Retain for existing callers. New imports use the scripted module.
-    if name in _MOVED:
-        import importlib
-        import warnings
-
-        target = _MOVED[name]
-        warnings.warn(
-            f"bashkit.{name} moved to {target}; use `from {target} import {name}`",
-            FutureWarning,
-            stacklevel=2,
-        )
-        return getattr(importlib.import_module(target), name)
-    raise AttributeError(f"module 'bashkit' has no attribute {name!r}")
-
-
 if "CommandStatus" not in globals():
     _NATIVE_ONLY = {"CommandContext", "CommandInput", "CommandOutput", "CommandStatus", "HttpClient", "HttpResponse"}
     __all__ = [name for name in __all__ if name not in _NATIVE_ONLY]

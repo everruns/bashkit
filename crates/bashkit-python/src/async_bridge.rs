@@ -86,6 +86,68 @@ pub(super) fn enroll_python_work() -> Option<DeliveryGuard> {
     Some(DeliveryGuard)
 }
 
+/// The thread state of a thread that Python did not start, kept until the
+/// thread ends. Between callbacks it is detached, so the GIL is free.
+struct KeptThreadState {
+    state: *mut pyo3::ffi::PyThreadState,
+    gil: pyo3::ffi::PyGILState_STATE,
+}
+
+impl Drop for KeptThreadState {
+    fn drop(&mut self) {
+        // At exit the interpreter clears the states of all threads itself.
+        let Some(_guard) = enroll_python_work() else {
+            return;
+        };
+        // SAFETY: `state` was made on this thread, is detached, and is alive
+        // while the guard holds off finalization. The release undoes the one
+        // `PyGILState_Ensure` of `keep_thread_state` and destroys the state.
+        unsafe {
+            pyo3::ffi::PyEval_RestoreThread(self.state);
+            pyo3::ffi::PyGILState_Release(self.gil);
+        }
+    }
+}
+
+thread_local! {
+    static KEPT: std::cell::RefCell<Option<KeptThreadState>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Whether this thread runs with a state of `keep_thread_state`.
+pub(super) fn is_kept_thread() -> bool {
+    KEPT.try_with(|kept| kept.borrow().is_some())
+        .unwrap_or(false)
+}
+
+/// Give this thread a Python thread state that stays, unless it has one: the
+/// threads of Python and those that are attached keep their own.
+pub(super) fn keep_thread_state() {
+    let _ = KEPT.try_with(|kept| {
+        // SAFETY: needs no attached thread state.
+        if kept.borrow().is_some()
+            || !unsafe { pyo3::ffi::PyGILState_GetThisThreadState() }.is_null()
+        {
+            return;
+        }
+        // THREAT[TM-PY-030]: no new state once finalization may have begun.
+        let Some(_guard) = enroll_python_work() else {
+            return;
+        };
+        // SAFETY: the interpreter is alive while the guard is held, and this
+        // thread has no state yet, so nothing is attached that
+        // `PyEval_SaveThread` could detach by mistake.
+        let state = unsafe {
+            let gil = pyo3::ffi::PyGILState_Ensure();
+            KeptThreadState {
+                gil,
+                state: pyo3::ffi::PyEval_SaveThread(),
+            }
+        };
+        *kept.borrow_mut() = Some(state);
+    });
+}
+
 tokio::task_local! {
     static LOCALS: TaskLocals;
 }

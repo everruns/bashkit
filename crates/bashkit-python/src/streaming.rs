@@ -109,7 +109,7 @@ impl Command for PyCommand {
         let callback_session = session
             .try_with(Clone::clone)
             .map_err(|_| bashkit::Error::Cancelled)?;
-        let arg = Python::attach(|py| -> PyResult<Py<PyAny>> {
+        let arg = crate::attach_worker(|py| -> PyResult<Py<PyAny>> {
             Ok(Py::new(
                 py,
                 PyCommandContext {
@@ -155,7 +155,7 @@ impl Command for PyCommand {
             .await
             .map_err(|_| bashkit::Error::Cancelled)?;
         match result {
-            Ok(value) => Python::attach(|py| {
+            Ok(value) => crate::attach_worker(|py| {
                 let status = value
                     .bind(py)
                     .extract::<PyRef<'_, PyCommandStatus>>()
@@ -262,7 +262,7 @@ async fn deliver(
     callback: Py<PyAny>,
     bytes: Vec<u8>,
 ) -> bashkit::Result<()> {
-    let args = Python::attach(|py| vec![PyBytes::new(py, &bytes).into_any().unbind()]);
+    let args = crate::attach_worker(|py| vec![PyBytes::new(py, &bytes).into_any().unbind()]);
     call_python_callback_async(session, "output sink", &callback, args)
         .await
         .map(|_| ())

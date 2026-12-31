@@ -447,6 +447,10 @@ updates:
       java:
         patterns:
           - "*"
+    ignore:
+      # JUnit 6 needs Java 17, and the binding supports Java 11 (see pom.xml).
+      - dependency-name: "org.junit*:*"
+        update-types: ["version-update:semver-major"]
 
   # GitHub Actions
   - package-ecosystem: "github-actions"

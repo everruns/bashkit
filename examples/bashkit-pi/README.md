@@ -30,7 +30,7 @@ npm install -g @mariozechner/pi-coding-agent
 
 ```bash
 # With OpenAI
-pi --provider openai --model gpt-5.4 \
+pi --provider openai --model gpt-6.2-sol \
   -e examples/bashkit-pi/bashkit-extension.ts \
   --api-key "$OPENAI_API_KEY"
 
@@ -40,7 +40,7 @@ pi --provider anthropic --model claude-sonnet-5 \
   --api-key "$ANTHROPIC_API_KEY"
 
 # Non-interactive
-pi --provider openai --model gpt-5.4 \
+pi --provider openai --model gpt-6.2-sol \
   -e examples/bashkit-pi/bashkit-extension.ts \
   -p "Create a project structure, write some code, and grep for patterns" \
   --no-session

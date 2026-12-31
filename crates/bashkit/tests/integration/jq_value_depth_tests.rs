@@ -222,6 +222,15 @@ const REVIEWED: &[(&str, &str)] = &[
         "jaq_json/mod.rs",
         "r.for_each(|(k, v)| match (l.get_mut(&k), v) {",
     ),
+    // delpaths: removing elements never deepens a value.
+    (
+        "jaq_json/delete.rs",
+        "Rc::make_mut(array).remove_ranges(&ranges);",
+    ),
+    (
+        "jaq_json/delete.rs",
+        "Rc::make_mut(object).remove_keys(keys);",
+    ),
     // Not containers: arbitrary-precision number text, input slot.
     (
         "jaq_json/num.rs",
