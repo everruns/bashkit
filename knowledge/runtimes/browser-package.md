@@ -80,8 +80,15 @@ it adds ~157 KB raw / ~60 KB gzipped (about 2% of the bundle) and does nothing
 until a page constructs `Terminal`, so one package serves both plain `Bash`
 users and xterm.js terminals such as the bashkit.sh `/playground`. The JS entry
 re-exports it as `glue.Terminal`, so a build without the feature exports
-`undefined` instead of failing to import; the playground falls back to a
-line editor over `Bash.execute` in that case.
+`undefined` instead of failing to import.
+
+The [playground](https://bashkit.sh/playground/) (`site/src/playground/`) adds
+`agent`, `llm`, `markkit` and `fetchkit` as custom builtins, small stand-ins
+until this package ships the real add-ons. The visitor brings an OpenRouter key;
+it stays in the page's `sessionStorage`, and no builtin hands it to a script.
+The agent types into the visible session and finds the prompt by OSC 133 marks in
+`PS1`. Heredocs do not continue on a `PS2` prompt in 0.26, so it runs scripts
+from a file with `source`.
 
 `Terminal.runUntilIdle()` polls the core `run_until_idle` future once per wake
 and drops it, releasing the `RefCell` borrow between polls. The core call is
