@@ -125,7 +125,7 @@ version = "0.1.6"
 criteria = "safe-to-deploy"
 
 [[exemptions.anstream]]
-version = "1.0.1"
+version = "1.0.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.anstyle]]
@@ -133,15 +133,15 @@ version = "1.0.14"
 criteria = "safe-to-deploy"
 
 [[exemptions.anstyle-parse]]
-version = "1.0.1"
+version = "1.0.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.anstyle-query]]
-version = "1.1.6"
+version = "1.1.5"
 criteria = "safe-to-deploy"
 
 [[exemptions.anstyle-wincon]]
-version = "3.0.12"
+version = "3.0.11"
 criteria = "safe-to-deploy"
 
 [[exemptions.antithesis_sdk]]
@@ -434,7 +434,7 @@ version = "1.0.3"
 criteria = "safe-to-deploy"
 
 [[exemptions.colorchoice]]
-version = "1.0.6"
+version = "1.0.5"
 criteria = "safe-to-deploy"
 
 [[exemptions.colored]]
@@ -467,10 +467,6 @@ criteria = "safe-to-deploy"
 
 [[exemptions.const-oid]]
 version = "0.10.2"
-criteria = "safe-to-deploy"
-
-[[exemptions.constant_time_eq]]
-version = "0.6.2"
 criteria = "safe-to-deploy"
 
 [[exemptions.convert_case]]
@@ -722,11 +718,11 @@ version = "0.3.13"
 criteria = "safe-to-deploy"
 
 [[exemptions.env_filter]]
-version = "2.1.0"
+version = "2.0.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.env_logger]]
-version = "0.11.13"
+version = "0.11.11"
 criteria = "safe-to-deploy"
 
 [[exemptions.equivalent]]
@@ -762,11 +758,11 @@ version = "2.5.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.fetchkit]]
-version = "0.7.3"
+version = "0.7.2"
 criteria = "safe-to-deploy"
 
 [[exemptions.fetchkit-cli]]
-version = "0.7.3"
+version = "0.7.2"
 criteria = "safe-to-deploy"
 
 [[exemptions.ff]]
@@ -1141,10 +1137,6 @@ criteria = "safe-to-deploy"
 version = "0.2.46"
 criteria = "safe-to-deploy"
 
-[[exemptions.jiff]]
-version = "1.1.1"
-criteria = "safe-to-deploy"
-
 [[exemptions.jiff-core]]
 version = "0.1.0"
 criteria = "safe-to-deploy"
@@ -1153,20 +1145,12 @@ criteria = "safe-to-deploy"
 version = "0.1.8"
 criteria = "safe-to-deploy"
 
-[[exemptions.jiff-core]]
-version = "1.1.1"
-criteria = "safe-to-deploy"
-
 [[exemptions.jiff-static]]
 version = "0.2.35"
 criteria = "safe-to-deploy"
 
 [[exemptions.jiff-static]]
 version = "0.2.46"
-criteria = "safe-to-deploy"
-
-[[exemptions.jiff-static]]
-version = "1.1.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.jiff-tzdb]]
@@ -1596,7 +1580,7 @@ version = "0.13.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.pdf-inspector]]
-version = "1.27.2"
+version = "1.25.2"
 criteria = "safe-to-deploy"
 
 [[exemptions.pem-rfc7468]]
@@ -1898,7 +1882,7 @@ version = "0.5.0"
 criteria = "safe-to-run"
 
 [[exemptions.rangemap]]
-version = "1.10.0"
+version = "1.8.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.rapidhash]]
@@ -2474,10 +2458,6 @@ criteria = "safe-to-run"
 version = "1.12.0"
 criteria = "safe-to-deploy"
 
-[[exemptions.tokio]]
-version = "1.55.1"
-criteria = "safe-to-deploy"
-
 [[exemptions.tokio-macros]]
 version = "2.7.2"
 criteria = "safe-to-deploy"
@@ -2889,10 +2869,6 @@ criteria = "safe-to-deploy"
 version = "1.9.0"
 criteria = "safe-to-deploy"
 
-[[exemptions.zeroize_derive]]
-version = "1.5.0"
-criteria = "safe-to-deploy"
-
 [[exemptions.zerotrie]]
 version = "0.2.5"
 criteria = "safe-to-deploy"
@@ -2906,7 +2882,7 @@ version = "0.11.4"
 criteria = "safe-to-deploy"
 
 [[exemptions.zip]]
-version = "9.10.1"
+version = "9.2.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.zlib-rs]]
@@ -2922,9 +2898,9 @@ version = "0.8.3"
 criteria = "safe-to-deploy"
 
 [[exemptions.zune-core]]
-version = "0.5.6"
+version = "0.5.3"
 criteria = "safe-to-deploy"
 
 [[exemptions.zune-jpeg]]
-version = "0.5.19"
+version = "0.5.15"
 criteria = "safe-to-deploy"
