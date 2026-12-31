@@ -867,6 +867,18 @@ Do not re-import over existing files; fix cases in place. If an intentional
 divergence is found, switch the case to `### bash_diff` with a canonical `L-*`
 row in [Known Limitations](limitations.md).
 
+## Which Suite Compares With What
+
+The names overlap, but each suite has its own source of truth:
+
+| Suite | Command | Compares with | Covers |
+|---|---|---|---|
+| Bash-oracle | `just bash-oracle` | output recorded from bash 5.2 | whole scripts: shell behavior |
+| Debian-oracle | `just debian-oracle` | output recorded on Debian, fetched from pseudo-linus | single tools: awk, jq, sed, grep, coreutils |
+| Oils spec | `just oils-spec` | bash's recorded results in the Oils suite, and bash run live | shell language, a pass rate for `/benches` |
+| Compatibility matrices | `just compat-matrix` | the host's bash and GNU tools, live | one behavior in every context |
+| Compatibility search | `just compat-search` | the host's bash and GNU tools, live | generated scripts, nightly |
+
 ## Debian-Oracle Scoreboard
 
 `scripts/debian-oracle/run.sh` (`just debian-oracle`) runs the
