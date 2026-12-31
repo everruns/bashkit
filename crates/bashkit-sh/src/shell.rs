@@ -11,8 +11,10 @@ use bashkit::{
 #[cfg(all(unix, feature = "interactive"))]
 #[path = "../../bashkit-cli/src/interactive.rs"]
 mod interactive;
+#[path = "../../bashkit-cli/src/prompt.rs"]
+mod prompt;
 #[cfg(target_os = "wasi")]
-#[path = "../../bashkit-java/src/wasi_fs.rs"]
+#[path = "../../bashkit-wasi/src/wasi_fs.rs"]
 #[allow(dead_code)]
 mod wasi_fs;
 
@@ -159,9 +161,8 @@ fn shell(root: Arc<dyn FileSystem>) -> BashBuilder {
 }
 
 async fn run(args: Vec<String>, root: Arc<dyn FileSystem>) -> i32 {
-    #[cfg(all(unix, feature = "interactive"))]
     if at_prompt() {
-        return prompt(root).await;
+        return at_terminal(root).await;
     }
     let mut options = ExecOptions::new().arg0("sh").positional(args);
     if !std::io::stdin().is_terminal() {
@@ -212,7 +213,7 @@ fn emit(mut to: impl Write, bytes: &[u8]) -> bashkit::Result<()> {
 }
 
 #[cfg(all(unix, feature = "interactive"))]
-async fn prompt(root: Arc<dyn FileSystem>) -> i32 {
+async fn at_terminal(root: Arc<dyn FileSystem>) -> i32 {
     use std::sync::atomic::Ordering;
     let state = Arc::new(interactive::ExitState::new());
     let exit = Arc::clone(&state);
@@ -226,6 +227,59 @@ async fn prompt(root: Arc<dyn FileSystem>) -> i32 {
     match interactive::run(bash, state).await {
         Ok(code) => code,
         Err(e) => fail(&e.to_string(), 1),
+    }
+}
+
+/// A prompt without an editor of its own: the terminal lets a line be corrected
+/// and hands it over whole.
+#[cfg(not(all(unix, feature = "interactive")))]
+async fn at_terminal(root: Arc<dyn FileSystem>) -> i32 {
+    let exit = Arc::new(std::sync::Mutex::new(None));
+    let seen = Arc::clone(&exit);
+    let mut bash = shell(root)
+        .on_exit(Box::new(move |event| {
+            *seen.lock().unwrap() = Some(event.code);
+            bashkit::hooks::HookAction::Continue(event)
+        }))
+        .build();
+    bash.set_interactive(true);
+    let mut input = String::new();
+    let mut status = 0;
+    loop {
+        let state = bash.shell_state_view();
+        let (name, default) = if input.is_empty() {
+            ("PS1", prompt::DEFAULT_PS1)
+        } else {
+            ("PS2", prompt::DEFAULT_PS2)
+        };
+        let text = state.variables.get(name).or_else(|| state.env.get(name));
+        let text = prompt::expand_ps1(text.map_or(default, |t| t), &state);
+        let _ = emit(
+            std::io::stdout(),
+            text.replace(['\x01', '\x02'], "").as_bytes(),
+        );
+        if !matches!(std::io::stdin().read_line(&mut input), Ok(1..)) {
+            println!();
+            return status;
+        }
+        if input.trim().is_empty() {
+            input.clear();
+            continue;
+        }
+        let result = bash
+            .execute(&input)
+            .stdout_fn(|bytes| async move { emit(std::io::stdout(), &bytes) })
+            .stderr_fn(|bytes| async move { emit(std::io::stderr(), &bytes) })
+            .await;
+        status = match result {
+            Ok(result) => result.exit_code,
+            Err(e) if prompt::is_incomplete_input(&e.to_string()) => continue,
+            Err(e) => fail(&e.to_string(), 2),
+        };
+        input.clear();
+        if let Some(code) = *exit.lock().unwrap() {
+            return code;
+        }
     }
 }
 

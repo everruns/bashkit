@@ -151,7 +151,8 @@ not enable file permission enforcement.
 ## Caveats
 
 - It's a `wasm-bindgen` module: it runs in any **JavaScript** host but **not** a
-  non-JS/WASI wasm runtime (`wasmtime`, `wasmer`).
+  non-JS/WASI wasm runtime (`wasmtime`, `wasmer`). For those, see the
+  [WASI module](start-wasi.md).
 - Reduced feature set relative to the native bindings. Prefer
   [`@everruns/bashkit`](start-node.md) when a native addon can load.
 

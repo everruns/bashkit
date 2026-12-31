@@ -196,6 +196,7 @@ fn compile(module: &[u8]) -> Result<PathBuf> {
 
 /// Inside of the container: the program with its files, environment and streams.
 fn run_module(args: &[OsString]) -> Result<i32> {
+    end_on_signals()?;
     let engine = engine()?;
     // SAFETY: the file comes from `compile`, through a mount that the container
     // cannot write to.
@@ -218,6 +219,8 @@ fn run_module(args: &[OsString]) -> Result<i32> {
     let mut linker: Linker<p1::WasiP1Ctx> = Linker::new(&engine);
     p1::add_to_linker_sync(&mut linker, |ctx| ctx)?;
     let mut store = Store::new(&engine, wasi.build_p1());
+    // How much one call may copy, 128 MiB by default. The container has the limit.
+    store.set_hostcall_fuel(usize::MAX);
     let instance = linker.instantiate(&mut store, &module)?;
     let start = instance.get_typed_func::<(), ()>(&mut store, "_start")?;
     match start.call(&mut store, ()) {
@@ -227,4 +230,15 @@ fn run_module(args: &[OsString]) -> Result<i32> {
             None => bail!("{e:?}"),
         },
     }
+}
+
+/// A module gets no signals, and the kernel drops those that process 1 has no
+/// handler for, so `docker stop` would wait ten seconds.
+fn end_on_signals() -> Result<()> {
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM};
+    let always = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    for signal in [SIGTERM, SIGHUP, SIGQUIT, SIGINT] {
+        signal_hook::flag::register_conditional_shutdown(signal, 128 + signal, always.clone())?;
+    }
+    Ok(())
 }

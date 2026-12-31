@@ -94,6 +94,21 @@ let allowlist = NetworkAllowlist::new()
 `NetworkAllowlist::allow_all()` disables host checks entirely. Use it only for
 fully trusted scripts.
 
+#### With an HTTP transport of your own
+
+If your program sends the requests (`Bash::builder().http_transport(...)`), Bashkit
+still decides which addresses are allowed:
+
+- Implement `HttpTransport::resolve` to report the addresses of a host name. If one
+  is private, or there are none, the request is refused before your transport gets it.
+- Connect to the addresses in `HttpTransportRequest::pinned_addrs`. A second lookup
+  could give others.
+- Without `resolve`, a native build looks names up with the system's DNS. WebAssembly
+  has none, so there a request to a host name is refused, unless the allowlist has
+  `block_private_ips(false)`.
+
+In Java, `HttpTransport.resolve` and `Request.addresses()` do the same.
+
 ## Request timeout
 
 One request may take 30 seconds (10 with the hardened profile). `curl

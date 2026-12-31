@@ -80,8 +80,15 @@ it adds ~157 KB raw / ~60 KB gzipped (about 2% of the bundle) and does nothing
 until a page constructs `Terminal`, so one package serves both plain `Bash`
 users and xterm.js terminals such as the bashkit.sh `/playground`. The JS entry
 re-exports it as `glue.Terminal`, so a build without the feature exports
-`undefined` instead of failing to import; the playground falls back to a
-line editor over `Bash.execute` in that case.
+`undefined` instead of failing to import.
+
+The [playground](https://bashkit.sh/playground/) (`site/src/playground/`) adds
+`agent`, `llm`, `markkit` and `fetchkit` as custom builtins, small stand-ins
+until this package ships the real add-ons. The visitor brings an OpenRouter key;
+it stays in the page's `sessionStorage`, and no builtin hands it to a script.
+The agent types into the visible session and finds the prompt by OSC 133 marks in
+`PS1`. Heredocs do not continue on a `PS2` prompt in 0.26, so it runs scripts
+from a file with `source`.
 
 `Terminal.runUntilIdle()` polls the core `run_until_idle` future once per wake
 and drops it, releasing the `RefCell` borrow between polls. The core call is
@@ -406,12 +413,9 @@ guest), see [Non-JS WebAssembly Embedding](non-js-wasm.md): that route is
 
 Decisions and constraints:
 
-- **Check-only, no general entry point.** There is no WASI crate exporting a
-  `exec(script) -> {stdout, stderr, code}` interface (WIT component or `_start`
-  binary) yet. The CI job exists to keep the library from regressing off the
-  target, not to ship an artifact. The Java binding builds its own
-  `wasm32-wasip1` reactor, whose exports serve that binding only; see
-  [Java Package](java-package.md).
+- **The entry point is another crate.** `bashkit-wasi` is a `wasm32-wasip1` reactor
+  for any WASI runtime, see [WASI Module](wasi-module.md). For `wasm32-wasip2` the CI
+  job only keeps the library from regressing; there is no component to ship.
 - **`OsStr` bytes.** `builtins/generated/format_support.rs` uses
   `OsStrExt::as_bytes` on unix and stable `as_encoded_bytes()` on
   `target_os = "wasi"`. `std::os::wasi::ffi::OsStrExt` must not be used: it does

@@ -435,6 +435,7 @@ mod fs;
 /// Interceptor hooks for the execution pipeline.
 pub mod hooks;
 mod host_call;
+mod identity;
 #[cfg(feature = "interop")]
 pub mod interop;
 mod interpreter;
@@ -533,6 +534,7 @@ pub use fs::{RealFs, RealFsMode};
 #[doc(hidden)]
 pub use fs::{errno_name, from_errno_name};
 pub use host_call::{ExecutionEvent, ExecutionHandle, HostCallId, HostCallRequest};
+pub use identity::validate_username;
 pub use interpreter::{
     ControlFlow, ExecResult, HistoryEntry, OutputCallback, ShellFeatures, ShellState,
     ShellStateView,
@@ -901,6 +903,8 @@ pub struct Bash {
     /// Whether runtime mounts are forced read-only.
     readonly_filesystem: bool,
     interpreter: Interpreter,
+    /// Why this shell refuses every script, if its configuration is invalid.
+    config_error: Option<&'static str>,
     /// Parser timeout (stored separately for use before interpreter runs)
     parser_timeout: std::time::Duration,
     /// Maximum input script size in bytes
@@ -1139,6 +1143,9 @@ impl Bash {
         invocation: Invocation,
         execution_timeout: std::time::Duration,
     ) -> Result<ExecResult> {
+        if let Some(reason) = self.config_error {
+            return Err(Error::Execution(reason.to_string()));
+        }
         // THREAT[TM-ISO-005/006/007]: Reset transient state between exec() calls
         self.interpreter.reset_transient_state();
         #[cfg(feature = "terminal")]
@@ -2476,6 +2483,9 @@ impl BashBuilder {
     ///
     /// This configures `whoami` and `id` builtins to return this username,
     /// and automatically sets the `USER` environment variable.
+    ///
+    /// It must pass [`validate_username`]. If it does not, the shell refuses
+    /// every script with that error.
     pub fn username(mut self, username: impl Into<String>) -> Self {
         self.username = Some(username.into());
         self
@@ -3832,7 +3842,16 @@ impl BashBuilder {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn build(self) -> Bash {
+    pub fn build(mut self) -> Bash {
+        // THREAT[TM-FS-020]: nothing here uses an invalid name, and the shell
+        // refuses to run, so a host that ignores the mistake is safe as well.
+        let config_error = self
+            .username
+            .as_deref()
+            .and_then(|name| validate_username(name).err());
+        if config_error.is_some() {
+            self.username = None;
+        }
         // THREAT[TM-INF-018]: one clock for the shell and the filesystems made
         // here. A filesystem from the host keeps the times that it reports.
         let clock = SandboxClock::new(WallClock::resolve(self.fixed_epoch, self.epoch_offset));
@@ -3990,6 +4009,7 @@ impl BashBuilder {
         );
 
         // Set after build — avoids adding another arg to build_with_fs.
+        result.config_error = config_error;
         #[cfg(feature = "realfs")]
         {
             result.host_mounts = host_mounts;
@@ -4343,6 +4363,7 @@ impl BashBuilder {
             mountable,
             readonly_filesystem,
             interpreter,
+            config_error: None,
             parser_timeout,
             max_input_bytes,
             max_ast_depth,
@@ -6132,6 +6153,23 @@ fn
         let mut bash = Bash::builder().username("alice").build();
         let result = bash.exec("whoami").await.unwrap();
         assert_eq!(result.stdout, "alice\n");
+    }
+
+    // THREAT[TM-FS-020]: checked here, whatever a binding does.
+    #[tokio::test]
+    async fn an_invalid_username_refuses_every_script() {
+        for name in ["", ".", "..", "../../x", "a/b", "a\\b", "a\0b"] {
+            let mut bash = Bash::builder().username(name).build();
+            for _ in 0..2 {
+                let err = bash.exec("echo $HOME").await.unwrap_err().to_string();
+                assert!(err.contains("username must"), "{name:?}: {err}");
+            }
+        }
+        for name in ["a.b", "...", "alice smith", "\u{456}\u{432}\u{430}\u{43d}"] {
+            let mut bash = Bash::builder().username(name).build();
+            let out = bash.exec("cd && pwd").await.unwrap();
+            assert_eq!(out.stdout, format!("/home/{name}\n"));
+        }
     }
 
     #[tokio::test]

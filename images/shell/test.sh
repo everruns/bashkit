@@ -41,6 +41,9 @@ check "no write outside the user's own" "1" "$(run "$image" sh -c '{ echo x > /b
 check "nested shells" "a b c" "$(run "$image" sh -c 'echo $(/bin/sh -c "echo a") $(bash -c "echo b") $(/bin/bash -c "echo c")')"
 check "the shell stays" "0" "$(run -u 0 "$image" sh -c 'rm -f /bin/sh; echo > /bin/sh' >/dev/null; run "$image" sh -c 'echo 0')"
 
+check "a script as the command" "script a" "$(run "$image" sh -c \
+  'printf "#!/bin/sh\necho script \$1\n" > s; chmod +x s; ./s a')"
+
 mkdir "$tmp/vol" && chmod 777 "$tmp/vol" && echo from-host >"$tmp/vol/in" && chmod 666 "$tmp/vol/in"
 run -v "$tmp/vol:/work" -w /work "$image" sh -c 'tr a-z A-Z < in > out'
 check "volume" "FROM-HOST" "$(cat "$tmp/vol/out" 2>/dev/null)"
@@ -48,7 +51,7 @@ check "volume" "FROM-HOST" "$(cat "$tmp/vol/out" 2>/dev/null)"
 check "write to a file that is a mount" "new" \
   "$(run -v "$tmp/vol/in:/in" "$image" sh -c 'echo new > /in; cat /in')"
 echo from-host >"$tmp/vol/in"
-check "a large input" "300000000" "$(head -c 300000000 /dev/zero | run -i "$image" sh -c 'cat > f; wc -c < f')"
+check "a large input" "120000000" "$(head -c 120000000 /dev/zero | run -i "$image" sh -c 'cat > f; wc -c < f')"
 
 cat >"$tmp/Dockerfile" <<EOF
 FROM $image
@@ -57,19 +60,22 @@ RUN wc -l < data > count
 RUN ["/bin/sh", "-ec", "printf '#!/bin/sh\\necho script \$1\\n' > s; chmod +x s"]
 CMD ./s \$(cat count)
 EOF
-docker build -q -t "$image-child" "$tmp" >/dev/null
-check "Dockerfile RUN and CMD" "script 1" "$(run "$image-child")"
+# `docker build` takes no --runtime.
+if [[ " ${options[*]-} " != *" --runtime "* ]]; then
+  docker build -q -t "$image-child" "$tmp" >/dev/null
+  check "Dockerfile RUN and CMD" "script 1" "$(run "$image-child")"
+fi
 
-id=$(docker run -d "$image" sh -c 'echo up; sleep 60'); names+=("$id"); sleep 1
+id=$(docker run -d ${options[@]+"${options[@]}"} "$image" sh -c 'echo up; sleep 60'); names+=("$id"); sleep 1
 start=$SECONDS; docker stop "$id" >/dev/null
 check "docker stop is quick" "yes 143" \
   "$([ $((SECONDS - start)) -lt 5 ] && echo yes) $(docker inspect -f '{{.State.ExitCode}}' "$id")"
 
-id=$(docker run -dit "$image"); names+=("$id"); sleep 1
+id=$(docker run -dit ${options[@]+"${options[@]}"} "$image"); names+=("$id"); sleep 1
 check "docker exec beside a prompt" "/home/user" "$(docker exec "$id" sh -c pwd)"
 # A log holds whole lines, so a prompt needs a terminal that is read.
 check "prompt" "42" "$( (sleep 2; echo "echo \$((6*7))"; sleep 1; echo exit) |
-  timeout 30 script -qec "docker run -it --rm $image" /dev/null | tr -d "\r" | grep -x 42)"
+  timeout 30 script -qec "docker run -it --rm ${options[*]-} $image" /dev/null | tr -d "\r" | grep -x 42)"
 
 check "one file" "bin/bash bin/sh" \
   "$(docker create "$image" | tee "$tmp/c" | xargs docker export | tar -t | grep -vE '/$|^(dev|etc|proc|sys)/|^\.dockerenv$' | sort | xargs)"

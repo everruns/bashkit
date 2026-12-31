@@ -15,7 +15,7 @@
 
   <properties>
     <!-- Built by `just build-java`; override to test another build of the guest. -->
-    <bashkit.wasm>${project.basedir}/../../../target/wasm32-wasip1/wasm-release/bashkit_java.wasm</bashkit.wasm>
+    <bashkit.wasm>${project.basedir}/../../../target/wasm32-wasip1/wasm-release/bashkit_wasi.wasm</bashkit.wasm>
   </properties>
 
   <dependencies>

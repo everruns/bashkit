@@ -96,7 +96,14 @@ impl FsBackend for Root {
     }
     async fn stat(&self, path: &Path) -> Result<Metadata> {
         self.visible(path)?;
-        self.real.stat(path).await
+        #[allow(unused_mut)]
+        let mut stat = self.real.stat(path).await?;
+        // WASI does not tell permissions, and `./script` needs them.
+        #[cfg(target_os = "wasi")]
+        if stat.file_type.is_file() && stat.mode & 0o111 == 0 && is_script(path) {
+            stat.mode |= 0o111;
+        }
+        Ok(stat)
     }
     async fn read_dir(&self, path: &Path) -> Result<Vec<DirEntry>> {
         Ok(self.without_shell(path, self.real.read_dir(path).await?))
@@ -144,4 +151,11 @@ impl FsBackend for Root {
     fn limits(&self) -> FsLimits {
         self.real.limits()
     }
+}
+
+#[cfg(target_os = "wasi")]
+fn is_script(path: &Path) -> bool {
+    use std::io::Read;
+    let mut start = [0; 2];
+    std::fs::File::open(path).is_ok_and(|mut f| f.read_exact(&mut start).is_ok()) && start == *b"#!"
 }

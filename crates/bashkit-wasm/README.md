@@ -11,7 +11,9 @@ iframe contexts where those headers can't be set, and for the constrained edge
 runtimes that can't use threads either.
 
 It's a `wasm-bindgen` module, so it runs in any JS host but **not** a
-non-JS/WASI wasm runtime (`wasmtime`, `wasmer`). For a native Node.js / Bun /
+non-JS/WASI wasm runtime (`wasmtime`, `wasmer`), which is what
+[`bashkit-wasi`](https://github.com/everruns/bashkit/tree/main/crates/bashkit-wasi)
+is for. For a native Node.js / Bun /
 Deno addon (faster, no wasm), use
 [`@everruns/bashkit`](https://www.npmjs.com/package/@everruns/bashkit) instead;
 reach for this package when a native addon can't load, browsers and edge

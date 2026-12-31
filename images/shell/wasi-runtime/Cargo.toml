@@ -12,7 +12,8 @@ anyhow = "1"
 rustix = { version = "1", features = ["fs"] }
 serde_json = "1"
 sha2 = "0.10"
-wasmtime = { version = "52", default-features = false, features = ["anyhow", "cranelift", "runtime", "std"] }
+signal-hook = "0.4"
+wasmtime = { version = "52", default-features = false, features = ["anyhow", "cranelift", "parallel-compilation", "runtime", "std"] }
 wasmtime-wasi = { version = "52", default-features = false, features = ["p1"] }
 
 [profile.release]

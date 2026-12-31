@@ -5768,6 +5768,7 @@ impl PyBash {
         let mut builder = Bash::builder().profile(core_profile.clone());
 
         if let Some(ref u) = username {
+            bashkit::validate_username(u).map_err(PyValueError::new_err)?;
             builder = builder.username(u);
         }
         if let Some(ref h) = hostname {
@@ -7220,6 +7221,7 @@ impl BashTool {
         }
 
         if let Some(ref u) = username {
+            bashkit::validate_username(u).map_err(PyValueError::new_err)?;
             builder = builder.username(u);
         }
         if let Some(ref h) = hostname {

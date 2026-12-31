@@ -11,7 +11,8 @@ on:
       - "crates/bashkit/src/fs/**"
       - "crates/bashkit/src/interpreter/stdin*.rs"
       - "crates/bashkit-cli/src/interactive.rs"
-      - "crates/bashkit-java/src/wasi_fs.rs"
+      - "crates/bashkit-cli/src/prompt.rs"
+      - "crates/bashkit-wasi/src/wasi_fs.rs"
       - ".github/workflows/shell-image.yml"
   pull_request:
     branches: [main]

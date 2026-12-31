@@ -50,6 +50,7 @@ const DOC_LINKS = new Map([
   ["start-python.md", "/docs/start-python/"],
   ["start-node.md", "/docs/start-node/"],
   ["start-browser.md", "/docs/start-browser/"],
+  ["start-wasi.md", "/docs/start-wasi/"],
   ["start-pyodide.md", "/docs/start-pyodide/"],
   ["structured-data.md", "/docs/structured-data/"],
   ["streaming.md", "/docs/streaming/"],

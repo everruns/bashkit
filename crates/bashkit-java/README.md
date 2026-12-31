@@ -194,10 +194,12 @@ CompletableFuture.runAsync(() -> {
 - As in Bashkit's in-memory filesystem, a `mkfifo` pipe is a file typed as a FIFO: writes
   replace its content and reads do not block. Java sees an empty file.
 - HTTP requests are checked against the grants in the guest, then sent by Java. The JDK
-  transport ignores JVM proxy settings and checks a host name's addresses before connecting,
-  but the JDK resolves the name again to connect, so a DNS server answering differently the
-  second time can reach a private IP. Where that matters, pass an `HttpTransport` whose
-  client filters addresses as it connects, such as OkHttp with a custom `Dns`.
+  transport ignores JVM proxy settings. Bashkit checks the addresses of a host name before
+  Java connects, but the JDK looks the name up again to connect, so a DNS server answering
+  differently the second time can reach a private IP. Where that matters, pass an
+  `HttpTransport` that connects to `request.addresses()`, such as OkHttp with a custom `Dns`.
+- A custom `HttpTransport` gets the same check. Names are looked up with
+  `InetAddress`; override `resolve(host)` if yours come from elsewhere, such as a proxy.
 - The JDK refuses some request headers (`Expect`, and `Referer` on Java 11); they are dropped.
 - A trap inside Bashkit, such as a panic or running out of stack, aborts the Wasm instance: that
   call and every later one throw `IllegalStateException`; build a new `Bash`, optionally from a
@@ -210,8 +212,8 @@ rustup target add wasm32-wasip1
 just build-java
 ```
 
-This builds the guest (`src/`, a cdylib that wraps Bashkit and imports `http`, `hook` and
-`command` from Java) with `cargo build -p bashkit-java --target wasm32-wasip1 --profile wasm-release`, then the
+This builds the guest, [bashkit-wasi](../bashkit-wasi/README.md), with
+`cargo build -p bashkit-wasi --target wasm32-wasip1 --profile wasm-release`, then the
 Maven project in this directory, whose `core` module translates it to bytecode and runs the
 tests, and installs `com.everruns:bashkit:999-SNAPSHOT` in the local Maven repository. To test
 another build of the guest, pass `-Dbashkit.wasm=<path>` to Maven.

@@ -19,7 +19,7 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * The {@link Command}s of one shell, driven by the guest's {@code bashkit_java.command} import,
+ * The {@link Command}s of one shell, driven by the guest's {@code bashkit_wasi.command} import,
  * see {@code commands.rs}. Only the thread calling {@code exec} uses this class; a {@link Run} is
  * shared with the thread of its command.
  */

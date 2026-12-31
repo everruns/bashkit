@@ -14,6 +14,7 @@ its quickstart to a first script in a couple of minutes.
 | **Python** | `pip install bashkit` | CPython 3.9+ | [Get started in Python](start-python.md) |
 | **Node / Bun / Deno** | `npm i @everruns/bashkit` | Node ≥ 18, Bun, Deno | [Get started in Node](start-node.md) |
 | **Browser (WASM)** | `npm i @everruns/bashkit-wasm` | Browser, edge runtimes | [Get started in the browser](start-browser.md) |
+| **Other WASI runtimes** | `bashkit_wasi.wasm` from a release | wasmtime and others (experimental) | [Get started with WASI](start-wasi.md) |
 | **Pyodide** | `micropip.install("bashkit")` | Pyodide, JupyterLite | [Get started in Pyodide](start-pyodide.md) |
 | **CLI** | `cargo install bashkit-cli` | Terminal | [CLI](cli.md) |
 
@@ -25,6 +26,9 @@ its quickstart to a first script in a couple of minutes.
   Vercel Edge, Deno Deploy), or anywhere a native addon can't load → the
   [browser (WASM) package](start-browser.md). It even has a
   [live terminal](start-browser.md#try-it-live) you can try right on the page.
+- Embedding **WebAssembly without JavaScript**, for example from Go → the
+  [WASI module](start-wasi.md), which you give a few functions
+  of your own. For JavaScript use the browser package instead.
 - Running inside **Pyodide or JupyterLite** (Python in the browser) → the
   [Pyodide wheel](start-pyodide.md).
 - Running scripts from a **terminal** → the [CLI](cli.md).

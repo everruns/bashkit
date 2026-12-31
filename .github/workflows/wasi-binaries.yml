@@ -1,0 +1,102 @@
+# THREAT[TM-INF-027]: build only the commit that the workflow was started at, a release tag.
+# THREAT[TM-INF-038]: no job here may use the Actions cache. Important decision: no `tag`
+# input, unlike the other binary workflows. A run on main that checks out something else
+# could write the caches of main; a run at a tag can't.
+# bashkit_wasi.wasm for WASI runtimes, dispatched from the verified release workflow.
+# The build has no write token; only `upload`, which runs no code of ours, has one.
+# To repeat it: gh workflow run wasi-binaries.yml --ref vX.Y.Z
+name: Publish WASI Module
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-tag:
+    name: Verify release tag
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify tag source
+        run: |
+          if [[ "$GITHUB_REF_TYPE" != "tag" || ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Error: run this at a release tag (vMAJOR.MINOR.PATCH), not at $GITHUB_REF" >&2
+            exit 1
+          fi
+          CARGO_VERSION=$(grep '^version' Cargo.toml | head -1 | sed 's/.*"\(.*\)".*/\1/')
+          if [ "$GITHUB_REF_NAME" != "v$CARGO_VERSION" ]; then
+            echo "Error: tag $GITHUB_REF_NAME does not match Cargo.toml $CARGO_VERSION" >&2
+            exit 1
+          fi
+          git fetch --force origin main:refs/remotes/origin/main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "Error: $GITHUB_REF_NAME is not reachable from origin/main" >&2
+            exit 1
+          fi
+
+  build:
+    name: Build and test the module
+    needs: verify-tag
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@9522411a9bce8484da960823fc2f46e52f981f71 # 1.100.0
+        with:
+          targets: wasm32-wasip1
+
+      - name: Build
+        run: cargo build --locked -p bashkit-wasi --target wasm32-wasip1 --profile wasm-release
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Test from a Python host
+        run: |
+          python -m pip install -r crates/bashkit-wasi/examples/python/requirements.txt
+          python crates/bashkit-wasi/examples/python/test_host.py
+
+      - name: Checksum
+        run: |
+          mkdir dist
+          cp target/wasm32-wasip1/wasm-release/bashkit_wasi.wasm dist/
+          cd dist
+          sha256sum bashkit_wasi.wasm > bashkit_wasi.wasm.sha256
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: bashkit-wasi
+          path: dist/
+          if-no-files-found: error
+          retention-days: 5
+
+  upload:
+    name: Upload to release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: bashkit-wasi
+          path: dist
+
+      - name: Upload to release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd dist
+          sha256sum -c bashkit_wasi.wasm.sha256
+          gh release upload "$GITHUB_REF_NAME" bashkit_wasi.wasm bashkit_wasi.wasm.sha256 --clobber

@@ -55,9 +55,9 @@ pub struct HttpTransportRequest {
     pub connect_timeout: Option<Duration>,
     /// IP addresses the SSRF precheck resolved and validated for the URL
     /// host (resolve-then-check). Empty when no resolution happened: the
-    /// allowlist does not block private IPs, the host is an IP literal
-    /// (then the literal itself was validated), or DNS failed on the
-    /// documented fail-open path.
+    /// allowlist does not block private IPs, or the system's DNS failed and
+    /// the transport has no [`resolve`](HttpTransport::resolve) of its own.
+    /// For an IP literal it is that address.
     ///
     /// Transports that dial the network themselves SHOULD connect to one of
     /// these addresses, or re-resolve and re-apply private-IP filtering
@@ -131,7 +131,8 @@ impl std::error::Error for HttpTransportError {}
 /// **Custom transports DO NOT inherit the built-in reqwest transport's
 /// connect-time private-IP filter.** bashkit's DNS precheck is best-effort:
 /// there is a rebind window between the precheck and the moment the
-/// transport opens its own socket. A transport that performs real network
+/// transport opens its own socket. The precheck uses the system's DNS, or
+/// [`resolve`](Self::resolve) if the transport has it. A transport that performs real network
 /// I/O MUST either connect only to [`HttpTransportRequest::pinned_addrs`]
 /// (when non-empty), re-resolve and re-apply private-IP filtering itself
 /// ([`crate::is_private_ip`] is the same classifier the built-in transport
@@ -169,6 +170,24 @@ pub trait HttpTransport: Send + Sync {
         &self,
         request: HttpTransportRequest,
     ) -> std::result::Result<Response, HttpTransportError>;
+
+    /// The addresses of `host`, for the private-IP check that bashkit makes
+    /// before [`execute`](Self::execute).
+    ///
+    /// `None`, the default, means that the transport cannot tell: bashkit asks
+    /// the system's DNS instead. wasm has none, so there a request to a host
+    /// name is denied unless the transport answers this or the allowlist lets
+    /// private IPs through.
+    ///
+    /// With an answer the check fails closed: an error, an empty list or one
+    /// private address stops the request. It is not asked for IP literals.
+    async fn resolve(
+        &self,
+        _host: &str,
+        _port: u16,
+    ) -> Option<std::result::Result<Vec<IpAddr>, HttpTransportError>> {
+        None
+    }
 
     /// Whether [`execute_streaming`](Self::execute_streaming) works. The
     /// default is `false`: MCP events (feature `mcpfs`) are then polled for,

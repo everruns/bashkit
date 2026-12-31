@@ -4678,6 +4678,9 @@ fn shared_state_from_opts(opts: BashOptions) -> napi::Result<SharedState> {
     let ext_fns = opts.external_functions.clone().unwrap_or_default();
     let mounts = opts.mounts.clone();
     let allowed_mount_paths = opts.allowed_mount_paths.clone();
+    if let Some(ref username) = opts.username {
+        bashkit::validate_username(username).map_err(napi::Error::from_reason)?;
+    }
     if let Some(ref network) = opts.network {
         validate_network_options(network)?;
     }

@@ -409,6 +409,8 @@ fn build_from_config(
         builder = builder.cwd(cwd);
     }
     if let Some(username) = config.username {
+        bashkit::validate_username(&username)
+            .map_err(|reason| ApiFailure::new(BashkitStatus::InvalidConfig, reason))?;
         builder = builder.username(username);
     }
     if let Some(hostname) = config.hostname {

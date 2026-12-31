@@ -1,13 +1,15 @@
-# CI for the Java binding (crates/bashkit-java): builds the wasm32-wasip1 guest
-# once, then compiles it to JVM bytecode and runs the Maven tests per JDK.
+# CI for the WASI module (crates/bashkit-wasi) and the Java binding that runs it
+# (crates/bashkit-java): builds the module once, runs it from a Python host, then
+# compiles it to JVM bytecode and runs the Maven tests per JDK.
 
-name: Java
+name: WASI and Java
 
 on:
   push:
     branches: [main]
     paths:
       - "crates/bashkit-java/**"
+      - "crates/bashkit-wasi/**"
       - "crates/bashkit/**"
       - "Cargo.toml"
       - "Cargo.lock"
@@ -16,6 +18,7 @@ on:
     branches: [main]
     paths:
       - "crates/bashkit-java/**"
+      - "crates/bashkit-wasi/**"
       - "crates/bashkit/**"
       - "Cargo.toml"
       - "Cargo.lock"
@@ -29,7 +32,7 @@ env:
 
 jobs:
   wasm:
-    name: Build guest (wasm32-wasip1)
+    name: Build bashkit-wasi (wasm32-wasip1)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -47,16 +50,39 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Clippy
-        run: cargo clippy -p bashkit-java --target wasm32-wasip1 -- -D warnings
+        run: cargo clippy -p bashkit-wasi --target wasm32-wasip1 -- -D warnings
 
       - name: Build
-        run: cargo build -p bashkit-java --target wasm32-wasip1 --profile wasm-release
+        run: cargo build -p bashkit-wasi --target wasm32-wasip1 --profile wasm-release
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: bashkit-java-wasm
-          path: target/wasm32-wasip1/wasm-release/bashkit_java.wasm
+          name: bashkit-wasi
+          path: target/wasm32-wasip1/wasm-release/bashkit_wasi.wasm
           retention-days: 5
+
+  python-host:
+    name: Test (Python host, wasmtime)
+    needs: [wasm]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: bashkit-wasi
+          path: target/wasm32-wasip1/wasm-release
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Test
+        run: |
+          python -m pip install -r crates/bashkit-wasi/examples/python/requirements.txt
+          python crates/bashkit-wasi/examples/python/test_host.py
 
   test:
     name: Test (Java ${{ matrix.java }})
@@ -74,7 +100,7 @@ jobs:
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: bashkit-java-wasm
+          name: bashkit-wasi
           path: target/wasm32-wasip1/wasm-release
 
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -90,13 +116,14 @@ jobs:
   java-check:
     name: Java Check
     if: always()
-    needs: [wasm, test]
+    needs: [wasm, python-host, test]
     runs-on: ubuntu-latest
     steps:
       - name: Verify all jobs passed
         run: |
           if [[ "${{ needs.wasm.result }}" != "success" ]] || \
+             [[ "${{ needs.python-host.result }}" != "success" ]] || \
              [[ "${{ needs.test.result }}" != "success" ]]; then
-            echo "One or more Java CI jobs failed"
+            echo "One or more WASI or Java CI jobs failed"
             exit 1
           fi

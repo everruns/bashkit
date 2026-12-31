@@ -24,10 +24,16 @@ build-wasm:
     bash crates/bashkit-wasm/scripts/build.sh release
     node --test "crates/bashkit-wasm/__test__/*.test.mjs"
 
+# Build the WASI module (bashkit_wasi.wasm) and run it from a Python host.
+# Requires: rustup target add wasm32-wasip1; pip install wasmtime
+build-wasi:
+    cargo build -p bashkit-wasi --target wasm32-wasip1 --profile wasm-release
+    python3 crates/bashkit-wasi/examples/python/test_host.py
+
 # Build the Java binding (com.everruns:bashkit) and run its tests.
 # Requires: rustup target add wasm32-wasip1; Java 11+ and Maven
 build-java:
-    cargo build -p bashkit-java --target wasm32-wasip1 --profile wasm-release
+    cargo build -p bashkit-wasi --target wasm32-wasip1 --profile wasm-release
     mvn -B -f crates/bashkit-java/pom.xml install
 
 # Run all tests (including fail-point tests)

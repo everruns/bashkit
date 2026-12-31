@@ -5,8 +5,9 @@
 [workspace]
 resolver = "2"
 members = ["crates/*", "contrib/git", "contrib/git/python", "contrib/git/node"]
-# The others are workspaces of their own. bashkit-cli depends on some by path.
-exclude = ["contrib"]
+# contrib: the others are workspaces of their own. bashkit-cli depends on some by path.
+# bashkit-java: a Maven project, whose Rust part is bashkit-wasi.
+exclude = ["contrib", "crates/bashkit-java"]
 
 [workspace.package]
 version = "0.26.0"

@@ -653,8 +653,8 @@ fn read_cached(file: &std::fs::File, offset: u64, len: usize) -> Option<Vec<u8>>
     Some(part)
 }
 
-/// An open host file. Writes through `RealFs` replace files, so this one
-/// keeps its contents unless the host changes them in place.
+/// An open host file. Writes through `RealFs` replace files, and appends add
+/// after `size`, so this one keeps its contents unless the host changes them.
 struct RealFileReader {
     file: Arc<std::fs::File>,
     size: u64,

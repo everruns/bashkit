@@ -19,7 +19,7 @@ def jobs(name):
 RELEASE_WORKFLOWS = (
     'add-ons.yml', 'c-api-binaries.yml', 'cli-binaries.yml', 'publish-add-ons.yml',
     'publish-js.yml', 'publish-python.yml', 'publish-wasm.yml', 'publish.yml',
-    'release.yml', 'sign-windows-wheel.yml', 'windows-signing.yml', 'windows-signing-smoke.yml',
+    'release.yml', 'sign-windows-wheel.yml', 'wasi-binaries.yml', 'windows-signing.yml', 'windows-signing-smoke.yml',
 )
 
 
@@ -216,6 +216,50 @@ if sys.argv[1] == 'diff':
                 # The successful validation's exported SHA still builds old source.
                 git('checkout', '--detach', valid, cwd=checkout)
                 self.assertEqual((checkout / 'Cargo.toml').read_text(), 'version = "1.2.3"\n')
+
+    def test_wasi_module_is_built_only_at_a_release_tag(self):
+        """THREAT[TM-INF-038]: no input chooses the source, so no run on main builds another commit."""
+        text = (ROOT / '.github/workflows/wasi-binaries.yml').read_text()
+        self.assertNotIn('inputs', text.split('\njobs:')[1])
+        workflow = jobs('wasi-binaries.yml')
+        for job in workflow.values():
+            for step in job['steps']:
+                if step.get('uses', '').startswith('actions/checkout@'):
+                    self.assertNotIn('ref', step.get('with', {}))
+        self.assertNotIn('permissions', workflow['build'])
+        self.assertEqual(workflow['build']['needs'], 'verify-tag')
+        self.assertEqual(workflow['upload']['needs'], 'build')
+        script = next(s['run'] for s in workflow['verify-tag']['steps'] if s.get('name') == 'Verify tag source')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            def git(*args, cwd=root / 'origin'):
+                return subprocess.check_output(['git', *args], cwd=cwd, stderr=subprocess.DEVNULL, text=True).strip()
+            (root / 'origin').mkdir()
+            git('init', '-b', 'main')
+            git('config', 'user.name', 'Release test fixture')
+            git('config', 'user.email', 'fixture@example.invalid')
+            (root / 'origin/Cargo.toml').write_text('version = "1.2.3"\n')
+            git('add', '.')
+            git('commit', '-m', 'release')
+            release = git('rev-parse', 'HEAD')
+            git('checkout', '-b', 'other')
+            git('commit', '--allow-empty', '-m', 'not on main')
+            outside = git('rev-parse', 'HEAD')
+            git('clone', str(root / 'origin'), str(root / 'checkout'), cwd=root)
+            for ref_type, name, sha, reason in (
+                    ('tag', 'v1.2.3', release, None),
+                    ('branch', 'main', release, 'run this at a release tag'),
+                    ('tag', 'nightly', release, 'run this at a release tag'),
+                    ('tag', 'v1.2.4', release, 'does not match Cargo.toml'),
+                    ('tag', 'v1.2.3', outside, 'not reachable from origin/main')):
+                with self.subTest(ref_type=ref_type, name=name, reason=reason):
+                    git('checkout', '--detach', sha, cwd=root / 'checkout')
+                    env = dict(os.environ, GITHUB_REF_TYPE=ref_type, GITHUB_REF_NAME=name, GITHUB_SHA=sha,
+                               GITHUB_REF=f'refs/{ref_type}s/{name}')
+                    result = subprocess.run(['bash', '-e', '-c', script], cwd=root / 'checkout', env=env,
+                                            capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 1 if reason else 0, result.stderr)
+                    self.assertIn(reason or '', result.stderr)
 
     def test_crates_recovery_builds_original_tag_from_current_main_only(self):
         workflow = jobs('publish.yml')['validate-tag']
