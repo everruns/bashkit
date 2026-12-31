@@ -15,8 +15,9 @@ tags:
 ## Status
 Implemented in `contrib/markkit` (`bashkit-markkit`) and `contrib/fetchkit`
 (`bashkit-fetchkit`), native only, for Rust, Python and Node hosts (see
-[Add-on Packages](add-on-packages.md)). `bashkit-cli` gets features for them once
-the crates are on crates.io, since a published crate cannot depend on a path. Up to 0.26 they were the `markkit` and
+[Add-on Packages](add-on-packages.md)), and as the features `markkit` and `fetchkit`
+of `bashkit-cli`. The CLI depends on both crates, so a release publishes them
+first, and their dependencies are in the root lockfile. Up to 0.26 they were the `markkit` and
 `fetchkit` features of `bashkit`.
 
 ## Decision

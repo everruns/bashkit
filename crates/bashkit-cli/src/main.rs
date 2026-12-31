@@ -285,6 +285,16 @@ fn configure_bash(args: &Args, mode: CliMode) -> bashkit::BashBuilder {
         builder = builder.env(SQLITE_INPROCESS_OPT_IN_ENV, "1");
     }
 
+    // Add-ons need no flag of their own: they are in the binary only if asked for.
+    #[cfg(feature = "markkit")]
+    {
+        builder = builder.command("markkit", bashkit_markkit::Markkit);
+    }
+    #[cfg(feature = "fetchkit")]
+    {
+        builder = builder.command("fetchkit", bashkit_fetchkit::Fetchkit);
+    }
+
     #[cfg(feature = "realfs")]
     {
         builder = apply_real_mounts(builder, &args.mount_ro, &args.mount_rw);

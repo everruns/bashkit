@@ -124,7 +124,7 @@
     "python": "Bash(commands=[markkit()])",
     "nodePackage": "@everruns/bashkit-markkit",
     "node": "new Bash({ commands: [markkit()] })",
-    "cli": null
+    "cli": "feature markkit"
   },
   {
     "id": "fetchkit",
@@ -140,7 +140,7 @@
     "python": "Bash(commands=[fetchkit()])",
     "nodePackage": "@everruns/bashkit-fetchkit",
     "node": "new Bash({ commands: [fetchkit()] })",
-    "cli": null
+    "cli": "feature fetchkit"
   },
   {
     "id": "llm",
