@@ -97,6 +97,10 @@ A destination is looked at itself, not through a link, unless its name ends in
 here, because the in-memory filesystem puts a link in the place of a directory.
 Gaps are L-FS-009 in [Known Limitations](../operations/limitations.md).
 
+Two names of one file are refused before any option asks (`mv link target`): the
+move would put a link to itself in the place of the file. A name that ends in
+`/` is a directory, so `mv a b/` never replaces a file `b`.
+
 ### Navigation resource accounting
 
 `cd` borrows its target and `CDPATH` rather than cloning them. It searches

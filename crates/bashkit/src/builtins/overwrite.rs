@@ -116,14 +116,29 @@ fn names_directory(name: &str) -> bool {
     matches!(name.rsplit('/').next(), Some("" | "." | ".."))
 }
 
+/// The path of the entry `path` itself: links on the way are resolved, one at
+/// its end is not.
+async fn entry(ctx: &Context<'_>, path: &Path) -> Option<PathBuf> {
+    let (dir, name) = (path.parent()?, path.file_name()?);
+    let dir = crate::fs::canonicalize(ctx.fs.as_ref(), dir).await.ok()?;
+    Some(vfs_join(&dir, name.to_string_lossy().as_ref()))
+}
+
 /// Where the operands of `cp` or `mv` go.
 pub(crate) struct Destination {
     path: PathBuf,
     shown: String,
     is_dir: bool,
+    /// `nosuch/`: only a directory can get this name.
+    only_dir: bool,
 }
 
 impl Destination {
+    /// Why a file cannot go there, as for `mv a nosuch/`.
+    pub(crate) fn refuses_file(&self) -> Option<&'static str> {
+        self.only_dir.then_some("Not a directory")
+    }
+
     /// The path for `name` and how messages show it.
     pub(crate) fn of(&self, name: &str) -> (PathBuf, String) {
         if self.is_dir {
@@ -211,6 +226,7 @@ impl Overwrite {
                             path,
                             shown: dir.clone(),
                             is_dir: true,
+                            only_dir: false,
                         });
                     }
                     Ok(_) => "Not a directory".to_string(),
@@ -239,6 +255,17 @@ impl Overwrite {
         if self.looks_first() && found.is_some_and(|f| f.is_symlink()) {
             return Err(self.error(&format!("cannot tell where the link '{shown}' leads")));
         }
+        // `mv a b/` must not take the place of a file `b`.
+        let mut only_dir = false;
+        if names_directory(&shown) {
+            match ctx.fs.stat(&path).await {
+                Ok(meta) if !meta.file_type.is_dir() && !meta.file_type.is_symlink() => {
+                    return Err(self.error(&format!("cannot stat '{shown}': Not a directory")));
+                }
+                Ok(_) => {}
+                Err(_) => only_dir = true,
+            }
+        }
         let is_dir = found.is_some_and(|f| f.is_dir());
         if operands.len() > 1 && !is_dir {
             return Err(self.error(&format!("target '{shown}' is not a directory")));
@@ -247,6 +274,7 @@ impl Overwrite {
             path,
             shown,
             is_dir,
+            only_dir,
         })
     }
 
@@ -307,6 +335,47 @@ impl Overwrite {
             ));
         }
         refuses
+    }
+
+    /// `mv link target`, `cp a ./a`: both names are one file, which would be
+    /// lost, or replaced by a link to itself. `follows` says that the file
+    /// behind a link is written, and not the link itself.
+    pub(crate) async fn refuses_same_file(
+        &mut self,
+        ctx: &Context<'_>,
+        source: (&str, &Path),
+        dst: (&str, &Path),
+        follows: bool,
+    ) -> bool {
+        // An existing file is not touched then, whatever it is.
+        let keeps = self.no_clobber || matches!(self.update, Update::None | Update::NoneFail);
+        if keeps || self.makes_link.is_some() {
+            return false;
+        }
+        let Ok(there) = ctx.fs.lstat(dst.1).await else {
+            return false;
+        };
+        let same = source.1 == dst.1 || {
+            let from = crate::fs::canonicalize(ctx.fs.as_ref(), source.1).await;
+            let to = if follows || !there.file_type.is_symlink() {
+                crate::fs::canonicalize(ctx.fs.as_ref(), dst.1).await
+            } else {
+                // `mv a link` replaces the link: only the link itself is the same.
+                match (entry(ctx, source.1).await, entry(ctx, dst.1).await) {
+                    (Some(from), Some(to)) => return self.fail_same(from == to, source.0, dst.0),
+                    _ => return false,
+                }
+            };
+            matches!((from, to), (Ok(from), Ok(to)) if from == to)
+        };
+        self.fail_same(same, source.0, dst.0)
+    }
+
+    fn fail_same(&mut self, same: bool, source: &str, dst: &str) -> bool {
+        if same {
+            self.fail(format!("'{source}' and '{dst}' are the same file"));
+        }
+        same
     }
 
     /// Remember that this command wrote `source` to `dst`.

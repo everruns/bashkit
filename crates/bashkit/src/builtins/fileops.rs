@@ -292,6 +292,13 @@ impl Builtin for Rm {
                 Err(e) => return Err(e),
             };
 
+            // `link/` is what the link leads to, and that is not removed.
+            if file.ends_with('/') && !meta.file_type.is_dir() {
+                stderr.push_str(&format!("rm: cannot remove '{file}': Not a directory\n"));
+                failed = true;
+                continue;
+            }
+
             // -d allows empty directories; only -r permits their contents.
             if meta.file_type.is_dir() && !recursive && !remove_dirs {
                 stderr.push_str(&format!("rm: cannot remove '{}': Is a directory\n", file));
@@ -443,6 +450,14 @@ impl Builtin for Cp {
                 continue;
             }
 
+            if let Some(why) = dest.refuses_file() {
+                overwrite.fail(format!("cannot create regular file '{shown}': {why}"));
+                continue;
+            }
+            let (from, to) = ((source.as_str(), &*src_path), (&*shown, &*final_dest));
+            if overwrite.refuses_same_file(&ctx, from, to, true).await {
+                continue;
+            }
             let there = overwrite.look_for_file(&ctx, &shown, &final_dest).await;
             let from = (source.as_str(), &*src_path, &meta);
             if !overwrite.allows(&ctx, from, (&shown, &final_dest), there) {
@@ -615,6 +630,16 @@ fn copy_tree_entry<'a>(
                 overwrite.look_for_file(ctx, &shown, dst).await
             };
             let name = src.to_string_lossy();
+            // `cp -rT s d` with a link `s/f` to `d/f`. A second copy meets the
+            // same link, which is no loss.
+            if is_link
+                && there.as_ref().is_ok_and(|m| !m.file_type.is_symlink())
+                && overwrite
+                    .refuses_same_file(ctx, (&name, src), (&shown, dst), false)
+                    .await
+            {
+                return Ok(Ok(()));
+            }
             if !overwrite.allows(ctx, (&name, src, &meta), (&shown, dst), there) {
                 return Ok(Ok(()));
             }
@@ -722,6 +747,14 @@ impl Builtin for Mv {
             let (final_dest, shown) = dest.of(&last_component(source));
             let to = (&*shown, &*final_dest);
             if overwrite.refuses_link(&ctx, (source, &src_path), to).await {
+                continue;
+            }
+            if let Some(why) = dest.refuses_file().filter(|_| !meta.file_type.is_dir()) {
+                overwrite.fail(format!("cannot move '{source}' to '{shown}': {why}"));
+                continue;
+            }
+            let from = (source.as_str(), &*src_path);
+            if overwrite.refuses_same_file(&ctx, from, to, false).await {
                 continue;
             }
             let there = Overwrite::look(&ctx, &shown, &final_dest).await;

@@ -2,6 +2,7 @@
 
 ## 2026-12-31
 
+* **`mv link target`** left a link to itself and lost the file, and `mv a b/` replaced a file `b`. `cp`, `mv` and `rm` now compare the resolved names, and a name that ends in `/` is a directory.
 * **Cancelled runs on main**: a push to main cancelled the Bash Oracle Scoreboard of the commit before it, which GitHub shows as a failed check. Only pull requests cancel their older runs now.
 * **`bashkit-markkit` and `bashkit-fetchkit` on crates.io**: 0.26.0 was published by hand, and `publish.yml` publishes both with every release from now on. `test_release_workflow.py` fails when a publishable crate in `contrib/` has another version than bashkit or no publish job. See [Release Process](operations/release-process.md).
 * **A test that failed only around New Year**: `scripts_see_the_same_on_every_host` looks for the real date in what scripts print. A spec case computes 2027-01-01 from a fixed date, so CI turned red on 2026-12-31. A date that the case itself expects is no leak now.

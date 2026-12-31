@@ -731,3 +731,62 @@ rm: cannot remove 'd': -i for the contents of a directory is not supported by ba
 rm: remove regular empty file 'a'?  1
 f
 ### end
+
+### mv_cp_one_file_by_two_names
+# a link that takes the place of its own target would lose the file
+mkdir d p; echo A > a; ln -s a l; ln -s l l2; echo D > d/f; ln -s d ld; ln -s ../d/f p/f
+mv l a 2>&1; echo $?; mv l2 a 2>&1; echo $?; mv a ./a 2>&1; echo $?
+mv d/f ld/f 2>&1; echo $?; mv -T ld d 2>&1; echo $?; mv p/f d 2>&1; echo $?
+cp a l 2>&1; echo $?; cp l a 2>&1; echo $?; cp -f a a 2>&1; echo $?
+cp -rT p d 2>/dev/null; echo $?
+cat a d/f; mv l2 l; echo $?; mv a l; echo $?; cat l
+### expect
+mv: 'l' and 'a' are the same file
+1
+mv: 'l2' and 'a' are the same file
+1
+mv: 'a' and './a' are the same file
+1
+mv: 'd/f' and 'ld/f' are the same file
+1
+mv: 'ld' and 'd' are the same file
+1
+mv: 'p/f' and 'd/f' are the same file
+1
+cp: 'a' and 'l' are the same file
+1
+cp: 'l' and 'a' are the same file
+1
+cp: 'a' and 'a' are the same file
+1
+1
+A
+D
+0
+0
+A
+### end
+
+### mv_cp_rm_name_with_a_slash_is_a_directory
+mkdir d; echo A > a; echo B > b; ln -s d ld; echo F > d/f
+mv a b/ 2>/dev/null; echo $?; cp a b/ 2>/dev/null; echo $?
+mv a new/ 2>&1; echo $?; cp a new/ 2>&1; echo $?; ls -d new 2>/dev/null
+rm ld/ 2>/dev/null; echo $?; rm a/ 2>&1; echo $?
+cat a b d/f; readlink ld; mv d moved/; echo $?; cat moved/f
+### expect
+1
+1
+mv: cannot move 'a' to 'new/': Not a directory
+1
+cp: cannot create regular file 'new/': Not a directory
+1
+1
+rm: cannot remove 'a/': Not a directory
+1
+A
+B
+F
+d
+0
+F
+### end
