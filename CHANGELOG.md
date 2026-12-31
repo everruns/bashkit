@@ -10,8 +10,8 @@
 - **`ScriptedTool` only in its own module**: the old names in the package roots are gone. Python: `from bashkit.scripted import ScriptedTool`. Node: `import { ScriptedTool } from "@everruns/bashkit/scripted"`, also for the types `ScriptedToolOptions` and `ToolCallback`. They have been deprecated since 0.19.0 ([#3361](https://github.com/everruns/bashkit/pull/3361)).
 - **`bashkit-scripted-tool` without `ToolCallback` and `AsyncToolCallback`**: use `SyncToolExec` and `AsyncToolExec`, the same types ([#3361](https://github.com/everruns/bashkit/pull/3361)).
 
-- **On WASI and wasm, an `HttpTransport` has to resolve host names** with the new `HttpTransport::resolve`, so that bashkit can refuse private addresses. Without it, requests to host names are denied unless the allowlist has `block_private_ips(false)`. Native builds go on using the system's DNS ([#PRNUM](https://github.com/everruns/bashkit/pull/PRNUM)).
-- **An invalid `username` is an error.** It must be one path segment: not empty, `.` or `..`, and without `/`, `\` and NUL. Python, Node, the browser package and the C API report it when the shell is made; a shell built in Rust refuses every script. `bashkit::validate_username` checks a name ([#PRNUM](https://github.com/everruns/bashkit/pull/PRNUM)).
+- **On WASI and wasm, an `HttpTransport` has to resolve host names** with the new `HttpTransport::resolve`, so that bashkit can refuse private addresses. Without it, requests to host names are denied unless the allowlist has `block_private_ips(false)`. Native builds go on using the system's DNS ([#3379](https://github.com/everruns/bashkit/pull/3379)).
+- **An invalid `username` is an error.** It must be one path segment: not empty, `.` or `..`, and without `/`, `\` and NUL. Python, Node, the browser package and the C API report it when the shell is made; a shell built in Rust refuses every script. `bashkit::validate_username` checks a name ([#3379](https://github.com/everruns/bashkit/pull/3379)).
 
 ### Added
 
@@ -27,7 +27,7 @@
 
 ### Fixed
 
-- **Java: custom `HttpTransport`s get the private-IP check too.** A host name with a private address reached them before. Names are looked up with `HttpTransport.resolve`, which a transport can override ([#PRNUM](https://github.com/everruns/bashkit/pull/PRNUM)).
+- **Java: custom `HttpTransport`s get the private-IP check too.** A host name with a private address reached them before. Names are looked up with `HttpTransport.resolve`, which a transport can override ([#3379](https://github.com/everruns/bashkit/pull/3379)).
 - **Node: `fromSnapshot` restores shells with `customBuiltins` or `commands`.** It failed with "missing builtins", and `Bash.fromSnapshot` ignored `commands` ([#3342](https://github.com/everruns/bashkit/pull/3342)).
 - **Node: `BashTool.help()` lists the commands added with `commands` and `addCommand`.** ([#3342](https://github.com/everruns/bashkit/pull/3342))
 - **Node: a request in a callback that is still open at the shell's timeout** ends the script with 124, as other timeouts do, and no longer with 1 at times ([#3342](https://github.com/everruns/bashkit/pull/3342)).
