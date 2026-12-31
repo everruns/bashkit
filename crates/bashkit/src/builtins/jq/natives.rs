@@ -224,12 +224,15 @@ where
             })
         }),
         ("gmtime", v(0), |cv| {
-            bome(timestamp(&cv.1).and_then(|at| fields(at.to_zoned(TimeZone::UTC).datetime())))
+            bome(
+                timestamp(&cv.1)
+                    .and_then(|at| fields(at.to_zoned_datetime(TimeZone::UTC).datetime())),
+            )
         }),
         ("mktime", v(0), |cv| {
             bome(civil(&cv.1).and_then(|wall| {
                 let at = wall
-                    .to_zoned(TimeZone::UTC)
+                    .to_zoned_datetime(TimeZone::UTC)
                     .map_err(Error::str)?
                     .timestamp();
                 epoch(at, at.subsec_nanosecond() > 0)
@@ -262,8 +265,8 @@ pub(super) fn epoch<V: ValT>(at: Timestamp, fraction: bool) -> ValR<V> {
 /// Formats seconds since the epoch, or a "broken down time" of `zone`.
 pub(super) fn strftime<V: ValT>(time: &V, format: &str, zone: TimeZone) -> ValR<V> {
     let zoned = match time.clone().into_seq::<Vec<V>>() {
-        Ok(_) => civil(time)?.to_zoned(zone).map_err(Error::str)?,
-        Err(_) => timestamp(time)?.to_zoned(zone),
+        Ok(_) => civil(time)?.to_zoned_datetime(zone).map_err(Error::str)?,
+        Err(_) => timestamp(time)?.to_zoned_datetime(zone),
     };
     strtime::format(format, &zoned)
         .map(V::from)

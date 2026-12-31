@@ -44,12 +44,6 @@ updates:
         update-types:
           - "version-update:semver-major"
           - "version-update:semver-minor"
-      # The monty-types fork is on jiff 0.2, so 1.x would link a second jiff.
-      # Drop this once it has moved. jiff-tzdb, the zone data,
-      # is not held back.
-      - dependency-name: "jiff"
-        update-types:
-          - "version-update:semver-major"
       # monty/monty-types are not used from crates.io: bashkit embeds patched
       # forks (crates/bashkit-monty, crates/bashkit-monty-types) that add a
       # per-VM memory probe and a checkpoint hook. A registry bump would not
@@ -59,7 +53,7 @@ updates:
       - dependency-name: "monty-types"
       - dependency-name: "monty-macros"
 
-      # Crates only the two forks declare. The forks track Monty 1.5.0's own
+      # Crates only the two forks declare. The forks track Monty 1.7.0's own
       # dependency versions and move only when upstream source is re-copied;
       # a Dependabot bump edits the fork manifests directly (#2848 bumped
       # ruff_python_* 0.0.14 -> 0.0.20 and unicode_names2 1 -> 4, and failed
@@ -70,18 +64,17 @@ updates:
       # there as well as in the workspace), which check_monty_fork.py rejects
       # unless the fork's line carries a `bashkit fork:` marker. So taking one
       # of those bumps means moving the fork line and marking it, not just the
-      # workspace line; getrandom and jiter are marked that way today.
+      # workspace line; fancy-regex and nix are marked that way today.
       # scripts/tests/test_dependabot_coverage.py keeps this list complete.
       - dependency-name: "ahash"
+      - dependency-name: "bytecount"
       - dependency-name: "hashbrown"
-      - dependency-name: "itertools"
       - dependency-name: "itoa"
       - dependency-name: "jiter"
       - dependency-name: "libm"
       - dependency-name: "memchr"
       - dependency-name: "minicbor-serde"
       - dependency-name: "num-integer"
-      - dependency-name: "postcard"
       - dependency-name: "ruff_python_ast"
       - dependency-name: "ruff_python_codegen"
       - dependency-name: "ruff_python_parser"
@@ -95,6 +88,7 @@ updates:
       - dependency-name: "unicode-general-category"
       - dependency-name: "unicode-normalization"
       - dependency-name: "unicode_names2"
+      - dependency-name: "wide"
 
       # wasmtime is pinned exactly: the `cpython` feature embeds a
       # module precompiled by build.rs, and a precompiled module loads only
@@ -174,11 +168,6 @@ updates:
       # carries for turso_core (#3152). The "/" entry already ignores it;
       # the ignore is per-entry. Keep in step with the "/" entry.
       - dependency-name: "branches"
-
-      # jiff's major version, likewise. Keep in step with the "/" entry.
-      - dependency-name: "jiff"
-        update-types:
-          - "version-update:semver-major"
 
   # The remaining cargo workspaces. Each has its own lockfile, so neither the
   # "/" entry nor the fuzz entry above reaches them.

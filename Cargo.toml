@@ -82,8 +82,8 @@ fancy-regex = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 # Named time zones only (bashkit's `tzdata`). jiff-tzdb is the IANA database as
 # plain data and jiff reads it, so new zone rules are a jiff-tzdb update alone.
-# jiff stays on 0.2, the version of monty-types, to link it once.
-jiff = { version = "0.2", default-features = false, features = ["std"] }
+# jiff follows the major version of monty-types, to link it once.
+jiff = { version = "1.0", default-features = false, features = ["std"] }
 jiff-tzdb = "1"
 encoding_rs = "0.8"
 # In-process terminal screen model (terminal feature)

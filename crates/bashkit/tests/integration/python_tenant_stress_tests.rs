@@ -297,7 +297,7 @@ async fn huge_single_allocations_are_refused_up_front() {
             // Both errors are the refusal this test is about, raised before
             // anything is allocated. `MemoryError` is the requested size
             // measured against the tenant's limit; `OverflowError` is a length
-            // that is not representable at all, which Monty 1.5 rejects
+            // that is not representable at all, which Monty rejects
             // earlier still (`'ab' * (2**62)` would be 2**63 bytes). CPython
             // raises `OverflowError` there too. Anything else -- a crash, a
             // different exception, or success -- is a failure.

@@ -80,7 +80,7 @@ regen-capability-parity:
 check-workflow-parity: _ensure-pyyaml
     python3 scripts/check_workflow_parity.py
 
-# Monty forks differ from upstream 1.5.0 only at `bashkit fork:` markers
+# Monty forks differ from upstream 1.7.0 only at `bashkit fork:` markers
 check-monty-fork:
     python3 scripts/check_monty_fork.py
 
