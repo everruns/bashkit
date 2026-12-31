@@ -557,3 +557,36 @@ async fn exec_script_shebang_fallback_runs_bash() {
     let r = bash.exec("/a.sh; /b.sh; /c.sh; /d.sh").await.unwrap();
     assert_eq!(r.stdout, "a\nb\nc\nd\n");
 }
+
+/// A machine program on a mounted host directory is refused as bash does it,
+/// not read as a script.
+#[tokio::test]
+async fn exec_binary_file_is_refused() {
+    let mut bash = Bash::new();
+    let fs = bash.fs();
+    for path in ["/app", "/usr/bin/tool"] {
+        fs.write_file(Path::new(path), b"\x7fELF\x02\x01\x01\0\0\0echo no\n")
+            .await
+            .unwrap();
+        fs.chmod(Path::new(path), 0o755).await.unwrap();
+    }
+
+    let by_path = bash.exec("/app").await.unwrap();
+    assert_eq!(by_path.exit_code, 126);
+    assert_eq!(by_path.stdout, "");
+    assert!(
+        by_path
+            .stderr
+            .ends_with("/app: cannot execute binary file: Exec format error\n"),
+        "{}",
+        by_path.stderr
+    );
+    let by_name = bash.exec("tool").await.unwrap();
+    assert_eq!(by_name.exit_code, 126);
+
+    // A NUL after the first line does not make a script binary.
+    fs.write_file(Path::new("/app"), b"echo yes\nexit\n\0\0")
+        .await
+        .unwrap();
+    assert_eq!(bash.exec("/app").await.unwrap().stdout, "yes\n");
+}

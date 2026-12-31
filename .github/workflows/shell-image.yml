@@ -1,0 +1,61 @@
+# Builds the container images whose shell is bashkit (images/shell) and tests the
+# Linux one in Docker. Publishes nothing.
+name: Shell image
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - "images/shell/**"
+      - "crates/bashkit-sh/**"
+      - "crates/bashkit/src/fs/**"
+      - "crates/bashkit/src/interpreter/stdin*.rs"
+      - "crates/bashkit-cli/src/interactive.rs"
+      - "crates/bashkit-java/src/wasi_fs.rs"
+      - ".github/workflows/shell-image.yml"
+  pull_request:
+    branches: [main]
+    paths: *paths
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Shell image (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-latest }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build
+        run: docker build -f images/shell/Dockerfile -t bashkit-shell .
+
+      - name: Test
+        run: images/shell/test.sh bashkit-shell
+
+      - name: Test with nothing that the shell does not need
+        if: ${{ !cancelled() }}
+        run: |
+          images/shell/test.sh bashkit-shell --network none --cap-drop ALL \
+            --security-opt no-new-privileges --security-opt seccomp=images/shell/seccomp.json
+
+  wasi:
+    name: Shell image (WASI)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build
+        run: docker build -f images/shell/Dockerfile --target wasi -t bashkit-shell:wasi .

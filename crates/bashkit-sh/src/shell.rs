@@ -1,0 +1,226 @@
+//! The shell itself; `main.rs` says what it is for.
+
+use std::io::{IsTerminal, Read, Write};
+use std::sync::Arc;
+
+use bashkit::{
+    Bash, BashBuilder, ExecOptions, ExecutionLimits, ExecutionProfile, ExecutionProfileName,
+    FileReader, FileSystem, MemoryLimits, async_trait,
+};
+
+#[cfg(all(unix, feature = "interactive"))]
+#[path = "../../bashkit-cli/src/interactive.rs"]
+mod interactive;
+#[cfg(target_os = "wasi")]
+#[path = "../../bashkit-java/src/wasi_fs.rs"]
+#[allow(dead_code)]
+mod wasi_fs;
+
+/// Largest file that a command reads as a whole (`cat` and others read larger
+/// ones in parts). The container's memory limit is the real bound.
+#[cfg(unix)]
+const MAX_READ_BYTES: u64 = 64 * 1024 * 1024;
+
+pub fn main() {
+    std::panic::set_hook(Box::new(|_| eprintln!("sh: internal error")));
+    #[cfg(unix)]
+    end_on_signals();
+
+    let args: Vec<String> = std::env::args_os()
+        .skip(1)
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    let runtime = {
+        let mut b = tokio::runtime::Builder::new_current_thread();
+        b.enable_time();
+        #[cfg(feature = "http")]
+        b.enable_io();
+        b.build().expect("runtime")
+    };
+    let code = match root() {
+        Ok(root) => runtime.block_on(run(args, root)),
+        Err(e) => fail(&format!("cannot open /: {e}"), 126),
+    };
+    let _ = std::io::stdout().flush();
+    std::process::exit(code);
+}
+
+fn fail(message: &str, code: i32) -> i32 {
+    eprintln!("sh: {message}");
+    code
+}
+
+/// The kernel drops signals that process 1 has no handler for: without these,
+/// `docker stop` waits ten seconds and Ctrl-C does nothing.
+#[cfg(unix)]
+fn end_on_signals() {
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM};
+    let always = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    for signal in [SIGTERM, SIGHUP, SIGQUIT, SIGINT] {
+        // At a prompt, Ctrl-C belongs to the line editor.
+        if signal == SIGINT && at_prompt() {
+            continue;
+        }
+        let _ = signal_hook::flag::register_conditional_shutdown(
+            signal,
+            128 + signal,
+            Arc::clone(&always),
+        );
+    }
+}
+
+/// `sh` alone, or with nothing but `-i`/`-l`, on a terminal.
+fn at_prompt() -> bool {
+    std::env::args()
+        .skip(1)
+        .all(|a| matches!(a.as_str(), "-i" | "-l" | "-il" | "-li" | "--login"))
+        && std::io::stdin().is_terminal()
+}
+
+#[cfg(unix)]
+fn root() -> std::io::Result<Arc<dyn FileSystem>> {
+    let real = bashkit::RealFs::new("/", bashkit::RealFsMode::ReadWrite)?
+        .with_max_read_size(MAX_READ_BYTES);
+    let shell = std::env::current_exe().unwrap_or_else(|_| "/bin/sh".into());
+    Ok(Arc::new(bashkit::PosixFs::new(crate::root::Root::new(
+        real, shell,
+    ))))
+}
+
+/// The directory that the runtime opened for the container as `/`.
+#[cfg(target_os = "wasi")]
+fn root() -> std::io::Result<Arc<dyn FileSystem>> {
+    std::fs::read_dir("/")?;
+    Ok(Arc::new(bashkit::PosixFs::new(wasi_fs::WasiFs::default())))
+}
+
+/// No limit on how much data passes through or how long it takes: what a
+/// container may use is set on the container. The limits on nesting stay, since
+/// they protect the stack.
+fn limits() -> ExecutionLimits {
+    ExecutionLimits::cli()
+        .max_work_units(u64::MAX)
+        .max_aggregate_input_bytes(u64::MAX)
+        .max_live_intermediate_bytes(u64::MAX)
+        .max_stdout_bytes(usize::MAX)
+        .max_stderr_bytes(usize::MAX)
+        .max_seq_output_bytes(usize::MAX)
+        .max_awk_output_bytes(usize::MAX)
+        .max_word_split_fields(usize::MAX)
+        .max_word_split_bytes(usize::MAX)
+}
+
+fn shell(root: Arc<dyn FileSystem>) -> BashBuilder {
+    let prompt = at_prompt();
+    let mut builder = Bash::builder()
+        .profile(ExecutionProfile::named(ExecutionProfileName::Interactive))
+        .limits(limits())
+        .memory_limits(MemoryLimits::unlimited())
+        .fs(root)
+        .cwd(std::env::current_dir().unwrap_or_else(|_| "/".into()))
+        .tty(0, prompt || std::io::stdin().is_terminal())
+        .tty(1, prompt || std::io::stdout().is_terminal())
+        .tty(2, prompt || std::io::stderr().is_terminal());
+    for (name, value) in std::env::vars_os() {
+        if let (Ok(name), Ok(value)) = (name.into_string(), value.into_string()) {
+            match name.as_str() {
+                "HOSTNAME" => builder = builder.hostname(&value),
+                "USER" => builder = builder.username(&value),
+                _ => {}
+            }
+            builder = builder.env(name, value);
+        }
+    }
+    #[cfg(feature = "http")]
+    {
+        builder = builder.network(bashkit::NetworkAllowlist::allow_all());
+    }
+    #[cfg(feature = "git")]
+    {
+        builder = builder.command("git", bashkit_git::Git::new());
+    }
+    builder
+}
+
+async fn run(args: Vec<String>, root: Arc<dyn FileSystem>) -> i32 {
+    #[cfg(all(unix, feature = "interactive"))]
+    if at_prompt() {
+        return prompt(root).await;
+    }
+    let mut options = ExecOptions::new().arg0("sh").positional(args);
+    if !std::io::stdin().is_terminal() {
+        options = options.stdin_reader(Box::new(Input));
+    }
+    let mut bash = shell(root).build();
+    let result = bash
+        .execute(r#"sh "$@""#)
+        .options(options)
+        .stdout_fn(|bytes| async move { emit(std::io::stdout(), &bytes) })
+        .stderr_fn(|bytes| async move { emit(std::io::stderr(), &bytes) })
+        .await;
+    match result {
+        Ok(result) => result.exit_code,
+        Err(e) => fail(&e.to_string(), 1),
+    }
+}
+
+/// The container's stdin, read when a command asks for it: `docker run -i` and
+/// containerd can leave it open for good.
+struct Input;
+
+#[async_trait]
+impl FileReader for Input {
+    async fn read_at(&mut self, _offset: u64, max_len: usize) -> bashkit::Result<Vec<u8>> {
+        let read = move || {
+            let mut part = vec![0; max_len.min(64 * 1024)];
+            // A container without `-i` can have a stdin that is closed.
+            let n = std::io::stdin().lock().read(&mut part).unwrap_or(0);
+            part.truncate(n);
+            part
+        };
+        // Background jobs go on while a command waits. WASI has one thread.
+        #[cfg(unix)]
+        return Ok(tokio::task::spawn_blocking(read).await.unwrap_or_default());
+        #[cfg(target_os = "wasi")]
+        return Ok(read());
+    }
+
+    fn size(&self) -> u64 {
+        0
+    }
+}
+
+fn emit(mut to: impl Write, bytes: &[u8]) -> bashkit::Result<()> {
+    to.write_all(bytes)?;
+    Ok(to.flush()?)
+}
+
+#[cfg(all(unix, feature = "interactive"))]
+async fn prompt(root: Arc<dyn FileSystem>) -> i32 {
+    use std::sync::atomic::Ordering;
+    let state = Arc::new(interactive::ExitState::new());
+    let exit = Arc::clone(&state);
+    let bash = shell(root)
+        .on_exit(Box::new(move |event| {
+            exit.code.store(event.code, Ordering::Relaxed);
+            exit.requested.store(true, Ordering::Release);
+            bashkit::hooks::HookAction::Continue(event)
+        }))
+        .build();
+    match interactive::run(bash, state).await {
+        Ok(code) => code,
+        Err(e) => fail(&e.to_string(), 1),
+    }
+}
+
+/// Used by the line editor that this program shares with the CLI.
+#[cfg(all(unix, feature = "interactive"))]
+async fn write_output_chunk<W: tokio::io::AsyncWrite + Unpin>(
+    mut writer: W,
+    bytes: Vec<u8>,
+) -> bashkit::Result<()> {
+    use tokio::io::AsyncWriteExt;
+    writer.write_all(&bytes).await?;
+    writer.flush().await?;
+    Ok(())
+}

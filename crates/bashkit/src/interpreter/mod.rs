@@ -3929,6 +3929,12 @@ impl Interpreter {
         self.stdin = stdin::ShellStdin::new(Some(stdin.marked_seekable()), None);
     }
 
+    /// As [`set_pipeline_stdin`](Self::set_pipeline_stdin), read on demand.
+    pub(crate) fn set_live_stdin(&mut self, reader: Box<dyn crate::fs::FileReader>) -> Result<()> {
+        self.stdin = stdin::ShellStdin::of_input(reader, &self.execution_budget)?;
+        Ok(())
+    }
+
     /// Set an environment variable.
     pub fn set_env(&mut self, key: &str, value: &str) {
         self.env_mut().insert(key.to_string(), value.to_string());
@@ -12590,7 +12596,20 @@ impl Interpreter {
                 126,
             )));
         }
-        Ok(self.fs.read_file(path).await.map_err(|_| missing())?)
+        let raw = self.fs.read_file(path).await.map_err(|_| missing())?;
+        // A program for the machine, on a mounted host directory: there is no
+        // process to run it in, and as a script it would only be noise. bash
+        // looks for a NUL in the first line as well (`check_binary_file`).
+        let first_line = raw[..raw.len().min(80)].split(|&b| b == b'\n').next();
+        if first_line.is_some_and(|line| line.contains(&0)) {
+            return Err(Box::new(ExecResult::err(
+                self.diag(format!(
+                    "{name}: cannot execute binary file: Exec format error\n"
+                )),
+                126,
+            )));
+        }
+        Ok(raw)
     }
 
     /// Search $PATH for an executable script and run it.

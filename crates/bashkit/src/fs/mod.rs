@@ -724,20 +724,24 @@ pub(crate) async fn canonicalize(fs: &dyn FileSystem, path: &Path) -> crate::Res
 /// An error aborts the read. `None` selects the ordinary read behavior.
 #[cfg(any(
     not(target_family = "wasm"),
+    target_os = "wasi",
     feature = "python",
     feature = "typescript"
 ))]
 pub type ReadCharge<'a> = Option<&'a (dyn Fn(usize) -> crate::error::Result<()> + Sync)>;
 
-/// Read admission is inactive in WebAssembly builds without embedded runtimes.
+/// Read admission is inactive in browser WebAssembly builds without embedded
+/// runtimes. WASI keeps it: its files are the host's, not the shell's own.
 #[cfg(all(
     target_family = "wasm",
+    not(target_os = "wasi"),
     not(any(feature = "python", feature = "typescript"))
 ))]
 pub type ReadCharge<'a> = Option<std::convert::Infallible>;
 
 #[cfg(any(
     not(target_family = "wasm"),
+    target_os = "wasi",
     feature = "python",
     feature = "typescript"
 ))]
@@ -748,6 +752,7 @@ pub fn charge_read(charge: ReadCharge<'_>, bytes: usize) -> crate::error::Result
 
 #[cfg(all(
     target_family = "wasm",
+    not(target_os = "wasi"),
     not(any(feature = "python", feature = "typescript"))
 ))]
 /// No reservation is needed without embedded runtimes.

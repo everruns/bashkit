@@ -24,6 +24,7 @@ Bashkit uses a Cargo workspace with multiple crates:
 | `crates/bashkit/` | Core library (parser, interpreter, VFS, builtins, tool contract) |
 | `crates/bashkit-scripted-tool/` | `ScriptedTool`, `ToolDef`, `ToolRegistry` (published, lockstep with core) |
 | `crates/bashkit-cli/` | CLI binary |
+| `crates/bashkit-sh/` | `/bin/sh` of a container image, on the real root (not published) |
 | `crates/bashkit-python/` | Python bindings (PyO3) |
 | `crates/bashkit-js/` | JavaScript bindings (NAPI-RS) |
 | `crates/bashkit-capi/` | Versioned native C ABI |

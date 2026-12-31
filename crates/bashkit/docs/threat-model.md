@@ -51,7 +51,7 @@ through configurable limits.
 | Tar bomb (TM-DOS-008) | `tar -xf bomb.tar` | FS limits | MITIGATED |
 | Recursive copy (TM-DOS-009) | `cp -r /tmp /tmp/copy` | FS limits | MITIGATED |
 | Append flood (TM-DOS-010) | `while true; do echo x >> f; done` | FS + loop limits | MITIGATED |
-| RealFs append memory exhaustion (TM-DOS-105) | Tiny append to a large writable host file | Stream existing bytes into atomic sibling staging with bounded memory | MITIGATED |
+| RealFs append memory exhaustion (TM-DOS-105) | Tiny append to a large writable host file | Add to the file in place, and cut a write that failed off again | MITIGATED |
 | RealFs whole-file read memory exhaustion (TM-DOS-148) | Whole-file reads can allocate before command-level resource accounting | Check the opened file size before allocating and cap each whole-file read at `FsLimits::max_file_size` (default 10 MB) in both mount modes; larger files are read in 64 KiB parts, charged to `max_aggregate_input_bytes` | MITIGATED |
 | Embedded runtime VFS reads (TM-DOS-150) | File reads and directory listings can allocate while the VM is suspended | Reserve storage against runtime memory and shared request limits before reading and meter the returned values | MITIGATED |
 | Lazy filesystem fetch amplification (TM-DOS-159) | A script over a [`LazyFs`] mount walks a large remote tree, invents paths or re-reads oversized files | Only declared paths reach the provider; entry names are validated; listings (100k entries each, 1M cached) and content (`FsLimits`) are bounded with eviction; declared oversize files are refused before fetching; concurrent first reads share one call; the execution deadline drops pending calls | MITIGATED |
@@ -1027,6 +1027,7 @@ an embedder-supplied JavaScript object.
 | Java filesystem widens the sandbox (TM-FS-019) | `fileSystem(path)` gives a script the embedder's `java.nio` filesystem | The default root is private and in memory; a caller-supplied root is the embedder's to scope, and gets only the filesystem limits the embedder sets | ACCEPTED |
 | Java `username` escapes a caller-supplied root (TM-FS-020) | `username("../../x")` made the binding create directories outside the root | `username` must be one path segment | MITIGATED |
 | Builder files change the mode of host mounts (TM-FS-021) | With any `mount_text` file, writes into a read-only host mount succeeded in memory and writes into a writable one never reached the host | The copy-on-write layer of those files is below the host mounts; only the given files show through | MITIGATED |
+| A shell on the real root outside of a container (TM-FS-022) | `bashkit-sh`, the `/bin/sh` of a container image, gives scripts the machine's files and environment | A separate, unpublished program; the CLI cannot be turned into it. The container is the boundary | ACCEPTED (container only) |
 
 ### Unicode Security (TM-UNI-*)
 

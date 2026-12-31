@@ -49,6 +49,15 @@ pub(crate) struct FileParts {
 }
 
 impl FileParts {
+    /// The input of a run, which the host reads when the script asks.
+    pub(crate) fn of_input(reader: Box<dyn FileReader>, budget: &ExecutionBudget) -> Self {
+        Self {
+            reader,
+            pos: 0,
+            budget: Some(budget.clone()),
+        }
+    }
+
     /// `None`: read `path` whole. That also reports what is wrong with it.
     pub(crate) async fn open(
         fs: &dyn FileSystem,

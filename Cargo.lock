@@ -796,6 +796,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "bashkit-sh"
+version = "0.26.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "bashkit",
+ "bashkit-git",
+ "rustyline",
+ "signal-hook",
+ "tempfile",
+ "terminal_size",
+ "tokio",
+]
+
+[[package]]
 name = "bashkit-wasm"
 version = "0.26.0"
 dependencies = [

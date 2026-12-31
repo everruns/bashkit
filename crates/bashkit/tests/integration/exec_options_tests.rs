@@ -312,3 +312,95 @@ async fn exec_with_options_timeout_never_extends_configured_limit() {
         other => panic!("expected configured timeout to win, got {other:?}"),
     }
 }
+
+/// Hands out its parts one by one, then stays open like a pipe whose writer
+/// lives on.
+struct OpenPipe {
+    parts: std::collections::VecDeque<&'static str>,
+    reads: Arc<Mutex<usize>>,
+    ends: bool,
+}
+
+#[bashkit::async_trait]
+impl bashkit::FileReader for OpenPipe {
+    async fn read_at(&mut self, _offset: u64, _max: usize) -> bashkit::Result<Vec<u8>> {
+        *self.reads.lock().unwrap() += 1;
+        match self.parts.pop_front() {
+            Some(part) => Ok(part.as_bytes().to_vec()),
+            None if self.ends => Ok(Vec::new()),
+            None => std::future::pending().await,
+        }
+    }
+    fn size(&self) -> u64 {
+        0
+    }
+}
+
+async fn with_reader(parts: &[&'static str], ends: bool, script: &str) -> (String, usize) {
+    let reads = Arc::new(Mutex::new(0));
+    let reader = OpenPipe {
+        parts: parts.iter().copied().collect(),
+        reads: Arc::clone(&reads),
+        ends,
+    };
+    let result = Bash::new()
+        .exec_with_options(script, ExecOptions::new().stdin_reader(Box::new(reader)))
+        .await
+        .unwrap();
+    let reads = *reads.lock().unwrap();
+    (result.stdout.to_string(), reads)
+}
+
+/// A script that reads nothing does not wait for input that never ends.
+#[tokio::test]
+async fn stdin_reader_is_not_read_unasked() {
+    let script = "echo a; ls / >/dev/null; sh -c 'echo b'; echo c | cat";
+    assert_eq!(
+        with_reader(&[], false, script).await,
+        ("a\nb\nc\n".into(), 0)
+    );
+}
+
+/// Commands take what they need and leave the rest, across child shells.
+#[tokio::test]
+async fn stdin_reader_is_shared_and_read_as_needed() {
+    let script = "read a; sh -c 'read b; echo \"in $b\"'; echo \"out $a\"; head -n 1";
+    assert_eq!(
+        with_reader(&["1\n2", "\n3\n"], false, script).await,
+        ("in 2\nout 1\n3\n".into(), 2)
+    );
+}
+
+/// Commands that want everything read to the end, and the end stays the end.
+#[tokio::test]
+async fn stdin_reader_is_read_to_its_end() {
+    let (out, _) = with_reader(&["b\n", "a\n"], true, "sort; wc -c; read x || echo end").await;
+    assert_eq!(out, "a\nb\n0\nend\n");
+    // `sh` without a file takes its script from there.
+    let (out, _) = with_reader(&["echo $1; ", "echo two"], true, "sh -s one").await;
+    assert_eq!(out, "one\ntwo\n");
+}
+
+/// Waiting for input ends with the execution's timeout.
+#[tokio::test]
+async fn stdin_reader_wait_is_bounded_by_the_timeout() {
+    use std::time::Duration;
+    let reader = OpenPipe {
+        parts: Default::default(),
+        reads: Default::default(),
+        ends: false,
+    };
+    let options = ExecOptions::new()
+        .stdin_reader(Box::new(reader))
+        .timeout(Duration::from_millis(100));
+    let mut bash = Bash::new();
+    let result = bash.exec_with_options("cat", options).await;
+    assert!(matches!(
+        result,
+        Err(bashkit::Error::ResourceLimit(
+            bashkit::LimitExceeded::Timeout(_)
+        ))
+    ));
+    // Nothing of it is left for the next execution.
+    assert_eq!(bash.exec("cat; echo ok").await.unwrap().stdout, "ok\n");
+}

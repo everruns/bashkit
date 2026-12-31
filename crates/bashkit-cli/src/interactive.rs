@@ -530,8 +530,8 @@ pub async fn run(mut bash: bashkit::Bash, exit_state: Arc<ExitState>) -> Result<
 
             let exec_result = bash
                 .execute(&input)
-                .stdout_fn(|bytes| crate::write_output_chunk(tokio::io::stdout(), bytes))
-                .stderr_fn(|bytes| crate::write_output_chunk(tokio::io::stderr(), bytes))
+                .stdout_fn(|bytes| super::write_output_chunk(tokio::io::stdout(), bytes))
+                .stderr_fn(|bytes| super::write_output_chunk(tokio::io::stderr(), bytes))
                 .await;
 
             cancel_watcher.abort();
