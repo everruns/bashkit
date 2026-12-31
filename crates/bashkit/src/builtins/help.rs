@@ -249,13 +249,13 @@ const BUILTINS: &[CmdInfo] = &[
     CmdInfo {
         name: "cp",
         category: "files",
-        usage: "cp [-r] SRC DEST",
+        usage: "cp [-inru] SRC DEST",
         description: "Copy files",
     },
     CmdInfo {
         name: "mv",
         category: "files",
-        usage: "mv SRC DEST",
+        usage: "mv [-finuv] SRC DEST",
         description: "Move/rename files",
     },
     CmdInfo {
