@@ -796,6 +796,12 @@ criteria = "safe-to-deploy"
 delta = "0.2.7 -> 0.2.8"
 notes = "Reviewed Arc map uniqueness and equal size/alignment checks. Old T moves local and allocation becomes MaybeUninit U guard before closure, preserving allocation cleanup and preventing double-drop on panic. No ambient capability changes."
 
+[[audits.postcard]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "1.1.3 -> 1.2.0"
+notes = "Reviewed delta 1.1.3->1.2.0 from the published crates (crate checksums match the lockfile): the varint encoders gain a <128 fast path and a shift loop producing identical bytes, with safe checked indexing and no unsafe; Error replaces its serde derives with manual Serialize/Deserialize impls and serde drops the derive feature (it is a dev-dependency now), so postcard no longer pulls serde_derive in for downstream users; char deserialization now rejects a payload holding more than one char instead of ignoring the rest. The new heapless-v0_9 module, MaxSize impls for heapless 0.8/0.9 Vec/String and the enum-map 3.0 impl (which also needs experimental-derive) only mirror the existing heapless 0.7 API, sit behind off-by-default features, and carry docs warning that heapless 0.7 itself is hit by RUSTSEC-2026-0575. All unsafe blocks in the ser/de flavors are unchanged, there is no build script or proc-macro, and rust-version 1.88 is added, below the pinned toolchain. Bashkit enables only postcard's alloc feature (to_allocvec/from_bytes for the zapcode snapshot), so none of the new optional dependencies enter the graph. Source safety review of the delta, not a cryptographic proof."
+
 [[audits.pyo3]]
 who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"
