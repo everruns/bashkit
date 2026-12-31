@@ -2,6 +2,7 @@
 
 use async_trait::async_trait;
 
+use super::arg_parser::{OptArg, gnu_getopt};
 use super::{Builtin, Context};
 use crate::error::Result;
 use crate::interpreter::ExecResult;
@@ -14,7 +15,13 @@ pub struct Clear;
 
 #[async_trait]
 impl Builtin for Clear {
-    async fn execute(&self, _ctx: Context<'_>) -> Result<ExecResult> {
+    async fn execute(&self, ctx: Context<'_>) -> Result<ExecResult> {
+        // -T names a terminal type and -x keeps the scrollback: the output is
+        // the same for each type and never clears the scrollback.
+        let longs: &[(&str, OptArg, char)] = &[];
+        if let Err(usage) = gnu_getopt("clear", ctx.args, "T:x", longs, true, 1) {
+            return Ok(usage);
+        }
         // ESC[2J clears the screen, ESC[H moves cursor to top-left
         Ok(ExecResult::ok("\x1b[2J\x1b[H".to_string()))
     }

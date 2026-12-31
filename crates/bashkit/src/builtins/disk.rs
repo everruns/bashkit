@@ -38,6 +38,8 @@ struct DuOptions {
     total: bool,
     max_depth: Option<usize>,
     scale: DuScale,
+    /// Ends each line: `-0` makes it NUL.
+    end: char,
 }
 
 fn parse_block_size(s: &str) -> Option<u64> {
@@ -94,6 +96,7 @@ fn parse_du_args(args: &[String]) -> std::result::Result<(DuOptions, Vec<String>
         total: false,
         max_depth: None,
         scale: DuScale::Blocks(1024),
+        end: '\n',
     };
     let mut summarize = false;
     for o in parsed {
@@ -130,6 +133,7 @@ fn parse_du_args(args: &[String]) -> std::result::Result<(DuOptions, Vec<String>
                     }
                 }
             }
+            '0' => opts.end = '\0',
             // Accepted for compatibility: the VFS has no devices or hard
             // links to count, and sizes are always apparent sizes.
             _ => {}
@@ -198,6 +202,7 @@ impl Builtin for Du {
             ctx.args,
             "Usage: du [OPTION]... [FILE]...\n\
              Estimate file space usage.\n\n\
+             \x20 -0, --null\tend each output line with NUL, not newline\n\
              \x20 -a, --all\twrite counts for all files, not just directories\n\
              \x20 -b, --bytes\tprint sizes in bytes\n\
              \x20 -B, --block-size=SIZE\tscale sizes by SIZE\n\
@@ -248,8 +253,9 @@ impl Builtin for Du {
         }
         if opts.total {
             output.push_str(&format!(
-                "{}\ttotal\n",
-                format_size(grand_total, opts.scale)
+                "{}\ttotal{}",
+                format_size(grand_total, opts.scale),
+                opts.end
             ));
         }
 
@@ -289,8 +295,9 @@ impl DuWalk<'_, '_> {
             if !metadata.file_type.is_dir() {
                 if shown && (self.opts.all || depth == 0) {
                     self.output.push_str(&format!(
-                        "{}\t{display}\n",
-                        format_size(metadata.size, self.opts.scale)
+                        "{}\t{display}{}",
+                        format_size(metadata.size, self.opts.scale),
+                        self.opts.end
                     ));
                 }
                 return Ok(metadata.size);
@@ -313,8 +320,9 @@ impl DuWalk<'_, '_> {
             }
             if shown {
                 self.output.push_str(&format!(
-                    "{}\t{display}\n",
-                    format_size(total, self.opts.scale)
+                    "{}\t{display}{}",
+                    format_size(total, self.opts.scale),
+                    self.opts.end
                 ));
             }
             Ok(total)

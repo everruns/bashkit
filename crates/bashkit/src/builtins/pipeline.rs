@@ -1084,7 +1084,7 @@ fn parse_watch(args: &[String]) -> std::result::Result<WatchArgs, String> {
         } else if arg == "-x" || arg == "--exec" {
             parsed.exec = true;
         } else if arg.starts_with('-') && arg != "-" {
-            // Skip other options for compatibility
+            return Err(super::helpers::invalid_option_text("watch", arg));
         } else {
             parsed.command = args[i..].to_vec();
             return Ok(parsed);

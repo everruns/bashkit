@@ -37,7 +37,8 @@ macro_rules! digest_builtin {
                         "  -c, --check\tread checksums from the FILEs and check them\n",
                         "  --quiet\tdon't print OK for each successfully verified file\n",
                         "  --status\tdon't output anything, status code shows success\n",
-                        "  -b, -t\taccepted for compatibility (no effect)\n",
+                        "  -b, --binary\tput '*' before each file name\n",
+                        "  -t, --text\tput a space before each file name (default)\n",
                         "  --help\tdisplay this help and exit\n",
                         "  --version\toutput version information and exit\n"
                     ),
@@ -64,6 +65,14 @@ struct CheckOpts {
     check: bool,
     quiet: bool,
     status: bool,
+    /// Name each line that is no checksum.
+    warn: bool,
+    /// Such a line is a failure.
+    strict: bool,
+    /// Files that are not there do not count.
+    ignore_missing: bool,
+    /// `-b`: ` *` before the name. The digest is the same.
+    binary: bool,
 }
 
 async fn read_operand(ctx: &Context<'_>, file: &str) -> std::result::Result<Vec<u8>, String> {
@@ -140,7 +149,11 @@ pub(super) async fn checksum_execute_args<D: Digest>(
             "--check" => opts.check = true,
             "--quiet" => opts.quiet = true,
             "--status" => opts.status = true,
-            "--binary" | "--text" | "--warn" | "--strict" | "--ignore-missing" => {}
+            "--warn" => opts.warn = true,
+            "--strict" => opts.strict = true,
+            "--ignore-missing" => opts.ignore_missing = true,
+            "--binary" => opts.binary = true,
+            "--text" => opts.binary = false,
             long if long.starts_with("--") => {
                 return Ok(ExecResult::err(
                     format!("{}: unrecognized option '{}'\n", cmd, long),
@@ -151,7 +164,9 @@ pub(super) async fn checksum_execute_args<D: Digest>(
                 for c in short[1..].chars() {
                     match c {
                         'c' => opts.check = true,
-                        'b' | 't' | 'w' => {}
+                        'b' => opts.binary = true,
+                        't' => opts.binary = false,
+                        'w' => opts.warn = true,
                         _ => {
                             return Ok(ExecResult::err(
                                 format!("{}: invalid option -- '{}'\n", cmd, c),
@@ -171,13 +186,36 @@ pub(super) async fn checksum_execute_args<D: Digest>(
         return check_sums::<D>(ctx, cmd, &files, &opts).await;
     }
 
+    let only_checks = [
+        (opts.ignore_missing, "--ignore-missing"),
+        (opts.status, "--status"),
+        (opts.warn, "--warn"),
+        (opts.quiet, "--quiet"),
+        (opts.strict, "--strict"),
+    ];
+    if let Some((_, option)) = only_checks.iter().find(|(given, _)| *given) {
+        // shasum is a Perl script with its own words.
+        let message = if cmd == "shasum" {
+            format!(
+                "shasum: {option} option used only when verifying checksums\n\
+                 Type shasum -h for help\n"
+            )
+        } else {
+            format!(
+                "{cmd}: the {option} option is meaningful only when verifying checksums\n\
+                 Try '{cmd} --help' for more information.\n"
+            )
+        };
+        return Ok(ExecResult::err(message, 1));
+    }
+
     let mut output = String::new();
     let mut errors = super::OperandErrors::default();
     for file in &files {
         match digest_operand::<D>(ctx, file).await? {
             Ok(digest) => {
                 output.push_str(&digest);
-                output.push_str("  ");
+                output.push_str(if opts.binary { " *" } else { "  " });
                 output.push_str(file);
                 output.push('\n');
             }
@@ -200,6 +238,7 @@ async fn check_sums<D: Digest>(
     let mut err = String::new();
     let (mut failed, mut unreadable, mut malformed, mut verified) =
         (0usize, 0usize, 0usize, 0usize);
+    let mut well_formed = 0usize;
 
     for list in files {
         let content = match read_operand(ctx, list).await {
@@ -211,13 +250,30 @@ async fn check_sums<D: Digest>(
             }
         };
         let text = String::from_utf8_lossy(&content);
-        for line in text.lines() {
+        for (number, line) in text.lines().enumerate() {
             let Some((hash, name)) = parse_check_line(line, hex_len) else {
                 if !line.trim().is_empty() && !line.starts_with('#') {
                     malformed += 1;
+                    if opts.warn {
+                        let kind = match cmd {
+                            "b2sum" => "BLAKE2b".to_string(),
+                            _ => cmd.trim_end_matches("sum").to_ascii_uppercase(),
+                        };
+                        err.push_str(&format!(
+                            "{cmd}: {list}: {}: improperly formatted {kind} checksum line\n",
+                            number + 1
+                        ));
+                    }
                 }
                 continue;
             };
+            well_formed += 1;
+            if opts.ignore_missing && name != "-" {
+                let path = super::resolve_path(ctx.cwd, name);
+                if !ctx.fs.exists(&path).await.unwrap_or(false) {
+                    continue;
+                }
+            }
             match digest_operand::<D>(ctx, name).await? {
                 Ok(digest) => {
                     verified += 1;
@@ -239,6 +295,13 @@ async fn check_sums<D: Digest>(
         }
     }
 
+    if well_formed > 0 && verified == 0 && unreadable == 0 {
+        err.push_str(&format!(
+            "{cmd}: {}: no file was verified\n",
+            files.join(" ")
+        ));
+        return Ok(finish(out, err, 1, opts));
+    }
     if verified == 0 && unreadable == 0 {
         err.push_str(&format!(
             "{cmd}: {}: no properly formatted checksum lines found\n",
@@ -268,7 +331,7 @@ async fn check_sums<D: Digest>(
             "{cmd}: WARNING: {failed} computed {s} did NOT match\n"
         ));
     }
-    let code = i32::from(failed > 0 || unreadable > 0);
+    let code = i32::from(failed > 0 || unreadable > 0 || (opts.strict && malformed > 0));
     Ok(finish(out, err, code, opts))
 }
 

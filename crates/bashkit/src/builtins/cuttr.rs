@@ -133,7 +133,15 @@ impl Builtin for Cut {
         }
 
         // Parse position specification (supports open-ended ranges like "3-" and "-3")
-        let positions = parse_position_spec(&spec);
+        let positions = match parse_position_spec(&spec, mode == CutMode::Fields) {
+            Ok(positions) => positions,
+            Err(message) => {
+                return Ok(ExecResult::err(
+                    format!("cut: {message}\nTry 'cut --help' for more information.\n"),
+                    1,
+                ));
+            }
+        };
         let out_delim = output_delimiter.unwrap_or_else(|| delimiter.to_string());
 
         let mut delim_buf = [0u8; 4];
@@ -253,36 +261,61 @@ enum Position {
     ToEnd(usize),     // N- (N to end)
 }
 
-/// Parse a position specification like "1", "1,3", "1-3", "3-", "-3"
-fn parse_position_spec(spec: &str) -> Vec<Position> {
+/// Parse a position specification like "1", "1,3", "1-3", "3-", "-3".
+/// `Err` is what GNU cut says about a bad one.
+fn parse_position_spec(spec: &str, fields: bool) -> std::result::Result<Vec<Position>, String> {
+    let from_one = || {
+        Err(if fields {
+            "fields are numbered from 1".to_string()
+        } else {
+            "byte/character positions are numbered from 1".to_string()
+        })
+    };
     let mut positions = Vec::new();
-
-    for part in spec.split(',') {
-        if let Some((start, end)) = part.split_once('-') {
-            if start.is_empty() {
-                // -N
-                if let Ok(n) = end.parse::<usize>() {
-                    positions.push(Position::FromStart(n));
-                }
-            } else if end.is_empty() {
-                // N-
-                if let Ok(n) = start.parse::<usize>() {
-                    positions.push(Position::ToEnd(n));
-                }
-            } else {
-                // N-M
-                let s: usize = start.parse().unwrap_or(1);
-                let e: usize = end.parse().unwrap_or(s);
-                positions.push(Position::Range(s, e));
+    let mut rest = spec;
+    loop {
+        let end = rest.find([',', ' ', '\t']).unwrap_or(rest.len());
+        let part = &rest[..end];
+        if let Some(bad) = part.find(|c: char| !c.is_ascii_digit() && c != '-') {
+            return Err(format!(
+                "invalid {} '{}'",
+                if fields {
+                    "field value"
+                } else {
+                    "byte/character position"
+                },
+                &rest[bad..]
+            ));
+        }
+        // Too large for a number is past the end of any line.
+        let number = |digits: &str| digits.parse::<usize>().unwrap_or(usize::MAX);
+        match part.split_once('-') {
+            None if part.is_empty() || number(part) == 0 => return from_one(),
+            None => positions.push(Position::Single(number(part))),
+            Some((_, end)) if end.contains('-') => {
+                return Err(if fields {
+                    "invalid field range".to_string()
+                } else {
+                    "invalid byte or character range".to_string()
+                });
             }
-        } else if let Ok(f) = part.parse::<usize>()
-            && f > 0
-        {
-            positions.push(Position::Single(f));
+            Some(("", "")) => return Err("invalid range with no endpoint: -".to_string()),
+            Some((start, _)) if !start.is_empty() && number(start) == 0 => return from_one(),
+            Some(("", end)) if number(end) == 0 => {
+                return Err("invalid decreasing range".to_string());
+            }
+            Some(("", end)) => positions.push(Position::FromStart(number(end))),
+            Some((start, "")) => positions.push(Position::ToEnd(number(start))),
+            Some((start, end)) if number(end) < number(start) => {
+                return Err("invalid decreasing range".to_string());
+            }
+            Some((start, end)) => positions.push(Position::Range(number(start), number(end))),
+        }
+        match rest.get(end + 1..) {
+            Some(next) => rest = next,
+            None => return Ok(positions),
         }
     }
-
-    positions
 }
 
 /// Resolve position specifications into concrete 1-indexed positions
@@ -938,7 +971,7 @@ mod tests {
     #[test]
     fn test_parse_position_spec() {
         // Resolved against 10 total positions
-        let resolve = |spec: &str| resolve_positions(&parse_position_spec(spec), 10);
+        let resolve = |spec: &str| resolve_positions(&parse_position_spec(spec, true).unwrap(), 10);
         assert_eq!(resolve("1"), vec![1]);
         assert_eq!(resolve("1,3"), vec![1, 3]);
         assert_eq!(resolve("1-3"), vec![1, 2, 3]);

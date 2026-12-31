@@ -548,11 +548,6 @@ impl HttpClient {
         }
     }
 
-    /// Validate a URL against the same allowlist and private-IP policy used before requests.
-    pub(crate) async fn validate_url(&self, url: &str) -> Result<()> {
-        self.enforce_url_security(url).await.map(|_| ())
-    }
-
     /// Enforce the allowlist and SSRF policy, returning the addresses the
     /// precheck resolved and validated (resolve-then-check). Empty when no
     /// resolution happened. Forwarded to custom transports as

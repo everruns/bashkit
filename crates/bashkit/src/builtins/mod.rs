@@ -46,6 +46,7 @@ mod compgen;
 mod coreutils_extra;
 mod csv;
 mod curl;
+pub(crate) use curl::args as curl_args;
 mod cuttr;
 mod date;
 mod dd;

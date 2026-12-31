@@ -2,6 +2,7 @@
 
 use async_trait::async_trait;
 
+use super::arg_parser::{OptArg, gnu_getopt};
 use super::{Builtin, Context};
 use crate::error::Result;
 use crate::fs::vfs_join;
@@ -31,44 +32,26 @@ struct WcFlags {
 }
 
 impl WcFlags {
+    /// The flags and the files.
     #[allow(clippy::result_large_err)]
-    fn parse(args: &[String]) -> std::result::Result<Self, ExecResult> {
-        let mut lines = false;
-        let mut words = false;
-        let mut bytes = false;
-        let mut chars = false;
-        let mut max_line_length = false;
-
-        for arg in args {
-            if !arg.starts_with('-') {
-                continue;
-            }
-            match arg.as_str() {
-                // Operand-shaped: "-" is stdin, "--" ends options; neither is a flag.
-                "-" | "--" => {}
-                "--lines" => lines = true,
-                "--words" => words = true,
-                "--bytes" => bytes = true,
-                "--chars" => chars = true,
-                "--max-line-length" => max_line_length = true,
-                // Unknown long option → reject (wc exits 1).
-                _ if arg.starts_with("--") => {
-                    return Err(super::invalid_option("wc", arg, 1));
-                }
-                _ => {
-                    for ch in arg[1..].chars() {
-                        match ch {
-                            'l' => lines = true,
-                            'w' => words = true,
-                            'c' => bytes = true,
-                            'm' => chars = true,
-                            'L' => max_line_length = true,
-                            _ => return Err(super::invalid_option("wc", &format!("-{ch}"), 1)),
-                        }
-                    }
-                }
-            }
-        }
+    fn parse(args: &[String]) -> std::result::Result<(Self, Vec<String>), ExecResult> {
+        let (opts, files) = gnu_getopt(
+            "wc",
+            args,
+            "lwcmL",
+            &[
+                ("bytes", OptArg::No, 'c'),
+                ("chars", OptArg::No, 'm'),
+                ("lines", OptArg::No, 'l'),
+                ("max-line-length", OptArg::No, 'L'),
+                ("words", OptArg::No, 'w'),
+            ],
+            true,
+            1,
+        )?;
+        let given = |key: char| opts.iter().any(|opt| opt.key == key);
+        let (mut lines, mut words, mut bytes) = (given('l'), given('w'), given('c'));
+        let (chars, max_line_length) = (given('m'), given('L'));
 
         // Default: show lines, words, bytes if no flags
         if !lines && !words && !bytes && !chars && !max_line_length {
@@ -77,13 +60,14 @@ impl WcFlags {
             bytes = true;
         }
 
-        Ok(Self {
+        let flags = Self {
             lines,
             words,
             bytes,
             chars,
             max_line_length,
-        })
+        };
+        Ok((flags, files))
     }
 
     /// Number of active count fields
@@ -111,16 +95,10 @@ impl Builtin for Wc {
         ) {
             return Ok(r);
         }
-        let flags = match WcFlags::parse(ctx.args) {
+        let (flags, files) = match WcFlags::parse(ctx.args) {
             Ok(f) => f,
             Err(e) => return Ok(e),
         };
-
-        let files: Vec<_> = ctx
-            .args
-            .iter()
-            .filter(|a| !a.starts_with('-') || a.as_str() == "-")
-            .collect();
 
         let mut output = String::new();
         let mut errors = super::OperandErrors::default();
@@ -178,22 +156,22 @@ impl Builtin for Wc {
                             }
                         }
                     };
-                    named.push(*file);
+                    named.push(file);
                     counted.push((counts, regular));
                     continue;
                 }
                 // Counting bytes/lines needs no decoded StreamData cache.
                 match ctx.fs.read_file(&path).await {
                     Ok(data) => {
-                        named.push(*file);
-                        counted.push((count_data(&data, &flags), regular && *file != "-"));
+                        named.push(file);
+                        counted.push((count_data(&data, &flags), regular && file != "-"));
                     }
                     Err(e) => {
                         errors.note(format!("wc: {file}: {}", crate::error::io_error_reason(&e)));
                         // GNU opens a directory, fails to read it, and still
                         // prints its (zero) counts.
                         if directory {
-                            named.push(*file);
+                            named.push(file);
                             counted.push((count_data(&[], &flags), false));
                         }
                     }
