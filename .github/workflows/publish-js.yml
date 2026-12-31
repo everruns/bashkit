@@ -11,6 +11,7 @@
 #     for a short-lived publish token and attaches provenance automatically
 #   - setup-node has no registry option: it would write an .npmrc carrying a
 #     placeholder auth token
+# THREAT[TM-INF-038]: no job here may use the Actions cache.
 
 name: Publish JS
 
@@ -102,25 +103,12 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
         with:
           node-version: "24.22.1"
-          cache: pnpm
-          cache-dependency-path: crates/bashkit-js/pnpm-lock.yaml
+          package-manager-cache: false # TM-INF-038
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@9522411a9bce8484da960823fc2f46e52f981f71 # 1.100.0
         with:
           targets: ${{ matrix.settings.target }}
-
-      - name: Cache cargo
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            ~/.napi-rs
-            .cargo-cache
-            target/
-          key: ${{ matrix.settings.target }}-cargo-${{ matrix.settings.host }}
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -215,8 +203,7 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
         with:
           node-version: ${{ matrix.node }}
-          cache: pnpm
-          cache-dependency-path: crates/bashkit-js/pnpm-lock.yaml
+          package-manager-cache: false # TM-INF-038
           architecture: ${{ matrix.settings.architecture }}
 
       - name: Install dependencies
@@ -341,8 +328,7 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
         with:
           node-version: ${{ matrix.node }}
-          cache: pnpm
-          cache-dependency-path: crates/bashkit-js/pnpm-lock.yaml
+          package-manager-cache: false # TM-INF-038
 
       - name: Output docker params
         id: docker
@@ -482,8 +468,7 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
         with:
           node-version: "24.22.1"
-          cache: pnpm
-          cache-dependency-path: crates/bashkit-js/pnpm-lock.yaml
+          package-manager-cache: false # TM-INF-038
 
       - name: Require npm with trusted publishing (>= 11.5.1)
         # npm trusted publishing (GitHub OIDC -> short-lived publish token)

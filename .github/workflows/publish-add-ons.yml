@@ -90,6 +90,8 @@ jobs:
           test "$(ls dist/*.whl | wc -l)" -eq 7
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false # TM-INF-038
 
       - run: uvx twine check dist/*
 
@@ -121,6 +123,7 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
         with:
           node-version: "24.22.1"
+          package-manager-cache: false # TM-INF-038
 
       - name: Require npm with trusted publishing (>= 11.5.1)
         run: |

@@ -19,6 +19,7 @@ Entries stay for about a month. Older ones are in the git history of this file.
 * **Core, for commands of other crates**: `Command::execution_plan` with `PlanDriver`, so that a command can start others within the shell's limits; `CommandContext::now` and `home`. Reads of host files that are in the page cache skip the thread pool on Linux (`rustix`).
 * **Links on namespaces**: `NamespaceFs` checks in `stat` where a link leads, and `FollowFs::lstat` asked for `stat`, so `ls -l` and `rm` failed on a link that leads nowhere or in a loop. It asks for `lstat` now. `tar -t` no longer lists the header entries of the pax format.
 * **Threats**: new TM-GIT-017 to TM-GIT-027 for repositories and servers that are hostile. TM-GIT-015 is a caller's risk now: `git log` prints messages raw, as real git does. See [Threat Model](security/threat-model.md).
+* **No caches in releases**: the workflows that build and publish packages no longer use the Actions cache. The job that publishes to npm restored a pnpm store written by jobs on main (CodeQL `actions/cache-poisoning`). The cargo caches never hit at a release tag, so builds take as long as before. See TM-INF-038 in the [Threat Model](security/threat-model.md).
 * **Eval**: repo tasks look for commits with `git log` in the hidden `verify` probe, no longer in `.git/commits`, a file of the old command.
 
 ## 2026-12-30

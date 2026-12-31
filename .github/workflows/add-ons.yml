@@ -116,6 +116,7 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
         with:
           node-version: "24.22.1"
+          package-manager-cache: false # TM-INF-038
 
       - name: Install Rust
         if: matrix.platform.node
@@ -182,7 +183,9 @@ jobs:
           # The ones of rust-toolchain.toml; see callback-platforms in python.yml.
           components: rustfmt, clippy
 
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      # THREAT[TM-INF-038]: a release run does not read a cache that main filled.
+      - if: ${{ !inputs.release }}
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: |
             .
@@ -200,6 +203,7 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
         with:
           node-version: "24.22.1"
+          package-manager-cache: false # TM-INF-038
 
       - name: Build the Python package
         run: |
