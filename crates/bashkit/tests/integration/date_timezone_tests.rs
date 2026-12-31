@@ -58,7 +58,13 @@ async fn invalid_timezone_fails_closed_without_echoing_host_state() {
         "../../etc/localtime",
         ":/etc/localtime",
         "Not/A_Real_Zone",
-        "CST6CDT,M3.2.0,M11.1.0",
+        ":CET-1",
+        "CET-1x",
+        "CET-1CEST,M13.1.0,M3.1.0",
+        // chrono cannot hold an offset of a day.
+        "XYZ-24",
+        "XYZ-23CEST",
+        "XYZ-20DDD-24,M3.2.0,M11.1.0",
     ] {
         let result = fixed_date(Some(tz), "date '+%Y-%m-%d %H:%M:%S %Z %z'").await;
         assert_eq!(result.exit_code, 0, "TZ={tz}: {}", result.stderr);
@@ -406,6 +412,7 @@ async fn every_command_that_shows_or_reads_local_time_follows_tz() {
     let script = "
 touch -d @1705315200 a && ls -l a | cut -d' ' -f2-
 ls -l | grep -o '20[0-9-]* [0-9:]*'
+stat a | grep Modify; stat -c %y a
 touch -t 202401151040 b && stat -c %Y b
 touch -t 01151040.30 b && stat -c %Y b
 touch -d '2024-07-01 12:00' b && stat -c %Y b
@@ -415,13 +422,17 @@ printf '%(%H:%M)T\\n' 1705315200
 echo | awk '{ print strftime(\"%H:%M\", 1705315200) }'
 find a -printf '%TH:%TM\\n'";
     let utc = "       0 2024-01-15 10:40 a\n2024-01-15 10:40\n\
+         Modify: 2024-01-15 10:40:00.000000000 +0000\n2024-01-15 10:40:00.000000000 +0000\n\
          1705315200\n1705315230\n1719835200\n10:40:00\n2024-01-15 10:40:00\n10:40\n10:40\n10:40\n";
     let chicago = "       0 2024-01-15 04:40 a\n2024-01-15 04:40\n\
+         Modify: 2024-01-15 04:40:00.000000000 -0600\n2024-01-15 04:40:00.000000000 -0600\n\
          1705336800\n1705336830\n1719853200\n04:40:00\n2024-01-15 04:40:00\n04:40\n04:40\n04:40\n";
     let script = format!("mkdir -p /tmp/z; cd /tmp/z{script}");
     for (tz, expected) in [
         (None, utc),
         (Some("America/Chicago"), chicago),
+        (Some("CST6CDT5,M3.2.0,M11.1.0"), chicago),
+        (Some("CCC6DDD"), chicago),
         (Some(":America/Chicago"), utc),
     ] {
         let result = fixed_date(tz, &script).await;
@@ -431,6 +442,21 @@ find a -printf '%TH:%TM\\n'";
     let result = fixed_date(Some("America/New_York"), "touch -t 202403100230 x").await;
     assert_eq!(result.exit_code, 1);
     assert_eq!(result.stderr, "touch: invalid date format '202403100230'\n");
+}
+
+/// glibc takes these dates when `TZ` has no rule and the host no `posixrules`.
+/// Recorded from GNU date 9.12 without that file.
+#[tokio::test]
+async fn daylight_saving_time_without_a_rule_has_the_dates_of_the_usa() {
+    let script = "for t in 1710032399 1710032400 1730591999 1730592000; do
+        date -d @$t '+%F %T %Z'; done; date -d '2024-03-10 02:30' +%s";
+    let result = fixed_date(Some("CET-1CEST"), script).await;
+    assert_eq!(
+        result.stdout,
+        "2024-03-10 01:59:59 CET\n2024-03-10 03:00:00 CEST\n\
+         2024-11-03 01:59:59 CEST\n2024-11-03 01:00:00 CET\n"
+    );
+    assert_eq!(result.stderr, "date: invalid date '2024-03-10 02:30'\n");
 }
 
 /// Local mean time has seconds in its offset. Recorded from GNU date 9.4.

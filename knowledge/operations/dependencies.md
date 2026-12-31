@@ -537,6 +537,9 @@ are a rejected request for a host zoneinfo file, not a request for a named
 zone, so they resolve to UTC in every build and must not diverge with the
 feature.
 
+POSIX rules (`CET-1CEST`) need no database, but jiff reads them, so they are
+refused in the same way without the feature.
+
 The diagnostic never echoes the `TZ` value. A `TZ` can be path-shaped, and
 reflecting it back is exactly how host state leaks into output; the existing
 `invalid_timezone_fails_closed_without_echoing_host_state` guards the same

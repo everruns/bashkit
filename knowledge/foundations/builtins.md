@@ -471,6 +471,8 @@ uses enough base digits to represent the decimal scale (TM-DOS-162).
 `stat -t` emits GNU's 16 fields. The VFS supplies owner, mode, size, creation
 and modification times. Device and inode fields use zero, link count one,
 access and change times use mtime, and the I/O block size is 4096.
+`stat -c` has the times as `%x %y %z %w` in the sandbox's `TZ` and as
+`%X %Y %Z %W` in seconds, with the same fallback.
 An explicit format takes precedence. The historical `tail -NUM` form accepts
 one input file.
 

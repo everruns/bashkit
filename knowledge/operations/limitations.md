@@ -158,7 +158,7 @@ builtins are currently tracked; partial boundaries follow.
 
 | ID | Tool | Limitation | Evidence |
 |----|------|------------|----------|
-| L-DATE-001 | date | `TZ` accepts bundled IANA identifiers/aliases only. POSIX rule strings and `:zoneinfo` paths are unsupported and intentionally resolve to UTC because the sandbox has no trusted host zoneinfo filesystem. GNU nanosecond formatting supports the useful `%N`/`%3N`/`%6N`/`%9N` forms, not other widths | `date_timezone_tests` |
+| L-DATE-001 | date | `TZ` accepts bundled IANA identifiers/aliases and POSIX rules (`CET-1`, `CET-1CEST`, `CET-1CEST,M3.5.0,M10.5.0/3`). Without a rule daylight saving time has the dates of the USA (`M3.2.0,M11.1.0`), as in glibc on a host without a `posixrules` file. `:zoneinfo` paths intentionally resolve to UTC because the sandbox has no trusted host zoneinfo filesystem. A value that is not a valid rule as a whole (`CET-1x`) and offsets of 24 hours or more are UTC, where glibc uses the part it could read. Rules hold before 1970 too, where glibc has no daylight saving time. GNU nanosecond formatting supports the useful `%N`/`%3N`/`%6N`/`%9N` forms, not other widths | `date_timezone_tests` |
 | L-MAPFILE-001 | mapfile | The `-C`/`-c` callback is not run; the option exits 2 with a message | `mapfile_bad_option` (param-expansion-gaps spec) |
 | L-MAPFILE-002 | mapfile | Debug-stack destinations remain interpreter-owned: `FUNCNAME` is rejected even after `unset FUNCNAME`; Bash allows a normal array after removing its special status | `mapfile_funcname_stays_reserved_after_unset` (arrays spec) |
 

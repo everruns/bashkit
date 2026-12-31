@@ -629,10 +629,7 @@ pub(super) fn format_long_entry(
 
     // Modified time in the sandbox `TZ`, long-iso style (YYYY-MM-DD HH:MM).
     let at = crate::time_compat::to_chrono_utc(metadata.modified);
-    let style = "%Y-%m-%d %H:%M";
-    let modified = crate::builtins::Date::default()
-        .strftime(tz, Some(at.timestamp()), style)
-        .unwrap_or_else(|_| at.format(style).to_string());
+    let modified = crate::builtins::Date::file_time(tz, at, "%Y-%m-%d %H:%M");
 
     format!("{}{} {} {} {}\n", file_type, perms, size, modified, name)
 }

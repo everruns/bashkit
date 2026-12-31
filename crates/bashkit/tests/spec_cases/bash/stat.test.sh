@@ -83,3 +83,53 @@ stat -c '%N' stn stl
 'stn'
 'stl' -> 'stn'
 ### end
+
+### stat_times
+# %x %y are times in TZ, %X %Y seconds since the epoch
+cd /tmp && touch -d '2024-01-15 10:40:00.123456789 UTC' st_time
+stat -c '%y|%Y' st_time
+stat -c '%x|%X' st_time
+stat -c '%n %s %y' st_time
+TZ=America/Chicago stat -c '%y|%Y' st_time
+TZ=CET-1 stat -c '%y|%Y' st_time
+### expect
+2024-01-15 10:40:00.123456789 +0000|1705315200
+2024-01-15 10:40:00.123456789 +0000|1705315200
+st_time 0 2024-01-15 10:40:00.123456789 +0000
+2024-01-15 04:40:00.123456789 -0600|1705315200
+2024-01-15 11:40:00.123456789 +0100|1705315200
+### end
+
+### stat_change_and_birth_times
+# Change and creation cannot be set, so only their form is compared
+cd /tmp && touch st_birth
+stat -c '%z|%w' st_birth | sed 's/[0-9]/9/g'
+stat -c '%Z|%W' st_birth | sed 's/[0-9]/9/g'
+### expect
+9999-99-99 99:99:99.999999999 +9999|9999-99-99 99:99:99.999999999 +9999
+9999999999|9999999999
+### end
+
+### stat_time_before_1970
+cd /tmp && touch -d '1969-12-31 23:59:58.25 UTC' st_old
+stat -c '%y|%Y' st_old
+### expect
+1969-12-31 23:59:58.250000000 +0000|-2
+### end
+
+### stat_default_shows_modification_time
+cd /tmp && touch -d '2024-07-15 10:40:00 UTC' st_default
+TZ=Europe/Berlin stat st_default | grep Modify
+### expect
+Modify: 2024-07-15 12:40:00.000000000 +0200
+### end
+
+### stat_time_of_link
+# Of the link itself, and of its target with -L
+cd /tmp && touch -d @1705315200 st_target && ln -sf st_target st_link
+stat -L -c %Y st_link
+[ "$(stat -c %Y st_link)" = 1705315200 ] || echo other
+### expect
+1705315200
+other
+### end

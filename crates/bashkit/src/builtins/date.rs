@@ -90,8 +90,13 @@ mod iana {
     thread_local! {
         /// The zone named last. Parsing one takes about 10 microseconds, and awk
         /// may call `strftime` for every line of a file.
-        static LAST: RefCell<Option<Zone>> = const { RefCell::new(None) };
+        static LAST: RefCell<Option<(String, Zone)>> = const { RefCell::new(None) };
     }
+
+    /// When daylight saving time holds if `TZ` names it without a rule
+    /// (`CET-1CEST`): the dates of the USA, in every zone. glibc does the same,
+    /// unless the host has a `posixrules` file, which it reads instead.
+    const DEFAULT_RULE: &str = ",M3.2.0,M11.1.0";
 
     #[derive(Clone)]
     pub(super) struct Zone(TimeZone);
@@ -110,14 +115,34 @@ mod iana {
         ///
         /// Names are case-sensitive, as in a zoneinfo directory, but `get`
         /// ignores case, hence the comparison.
-        pub(super) fn named(name: &str) -> Option<Self> {
+        ///
+        /// What is no name may be a rule, which is complete in itself.
+        pub(super) fn from_tz(value: &str) -> Option<Self> {
             LAST.with_borrow_mut(|last| {
-                if last.as_ref().and_then(|zone| zone.0.iana_name()) != Some(name) {
-                    let (_, tzif) = jiff_tzdb::get(name).filter(|(found, _)| *found == name)?;
-                    *last = Some(Self(TimeZone::tzif(name, tzif).ok()?));
+                if let Some((_, zone)) = last.as_ref().filter(|(known, _)| known == value) {
+                    return Some(zone.clone());
                 }
-                last.clone()
+                let zone = match jiff_tzdb::get(value).filter(|(found, _)| *found == value) {
+                    Some((_, tzif)) => Self(TimeZone::tzif(value, tzif).ok()?),
+                    None => Self::from_rule(value)?,
+                };
+                *last = Some((value.to_string(), zone.clone()));
+                Some(zone)
             })
+        }
+
+        /// A POSIX rule: `CET-1`, `CET-1CEST` or `CET-1CEST,M3.5.0,M10.5.0/3`.
+        fn from_rule(rule: &str) -> Option<Self> {
+            let zone = TimeZone::posix(rule)
+                .or_else(|_| TimeZone::posix(&format!("{rule}{DEFAULT_RULE}")))
+                .ok()?;
+            // Of the rules, only the first two changes have offsets of their own.
+            let start = zone.to_offset(Timestamp::UNIX_EPOCH);
+            let changes = zone.following(Timestamp::UNIX_EPOCH).take(2);
+            let within_a_day = std::iter::once(start)
+                .chain(changes.map(|change| change.offset()))
+                .all(|offset| FixedOffset::east_opt(offset.seconds()).is_some());
+            within_a_day.then_some(Self(zone))
         }
 
         #[cfg(feature = "jq")]
@@ -176,7 +201,8 @@ mod iana {
             let info = self.0.to_offset_info(timestamp(seconds));
             ZoneOffset {
                 zone: self.clone(),
-                // No zone is a day or more away from UTC, chrono's limit.
+                // No zone is a day or more away from UTC, chrono's limit;
+                // `from_rule` refuses such a rule.
                 fixed: FixedOffset::east_opt(info.offset().seconds()).unwrap_or(chrono::Utc.fix()),
                 abbreviation: info.abbreviation().to_string(),
             }
@@ -327,7 +353,7 @@ impl SandboxTimezone {
             // An unrecognised name still resolves to UTC rather than erroring:
             // GNU `date` accepts anything here, and that leniency predates the
             // feature split.
-            Ok(iana::Zone::named(value).map_or(Self::Utc, Self::Iana))
+            Ok(iana::Zone::from_tz(value).map_or(Self::Utc, Self::Iana))
         }
         #[cfg(not(feature = "tzdata"))]
         {
@@ -519,6 +545,14 @@ impl Date {
         let format = translate_gnu_format(format);
         validate_format(&format).map_err(|e| format!("printf: {e}"))?;
         Ok(timezone.format(&dt, &format))
+    }
+
+    /// The time of a file in the sandbox `TZ`, for `ls` and `stat`. UTC if this
+    /// build does not know the zone.
+    pub(super) fn file_time(tz: Option<&String>, at: DateTime<Utc>, format: &str) -> String {
+        Self::default()
+            .strftime(tz, Some(at.timestamp()), format)
+            .unwrap_or_else(|_| at.format(format).to_string())
     }
 
     /// Parse a GNU `-d` date string (`@EPOCH`, ISO dates, relative forms)
@@ -921,7 +955,7 @@ impl Builtin for Date {
     async fn execute(&self, ctx: Context<'_>) -> Result<ExecResult> {
         if let Some(r) = super::check_help_version(
             ctx.args,
-            "Usage: date [+FORMAT] [-u] [-R] [-I[TIMESPEC]] [-d STRING] [-r FILE]\nDisplay the current time in the given FORMAT, or set the system date.\n\n  +FORMAT\toutput date according to FORMAT\n  -d, --date=STRING\tdisplay time described by STRING\n  -f, --file=DATEFILE\tlike --date; once for each line of DATEFILE\n  -r, --reference=FILE\tdisplay the last modification time of FILE\n  -u, --utc\tprint Coordinated Universal Time (UTC)\n  -R, --rfc-email\toutput RFC 2822 formatted date\n  -I[FMT], --iso-8601[=FMT]\toutput ISO 8601 date/time (FMT: date, hours, minutes, seconds)\n  TZ\t\tIANA timezone for parsing and display (default: UTC)\n  --help\tdisplay this help and exit\n  --version\toutput version information and exit\n",
+            "Usage: date [+FORMAT] [-u] [-R] [-I[TIMESPEC]] [-d STRING] [-r FILE]\nDisplay the current time in the given FORMAT, or set the system date.\n\n  +FORMAT\toutput date according to FORMAT\n  -d, --date=STRING\tdisplay time described by STRING\n  -f, --file=DATEFILE\tlike --date; once for each line of DATEFILE\n  -r, --reference=FILE\tdisplay the last modification time of FILE\n  -u, --utc\tprint Coordinated Universal Time (UTC)\n  -R, --rfc-email\toutput RFC 2822 formatted date\n  -I[FMT], --iso-8601[=FMT]\toutput ISO 8601 date/time (FMT: date, hours, minutes, seconds)\n  TZ\t\tIANA timezone or POSIX rule for parsing and display (default: UTC)\n  --help\tdisplay this help and exit\n  --version\toutput version information and exit\n",
             Some("date (bashkit) 0.1"),
         ) {
             return Ok(r);
@@ -1518,7 +1552,7 @@ mod tests {
     #[test]
     fn every_bundled_zone_is_readable() {
         for name in jiff_tzdb::available() {
-            assert!(iana::Zone::named(name).is_some(), "{name}");
+            assert!(iana::Zone::from_tz(name).is_some(), "{name}");
         }
     }
 
@@ -1529,7 +1563,7 @@ mod tests {
             (DateTime::<Utc>::MAX_UTC, "Etc/GMT-14"),
             (DateTime::<Utc>::MIN_UTC, "Etc/GMT+12"),
         ] {
-            let tz = SandboxTimezone::Iana(iana::Zone::named(tz).unwrap());
+            let tz = SandboxTimezone::Iana(iana::Zone::from_tz(tz).unwrap());
             assert!(parse_date_string("monday", now, &tz).is_err());
         }
     }
