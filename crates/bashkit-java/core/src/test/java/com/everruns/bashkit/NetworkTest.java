@@ -404,26 +404,26 @@ class NetworkTest {
                         .httpTransport(request -> transport.get().execute(request))
                         .build()) {
             transport.set(request -> null);
-            var got = bash.exec("curl -s https://example.com");
+            var got = bash.exec("curl -sS https://example.com");
             assertEquals(1, got.exitCode(), got::toString);
             assertEquals(
-                    "curl: network error: transport returned no response\n",
+                    "curl: (1) network error: transport returned no response\n",
                     got.stderr(),
                     got::toString);
             transport.set(
                     request -> {
                         throw new AssertionError("boom");
                     });
-            got = bash.exec("curl -s https://example.com");
+            got = bash.exec("curl -sS https://example.com");
             assertEquals(1, got.exitCode(), got::toString);
-            assertEquals("curl: network error: boom\n", got.stderr(), got::toString);
+            assertEquals("curl: (1) network error: boom\n", got.stderr(), got::toString);
             transport.set(request -> new HttpTransport.Response(70000, List.of(), new byte[0]));
-            got = bash.exec("curl -s https://example.com");
+            got = bash.exec("curl -sS https://example.com");
             assertEquals(1, got.exitCode(), got::toString);
             assertTrue(got.stderr().contains("status 70000"), got::toString);
             transport.set(
                     request -> new HttpTransport.Response(200, List.of(), "ok\n".getBytes(UTF_8)));
-            expect(bash.exec("curl -s https://example.com"), 0, "ok\n");
+            expect(bash.exec("curl -sS https://example.com"), 0, "ok\n");
         }
     }
 
@@ -454,9 +454,14 @@ class NetworkTest {
             int exitCode,
             String message) {
         failure.set(e);
-        var got = bash.exec("curl -s https://example.com");
+        var got = bash.exec("curl -sS https://example.com");
         assertEquals(exitCode, got.exitCode(), got::toString);
-        assertEquals("curl: network error: " + message + "\n", got.stderr(), got::toString);
+        // A refusal and bashkit's own limits carry no number.
+        String number = exitCode == 7 || exitCode == 63 ? "" : "(" + exitCode + ") ";
+        assertEquals(
+                "curl: " + number + "network error: " + message + "\n",
+                got.stderr(),
+                got::toString);
     }
 
     /** Bashkit never sends credentials to private IPs, so these use a public name. */
