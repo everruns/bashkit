@@ -91,7 +91,23 @@ fn root() -> std::io::Result<Arc<dyn FileSystem>> {
 #[cfg(target_os = "wasi")]
 fn root() -> std::io::Result<Arc<dyn FileSystem>> {
     std::fs::read_dir("/")?;
-    Ok(Arc::new(bashkit::PosixFs::new(wasi_fs::WasiFs::default())))
+    // A module cannot ask where it is.
+    let shell = "/bin/sh".into();
+    Ok(Arc::new(bashkit::PosixFs::new(crate::root::Root::new(
+        wasi_fs::WasiFs::default(),
+        shell,
+    ))))
+}
+
+#[cfg(unix)]
+fn working_directory() -> std::path::PathBuf {
+    std::env::current_dir().unwrap_or_else(|_| "/".into())
+}
+
+/// WASI has none; `images/shell/wasi-runtime` says it in `PWD`.
+#[cfg(target_os = "wasi")]
+fn working_directory() -> std::path::PathBuf {
+    std::env::var_os("PWD").map_or_else(|| "/".into(), Into::into)
 }
 
 /// No limit on how much data passes through or how long it takes: what a
@@ -117,7 +133,7 @@ fn shell(root: Arc<dyn FileSystem>) -> BashBuilder {
         .limits(limits())
         .memory_limits(MemoryLimits::unlimited())
         .fs(root)
-        .cwd(std::env::current_dir().unwrap_or_else(|_| "/".into()))
+        .cwd(working_directory())
         .tty(0, prompt || std::io::stdin().is_terminal())
         .tty(1, prompt || std::io::stdout().is_terminal())
         .tty(2, prompt || std::io::stderr().is_terminal());

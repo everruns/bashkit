@@ -35,11 +35,15 @@ RUN rustup target add wasm32-wasip1 \
       --no-default-features --features jq \
  && cp target/wasm32-wasip1/image/sh.wasm /sh.wasm
 
-# For a runtime that runs WebAssembly (containerd with a wasmtime shim).
+# The same image without Linux code in it, for a runtime that runs WebAssembly:
+# wasi-runtime for Docker, or containerd with a wasmtime shim.
 FROM scratch AS wasi
-COPY --from=source /root-fs/tmp /tmp
-COPY --from=wasm /sh.wasm /sh.wasm
-ENTRYPOINT ["/sh.wasm"]
+COPY --from=source /root-fs/ /
+COPY --from=wasm --chmod=755 /sh.wasm /bin/sh
+ENV PATH=/bin HOME=/home/user
+USER 1000:1000
+WORKDIR /home/user
+CMD ["/bin/sh"]
 
 FROM scratch AS shell
 COPY --from=source /root-fs/ /

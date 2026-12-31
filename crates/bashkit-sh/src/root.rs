@@ -10,18 +10,20 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use bashkit::{
-    DirEntry, FileReader, FsBackend, FsLimits, FsUsage, Metadata, ReadCharge, RealFs, Result,
-    async_trait,
+    DirEntry, FileReader, FsBackend, FsLimits, FsUsage, Metadata, ReadCharge, Result, async_trait,
 };
 
 pub struct Root {
-    real: RealFs,
+    real: Box<dyn FsBackend>,
     shell: PathBuf,
 }
 
 impl Root {
-    pub fn new(real: RealFs, shell: PathBuf) -> Self {
-        Self { real, shell }
+    pub fn new(real: impl FsBackend + 'static, shell: PathBuf) -> Self {
+        Self {
+            real: Box::new(real),
+            shell,
+        }
     }
 
     fn visible(&self, path: &Path) -> Result<()> {

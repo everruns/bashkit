@@ -9,7 +9,7 @@
 //! Options are not parsed here: the words go to the interpreter's own `sh`, which
 //! knows `-ec`, `-o pipefail`, `-s` and script files the way bash does.
 
-#[cfg(unix)]
+#[cfg(any(unix, target_os = "wasi"))]
 mod root;
 #[cfg(any(unix, target_os = "wasi"))]
 mod shell;
