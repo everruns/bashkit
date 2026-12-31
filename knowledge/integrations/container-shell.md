@@ -81,7 +81,8 @@ in [images/shell/README.md](../../images/shell/README.md).
   `runtimes/Dockerfile`.
 - **The shell runs in a thread with a stack of 8 MiB.** Unikraft's first stack has
   512 KiB, below what the interpreter wants free, so it mapped 4 MiB for each poll.
-- **Large redirected output is slow in `vm`.** Output is appended in parts of
-  4 KB, and each part takes about 12 operations over 9p.
+- **Files are slower in `vm`**: each append to one takes about 12 operations over
+  9p. `cat` therefore writes to a file in parts of 64 KiB (`CommandOutput::chunk_bytes`);
+  with 4 KiB, a pipe's capacity, 4 MB took 15 s without KVM.
 - Hyperlight has no files or processes to be a container's shell with; see
   [Non-JS WebAssembly Embedding](../runtimes/non-js-wasm.md).

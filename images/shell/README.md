@@ -93,7 +93,7 @@ and limits on memory work as in any container. What does not:
 - `docker build` ignores runtimes, so `RUN` lines run on Linux, and not at all in
   the WASI image.
 - `vm` needs `/dev/kvm` to be fast. Without it QEMU translates all code, and
-  large redirected output is slow: 4 MB with `cat > file` take 15 s.
+  120 MB with `cat > file` take 26 s (`runc`: 1.1 s).
 - `vm`: `docker exec` starts a second machine on the same files. It does not see
   the first one's memory or programs. `--init` does not work.
 - `wasi`: Ctrl-C at the prompt ends the container.
@@ -108,6 +108,4 @@ and limits on memory work as in any container. What does not:
   `sh -c ls`.
 - **SIGTERM ends the shell at once** with 143. A `trap ... TERM` does not run.
 - **`id` always says 1000,** the image's user, also with `--user`.
-- **Large files are slow to write** through the shell: 100 MB with `cat > file` take
-  4.5 s, dash needs 0.1 s.
 - `ps`, `uname` and `free` describe bashkit's sandbox, not the machine.

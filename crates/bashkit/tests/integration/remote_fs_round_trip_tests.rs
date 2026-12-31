@@ -527,6 +527,43 @@ async fn ls_recursive_stops_at_the_stdout_limit() {
     assert!(out.len() > limit / 2, "{} bytes", out.len());
 }
 
+/// `cat` passes on what it reads. To a file that goes in large parts: each one
+/// is a write of its own.
+#[tokio::test]
+async fn cat_to_a_file_writes_large_parts() {
+    struct Input(usize);
+
+    #[bashkit::async_trait]
+    impl bashkit::FileReader for Input {
+        async fn read_at(&mut self, _: u64, max_len: usize) -> bashkit::Result<Vec<u8>> {
+            let part = self.0.min(max_len).min(64 * 1024);
+            self.0 -= part;
+            Ok(vec![b'x'; part])
+        }
+        fn size(&self) -> u64 {
+            0
+        }
+    }
+
+    const SIZE: usize = 1024 * 1024 + 1;
+    let (fs, mut bash) = setup(CountingFs::new()).await;
+    fs.reset();
+    let options = bashkit::ExecOptions::new().stdin_reader(Box::new(Input(SIZE)));
+    // Nothing is collected here, so the output is on its way at once.
+    let mut out = tokio::io::sink();
+    let result = bash
+        .execute("sh -c 'cat > copy'")
+        .options(options)
+        .stdout(&mut out)
+        .await
+        .unwrap();
+    assert_eq!(result.exit_code, 0);
+    let writes = fs.counts().write;
+    assert!(writes <= 20, "{writes} writes");
+    let copy = fs.read_file(Path::new("/workspace/copy")).await.unwrap();
+    assert!(copy == vec![b'x'; SIZE], "{} bytes", copy.len());
+}
+
 /// One wide directory: `ls -l` and `ls -1` stop appending lines once the
 /// stdout limit is passed, and the capped output is still a prefix.
 #[tokio::test]
