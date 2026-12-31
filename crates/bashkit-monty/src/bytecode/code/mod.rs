@@ -4,6 +4,8 @@
 //! bytecode instructions, a constant pool, source location information for tracebacks,
 //! and an exception handler table.
 
+mod location_table;
+
 use std::ops::Not;
 
 use crate::{intern::StringId, parse::CodeRange, value::Value};
@@ -23,11 +25,12 @@ pub struct Code {
     #[serde(rename = "C")]
     constants: Vec<Value>,
 
-    /// Source location table for tracebacks.
+    /// Source location table for tracebacks, sorted by bytecode offset.
     ///
     /// Maps bytecode offsets to source locations. Used to generate Python-style
     /// tracebacks with line numbers and caret markers when exceptions occur.
-    #[serde(rename = "L")]
+    /// Dumped as one compact byte string, see [`location_table`].
+    #[serde(rename = "L", with = "location_table")]
     location_table: Vec<LocationEntry>,
 
     /// Exception handler table.
@@ -144,11 +147,7 @@ impl Code {
 
     /// Finds an exception handler for the given bytecode offset.
     ///
-    /// Searches the exception table for an entry whose protected range contains
-    /// the given offset. Returns the first (innermost) matching handler, since
-    /// entries are ordered innermost-first for nested try blocks.
-    ///
-    /// Returns `None` if no handler covers this offset.
+    /// Entries are ordered innermost-first.
     #[must_use]
     pub fn find_exception_handler(&self, offset: u32) -> Option<&ExceptionEntry> {
         self.exception_table.iter().find(|entry| entry.contains(offset))
@@ -180,7 +179,10 @@ impl Clone for Code {
 ///
 /// The `range` covers the full expression (`a + b`), while `focus` points
 /// to the specific operator (`+`) that caused the error.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+///
+/// Dumps write the table through [`location_table`]; the derived `Deserialize`
+/// only reads the per-entry maps that older dumps hold.
+#[derive(Debug, Clone, serde::Deserialize)]
 pub struct LocationEntry {
     /// Bytecode offset this entry applies to.
     ///
@@ -217,11 +219,15 @@ impl LocationEntry {
     pub fn range(&self) -> CodeRange {
         self.range
     }
+
+    /// Whether this entry records exactly `range` and `focus`.
+    #[must_use]
+    pub fn has_location(&self, range: CodeRange, focus: Option<CodeRange>) -> bool {
+        self.range == range && self.focus == focus
+    }
 }
 
-/// Whether a handler reads the exception value from the operand stack.
-/// Pushing it for a cleanup handler that only re-raises is wasted work on
-/// every level an exception propagates through.
+/// How an exception transfers control to the handler's target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum HandlerKind {
     /// `except` dispatch and `with`, which read the value off the stack.
@@ -279,7 +285,7 @@ pub struct ExceptionEntry {
     #[serde(rename = "C")]
     exception_stack_count: u16,
 
-    /// Whether the handler wants the exception on the operand stack.
+    /// Which exceptions this handler accepts and how it receives them.
     kind: HandlerKind,
 }
 
@@ -304,10 +310,10 @@ impl ExceptionEntry {
         }
     }
 
-    /// Whether the VM must push the exception value before entering the handler.
+    /// How the target receives the exception after stack cleanup.
     #[must_use]
-    pub fn pushes_exception(&self) -> bool {
-        matches!(self.kind, HandlerKind::Consuming)
+    pub fn kind(&self) -> HandlerKind {
+        self.kind
     }
 
     /// Returns the handler bytecode offset.

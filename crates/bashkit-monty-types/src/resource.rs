@@ -1,11 +1,11 @@
 //! Resource limits: the [`ResourceTracker`] used by the interpreter heap/VM
 //! and its [`ResourceLimits`] configuration.
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(target_family = "wasm")]
 use std::hint;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(target_family = "wasm"))]
 use std::thread;
-#[cfg(all(target_arch = "wasm32", not(target_os = "unknown")))]
+#[cfg(all(target_family = "wasm", not(target_os = "unknown")))]
 use std::time::Instant;
 use std::{
     cell::Cell,
@@ -18,14 +18,14 @@ use std::{
     time::Duration,
 };
 
-#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
 use web_time::Instant;
 
 mod execution_clock;
 use execution_clock::ExecutionInstant;
 
 /// Exit code a worker uses when it exceeded its memory limit or the allocator
-/// refused an allocation, so the parent can report `MemoryError` instead of an
+/// refused an allocation, so the client can report `MemoryError` instead of an
 /// unclassifiable `SIGABRT`.
 ///
 /// `EX_DATAERR` from BSD `sysexits.h`. See <https://man.freebsd.org/cgi/man.cgi?query=sysexits>.
@@ -63,6 +63,16 @@ pub fn set_checkpoint_hook(hook: fn() -> Result<(), ResourceError>) -> Result<()
 /// Only accurate while no other thread changes [`LIVE_MEMORY`]. An unset baseline is
 /// left alone: the first arming counts the structure anyway.
 pub fn allocate_into_baseline<T>(build: impl FnOnce() -> T) -> T {
+    measure_into_baseline(build).0
+}
+
+/// [`allocate_into_baseline`], also returning the bytes the structure cost.
+///
+/// For a structure the worker later frees: hand the cost to [`release_from_baseline`]
+/// when it goes, or the baseline keeps it and whatever leak fills the gap is never charged.
+/// The cost includes any process-lifetime data `build` initializes on first use, so releasing it
+/// undercounts the baseline by those (about 30 KB of typeshed for the prewarmed type checker).
+pub fn measure_into_baseline<T>(build: impl FnOnce() -> T) -> (T, usize) {
     let before = LIVE_MEMORY.load(Ordering::Relaxed);
     let value = build();
     let cost = LIVE_MEMORY.load(Ordering::Relaxed).saturating_sub(before);
@@ -70,7 +80,19 @@ pub fn allocate_into_baseline<T>(build: impl FnOnce() -> T) -> T {
     let _ = BASELINE_MEMORY.try_update(Ordering::Relaxed, Ordering::Relaxed, |baseline| {
         (baseline != usize::MAX).then(|| baseline.saturating_add(cost))
     });
-    value
+    (value, cost)
+}
+
+/// Takes `cost` back out of [`BASELINE_MEMORY`] once the structure
+/// [`measure_into_baseline`] measured is freed.
+///
+/// Call it before the next arming: `fetch_min` alone would settle on the floor plus
+/// any session residue, folding that residue into the baseline.
+pub fn release_from_baseline(cost: usize) {
+    // `Err` just means the baseline is still unset
+    let _ = BASELINE_MEMORY.try_update(Ordering::Relaxed, Ordering::Relaxed, |baseline| {
+        (baseline != usize::MAX).then(|| baseline.saturating_sub(cost))
+    });
 }
 
 /// Headroom for exception machinery and work between interpreter checkpoints.
@@ -359,6 +381,9 @@ pub struct ResourceTracker {
     /// `LOOP_CHECK_INTERVAL` steps (see [`check_time_every`](Self::check_time_every)).
     #[serde(skip)]
     tick: Cell<usize>,
+    /// bashkit fork: the counter of [`check_time_on_recursion`](Self::check_time_on_recursion).
+    #[serde(skip)]
+    recursion_tick: Cell<usize>,
 }
 
 impl Default for ResourceTracker {
@@ -403,6 +428,7 @@ impl ResourceTracker {
             running_since: Cell::new(None),
             recursion_limit_override: Cell::new(None),
             tick: Cell::new(0), // bashkit fork: see the `tick` field
+            recursion_tick: Cell::new(0), // bashkit fork: see the `recursion_tick` field
         }
     }
 
@@ -629,6 +655,25 @@ impl ResourceTracker {
         } else {
             Ok(())
         }
+    }
+
+    /// bashkit fork: a [`check_time`](Self::check_time) every `LOOP_CHECK_INTERVAL`
+    /// native recursions, whatever they walk. Upstream leaves the check to each
+    /// walk, and a dataclass `==` or `hash` over a shared graph (`d = D(d, d)`
+    /// thirty times) had none, so it ran for minutes past the limit.
+    ///
+    /// The counter is not `tick`: a repr turns a refused recursion into `...`, so
+    /// on a shared counter it could swallow every check that is due. For the same
+    /// reason a refusal stays due: each later recursion is refused at once, the
+    /// walk ends, and the VM's next checkpoint raises.
+    #[inline]
+    pub fn check_time_on_recursion(&self) -> Result<(), ResourceError> {
+        let i = self.recursion_tick.get().wrapping_add(1);
+        if i % Self::LOOP_CHECK_INTERVAL == 0 {
+            self.check_time()?;
+        }
+        self.recursion_tick.set(i);
+        Ok(())
     }
 
     /// bashkit fork: advances the shared amortization counter and reports
@@ -882,7 +927,7 @@ fn probe_memory() -> usize {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(target_family = "wasm"))]
 fn block_for(duration: Duration) {
     thread::sleep(duration);
 }
@@ -891,7 +936,7 @@ fn block_for(duration: Duration) {
 /// `std::thread::sleep` needs `wasi:io/poll`, which a browser host serves
 /// only asynchronously. Only standard execution waits here; the wasm worker
 /// suspends its sleeps to the JavaScript host instead.
-#[cfg(target_arch = "wasm32")]
+#[cfg(target_family = "wasm")]
 fn block_for(duration: Duration) {
     let started = Instant::now();
     while started.elapsed() < duration {

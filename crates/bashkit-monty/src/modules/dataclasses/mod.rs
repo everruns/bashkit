@@ -22,6 +22,9 @@ pub(crate) use self::{
     },
     options::{DataclassOptions, DataclassParams},
 };
+// bashkit fork: for `inherit_fields`.
+use indexmap::IndexMap;
+
 use self::{
     field::{adoptable_field, field_at_id},
     method::{FieldInit, MethodKind},
@@ -39,7 +42,7 @@ use crate::{
         typing::{self, HintFormat, HintsRequest, HintsTask},
     },
     types::{
-        Class, Dict, Module, PyTrait, TupleVec, allocate_tuple,
+        Class, Dict, Module, PyTrait, TupleVec, Type, TypeRef, allocate_tuple,
         generic_alias::AliasOrigin,
         host_class::host_class_type,
         instance::{class_defines, namespace_member},
@@ -65,8 +68,8 @@ pub(crate) enum DataclassesFunctions {
     Configured(DataclassOptions),
 }
 
-/// Creates the `dataclasses` module and allocates it on the heap.
-pub fn create_module(vm: &mut VM<'_>) -> HeapId {
+/// Creates the `dataclasses` module.
+pub fn create_module(vm: &mut VM<'_>) -> Module {
     let mut module = Module::new(StaticStrings::Dataclasses, vm.interns);
     module.set_attr(
         StaticStrings::Dataclass,
@@ -80,7 +83,7 @@ pub fn create_module(vm: &mut VM<'_>) -> HeapId {
     );
     module.set_attr(
         StaticStrings::FrozenInstanceError,
-        Value::Builtin(Builtins::ExcType(ExcType::FrozenInstanceError)),
+        Value::Builtin(Builtins::Type(Type::FrozenInstanceError)),
         vm,
     );
     module.set_attr(
@@ -95,7 +98,7 @@ pub fn create_module(vm: &mut VM<'_>) -> HeapId {
         Value::Marker(Marker(StaticStrings::Missing)),
         vm,
     );
-    vm.heap.allocate_as(module).into_id()
+    module
 }
 
 /// Dispatches a `dataclasses` module function call.
@@ -273,6 +276,11 @@ fn decorate_class(cls: &Value, class_id: HeapId, options: DataclassOptions, vm: 
         unreachable!("the caller checked the class")
     };
     let fields = build_dataclass_fields(&class, annotations, vm)?;
+    // After the fields, as CPython rejects a bad field before a frozen mismatch.
+    if let Err(err) = check_frozen_inheritance(class.get(vm.heap), options, vm) {
+        fields.drop_with(vm);
+        return Err(err);
+    }
     let Value::Ref(fields_id) = fields else {
         unreachable!("the fields mapping is a dict")
     };
@@ -285,6 +293,33 @@ fn decorate_class(cls: &Value, class_id: HeapId, options: DataclassOptions, vm: 
     store_dataclass_params(&class, options, vm)?;
     install_generated_methods(class_id, &class, fields_id, options, &mut Installer::Decorate(vm))?;
     store_match_args(&class, fields_id, vm)
+}
+
+/// CPython's rule that a dataclass matches the frozenness of every dataclass it inherits from.
+fn check_frozen_inheritance(class: &Class, options: DataclassOptions, vm: &VM<'_>) -> RunResult<()> {
+    let base_params = class.ancestors().iter().filter_map(|ancestor| match ancestor {
+        TypeRef::Class(id) => match vm.heap.get(*id) {
+            HeapData::Class(base) => match base.namespace().get_by_str("__dataclass_params__", vm.heap, vm.interns) {
+                Some(Value::Ref(params_id)) => match vm.heap.get(*params_id) {
+                    HeapData::DataclassParams(params) => Some(params.options()),
+                    _ => None,
+                },
+                _ => None,
+            },
+            _ => None,
+        },
+        TypeRef::Native(_) => None,
+    });
+    for base in base_params {
+        if base.frozen != options.frozen {
+            return Err(ExcType::type_error(if options.frozen {
+                "cannot inherit frozen dataclass from a non-frozen one"
+            } else {
+                "cannot inherit non-frozen dataclass from a frozen one"
+            }));
+        }
+    }
+    Ok(())
 }
 
 /// `dataclass()` applied to something that is not a class.
@@ -326,12 +361,55 @@ fn dataclass_annotations(cls: &Value, vm: &mut VM<'_>) -> RunResult<Value> {
 fn build_dataclass_fields<'h>(class: &HeapRead<'h, Class>, annotations: &Value, vm: &mut VM<'h>) -> RunResult<Value> {
     let fields = collect_annotated_fields(class, annotations, vm);
     let mut guard = DropGuard::new(fields, vm);
-    let (fields, vm) = guard.as_parts();
+    let (fields, vm) = guard.as_parts_mut();
+    // bashkit fork: CPython starts from the fields of every base dataclass. Upstream
+    // 1.7.0 left them out, so `Child(1)` set the child's first own field instead.
+    inherit_fields(class, fields, vm)?;
+    let fields = &*fields;
     // Field validation runs first, so a class CPython would reject reports
     // CPython's own message and the Monty-only guards can only fire after.
     validate_fields(vm, fields)?;
     let (fields, vm) = guard.into_parts();
     allocate_fields_dict(vm, fields)
+}
+
+/// bashkit fork: puts the fields of the base dataclasses before the class's own
+/// `fields`, as CPython's `_process_class` does: bases are read from the end of
+/// the method resolution order, and a name that comes again keeps its place and
+/// takes the later field. Every returned reference is owned.
+fn inherit_fields<'h>(class: &HeapRead<'h, Class>, fields: &mut Vec<Value>, vm: &mut VM<'h>) -> RunResult<()> {
+    // Borrowed ids: the bases own these fields, and nothing below frees a base.
+    let mut inherited: IndexMap<StringId, HeapId> = IndexMap::new();
+    for ancestor in class.get(vm.heap).ancestors().iter().rev() {
+        let TypeRef::Class(id) = ancestor else { continue };
+        let Some(Value::Ref(fields_id)) = namespace_member(*id, "__dataclass_fields__", vm.heap, vm.interns) else {
+            continue;
+        };
+        for (name, field_id) in adopted_field_ids(*fields_id, vm.heap) {
+            vm.heap.tracker.check_memory_time_every(0)?;
+            inherited.insert(name, field_id);
+        }
+    }
+    if inherited.is_empty() {
+        return Ok(());
+    }
+    let own: Vec<(StringId, HeapId)> = fields
+        .iter()
+        .filter_map(|field| match field {
+            Value::Ref(id) => Some((field_at_id(vm.heap, *id)?.name()?, *id)),
+            _ => None,
+        })
+        .collect();
+    inherited.extend(own);
+    let merged: Vec<Value> = inherited
+        .into_values()
+        .map(|id| {
+            vm.heap.inc_ref(id);
+            Value::Ref(id)
+        })
+        .collect();
+    std::mem::replace(fields, merged).drop_with(vm);
+    Ok(())
 }
 
 /// Allocates the dict `__dataclass_fields__` holds, consuming the collected
@@ -438,7 +516,9 @@ fn install_generated_methods<'h>(
     let explicit_hash = installer
         .member(class_id, "__hash__")
         .is_some_and(|hash| !(matches!(hash, Value::None) && installer.defines(class_id, "__eq__")));
-    let post_init = installer.is_decorating() && installer.defines(class_id, "__post_init__");
+    let post_init = installer.is_decorating()
+        // bashkit fork: a base class can define it too, CPython uses `hasattr`.
+        && class.get(installer.heap()).lookup("__post_init__", installer.heap(), installer.interns()).is_some();
 
     if !installer.defines(class_id, "__init__") {
         let init = DataclassMethod::init(
@@ -628,11 +708,12 @@ fn collect_annotated_fields<'h>(class: &HeapRead<'h, Class>, annotations: &Value
     let mut guard = DropGuard::new(Vec::with_capacity(names.len()), vm);
     let (fields, vm) = guard.as_parts_mut();
     for name_id in names {
-        let namespace = class.get(vm.heap).namespace();
+        // bashkit fork: a base class can bind the default too, CPython uses `getattr`.
         // Captured now, as CPython bakes it into the generated `__init__`:
         // rebinding the class attribute later must not change it.
-        let bound = namespace
-            .get_by_str(vm.interns.get_str(name_id), vm.heap, vm.interns)
+        let bound = class
+            .get(vm.heap)
+            .lookup(vm.interns.get_str(name_id), vm.heap, vm.interns)
             .map(|v| v.clone_with_heap(vm.heap));
         let annotation = field_annotation(annotations, name_id, vm);
         // The class body bound a `field()` result: it *is* the field, so it
