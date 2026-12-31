@@ -121,7 +121,9 @@ Custom builtins (`customBuiltins`, `addBuiltin`) receive the same
 execution-scoped cancellation as host functions: `BuiltinContext.signal`
 aborts on `bash.cancel()`, on caller-`signal` abort, and on the instance
 execution timeout. Helpers: `throwIfCancelled()`, `onCancel()`, and a
-signal-combining `ctx.fetch()`.
+signal-combining `ctx.fetch()`. `ctx.http.fetch()` is the shell's own client, and
+`commands` takes commands from other native packages: see
+[Add-on Packages](../integrations/add-on-packages.md).
 
 `timeoutMs` also sets the embedded Python, TypeScript and SQLite run limit, as
 in the [Python Package](python-package.md#embedded-tool-runtimes); the C API's
@@ -140,6 +142,10 @@ the result is exit 124 and `ctx.signal` is aborted:
   cleanup therefore fires the mirror itself when the deadline has already
   elapsed. It keys off elapsed time rather than the exit code, so a script
   that merely exits 124 on its own does not abort the signal.
+
+A request of `ctx.http` or `ctx.fetch` that the mirror aborts must not beat the
+native deadline, or its error would become the result (exit 1). The mirror fires
+50 ms late for that reason (`TIMEOUT_MIRROR_SLACK_MS`).
 
 Both directions are covered in `__test__/custom-builtin-cancel.spec.ts`;
 the native-first test blocks the event loop past the deadline from inside

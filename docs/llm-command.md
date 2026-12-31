@@ -12,16 +12,82 @@ cat file.py | llm -m claude-sonnet-5.6 "Review this code"
 llm -m gpt-6-luna -s "You are terse" "What is 2+2?"
 ```
 
-The command is opt-in and for Rust hosts. It lives in its own crate,
-[`contrib/llm`](https://github.com/everruns/bashkit/tree/main/contrib/llm), which is not published to crates.io.
-Bashkit without this crate contains no model code. Calls go through the
+The command is opt-in, for Python, Node and Rust hosts. It lives in packages of
+its own ([`contrib/llm`](https://github.com/everruns/bashkit/tree/main/contrib/llm)).
+Bashkit without them contains no model code. Calls go through the
 [Everruns](https://github.com/everruns) model drivers.
 
 ## Set it up
 
 [Optional commands](optional-commands.md) compares all commands that are off by default.
 
-Add the crate by path or git. It needs Rust 1.100 or later. Take `bashkit` from
+### Python
+
+```bash
+pip install "bashkit[llm]"
+```
+
+```python
+from bashkit import Bash
+from bashkit_llm import llm
+
+command = llm(
+    anthropic_key=key,  # stays in the host; the shell never sees it
+    openai_key=other_key,
+    default_model="claude-sonnet-5.6",
+    aliases={"fast": "gpt-6-luna"},
+    max_calls=50,
+)
+bash = Bash(commands=[command], timeout_seconds=300)
+print(bash.execute_sync("echo '2+2' | llm -s 'Only the number'").stdout)
+print(command.calls_used, command.tokens_used, command.cost_usd)
+```
+
+### Node
+
+```bash
+npm install @everruns/bashkit @everruns/bashkit-llm
+```
+
+```typescript
+import { Bash } from "@everruns/bashkit";
+import { llm } from "@everruns/bashkit-llm";
+
+const command = llm({
+  anthropicKey: key, // stays in the host; the shell never sees it
+  openaiKey: otherKey,
+  defaultModel: "claude-sonnet-5.6",
+  aliases: { fast: "gpt-6-luna" },
+  maxCalls: 50,
+});
+const bash = new Bash({ commands: [command], timeoutMs: 300_000 });
+const reply = await bash.execute("echo '2+2' | llm -s 'Only the number'");
+console.log(reply.stdout, command.callsUsed, command.tokensUsed, command.costUsd);
+```
+
+### Options in Python and Node
+
+The packages come with Bashkit 0.27. Each key turns its provider on, and at least
+one is needed.
+
+| Python | Node | Meaning |
+|---|---|---|
+| `anthropic_key`, `openai_key`, `gemini_key`, `openrouter_key` | `anthropicKey`, `openaiKey`, `geminiKey`, `openrouterKey` | the providers |
+| `base_urls` | `baseUrls` | another endpoint for a provider: `{"openai": "http://localhost:8000/v1"}` |
+| `default_model` | `defaultModel` | the model without `-m` |
+| `aliases` | `aliases` | short names for models |
+| `allow_models` | `allowModels` | allow only these models |
+| `max_calls`, `max_total_tokens` | `maxCalls`, `maxTotalTokens` | totals over the life of the command |
+| `max_output_tokens`, `max_input_bytes`, `max_response_bytes`, `timeout_seconds` | `maxOutputTokens`, `maxInputBytes`, `maxResponseBytes`, `timeoutSeconds` | limits of one call |
+
+Make one command for each tenant: its totals count over all shells that have it.
+Model calls go to the providers directly. The shell's `network` allowlist neither
+allows nor blocks them, so use `allow_models` and the limits. Callbacks for each
+call, other providers and keys that rotate need the Rust crate.
+
+### Rust
+
+Add the crate by path or git; it is not on crates.io. It needs Rust 1.100 or later. Take `bashkit` from
 the same source, so that both use one copy:
 
 ```toml
@@ -64,7 +130,7 @@ whole script and is too short for many replies.
 Anthropic, OpenAI, Gemini and OpenRouter are included by default. Cargo features
 add `bedrock`, `cloudflare`, `fireworks`, `groq`, `mistral` and `vercel`.
 
-## Use it from the API
+## Use it from the Rust API
 
 ### Providers and secrets
 

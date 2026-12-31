@@ -11,5 +11,6 @@ name = "bashkit_random_fs"
 crate-type = ["cdylib"]
 
 [dependencies]
-bashkit = { path = "../../../bashkit", features = ["interop"] }
-pyo3 = { version = "0.30.1", features = ["extension-module"] }
+bashkit = { path = "../../../bashkit", features = ["interop", "http_client"] }
+bashkit-add-on = { path = "../../../../contrib/add-on", features = ["python"] }
+pyo3 = { version = "0.30.1", features = ["extension-module", "abi3-py39"] }

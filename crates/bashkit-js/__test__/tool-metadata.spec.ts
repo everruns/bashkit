@@ -173,3 +173,13 @@ test("BashTool: reset preserves config", (t) => {
   t.is(tool.executeSync("echo ${VAR:-unset}").stdout.trim(), "unset");
   t.is(tool.executeSync("whoami").stdout.trim(), "keep");
 });
+
+test("BashTool help and system prompt list custom commands", (t) => {
+  const tool = new BashTool({
+    customBuiltins: { "get-order": () => "" },
+    commands: { "live-order": async () => 0 },
+  });
+  t.regex(tool.help(), /Custom commands: .*`get-order`.*`live-order`/);
+  tool.removeBuiltin("get-order");
+  t.notRegex(tool.help(), /get-order/);
+});

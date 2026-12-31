@@ -675,6 +675,50 @@ an internal private loop and should not be called from an async endpoint. The
 commands of one pipeline run at the same time on that loop too, so
 `producer | consumer` works with two commands from `add_command`.
 
+### Requests from a callback
+
+`ctx.http` is the client behind `curl`, so the shell's `network` options apply: the
+allowlist, the block on private addresses, injected credentials and limits. It is
+`None` without `network=`. Use it when a script chooses the URL; `requests` or
+`httpx` in a callback apply none of them.
+
+```python
+def order(ctx):
+    if ctx.http is None:
+        return BuiltinResult(stderr="order: no network\n", exit_code=1)
+    response = ctx.http.request("GET", f"https://api.example.com/orders/{ctx.argv[0]}")
+    return response.text()
+
+
+bash = Bash(custom_builtins={"order": order}, network={"allow": ["https://api.example.com"]})
+```
+
+`request(method, url, *, headers=None, body=None, timeout_seconds=None)` has an
+awaitable twin, `request_async`. A refused URL raises `PermissionError`, a timeout `TimeoutError`.
+Redirects are not followed: read the `location` header and ask again, so that
+every hop is checked.
+
+## Add-on Commands
+
+`markkit` (documents to Markdown), `fetchkit` (web pages to Markdown) and `llm`
+(language models) are packages of their own, each with its own native binary:
+
+```bash
+pip install "bashkit[markkit,llm]"
+```
+
+```python
+from bashkit import Bash
+from bashkit_markkit import markkit
+
+bash = Bash(commands=[markkit()])
+bash.execute_sync("markkit extract report.pdf --file")
+```
+
+A shell has a command only if you pass it in `commands`. It uses that shell's
+files, pipes, network allowlist and limits. Setup for all of them:
+[Optional commands](https://github.com/everruns/bashkit/blob/main/docs/optional-commands.md#python-add-ons).
+
 ## ScriptedTool
 
 Use `ScriptedTool` to register Python callbacks as bash-callable tools:
@@ -824,7 +868,8 @@ also tee combined output to a VFS file:
 - `from_snapshot_keyed(data: bytes, key: bytes, **kwargs) -> Bash`
 - constructor kwarg: `network={"allow": [...], "block_private_ips": True, "timeout_seconds": 30}` or `network={"allow_all": True}`, optionally with `credentials=[...]` and `credential_placeholders=[...]`
 - `commit(...)` / `checkout(...)` / `capabilities()`, snapshot history (see [Snapshotting](https://github.com/everruns/bashkit/blob/main/docs/snapshotting.md))
-- `add_command(name, callback)`, register a streaming command that reads and writes chunks
+- `add_command(name, callback)`, register a streaming command that reads and writes chunks, or a command of an add-on package
+- constructor kwarg: `commands=[markkit(), ...]`, commands of [add-on packages](#add-on-commands)
 - `set_env(key: str, value: str)`
 - `shell_state() -> ShellState`
 - `mount(vfs_path: str, fs: FileSystem, *, read_only: bool = False)`
@@ -835,7 +880,7 @@ also tee combined output to a VFS file:
 ### BashTool
 
 - All execution, cancellation (`cancel()`, `clear_cancel()`), reset, snapshot, restore, mount, and direct VFS helpers from `Bash`
-- constructor kwarg: `custom_builtins={name: callback}`
+- constructor kwargs: `custom_builtins={name: callback}`, `commands=[...]`
 - Tool metadata: `name`, `short_description`, `version`
 - `description() -> str`
 - `help() -> str`

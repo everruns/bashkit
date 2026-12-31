@@ -6,7 +6,7 @@ use bashkit_markkit::Markkit;
 
 /// A shell with the command registered.
 fn shell() -> BashBuilder {
-    Bash::builder().builtin("markkit", Box::new(Markkit))
+    Bash::builder().command("markkit", Markkit)
 }
 
 const PAGE: &str = "<html><head><title>T</title></head><body><h1>Hello</h1><p><a href=\"/next\">next</a></p></body></html>";

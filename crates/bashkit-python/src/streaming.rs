@@ -87,6 +87,8 @@ pub(crate) struct PyCommandContext {
     env: HashMap<String, String>,
     cwd: String,
     fs: Py<PyFileSystem>,
+    /// `HttpClient`, or `None` for a shell without `network=`.
+    http: Py<PyAny>,
     stdin: Py<PyCommandInput>,
     stdout: Py<PyCommandOutput>,
     stderr: Py<PyCommandOutput>,
@@ -119,6 +121,7 @@ impl Command for PyCommand {
                         py,
                         PyFileSystem::from_static(ctx.fs.clone(), self.rt.clone()),
                     )?,
+                    http: http::PyHttpClient::from_context(py, ctx.http_client.as_ref(), None)?,
                     stdin: Py::new(
                         py,
                         PyCommandInput {
@@ -178,6 +181,17 @@ pub(crate) fn register(
     entries: &StdMutex<Vec<PyCustomBuiltinEntry>>,
     registry: &BuiltinRegistry,
 ) -> PyResult<()> {
+    if add_ons::is_add_on(callback.bind(py)) {
+        let entry = add_ons::entry(Some(name.clone()), callback.bind(py))?;
+        let native = entry.native.clone().expect("add-on entry is native");
+        let mut entries = entries
+            .lock()
+            .map_err(|_| PyRuntimeError::new_err("command registry lock poisoned"))?;
+        entries.retain(|e| e.name != name);
+        entries.push(entry);
+        registry.insert_command(name, native);
+        return Ok(());
+    }
     let entry = build_py_custom_builtin_entry(py, name.clone(), callback)?;
     if !entry.is_async {
         return Err(PyTypeError::new_err(

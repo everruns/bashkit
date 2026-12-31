@@ -1,6 +1,6 @@
 """Type stubs for bashkit native module."""
 
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from typing import Any, ClassVar, Literal, Protocol, TypedDict
 
 class ExecutionProfile:
@@ -168,6 +168,9 @@ class BuiltinContext:
             per call), so batch filesystem work rather than looping over many
             tiny ops. May be retained past the callback: a stashed handle keeps
             the VFS (and its runtime) alive even after the ``Bash`` is dropped.
+        http: The shell's own HTTP client, or ``None`` without ``network=``.
+            Requests keep to the allowlist, as those of ``curl`` do. A callback
+            that opens its own connections skips it.
     """
 
     name: str
@@ -176,6 +179,74 @@ class BuiltinContext:
     env: dict[str, str]
     cwd: str
     fs: FileSystem
+    http: HttpClient | None
+
+    def is_cancelled(self) -> bool: ...
+    def throw_if_cancelled(self) -> None: ...
+
+class HttpResponse:
+    """Response of :class:`HttpClient`."""
+
+    status: int
+    #: ``(name, value)`` pairs, repeated headers included.
+    headers: list[tuple[str, str]]
+    body: bytes
+    #: Whether the status is 200 to 299.
+    ok: bool
+
+    def header(self, name: str) -> str | None:
+        """The first header of this name, in any case."""
+
+    def text(self) -> str:
+        """The body as UTF-8; other bytes are replaced."""
+
+    def json(self) -> Any: ...
+
+class HttpClient:
+    """The HTTP client of the shell that runs a callback (``ctx.http``).
+
+    The ``network=`` settings apply: allowlist, private address check,
+    credentials and timeout. Redirects are not followed: read the ``location``
+    header and make another request, which is checked in turn. The client stops
+    working when the execution ends.
+
+    Methods are GET, POST, PUT, DELETE, HEAD and PATCH. ``timeout_seconds`` is
+    rounded up to whole seconds.
+
+    Raises:
+        PermissionError: The allowlist or the private address check refuses.
+        TimeoutError: The request took too long.
+        ConnectionError: Any other failure to get a response.
+    """
+
+    def request(
+        self,
+        method: str,
+        url: str,
+        *,
+        headers: Mapping[str, str] | Sequence[tuple[str, str]] | None = None,
+        body: bytes | str | None = None,
+        timeout_seconds: float | None = None,
+    ) -> HttpResponse:
+        """Make a request and block until the response is there."""
+
+    def request_async(
+        self,
+        method: str,
+        url: str,
+        *,
+        headers: Mapping[str, str] | Sequence[tuple[str, str]] | None = None,
+        body: bytes | str | None = None,
+        timeout_seconds: float | None = None,
+    ) -> Awaitable[HttpResponse]:
+        """Make a request without blocking the event loop, for async callbacks."""
+
+class AddOnCommand(Protocol):
+    """A command from an add-on package, such as ``bashkit_markkit.markkit()``."""
+
+    @property
+    def name(self) -> str: ...
+    def __bashkit_command__(self) -> object: ...
 
 class BuiltinResult:
     """Shell-facing result for a custom builtin callback.
@@ -223,6 +294,9 @@ class CommandContext:
     env: dict[str, str]
     cwd: str
     fs: FileSystem
+    #: The shell's HTTP client, or ``None`` without ``network=``. Use
+    #: ``request_async`` here: ``request`` blocks the event loop.
+    http: HttpClient | None
     stdin: CommandInput
     stdout: CommandOutput
     stderr: CommandOutput
@@ -659,6 +733,7 @@ class Bash:
         fs_limits: FsLimits | None = None,
         max_total_loop_iterations: int | None = None,
         max_input_bytes: int | None = None,
+        commands: Sequence[AddOnCommand] | None = None,
     ) -> None:
         """Create a new Bash interpreter.
 
@@ -717,6 +792,9 @@ class Bash:
                 loop on its own.
             max_input_bytes: Largest script one ``execute()`` call accepts,
                 in UTF-8 bytes. A longer one fails before it is parsed.
+            commands: Commands of add-on packages, such as ``[markkit()]`` after
+                ``pip install "bashkit[markkit]"``. Installing a package turns
+                nothing on; the shells that get its command here have it.
             max_exec_calls: Session-wide cap on ``execute()`` calls (default
                 1,000). Counts across calls, so a tenant cannot dodge per-call
                 limits by splitting work; snapshots carry the count and
@@ -760,7 +838,7 @@ class Bash:
         """
         ...
 
-    def add_command(self, name: str, callback: CommandCallback) -> None:
+    def add_command(self, name: str, callback: CommandCallback | AddOnCommand) -> None:
         """Register a live byte command.
 
         ``execute()`` runs it on the caller's event loop, ``execute_sync()`` on
@@ -1043,6 +1121,7 @@ class Bash:
         fs_limits: FsLimits | None = None,
         max_total_loop_iterations: int | None = None,
         max_input_bytes: int | None = None,
+        commands: Sequence[AddOnCommand] | None = None,
     ) -> Bash:
         """Create a new ``Bash`` from snapshot bytes and optional constructor kwargs."""
         ...
@@ -1076,6 +1155,7 @@ class Bash:
         fs_limits: FsLimits | None = None,
         max_total_loop_iterations: int | None = None,
         max_input_bytes: int | None = None,
+        commands: Sequence[AddOnCommand] | None = None,
     ) -> Bash:
         """Create a new ``Bash`` from HMAC-protected snapshot bytes."""
         ...
@@ -1395,6 +1475,7 @@ class BashTool:
         fs_limits: FsLimits | None = None,
         max_total_loop_iterations: int | None = None,
         max_input_bytes: int | None = None,
+        commands: Sequence[AddOnCommand] | None = None,
     ) -> None:
         """Create a new BashTool.
 
@@ -1431,6 +1512,9 @@ class BashTool:
                 loop on its own.
             max_input_bytes: Largest script one ``execute()`` call accepts,
                 in UTF-8 bytes. A longer one fails before it is parsed.
+            commands: Commands of add-on packages, such as ``[markkit()]`` after
+                ``pip install "bashkit[markkit]"``. Installing a package turns
+                nothing on; the shells that get its command here have it.
             max_exec_calls: Session-wide cap on ``execute()`` calls (default
                 1,000). Counts across calls, so a tenant cannot dodge per-call
                 limits by splitting work; snapshots carry the count and
@@ -1488,7 +1572,7 @@ class BashTool:
         """
         ...
 
-    def add_command(self, name: str, callback: CommandCallback) -> None:
+    def add_command(self, name: str, callback: CommandCallback | AddOnCommand) -> None:
         """Register a live byte command.
 
         ``execute()`` runs it on the caller's event loop, ``execute_sync()`` on
@@ -1785,6 +1869,7 @@ class BashTool:
         fs_limits: FsLimits | None = None,
         max_total_loop_iterations: int | None = None,
         max_input_bytes: int | None = None,
+        commands: Sequence[AddOnCommand] | None = None,
     ) -> BashTool:
         """Create a new ``BashTool`` from snapshot bytes and optional constructor kwargs."""
         ...
@@ -1820,6 +1905,7 @@ class BashTool:
         fs_limits: FsLimits | None = None,
         max_total_loop_iterations: int | None = None,
         max_input_bytes: int | None = None,
+        commands: Sequence[AddOnCommand] | None = None,
     ) -> BashTool:
         """Create a new ``BashTool`` from HMAC-protected snapshot bytes."""
         ...

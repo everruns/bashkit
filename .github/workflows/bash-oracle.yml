@@ -23,7 +23,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: bash-oracle-${{ github.ref }}
+  # A newer push replaces the run of a pull request. On main every commit has
+  # its own group: a cancelled run shows as a failed check there.
+  group: bash-oracle-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 env:

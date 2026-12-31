@@ -1,4 +1,7 @@
-//! Downstream-style NAPI fixture that validates the public filesystem external ABI.
+//! Downstream-style NAPI fixture that validates the public filesystem and command
+//! external ABIs.
+
+mod probe;
 
 use bashkit::interop::fs::export_filesystem;
 use bashkit::{
@@ -242,4 +245,10 @@ pub fn create_random_filesystem_external(
     let fs: Arc<dyn FileSystem> = Arc::new(SeededRandomFs::new(seed));
     let handle = export_filesystem(fs).map_err(|err| napi::Error::from_reason(err.to_string()))?;
     create_file_system_external(&env, handle)
+}
+
+/// The `external` of `new Bash({ commands: [{ name, external }] })`.
+#[napi(js_name = "createProbeExternal", ts_return_type = "unknown")]
+pub fn create_probe_external() -> bashkit_add_on::node::CommandExternal {
+    bashkit_add_on::node::external("probe", "1.2.3", probe::Probe)
 }
