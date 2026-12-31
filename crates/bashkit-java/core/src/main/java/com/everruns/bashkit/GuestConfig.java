@@ -3,13 +3,14 @@ package com.everruns.bashkit;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 import java.util.Base64;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 
 /** Encodes a {@link Policy} for {@code bashkit_init}, see {@code policy.rs}. */
 final class GuestConfig {
 
-    private static final int FORMAT = 2;
+    private static final int FORMAT = 3;
 
     private GuestConfig() {}
 
@@ -17,6 +18,7 @@ final class GuestConfig {
             Policy policy,
             Map<String, String> secrets,
             List<Hooks.Point> hookPoints,
+            Collection<String> hostCommands,
             boolean callerRoot) {
         var w = new Wire.Writer().u8(FORMAT).name(policy.profile());
         w.str(policy.username()).optStr(policy.cwd()).optStr(policy.hostname());
@@ -57,6 +59,8 @@ final class GuestConfig {
         }
         w.u32(hookPoints.size());
         hookPoints.forEach(w::name);
+        w.u32(hostCommands.size());
+        hostCommands.forEach(w::str);
         return w.toByteArray();
     }
 }

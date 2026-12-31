@@ -128,6 +128,13 @@ pipeline stages).
   first, one after another, on the cheap subshell snapshot
   (`enter_pipeline_stage`/`exit_pipeline_stage`): a builtin produces its
   output as one value anyway, and this keeps `echo x | grep x` fork-free.
+- A builtin that can wait starts the concurrent part, or the stages after it
+  would wait with it (`sleep 9 | echo x`): `sleep`, the network commands,
+  commands of the host, a stage with a `$( )`, and a first stage that reads
+  input which is still being written (`stage_waits`). A host `Builtin` still
+  gets its input as one value, so it starts when the stage before it ends; a
+  `Command` streams. In the browser only `sleep` counts, since `executeSync`
+  polls an execution once.
 - The generators `yes` and `seq` (unredirected, not shadowed by a
   function) also start the concurrent part: as a producer stage they write
   4 KiB chunks straight into the pipe through `Context::stdout_stream`

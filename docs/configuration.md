@@ -137,7 +137,8 @@ let mut bash = Bash::builder()
 
 HTTP for `curl`/`wget` requires the `http_client` feature and an explicit
 allowlist, outbound requests are denied by default. `http_client` also needs a
-rustls crypto backend, `ring` (default) or `aws-lc-rs`:
+rustls crypto backend, `aws-lc-rs` (default) or `ring`. `aws-lc-rs` offers
+post-quantum key exchange, `ring` does not:
 
 ```rust
 use bashkit::{Bash, NetworkAllowlist};

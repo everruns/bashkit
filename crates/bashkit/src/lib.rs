@@ -435,7 +435,7 @@
     not(any(feature = "ring", feature = "aws-lc-rs"))
 ))]
 compile_error!(
-    "bashkit's `http_client` needs a crypto backend: enable `ring` (default) or `aws-lc-rs`"
+    "bashkit's `http_client` needs a crypto backend: enable `aws-lc-rs` (default) or `ring`"
 );
 
 /// Static, pre-execution introspection of a script.
@@ -560,6 +560,8 @@ pub use fs::{
 };
 #[cfg(feature = "realfs")]
 pub use fs::{RealFs, RealFsMode};
+#[doc(hidden)]
+pub use fs::{errno_name, from_errno_name};
 pub use host_call::{ExecutionEvent, ExecutionHandle, HostCallId, HostCallRequest};
 pub use interpreter::{
     ControlFlow, ExecResult, HistoryEntry, OutputCallback, ShellFeatures, ShellState,

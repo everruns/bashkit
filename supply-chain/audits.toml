@@ -1038,8 +1038,8 @@ notes = "Reviewed the complete published delta: one production file (src/fixup.r
 [[audits.syn]]
 who = "Bashkit maintenance review"
 criteria = "safe-to-deploy"
-delta = "3.0.10 -> 3.0.11"
-notes = "Reviewed delta 3.0.10->3.0.11 from the published crates: const generic arguments written as `const { ... }` are now treated like block expressions in the expr and generics visitors and ToTokens when they carry no attributes, instead of falling back to verbatim. No new unsafe code or ambient access and no production dependency changes (dev-only walkdir 2->3)."
+delta = "3.0.10 -> 3.0.12"
+notes = "Reviewed delta 3.0.10->3.0.12 from the published crates: const generic arguments written as `const { ... }` are now treated like block expressions in the expr and generics visitors and ToTokens when they carry no attributes, instead of falling back to verbatim; and the duplicated `builtin #name(args)` verbatim parsers in expr and type position move into verbatim::parse_builtin, whose peek also accepts the parenthesized form without `#`. No new unsafe code or ambient access and no production dependency changes (dev-only walkdir 2->3)."
 
 [[audits.thin-vec]]
 who = "Mykhailo Chalyi <mykhailo.chalyi-contractor@procore.com>"
@@ -1059,6 +1059,12 @@ criteria = "safe-to-deploy"
 delta = "2.0.21 -> 2.0.24"
 notes = "Reviewed delta 2.0.21->2.0.24: format-argument parsing fixes -- stop inferring a bound from an invalid format arg (#466), support field shorthand after a colon (#467), accept whitespace in a format spec (#468). proc-macro parsing only; no unsafe, no dependency, no build script."
 
+[[audits.thiserror]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "2.0.24 -> 2.0.25"
+notes = "Reviewed delta 2.0.24->2.0.25 from the published crates: the only source change is the docs html_root_url line; all behaviour lives in thiserror-impl, reviewed separately. No unsafe or ambient-access changes."
+
 [[audits.thiserror-impl]]
 who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"
@@ -1070,6 +1076,12 @@ who = "Bashkit maintenance review"
 criteria = "safe-to-deploy"
 delta = "2.0.21 -> 2.0.24"
 notes = "Reviewed delta 2.0.21->2.0.24: the codegen half of the thiserror 2.0.24 format-argument parsing fixes (#466/#467/#468); proc-macro only."
+
+[[audits.thiserror-impl]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "2.0.24 -> 2.0.25"
+notes = "Reviewed delta 2.0.24->2.0.25 from the published crates: the display-format scanner now skips a leading `}` fill character when the spec starts `:}` followed by an alignment marker, so `{0:}<12?}`-style formats find their real end; the slice offsets are guarded by starts_with checks. Proc-macro parsing only; no new unsafe, dependencies or ambient access."
 
 [[audits.tinyvec]]
 who = "Mykhailo Chalyi <mike@chaliy.name>"

@@ -586,3 +586,18 @@ test("mapfile: entry exhaustion fails visibly and the session recovers", async (
   assert.equal(next.exitCode, 0);
   assert.equal(next.stdout, "3\n");
 });
+
+test("executeSync: pipelines of commands that may wait elsewhere stay in one poll", () => {
+  const bash = new Bash({ customBuiltins: { probe: () => "p\n" } });
+  const r = bash.executeSync("echo $(echo a) | cat; probe | cat; x=$(echo b) | cat; sleep 0 | echo c");
+  assert.equal(r.stderr, "");
+  assert.equal(r.stdout, "a\np\nc\n");
+});
+
+test("a stage that sleeps does not hold up the others", async () => {
+  const bash = new Bash();
+  const start = Date.now();
+  const r = await bash.execute("sleep 0.6 | sleep 0.6 | sleep 0.6; echo done");
+  assert.equal(r.stdout, "done\n");
+  assert.ok(Date.now() - start < 1500, `${Date.now() - start} ms`);
+});
