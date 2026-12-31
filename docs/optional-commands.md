@@ -71,14 +71,15 @@ global allocator. Their guides show a complete program.
 
 ### Add-ons
 
-An add-on also takes two steps: add its crate, then register the command. Take
-`bashkit` from the same source, so that all use one copy:
+An add-on also takes two steps: add its crate, then register the command. An
+add-on has the version of the `bashkit` it works with:
 
-```toml
-[dependencies]
-bashkit = { git = "https://github.com/everruns/bashkit" }
-bashkit-markkit = { git = "https://github.com/everruns/bashkit" }
+```bash
+cargo add bashkit bashkit-markkit
 ```
+
+`bashkit-llm` is not on crates.io. [Its guide](llm-command.md) shows how to add
+it from the repository.
 
 ```rust,no_run
 use bashkit::Bash;

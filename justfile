@@ -497,6 +497,14 @@ release-check:
         -p bashkit-cpython-wasm -p bashkit-monty-types -p bashkit-monty \
         -p bashkit -p bashkit-cli -p bashkit-scripted-tool
 
+    # The contrib crates are workspaces of their own, so Cargo can't stage the
+    # new bashkit for them. CI builds and tests them against it; here only the
+    # archive is checked. Its lockfile needs the published bashkit.
+    for crate in markkit fetchkit; do
+        (cd "contrib/$crate" && cargo metadata --locked --format-version 1 >/dev/null &&
+            cargo package --allow-dirty --no-verify --exclude-lockfile)
+    done
+
     echo ""
     echo "All release checks passed!"
 

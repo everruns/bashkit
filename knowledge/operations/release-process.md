@@ -123,9 +123,9 @@ silently failed.
    `publish-wasm.yml`, `cli-binaries.yml`, and `c-api-binaries.yml` to
    completion, run the
    post-release verification commands, and only declare "shipped" when all
-   published artifacts (all six crates on crates.io: `bashkit-cpython-wasm`,
+   published artifacts (all eight crates on crates.io: `bashkit-cpython-wasm`,
    `bashkit-monty-types`, `bashkit-monty`, `bashkit`, `bashkit-scripted-tool`,
-   `bashkit-cli`; `bashkit`
+   `bashkit-cli`, `bashkit-markkit`, `bashkit-fetchkit`; `bashkit`
    on PyPI, both npm packages, Homebrew, and the C ABI archives) report the new
    version. If one fails, open a hotfix PR rather than leaving the release
    half-shipped.
@@ -162,12 +162,12 @@ trust this repository, the publishing workflow filename, and the `release`
 environment. The workflow is [`publish.yml`](../../.github/workflows/publish.yml).
 The GitHub `release` environment must allow only the `main` branch and `v*`
 tags, preserving the existing main-based recovery path. The validated immutable
-release source and dependency order remain mandatory. Check all six crates:
+release source and dependency order remain mandatory. Check all eight crates:
 `bashkit-cpython-wasm`, `bashkit-monty-types`, `bashkit-monty`, `bashkit`,
-`bashkit-cli`, and `bashkit-scripted-tool`.
+`bashkit-cli`, `bashkit-scripted-tool`, `bashkit-markkit`, and `bashkit-fetchkit`.
 
 The repository's three-day registry age floor still protects normal dependency
-updates. Only the four `publish.yml` jobs with same-release crate dependencies
+updates. Only the six `publish.yml` jobs with same-release crate dependencies
 allow newly published versions while building the validated, immutable tag.
 The preflight reads the crates.io sparse index for each exact tagged version.
 If the version exists, it packages the tag source and checks the archive SHA-256
@@ -178,9 +178,11 @@ job. This makes a partially published release recoverable without retagging:
 merge a workflow fix to `main`, then dispatch `publish.yml` from `main` with the
 existing `vX.Y.Z` tag. The workflow still publishes the original tag commit.
 
-`bashkit-markkit` and `bashkit-fetchkit` (`contrib/`) are ready to publish but not
-in `publish.yml` yet: they wait for the bootstrap below. Do it before releasing
-0.27.0, which drops the `markkit` and `fetchkit` features of `bashkit`.
+`bashkit-markkit` and `bashkit-fetchkit` (`contrib/`) are workspaces of their own,
+so their jobs run in their folders, with their lockfiles. An owner published
+their first version, 0.26.0, by hand. `release-check` can't dry-run them, since
+Cargo stages new packages only within one workspace: it checks their archives,
+and `publish.yml` verifies them once the new `bashkit` is live.
 
 A new crate needs its first version published by an owner with a suitably scoped
 API token before crates.io permits a trusted publisher. Complete that bootstrap
@@ -242,7 +244,7 @@ a Windows runner.
 Confirm each target (workflow → check):
 
 - GitHub Release (`release.yml`): `gh release view vX.Y.Z`
-- crates.io (`publish.yml`): `cargo search` for `bashkit-cpython-wasm`, `bashkit-monty-types`, `bashkit-monty`, `bashkit`, `bashkit-scripted-tool`, `bashkit-cli`
+- crates.io (`publish.yml`): `cargo search` for `bashkit-cpython-wasm`, `bashkit-monty-types`, `bashkit-monty`, `bashkit`, `bashkit-scripted-tool`, `bashkit-cli`, `bashkit-markkit`, `bashkit-fetchkit`
 - PyPI (`publish-python.yml`): `pip index versions bashkit`
 - npm Node (`publish-js.yml`): `npm view @everruns/bashkit version`;
   `npm dist-tags ls @everruns/bashkit` ("latest" points at it);

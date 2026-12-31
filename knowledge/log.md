@@ -3,6 +3,7 @@
 ## 2026-12-31
 
 * **A test that failed only around New Year**: `scripts_see_the_same_on_every_host` looks for the real date in what scripts print. A spec case computes 2027-01-01 from a fixed date, so CI turned red on 2026-12-31. A date that the case itself expects is no leak now.
+* **`bashkit-markkit` and `bashkit-fetchkit` on crates.io**: 0.26.0 was published by hand, and `publish.yml` publishes both with every release from now on. `test_release_workflow.py` fails when a publishable crate in `contrib/` has another version than bashkit or no publish job. See [Release Process](operations/release-process.md).
 
 ## 2026-12-30
 

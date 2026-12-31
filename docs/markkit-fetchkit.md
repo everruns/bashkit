@@ -16,16 +16,13 @@ command line as their standalone binaries**:
 [Optional commands](optional-commands.md) compares all commands that are off by default.
 
 Each command is a crate of its own, for Rust hosts:
-[`contrib/markkit`](https://github.com/everruns/bashkit/tree/main/contrib/markkit)
-and [`contrib/fetchkit`](https://github.com/everruns/bashkit/tree/main/contrib/fetchkit).
-Add the ones you want by path or git. Take `bashkit` from the same source, so
-that all use one copy:
+[`bashkit-markkit`](https://crates.io/crates/bashkit-markkit) and
+[`bashkit-fetchkit`](https://crates.io/crates/bashkit-fetchkit). Add the ones you
+want. They have the version of the `bashkit` they work with:
 
-```toml
-[dependencies]
-bashkit = { git = "https://github.com/everruns/bashkit" }
-bashkit-markkit = { git = "https://github.com/everruns/bashkit" }
-bashkit-fetchkit = { git = "https://github.com/everruns/bashkit" }
+```bash
+cargo add bashkit --features http_client
+cargo add bashkit-markkit bashkit-fetchkit
 ```
 
 Then register them:
