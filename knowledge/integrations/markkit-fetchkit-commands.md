@@ -84,8 +84,8 @@ commands fail closed with `network access not configured`.
   fetchkit's resolver is blocking. fetchkit's agent-discovery probes and
   specialized-fetcher API calls are ordinary hops through the same client.
 
-Neither adds a TLS stack, aws-lc-sys, or a second markkit
-(`cargo tree -i aws-lc-sys` is empty with both features).
+Neither adds a TLS stack or a second markkit. The crypto backend is the one of
+bashkit's client, `aws-lc-rs` by default.
 
 ### Refused flags
 

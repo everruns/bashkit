@@ -435,7 +435,7 @@
     not(any(feature = "ring", feature = "aws-lc-rs"))
 ))]
 compile_error!(
-    "bashkit's `http_client` needs a crypto backend: enable `ring` (default) or `aws-lc-rs`"
+    "bashkit's `http_client` needs a crypto backend: enable `aws-lc-rs` (default) or `ring`"
 );
 
 /// Static, pre-execution introspection of a script.

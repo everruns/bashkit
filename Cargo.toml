@@ -58,12 +58,10 @@ urlencoding = "2.1.3"
 
 # HTTP client (for curl and API calls)
 # IMPORTANT: rustls-no-provider leaves the backend choice to bashkit, whose
-# default (`ring`) keeps the aws-lc-rs C crypto out of the dep tree so we don't
-# depend on cross-toolchain glibc headers (e.g. AT_HWCAP2 on aarch64 manylinux).
-# The provider is installed at runtime in bashkit::network::client.
+# default is `aws-lc-rs`, for its post-quantum key exchange. The provider is installed at runtime in bashkit::network::client.
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider", "stream"] }
-# No crypto backend selected here: bashkit picks one via its `ring` (default)
-# / `aws-lc-rs` features; other workspace members enable a backend explicitly.
+# No crypto backend selected here: bashkit picks one via its `aws-lc-rs`
+# (default) / `ring` features; other workspace members enable a backend explicitly.
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "logging"] }
 # Mozilla roots for Linux images without CA certificates. Data only.
 webpki-root-certs = "1.0.10"
