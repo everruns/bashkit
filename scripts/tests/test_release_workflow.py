@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import pathlib
 import re
+import subprocess
+import tempfile
 import unittest
 
+import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
@@ -17,6 +20,9 @@ INSTALLER = "scripts/install-binaryen.sh"
 # max-age=300`, so a CDN edge can answer with the pre-publish document for
 # five minutes. Any post-publish verification has to outlast that.
 NPM_PACKUMENT_MAX_AGE_SECONDS = 300
+
+
+ADD_ONS = ("markkit", "fetchkit", "llm")
 
 
 class ReleaseWorkflowTests(unittest.TestCase):
@@ -52,10 +58,36 @@ class ReleaseWorkflowTests(unittest.TestCase):
         for package_manifest in (
             "crates/bashkit-js/package.json",
             "crates/bashkit-wasm/package.json",
+            *(f"contrib/{name}/node/package.json" for name in ADD_ONS),
         ):
             manifest = (ROOT / package_manifest).read_text()
             with self.subTest(package_manifest=package_manifest):
                 self.assertIn(f'"version": "{workspace_version}"', manifest)
+
+    def test_add_ons_are_published_only_after_their_names_are_claimed(self) -> None:
+        """An extra of a published bashkit that names a free PyPI project would let
+        anybody run code in our users' installs, so both follow one switch."""
+        release = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
+        steps = [s for job in release["jobs"].values() for s in job["steps"]]
+        trigger = [s for s in steps if "publish-add-ons.yml" in s.get("run", "")]
+        self.assertEqual([s["if"] for s in trigger], ["vars.PUBLISH_ADD_ONS == 'true'"])
+
+        manifest = (ROOT / "crates/bashkit-python/pyproject.toml").read_text()
+        jobs = yaml.safe_load((ROOT / ".github/workflows/publish-python.yml").read_text())["jobs"]
+        for name in ("build-sdist", "build", "build-emscripten"):
+            with self.subTest(job=name):
+                drop = jobs[name]["steps"][1]
+                self.assertEqual(drop["if"], "vars.PUBLISH_ADD_ONS != 'true'")
+                with tempfile.TemporaryDirectory() as directory:
+                    path = pathlib.Path(directory) / "crates/bashkit-python/pyproject.toml"
+                    path.parent.mkdir(parents=True)
+                    path.write_text(manifest)
+                    subprocess.run(["bash", "-ec", drop["run"]], cwd=directory, check=True)
+                    left = path.read_text()
+                self.assertNotRegex(left, r'"bashkit-')
+                self.assertIn("deepagents = ", left)
+        for name in ADD_ONS:
+            self.assertIn(f'\n{name} = ["bashkit-{name}"]\n', manifest)
 
     def test_publish_js_skips_ava_on_node_20(self) -> None:
         """ava >= 8 needs Node 22.20+; publish-js must split like ci's js.yml.
@@ -184,7 +216,11 @@ class ReleaseWorkflowTests(unittest.TestCase):
         misleading 404. setup-node's registry-url writes an .npmrc carrying a
         placeholder NODE_AUTH_TOKEN, so it stays off too.
         """
-        for name, job in (("publish-js.yml", "release-js"), ("publish-wasm.yml", "publish-wasm")):
+        for name, job in (
+            ("publish-js.yml", "release-js"),
+            ("publish-wasm.yml", "publish-wasm"),
+            ("publish-add-ons.yml", "publish-npm"),
+        ):
             workflow = (ROOT / ".github/workflows" / name).read_text()
             with self.subTest(workflow=name):
                 self.assertNotIn("secrets.NPM_TOKEN", workflow)

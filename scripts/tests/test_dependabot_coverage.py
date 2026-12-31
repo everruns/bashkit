@@ -86,6 +86,10 @@ class DependabotCoverageTests(unittest.TestCase):
         # would make this test pass by finding no work to do.
         self.assertGreaterEqual(len(workspaces), 6, workspaces)
         self.assertIn('/', workspaces)
+        # Shared code of the add-on packages, without a lockfile. Its pyo3 and
+        # napi have to be the ones of contrib/*/python and contrib/*/node, so
+        # they are raised by hand, with those of the two bindings.
+        workspaces.discard('/contrib/add-on')
         self.assert_covered('cargo', workspaces)
 
     def test_every_pnpm_project_is_covered(self):
@@ -332,6 +336,11 @@ class DependabotCoverageTests(unittest.TestCase):
             with self.subTest(crate=name):
                 self.assertEqual(manifest['package']['version'], version)
                 self.assertEqual(manifest['dependencies']['bashkit']['version'], version)
+        for name in ('markkit', 'fetchkit', 'llm'):
+            for binding in ('python', 'node'):
+                manifest = tomllib.loads((ROOT / 'contrib' / name / binding / 'Cargo.toml').read_text())
+                with self.subTest(package=f'{name}/{binding}'):
+                    self.assertEqual(manifest['package']['version'], version)
 
     def test_cargo_versioning_strategy_is_one_cargo_accepts(self):
         # #2852 set `increase` on a cargo entry; Dependabot rejected the whole

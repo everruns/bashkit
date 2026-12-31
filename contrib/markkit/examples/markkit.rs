@@ -66,7 +66,7 @@ fn step(title: &str, r: &bashkit::ExecResult) {
 async fn main() -> anyhow::Result<()> {
     const SITE: &str = "http://93.184.216.34";
     let mut bash = Bash::builder()
-        .builtin("markkit", Box::new(Markkit))
+        .command("markkit", Markkit)
         .network(NetworkAllowlist::new().allow(SITE))
         .http_transport(Arc::new(DocsSite))
         .build();
@@ -102,7 +102,7 @@ async fn main() -> anyhow::Result<()> {
     if let Ok(url) = std::env::var("LIVE_URL") {
         let origin = url.split('/').take(3).collect::<Vec<_>>().join("/");
         let mut live = Bash::builder()
-            .builtin("markkit", Box::new(Markkit))
+            .command("markkit", Markkit)
             .network(NetworkAllowlist::new().allow(&origin))
             .build();
         let r = live.exec(&format!("markkit extract {url}")).await?;

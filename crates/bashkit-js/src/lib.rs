@@ -13,7 +13,10 @@
 //! work. This prevents CodeQL `rust/access-invalid-pointer` alerts caused by
 //! holding a raw-pointer-derived `&self` across `block_on` or `.await` points.
 
+mod add_ons;
 mod host_fs;
+// Public, because without the napi exports (lib tests) nothing else uses it.
+pub mod http;
 mod lazy_fs;
 mod mcp;
 mod runtime_functions;
@@ -2299,10 +2302,19 @@ impl Bash {
 
     /// Register an async byte command; output is written before status returns.
     #[napi(
-        ts_args_type = "name: string, callback: (requestPair: [string, unknown, unknown, unknown, unknown]) => Promise<number>"
+        ts_args_type = "name: string, callback: (requestPair: [string, unknown, unknown, unknown, unknown, unknown]) => Promise<number>"
     )]
     pub fn add_command(&self, name: String, callback: streaming::Callback<'_>) -> napi::Result<()> {
         streaming::register(&self.state, name, callback)
+    }
+
+    /// Register the command of an add-on package.
+    #[napi(
+        js_name = "addAddOn",
+        ts_args_type = "external: unknown, name?: string"
+    )]
+    pub fn add_add_on(&self, external: Unknown<'_>, name: Option<String>) -> napi::Result<()> {
+        add_ons::register(&self.state, name, external)
     }
 
     #[napi(
@@ -2357,18 +2369,18 @@ impl Bash {
     /// pick up the new builtin without rebuilding the interpreter or
     /// disturbing the VFS.
     #[napi(
-        ts_args_type = "name: string, callback: (requestPair: [string, unknown]) => Promise<string>"
+        ts_args_type = "name: string, callback: (requestPair: [string, unknown, unknown]) => Promise<string>"
     )]
     pub fn add_builtin(
         &self,
         name: String,
         callback: napi::bindgen_prelude::Function<
-            (String, External<NativeFileSystemState>),
+            BuiltinArgs,
             napi::bindgen_prelude::Promise<String>,
         >,
     ) -> napi::Result<()> {
         let tsfn: BuiltinTsfn = callback
-            .build_threadsafe_function::<(String, External<NativeFileSystemState>)>()
+            .build_threadsafe_function::<BuiltinArgs>()
             .weak::<true>()
             .build()?;
         self.state.host_registry.insert(
@@ -3043,7 +3055,28 @@ impl BashTool {
                 builder = builder.mcp_mount(vfs_path, mount.clone());
             }
         }
+        let mut names = state.host_registry.names();
+        names.sort();
+        for name in names {
+            if let Some(command) = state.host_registry.lookup(&name) {
+                builder = builder.builtin(name, Box::new(Registered(command)));
+            }
+        }
         builder.limits(build_limits(state)).build()
+    }
+}
+
+/// A command of the registry for the tool that writes the help.
+struct Registered(Arc<dyn Builtin>);
+
+#[async_trait]
+impl Builtin for Registered {
+    async fn execute(&self, ctx: BuiltinContext<'_>) -> bashkit::Result<RustExecResult> {
+        self.0.execute(ctx).await
+    }
+
+    fn llm_hint(&self) -> Option<&'static str> {
+        self.0.llm_hint()
     }
 }
 
@@ -3220,10 +3253,19 @@ impl BashTool {
 
     /// Register an async byte command. See [`Bash::add_command`].
     #[napi(
-        ts_args_type = "name: string, callback: (requestPair: [string, unknown, unknown, unknown, unknown]) => Promise<number>"
+        ts_args_type = "name: string, callback: (requestPair: [string, unknown, unknown, unknown, unknown, unknown]) => Promise<number>"
     )]
     pub fn add_command(&self, name: String, callback: streaming::Callback<'_>) -> napi::Result<()> {
         streaming::register(&self.state, name, callback)
+    }
+
+    /// Register the command of an add-on package.
+    #[napi(
+        js_name = "addAddOn",
+        ts_args_type = "external: unknown, name?: string"
+    )]
+    pub fn add_add_on(&self, external: Unknown<'_>, name: Option<String>) -> napi::Result<()> {
+        add_ons::register(&self.state, name, external)
     }
 
     #[napi(
@@ -3265,18 +3307,18 @@ impl BashTool {
 
     /// Register a buffered JS builtin. See [`Bash::add_builtin`].
     #[napi(
-        ts_args_type = "name: string, callback: (requestPair: [string, unknown]) => Promise<string>"
+        ts_args_type = "name: string, callback: (requestPair: [string, unknown, unknown]) => Promise<string>"
     )]
     pub fn add_builtin(
         &self,
         name: String,
         callback: napi::bindgen_prelude::Function<
-            (String, External<NativeFileSystemState>),
+            BuiltinArgs,
             napi::bindgen_prelude::Promise<String>,
         >,
     ) -> napi::Result<()> {
         let tsfn: BuiltinTsfn = callback
-            .build_threadsafe_function::<(String, External<NativeFileSystemState>)>()
+            .build_threadsafe_function::<BuiltinArgs>()
             .weak::<true>()
             .build()?;
         self.state.host_registry.insert(
@@ -3845,10 +3887,16 @@ type ToolTsfn = napi::threadsafe_function::ThreadsafeFunction<
 ///
 /// Args: the JSON-serialized context string plus an opaque native handle to
 /// the interpreter's live VFS (wrapped by the TS dispatcher into `ctx.fs`).
+/// Request JSON, `ctx.fs` and `ctx.http`.
+type BuiltinArgs = (
+    String,
+    External<NativeFileSystemState>,
+    Option<External<http::JsHttpClient>>,
+);
 type BuiltinTsfn = napi::threadsafe_function::ThreadsafeFunction<
-    (String, External<NativeFileSystemState>),
+    BuiltinArgs,
     napi::bindgen_prelude::Promise<String>,
-    (String, External<NativeFileSystemState>),
+    BuiltinArgs,
     napi::Status,
     false,
     true,
@@ -3930,7 +3978,7 @@ impl Builtin for JsCustomBuiltinAdapter {
         // execution timeouts abort the wait instead of hanging: timeouts
         // surface as exit 124, cancellation propagates as an error.
         let callback = self.callback.clone();
-        let dispatch = callback.call_async((request_str, fs_handle));
+        let dispatch = callback.call_async((request_str, fs_handle, http::handle(ctx.http_client)));
         let promise = match ctx.run_budgeted(dispatch).await {
             Ok(Ok(p)) => p,
             Ok(Err(e)) => {

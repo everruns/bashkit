@@ -400,6 +400,10 @@ after the `Bash` drops and keeps the underlying VFS and its tokio runtime
 alive until released, stashing it extends resource lifetime past `del bash`
 (see teardown determinism below).
 
+`ctx.http` is the shell's HTTP client for callbacks, `None` without `network=`,
+and `commands=[...]` takes commands from other native packages: see
+[Add-on Packages](../integrations/add-on-packages.md).
+
 **Sync callbacks** are called directly under the session's captured
 `contextvars` snapshot.
 

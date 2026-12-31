@@ -4,6 +4,13 @@
 # keep its parsers out of bashkit's own dependency tree and lockfile.
 # Versioned in step with bashkit. See knowledge/integrations/markkit-fetchkit-commands.md.
 [workspace]
+members = ["python", "node"]
+
+# As in the root workspace: the binaries of python/ and node/ are downloads.
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
 
 [package]
 name = "bashkit-fetchkit"
