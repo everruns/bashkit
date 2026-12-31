@@ -6,6 +6,7 @@ import pathlib
 import re
 import subprocess
 import tempfile
+import tomllib
 import unittest
 
 import yaml
@@ -189,9 +190,40 @@ class ReleaseWorkflowTests(unittest.TestCase):
         ):
             self.assertRegex(recipe, rf"-p {package}(?:\s|$)")
         self.assertIn("--dry-run", recipe)
-        self.assertNotIn("--no-verify", recipe)
+        self.assertNotIn("--no-verify", recipe.split("# The contrib crates", 1)[0])
         self.assertNotIn("LATEST_CORE", recipe)
         self.assertNotIn("cli_publish_proxy", recipe)
+
+    def test_contrib_crates_are_released_with_bashkit(self) -> None:
+        """Every publishable crate in contrib/ has bashkit's version and a job
+        in publish.yml. Each has its own workspace, so a version bump of the
+        root workspace does not reach it."""
+        version = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["package"]["version"]
+        publish = (ROOT / ".github/workflows/publish.yml").read_text()
+        jobs = yaml.safe_load(publish)["jobs"]
+        recipe = (ROOT / "justfile").read_text().split("\nrelease-check:\n", 1)[1]
+        verified = jobs["verify-publish"]["steps"][-1]["run"].split()
+        found = []
+        for path in sorted(ROOT.glob("contrib/*/Cargo.toml")):
+            manifest = tomllib.loads(path.read_text())
+            package = manifest["package"]
+            if package.get("publish", True) is False:
+                continue
+            name, folder = package["name"], path.parent.name
+            found.append(name)
+            with self.subTest(crate=name):
+                self.assertEqual(package["version"], version)
+                self.assertEqual(manifest["dependencies"]["bashkit"]["version"], version)
+                job = jobs[f"publish-{name}"]
+                self.assertIn("publish-bashkit", job["needs"])
+                self.assertEqual(
+                    job["defaults"]["run"]["working-directory"], f"contrib/{folder}"
+                )
+                self.assertIn(f"publish-{name}", jobs["verify-publish"]["needs"])
+                self.assertIn(name, verified)
+                self.assertRegex(recipe, rf"for crate in [^;]*\b{folder}\b")
+        self.assertIn("bashkit-markkit", found)
+        self.assertIn("bashkit-fetchkit", found)
 
     def test_homebrew_release_metadata_matches_repository_policy(self) -> None:
         workflow = (ROOT / ".github/workflows/cli-binaries.yml").read_text()

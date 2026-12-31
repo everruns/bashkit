@@ -650,13 +650,193 @@ jobs:
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
 
+  # Publish bashkit-markkit (depends on bashkit). It is a workspace of its own, so its
+  # commands run in its folder and hold to its own lockfile.
+  publish-bashkit-markkit:
+    name: Publish bashkit-markkit
+    # Only crates with newly published same-release dependencies need this.
+    env:
+      CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE: allow
+    runs-on: ubuntu-latest
+    needs: [validate-tag, publish-bashkit]
+    environment: release
+    defaults:
+      run:
+        working-directory: contrib/markkit
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate-tag.outputs.sha }}
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@9522411a9bce8484da960823fc2f46e52f981f71 # 1.100.0
+
+      - name: Wait for crates.io index update
+        run: sleep 30
+
+      # Recovery may encounter a crate already published by an earlier attempt.
+      # Verify the exact version before deciding whether credentials are needed.
+      - name: Check published bashkit-markkit version
+        id: published
+        env:
+          RELEASE_TAG: ${{ needs.validate-tag.outputs.tag }}
+          CRATE: bashkit-markkit
+        run: |
+          version="${RELEASE_TAG#v}"
+          index_path="${CRATE:0:2}/${CRATE:2:2}/${CRATE}"
+          index_file=$(mktemp)
+          status=$(curl --silent --show-error --retry 3 --output "$index_file" \
+            --write-out '%{http_code}' "https://index.crates.io/${index_path}")
+          case "$status" in
+            200)
+              checksum=$(python3 -c 'import json,sys; v=sys.argv[1]; records=(json.loads(line) for line in sys.stdin if line.strip()); match=next((record for record in records if record.get("vers") == v), None); print(match["cksum"] if match else "")' \
+                "$version" < "$index_file")
+              ;;
+            404) checksum="" ;;
+            *) echo "::error::crates.io index lookup for $CRATE returned HTTP $status"; exit 1 ;;
+          esac
+          rm -f "$index_file"
+          if [ -n "$checksum" ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "checksum=$checksum" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # A published version is immutable; recovery succeeds only for the
+      # exact crate archive built from the validated release tag.
+      - name: Verify published bashkit-markkit matches tag
+        if: steps.published.outputs.exists == 'true'
+        env:
+          RELEASE_TAG: ${{ needs.validate-tag.outputs.tag }}
+          EXPECTED_CHECKSUM: ${{ steps.published.outputs.checksum }}
+        run: |
+          cargo package --no-verify --locked
+          version="${RELEASE_TAG#v}"
+          archive="${CARGO_TARGET_DIR:-target}/package/bashkit-markkit-${version}.crate"
+          actual=$(sha256sum "$archive" | cut -d' ' -f1)
+          if [ "$actual" != "$EXPECTED_CHECKSUM" ]; then
+            echo "::error::bashkit-markkit $version on crates.io differs from the release tag"
+            exit 1
+          fi
+
+      - name: Verify bashkit-markkit package without credentials
+        if: steps.published.outputs.exists != 'true'
+        run: cargo publish --dry-run --locked
+
+      # Exchange after package verification so the 30-minute token stays fresh.
+      - name: Authenticate to crates.io
+        if: steps.published.outputs.exists != 'true'
+        id: auth
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+
+      - name: Publish bashkit-markkit to crates.io
+        if: steps.published.outputs.exists != 'true'
+        run: cargo publish --no-verify --locked
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+
+  # Publish bashkit-fetchkit (depends on bashkit). It is a workspace of its own, so its
+  # commands run in its folder and hold to its own lockfile.
+  publish-bashkit-fetchkit:
+    name: Publish bashkit-fetchkit
+    # Only crates with newly published same-release dependencies need this.
+    env:
+      CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE: allow
+    runs-on: ubuntu-latest
+    needs: [validate-tag, publish-bashkit]
+    environment: release
+    defaults:
+      run:
+        working-directory: contrib/fetchkit
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate-tag.outputs.sha }}
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@9522411a9bce8484da960823fc2f46e52f981f71 # 1.100.0
+
+      - name: Wait for crates.io index update
+        run: sleep 30
+
+      # Recovery may encounter a crate already published by an earlier attempt.
+      # Verify the exact version before deciding whether credentials are needed.
+      - name: Check published bashkit-fetchkit version
+        id: published
+        env:
+          RELEASE_TAG: ${{ needs.validate-tag.outputs.tag }}
+          CRATE: bashkit-fetchkit
+        run: |
+          version="${RELEASE_TAG#v}"
+          index_path="${CRATE:0:2}/${CRATE:2:2}/${CRATE}"
+          index_file=$(mktemp)
+          status=$(curl --silent --show-error --retry 3 --output "$index_file" \
+            --write-out '%{http_code}' "https://index.crates.io/${index_path}")
+          case "$status" in
+            200)
+              checksum=$(python3 -c 'import json,sys; v=sys.argv[1]; records=(json.loads(line) for line in sys.stdin if line.strip()); match=next((record for record in records if record.get("vers") == v), None); print(match["cksum"] if match else "")' \
+                "$version" < "$index_file")
+              ;;
+            404) checksum="" ;;
+            *) echo "::error::crates.io index lookup for $CRATE returned HTTP $status"; exit 1 ;;
+          esac
+          rm -f "$index_file"
+          if [ -n "$checksum" ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "checksum=$checksum" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # A published version is immutable; recovery succeeds only for the
+      # exact crate archive built from the validated release tag.
+      - name: Verify published bashkit-fetchkit matches tag
+        if: steps.published.outputs.exists == 'true'
+        env:
+          RELEASE_TAG: ${{ needs.validate-tag.outputs.tag }}
+          EXPECTED_CHECKSUM: ${{ steps.published.outputs.checksum }}
+        run: |
+          cargo package --no-verify --locked
+          version="${RELEASE_TAG#v}"
+          archive="${CARGO_TARGET_DIR:-target}/package/bashkit-fetchkit-${version}.crate"
+          actual=$(sha256sum "$archive" | cut -d' ' -f1)
+          if [ "$actual" != "$EXPECTED_CHECKSUM" ]; then
+            echo "::error::bashkit-fetchkit $version on crates.io differs from the release tag"
+            exit 1
+          fi
+
+      - name: Verify bashkit-fetchkit package without credentials
+        if: steps.published.outputs.exists != 'true'
+        run: cargo publish --dry-run --locked
+
+      # Exchange after package verification so the 30-minute token stays fresh.
+      - name: Authenticate to crates.io
+        if: steps.published.outputs.exists != 'true'
+        id: auth
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+
+      - name: Publish bashkit-fetchkit to crates.io
+        if: steps.published.outputs.exists != 'true'
+        run: cargo publish --no-verify --locked
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+
   # ============================================================================
   # Verify all packages were published successfully
   # ============================================================================
   verify-publish:
     name: Verify published versions
     runs-on: ubuntu-latest
-    needs: [validate-tag, publish-bashkit-cpython-wasm, publish-bashkit-monty-types, publish-bashkit-monty, publish-bashkit, publish-bashkit-cli, publish-bashkit-scripted-tool]
+    needs: [validate-tag, publish-bashkit-cpython-wasm, publish-bashkit-monty-types, publish-bashkit-monty, publish-bashkit, publish-bashkit-cli, publish-bashkit-scripted-tool, publish-bashkit-markkit, publish-bashkit-fetchkit]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -673,4 +853,4 @@ jobs:
         run: |
           EXPECTED="${RELEASE_TAG#v}"
           echo "Expected version: $EXPECTED"
-          python3 scripts/verify_crates_publish.py --expected "$EXPECTED" bashkit-cpython-wasm bashkit-monty-types bashkit-monty bashkit bashkit-cli bashkit-scripted-tool
+          python3 scripts/verify_crates_publish.py --expected "$EXPECTED" bashkit-cpython-wasm bashkit-monty-types bashkit-monty bashkit bashkit-cli bashkit-scripted-tool bashkit-markkit bashkit-fetchkit
