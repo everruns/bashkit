@@ -142,9 +142,6 @@ const POOL_SLOTS: u32 = 512;
 /// Largest guest memory a pooled slot can hold; `max_memory` above this is
 /// clamped. Must not exceed the engine's `memory_reservation` (1 GiB).
 const POOL_MAX_MEMORY: usize = 1 << 30;
-/// Snapshot pages kept mapped in a released slot. Reset cost then scales with
-/// what a call dirtied, not with the snapshot size.
-const POOL_KEEP_RESIDENT: usize = 64 << 20;
 
 /// Process-wide compiled guest, shared by every `Bash` instance.
 struct Runtime {
@@ -193,8 +190,12 @@ fn runtime_config(pooled: bool) -> wasmtime::Config {
             .max_memory_size(POOL_MAX_MEMORY)
             .table_elements(1 << 16)
             .max_core_instance_size(1 << 20)
-            .linear_memory_keep_resident(POOL_KEEP_RESIDENT)
-            .pagemap_scan(wasmtime::Enabled::Auto);
+            // THREAT[TM-PY-CPY-008]: the next call that gets a slot may belong
+            // to another tenant. No pages are kept (the default), so `madvise`
+            // drops all that a call wrote. Do not look for the written pages
+            // with `pagemap_scan` instead: Linux 7.3 reports none, and nothing
+            // is reset (bytecodealliance/wasmtime#15395).
+            .pagemap_scan(wasmtime::Enabled::No);
         config.allocation_strategy(wasmtime::InstanceAllocationStrategy::Pooling(pool));
     }
     config
