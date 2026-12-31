@@ -792,6 +792,128 @@ async fn readonly_filesystem_blocks_copy_from_mount_to_tmp() {
 
 // --- Use case 3: readwrite mount ---
 
+/// The options that protect files hold on the host too, for moves within the
+/// mount and from the memory of the shell into it.
+#[tokio::test]
+async fn protected_host_files_are_not_replaced() {
+    for from in ["/workspace", "/tmp"] {
+        for command in [
+            "mv -n FROM/a /workspace/kept",
+            "mv -i FROM/a /workspace/kept < /dev/null",
+            "mv -u FROM/a /workspace/kept",
+            "mv --update=none-fail FROM/a /workspace/kept",
+            "mv -b FROM/a /workspace/kept",
+            "mv -T FROM/a /workspace/dir",
+            "mv -nt /workspace/dir FROM/a",
+            "cp -n FROM/a /workspace/kept",
+            "cp -i FROM/a /workspace/kept < /dev/null",
+            "cp -u FROM/a /workspace/kept",
+            "cp -it /workspace/dir FROM/a < /dev/null",
+            "rm -i /workspace/kept < /dev/null",
+            "rm -rI /workspace/dir < /dev/null",
+            "rm -ri /workspace/dir < /dev/null",
+            "tar -C /tmp -cf /tmp/t.tar kept; tar -C /workspace -xkf /tmp/t.tar",
+            "tar -C /tmp -cf /tmp/t.tar kept; tar -C /workspace -xf /tmp/t.tar --skip-old-files",
+        ] {
+            let host = tempfile::tempdir().unwrap();
+            let mut bash = Bash::builder()
+                .mount_real_readwrite_at(host.path(), "/workspace")
+                .build();
+            let command = command.replace("FROM", from);
+            let script = format!(
+                "cd /workspace; mkdir dir; echo new > /tmp/kept; echo new > {from}/a
+                 touch -d @1000000000 {from}/a; echo old > kept; echo old > dir/a
+                 {command}; echo y | mv -i {from}/a kept; mv -vn kept dir/b"
+            );
+            let result = bash.exec(&script).await.unwrap();
+            let read = |name: &str| std::fs::read_to_string(host.path().join(name)).ok();
+            assert_eq!(read("dir/a").as_deref(), Some("old\n"), "{command}");
+            // Kept by the command, then replaced after a yes, and moved.
+            assert_eq!(read("dir/b").as_deref(), Some("new\n"), "{command}");
+            assert_eq!(read("kept"), None, "{command}");
+            assert_eq!(result.stdout, "renamed 'kept' -> 'dir/b'\n", "{command}");
+        }
+    }
+}
+
+/// Below a mount at `/a/b` without an `/a`, links are not followed. Options
+/// that look at the destination say so there, and nothing is replaced.
+#[cfg(unix)]
+#[tokio::test]
+async fn options_about_a_link_to_a_directory_never_do_nothing_in_silence() {
+    for (point, status, inside) in [("/mount", 0, "a\n"), ("/a/b", 1, "")] {
+        for command in ["mv -n a current", "mv -i a current", "cp -u a current"] {
+            let host = tempfile::tempdir().unwrap();
+            let mut bash = Bash::builder()
+                .mount_real_readwrite_at(host.path(), point)
+                .build();
+            let script = format!(
+                "cd {point}; mkdir r1; ln -s r1 current; echo 1 > a
+                 {command}; echo $?; ls r1; readlink current"
+            );
+            let result = bash.exec(&script).await.unwrap();
+            assert_eq!(
+                result.stdout,
+                format!("{status}\n{inside}r1\n"),
+                "{point} {command}"
+            );
+            assert_eq!(result.stderr.is_empty(), status == 0, "{point} {command}");
+        }
+    }
+}
+
+/// One host directory mounted twice: a file has two names there, so a move
+/// between them must not remove it.
+#[tokio::test]
+async fn moving_a_file_onto_itself_through_two_mounts_keeps_it() {
+    let host = tempfile::tempdir().unwrap();
+    std::fs::write(host.path().join("f"), "keep").unwrap();
+    std::fs::write(host.path().join("g"), "other").unwrap();
+    let mut bash = Bash::builder()
+        .mount_real_readwrite_at(host.path(), "/p")
+        .mount_real_readwrite_at(host.path(), "/q")
+        .build();
+    let result = bash
+        .exec("mv /p/f /q/f; echo $?; mv /p/g /q/h; echo $?; ls /p")
+        .await
+        .unwrap();
+    assert_eq!(result.stdout, "1\n0\nf\nh\n", "{}", result.stderr);
+    assert!(result.stderr.contains("the same file"), "{}", result.stderr);
+    assert_eq!(
+        std::fs::read_to_string(host.path().join("f")).unwrap(),
+        "keep"
+    );
+}
+
+/// A mount refuses links with `..`. The file in the place of such a link
+/// must still be there after the copy has failed.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_link_that_cannot_be_copied_leaves_the_old_file() {
+    let host = tempfile::tempdir().unwrap();
+    std::fs::write(host.path().join("bad"), "keep").unwrap();
+    std::fs::write(host.path().join("good"), "old").unwrap();
+    let mut bash = Bash::builder()
+        .mount_real_readwrite_at(host.path(), "/workspace")
+        .build();
+    let result = bash
+        .exec(
+            "mkdir /tmp/s; cd /tmp/s; ln -s ../x bad; cp -r /tmp/s/. /workspace; echo $?
+             rm bad; ln -s bad good; cp -r /tmp/s/. /workspace; echo $?; ls -A /workspace",
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.stdout, "1\n0\nbad\ngood\n", "{}", result.stderr);
+    assert_eq!(
+        std::fs::read_to_string(host.path().join("bad")).unwrap(),
+        "keep"
+    );
+    assert_eq!(
+        std::fs::read_link(host.path().join("good")).unwrap(),
+        Path::new("bad")
+    );
+}
+
 #[tokio::test]
 async fn readwrite_mount_modifies_host() {
     let dir = setup_host_dir();

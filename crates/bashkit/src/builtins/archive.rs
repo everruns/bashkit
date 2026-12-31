@@ -380,7 +380,7 @@ impl Builtin for Tar {
     async fn execute(&self, ctx: Context<'_>) -> Result<ExecResult> {
         if let Some(r) = super::check_help_version_permuted(
             ctx.args,
-            "Usage: tar [OPTION]... [FILE]...\nCreate, extract, or list tar archives.\n\n  -c\tcreate archive\n  -x\textract archive\n  -t\tlist archive contents\n  -v\tverbose output\n  -f ARCHIVE\tarchive file name\n  -z, --gzip\tfilter through gzip\n  -j, --bzip2\tfilter through bzip2\n  -C DIR\tchange to directory DIR\n  -O\textract files to stdout\n  --help\tdisplay this help and exit\n  --version\toutput version information and exit\n",
+            "Usage: tar [OPTION]... [FILE]...\nCreate, extract, or list tar archives.\n\n  -c\tcreate archive\n  -x\textract archive\n  -t\tlist archive contents\n  -v\tverbose output\n  -f ARCHIVE\tarchive file name\n  -z, --gzip\tfilter through gzip\n  -j, --bzip2\tfilter through bzip2\n  -C DIR\tchange to directory DIR\n  -O\textract files to stdout\n  -k, --keep-old-files\tdo not replace existing files, report them as errors\n  --skip-old-files\tdo not replace existing files, skip them\n  --help\tdisplay this help and exit\n  --version\toutput version information and exit\n",
             Some("tar (bashkit) 0.1"),
             &["-f", "-C", "--file", "--directory"],
         ) {
@@ -398,6 +398,7 @@ impl Builtin for Tar {
         let mut strip_components = 0usize;
         let mut excludes: Vec<String> = Vec::new();
         let mut absolute_names = false;
+        let mut old_files: Vec<String> = Vec::new();
         let mut files_from: Vec<String> = Vec::new();
         let mut files = budgeted_vec(&ctx)?;
 
@@ -478,9 +479,9 @@ impl Builtin for Tar {
                     },
                     "same-permissions" | "preserve-permissions" => same_permissions = true,
                     "no-same-permissions" => same_permissions = false,
+                    "overwrite" | "keep-old-files" | "skip-old-files" => old_files.push(name),
                     // Ownership is not modelled by the VFS.
-                    "no-same-owner" | "same-owner" | "numeric-owner" | "overwrite"
-                    | "keep-old-files" | "skip-old-files" => {}
+                    "no-same-owner" | "same-owner" | "numeric-owner" => {}
                     _ => return Ok(tar_unknown_option(&format!("--{name}"), &name)),
                 }
             } else if p.current() == Some("--bzip2") {
@@ -509,6 +510,7 @@ impl Builtin for Tar {
                         'O' => to_stdout = true,
                         'p' => same_permissions = true,
                         'P' => absolute_names = true,
+                        'k' => old_files.push("keep-old-files".to_string()),
                         'T' => match p.positional() {
                             Some(val) => files_from.push(val.to_string()),
                             None => {
@@ -542,6 +544,17 @@ impl Builtin for Tar {
             } else if let Some(arg) = p.positional() {
                 files.try_push(arg)?;
             }
+        }
+
+        if let Some(other) = old_files.iter().find(|name| **name != old_files[0]) {
+            return Ok(ExecResult::err(
+                format!(
+                    "tar: '--{other}' cannot be used with '--{}'\n\
+                     Try 'tar --help' or 'tar --usage' for more information.\n",
+                    old_files[0]
+                ),
+                2,
+            ));
         }
 
         // `-T FILE` / `--files-from=FILE`: one member name per line, blank
@@ -658,6 +671,7 @@ impl Builtin for Tar {
                     strip_components,
                     members: &files,
                     excludes: &excludes,
+                    old_files: old_files.first().map(String::as_str),
                 },
             )
             .await
@@ -1146,6 +1160,8 @@ struct ExtractOptions<'a> {
     /// Named members; empty extracts everything.
     members: &'a [&'a str],
     excludes: &'a [String],
+    /// `keep-old-files`, `skip-old-files` or `overwrite`.
+    old_files: Option<&'a str>,
 }
 
 /// GNU `--exclude` (unanchored): the pattern matches the whole member name
@@ -1193,6 +1209,23 @@ fn tar_strip(name: &str, n: usize) -> Option<String> {
     Some(out)
 }
 
+/// Why the directory `dir` below `base` cannot be made without replacing
+/// something: a file on the way, or a link that leads nowhere, for which
+/// `mkdir -p` would make a directory in another place.
+async fn blocked(ctx: &Context<'_>, base: &Path, dir: &Path) -> Option<&'static str> {
+    for part in dir.ancestors().take_while(|part| *part != base) {
+        match ctx.fs.stat(part).await {
+            Ok(meta) if meta.file_type.is_dir() => return None,
+            Ok(_) => return Some("Not a directory"),
+            Err(_) if ctx.fs.lstat(part).await.is_ok() => {
+                return Some("No such file or directory");
+            }
+            Err(_) => {}
+        }
+    }
+    None
+}
+
 async fn extract_tar(
     ctx: &Context<'_>,
     archive_name: &str,
@@ -1207,8 +1240,11 @@ async fn extract_tar(
         strip_components,
         members,
         excludes,
+        old_files,
     } = opts;
     let mut matched = vec![false; members.len()];
+    let mut exit_code = 0;
+    let keeps_old = matches!(old_files, Some("keep-old-files" | "skip-old-files"));
     let mode_mask = if same_permissions {
         0o7777
     } else {
@@ -1363,8 +1399,15 @@ async fn extract_tar(
                 // Directory
                 if !to_stdout {
                     let dir_path = resolve_path(&extract_base, &name);
+                    if keeps_old && blocked(ctx, &extract_base, &dir_path).await.is_some() {
+                        verbose_output
+                            .try_push_str(&format!("tar: {name}: Cannot mkdir: File exists\n"))?;
+                        exit_code = 2;
+                        continue;
+                    }
+                    let kept = keeps_old && ctx.fs.exists(&dir_path).await?;
                     ctx.fs.mkdir(&dir_path, true).await?;
-                    if mode != 0o755 {
+                    if mode != 0o755 && !kept {
                         directory_modes.push((dir_path, mode));
                     }
                 }
@@ -1403,6 +1446,41 @@ async fn extract_tar(
                     stdout_output.try_push_str(&output)?;
                 } else {
                     let file_path = resolve_path(&extract_base, &name);
+
+                    if keeps_old
+                        && let Some(parent) = file_path.parent()
+                        && let Some(why) = blocked(ctx, &extract_base, parent).await
+                    {
+                        verbose_output
+                            .try_push_str(&format!("tar: {name}: Cannot open: {why}\n"))?;
+                        exit_code = 2;
+                        offset = content_end;
+                        continue;
+                    }
+                    let exists = keeps_old
+                        && match ctx.fs.lstat(&file_path).await {
+                            Ok(_) => true,
+                            Err(crate::Error::Io(e))
+                                if e.kind() == std::io::ErrorKind::NotFound =>
+                            {
+                                false
+                            }
+                            // Not known: do not write over it.
+                            Err(e) => return Err(e),
+                        };
+                    if exists {
+                        if old_files == Some("keep-old-files") {
+                            verbose_output.try_push_str(&format!(
+                                "tar: {name}: Cannot open: File exists\n"
+                            ))?;
+                            exit_code = 2;
+                        } else if verbose {
+                            verbose_output
+                                .try_push_str(&format!("tar: {name}: skipping existing file\n"))?;
+                        }
+                        offset = content_end;
+                        continue;
+                    }
 
                     // Ensure parent directory exists
                     if let Some(parent) = file_path.parent() {
@@ -1461,7 +1539,6 @@ async fn extract_tar(
         ctx.fs.chmod(&path, mode).await?;
     }
 
-    let mut exit_code = 0;
     for (m, hit) in members.iter().zip(&matched) {
         if !hit {
             verbose_output.try_push_str(&format!("tar: {m}: Not found in archive\n"))?;
