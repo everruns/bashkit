@@ -98,7 +98,7 @@ def test_context_variables_do_not_pass_from_one_callback_to_the_next():
 
 
 @pytest.mark.parametrize("ending", ["", "import sys; sys.exit(0)", "raise SystemExit"])
-def test_interpreter_exits_cleanly_with_kept_states(ending):
+def test_interpreter_exits_cleanly_with_kept_states(ending, tmp_path):
     code = f"""
 import asyncio, threading
 from bashkit import Bash
@@ -120,5 +120,6 @@ asyncio.run(main())
 {ending}
 """
     for _ in range(5):
-        done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+        # Not here: the source folder `bashkit` would hide the installed package.
+        done = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, capture_output=True, text=True, timeout=60)
         assert (done.returncode, done.stderr) == (0, "")
