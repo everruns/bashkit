@@ -77,8 +77,8 @@ workspace, as `contrib/git` is, and share its lockfile.
 - All have the version of bashkit. The extras name no version, because the
   interface version decides.
 - Extras must not reach PyPI before the names are ours. Otherwise a stranger could
-  claim one, and `pip install "bashkit[llm]"` would run their code. The repository
-  variable `PUBLISH_ADD_ONS` holds both back (TM-INF-037).
+  claim one, and `pip install "bashkit[llm]"` would run their code. `publish-python.yml`
+  uploads bashkit only when every add-on is there in the same version (TM-INF-037).
 
 ## HTTP for callbacks
 

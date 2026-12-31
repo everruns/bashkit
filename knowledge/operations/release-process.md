@@ -212,11 +212,11 @@ OIDC publication succeeds and their other consumers have been checked.
 
 `publish-add-ons.yml` publishes `bashkit-markkit`, `bashkit-fetchkit`, `bashkit-git`
 and `bashkit-llm` to PyPI, and `@everruns/bashkit-{markkit,fetchkit,git,llm}` with five
-platform packages each to npm. `release.yml` starts it at the release tag when the
-repository variable `PUBLISH_ADD_ONS` is `true`. Until then no add-on is published,
-and `publish-python.yml` removes the extras `markkit`, `fetchkit`, `git` and `llm`, because
-a stranger could claim the names (TM-INF-037). Before the first release with them,
-a person does this once:
+platform packages each to npm. `release.yml` starts it with every release.
+`publish-python.yml` uploads bashkit only when PyPI has all four in the same
+version, because its extras name them and a stranger could claim a free name
+(TM-INF-037). If an add-on failed, fix that first, then re-run the failed job.
+Before the first release of an add-on, a person does this once:
 
 1. On PyPI, add four pending publishers (account, Publishing), all with owner
    `everruns`, repository `bashkit` and workflow `publish-add-ons.yml`:
@@ -230,7 +230,6 @@ a person does this once:
    missing one on first use, without rules.
 2. As a member of the npm organization:
    `scripts/claim_npm_package.sh @everruns/bashkit-{markkit,fetchkit,git,llm}{,-darwin-x64,-darwin-arm64,-linux-x64-gnu,-linux-arm64-gnu,-win32-x64-msvc}`.
-3. Set the repository variable `PUBLISH_ADD_ONS` to `true`.
 
 The workflow runs only at a release tag, because Windows signing requires one. If
 a job fails, use "Re-run failed jobs": the binaries are kept, so what is public

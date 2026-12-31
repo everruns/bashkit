@@ -1,7 +1,7 @@
 # Publishes the add-on packages of contrib/ to PyPI and npm.
 #
-# release.yml starts this at the release tag, once the repository variable
-# PUBLISH_ADD_ONS is `true`. What to set up before that is in
+# release.yml starts this at the release tag. What a new package needs on PyPI,
+# npm and GitHub before its first release is in
 # knowledge/operations/release-process.md, "Add-on packages".
 #
 # Auth is trusted publishing (GitHub OIDC) only, for this workflow's file name.
