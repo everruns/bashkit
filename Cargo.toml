@@ -5,6 +5,8 @@
 [workspace]
 resolver = "2"
 members = ["crates/*", "contrib/git"]
+# The others are workspaces of their own. bashkit-cli depends on some by path.
+exclude = ["contrib"]
 
 [workspace.package]
 version = "0.26.0"

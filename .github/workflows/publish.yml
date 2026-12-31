@@ -572,7 +572,9 @@ jobs:
     env:
       CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE: allow
     runs-on: ubuntu-latest
-    needs: [validate-tag, publish-bashkit, publish-bashkit-git]
+    # The features `markkit` and `fetchkit` are optional dependencies, and
+    # crates.io wants those published as well.
+    needs: [validate-tag, publish-bashkit, publish-bashkit-git, publish-bashkit-markkit, publish-bashkit-fetchkit]
     environment: release
     permissions:
       contents: read

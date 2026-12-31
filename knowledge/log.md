@@ -16,6 +16,7 @@
 
 ## 2026-12-30
 
+* **`markkit` and `fetchkit` in the CLI**: features of `bashkit-cli`, off by default. Their 78 dependencies are in the root lockfile and in `supply-chain/` again, which #3325 had taken out, but only a build with the features compiles them. `llm` cannot join: its drivers need Rust 1.100. `cargo vet regenerate exemptions` also drops audits, so the exemptions came from `cargo vet add-exemption`. A release publishes both crates before the CLI, and `just release-check` checks only the CLI's archive, since Cargo can't stage crates of another workspace. See [`markkit` and `fetchkit`](integrations/markkit-fetchkit-commands.md).
 * **Add-on packages for Python and Node**: `markkit`, `fetchkit` and `llm` as packages with a binary each, passed to a shell in `commands`. They cross two copies of bashkit through the new `interop::command`, so `Markkit` and `Fetchkit` are a `Command` now. See [Add-on Packages](integrations/add-on-packages.md).
 * **Threats**: new TM-INT-015 (command handles), TM-NET-039 (callbacks that skip the allowlist: `ctx.http` is the shell's client in Python and Node) and TM-INF-037 (extras that name unclaimed PyPI projects). See [Threat Model](security/threat-model.md).
 * **Node snapshots with callbacks**: a snapshot of a shell with `customBuiltins` or `commands` could not be restored with `fromSnapshot`, because the commands were registered after the check for missing ones, and `Bash.fromSnapshot` ignored `commands`. Missed because the tests restored only shells without them.

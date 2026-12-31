@@ -49,8 +49,9 @@ silently failed.
 2. **Update CHANGELOG.md** (format below).
 3. **Update version across all manifests** (must match the workspace version):
    workspace `Cargo.toml`, the `bashkit` path-dep pins in
-   `crates/bashkit-cli/Cargo.toml` (also `bashkit-git`), `contrib/git/Cargo.toml`
-   and `crates/bashkit-scripted-tool/Cargo.toml`,
+   `crates/bashkit-cli/Cargo.toml` (with those of `bashkit-git`, `bashkit-markkit`
+   and `bashkit-fetchkit`), `contrib/git/Cargo.toml` and
+   `crates/bashkit-scripted-tool/Cargo.toml`,
    `package.version` and the `bashkit` requirement in
    `contrib/markkit/Cargo.toml` and `contrib/fetchkit/Cargo.toml`,
    `contrib/{markkit,fetchkit,llm}/{python,node}/Cargo.toml` and
@@ -97,15 +98,16 @@ silently failed.
      `target/package/` before the size check; measuring the old publish output
      path stopped 0.19.0 before any Rust crate upload. Regression coverage
      exercises both sides of the 10 MiB boundary without registry credentials.
-   - Verify all six exact release packages together with the pinned Cargo:
-     `cargo publish --dry-run -p bashkit-cpython-wasm -p bashkit-monty-types -p bashkit-monty -p bashkit -p bashkit-cli -p bashkit-scripted-tool`
+   - Verify the six release packages that Cargo can stage together with the pinned Cargo:
+     `cargo publish --dry-run -p bashkit-cpython-wasm -p bashkit-monty-types -p bashkit-monty -p bashkit -p bashkit-git -p bashkit-scripted-tool`
      (`--allow-dirty` during preparation). Cargo stages selected workspace
      packages in a temporary registry and builds the packaged dependency graph,
      including new internal crates that do not exist on crates.io yet. A lone
      core dry-run cannot resolve the unpublished CPython dependency; a proxy
      against an older published core would miss the new package graph. No
      manifest rewriting or `--no-verify` is needed. `just release-check` runs
-     this exact preflight. Individual dry-runs in `publish.yml` still follow
+     this exact preflight, and checks only the archives of `bashkit-markkit`,
+     `bashkit-fetchkit` and `bashkit-cli`, which depends on both. Individual dry-runs in `publish.yml` still follow
      dependency order after each prerequisite reaches crates.io. Packaging
      caught the v0.4.0 → v0.4.1 incident: a rustdoc guide outside the crate
      directory built locally but was absent from the archive.
@@ -186,7 +188,10 @@ existing `vX.Y.Z` tag. The workflow still publishes the original tag commit.
 so their jobs run in their folders, with their lockfiles. An owner published
 their first version, 0.26.0, by hand. `release-check` can't dry-run them, since
 Cargo stages new packages only within one workspace: it checks their archives,
-and `publish.yml` verifies them once the new `bashkit` is live.
+and `publish.yml` verifies them once the new `bashkit` is live. The same goes for
+`bashkit-cli`: its features `markkit` and `fetchkit` are optional dependencies on
+both crates, and crates.io refuses a crate whose dependencies are not there. So
+`publish-bashkit-cli` needs both of their jobs.
 
 `bashkit-git` (`contrib/git`) is a member of the root workspace, since
 `bashkit-cli` depends on it: its job runs between those of `bashkit` and
@@ -213,11 +218,15 @@ and `publish-python.yml` removes the extras `markkit`, `fetchkit` and `llm`, bec
 a stranger could claim the names (TM-INF-037). Before the first release with them,
 a person does this once:
 
-1. On PyPI, add three pending publishers (account, Publishing): projects
-   `bashkit-markkit`, `bashkit-fetchkit` and `bashkit-llm`, owner `everruns`,
-   repository `bashkit`, workflow `publish-add-ons.yml`, environment
-   `release-python`. A pending publisher does not reserve the name, so do it
-   shortly before the release.
+1. On PyPI, add three pending publishers (account, Publishing), all with owner
+   `everruns`, repository `bashkit` and workflow `publish-add-ons.yml`:
+   `bashkit-markkit`, `bashkit-fetchkit` and `bashkit-llm`, with environment
+   `release-python-markkit`, `release-python-fetchkit` and `release-python-llm`.
+   PyPI rejects a second pending publisher with the same settings, hence an
+   environment for each. A pending publisher does not reserve the name, so do it
+   shortly before the release. In the repository settings, create the three
+   environments with the protection rules of `release-python`: GitHub creates a
+   missing one on first use, without rules.
 2. As a member of the npm organization:
    `scripts/claim_npm_package.sh @everruns/bashkit-{markkit,fetchkit,llm}{,-darwin-x64,-darwin-arm64,-linux-x64-gnu,-linux-arm64-gnu,-win32-x64-msvc}`.
 3. Set the repository variable `PUBLISH_ADD_ONS` to `true`.
@@ -341,7 +350,8 @@ Use the latest entries in `CHANGELOG.md` as the template. Rules:
 ## Publishing Order
 
 Crates publish in dependency order: `bashkit` (no internal deps) then
-`bashkit-scripted-tool` and `bashkit-cli` (each depends only on bashkit). Python wheels (native matrix + the
+`bashkit-scripted-tool`, `bashkit-git`, `bashkit-markkit` and `bashkit-fetchkit` (each
+depends only on bashkit), then `bashkit-cli` (depends on bashkit and the last three). Python wheels (native matrix + the
 reduced-feature Pyodide/Emscripten wheel, see [Emscripten Wheels](../runtimes/emscripten-wheels.md))
 and both npm packages publish independently (no crates.io dependency). CI
 workflows handle ordering automatically on GitHub Release.
@@ -381,7 +391,7 @@ Trigger: Release published. Publishes to crates.io in dependency order, then
 verifies published versions. Each crate first passes `cargo publish --dry-run`
 without registry credentials. The following `cargo publish --no-verify` upload
 receives the step-scoped `CARGO_REGISTRY_TOKEN`, so dependency compilation never
-inherits that credential. The CLI and `bashkit-scripted-tool` dry-runs run after the core is published.
+inherits that credential. The `bashkit-scripted-tool` and contrib dry-runs run after the core is published, the CLI's after the contrib crates.
 
 Rust, CLI, and C ABI release validation resolve the fetched tag once, validate the
 manifest at that immutable commit, and pass its SHA to build checkouts. The tag

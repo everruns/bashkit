@@ -24,8 +24,8 @@ There are two kinds:
 | [`mcpfs`](../crates/bashkit/docs/mcpfs.md) | feature `mcpfs` | `mcp=[...]` | `mcp: [...]` | feature `mcpfs` |
 | [`vi`](terminal.md) | feature `terminal` | in a `Terminal` | in a `Terminal` | no |
 | [`git`](git.md) | crate `bashkit-git` | no | no | on |
-| [`markkit`](markkit-fetchkit.md) | crate `bashkit-markkit` | extra `markkit` | `@everruns/bashkit-markkit` | no |
-| [`fetchkit`](markkit-fetchkit.md) | crate `bashkit-fetchkit` | extra `fetchkit` | `@everruns/bashkit-fetchkit` | no |
+| [`markkit`](markkit-fetchkit.md) | crate `bashkit-markkit` | extra `markkit` | `@everruns/bashkit-markkit` | feature `markkit` |
+| [`fetchkit`](markkit-fetchkit.md) | crate `bashkit-fetchkit` | extra `fetchkit` | `@everruns/bashkit-fetchkit` | feature `fetchkit` |
 | [`llm`](llm-command.md) | crate `bashkit-llm` | extra `llm` | `@everruns/bashkit-llm` | no |
 
 `curl`, `wget` and `http` are always there, but reach nothing until you allow
@@ -193,12 +193,15 @@ browser package cannot load them.
 ## CLI
 
 `git`, `jq`, `python` and `sqlite` are on. Turn some off for one run with
-`--no-git`, `--no-python` or `--no-sqlite`. MCP servers need a build with the
-feature:
+`--no-git`, `--no-python` or `--no-sqlite`. MCP servers, `markkit` and `fetchkit`
+need a build with their features. Name the ones you want:
 
 ```bash
-cargo install bashkit-cli --features mcpfs
+cargo install bashkit-cli --features mcpfs,markkit,fetchkit
 ```
+
+`fetchkit`, and `markkit` for URLs, reach the network only with
+`--http-allow-all`. The features `markkit` and `fetchkit` come with Bashkit 0.27.
 
 See [CLI](cli.md) for all build features.
 

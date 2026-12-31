@@ -71,8 +71,10 @@ jobs:
       fail-fast: false
       matrix:
         add_on: [markkit, fetchkit, llm]
+    # PyPI takes no two pending publishers with the same workflow and environment,
+    # so each package needs an environment of its own.
     environment:
-      name: release-python
+      name: release-python-${{ matrix.add_on }}
     permissions:
       id-token: write
     steps:

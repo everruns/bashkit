@@ -273,11 +273,16 @@ class VetFirstPartyPolicyTests(unittest.TestCase):
         recipe = (ROOT / 'justfile').read_text().split('\nrelease-check:\n', 1)[1]
         recipe = recipe.split('\n# Create and push', 1)[0]
         # Fold shell line continuations so the whole command is one line.
-        publish = re.search(r'cargo publish --dry-run[^\n]*',
-                            re.sub(r'\\\n\s*', ' ', recipe))
+        recipe = re.sub(r'\\\n\s*', ' ', recipe)
+        publish = re.search(r'cargo publish --dry-run[^\n]*', recipe)
         self.assertIsNotNone(publish, 'release-check no longer dry-run publishes')
-        crates = re.findall(r'-p\s+([A-Za-z0-9_-]+)', publish.group(0))
-        self.assertIn('bashkit', crates)
+        # The CLI and the contrib crates are packaged only, not staged.
+        crates = re.findall(r'-p\s+([A-Za-z0-9_-]+)', recipe)
+        contrib = re.search(r'for crate in ([^;]+);', recipe)
+        self.assertIsNotNone(contrib, 'release-check no longer packages contrib crates')
+        crates += [f'bashkit-{name}' for name in contrib.group(1).split()]
+        for name in ('bashkit', 'bashkit-cli', 'bashkit-markkit'):
+            self.assertIn(name, crates)
         return crates
 
     def test_every_published_crate_has_a_first_party_vet_policy(self):

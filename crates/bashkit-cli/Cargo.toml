@@ -35,6 +35,10 @@ sqlite = ["bashkit/sqlite"]
 realfs = ["bashkit/realfs"]
 # MCP servers mounted as files, openai/mcpfs-compatible (`--mcp`, off by default).
 mcpfs = ["bashkit/mcpfs"]
+# Commands of the add-on crates in contrib/. `llm` is not among them: its drivers
+# need Rust 1.100, and this workspace keeps a 1.96 consumer floor.
+markkit = ["dep:bashkit-markkit"]
+fetchkit = ["dep:bashkit-fetchkit"]
 interactive = ["dep:rustyline", "dep:terminal_size", "dep:signal-hook"]
 
 [dependencies]
@@ -46,6 +50,8 @@ interactive = ["dep:rustyline", "dep:terminal_size", "dep:signal-hook"]
 # database moved behind a feature.
 bashkit-git = { path = "../../contrib/git", version = "0.26.0", default-features = false, features = ["http_client", "aws-lc-rs"] }
 bashkit = { path = "../bashkit", version = "0.26.0", default-features = false, features = ["http_client", "aws-lc-rs", "jq", "tzdata", "iconv_charsets"] }
+bashkit-markkit = { path = "../../contrib/markkit", version = "0.26.0", optional = true }
+bashkit-fetchkit = { path = "../../contrib/fetchkit", version = "0.26.0", optional = true }
 tokio = { workspace = true, features = ["macros", "net", "rt", "rt-multi-thread", "time", "io-std"] }
 clap.workspace = true
 anyhow.workspace = true

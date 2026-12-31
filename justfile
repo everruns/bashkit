@@ -503,7 +503,7 @@ release-check:
     echo "Dry-run publish all release crates..."
     cargo publish --dry-run --allow-dirty \
         -p bashkit-cpython-wasm -p bashkit-monty-types -p bashkit-monty \
-        -p bashkit -p bashkit-git -p bashkit-cli -p bashkit-scripted-tool
+        -p bashkit -p bashkit-git -p bashkit-scripted-tool
 
     # The other contrib crates are workspaces of their own, so Cargo can't stage the
     # new bashkit for them. CI builds and tests them against it; here only the
@@ -512,6 +512,8 @@ release-check:
         (cd "contrib/$crate" && cargo metadata --locked --format-version 1 >/dev/null &&
             cargo package --allow-dirty --no-verify --exclude-lockfile)
     done
+    # The CLI depends on both, so the same goes for it.
+    cargo package -p bashkit-cli --allow-dirty --no-verify --exclude-lockfile
 
     echo ""
     echo "All release checks passed!"

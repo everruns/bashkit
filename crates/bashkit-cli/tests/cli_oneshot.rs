@@ -1087,6 +1087,35 @@ fn no_git_disables_git() {
     );
 }
 
+#[cfg(feature = "markkit")]
+#[test]
+fn add_on_markkit_converts_a_document() {
+    let out = run(&["-c", "printf '<h1>Hi</h1>' | markkit extract - | cat"]);
+    assert_eq!(code(&out), 0, "stderr: {}", stderr(&out));
+    assert_eq!(stdout(&out).trim_end(), "# Hi");
+}
+
+#[cfg(feature = "fetchkit")]
+#[test]
+fn add_on_fetchkit_has_no_network_by_default() {
+    for args in [vec![], vec!["--no-http"]] {
+        let out = run(&[&args[..], &["-c", "fetchkit fetch https://example.com"]].concat());
+        assert_ne!(code(&out), 0);
+        assert!(
+            stderr(&out).contains("network access not configured"),
+            "stderr: {}",
+            stderr(&out)
+        );
+    }
+}
+
+#[cfg(not(any(feature = "markkit", feature = "fetchkit")))]
+#[test]
+fn add_ons_are_not_in_a_default_build() {
+    let out = run(&["-c", "markkit --help; fetchkit --help"]);
+    assert_eq!(code(&out), 127);
+}
+
 #[cfg(feature = "python")]
 #[test]
 fn python_is_enabled_by_default() {

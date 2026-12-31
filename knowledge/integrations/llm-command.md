@@ -12,8 +12,9 @@ tags:
 
 ## Status
 Implemented in `contrib/llm` (`bashkit-llm`, `publish = false`), for Rust, Python
-and Node hosts (see [Add-on Packages](add-on-packages.md)). No `bashkit-cli` flag
-registers it.
+and Node hosts (see [Add-on Packages](add-on-packages.md)). `bashkit-cli` has no
+feature for it: the drivers need Rust 1.100, and the root workspace keeps a 1.96
+consumer floor.
 
 ## Decisions
 

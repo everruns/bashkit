@@ -499,7 +499,8 @@ jobs:
 
       # mcpfs mounts are `cfg(mcpfs)` (off by default). Covers parity with
       # real mcpfs (goldens), laziness, isolation, limits; with and without
-      # http_client (Streamable HTTP transport, credential injection).
+      # http_client (Streamable HTTP transport, credential injection). The last
+      # command also covers the add-ons that the CLI can be built with.
       - name: Run mcpfs tests
         if: matrix.suite == 'mcpfs'
         run: |
@@ -507,7 +508,7 @@ jobs:
           cargo test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" -p bashkit --features mcpfs,http_client,jq --lib --test integration -- mcpfs
           cargo test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" -p bashkit --features mcpfs,jq --test integration -- mcpfs
           cargo test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" -p bashkit --features mcpfs,http_client --doc -- mcpfs McpMount mcp_mount
-          cargo test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" -p bashkit-cli --features mcpfs -- mcp
+          cargo test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" -p bashkit-cli --features mcpfs,markkit,fetchkit -- mcp add_on
 
       # jq must keep working when another crate unifies serde_json's
       # arbitrary_precision on (issue #2964): non-integers then arrive via
