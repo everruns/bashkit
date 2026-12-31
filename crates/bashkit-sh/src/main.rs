@@ -14,6 +14,12 @@ mod root;
 #[cfg(any(unix, target_os = "wasi"))]
 mod shell;
 
+/// musl's own allocator asks the kernel for a page and gives it back about once
+/// per command, which is over a third of the time of a loop on Linux.
+#[cfg(unix)]
+#[global_allocator]
+static ALLOCATOR: dlmalloc::GlobalDlmalloc = dlmalloc::GlobalDlmalloc;
+
 #[cfg(any(unix, target_os = "wasi"))]
 fn main() {
     shell::main();

@@ -25,7 +25,7 @@ linux/amd64, measured on 2026-12-31 from the layers of each image:
 | `busybox` | 2.2 MB | 4.7 MB |
 | `bashkit-shell:wasi` | 3.1 MB | 8.6 MB |
 | `alpine` | 3.9 MB | 8.8 MB |
-| **`bashkit-shell`** | **5.5 MB** | **11.7 MB** |
+| **`bashkit-shell`** | **5.5 MB** | **12.0 MB** |
 | `bash` | 6.8 MB | 16.1 MB |
 | `gcr.io/distroless/base-debian12` (no shell) | 8.2 MB | 22.2 MB |
 | `debian:stable-slim` | 29.9 MB | 81.6 MB |
@@ -36,7 +36,7 @@ of it, the shell 2 ms.
 
 `--build-arg FEATURES=...` chooses what is in the program. The default is
 `interactive,jq`. `http` (curl and wget), `git`, `tzdata` and `iconv` are off;
-with all of them the program has 20.9 MB instead of 11.7 MB.
+with all of them the program has about 21 MB instead of 12.0 MB.
 
 ## What the container still needs from Linux
 
@@ -55,6 +55,11 @@ The profile is for the default features: it has no calls for the network.
 
 ## Without Linux
 
+The image above is distroless: it has no files of a distribution, but like every
+Linux container its program uses the kernel of the host, and Docker's own runtime
+starts it. To run without that kernel is a matter of the host, not of the image,
+so it needs another runtime there.
+
 Two Docker runtimes in [runtimes](runtimes) start the shell with plain
 `docker run`, but not as a Linux process:
 
@@ -66,7 +71,7 @@ Two Docker runtimes in [runtimes](runtimes) start the shell with plain
 | Platforms | x86_64 | x86_64, arm64 |
 
 ```bash
-# Once, on the machine with Docker. `vm` works the same way.
+# Once, on the Linux machine where the Docker daemon runs. `vm` works the same way.
 sudo docker build -f images/shell/runtimes/Dockerfile --target wasi -o /usr/local images/shell
 ```
 
@@ -76,7 +81,9 @@ sudo docker build -f images/shell/runtimes/Dockerfile --target wasi -o /usr/loca
     "wasi": { "path": "/usr/local/bin/wasi-runtime" } } }
 ```
 
-That goes into `/etc/docker/daemon.json`; restart Docker after it. Then:
+That goes into `/etc/docker/daemon.json` of the same machine; restart Docker
+after it. With Docker Desktop the daemon runs in a Linux machine of its own, so
+installing a runtime on macOS or Windows has no effect. Then:
 
 ```bash
 docker run -it --rm --runtime vm bashkit-shell

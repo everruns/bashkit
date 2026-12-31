@@ -31,6 +31,7 @@ bashkit-git = { path = "../../contrib/git", default-features = false, optional =
 tokio = { workspace = true, features = ["rt", "time"] }
 
 [target.'cfg(unix)'.dependencies]
+dlmalloc = { version = "0.2", features = ["global"] }
 bashkit = { path = "../bashkit", default-features = false, features = ["realfs"] }
 anyhow = { workspace = true, optional = true }
 rustyline = { version = "19", optional = true }

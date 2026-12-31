@@ -205,12 +205,16 @@ fn reject_leaf_symlink(dir: &Dir, rel: &Path) -> std::io::Result<()> {
         return Ok(());
     }
     match dir.symlink_metadata(rel) {
-        Ok(meta) if meta.is_symlink() => Err(IoError::new(
-            ErrorKind::PermissionDenied,
-            "refusing to create or write through a symlink (sandbox security)",
-        )),
+        Ok(meta) if meta.is_symlink() => Err(leaf_symlink_error()),
         _ => Ok(()),
     }
+}
+
+fn leaf_symlink_error() -> IoError {
+    IoError::new(
+        ErrorKind::PermissionDenied,
+        "refusing to create or write through a symlink (sandbox security)",
+    )
 }
 
 fn temporary_sibling(dir: &Dir, rel: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
@@ -292,8 +296,9 @@ fn append_or_restore(dir: &Dir, rel: &Path, content: &[u8]) -> std::io::Result<(
     }
     let created = match dir.symlink_metadata(rel) {
         Ok(meta) => {
+            // Issue #1575: same leaf-symlink rejection as write().
             if meta.is_symlink() {
-                return Err(IoError::new(ErrorKind::NotFound, "file not found"));
+                return Err(leaf_symlink_error());
             }
             if meta.is_dir() {
                 return Err(IoError::new(ErrorKind::IsADirectory, "is a directory"));
@@ -813,12 +818,8 @@ impl FsBackend for RealFs {
         self.check_writable()?;
         let rel = Self::relative(path)?;
         let content = content.to_vec();
-        self.with_dir(move |dir| {
-            // Issue #1575: same leaf-symlink rejection as write().
-            reject_leaf_symlink(dir, &rel)?;
-            append_or_restore(dir, &rel, &content)
-        })
-        .await?;
+        self.with_dir(move |dir| append_or_restore(dir, &rel, &content))
+            .await?;
         Ok(())
     }
 

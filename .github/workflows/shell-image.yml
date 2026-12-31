@@ -123,7 +123,7 @@ jobs:
             echo 'hist:keys=port,rw:sort=hitcount.descending' > $t/kvm_pio/trigger
             echo 'hist:keys=gpa.hex,type:sort=hitcount.descending' > $t/kvm_mmio/trigger
             time docker run --rm -i --runtime vm bashkit-shell sh -c "$c" < z > /dev/null
-            for e in kvm_exit kvm_pio kvm_mmio; do echo "-- $e"; grep '{' $t/$e/hist | tail -12; echo "!$(grep -o '^hist[^ ]*' $t/$e/trigger)" > $t/$e/trigger; done
+            for e in kvm_exit kvm_pio kvm_mmio; do echo "-- $e"; grep '{' $t/$e/hist | head -8; echo "!$(grep -o '^hist[^ ]*' $t/$e/trigger)" > $t/$e/trigger; done
           done
           EOF
           sudo bash measure.sh 2>&1 || true

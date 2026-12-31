@@ -653,6 +653,10 @@ criteria = "safe-to-deploy"
 version = "0.2.7"
 criteria = "safe-to-deploy"
 
+[[exemptions.dlmalloc]]
+version = "0.2.14"
+criteria = "safe-to-deploy"
+
 [[exemptions.dragonbox_ecma]]
 version = "0.1.12"
 criteria = "safe-to-deploy"

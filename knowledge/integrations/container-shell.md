@@ -29,7 +29,10 @@ in [images/shell/README.md](../../images/shell/README.md).
   the program does not read: it has its own command set, needs no `/etc/passwd`
   for `USER 1000`, and carries CA roots only with the `http` feature.
 - **musl, static.** glibc cannot be linked statically without losing name lookup.
-- **Profile `image`:** `release` with `opt-level = "s"` and fat LTO, 11.7 MB in
+  The allocator is dlmalloc, not musl's, which asks the kernel for a page and
+  gives it back about once per command: a loop of 200,000 steps takes 2.0 s in
+  place of 3.3 s, for 0.3 MB.
+- **Profile `image`:** `release` with `opt-level = "s"` and fat LTO, 12.0 MB in
   place of 29 MB for a CLI with the same features. No UPX: it saves nothing in a
   layer that is compressed already, and the program would unpack into memory that
   containers cannot share.
@@ -75,15 +78,16 @@ in [images/shell/README.md](../../images/shell/README.md).
 - **`hostio`** (`images/shell/unikernel/hostio`) is a Unikraft library: arguments,
   stdin, stdout, stderr, terminal settings, window size and the exit code go in
   frames over a virtio console. The exit code is sent last; the host then ends QEMU.
-- **Three patches to Unikraft**: the user of the container is the user of the guest;
+- **Four patches to Unikraft**: the user of the container is the user of the guest;
   `path_conv` no longer drops the `/` before a name that starts with a dot, which
-  put `/dir/.x` into `/dir.x`; and closing a file no longer syncs it to the host's
-  disk, which took most of the time of a write. Linux does not either, and the
-  host's page cache outlives the machine. Sources are pinned by commit in
+  put `/dir/.x` into `/dir.x`; closing a file no longer syncs it to the host's
+  disk, which took most of the time of a write (Linux does not either, and the
+  host's page cache outlives the machine); and `O_PATH`, with which `cap-std` goes
+  through each directory of a path, no longer opens it over 9p. Sources are pinned by commit in
   `runtimes/Dockerfile`.
 - **The shell runs in a thread with a stack of 8 MiB.** Unikraft's first stack has
   512 KiB, below what the interpreter wants free, so it mapped 4 MiB for each poll.
-- **Files are slower in `vm`**: each append to one takes about 12 operations over
+- **Files are slower in `vm`**: each append to one looks its path up four times over
   9p. `cat` therefore writes to a file in parts of 64 KiB (`CommandOutput::chunk_bytes`);
   with 4 KiB, a pipe's capacity, 4 MB took 15 s without KVM.
 - Hyperlight has no files or processes to be a container's shell with; see
