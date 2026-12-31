@@ -129,23 +129,26 @@ const description =
     inset: 0;
     z-index: 1000;
   }
+  /* The button has a line of its own, so that it never covers text. */
   .pg__term[data-full] .pg__screen {
     height: 100%;
+    padding-top: 2.4rem;
   }
   .pg__full {
     position: absolute;
-    top: 0.4rem;
-    right: 1.2rem;
-    z-index: 10;
+    right: 0;
+    bottom: 100%;
     display: flex;
-    padding: 0.5rem;
+    padding: 0.6rem;
     border: 0;
-    background: #0d1117;
-    color: #9aa4b2;
+    background: none;
+    color: var(--color-slate);
     cursor: pointer;
   }
-  .pg__full:hover {
-    color: #fff;
+  .pg__term[data-full] .pg__full {
+    top: 0;
+    bottom: auto;
+    color: #c9d1d9;
   }
   .pg__sr {
     position: absolute;
