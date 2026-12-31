@@ -249,11 +249,9 @@ jobs:
           node crates/bashkit-wasm/scripts/test-runtime-browser.mjs
 
       - name: Build git bundle
-        if: ${{ !matrix.execution_plan }}
         run: BASHKIT_WASM_VARIANT=git BASHKIT_WASM_FEATURES=terminal,git bash crates/bashkit-wasm/scripts/build.sh release
 
       - name: Git scripts recorded from git itself, and Chromium
-        if: ${{ !matrix.execution_plan }}
         run: |
           BASHKIT_WASM_VARIANT=git node --test crates/bashkit-wasm/__test__/git.test.mjs
           export PLAYWRIGHT_MODULE="$RUNNER_TEMP/bashkit-browser-test/node_modules/playwright/index.mjs"
