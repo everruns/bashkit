@@ -3474,24 +3474,6 @@ export class BashTool {
   }
 }
 
-import {
-  ScriptedTool as ScriptedToolClass,
-  type ScriptedToolOptions as ScriptedToolOptionsType,
-  type ToolCallback as ToolCallbackType,
-} from "./scripted.js";
-
-// Transition aliases: ScriptedTool moved to `@everruns/bashkit/scripted`.
-// Retain for existing callers. New imports use the scripted module.
-
-/** @deprecated Import `ScriptedTool` from `@everruns/bashkit/scripted`. */
-export const ScriptedTool = ScriptedToolClass;
-/** @deprecated Import `ScriptedTool` from `@everruns/bashkit/scripted`. */
-export type ScriptedTool = ScriptedToolClass;
-/** @deprecated Import `ScriptedToolOptions` from `@everruns/bashkit/scripted`. */
-export type ScriptedToolOptions = ScriptedToolOptionsType;
-/** @deprecated Import `ToolCallback` from `@everruns/bashkit/scripted`. */
-export type ToolCallback = ToolCallbackType;
-
 /**
  * How strictly a checkout enforces the capability fingerprint recorded in a
  * commit.

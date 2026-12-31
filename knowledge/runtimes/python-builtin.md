@@ -223,7 +223,7 @@ module, 1024 searches including misses (bounds import-in-a-loop amplification
 to 1024 × 2 × 32 reads). Missing/directory/permission candidates move on as in
 CPython; other read errors raise. Non-UTF-8 source is a `SyntaxError`. Off by
 default "for a couple of releases" while the import path gets security
-testing (TM-PY-040), then planned to flip on (user, 2026-12-10). Coverage:
+testing (TM-PY-040), then planned to flip on. Coverage:
 `python_vfs_import_tests` (search order, semantics, host isolation, overlay
 whiteouts, RealFs mounts with host symlinks pointing out, caps, VM limits at
 import time, tenants, and a proptest that every probe is an absolute

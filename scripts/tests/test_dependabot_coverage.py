@@ -3,7 +3,7 @@
 Dependabot cannot glob: each workspace has to be named in
 `.github/dependabot.yml` by hand, and that list has to grow with every new
 workspace. This is the same shape of manual step that failed twice for the
-advisory scan (see the 2026-08-22 and 2026-10-02 entries in knowledge/log.md),
+advisory scan (2026-08-22 and 2026-10-02),
 which is why that scan discovers lockfiles instead of listing them. Dependabot
 has no discovery to switch to, so the list is checked instead.
 

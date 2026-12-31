@@ -35,7 +35,7 @@
 //!   one `Bash`; nothing is process-wide. HTTP servers go through that `Bash`'s
 //!   `HttpClient` (allowlist, credential injection, hooks), so tokens never
 //!   enter the sandbox.
-//! - **Off by default.** Feature `mcpfs` (user, 2026-12-09).
+//! - **Off by default.** Feature `mcpfs`.
 //!
 //! See `knowledge/integrations/mcp-filesystem.md`.
 

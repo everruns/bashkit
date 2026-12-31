@@ -3,11 +3,8 @@
 # Installs pinned, SHA-256-verified pre-built binaries instead of compiling from source.
 #
 # Usage:
-#   ./scripts/init-cloud-env.sh                # install just and gh (Linux)
-#   ./scripts/init-cloud-env.sh --with-doppler # also install optional Doppler CLI
+#   ./scripts/init-cloud-env.sh   # install just and gh (Linux)
 #
-# Doppler is optional and skipped unless --with-doppler is passed or
-# DOPPLER_TOKEN is already set in the environment.
 # On macOS/Windows, install tools via your platform package manager (see CONTRIBUTING.md).
 
 set -euo pipefail
@@ -21,11 +18,6 @@ info() { echo -e "${GREEN}[INFO]${NC} $1"; }
 warn() { echo -e "${YELLOW}[WARN]${NC} $1"; }
 error() { echo -e "${RED}[ERROR]${NC} $1" >&2; exit 1; }
 
-WITH_DOPPLER=false
-if [[ -n "${DOPPLER_TOKEN:-}" ]]; then
-    WITH_DOPPLER=true
-fi
-
 usage() {
     cat <<'EOF'
 Usage: ./scripts/init-cloud-env.sh [OPTIONS]
@@ -33,8 +25,7 @@ Usage: ./scripts/init-cloud-env.sh [OPTIONS]
 Bootstrap a Linux cloud sandbox with pinned pre-built binaries for `just` and `gh`.
 
 Options:
-  --with-doppler   Also install the optional Doppler CLI (auto-enabled when DOPPLER_TOKEN is set)
-  -h, --help       Show this help message
+  -h, --help   Show this help message
 
 On macOS or Windows, install `just` and `gh` via your package manager
 (for example: `brew install just gh` or `cargo install just`).
@@ -43,10 +34,6 @@ EOF
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --with-doppler)
-            WITH_DOPPLER=true
-            shift
-            ;;
         -h|--help)
             usage
             exit 0
@@ -177,62 +164,6 @@ install_gh() {
     fi
 }
 
-install_doppler() {
-    if command -v doppler &> /dev/null; then
-        info "doppler already installed: $(doppler --version 2>/dev/null)"
-        return 0
-    fi
-
-    require_linux_for_download "doppler" "brew install dopplerhq/cli/doppler" || return 1
-
-    info "Installing Doppler CLI (pre-built binary)..."
-
-    ARCH=$(uname -m)
-    case "$ARCH" in
-        x86_64)  DOP_ARCH="amd64"; DOP_SHA256="bfc58d21baa3da2e177a74fb7fbbb8529170b560b1363ac5420de56a2786c489" ;;
-        aarch64) DOP_ARCH="arm64"; DOP_SHA256="b2cb9e8312a088f5e87bc3c1a4e0bd3162cf8f8aa8ed73adfc08cc50a32e9f4f" ;;
-        *)       error "Unsupported Linux architecture for doppler: $ARCH" ;;
-    esac
-
-    # Pinned version — skip GitHub API call to avoid rate limits and hangs
-    DOP_VERSION="3.75.2"
-
-    DOP_TARBALL="doppler_${DOP_VERSION}_linux_${DOP_ARCH}.tar.gz"
-    DOP_URL="https://github.com/DopplerHQ/cli/releases/download/${DOP_VERSION}/${DOP_TARBALL}"
-
-    TEMP_DIR=$(mktemp -d)
-    trap 'rm -rf "${TEMP_DIR:-}"' EXIT
-
-    info "Downloading doppler v${DOP_VERSION}..."
-    curl --proto '=https' --tlsv1.2 -fsSL --connect-timeout 10 --max-time 60 --retry 2 --retry-delay 2 "$DOP_URL" -o "$TEMP_DIR/$DOP_TARBALL"
-    verify_sha256 "$TEMP_DIR/$DOP_TARBALL" "$DOP_SHA256"
-    tar -xzf "$TEMP_DIR/$DOP_TARBALL" -C "$TEMP_DIR"
-    cp "$TEMP_DIR/doppler" "$INSTALL_DIR/doppler"
-    chmod +x "$INSTALL_DIR/doppler"
-
-    if command -v doppler &> /dev/null; then
-        info "doppler installed: $(doppler --version 2>/dev/null)"
-    else
-        error "Failed to install doppler"
-    fi
-}
-
-configure_doppler() {
-    if [[ "$WITH_DOPPLER" != "true" ]] || [[ -z "${DOPPLER_TOKEN:-}" ]]; then
-        return 0
-    fi
-
-    if ! command -v doppler &> /dev/null; then
-        warn "doppler not installed, skipping configuration"
-        return 0
-    fi
-
-    info "Configuring Doppler..."
-    doppler setup --no-interactive 2>/dev/null \
-        && info "Doppler configured" \
-        || warn "Failed to configure Doppler"
-}
-
 configure_gh_auth() {
     if ! command -v gh &> /dev/null; then
         warn "gh not installed, skipping GitHub auth check"
@@ -253,14 +184,6 @@ configure_gh_auth() {
             warn "GITHUB_TOKEN present but gh auth check failed"
         fi
         return 0
-    fi
-
-    # Optional Doppler-managed token when Doppler is enabled
-    if [[ "$WITH_DOPPLER" == "true" ]] && command -v doppler &> /dev/null && [[ -n "${DOPPLER_TOKEN:-}" ]]; then
-        if doppler run -- bash -lc 'GH_TOKEN="$GITHUB_TOKEN" gh auth status >/dev/null 2>&1'; then
-            info "gh authenticated via Doppler token"
-            return 0
-        fi
     fi
 
     warn "gh not authenticated. Run 'gh auth login' or set GH_TOKEN / GITHUB_TOKEN."
@@ -321,24 +244,16 @@ main() {
     # Install tools in parallel
     install_just & PID_JUST=$!
     install_gh & PID_GH=$!
-    PID_DOPPLER=""
-    if [[ "$WITH_DOPPLER" == "true" ]]; then
-        install_doppler & PID_DOPPLER=$!
-    fi
 
     INSTALL_FAILED=0
     wait $PID_JUST || INSTALL_FAILED=1
     wait $PID_GH   || INSTALL_FAILED=1
-    if [[ -n "$PID_DOPPLER" ]]; then
-        wait $PID_DOPPLER || INSTALL_FAILED=1
-    fi
 
     if [[ "$INSTALL_FAILED" -eq 1 ]]; then
         error "One or more tool installs failed"
     fi
 
     configure_gh_repo
-    configure_doppler
     configure_gh_auth
 
     echo ""
@@ -347,9 +262,6 @@ main() {
     echo "Installed tools:"
     echo "  - just $(just --version 2>/dev/null || echo '(not in PATH)')"
     echo "  - gh $(gh --version 2>/dev/null | head -1 || echo '(not in PATH)')"
-    if [[ "$WITH_DOPPLER" == "true" ]]; then
-        echo "  - doppler $(doppler --version 2>/dev/null || echo '(not in PATH)')"
-    fi
     echo ""
     echo "Next steps:"
     echo "  just --list    # See available commands"

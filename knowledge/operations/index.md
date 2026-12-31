@@ -4,6 +4,7 @@
 * [Known Limitations](limitations.md) - Intentional gaps, partial features, and Bash and POSIX compatibility stance.
 * [Documentation Architecture](documentation.md) - User documentation and Rustdoc guide organization, embedding, and maintenance.
 * [Maintenance](maintenance.md) - Pre-release dependency, security, compatibility, and artifact maintenance requirements.
+* [Maintainer Workflows](maintainer-workflows.md) - Shipping, maintenance, and merge rules for maintainers and the agents that work for them.
 * [Agent Pull Request Rules](agent-pr-rules.md) - When coding agents may merge pull requests and reply to review comments.
 * [Cloud Agent Setup](cloud-agent-setup.md) - Bootstrapping disposable Linux cloud agent sandboxes for maintainer work.
 * [Release Process](release-process.md) - Versioning, validation, tagging, and publication to crates.io, PyPI, and npm.

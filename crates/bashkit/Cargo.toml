@@ -12,6 +12,8 @@ description.workspace = true
 keywords.workspace = true
 categories.workspace = true
 readme = "../../README.md"
+# Saved benchmark reports are for the repository and the site, not for users.
+exclude = ["benches/results/"]
 
 [dependencies]
 # Async runtime
@@ -289,7 +291,7 @@ typescript = ["dep:oxc_parser", "dep:oxc_ast", "dep:oxc_allocator", "dep:oxc_spa
 # Usage: cargo build --features sqlite
 sqlite = ["dep:turso_core", "dep:turso_parser", "dep:branches", "tokio/rt-multi-thread"]
 # `mcpfs`: mount MCP servers as files with the openai/mcpfs interface (tools,
-# resources, skills, search), in process. Off by default (user, 2026-12-09).
+# resources, skills, search), in process. Off by default.
 # Streamable HTTP servers need `http_client`; host `McpClient`s work without.
 # Native only for now. See knowledge/integrations/mcp-filesystem.md.
 # Usage: cargo build --features mcpfs,http_client
@@ -310,7 +312,6 @@ rustdoc-args = ["--cfg", "docsrs"]
 anyhow = { workspace = true }
 tokio-test = { workspace = true }
 pretty_assertions = { workspace = true }
-insta = { workspace = true }
 criterion = { version = "0.8", features = ["async_tokio"] }
 proptest = { workspace = true }
 tempfile = "3"
@@ -386,10 +387,6 @@ required-features = ["http_client"]
 [[example]]
 name = "ssh_supabase"
 required-features = ["ssh"]
-
-[[example]]
-name = "show_tool_output"
-required-features = ["bash_tool"]
 
 [[example]]
 name = "python_scripts"

@@ -57,11 +57,14 @@ use bashkit_scripted_tool::{ScriptedTool, ToolArgs, ToolDef, ToolRegistry};
 
 Moved: `ScriptedTool`, `ScriptedToolBuilder`, `ScriptingToolSet`,
 `ScriptingToolSetBuilder`, `DiscoveryMode`, `DiscoverTool`, `ToolDef`,
-`ToolArgs`, `ToolImpl`, `ToolCallback`, `AsyncToolCallback`, `SyncToolExec`,
-`AsyncToolExec`, `CallbackKind`, `ToolDefExtension`, `ToolDefExtensionBuilder`,
+`ToolArgs`, `ToolImpl`, `SyncToolExec`, `AsyncToolExec`, `CallbackKind`,
+`ToolDefExtension`, `ToolDefExtensionBuilder`,
 `ToolDefInvocationTrace`, `ScriptedExecutionTrace`, `ScriptedCommandInvocation`,
 `ScriptedCommandKind`, `ToolRegistry`, `ToolRegistryBuilder`, `ToolCall`,
 `ToolCallDecision`, `ToolCallRequest`, `ToolCallSurface`.
+
+After 0.26.0 the old names `ToolCallback` and `AsyncToolCallback` are gone. Use
+`SyncToolExec` and `AsyncToolExec`, which are the same types.
 
 ### 3. Registry installation
 
@@ -95,8 +98,7 @@ from bashkit import ScriptedTool
 from bashkit.scripted import ScriptedTool
 ```
 
-The old import still works for now and emits a `FutureWarning`. Run your tests
-with `-W error::FutureWarning` to find the remaining call sites. The class, its
+The old import worked with a `FutureWarning` up to 0.26.0. The class, its
 methods, and `bashkit.langchain.create_scripted_tool` are unchanged.
 
 ## JavaScript and TypeScript
@@ -111,8 +113,7 @@ import { ScriptedTool } from "@everruns/bashkit";
 import { ScriptedTool } from "@everruns/bashkit/scripted";
 ```
 
-The root export is kept as a `@deprecated` alias of the same class, so
-`instanceof` checks keep working, and editors flag the old import. The
+The root export was a `@deprecated` alias up to 0.26.0. The
 `ScriptedToolOptions` and `ToolCallback` types move the same way.
 `createScriptedTool` stays in `@everruns/bashkit/langchain`.
 

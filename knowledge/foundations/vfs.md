@@ -162,8 +162,8 @@ Do you need a custom filesystem?
   perform synchronous host filesystem I/O on the runtime worker
 - `RealFs::open` is the async-safe constructor and preserves root validation
   and canonicalization semantics without blocking a current-thread runtime
-- The synchronous `RealFs::new` constructor is deprecated and retained only as
-  a migration shim
+- `RealFs::new` does the same but blocks. It is for callers that cannot await:
+  `BashBuilder::build`, the Python and Node constructors, the C ABI
 - Whole-file reads have a ceiling in both modes: `FsLimits::max_file_size` of
   the shell that the directory is mounted in, by `BashBuilder` or at runtime
   (default 10,000,000 bytes). A `RealFs` used alone takes it from
@@ -234,7 +234,7 @@ overlay and stay unchanged.
 
 ### Root Filesystem Layout (`RootFs`)
 
-Decision: on by default (user decision, 2026-10-06). Agents probe
+Decision: on by default. Agents probe
 `/etc/os-release`, `which ls`, `/proc/cpuinfo`, `head -c N /dev/zero`;
 an empty root made those fail in ways real Linux never does.
 

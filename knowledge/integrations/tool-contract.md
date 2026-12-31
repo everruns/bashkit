@@ -16,8 +16,7 @@ Implemented
 
 ## Summary
 
-`bashkit` follows the Everruns toolkit library contract from
-`everruns/specs/toolkit-library-contract.md`.
+`bashkit` follows the contract that Everruns tool libraries share.
 
 Public shape:
 

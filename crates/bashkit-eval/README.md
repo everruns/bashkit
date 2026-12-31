@@ -91,7 +91,9 @@ Smoke test dataset (`data/smoke-test.jsonl`) has 3 tasks for quick verification.
 
 > Runs from 2026-06-27 onward use the mira eval framework (saved under
 > `results/mira/<run_id>/`). Earlier entries were produced by the original
-> (pre-mira) harness and are retained as a record.
+> (pre-mira) harness and are retained as a record. The tree holds the raw data of
+> the latest runs only. That of the older ones is
+> [in the history](https://github.com/everruns/bashkit/tree/4f1ea80bd5056e1153078576b82a0389fefc26cd/crates/bashkit-eval/results).
 
 ### 2026-11-20, GPT-6 Luna re-run (latest)
 
@@ -160,9 +162,9 @@ Duration is the sum of per-task wall-clock time for `bashkit_bash`.
 Lineup refreshed to current models: Claude Opus 5.5 and Sonnet 5.5, GPT-6.1 Sol
 and GPT-6 Luna (Responses API: GPT-6 rejects function tools on Chat Completions
 with reasoning on), and, via OpenRouter, Gemini 3.8 Flash, Kimi K3 and Meta Muse
-Spark 1.3 Contributor. Run folders: `results/mira/20261009T045508Z-b39f`
-(`bashkit_bash`), `results/mira/20261009T050612Z-09d5` (`bashkit_repo`) and
-`results/mira/20261009T052837Z-e7e1` (`bashkit_hard`, first run of the new set).
+Spark 1.3 Contributor. Run folders: [`20261009T045508Z-b39f`](https://github.com/everruns/bashkit/tree/4f1ea80bd5056e1153078576b82a0389fefc26cd/crates/bashkit-eval/results/mira/20261009T045508Z-b39f)
+(`bashkit_bash`), [`20261009T050612Z-09d5`](https://github.com/everruns/bashkit/tree/4f1ea80bd5056e1153078576b82a0389fefc26cd/crates/bashkit-eval/results/mira/20261009T050612Z-09d5) (`bashkit_repo`) and
+[`20261009T052837Z-e7e1`](https://github.com/everruns/bashkit/tree/4f1ea80bd5056e1153078576b82a0389fefc26cd/crates/bashkit-eval/results/mira/20261009T052837Z-e7e1) (`bashkit_hard`, first run of the new set).
 
 | Metric | Sonnet 5.5 | Kimi K3 | Muse Spark 1.3 | Opus 5.5 | GPT-6.1 Sol | Gemini 3.8 Flash | GPT-6 Luna |
 |--------|-----------|---------|----------------|----------|-------------|------------------|------------|

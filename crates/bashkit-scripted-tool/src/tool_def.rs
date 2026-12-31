@@ -199,12 +199,6 @@ pub type AsyncToolExec = Arc<
         + Sync,
 >;
 
-// Keep old names as aliases for backward compatibility.
-/// Alias for [`SyncToolExec`] (backward compatibility).
-pub type ToolCallback = SyncToolExec;
-/// Alias for [`AsyncToolExec`] (backward compatibility).
-pub type AsyncToolCallback = AsyncToolExec;
-
 // ============================================================================
 // ToolImpl — complete tool: metadata + execution
 // ============================================================================

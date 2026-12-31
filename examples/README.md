@@ -24,6 +24,26 @@ bash examples/ticket-cli.sh
 `ticket-cli.sh` checks out a pinned `wedow/ticket` commit by default for
 reproducibility/supply-chain safety. Override with `TICKET_REF=<commit>`.
 
+## harness-openai-joke.sh
+
+Run the [wedow/harness](https://github.com/wedow/harness) agent framework inside
+bashkit, with OpenAI as its model.
+
+```bash
+cargo build -p bashkit-cli --features realfs
+OPENAI_API_KEY=your_key bash examples/harness-openai-joke.sh
+```
+
+## bashkit-pi/
+
+[pi](https://pi.dev/) extension that runs the agent's tools
+in bashkit. See [bashkit-pi/README.md](bashkit-pi/README.md).
+
+## hyperlight/
+
+Bashkit as a WebAssembly component without JavaScript and WASI, the shape that a
+[Hyperlight](https://github.com/hyperlight-dev/hyperlight) micro virtual machine needs. See [hyperlight/README.md](hyperlight/README.md).
+
 ## mcp-events/
 
 A small MCP server that announces made-up deploys through the MCP Events
@@ -100,6 +120,20 @@ export ANTHROPIC_API_KEY=your_key
 uv run examples/deepagent_coding_agent.py
 ```
 
+### pydantic_ai_bash_agent.py
+
+PydanticAI agent that writes and tests a bash script in the virtual filesystem.
+
+```bash
+export ANTHROPIC_API_KEY=your_key
+uv run examples/pydantic_ai_bash_agent.py
+```
+
+### jupyter_basics.ipynb / runtime_external_functions.ipynb
+
+Bashkit in a notebook: `await bash.execute()`, custom builtins and context
+variables, and host functions that Python and TypeScript in the sandbox can call.
+
 ### docs-grep-agent/
 
 Minimal LangChain/LangGraph console agent for Bashkit docs Q&A. It exposes
@@ -160,6 +194,22 @@ baked-in builtin), error handling, and `BashTool` integration.
 node examples/custom_builtins.mjs
 ```
 
+### runtime_functions.mjs
+
+Host functions that Python and TypeScript in the sandbox can call.
+
+```bash
+node examples/runtime_functions.mjs
+```
+
+### k8s_orchestrator.mjs
+
+Twelve mock Kubernetes API tools in one `ScriptedTool`.
+
+```bash
+node examples/k8s_orchestrator.mjs
+```
+
 ### openai_tool.mjs
 
 OpenAI function calling with manual tool-call loop.
@@ -178,13 +228,14 @@ export OPENAI_API_KEY=sk-...
 node examples/vercel_ai_tool.mjs
 ```
 
-### langchain_agent.mjs
+### langchain_integration.mjs
 
-LangChain.js ReAct agent with `DynamicStructuredTool`.
+LangChain.js ReAct agent with the tools of `@everruns/bashkit/langchain`. Without a
+key it calls the tools directly and skips the agent.
 
 ```bash
 export OPENAI_API_KEY=sk-...
-node examples/langchain_agent.mjs
+node examples/langchain_integration.mjs
 ```
 
 All three default to OpenAI `gpt-6.2-sol`. To use another OpenAI-compatible

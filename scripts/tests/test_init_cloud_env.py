@@ -22,25 +22,23 @@ class InitCloudEnvTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_help_flag_documents_optional_doppler(self) -> None:
+    def test_help_flag(self) -> None:
         result = subprocess.run(
             ["bash", str(SCRIPT), "--help"], capture_output=True, text=True
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("--with-doppler", result.stdout)
         self.assertIn("macOS", result.stdout)
 
     def test_all_downloads_verify_sha256_and_require_tls(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
-        for fn in ("install_just", "install_gh", "install_doppler"):
+        for fn in ("install_just", "install_gh"):
             match = re.search(rf"{fn}\(\) \{{(.*?)^\}}", source, re.M | re.S)
             self.assertIsNotNone(match, f"missing function {fn}")
             body = match.group(1)
             self.assertIn("verify_sha256", body, f"{fn} must verify SHA-256")
             self.assertIn("--proto '=https' --tlsv1.2", body, f"{fn} must enforce HTTPS TLS 1.2+")
 
-    def test_default_run_skips_doppler_when_tools_present(self) -> None:
-        """With just and gh already on PATH and no DOPPLER_TOKEN, Doppler is skipped."""
+    def test_run_succeeds_when_tools_are_present(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             bin_dir = pathlib.Path(tmp) / "bin"
             bin_dir.mkdir()
@@ -64,8 +62,7 @@ class InitCloudEnvTests(unittest.TestCase):
                 env=env,
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertNotIn("Installing Doppler", result.stdout)
-            self.assertNotIn("DOPPLER_TOKEN", result.stdout)
+            self.assertNotIn("Installing", result.stdout)
 
     def test_non_linux_missing_tool_prints_manual_hint_without_downloading(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

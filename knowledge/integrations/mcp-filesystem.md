@@ -232,7 +232,7 @@ CI: "Run mcpfs tests" step and the three examples in the Examples step.
 4. `Credential::provider` for short-lived tokens.
 5. Push for Python and Node callbacks (they poll now).
 
-## Decisions (user, 2026-12-09)
+## Decisions
 
 - Feature flag `mcpfs`, off by default; builtin also named `mcpfs`.
 - No default mount path: the host always passes one, as the mcpfs CLI requires

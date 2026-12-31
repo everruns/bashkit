@@ -1,7 +1,7 @@
 """Keep the advisory scan covering every lockfile, in every ecosystem, from every caller.
 
 Three regressions this pins down. Listing lockfiles by hand missed whole
-workspaces twice (see the 2026-08-22 entry in knowledge/log.md), so discovery
+workspaces twice (2026-08-22), so discovery
 has to stay discovery. The scan has two callers — CI on push, nightly on a
 schedule — so the suppression lists must not get re-inlined into one of them
 where they can drift away from deny.toml. And the scan was cargo-only until
