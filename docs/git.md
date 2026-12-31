@@ -46,16 +46,79 @@ assert_eq!(result.exit_code, 0);
 script says so. Without it, a script sets `user.name` and `user.email` itself, as
 in a new installation of git. The host's `~/.gitconfig` is never read.
 
+### Python
+
+A package of its own, from Bashkit 0.27:
+
+```bash
+pip install "bashkit[git]"
+```
+
+```python
+from bashkit import Bash
+from bashkit_git import git
+
+bash = Bash(commands=[git(author=("Ada Lovelace", "ada@example.com"))])
+bash.execute_sync_or_throw("git init -b main /repo")
+bash.fs().write_file("/repo/README.md", b"hello\n")
+print(bash.execute_sync("cd /repo && git add . && git commit -m 'first commit'").stdout)
+```
+
+`BashTool` takes `commands` too. `git()` also has `max_object_bytes` and
+`cache_bytes`, see [Limits](#limits).
+
+### Node
+
+A package of its own, from Bashkit 0.27:
+
+```bash
+npm install @everruns/bashkit @everruns/bashkit-git
+```
+
+```typescript
+import { Bash } from "@everruns/bashkit";
+import { git } from "@everruns/bashkit-git";
+
+const author = { name: "Ada Lovelace", email: "ada@example.com" };
+const bash = new Bash({ commands: [git({ author })] });
+bash.executeSync("git init -b main /repo");
+bash.writeFile("/repo/README.md", "hello\n");
+console.log(bash.executeSync("cd /repo && git add . && git commit -m 'first commit'").stdout);
+```
+
+`git()` also has `maxObjectBytes` and `cacheBytes`, see [Limits](#limits).
+
+### Browser
+
+The browser package has `git` in an import of its own, 2 MB larger to download
+than the one without it:
+
+```typescript
+import { initBashkit, Bash } from "@everruns/bashkit-wasm/git";
+
+await initBashkit();
+const author = { name: "Ada Lovelace", email: "ada@example.com" };
+const bash = new Bash({ git: { author } }); // or git: true
+const result = await bash.execute(`
+  git init -q -b main /repo && cd /repo
+  echo hello > README.md && git add . && git commit -m 'first commit'
+`);
+```
+
+There is no network in it: `clone`, `fetch` and `push` work between repositories
+of the virtual filesystem. The page reads and writes the files, `.git` included,
+with `bash.fs()`.
+
 ### CLI
 
-`git` is on. A script that commits sets `user.name` and `user.email` first. `--no-git` turns it off for one run. Clones over the network need
+`git` is on. A script that commits sets `user.name` and `user.email` first.
+`--no-git` turns it off for one run. Clones over the network need
 `--http-allow-all`, which allows every host, so use it for scripts that you trust.
+Large ones also need the flags under [Limits](#limits).
 
 ### Java and C
 
 `git` is part of both. In Java name it: `.commands("*", "git")`.
-
-Python and Node do not have it yet.
 
 ## Work on a folder of the host
 
@@ -94,7 +157,7 @@ Remotes are `https://` (and `http://`) URLs, through the shell's own network
 client. So the script reaches what you allow, and nothing else:
 
 ```rust,no_run
-use bashkit::{Bash, Credential, FsLimits, HttpLimits, NetworkAllowlist};
+use bashkit::{Bash, Credential, ExecutionLimits, FsLimits, HttpLimits, NetworkAllowlist};
 use bashkit_git::Git;
 
 # #[tokio::main]
@@ -108,7 +171,9 @@ let mut bash = Bash::builder()
         "https://github.com/everruns/",
         Credential::header("Authorization", format!("Basic {basic}")),
     )
+    // For a large repository, see "Limits".
     .http_limits(HttpLimits::default().max_response_bytes(200_000_000))
+    .limits(ExecutionLimits::new().max_live_intermediate_bytes(250_000_000))
     .filesystem_limits(FsLimits::new().max_file_size(200_000_000).max_total_bytes(1_000_000_000))
     .build();
 bash.exec("git clone --depth 1 https://github.com/everruns/bashkit").await?;
@@ -119,10 +184,56 @@ bash.exec("git clone --depth 1 https://github.com/everruns/bashkit").await?;
 For GitHub, `basic` is `x-access-token:TOKEN` in Base64. See [credential
 injection](../crates/bashkit/docs/credential-injection.md).
 
-**Limits for large repositories.** The history of a clone arrives in one answer
-and is one file, and both may have 10 MB by default. `--depth 1` helps. Beyond
-that raise the limits as above. If one is reached, the message names it, and the
-repository stays as it was.
+The same in Python and Node, for a public repository. Credentials go into
+`network` too, see [Networking](networking.md):
+
+```python
+bash = Bash(
+    commands=[git(author=("Agent", "agent@example.com"))],
+    network={"allow": ["https://github.com/everruns/"], "max_response_bytes": 200_000_000},
+    max_live_intermediate_bytes=250_000_000,
+    fs_limits={"max_file_size": 200_000_000, "max_total_bytes": 1_000_000_000},
+)
+bash.execute_sync_or_throw("git clone --depth 1 https://github.com/everruns/bashkit")
+```
+
+```typescript
+const bash = new Bash({
+  commands: [git({ author: { name: "Agent", email: "agent@example.com" } })],
+  network: { allow: ["https://github.com/everruns/"], maxResponseBytes: 200_000_000 },
+  maxLiveIntermediateBytes: 250_000_000,
+  fsLimits: { maxFileSize: 200_000_000, maxTotalBytes: 1_000_000_000 },
+});
+await bash.execute("git clone --depth 1 https://github.com/everruns/bashkit");
+```
+
+What follows is the usual work of an agent. The merge, or the rebase, happens in
+the sandbox, and a conflict stops it with the same messages and markers as in git:
+
+```bash
+git switch -c fix-typo
+sed -i 's/teh/the/' README.md && git commit -am "Fix a typo"
+git pull --rebase origin main
+git push -u origin fix-typo
+```
+
+## Limits
+
+**Large repositories.** What a clone or fetch brings arrives in one answer and is
+one file. `--depth 1` makes it small. If that is not enough, raise four limits:
+
+| Limit | Default | Rust | Python | Node | CLI |
+|---|---|---|---|---|---|
+| Size of an answer | 10 MiB | `HttpLimits::max_response_bytes` | `network={"max_response_bytes": n}` | `network.maxResponseBytes` | `--http-max-response-bytes` |
+| Working memory | 32 MB | `ExecutionLimits::max_live_intermediate_bytes` | `max_live_intermediate_bytes` | `maxLiveIntermediateBytes` | `--max-live-intermediate-bytes` |
+| Size of a file | 10 MB | `FsLimits::max_file_size` | `fs_limits={"max_file_size": n}` | `fsLimits.maxFileSize` | `--max-file-size` |
+| All files | 100 MB | `FsLimits::max_total_bytes` | `fs_limits={"max_total_bytes": n}` | `fsLimits.maxTotalBytes` | `--max-total-file-bytes` |
+
+If one is reached, the message names it, and the repository stays as it was.
+
+**Large files.** A file of more than 16 MiB is refused. `max_object_bytes` changes
+that. `cache_bytes`, 6 MiB, is the memory for objects that a command may need
+again. Both count against the memory limit of the shell.
 
 SSH, `git://` and submodules are not supported. An SSH address is refused with the
 `https://` one to use instead.
@@ -171,6 +282,7 @@ the time that commands take.
 | Repositories we wrote where `git fsck --strict` finds a fault | 0 of 500 |
 | git's own tests that pass, of all that need a working git | 18,266 of 31,228 |
 | Everyday commands in a repository of 2,000 files | 1.7 times the time of git, start of its process included |
+| Work on a GitHub repository together with real git: push, pull, merge, rebase, conflicts, force push | 29 of 29 checks |
 | `git log -20` on Linux, with 98,000 files | 9 ms |
 | `git status` on Linux | 2.2 s, git takes 0.2 s |
 

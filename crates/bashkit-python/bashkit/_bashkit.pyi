@@ -138,12 +138,17 @@ class NetworkConfig(TypedDict, total=False):
     ``timeout_seconds`` bounds one HTTP request (default 30, or 10 with the
     hardened profile; at most 600). ``curl --max-time`` overrides it for one
     request.
+
+    ``max_response_bytes`` bounds what one answer may bring (default 10 MiB, or
+    2 MiB with the hardened profile). A clone of a large repository needs more,
+    and ``fs_limits`` to keep it.
     """
 
     allow: list[str]
     allow_all: bool
     block_private_ips: bool
     timeout_seconds: float
+    max_response_bytes: int
     credentials: list[CredentialInjection]
     credential_placeholders: list[CredentialPlaceholder]
 
@@ -733,6 +738,7 @@ class Bash:
         fs_limits: FsLimits | None = None,
         max_total_loop_iterations: int | None = None,
         max_input_bytes: int | None = None,
+        max_live_intermediate_bytes: int | None = None,
         commands: Sequence[AddOnCommand] | None = None,
     ) -> None:
         """Create a new Bash interpreter.
@@ -792,6 +798,10 @@ class Bash:
                 loop on its own.
             max_input_bytes: Largest script one ``execute()`` call accepts,
                 in UTF-8 bytes. A longer one fails before it is parsed.
+            max_live_intermediate_bytes: Memory that the commands of one
+                ``execute()`` call may hold at a time for their work (default
+                32,000,000). A download is held as a whole, so a ``git clone``
+                of a large repository needs more.
             commands: Commands of add-on packages, such as ``[markkit()]`` after
                 ``pip install "bashkit[markkit]"``. Installing a package turns
                 nothing on; the shells that get its command here have it.
@@ -1121,6 +1131,7 @@ class Bash:
         fs_limits: FsLimits | None = None,
         max_total_loop_iterations: int | None = None,
         max_input_bytes: int | None = None,
+        max_live_intermediate_bytes: int | None = None,
         commands: Sequence[AddOnCommand] | None = None,
     ) -> Bash:
         """Create a new ``Bash`` from snapshot bytes and optional constructor kwargs."""
@@ -1155,6 +1166,7 @@ class Bash:
         fs_limits: FsLimits | None = None,
         max_total_loop_iterations: int | None = None,
         max_input_bytes: int | None = None,
+        max_live_intermediate_bytes: int | None = None,
         commands: Sequence[AddOnCommand] | None = None,
     ) -> Bash:
         """Create a new ``Bash`` from HMAC-protected snapshot bytes."""
@@ -1475,6 +1487,7 @@ class BashTool:
         fs_limits: FsLimits | None = None,
         max_total_loop_iterations: int | None = None,
         max_input_bytes: int | None = None,
+        max_live_intermediate_bytes: int | None = None,
         commands: Sequence[AddOnCommand] | None = None,
     ) -> None:
         """Create a new BashTool.
@@ -1512,6 +1525,10 @@ class BashTool:
                 loop on its own.
             max_input_bytes: Largest script one ``execute()`` call accepts,
                 in UTF-8 bytes. A longer one fails before it is parsed.
+            max_live_intermediate_bytes: Memory that the commands of one
+                ``execute()`` call may hold at a time for their work (default
+                32,000,000). A download is held as a whole, so a ``git clone``
+                of a large repository needs more.
             commands: Commands of add-on packages, such as ``[markkit()]`` after
                 ``pip install "bashkit[markkit]"``. Installing a package turns
                 nothing on; the shells that get its command here have it.
@@ -1869,6 +1886,7 @@ class BashTool:
         fs_limits: FsLimits | None = None,
         max_total_loop_iterations: int | None = None,
         max_input_bytes: int | None = None,
+        max_live_intermediate_bytes: int | None = None,
         commands: Sequence[AddOnCommand] | None = None,
     ) -> BashTool:
         """Create a new ``BashTool`` from snapshot bytes and optional constructor kwargs."""
@@ -1905,6 +1923,7 @@ class BashTool:
         fs_limits: FsLimits | None = None,
         max_total_loop_iterations: int | None = None,
         max_input_bytes: int | None = None,
+        max_live_intermediate_bytes: int | None = None,
         commands: Sequence[AddOnCommand] | None = None,
     ) -> BashTool:
         """Create a new ``BashTool`` from HMAC-protected snapshot bytes."""

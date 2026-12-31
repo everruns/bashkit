@@ -23,7 +23,7 @@ INSTALLER = "scripts/install-binaryen.sh"
 NPM_PACKUMENT_MAX_AGE_SECONDS = 300
 
 
-ADD_ONS = ("markkit", "fetchkit", "llm")
+ADD_ONS = ("markkit", "fetchkit", "git", "llm")
 
 
 class ReleaseWorkflowTests(unittest.TestCase):

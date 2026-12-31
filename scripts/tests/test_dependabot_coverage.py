@@ -336,7 +336,7 @@ class DependabotCoverageTests(unittest.TestCase):
             with self.subTest(crate=name):
                 self.assertEqual(manifest['package']['version'], version)
                 self.assertEqual(manifest['dependencies']['bashkit']['version'], version)
-        for name in ('markkit', 'fetchkit', 'llm'):
+        for name in ('markkit', 'fetchkit', 'git', 'llm'):
             for binding in ('python', 'node'):
                 manifest = tomllib.loads((ROOT / 'contrib' / name / binding / 'Cargo.toml').read_text())
                 with self.subTest(package=f'{name}/{binding}'):

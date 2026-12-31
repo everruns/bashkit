@@ -425,6 +425,7 @@ compile_error!(
 pub mod analysis;
 mod builtins;
 mod command;
+mod command_shell;
 #[cfg(feature = "http_client")]
 mod credential;
 mod error;
@@ -496,6 +497,7 @@ pub mod tool;
 /// Structured execution trace events.
 pub mod trace;
 pub use command::{Command, CommandContext, CommandInput, CommandOutput, CommandStatus};
+pub use command_shell::CommandShell;
 pub use execution::Execution;
 pub use stream::StreamData;
 

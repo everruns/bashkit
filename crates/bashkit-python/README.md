@@ -91,6 +91,7 @@ bash = Bash(
     max_loop_iterations=10000,  # per loop
     max_total_loop_iterations=100_000,  # over all loops of a call
     max_input_bytes=1_000_000,  # largest script
+    max_live_intermediate_bytes=64_000_000,  # working memory of the commands
     max_memory=10 * 1024 * 1024,
     timeout_seconds=30,
     max_exec_calls=20_000,  # session-wide execute() cap (default 1,000)
@@ -700,19 +701,24 @@ every hop is checked.
 
 ## Add-on Commands
 
-`markkit` (documents to Markdown), `fetchkit` (web pages to Markdown) and `llm`
-(language models) are packages of their own, each with its own native binary:
+`git`, `markkit` (documents to Markdown), `fetchkit` (web pages to Markdown) and
+`llm` (language models) are packages of their own, each with its own native binary:
 
 ```bash
-pip install "bashkit[markkit,llm]"
+pip install "bashkit[git,markkit]"
 ```
 
 ```python
 from bashkit import Bash
+from bashkit_git import git
 from bashkit_markkit import markkit
 
-bash = Bash(commands=[markkit()])
-bash.execute_sync("markkit extract report.pdf --file")
+bash = Bash(commands=[git(author=("Agent", "agent@example.com")), markkit()])
+bash.execute_sync("""
+git init -q repo && cd repo
+markkit extract ../report.pdf --file > report.md
+git add . && git commit -m "Add the report"
+""")
 ```
 
 A shell has a command only if you pass it in `commands`. It uses that shell's
@@ -866,7 +872,7 @@ also tee combined output to a VFS file:
 - `restore_snapshot_keyed(data: bytes, key: bytes)`
 - `from_snapshot(data: bytes, **kwargs) -> Bash`
 - `from_snapshot_keyed(data: bytes, key: bytes, **kwargs) -> Bash`
-- constructor kwarg: `network={"allow": [...], "block_private_ips": True, "timeout_seconds": 30}` or `network={"allow_all": True}`, optionally with `credentials=[...]` and `credential_placeholders=[...]`
+- constructor kwarg: `network={"allow": [...], "block_private_ips": True, "timeout_seconds": 30, "max_response_bytes": 10_485_760}` or `network={"allow_all": True}`, optionally with `credentials=[...]` and `credential_placeholders=[...]`
 - `commit(...)` / `checkout(...)` / `capabilities()`, snapshot history (see [Snapshotting](https://github.com/everruns/bashkit/blob/main/docs/snapshotting.md))
 - `add_command(name, callback)`, register a streaming command that reads and writes chunks, or a command of an add-on package
 - constructor kwarg: `commands=[markkit(), ...]`, commands of [add-on packages](#add-on-commands)

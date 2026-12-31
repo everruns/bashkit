@@ -151,6 +151,11 @@ struct Args {
     #[arg(long, value_name = "SECONDS", value_parser = clap::value_parser!(u64).range(1..=600))]
     http_timeout: Option<u64>,
 
+    /// Most bytes one HTTP answer may bring (default 10 MiB, or 2 MiB with the
+    /// hardened profile). A clone of a large repository needs more.
+    #[arg(long, value_name = "BYTES", value_parser = clap::value_parser!(u64).range(1..))]
+    http_max_response_bytes: Option<u64>,
+
     /// Maximum number of commands to execute (unlimited for interactive mode)
     #[arg(long)]
     max_commands: Option<usize>,
@@ -162,6 +167,11 @@ struct Args {
     /// Maximum total loop iterations across all loops (unlimited for interactive mode)
     #[arg(long)]
     max_total_loop_iterations: Option<usize>,
+
+    /// Working memory that the commands of one run may hold at a time
+    /// (default 32,000,000). A clone of a large repository needs more.
+    #[arg(long, value_name = "BYTES")]
+    max_live_intermediate_bytes: Option<u64>,
 
     /// Largest file in bytes (default 10000000, or 2000000 with the hardened
     /// profile). It also bounds what a script reads from one file of a
@@ -239,14 +249,16 @@ fn configure_bash(args: &Args, mode: CliMode) -> bashkit::BashBuilder {
     let python_limits = timeout.map(|t| profile.python_limits().clone().max_duration(t));
     #[cfg(feature = "sqlite")]
     let sqlite_limits = timeout.map(|t| profile.sqlite_limits().clone().max_duration(t));
-    let http_limits = args.http_timeout.map(|secs| {
-        let timeout = std::time::Duration::from_secs(secs);
-        profile.http_limits().clone().timeout(timeout)
-    });
-    let mut builder = bashkit::Bash::builder().profile(profile);
-    if let Some(http_limits) = http_limits {
-        builder = builder.http_limits(http_limits);
+    let mut http_limits = profile.http_limits().clone();
+    if let Some(secs) = args.http_timeout {
+        http_limits = http_limits.timeout(std::time::Duration::from_secs(secs));
     }
+    if let Some(bytes) = args.http_max_response_bytes {
+        http_limits = http_limits.max_response_bytes(usize::try_from(bytes).unwrap_or(usize::MAX));
+    }
+    let mut builder = bashkit::Bash::builder()
+        .profile(profile)
+        .http_limits(http_limits);
 
     if args.http_allow_all && !args.no_http {
         builder = builder.network(bashkit::NetworkAllowlist::allow_all());
@@ -315,6 +327,9 @@ fn configure_bash(args: &Args, mode: CliMode) -> bashkit::BashBuilder {
     }
     if let Some(v) = args.max_total_loop_iterations {
         limits = limits.max_total_loop_iterations(v);
+    }
+    if let Some(v) = args.max_live_intermediate_bytes {
+        limits = limits.max_live_intermediate_bytes(v);
     }
     if let Some(timeout) = timeout {
         limits = limits.timeout(timeout);
@@ -865,6 +880,32 @@ mod tests {
         let result = bash.exec(&format!("curl -s {url}/slow")).await.unwrap();
         assert_eq!(result.exit_code, 28, "{}", result.stderr);
         assert!(start.elapsed().as_secs() < 10);
+    }
+
+    #[tokio::test]
+    async fn http_answers_are_bounded() {
+        use std::io::{Read, Write};
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", server.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for client in server.incoming().take(2) {
+                let mut client = client.unwrap();
+                let _ = client.read(&mut [0; 4096]);
+                let head = "HTTP/1.1 200 OK\r\nContent-Length: 5000\r\nConnection: close\r\n\r\n";
+                let _ = client.write_all(format!("{head}{}", "x".repeat(5000)).as_bytes());
+            }
+        });
+        for (limit, ok) in [("4999", false), ("5000", true)] {
+            let args = ["bashkit", "--http-max-response-bytes", limit, "-c", "true"];
+            let allowlist = bashkit::NetworkAllowlist::new()
+                .allow(&url)
+                .block_private_ips(false);
+            let mut bash = configure_bash(&Args::parse_from(args), CliMode::Command)
+                .network(allowlist)
+                .build();
+            let result = bash.exec(&format!("curl -s {url}/")).await.unwrap();
+            assert_eq!(result.exit_code == 0, ok, "{limit}: {}", result.stderr);
+        }
     }
 
     #[cfg(feature = "mcpfs")]

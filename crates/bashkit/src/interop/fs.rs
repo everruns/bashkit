@@ -1,9 +1,15 @@
 // Decision: cross-addon filesystem interop uses only a versioned repr(C)
 // handle + vtable. Rust trait objects stay inside the exporting addon.
+//
+// Decision: version 1 has no `lstat`, times or partial reads. A new version
+// would lock out every addon built before it, so a handle whose `_reserved` is
+// `BASHKIT_FS_ABI_MORE` says that the functions of `BashkitFsAbiVTableV1More`
+// follow the table. Old importers do not look at `_reserved`, old exporters
+// leave it 0, and what is missing then has the trait's default.
 
 use crate::time_compat::{SystemTime, UNIX_EPOCH};
 use crate::{
-    DirEntry, Error as BashError, FileSystem, FileSystemExt, FileType, Metadata,
+    DirEntry, Error as BashError, FileReader, FileSystem, FileSystemExt, FileType, Metadata,
     Result as BashResult, async_trait,
 };
 use std::ffi::c_void;
@@ -27,6 +33,11 @@ pub const BASHKIT_FS_ABI_VERSION_V1: u32 = 1;
 /// the external's identity via `napi_check_object_type_tag` before reading the
 /// underlying handle pointer.
 pub const BASHKIT_FS_ABI_NAPI_TYPE_TAG: (u64, u64) = (0x424b_4653_4142_4931, 0x9f3a_7c1d_5e82_4b06);
+
+/// Value of `_reserved` in a handle whose `vtable` is the start of a
+/// [`BashkitFsAbiVTableV1More`]. Set it to 0 in a copy of a handle that gets a
+/// plain [`BashkitFsAbiVTableV1`].
+pub const BASHKIT_FS_ABI_MORE: u32 = 0x4d4f_5245;
 
 pub type BashkitFsAbiStatus = u32;
 pub const BASHKIT_FS_ABI_STATUS_OK: BashkitFsAbiStatus = 0;
@@ -98,6 +109,29 @@ pub type ChmodFn = unsafe extern "C" fn(
     mode: u32,
     err: *mut BashkitFsAbiError,
 ) -> BashkitFsAbiStatus;
+pub type SetModifiedTimeFn = unsafe extern "C" fn(
+    instance: *const c_void,
+    path: BashkitFsAbiStrRef,
+    secs: i64,
+    nanos: u32,
+    err: *mut BashkitFsAbiError,
+) -> BashkitFsAbiStatus;
+/// Null in `reader`: read the file whole.
+pub type OpenReaderFn = unsafe extern "C" fn(
+    instance: *const c_void,
+    path: BashkitFsAbiStrRef,
+    reader: *mut *const c_void,
+    size: *mut u64,
+    err: *mut BashkitFsAbiError,
+) -> BashkitFsAbiStatus;
+pub type ReadAtFn = unsafe extern "C" fn(
+    reader: *const c_void,
+    offset: u64,
+    max_len: usize,
+    out: *mut BashkitFsAbiOwnedBytes,
+    err: *mut BashkitFsAbiError,
+) -> BashkitFsAbiStatus;
+pub type CloseReaderFn = unsafe extern "C" fn(reader: *const c_void);
 pub type FreeBytesFn = unsafe extern "C" fn(instance: *const c_void, bytes: BashkitFsAbiOwnedBytes);
 pub type FreeDirEntriesFn =
     unsafe extern "C" fn(instance: *const c_void, entries: BashkitFsAbiOwnedDirEntries);
@@ -197,10 +231,25 @@ pub struct BashkitFsAbiVTableV1 {
     pub free_dir_entries: Option<FreeDirEntriesFn>,
 }
 
+/// The table of a handle with [`BASHKIT_FS_ABI_MORE`]. Each function may be
+/// null, those for readers all three together.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct BashkitFsAbiVTableV1More {
+    pub base: BashkitFsAbiVTableV1,
+    /// As `stat`, of a symlink itself.
+    pub lstat: Option<StatFn>,
+    pub set_modified_time: Option<SetModifiedTimeFn>,
+    pub open_reader: Option<OpenReaderFn>,
+    pub read_at: Option<ReadAtFn>,
+    pub close_reader: Option<CloseReaderFn>,
+}
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct BashkitFsAbiHandleV1 {
     pub abi_version: u32,
+    /// 0 or [`BASHKIT_FS_ABI_MORE`].
     pub _reserved: u32,
     pub instance: *const c_void,
     pub retain: Option<RetainFn>,
@@ -295,11 +344,11 @@ fn export_with(fs: Arc<dyn FileSystem>, runner: Runner) -> BashkitFsAbiOwnedHand
     BashkitFsAbiOwnedHandleV1 {
         handle: BashkitFsAbiHandleV1 {
             abi_version: BASHKIT_FS_ABI_VERSION_V1,
-            _reserved: 0,
+            _reserved: BASHKIT_FS_ABI_MORE,
             instance,
             retain: Some(retain_export_state),
             release: Some(release_export_state),
-            vtable: &EXPORT_VTABLE,
+            vtable: (&raw const EXPORT_VTABLE).cast(),
         },
     }
 }
@@ -415,7 +464,7 @@ pub struct ImportedFileSystem {
     /// dereferenced vtable means we never re-deref the raw `vtable`
     /// pointer after construction, eliminating use-after-free and
     /// concurrent-mutation hazards across the FFI boundary.
-    vtable: BashkitFsAbiVTableV1,
+    vtable: BashkitFsAbiVTableV1More,
 }
 
 impl ImportedFileSystem {
@@ -432,7 +481,20 @@ impl ImportedFileSystem {
         // SAFETY: caller-established invariants on `handle.vtable` allow
         // the deref inside `validate_handle`.
         let vtable_ref = validate_handle(handle)?;
-        let vtable_owned = *vtable_ref;
+        let base = *vtable_ref;
+        let vtable_owned = if handle._reserved == BASHKIT_FS_ABI_MORE {
+            // SAFETY: the value says that the table is this larger one.
+            unsafe { *handle.vtable.cast::<BashkitFsAbiVTableV1More>() }
+        } else {
+            BashkitFsAbiVTableV1More {
+                base,
+                lstat: None,
+                set_modified_time: None,
+                open_reader: None,
+                read_at: None,
+                close_reader: None,
+            }
+        };
         let retain = handle.retain.expect("filesystem ABI handle was validated");
         unsafe {
             retain(handle.instance);
@@ -443,8 +505,20 @@ impl ImportedFileSystem {
         })
     }
 
+    /// Another reference to the same filesystem.
+    fn reference(&self) -> Self {
+        if let Some(retain) = self.handle.retain {
+            // SAFETY: `self` holds a reference, so the instance is alive.
+            unsafe { retain(self.handle.instance) };
+        }
+        Self {
+            handle: self.handle,
+            vtable: self.vtable,
+        }
+    }
+
     fn vtable(&self) -> &BashkitFsAbiVTableV1 {
-        &self.vtable
+        &self.vtable.base
     }
 
     fn call(
@@ -690,6 +764,89 @@ impl FileSystem for ImportedFileSystem {
                 err,
             )
         })
+    }
+
+    async fn lstat(&self, path: &Path) -> BashResult<Metadata> {
+        let Some(lstat) = self.vtable.lstat else {
+            return self.stat(path).await;
+        };
+        let path = str_ref_from_path(path)?;
+        let mut out = BashkitFsAbiMetadata::default();
+        // SAFETY: as for `stat`.
+        self.call(|_, err| unsafe { lstat(self.handle.instance, path, &mut out, err) })?;
+        abi_metadata_to_metadata(out).map_err(Into::into)
+    }
+
+    async fn set_modified_time(&self, path: &Path, time: SystemTime) -> BashResult<()> {
+        let Some(set) = self.vtable.set_modified_time else {
+            return Err(IoError::from(ErrorKind::Unsupported).into());
+        };
+        let path = str_ref_from_path(path)?;
+        let (secs, nanos) = time_to_parts(time)?;
+        // SAFETY: the path is valid during the call.
+        self.call(|_, err| unsafe { set(self.handle.instance, path, secs, nanos, err) })
+    }
+
+    async fn open_reader(&self, path: &Path) -> BashResult<Option<Box<dyn FileReader>>> {
+        let table = &self.vtable;
+        let (Some(open), Some(read_at), Some(close)) =
+            (table.open_reader, table.read_at, table.close_reader)
+        else {
+            return Ok(None);
+        };
+        let path = str_ref_from_path(path)?;
+        let (mut reader, mut size) = (ptr::null(), 0);
+        // SAFETY: everything is valid during the call.
+        self.call(|_, err| unsafe {
+            open(self.handle.instance, path, &mut reader, &mut size, err)
+        })?;
+        if reader.is_null() {
+            return Ok(None);
+        }
+        let reader = ImportedReader {
+            reader,
+            size,
+            fs: Arc::new(self.reference()),
+            read_at,
+            close,
+        };
+        Ok(Some(Box::new(reader)))
+    }
+}
+
+/// A reader of the exporting side. It keeps the filesystem alive.
+struct ImportedReader {
+    reader: *const c_void,
+    size: u64,
+    fs: Arc<ImportedFileSystem>,
+    read_at: ReadAtFn,
+    close: CloseReaderFn,
+}
+
+// SAFETY: the contract of the handle is that its functions work on any thread.
+unsafe impl Send for ImportedReader {}
+unsafe impl Sync for ImportedReader {}
+
+impl Drop for ImportedReader {
+    fn drop(&mut self) {
+        // SAFETY: opened by this handle, closed once.
+        unsafe { (self.close)(self.reader) };
+    }
+}
+
+#[async_trait]
+impl FileReader for ImportedReader {
+    async fn read_at(&mut self, offset: u64, max_len: usize) -> BashResult<Vec<u8>> {
+        let mut out = BashkitFsAbiOwnedBytes::default();
+        let (read_at, reader) = (self.read_at, self.reader);
+        // SAFETY: the reader is open; `out` and `err` are valid for a write.
+        self.fs
+            .call(|_, err| unsafe { read_at(reader, offset, max_len, &mut out, err) })?;
+        self.fs.take_bytes(out).map_err(Into::into)
+    }
+
+    fn size(&self) -> u64 {
+        self.size
     }
 }
 
@@ -1213,6 +1370,28 @@ unsafe extern "C" fn export_stat(
     )
 }
 
+unsafe extern "C" fn export_lstat(
+    instance: *const c_void,
+    path: BashkitFsAbiStrRef,
+    out: *mut BashkitFsAbiMetadata,
+    err: *mut BashkitFsAbiError,
+) -> BashkitFsAbiStatus {
+    call(
+        instance,
+        err,
+        |state| {
+            check_out_ptr(out)?;
+            let path = path_buf_from_abi(path)?;
+            let fs = Arc::clone(&state.fs);
+            let metadata = state.run(async move { fs.lstat(&path).await })?;
+            metadata_to_abi(metadata)
+        },
+        |value| unsafe {
+            ptr::write(out, value);
+        },
+    )
+}
+
 unsafe extern "C" fn export_read_dir(
     instance: *const c_void,
     path: BashkitFsAbiStrRef,
@@ -1335,6 +1514,102 @@ unsafe extern "C" fn export_chmod(
     })
 }
 
+unsafe extern "C" fn export_set_modified_time(
+    instance: *const c_void,
+    path: BashkitFsAbiStrRef,
+    secs: i64,
+    nanos: u32,
+    err: *mut BashkitFsAbiError,
+) -> BashkitFsAbiStatus {
+    call0(instance, err, |state| {
+        let path = path_buf_from_abi(path)?;
+        let time = time_from_parts(secs, nanos)?;
+        let fs = Arc::clone(&state.fs);
+        state.run(async move { fs.set_modified_time(&path, time).await })
+    })
+}
+
+struct ExportReader {
+    state: Arc<ExportState>,
+    reader: Arc<tokio::sync::Mutex<Box<dyn FileReader>>>,
+}
+
+unsafe extern "C" fn export_open_reader(
+    instance: *const c_void,
+    path: BashkitFsAbiStrRef,
+    reader: *mut *const c_void,
+    size: *mut u64,
+    err: *mut BashkitFsAbiError,
+) -> BashkitFsAbiStatus {
+    call(
+        instance,
+        err,
+        |state| {
+            check_out_ptr(reader)?;
+            check_out_ptr(size)?;
+            let path = path_buf_from_abi(path)?;
+            let fs = Arc::clone(&state.fs);
+            let Some(opened) = state.run(async move { fs.open_reader(&path).await })? else {
+                return Ok((ptr::null(), 0));
+            };
+            let size = opened.size();
+            // SAFETY: `state` is behind the `Arc` that the caller references.
+            let state = unsafe {
+                Arc::increment_strong_count(ptr::from_ref(state));
+                Arc::from_raw(ptr::from_ref(state))
+            };
+            let opened = Box::new(ExportReader {
+                state,
+                reader: Arc::new(tokio::sync::Mutex::new(opened)),
+            });
+            Ok((Box::into_raw(opened).cast_const().cast(), size))
+        },
+        // SAFETY: both were checked above.
+        |(opened, len)| unsafe {
+            ptr::write(reader, opened);
+            ptr::write(size, len);
+        },
+    )
+}
+
+unsafe extern "C" fn export_read_at(
+    reader: *const c_void,
+    offset: u64,
+    max_len: usize,
+    out: *mut BashkitFsAbiOwnedBytes,
+    err: *mut BashkitFsAbiError,
+) -> BashkitFsAbiStatus {
+    let opened = reader.cast::<ExportReader>();
+    if opened.is_null() || !opened.is_aligned() {
+        fill_abi_error(err, &IoError::from(ErrorKind::InvalidInput));
+        return BASHKIT_FS_ABI_STATUS_ERR;
+    }
+    // SAFETY: made by `export_open_reader` and not closed yet.
+    let opened = unsafe { &*opened };
+    call(
+        Arc::as_ptr(&opened.state).cast(),
+        err,
+        |state| {
+            check_out_ptr(out)?;
+            let reader = Arc::clone(&opened.reader);
+            let read = async move { reader.lock().await.read_at(offset, max_len).await };
+            Ok(bytes_from_vec(state.run(read)?))
+        },
+        // SAFETY: checked above.
+        |value| unsafe { ptr::write(out, value) },
+    )
+}
+
+unsafe extern "C" fn export_close_reader(reader: *const c_void) {
+    let opened = reader.cast_mut().cast::<ExportReader>();
+    if opened.is_null() || !opened.is_aligned() {
+        return;
+    }
+    // SAFETY: made by `export_open_reader`; closed once.
+    let opened = unsafe { Box::from_raw(opened) };
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || drop(opened)));
+}
+
 unsafe extern "C" fn export_free_bytes(_instance: *const c_void, bytes: BashkitFsAbiOwnedBytes) {
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
         free_owned_bytes(bytes);
@@ -1350,22 +1625,29 @@ unsafe extern "C" fn export_free_dir_entries(
     }));
 }
 
-static EXPORT_VTABLE: BashkitFsAbiVTableV1 = BashkitFsAbiVTableV1 {
-    read_file: Some(export_read_file),
-    write_file: Some(export_write_file),
-    append_file: Some(export_append_file),
-    mkdir: Some(export_mkdir),
-    remove: Some(export_remove),
-    stat: Some(export_stat),
-    read_dir: Some(export_read_dir),
-    exists: Some(export_exists),
-    rename: Some(export_rename),
-    copy: Some(export_copy),
-    symlink: Some(export_symlink),
-    read_link: Some(export_read_link),
-    chmod: Some(export_chmod),
-    free_bytes: Some(export_free_bytes),
-    free_dir_entries: Some(export_free_dir_entries),
+static EXPORT_VTABLE: BashkitFsAbiVTableV1More = BashkitFsAbiVTableV1More {
+    base: BashkitFsAbiVTableV1 {
+        read_file: Some(export_read_file),
+        write_file: Some(export_write_file),
+        append_file: Some(export_append_file),
+        mkdir: Some(export_mkdir),
+        remove: Some(export_remove),
+        stat: Some(export_stat),
+        read_dir: Some(export_read_dir),
+        exists: Some(export_exists),
+        rename: Some(export_rename),
+        copy: Some(export_copy),
+        symlink: Some(export_symlink),
+        read_link: Some(export_read_link),
+        chmod: Some(export_chmod),
+        free_bytes: Some(export_free_bytes),
+        free_dir_entries: Some(export_free_dir_entries),
+    },
+    lstat: Some(export_lstat),
+    set_modified_time: Some(export_set_modified_time),
+    open_reader: Some(export_open_reader),
+    read_at: Some(export_read_at),
+    close_reader: Some(export_close_reader),
 };
 
 #[cfg(test)]
@@ -1394,6 +1676,132 @@ mod tests {
             .block_on(async { imported.read_file(Path::new("/org/repo/README.md")).await })
             .unwrap();
         assert_eq!(bytes, b"interop\n");
+    }
+
+    /// Hands out every file in parts, however small.
+    struct InParts(InMemoryFs);
+
+    struct Part(Vec<u8>);
+
+    #[async_trait]
+    impl FileReader for Part {
+        async fn read_at(&mut self, offset: u64, max_len: usize) -> BashResult<Vec<u8>> {
+            let rest = self.0.get(offset as usize..).unwrap_or_default();
+            Ok(rest[..rest.len().min(max_len)].to_vec())
+        }
+        fn size(&self) -> u64 {
+            self.0.len() as u64
+        }
+    }
+
+    #[async_trait]
+    impl FileSystemExt for InParts {}
+
+    #[async_trait]
+    impl FileSystem for InParts {
+        async fn read_file(&self, path: &Path) -> BashResult<Vec<u8>> {
+            self.0.read_file(path).await
+        }
+        async fn write_file(&self, path: &Path, content: &[u8]) -> BashResult<()> {
+            self.0.write_file(path, content).await
+        }
+        async fn append_file(&self, path: &Path, content: &[u8]) -> BashResult<()> {
+            self.0.append_file(path, content).await
+        }
+        async fn mkdir(&self, path: &Path, recursive: bool) -> BashResult<()> {
+            self.0.mkdir(path, recursive).await
+        }
+        async fn remove(&self, path: &Path, recursive: bool) -> BashResult<()> {
+            self.0.remove(path, recursive).await
+        }
+        async fn stat(&self, path: &Path) -> BashResult<Metadata> {
+            self.0.stat(path).await
+        }
+        async fn lstat(&self, path: &Path) -> BashResult<Metadata> {
+            self.0.lstat(path).await
+        }
+        async fn read_dir(&self, path: &Path) -> BashResult<Vec<DirEntry>> {
+            self.0.read_dir(path).await
+        }
+        async fn exists(&self, path: &Path) -> BashResult<bool> {
+            self.0.exists(path).await
+        }
+        async fn rename(&self, from: &Path, to: &Path) -> BashResult<()> {
+            self.0.rename(from, to).await
+        }
+        async fn copy(&self, from: &Path, to: &Path) -> BashResult<()> {
+            self.0.copy(from, to).await
+        }
+        async fn symlink(&self, target: &Path, link: &Path) -> BashResult<()> {
+            self.0.symlink(target, link).await
+        }
+        async fn read_link(&self, path: &Path) -> BashResult<PathBuf> {
+            self.0.read_link(path).await
+        }
+        async fn chmod(&self, path: &Path, mode: u32) -> BashResult<()> {
+            self.0.chmod(path, mode).await
+        }
+        async fn set_modified_time(&self, path: &Path, time: SystemTime) -> BashResult<()> {
+            self.0.set_modified_time(path, time).await
+        }
+        async fn open_reader(&self, path: &Path) -> BashResult<Option<Box<dyn FileReader>>> {
+            if path == Path::new("/whole") {
+                return Ok(None);
+            }
+            let part = Part(self.0.read_file(path).await?);
+            Ok(Some(Box::new(part)))
+        }
+    }
+
+    #[test]
+    fn links_times_and_parts_cross() {
+        let rt = Builder::new_current_thread().enable_all().build().unwrap();
+        let exported = export_filesystem(Arc::new(InParts(InMemoryFs::new()))).unwrap();
+        // One importer that knows the larger table, one from before it.
+        let mut old = *exported.as_handle();
+        old._reserved = 0;
+        // SAFETY: `exported` outlives both.
+        let (new, old) = unsafe {
+            (
+                import_owned_filesystem(&exported).unwrap(),
+                import_filesystem(&old).unwrap(),
+            )
+        };
+        rt.block_on(async {
+            let (file, link) = (Path::new("/f"), Path::new("/l"));
+            new.write_file(file, b"0123456789").await.unwrap();
+            new.write_file(Path::new("/whole"), b"w").await.unwrap();
+            new.symlink(Path::new("f"), link).await.unwrap();
+            assert_eq!(new.lstat(link).await.unwrap().file_type, FileType::Symlink);
+            assert!(new.lstat(Path::new("/none")).await.is_err());
+            assert!(old.lstat(link).await.is_ok());
+
+            for time in [
+                UNIX_EPOCH + Duration::new(1_700_000_000, 5),
+                UNIX_EPOCH - Duration::from_millis(1500),
+            ] {
+                new.set_modified_time(file, time).await.unwrap();
+                assert_eq!(new.stat(file).await.unwrap().modified, time);
+            }
+            assert!(old.set_modified_time(file, UNIX_EPOCH).await.is_err());
+
+            let mut reader = new.open_reader(file).await.unwrap().unwrap();
+            // It outlives the file, and the importer.
+            new.remove(file, false).await.unwrap();
+            assert!(new.open_reader(file).await.is_err());
+            assert!(
+                new.open_reader(Path::new("/whole"))
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(old.open_reader(file).await.unwrap().is_none());
+            drop((new, old));
+            assert_eq!(reader.size(), 10);
+            assert_eq!(reader.read_at(3, 4).await.unwrap(), b"3456");
+            assert_eq!(reader.read_at(8, 100).await.unwrap(), b"89");
+            assert_eq!(reader.read_at(10, 100).await.unwrap(), b"");
+        });
     }
 
     #[test]
@@ -1430,9 +1838,10 @@ mod tests {
         };
         assert_eq!(err.kind(), ErrorKind::InvalidData);
 
-        let mut vtable = EXPORT_VTABLE;
+        let mut vtable = EXPORT_VTABLE.base;
         vtable.read_file = None;
         let mut handle = *exported.as_handle();
+        handle._reserved = 0;
         handle.vtable = &vtable;
         // SAFETY: same — vtable is locally owned, handle is bashkit-owned.
         let err = match unsafe { ImportedFileSystem::from_handle(&handle) } {
@@ -1461,8 +1870,9 @@ mod tests {
         // Build an importable handle using a *local, mutable* vtable so we
         // can null it out after import. The static EXPORT_VTABLE can't be
         // mutated, but we can copy it.
-        let mut local_vtable = EXPORT_VTABLE;
+        let mut local_vtable = EXPORT_VTABLE.base;
         let mut handle = *exported.as_handle();
+        handle._reserved = 0;
         handle.vtable = &local_vtable;
 
         // SAFETY: instance is bashkit-owned; local_vtable is on stack and

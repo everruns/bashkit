@@ -43,6 +43,7 @@ pydantic-ai = ["pydantic-ai>=1.0"]
 # lines until the repository variable PUBLISH_ADD_ONS is `true`.
 markkit = ["bashkit-markkit"]
 fetchkit = ["bashkit-fetchkit"]
+git = ["bashkit-git"]
 llm = ["bashkit-llm"]
 dev = ["pytest>=7.0", "pytest-asyncio>=0.23", "pytest-timeout>=2.2"]
 

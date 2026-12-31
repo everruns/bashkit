@@ -37,7 +37,7 @@ jobs:
           VERSION: ${{ steps.source.outputs.version }}
         run: |
           test -n "$VERSION" || { echo "::error::run this at a vX.Y.Z tag"; exit 1; }
-          for name in markkit fetchkit llm; do
+          for name in markkit fetchkit git llm; do
             grep -qx "version = \"$VERSION\"" "contrib/$name/python/Cargo.toml"
             test "$(jq -r .version "contrib/$name/node/package.json")" = "$VERSION"
           done
@@ -54,7 +54,7 @@ jobs:
     needs: [build]
     strategy:
       matrix:
-        add_on: [markkit, fetchkit, llm]
+        add_on: [markkit, fetchkit, git, llm]
     uses: ./.github/workflows/sign-windows-wheel.yml
     permissions:
       contents: read
@@ -70,7 +70,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        add_on: [markkit, fetchkit, llm]
+        add_on: [markkit, fetchkit, git, llm]
     # PyPI takes no two pending publishers with the same workflow and environment,
     # so each package needs an environment of its own.
     environment:
@@ -103,7 +103,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        add_on: [markkit, fetchkit, llm]
+        add_on: [markkit, fetchkit, git, llm]
     permissions:
       contents: read
       id-token: write

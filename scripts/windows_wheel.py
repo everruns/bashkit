@@ -20,6 +20,7 @@ NATIVE_MODULES = {
     "bashkit": "bashkit/_bashkit.pyd",
     "bashkit_markkit": "bashkit_markkit/_native.pyd",
     "bashkit_fetchkit": "bashkit_fetchkit/_native.pyd",
+    "bashkit_git": "bashkit_git/_native.pyd",
     "bashkit_llm": "bashkit_llm/_native.pyd",
 }
 

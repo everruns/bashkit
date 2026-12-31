@@ -223,6 +223,27 @@ test("network.timeoutMs bounds one request", async (t) => {
   t.true(Date.now() - start < 10_000);
 });
 
+test("network.maxResponseBytes bounds one answer", async (t) => {
+  const server = createServer((_, response) => response.end("x".repeat(5000)));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+  t.teardown(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const get = (maxResponseBytes: number) =>
+    new Bash({ network: { allow: [url], blockPrivateIps: false, maxResponseBytes } }).execute(
+      `curl -s ${url}/`,
+    );
+  t.is((await get(5000)).stdout.length, 5000);
+  t.not((await get(4999)).exitCode, 0);
+  for (const maxResponseBytes of [0, -1, 1.5, Infinity]) {
+    t.throws(() => new Bash({ network: { allow: [], maxResponseBytes } }), {
+      message: /maxResponseBytes/,
+    });
+  }
+});
+
 test("network.timeoutMs is validated", (t) => {
   for (const timeoutMs of [0, 600_001]) {
     t.throws(() => new Bash({ network: { allow: [], timeoutMs } }), {

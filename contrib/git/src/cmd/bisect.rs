@@ -1150,7 +1150,7 @@ async fn run(repo: &mut Repo, args: &[String]) -> Res<End> {
                 &top,
                 false,
             )
-            .await
+            .await?
         {
             Some(result) => Ok(result.exit_code),
             None => bail!("commands cannot run here"),

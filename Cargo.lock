@@ -522,6 +522,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bashkit-add-on"
+version = "0.0.0"
+dependencies = [
+ "bashkit",
+ "napi",
+ "pyo3",
+]
+
+[[package]]
 name = "bashkit-bench"
 version = "0.26.0"
 dependencies = [
@@ -640,6 +649,26 @@ dependencies = [
  "stacker",
  "tempfile",
  "tokio",
+]
+
+[[package]]
+name = "bashkit-git-node"
+version = "0.26.0"
+dependencies = [
+ "bashkit-add-on",
+ "bashkit-git",
+ "napi",
+ "napi-build",
+ "napi-derive",
+]
+
+[[package]]
+name = "bashkit-git-python"
+version = "0.26.0"
+dependencies = [
+ "bashkit-add-on",
+ "bashkit-git",
+ "pyo3",
 ]
 
 [[package]]
@@ -773,6 +802,7 @@ name = "bashkit-wasm"
 version = "0.26.0"
 dependencies = [
  "bashkit",
+ "bashkit-git",
  "console_error_panic_hook",
  "futures-util",
  "getrandom 0.3.4",

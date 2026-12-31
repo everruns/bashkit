@@ -105,6 +105,15 @@ are unaffected. Embedders who need named zones should build their own wasm
 target with the `tzdata` feature on. See
 [Dependency Policy](../operations/dependencies.md).
 
+## Git
+
+`@everruns/bashkit-wasm/git` is a third binary, the slim one with `bashkit-git`:
+`BASHKIT_WASM_VARIANT=git BASHKIT_WASM_FEATURES=terminal,git`. `new Bash({ git })`
+turns the command on, with `true` or `{ author, maxObjectBytes }`; the other bundles
+refuse the option and name the import. It is 4.9 MB compressed against 3.0 MB. There
+is no network client, so remotes are repositories of the virtual filesystem. The
+tests run every recorded script of `contrib/git/tests/corpus` on it.
+
 ## Optional embedded runtimes
 
 The default import stays slim. `@everruns/bashkit-wasm/runtimes` loads a separate
@@ -216,9 +225,9 @@ missing entries and omitted/invalid IDs.
 `wasm32-unknown-unknown` is single-threaded; the whole future chain runs on the
 browser's one event loop. Two entry points:
 
-- **`executeSync(cmd)`** drives `Bash::exec` with `now_or_never`, a single
-  poll. Correct for scripts that never suspend (plain bash + `jq`; background
-  jobs still run inline). If a script does
+- **`executeSync(cmd)`** polls `Bash::exec` for as long as its own parts wake it.
+  Correct for scripts that wait for nothing outside of them; pipelines, background
+  jobs and `git` are fine. If a script does
   suspend (e.g. an async JS custom builtin) it throws, directing the caller to
   `execute()`. While a sync call is in flight an `AtomicBool` is set so async
   custom builtins fail fast with a clear message instead of returning `Pending`

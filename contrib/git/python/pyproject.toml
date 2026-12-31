@@ -1,0 +1,31 @@
+[build-system]
+requires = ["maturin>=1.4,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "bashkit-git"
+dynamic = ["version"]
+description = "The git command for bashkit: real repositories in the virtual filesystem"
+readme = "README.md"
+authors = [{ name = "Mykhailo Chalyi", email = "mike@chaliy.name" }]
+license = { text = "MIT" }
+requires-python = ">=3.9"
+keywords = ["bash", "sandbox", "ai", "agent", "git"]
+dependencies = ["bashkit"]
+
+[project.urls]
+Homepage = "https://bashkit.sh/docs/git"
+Repository = "https://github.com/everruns/bashkit"
+
+[tool.maturin]
+manifest-path = "Cargo.toml"
+features = ["pyo3/extension-module"]
+python-source = "python"
+module-name = "bashkit_git._native"
+
+[tool.ruff]
+target-version = "py39"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP"]

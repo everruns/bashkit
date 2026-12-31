@@ -957,6 +957,19 @@ fn max_loop_iterations_flag_is_enforced() {
 }
 
 #[test]
+fn max_live_intermediate_bytes_flag_is_enforced() {
+    let script = "seq 1 20000 | sort | tail -n 1";
+    let out = run(&["--max-live-intermediate-bytes", "50000", "-c", script]);
+    assert_ne!(code(&out), 0);
+    assert!(
+        stderr(&out).contains("live intermediate bytes"),
+        "stderr: {}",
+        stderr(&out)
+    );
+    assert_eq!(code(&run(&["-c", script])), 0);
+}
+
+#[test]
 fn max_total_loop_iterations_flag_is_enforced() {
     let out = run(&[
         "--max-total-loop-iterations",

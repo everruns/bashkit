@@ -14,8 +14,8 @@ tags:
 
 ## Status
 
-`markkit`, `fetchkit` and `llm` for Python and Node, in `contrib/*/python` and
-`contrib/*/node`. The first release is the one after 0.26; it needs the setup in
+`git`, `markkit`, `fetchkit` and `llm` for Python and Node, in `contrib/*/python`
+and `contrib/*/node`. The first release is the one after 0.26; it needs the setup in
 [Release Process](../operations/release-process.md#add-on-packages).
 
 ## Decision
@@ -47,6 +47,17 @@ Rejected:
   deadline go back to the host through tables of functions, so the shell's limits
   and allowlist apply (TM-NET-030). The add-on opens no socket and no file, except
   `llm`, whose drivers call the endpoints that the host named.
+- **Commands that run others** (`Command::runs_commands`, `CommandContext::shell`):
+  the add-on asks the host's shell to run a function, script or program and gets
+  its output. So `git` starts hooks and `$EDITOR` where the script lives.
+- **Usage**: an add-on counts work and memory in its own copy of the budget. It
+  starts with what the host has left, and reports what it used every 50 ms and at
+  its end. The host adds that to the request and stops the command at a limit
+  (TM-INT-015). Up to 50 ms of overrun is the price for a loop without calls.
+- **Files**: the table of `interop::fs` is released, so its layout stays. An
+  exporter that has more (no-follow `stat`, modification times, reading in parts)
+  says so with a mark in a reserved field, and a larger table follows. Without the
+  mark the importer uses what the first version has.
 - An add-on's copy of `bashkit` may be older or newer. A handle for another
   interface version is refused with an error that says so.
 - Python carries it in a capsule named `bashkit.Command.v1`, Node in an `External`
@@ -54,7 +65,8 @@ Rejected:
 
 `contrib/add-on` holds the Python and Node code that all packages share. It is a
 path dependency and not a workspace member: Dependabot would see a member outside
-the folder under two names and stop.
+the folder under two names and stop. The packages of `git` are members of the root
+workspace, as `contrib/git` is, and share its lockfile.
 
 ## Packages
 
@@ -82,12 +94,15 @@ network, and thus no `ctx.http`.
 - `crates/bashkit/tests/command_interop.rs`: the interface, within one process.
 - `test-fixtures/random-fs` of both bindings: a second native library whose
   `probe` command uses every part of the context.
+- `contrib/git/tests/corpus.rs` (`same_as_an_add_on`): all recorded scripts of `git`
+  through the interface.
 - `contrib/tests`: the packages as installed. Workflow `add-ons.yml` runs them on
   Linux (x64 and arm64), macOS and Windows, and installs the npm packages from a
   local registry.
 
 ## See also
 
+- [Definition of Done for contrib Commands](contrib-commands.md)
 - [markkit and fetchkit Commands](markkit-fetchkit-commands.md), [llm Command](llm-command.md)
 - [Python Package](../runtimes/python-package.md), [Node Package](../runtimes/node-package.md)
 - [Threat Model](../security/threat-model.md)
