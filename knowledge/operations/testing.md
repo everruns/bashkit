@@ -464,7 +464,7 @@ Several jobs call third-party LLM APIs: the `Examples` job in `ci.yml`
 (Anthropic via `cargo run --example agent_tool`, OpenAI via
 `examples/harness-openai-joke.sh`), the `js.yml` runtime matrix, and the
 `publish-js.yml` package-verification jobs (`openai_tool.mjs`,
-`vercel_ai_tool.mjs`, `langchain_agent.mjs`). Their credentials are
+`vercel_ai_tool.mjs`, `langchain_integration.mjs`). Their credentials are
 repository secrets, so they only run on pushes to `main` and on releases.
 
 All LLM examples in CI run against OpenRouter with one capped, CI-only
@@ -486,7 +486,7 @@ there. In
 `js.yml` they run on one matrix leg (node 24.22.1, interpreter) because the
 wiring does not vary by runtime. `openai_tool.mjs` replays the conversation
 instead of using `previous_response_id`, which stateless endpoints ignore;
-`langchain_agent.mjs` uses the Responses API because GPT-6 rejects function
+`langchain_integration.mjs` uses the Responses API because GPT-6 rejects function
 tools on Chat Completions; `agent_tool` keeps thinking blocks, which newer
 Claude models return and require back with tool results.
 

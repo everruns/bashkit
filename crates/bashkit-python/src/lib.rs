@@ -2396,7 +2396,6 @@ impl PyFileSystem {
     #[cfg(not(target_family = "wasm"))]
     #[staticmethod]
     #[pyo3(signature = (host_path, writable=false, max_file_size=None))]
-    #[allow(deprecated)] // Python constructors cannot await RealFs::open.
     fn real(host_path: String, writable: bool, max_file_size: Option<u64>) -> PyResult<Self> {
         let rt = make_runtime()?;
         let canonical_host = std::fs::canonicalize(&host_path).map_err(|e| {

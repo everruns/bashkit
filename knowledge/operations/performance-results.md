@@ -26,8 +26,8 @@ directories:
 |---------|------------------|------------|
 | `bashkit-bench` | `crates/bashkit-bench/results/` | `bench-*.json` plus matching `bench-*.md` |
 | Criterion benches | `crates/bashkit/benches/results/` | `criterion-*.md` |
-| `bashkit-eval` (pre-mira archive) | `crates/bashkit-eval/results/` | `eval-*.json`, `scripting-eval-*.json`, plus matching `.md` reports |
-| `bashkit-eval` (mira) | `crates/bashkit-eval/results/mira/<run_id>/` | `report.json` (one site run per `bashkit_bash` target), `meta.json`, `report.html` |
+| `bashkit-eval`, latest runs | `crates/bashkit-eval/results/mira/<run_id>/` | `cases/` (one site run per `bashkit_bash` target), `meta.json` |
+| `bashkit-eval`, older runs | `crates/bashkit-eval/results/` | `eval-history.json`: scores only |
 | `bashkit-replay` gap telemetry | `crates/bashkit-eval/results/gaps/` | `gaps-*.json` plus matching `gaps-*.md` |
 | `git` beside real git | `contrib/git/benches/results/` | none |
 | Oils spec pass rate | `scripts/oils-spec/results/` | `oils-spec-*.json` plus matching `oils-spec-*.md` |
@@ -40,11 +40,29 @@ Save a new Criterion benchmark's first run as a baseline using
 > `bashkit-eval` was reimplemented as a [mira](https://github.com/everruns/mira)
 > study (see [Evaluation Framework](eval.md)). `mira.toml` points mira's run
 > folders at `crates/bashkit-eval/results/mira/`; `build-performance-data.mjs`
-> splits each run's `report.json` into one eval run per target (score = tasks
+> splits each run's `cases/` into one eval run per target (score = tasks
 > passed / tasks scored, categories from `data/eval-tasks.jsonl`) and merges
-> them with the pre-mira archive. The homepage eval table and hero stat are
+> them with `eval-history.json`. The homepage eval table and hero stat are
 > derived from the same generated timeline (latest full run per model within
 > 7 days of the newest run), so they cannot drift from the results folder.
+
+### Which eval runs stay
+
+Only the raw data of the latest full lineup, and of runs newer than it, stays in
+the tree. For the older ones the scores are kept: the tables in
+`crates/bashkit-eval/README.md` and one entry per model in `eval-history.json`,
+whose `ref` is a commit that still holds the raw files. When a new full lineup
+replaces a run, copy its entries from `evalRuns` in `performance-timeline.json` to
+`eval-history.json`, set `ref`, and delete the folder.
+
+`report.html` and `report.json` repeat what `cases/` holds. `.gitignore` leaves
+them out.
+
+`just gaps` replays the runs that are in the tree, so its counts drop when runs
+are archived. Compare only reports over the same runs.
+
+Reports never hold the name of the computer: the moniker is `<os>-<arch>`, or
+what `--moniker` says. A hostname often holds its owner's name.
 
 ## Run Commands
 

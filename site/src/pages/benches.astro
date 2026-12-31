@@ -58,8 +58,8 @@ const gapKindLabel: Record<string, string> = {
 const topBenchCategories = latestBench?.categories.slice(0, 8) ?? [];
 const evalCategories = latestEval?.categories.slice(0, 8) ?? [];
 
-const repoUrl = (source: string) =>
-  `https://github.com/everruns/bashkit/blob/main/${source}`;
+const repoUrl = (source: string, ref = "main") =>
+  `https://github.com/everruns/bashkit/blob/${ref}/${source}`;
 
 const compactNumber = (value: number | null | undefined, suffix = "") =>
   typeof value === "number" ? `${value.toLocaleString()}${suffix}` : "n/a";
@@ -82,7 +82,7 @@ const latestReports = [
         {
           title: "LLM eval report",
           detail: `${latestEval.model}, ${latestEval.passed}/${latestEval.tasks} tasks`,
-          href: repoUrl(latestEval.reportSource ?? latestEval.source),
+          href: repoUrl(latestEval.reportSource ?? latestEval.source, latestEval.ref),
         },
       ]
     : []),
@@ -429,7 +429,7 @@ const pageDescription =
             </a>
           </div>
           <a
-            href={latestEval ? repoUrl(latestEval.source) : "#"}
+            href={latestEval ? repoUrl(latestEval.source, latestEval.ref) : "#"}
             class="panel-metric"
             target="_blank"
             rel="noopener noreferrer"
@@ -485,7 +485,7 @@ const pageDescription =
                 latestFullEvalRuns.map((run) => (
                   <tr>
                     <td>
-                      <a href={repoUrl(run.source)} target="_blank" rel="noopener noreferrer">
+                      <a href={repoUrl(run.source, run.ref)} target="_blank" rel="noopener noreferrer">
                         {run.model}
                       </a>
                       <small>{run.date}</small>

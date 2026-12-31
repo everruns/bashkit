@@ -15,8 +15,7 @@ shell.
 
 Decision: ``ScriptedTool`` lives here, not in the top-level ``bashkit``
 namespace, mirroring the Rust ``bashkit-scripted-tool`` crate. ``bashkit``
-keeps the interpreter and ``BashTool``. ``bashkit.ScriptedTool`` still resolves
-with a ``FutureWarning`` during the transition.
+keeps the interpreter and ``BashTool``.
 """
 
 from bashkit._bashkit import ScriptedTool

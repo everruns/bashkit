@@ -251,9 +251,8 @@ class ReleaseWorkflowTests(unittest.TestCase):
     def test_homebrew_release_metadata_matches_repository_policy(self) -> None:
         workflow = (ROOT / ".github/workflows/cli-binaries.yml").read_text()
 
-        self.assertIn('git config user.name "Mykhailo Chalyi"', workflow)
-        self.assertIn('git config user.email "mike@chaliy.name"', workflow)
-        self.assertNotIn("github-actions[bot]", workflow)
+        # A release is not one person's commit.
+        self.assertIn('git config user.name "github-actions[bot]"', workflow)
         license_match = re.search(r'^license = "([^"]+)"', (ROOT / "Cargo.toml").read_text(), re.MULTILINE)
         self.assertIsNotNone(license_match)
         self.assertIn(f'license "{license_match.group(1)}"', workflow)

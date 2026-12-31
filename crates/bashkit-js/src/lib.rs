@@ -419,7 +419,6 @@ fn import_external_file_system(external: Unknown<'_>) -> napi::Result<Arc<dyn Ba
 }
 
 impl NativeFileSystemState {
-    #[allow(deprecated)] // FileSystem.real is an intentionally synchronous JS factory.
     fn real(
         host_path: String,
         writable: Option<bool>,

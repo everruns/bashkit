@@ -34,7 +34,7 @@ Show tool calls:
 uv run docs-grep-agent --show-tools "how do read-only mounts work?"
 ```
 
-Default model is `gpt-5.5-low`, parsed as `model=gpt-5.5` with low reasoning
+Default model is `gpt-6.2-sol-low`, parsed as `model=gpt-6.2-sol` with low reasoning
 effort. Override with `--model` or `BASHKIT_DOCS_MODEL`.
 
 ## Search Strategy

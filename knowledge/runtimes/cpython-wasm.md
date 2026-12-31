@@ -39,7 +39,7 @@ Public guide: `crates/bashkit/docs/cpython.md` (rustdoc `cpython_guide`).
 ### Workload priority
 
 The main workload is agents running `python3` for scripted logic: processing
-a file, transforming data, gluing commands (user, 2026-10-07). Stdlib and
+a file, transforming data, gluing commands. Stdlib and
 preload choices follow it: modules those scripts use (text, data formats,
 paths, archives, HTTP) ship and the common ones are preloaded; modules with
 a low chance of use in them (test runners, profilers, packaging and

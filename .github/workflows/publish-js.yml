@@ -298,7 +298,7 @@ jobs:
         run: |
           node examples/openai_tool.mjs
           node examples/vercel_ai_tool.mjs
-          node examples/langchain_agent.mjs
+          node examples/langchain_integration.mjs
 
   # ============================================================================
   # Test bindings on Linux
@@ -443,7 +443,7 @@ jobs:
           -e OPENAI_API_KEY -e OPENAI_BASE_URL -e OPENAI_MODEL
           --platform ${{ steps.docker.outputs.PLATFORM }}
           ${{ steps.docker.outputs.IMAGE }}
-          sh -c "node examples/openai_tool.mjs && node examples/vercel_ai_tool.mjs && node examples/langchain_agent.mjs"
+          sh -c "node examples/openai_tool.mjs && node examples/vercel_ai_tool.mjs && node examples/langchain_integration.mjs"
 
   # ============================================================================
   # Publish to npm

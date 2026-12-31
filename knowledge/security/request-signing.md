@@ -18,7 +18,7 @@ Implemented
 
 ## Problem
 
-The [toolkit library contract](https://github.com/everruns/everruns/blob/main/specs/toolkit-library-contract.md) section 9 requires HTTP-capable kits to support Ed25519 request signing. bashkit's curl/wget/http builtins make outbound HTTP requests; target servers need cryptographic bot-identity verification.
+Everruns libraries that make HTTP requests (bashkit, fetchkit) all support Ed25519 request signing, so that a host configures one identity for them. bashkit's curl/wget/http builtins make outbound HTTP requests; target servers need cryptographic bot-identity verification.
 
 ## Design Decisions
 
@@ -100,5 +100,4 @@ Feature `bot-auth` adds: `ed25519-dalek` 2.x, `rand` 0.10 (nonce), `zeroize`
 - [RFC 9421, HTTP Message Signatures](https://www.rfc-editor.org/rfc/rfc9421)
 - [draft-meunier-web-bot-auth-architecture](https://datatracker.ietf.org/doc/html/draft-meunier-web-bot-auth-architecture)
 - [RFC 7638, JSON Web Key Thumbprint](https://www.rfc-editor.org/rfc/rfc7638)
-- [Toolkit library contract section 9](https://github.com/everruns/everruns/blob/main/specs/toolkit-library-contract.md)
 - [fetchkit bot-auth implementation](https://github.com/everruns/fetchkit/blob/main/crates/fetchkit/src/bot_auth.rs)

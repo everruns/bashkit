@@ -42,11 +42,10 @@ mod tool_def;
 mod tool_registry;
 
 pub use scripted_tool::{
-    AsyncToolCallback, AsyncToolExec, CallbackKind, DiscoverTool, DiscoveryMode,
-    ScriptedCommandInvocation, ScriptedCommandKind, ScriptedExecutionTrace, ScriptedTool,
-    ScriptedToolBuilder, ScriptingToolSet, ScriptingToolSetBuilder, SyncToolExec, ToolArgs,
-    ToolCallback, ToolDef, ToolDefExtension, ToolDefExtensionBuilder, ToolDefInvocationTrace,
-    ToolImpl,
+    AsyncToolExec, CallbackKind, DiscoverTool, DiscoveryMode, ScriptedCommandInvocation,
+    ScriptedCommandKind, ScriptedExecutionTrace, ScriptedTool, ScriptedToolBuilder,
+    ScriptingToolSet, ScriptingToolSetBuilder, SyncToolExec, ToolArgs, ToolDef, ToolDefExtension,
+    ToolDefExtensionBuilder, ToolDefInvocationTrace, ToolImpl,
 };
 pub use tool_registry::{
     ToolCall, ToolCallDecision, ToolCallRequest, ToolCallSurface, ToolRegistry, ToolRegistryBuilder,

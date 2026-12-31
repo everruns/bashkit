@@ -19,7 +19,8 @@ pnpm run preview   # serve dist/ via wrangler
 ```
 
 `pnpm run build` regenerates `src/data/performance-timeline.json` from saved
-benchmark and eval artifacts before Astro builds. The `/benches` page contract is
+benchmark and eval artifacts, and packs `skills/bashkit` for
+`/.well-known/agent-skills/`, before Astro builds. The `/benches` page contract is
 specified in `../knowledge/operations/performance-results.md`.
 
 ## Deploy
@@ -31,19 +32,20 @@ the `bashkit.sh` zone. Manual deploy:
 pnpm run deploy    # astro build && wrangler deploy
 ```
 
-Configure the worker/project name and route in `wrangler.toml` or the
-Cloudflare dashboard before the first deploy.
+The worker is configured in `wrangler.jsonc`, here and in the repository root
+(Cloudflare builds validate the root one). Keep both equal except for the paths.
 
 ## Structure
 
 ```
 site/
 ├── astro.config.mjs       # static output + cloudflare adapter
-├── wrangler.toml          # cloudflare worker/pages config
+├── wrangler.jsonc         # cloudflare worker config
 ├── src/
-│   ├── layouts/Base.astro # html shell + SEO meta
+│   ├── layouts/           # BaseLayout (html shell, SEO), DocsLayout
 │   ├── components/        # Nav, Footer
-│   ├── pages/index.astro  # homepage
+│   ├── pages/             # homepage, docs, builtins, benches, playground
 │   └── styles/global.css  # design tokens
-└── public/                # favicon, robots.txt
+├── scripts/               # data for /benches, agent skill archive, checks of dist/
+└── public/                # logos, headers, casts, robots.txt
 ```

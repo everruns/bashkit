@@ -83,22 +83,19 @@ struct Args {
     no_prewarm: bool,
 }
 
+// Never record the computer's name: saved reports are committed to a public
+// repository, and a hostname often holds its owner's name.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SystemInfo {
-    pub hostname: String,
     pub os: String,
     pub arch: String,
     pub cpus: usize,
-    /// Custom moniker if provided, otherwise auto-generated
+    /// Custom moniker if provided, otherwise `<os>-<arch>`
     pub moniker: String,
 }
 
 impl SystemInfo {
     fn collect(custom_moniker: Option<&str>) -> Self {
-        let hostname = std::env::var("HOSTNAME")
-            .or_else(|_| std::env::var("HOST"))
-            .unwrap_or_else(|_| gethostname());
-
         let os = std::env::consts::OS.to_string();
         let arch = std::env::consts::ARCH.to_string();
         let cpus = std::thread::available_parallelism()
@@ -107,42 +104,14 @@ impl SystemInfo {
 
         let moniker = custom_moniker
             .map(|m| m.to_string())
-            .unwrap_or_else(|| generate_moniker(&hostname, &os, &arch));
+            .unwrap_or_else(|| format!("{os}-{arch}"));
 
         Self {
-            hostname,
             os,
             arch,
             cpus,
             moniker,
         }
-    }
-}
-
-fn generate_moniker(hostname: &str, os: &str, arch: &str) -> String {
-    let host = hostname
-        .chars()
-        .filter(|c| c.is_alphanumeric())
-        .take(12)
-        .collect::<String>()
-        .to_lowercase();
-    format!("{}-{}-{}", host, os, arch)
-}
-
-fn gethostname() -> String {
-    #[cfg(unix)]
-    {
-        use std::process::Command;
-        Command::new("hostname")
-            .output()
-            .ok()
-            .and_then(|o| String::from_utf8(o.stdout).ok())
-            .map(|s| s.trim().to_string())
-            .unwrap_or_else(|| "unknown".to_string())
-    }
-    #[cfg(not(unix))]
-    {
-        "unknown".to_string()
     }
 }
 
@@ -299,8 +268,8 @@ async fn main() -> Result<()> {
             .join(", ")
     );
     println!(
-        "  System: {} ({}-{}, {} CPUs)",
-        system_info.hostname, system_info.os, system_info.arch, system_info.cpus
+        "  System: {}-{}, {} CPUs",
+        system_info.os, system_info.arch, system_info.cpus
     );
     println!("  Moniker: {}", system_info.moniker.cyan());
     println!(
@@ -606,7 +575,6 @@ fn generate_markdown_report(report: &BenchReport) -> String {
     // System info
     md.push_str("## System Information\n\n");
     md.push_str(&format!("- **Moniker**: `{}`\n", report.moniker));
-    md.push_str(&format!("- **Hostname**: {}\n", report.system.hostname));
     md.push_str(&format!("- **OS**: {}\n", report.system.os));
     md.push_str(&format!("- **Architecture**: {}\n", report.system.arch));
     md.push_str(&format!("- **CPUs**: {}\n", report.system.cpus));
