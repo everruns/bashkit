@@ -1,0 +1,27 @@
+# Glue that turns a bashkit `Command` into an add-on package for the Python or
+# Node binding. Shared by contrib/*/python and contrib/*/node.
+#
+# Important decision: a path dependency with a workspace of its own, never a
+# member of the add-ons' workspaces: a member outside their folder would give
+# Dependabot two names for one manifest. No lockfile: the add-ons' decide.
+[workspace]
+
+[package]
+name = "bashkit-add-on"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.96"
+license = "MIT"
+publish = false
+description = "Packages a bashkit command for the Python and Node bindings"
+repository = "https://github.com/everruns/bashkit"
+
+[features]
+python = ["dep:pyo3"]
+node = ["dep:napi"]
+
+[dependencies]
+bashkit = { path = "../../crates/bashkit", default-features = false, features = ["interop"] }
+# abi3: one wheel per platform for every Python from 3.9 on.
+pyo3 = { version = "0.30.1", features = ["abi3-py39"], optional = true }
+napi = { version = "3.0.0", default-features = false, features = ["napi8"], optional = true }

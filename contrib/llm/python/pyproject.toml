@@ -1,0 +1,31 @@
+[build-system]
+requires = ["maturin>=1.4,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "bashkit-llm"
+dynamic = ["version"]
+description = "The llm command for bashkit: language models in shell scripts"
+readme = "README.md"
+authors = [{ name = "Mykhailo Chalyi", email = "mike@chaliy.name" }]
+license = { text = "MIT" }
+requires-python = ">=3.9"
+keywords = ["bash", "sandbox", "ai", "agent", "llm"]
+dependencies = ["bashkit"]
+
+[project.urls]
+Homepage = "https://bashkit.sh/docs/optional-commands"
+Repository = "https://github.com/everruns/bashkit"
+
+[tool.maturin]
+manifest-path = "Cargo.toml"
+features = ["pyo3/extension-module"]
+python-source = "python"
+module-name = "bashkit_llm._native"
+
+[tool.ruff]
+target-version = "py39"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP"]

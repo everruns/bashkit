@@ -818,7 +818,9 @@ jobs:
           components: rustfmt, clippy
 
       - name: Check formatting
-        run: cargo fmt -p bashkit-llm -p chat-agent -p linear-agent -- --check
+        run: |
+          cargo fmt -p bashkit-llm -p bashkit-llm-python -p bashkit-llm-node -p chat-agent -p linear-agent -- --check
+          cargo fmt --manifest-path ../add-on/Cargo.toml -- --check
 
       - name: Run clippy with every provider
         run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
@@ -866,10 +868,10 @@ jobs:
           components: rustfmt, clippy
 
       - name: Check formatting
-        run: cargo fmt -- --check
+        run: cargo fmt -p bashkit-${{ matrix.crate }} -p bashkit-${{ matrix.crate }}-python -p bashkit-${{ matrix.crate }}-node -- --check
 
       - name: Run clippy
-        run: cargo clippy --locked --all-targets --all-features -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 
       - name: Run tests
         run: cargo test --locked

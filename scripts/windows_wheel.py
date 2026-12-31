@@ -15,6 +15,13 @@ import subprocess
 import sys
 
 NATIVE_SUFFIXES = {".pyd", ".dll", ".exe"}
+# The package, and its add-ons (contrib/*/python).
+NATIVE_MODULES = {
+    "bashkit": "bashkit/_bashkit.pyd",
+    "bashkit_markkit": "bashkit_markkit/_native.pyd",
+    "bashkit_fetchkit": "bashkit_fetchkit/_native.pyd",
+    "bashkit_llm": "bashkit_llm/_native.pyd",
+}
 
 
 def _files(root):
@@ -29,15 +36,16 @@ def _files(root):
 
 def prepare(source, work):
     wheels = list(source.glob("*.whl"))
-    if len(wheels) != 1 or not wheels[0].name.startswith("bashkit-") or not wheels[0].name.endswith("-win_amd64.whl"):
+    name = wheels[0].name.split("-")[0] if len(wheels) == 1 else ""
+    if name not in NATIVE_MODULES or not wheels[0].name.endswith("-win_amd64.whl"):
         raise ValueError("expected exactly one Bashkit Windows x64 wheel")
     work.mkdir(parents=True, exist_ok=False)
     subprocess.run([
         sys.executable, "-m", "wheel", "unpack", str(wheels[0].resolve()), "-d", str(work.resolve()),
     ], check=True)
     roots = [path for path in work.iterdir() if path.is_dir()]
-    if len(roots) != 1 or not (roots[0] / "bashkit/_bashkit.pyd").is_file():
-        raise ValueError("wheel must contain bashkit/_bashkit.pyd")
+    if len(roots) != 1 or not (roots[0] / NATIVE_MODULES[name]).is_file():
+        raise ValueError("wheel must contain " + NATIVE_MODULES[name])
     root = roots[0]
     (work / "unsigned-manifest.json").write_text(json.dumps({
         "root": root.name, "wheel": wheels[0].name, "files": _files(root),

@@ -77,6 +77,13 @@ class WheelSigningTests(unittest.TestCase):
         expected = base64.urlsafe_b64encode(hashlib.sha256(signed).digest()).rstrip(b"=").decode()
         self.assertEqual(rows["bashkit/_bashkit.pyd"], ["sha256=" + expected, str(len(signed))])
 
+    def test_takes_the_add_on_wheels(self):
+        for name in ("bashkit_markkit", "bashkit_fetchkit", "bashkit_llm"):
+            with self.subTest(name=name):
+                self.assertEqual(wheel_helper.NATIVE_MODULES[name], f"{name}/_native.pyd")
+                source = ROOT / "contrib" / name.removeprefix("bashkit_") / "python/pyproject.toml"
+                self.assertIn(f'module-name = "{name}._native"', source.read_text())
+
     def test_rejects_corrupt_unsigned_wheel(self):
         make_wheel(self.source, corrupt=True)
         with self.assertRaises(subprocess.CalledProcessError):
@@ -235,6 +242,21 @@ class SigningWorkflowTests(unittest.TestCase):
         self.assertIn("refs/tags/v", source_guard)
         for name in ("build", "build-sdist", "build-emscripten", "test-builds"):
             self.assertNotEqual(jobs[name].get("permissions", {}).get("id-token"), "write")
+
+    def test_unsigned_add_ons_cannot_reach_pypi(self):
+        build = yaml.safe_load((ROOT / ".github/workflows/add-ons.yml").read_text())["jobs"]["build"]
+        upload = next(s for s in build["steps"] if s.get("uses", "").startswith("actions/upload-artifact@"))
+        self.assertIn("matrix.platform.name == 'windows-x64' && 'pypi_unsigned'", upload["with"]["name"])
+        jobs = yaml.safe_load((ROOT / ".github/workflows/publish-add-ons.yml").read_text())["jobs"]
+        signing = jobs["sign-windows"]
+        self.assertEqual(signing["uses"], "./.github/workflows/sign-windows-wheel.yml")
+        self.assertIn("build", signing["needs"])
+        self.assertEqual(signing["with"]["signed-artifact-name"], "pypi_files-${{ matrix.add_on }}-windows-x64")
+        publish = jobs["publish-python"]
+        self.assertIn("sign-windows", publish["needs"])
+        self.assertEqual(publish["environment"]["name"], "release-python")
+        download = next(s for s in publish["steps"] if s.get("uses", "").startswith("actions/download-artifact@"))
+        self.assertEqual(download["with"]["pattern"], "pypi_files-${{ matrix.add_on }}-*")
 
     def test_production_signing_smoke_cannot_publish(self):
         workflow = yaml.safe_load((ROOT / ".github/workflows/windows-signing-smoke.yml").read_text())

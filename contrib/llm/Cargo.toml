@@ -7,13 +7,19 @@
 # Not published: hosts opt in with a path or git dependency.
 # See knowledge/integrations/llm-command.md.
 [workspace]
-members = ["../../examples/chat-agent", "../../examples/linear-agent"]
+members = ["python", "node", "../../examples/chat-agent", "../../examples/linear-agent"]
 
 # The members take this crate from here, not by a path of their own. Dependabot
 # reads a path from a member back to this folder as a second name of this
 # manifest, loses the first one and fails with "No Cargo.toml!".
 [workspace.dependencies]
 bashkit-llm = { path = "." }
+
+# As in the root workspace: the binaries of python/ and node/ are downloads.
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
 
 [package]
 name = "bashkit-llm"
