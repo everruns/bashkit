@@ -1,0 +1,635 @@
+$ git init -q . && git config maintenance.auto false; git stash; commit one a "$(seq 1 20)" && commit two b && mkdir d && commit three d/f && echo '*.o' >.gitignore && git add . && git commit -qm ign; git stash; git stash list; git stash show; git stash pop; git stash drop; git stash apply; git stash clear; git stash branch x
+| No local changes to save
+! You do not have the initial commit yet
+! No stash entries found.
+! No stash entries found.
+! No stash entries found.
+! No stash entries found.
+! No stash entries found.
+= 128
+
+$ echo x >>a; git stash push -m 'my note'; git stash list; echo y >>b; git add b; git stash save 'old way'; git stash list; echo z >>d/f; git stash -m third; git stash list --oneline; git stash show; git stash show -p stash@{1}; git stash show 2 --stat; git stash show --name-only; git stash show nope; git stash show 9; git stash show 1 2; git stash show --include-untracked; git stash show --only-untracked
+| Saved working directory and index state On main: my note
+| stash@{0}: On main: my note
+| Saved working directory and index state On main: old way
+| stash@{0}: On main: old way
+| stash@{1}: On main: my note
+| Saved working directory and index state On main: third
+| d3c8559 refs/stash@{0}: On main: third
+| 68c9409 refs/stash@{1}: On main: old way
+| 041c635 refs/stash@{2}: On main: my note
+|  d/f | 1 +
+|  1 file changed, 1 insertion(+)
+| diff --git a/b b/b
+| index f719efd..165cb94 100644
+| --- a/b
+| +++ b/b
+| @@ -1 +1,2 @@
+|  two
+| +y
+|  a | 1 +
+|  1 file changed, 1 insertion(+)
+| d/f
+|  d/f | 1 +
+|  1 file changed, 1 insertion(+)
+! error: nope is not a valid reference
+! fatal: log for 'refs/stash' only has 3 entries
+! Too many revisions specified: '1' '2'
+
+$ git stash apply --index 1; git status -s; git stash apply 1; git reset -q --hard; git stash apply 1; git status -s; git reset -q --hard; git stash pop 9; git stash pop nope; git stash pop 1; git status -s; git stash list; git reset -q --hard; git stash drop nope; git stash drop 7; git stash drop -q 1; git stash drop; git stash list
+| On branch main
+| Changes to be committed:
+|   (use "git restore --staged <file>..." to unstage)
+| 	modified:   b
+| 
+| M  b
+| On branch main
+| Changes to be committed:
+|   (use "git restore --staged <file>..." to unstage)
+| 	modified:   b
+| 
+| On branch main
+| Changes not staged for commit:
+|   (use "git add <file>..." to update what will be committed)
+|   (use "git restore <file>..." to discard changes in working directory)
+| 	modified:   b
+| 
+| no changes added to commit (use "git add" and/or "git commit -a")
+|  M b
+| On branch main
+| Changes not staged for commit:
+|   (use "git add <file>..." to update what will be committed)
+|   (use "git restore <file>..." to discard changes in working directory)
+| 	modified:   b
+| 
+| no changes added to commit (use "git add" and/or "git commit -a")
+| Dropped refs/stash@{1} (68c940973d9c8d83a0f3f90d9b0f038e8a781858)
+|  M b
+| stash@{0}: On main: third
+| stash@{1}: On main: my note
+| Dropped refs/stash@{0} (d3c8559fec5af57cd51d7a3c874ec8ac16613611)
+! fatal: log for 'refs/stash' only has 3 entries
+! error: nope is not a valid reference
+! error: nope is not a valid reference
+! fatal: log for 'refs/stash' only has 2 entries
+
+$ echo u >new; echo o >k.o; echo m >>a; git stash -u; ls; git stash show --include-untracked --stat; git stash show --only-untracked --name-only; git stash pop; git status -s; git stash -a; ls; git stash pop -q; git status -s --ignored; git clean -qfdx; git reset -q --hard
+| Saved working directory and index state WIP on main: 1a7c17b ign
+| a
+| b
+| d
+| k.o
+|  a   | 1 +
+|  new | 1 +
+|  2 files changed, 2 insertions(+)
+| new
+| On branch main
+| Changes not staged for commit:
+|   (use "git add <file>..." to update what will be committed)
+|   (use "git restore <file>..." to discard changes in working directory)
+| 	modified:   a
+| 
+| Untracked files:
+|   (use "git add <file>..." to include in what will be committed)
+| 	new
+| 
+| no changes added to commit (use "git add" and/or "git commit -a")
+| Dropped refs/stash@{0} (b54a09038dc0e4f65d771670e8fe573fb093ec55)
+|  M a
+| ?? new
+| Saved working directory and index state WIP on main: 1a7c17b ign
+| a
+| b
+| d
+|  M a
+| ?? new
+| !! k.o
+
+$ echo u >new; git stash -u; echo other >new; git stash pop; git status -s; git stash list; rm new; git stash pop; rm new; git reset -q --hard
+| Saved working directory and index state WIP on main: 1a7c17b ign
+| Already up to date.
+| On branch main
+| Untracked files:
+|   (use "git add <file>..." to include in what will be committed)
+| 	new
+| 
+| nothing added to commit but untracked files present (use "git add" to track)
+| The stash entry is kept in case you need it again.
+| ?? new
+| stash@{0}: WIP on main: 1a7c17b ign
+| Already up to date.
+| On branch main
+| Untracked files:
+|   (use "git add <file>..." to include in what will be committed)
+| 	new
+| 
+| nothing added to commit but untracked files present (use "git add" to track)
+| Dropped refs/stash@{0} (147794e8805f9ccbb5526a7c43dc6e1ed93f2e64)
+! new already exists, no checkout
+! error: could not restore untracked files from stash
+
+$ echo 1 >>a; echo 2 >>b; echo 3 >new; git stash push -- a; git status -s; git stash push -- nope; git stash push -u -- new; git status -s; git stash push -m only -- b; git stash list; git stash pop -q; git stash pop -q; git stash pop -q; git status -s; git reset -q --hard; rm new
+| Saved working directory and index state WIP on main: 1a7c17b ign
+|  M b
+| ?? new
+| Saved working directory and index state WIP on main: 1a7c17b ign
+|  M b
+| Saved working directory and index state On main: only
+| stash@{0}: On main: only
+| stash@{1}: WIP on main: 1a7c17b ign
+| stash@{2}: WIP on main: 1a7c17b ign
+| Already up to date.
+|  M a
+|  M b
+| ?? new
+! error: pathspec ':(prefix:0)nope' did not match any file(s) known to git
+! Did you forget to 'git add'?
+
+$ echo 1 >>a; git add a; echo 2 >>a; echo 3 >>b; git stash -k; git status -s; cat a | tail -1; git reset -q --hard; git stash pop --index; git status -s; git stash push --no-keep-index; git stash pop -q; git reset -q --hard
+| Saved working directory and index state WIP on main: 1a7c17b ign
+| M  a
+| 1
+| On branch main
+| Changes to be committed:
+|   (use "git restore --staged <file>..." to unstage)
+| 	modified:   a
+| 
+| Changes not staged for commit:
+|   (use "git add <file>..." to update what will be committed)
+|   (use "git restore <file>..." to discard changes in working directory)
+| 	modified:   a
+| 	modified:   b
+| 
+| Dropped refs/stash@{0} (09a8f9b9def7aaac44a098af07505785cf6b0c9e)
+| MM a
+|  M b
+| Saved working directory and index state WIP on main: 1a7c17b ign
+
+$ echo 1 >>a; git add a; echo 2 >>b; git stash -S; git status -s; git stash pop; git status -s; git reset -q --hard; git stash -S; echo q >new; git stash -S -u; git stash push --patch --include-untracked; rm new
+| Saved working directory and index state WIP on main: 1a7c17b ign
+|  M b
+| On branch main
+| Changes not staged for commit:
+|   (use "git add <file>..." to update what will be committed)
+|   (use "git restore <file>..." to discard changes in working directory)
+| 	modified:   a
+| 	modified:   b
+| 
+| no changes added to commit (use "git add" and/or "git commit -a")
+| Dropped refs/stash@{0} (7aff790af89ca37283a831a02395b2229d7b05f6)
+|  M a
+|  M b
+| No local changes to save
+! Can't use --staged and --include-untracked or --all at the same time
+! Can't use --patch and --include-untracked or --all at the same time
+
+$ sed -i 's/^10$/ten/' a; git stash; sed -i 's/^10$/TEN/' a; git commit -qam TEN; git stash pop; git status -s; git ls-files -u | wc -l; git stash list; git stash; git stash apply; git reset -q --hard; git stash pop --index; git reset -q --hard; echo zz >>a; git stash apply; git add a; git stash apply; git reset -q --hard; git stash drop
+| Saved working directory and index state WIP on main: 1a7c17b ign
+| Auto-merging a
+| CONFLICT (content): Merge conflict in a
+| On branch main
+| Unmerged paths:
+|   (use "git restore --staged <file>..." to unstage)
+|   (use "git add <file>..." to mark resolution)
+| 	both modified:   a
+| 
+| no changes added to commit (use "git add" and/or "git commit -a")
+| The stash entry is kept in case you need it again.
+| UU a
+| 3
+| stash@{0}: WIP on main: 1a7c17b ign
+| a: needs merge
+| a: needs merge
+| Auto-merging a
+| CONFLICT (content): Merge conflict in a
+| On branch main
+| Unmerged paths:
+|   (use "git restore --staged <file>..." to unstage)
+|   (use "git add <file>..." to mark resolution)
+| 	both modified:   a
+| 
+| no changes added to commit (use "git add" and/or "git commit -a")
+| The stash entry is kept in case you need it again.
+| On branch main
+| Changes not staged for commit:
+|   (use "git add <file>..." to update what will be committed)
+|   (use "git restore <file>..." to discard changes in working directory)
+| 	modified:   a
+| 
+| no changes added to commit (use "git add" and/or "git commit -a")
+| Auto-merging a
+| CONFLICT (content): Merge conflict in a
+| On branch main
+| Unmerged paths:
+|   (use "git restore --staged <file>..." to unstage)
+|   (use "git add <file>..." to mark resolution)
+| 	both modified:   a
+| 
+| no changes added to commit (use "git add" and/or "git commit -a")
+| Dropped refs/stash@{0} (19634d552349e46818b65a7e0797cddc12bfe591)
+! a: unmerged (0ff3bbb9c8bba2291654cd64067fa417ff54c508)
+! a: unmerged (694af388dd14da621ea1ab382eb360e3444f8d45)
+! a: unmerged (6c69c71ba46ca288c1a04df59bbbdc8f0d66908f)
+! Cannot save the current index state
+! error: could not write index
+! Index was not unstashed.
+! error: Your local changes to the following files would be overwritten by merge:
+! 	a
+! Please commit your changes or stash them before you merge.
+! Aborting
+
+$ echo i >>a; git add a; git stash; echo j >>a; git commit -qam j; git stash pop --index; git status -s; git reset -q --hard; git stash clear; git stash clear now
+| Saved working directory and index state WIP on main: c5d53c9 TEN
+| The stash entry is kept in case you need it again.
+! error: conflicts in index. Try without --index.
+! error: git stash clear with arguments is unimplemented
+= 128
+
+$ sed -i 's/^10$/ten/;s/^3$/three/;s/^TEN$/ten/' a; printf 'y\nn\n' | git stash -p; git diff --stat; git stash show -p; git reset -q --hard; git stash pop; git diff | grep '^[-+]'; git reset -q --hard; sed -i 's/^3$/three/' a; printf 'n\n' | git stash -p; git status -s; printf 'y\n' | git stash push -p --keep-index -m sel a; git stash list; git reset -q --hard; git stash clear
+| diff --git a/a b/a
+| index 18eb07b..135b2b8 100644
+| --- a/a
+| +++ b/a
+| @@ -1,13 +1,13 @@
+|  1
+|  2
+| -3
+| +three
+|  4
+|  5
+|  6
+|  7
+|  8
+|  9
+| -TEN
+| +ten
+|  11
+|  12
+|  13
+| (1/1) Stash this hunk [y,n,q,a,d,s,e,p,P,?]? 
+| Saved working directory and index state WIP on main: e03b5ff j
+| diff --git a/a b/a
+| index 18eb07b..135b2b8 100644
+| --- a/a
+| +++ b/a
+| @@ -1,13 +1,13 @@
+|  1
+|  2
+| -3
+| +three
+|  4
+|  5
+|  6
+|  7
+|  8
+|  9
+| -TEN
+| +ten
+|  11
+|  12
+|  13
+| On branch main
+| Changes not staged for commit:
+|   (use "git add <file>..." to update what will be committed)
+|   (use "git restore <file>..." to discard changes in working directory)
+| 	modified:   a
+| 
+| no changes added to commit (use "git add" and/or "git commit -a")
+| Dropped refs/stash@{0} (c88e82cd7a3ef9710bf77c803f7400a3f0ec3a68)
+| --- a/a
+| +++ b/a
+| -3
+| +three
+| -TEN
+| +ten
+| diff --git a/a b/a
+| index 18eb07b..6732a6e 100644
+| --- a/a
+| +++ b/a
+| @@ -1,6 +1,6 @@
+|  1
+|  2
+| -3
+| +three
+|  4
+|  5
+|  6
+| (1/1) Stash this hunk [y,n,q,a,d,e,p,P,?]? 
+|  M a
+| diff --git a/a b/a
+| index 18eb07b..6732a6e 100644
+| --- a/a
+| +++ b/a
+| @@ -1,6 +1,6 @@
+|  1
+|  2
+| -3
+| +three
+|  4
+|  5
+|  6
+| (1/1) Stash this hunk [y,n,q,a,d,e,p,P,?]? 
+| Saved working directory and index state On main: sel
+| stash@{0}: On main: sel
+! No changes selected
+
+$ rm b; git rm -q d/f; echo n >nn; git add nn; git stash; git status -s; git stash pop; git status -s; git reset -q --hard; rm -f nn
+| Saved working directory and index state WIP on main: e03b5ff j
+| On branch main
+| Changes to be committed:
+|   (use "git restore --staged <file>..." to unstage)
+| 	new file:   nn
+| 
+| Changes not staged for commit:
+|   (use "git add/rm <file>..." to update what will be committed)
+|   (use "git restore <file>..." to discard changes in working directory)
+| 	deleted:    b
+| 	deleted:    d/f
+| 
+| Dropped refs/stash@{0} (24a64f9e28fe7f4c5a7c03e207a26992294b39d6)
+|  D b
+|  D d/f
+| A  nn
+
+$ chmod +x a; ln -s a lnk; git add lnk; git stash; ls -l a | cut -c1-10; git stash pop -q; git status -s; git reset -q --hard; rm -f lnk; echo x >new; git stash -u; echo y >new; git stash pop; cat new; rm new; git stash pop; git status -s; git clean -qfd; git reset -q --hard
+| Saved working directory and index state WIP on main: e03b5ff j
+| -rw-r--r--
+|  M a
+| A  lnk
+| Saved working directory and index state WIP on main: e03b5ff j
+| Already up to date.
+| On branch main
+| Untracked files:
+|   (use "git add <file>..." to include in what will be committed)
+| 	new
+| 
+| nothing added to commit but untracked files present (use "git add" to track)
+| The stash entry is kept in case you need it again.
+| y
+| Already up to date.
+| On branch main
+| Untracked files:
+|   (use "git add <file>..." to include in what will be committed)
+| 	new
+| 
+| nothing added to commit but untracked files present (use "git add" to track)
+| Dropped refs/stash@{0} (42c084645d89800a7486c00db25bf991af24e79c)
+| ?? new
+! new already exists, no checkout
+! error: could not restore untracked files from stash
+
+$ echo c >>a; O=$(git stash create msg); git log -1 --format='%s|%P' $O | wc -w; git status -s; git stash store -m stored $O; git stash list; git stash store nope; git stash store; git stash store -q $O; git stash store -q HEAD; git stash create >/dev/null; git reset -q --hard; git stash create; git stash branch nb; git status -s; git branch --show-current; git stash list; git stash branch; git stash branch nb; git stash branch main 0; git reset -q --hard; git checkout -q main; git stash clear
+| 4
+|  M a
+| stash@{0}: stored
+| On branch nb
+| Changes not staged for commit:
+|   (use "git add <file>..." to update what will be committed)
+|   (use "git restore <file>..." to discard changes in working directory)
+| 	modified:   a
+| 
+| no changes added to commit (use "git add" and/or "git commit -a")
+| Dropped refs/stash@{0} (12b4bf1956a68d90898acd18a22561f834db5d63)
+|  M a
+| nb
+! Cannot update refs/stash with nope
+! "git stash store" requires one <commit> argument
+! fatal: 'e03b5ff053d6ddc8620b78ff77759ee516f20659' is not a stash-like commit
+! Switched to a new branch 'nb'
+! No branch name specified
+! No stash entries found.
+! error: refs/stash@{0} is not a valid reference
+
+$ echo one >>a; git stash -q; echo two >>a; git stash -q; echo un >un; git stash -qu; git stash export --print >../e; wc -l <../e; git stash export --to-ref refs/stashes/me; git log --format=%s refs/stashes/me | head -4; git stash export; git stash export --print --to-ref x; git stash export --print 1 | wc -l; git stash clear; git stash import refs/stashes/me; git stash list; git stash import nope; git stash import HEAD; git stash import; git stash export --print 7
+| 1
+| git stash: WIP on main: e03b5ff j
+| git stash: WIP on main: e03b5ff j
+| WIP on main: e03b5ff j
+| git stash: WIP on main: e03b5ff j
+| 1
+| stash@{0}: WIP on main: e03b5ff j
+| stash@{1}: WIP on main: e03b5ff j
+| stash@{2}: WIP on main: e03b5ff j
+! error: exactly one of --print and --to-ref is required
+! error: exactly one of --print and --to-ref is required
+! error: not a valid revision: nope
+! error: e03b5ff053d6ddc8620b78ff77759ee516f20659 is not a valid exported stash commit
+! fatal: a revision is required
+! 
+! usage: git ...
+= 128
+
+$ git stash list --format='%gd %gs'; git stash list -1; git stash list -p | head -5; git -c stash.showPatch=true stash show | head -3; git -c stash.showStat=false stash show; git -c stash.showIncludeUntracked=true stash show; git log -1 --format='%gd' -g stash; git rev-parse stash@{0}^3 | wc -l; git stash show --no-stat -p 1 | head -4
+| stash@{0} WIP on main: e03b5ff j
+| stash@{1} WIP on main: e03b5ff j
+| stash@{2} WIP on main: e03b5ff j
+| stash@{0}: WIP on main: e03b5ff j
+| stash@{0}: WIP on main: e03b5ff j
+| stash@{1}: WIP on main: e03b5ff j
+| 
+| diff --git a/a b/a
+| index 18eb07b..30410c2 100644
+|  un | 1 +
+|  1 file changed, 1 insertion(+)
+| stash@{0}
+| 1
+! usage: git ...
+
+$ git stash nope; git stash -z; git stash list nope; git stash push nope; git stash pop 1 2; git stash -p -S; git stash push --pathspec-from-file=nope; printf 'a\n' >../ps; echo x >>a; echo x >>b; git stash push --pathspec-from-file=../ps; git status -s; git stash push --pathspec-from-file=../ps a; git reset -q --hard; git stash clear
+| No local changes to save
+| Saved working directory and index state WIP on main: e03b5ff j
+|  M b
+! fatal: subcommand wasn't specified; 'push' can't be assumed due to unexpected token 'nope'
+! error: unknown switch `z'
+! usage: git ...
+
+$ cd d; echo s >>f; echo s >>../a; git stash; git status -s; git stash pop; git stash push f; git status -s; git stash pop -q; git stash push .; git status -s; git stash pop; git reset -q --hard; cd ..; echo s >>a; git -C d stash -q -- ':/a'; git stash pop
+| Saved working directory and index state WIP on main: e03b5ff j
+| On branch main
+| Changes not staged for commit:
+|   (use "git add <file>..." to update what will be committed)
+|   (use "git restore <file>..." to discard changes in working directory)
+| 	modified:   ../a
+| 	modified:   f
+| 
+| no changes added to commit (use "git add" and/or "git commit -a")
+| Dropped refs/stash@{0} (3565618eeac070450d6634f65a49c8f93ab2399d)
+| Saved working directory and index state WIP on main: e03b5ff j
+|  M ../a
+| Saved working directory and index state WIP on main: e03b5ff j
+|  M ../a
+| On branch main
+| Changes not staged for commit:
+|   (use "git add <file>..." to update what will be committed)
+|   (use "git restore <file>..." to discard changes in working directory)
+| 	modified:   ../a
+| 	modified:   f
+| 
+| no changes added to commit (use "git add" and/or "git commit -a")
+| Dropped refs/stash@{0} (f4f8078f77e242c68817620bbfb77de196e6015a)
+| On branch main
+| Changes not staged for commit:
+|   (use "git add <file>..." to update what will be committed)
+|   (use "git restore <file>..." to discard changes in working directory)
+| 	modified:   a
+| 
+| no changes added to commit (use "git add" and/or "git commit -a")
+| Dropped refs/stash@{0} (57d514456dac0fabb4d031587bfc4ce89b11c2e5)
+
+$ git checkout -q -b cf; echo L >a; git commit -qam L; git checkout -q main; echo R >a; git commit -qam R; git merge -q cf; git stash; git stash apply; git stash push -u; git merge --abort; git checkout -q --detach; echo dd >>a; git stash; git stash list; git stash pop; git reset -q --hard; git checkout -q main
+| Auto-merging a
+| CONFLICT (content): Merge conflict in a
+| Automatic merge failed; fix conflicts and then commit the result.
+| a: needs merge
+| a: needs merge
+| Saved working directory and index state WIP on (no branch): 6c765f4 R
+| stash@{0}: WIP on (no branch): 6c765f4 R
+| HEAD detached at 6c765f4
+| Changes not staged for commit:
+|   (use "git add <file>..." to update what will be committed)
+|   (use "git restore <file>..." to discard changes in working directory)
+| 	modified:   a
+| 
+| no changes added to commit (use "git add" and/or "git commit -a")
+| Dropped refs/stash@{0} (2d6d523849e835a1b9195dbe558a272455247e24)
+! a: unmerged (18eb07bddc05d58053b61961cfd12e88d8f58f74)
+! a: unmerged (331bae08fb73b73f95252c1cf434d8b2b3a01d4b)
+! a: unmerged (05bef1a55a507a8f594d2154fe9ded1345921395)
+! Cannot save the current index state
+! No stash entries found.
+! a: unmerged (18eb07bddc05d58053b61961cfd12e88d8f58f74)
+! a: unmerged (331bae08fb73b73f95252c1cf434d8b2b3a01d4b)
+! a: unmerged (05bef1a55a507a8f594d2154fe9ded1345921395)
+! Cannot save the current index state
+
+$ git config rebase.autoStash true; echo loc >>b; git rebase -q HEAD~1; git status -s; git config merge.autoStash true; git checkout -q -b as main~1; commit asx zz; git checkout -q b; echo loc >>b; git merge -q --no-edit as; git status -s; git reset -q --hard; echo loc >>a; git merge --autostash --no-edit cf; git status -s; git stash list; git merge --abort; git status -s; git reset -q --hard; git stash list
+| Created autostash: 04c67c1
+|  M b
+|  M b
+| Created autostash: 93da664
+| Merge made by the 'ort' strategy.
+|  a | 22 +---------------------
+|  1 file changed, 1 insertion(+), 21 deletions(-)
+| UU a
+| stash@{0}: autostash
+| UU a
+| stash@{0}: autostash
+! Applied autostash.
+! Your local changes are stashed, however applying them
+! resulted in conflicts.  You can either resolve the conflicts
+! and then discard the stash with "git stash drop", or, if you
+! do not want to resolve them now, run "git reset --hard" and
+! apply the local changes later by running "git stash pop".
+! fatal: There is no merge to abort (MERGE_HEAD missing).
+
+$ cd /w/r; git for-each-ref
+| 3fae69d35bbc4e3611efaa547d0c139f9273f7d5 commit	refs/heads/as
+| b56a78c7be5f6c3b0b78a79f08318030c7525cfd commit	refs/heads/cf
+| 6c765f4c399565483abe8748ff64df3a3ea4f5e7 commit	refs/heads/main
+| e03b5ff053d6ddc8620b78ff77759ee516f20659 commit	refs/heads/nb
+| 93da664c9c308cb2c873a1b7d35c9fcf1ef2cb87 commit	refs/stash
+| 2602e6d6ceef8d7e0ead1fc3d29d5e140693397e commit	refs/stashes/me
+
+$ git status --porcelain=v2 --branch
+| # branch.oid 3fae69d35bbc4e3611efaa547d0c139f9273f7d5
+| # branch.head as
+
+$ git ls-files -s
+| 100644 5761abcfdf0c26a75374c945dfe366eaeee04285 0	.gitignore
+| 100644 05bef1a55a507a8f594d2154fe9ded1345921395 0	a
+| 100644 f719efd430d52bcfc8566a43b2eb655688d38871 0	b
+| 100644 2bdf67abb163a4ffb2d7f3f0880c9fe5068ce782 0	d/f
+| 100644 b0be31a9124fadae9d45c6819bc5ab0ca316e807 0	zz
+
+$ git reflog show --all 2>/dev/null | sort
+| 1a7c17b HEAD@{38}: reset: moving to HEAD
+| 1a7c17b HEAD@{39}: reset: moving to HEAD
+| 1a7c17b HEAD@{40}: reset: moving to HEAD
+| 1a7c17b HEAD@{41}: reset: moving to HEAD
+| 1a7c17b HEAD@{42}: reset: moving to HEAD
+| 1a7c17b HEAD@{43}: reset: moving to HEAD
+| 1a7c17b HEAD@{44}: reset: moving to HEAD
+| 1a7c17b HEAD@{45}: reset: moving to HEAD
+| 1a7c17b HEAD@{46}: reset: moving to HEAD
+| 1a7c17b HEAD@{47}: reset: moving to HEAD
+| 1a7c17b HEAD@{48}: reset: moving to HEAD
+| 1a7c17b HEAD@{49}: reset: moving to HEAD
+| 1a7c17b HEAD@{50}: reset: moving to HEAD
+| 1a7c17b HEAD@{51}: reset: moving to HEAD
+| 1a7c17b HEAD@{52}: reset: moving to HEAD
+| 1a7c17b HEAD@{53}: reset: moving to HEAD
+| 1a7c17b HEAD@{54}: reset: moving to HEAD
+| 1a7c17b HEAD@{55}: reset: moving to HEAD
+| 1a7c17b HEAD@{56}: reset: moving to HEAD
+| 1a7c17b HEAD@{57}: commit: ign
+| 1a7c17b refs/heads/main@{3}: commit: ign
+| 3fae69d HEAD@{0}: reset: moving to HEAD
+| 3fae69d HEAD@{1}: merge cf: Merge made by the 'ort' strategy.
+| 3fae69d refs/heads/as@{0}: merge cf: Merge made by the 'ort' strategy.
+| 595e44e HEAD@{60}: commit (initial): one
+| 595e44e refs/heads/main@{6}: commit (initial): one
+| 6c765f4 HEAD@{5}: checkout: moving from 6c765f4c399565483abe8748ff64df3a3ea4f5e7 to main
+| 6c765f4 HEAD@{6}: checkout: moving from main to HEAD
+| 6c765f4 HEAD@{7}: reset: moving to HEAD
+| 6c765f4 HEAD@{8}: commit: R
+| 6c765f4 refs/heads/main@{0}: commit: R
+| 8138880 HEAD@{2}: reset: moving to HEAD
+| 8138880 HEAD@{3}: commit: asx
+| 8138880 refs/heads/as@{1}: commit: asx
+| 93da664 refs/stash@{0}: autostash
+| aa7cf56 HEAD@{59}: commit: two
+| aa7cf56 refs/heads/main@{5}: commit: two
+| b56a78c HEAD@{10}: commit: L
+| b56a78c refs/heads/cf@{0}: commit: L
+| c5d53c9 HEAD@{33}: reset: moving to HEAD
+| c5d53c9 HEAD@{34}: reset: moving to HEAD
+| c5d53c9 HEAD@{35}: reset: moving to HEAD
+| c5d53c9 HEAD@{36}: reset: moving to HEAD
+| c5d53c9 HEAD@{37}: commit: TEN
+| c5d53c9 refs/heads/main@{2}: commit: TEN
+| df6ed28 HEAD@{58}: commit: three
+| df6ed28 refs/heads/main@{4}: commit: three
+| e03b5ff HEAD@{11}: checkout: moving from main to cf
+| e03b5ff HEAD@{12}: reset: moving to HEAD
+| e03b5ff HEAD@{13}: reset: moving to HEAD
+| e03b5ff HEAD@{14}: reset: moving to HEAD
+| e03b5ff HEAD@{15}: reset: moving to HEAD
+| e03b5ff HEAD@{16}: reset: moving to HEAD
+| e03b5ff HEAD@{17}: reset: moving to HEAD
+| e03b5ff HEAD@{18}: checkout: moving from nb to main
+| e03b5ff HEAD@{19}: reset: moving to HEAD
+| e03b5ff HEAD@{20}: checkout: moving from main to nb
+| e03b5ff HEAD@{21}: reset: moving to HEAD
+| e03b5ff HEAD@{22}: reset: moving to HEAD
+| e03b5ff HEAD@{23}: reset: moving to HEAD
+| e03b5ff HEAD@{24}: reset: moving to HEAD
+| e03b5ff HEAD@{25}: reset: moving to HEAD
+| e03b5ff HEAD@{26}: reset: moving to HEAD
+| e03b5ff HEAD@{27}: reset: moving to HEAD
+| e03b5ff HEAD@{28}: reset: moving to HEAD
+| e03b5ff HEAD@{29}: reset: moving to HEAD
+| e03b5ff HEAD@{30}: reset: moving to HEAD
+| e03b5ff HEAD@{31}: reset: moving to HEAD
+| e03b5ff HEAD@{32}: commit: j
+| e03b5ff HEAD@{4}: checkout: moving from main to as
+| e03b5ff HEAD@{9}: checkout: moving from cf to main
+| e03b5ff refs/heads/as@{2}: branch: Created from main~1
+| e03b5ff refs/heads/cf@{1}: branch: Created from HEAD
+| e03b5ff refs/heads/main@{1}: commit: j
+| e03b5ff refs/heads/nb@{0}: branch: Created from e03b5ff053d6ddc8620b78ff77759ee516f20659
+
+$ find . -name .git -prune -o -type f -print | LC_ALL=C sort | while read -r f; do printf '== %s\n' "$f"; cat "$f"; done
+| == ./.gitignore
+| *.o
+| == ./a
+| L
+| == ./b
+| two
+| == ./d/f
+| three
+| == ./zz
+| asx
+
+$ cat .git/HEAD
+| ref: refs/heads/as
+

@@ -29,6 +29,7 @@ directories:
 | `bashkit-eval` (pre-mira archive) | `crates/bashkit-eval/results/` | `eval-*.json`, `scripting-eval-*.json`, plus matching `.md` reports |
 | `bashkit-eval` (mira) | `crates/bashkit-eval/results/mira/<run_id>/` | `report.json` (one site run per `bashkit_bash` target), `meta.json`, `report.html` |
 | `bashkit-replay` gap telemetry | `crates/bashkit-eval/results/gaps/` | `gaps-*.json` plus matching `gaps-*.md` |
+| `git` beside real git | `contrib/git/benches/results/` | none |
 | Oils spec pass rate | `scripts/oils-spec/results/` | `oils-spec-*.json` plus matching `oils-spec-*.md` |
 
 Markdown files are the user-facing reports linked from `/benches`; JSON files
@@ -46,6 +47,10 @@ Save a new Criterion benchmark's first run as a baseline using
 > 7 days of the newest run), so they cannot drift from the results folder.
 
 ## Run Commands
+
+`just bench-git [ARGS]` measures the `git` command beside real git and saves the
+report. `just bench-git --repo DIR --big` does it on a very large repository, such as
+a clone of Linux.
 
 Run a single Criterion benchmark with `cargo bench -p bashkit --bench <name>`.
 

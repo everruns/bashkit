@@ -1,0 +1,1500 @@
+$ git init -q . && commit one a "$(seq 1 30)" && commit two b && git checkout -q -b side && commit 'side: work (#1)' c && tick && printf 'Subject line\n\nBody text here\nmore body\n\nSigned-off-by: A <a@b>\nReviewed-by: C <c@d>\n' | git commit -q --allow-empty -F - && git checkout -q main && commit three a "$(seq 1 30 | sed 's/^15$/fifteen/')" && tick && git merge -q --no-ff -m 'Merge side' side && git tag v1 && git tag -a -m x v2 HEAD~1 && git mv b e && git commit -qm rename
+
+$ for f in oneline short medium full fuller reference email mboxrd raw; do echo "== $f"; git log -2 --pretty=$f HEAD~1; done
+| == oneline
+| 84bc1334a4f766c7e1fb9e252e7c094136bf2efb Merge side
+| ab635660f79965c996a813928bb636663b026ebf three
+| == short
+| commit 84bc1334a4f766c7e1fb9e252e7c094136bf2efb
+| Merge: ab63566 62fddd5
+| Author: A U Thor <author@example.com>
+| 
+|     Merge side
+| 
+| commit ab635660f79965c996a813928bb636663b026ebf
+| Author: A U Thor <author@example.com>
+| 
+|     three
+| == medium
+| commit 84bc1334a4f766c7e1fb9e252e7c094136bf2efb
+| Merge: ab63566 62fddd5
+| Author: A U Thor <author@example.com>
+| Date:   Wed Nov 15 00:20:20 2023 +0200
+| 
+|     Merge side
+| 
+| commit ab635660f79965c996a813928bb636663b026ebf
+| Author: A U Thor <author@example.com>
+| Date:   Wed Nov 15 00:19:20 2023 +0200
+| 
+|     three
+| == full
+| commit 84bc1334a4f766c7e1fb9e252e7c094136bf2efb
+| Merge: ab63566 62fddd5
+| Author: A U Thor <author@example.com>
+| Commit: C O Mitter <committer@example.com>
+| 
+|     Merge side
+| 
+| commit ab635660f79965c996a813928bb636663b026ebf
+| Author: A U Thor <author@example.com>
+| Commit: C O Mitter <committer@example.com>
+| 
+|     three
+| == fuller
+| commit 84bc1334a4f766c7e1fb9e252e7c094136bf2efb
+| Merge: ab63566 62fddd5
+| Author:     A U Thor <author@example.com>
+| AuthorDate: Wed Nov 15 00:20:20 2023 +0200
+| Commit:     C O Mitter <committer@example.com>
+| CommitDate: Wed Nov 15 00:20:20 2023 +0200
+| 
+|     Merge side
+| 
+| commit ab635660f79965c996a813928bb636663b026ebf
+| Author:     A U Thor <author@example.com>
+| AuthorDate: Wed Nov 15 00:19:20 2023 +0200
+| Commit:     C O Mitter <committer@example.com>
+| CommitDate: Wed Nov 15 00:19:20 2023 +0200
+| 
+|     three
+| == reference
+| 84bc133 (Merge side, 2023-11-15)
+| ab63566 (three, 2023-11-15)
+| == email
+| From 84bc1334a4f766c7e1fb9e252e7c094136bf2efb Mon Sep 17 00:00:00 2001
+| From: A U Thor <author@example.com>
+| Date: Wed, 15 Nov 2023 00:20:20 +0200
+| Subject: [PATCH] Merge side
+| 
+| 
+| From ab635660f79965c996a813928bb636663b026ebf Mon Sep 17 00:00:00 2001
+| From: A U Thor <author@example.com>
+| Date: Wed, 15 Nov 2023 00:19:20 +0200
+| Subject: [PATCH] three
+| 
+| == mboxrd
+| From 84bc1334a4f766c7e1fb9e252e7c094136bf2efb Mon Sep 17 00:00:00 2001
+| From: A U Thor <author@example.com>
+| Date: Wed, 15 Nov 2023 00:20:20 +0200
+| Subject: [PATCH] Merge side
+| 
+| 
+| From ab635660f79965c996a813928bb636663b026ebf Mon Sep 17 00:00:00 2001
+| From: A U Thor <author@example.com>
+| Date: Wed, 15 Nov 2023 00:19:20 +0200
+| Subject: [PATCH] three
+| 
+| == raw
+| commit 84bc1334a4f766c7e1fb9e252e7c094136bf2efb
+| tree e6ad27f5d0e9f27ecae6e9664f83d4d42a431f4d
+| parent ab635660f79965c996a813928bb636663b026ebf
+| parent 62fddd59f94b3317dc3abe6b8720098d53a0e4d1
+| author A U Thor <author@example.com> 1700000420 +0200
+| committer C O Mitter <committer@example.com> 1700000420 +0200
+| 
+|     Merge side
+| 
+| commit ab635660f79965c996a813928bb636663b026ebf
+| tree 2e003bdda8500000649bace6913586aef8c7720d
+| parent bbc12b723c4de18574abf1c75f7fb91133906770
+| author A U Thor <author@example.com> 1700000360 +0200
+| committer C O Mitter <committer@example.com> 1700000360 +0200
+| 
+|     three
+
+$ git log -1 --format='%H %h %T %t %P %p' HEAD~1
+| 84bc1334a4f766c7e1fb9e252e7c094136bf2efb 84bc133 e6ad27f5d0e9f27ecae6e9664f83d4d42a431f4d e6ad27f ab635660f79965c996a813928bb636663b026ebf 62fddd59f94b3317dc3abe6b8720098d53a0e4d1 ab63566 62fddd5
+
+$ git log -1 --format='%an %aN %ae %aE %al %aL %ad %aD %at %ai %aI %as %ah'
+| A U Thor A U Thor author@example.com author@example.com author author Wed Nov 15 00:20:20 2023 +0200 Wed, 15 Nov 2023 00:20:20 +0200 1700000420 2023-11-15 00:20:20 +0200 2023-11-15T00:20:20+02:00 2023-11-15 Nov 15 2023
+
+$ git log -1 --format='%cn %cN %ce %cE %cl %cL %cd %cD %ct %ci %cI %cs'
+| C O Mitter C O Mitter committer@example.com committer@example.com committer committer Wed Nov 15 00:20:20 2023 +0200 Wed, 15 Nov 2023 00:20:20 +0200 1700000420 2023-11-15 00:20:20 +0200 2023-11-15T00:20:20+02:00 2023-11-15
+
+$ git log --format='%d|%D|%s|%f|%e|%S|%m|%G?|%GK|%GS|' --all
+|  (HEAD -> main)|HEAD -> main|rename|rename||refs/heads/main|>|N|||
+|  (tag: v1)|tag: v1|Merge side|Merge-side||refs/tags/v1|>|N|||
+|  (tag: v2)|tag: v2|three|three||refs/tags/v2|>|N|||
+|  (side)|side|Subject line|Subject-line||refs/heads/side|>|N|||
+| ||side: work (#1)|side-work-1||refs/heads/side|>|N|||
+| ||two|two||refs/tags/v2|>|N|||
+| ||one|one||refs/tags/v2|>|N|||
+
+$ git log -1 --format='%b|%B|%N|%gD|%gs' side
+| Body text here
+| more body
+| 
+| Signed-off-by: A <a@b>
+| Reviewed-by: C <c@d>
+| |Subject line
+| 
+| Body text here
+| more body
+| 
+| Signed-off-by: A <a@b>
+| Reviewed-by: C <c@d>
+| |||
+
+$ git log -1 --format='%(trailers)' side
+| Signed-off-by: A <a@b>
+| Reviewed-by: C <c@d>
+| 
+
+$ git log -1 --format='%(trailers:only)|%(trailers:key=signed-off-by)|%(trailers:key=Reviewed-by,valueonly)|%(trailers:unfold,separator=%x2C )|%(trailers:keyonly)|%(trailers:key_value_separator=~)|%(trailers:nope)' side
+| Signed-off-by: A <a@b>
+| Reviewed-by: C <c@d>
+| |Signed-off-by: A <a@b>
+| |C <c@d>
+| |Signed-off-by: A <a@b>, Reviewed-by: C <c@d>|Signed-off-by
+| Reviewed-by
+| |Signed-off-by~A <a@b>
+| Reviewed-by~C <c@d>
+| |%(trailers:nope)
+
+$ git log -3 --format='%(decorate)|%(decorate:prefix=[,suffix=],separator=;,pointer=>,tag=T:)|%(describe)|%(describe:tags)|%(describe:abbrev=4,match=v1)'
+|  (HEAD -> main)|[HEAD>main]|v2-4-g14f2450|v1-1-g14f2450|
+|  (tag: v1)|[T:v1]|v2-3-g84bc133|v1|
+|  (tag: v2)|[T:v2]|v2|v2|
+
+$ git log -3 --format='%<(10)%s|%<(6,trunc)%s|%<(6,ltrunc)%s|%<(6,mtrunc)%s|%>(10)%s|%><(10)%s|%>>(10)%s|%<|(20)%s|%>|(30)%s|'
+| rename    |rename|rename|rename|    rename|  rename  |    rename|rename|rename|
+| Merge side|Merg..|..side|Me..de|Merge side|Merge side|Merge side|Merge side|Merge side|
+| three     |three |three |three |     three|  three   |     three|three|three|
+
+$ git log -1 --format='%w(20,2,4)%B|%w(0)x' side
+|   Subject line
+| 
+|     Body text here 
+|     more body
+| 
+|     Signed-off-by: A
+|     <a@b> 
+|     Reviewed-by: C
+|     <c@d>
+|     |x
+
+$ git log -1 --format='%x41%n%%%C(red)r%Creset%C(auto)%h%C(bold blue)%Cgreen'
+| A
+| %r14f2450
+
+$ git log -1 --color=always --format='%C(red)r%Creset%C(auto)%h%d%C(bold blue)x%C(always,green)g' | cat -v
+| ^[[31mr^[[m^[[m^[[33m14f2450^[[m^[[33m (^[[m^[[1;36mHEAD^[[m^[[33m -> ^[[m^[[1;32mmain^[[m^[[33m)^[[m^[[1;34mx^[[32mg
+
+$ git log -2 --format='%+s%-b%s% d%+N|'
+| 
+| renamerename  (HEAD -> main)|
+| 
+| Merge sideMerge side  (tag: v1)|
+
+$ git log --format='tformat:%h' -2
+| 14f2450
+| 84bc133
+
+$ git log --format='format:%h' -2
+| 14f2450
+| 84bc133\
+
+$ echo; git log -z --format=%s -3 | tr '\0' '@'
+| 
+| rename@Merge side@three@\
+
+$ echo; git log --pretty='%s' -1; git log --pretty=nope -1
+| 
+| rename
+! fatal: invalid --pretty format: nope
+= 128
+
+$ git config pretty.mine 'format:<%s>' && git log --pretty=mine -2
+| <rename>
+| <Merge side>\
+
+$ echo; git log --format='%nope %s' -1; git log --oneline --graph --all
+| 
+| 
+| ope rename
+| * 14f2450 rename
+| *   84bc133 Merge side
+| |\  
+| | * 62fddd5 Subject line
+| | * 1ab9b5c side: work (#1)
+| * | ab63566 three
+| |/  
+| * bbc12b7 two
+| * d7f4d10 one
+
+$ git log --graph --format='%h %s%n%b' -4
+| * 14f2450 rename
+| | 
+| *   84bc133 Merge side
+| |\  
+| | | 
+| | * 62fddd5 Subject line
+| | | Body text here
+| | | more body
+| | | 
+| | | Signed-off-by: A <a@b>
+| | | Reviewed-by: C <c@d>
+| | | 
+| | * 1ab9b5c side: work (#1)
+| | | 
+
+$ git log --graph --stat -4
+| * commit 14f24504233bf07ba2c7f19ddc4725d2d085fca2
+| | Author: A U Thor <author@example.com>
+| | Date:   Wed Nov 15 00:20:20 2023 +0200
+| | 
+| |     rename
+| | 
+| |  b => e | 0
+| |  1 file changed, 0 insertions(+), 0 deletions(-)
+| |   
+| *   commit 84bc1334a4f766c7e1fb9e252e7c094136bf2efb
+| |\  Merge: ab63566 62fddd5
+| | | Author: A U Thor <author@example.com>
+| | | Date:   Wed Nov 15 00:20:20 2023 +0200
+| | | 
+| | |     Merge side
+| | | 
+| | * commit 62fddd59f94b3317dc3abe6b8720098d53a0e4d1
+| | | Author: A U Thor <author@example.com>
+| | | Date:   Wed Nov 15 00:18:20 2023 +0200
+| | | 
+| | |     Subject line
+| | |     
+| | |     Body text here
+| | |     more body
+| | |     
+| | |     Signed-off-by: A <a@b>
+| | |     Reviewed-by: C <c@d>
+| | | 
+| | * commit 1ab9b5c79f80e2d52d1cbb29d0402073aee3a2de
+| | | Author: A U Thor <author@example.com>
+| | | Date:   Wed Nov 15 00:17:20 2023 +0200
+| | | 
+| | |     side: work (#1)
+| | | 
+| | |  c | 1 +
+| | |  1 file changed, 1 insertion(+)
+
+$ git log --graph -p -2 --format=%s
+| * rename
+| | 
+| | diff --git a/b b/e
+| | similarity index 100%
+| | rename from b
+| | rename to e
+| *   Merge side
+| |\  
+
+$ git log --graph --oneline --no-merges
+|   * 14f2450 rename
+| * 62fddd5 Subject line
+| * 1ab9b5c side: work (#1)
+| | * ab63566 three
+| |/  
+| * bbc12b7 two
+| * d7f4d10 one
+
+$ git log --graph --left-right --oneline side...main
+| > 14f2450 rename
+| > 84bc133 Merge side
+| > ab63566 three
+
+$ git log --graph --boundary --oneline side..main
+| * 14f2450 rename
+| *   84bc133 Merge side
+| |\  
+| * | ab63566 three
+| o | bbc12b7 two
+|  /  
+| o 62fddd5 Subject line
+
+$ git log --oneline --decorate=full -3
+| 14f2450 (HEAD -> refs/heads/main) rename
+| 84bc133 (tag: refs/tags/v1) Merge side
+| ab63566 (tag: refs/tags/v2) three
+
+$ git log --oneline --decorate=short -3
+| 14f2450 (HEAD -> main) rename
+| 84bc133 (tag: v1) Merge side
+| ab63566 (tag: v2) three
+
+$ git log --oneline --no-decorate -1
+| 14f2450 rename
+
+$ git log --oneline --decorate --decorate-refs='refs/tags/*' -3
+| 14f2450 rename
+| 84bc133 (tag: v1) Merge side
+| ab63566 (tag: v2) three
+
+$ git log --oneline --decorate --decorate-refs-exclude='refs/tags/v1' -3
+| 14f2450 (HEAD -> main) rename
+| 84bc133 Merge side
+| ab63566 (tag: v2) three
+
+$ git log --clear-decorations --oneline --decorate -1
+| 14f2450 (HEAD -> main) rename
+
+$ git log --oneline --source --all -3
+| 14f2450	refs/heads/main rename
+| 84bc133	refs/tags/v1 Merge side
+| ab63566	refs/tags/v2 three
+
+$ git log --oneline --parents -2
+| 14f2450 84bc133 rename
+| 84bc133 ab63566 62fddd5 Merge side
+
+$ git log --oneline --children -2
+| 14f2450 rename
+| 84bc133 14f2450 Merge side
+
+$ git log --oneline --abbrev=10 -1
+| 14f2450423 rename
+
+$ git log --oneline --no-abbrev-commit -1
+| 14f24504233bf07ba2c7f19ddc4725d2d085fca2 rename
+
+$ git log --abbrev-commit -1
+| commit 14f2450
+| Author: A U Thor <author@example.com>
+| Date:   Wed Nov 15 00:20:20 2023 +0200
+| 
+|     rename
+
+$ git log --oneline --author=Thor
+| 14f2450 rename
+| 84bc133 Merge side
+| ab63566 three
+| 62fddd5 Subject line
+| 1ab9b5c side: work (#1)
+| bbc12b7 two
+| d7f4d10 one
+
+$ git log --oneline --author=nobody
+
+$ git log --oneline --committer=Mitter -1
+| 14f2450 rename
+
+$ git log --oneline --grep=side
+| 84bc133 Merge side
+| 1ab9b5c side: work (#1)
+
+$ git log --oneline --grep=SIDE -i
+| 84bc133 Merge side
+| 1ab9b5c side: work (#1)
+
+$ git log --oneline --grep=o --grep=side --all-match
+| 1ab9b5c side: work (#1)
+
+$ git log --oneline --invert-grep --grep=o
+| 14f2450 rename
+| 84bc133 Merge side
+| ab63566 three
+
+$ git log --oneline --grep='(#1)' -F
+| 1ab9b5c side: work (#1)
+
+$ git log --oneline -E --grep='t(wo|hree)'
+| ab63566 three
+| bbc12b7 two
+
+$ git log --oneline -G fifteen
+| ab63566 three
+
+$ git log --oneline -S fifteen
+| ab63566 three
+
+$ git log --oneline -S'fif.*' --pickaxe-regex
+| ab63566 three
+
+$ git log --oneline --pickaxe-all --stat -S fifteen
+| ab63566 three
+|  a | 2 +-
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+
+$ git log --oneline --since='2023-11-14 22:20 +0000'
+| 14f2450 rename
+| 84bc133 Merge side
+
+$ git log --oneline --until=1700000200
+| bbc12b7 two
+| d7f4d10 one
+
+$ git log --oneline --after=1700000200 --before=1700000400
+| ab63566 three
+| 62fddd5 Subject line
+| 1ab9b5c side: work (#1)
+
+$ git log --oneline --since-as-filter=1700000200
+| 14f2450 rename
+| 84bc133 Merge side
+| ab63566 three
+| 62fddd5 Subject line
+| 1ab9b5c side: work (#1)
+
+$ git log --oneline --first-parent
+| 14f2450 rename
+| 84bc133 Merge side
+| ab63566 three
+| bbc12b7 two
+| d7f4d10 one
+
+$ git log --oneline --merges
+| 84bc133 Merge side
+
+$ git log --oneline --no-merges
+| 14f2450 rename
+| ab63566 three
+| 62fddd5 Subject line
+| 1ab9b5c side: work (#1)
+| bbc12b7 two
+| d7f4d10 one
+
+$ git log --oneline --min-parents=2
+| 84bc133 Merge side
+
+$ git log --oneline --max-parents=0
+| d7f4d10 one
+
+$ git log --oneline --topo-order
+| 14f2450 rename
+| 84bc133 Merge side
+| 62fddd5 Subject line
+| 1ab9b5c side: work (#1)
+| ab63566 three
+| bbc12b7 two
+| d7f4d10 one
+
+$ git log --oneline --date-order
+| 14f2450 rename
+| 84bc133 Merge side
+| ab63566 three
+| 62fddd5 Subject line
+| 1ab9b5c side: work (#1)
+| bbc12b7 two
+| d7f4d10 one
+
+$ git log --oneline --author-date-order
+| 14f2450 rename
+| 84bc133 Merge side
+| ab63566 three
+| 62fddd5 Subject line
+| 1ab9b5c side: work (#1)
+| bbc12b7 two
+| d7f4d10 one
+
+$ git log --oneline --reverse
+| d7f4d10 one
+| bbc12b7 two
+| 1ab9b5c side: work (#1)
+| 62fddd5 Subject line
+| ab63566 three
+| 84bc133 Merge side
+| 14f2450 rename
+
+$ git log --oneline --skip=2 -2
+| ab63566 three
+| 62fddd5 Subject line
+
+$ git log --oneline side..main
+| 14f2450 rename
+| 84bc133 Merge side
+| ab63566 three
+
+$ git log --oneline side...main --left-right
+| > 14f2450 rename
+| > 84bc133 Merge side
+| > ab63566 three
+
+$ git log --oneline --left-only side...main
+
+$ git log --oneline --cherry-pick --right-only side...main
+| 14f2450 rename
+| 84bc133 Merge side
+| ab63566 three
+
+$ git log --oneline --cherry-mark side...main
+| + 14f2450 rename
+| + 84bc133 Merge side
+| + ab63566 three
+
+$ git log --oneline --cherry side...main
+| + 14f2450 rename
+| + ab63566 three
+
+$ git log --oneline main ^side
+| 14f2450 rename
+| 84bc133 Merge side
+| ab63566 three
+
+$ git log --oneline main --not side
+| 14f2450 rename
+| 84bc133 Merge side
+| ab63566 three
+
+$ git log --oneline --branches=si*
+| 62fddd5 Subject line
+| 1ab9b5c side: work (#1)
+| bbc12b7 two
+| d7f4d10 one
+
+$ git log --oneline --tags -1
+| 84bc133 Merge side
+
+$ git log --oneline --glob=heads/s*
+| 62fddd5 Subject line
+| 1ab9b5c side: work (#1)
+| bbc12b7 two
+| d7f4d10 one
+
+$ git log --oneline --remotes
+
+$ git log --oneline -g -2
+| 14f2450 HEAD@{0}: commit: rename
+| 84bc133 HEAD@{1}: merge side: Merge made by the 'ort' strategy.
+
+$ git log --walk-reflogs --date=iso -2
+| commit 14f24504233bf07ba2c7f19ddc4725d2d085fca2
+| Reflog: HEAD@{2023-11-15 00:20:20 +0200} (C O Mitter <committer@example.com>)
+| Reflog message: commit: rename
+| Author: A U Thor <author@example.com>
+| Date:   2023-11-15 00:20:20 +0200
+| 
+|     rename
+| 
+| commit 84bc1334a4f766c7e1fb9e252e7c094136bf2efb
+| Reflog: HEAD@{2023-11-15 00:20:20 +0200} (C O Mitter <committer@example.com>)
+| Reflog message: merge side: Merge made by the 'ort' strategy.
+| Merge: ab63566 62fddd5
+| Author: A U Thor <author@example.com>
+| Date:   2023-11-15 00:20:20 +0200
+| 
+|     Merge side
+
+$ git log --oneline --ancestry-path=side HEAD~3..HEAD
+| 14f2450 rename
+| 84bc133 Merge side
+| 62fddd5 Subject line
+| 1ab9b5c side: work (#1)
+
+$ git log --oneline --ancestry-path v2..HEAD
+| 14f2450 rename
+| 84bc133 Merge side
+
+$ git log --oneline --simplify-by-decoration
+| 14f2450 rename
+| 84bc133 Merge side
+| 62fddd5 Subject line
+| ab63566 three
+| d7f4d10 one
+
+$ git log --oneline --boundary side..main
+| 14f2450 rename
+| 84bc133 Merge side
+| ab63566 three
+| - bbc12b7 two
+| - 62fddd5 Subject line
+
+$ git log --oneline --exclude-first-parent-only side
+| 62fddd5 Subject line
+| 1ab9b5c side: work (#1)
+| bbc12b7 two
+| d7f4d10 one
+
+$ git log --oneline --no-walk=unsorted side main
+| 62fddd5 Subject line
+| 14f2450 rename
+
+$ git log --oneline -- a
+| ab63566 three
+| d7f4d10 one
+
+$ git log --oneline --full-history -- a
+| 84bc133 Merge side
+| ab63566 three
+| d7f4d10 one
+
+$ git log --oneline --full-history --simplify-merges -- a
+| ab63566 three
+| d7f4d10 one
+
+$ git log --oneline --dense -- c
+| 1ab9b5c side: work (#1)
+
+$ git log --oneline --sparse -- c
+| 14f2450 rename
+| 84bc133 Merge side
+| 62fddd5 Subject line
+| 1ab9b5c side: work (#1)
+| bbc12b7 two
+| d7f4d10 one
+
+$ git log --oneline --show-pulls -- c
+| 84bc133 Merge side
+| 1ab9b5c side: work (#1)
+
+$ git log --oneline --follow -- e
+| 14f2450 rename
+| bbc12b7 two
+
+$ git log --oneline --follow --name-status -- e
+| 14f2450 rename
+| R100	b	e
+| bbc12b7 two
+| A	b
+
+$ git log --oneline --remove-empty -- b
+| 14f2450 rename
+| bbc12b7 two
+
+$ git log --oneline -- nope
+
+$ git log nope
+! fatal: ambiguous argument 'nope': unknown revision or path not in the working tree.
+! Use '--' to separate paths from revisions, like this:
+! 'git <command> [<revision>...] -- [<file>...]'
+= 128
+
+$ git log --oneline ':(exclude)a'
+| 14f2450 rename
+| 1ab9b5c side: work (#1)
+| bbc12b7 two
+
+$ git log --oneline --full-diff --stat -- a
+| ab63566 three
+|  a | 2 +-
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+| d7f4d10 one
+|  a | 30 ++++++++++++++++++++++++++++++
+|  1 file changed, 30 insertions(+)
+
+$ for d in default iso iso-strict rfc short raw unix local human format:%Y-%m-%d_%H:%M:%S_%z iso-local format-local:%c nope; do echo "$d $(git log -1 --format=%ad --date=$d HEAD~1 2>&1)"; done
+| default Wed Nov 15 00:20:20 2023 +0200
+| iso 2023-11-15 00:20:20 +0200
+| iso-strict 2023-11-15T00:20:20+02:00
+| rfc Wed, 15 Nov 2023 00:20:20 +0200
+| short 2023-11-15
+| raw 1700000420 +0200
+| unix 1700000420
+| local Tue Nov 14 22:20:20 2023
+| human Nov 15 2023
+| format:%Y-%m-%d_%H:%M:%S_%z 2023-11-15_00:20:20_+0200
+| iso-local 2023-11-14 22:20:20 +0000
+| format-local:%c Tue Nov 14 22:20:20 2023
+| nope fatal: unknown date format nope
+
+$ git log -1 --date=format:'%a %A %b %B %d %e %j %u %w %y %H %I %M %S %p %% %s %Z %F %T %D %n' --format=%ad
+| Wed Wednesday Nov November 15 15 319 3 3 23 00 12 20 20 AM % 1700000420  2023-11-15 00:20:20 11/15/23 
+| 
+
+$ git -c log.date=short log -1 | sed -n 3p
+| Date:   2023-11-15
+
+$ git log -1 --relative-date --format=%ad >/dev/null
+
+$ git show
+| commit 14f24504233bf07ba2c7f19ddc4725d2d085fca2
+| Author: A U Thor <author@example.com>
+| Date:   Wed Nov 15 00:20:20 2023 +0200
+| 
+|     rename
+| 
+| diff --git a/b b/e
+| similarity index 100%
+| rename from b
+| rename to e
+
+$ git show --stat
+| commit 14f24504233bf07ba2c7f19ddc4725d2d085fca2
+| Author: A U Thor <author@example.com>
+| Date:   Wed Nov 15 00:20:20 2023 +0200
+| 
+|     rename
+| 
+|  b => e | 0
+|  1 file changed, 0 insertions(+), 0 deletions(-)
+
+$ git show -s
+| commit 14f24504233bf07ba2c7f19ddc4725d2d085fca2
+| Author: A U Thor <author@example.com>
+| Date:   Wed Nov 15 00:20:20 2023 +0200
+| 
+|     rename
+
+$ git show HEAD~1
+| commit 84bc1334a4f766c7e1fb9e252e7c094136bf2efb
+| Merge: ab63566 62fddd5
+| Author: A U Thor <author@example.com>
+| Date:   Wed Nov 15 00:20:20 2023 +0200
+| 
+|     Merge side
+| 
+
+$ git show --format=%s -m HEAD~1
+| Merge side
+| 
+| diff --git a/c b/c
+| new file mode 100644
+| index 0000000..c135af1
+| --- /dev/null
+| +++ b/c
+| @@ -0,0 +1 @@
+| +side: work (#1)
+| Merge side
+| 
+| diff --git a/a b/a
+| index e8823e1..5401050 100644
+| --- a/a
+| +++ b/a
+| @@ -12,7 +12,7 @@
+|  12
+|  13
+|  14
+| -15
+| +fifteen
+|  16
+|  17
+|  18
+
+$ git show --format=%s -c HEAD~1
+| Merge side
+| 
+
+$ git show --format=%s --cc HEAD~1
+| Merge side
+| 
+
+$ git show --format=%s --diff-merges=first-parent --stat HEAD~1
+| Merge side
+| 
+|  c | 1 +
+|  1 file changed, 1 insertion(+)
+
+$ git show --format=%s --no-diff-merges HEAD~1
+| Merge side
+
+$ git show HEAD:a | head -2
+| 1
+| 2
+
+$ git show HEAD:
+| tree HEAD:
+| 
+| a
+| c
+| e
+
+$ git show HEAD^{tree}
+| tree HEAD^{tree}
+| 
+| a
+| c
+| e
+
+$ git show v2 --stat
+| tag v2
+| Tagger: C O Mitter <committer@example.com>
+| Date:   Wed Nov 15 00:20:20 2023 +0200
+| 
+| x
+| 
+| commit ab635660f79965c996a813928bb636663b026ebf
+| Author: A U Thor <author@example.com>
+| Date:   Wed Nov 15 00:19:20 2023 +0200
+| 
+|     three
+| 
+|  a | 2 +-
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+
+$ git show nope
+! fatal: ambiguous argument 'nope': unknown revision or path not in the working tree.
+! Use '--' to separate paths from revisions, like this:
+! 'git <command> [<revision>...] -- [<file>...]'
+= 128
+
+$ git show HEAD:nope
+! fatal: path 'nope' does not exist in 'HEAD'
+= 128
+
+$ git show --name-only --format= HEAD
+| e
+
+$ git show --raw --format=%h
+| 14f2450
+| 
+| :100644 100644 f719efd f719efd R100	b	e
+
+$ git show --oneline side main
+| 62fddd5 Subject line
+| 14f2450 rename
+| diff --git a/b b/e
+| similarity index 100%
+| rename from b
+| rename to e
+
+$ git show :a | tail -1
+| 30
+
+$ git show --format='%h' --patch-with-stat HEAD~2
+| ab63566
+| ---
+|  a | 2 +-
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+| 
+| diff --git a/a b/a
+| index e8823e1..5401050 100644
+| --- a/a
+| +++ b/a
+| @@ -12,7 +12,7 @@
+|  12
+|  13
+|  14
+| -15
+| +fifteen
+|  16
+|  17
+|  18
+
+$ git log --stat -2 --format=%s
+| rename
+| 
+|  b => e | 0
+|  1 file changed, 0 insertions(+), 0 deletions(-)
+| Merge side
+
+$ git log --numstat -2 --format=%s
+| rename
+| 
+| 0	0	b => e
+| Merge side
+
+$ git log --shortstat -2 --format=%s
+| rename
+| 
+|  1 file changed, 0 insertions(+), 0 deletions(-)
+| Merge side
+
+$ git log --summary -2 --format=%s
+| rename
+| 
+|  rename b => e (100%)
+| Merge side
+
+$ git log --name-status -3 --format=%s -M
+| rename
+| 
+| R100	b	e
+| Merge side
+| three
+| 
+| M	a
+
+$ git log --no-renames --name-status -1 --format=%s
+| rename
+| 
+| D	b
+| A	e
+
+$ git log --raw -1 --format=%s
+| rename
+| 
+| :100644 100644 f719efd f719efd R100	b	e
+
+$ git log --patch-with-raw -1 --format=%s
+| rename
+| 
+| :100644 100644 f719efd f719efd R100	b	e
+| 
+| diff --git a/b b/e
+| similarity index 100%
+| rename from b
+| rename to e
+
+$ git log --compact-summary -2 --format=%s
+| rename
+| 
+|  b => e | 0
+|  1 file changed, 0 insertions(+), 0 deletions(-)
+| Merge side
+
+$ git log -m --first-parent --stat -3 --format=%s
+| rename
+| 
+|  b => e | 0
+|  1 file changed, 0 insertions(+), 0 deletions(-)
+| Merge side
+| 
+|  c | 1 +
+|  1 file changed, 1 insertion(+)
+| three
+| 
+|  a | 2 +-
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+
+$ git log -p -U0 -3 --format=%s -- a
+| three
+| 
+| diff --git a/a b/a
+| index e8823e1..5401050 100644
+| --- a/a
+| +++ b/a
+| @@ -15 +15 @@
+| -15
+| +fifteen
+| one
+| 
+| diff --git a/a b/a
+| new file mode 100644
+| index 0000000..e8823e1
+| --- /dev/null
+| +++ b/a
+| @@ -0,0 +1,30 @@
+| +1
+| +2
+| +3
+| +4
+| +5
+| +6
+| +7
+| +8
+| +9
+| +10
+| +11
+| +12
+| +13
+| +14
+| +15
+| +16
+| +17
+| +18
+| +19
+| +20
+| +21
+| +22
+| +23
+| +24
+| +25
+| +26
+| +27
+| +28
+| +29
+| +30
+
+$ git log --diff-filter=A --name-only --format=%s
+| side: work (#1)
+| 
+| c
+| two
+| 
+| b
+| one
+| 
+| a
+
+$ git log --diff-filter=R --name-only --format=%s
+| rename
+| 
+| e
+
+$ git log --root -p --format=%s HEAD~4 | tail -5
+| +26
+| +27
+| +28
+| +29
+| +30
+
+$ git log --stat=40,10 -1 --format=%s HEAD~2
+| three
+| 
+|  a | 2 +-
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+
+$ git log --check -1
+| commit 14f24504233bf07ba2c7f19ddc4725d2d085fca2
+| Author: A U Thor <author@example.com>
+| Date:   Wed Nov 15 00:20:20 2023 +0200
+| 
+|     rename
+| 
+
+$ git log --word-diff -1 --format=%s HEAD~2
+| three
+
+$ git shortlog HEAD
+| A U Thor (7):
+|       one
+|       two
+|       side: work (#1)
+|       Subject line
+|       three
+|       Merge side
+|       rename
+| 
+
+$ git shortlog -s HEAD
+|      7	A U Thor
+
+$ git shortlog -sn HEAD
+|      7	A U Thor
+
+$ git shortlog -e HEAD
+| A U Thor <author@example.com> (7):
+|       one
+|       two
+|       side: work (#1)
+|       Subject line
+|       three
+|       Merge side
+|       rename
+| 
+
+$ git shortlog -c HEAD
+| C O Mitter (7):
+|       one
+|       two
+|       side: work (#1)
+|       Subject line
+|       three
+|       Merge side
+|       rename
+| 
+
+$ git shortlog --group=trailer:signed-off-by HEAD
+| A (1):
+|       Subject line
+| 
+
+$ git shortlog --group=author --group=committer -s HEAD
+|      7	A U Thor
+|      7	C O Mitter
+
+$ git shortlog --group=format:%as HEAD
+| 2023-11-15 (7):
+|       one
+|       two
+|       side: work (#1)
+|       Subject line
+|       three
+|       Merge side
+|       rename
+| 
+
+$ git shortlog --format='%h %s' HEAD
+| A U Thor (7):
+|       d7f4d10 one
+|       bbc12b7 two
+|       1ab9b5c side: work (#1)
+|       62fddd5 Subject line
+|       ab63566 three
+|       84bc133 Merge side
+|       14f2450 rename
+| 
+
+$ git shortlog -w30,2,4 HEAD
+| A U Thor (7):
+|   one
+|   two
+|   side: work (#1)
+|   Subject line
+|   three
+|   Merge side
+|   rename
+| 
+
+$ git log | git shortlog
+| A U Thor (7):
+|       one
+|       two
+|       side: work (#1)
+|       Subject line
+|       three
+|       Merge side
+|       rename
+| 
+
+$ git log | git shortlog -s
+|      7	A U Thor
+
+$ git shortlog --nope
+! error: unknown option `--nope'
+! usage: git ...
+= 129
+
+$ printf 'New <new@x> <author@example.com>\n' >.mailmap; git shortlog -se HEAD
+|      7	New <new@x>
+
+$ git log -1 --format='%an %aN %aE'
+| A U Thor New new@x
+
+$ git log -1 --use-mailmap | head -3
+| commit 14f24504233bf07ba2c7f19ddc4725d2d085fca2
+| Author: New <new@x>
+| Date:   Wed Nov 15 00:20:20 2023 +0200
+
+$ git log -1 --no-mailmap | sed -n 2p
+| Author: A U Thor <author@example.com>
+
+$ git check-mailmap 'X <author@example.com>'
+| New <new@x>
+
+$ git check-mailmap '<nope@x>'
+| <nope@x>
+
+$ echo 'Y <author@example.com>' | git check-mailmap --stdin
+| New <new@x>
+
+$ git check-mailmap nope
+| <nope>
+
+$ rm .mailmap; git describe
+| v2-4-g14f2450
+
+$ git describe --tags
+| v1-1-g14f2450
+
+$ git describe --long
+| v2-4-g14f2450
+
+$ git describe --abbrev=0
+| v2
+
+$ git describe --abbrev=4
+| v2-4-g14f2
+
+$ git describe --all
+| heads/main
+
+$ git describe --exact-match
+! fatal: no tag exactly matches '14f24504233bf07ba2c7f19ddc4725d2d085fca2'
+= 128
+
+$ git describe --match='v1' --tags
+| v1-1-g14f2450
+
+$ git describe --exclude='v1' --tags
+| v2-4-g14f2450
+
+$ git describe --always HEAD~5
+! fatal: Not a valid object name HEAD~5
+= 128
+
+$ git describe HEAD~5
+! fatal: Not a valid object name HEAD~5
+= 128
+
+$ git describe --contains HEAD~3
+| v2~1
+
+$ git describe --contains nope
+! Could not get sha1 for nope. Skipping.
+
+$ git describe --candidates=0 HEAD
+! fatal: no tag exactly matches '14f24504233bf07ba2c7f19ddc4725d2d085fca2'
+= 128
+
+$ git describe --first-parent --tags
+| v1-1-g14f2450
+
+$ echo >>a; git describe --dirty
+| v2-4-g14f2450-dirty
+
+$ git describe --dirty=-x --tags
+| v1-1-g14f2450-x
+
+$ git describe --broken
+| v2-4-g14f2450-dirty
+
+$ git describe HEAD:a
+| v2:a
+
+$ git describe --dirty HEAD
+! fatal: option '--dirty' and commit-ishes cannot be used together
+= 128
+
+$ git checkout -q a; git whatchanged --i-still-use-this -1
+| commit 14f24504233bf07ba2c7f19ddc4725d2d085fca2
+| Author: A U Thor <author@example.com>
+| Date:   Wed Nov 15 00:20:20 2023 +0200
+| 
+|     rename
+| 
+| :100644 100644 f719efd f719efd R100	b	e
+
+$ git cherry side main
+| + ab635660f79965c996a813928bb636663b026ebf
+| + 14f24504233bf07ba2c7f19ddc4725d2d085fca2
+
+$ git cherry -v main side
+
+$ git cherry -v side main HEAD~3
+| + ab635660f79965c996a813928bb636663b026ebf three
+| + 14f24504233bf07ba2c7f19ddc4725d2d085fca2 rename
+
+$ git cherry nope
+! fatal: unknown commit nope
+= 128
+
+$ git rev-parse --verify HEAD~2^2~1
+! fatal: Needed a single revision
+= 128
+
+$ git log --oneline -1 ':/two'
+| bbc12b7 two
+
+$ git log --oneline -1 'HEAD^{/side}'
+| 84bc133 Merge side
+
+$ git log --oneline -1 HEAD^@
+| 84bc133 Merge side
+
+$ git log --oneline HEAD~1^!
+| 84bc133 Merge side
+
+$ git log --oneline HEAD~1^-
+| 84bc133 Merge side
+| 62fddd5 Subject line
+| 1ab9b5c side: work (#1)
+
+$ git log --oneline HEAD~1^-1
+| 84bc133 Merge side
+| 62fddd5 Subject line
+| 1ab9b5c side: work (#1)
+
+$ git log -1 --encoding=ISO-8859-1 --format=%s
+| rename
+
+$ git log --oneline -n 0
+
+$ git log --oneline -n -1 | wc -l
+| 7
+
+$ git log --oneline -x
+! fatal: unrecognized argument: -x
+= 128
+
+$ git log --oneline --max-count=nope
+! fatal: 'nope': not an integer
+= 128
+
+$ git checkout -q --orphan alone; commit alone z; git log --graph --oneline --all
+|   * effc042 alone
+| * 14f2450 rename
+| *   84bc133 Merge side
+| |\  
+| | * 62fddd5 Subject line
+| | * 1ab9b5c side: work (#1)
+| * | ab63566 three
+| |/  
+| * bbc12b7 two
+| * d7f4d10 one
+
+$ git log --graph --all --format=%s%n%b --no-graph-indent -3
+| * alone
+|   
+| * rename
+| | 
+| *   Merge side
+| |\  
+| | | 
+
+$ for n in 1 2 3 4 5 6; do git checkout -q --orphan r$n; commit root$n z$n; done; git log --graph --oneline r1 r2 r3 r4 r5 r6
+| * 7557ffb root6
+|   * 828800e root5
+|     * e24758d root4
+|       * 04eafce root3
+|   * e7dc5db root2
+| * d47e831 root1
+
+$ git checkout -q r1; commit on1 q; git log --graph --oneline r1 r2 r3 r4 r5 r6
+| * f68c72d on1
+| * d47e831 root1
+|   * 7557ffb root6
+|     * 828800e root5
+|       * e24758d root4
+|   * 04eafce root3
+| * e7dc5db root2
+
+$ git -c log.graphIndent=false log --graph --oneline r1 r2 main
+| * f68c72d on1
+| * d47e831 root1
+| * e7dc5db root2
+| * 14f2450 rename
+| *   84bc133 Merge side
+| |\  
+| | * 62fddd5 Subject line
+| | * 1ab9b5c side: work (#1)
+| * | ab63566 three
+| |/  
+| * bbc12b7 two
+| * d7f4d10 one
+
+$ git merge -q --allow-unrelated-histories -m both r2 r3; git log --graph --oneline HEAD r4 r5
+| Automatic merge failed; fix conflicts and then commit the result.
+| * f68c72d on1
+| * d47e831 root1
+|   * 828800e root5
+| * e24758d root4
+! Unable to find common commit with r2
+
+$ git rev-list --graph --all | sed 's/[0-9a-f]\{40\}//'
+| * 
+| * 
+|   * 
+|     * 
+|       * 
+| * 
+|   * 
+|     * 
+| * 
+| *   
+| |\  
+| | * 
+| | * 
+| * | 
+| |/  
+| * 
+| * 
+
+$ git describe HEAD:nope; git describe HEAD:q
+! fatal: Not a valid object name HEAD:nope
+! fatal: No tags can describe 'f68c72d8789444533d305cfcb73cc74459763398'.
+! Try --always, or create some tags.
+= 128
+
+$ git log --graph --stat --format=%s HEAD r6
+| * on1
+| | 
+| |  q | 1 +
+| |  1 file changed, 1 insertion(+)
+|  \ 
+|   * root1
+|     
+|      a  | 30 ++++++++++++++++++++++++++++++
+|      c  |  1 +
+|      e  |  1 +
+|      z  |  1 +
+|      z1 |  1 +
+|      5 files changed, 34 insertions(+)
+| * root6
+|   
+|    a  | 30 ++++++++++++++++++++++++++++++
+|    c  |  1 +
+|    e  |  1 +
+|    z  |  1 +
+|    z1 |  1 +
+|    z2 |  1 +
+|    z3 |  1 +
+|    z4 |  1 +
+|    z5 |  1 +
+|    z6 |  1 +
+|    10 files changed, 39 insertions(+)
+
+$ cd /w/r; git for-each-ref
+| effc042dee38de39e92611222b79e7d6c17dbac0 commit	refs/heads/alone
+| 14f24504233bf07ba2c7f19ddc4725d2d085fca2 commit	refs/heads/main
+| f68c72d8789444533d305cfcb73cc74459763398 commit	refs/heads/r1
+| e7dc5dbc3b8c77fd10c325613d6c10916cc99c92 commit	refs/heads/r2
+| 04eafce941e8b62a29a26e108f4d3200c68ce3e3 commit	refs/heads/r3
+| e24758d035b1e04b75d68fe3fb3f3a3a1d66c8ea commit	refs/heads/r4
+| 828800ec02ef171589859da92c237d00d67c0ea3 commit	refs/heads/r5
+| 7557ffb677c99b71f0f02c53ab25b0ac350ee46a commit	refs/heads/r6
+| 62fddd59f94b3317dc3abe6b8720098d53a0e4d1 commit	refs/heads/side
+| 84bc1334a4f766c7e1fb9e252e7c094136bf2efb commit	refs/tags/v1
+| a4dec2fbbeff2ce55689835ed3b945d8c22b93d9 tag	refs/tags/v2
+
+$ git status --porcelain=v2 --branch
+| # branch.oid f68c72d8789444533d305cfcb73cc74459763398
+| # branch.head r1
+
+$ git ls-files -s
+| 100644 5401050afc4da8e3c43fa0eb06e49744df5fa2af 0	a
+| 100644 c135af140c6f91111421099a45b2a150cb5ff2b0 0	c
+| 100644 f719efd430d52bcfc8566a43b2eb655688d38871 0	e
+| 100644 07dcb9767c2b7925969ad4a96a7df44a21b69936 0	q
+| 100644 84452ce94a8c4f8d9383c4678a557e3d6db12017 0	z
+| 100644 2583490073542b614b5cb293a03034869b20eca6 0	z1
+
+$ git reflog show --all 2>/dev/null | sort
+| 04eafce HEAD@{5}: commit (initial): root3
+| 04eafce refs/heads/r3@{0}: commit (initial): root3
+| 14f2450 HEAD@{9}: commit: rename
+| 14f2450 refs/heads/main@{0}: commit: rename
+| 1ab9b5c HEAD@{14}: commit: side: work (#1)
+| 1ab9b5c refs/heads/side@{1}: commit: side: work (#1)
+| 62fddd5 HEAD@{13}: commit: Subject line
+| 62fddd5 refs/heads/side@{0}: commit: Subject line
+| 7557ffb HEAD@{2}: commit (initial): root6
+| 7557ffb refs/heads/r6@{0}: commit (initial): root6
+| 828800e HEAD@{3}: commit (initial): root5
+| 828800e refs/heads/r5@{0}: commit (initial): root5
+| 84bc133 HEAD@{10}: merge side: Merge made by the 'ort' strategy.
+| 84bc133 refs/heads/main@{1}: merge side: Merge made by the 'ort' strategy.
+| ab63566 HEAD@{11}: commit: three
+| ab63566 refs/heads/main@{2}: commit: three
+| bbc12b7 HEAD@{12}: checkout: moving from side to main
+| bbc12b7 HEAD@{15}: checkout: moving from main to side
+| bbc12b7 HEAD@{16}: commit: two
+| bbc12b7 refs/heads/main@{3}: commit: two
+| bbc12b7 refs/heads/side@{2}: branch: Created from HEAD
+| d47e831 HEAD@{1}: checkout: moving from r6 to r1
+| d47e831 HEAD@{7}: commit (initial): root1
+| d47e831 refs/heads/r1@{1}: commit (initial): root1
+| d7f4d10 HEAD@{17}: commit (initial): one
+| d7f4d10 refs/heads/main@{4}: commit (initial): one
+| e24758d HEAD@{4}: commit (initial): root4
+| e24758d refs/heads/r4@{0}: commit (initial): root4
+| e7dc5db HEAD@{6}: commit (initial): root2
+| e7dc5db refs/heads/r2@{0}: commit (initial): root2
+| effc042 HEAD@{8}: commit (initial): alone
+| effc042 refs/heads/alone@{0}: commit (initial): alone
+| f68c72d HEAD@{0}: commit: on1
+| f68c72d refs/heads/r1@{0}: commit: on1
+
+$ find . -name .git -prune -o -type f -print | LC_ALL=C sort | while read -r f; do printf '== %s\n' "$f"; cat "$f"; done
+| == ./a
+| 1
+| 2
+| 3
+| 4
+| 5
+| 6
+| 7
+| 8
+| 9
+| 10
+| 11
+| 12
+| 13
+| 14
+| fifteen
+| 16
+| 17
+| 18
+| 19
+| 20
+| 21
+| 22
+| 23
+| 24
+| 25
+| 26
+| 27
+| 28
+| 29
+| 30
+| == ./c
+| side: work (#1)
+| == ./e
+| two
+| == ./q
+| on1
+| == ./z
+| alone
+| == ./z1
+| root1
+
+$ cat .git/HEAD
+| ref: refs/heads/r1
+

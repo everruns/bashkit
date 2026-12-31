@@ -88,6 +88,6 @@ connection before authentication. In-process mocks can opt out with
 ## See also
 
 - [Virtual Filesystem](../foundations/vfs.md), filesystem the transfers read and write
-- [Git Support](git-support.md), the other sandboxed network integration
+- [The git Command](git-command.md), real repositories on the VFS
 - [Threat Model](../security/threat-model.md), network and credential threats for this surface
 - [Builtin Commands](../foundations/builtins.md), builtin trait these commands implement

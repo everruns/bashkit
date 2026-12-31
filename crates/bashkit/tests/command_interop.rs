@@ -4,7 +4,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use bashkit::interop::command::{
     BASHKIT_COMMAND_ABI_VERSION_V1, CommandInfo, ImportedCommand, export_command, import_command,
@@ -46,6 +46,14 @@ impl Command for Probe {
                     ctx.env.get("PROBE").map(String::as_str).unwrap_or("-"),
                     ctx.cwd.display()
                 );
+                ctx.stdout.write_all(text.as_bytes()).await?;
+            }
+            "clock" => {
+                let time = match ctx.now().duration_since(UNIX_EPOCH) {
+                    Ok(after) => after.as_millis() as i128,
+                    Err(before) => -(before.duration().as_millis() as i128),
+                };
+                let text = format!("{time} {}\n", ctx.home().unwrap_or("-"));
                 ctx.stdout.write_all(text.as_bytes()).await?;
             }
             "cat" => {
@@ -147,6 +155,16 @@ async fn gets_the_shell_context() {
     )
     .await;
     assert_eq!(out.stdout, "probe [\"x y\", \"\", \"é\"] a b /w\n");
+}
+
+#[tokio::test]
+async fn sees_the_clock_and_home_of_the_script() {
+    for epoch in [1_700_000_000, 0, -5] {
+        let mut bash = shell().fixed_epoch(epoch).build();
+        let out = run(&mut bash, "HOME=/h; probe clock; unset HOME; probe clock").await;
+        let ms = epoch * 1000;
+        assert_eq!(out.stdout, format!("{ms} /h\n{ms} -\n"));
+    }
 }
 
 #[tokio::test]

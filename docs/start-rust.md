@@ -14,11 +14,11 @@ Opt-in features pull in heavier capabilities only when you need them:
 
 ```bash
 cargo add bashkit --features http_client
-cargo add bashkit --features git
 cargo add bashkit --features python
 cargo add bashkit --features typescript
 cargo add bashkit --features sqlite
 cargo add bashkit --features realfs
+cargo add bashkit-git             # git on real repositories
 cargo add bashkit-scripted-tool   # ScriptedTool / ToolDef / ToolRegistry
 ```
 

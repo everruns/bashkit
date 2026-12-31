@@ -109,7 +109,7 @@ per-task agent-turn budget (default `MAX_TURNS` = 10). `category`, `mode` and
 `setup` = optional shell script run after `files` are mounted and before the
 agent starts (build a fixture git repo, create symlinks, `chmod +x`). It runs
 in a subshell with `set -e`, its output is not a tool call, and a non-zero exit
-is an infra error. The eval `Bash` has the sandboxed `git` builtin enabled
+is an infra error. The eval `Bash` has `git` from `contrib/git`
 (author `Eval Agent <eval@bashkit-eval.invalid>`, TM-GIT-002), real CPython
 3.14 as `python`/`python3` (`cpython` feature, `BashBuilder::cpython()`, default
 `CPythonLimits`) and `sqlite`/`sqlite3` (`sqlite` feature,
@@ -227,8 +227,8 @@ tasks exercise the features agents combine in real repos, together:
 
 Python-dependent tasks are out of scope (bash, awk, sed, jq, make only).
 Checks are deterministic: final file contents, `symlink:`, `.git/HEAD`, and
-`.git/commits` lines (`hash|author|email|ts|message`, the sandboxed git's
-storage format) for "a commit with message X exists" and "history kept". Each
+`git log` in the hidden `verify` probe for "a commit with message X exists" and
+"history kept". Each
 task also checks the model did not edit tests/golden files instead of code.
 
 **Reference solutions** (`data/solutions.jsonl`, `src/reference.rs`):
@@ -241,7 +241,7 @@ against real bash 5.2 + git and gives the same file results. Building the
 references found and fixed five bashkit gaps: `ln -n`/`-T`/directory
 destinations, `mkdir`/`ln -s` under a symlinked directory, mode loss when
 `sed -i` renames over a `mount_text` file, `git add -A` / `commit -am`, and
-local-path `git clone` (see [Git Support](../integrations/git-support.md)).
+local-path `git clone` (see [The git Command](../integrations/git-command.md)).
 
 `bashkit-replay` runs no `setup` (and no `verify`), so replays of repo, hard
 and runtime tasks start from the mounted files only.
@@ -271,7 +271,7 @@ the sandboxed git (no python, no network). Same subject, scorer and
 Golden outputs (reports, jq files, orders) are computed independently by the
 generator from the task inputs, not from the reference solution, and checked
 with `file_equals`. Repo tasks also pin tests/data with `file_equals` so
-editing a test instead of the code fails, and check `.git/commits`. Test
+editing a test instead of the code fails, and check `git log`. Test
 runners write intermediate values to logs (e.g. `total=53.13`) that are
 checked too, so writing `PASS` into the report by hand does not score.
 

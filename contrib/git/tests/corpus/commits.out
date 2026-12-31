@@ -1,0 +1,755 @@
+$ git init -q . && git commit -m empty
+| On branch main
+| 
+| Initial commit
+| 
+| nothing to commit (create/copy files and use "git add" to track)
+= 1
+
+$ git commit --allow-empty -m first
+| [main (root-commit) 274811d] first
+|  Author: A U Thor <author@example.com>
+
+$ echo a >a; git commit -m x
+| On branch main
+| Untracked files:
+|   (use "git add <file>..." to include in what will be committed)
+| 	a
+| 
+| nothing added to commit but untracked files present (use "git add" to track)
+= 1
+
+$ git add a; git status
+| On branch main
+| Changes to be committed:
+|   (use "git restore --staged <file>..." to unstage)
+| 	new file:   a
+| 
+
+$ tick; git commit -m 'add a' -m $'more words\n\n- list'; git log -1 --format=%B
+| [main 1491f2d] add a
+|  Author: A U Thor <author@example.com>
+|  1 file changed, 1 insertion(+)
+|  create mode 100644 a
+| add a
+| 
+| more words
+| 
+| - list
+| 
+
+$ git commit -m again
+| On branch main
+| nothing to commit, working tree clean
+= 1
+
+$ git commit --allow-empty-message --allow-empty -m ''
+| [main 3e78fee] 
+|  Author: A U Thor <author@example.com>
+
+$ git log -1 --oneline
+| 3e78fee 
+
+$ echo b >>a; git commit
+| On branch main
+| Changes not staged for commit:
+|   (use "git add <file>..." to update what will be committed)
+|   (use "git restore <file>..." to discard changes in working directory)
+| 	modified:   a
+| 
+| no changes added to commit (use "git add" and/or "git commit -a")
+= 1
+
+$ git commit -m x --dry-run
+| On branch main
+| Changes not staged for commit:
+|   (use "git add <file>..." to update what will be committed)
+|   (use "git restore <file>..." to discard changes in working directory)
+| 	modified:   a
+| 
+| no changes added to commit (use "git add" and/or "git commit -a")
+= 1
+
+$ git commit --short
+|  M a
+= 1
+
+$ git commit --porcelain
+|  M a
+= 1
+
+$ git commit --long
+| On branch main
+| Changes not staged for commit:
+|   (use "git add <file>..." to update what will be committed)
+|   (use "git restore <file>..." to discard changes in working directory)
+| 	modified:   a
+| 
+| no changes added to commit (use "git add" and/or "git commit -a")
+= 1
+
+$ git commit -a --dry-run --branch --short
+| ## main
+| M  a
+
+$ tick; git commit -am 'change a'; git show --stat --format=fuller
+| [main 8ead273] change a
+|  Author: A U Thor <author@example.com>
+|  1 file changed, 1 insertion(+)
+| commit 8ead2738ec120ce45fe35a3c5b6ee904d5ee454d
+| Author:     A U Thor <author@example.com>
+| AuthorDate: Wed Nov 15 00:16:20 2023 +0200
+| Commit:     C O Mitter <committer@example.com>
+| CommitDate: Wed Nov 15 00:16:20 2023 +0200
+| 
+|     change a
+| 
+|  a | 1 +
+|  1 file changed, 1 insertion(+)
+
+$ echo c >c; echo d >d; git add c; tick; git commit -m 'only d' d; git add d; echo cc >>c; tick; git commit -m 'only d' d; git status --short
+| [main 4b40ece] only d
+|  Author: A U Thor <author@example.com>
+|  1 file changed, 1 insertion(+)
+|  create mode 100644 d
+| AM c
+! error: pathspec 'd' did not match any file(s) known to git
+
+$ tick; git commit -i c -m 'and c'; git status --short
+| [main e18f86a] and c
+|  Author: A U Thor <author@example.com>
+|  1 file changed, 2 insertions(+)
+|  create mode 100644 c
+
+$ git commit -o -m x
+! fatal: No paths with --include/--only does not make sense.
+= 128
+
+$ git commit -a -m x d
+! fatal: paths 'd ...' with -a does not make sense
+= 128
+
+$ echo e >>d; tick; git commit --only d -m onlyd -q; git log --oneline -3
+| abace78 onlyd
+| e18f86a and c
+| 4b40ece only d
+
+$ tick; git commit --amend -m 'amended'; git commit --amend --no-edit
+| [main 176e38c] amended
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:20:20 2023 +0200
+|  1 file changed, 1 insertion(+)
+| [main 176e38c] amended
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:20:20 2023 +0200
+|  1 file changed, 1 insertion(+)
+
+$ git log -1 --format='%s %ad %cd'
+| amended Wed Nov 15 00:20:20 2023 +0200 Wed Nov 15 00:21:20 2023 +0200
+
+$ tick; git commit --amend --reset-author --no-edit -q; git log -1 --format='%ad %cd'
+| Wed Nov 15 00:22:20 2023 +0200 Wed Nov 15 00:22:20 2023 +0200
+
+$ git commit --amend --author='X Y <x@y>' --date='2001-02-03 04:05:06 +0100' --no-edit
+| [main 7c36dc3] amended
+|  Author: X Y <x@y>
+|  Date: Sat Feb 3 04:05:06 2001 +0100
+|  1 file changed, 1 insertion(+)
+
+$ git log -1 --format='%an %ae %ad'
+| X Y x@y Sat Feb 3 04:05:06 2001 +0100
+
+$ git commit --amend --author=nope --no-edit
+! fatal: --author 'nope' is not 'Name <email>' and matches no existing author
+= 128
+
+$ git commit --amend --author=Thor --no-edit
+| [main 54b086b] amended
+|  Author: A U Thor <author@example.com>
+|  Date: Sat Feb 3 04:05:06 2001 +0100
+|  1 file changed, 1 insertion(+)
+
+$ git log -1 --format=%an
+| A U Thor
+
+$ git commit --amend --date=nope --no-edit
+! fatal: invalid date format: nope
+= 128
+
+$ git commit --amend -m x --fixup HEAD
+| [main 3c68481] fixup! amended
+|  Author: A U Thor <author@example.com>
+|  1 file changed, 1 insertion(+)
+
+$ tick; git commit --allow-empty -q -C HEAD~1; git log -1 --format=%s
+| and c
+
+$ git commit --allow-empty -q --reuse-message=nope
+! fatal: could not lookup commit 'nope'
+= 128
+
+$ echo f >>d; git commit -a --fixup HEAD~1 -q
+
+$ git log -1 --format=%s
+| fixup! fixup! amended
+
+$ echo f >>d; git commit -a --squash HEAD~1 -m extra -q
+
+$ git log -1 --format=%B
+| squash! and c
+| 
+| extra
+| 
+
+$ echo f >>d; git commit -a --fixup=amend:HEAD~3 -m reworded -q
+! fatal: options '-m' and '--fixup:amend' cannot be used together
+= 128
+
+$ git log -1 --format=%B
+| squash! and c
+| 
+| extra
+| 
+
+$ git commit --fixup=reword:HEAD~3 -m new -q
+! fatal: options '-m' and '--fixup:reword' cannot be used together
+= 128
+
+$ git log -1 --format=%B
+| squash! and c
+| 
+| extra
+| 
+
+$ git commit --fixup=nope:HEAD
+! fatal: unknown option: --fixup=nope:HEAD
+= 128
+
+$ echo g >>d; git commit -a -s -m 'signed' -q
+
+$ git log -1 --format=%B
+| signed
+| 
+| Signed-off-by: C O Mitter <committer@example.com>
+| 
+
+$ git commit --allow-empty -s -m $'signed\n\nSigned-off-by: C O Mitter <committer@example.com>' -q
+
+$ git log -1 --format=%B
+| signed
+| 
+| Signed-off-by: C O Mitter <committer@example.com>
+| 
+
+$ git commit --allow-empty -m 'with' --trailer 'Acked-by: A' --trailer k=v -q
+
+$ git log -1 --format=%B
+| with
+| 
+| Acked-by: A
+| k: v
+| 
+
+$ printf 'from file\n# note\n\n\nend  \n' >../m; git commit --allow-empty -F ../m -q
+
+$ git log -1 --format=%B
+| from file
+| # note
+| 
+| end
+| 
+
+$ git commit --allow-empty -F ../m --cleanup=verbatim -q
+
+$ git log -1 --format=%B
+| from file
+| # note
+| 
+| 
+| end  
+| 
+
+$ git commit --allow-empty -F ../m --cleanup=strip -q
+
+$ git log -1 --format=%B
+| from file
+| 
+| end
+| 
+
+$ git commit --allow-empty -F ../m --cleanup=whitespace -q
+
+$ git commit --allow-empty -F ../m --cleanup=scissors -q
+
+$ git commit --allow-empty -F ../m --cleanup=nope
+! fatal: Invalid cleanup mode nope
+= 128
+
+$ echo in | git commit --allow-empty -F - -q
+
+$ git log -1 --format=%B
+| in
+| 
+
+$ git commit --allow-empty -F nope
+! fatal: could not read log file 'nope': No such file or directory
+= 128
+
+$ printf 'tmpl\n' >../t; EDITOR='sh -c "cat \$1 >&2; echo edited >>\$1" x' git commit --allow-empty -t ../t
+| [main 5b6603c] tmpl
+|  Author: A U Thor <author@example.com>
+! tmpl
+! 
+! # Please enter the commit message for your changes. Lines starting
+! # with '#' will be ignored, and an empty message aborts the commit.
+! #
+! # Author:    A U Thor <author@example.com>
+! #
+! # On branch main
+
+$ git log -1 --format=%B
+| tmpl
+| 
+| edited
+| 
+
+$ git commit --allow-empty -t ../t
+! Aborting commit; you did not edit the message.
+= 1
+
+$ git commit --allow-empty -v -e -m 'keep me'
+| [main d778c6e] keep me
+|  Author: A U Thor <author@example.com>
+
+$ EDITOR='sh -c "cat \$1 >&2" x' git commit --allow-empty -v -e -m 'keep me' --status
+| [main 02c65c4] keep me
+|  Author: A U Thor <author@example.com>
+! keep me
+! 
+! # Please enter the commit message for your changes. Lines starting
+! # with '#' will be ignored, and an empty message aborts the commit.
+! #
+! # Author:    A U Thor <author@example.com>
+! #
+! # On branch main
+! # ------------------------ >8 ------------------------
+! # Do not modify or remove the line above.
+! # Everything below it will be ignored.
+
+$ EDITOR=false git commit --allow-empty
+! error: there was a problem with the editor 'false'
+! Please supply the message using either -m or -F option.
+= 1
+
+$ git config commit.verbose true
+
+$ echo v >>d; EDITOR='sh -c "cat \$1 >&2" x' git commit -a -e -m vv
+| [main a78ee49] vv
+|  Author: A U Thor <author@example.com>
+|  1 file changed, 1 insertion(+)
+! vv
+! 
+! # Please enter the commit message for your changes. Lines starting
+! # with '#' will be ignored, and an empty message aborts the commit.
+! #
+! # Author:    A U Thor <author@example.com>
+! #
+! # On branch main
+! # Changes to be committed:
+! #	modified:   d
+! #
+! # ------------------------ >8 ------------------------
+! # Do not modify or remove the line above.
+! # Everything below it will be ignored.
+! diff --git a/d b/d
+! index 0a7d318..66be01a 100644
+! --- a/d
+! +++ b/d
+! @@ -4,3 +4,4 @@ f
+!  f
+!  f
+!  g
+! +v
+
+$ git config --unset commit.verbose
+
+$ GIT_EDITOR='sh -c "cat \$1 >&2" x' git commit --amend
+| [main a78ee49] vv
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:23:20 2023 +0200
+|  1 file changed, 1 insertion(+)
+! vv
+! 
+! # Please enter the commit message for your changes. Lines starting
+! # with '#' will be ignored, and an empty message aborts the commit.
+! #
+! # Author:    A U Thor <author@example.com>
+! # Date:      Wed Nov 15 00:23:20 2023 +0200
+! #
+! # On branch main
+! # Changes to be committed:
+! #	modified:   d
+! #
+
+$ git config commit.cleanup nope
+
+$ git commit --allow-empty -m x
+! fatal: Invalid cleanup mode nope
+= 128
+
+$ git config --unset commit.cleanup
+
+$ mkdir -p .git/hooks; printf '#!/bin/sh\necho pre; test ! -f no\n' >.git/hooks/pre-commit; printf '#!/bin/sh\necho "msg $#"; echo "Hook: yes" >>"$1"\n' >.git/hooks/commit-msg; printf '#!/bin/sh\necho "prep $2 $3"\n' >.git/hooks/prepare-commit-msg; printf '#!/bin/sh\necho post\n' >.git/hooks/post-commit
+
+$ chmod +x .git/hooks/*; tick; git commit --allow-empty -m hooked; git log -1 --format=%B
+| [main 7aca9cd] hooked Hook: yes
+|  Author: A U Thor <author@example.com>
+| hooked
+| Hook: yes
+| 
+! pre
+! prep message 
+! msg 1
+! post
+
+$ touch no; git commit --allow-empty -m stopped
+! pre
+= 1
+
+$ git commit --allow-empty -n -m 'not stopped'
+| [main ba32c2b] not stopped
+|  Author: A U Thor <author@example.com>
+! prep message 
+! post
+
+$ git commit --allow-empty --no-post-rewrite -n -m q -q
+! prep message 
+! post
+
+$ rm no; tick; git commit --amend --no-edit; chmod -x .git/hooks/post-commit; git commit --allow-empty -m x
+| On branch main
+| No changes
+| [main 184e8f4] x Hook: yes
+|  Author: A U Thor <author@example.com>
+! pre
+! You asked to amend the most recent commit, but doing so would make
+! it empty. You can repeat your command with --allow-empty, or you can
+! remove the commit entirely with "git reset HEAD^".
+! pre
+! prep message 
+! msg 1
+! hint: The '.git/hooks/post-commit' hook was ignored because it's not set as executable.
+! hint: You can disable this warning with `git config set advice.ignoredHook false`.
+
+$ git config core.hooksPath ../none
+
+$ git commit --allow-empty -m nohooks
+| [main 1db0b07] nohooks
+|  Author: A U Thor <author@example.com>
+
+$ git config --unset core.hooksPath
+
+$ rm .git/hooks/*; git commit --allow-empty -q -m 'x' --author='A <a@b>' --date=@1700000000
+
+$ git log -1 --format='%an %at'
+| A 1700000000
+
+$ git commit --allow-empty -m 'long' --no-status --quiet
+
+$ git commit --nope
+! error: unknown option `nope'
+! usage: git ...
+= 129
+
+$ git commit -m
+! error: switch `m' requires a value
+= 129
+
+$ git commit --allow-empty -m a -F b
+! fatal: options '-m' and '-F' cannot be used together
+= 128
+
+$ git commit -c HEAD --allow-empty -q
+
+$ git log -1 --format=%s
+| long
+
+$ git commit --allow-empty -u no -m x
+! error: pathspec 'no' did not match any file(s) known to git
+= 1
+
+$ echo unt >unt; git commit -uno
+| On branch main
+| nothing to commit (use -u to show untracked files)
+= 1
+
+$ git commit -uall
+| On branch main
+| Untracked files:
+|   (use "git add <file>..." to include in what will be committed)
+| 	unt
+| 
+| nothing added to commit but untracked files present (use "git add" to track)
+= 1
+
+$ git commit --pathspec-from-file=nope -m x
+! fatal: could not open 'nope' for reading: No such file or directory
+= 128
+
+$ echo d >../ps; echo h >>d; git commit --pathspec-from-file=../ps -m ps -q
+
+$ git log -1 --name-only --format=%s
+| ps
+| 
+| d
+
+$ ( unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL; git config user.useConfigOnly true; git commit --allow-empty -m who; git config user.name N; git config user.email n@e; git commit --allow-empty -q -m who; git log -1 --format='%an %ce'; git config author.name AN; git config committer.email c@e; git commit --allow-empty -q -m who; git log -1 --format='%an %ae %cn %ce' )
+| N n@e
+| AN n@e N c@e
+! Author identity unknown
+! 
+! *** Please tell me who you are.
+! 
+! Run
+! 
+!   git config --global user.email "you@example.com"
+!   git config --global user.name "Your Name"
+! 
+! to set your account's default identity.
+! Omit --global to set the identity only in this repository.
+! 
+! fatal: no email was given and auto-detection is disabled
+
+$ printf 'subject\n\nbody\n\nAcked-by: A\n' | git interpret-trailers --trailer 'Signed-off-by: B'
+| subject
+| 
+| body
+| 
+| Acked-by: A
+| Signed-off-by: B
+
+$ printf 'subject\n\nAcked-by: A\nX: y\n' | git interpret-trailers --parse
+| Acked-by: A
+| X: y
+
+$ printf 's\n\nA: 1\n' | git interpret-trailers --if-exists replace --trailer A=2
+| s
+| 
+| A: 2
+
+$ printf 's\n\nA: 1\n' | git interpret-trailers --if-exists addIfDifferent --trailer A=1 --trailer A=2
+| s
+| 
+| A: 1
+| A: 2
+
+$ printf 's\n\nA: 1\n' | git interpret-trailers --if-exists doNothing --trailer A=2
+| s
+| 
+| A: 1
+
+$ printf 's\n\nA: 1\nB: 2\n' | git interpret-trailers --if-exists add --where start --trailer A=3
+| s
+| 
+| A: 3
+| A: 1
+| B: 2
+
+$ printf 's\n\nA: 1\nB: 2\n' | git interpret-trailers --where after --trailer A=3
+| s
+| 
+| A: 1
+| A: 3
+| B: 2
+
+$ printf 's\n\nA: 1\nB: 2\n' | git interpret-trailers --where before --trailer B=3
+| s
+| 
+| A: 1
+| B: 3
+| B: 2
+
+$ printf 's\n' | git interpret-trailers --if-missing doNothing --trailer A=3
+| s
+| 
+
+$ printf 's\n\nA:\n' | git interpret-trailers --trim-empty
+| s
+| 
+
+$ printf 's\n\nA: 1\n  two\n' | git interpret-trailers --unfold --only-trailers
+| A: 1 two
+
+$ printf 's\n\nA: 1\n---\nx\n' | git interpret-trailers --trailer B=1
+| s
+| 
+| A: 1
+| B: 1
+| ---
+| x
+
+$ printf 's\n\nA: 1\n---\nx\n' | git interpret-trailers --no-divider --trailer B=1
+| s
+| 
+| A: 1
+| ---
+| x
+| 
+| B: 1
+
+$ printf 's\n\nA: 1\n' >../tr; git interpret-trailers --in-place --trailer C=1 ../tr
+
+$ cat ../tr
+| s
+| 
+| A: 1
+| C: 1
+
+$ git config trailer.sign.key 'Signed-off-by: '
+
+$ git config trailer.sign.ifexists addIfDifferentNeighbor
+
+$ git config trailer.sign.command 'echo cmd'
+
+$ printf 's\n' | git interpret-trailers --trailer 'sign: Z'
+| s
+| 
+| Signed-off-by: cmd
+
+$ printf 's\n\nA: 1\n' | git interpret-trailers --only-input --only-trailers
+| A: 1
+
+$ git config trailer.separators '=:'
+
+$ printf 's\n\nA= 1\n' | git interpret-trailers --parse
+| A= 1
+
+$ git interpret-trailers nope
+! fatal: could not read input file 'nope': No such file or directory
+= 128
+
+$ printf 's\n' | git interpret-trailers --trailer ''
+| s
+| 
+| Signed-off-by: cmd
+
+$ printf 's\n' | git interpret-trailers --if-exists nope
+= 129
+
+$ cd /w/r; git for-each-ref
+| 459a62539e6af16367bdae653478e62fecf1f267 commit	refs/heads/main
+
+$ git status --porcelain=v2 --branch
+| # branch.oid 459a62539e6af16367bdae653478e62fecf1f267
+| # branch.head main
+| ? unt
+
+$ git ls-files -s
+| 100644 422c2b7ab3b3c668038da977e4e93a5fc623169c 0	a
+| 100644 2f773ae5ddcf9909bb1da80abc16bc882b654990 0	c
+| 100644 63b665340cd9926914f9eed430d8bdfcd07f2264 0	d
+
+$ git reflog show --all 2>/dev/null | sort
+| 02c65c4 HEAD@{13}: commit: keep me
+| 02c65c4 refs/heads/main@{12}: commit: keep me
+| 1491f2d HEAD@{39}: commit: add a
+| 1491f2d refs/heads/main@{37}: commit: add a
+| 176e38c HEAD@{32}: commit (amend): amended
+| 176e38c HEAD@{33}: commit (amend): amended
+| 176e38c refs/heads/main@{31}: commit (amend): amended
+| 184e8f4 HEAD@{7}: commit: x
+| 184e8f4 refs/heads/main@{7}: commit: x
+| 1db0b07 HEAD@{6}: commit: nohooks
+| 1db0b07 refs/heads/main@{6}: commit: nohooks
+| 1efbf83 HEAD@{22}: commit: with
+| 1efbf83 refs/heads/main@{21}: commit: with
+| 274811d HEAD@{40}: commit (initial): first
+| 274811d refs/heads/main@{38}: commit (initial): first
+| 2bd6c94 HEAD@{23}: commit: signed
+| 2bd6c94 refs/heads/main@{22}: commit: signed
+| 3c68481 HEAD@{28}: commit (amend): fixup! amended
+| 3c68481 refs/heads/main@{27}: commit (amend): fixup! amended
+| 3e78fee HEAD@{38}: commit:
+| 3e78fee refs/heads/main@{36}: commit:
+| 411720f HEAD@{1}: commit: who
+| 411720f refs/heads/main@{1}: commit: who
+| 43d0614 HEAD@{24}: commit: signed
+| 43d0614 refs/heads/main@{23}: commit: signed
+| 459a625 HEAD@{0}: commit: who
+| 459a625 refs/heads/main@{0}: commit: who
+| 4b40ece HEAD@{36}: commit: only d
+| 4b40ece refs/heads/main@{34}: commit: only d
+| 54b086b HEAD@{29}: commit (amend): amended
+| 54b086b refs/heads/main@{28}: commit (amend): amended
+| 5b6603c HEAD@{15}: commit: tmpl
+| 5b6603c refs/heads/main@{14}: commit: tmpl
+| 5b67637 HEAD@{19}: commit: from file
+| 5b67637 refs/heads/main@{18}: commit: from file
+| 7aca9cd HEAD@{10}: commit: hooked
+| 7aca9cd refs/heads/main@{10}: commit: hooked
+| 7c36dc3 HEAD@{30}: commit (amend): amended
+| 7c36dc3 refs/heads/main@{29}: commit (amend): amended
+| 7df7ccc HEAD@{5}: commit: x
+| 7df7ccc refs/heads/main@{5}: commit: x
+| 81e1b07 HEAD@{8}: commit: q
+| 81e1b07 refs/heads/main@{8}: commit: q
+| 8364077 HEAD@{25}: commit: squash! and c
+| 8364077 refs/heads/main@{24}: commit: squash! and c
+| 882e26f HEAD@{3}: commit: long
+| 882e26f refs/heads/main@{3}: commit: long
+| 8ead273 HEAD@{37}: commit: change a
+| 8ead273 refs/heads/main@{35}: commit: change a
+| 9c14f1d HEAD@{21}: commit: from file
+| 9c14f1d refs/heads/main@{20}: commit: from file
+| 9fbd91e HEAD@{16}: commit: in
+| 9fbd91e refs/heads/main@{15}: commit: in
+| a78ee49 HEAD@{11}: commit (amend): vv
+| a78ee49 HEAD@{12}: commit: vv
+| a78ee49 refs/heads/main@{11}: commit: vv
+| abace78 HEAD@{34}: commit: onlyd
+| abace78 refs/heads/main@{32}: commit: onlyd
+| acfb747 HEAD@{18}: commit: from file
+| acfb747 refs/heads/main@{17}: commit: from file
+| adcc506 HEAD@{27}: commit: and c
+| adcc506 refs/heads/main@{26}: commit: and c
+| af0a745 HEAD@{2}: commit: ps
+| af0a745 refs/heads/main@{2}: commit: ps
+| ba32c2b HEAD@{9}: commit: not stopped
+| ba32c2b refs/heads/main@{9}: commit: not stopped
+| cc5c152 HEAD@{20}: commit: from file
+| cc5c152 refs/heads/main@{19}: commit: from file
+| cc84fcf HEAD@{4}: commit: long
+| cc84fcf refs/heads/main@{4}: commit: long
+| d6637a6 HEAD@{31}: commit (amend): amended
+| d6637a6 refs/heads/main@{30}: commit (amend): amended
+| d778c6e HEAD@{14}: commit: keep me
+| d778c6e refs/heads/main@{13}: commit: keep me
+| e18f86a HEAD@{35}: commit: and c
+| e18f86a refs/heads/main@{33}: commit: and c
+| e53da26 HEAD@{26}: commit: fixup! fixup! amended
+| e53da26 refs/heads/main@{25}: commit: fixup! fixup! amended
+| f0a7ce3 HEAD@{17}: commit: from file
+| f0a7ce3 refs/heads/main@{16}: commit: from file
+
+$ find . -name .git -prune -o -type f -print | LC_ALL=C sort | while read -r f; do printf '== %s\n' "$f"; cat "$f"; done
+| == ./a
+| a
+| b
+| == ./c
+| c
+| cc
+| == ./d
+| d
+| e
+| f
+| f
+| f
+| g
+| v
+| h
+| == ./unt
+| unt
+
+$ cat .git/HEAD
+| ref: refs/heads/main
+

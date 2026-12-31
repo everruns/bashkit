@@ -529,8 +529,6 @@ mod tests {
             stdin: Some(crate::builtins::test_stream(stdin)),
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -897,8 +895,6 @@ mod tests {
             stdin: Some(crate::builtins::test_stream(diff)),
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,

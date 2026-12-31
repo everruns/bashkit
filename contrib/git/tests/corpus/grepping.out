@@ -1,0 +1,749 @@
+$ git init -q . && git config maintenance.auto false && mkdir -p src/deep/er docs && printf 'int main() {\n\treturn foo(1);\n}\n\nstatic int foo(int x)\n{\n\tint y = x + 1;\n\treturn y;\n}\n\nvoid bar(void)\n{\n\tfoo(2);\n}\n' >src/a.c && printf 'foo bar\nbar only\nfoo only\nneither\nFOO BAR\na.b\na+b\n[x]\nword wordy sword\n' >t && printf 'bin\0foo\n' >b.bin && echo 'foo deep' >src/deep/d && echo 'foo deeper' >src/deep/er/e && echo 'docs foo' >docs/x.md && printf 'last foo' >noeol && git add . && git commit -qm one; echo 'foo new' >>docs/x.md; echo 'foo un' >un; echo '*.ign' >.gitignore; echo 'foo ign' >x.ign
+
+$ git grep foo; git grep -n foo t; git grep -c foo; git grep -l foo; git grep -L foo; git grep --files-without-match foo -- t noeol .gitignore; git grep -h foo; git grep -H foo t; git grep -q foo; echo "$?"; git grep -q nothere; echo "$?"; git grep nothere; echo "$?"
+| Binary file b.bin matches
+| docs/x.md:docs foo
+| docs/x.md:foo new
+| noeol:last foo
+| src/a.c:	return foo(1);
+| src/a.c:static int foo(int x)
+| src/a.c:	foo(2);
+| src/deep/d:foo deep
+| src/deep/er/e:foo deeper
+| t:foo bar
+| t:foo only
+| t:1:foo bar
+| t:3:foo only
+| b.bin:1
+| docs/x.md:2
+| noeol:1
+| src/a.c:3
+| src/deep/d:1
+| src/deep/er/e:1
+| t:2
+| b.bin
+| docs/x.md
+| noeol
+| src/a.c
+| src/deep/d
+| src/deep/er/e
+| t
+| Binary file b.bin matches
+| docs foo
+| foo new
+| last foo
+| 	return foo(1);
+| static int foo(int x)
+| 	foo(2);
+| foo deep
+| foo deeper
+| foo bar
+| foo only
+| t:foo bar
+| t:foo only
+| 0
+| 1
+| 1
+
+$ git grep -e foo --and -e bar; git grep -e foo --or -e bar -- t; git grep -e foo --and --not -e bar -- t; git grep --not -e foo -- t; git grep -e foo --and '(' -e bar --or -e only ')' -- t; git grep '(' -e foo ')' -- t; git grep --all-match -e foo -e neither; git grep --all-match -e foo -e nope; git grep -e foo -e neither -- t; git grep --not --not -e foo -- t
+| t:foo bar
+| t:foo bar
+| t:bar only
+| t:foo only
+| t:foo only
+| t:bar only
+| t:neither
+| t:FOO BAR
+| t:a.b
+| t:a+b
+| t:[x]
+| t:word wordy sword
+| t:foo bar
+| t:foo only
+| t:foo bar
+| t:foo only
+| t:foo bar
+| t:foo only
+| t:neither
+| t:foo bar
+| t:foo only
+| t:neither
+| t:foo bar
+| t:foo only
+
+$ git grep '(' -e foo; git grep -e foo --and; git grep --and -e foo; git grep -e foo ')'; git grep -e; git grep; git grep -ie; git grep -f nope; git grep --nope foo; git grep -E '('; git grep -E 'a{2,1}'
+! fatal: unmatched ( for expression group
+! fatal: --and not followed by pattern expression
+! fatal: --and not preceded by pattern expression
+! fatal: incomplete pattern expression group: )
+! error: switch `e' requires a value
+! fatal: no pattern given
+! error: switch `e' requires a value
+! fatal: cannot open 'nope': No such file or directory
+! error: unknown option `nope'
+! usage: git ...
+= 128
+
+$ printf 'foo bar\nneither\n' >/w/pats; git grep -f /w/pats; printf 'only\n' | git grep -f - -- t; git grep -f /w/pats -e only -- t; git grep -ne only -- t; git grep -nie foo -- t; git grep -ive foo -- t; git grep -win -e word -- t
+| t:foo bar
+| t:neither
+| t:bar only
+| t:foo only
+| t:foo bar
+| t:bar only
+| t:foo only
+| t:neither
+| t:2:bar only
+| t:3:foo only
+| t:1:foo bar
+| t:3:foo only
+| t:5:FOO BAR
+| t:bar only
+| t:neither
+| t:a.b
+| t:a+b
+| t:[x]
+| t:word wordy sword
+| t:9:word wordy sword
+
+$ git grep -i foo -- t; git grep -w word -- t; git grep -v foo -- t; git grep -F a.b; git grep a.b; git grep -F '[x]'; git grep '\[x\]'; git grep -E 'a\+b|only'; git grep -G 'a\+b'; git grep 'a+b'; git grep -E '^(foo|bar) '; git -c grep.patternType=extended grep 'only|neither'; git -c grep.patternType=fixed grep a.b; git -c grep.extendedRegexp=true grep 'only|neither'; git -c grep.patternType=basic -c grep.extendedRegexp=true grep 'only|neither'; git -c grep.patternType=nope grep foo
+| t:foo bar
+| t:foo only
+| t:FOO BAR
+| t:word wordy sword
+| t:bar only
+| t:neither
+| t:FOO BAR
+| t:a.b
+| t:a+b
+| t:[x]
+| t:word wordy sword
+| t:a.b
+| t:a.b
+| t:a+b
+| t:[x]
+| t:[x]
+| t:bar only
+| t:foo only
+| t:a+b
+| t:a+b
+| docs/x.md:foo new
+| src/deep/d:foo deep
+| src/deep/er/e:foo deeper
+| t:foo bar
+| t:bar only
+| t:foo only
+| t:bar only
+| t:foo only
+| t:neither
+| t:a.b
+| t:bar only
+| t:foo only
+| t:neither
+! fatal: bad grep.patterntype argument: nope
+= 128
+
+$ git grep -o foo; git grep -on 'fo*' -- t; git grep --column foo -- t; git grep -n --column -o bar -- t; git grep --column -v foo -- t; git -c grep.lineNumber=true grep foo -- t; git -c grep.column=true grep foo -- t; git -c grep.lineNumber=true grep --no-line-number foo -- t; git -c grep.fullName=true grep foo -- src
+| Binary file b.bin matches
+| docs/x.md:foo
+| docs/x.md:foo
+| noeol:foo
+| src/a.c:foo
+| src/a.c:foo
+| src/a.c:foo
+| src/deep/d:foo
+| src/deep/er/e:foo
+| t:foo
+| t:foo
+| t:1:foo
+| t:3:foo
+| t:1:foo bar
+| t:1:foo only
+| t:1:5:bar
+| t:2:1:bar
+| t:1:bar only
+| t:1:neither
+| t:1:FOO BAR
+| t:1:a.b
+| t:1:a+b
+| t:1:[x]
+| t:1:word wordy sword
+| t:1:foo bar
+| t:3:foo only
+| t:1:foo bar
+| t:1:foo only
+| t:foo bar
+| t:foo only
+| src/a.c:	return foo(1);
+| src/a.c:static int foo(int x)
+| src/a.c:	foo(2);
+| src/deep/d:foo deep
+| src/deep/er/e:foo deeper
+
+$ git grep -A1 only -- t; git grep -B1 neither -- t; git grep -C1 -n only; git grep -1 only -- t; git grep -A1 -B2 --break --heading -n foo; git grep --heading foo; git grep --break foo; git grep -C1 --break only; git grep -A nope foo; git grep -m1 foo; git grep -m 1 -A1 foo -- t; git grep --max-count=0 foo; git grep -m -1 foo -- t
+| t:bar only
+| t:foo only
+| t-neither
+| t-foo only
+| t:neither
+| t-1-foo bar
+| t:2:bar only
+| t:3:foo only
+| t-4-neither
+| t-foo bar
+| t:bar only
+| t:foo only
+| t-neither
+| 
+| docs/x.md
+| 1:docs foo
+| 2:foo new
+| 
+| noeol
+| 1:last foo
+| 
+| src/a.c
+| 1-int main() {
+| 2:	return foo(1);
+| 3-}
+| 4-
+| 5:static int foo(int x)
+| 6-{
+| --
+| 11-void bar(void)
+| 12-{
+| 13:	foo(2);
+| 14-}
+| 
+| src/deep/d
+| 1:foo deep
+| 
+| src/deep/er/e
+| 1:foo deeper
+| 
+| t
+| 1:foo bar
+| 2-bar only
+| 3:foo only
+| 4-neither
+| Binary file b.bin matches
+| docs/x.md
+| docs foo
+| foo new
+| noeol
+| last foo
+| src/a.c
+| 	return foo(1);
+| static int foo(int x)
+| 	foo(2);
+| src/deep/d
+| foo deep
+| src/deep/er/e
+| foo deeper
+| t
+| foo bar
+| foo only
+| 
+| docs/x.md:docs foo
+| docs/x.md:foo new
+| 
+| noeol:last foo
+| 
+| src/a.c:	return foo(1);
+| src/a.c:static int foo(int x)
+| src/a.c:	foo(2);
+| 
+| src/deep/d:foo deep
+| 
+| src/deep/er/e:foo deeper
+| 
+| t:foo bar
+| t:foo only
+| t-foo bar
+| t:bar only
+| t:foo only
+| t-neither
+| Binary file b.bin matches
+| docs/x.md:docs foo
+| noeol:last foo
+| src/a.c:	return foo(1);
+| src/deep/d:foo deep
+| src/deep/er/e:foo deeper
+| t:foo bar
+| t:foo bar
+| t-bar only
+| t:foo bar
+| t:foo only
+! error: switch `A' expects a non-negative integer value with an optional k/m/g suffix
+
+$ git grep -p 'y = ' ; git grep -p -n 'return'; git grep -W 'y = '; git grep -W -n foo -- src/a.c; git grep -W --break --heading foo -- src; git grep -p -C1 'foo(2)'; echo '*.c diff=cpp' >.gitattributes; git grep -p 'foo(2)'; git grep -W 'foo(2)'; rm .gitattributes
+| src/a.c=static int foo(int x)
+| src/a.c:	int y = x + 1;
+| src/a.c=1=int main() {
+| src/a.c:2:	return foo(1);
+| src/a.c=5=static int foo(int x)
+| src/a.c:8:	return y;
+| src/a.c=static int foo(int x)
+| src/a.c-{
+| src/a.c:	int y = x + 1;
+| src/a.c-	return y;
+| src/a.c-}
+| src/a.c=1=int main() {
+| src/a.c:2:	return foo(1);
+| src/a.c-3-}
+| --
+| src/a.c:5:static int foo(int x)
+| src/a.c-6-{
+| src/a.c-7-	int y = x + 1;
+| src/a.c-8-	return y;
+| src/a.c-9-}
+| --
+| src/a.c=11=void bar(void)
+| src/a.c-12-{
+| src/a.c:13:	foo(2);
+| src/a.c-14-}
+| src/a.c
+| int main() {
+| 	return foo(1);
+| }
+| --
+| static int foo(int x)
+| {
+| 	int y = x + 1;
+| 	return y;
+| }
+| --
+| void bar(void)
+| {
+| 	foo(2);
+| }
+| 
+| src/deep/d
+| foo deep
+| 
+| src/deep/er/e
+| foo deeper
+| src/a.c=void bar(void)
+| src/a.c-{
+| src/a.c:	foo(2);
+| src/a.c-}
+| src/a.c=void bar(void)
+| src/a.c:	foo(2);
+| src/a.c=void bar(void)
+| src/a.c-{
+| src/a.c:	foo(2);
+| src/a.c-}
+
+$ git grep foo b.bin; git grep -a foo -- b.bin; git grep -I foo; git grep -c foo -- b.bin; git grep --text -c foo -- b.bin; git grep -o foo -- b.bin; git grep -A1 bin -- b.bin t; git grep --break bin; echo '*.bin diff' >.gitattributes; git grep foo -- b.bin; echo 't -diff' >.gitattributes; git grep foo -- t; rm .gitattributes
+| Binary file b.bin matches
+| b.bin:bin\x00foo
+| docs/x.md:docs foo
+| docs/x.md:foo new
+| noeol:last foo
+| src/a.c:	return foo(1);
+| src/a.c:static int foo(int x)
+| src/a.c:	foo(2);
+| src/deep/d:foo deep
+| src/deep/er/e:foo deeper
+| t:foo bar
+| t:foo only
+| b.bin:1
+| b.bin:1
+| Binary file b.bin matches
+| b.bin:bin\x00foo
+| Binary file t matches
+
+$ git grep -z foo; git grep -lz foo; git grep -cz foo; git grep -zn foo -- t; git grep --null -L foo; git grep --color=always foo -- t; git grep --color=always -n -A1 foo -- t src; git grep --color=always --heading -c foo; git grep --color=always -v foo -- t; git grep --color=never foo -- t; git -c color.grep.match=blue -c color.ui=always grep foo -- t; git grep --color=always -p 'y ='; git grep --color=always -o --column foo -- t
+| Binary file b.bin matches
+| docs/x.md\x00docs foo
+| docs/x.md\x00foo new
+| noeol\x00last foo
+| src/a.c\x00	return foo(1);
+| src/a.c\x00static int foo(int x)
+| src/a.c\x00	foo(2);
+| src/deep/d\x00foo deep
+| src/deep/er/e\x00foo deeper
+| t\x00foo bar
+| t\x00foo only
+| b.bin\x00docs/x.md\x00noeol\x00src/a.c\x00src/deep/d\x00src/deep/er/e\x00t\x00b.bin\x001
+| docs/x.md\x002
+| noeol\x001
+| src/a.c\x003
+| src/deep/d\x001
+| src/deep/er/e\x001
+| t\x002
+| t\x001\x00foo bar
+| t\x003\x00foo only
+| \x1b[35mt\x1b[m\x1b[36m:\x1b[m\x1b[1;31mfoo\x1b[m bar
+| \x1b[35mt\x1b[m\x1b[36m:\x1b[m\x1b[1;31mfoo\x1b[m only
+| \x1b[35msrc/a.c\x1b[m\x1b[36m:\x1b[m\x1b[32m2\x1b[m\x1b[36m:\x1b[m	return \x1b[1;31mfoo\x1b[m(1);
+| \x1b[35msrc/a.c\x1b[m\x1b[36m-\x1b[m\x1b[32m3\x1b[m\x1b[36m-\x1b[m}
+| \x1b[36m--\x1b[m
+| \x1b[35msrc/a.c\x1b[m\x1b[36m:\x1b[m\x1b[32m5\x1b[m\x1b[36m:\x1b[mstatic int \x1b[1;31mfoo\x1b[m(int x)
+| \x1b[35msrc/a.c\x1b[m\x1b[36m-\x1b[m\x1b[32m6\x1b[m\x1b[36m-\x1b[m{
+| \x1b[36m--\x1b[m
+| \x1b[35msrc/a.c\x1b[m\x1b[36m:\x1b[m\x1b[32m13\x1b[m\x1b[36m:\x1b[m	\x1b[1;31mfoo\x1b[m(2);
+| \x1b[35msrc/a.c\x1b[m\x1b[36m-\x1b[m\x1b[32m14\x1b[m\x1b[36m-\x1b[m}
+| \x1b[36m--\x1b[m
+| \x1b[35msrc/deep/d\x1b[m\x1b[36m:\x1b[m\x1b[32m1\x1b[m\x1b[36m:\x1b[m\x1b[1;31mfoo\x1b[m deep
+| \x1b[36m--\x1b[m
+| \x1b[35msrc/deep/er/e\x1b[m\x1b[36m:\x1b[m\x1b[32m1\x1b[m\x1b[36m:\x1b[m\x1b[1;31mfoo\x1b[m deeper
+| \x1b[36m--\x1b[m
+| \x1b[35mt\x1b[m\x1b[36m:\x1b[m\x1b[32m1\x1b[m\x1b[36m:\x1b[m\x1b[1;31mfoo\x1b[m bar
+| \x1b[35mt\x1b[m\x1b[36m-\x1b[m\x1b[32m2\x1b[m\x1b[36m-\x1b[mbar only
+| \x1b[35mt\x1b[m\x1b[36m:\x1b[m\x1b[32m3\x1b[m\x1b[36m:\x1b[m\x1b[1;31mfoo\x1b[m only
+| \x1b[35mt\x1b[m\x1b[36m-\x1b[m\x1b[32m4\x1b[m\x1b[36m-\x1b[mneither
+| \x1b[35mb.bin\x1b[m\x1b[36m:\x1b[m1
+| \x1b[35mdocs/x.md\x1b[m\x1b[36m:\x1b[m2
+| \x1b[35mnoeol\x1b[m\x1b[36m:\x1b[m1
+| \x1b[35msrc/a.c\x1b[m\x1b[36m:\x1b[m3
+| \x1b[35msrc/deep/d\x1b[m\x1b[36m:\x1b[m1
+| \x1b[35msrc/deep/er/e\x1b[m\x1b[36m:\x1b[m1
+| \x1b[35mt\x1b[m\x1b[36m:\x1b[m2
+| \x1b[35mt\x1b[m\x1b[36m:\x1b[mbar only
+| \x1b[35mt\x1b[m\x1b[36m:\x1b[mneither
+| \x1b[35mt\x1b[m\x1b[36m:\x1b[mFOO BAR
+| \x1b[35mt\x1b[m\x1b[36m:\x1b[ma.b
+| \x1b[35mt\x1b[m\x1b[36m:\x1b[ma+b
+| \x1b[35mt\x1b[m\x1b[36m:\x1b[m[x]
+| \x1b[35mt\x1b[m\x1b[36m:\x1b[mword wordy sword
+| t:foo bar
+| t:foo only
+| \x1b[35mt\x1b[m\x1b[36m:\x1b[m\x1b[34mfoo\x1b[m bar
+| \x1b[35mt\x1b[m\x1b[36m:\x1b[m\x1b[34mfoo\x1b[m only
+| \x1b[35msrc/a.c\x1b[m\x1b[36m=\x1b[mstatic int foo(int x)
+| \x1b[35msrc/a.c\x1b[m\x1b[36m:\x1b[m	int \x1b[1;31my =\x1b[m x + 1;
+| \x1b[35mt\x1b[m\x1b[36m:\x1b[m\x1b[32m1\x1b[m\x1b[36m:\x1b[m\x1b[1;31mfoo\x1b[m
+| \x1b[35mt\x1b[m\x1b[36m:\x1b[m\x1b[32m1\x1b[m\x1b[36m:\x1b[m\x1b[1;31mfoo\x1b[m
+
+$ git grep --cached foo -- docs; git grep foo HEAD; git grep foo HEAD -- docs; git grep foo HEAD:src; git grep foo HEAD:t; git grep -c foo HEAD HEAD~0; git grep -l foo HEAD^{tree}; git grep --untracked foo; git grep --untracked --no-exclude-standard foo; git grep --no-index foo; git grep --no-index --exclude-standard foo; git grep --no-index foo -- docs un; git grep --cached foo HEAD; git grep --untracked --cached foo; git grep foo nope; git grep foo -- nope; git grep foo HEAD nope; git grep foo un; git grep --untracked foo un nope; git grep foo $(git hash-object t)
+| docs/x.md:docs foo
+| Binary file HEAD:b.bin matches
+| HEAD:docs/x.md:docs foo
+| HEAD:noeol:last foo
+| HEAD:src/a.c:	return foo(1);
+| HEAD:src/a.c:static int foo(int x)
+| HEAD:src/a.c:	foo(2);
+| HEAD:src/deep/d:foo deep
+| HEAD:src/deep/er/e:foo deeper
+| HEAD:t:foo bar
+| HEAD:t:foo only
+| HEAD:docs/x.md:docs foo
+| HEAD:src:a.c:	return foo(1);
+| HEAD:src:a.c:static int foo(int x)
+| HEAD:src:a.c:	foo(2);
+| HEAD:src:deep/d:foo deep
+| HEAD:src:deep/er/e:foo deeper
+| HEAD:t:foo bar
+| HEAD:t:foo only
+| HEAD:b.bin:1
+| HEAD:docs/x.md:1
+| HEAD:noeol:1
+| HEAD:src/a.c:3
+| HEAD:src/deep/d:1
+| HEAD:src/deep/er/e:1
+| HEAD:t:2
+| HEAD~0:b.bin:1
+| HEAD~0:docs/x.md:1
+| HEAD~0:noeol:1
+| HEAD~0:src/a.c:3
+| HEAD~0:src/deep/d:1
+| HEAD~0:src/deep/er/e:1
+| HEAD~0:t:2
+| HEAD^{tree}:b.bin
+| HEAD^{tree}:docs/x.md
+| HEAD^{tree}:noeol
+| HEAD^{tree}:src/a.c
+| HEAD^{tree}:src/deep/d
+| HEAD^{tree}:src/deep/er/e
+| HEAD^{tree}:t
+| Binary file b.bin matches
+| docs/x.md:docs foo
+| docs/x.md:foo new
+| noeol:last foo
+| src/a.c:	return foo(1);
+| src/a.c:static int foo(int x)
+| src/a.c:	foo(2);
+| src/deep/d:foo deep
+| src/deep/er/e:foo deeper
+| t:foo bar
+| t:foo only
+| un:foo un
+| Binary file b.bin matches
+| docs/x.md:docs foo
+| docs/x.md:foo new
+| noeol:last foo
+| src/a.c:	return foo(1);
+| src/a.c:static int foo(int x)
+| src/a.c:	foo(2);
+| src/deep/d:foo deep
+| src/deep/er/e:foo deeper
+| t:foo bar
+| t:foo only
+| un:foo un
+| x.ign:foo ign
+| Binary file b.bin matches
+| docs/x.md:docs foo
+| docs/x.md:foo new
+| noeol:last foo
+| src/a.c:	return foo(1);
+| src/a.c:static int foo(int x)
+| src/a.c:	foo(2);
+| src/deep/d:foo deep
+| src/deep/er/e:foo deeper
+| t:foo bar
+| t:foo only
+| un:foo un
+| x.ign:foo ign
+| Binary file b.bin matches
+| docs/x.md:docs foo
+| docs/x.md:foo new
+| noeol:last foo
+| src/a.c:	return foo(1);
+| src/a.c:static int foo(int x)
+| src/a.c:	foo(2);
+| src/deep/d:foo deep
+| src/deep/er/e:foo deeper
+| t:foo bar
+| t:foo only
+| un:foo un
+| docs/x.md:docs foo
+| docs/x.md:foo new
+| un:foo un
+| 12987b140f30d408f97f4fc06a50dde4d09a0cfc:foo bar
+| 12987b140f30d408f97f4fc06a50dde4d09a0cfc:foo only
+! fatal: both --cached and trees are given
+! fatal: options '--untracked' and '--cached' cannot be used together
+! fatal: ambiguous argument 'nope': unknown revision or path not in the working tree.
+! Use '--' to separate paths from revisions, like this:
+! 'git <command> [<revision>...] -- [<file>...]'
+! fatal: ambiguous argument 'nope': unknown revision or path not in the working tree.
+! Use '--' to separate paths from revisions, like this:
+! 'git <command> [<revision>...] -- [<file>...]'
+! fatal: nope: no such path in the working tree.
+! Use 'git <command> -- <path>...' to specify paths that do not exist locally.
+
+$ git grep --max-depth 0 foo; git grep --max-depth=1 foo; git grep --max-depth 0 foo -- src; git grep --max-depth 1 foo -- src docs; git grep --max-depth -1 foo; git grep -r foo -- src; git grep --no-recursive foo; git grep --no-recursive foo -- src; git grep --max-depth 0 foo HEAD; git grep --max-depth 0 foo HEAD:src; git grep --max-depth 0 foo -- 'src/*'
+| Binary file b.bin matches
+| noeol:last foo
+| t:foo bar
+| t:foo only
+| Binary file b.bin matches
+| docs/x.md:docs foo
+| docs/x.md:foo new
+| noeol:last foo
+| src/a.c:	return foo(1);
+| src/a.c:static int foo(int x)
+| src/a.c:	foo(2);
+| t:foo bar
+| t:foo only
+| src/a.c:	return foo(1);
+| src/a.c:static int foo(int x)
+| src/a.c:	foo(2);
+| docs/x.md:docs foo
+| docs/x.md:foo new
+| src/a.c:	return foo(1);
+| src/a.c:static int foo(int x)
+| src/a.c:	foo(2);
+| src/deep/d:foo deep
+| Binary file b.bin matches
+| docs/x.md:docs foo
+| docs/x.md:foo new
+| noeol:last foo
+| src/a.c:	return foo(1);
+| src/a.c:static int foo(int x)
+| src/a.c:	foo(2);
+| src/deep/d:foo deep
+| src/deep/er/e:foo deeper
+| t:foo bar
+| t:foo only
+| src/a.c:	return foo(1);
+| src/a.c:static int foo(int x)
+| src/a.c:	foo(2);
+| src/deep/d:foo deep
+| src/deep/er/e:foo deeper
+| Binary file b.bin matches
+| noeol:last foo
+| t:foo bar
+| t:foo only
+| src/a.c:	return foo(1);
+| src/a.c:static int foo(int x)
+| src/a.c:	foo(2);
+| Binary file HEAD:b.bin matches
+| HEAD:noeol:last foo
+| HEAD:t:foo bar
+| HEAD:t:foo only
+| HEAD:src:a.c:	return foo(1);
+| HEAD:src:a.c:static int foo(int x)
+| HEAD:src:a.c:	foo(2);
+| src/a.c:	return foo(1);
+| src/a.c:static int foo(int x)
+| src/a.c:	foo(2);
+| src/deep/d:foo deep
+| src/deep/er/e:foo deeper
+
+$ cd src; git grep foo; git grep --full-name foo; git grep foo -- ..; git grep foo -- ../t deep; git grep foo HEAD; git grep --full-name foo HEAD; git grep foo HEAD:src; git grep -l foo ':/docs'; git grep --no-index foo; git grep --no-index foo ..; cd ..
+| a.c:	return foo(1);
+| a.c:static int foo(int x)
+| a.c:	foo(2);
+| deep/d:foo deep
+| deep/er/e:foo deeper
+| src/a.c:	return foo(1);
+| src/a.c:static int foo(int x)
+| src/a.c:	foo(2);
+| src/deep/d:foo deep
+| src/deep/er/e:foo deeper
+| Binary file ../b.bin matches
+| ../docs/x.md:docs foo
+| ../docs/x.md:foo new
+| ../noeol:last foo
+| a.c:	return foo(1);
+| a.c:static int foo(int x)
+| a.c:	foo(2);
+| deep/d:foo deep
+| deep/er/e:foo deeper
+| ../t:foo bar
+| ../t:foo only
+| deep/d:foo deep
+| deep/er/e:foo deeper
+| ../t:foo bar
+| ../t:foo only
+| HEAD:a.c:	return foo(1);
+| HEAD:a.c:static int foo(int x)
+| HEAD:a.c:	foo(2);
+| HEAD:deep/d:foo deep
+| HEAD:deep/er/e:foo deeper
+| HEAD:src/a.c:	return foo(1);
+| HEAD:src/a.c:static int foo(int x)
+| HEAD:src/a.c:	foo(2);
+| HEAD:src/deep/d:foo deep
+| HEAD:src/deep/er/e:foo deeper
+| ../docs/x.md
+| a.c:	return foo(1);
+| a.c:static int foo(int x)
+| a.c:	foo(2);
+| deep/d:foo deep
+| deep/er/e:foo deeper
+| Binary file ../b.bin matches
+| ../docs/x.md:docs foo
+| ../docs/x.md:foo new
+| ../noeol:last foo
+| a.c:	return foo(1);
+| a.c:static int foo(int x)
+| a.c:	foo(2);
+| deep/d:foo deep
+| deep/er/e:foo deeper
+| ../t:foo bar
+| ../t:foo only
+| ../un:foo un
+| ../x.ign:foo ign
+
+$ rm t; git grep foo; git update-index --assume-unchanged docs/x.md; git grep foo docs; git update-index --no-assume-unchanged docs/x.md; git update-index --skip-worktree noeol; rm noeol; git grep foo; git checkout -q t; git update-index --no-skip-worktree noeol; git checkout -q noeol; echo i >int; git add -N int; git grep -n i -- int; git grep --cached i -- int; git rm -q --cached int; rm int
+| Binary file b.bin matches
+| docs/x.md:docs foo
+| docs/x.md:foo new
+| noeol:last foo
+| src/a.c:	return foo(1);
+| src/a.c:static int foo(int x)
+| src/a.c:	foo(2);
+| src/deep/d:foo deep
+| src/deep/er/e:foo deeper
+| docs/x.md:docs foo
+| Binary file b.bin matches
+| docs/x.md:docs foo
+| docs/x.md:foo new
+| src/a.c:	return foo(1);
+| src/a.c:static int foo(int x)
+| src/a.c:	foo(2);
+| src/deep/d:foo deep
+| src/deep/er/e:foo deeper
+| int:1:i
+
+$ cd ..; mkdir plain; cd plain; echo foo >x; mkdir d; echo foo >d/y; git grep foo; git grep --no-index foo; git grep --no-index -c foo .; git grep --no-index foo x nope; git grep --no-index foo ../r/t; git -c grep.fallbackToNoIndex=true grep foo; git -c grep.fallbackToNoIndex=false grep foo; git grep --no-index --cached foo; git grep --no-index --untracked foo; git grep --no-index foo HEAD; git grep --no-index --max-depth 0 foo; git grep --no-index -n zzz; echo "$?"; cd ../r
+| d/y:foo
+| x:foo
+| d/y:1
+| x:1
+| d/y:foo
+| x:foo
+| x:foo
+| 1
+! fatal: not a git repository (or any of the parent directories): .git
+! fatal: nope: no such path in the working tree.
+! Use 'git <command> -- <path>...' to specify paths that do not exist locally.
+! fatal: '../r/t' is outside the directory tree
+! fatal: not a git repository (or any of the parent directories): .git
+! fatal: options '--no-index' and '--cached' cannot be used together
+! fatal: options '--no-index' and '--untracked' cannot be used together
+! fatal: HEAD: no such path in the working tree.
+! Use 'git <command> -- <path>...' to specify paths that do not exist locally.
+
+$ cd /w/r; git for-each-ref
+| d21107ce0d95ab2561033f5dccbc9980f076ac05 commit	refs/heads/main
+
+$ git status --porcelain=v2 --branch
+| # branch.oid d21107ce0d95ab2561033f5dccbc9980f076ac05
+| # branch.head main
+| 1 .M N... 100644 100644 100644 07f670d90b28894e69ccf3e6138764eee5ef52e6 07f670d90b28894e69ccf3e6138764eee5ef52e6 docs/x.md
+| ? .gitignore
+| ? un
+
+$ git ls-files -s
+| 100644 58d3293a58099aeb9b6d760f4739cc33f6ac73cb 0	b.bin
+| 100644 07f670d90b28894e69ccf3e6138764eee5ef52e6 0	docs/x.md
+| 100644 6752824585aa9d45f763936a6332afcb48d6fd66 0	noeol
+| 100644 67095e18c6ca6ab69631b9a16f638ccef6d7eea7 0	src/a.c
+| 100644 33868e368c42a7ffba322fa3c9db5ea8f440709e 0	src/deep/d
+| 100644 6743861cbe0d39051efd90b7152efde7e8f1f3a3 0	src/deep/er/e
+| 100644 12987b140f30d408f97f4fc06a50dde4d09a0cfc 0	t
+
+$ git reflog show --all 2>/dev/null | sort
+| d21107c HEAD@{0}: commit (initial): one
+| d21107c refs/heads/main@{0}: commit (initial): one
+
+$ find . -name .git -prune -o -type f -print | LC_ALL=C sort | while read -r f; do printf '== %s\n' "$f"; cat "$f"; done
+| == ./.gitignore
+| *.ign
+| == ./b.bin
+| bin\x00foo
+| == ./docs/x.md
+| docs foo
+| foo new
+| == ./noeol
+| last foo== ./src/a.c
+| int main() {
+| 	return foo(1);
+| }
+| 
+| static int foo(int x)
+| {
+| 	int y = x + 1;
+| 	return y;
+| }
+| 
+| void bar(void)
+| {
+| 	foo(2);
+| }
+| == ./src/deep/d
+| foo deep
+| == ./src/deep/er/e
+| foo deeper
+| == ./t
+| foo bar
+| bar only
+| foo only
+| neither
+| FOO BAR
+| a.b
+| a+b
+| [x]
+| word wordy sword
+| == ./un
+| foo un
+| == ./x.ign
+| foo ign
+
+$ cat .git/HEAD
+| ref: refs/heads/main
+

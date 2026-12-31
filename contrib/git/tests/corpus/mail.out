@@ -1,0 +1,1171 @@
+$ git init -q; commit base a; printf '%s\n' 1 2 3 4 5 6 7 8 9 10 > n; git add n; commit nums b; git branch start; sed -i 's/^5$/five/' n; git add n; commit 'Change five' c; commit 'Größe ändern, and a subject that is long enough to be folded somewhere in the header' d; printf '\0\1\2bin' > bin; git add bin; tick; git commit -qm $'Add a binary\n\nWith a body.\n\nReviewed-by: R <r@x.org>'; git mv a moved; chmod +x b; git add b; tick; git commit -qm 'Move and mode'; git log --oneline
+| 7c57450 Move and mode
+| 9ae1f42 Add a binary
+| 3556e79 Größe ändern, and a subject that is long enough to be folded somewhere in the header
+| 0f9837d Change five
+| d643309 nums
+| a2e1edb base
+
+$ git format-patch start; cat 000*
+| 0001-Change-five.patch
+| 0002-Gr-e-ndern-and-a-subject-that-is-long-enough-to-be-f.patch
+| 0003-Add-a-binary.patch
+| 0004-Move-and-mode.patch
+| From 0f9837d8b35f5c4dd87ac54a979b8d417a6f8cde Mon Sep 17 00:00:00 2001
+| From: A U Thor <author@example.com>
+| Date: Wed, 15 Nov 2023 00:17:20 +0200
+| Subject: [PATCH 1/4] Change five
+| 
+| ---
+|  c | 1 +
+|  n | 2 +-
+|  2 files changed, 2 insertions(+), 1 deletion(-)
+|  create mode 100644 c
+| 
+| diff --git a/c b/c
+| new file mode 100644
+| index 0000000..7beba89
+| --- /dev/null
+| +++ b/c
+| @@ -0,0 +1 @@
+| +Change five
+| diff --git a/n b/n
+| index f00c965..33011fd 100644
+| --- a/n
+| +++ b/n
+| @@ -2,7 +2,7 @@
+|  2
+|  3
+|  4
+| -5
+| +five
+|  6
+|  7
+|  8
+| -- 
+| 2.98.0
+| 
+| From 3556e792a2ac673327355086eabb0fbacd6ff2f2 Mon Sep 17 00:00:00 2001
+| From: A U Thor <author@example.com>
+| Date: Wed, 15 Nov 2023 00:18:20 +0200
+| Subject: [PATCH 2/4] =?UTF-8?q?Gr=C3=B6=C3=9Fe=20=C3=A4ndern,=20and=20a=20?=
+|  =?UTF-8?q?subject=20that=20is=20long=20enough=20to=20be=20folded=20somewh?=
+|  =?UTF-8?q?ere=20in=20the=20header?=
+| MIME-Version: 1.0
+| Content-Type: text/plain; charset=UTF-8
+| Content-Transfer-Encoding: 8bit
+| 
+| ---
+|  d | 1 +
+|  1 file changed, 1 insertion(+)
+|  create mode 100644 d
+| 
+| diff --git a/d b/d
+| new file mode 100644
+| index 0000000..bf1ef59
+| --- /dev/null
+| +++ b/d
+| @@ -0,0 +1 @@
+| +Größe ändern, and a subject that is long enough to be folded somewhere in the header
+| -- 
+| 2.98.0
+| 
+| From 9ae1f42cd26d214bcf9e95dfacba58f40cd7428a Mon Sep 17 00:00:00 2001
+| From: A U Thor <author@example.com>
+| Date: Wed, 15 Nov 2023 00:19:20 +0200
+| Subject: [PATCH 3/4] Add a binary
+| 
+| With a body.
+| 
+| Reviewed-by: R <r@x.org>
+| ---
+|  bin | Bin 0 -> 6 bytes
+|  1 file changed, 0 insertions(+), 0 deletions(-)
+|  create mode 100644 bin
+| 
+| diff --git a/bin b/bin
+| new file mode 100644
+| index 0000000000000000000000000000000000000000..677273046bce3115f56c248238f3b83f77cfc239
+| GIT binary patch
+| literal 6
+| NcmZQzWJ=1+0{{Yf0X+Z!
+| 
+| literal 0
+| HcmV?d00001
+| 
+| -- 
+| 2.98.0
+| 
+| From 7c574507b607ce24bd2fc264a86def779ce5dd17 Mon Sep 17 00:00:00 2001
+| From: A U Thor <author@example.com>
+| Date: Wed, 15 Nov 2023 00:20:20 +0200
+| Subject: [PATCH 4/4] Move and mode
+| 
+| ---
+|  b          | 0
+|  a => moved | 0
+|  2 files changed, 0 insertions(+), 0 deletions(-)
+|  mode change 100644 => 100755 b
+|  rename a => moved (100%)
+| 
+| diff --git a/b b/b
+| old mode 100644
+| new mode 100755
+| diff --git a/a b/moved
+| similarity index 100%
+| rename from a
+| rename to moved
+| -- 
+| 2.98.0
+| 
+
+$ git format-patch -o out --cover-letter -v3 --signoff --to 'A <a@x>' --cc b@x --cc c@x --add-header 'X-Y: z' start..HEAD; cat out/v3-0000* out/v3-0001*
+| out/v3-0000-cover-letter.patch
+| out/v3-0001-Change-five.patch
+| out/v3-0002-Gr-e-ndern-and-a-subject-that-is-long-enough-to-b.patch
+| out/v3-0003-Add-a-binary.patch
+| out/v3-0004-Move-and-mode.patch
+| From 7c574507b607ce24bd2fc264a86def779ce5dd17 Mon Sep 17 00:00:00 2001
+| From: C O Mitter <committer@example.com>
+| Date: Wed, 15 Nov 2023 00:20:20 +0200
+| Subject: [PATCH v3 0/4] *** SUBJECT HERE ***
+| MIME-Version: 1.0
+| Content-Type: text/plain; charset=UTF-8
+| Content-Transfer-Encoding: 8bit
+| X-Y: z
+| To: A <a@x>
+| Cc: b@x,
+|     c@x
+| 
+| *** BLURB HERE ***
+| 
+| A U Thor (4):
+|   Change five
+|   Größe ändern, and a subject that is long enough to be folded somewhere
+|     in the header
+|   Add a binary
+|   Move and mode
+| 
+|  b          |   0
+|  bin        | Bin 0 -> 6 bytes
+|  c          |   1 +
+|  d          |   1 +
+|  a => moved |   0
+|  n          |   2 +-
+|  6 files changed, 3 insertions(+), 1 deletion(-)
+|  mode change 100644 => 100755 b
+|  create mode 100644 bin
+|  create mode 100644 c
+|  create mode 100644 d
+|  rename a => moved (100%)
+| 
+| -- 
+| 2.98.0
+| 
+| From 0f9837d8b35f5c4dd87ac54a979b8d417a6f8cde Mon Sep 17 00:00:00 2001
+| From: A U Thor <author@example.com>
+| Date: Wed, 15 Nov 2023 00:17:20 +0200
+| Subject: [PATCH v3 1/4] Change five
+| X-Y: z
+| To: A <a@x>
+| Cc: b@x,
+|     c@x
+| 
+| Signed-off-by: C O Mitter <committer@example.com>
+| ---
+|  c | 1 +
+|  n | 2 +-
+|  2 files changed, 2 insertions(+), 1 deletion(-)
+|  create mode 100644 c
+| 
+| diff --git a/c b/c
+| new file mode 100644
+| index 0000000..7beba89
+| --- /dev/null
+| +++ b/c
+| @@ -0,0 +1 @@
+| +Change five
+| diff --git a/n b/n
+| index f00c965..33011fd 100644
+| --- a/n
+| +++ b/n
+| @@ -2,7 +2,7 @@
+|  2
+|  3
+|  4
+| -5
+| +five
+|  6
+|  7
+|  8
+| -- 
+| 2.98.0
+| 
+
+$ git format-patch --stdout -1 --no-signature -p; git format-patch --stdout -2 -k --zero-commit --no-stat | head -30
+| From 7c574507b607ce24bd2fc264a86def779ce5dd17 Mon Sep 17 00:00:00 2001
+| From: A U Thor <author@example.com>
+| Date: Wed, 15 Nov 2023 00:20:20 +0200
+| Subject: [PATCH] Move and mode
+| 
+| 
+| diff --git a/b b/b
+| old mode 100644
+| new mode 100755
+| diff --git a/a b/moved
+| similarity index 100%
+| rename from a
+| rename to moved
+| From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+| From: A U Thor <author@example.com>
+| Date: Wed, 15 Nov 2023 00:19:20 +0200
+| Subject: Add a binary
+| 
+| With a body.
+| 
+| Reviewed-by: R <r@x.org>
+| 
+| diff --git a/bin b/bin
+| new file mode 100644
+| index 0000000000000000000000000000000000000000..677273046bce3115f56c248238f3b83f77cfc239
+| GIT binary patch
+| literal 6
+| NcmZQzWJ=1+0{{Yf0X+Z!
+| 
+| literal 0
+| HcmV?d00001
+| 
+| -- 
+| 2.98.0
+| 
+| 
+| From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+| From: A U Thor <author@example.com>
+| Date: Wed, 15 Nov 2023 00:20:20 +0200
+| Subject: Move and mode
+| 
+| 
+| diff --git a/b b/b
+
+$ git format-patch --stdout -2 --from='Me <me@x.org>' --thread=deep --in-reply-to='<abc@x>' | sed 's/\.[0-9]*\.git\./.T.git./' | grep -a -E '^(From|Mess|In-R|Ref|	|Subj)'
+| From 9ae1f42cd26d214bcf9e95dfacba58f40cd7428a Mon Sep 17 00:00:00 2001
+| Message-ID: <9ae1f42cd26d214bcf9e95dfacba58f40cd7428a.T.git.committer@example.com>
+| In-Reply-To: <abc@x>
+| References: <abc@x>
+| From: Me <me@x.org>
+| Subject: [PATCH 1/2] Add a binary
+| From: A U Thor <author@example.com>
+| From 7c574507b607ce24bd2fc264a86def779ce5dd17 Mon Sep 17 00:00:00 2001
+| Message-ID: <7c574507b607ce24bd2fc264a86def779ce5dd17.T.git.committer@example.com>
+| In-Reply-To: <9ae1f42cd26d214bcf9e95dfacba58f40cd7428a.T.git.committer@example.com>
+| References: <abc@x>
+| 	<9ae1f42cd26d214bcf9e95dfacba58f40cd7428a.T.git.committer@example.com>
+| From: Me <me@x.org>
+| Subject: [PATCH 2/2] Move and mode
+| From: A U Thor <author@example.com>
+
+$ git format-patch --stdout --attach=XX -1 HEAD~1; git format-patch --stdout --inline -1 HEAD~3 | head -40
+| From 9ae1f42cd26d214bcf9e95dfacba58f40cd7428a Mon Sep 17 00:00:00 2001
+| From: A U Thor <author@example.com>
+| Date: Wed, 15 Nov 2023 00:19:20 +0200
+| Subject: [PATCH] Add a binary
+| MIME-Version: 1.0
+| Content-Type: multipart/mixed; boundary="------------XX"
+| 
+| This is a multi-part message in MIME format.
+| --------------XX
+| Content-Type: text/plain; charset=UTF-8; format=fixed
+| Content-Transfer-Encoding: 8bit
+| 
+| 
+| With a body.
+| 
+| Reviewed-by: R <r@x.org>
+| ---
+|  bin | Bin 0 -> 6 bytes
+|  1 file changed, 0 insertions(+), 0 deletions(-)
+|  create mode 100644 bin
+| 
+| 
+| --------------XX
+| Content-Type: text/x-patch; name="0001-Add-a-binary.patch"
+| Content-Transfer-Encoding: 8bit
+| Content-Disposition: attachment; filename="0001-Add-a-binary.patch"
+| 
+| diff --git a/bin b/bin
+| new file mode 100644
+| index 0000000000000000000000000000000000000000..677273046bce3115f56c248238f3b83f77cfc239
+| GIT binary patch
+| literal 6
+| NcmZQzWJ=1+0{{Yf0X+Z!
+| 
+| literal 0
+| HcmV?d00001
+| 
+| 
+| --------------XX--
+| 
+| 
+| From 0f9837d8b35f5c4dd87ac54a979b8d417a6f8cde Mon Sep 17 00:00:00 2001
+| From: A U Thor <author@example.com>
+| Date: Wed, 15 Nov 2023 00:17:20 +0200
+| Subject: [PATCH] Change five
+| MIME-Version: 1.0
+| Content-Type: multipart/mixed; boundary="------------2.98.0"
+| 
+| This is a multi-part message in MIME format.
+| --------------2.98.0
+| Content-Type: text/plain; charset=UTF-8; format=fixed
+| Content-Transfer-Encoding: 8bit
+| 
+| ---
+|  c | 1 +
+|  n | 2 +-
+|  2 files changed, 2 insertions(+), 1 deletion(-)
+|  create mode 100644 c
+| 
+| 
+| --------------2.98.0
+| Content-Type: text/x-patch; name="0001-Change-five.patch"
+| Content-Transfer-Encoding: 8bit
+| Content-Disposition: inline; filename="0001-Change-five.patch"
+| 
+| diff --git a/c b/c
+| new file mode 100644
+| index 0000000..7beba89
+| --- /dev/null
+| +++ b/c
+| @@ -0,0 +1 @@
+| +Change five
+| diff --git a/n b/n
+| index f00c965..33011fd 100644
+| --- a/n
+| +++ b/n
+| @@ -2,7 +2,7 @@
+|  2
+|  3
+|  4
+| -5
+
+$ git format-patch --stdout --base=start~1 --rfc -N -1 HEAD~3; git format-patch --numbered-files --suffix=.txt --start-number 7 -n -2; ls
+| From 0f9837d8b35f5c4dd87ac54a979b8d417a6f8cde Mon Sep 17 00:00:00 2001
+| From: A U Thor <author@example.com>
+| Date: Wed, 15 Nov 2023 00:17:20 +0200
+| Subject: [RFC PATCH] Change five
+| 
+| ---
+|  c | 1 +
+|  n | 2 +-
+|  2 files changed, 2 insertions(+), 1 deletion(-)
+|  create mode 100644 c
+| 
+| diff --git a/c b/c
+| new file mode 100644
+| index 0000000..7beba89
+| --- /dev/null
+| +++ b/c
+| @@ -0,0 +1 @@
+| +Change five
+| diff --git a/n b/n
+| index f00c965..33011fd 100644
+| --- a/n
+| +++ b/n
+| @@ -2,7 +2,7 @@
+|  2
+|  3
+|  4
+| -5
+| +five
+|  6
+|  7
+|  8
+| 
+| base-commit: a2e1edb09ada6a984ce50447e29f44ff569dc0cf
+| prerequisite-patch-id: 9c842725d565128318a251d127aa95d3e2f171ea
+| -- 
+| 2.98.0
+| 
+| 7
+| 8
+| 0001-Change-five.patch
+| 0002-Gr-e-ndern-and-a-subject-that-is-long-enough-to-be-f.patch
+| 0003-Add-a-binary.patch
+| 0004-Move-and-mode.patch
+| 7
+| 8
+| b
+| bin
+| c
+| d
+| moved
+| n
+| out
+
+$ git format-patch --name-only -1; git format-patch -n -k -1; git format-patch --subject-prefix=X -k -1; git format-patch nothere; git format-patch --base=HEAD -1
+! fatal: --name-only does not make sense
+! fatal: options '-n' and '-k' cannot be used together
+! fatal: options '--subject-prefix/--rfc' and '-k' cannot be used together
+! fatal: ambiguous argument 'nothere': unknown revision or path not in the working tree.
+! Use '--' to separate paths from revisions, like this:
+! 'git <command> [<revision>...] -- [<file>...]'
+! fatal: base commit shouldn't be in revision list
+= 128
+
+$ git format-patch --stdout start > /w/all.mbox; git log --pretty=email -2; git log --pretty=email --stat -1; git log -p | git patch-id --stable; git log -p -3 | git patch-id
+| From 7c574507b607ce24bd2fc264a86def779ce5dd17 Mon Sep 17 00:00:00 2001
+| From: A U Thor <author@example.com>
+| Date: Wed, 15 Nov 2023 00:20:20 +0200
+| Subject: [PATCH] Move and mode
+| 
+| 
+| From 9ae1f42cd26d214bcf9e95dfacba58f40cd7428a Mon Sep 17 00:00:00 2001
+| From: A U Thor <author@example.com>
+| Date: Wed, 15 Nov 2023 00:19:20 +0200
+| Subject: [PATCH] Add a binary
+| 
+| With a body.
+| 
+| Reviewed-by: R <r@x.org>
+| From 7c574507b607ce24bd2fc264a86def779ce5dd17 Mon Sep 17 00:00:00 2001
+| From: A U Thor <author@example.com>
+| Date: Wed, 15 Nov 2023 00:20:20 +0200
+| Subject: [PATCH] Move and mode
+| 
+| 
+|  b          | 0
+|  a => moved | 0
+|  2 files changed, 0 insertions(+), 0 deletions(-)
+| 51e860e7c54ceee0928c0d83dc7bbec3b187ba7d 7c574507b607ce24bd2fc264a86def779ce5dd17
+| 1bbb2ef02ab68d28225a7255cacdd83dbd61b263 9ae1f42cd26d214bcf9e95dfacba58f40cd7428a
+| 17ec8d93b14c297dfc31e2bc21aff31f3356a6ba 3556e792a2ac673327355086eabb0fbacd6ff2f2
+| 15ad5d3dd65cde3fb03dced738cb026a92c1ed67 0f9837d8b35f5c4dd87ac54a979b8d417a6f8cde
+| 9c842725d565128318a251d127aa95d3e2f171ea d64330910af6ad1499022471a0ee141e9d465331
+| 69bad12e610c90e718f468c355abfa012d3b6971 a2e1edb09ada6a984ce50447e29f44ff569dc0cf
+| 51e860e7c54ceee0928c0d83dc7bbec3b187ba7d 7c574507b607ce24bd2fc264a86def779ce5dd17
+| 41818b01cc4a421bf004b365346dc0ad0d89aa5a 9ae1f42cd26d214bcf9e95dfacba58f40cd7428a
+| 17ec8d93b14c297dfc31e2bc21aff31f3356a6ba 3556e792a2ac673327355086eabb0fbacd6ff2f2
+
+$ git checkout -q -b target start; git am /w/all.mbox; git log --format='%h %an <%ae> %ad %s%n%b' ; git reflog -3
+| Applying: Change five
+| Applying: Größe ändern, and a subject that is long enough to be folded somewhere in the header
+| Applying: Add a binary
+| Applying: Move and mode
+| e36bcb7 A U Thor <author@example.com> Wed Nov 15 00:20:20 2023 +0200 Move and mode
+| 
+| 3261b85 A U Thor <author@example.com> Wed Nov 15 00:19:20 2023 +0200 Add a binary
+| With a body.
+| 
+| Reviewed-by: R <r@x.org>
+| 
+| 656c540 A U Thor <author@example.com> Wed Nov 15 00:18:20 2023 +0200 Größe ändern, and a subject that is long enough to be folded somewhere in the header
+| 
+| 167fe74 A U Thor <author@example.com> Wed Nov 15 00:17:20 2023 +0200 Change five
+| 
+| d643309 A U Thor <author@example.com> Wed Nov 15 00:16:20 2023 +0200 nums
+| 
+| a2e1edb A U Thor <author@example.com> Wed Nov 15 00:15:20 2023 +0200 base
+| 
+| e36bcb7 HEAD@{0}: am: Move and mode
+| 3261b85 HEAD@{1}: am: Add a binary
+| 656c540 HEAD@{2}: am: Größe ändern, and a subject that is long enough to be folded somewhere in the header
+
+$ git reset -q --hard start; sed -i 's/^5$/FIVE/' n; git add n; commit mine m; git am /w/all.mbox; git status; ls .git/rebase-apply
+| Applying: Change five
+| Patch failed at 0001 Change five
+| On branch target
+| You are in the middle of an am session.
+|   (fix conflicts and then run "git am --continue")
+|   (use "git am --skip" to skip this patch)
+|   (use "git am --abort" to restore the original branch)
+| 
+| Untracked files:
+|   (use "git add <file>..." to include in what will be committed)
+| 	0001-Change-five.patch
+| 	0002-Gr-e-ndern-and-a-subject-that-is-long-enough-to-be-f.patch
+| 	0003-Add-a-binary.patch
+| 	0004-Move-and-mode.patch
+| 	7
+| 	8
+| 	out/
+| 
+| nothing added to commit but untracked files present (use "git add" to track)
+| 0001
+| 0002
+| 0003
+| 0004
+| abort-safety
+| apply-opt
+| applying
+| author-script
+| final-commit
+| info
+| keep
+| last
+| messageid
+| msg
+| next
+| patch
+| quiet
+| quoted-cr
+| scissors
+| sign
+| threeway
+| utf8
+! error: patch failed: n:2
+! error: n: patch does not apply
+! hint: Use 'git am --show-current-patch=diff' to see the failed patch
+! hint: When you have resolved this problem, run "git am --continue".
+! hint: If you prefer to skip this patch, run "git am --skip" instead.
+! hint: To restore the original branch and stop patching, run "git am --abort".
+! hint: Disable this message with "git config set --global advice.mergeConflict false"
+
+$ git am --show-current-patch=diff; git am; git am --continue; echo $?
+| ---
+|  c | 1 +
+|  n | 2 +-
+|  2 files changed, 2 insertions(+), 1 deletion(-)
+|  create mode 100644 c
+| 
+| diff --git a/c b/c
+| new file mode 100644
+| index 0000000..7beba89
+| --- /dev/null
+| +++ b/c
+| @@ -0,0 +1 @@
+| +Change five
+| diff --git a/n b/n
+| index f00c965..33011fd 100644
+| --- a/n
+| +++ b/n
+| @@ -2,7 +2,7 @@
+|  2
+|  3
+|  4
+| -5
+| +five
+|  6
+|  7
+|  8
+| -- 
+| 2.98.0
+| 
+| 
+| Applying: Change five
+| No changes - did you forget to use 'git add'?
+| If there is nothing left to stage, chances are that something else
+| already introduced the same changes; you might want to skip this patch.
+| 128
+! fatal: previous rebase directory .git/rebase-apply still exists but mbox given.
+! hint: When you have resolved this problem, run "git am --continue".
+! hint: If you prefer to skip this patch, run "git am --skip" instead.
+! hint: To restore the original branch and stop patching, run "git am --abort".
+! hint: Disable this message with "git config set --global advice.mergeConflict false"
+
+$ git am --skip; git log --oneline; git status -s
+| Applying: Größe ändern, and a subject that is long enough to be folded somewhere in the header
+| Applying: Add a binary
+| Applying: Move and mode
+| f9ca269 Move and mode
+| a81c858 Add a binary
+| 4d161c3 Größe ändern, and a subject that is long enough to be folded somewhere in the header
+| 03b52bb mine
+| d643309 nums
+| a2e1edb base
+| ?? 0001-Change-five.patch
+| ?? 0002-Gr-e-ndern-and-a-subject-that-is-long-enough-to-be-f.patch
+| ?? 0003-Add-a-binary.patch
+| ?? 0004-Move-and-mode.patch
+| ?? 7
+| ?? 8
+| ?? out/
+
+$ git reset -q --hard start; git am -3 /w/all.mbox; sed -i 's/^4$/four/' n; git commit -qam four; git log --oneline -3
+| Applying: Change five
+| Applying: Größe ändern, and a subject that is long enough to be folded somewhere in the header
+| Applying: Add a binary
+| Applying: Move and mode
+| b3293e5 four
+| 44f79f0 Move and mode
+| f707361 Add a binary
+
+$ git reset -q --hard start; sed -i 's/^5$/FIVE/' n; git add n; commit mine m; git am -3 /w/all.mbox; git diff; git status -s
+| Applying: Change five
+| Using index info to reconstruct a base tree...
+| M	n
+| Falling back to patching base and 3-way merge...
+| Auto-merging n
+| CONFLICT (content): Merge conflict in n
+| Patch failed at 0001 Change five
+| diff --cc n
+| index 673b496,33011fd..0000000
+| --- a/n
+| +++ b/n
+| @@@ -2,7 -2,7 +2,11 @@@
+|   2
+|   3
+|   4
+| ++<<<<<<< HEAD
+|  +FIVE
+| ++=======
+| + five
+| ++>>>>>>> Change five
+|   6
+|   7
+|   8
+| A  c
+| UU n
+| ?? 0001-Change-five.patch
+| ?? 0002-Gr-e-ndern-and-a-subject-that-is-long-enough-to-be-f.patch
+| ?? 0003-Add-a-binary.patch
+| ?? 0004-Move-and-mode.patch
+| ?? 7
+| ?? 8
+| ?? out/
+! error: Failed to merge in the changes.
+! hint: Use 'git am --show-current-patch=diff' to see the failed patch
+! hint: When you have resolved this problem, run "git am --continue".
+! hint: If you prefer to skip this patch, run "git am --skip" instead.
+! hint: To restore the original branch and stop patching, run "git am --abort".
+! hint: Disable this message with "git config set --global advice.mergeConflict false"
+
+$ sed -i -e '/^[<=>|]/d' -e /FIVE/d n; git add n; git am --resolved; git log --oneline; cat n
+| Applying: Change five
+| Applying: Größe ändern, and a subject that is long enough to be folded somewhere in the header
+| Applying: Add a binary
+| Applying: Move and mode
+| b16fac2 Move and mode
+| e794255 Add a binary
+| f9d886c Größe ändern, and a subject that is long enough to be folded somewhere in the header
+| e53e68e Change five
+| 22759de mine
+| d643309 nums
+| a2e1edb base
+| 1
+| 2
+| 3
+| 4
+| five
+| 6
+| 7
+| 8
+| 9
+| 10
+
+$ git reset -q --hard start; echo dirty >> n; git am /w/all.mbox; git am --abort; git status -s; git checkout n; git am -s -m /w/all.mbox > /dev/null; git log -2
+| Applying: Change five
+| Patch failed at 0001 Change five
+|  M n
+| ?? 0001-Change-five.patch
+| ?? 0002-Gr-e-ndern-and-a-subject-that-is-long-enough-to-be-f.patch
+| ?? 0003-Add-a-binary.patch
+| ?? 0004-Move-and-mode.patch
+| ?? 7
+| ?? 8
+| ?? out/
+| commit d4efa84af4aebef44a334bcede26a11b497ac86f
+| Author: A U Thor <author@example.com>
+| Date:   Wed Nov 15 00:20:20 2023 +0200
+| 
+|     Move and mode
+|     
+|     Signed-off-by: C O Mitter <committer@example.com>
+| 
+| commit 7c22bf4316772920e1dc39b58f863dd71dfc9e3e
+| Author: A U Thor <author@example.com>
+| Date:   Wed Nov 15 00:19:20 2023 +0200
+| 
+|     Add a binary
+|     
+|     With a body.
+|     
+|     Reviewed-by: R <r@x.org>
+|     Signed-off-by: C O Mitter <committer@example.com>
+! error: n: does not match index
+! hint: Use 'git am --show-current-patch=diff' to see the failed patch
+! hint: When you have resolved this problem, run "git am --continue".
+! hint: If you prefer to skip this patch, run "git am --skip" instead.
+! hint: To restore the original branch and stop patching, run "git am --abort".
+! hint: Disable this message with "git config set --global advice.mergeConflict false"
+! Updated 1 path from the index
+
+$ git reset -q --hard start; echo other > d; git add d; commit d2 e; git am /w/all.mbox; git am --abort; git log --oneline -1; git status -s; git am --abort; git am --quit; echo $?
+| Applying: Change five
+| Applying: Größe ändern, and a subject that is long enough to be folded somewhere in the header
+| Patch failed at 0002 Größe ändern, and a subject that is long enough to be folded somewhere in the header
+| 185f983 d2
+| ?? 0001-Change-five.patch
+| ?? 0002-Gr-e-ndern-and-a-subject-that-is-long-enough-to-be-f.patch
+| ?? 0003-Add-a-binary.patch
+| ?? 0004-Move-and-mode.patch
+| ?? 7
+| ?? 8
+| ?? out/
+| 128
+! error: d: already exists in index
+! hint: Use 'git am --show-current-patch=diff' to see the failed patch
+! hint: When you have resolved this problem, run "git am --continue".
+! hint: If you prefer to skip this patch, run "git am --skip" instead.
+! hint: To restore the original branch and stop patching, run "git am --abort".
+! hint: Disable this message with "git config set --global advice.mergeConflict false"
+! fatal: Resolve operation not in progress, we are not resuming.
+! fatal: Resolve operation not in progress, we are not resuming.
+
+$ printf 'From x Mon Sep 17 00:00:00 2001\nFrom: E <e@x>\nSubject: no patch here\nDate: Mon, 1 Jan 2024 00:00:00 +0000\n\njust text\n' > e.mbox; git am e.mbox; git am --allow-empty; git log -1 --stat; git am --empty=drop e.mbox; git am --empty=keep e.mbox; git log --oneline -2
+| Patch is empty.
+| Applying: no patch here
+| No changes - recorded it as an empty commit.
+| commit 57caecc3908eb9f110b1c7678cf55fafb05cf74e
+| Author: E <e@x>
+| Date:   Mon Jan 1 00:00:00 2024 +0000
+| 
+|     no patch here
+|     
+|     just text
+| Skipping: no patch here
+| Creating an empty commit: no patch here
+| 565b451 no patch here
+| 57caecc no patch here
+! hint: When you have resolved this problem, run "git am --continue".
+! hint: If you prefer to skip this patch, run "git am --skip" instead.
+! hint: To record the empty patch as an empty commit, run "git am --allow-empty".
+! hint: To restore the original branch and stop patching, run "git am --abort".
+! hint: Disable this message with "git config set --global advice.mergeConflict false"
+
+$ echo garbage > g; git am g; echo $?; git am nofile; : > empty; git am empty; echo $?; git am -i e.mbox
+| 128
+| 128
+| Commit Body is:
+| --------------------------
+| no patch here
+| 
+| just text
+| --------------------------
+| Apply? [y]es/[n]o/[e]dit/[v]iew patch/[a]ccept all: \
+! Patch format detection failed.
+! fatal: could not open 'nofile' for reading: No such file or directory
+! Patch format detection failed.
+! fatal: unable to read from stdin; aborting
+= 128
+
+$ printf 'title\n\nFrom: S <s@x>\nDate: Mon, 1 Jan 2024 00:00:00 +0000\n\nbody\n---\n\ndiff --git a/st b/st\nnew file mode 100644\n--- /dev/null\n+++ b/st\n@@ -0,0 +1 @@\n+st\n' > st.patch; git am st.patch; printf '# HG changeset patch\n# User H <h@x>\n# Date 1700000000 -7200\n# Node ID 123\nhg title\n\nhg body\n\ndiff --git a/hg b/hg\nnew file mode 100644\n--- /dev/null\n+++ b/hg\n@@ -0,0 +1 @@\n+hg\n' > h.patch; git am h.patch; git log -2 -p
+| commit 565b451ad1cd51d61e86b838dbdf40beb0a46f7b
+| Author: E <e@x>
+| Date:   Mon Jan 1 00:00:00 2024 +0000
+| 
+|     no patch here
+|     
+|     just text
+| 
+| commit 57caecc3908eb9f110b1c7678cf55fafb05cf74e
+| Author: E <e@x>
+| Date:   Mon Jan 1 00:00:00 2024 +0000
+| 
+|     no patch here
+|     
+|     just text
+! fatal: previous rebase directory .git/rebase-apply still exists but mbox given.
+! fatal: previous rebase directory .git/rebase-apply still exists but mbox given.
+
+$ git checkout -q -f main; git reset -q --hard; git diff start > /w/p; git diff --binary start > /w/pb; git checkout -q -b ap start; git apply --stat /w/p; git apply --numstat /w/pb; git apply --summary /w/p; git apply --check /w/pb; echo $?; git apply /w/p; echo $?; git status -s
+|  b     |    0 
+|  bin   |  Bin
+|  c     |    1 +
+|  d     |    1 +
+|  moved |    0 
+|  n     |    2 +-
+|  6 files changed, 3 insertions(+), 1 deletion(-)
+| 0	0	b
+| -	-	bin
+| 1	0	c
+| 1	0	d
+| 0	0	moved
+| 1	1	n
+|  mode change 100644 => 100755 b
+|  create mode 100644 bin
+|  create mode 100644 c
+|  create mode 100644 d
+|  rename a => moved (100%)
+| 0
+| 1
+| ?? 0001-Change-five.patch
+| ?? 0002-Gr-e-ndern-and-a-subject-that-is-long-enough-to-be-f.patch
+| ?? 0003-Add-a-binary.patch
+| ?? 0004-Move-and-mode.patch
+| ?? 7
+| ?? 8
+| ?? e.mbox
+| ?? empty
+| ?? g
+| ?? h.patch
+| ?? out/
+| ?? st.patch
+! error: cannot apply binary patch to 'bin' without full index line
+! error: bin: patch does not apply
+
+$ git apply --index /w/pb; git status -s; git apply -R --index /w/pb; git status -s; git apply --cached /w/pb; git status -s; git reset -q --hard
+| M  b
+| A  bin
+| A  c
+| A  d
+| R  a -> moved
+| M  n
+| ?? 0001-Change-five.patch
+| ?? 0002-Gr-e-ndern-and-a-subject-that-is-long-enough-to-be-f.patch
+| ?? 0003-Add-a-binary.patch
+| ?? 0004-Move-and-mode.patch
+| ?? 7
+| ?? 8
+| ?? e.mbox
+| ?? empty
+| ?? g
+| ?? h.patch
+| ?? out/
+| ?? st.patch
+| ?? 0001-Change-five.patch
+| ?? 0002-Gr-e-ndern-and-a-subject-that-is-long-enough-to-be-f.patch
+| ?? 0003-Add-a-binary.patch
+| ?? 0004-Move-and-mode.patch
+| ?? 7
+| ?? 8
+| ?? e.mbox
+| ?? empty
+| ?? g
+| ?? h.patch
+| ?? out/
+| ?? st.patch
+| MM b
+| AD bin
+| AD c
+| AD d
+| RD a -> moved
+| MM n
+| ?? 0001-Change-five.patch
+| ?? 0002-Gr-e-ndern-and-a-subject-that-is-long-enough-to-be-f.patch
+| ?? 0003-Add-a-binary.patch
+| ?? 0004-Move-and-mode.patch
+| ?? 7
+| ?? 8
+| ?? a
+| ?? e.mbox
+| ?? empty
+| ?? g
+| ?? h.patch
+| ?? out/
+| ?? st.patch
+
+$ sed -i 's/^5$/FIVE/' n; git apply /w/pb; git apply -v --reject /w/pb; cat n.rej; git status -s; git clean -fdq; git checkout -q .
+| diff a/n b/n	(rejected hunks)
+| @@ -2,7 +2,7 @@
+|  2
+|  3
+|  4
+| -5
+| +five
+|  6
+|  7
+|  8
+|  D a
+|  M b
+|  M n
+| ?? 0001-Change-five.patch
+| ?? 0002-Gr-e-ndern-and-a-subject-that-is-long-enough-to-be-f.patch
+| ?? 0003-Add-a-binary.patch
+| ?? 0004-Move-and-mode.patch
+| ?? 7
+| ?? 8
+| ?? bin
+| ?? c
+| ?? d
+| ?? e.mbox
+| ?? empty
+| ?? g
+| ?? h.patch
+| ?? moved
+| ?? n.rej
+| ?? out/
+| ?? st.patch
+! error: patch failed: n:2
+! error: n: patch does not apply
+! Checking patch b...
+! Checking patch bin...
+! Checking patch c...
+! Checking patch d...
+! Checking patch a => moved...
+! Checking patch n...
+! error: while searching for:
+! 2
+! 3
+! 4
+! 5
+! 6
+! 7
+! 8
+! 
+! error: patch failed: n:2
+! Applied patch b cleanly.
+! Applied patch bin cleanly.
+! Applied patch c cleanly.
+! Applied patch d cleanly.
+! Applied patch a => moved cleanly.
+! Applying patch n with 1 reject...
+! Rejected hunk #1.
+
+$ sed -i 's/^5$/FIVE/' n; git add n; git apply -3 /w/pb; git status -s; cat n; git reset -q --hard
+| M  b
+| A  bin
+| A  c
+| A  d
+| R  a -> moved
+| UU n
+| 1
+| 2
+| 3
+| 4
+| <<<<<<< ours
+| FIVE
+| =======
+| five
+| >>>>>>> theirs
+| 6
+| 7
+| 8
+| 9
+| 10
+! error: repository lacks the necessary blob to perform 3-way merge.
+! Falling back to direct application...
+! Falling back to direct application...
+! Falling back to direct application...
+! Falling back to direct application...
+! Falling back to direct application...
+! Applied patch to 'n' with conflicts.
+! U n
+
+$ printf 'diff --git a/w b/w\nnew file mode 100644\n--- /dev/null\n+++ b/w\n@@ -0,0 +1,3 @@\n+a \n+ \tb\n+c\n' > /w/ws; git apply /w/ws; rm w; git apply --whitespace=fix /w/ws; cat -A w; rm w; git apply --whitespace=error /w/ws; echo $?; git apply --whitespace=nowarn --directory=sub /w/ws; ls sub
+| a$
+| ^Ib$
+| c$
+| 128
+| w
+! /w/ws:6: trailing whitespace.
+! a 
+! /w/ws:7: space before tab in indent.
+!  	b
+! warning: 2 lines add whitespace errors.
+! /w/ws:6: trailing whitespace.
+! a 
+! /w/ws:7: space before tab in indent.
+!  	b
+! warning: 2 lines applied after fixing whitespace errors.
+! /w/ws:6: trailing whitespace.
+! a 
+! /w/ws:7: space before tab in indent.
+!  	b
+! error: 2 lines add whitespace errors.
+
+$ printf 'garbage\n' | git apply; printf -- '--- a/n\n+++ b/n\n@@ -4,3 +4,3 @@\n 4\n-5\n+V\n 6\n' > /w/t; sed -i 1i0 n; git apply -v /w/t; cat n; git apply -R -p1 < /w/t; git apply -C1 --include='x*' /w/t; git diff --stat; printf -- '--- a/n\n+++ b/n\n@@ -4,3 +4,3 @@\n 4\n-5\n+V\n' | git apply; printf -- '--- a/../x\n+++ b/../x\n@@ -1 +1 @@\n-a\n+b\n' | git apply; printf -- '--- a/.git/config\n+++ b/.git/config\n@@ -0,0 +1 @@\n+b\n' | git apply
+| 0
+| 1
+| 2
+| 3
+| 4
+| V
+| 6
+| 7
+| 8
+| 9
+| 10
+|  n | 1 +
+|  1 file changed, 1 insertion(+)
+! error: No valid patches in input (allow with "--allow-empty")
+! Checking patch n...
+! Hunk #1 succeeded at 5 (offset 1 line).
+! Applied patch n cleanly.
+! error: corrupt patch at <stdin>:7
+! error: ../x: No such file or directory
+! error: invalid path '.git/config'
+= 128
+
+$ git -C /w apply --stat /w/p; mkdir -p /w/plain/d; cd /w/plain; printf '5\n' > n; printf -- '--- a/n\n+++ b/n\n@@ -1 +1 @@\n-5\n+6\n' | git apply; cat n; git apply --index /w/p; cd /w/r
+|  b     |    0 
+|  bin   |  Bin
+|  c     |    1 +
+|  d     |    1 +
+|  moved |    0 
+|  n     |    2 +-
+|  6 files changed, 3 insertions(+), 1 deletion(-)
+| 6
+! error: '--index' outside a repository
+
+$ git format-patch --stdout start..main > /w/all.mbox; mkdir /w/split; git mailsplit -o/w/split /w/all.mbox; ls /w/split; git mailinfo /w/m1 /w/m2 < /w/split/0003; cat /w/m1; git mailinfo -k msg patch < /w/split/0002; cat msg; head -3 patch
+| 4
+| 0001
+| 0002
+| 0003
+| 0004
+| Author: A U Thor
+| Email: author@example.com
+| Subject: Add a binary
+| Date: Wed, 15 Nov 2023 00:19:20 +0200
+| 
+| With a body.
+| 
+| Reviewed-by: R <r@x.org>
+| Author: A U Thor
+| Email: author@example.com
+| Subject: [PATCH 2/4] Größe ändern, and a subject that is long enough to be folded somewhere in the header
+| Date: Wed, 15 Nov 2023 00:18:20 +0200
+| 
+| ---
+|  d | 1 +
+|  1 file changed, 1 insertion(+)
+
+$ cd /w/r; git for-each-ref
+| d64330910af6ad1499022471a0ee141e9d465331 commit	refs/heads/ap
+| 7c574507b607ce24bd2fc264a86def779ce5dd17 commit	refs/heads/main
+| d64330910af6ad1499022471a0ee141e9d465331 commit	refs/heads/start
+| 565b451ad1cd51d61e86b838dbdf40beb0a46f7b commit	refs/heads/target
+
+$ git status --porcelain=v2 --branch
+| # branch.oid d64330910af6ad1499022471a0ee141e9d465331
+| # branch.head ap
+| 1 .M N... 100644 100644 100644 f00c965d8307308469e537302baa73048488f162 f00c965d8307308469e537302baa73048488f162 n
+| ? msg
+| ? patch
+| ? sub/
+
+$ git ls-files -s
+| 100644 df967b96a579e45a18b8251732d16804b2e56a55 0	a
+| 100644 4390ca35d5a0b717e2bd6278df8f2cb88dfa60ea 0	b
+| 100644 f00c965d8307308469e537302baa73048488f162 0	n
+
+$ git reflog show --all 2>/dev/null | sort
+| 03b52bb HEAD@{32}: commit: mine
+| 03b52bb refs/heads/target@{26}: commit: mine
+| 0f9837d HEAD@{42}: commit: Change five
+| 0f9837d refs/heads/main@{3}: commit: Change five
+| 167fe74 HEAD@{37}: am: Change five
+| 167fe74 refs/heads/target@{31}: am: Change five
+| 185f983 HEAD@{7}: am --abort
+| 185f983 HEAD@{9}: commit: d2
+| 185f983 refs/heads/target@{2}: am --abort
+| 185f983 refs/heads/target@{4}: commit: d2
+| 22759de HEAD@{21}: commit: mine
+| 22759de refs/heads/target@{15}: commit: mine
+| 3261b85 HEAD@{35}: am: Add a binary
+| 3261b85 refs/heads/target@{29}: am: Add a binary
+| 3556e79 HEAD@{41}: commit: Größe ändern, and a subject that is long enough to be folded somewhere in the header
+| 3556e79 refs/heads/main@{2}: commit: Größe ändern, and a subject that is long enough to be folded somewhere in the header
+| 44f79f0 HEAD@{24}: am: Move and mode
+| 44f79f0 refs/heads/target@{18}: am: Move and mode
+| 4b02d90 HEAD@{14}: am: Change five
+| 4b02d90 refs/heads/target@{9}: am: Change five
+| 4d161c3 HEAD@{31}: am: Größe ändern, and a subject that is long enough to be folded somewhere in the header
+| 4d161c3 refs/heads/target@{25}: am: Größe ändern, and a subject that is long enough to be folded somewhere in the header
+| 565b451 HEAD@{5}: am: no patch here
+| 565b451 refs/heads/target@{0}: am: no patch here
+| 57caecc HEAD@{6}: am: no patch here
+| 57caecc refs/heads/target@{1}: am: no patch here
+| 656c540 HEAD@{36}: am: Größe ändern, and a subject that is long enough to be folded somewhere in the header
+| 656c540 refs/heads/target@{30}: am: Größe ändern, and a subject that is long enough to be folded somewhere in the header
+| 71818ac HEAD@{13}: am: Größe ändern, and a subject that is long enough to be folded somewhere in the header
+| 71818ac refs/heads/target@{8}: am: Größe ändern, and a subject that is long enough to be folded somewhere in the header
+| 7c22bf4 HEAD@{12}: am: Add a binary
+| 7c22bf4 refs/heads/target@{7}: am: Add a binary
+| 7c57450 HEAD@{39}: commit: Move and mode
+| 7c57450 HEAD@{3}: reset: moving to HEAD
+| 7c57450 HEAD@{4}: checkout: moving from target to main
+| 7c57450 refs/heads/main@{0}: commit: Move and mode
+| 80a23b3 HEAD@{26}: am: Größe ändern, and a subject that is long enough to be folded somewhere in the header
+| 80a23b3 refs/heads/target@{20}: am: Größe ändern, and a subject that is long enough to be folded somewhere in the header
+| 93ac677 HEAD@{8}: am: Change five
+| 93ac677 refs/heads/target@{3}: am: Change five
+| 9ae1f42 HEAD@{40}: commit: Add a binary
+| 9ae1f42 refs/heads/main@{1}: commit: Add a binary
+| a2e1edb HEAD@{44}: commit (initial): base
+| a2e1edb refs/heads/main@{5}: commit (initial): base
+| a81c858 HEAD@{30}: am: Add a binary
+| a81c858 refs/heads/target@{24}: am: Add a binary
+| b16fac2 HEAD@{17}: am: Move and mode
+| b16fac2 refs/heads/target@{11}: am: Move and mode
+| b3293e5 HEAD@{23}: commit: four
+| b3293e5 refs/heads/target@{17}: commit: four
+| c673d86 HEAD@{27}: am: Change five
+| c673d86 refs/heads/target@{21}: am: Change five
+| d4efa84 HEAD@{11}: am: Move and mode
+| d4efa84 refs/heads/target@{6}: am: Move and mode
+| d643309 HEAD@{0}: reset: moving to HEAD
+| d643309 HEAD@{10}: reset: moving to start
+| d643309 HEAD@{15}: am --abort
+| d643309 HEAD@{16}: reset: moving to start
+| d643309 HEAD@{1}: reset: moving to HEAD
+| d643309 HEAD@{22}: reset: moving to start
+| d643309 HEAD@{28}: reset: moving to start
+| d643309 HEAD@{2}: checkout: moving from main to ap
+| d643309 HEAD@{33}: reset: moving to start
+| d643309 HEAD@{38}: checkout: moving from main to target
+| d643309 HEAD@{43}: commit: nums
+| d643309 refs/heads/ap@{0}: branch: Created from start
+| d643309 refs/heads/main@{4}: commit: nums
+| d643309 refs/heads/start@{0}: branch: Created from main
+| d643309 refs/heads/target@{10}: reset: moving to start
+| d643309 refs/heads/target@{16}: reset: moving to start
+| d643309 refs/heads/target@{22}: reset: moving to start
+| d643309 refs/heads/target@{27}: reset: moving to start
+| d643309 refs/heads/target@{32}: branch: Created from start
+| d643309 refs/heads/target@{5}: reset: moving to start
+| e36bcb7 HEAD@{34}: am: Move and mode
+| e36bcb7 refs/heads/target@{28}: am: Move and mode
+| e53e68e HEAD@{20}: am: Change five
+| e53e68e refs/heads/target@{14}: am: Change five
+| e794255 HEAD@{18}: am: Add a binary
+| e794255 refs/heads/target@{12}: am: Add a binary
+| f707361 HEAD@{25}: am: Add a binary
+| f707361 refs/heads/target@{19}: am: Add a binary
+| f9ca269 HEAD@{29}: am: Move and mode
+| f9ca269 refs/heads/target@{23}: am: Move and mode
+| f9d886c HEAD@{19}: am: Größe ändern, and a subject that is long enough to be folded somewhere in the header
+| f9d886c refs/heads/target@{13}: am: Größe ändern, and a subject that is long enough to be folded somewhere in the header
+
+$ find . -name .git -prune -o -type f -print | LC_ALL=C sort | while read -r f; do printf '== %s\n' "$f"; cat "$f"; done
+| == ./a
+| base
+| == ./b
+| nums
+| == ./msg
+| == ./n
+| 0
+| 1
+| 2
+| 3
+| 4
+| 5
+| 6
+| 7
+| 8
+| 9
+| 10
+| == ./patch
+| ---
+|  d | 1 +
+|  1 file changed, 1 insertion(+)
+|  create mode 100644 d
+| 
+| diff --git a/d b/d
+| new file mode 100644
+| index 0000000..bf1ef59
+| --- /dev/null
+| +++ b/d
+| @@ -0,0 +1 @@
+| +Größe ändern, and a subject that is long enough to be folded somewhere in the header
+| -- 
+| 2.98.0
+| 
+| 
+| == ./sub/w
+| a 
+|  	b
+| c
+
+$ cat .git/HEAD
+| ref: refs/heads/ap
+

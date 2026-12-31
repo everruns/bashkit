@@ -1,0 +1,1210 @@
+$ git init -q; seq 1 12 > f; git add f; commit one g; seq 1 5 > f; echo new >> f; seq 6 12 >> f; git add f; git commit -qm two; tick; sed -i 's/^9$/nine/' f; GIT_AUTHOR_NAME='Bé Long Name' git commit -qam three; git blame f
+| ^35b304a (A U Thor     2023-11-15 00:15:20 +0200  1) 1
+| ^35b304a (A U Thor     2023-11-15 00:15:20 +0200  2) 2
+| ^35b304a (A U Thor     2023-11-15 00:15:20 +0200  3) 3
+| ^35b304a (A U Thor     2023-11-15 00:15:20 +0200  4) 4
+| ^35b304a (A U Thor     2023-11-15 00:15:20 +0200  5) 5
+| 191c2eb0 (A U Thor     2023-11-15 00:15:20 +0200  6) new
+| ^35b304a (A U Thor     2023-11-15 00:15:20 +0200  7) 6
+| ^35b304a (A U Thor     2023-11-15 00:15:20 +0200  8) 7
+| ^35b304a (A U Thor     2023-11-15 00:15:20 +0200  9) 8
+| 9bc41e3e (Bé Long Name 2023-11-15 00:16:20 +0200 10) nine
+| ^35b304a (A U Thor     2023-11-15 00:15:20 +0200 11) 10
+| ^35b304a (A U Thor     2023-11-15 00:15:20 +0200 12) 11
+| ^35b304a (A U Thor     2023-11-15 00:15:20 +0200 13) 12
+
+$ git blame -L3,8 f; git blame -L,2 f; git blame -L 11 f; git blame -L /new/,+2 f; git blame -L 5,-2 -L /nine/ f
+| ^35b304a (A U Thor 2023-11-15 00:15:20 +0200 3) 3
+| ^35b304a (A U Thor 2023-11-15 00:15:20 +0200 4) 4
+| ^35b304a (A U Thor 2023-11-15 00:15:20 +0200 5) 5
+| 191c2eb0 (A U Thor 2023-11-15 00:15:20 +0200 6) new
+| ^35b304a (A U Thor 2023-11-15 00:15:20 +0200 7) 6
+| ^35b304a (A U Thor 2023-11-15 00:15:20 +0200 8) 7
+| ^35b304a (A U Thor 2023-11-15 00:15:20 +0200 1) 1
+| ^35b304a (A U Thor 2023-11-15 00:15:20 +0200 2) 2
+| ^35b304a (A U Thor 2023-11-15 00:15:20 +0200 11) 10
+| ^35b304a (A U Thor 2023-11-15 00:15:20 +0200 12) 11
+| ^35b304a (A U Thor 2023-11-15 00:15:20 +0200 13) 12
+| 191c2eb0 (A U Thor 2023-11-15 00:15:20 +0200 6) new
+| ^35b304a (A U Thor 2023-11-15 00:15:20 +0200 7) 6
+| ^35b304a (A U Thor     2023-11-15 00:15:20 +0200  4) 4
+| ^35b304a (A U Thor     2023-11-15 00:15:20 +0200  5) 5
+| 9bc41e3e (Bé Long Name 2023-11-15 00:16:20 +0200 10) nine
+| ^35b304a (A U Thor     2023-11-15 00:15:20 +0200 11) 10
+| ^35b304a (A U Thor     2023-11-15 00:15:20 +0200 12) 11
+| ^35b304a (A U Thor     2023-11-15 00:15:20 +0200 13) 12
+
+$ git blame -L 99 f; git blame -L 3,x f; git blame -L /none/ f; git blame -L 0,1 f; git blame -L 2,+0 f
+! fatal: file f has only 13 lines
+! usage: git ...
+= 128
+
+$ git blame -s f; git blame -e f; git blame -t f; git blame -l -L1,2 f; git blame -n -f -L4,8 f; git blame --abbrev=12 -L1,1 f; git blame --abbrev=40 -L1,1 f; git blame --no-abbrev -L1,1 f; git blame --abbrev=1 -L1,1 f
+| ^35b304a  1) 1
+| ^35b304a  2) 2
+| ^35b304a  3) 3
+| ^35b304a  4) 4
+| ^35b304a  5) 5
+| 191c2eb0  6) new
+| ^35b304a  7) 6
+| ^35b304a  8) 7
+| ^35b304a  9) 8
+| 9bc41e3e 10) nine
+| ^35b304a 11) 10
+| ^35b304a 12) 11
+| ^35b304a 13) 12
+| ^35b304a (<author@example.com> 2023-11-15 00:15:20 +0200  1) 1
+| ^35b304a (<author@example.com> 2023-11-15 00:15:20 +0200  2) 2
+| ^35b304a (<author@example.com> 2023-11-15 00:15:20 +0200  3) 3
+| ^35b304a (<author@example.com> 2023-11-15 00:15:20 +0200  4) 4
+| ^35b304a (<author@example.com> 2023-11-15 00:15:20 +0200  5) 5
+| 191c2eb0 (<author@example.com> 2023-11-15 00:15:20 +0200  6) new
+| ^35b304a (<author@example.com> 2023-11-15 00:15:20 +0200  7) 6
+| ^35b304a (<author@example.com> 2023-11-15 00:15:20 +0200  8) 7
+| ^35b304a (<author@example.com> 2023-11-15 00:15:20 +0200  9) 8
+| 9bc41e3e (<author@example.com> 2023-11-15 00:16:20 +0200 10) nine
+| ^35b304a (<author@example.com> 2023-11-15 00:15:20 +0200 11) 10
+| ^35b304a (<author@example.com> 2023-11-15 00:15:20 +0200 12) 11
+| ^35b304a (<author@example.com> 2023-11-15 00:15:20 +0200 13) 12
+| ^35b304a (A U Thor     1700000120 +0200  1) 1
+| ^35b304a (A U Thor     1700000120 +0200  2) 2
+| ^35b304a (A U Thor     1700000120 +0200  3) 3
+| ^35b304a (A U Thor     1700000120 +0200  4) 4
+| ^35b304a (A U Thor     1700000120 +0200  5) 5
+| 191c2eb0 (A U Thor     1700000120 +0200  6) new
+| ^35b304a (A U Thor     1700000120 +0200  7) 6
+| ^35b304a (A U Thor     1700000120 +0200  8) 7
+| ^35b304a (A U Thor     1700000120 +0200  9) 8
+| 9bc41e3e (Bé Long Name 1700000180 +0200 10) nine
+| ^35b304a (A U Thor     1700000120 +0200 11) 10
+| ^35b304a (A U Thor     1700000120 +0200 12) 11
+| ^35b304a (A U Thor     1700000120 +0200 13) 12
+| ^35b304a167f37c608511ad93643ade58b8d4961 (A U Thor 2023-11-15 00:15:20 +0200 1) 1
+| ^35b304a167f37c608511ad93643ade58b8d4961 (A U Thor 2023-11-15 00:15:20 +0200 2) 2
+| ^35b304a f 4 (A U Thor 2023-11-15 00:15:20 +0200 4) 4
+| ^35b304a f 5 (A U Thor 2023-11-15 00:15:20 +0200 5) 5
+| 191c2eb0 f 6 (A U Thor 2023-11-15 00:15:20 +0200 6) new
+| ^35b304a f 6 (A U Thor 2023-11-15 00:15:20 +0200 7) 6
+| ^35b304a f 7 (A U Thor 2023-11-15 00:15:20 +0200 8) 7
+| ^35b304a167f3 (A U Thor 2023-11-15 00:15:20 +0200 1) 1
+| ^35b304a167f37c608511ad93643ade58b8d4961 (A U Thor 2023-11-15 00:15:20 +0200 1) 1
+| ^35b304a167f37c608511ad93643ade58b8d4961 (A U Thor 2023-11-15 00:15:20 +0200 1) 1
+| ^35b3 (A U Thor 2023-11-15 00:15:20 +0200 1) 1
+
+$ git blame -b f; git blame --root f; git blame -c f; git annotate f; git blame -p f
+|         (A U Thor     2023-11-15 00:15:20 +0200  1) 1
+|         (A U Thor     2023-11-15 00:15:20 +0200  2) 2
+|         (A U Thor     2023-11-15 00:15:20 +0200  3) 3
+|         (A U Thor     2023-11-15 00:15:20 +0200  4) 4
+|         (A U Thor     2023-11-15 00:15:20 +0200  5) 5
+| 191c2eb (A U Thor     2023-11-15 00:15:20 +0200  6) new
+|         (A U Thor     2023-11-15 00:15:20 +0200  7) 6
+|         (A U Thor     2023-11-15 00:15:20 +0200  8) 7
+|         (A U Thor     2023-11-15 00:15:20 +0200  9) 8
+| 9bc41e3 (Bé Long Name 2023-11-15 00:16:20 +0200 10) nine
+|         (A U Thor     2023-11-15 00:15:20 +0200 11) 10
+|         (A U Thor     2023-11-15 00:15:20 +0200 12) 11
+|         (A U Thor     2023-11-15 00:15:20 +0200 13) 12
+| 35b304a (A U Thor     2023-11-15 00:15:20 +0200  1) 1
+| 35b304a (A U Thor     2023-11-15 00:15:20 +0200  2) 2
+| 35b304a (A U Thor     2023-11-15 00:15:20 +0200  3) 3
+| 35b304a (A U Thor     2023-11-15 00:15:20 +0200  4) 4
+| 35b304a (A U Thor     2023-11-15 00:15:20 +0200  5) 5
+| 191c2eb (A U Thor     2023-11-15 00:15:20 +0200  6) new
+| 35b304a (A U Thor     2023-11-15 00:15:20 +0200  7) 6
+| 35b304a (A U Thor     2023-11-15 00:15:20 +0200  8) 7
+| 35b304a (A U Thor     2023-11-15 00:15:20 +0200  9) 8
+| 9bc41e3 (Bé Long Name 2023-11-15 00:16:20 +0200 10) nine
+| 35b304a (A U Thor     2023-11-15 00:15:20 +0200 11) 10
+| 35b304a (A U Thor     2023-11-15 00:15:20 +0200 12) 11
+| 35b304a (A U Thor     2023-11-15 00:15:20 +0200 13) 12
+| 35b304a	(  A U Thor	2023-11-15 00:15:20 +0200	1)1
+| 35b304a	(  A U Thor	2023-11-15 00:15:20 +0200	2)2
+| 35b304a	(  A U Thor	2023-11-15 00:15:20 +0200	3)3
+| 35b304a	(  A U Thor	2023-11-15 00:15:20 +0200	4)4
+| 35b304a	(  A U Thor	2023-11-15 00:15:20 +0200	5)5
+| 191c2eb	(  A U Thor	2023-11-15 00:15:20 +0200	6)new
+| 35b304a	(  A U Thor	2023-11-15 00:15:20 +0200	7)6
+| 35b304a	(  A U Thor	2023-11-15 00:15:20 +0200	8)7
+| 35b304a	(  A U Thor	2023-11-15 00:15:20 +0200	9)8
+| 9bc41e3	(Bé Long Name	2023-11-15 00:16:20 +0200	10)nine
+| 35b304a	(  A U Thor	2023-11-15 00:15:20 +0200	11)10
+| 35b304a	(  A U Thor	2023-11-15 00:15:20 +0200	12)11
+| 35b304a	(  A U Thor	2023-11-15 00:15:20 +0200	13)12
+| 35b304a	(  A U Thor	2023-11-15 00:15:20 +0200	1)1
+| 35b304a	(  A U Thor	2023-11-15 00:15:20 +0200	2)2
+| 35b304a	(  A U Thor	2023-11-15 00:15:20 +0200	3)3
+| 35b304a	(  A U Thor	2023-11-15 00:15:20 +0200	4)4
+| 35b304a	(  A U Thor	2023-11-15 00:15:20 +0200	5)5
+| 191c2eb	(  A U Thor	2023-11-15 00:15:20 +0200	6)new
+| 35b304a	(  A U Thor	2023-11-15 00:15:20 +0200	7)6
+| 35b304a	(  A U Thor	2023-11-15 00:15:20 +0200	8)7
+| 35b304a	(  A U Thor	2023-11-15 00:15:20 +0200	9)8
+| 9bc41e3	(Bé Long Name	2023-11-15 00:16:20 +0200	10)nine
+| 35b304a	(  A U Thor	2023-11-15 00:15:20 +0200	11)10
+| 35b304a	(  A U Thor	2023-11-15 00:15:20 +0200	12)11
+| 35b304a	(  A U Thor	2023-11-15 00:15:20 +0200	13)12
+| 35b304a167f37c608511ad93643ade58b8d49612 1 1 5
+| author A U Thor
+| author-mail <author@example.com>
+| author-time 1700000120
+| author-tz +0200
+| committer C O Mitter
+| committer-mail <committer@example.com>
+| committer-time 1700000120
+| committer-tz +0200
+| summary one
+| boundary
+| filename f
+| 	1
+| 35b304a167f37c608511ad93643ade58b8d49612 2 2
+| 	2
+| 35b304a167f37c608511ad93643ade58b8d49612 3 3
+| 	3
+| 35b304a167f37c608511ad93643ade58b8d49612 4 4
+| 	4
+| 35b304a167f37c608511ad93643ade58b8d49612 5 5
+| 	5
+| 191c2eb0dfef7f799859253d7d169afa740ca2b2 6 6 1
+| author A U Thor
+| author-mail <author@example.com>
+| author-time 1700000120
+| author-tz +0200
+| committer C O Mitter
+| committer-mail <committer@example.com>
+| committer-time 1700000120
+| committer-tz +0200
+| summary two
+| previous 35b304a167f37c608511ad93643ade58b8d49612 f
+| filename f
+| 	new
+| 35b304a167f37c608511ad93643ade58b8d49612 6 7 3
+| 	6
+| 35b304a167f37c608511ad93643ade58b8d49612 7 8
+| 	7
+| 35b304a167f37c608511ad93643ade58b8d49612 8 9
+| 	8
+| 9bc41e3e90e4772c36369c8eb2fbe08ab8dc5dd6 10 10 1
+| author Bé Long Name
+| author-mail <author@example.com>
+| author-time 1700000180
+| author-tz +0200
+| committer C O Mitter
+| committer-mail <committer@example.com>
+| committer-time 1700000180
+| committer-tz +0200
+| summary three
+| previous 191c2eb0dfef7f799859253d7d169afa740ca2b2 f
+| filename f
+| 	nine
+| 35b304a167f37c608511ad93643ade58b8d49612 10 11 3
+| 	10
+| 35b304a167f37c608511ad93643ade58b8d49612 11 12
+| 	11
+| 35b304a167f37c608511ad93643ade58b8d49612 12 13
+| 	12
+
+$ git blame --line-porcelain -L5,7 f; git blame --incremental f
+| 35b304a167f37c608511ad93643ade58b8d49612 5 5 1
+| author A U Thor
+| author-mail <author@example.com>
+| author-time 1700000120
+| author-tz +0200
+| committer C O Mitter
+| committer-mail <committer@example.com>
+| committer-time 1700000120
+| committer-tz +0200
+| summary one
+| boundary
+| filename f
+| 	5
+| 191c2eb0dfef7f799859253d7d169afa740ca2b2 6 6 1
+| author A U Thor
+| author-mail <author@example.com>
+| author-time 1700000120
+| author-tz +0200
+| committer C O Mitter
+| committer-mail <committer@example.com>
+| committer-time 1700000120
+| committer-tz +0200
+| summary two
+| previous 35b304a167f37c608511ad93643ade58b8d49612 f
+| filename f
+| 	new
+| 35b304a167f37c608511ad93643ade58b8d49612 6 7 1
+| author A U Thor
+| author-mail <author@example.com>
+| author-time 1700000120
+| author-tz +0200
+| committer C O Mitter
+| committer-mail <committer@example.com>
+| committer-time 1700000120
+| committer-tz +0200
+| summary one
+| boundary
+| filename f
+| 	6
+| 9bc41e3e90e4772c36369c8eb2fbe08ab8dc5dd6 10 10 1
+| author Bé Long Name
+| author-mail <author@example.com>
+| author-time 1700000180
+| author-tz +0200
+| committer C O Mitter
+| committer-mail <committer@example.com>
+| committer-time 1700000180
+| committer-tz +0200
+| summary three
+| previous 191c2eb0dfef7f799859253d7d169afa740ca2b2 f
+| filename f
+| 191c2eb0dfef7f799859253d7d169afa740ca2b2 6 6 1
+| author A U Thor
+| author-mail <author@example.com>
+| author-time 1700000120
+| author-tz +0200
+| committer C O Mitter
+| committer-mail <committer@example.com>
+| committer-time 1700000120
+| committer-tz +0200
+| summary two
+| previous 35b304a167f37c608511ad93643ade58b8d49612 f
+| filename f
+| 35b304a167f37c608511ad93643ade58b8d49612 1 1 5
+| author A U Thor
+| author-mail <author@example.com>
+| author-time 1700000120
+| author-tz +0200
+| committer C O Mitter
+| committer-mail <committer@example.com>
+| committer-time 1700000120
+| committer-tz +0200
+| summary one
+| boundary
+| filename f
+| 35b304a167f37c608511ad93643ade58b8d49612 6 7 3
+| filename f
+| 35b304a167f37c608511ad93643ade58b8d49612 10 11 3
+| filename f
+
+$ for d in iso short raw unix rfc iso-strict default format:%Y; do git blame -L6,6 --date=$d HEAD -- f; done
+| 191c2eb (A U Thor 2023-11-15 00:15:20 +0200 6) new
+| 191c2eb (A U Thor 2023-11-15 6) new
+| 191c2eb (A U Thor 1700000120 +0200 6) new
+| 191c2eb (A U Thor 1700000120 6) new
+| 191c2eb (A U Thor Wed, 15 Nov 2023 00:15:20 +0200 6) new
+| 191c2eb (A U Thor 2023-11-15T00:15:20+02:00 6) new
+| 191c2eb (A U Thor Wed Nov 15 00:15:20 2023 +0200 6) new
+| 191c2eb (A U Thor       2023 6) new
+
+$ git blame HEAD~1 f; git blame f HEAD~1; git blame -- f HEAD~1; git blame HEAD~1.. -- f; git blame ^HEAD~1 HEAD -- f; git blame --since=2023-11-14T22:17:00Z HEAD -- f
+| ^35b304a (A U Thor 2023-11-15 00:15:20 +0200  1) 1
+| ^35b304a (A U Thor 2023-11-15 00:15:20 +0200  2) 2
+| ^35b304a (A U Thor 2023-11-15 00:15:20 +0200  3) 3
+| ^35b304a (A U Thor 2023-11-15 00:15:20 +0200  4) 4
+| ^35b304a (A U Thor 2023-11-15 00:15:20 +0200  5) 5
+| 191c2eb0 (A U Thor 2023-11-15 00:15:20 +0200  6) new
+| ^35b304a (A U Thor 2023-11-15 00:15:20 +0200  7) 6
+| ^35b304a (A U Thor 2023-11-15 00:15:20 +0200  8) 7
+| ^35b304a (A U Thor 2023-11-15 00:15:20 +0200  9) 8
+| ^35b304a (A U Thor 2023-11-15 00:15:20 +0200 10) 9
+| ^35b304a (A U Thor 2023-11-15 00:15:20 +0200 11) 10
+| ^35b304a (A U Thor 2023-11-15 00:15:20 +0200 12) 11
+| ^35b304a (A U Thor 2023-11-15 00:15:20 +0200 13) 12
+| ^35b304a (A U Thor 2023-11-15 00:15:20 +0200  1) 1
+| ^35b304a (A U Thor 2023-11-15 00:15:20 +0200  2) 2
+| ^35b304a (A U Thor 2023-11-15 00:15:20 +0200  3) 3
+| ^35b304a (A U Thor 2023-11-15 00:15:20 +0200  4) 4
+| ^35b304a (A U Thor 2023-11-15 00:15:20 +0200  5) 5
+| 191c2eb0 (A U Thor 2023-11-15 00:15:20 +0200  6) new
+| ^35b304a (A U Thor 2023-11-15 00:15:20 +0200  7) 6
+| ^35b304a (A U Thor 2023-11-15 00:15:20 +0200  8) 7
+| ^35b304a (A U Thor 2023-11-15 00:15:20 +0200  9) 8
+| ^35b304a (A U Thor 2023-11-15 00:15:20 +0200 10) 9
+| ^35b304a (A U Thor 2023-11-15 00:15:20 +0200 11) 10
+| ^35b304a (A U Thor 2023-11-15 00:15:20 +0200 12) 11
+| ^35b304a (A U Thor 2023-11-15 00:15:20 +0200 13) 12
+| ^35b304a (A U Thor 2023-11-15 00:15:20 +0200  1) 1
+| ^35b304a (A U Thor 2023-11-15 00:15:20 +0200  2) 2
+| ^35b304a (A U Thor 2023-11-15 00:15:20 +0200  3) 3
+| ^35b304a (A U Thor 2023-11-15 00:15:20 +0200  4) 4
+| ^35b304a (A U Thor 2023-11-15 00:15:20 +0200  5) 5
+| 191c2eb0 (A U Thor 2023-11-15 00:15:20 +0200  6) new
+| ^35b304a (A U Thor 2023-11-15 00:15:20 +0200  7) 6
+| ^35b304a (A U Thor 2023-11-15 00:15:20 +0200  8) 7
+| ^35b304a (A U Thor 2023-11-15 00:15:20 +0200  9) 8
+| ^35b304a (A U Thor 2023-11-15 00:15:20 +0200 10) 9
+| ^35b304a (A U Thor 2023-11-15 00:15:20 +0200 11) 10
+| ^35b304a (A U Thor 2023-11-15 00:15:20 +0200 12) 11
+| ^35b304a (A U Thor 2023-11-15 00:15:20 +0200 13) 12
+| ^191c2eb (A U Thor     2023-11-15 00:15:20 +0200  1) 1
+| ^191c2eb (A U Thor     2023-11-15 00:15:20 +0200  2) 2
+| ^191c2eb (A U Thor     2023-11-15 00:15:20 +0200  3) 3
+| ^191c2eb (A U Thor     2023-11-15 00:15:20 +0200  4) 4
+| ^191c2eb (A U Thor     2023-11-15 00:15:20 +0200  5) 5
+| ^191c2eb (A U Thor     2023-11-15 00:15:20 +0200  6) new
+| ^191c2eb (A U Thor     2023-11-15 00:15:20 +0200  7) 6
+| ^191c2eb (A U Thor     2023-11-15 00:15:20 +0200  8) 7
+| ^191c2eb (A U Thor     2023-11-15 00:15:20 +0200  9) 8
+| 9bc41e3e (Bé Long Name 2023-11-15 00:16:20 +0200 10) nine
+| ^191c2eb (A U Thor     2023-11-15 00:15:20 +0200 11) 10
+| ^191c2eb (A U Thor     2023-11-15 00:15:20 +0200 12) 11
+| ^191c2eb (A U Thor     2023-11-15 00:15:20 +0200 13) 12
+| ^191c2eb (A U Thor     2023-11-15 00:15:20 +0200  1) 1
+| ^191c2eb (A U Thor     2023-11-15 00:15:20 +0200  2) 2
+| ^191c2eb (A U Thor     2023-11-15 00:15:20 +0200  3) 3
+| ^191c2eb (A U Thor     2023-11-15 00:15:20 +0200  4) 4
+| ^191c2eb (A U Thor     2023-11-15 00:15:20 +0200  5) 5
+| ^191c2eb (A U Thor     2023-11-15 00:15:20 +0200  6) new
+| ^191c2eb (A U Thor     2023-11-15 00:15:20 +0200  7) 6
+| ^191c2eb (A U Thor     2023-11-15 00:15:20 +0200  8) 7
+| ^191c2eb (A U Thor     2023-11-15 00:15:20 +0200  9) 8
+| 9bc41e3e (Bé Long Name 2023-11-15 00:16:20 +0200 10) nine
+| ^191c2eb (A U Thor     2023-11-15 00:15:20 +0200 11) 10
+| ^191c2eb (A U Thor     2023-11-15 00:15:20 +0200 12) 11
+| ^191c2eb (A U Thor     2023-11-15 00:15:20 +0200 13) 12
+| ^9bc41e3 (Bé Long Name 2023-11-15 00:16:20 +0200  1) 1
+| ^9bc41e3 (Bé Long Name 2023-11-15 00:16:20 +0200  2) 2
+| ^9bc41e3 (Bé Long Name 2023-11-15 00:16:20 +0200  3) 3
+| ^9bc41e3 (Bé Long Name 2023-11-15 00:16:20 +0200  4) 4
+| ^9bc41e3 (Bé Long Name 2023-11-15 00:16:20 +0200  5) 5
+| ^9bc41e3 (Bé Long Name 2023-11-15 00:16:20 +0200  6) new
+| ^9bc41e3 (Bé Long Name 2023-11-15 00:16:20 +0200  7) 6
+| ^9bc41e3 (Bé Long Name 2023-11-15 00:16:20 +0200  8) 7
+| ^9bc41e3 (Bé Long Name 2023-11-15 00:16:20 +0200  9) 8
+| ^9bc41e3 (Bé Long Name 2023-11-15 00:16:20 +0200 10) nine
+| ^9bc41e3 (Bé Long Name 2023-11-15 00:16:20 +0200 11) 10
+| ^9bc41e3 (Bé Long Name 2023-11-15 00:16:20 +0200 12) 11
+| ^9bc41e3 (Bé Long Name 2023-11-15 00:16:20 +0200 13) 12
+
+$ git blame 2>&1 | head -1; git blame none; git blame HEAD -- none; git blame nothing -- f; git blame HEAD HEAD~1 -- f
+| usage: git ...
+! fatal: no such path 'none' in HEAD
+! fatal: no such path none in HEAD
+! fatal: bad revision 'nothing'
+! fatal: More than one commit to dig from HEAD~1 and HEAD?
+= 128
+
+$ echo work >> f; git blame -s f; git blame -s --contents g f; echo stdin | git blame -s --contents - f; echo stdin | git blame -s --contents - HEAD~1 -- f; git blame -p -L13,14 f | grep -v time; git checkout f
+| ^35b304a  1) 1
+| ^35b304a  2) 2
+| ^35b304a  3) 3
+| ^35b304a  4) 4
+| ^35b304a  5) 5
+| 191c2eb0  6) new
+| ^35b304a  7) 6
+| ^35b304a  8) 7
+| ^35b304a  9) 8
+| 9bc41e3e 10) nine
+| ^35b304a 11) 10
+| ^35b304a 12) 11
+| ^35b304a 13) 12
+| 00000000 14) work
+| 0000000 1) one
+| 0000000 1) stdin
+| 0000000 1) stdin
+| 35b304a167f37c608511ad93643ade58b8d49612 12 13 1
+| author A U Thor
+| author-mail <author@example.com>
+| author-tz +0200
+| committer C O Mitter
+| committer-mail <committer@example.com>
+| committer-tz +0200
+| summary one
+| boundary
+| filename f
+| 	12
+| 0000000000000000000000000000000000000000 14 14 1
+| author Not Committed Yet
+| author-mail <not.committed.yet>
+| author-tz +0000
+| committer Not Committed Yet
+| committer-mail <not.committed.yet>
+| committer-tz +0000
+| summary Version of f from f
+| previous 9bc41e3e90e4772c36369c8eb2fbe08ab8dc5dd6 f
+| filename f
+| 	work
+! Updated 1 path from the index
+
+$ mkdir d; git mv f d/f; tick; git commit -qm move; git blame d/f; cd d; git blame -L1,6 f; git blame -f -L6,6 f; cd ..; git blame --porcelain -L6,7 d/f; git blame --no-follow -s d/f
+| ^35b304a f (A U Thor     2023-11-15 00:15:20 +0200  1) 1
+| ^35b304a f (A U Thor     2023-11-15 00:15:20 +0200  2) 2
+| ^35b304a f (A U Thor     2023-11-15 00:15:20 +0200  3) 3
+| ^35b304a f (A U Thor     2023-11-15 00:15:20 +0200  4) 4
+| ^35b304a f (A U Thor     2023-11-15 00:15:20 +0200  5) 5
+| 191c2eb0 f (A U Thor     2023-11-15 00:15:20 +0200  6) new
+| ^35b304a f (A U Thor     2023-11-15 00:15:20 +0200  7) 6
+| ^35b304a f (A U Thor     2023-11-15 00:15:20 +0200  8) 7
+| ^35b304a f (A U Thor     2023-11-15 00:15:20 +0200  9) 8
+| 9bc41e3e f (Bé Long Name 2023-11-15 00:16:20 +0200 10) nine
+| ^35b304a f (A U Thor     2023-11-15 00:15:20 +0200 11) 10
+| ^35b304a f (A U Thor     2023-11-15 00:15:20 +0200 12) 11
+| ^35b304a f (A U Thor     2023-11-15 00:15:20 +0200 13) 12
+| ^35b304a f (A U Thor 2023-11-15 00:15:20 +0200 1) 1
+| ^35b304a f (A U Thor 2023-11-15 00:15:20 +0200 2) 2
+| ^35b304a f (A U Thor 2023-11-15 00:15:20 +0200 3) 3
+| ^35b304a f (A U Thor 2023-11-15 00:15:20 +0200 4) 4
+| ^35b304a f (A U Thor 2023-11-15 00:15:20 +0200 5) 5
+| 191c2eb0 f (A U Thor 2023-11-15 00:15:20 +0200 6) new
+| 191c2eb f (A U Thor 2023-11-15 00:15:20 +0200 6) new
+| 191c2eb0dfef7f799859253d7d169afa740ca2b2 6 6 1
+| author A U Thor
+| author-mail <author@example.com>
+| author-time 1700000120
+| author-tz +0200
+| committer C O Mitter
+| committer-mail <committer@example.com>
+| committer-time 1700000120
+| committer-tz +0200
+| summary two
+| previous 35b304a167f37c608511ad93643ade58b8d49612 f
+| filename f
+| 	new
+| 35b304a167f37c608511ad93643ade58b8d49612 6 7 1
+| author A U Thor
+| author-mail <author@example.com>
+| author-time 1700000120
+| author-tz +0200
+| committer C O Mitter
+| committer-mail <committer@example.com>
+| committer-time 1700000120
+| committer-tz +0200
+| summary one
+| boundary
+| filename f
+| 	6
+| b28b0e3  1) 1
+| b28b0e3  2) 2
+| b28b0e3  3) 3
+| b28b0e3  4) 4
+| b28b0e3  5) 5
+| b28b0e3  6) new
+| b28b0e3  7) 6
+| b28b0e3  8) 7
+| b28b0e3  9) 8
+| b28b0e3 10) nine
+| b28b0e3 11) 10
+| b28b0e3 12) 11
+| b28b0e3 13) 12
+
+$ printf 'int one(void)\n{\n\tint a = 1;\n\treturn a + 100000;\n}\n\nint two(void)\n{\n\tint bbbbbbbb = 22222222;\n\treturn bbbbbbbb * 33333333;\n}\n' > a.c; git add a.c; tick; git commit -qm c; git blame -s -L :two a.c; git blame -s -L :one a.c; git blame -L :zero a.c; git blame -L ^:one -L :two -s a.c
+| 83b71a9  7) int two(void)
+| 83b71a9  8) {
+| 83b71a9  9) 	int bbbbbbbb = 22222222;
+| 83b71a9 10) 	return bbbbbbbb * 33333333;
+| 83b71a9 11) }
+| 83b71a9 1) int one(void)
+| 83b71a9 2) {
+| 83b71a9 3) 	int a = 1;
+| 83b71a9 4) 	return a + 100000;
+| 83b71a9 5) }
+| 83b71a9 6) 
+| 83b71a9  1) int one(void)
+| 83b71a9  2) {
+| 83b71a9  3) 	int a = 1;
+| 83b71a9  4) 	return a + 100000;
+| 83b71a9  5) }
+| 83b71a9  6) 
+| 83b71a9  7) int two(void)
+| 83b71a9  8) {
+| 83b71a9  9) 	int bbbbbbbb = 22222222;
+| 83b71a9 10) 	return bbbbbbbb * 33333333;
+| 83b71a9 11) }
+! fatal: -L parameter 'zero' starting at line 1: no match
+
+$ { sed -n 7,11p a.c; echo; sed -n 1,5p a.c; } > t; mv t a.c; tick; git commit -qam swap; git blame -s a.c; git blame -s -M a.c; git blame -s -M10 a.c; git blame -s -M100 a.c
+| 83b71a9  1) int two(void)
+| 83b71a9  2) {
+| 83b71a9  3) 	int bbbbbbbb = 22222222;
+| 83b71a9  4) 	return bbbbbbbb * 33333333;
+| 83b71a9  5) }
+| a142ae2  6) 
+| a142ae2  7) int one(void)
+| a142ae2  8) {
+| a142ae2  9) 	int a = 1;
+| a142ae2 10) 	return a + 100000;
+| a142ae2 11) }
+| 83b71a9  1) int two(void)
+| 83b71a9  2) {
+| 83b71a9  3) 	int bbbbbbbb = 22222222;
+| 83b71a9  4) 	return bbbbbbbb * 33333333;
+| 83b71a9  5) }
+| a142ae2  6) 
+| 83b71a9  7) int one(void)
+| 83b71a9  8) {
+| 83b71a9  9) 	int a = 1;
+| 83b71a9 10) 	return a + 100000;
+| 83b71a9 11) }
+| 83b71a9  1) int two(void)
+| 83b71a9  2) {
+| 83b71a9  3) 	int bbbbbbbb = 22222222;
+| 83b71a9  4) 	return bbbbbbbb * 33333333;
+| 83b71a9  5) }
+| a142ae2  6) 
+| 83b71a9  7) int one(void)
+| 83b71a9  8) {
+| 83b71a9  9) 	int a = 1;
+| 83b71a9 10) 	return a + 100000;
+| 83b71a9 11) }
+| 83b71a9  1) int two(void)
+| 83b71a9  2) {
+| 83b71a9  3) 	int bbbbbbbb = 22222222;
+| 83b71a9  4) 	return bbbbbbbb * 33333333;
+| 83b71a9  5) }
+| a142ae2  6) 
+| a142ae2  7) int one(void)
+| a142ae2  8) {
+| a142ae2  9) 	int a = 1;
+| a142ae2 10) 	return a + 100000;
+| a142ae2 11) }
+
+$ sed -n 7,11p a.c > b.c; sed -n 1,5p a.c >> b.c; echo tail >> b.c; git add b.c; tick; git commit -qm copy; git blame -s b.c; git blame -s -C b.c; git blame -s -C -C b.c; git blame -s -C -C -C b.c; git blame -s -C40 -C b.c; git blame -p -C -C b.c
+| cae0f70  1) int one(void)
+| cae0f70  2) {
+| cae0f70  3) 	int a = 1;
+| cae0f70  4) 	return a + 100000;
+| cae0f70  5) }
+| cae0f70  6) int two(void)
+| cae0f70  7) {
+| cae0f70  8) 	int bbbbbbbb = 22222222;
+| cae0f70  9) 	return bbbbbbbb * 33333333;
+| cae0f70 10) }
+| cae0f70 11) tail
+| cae0f70  1) int one(void)
+| cae0f70  2) {
+| cae0f70  3) 	int a = 1;
+| cae0f70  4) 	return a + 100000;
+| cae0f70  5) }
+| cae0f70  6) int two(void)
+| cae0f70  7) {
+| cae0f70  8) 	int bbbbbbbb = 22222222;
+| cae0f70  9) 	return bbbbbbbb * 33333333;
+| cae0f70 10) }
+| cae0f70 11) tail
+| cae0f70  1) int one(void)
+| cae0f70  2) {
+| cae0f70  3) 	int a = 1;
+| cae0f70  4) 	return a + 100000;
+| cae0f70  5) }
+| cae0f70  6) int two(void)
+| cae0f70  7) {
+| cae0f70  8) 	int bbbbbbbb = 22222222;
+| cae0f70  9) 	return bbbbbbbb * 33333333;
+| cae0f70 10) }
+| cae0f70 11) tail
+| cae0f70  1) int one(void)
+| cae0f70  2) {
+| cae0f70  3) 	int a = 1;
+| cae0f70  4) 	return a + 100000;
+| cae0f70  5) }
+| cae0f70  6) int two(void)
+| cae0f70  7) {
+| cae0f70  8) 	int bbbbbbbb = 22222222;
+| cae0f70  9) 	return bbbbbbbb * 33333333;
+| cae0f70 10) }
+| cae0f70 11) tail
+| cae0f70  1) int one(void)
+| cae0f70  2) {
+| cae0f70  3) 	int a = 1;
+| cae0f70  4) 	return a + 100000;
+| cae0f70  5) }
+| cae0f70  6) int two(void)
+| cae0f70  7) {
+| cae0f70  8) 	int bbbbbbbb = 22222222;
+| cae0f70  9) 	return bbbbbbbb * 33333333;
+| cae0f70 10) }
+| cae0f70 11) tail
+| cae0f70e5ab29af0731bf05b4374a81bcc86a8d2 1 1 11
+| author A U Thor
+| author-mail <author@example.com>
+| author-time 1700000420
+| author-tz +0200
+| committer C O Mitter
+| committer-mail <committer@example.com>
+| committer-time 1700000420
+| committer-tz +0200
+| summary copy
+| filename b.c
+| 	int one(void)
+| cae0f70e5ab29af0731bf05b4374a81bcc86a8d2 2 2
+| 	{
+| cae0f70e5ab29af0731bf05b4374a81bcc86a8d2 3 3
+| 		int a = 1;
+| cae0f70e5ab29af0731bf05b4374a81bcc86a8d2 4 4
+| 		return a + 100000;
+| cae0f70e5ab29af0731bf05b4374a81bcc86a8d2 5 5
+| 	}
+| cae0f70e5ab29af0731bf05b4374a81bcc86a8d2 6 6
+| 	int two(void)
+| cae0f70e5ab29af0731bf05b4374a81bcc86a8d2 7 7
+| 	{
+| cae0f70e5ab29af0731bf05b4374a81bcc86a8d2 8 8
+| 		int bbbbbbbb = 22222222;
+| cae0f70e5ab29af0731bf05b4374a81bcc86a8d2 9 9
+| 		return bbbbbbbb * 33333333;
+| cae0f70e5ab29af0731bf05b4374a81bcc86a8d2 10 10
+| 	}
+| cae0f70e5ab29af0731bf05b4374a81bcc86a8d2 11 11
+| 	tail
+
+$ sed -i '1,5d' a.c; sed -n 1,5p b.c >> d/f; git commit -qam 'move over'; git blame -s -C d/f; git blame -s -C -C -C d/f
+| ^35b304a f    1) 1
+| ^35b304a f    2) 2
+| ^35b304a f    3) 3
+| ^35b304a f    4) 4
+| ^35b304a f    5) 5
+| 191c2eb0 f    6) new
+| ^35b304a f    7) 6
+| ^35b304a f    8) 7
+| ^35b304a f    9) 8
+| 9bc41e3e f   10) nine
+| ^35b304a f   11) 10
+| ^35b304a f   12) 11
+| ^35b304a f   13) 12
+| 47852391 d/f 14) int one(void)
+| 47852391 d/f 15) {
+| 47852391 d/f 16) 	int a = 1;
+| 47852391 d/f 17) 	return a + 100000;
+| 47852391 d/f 18) }
+| ^35b304a f    1) 1
+| ^35b304a f    2) 2
+| ^35b304a f    3) 3
+| ^35b304a f    4) 4
+| ^35b304a f    5) 5
+| 191c2eb0 f    6) new
+| ^35b304a f    7) 6
+| ^35b304a f    8) 7
+| ^35b304a f    9) 8
+| 9bc41e3e f   10) nine
+| ^35b304a f   11) 10
+| ^35b304a f   12) 11
+| ^35b304a f   13) 12
+| 47852391 d/f 14) int one(void)
+| 47852391 d/f 15) {
+| 47852391 d/f 16) 	int a = 1;
+| 47852391 d/f 17) 	return a + 100000;
+| 47852391 d/f 18) }
+
+$ printf 'let first = one();\nlet second = two();\nreturn first + second;\n' > fmt; git add fmt; tick; git commit -qm code; printf 'let first = one ( ) ;\nlet second = two ( ) ;\n// a comment\nreturn first + second ;\n' > fmt; git commit -qam format; git blame -s fmt; git blame -s --ignore-rev HEAD fmt; git -c blame.markIgnoredLines=true -c blame.markUnblamableLines=true blame --ignore-rev HEAD fmt; git -c blame.markIgnoredLines=true -c blame.markUnblamableLines=true blame -p --ignore-rev HEAD fmt; git blame -w -s fmt
+| bd858f7 1) let first = one ( ) ;
+| bd858f7 2) let second = two ( ) ;
+| bd858f7 3) // a comment
+| bd858f7 4) return first + second ;
+| 659bf37 1) let first = one ( ) ;
+| 659bf37 2) let second = two ( ) ;
+| bd858f7 3) // a comment
+| 659bf37 4) return first + second ;
+| ?659bf37 (A U Thor 2023-11-15 00:21:20 +0200 1) let first = one ( ) ;
+| ?659bf37 (A U Thor 2023-11-15 00:21:20 +0200 2) let second = two ( ) ;
+| *bd858f7 (A U Thor 2023-11-15 00:21:20 +0200 3) // a comment
+| ?659bf37 (A U Thor 2023-11-15 00:21:20 +0200 4) return first + second ;
+| 659bf37ba6e063d64911425a76f362fbe2b73e03 1 1 2
+| author A U Thor
+| author-mail <author@example.com>
+| author-time 1700000480
+| author-tz +0200
+| committer C O Mitter
+| committer-mail <committer@example.com>
+| committer-time 1700000480
+| committer-tz +0200
+| summary code
+| filename fmt
+| ignored
+| 	let first = one ( ) ;
+| 659bf37ba6e063d64911425a76f362fbe2b73e03 2 2
+| ignored
+| 	let second = two ( ) ;
+| bd858f76b66438ddc33678fdf77f1eddc57312d5 3 3 1
+| author A U Thor
+| author-mail <author@example.com>
+| author-time 1700000480
+| author-tz +0200
+| committer C O Mitter
+| committer-mail <committer@example.com>
+| committer-time 1700000480
+| committer-tz +0200
+| summary format
+| previous 659bf37ba6e063d64911425a76f362fbe2b73e03 fmt
+| filename fmt
+| unblamable
+| 	// a comment
+| 659bf37ba6e063d64911425a76f362fbe2b73e03 3 4 1
+| ignored
+| 	return first + second ;
+| 659bf37 1) let first = one ( ) ;
+| 659bf37 2) let second = two ( ) ;
+| bd858f7 3) // a comment
+| 659bf37 4) return first + second ;
+
+$ git rev-parse HEAD > revs; echo '# more' >> revs; git blame -s --ignore-revs-file=revs fmt; git blame -s --ignore-revs-file revs --ignore-revs-file= fmt; git -c blame.ignoreRevsFile=revs blame -s fmt; echo zzz > bad; git blame -s --ignore-revs-file bad fmt; git blame --ignore-revs-file nope fmt; git blame --ignore-rev nope fmt; cp revs .git-blame-ignore-revs; git blame -s fmt; git blame -s --no-ignore-revs-file fmt; rm revs bad .git-blame-ignore-revs
+| 659bf37 1) let first = one ( ) ;
+| 659bf37 2) let second = two ( ) ;
+| bd858f7 3) // a comment
+| 659bf37 4) return first + second ;
+| bd858f7 1) let first = one ( ) ;
+| bd858f7 2) let second = two ( ) ;
+| bd858f7 3) // a comment
+| bd858f7 4) return first + second ;
+| 659bf37 1) let first = one ( ) ;
+| 659bf37 2) let second = two ( ) ;
+| bd858f7 3) // a comment
+| 659bf37 4) return first + second ;
+| 659bf37 1) let first = one ( ) ;
+| 659bf37 2) let second = two ( ) ;
+| bd858f7 3) // a comment
+| 659bf37 4) return first + second ;
+| bd858f7 1) let first = one ( ) ;
+| bd858f7 2) let second = two ( ) ;
+| bd858f7 3) // a comment
+| bd858f7 4) return first + second ;
+! fatal: invalid object name: zzz
+! fatal: could not open object name list: nope
+! fatal: cannot find revision nope to ignore
+
+$ git blame --color-lines d/f; git blame --color-by-age -L1,2 d/f; git -c blame.coloring=repeatedLines -c color.blame.repeatedLines=red blame -L1,2 d/f; git -c blame.coloring=zz blame -L1,1 d/f; git -c color.blame.highlightRecent=blue,x blame --color-by-age -L1,1 d/f
+| ^35b304a f   (A U Thor     2023-11-15 00:15:20 +0200  1) 1
+| \x1b[36m^35b304a f   (A U Thor     2023-11-15 00:15:20 +0200  2) \x1b[m2
+| \x1b[36m^35b304a f   (A U Thor     2023-11-15 00:15:20 +0200  3) \x1b[m3
+| \x1b[36m^35b304a f   (A U Thor     2023-11-15 00:15:20 +0200  4) \x1b[m4
+| \x1b[36m^35b304a f   (A U Thor     2023-11-15 00:15:20 +0200  5) \x1b[m5
+| 191c2eb0 f   (A U Thor     2023-11-15 00:15:20 +0200  6) new
+| ^35b304a f   (A U Thor     2023-11-15 00:15:20 +0200  7) 6
+| \x1b[36m^35b304a f   (A U Thor     2023-11-15 00:15:20 +0200  8) \x1b[m7
+| \x1b[36m^35b304a f   (A U Thor     2023-11-15 00:15:20 +0200  9) \x1b[m8
+| 9bc41e3e f   (Bé Long Name 2023-11-15 00:16:20 +0200 10) nine
+| ^35b304a f   (A U Thor     2023-11-15 00:15:20 +0200 11) 10
+| \x1b[36m^35b304a f   (A U Thor     2023-11-15 00:15:20 +0200 12) \x1b[m11
+| \x1b[36m^35b304a f   (A U Thor     2023-11-15 00:15:20 +0200 13) \x1b[m12
+| 47852391 d/f (A U Thor     2023-11-15 00:20:20 +0200 14) int one(void)
+| \x1b[36m47852391 d/f (A U Thor     2023-11-15 00:20:20 +0200 15) \x1b[m{
+| \x1b[36m47852391 d/f (A U Thor     2023-11-15 00:20:20 +0200 16) \x1b[m	int a = 1;
+| \x1b[36m47852391 d/f (A U Thor     2023-11-15 00:20:20 +0200 17) \x1b[m	return a + 100000;
+| \x1b[36m47852391 d/f (A U Thor     2023-11-15 00:20:20 +0200 18) \x1b[m}
+| \x1b[34m^35b304a f (A U Thor 2023-11-15 00:15:20 +0200 1) \x1b[m1
+| \x1b[34m^35b304a f (A U Thor 2023-11-15 00:15:20 +0200 2) \x1b[m2
+| ^35b304a f (A U Thor 2023-11-15 00:15:20 +0200 1) 1
+| \x1b[31m^35b304a f (A U Thor 2023-11-15 00:15:20 +0200 2) \x1b[m2
+| ^35b304a f (A U Thor 2023-11-15 00:15:20 +0200 1) 1
+! warning: invalid value for 'blame.coloring': 'zz'
+! fatal: must end with a color
+= 128
+
+$ git -c blame.showEmail=true blame -L1,1 d/f; git -c blame.showRoot=true blame -L1,1 d/f; git -c blame.blankBoundary=true blame -L1,1 d/f; git -c blame.date=short blame -L1,1 d/f
+| ^35b304a f (<author@example.com> 2023-11-15 00:15:20 +0200 1) 1
+| 35b304a f (A U Thor 2023-11-15 00:15:20 +0200 1) 1
+|         f (A U Thor 2023-11-15 00:15:20 +0200 1) 1
+| ^35b304a f (A U Thor 2023-11-15 1) 1
+
+$ git blame --reverse HEAD~8..HEAD -s f; git blame --reverse HEAD~6 -s d/f; git blame --reverse HEAD~6..HEAD --first-parent -s d/f; git blame --reverse -s d/f
+| bd858f76 d/f  1) 1
+| bd858f76 d/f  2) 2
+| bd858f76 d/f  3) 3
+| bd858f76 d/f  4) 4
+| bd858f76 d/f  5) 5
+| bd858f76 d/f  6) new
+| bd858f76 d/f  7) 6
+| bd858f76 d/f  8) 7
+| bd858f76 d/f  9) 8
+| ^191c2eb f   10) 9
+| bd858f76 d/f 11) 10
+| bd858f76 d/f 12) 11
+| bd858f76 d/f 13) 12
+| bd858f7  1) 1
+| bd858f7  2) 2
+| bd858f7  3) 3
+| bd858f7  4) 4
+| bd858f7  5) 5
+| bd858f7  6) new
+| bd858f7  7) 6
+| bd858f7  8) 7
+| bd858f7  9) 8
+| bd858f7 10) nine
+| bd858f7 11) 10
+| bd858f7 12) 11
+| bd858f7 13) 12
+| bd858f7  1) 1
+| bd858f7  2) 2
+| bd858f7  3) 3
+| bd858f7  4) 4
+| bd858f7  5) 5
+| bd858f7  6) new
+| bd858f7  7) 6
+| bd858f7  8) 7
+| bd858f7  9) 8
+| bd858f7 10) nine
+| bd858f7 11) 10
+| bd858f7 12) 11
+| bd858f7 13) 12
+! fatal: No commit to dig up from?
+= 128
+
+$ git checkout -qb side HEAD~3; sed -i 's/^2$/two/' d/f; tick; git commit -qam left; git checkout -q main; sed -i 's/^12$/twelve/' d/f; tick; git commit -qam right; tick; git merge -q side; git blame d/f; git blame --first-parent d/f; git blame -p d/f; git blame --incremental d/f
+| Auto-merging d/f
+| ^35b304a f   (A U Thor     2023-11-15 00:15:20 +0200  1) 1
+| 005a46c6 d/f (A U Thor     2023-11-15 00:22:20 +0200  2) two
+| ^35b304a f   (A U Thor     2023-11-15 00:15:20 +0200  3) 3
+| ^35b304a f   (A U Thor     2023-11-15 00:15:20 +0200  4) 4
+| ^35b304a f   (A U Thor     2023-11-15 00:15:20 +0200  5) 5
+| 191c2eb0 f   (A U Thor     2023-11-15 00:15:20 +0200  6) new
+| ^35b304a f   (A U Thor     2023-11-15 00:15:20 +0200  7) 6
+| ^35b304a f   (A U Thor     2023-11-15 00:15:20 +0200  8) 7
+| ^35b304a f   (A U Thor     2023-11-15 00:15:20 +0200  9) 8
+| 9bc41e3e f   (Bé Long Name 2023-11-15 00:16:20 +0200 10) nine
+| ^35b304a f   (A U Thor     2023-11-15 00:15:20 +0200 11) 10
+| ^35b304a f   (A U Thor     2023-11-15 00:15:20 +0200 12) 11
+| 88468561 d/f (A U Thor     2023-11-15 00:23:20 +0200 13) twelve
+| 47852391 d/f (A U Thor     2023-11-15 00:20:20 +0200 14) int one(void)
+| 47852391 d/f (A U Thor     2023-11-15 00:20:20 +0200 15) {
+| 47852391 d/f (A U Thor     2023-11-15 00:20:20 +0200 16) 	int a = 1;
+| 47852391 d/f (A U Thor     2023-11-15 00:20:20 +0200 17) 	return a + 100000;
+| 47852391 d/f (A U Thor     2023-11-15 00:20:20 +0200 18) }
+| ^35b304a f   (A U Thor     2023-11-15 00:15:20 +0200  1) 1
+| 5ce5af17 d/f (A U Thor     2023-11-15 00:24:20 +0200  2) two
+| ^35b304a f   (A U Thor     2023-11-15 00:15:20 +0200  3) 3
+| ^35b304a f   (A U Thor     2023-11-15 00:15:20 +0200  4) 4
+| ^35b304a f   (A U Thor     2023-11-15 00:15:20 +0200  5) 5
+| 191c2eb0 f   (A U Thor     2023-11-15 00:15:20 +0200  6) new
+| ^35b304a f   (A U Thor     2023-11-15 00:15:20 +0200  7) 6
+| ^35b304a f   (A U Thor     2023-11-15 00:15:20 +0200  8) 7
+| ^35b304a f   (A U Thor     2023-11-15 00:15:20 +0200  9) 8
+| 9bc41e3e f   (Bé Long Name 2023-11-15 00:16:20 +0200 10) nine
+| ^35b304a f   (A U Thor     2023-11-15 00:15:20 +0200 11) 10
+| ^35b304a f   (A U Thor     2023-11-15 00:15:20 +0200 12) 11
+| 88468561 d/f (A U Thor     2023-11-15 00:23:20 +0200 13) twelve
+| 47852391 d/f (A U Thor     2023-11-15 00:20:20 +0200 14) int one(void)
+| 47852391 d/f (A U Thor     2023-11-15 00:20:20 +0200 15) {
+| 47852391 d/f (A U Thor     2023-11-15 00:20:20 +0200 16) 	int a = 1;
+| 47852391 d/f (A U Thor     2023-11-15 00:20:20 +0200 17) 	return a + 100000;
+| 47852391 d/f (A U Thor     2023-11-15 00:20:20 +0200 18) }
+| 35b304a167f37c608511ad93643ade58b8d49612 1 1 1
+| author A U Thor
+| author-mail <author@example.com>
+| author-time 1700000120
+| author-tz +0200
+| committer C O Mitter
+| committer-mail <committer@example.com>
+| committer-time 1700000120
+| committer-tz +0200
+| summary one
+| boundary
+| filename f
+| 	1
+| 005a46c63f341fd9b5198ecd02b4643128150307 2 2 1
+| author A U Thor
+| author-mail <author@example.com>
+| author-time 1700000540
+| author-tz +0200
+| committer C O Mitter
+| committer-mail <committer@example.com>
+| committer-time 1700000540
+| committer-tz +0200
+| summary left
+| previous cae0f70e5ab29af0731bf05b4374a81bcc86a8d2 d/f
+| filename d/f
+| 	two
+| 35b304a167f37c608511ad93643ade58b8d49612 3 3 3
+| 	3
+| 35b304a167f37c608511ad93643ade58b8d49612 4 4
+| 	4
+| 35b304a167f37c608511ad93643ade58b8d49612 5 5
+| 	5
+| 191c2eb0dfef7f799859253d7d169afa740ca2b2 6 6 1
+| author A U Thor
+| author-mail <author@example.com>
+| author-time 1700000120
+| author-tz +0200
+| committer C O Mitter
+| committer-mail <committer@example.com>
+| committer-time 1700000120
+| committer-tz +0200
+| summary two
+| previous 35b304a167f37c608511ad93643ade58b8d49612 f
+| filename f
+| 	new
+| 35b304a167f37c608511ad93643ade58b8d49612 6 7 3
+| 	6
+| 35b304a167f37c608511ad93643ade58b8d49612 7 8
+| 	7
+| 35b304a167f37c608511ad93643ade58b8d49612 8 9
+| 	8
+| 9bc41e3e90e4772c36369c8eb2fbe08ab8dc5dd6 10 10 1
+| author Bé Long Name
+| author-mail <author@example.com>
+| author-time 1700000180
+| author-tz +0200
+| committer C O Mitter
+| committer-mail <committer@example.com>
+| committer-time 1700000180
+| committer-tz +0200
+| summary three
+| previous 191c2eb0dfef7f799859253d7d169afa740ca2b2 f
+| filename f
+| 	nine
+| 35b304a167f37c608511ad93643ade58b8d49612 10 11 2
+| 	10
+| 35b304a167f37c608511ad93643ade58b8d49612 11 12
+| 	11
+| 8846856113f23cea3e2468e495a7a0be69cf0531 13 13 1
+| author A U Thor
+| author-mail <author@example.com>
+| author-time 1700000600
+| author-tz +0200
+| committer C O Mitter
+| committer-mail <committer@example.com>
+| committer-time 1700000600
+| committer-tz +0200
+| summary right
+| previous bd858f76b66438ddc33678fdf77f1eddc57312d5 d/f
+| filename d/f
+| 	twelve
+| 47852391b5ef7f3612f638848043e06ab6375b9d 14 14 5
+| author A U Thor
+| author-mail <author@example.com>
+| author-time 1700000420
+| author-tz +0200
+| committer C O Mitter
+| committer-mail <committer@example.com>
+| committer-time 1700000420
+| committer-tz +0200
+| summary move over
+| previous cae0f70e5ab29af0731bf05b4374a81bcc86a8d2 d/f
+| filename d/f
+| 	int one(void)
+| 47852391b5ef7f3612f638848043e06ab6375b9d 15 15
+| 	{
+| 47852391b5ef7f3612f638848043e06ab6375b9d 16 16
+| 		int a = 1;
+| 47852391b5ef7f3612f638848043e06ab6375b9d 17 17
+| 		return a + 100000;
+| 47852391b5ef7f3612f638848043e06ab6375b9d 18 18
+| 	}
+| 8846856113f23cea3e2468e495a7a0be69cf0531 13 13 1
+| author A U Thor
+| author-mail <author@example.com>
+| author-time 1700000600
+| author-tz +0200
+| committer C O Mitter
+| committer-mail <committer@example.com>
+| committer-time 1700000600
+| committer-tz +0200
+| summary right
+| previous bd858f76b66438ddc33678fdf77f1eddc57312d5 d/f
+| filename d/f
+| 005a46c63f341fd9b5198ecd02b4643128150307 2 2 1
+| author A U Thor
+| author-mail <author@example.com>
+| author-time 1700000540
+| author-tz +0200
+| committer C O Mitter
+| committer-mail <committer@example.com>
+| committer-time 1700000540
+| committer-tz +0200
+| summary left
+| previous cae0f70e5ab29af0731bf05b4374a81bcc86a8d2 d/f
+| filename d/f
+| 47852391b5ef7f3612f638848043e06ab6375b9d 14 14 5
+| author A U Thor
+| author-mail <author@example.com>
+| author-time 1700000420
+| author-tz +0200
+| committer C O Mitter
+| committer-mail <committer@example.com>
+| committer-time 1700000420
+| committer-tz +0200
+| summary move over
+| previous cae0f70e5ab29af0731bf05b4374a81bcc86a8d2 d/f
+| filename d/f
+| 9bc41e3e90e4772c36369c8eb2fbe08ab8dc5dd6 10 10 1
+| author Bé Long Name
+| author-mail <author@example.com>
+| author-time 1700000180
+| author-tz +0200
+| committer C O Mitter
+| committer-mail <committer@example.com>
+| committer-time 1700000180
+| committer-tz +0200
+| summary three
+| previous 191c2eb0dfef7f799859253d7d169afa740ca2b2 f
+| filename f
+| 191c2eb0dfef7f799859253d7d169afa740ca2b2 6 6 1
+| author A U Thor
+| author-mail <author@example.com>
+| author-time 1700000120
+| author-tz +0200
+| committer C O Mitter
+| committer-mail <committer@example.com>
+| committer-time 1700000120
+| committer-tz +0200
+| summary two
+| previous 35b304a167f37c608511ad93643ade58b8d49612 f
+| filename f
+| 35b304a167f37c608511ad93643ade58b8d49612 1 1 1
+| author A U Thor
+| author-mail <author@example.com>
+| author-time 1700000120
+| author-tz +0200
+| committer C O Mitter
+| committer-mail <committer@example.com>
+| committer-time 1700000120
+| committer-tz +0200
+| summary one
+| boundary
+| filename f
+| 35b304a167f37c608511ad93643ade58b8d49612 3 3 3
+| filename f
+| 35b304a167f37c608511ad93643ade58b8d49612 6 7 3
+| filename f
+| 35b304a167f37c608511ad93643ade58b8d49612 10 11 2
+| filename f
+
+$ printf 'no newline' > nn; : > empty; printf 'a\r\nb\n' > "sp ace"; git add nn empty 'sp ace'; tick; git commit -qm files; git blame nn; git blame -p nn; git blame empty; git blame -L1,1 empty; git blame 'sp ace'; git blame d; git blame -p "sp ace" | tail -3
+| 76b70f4 (A U Thor 2023-11-15 00:25:20 +0200 1) no newline
+| 76b70f444e0e9b5bd8a4079f83c5fc62b24d4c12 1 1 1
+| author A U Thor
+| author-mail <author@example.com>
+| author-time 1700000720
+| author-tz +0200
+| committer C O Mitter
+| committer-mail <committer@example.com>
+| committer-time 1700000720
+| committer-tz +0200
+| summary files
+| filename nn
+| 	no newline
+| 76b70f4 (A U Thor 2023-11-15 00:25:20 +0200 1) a\x0d
+| 76b70f4 (A U Thor 2023-11-15 00:25:20 +0200 2) b
+| 	a\x0d
+| 76b70f444e0e9b5bd8a4079f83c5fc62b24d4c12 2 2
+| 	b
+! fatal: file empty has only 0 lines
+! fatal: no such path 'd' in HEAD
+
+$ printf 'A Real Name <real@example.com> <author@example.com>\n' > .mailmap; git blame -L1,1 nn; git blame -e -L1,1 nn; git blame -p nn; rm .mailmap
+| 76b70f4 (A Real Name 2023-11-15 00:25:20 +0200 1) no newline
+| 76b70f4 (<real@example.com> 2023-11-15 00:25:20 +0200 1) no newline
+| 76b70f444e0e9b5bd8a4079f83c5fc62b24d4c12 1 1 1
+| author A Real Name
+| author-mail <real@example.com>
+| author-time 1700000720
+| author-tz +0200
+| committer C O Mitter
+| committer-mail <committer@example.com>
+| committer-time 1700000720
+| committer-tz +0200
+| summary files
+| filename nn
+| 	no newline
+
+$ git blame --progress -p nn; git blame --contents nn --reverse HEAD~1 -- nn; git blame --bogus nn 2>&1 | head -1; git blame --diff-algorithm=zz nn; git blame --minimal -s nn; git blame --diff-algorithm=histogram -s nn
+| error: unknown option `--bogus'
+| 76b70f4 1) no newline
+| 76b70f4 1) no newline
+! fatal: --progress can't be used with --incremental or porcelain formats
+! fatal: --contents and --reverse do not blend well.
+! error: option diff-algorithm accepts "myers", "minimal", "patience" and "histogram"
+
+$ cd /w/r; git for-each-ref
+| 76b70f444e0e9b5bd8a4079f83c5fc62b24d4c12 commit	refs/heads/main
+| 005a46c63f341fd9b5198ecd02b4643128150307 commit	refs/heads/side
+
+$ git status --porcelain=v2 --branch
+| # branch.oid 76b70f444e0e9b5bd8a4079f83c5fc62b24d4c12
+| # branch.head main
+
+$ git ls-files -s
+| 100644 10859d03ca0fb825db4f7aa0100cfa403e95e84f 0	a.c
+| 100644 e072293f52213f1779fe0ba6b82c3cb955b9a895 0	b.c
+| 100644 113d6c9d2818b835e14593d2e713963c72b7ac57 0	d/f
+| 100644 e69de29bb2d1d6434b8b29ae775ad8c2e48c5391 0	empty
+| 100644 890fca74c87f113b70e80d17dd2e8dc86637172f 0	fmt
+| 100644 5626abf0f72e58d7a153368ba57db4c673c0e171 0	g
+| 100644 20cbb4d89224e1ed724b7feaf5c4f4479e25212a 0	nn
+| 100644 4565b4dcbbb38e655115621f1fbf039ec31fd3d0 0	sp ace
+
+$ git reflog show --all 2>/dev/null | sort
+| 005a46c HEAD@{4}: commit: left
+| 005a46c refs/heads/side@{0}: commit: left
+| 191c2eb HEAD@{14}: commit: two
+| 191c2eb refs/heads/main@{11}: commit: two
+| 35b304a HEAD@{15}: commit (initial): one
+| 35b304a refs/heads/main@{12}: commit (initial): one
+| 4785239 HEAD@{8}: commit: move over
+| 4785239 refs/heads/main@{5}: commit: move over
+| 5ce5af1 HEAD@{1}: merge side: Merge made by the 'ort' strategy.
+| 5ce5af1 refs/heads/main@{1}: merge side: Merge made by the 'ort' strategy.
+| 659bf37 HEAD@{7}: commit: code
+| 659bf37 refs/heads/main@{4}: commit: code
+| 76b70f4 HEAD@{0}: commit: files
+| 76b70f4 refs/heads/main@{0}: commit: files
+| 83b71a9 HEAD@{11}: commit: c
+| 83b71a9 refs/heads/main@{8}: commit: c
+| 8846856 HEAD@{2}: commit: right
+| 8846856 refs/heads/main@{2}: commit: right
+| 9bc41e3 HEAD@{13}: commit: three
+| 9bc41e3 refs/heads/main@{10}: commit: three
+| a142ae2 HEAD@{10}: commit: swap
+| a142ae2 refs/heads/main@{7}: commit: swap
+| b28b0e3 HEAD@{12}: commit: move
+| b28b0e3 refs/heads/main@{9}: commit: move
+| bd858f7 HEAD@{3}: checkout: moving from side to main
+| bd858f7 HEAD@{6}: commit: format
+| bd858f7 refs/heads/main@{3}: commit: format
+| cae0f70 HEAD@{5}: checkout: moving from main to side
+| cae0f70 HEAD@{9}: commit: copy
+| cae0f70 refs/heads/main@{6}: commit: copy
+| cae0f70 refs/heads/side@{1}: branch: Created from HEAD~3
+
+$ find . -name .git -prune -o -type f -print | LC_ALL=C sort | while read -r f; do printf '== %s\n' "$f"; cat "$f"; done
+| == ./a.c
+| 
+| int one(void)
+| {
+| 	int a = 1;
+| 	return a + 100000;
+| }
+| == ./b.c
+| int one(void)
+| {
+| 	int a = 1;
+| 	return a + 100000;
+| }
+| int two(void)
+| {
+| 	int bbbbbbbb = 22222222;
+| 	return bbbbbbbb * 33333333;
+| }
+| tail
+| == ./d/f
+| 1
+| two
+| 3
+| 4
+| 5
+| new
+| 6
+| 7
+| 8
+| nine
+| 10
+| 11
+| twelve
+| int one(void)
+| {
+| 	int a = 1;
+| 	return a + 100000;
+| }
+| == ./empty
+| == ./fmt
+| let first = one ( ) ;
+| let second = two ( ) ;
+| // a comment
+| return first + second ;
+| == ./g
+| one
+| == ./nn
+| no newline== ./sp ace
+| a\x0d
+| b
+
+$ cat .git/HEAD
+| ref: refs/heads/main
+

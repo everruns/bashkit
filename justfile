@@ -190,7 +190,7 @@ apidocs: apidocs-python apidocs-ts
 # builtins page. Committed output; the builtins-drift workflow fails on diff.
 regen-builtins:
     cargo run -q --example dump_builtins \
-        --features jq,git,ssh,http_client,python,typescript,sqlite,mcpfs \
+        --features jq,ssh,http_client,python,typescript,sqlite,mcpfs \
         > knowledge/status/builtins.json
 
 # === uutils argument-surface port (POC) ===
@@ -371,6 +371,14 @@ bench-sqlite:
     ./scripts/bench-sqlite.sh
     pnpm --dir site run data:performance
 
+# The git command beside real git, e.g. just bench-git --repo ~/linux --big
+bench-git *ARGS:
+    ./scripts/bench-git.sh {{ARGS}}
+
+# How close the git command is to real git: verifiers/git/README.md
+verify-git *ARGS:
+    verifiers/git/verify {{ARGS}}
+
 # Python runtimes (CPython wasm vs Monty): raw start, per call, compute, load
 bench-python:
     ./scripts/bench-python.sh
@@ -495,9 +503,9 @@ release-check:
     echo "Dry-run publish all release crates..."
     cargo publish --dry-run --allow-dirty \
         -p bashkit-cpython-wasm -p bashkit-monty-types -p bashkit-monty \
-        -p bashkit -p bashkit-cli -p bashkit-scripted-tool
+        -p bashkit -p bashkit-git -p bashkit-cli -p bashkit-scripted-tool
 
-    # The contrib crates are workspaces of their own, so Cargo can't stage the
+    # The other contrib crates are workspaces of their own, so Cargo can't stage the
     # new bashkit for them. CI builds and tests them against it; here only the
     # archive is checked. Its lockfile needs the published bashkit.
     for crate in markkit fetchkit; do

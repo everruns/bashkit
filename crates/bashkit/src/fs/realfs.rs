@@ -631,6 +631,21 @@ fn symlink_metadata(dir: &Dir, rel: &Path) -> std::io::Result<cap_std::fs::Metad
     }
 }
 
+/// A small read that the kernel can answer from memory, without the way over a
+/// worker thread, which takes ten times as long as the read. `None`: it would
+/// have to wait for the disk. Fewer bytes than asked for may be the end.
+#[cfg(target_os = "linux")]
+fn read_cached(file: &std::fs::File, offset: u64, len: usize) -> Option<Vec<u8>> {
+    if len == 0 || len > 128 * 1024 {
+        return None;
+    }
+    let mut part = vec![0; len];
+    let buffers = &mut [std::io::IoSliceMut::new(&mut part)];
+    let read = rustix::io::preadv2(file, buffers, offset, rustix::io::ReadWriteFlags::NOWAIT);
+    part.truncate(read.ok()?);
+    Some(part)
+}
+
 /// An open host file. Writes through `RealFs` replace files, so this one
 /// keeps its contents unless the host changes them in place.
 struct RealFileReader {
@@ -642,6 +657,12 @@ struct RealFileReader {
 impl super::FileReader for RealFileReader {
     async fn read_at(&mut self, offset: u64, max_len: usize) -> Result<Vec<u8>> {
         const MOST: usize = 1 << 20;
+        #[cfg(target_os = "linux")]
+        if let Some(part) = read_cached(&self.file, offset, max_len.min(MOST))
+            && part.len() == max_len
+        {
+            return Ok(part);
+        }
         let file = Arc::clone(&self.file);
         let part = tokio::task::spawn_blocking(move || {
             let mut part = vec![0; max_len.min(MOST)];
@@ -697,18 +718,30 @@ impl FsBackend for RealFs {
                 format!("host file exceeds read limit of {limit} bytes"),
             )
         };
-        let mut file = tokio::fs::File::from_std(std_file);
         if size > limit {
             return Err(too_large().into());
         }
         let size = usize::try_from(size).map_err(|_| too_large())?;
+        // One byte more shows a file that grew: that goes the long way.
+        #[cfg(target_os = "linux")]
+        if size > 0
+            && let Some(mut data) = read_cached(&std_file, 0, size.saturating_add(1))
+            && data.len() == size
+        {
+            if charge.is_some() {
+                super::charge_read(charge, size)?;
+            }
+            data.shrink_to_fit();
+            return Ok(data);
+        }
+        let mut file = tokio::fs::File::from_std(std_file);
 
         // THREAT[TM-DOS-148]: Bound actual reads as the file can grow after
         // metadata is sampled or report a size smaller than its contents.
         if charge.is_some() {
             super::charge_read(charge, size)?;
             let mut data = Vec::with_capacity(size);
-            let mut chunk = [0; 8192];
+            let mut chunk = vec![0; size.clamp(8192, 256 * 1024)];
             loop {
                 let count = file.read(&mut chunk).await?;
                 if count == 0 {
@@ -1085,6 +1118,79 @@ mod tests {
         let fs = RealFs::new(dir.path(), RealFsMode::ReadOnly).unwrap();
         let data = fs.read(Path::new("/hello.txt")).await.unwrap();
         assert_eq!(data, b"hello world");
+    }
+
+    /// Files on both sides of the size up to which a read in the page cache
+    /// skips the worker thread: same bytes, same charge, same refusals.
+    #[tokio::test]
+    async fn reads_with_and_without_the_short_way_agree() {
+        use super::super::FileReader;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let most = 128 * 1024;
+        let dir = tempfile::tempdir().unwrap();
+        let path = Path::new("/data");
+        for size in [
+            0,
+            1,
+            4095,
+            4096,
+            most - 2,
+            most - 1,
+            most,
+            most + 1,
+            most * 4,
+        ] {
+            let bytes: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
+            std::fs::write(dir.path().join("data"), &bytes).unwrap();
+            let fs = RealFs::new(dir.path(), RealFsMode::ReadOnly).unwrap();
+            assert_eq!(fs.read(path).await.unwrap(), bytes, "{size}");
+
+            let charged = AtomicUsize::new(0);
+            let count = |n: usize| {
+                charged.fetch_add(n, Ordering::Relaxed);
+                Ok(())
+            };
+            assert_eq!(fs.read_bounded(path, Some(&count)).await.unwrap(), bytes);
+            assert_eq!(charged.load(Ordering::Relaxed), size, "{size}");
+            if size > 0 {
+                let deny = |_: usize| Err(IoError::other("denied").into());
+                assert!(fs.read_bounded(path, Some(&deny)).await.is_err(), "{size}");
+                let fs = fs.with_max_read_size(size as u64 - 1);
+                assert!(fs.read(path).await.is_err(), "{size}");
+            }
+
+            // Parts, also over the end and beyond it.
+            let file = Arc::new(std::fs::File::open(dir.path().join("data")).unwrap());
+            let mut reader = RealFileReader {
+                file,
+                size: size as u64,
+            };
+            for (at, len) in [
+                (0, 1),
+                (0, most),
+                (1, most + 1),
+                (size / 2, size),
+                (size, 10),
+            ] {
+                let end = (at + len).min(size);
+                assert_eq!(
+                    reader.read_at(at as u64, len).await.unwrap(),
+                    bytes.get(at..end).unwrap_or_default(),
+                    "{len} at {at} of {size}"
+                );
+            }
+        }
+    }
+
+    /// The size is asked for before the read: what comes after counts too.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_file_that_grew_is_read_whole() {
+        // The kernel says that these are empty.
+        let fs = RealFs::new("/proc/self", RealFsMode::ReadOnly).unwrap();
+        let status = fs.read(Path::new("/status")).await.unwrap();
+        assert!(status.starts_with(b"Name:"));
     }
 
     #[tokio::test]

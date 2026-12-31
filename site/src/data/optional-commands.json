@@ -13,19 +13,6 @@
     "cli": "on"
   },
   {
-    "id": "git",
-    "commands": [
-      "git"
-    ],
-    "kind": "feature",
-    "summary": "Git repositories on the virtual filesystem.",
-    "guide": "git",
-    "rust": ".git(GitConfig::new())",
-    "python": null,
-    "node": null,
-    "cli": "on"
-  },
-  {
     "id": "ssh",
     "commands": [
       "scp",
@@ -109,6 +96,20 @@
     "python": "in a Terminal",
     "node": "in a Terminal",
     "cli": null
+  },
+  {
+    "id": "git",
+    "commands": [
+      "git"
+    ],
+    "kind": "add-on",
+    "crate": "bashkit-git",
+    "summary": "Real Git repositories: clone, commit, merge, push.",
+    "guide": "git",
+    "rust": ".command(\"git\", Git::new())",
+    "python": null,
+    "node": null,
+    "cli": "on"
   },
   {
     "id": "markkit",

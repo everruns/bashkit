@@ -1,0 +1,178 @@
+$ git init
+| Initialized empty Git repository in /w/r/.git/
+
+$ echo hello > a.txt; mkdir -p d/e; echo deep > d/e/f.txt; git status
+| On branch main
+| 
+| No commits yet
+| 
+| Untracked files:
+|   (use "git add <file>..." to include in what will be committed)
+| 	a.txt
+| 	d/
+| 
+| nothing added to commit but untracked files present (use "git add" to track)
+
+$ git add .; git status
+| On branch main
+| 
+| No commits yet
+| 
+| Changes to be committed:
+|   (use "git rm --cached <file>..." to unstage)
+| 	new file:   a.txt
+| 	new file:   d/e/f.txt
+| 
+
+$ git commit -m 'First commit'
+| [main (root-commit) bb0a319] First commit
+|  Author: A U Thor <author@example.com>
+|  2 files changed, 2 insertions(+)
+|  create mode 100644 a.txt
+|  create mode 100644 d/e/f.txt
+
+$ git log
+| commit bb0a319f446185278a3acc35ee278ff6c374c988
+| Author: A U Thor <author@example.com>
+| Date:   Wed Nov 15 00:14:20 2023 +0200
+| 
+|     First commit
+
+$ echo more >> a.txt; git diff
+| diff --git a/a.txt b/a.txt
+| index ce01362..2227cdd 100644
+| --- a/a.txt
+| +++ b/a.txt
+| @@ -1 +1,2 @@
+|  hello
+| +more
+
+$ git status -s
+|  M a.txt
+
+$ git commit -am 'Second' -m 'With a body'
+| [main 732dfea] Second
+|  Author: A U Thor <author@example.com>
+|  1 file changed, 1 insertion(+)
+
+$ git log --oneline --stat
+| 732dfea Second
+|  a.txt | 1 +
+|  1 file changed, 1 insertion(+)
+| bb0a319 First commit
+|  a.txt     | 1 +
+|  d/e/f.txt | 1 +
+|  2 files changed, 2 insertions(+)
+
+$ git show
+| commit 732dfeaf88bc408e5ee334510a48579494d42d17
+| Author: A U Thor <author@example.com>
+| Date:   Wed Nov 15 00:14:20 2023 +0200
+| 
+|     Second
+|     
+|     With a body
+| 
+| diff --git a/a.txt b/a.txt
+| index ce01362..2227cdd 100644
+| --- a/a.txt
+| +++ b/a.txt
+| @@ -1 +1,2 @@
+|  hello
+| +more
+
+$ rm d/e/f.txt; git status
+| On branch main
+| Changes not staged for commit:
+|   (use "git add/rm <file>..." to update what will be committed)
+|   (use "git restore <file>..." to discard changes in working directory)
+| 	deleted:    d/e/f.txt
+| 
+| no changes added to commit (use "git add" and/or "git commit -a")
+
+$ git checkout -- d/e/f.txt; ls d/e
+| f.txt
+
+$ git mv a.txt b.txt; git status
+| On branch main
+| Changes to be committed:
+|   (use "git restore --staged <file>..." to unstage)
+| 	renamed:    a.txt -> b.txt
+| 
+
+$ git diff --cached
+| diff --git a/a.txt b/b.txt
+| similarity index 100%
+| rename from a.txt
+| rename to b.txt
+
+$ git diff --cached -M --stat
+|  a.txt => b.txt | 0
+|  1 file changed, 0 insertions(+), 0 deletions(-)
+
+$ git commit -m rename; git log --follow --oneline -- b.txt
+| [main c2f2250] rename
+|  Author: A U Thor <author@example.com>
+|  1 file changed, 0 insertions(+), 0 deletions(-)
+|  rename a.txt => b.txt (100%)
+| c2f2250 rename
+| 732dfea Second
+| bb0a319 First commit
+
+$ git log --graph --oneline --all
+| * c2f2250 rename
+| * 732dfea Second
+| * bb0a319 First commit
+
+$ git cat-file -p HEAD; git cat-file -p HEAD^{tree}; git cat-file -t HEAD:b.txt
+| tree 8b3a5c869c87fb619c2d7a16ed313282dcc59dcd
+| parent 732dfeaf88bc408e5ee334510a48579494d42d17
+| author A U Thor <author@example.com> 1700000060 +0200
+| committer C O Mitter <committer@example.com> 1700000060 +0200
+| 
+| rename
+| 100644 blob 2227cddb7f6318ea735a1c4adb52f5cd36c5783c	b.txt
+| 040000 tree ad3be6951533a7901d1b106bb44a18522ee6fe30	d
+| blob
+
+$ git frobnicate
+! git: 'frobnicate' is not a git command. See 'git --help'.
+= 1
+
+$ git log nosuch
+! fatal: ambiguous argument 'nosuch': unknown revision or path not in the working tree.
+! Use '--' to separate paths from revisions, like this:
+! 'git <command> [<revision>...] -- [<file>...]'
+= 128
+
+$ git fsck --strict
+
+$ cd /w/r; git for-each-ref
+| c2f2250fb80de04af110e544e7adb9f4f45ce541 commit	refs/heads/main
+
+$ git status --porcelain=v2 --branch
+| # branch.oid c2f2250fb80de04af110e544e7adb9f4f45ce541
+| # branch.head main
+
+$ git ls-files -s
+| 100644 2227cddb7f6318ea735a1c4adb52f5cd36c5783c 0	b.txt
+| 100644 4cdb2265d30204be5463b38174b2e8e717982405 0	d/e/f.txt
+
+$ git reflog show --all 2>/dev/null | sort
+| 732dfea HEAD@{1}: commit: Second
+| 732dfea refs/heads/main@{1}: commit: Second
+| bb0a319 HEAD@{2}: commit (initial): First commit
+| bb0a319 refs/heads/main@{2}: commit (initial): First commit
+| c2f2250 HEAD@{0}: commit: rename
+| c2f2250 refs/heads/main@{0}: commit: rename
+
+$ find . -name .git -prune -o -type f -print | LC_ALL=C sort | while read -r f; do printf '== %s\n' "$f"; cat "$f"; done
+| == ./b.txt
+| hello
+| more
+| == ./d/e/f.txt
+| deep
+
+$ cat .git/HEAD
+| ref: refs/heads/main
+

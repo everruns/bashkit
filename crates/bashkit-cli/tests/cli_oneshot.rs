@@ -1077,11 +1077,11 @@ fn git_is_enabled_by_default() {
 }
 
 #[test]
-fn no_git_disables_the_git_builtin() {
+fn no_git_disables_git() {
     let out = run(&["--no-git", "-c", "git init /repo"]);
     assert_ne!(code(&out), 0);
     assert!(
-        stderr(&out).contains("not configured"),
+        stderr(&out).contains("command not found"),
         "stderr: {}",
         stderr(&out)
     );

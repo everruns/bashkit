@@ -1,0 +1,1713 @@
+$ git init -q . && commit one a "$(seq 1 40)" && mkdir d && commit two d/b "$(printf 'int main(void)\n{\n\tint x = 1;\n\treturn x;\n}\n')" && printf 'bin\0ary\n' >bin && ln -s a link && git add . && tick && git commit -qm three
+
+$ sed -i 's/^10$/ten/;s/^30$/thirty/;5d' a; printf 'int main(void)\n{\n\tint  x = 2;\n\n\treturn x;\n}\n' >d/b; printf 'bin\0other\n' >bin; rm link; ln -s d link; echo new >n; git add -N n
+
+$ git status --short
+|  M a
+|  M bin
+|  M d/b
+|  M link
+|  A n
+
+$ git diff
+| diff --git a/a b/a
+| index 1c99002..8f7439e 100644
+| --- a/a
+| +++ b/a
+| @@ -2,12 +2,11 @@
+|  2
+|  3
+|  4
+| -5
+|  6
+|  7
+|  8
+|  9
+| -10
+| +ten
+|  11
+|  12
+|  13
+| @@ -27,7 +26,7 @@
+|  27
+|  28
+|  29
+| -30
+| +thirty
+|  31
+|  32
+|  33
+| diff --git a/bin b/bin
+| index 7989678..4e7db97 100644
+| Binary files a/bin and b/bin differ
+| diff --git a/d/b b/d/b
+| index 462d89b..c340eb5 100644
+| --- a/d/b
+| +++ b/d/b
+| @@ -1,5 +1,6 @@
+|  int main(void)
+|  {
+| -	int x = 1;
+| +	int  x = 2;
+| +
+|  	return x;
+|  }
+| diff --git a/link b/link
+| index 2e65efe..c59d9b6 120000
+| --- a/link
+| +++ b/link
+| @@ -1 +1 @@
+| -a
+| \ No newline at end of file
+| +d
+| \ No newline at end of file
+| diff --git a/n b/n
+| new file mode 100644
+| index 0000000..3e75765
+| --- /dev/null
+| +++ b/n
+| @@ -0,0 +1 @@
+| +new
+
+$ git diff -U1
+| diff --git a/a b/a
+| index 1c99002..8f7439e 100644
+| --- a/a
+| +++ b/a
+| @@ -4,3 +4,2 @@
+|  4
+| -5
+|  6
+| @@ -9,3 +8,3 @@
+|  9
+| -10
+| +ten
+|  11
+| @@ -29,3 +28,3 @@
+|  29
+| -30
+| +thirty
+|  31
+| diff --git a/bin b/bin
+| index 7989678..4e7db97 100644
+| Binary files a/bin and b/bin differ
+| diff --git a/d/b b/d/b
+| index 462d89b..c340eb5 100644
+| --- a/d/b
+| +++ b/d/b
+| @@ -2,3 +2,4 @@ int main(void)
+|  {
+| -	int x = 1;
+| +	int  x = 2;
+| +
+|  	return x;
+| diff --git a/link b/link
+| index 2e65efe..c59d9b6 120000
+| --- a/link
+| +++ b/link
+| @@ -1 +1 @@
+| -a
+| \ No newline at end of file
+| +d
+| \ No newline at end of file
+| diff --git a/n b/n
+| new file mode 100644
+| index 0000000..3e75765
+| --- /dev/null
+| +++ b/n
+| @@ -0,0 +1 @@
+| +new
+
+$ git diff --stat
+|  a    |   5 ++---
+|  bin  | Bin 8 -> 10 bytes
+|  d/b  |   3 ++-
+|  link |   2 +-
+|  n    |   1 +
+|  5 files changed, 6 insertions(+), 5 deletions(-)
+
+$ git diff --numstat
+| 2	3	a
+| -	-	bin
+| 2	1	d/b
+| 1	1	link
+| 1	0	n
+
+$ git diff --shortstat
+|  5 files changed, 6 insertions(+), 5 deletions(-)
+
+$ git diff --summary
+|  create mode 100644 n
+
+$ git diff --name-only
+| a
+| bin
+| d/b
+| link
+| n
+
+$ git diff --name-status
+| M	a
+| M	bin
+| M	d/b
+| M	link
+| A	n
+
+$ git diff --raw
+| :100644 100644 1c99002 0000000 M	a
+| :100644 100644 7989678 0000000 M	bin
+| :100644 100644 462d89b 0000000 M	d/b
+| :120000 120000 2e65efe 0000000 M	link
+| :000000 100644 0000000 0000000 A	n
+
+$ git diff --raw --abbrev=10
+| :100644 100644 1c99002b20 0000000000 M	a
+| :100644 100644 7989678ab4 0000000000 M	bin
+| :100644 100644 462d89b2e9 0000000000 M	d/b
+| :120000 120000 2e65efe2a1 0000000000 M	link
+| :000000 100644 0000000000 0000000000 A	n
+
+$ git diff --compact-summary
+|  a       |   5 ++---
+|  bin     | Bin 8 -> 10 bytes
+|  d/b     |   3 ++-
+|  link    |   2 +-
+|  n (new) |   1 +
+|  5 files changed, 6 insertions(+), 5 deletions(-)
+
+$ git diff --patch-with-stat -- a
+|  a | 5 ++---
+|  1 file changed, 2 insertions(+), 3 deletions(-)
+| 
+| diff --git a/a b/a
+| index 1c99002..8f7439e 100644
+| --- a/a
+| +++ b/a
+| @@ -2,12 +2,11 @@
+|  2
+|  3
+|  4
+| -5
+|  6
+|  7
+|  8
+|  9
+| -10
+| +ten
+|  11
+|  12
+|  13
+| @@ -27,7 +26,7 @@
+|  27
+|  28
+|  29
+| -30
+| +thirty
+|  31
+|  32
+|  33
+
+$ git diff -s
+
+$ git diff --exit-code -s; echo $?
+| 1
+
+$ git diff --quiet; echo $?
+| 1
+
+$ git diff -z --name-only | tr '\0' '@'
+| a@bin@d/b@link@n@\
+
+$ echo; git diff -z --numstat | tr '\0' '@'
+| 
+| 2	3	a@-	-	bin@2	1	d/b@1	1	link@1	0	n@\
+
+$ echo; git diff --cumulative; git diff -w d/b
+| 
+|   37.6% d/
+| diff --git a/d/b b/d/b
+| index 462d89b..c340eb5 100644
+| --- a/d/b
+| +++ b/d/b
+| @@ -1,5 +1,6 @@
+|  int main(void)
+|  {
+| -	int x = 1;
+| +	int  x = 2;
+| +
+|  	return x;
+|  }
+
+$ git diff -b d/b
+| diff --git a/d/b b/d/b
+| index 462d89b..c340eb5 100644
+| --- a/d/b
+| +++ b/d/b
+| @@ -1,5 +1,6 @@
+|  int main(void)
+|  {
+| -	int x = 1;
+| +	int  x = 2;
+| +
+|  	return x;
+|  }
+
+$ git diff --ignore-blank-lines d/b
+| diff --git a/d/b b/d/b
+| index 462d89b..c340eb5 100644
+| --- a/d/b
+| +++ b/d/b
+| @@ -1,5 +1,6 @@
+|  int main(void)
+|  {
+| -	int x = 1;
+| +	int  x = 2;
+| +
+|  	return x;
+|  }
+
+$ git diff --ignore-space-at-eol d/b
+| diff --git a/d/b b/d/b
+| index 462d89b..c340eb5 100644
+| --- a/d/b
+| +++ b/d/b
+| @@ -1,5 +1,6 @@
+|  int main(void)
+|  {
+| -	int x = 1;
+| +	int  x = 2;
+| +
+|  	return x;
+|  }
+
+$ git diff --ignore-cr-at-eol d/b
+| diff --git a/d/b b/d/b
+| index 462d89b..c340eb5 100644
+| --- a/d/b
+| +++ b/d/b
+| @@ -1,5 +1,6 @@
+|  int main(void)
+|  {
+| -	int x = 1;
+| +	int  x = 2;
+| +
+|  	return x;
+|  }
+
+$ git diff -I'x' d/b
+| diff --git a/d/b b/d/b
+| index 462d89b..c340eb5 100644
+| --- a/d/b
+| +++ b/d/b
+| @@ -1,5 +1,6 @@
+|  int main(void)
+|  {
+| -	int x = 1;
+| +	int  x = 2;
+| +
+|  	return x;
+|  }
+
+$ git diff -W d/b
+| diff --git a/d/b b/d/b
+| index 462d89b..c340eb5 100644
+| --- a/d/b
+| +++ b/d/b
+| @@ -1,5 +1,6 @@
+|  int main(void)
+|  {
+| -	int x = 1;
+| +	int  x = 2;
+| +
+|  	return x;
+|  }
+
+$ git diff --inter-hunk-context=30 a
+| diff --git a/a b/a
+| index 1c99002..8f7439e 100644
+| --- a/a
+| +++ b/a
+| @@ -2,32 +2,31 @@
+|  2
+|  3
+|  4
+| -5
+|  6
+|  7
+|  8
+|  9
+| -10
+| +ten
+|  11
+|  12
+|  13
+|  14
+|  15
+|  16
+|  17
+|  18
+|  19
+|  20
+|  21
+|  22
+|  23
+|  24
+|  25
+|  26
+|  27
+|  28
+|  29
+| -30
+| +thirty
+|  31
+|  32
+|  33
+
+$ git diff --minimal a
+| diff --git a/a b/a
+| index 1c99002..8f7439e 100644
+| --- a/a
+| +++ b/a
+| @@ -2,12 +2,11 @@
+|  2
+|  3
+|  4
+| -5
+|  6
+|  7
+|  8
+|  9
+| -10
+| +ten
+|  11
+|  12
+|  13
+| @@ -27,7 +26,7 @@
+|  27
+|  28
+|  29
+| -30
+| +thirty
+|  31
+|  32
+|  33
+
+$ git diff --patience d/b
+| diff --git a/d/b b/d/b
+| index 462d89b..c340eb5 100644
+| --- a/d/b
+| +++ b/d/b
+| @@ -1,5 +1,6 @@
+|  int main(void)
+|  {
+| -	int x = 1;
+| +	int  x = 2;
+| +
+|  	return x;
+|  }
+
+$ git diff --histogram d/b
+| diff --git a/d/b b/d/b
+| index 462d89b..c340eb5 100644
+| --- a/d/b
+| +++ b/d/b
+| @@ -1,5 +1,6 @@
+|  int main(void)
+|  {
+| -	int x = 1;
+| +	int  x = 2;
+| +
+|  	return x;
+|  }
+
+$ git diff --diff-algorithm=myers d/b
+| diff --git a/d/b b/d/b
+| index 462d89b..c340eb5 100644
+| --- a/d/b
+| +++ b/d/b
+| @@ -1,5 +1,6 @@
+|  int main(void)
+|  {
+| -	int x = 1;
+| +	int  x = 2;
+| +
+|  	return x;
+|  }
+
+$ git diff --diff-algorithm=nope d/b
+! error: option diff-algorithm accepts "myers", "minimal", "patience" and "histogram"
+= 129
+
+$ git diff --indent-heuristic --no-indent-heuristic a
+| diff --git a/a b/a
+| index 1c99002..8f7439e 100644
+| --- a/a
+| +++ b/a
+| @@ -2,12 +2,11 @@
+|  2
+|  3
+|  4
+| -5
+|  6
+|  7
+|  8
+|  9
+| -10
+| +ten
+|  11
+|  12
+|  13
+| @@ -27,7 +26,7 @@
+|  27
+|  28
+|  29
+| -30
+| +thirty
+|  31
+|  32
+|  33
+
+$ git diff --word-diff d/b
+| diff --git a/d/b b/d/b
+| index 462d89b..c340eb5 100644
+| --- a/d/b
+| +++ b/d/b
+| @@ -1,5 +1,6 @@
+| int main(void)
+| {
+| 	int  x = [-1;-]{+2;+}
+| 
+| 	return x;
+| }
+
+$ git diff --word-diff=porcelain d/b
+| diff --git a/d/b b/d/b
+| index 462d89b..c340eb5 100644
+| --- a/d/b
+| +++ b/d/b
+| @@ -1,5 +1,6 @@
+|  int main(void)
+| ~
+|  {
+| ~
+|  	int  x = 
+| -1;
+| +2;
+| ~
+| ~
+|  	return x;
+| ~
+|  }
+| ~
+
+$ git diff --word-diff=color d/b | cat -v
+| ^[[1mdiff --git a/d/b b/d/b^[[m
+| ^[[1mindex 462d89b..c340eb5 100644^[[m
+| ^[[1m--- a/d/b^[[m
+| ^[[1m+++ b/d/b^[[m
+| ^[[36m@@ -1,5 +1,6 @@^[[m
+| int main(void)^[[m
+| {^[[m
+| 	int  x = ^[[31m1;^[[m^[[32m2;^[[m
+| 
+| 	return x;^[[m
+| }^[[m
+
+$ git diff --color-words d/b | cat -v
+| ^[[1mdiff --git a/d/b b/d/b^[[m
+| ^[[1mindex 462d89b..c340eb5 100644^[[m
+| ^[[1m--- a/d/b^[[m
+| ^[[1m+++ b/d/b^[[m
+| ^[[36m@@ -1,5 +1,6 @@^[[m
+| int main(void)^[[m
+| {^[[m
+| 	int  x = ^[[31m1;^[[m^[[32m2;^[[m
+| 
+| 	return x;^[[m
+| }^[[m
+
+$ git diff --word-diff-regex=. d/b
+| diff --git a/d/b b/d/b
+| index 462d89b..c340eb5 100644
+| --- a/d/b
+| +++ b/d/b
+| @@ -1,5 +1,6 @@
+| int main(void)
+| {
+| 	int {+ +}x = [-1-]{+2+};
+| 
+| 	return x;
+| }
+
+$ git diff --word-diff=none d/b
+| diff --git a/d/b b/d/b
+| index 462d89b..c340eb5 100644
+| --- a/d/b
+| +++ b/d/b
+| @@ -1,5 +1,6 @@
+|  int main(void)
+|  {
+| -	int x = 1;
+| +	int  x = 2;
+| +
+|  	return x;
+|  }
+
+$ git diff --color=always | cat -v
+| ^[[1mdiff --git a/a b/a^[[m
+| ^[[1mindex 1c99002..8f7439e 100644^[[m
+| ^[[1m--- a/a^[[m
+| ^[[1m+++ b/a^[[m
+| ^[[36m@@ -2,12 +2,11 @@^[[m
+|  2^[[m
+|  3^[[m
+|  4^[[m
+| ^[[31m-5^[[m
+|  6^[[m
+|  7^[[m
+|  8^[[m
+|  9^[[m
+| ^[[31m-10^[[m
+| ^[[32m+^[[m^[[32mten^[[m
+|  11^[[m
+|  12^[[m
+|  13^[[m
+| ^[[36m@@ -27,7 +26,7 @@^[[m
+|  27^[[m
+|  28^[[m
+|  29^[[m
+| ^[[31m-30^[[m
+| ^[[32m+^[[m^[[32mthirty^[[m
+|  31^[[m
+|  32^[[m
+|  33^[[m
+| ^[[1mdiff --git a/bin b/bin^[[m
+| ^[[1mindex 7989678..4e7db97 100644^[[m
+| Binary files a/bin and b/bin differ
+| ^[[1mdiff --git a/d/b b/d/b^[[m
+| ^[[1mindex 462d89b..c340eb5 100644^[[m
+| ^[[1m--- a/d/b^[[m
+| ^[[1m+++ b/d/b^[[m
+| ^[[36m@@ -1,5 +1,6 @@^[[m
+|  int main(void)^[[m
+|  {^[[m
+| ^[[31m-	int x = 1;^[[m
+| ^[[32m+^[[m	^[[32mint  x = 2;^[[m
+| ^[[32m+^[[m
+|  	return x;^[[m
+|  }^[[m
+| ^[[1mdiff --git a/link b/link^[[m
+| ^[[1mindex 2e65efe..c59d9b6 120000^[[m
+| ^[[1m--- a/link^[[m
+| ^[[1m+++ b/link^[[m
+| ^[[36m@@ -1 +1 @@^[[m
+| ^[[31m-a^[[m
+| \ No newline at end of file^[[m
+| ^[[32m+^[[m^[[32md^[[m
+| \ No newline at end of file^[[m
+| ^[[1mdiff --git a/n b/n^[[m
+| ^[[1mnew file mode 100644^[[m
+| ^[[1mindex 0000000..3e75765^[[m
+| ^[[1m--- /dev/null^[[m
+| ^[[1m+++ b/n^[[m
+| ^[[36m@@ -0,0 +1 @@^[[m
+| ^[[32m+^[[m^[[32mnew^[[m
+
+$ git diff --color=always --color-moved d/b | cat -v
+| ^[[1mdiff --git a/d/b b/d/b^[[m
+| ^[[1mindex 462d89b..c340eb5 100644^[[m
+| ^[[1m--- a/d/b^[[m
+| ^[[1m+++ b/d/b^[[m
+| ^[[36m@@ -1,5 +1,6 @@^[[m
+|  int main(void)^[[m
+|  {^[[m
+| ^[[31m-	int x = 1;^[[m
+| ^[[32m+^[[m	^[[32mint  x = 2;^[[m
+| ^[[32m+^[[m
+|  	return x;^[[m
+|  }^[[m
+
+$ git diff --ws-error-highlight=all --color d/b | cat -v
+| ^[[1mdiff --git a/d/b b/d/b^[[m
+| ^[[1mindex 462d89b..c340eb5 100644^[[m
+| ^[[1m--- a/d/b^[[m
+| ^[[1m+++ b/d/b^[[m
+| ^[[36m@@ -1,5 +1,6 @@^[[m
+|  ^[[mint main(void)^[[m
+|  ^[[m{^[[m
+| ^[[31m-^[[m	^[[31mint x = 1;^[[m
+| ^[[32m+^[[m	^[[32mint  x = 2;^[[m
+| ^[[32m+^[[m
+|  ^[[m	return x;^[[m
+|  ^[[m}^[[m
+
+$ git diff --color=nope
+! error: option `color' expects "always", "auto", or "never"
+= 129
+
+$ git diff --output-indicator-new='>' --output-indicator-old='<' d/b
+| diff --git a/d/b b/d/b
+| index 462d89b..c340eb5 100644
+| --- a/d/b
+| +++ b/d/b
+| @@ -1,5 +1,6 @@
+|  int main(void)
+|  {
+| <	int x = 1;
+| >	int  x = 2;
+| >
+|  	return x;
+|  }
+
+$ git diff --src-prefix=x/ --dst-prefix=y/ d/b
+| diff --git x/d/b y/d/b
+| index 462d89b..c340eb5 100644
+| --- x/d/b
+| +++ y/d/b
+| @@ -1,5 +1,6 @@
+|  int main(void)
+|  {
+| -	int x = 1;
+| +	int  x = 2;
+| +
+|  	return x;
+|  }
+
+$ git diff --no-prefix d/b
+| diff --git d/b d/b
+| index 462d89b..c340eb5 100644
+| --- d/b
+| +++ d/b
+| @@ -1,5 +1,6 @@
+|  int main(void)
+|  {
+| -	int x = 1;
+| +	int  x = 2;
+| +
+|  	return x;
+|  }
+
+$ git diff --default-prefix d/b
+| diff --git a/d/b b/d/b
+| index 462d89b..c340eb5 100644
+| --- a/d/b
+| +++ b/d/b
+| @@ -1,5 +1,6 @@
+|  int main(void)
+|  {
+| -	int x = 1;
+| +	int  x = 2;
+| +
+|  	return x;
+|  }
+
+$ git -c diff.noprefix=true diff --stat d/b
+|  d/b | 3 ++-
+|  1 file changed, 2 insertions(+), 1 deletion(-)
+
+$ git -c diff.mnemonicPrefix=true diff d/b
+| diff --git i/d/b w/d/b
+| index 462d89b..c340eb5 100644
+| --- i/d/b
+| +++ w/d/b
+| @@ -1,5 +1,6 @@
+|  int main(void)
+|  {
+| -	int x = 1;
+| +	int  x = 2;
+| +
+|  	return x;
+|  }
+
+$ git diff --line-prefix='| ' d/b
+| | diff --git a/d/b b/d/b
+| | index 462d89b..c340eb5 100644
+| | --- a/d/b
+| | +++ b/d/b
+| | @@ -1,5 +1,6 @@
+| |  int main(void)
+| |  {
+| | -	int x = 1;
+| | +	int  x = 2;
+| | +
+| |  	return x;
+| |  }
+
+$ git diff --full-index bin
+| diff --git a/bin b/bin
+| index 7989678ab4a6aa63e80faf3ec63f094f48d780f7..4e7db979a227797c30b3c15cbd75f2a955a53cf4 100644
+| Binary files a/bin and b/bin differ
+
+$ git diff --binary bin
+| diff --git a/bin b/bin
+| index 7989678ab4a6aa63e80faf3ec63f094f48d780f7..4e7db979a227797c30b3c15cbd75f2a955a53cf4 100644
+| GIT binary patch
+| literal 10
+| RcmYew%wxze$w)2Y0ss@517-jK
+| 
+| literal 8
+| PcmYew%wtF_s^kIy3}FJ0
+| 
+
+$ git diff --text bin | cat -v
+| diff --git a/bin b/bin
+| index 7989678..4e7db97 100644
+| --- a/bin
+| +++ b/bin
+| @@ -1 +1 @@
+| -bin^@ary
+| +bin^@other
+
+$ git diff -R d/b
+| diff --git b/d/b a/d/b
+| index c340eb5..462d89b 100644
+| --- b/d/b
+| +++ a/d/b
+| @@ -1,6 +1,5 @@
+|  int main(void)
+|  {
+| -	int  x = 2;
+| -
+| +	int x = 1;
+|  	return x;
+|  }
+
+$ git diff --relative=d
+| diff --git a/b b/b
+| index 462d89b..c340eb5 100644
+| --- a/b
+| +++ b/b
+| @@ -1,5 +1,6 @@
+|  int main(void)
+|  {
+| -	int x = 1;
+| +	int  x = 2;
+| +
+|  	return x;
+|  }
+
+$ cd d; git diff --relative --name-only
+| b
+
+$ git diff --name-only
+| a
+| bin
+| d/b
+| link
+| n
+
+$ git diff --no-relative --stat
+|  a    |   5 ++---
+|  bin  | Bin 8 -> 10 bytes
+|  d/b  |   3 ++-
+|  link |   2 +-
+|  n    |   1 +
+|  5 files changed, 6 insertions(+), 5 deletions(-)
+
+$ cd ..; git diff --stat=30
+|  a    |   5 ++---
+|  bin  | Bin 8 -> 10 bytes
+|  d/b  |   3 ++-
+|  link |   2 +-
+|  n    |   1 +
+|  5 files changed, 6 insertions(+), 5 deletions(-)
+
+$ git diff --stat=60,20,2
+|  a   |   5 ++---
+|  bin | Bin 8 -> 10 bytes
+|  ...
+|  5 files changed, 6 insertions(+), 5 deletions(-)
+
+$ git diff --stat-width=40 --stat-name-width=5 --stat-graph-width=10
+|  a    |   5 ++---
+|  bin  | Bin 8 -> 10 bytes
+|  d/b  |   3 ++-
+|  link |   2 +-
+|  n    |   1 +
+|  5 files changed, 6 insertions(+), 5 deletions(-)
+
+$ git diff --stat-count=1
+|  a | 5 ++---
+|  ...
+|  5 files changed, 6 insertions(+), 5 deletions(-)
+
+$ git diff --dirstat
+|   37.6% d/
+
+$ git diff --diff-filter=M --name-only
+| a
+| bin
+| d/b
+| link
+
+$ git diff --diff-filter=m --name-only
+| n
+
+$ git diff --ita-invisible-in-index --stat
+|  a    |   5 ++---
+|  bin  | Bin 8 -> 10 bytes
+|  d/b  |   3 ++-
+|  link |   2 +-
+|  n    |   1 +
+|  5 files changed, 6 insertions(+), 5 deletions(-)
+
+$ git diff --ita-visible-in-index --name-status
+| M	a
+| M	bin
+| M	d/b
+| M	link
+| M	n
+
+$ git diff HEAD~1 --stat
+|  a    |   5 ++---
+|  bin  | Bin 0 -> 10 bytes
+|  d/b  |   3 ++-
+|  link |   1 +
+|  n    |   1 +
+|  5 files changed, 6 insertions(+), 4 deletions(-)
+
+$ git diff HEAD~1 HEAD
+| diff --git a/bin b/bin
+| new file mode 100644
+| index 0000000..7989678
+| Binary files /dev/null and b/bin differ
+| diff --git a/link b/link
+| new file mode 120000
+| index 0000000..2e65efe
+| --- /dev/null
+| +++ b/link
+| @@ -0,0 +1 @@
+| +a
+| \ No newline at end of file
+
+$ git diff HEAD~2..HEAD --name-status
+| A	bin
+| A	d/b
+| A	link
+
+$ git diff HEAD~2...HEAD --name-only
+| bin
+| d/b
+| link
+
+$ git diff HEAD:a a | head -5
+| diff --git a/a b/a
+| index 1c99002..8f7439e 100644
+| --- a/a
+| +++ b/a
+| @@ -2,12 +2,11 @@
+
+$ git diff HEAD:a HEAD:d/b --stat
+|  a => d/b | 45 +++++----------------------------------------
+|  1 file changed, 5 insertions(+), 40 deletions(-)
+
+$ git diff nope
+! fatal: ambiguous argument 'nope': unknown revision or path not in the working tree.
+! Use '--' to separate paths from revisions, like this:
+! 'git <command> [<revision>...] -- [<file>...]'
+= 128
+
+$ git diff HEAD~1 HEAD d
+
+$ git diff HEAD~1 HEAD -- nope
+
+$ git diff --merge-base HEAD~1 --name-only
+| a
+| bin
+| d/b
+| link
+| n
+
+$ git diff HEAD HEAD~1 HEAD~2
+| diff --cc bin
+| index 0000000,0000000..7989678
+| new file mode 100644
+| Binary files differ
+| diff --cc link
+| index 0000000,0000000..2e65efe
+| new file mode 120000
+| --- /dev/null
+| +++ b/link
+| @@@ -1,0 -1,0 +1,1 @@@
+| ++a
+
+$ git diff a
+| diff --git a/a b/a
+| index 1c99002..8f7439e 100644
+| --- a/a
+| +++ b/a
+| @@ -2,12 +2,11 @@
+|  2
+|  3
+|  4
+| -5
+|  6
+|  7
+|  8
+|  9
+| -10
+| +ten
+|  11
+|  12
+|  13
+| @@ -27,7 +26,7 @@
+|  27
+|  28
+|  29
+| -30
+| +thirty
+|  31
+|  32
+|  33
+
+$ git diff --cached
+
+$ git add a; git diff --cached --stat
+|  a | 5 ++---
+|  1 file changed, 2 insertions(+), 3 deletions(-)
+
+$ git diff --staged HEAD~1 --name-only
+| a
+| bin
+| link
+
+$ git diff --cached nope
+! fatal: ambiguous argument 'nope': unknown revision or path not in the working tree.
+! Use '--' to separate paths from revisions, like this:
+! 'git <command> [<revision>...] -- [<file>...]'
+= 128
+
+$ git reset -q --hard; printf '1\n2 \n\t 3\n<<<<<<< x\n\n\n' >ws; git add ws; git diff --cached --check; echo $?; git diff --cached --color | cat -v; git -c core.whitespace=tab-in-indent,-trailing-space diff --cached --check; printf 'no end' >ne; git add ne; git diff --cached ne; printf 'no end\n' >ne; git diff ne; git reset -q --hard; rm -f ws ne
+| ws:2: trailing whitespace.
+| +2 
+| ws:4: leftover conflict marker
+| ws:5: new blank line at EOF.
+| 2
+| ^[[1mdiff --git a/ws b/ws^[[m
+| ^[[1mnew file mode 100644^[[m
+| ^[[1mindex 0000000..eb0d341^[[m
+| ^[[1m--- /dev/null^[[m
+| ^[[1m+++ b/ws^[[m
+| ^[[36m@@ -0,0 +1,6 @@^[[m
+| ^[[32m+^[[m^[[32m1^[[m
+| ^[[32m+^[[m^[[32m2^[[m^[[41m ^[[m
+| ^[[32m+^[[m	^[[32m 3^[[m
+| ^[[32m+^[[m^[[32m<<<<<<< x^[[m
+| ^[[32m+^[[m
+| ^[[32m+^[[m
+| ws:3: tab in indent.
+| +	 3
+| ws:4: leftover conflict marker
+| diff --git a/ne b/ne
+| new file mode 100644
+| index 0000000..d514c78
+| --- /dev/null
+| +++ b/ne
+| @@ -0,0 +1 @@
+| +no end
+| \ No newline at end of file
+| diff --git a/ne b/ne
+| index d514c78..739de32 100644
+| --- a/ne
+| +++ b/ne
+| @@ -1 +1 @@
+| -no end
+| \ No newline at end of file
+| +no end
+
+$ git mv a moved && sed -i 1d moved && cp d/b d/copy && git add -A && git diff --cached -M --stat
+|  d/copy     | 5 +++++
+|  a => moved | 1 -
+|  2 files changed, 5 insertions(+), 1 deletion(-)
+
+$ git diff --cached -M90% --name-status
+| A	d/copy
+| R098	a	moved
+
+$ git diff --cached -M100% --name-status
+| D	a
+| A	d/copy
+| A	moved
+
+$ git diff --cached --no-renames --name-status
+| D	a
+| A	d/copy
+| A	moved
+
+$ git diff --cached -C --find-copies-harder --name-status
+| C100	d/b	d/copy
+| R098	a	moved
+
+$ git diff --cached -C -C
+| diff --git a/d/b b/d/copy
+| similarity index 100%
+| copy from d/b
+| copy to d/copy
+| diff --git a/a b/moved
+| similarity index 98%
+| rename from a
+| rename to moved
+| index 1c99002..f9a8058 100644
+| --- a/a
+| +++ b/moved
+| @@ -1,4 +1,3 @@
+| -1
+|  2
+|  3
+|  4
+
+$ git diff --cached -D --stat
+|  d/copy     | 5 +++++
+|  a => moved | 1 -
+|  2 files changed, 5 insertions(+), 1 deletion(-)
+
+$ git diff --cached -M -D HEAD | head -8
+| diff --git a/d/copy b/d/copy
+| new file mode 100644
+| index 0000000..462d89b
+| --- /dev/null
+| +++ b/d/copy
+| @@ -0,0 +1,5 @@
+| +int main(void)
+| +{
+
+$ git diff --cached -l1 -M --name-status
+| D	a
+| A	d/copy
+| A	moved
+! warning: exhaustive rename detection was skipped due to too many files.
+! warning: you may want to set your diff.renameLimit variable to at least 2 and retry the command.
+
+$ git -c diff.renames=copies diff --cached --name-status
+| A	d/copy
+| R098	a	moved
+
+$ git diff --cached --summary
+|  create mode 100644 d/copy
+|  rename a => moved (98%)
+
+$ git diff --cached --rename-empty --raw
+| :000000 100644 0000000 462d89b A	d/copy
+| :100644 100644 1c99002 f9a8058 R098	a	moved
+
+$ git diff --cached --no-ext-diff --no-textconv --shortstat
+|  2 files changed, 5 insertions(+), 1 deletion(-)
+
+$ git reset -q --hard; git clean -qfd; chmod +x a; git diff
+| diff --git a/a b/a
+| old mode 100644
+| new mode 100755
+
+$ git diff --summary
+|  mode change 100644 => 100755 a
+
+$ git add a; git diff --cached --stat
+|  a | 0
+|  1 file changed, 0 insertions(+), 0 deletions(-)
+
+$ git -c core.fileMode=false status --short
+| M  a
+
+$ git reset -q --hard; rm a; mkdir a; echo x >a/x; git add -A
+
+$ git diff --cached --stat
+|  a   | 40 ----------------------------------------
+|  a/x |  1 +
+|  2 files changed, 1 insertion(+), 40 deletions(-)
+
+$ git diff --cached --name-status
+| D	a
+| A	a/x
+
+$ git reset -q --hard; rm -r a 2>/dev/null; git checkout -q a; rm link; echo file >link; git diff link
+| diff --git a/link b/link
+| deleted file mode 120000
+| index 2e65efe..0000000
+| --- a/link
+| +++ /dev/null
+| @@ -1 +0,0 @@
+| -a
+| \ No newline at end of file
+| diff --git a/link b/link
+| new file mode 100644
+| index 0000000..f73f309
+| --- /dev/null
+| +++ b/link
+| @@ -0,0 +1 @@
+| +file
+
+$ git add link; git diff --cached --summary
+|  mode change 120000 => 100644 link
+
+$ git reset -q --hard; rm -f d/b; git diff --stat
+|  d/b | 5 -----
+|  1 file changed, 5 deletions(-)
+
+$ git diff -D
+| diff --git a/d/b b/d/b
+| deleted file mode 100644
+| index 462d89b..0000000
+
+$ git diff -R --stat
+|  d/b | 5 +++++
+|  1 file changed, 5 insertions(+)
+
+$ git reset -q --hard; printf 'a\nb\n' >x1; printf 'a\nc\n' >x2; git diff --no-index x1 x2; echo $?
+| diff --git a/x1 b/x2
+| index 422c2b7..0f7bc76 100644
+| --- a/x1
+| +++ b/x2
+| @@ -1,2 +1,2 @@
+|  a
+| -b
+| +c
+| 1
+
+$ git diff --no-index --stat x1 x2
+|  x1 => x2 | 2 +-
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+= 1
+
+$ git diff --no-index x1 x1; echo $?
+| 0
+
+$ git diff --no-index x1 nope
+! error: Could not access 'nope'
+= 1
+
+$ mkdir y1 y2; cp x1 y1/f; cp x2 y2/f; git diff --no-index y1 y2
+| diff --git a/y1/f b/y2/f
+| index 422c2b7..0f7bc76 100644
+| --- a/y1/f
+| +++ b/y2/f
+| @@ -1,2 +1,2 @@
+|  a
+| -b
+| +c
+= 1
+
+$ printf 'a\nb\n' | git diff --no-index - x2
+| diff --git a/- b/x2
+| index 0000000..0f7bc76 100644
+| --- a/-
+| +++ b/x2
+| @@ -1,2 +1,2 @@
+|  a
+| -b
+| +c
+= 1
+
+$ git diff --no-index x1
+! usage: git ...
+= 129
+
+$ cd /; git diff /w/r/x1 /w/r/x2
+| diff --git a/w/r/x1 b/w/r/x2
+| index 422c2b7..0f7bc76 100644
+| --- a/w/r/x1
+| +++ b/w/r/x2
+| @@ -1,2 +1,2 @@
+|  a
+| -b
+| +c
+= 1
+
+$ cd /w/r; rm -r x1 x2 y1 y2; git checkout -q -b l HEAD~1; sed -i 's/^20$/L/' a; echo ll >lf; git add .; tick; git commit -qm left; git checkout -q main; sed -i 's/^20$/R/' a; echo rr >rf; git add .; tick; git commit -qm right; tick; git merge l
+| Auto-merging a
+| CONFLICT (content): Merge conflict in a
+| Automatic merge failed; fix conflicts and then commit the result.
+= 1
+
+$ git diff
+| diff --cc a
+| index ba2859c,2840475..0000000
+| --- a/a
+| +++ b/a
+| @@@ -17,7 -17,7 +17,11 @@@
+|   17
+|   18
+|   19
+| ++<<<<<<< HEAD
+|  +R
+| ++=======
+| + L
+| ++>>>>>>> l
+|   21
+|   22
+|   23
+
+$ git diff --cc
+| diff --cc a
+| index ba2859c,2840475..0000000
+| --- a/a
+| +++ b/a
+| @@@ -17,7 -17,7 +17,11 @@@
+|   17
+|   18
+|   19
+| ++<<<<<<< HEAD
+|  +R
+| ++=======
+| + L
+| ++>>>>>>> l
+|   21
+|   22
+|   23
+
+$ git diff -c
+| diff --combined a
+| index ba2859c,2840475..0000000
+| --- a/a
+| +++ b/a
+| @@@ -17,7 -17,7 +17,11 @@@
+|   17
+|   18
+|   19
+| ++<<<<<<< HEAD
+|  +R
+| ++=======
+| + L
+| ++>>>>>>> l
+|   21
+|   22
+|   23
+
+$ git diff --base
+| * Unmerged path a
+| diff --git a/a b/a
+| index 1c99002..ecdd471 100644
+| --- a/a
+| +++ b/a
+| @@ -17,7 +17,11 @@
+|  17
+|  18
+|  19
+| -20
+| +<<<<<<< HEAD
+| +R
+| +=======
+| +L
+| +>>>>>>> l
+|  21
+|  22
+|  23
+
+$ git diff --ours
+| * Unmerged path a
+| diff --git a/a b/a
+| index ba2859c..ecdd471 100644
+| --- a/a
+| +++ b/a
+| @@ -17,7 +17,11 @@
+|  17
+|  18
+|  19
+| +<<<<<<< HEAD
+|  R
+| +=======
+| +L
+| +>>>>>>> l
+|  21
+|  22
+|  23
+
+$ git diff --theirs
+| * Unmerged path a
+| diff --git a/a b/a
+| index 2840475..ecdd471 100644
+| --- a/a
+| +++ b/a
+| @@ -17,7 +17,11 @@
+|  17
+|  18
+|  19
+| +<<<<<<< HEAD
+| +R
+| +=======
+|  L
+| +>>>>>>> l
+|  21
+|  22
+|  23
+
+$ git diff --name-status
+| U	a
+| M	a
+
+$ git diff --stat
+|  a | Unmerged
+|  a | 4 ++++
+|  1 file changed, 4 insertions(+)
+
+$ git diff --raw
+| :000000 100644 0000000 0000000 U	a
+| :100644 100644 ba2859c 0000000 M	a
+
+$ git diff HEAD --stat
+|  a  | 4 ++++
+|  lf | 1 +
+|  2 files changed, 5 insertions(+)
+
+$ git ls-files -u
+| 100644 1c99002b20b3c0e11a95c8423601a38fff9b3675 1	a
+| 100644 ba2859c17e12c4a8a12b29249104e073da2ec1b2 2	a
+| 100644 284047517cecd3db6c03b0beb10fc71c581a077d 3	a
+
+$ git status
+| On branch main
+| You have unmerged paths.
+|   (fix conflicts and run "git merge --continue")
+|   (use "git merge --abort" to abort the merge)
+| 
+| Changes to be committed:
+| 	new file:   lf
+| 
+| Unmerged paths:
+|   (use "git add <file>..." to mark resolution)
+| 	both modified:   a
+| 
+
+$ git status --short
+| UU a
+| A  lf
+
+$ git checkout --conflict=diff3 a
+! Recreated 1 merge conflict
+
+$ cat a | sed -n 18,30p
+| 18
+| 19
+| <<<<<<< HEAD
+| R
+| ||||||| 70c070a
+| 20
+| =======
+| L
+| >>>>>>> l
+| 21
+| 22
+| 23
+| 24
+
+$ git checkout --merge a
+! Recreated 1 merge conflict
+
+$ git checkout --ours a
+! Updated 1 path from the index
+
+$ sed -n 20p a
+| R
+
+$ printf 'both\n' >>a; git diff
+| diff --cc a
+| index ba2859c,2840475..0000000
+| --- a/a
+| +++ b/a
+| @@@ -38,3 -38,3 +38,4 @@@
+|   38
+|   39
+|   40
+| ++both
+
+$ git add a; git diff --cached --stat
+|  a  | 1 +
+|  lf | 1 +
+|  2 files changed, 2 insertions(+)
+
+$ tick; git commit -qm merged; git show
+| commit 65339287c9403ee475430d1b8b58ff6f0562dc77
+| Merge: 3cc3721 4602506
+| Author: A U Thor <author@example.com>
+| Date:   Wed Nov 15 00:21:20 2023 +0200
+| 
+|     merged
+| 
+| diff --cc a
+| index ba2859c,2840475..982743b
+| --- a/a
+| +++ b/a
+| @@@ -38,3 -38,3 +38,4 @@@
+|   38
+|   39
+|   40
+| ++both
+
+$ git show -m --stat
+| commit 65339287c9403ee475430d1b8b58ff6f0562dc77 (from 3cc3721aefb5134728617dde99c5a26569647cef)
+| Merge: 3cc3721 4602506
+| Author: A U Thor <author@example.com>
+| Date:   Wed Nov 15 00:21:20 2023 +0200
+| 
+|     merged
+| 
+|  a  | 1 +
+|  lf | 1 +
+|  2 files changed, 2 insertions(+)
+| 
+| commit 65339287c9403ee475430d1b8b58ff6f0562dc77 (from 4602506e37c3ee5b94ddc98124f74965ddba6d04)
+| Merge: 3cc3721 4602506
+| Author: A U Thor <author@example.com>
+| Date:   Wed Nov 15 00:21:20 2023 +0200
+| 
+|     merged
+| 
+|  a    |   3 ++-
+|  bin  | Bin 0 -> 8 bytes
+|  link |   1 +
+|  rf   |   1 +
+|  4 files changed, 4 insertions(+), 1 deletion(-)
+
+$ git show --first-parent --stat
+| commit 65339287c9403ee475430d1b8b58ff6f0562dc77
+| Merge: 3cc3721 4602506
+| Author: A U Thor <author@example.com>
+| Date:   Wed Nov 15 00:21:20 2023 +0200
+| 
+|     merged
+| 
+|  a  | 1 +
+|  lf | 1 +
+|  2 files changed, 2 insertions(+)
+
+$ git diff-tree --cc HEAD
+| 65339287c9403ee475430d1b8b58ff6f0562dc77
+| diff --cc a
+| index ba2859c,2840475..982743b
+| --- a/a
+| +++ b/a
+| @@@ -38,3 -38,3 +38,4 @@@
+|   38
+|   39
+|   40
+| ++both
+
+$ git diff-tree -c -r HEAD
+| 65339287c9403ee475430d1b8b58ff6f0562dc77
+| ::100644 100644 100644 ba2859c17e12c4a8a12b29249104e073da2ec1b2 284047517cecd3db6c03b0beb10fc71c581a077d 982743b0f38eaa545a0834339259b68d4e07eacf MM	a
+
+$ git log -1 -p --combined-all-paths -c
+| commit 65339287c9403ee475430d1b8b58ff6f0562dc77
+| Merge: 3cc3721 4602506
+| Author: A U Thor <author@example.com>
+| Date:   Wed Nov 15 00:21:20 2023 +0200
+| 
+|     merged
+| 
+| diff --combined a
+| index ba2859c,2840475..982743b
+| --- a/a
+| +++ b/a
+| @@@ -17,7 -17,7 +17,7 @@@
+|   17
+|   18
+|   19
+|  -L
+|  +R
+|   21
+|   22
+|   23
+| @@@ -38,3 -38,3 +38,4 @@@
+|   38
+|   39
+|   40
+| ++both
+
+$ git diff HEAD^1 HEAD^2 --stat
+|  a    |   2 +-
+|  bin  | Bin 8 -> 0 bytes
+|  lf   |   1 +
+|  link |   1 -
+|  rf   |   1 -
+|  5 files changed, 2 insertions(+), 3 deletions(-)
+
+$ git diff HEAD^2...HEAD^1 --name-only
+| a
+| bin
+| link
+| rf
+
+$ git show --dd --format=%h
+| 6533928
+| 
+| diff --git a/a b/a
+| index ba2859c..982743b 100644
+| --- a/a
+| +++ b/a
+| @@ -38,3 +38,4 @@ R
+|  38
+|  39
+|  40
+| +both
+| diff --git a/lf b/lf
+| new file mode 100644
+| index 0000000..0fe633e
+| --- /dev/null
+| +++ b/lf
+| @@ -0,0 +1 @@
+| +ll
+
+$ git show --diff-merges=separate --format=%h --stat
+| 6533928
+| 
+|  a  | 1 +
+|  lf | 1 +
+|  2 files changed, 2 insertions(+)
+| 6533928
+| 
+|  a    |   3 ++-
+|  bin  | Bin 0 -> 8 bytes
+|  link |   1 +
+|  rf   |   1 +
+|  4 files changed, 4 insertions(+), 1 deletion(-)
+
+$ git show --diff-merges=nope
+! fatal: invalid value for '--diff-merges': 'nope'
+= 128
+
+$ git diff --name-only --no-walk
+
+$ git diff --nope
+! error: invalid option: --nope
+! usage: git ...
+= 129
+
+$ git diff -U
+
+$ git diff -Ux
+! error: --unified expects a numerical value
+= 129
+
+$ git diff --stat=x
+! error: invalid --stat value: x
+= 129
+
+$ git diff -M200%
+
+$ git diff --diff-filter=q
+! error: unknown change class 'q' in --diff-filter=q
+= 129
+
+$ git diff --function-context --stat
+
+$ git diff --submodule=log
+
+$ git diff --ignore-submodules
+
+$ git diff --skip-to=x
+
+$ git diff --find-object=$(git rev-parse HEAD~2:a) --name-only HEAD~2
+| a
+
+$ git diff -O../nope
+
+$ git diff --output=../o HEAD~2 --stat
+
+$ cat ../o
+|  a  | 3 ++-
+|  lf | 1 +
+|  rf | 1 +
+|  3 files changed, 4 insertions(+), 1 deletion(-)
+
+$ git diff --rotate-to=d/b --name-only HEAD~3 HEAD
+! fatal: No such path 'd/b' in the diff
+= 128
+
+$ cd /w/r; git for-each-ref
+| 4602506e37c3ee5b94ddc98124f74965ddba6d04 commit	refs/heads/l
+| 65339287c9403ee475430d1b8b58ff6f0562dc77 commit	refs/heads/main
+
+$ git status --porcelain=v2 --branch
+| # branch.oid 65339287c9403ee475430d1b8b58ff6f0562dc77
+| # branch.head main
+
+$ git ls-files -s
+| 100644 982743b0f38eaa545a0834339259b68d4e07eacf 0	a
+| 100644 7989678ab4a6aa63e80faf3ec63f094f48d780f7 0	bin
+| 100644 462d89b2e9ddb91854e7c052edff0740e9f63cde 0	d/b
+| 100644 0fe633e30c461e9e5e08d545fe06d909243955dd 0	lf
+| 120000 2e65efe2a145dda7ee51d1741299f848e5bf752e 0	link
+| 100644 82ec0f4a47b45fde5f56556bbbd44893b7a4861d 0	rf
+
+$ git reflog show --all 2>/dev/null | sort
+| 3cc3721 HEAD@{1}: commit: right
+| 3cc3721 refs/heads/main@{1}: commit: right
+| 4602506 HEAD@{3}: commit: left
+| 4602506 refs/heads/l@{0}: commit: left
+| 6533928 HEAD@{0}: commit (merge): merged
+| 6533928 refs/heads/main@{0}: commit (merge): merged
+| 70c070a HEAD@{13}: commit: two
+| 70c070a HEAD@{4}: checkout: moving from main to l
+| 70c070a refs/heads/l@{1}: branch: Created from HEAD~1
+| 70c070a refs/heads/main@{3}: commit: two
+| c97523d HEAD@{14}: commit (initial): one
+| c97523d refs/heads/main@{4}: commit (initial): one
+| dac62bd HEAD@{10}: reset: moving to HEAD
+| dac62bd HEAD@{11}: reset: moving to HEAD
+| dac62bd HEAD@{12}: commit: three
+| dac62bd HEAD@{2}: checkout: moving from l to main
+| dac62bd HEAD@{5}: reset: moving to HEAD
+| dac62bd HEAD@{6}: reset: moving to HEAD
+| dac62bd HEAD@{7}: reset: moving to HEAD
+| dac62bd HEAD@{8}: reset: moving to HEAD
+| dac62bd HEAD@{9}: reset: moving to HEAD
+| dac62bd refs/heads/main@{2}: commit: three
+
+$ find . -name .git -prune -o -type f -print | LC_ALL=C sort | while read -r f; do printf '== %s\n' "$f"; cat "$f"; done
+| == ./a
+| 1
+| 2
+| 3
+| 4
+| 5
+| 6
+| 7
+| 8
+| 9
+| 10
+| 11
+| 12
+| 13
+| 14
+| 15
+| 16
+| 17
+| 18
+| 19
+| R
+| 21
+| 22
+| 23
+| 24
+| 25
+| 26
+| 27
+| 28
+| 29
+| 30
+| 31
+| 32
+| 33
+| 34
+| 35
+| 36
+| 37
+| 38
+| 39
+| 40
+| both
+| == ./bin
+| bin\x00ary
+| == ./d/b
+| int main(void)
+| {
+| 	int x = 1;
+| 	return x;
+| }
+| == ./lf
+| ll
+| == ./rf
+| rr
+
+$ cat .git/HEAD
+| ref: refs/heads/main
+

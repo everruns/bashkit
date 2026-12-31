@@ -185,19 +185,20 @@ class ReleaseWorkflowTests(unittest.TestCase):
             "bashkit-monty-types",
             "bashkit-monty",
             "bashkit",
+            "bashkit-git",
             "bashkit-cli",
             "bashkit-scripted-tool",
         ):
             self.assertRegex(recipe, rf"-p {package}(?:\s|$)")
         self.assertIn("--dry-run", recipe)
-        self.assertNotIn("--no-verify", recipe.split("# The contrib crates", 1)[0])
+        self.assertNotIn("--no-verify", recipe.split("# The other contrib crates", 1)[0])
         self.assertNotIn("LATEST_CORE", recipe)
         self.assertNotIn("cli_publish_proxy", recipe)
 
     def test_contrib_crates_are_released_with_bashkit(self) -> None:
         """Every publishable crate in contrib/ has bashkit's version and a job
-        in publish.yml. Each has its own workspace, so a version bump of the
-        root workspace does not reach it."""
+        in publish.yml. Most have a workspace of their own, so a version bump
+        of the root workspace does not reach them."""
         version = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["package"]["version"]
         publish = (ROOT / ".github/workflows/publish.yml").read_text()
         jobs = yaml.safe_load(publish)["jobs"]
@@ -210,6 +211,13 @@ class ReleaseWorkflowTests(unittest.TestCase):
             if package.get("publish", True) is False:
                 continue
             name, folder = package["name"], path.parent.name
+            if package["version"] == {"workspace": True}:
+                # A member of the root workspace is staged with the others.
+                self.assertRegex(recipe, rf"-p {name}(?:\s|$)")
+                self.assertIn(f"publish-{name}", jobs["publish-bashkit-cli"]["needs"])
+                self.assertIn(f"publish-{name}", jobs["verify-publish"]["needs"])
+                self.assertIn(name, verified)
+                continue
             found.append(name)
             with self.subTest(crate=name):
                 self.assertEqual(package["version"], version)

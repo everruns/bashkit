@@ -1,0 +1,673 @@
+$ git init -q . && git config maintenance.auto false && commit one a && mkdir d && echo b >d/b && ln -s a link && ln -s d dl && ln -s loop loop && ln -s nope dang && echo x >x && chmod +x x && git add . && git commit -qm two && git tag -a v1 -m 'tag one' && git branch br HEAD~1; B=$(git rev-parse HEAD:a); T=$(git rev-parse HEAD^{tree}); C=$(git rev-parse HEAD); G=$(git rev-parse v1)
+
+$ for o in $B $T $C $G; do git cat-file -t $o; git cat-file -s $o; git cat-file -p $o; done; git cat-file blob $B; git cat-file commit HEAD; git cat-file tree HEAD | wc -c; git cat-file tag v1; git cat-file commit v1; git cat-file blob HEAD:a; git cat-file tree v1 | wc -c; git cat-file tag HEAD; git cat-file blob HEAD; git cat-file nope HEAD; git cat-file -e HEAD; git cat-file -e nope; git cat-file -e 1234567890123456789012345678901234567890; echo "$?"; git cat-file -p nope; git cat-file -p; git cat-file; git cat-file -t; git cat-file -t a b c; git cat-file -p HEAD:nope; git cat-file --textconv HEAD; git cat-file --textconv HEAD:a; git cat-file --filters HEAD:a; git cat-file --filters --path=a $B; git cat-file --filters $B; git cat-file -tp HEAD
+| blob
+| 4
+| one
+| tree
+| 212
+| 100644 blob 5626abf0f72e58d7a153368ba57db4c673c0e171	a
+| 040000 tree 6be660545b31f61a82a87d2b1915f0b88bb9f16f	d
+| 120000 blob f86c025901f56af16ab6b0c4f0ba6961b90a33d9	dang
+| 120000 blob c59d9b6344f1af00e504ba698129f07a34bbed8d	dl
+| 120000 blob 2e65efe2a145dda7ee51d1741299f848e5bf752e	link
+| 120000 blob 3475c52b99b490c75d41846d6bc2ca13d5748044	loop
+| 100755 blob 587be6b4c3f93f93c489c0111bba5596147a26cb	x
+| commit
+| 215
+| tree 394758d52dc9c2b8e87a05b8ebcc87f1828b3d3a
+| parent cc90686f552eb0166d8d53bd0cca30884e2571b2
+| author A U Thor <author@example.com> 1700000120 +0200
+| committer C O Mitter <committer@example.com> 1700000120 +0200
+| 
+| two
+| tag
+| 135
+| object eac03e05a9ffda09dda269b8375e0ca07f01e1a0
+| type commit
+| tag v1
+| tagger C O Mitter <committer@example.com> 1700000120 +0200
+| 
+| tag one
+| one
+| tree 394758d52dc9c2b8e87a05b8ebcc87f1828b3d3a
+| parent cc90686f552eb0166d8d53bd0cca30884e2571b2
+| author A U Thor <author@example.com> 1700000120 +0200
+| committer C O Mitter <committer@example.com> 1700000120 +0200
+| 
+| two
+| 212
+| object eac03e05a9ffda09dda269b8375e0ca07f01e1a0
+| type commit
+| tag v1
+| tagger C O Mitter <committer@example.com> 1700000120 +0200
+| 
+| tag one
+| tree 394758d52dc9c2b8e87a05b8ebcc87f1828b3d3a
+| parent cc90686f552eb0166d8d53bd0cca30884e2571b2
+| author A U Thor <author@example.com> 1700000120 +0200
+| committer C O Mitter <committer@example.com> 1700000120 +0200
+| 
+| two
+| one
+| 212
+| 1
+| one
+| one
+| one
+! fatal: git cat-file HEAD: bad file
+! fatal: git cat-file HEAD: bad file
+! fatal: invalid object type "nope"
+! fatal: Not a valid object name nope
+! fatal: Not a valid object name nope
+! fatal: <object> required with '-p'
+! 
+! usage: git ...
+= 129
+
+$ printf 'HEAD\nv1\nHEAD:a\nnope\n\nHEAD:nope\n1234\n' | git cat-file --batch-check; printf 'HEAD:a\nHEAD:d/b extra words\n' | git cat-file --batch; printf 'HEAD:a rest of it\n' | git cat-file --batch-check='%(objectname) %(objecttype) %(objectsize) [%(rest)] %(deltabase)'; printf 'HEAD:a\n' | git cat-file --batch='%(objecttype)'; printf 'HEAD:a\n' | git cat-file --batch=; printf 'HEAD:a\n' | git cat-file --batch-check='%(nope)'; git cat-file --batch-all-objects --batch-check; git cat-file --batch-all-objects --unordered --batch-check | sort | wc -l; git cat-file --batch-check --batch-all-objects nope; printf 'HEAD:a\0nope\0' | git cat-file --batch-check -z; printf 'HEAD:a\0nope\0' | git cat-file --batch-check -Z | tr '\0' '@'; printf 'HEAD:a\n' | git cat-file --batch --buffer; printf 'HEAD:a a\n' | git cat-file --batch --textconv; printf 'HEAD:a a\nHEAD:a\n' | git cat-file --batch --filters
+| eac03e05a9ffda09dda269b8375e0ca07f01e1a0 commit 215
+| e76140a697b17d29a473c55321f021e1b439dd8b tag 135
+| 5626abf0f72e58d7a153368ba57db4c673c0e171 blob 4
+| nope missing
+|  missing
+| HEAD:nope missing
+| 1234 missing
+| 5626abf0f72e58d7a153368ba57db4c673c0e171 blob 4
+| one
+| 
+| HEAD:d/b extra words missing
+| 5626abf0f72e58d7a153368ba57db4c673c0e171 blob 4 [rest of it] 0000000000000000000000000000000000000000
+| blob
+| one
+| 
+| 
+| one
+| 
+| 2e65efe2a145dda7ee51d1741299f848e5bf752e blob 1
+| 3475c52b99b490c75d41846d6bc2ca13d5748044 blob 4
+| 394758d52dc9c2b8e87a05b8ebcc87f1828b3d3a tree 212
+| 5626abf0f72e58d7a153368ba57db4c673c0e171 blob 4
+| 587be6b4c3f93f93c489c0111bba5596147a26cb blob 2
+| 61780798228d17af2d34fce4cfbdf35556832472 blob 2
+| 6be660545b31f61a82a87d2b1915f0b88bb9f16f tree 29
+| b1ea253509c6004817f83cd7659ab4e6c38b2981 tree 29
+| c59d9b6344f1af00e504ba698129f07a34bbed8d blob 1
+| cc90686f552eb0166d8d53bd0cca30884e2571b2 commit 167
+| e76140a697b17d29a473c55321f021e1b439dd8b tag 135
+| eac03e05a9ffda09dda269b8375e0ca07f01e1a0 commit 215
+| f86c025901f56af16ab6b0c4f0ba6961b90a33d9 blob 4
+| 13
+| 5626abf0f72e58d7a153368ba57db4c673c0e171 blob 4
+| nope missing
+| 5626abf0f72e58d7a153368ba57db4c673c0e171 blob 4@nope missing@5626abf0f72e58d7a153368ba57db4c673c0e171 blob 4
+| one
+| 
+| 5626abf0f72e58d7a153368ba57db4c673c0e171 blob 4
+| one
+| 
+| 5626abf0f72e58d7a153368ba57db4c673c0e171 blob 4
+| one
+| 
+| 5626abf0f72e58d7a153368ba57db4c673c0e171 blob 4
+! fatal: bad cat-file format: %(nope)
+! fatal: batch modes take no arguments
+! 
+! usage: git ...
+= 128
+
+$ printf 'info HEAD\ncontents HEAD:a\ninfo nope\n' | git cat-file --batch-command; printf 'info HEAD\nflush\ncontents HEAD:a\n' | git cat-file --batch-command --buffer; echo flush | git cat-file --batch-command; echo info | git cat-file --batch-command; echo 'nope x' | git cat-file --batch-command; echo | git cat-file --batch-command; echo ' info HEAD' | git cat-file --batch-command; echo 'flush x' | git cat-file --batch-command --buffer; echo 'info HEAD' | git cat-file --batch-command='%(objecttype)'
+| eac03e05a9ffda09dda269b8375e0ca07f01e1a0 commit 215
+| 5626abf0f72e58d7a153368ba57db4c673c0e171 blob 4
+| one
+| 
+| nope missing
+| eac03e05a9ffda09dda269b8375e0ca07f01e1a0 commit 215
+| 5626abf0f72e58d7a153368ba57db4c673c0e171 blob 4
+| one
+| 
+| commit
+! fatal: flush is only for --buffer mode
+! fatal: info requires arguments
+! fatal: unknown command: 'nope x'
+! fatal: empty command in input
+! fatal: whitespace before command: ' info HEAD'
+! fatal: flush takes no arguments
+
+$ L=$( (git ls-tree HEAD; printf '120000 blob %s\tup\n120000 blob %s\tabs\n' $(printf ../out | git hash-object -w --stdin) $(printf /etc | git hash-object -w --stdin)) | git mktree); printf 'HEAD:link\nHEAD:dl/b\nHEAD:up\nHEAD:loop\nHEAD:dang\nHEAD:abs\nHEAD:abs/x\nHEAD:a\nHEAD:d\nHEAD:\nHEAD:a/x\nHEAD:link/x\nHEAD:d/../a\nHEAD:d/./b\nHEAD:nope\nnope:a\nHEAD\nHEAD:dl\nHEAD:d/..\n' | sed "s/^HEAD:/$L:/" | git cat-file --batch-check --follow-symlinks; git cat-file --follow-symlinks -p HEAD:link
+| 5626abf0f72e58d7a153368ba57db4c673c0e171 blob 4
+| 61780798228d17af2d34fce4cfbdf35556832472 blob 2
+| symlink 6
+| ../out
+| loop 45
+| 007a73e7e8e7220b62c24bb5173cd379c8e61f12:loop
+| dangling 45
+| 007a73e7e8e7220b62c24bb5173cd379c8e61f12:dang
+| symlink 4
+| /etc
+| symlink 4
+| /etc
+| 5626abf0f72e58d7a153368ba57db4c673c0e171 blob 4
+| 6be660545b31f61a82a87d2b1915f0b88bb9f16f tree 29
+| 007a73e7e8e7220b62c24bb5173cd379c8e61f12 tree 273
+| notdir 44
+| 007a73e7e8e7220b62c24bb5173cd379c8e61f12:a/x
+| notdir 47
+| 007a73e7e8e7220b62c24bb5173cd379c8e61f12:link/x
+| 5626abf0f72e58d7a153368ba57db4c673c0e171 blob 4
+| 007a73e7e8e7220b62c24bb5173cd379c8e61f12:d/./b missing
+| 007a73e7e8e7220b62c24bb5173cd379c8e61f12:nope missing
+| nope:a missing
+| eac03e05a9ffda09dda269b8375e0ca07f01e1a0 commit 215
+| 6be660545b31f61a82a87d2b1915f0b88bb9f16f tree 29
+| 007a73e7e8e7220b62c24bb5173cd379c8e61f12 tree 273
+! fatal: '--follow-symlinks' requires a batch mode
+! 
+! usage: git ...
+= 129
+
+$ echo hi | git hash-object --stdin; echo hi | git hash-object -w --stdin; git hash-object a d/b; git hash-object nope; git hash-object d; git hash-object; printf 'a\nd/b\n' | git hash-object --stdin-paths; printf 'a\n' | git hash-object --stdin-paths x; echo hi | git hash-object --stdin a; git hash-object --stdin --stdin </dev/null; git hash-object -t tree --stdin </dev/null; echo bad | git hash-object -t commit --stdin; echo bad | git hash-object -t tree --stdin; echo bad | git hash-object -t tag --stdin; echo bad | git hash-object --literally -t commit --stdin; echo bad | git hash-object -t nope --stdin; printf 'a\r\n' >c; git -c core.autocrlf=true hash-object c; git -c core.autocrlf=true hash-object --no-filters c; git -c core.autocrlf=true hash-object --path=x --stdin <c; git hash-object --path=x --no-filters c; git hash-object --stdin-paths --path=x </dev/null; rm c
+| 45b983be36b73c0788dc9cbcb76cbb80fc7bb057
+| 45b983be36b73c0788dc9cbcb76cbb80fc7bb057
+| 5626abf0f72e58d7a153368ba57db4c673c0e171
+| 61780798228d17af2d34fce4cfbdf35556832472
+| 5626abf0f72e58d7a153368ba57db4c673c0e171
+| 61780798228d17af2d34fce4cfbdf35556832472
+| 45b983be36b73c0788dc9cbcb76cbb80fc7bb057
+| 5626abf0f72e58d7a153368ba57db4c673c0e171
+| 4b825dc642cb6eb9a060e54bf8d69288fbee4904
+| 694721a17cf41a7f4093d20b16c4849695987b23
+| 78981922613b2afb6025042ff6bd878ac1994e85
+| 533790e525dfeb785a02edfceeb1c7d120972c0d
+| 78981922613b2afb6025042ff6bd878ac1994e85
+! fatal: could not open 'nope' for reading: No such file or directory
+! fatal: Unable to hash d
+! error: Can't specify files with --stdin-paths
+! usage: git ...
+
+$ git ls-tree HEAD; git ls-tree -r HEAD; git ls-tree -d HEAD; git ls-tree -t -r HEAD; git ls-tree -l HEAD; git ls-tree -r -l HEAD d; git ls-tree --name-only HEAD; git ls-tree --name-status -z HEAD; git ls-tree --object-only HEAD; git ls-tree --abbrev HEAD a; git ls-tree --abbrev=10 HEAD a; git ls-tree HEAD d; git ls-tree HEAD d/; git ls-tree HEAD d/b a; git ls-tree HEAD nope; git ls-tree nope; git ls-tree HEAD:a; git ls-tree $B; git ls-tree; git ls-tree v1 a; git ls-tree HEAD:d; git ls-tree --name-only --object-only HEAD; git ls-tree --name-only -l HEAD; cd d; git ls-tree HEAD; git ls-tree --full-name HEAD; git ls-tree --full-tree HEAD; git ls-tree HEAD ../a; git ls-tree HEAD ../../a; git ls-tree -r --full-tree HEAD d; cd ..
+| 100644 blob 5626abf0f72e58d7a153368ba57db4c673c0e171	a
+| 040000 tree 6be660545b31f61a82a87d2b1915f0b88bb9f16f	d
+| 120000 blob f86c025901f56af16ab6b0c4f0ba6961b90a33d9	dang
+| 120000 blob c59d9b6344f1af00e504ba698129f07a34bbed8d	dl
+| 120000 blob 2e65efe2a145dda7ee51d1741299f848e5bf752e	link
+| 120000 blob 3475c52b99b490c75d41846d6bc2ca13d5748044	loop
+| 100755 blob 587be6b4c3f93f93c489c0111bba5596147a26cb	x
+| 100644 blob 5626abf0f72e58d7a153368ba57db4c673c0e171	a
+| 100644 blob 61780798228d17af2d34fce4cfbdf35556832472	d/b
+| 120000 blob f86c025901f56af16ab6b0c4f0ba6961b90a33d9	dang
+| 120000 blob c59d9b6344f1af00e504ba698129f07a34bbed8d	dl
+| 120000 blob 2e65efe2a145dda7ee51d1741299f848e5bf752e	link
+| 120000 blob 3475c52b99b490c75d41846d6bc2ca13d5748044	loop
+| 100755 blob 587be6b4c3f93f93c489c0111bba5596147a26cb	x
+| 040000 tree 6be660545b31f61a82a87d2b1915f0b88bb9f16f	d
+| 100644 blob 5626abf0f72e58d7a153368ba57db4c673c0e171	a
+| 040000 tree 6be660545b31f61a82a87d2b1915f0b88bb9f16f	d
+| 100644 blob 61780798228d17af2d34fce4cfbdf35556832472	d/b
+| 120000 blob f86c025901f56af16ab6b0c4f0ba6961b90a33d9	dang
+| 120000 blob c59d9b6344f1af00e504ba698129f07a34bbed8d	dl
+| 120000 blob 2e65efe2a145dda7ee51d1741299f848e5bf752e	link
+| 120000 blob 3475c52b99b490c75d41846d6bc2ca13d5748044	loop
+| 100755 blob 587be6b4c3f93f93c489c0111bba5596147a26cb	x
+| 100644 blob 5626abf0f72e58d7a153368ba57db4c673c0e171       4	a
+| 040000 tree 6be660545b31f61a82a87d2b1915f0b88bb9f16f       -	d
+| 120000 blob f86c025901f56af16ab6b0c4f0ba6961b90a33d9       4	dang
+| 120000 blob c59d9b6344f1af00e504ba698129f07a34bbed8d       1	dl
+| 120000 blob 2e65efe2a145dda7ee51d1741299f848e5bf752e       1	link
+| 120000 blob 3475c52b99b490c75d41846d6bc2ca13d5748044       4	loop
+| 100755 blob 587be6b4c3f93f93c489c0111bba5596147a26cb       2	x
+| 100644 blob 61780798228d17af2d34fce4cfbdf35556832472       2	d/b
+| a
+| d
+| dang
+| dl
+| link
+| loop
+| x
+| a\x00d\x00dang\x00dl\x00link\x00loop\x00x\x005626abf0f72e58d7a153368ba57db4c673c0e171
+| 6be660545b31f61a82a87d2b1915f0b88bb9f16f
+| f86c025901f56af16ab6b0c4f0ba6961b90a33d9
+| c59d9b6344f1af00e504ba698129f07a34bbed8d
+| 2e65efe2a145dda7ee51d1741299f848e5bf752e
+| 3475c52b99b490c75d41846d6bc2ca13d5748044
+| 587be6b4c3f93f93c489c0111bba5596147a26cb
+| 100644 blob 5626abf	a
+| 100644 blob 5626abf0f7	a
+| 040000 tree 6be660545b31f61a82a87d2b1915f0b88bb9f16f	d
+| 100644 blob 61780798228d17af2d34fce4cfbdf35556832472	d/b
+| 100644 blob 5626abf0f72e58d7a153368ba57db4c673c0e171	a
+| 100644 blob 61780798228d17af2d34fce4cfbdf35556832472	d/b
+| 100644 blob 5626abf0f72e58d7a153368ba57db4c673c0e171	a
+| 100644 blob 61780798228d17af2d34fce4cfbdf35556832472	b
+| 100644 blob 61780798228d17af2d34fce4cfbdf35556832472	b
+| 100644 blob 61780798228d17af2d34fce4cfbdf35556832472	d/b
+| 100644 blob 5626abf0f72e58d7a153368ba57db4c673c0e171	a
+| 040000 tree 6be660545b31f61a82a87d2b1915f0b88bb9f16f	d
+| 120000 blob f86c025901f56af16ab6b0c4f0ba6961b90a33d9	dang
+| 120000 blob c59d9b6344f1af00e504ba698129f07a34bbed8d	dl
+| 120000 blob 2e65efe2a145dda7ee51d1741299f848e5bf752e	link
+| 120000 blob 3475c52b99b490c75d41846d6bc2ca13d5748044	loop
+| 100755 blob 587be6b4c3f93f93c489c0111bba5596147a26cb	x
+| 100644 blob 5626abf0f72e58d7a153368ba57db4c673c0e171	../a
+| 100644 blob 61780798228d17af2d34fce4cfbdf35556832472	d/b
+! fatal: Not a valid object name nope
+! fatal: not a tree object
+! fatal: not a tree object
+! usage: git ...
+
+$ git ls-tree --format='%(objectmode) %(objecttype) %(objectname) %(objectsize) %(objectsize:padded)%x09%(path) %%' HEAD; git ls-tree --format='%(path)' -r HEAD; git ls-tree --format='%(nope)' HEAD; git ls-tree --format='%q' HEAD; git ls-tree --format='%(path' HEAD; git ls-tree --format='%' HEAD; git ls-tree --format='%x4z' HEAD; git ls-tree --format='%(path)' -l HEAD; git ls-tree --format='%(objectname)' --abbrev=6 HEAD a
+| 100644 blob 5626abf0f72e58d7a153368ba57db4c673c0e171 4       4	a %
+| 040000 tree 6be660545b31f61a82a87d2b1915f0b88bb9f16f -       -	d %
+| 120000 blob f86c025901f56af16ab6b0c4f0ba6961b90a33d9 4       4	dang %
+| 120000 blob c59d9b6344f1af00e504ba698129f07a34bbed8d 1       1	dl %
+| 120000 blob 2e65efe2a145dda7ee51d1741299f848e5bf752e 1       1	link %
+| 120000 blob 3475c52b99b490c75d41846d6bc2ca13d5748044 4       4	loop %
+| 100755 blob 587be6b4c3f93f93c489c0111bba5596147a26cb 2       2	x %
+| a
+| d/b
+| dang
+| dl
+| link
+| loop
+| x
+| 5626ab
+! fatal: bad ls-tree format: %(nope)
+! fatal: bad ls-tree format: element 'q' does not start with '('
+! fatal: bad ls-tree format: element '(path' does not end in ')'
+! fatal: bad ls-tree format: element '' does not start with '('
+! fatal: bad ls-tree format: element 'x4z' does not start with '('
+! fatal: --format can't be combined with other format-altering options
+! 
+! usage: git ...
+
+$ git ls-tree HEAD | git mktree; printf '100644 blob %s\tb\n100644 blob %s\ta\n' $B $B | git mktree; printf '100644 blob 1234567890123456789012345678901234567890\tb\n' | git mktree; printf '100644 blob 1234567890123456789012345678901234567890\tb\n' | git mktree --missing; printf '100644 tree %s\tb\n' $B | git mktree; printf '040000 blob %s\tb\n' $B | git mktree; printf '100644 blob %s\ta/b\n' $B | git mktree; echo nope | git mktree; printf '100644 blob %s\tb\n\n100644 blob %s\tc\n\n' $B $B | git mktree --batch; printf '100644 blob %s\tb\n\n100644 blob %s\tc\n' $B $B | git mktree; printf '100644 blob %s\tb\0' $B | git mktree -z; printf '100644 blob %s\t"q\\tq"\n' $B | git mktree; git mktree </dev/null; git mktree x
+| 394758d52dc9c2b8e87a05b8ebcc87f1828b3d3a
+| 78d73b7ace16ceb5d25610c4f8f44cac1692a540
+| 6b543b5805612b3ab4cffa3242038227f38c1827
+| 518d9d3fd1bc7af5f212dbbf6fa4906a4d73aaef
+| 6889e612e3de1ed02eaa19de925661861df892cb
+| 518d9d3fd1bc7af5f212dbbf6fa4906a4d73aaef
+| dc692cf3b5df6e383d3e757ce1cc03a2b9fa5aa3
+| 4b825dc642cb6eb9a060e54bf8d69288fbee4904
+| 4b825dc642cb6eb9a060e54bf8d69288fbee4904
+! fatal: entry 'b' object 1234567890123456789012345678901234567890 is unavailable
+! fatal: entry 'b' object type (tree) doesn't match mode type (blob)
+! fatal: entry 'b' object type (blob) doesn't match mode type (tree)
+! fatal: path a/b contains slash
+! fatal: input format error: nope
+! fatal: input format error: (blank line only valid in batch mode)
+
+$ printf 'object %s\ntype commit\ntag t1\ntagger A <a@x> 1 +0000\n\nm\n' $C | git mktag; printf 'object %s\ntype blob\ntag t1\ntagger A <a@x> 1 +0000\n\nm\n' $C | git mktag; printf 'object 1234567890123456789012345678901234567890\ntype commit\ntag t1\ntagger A <a@x> 1 +0000\n\nm\n' | git mktag; printf 'nope\n' | git mktag; printf 'object %s\ntype commit\ntag t1\n\nm\n' $C | git mktag; printf 'object %s\ntype commit\ntag t1\nextra x\ntagger A <a@x> 1 +0000\n\nm\n' $C | git mktag; printf 'object %s\ntype commit\ntag t 1\ntagger A <a@x> 1 +0000\n\nm\n' $C | git mktag; git mktag --no-strict </dev/null; git mktag x
+| 6c3586808960ff2068cb24919699a4073e2205da
+! fatal: object 'eac03e05a9ffda09dda269b8375e0ca07f01e1a0' tagged as 'blob', but is a 'commit' type
+! fatal: could not read tagged object '1234567890123456789012345678901234567890'
+! error: tag input does not pass fsck: missingObject: invalid format - expected 'object' line
+! fatal: tag on stdin did not pass our strict fsck check
+! error: tag input does not pass fsck: missingTaggerEntry: invalid format - expected 'tagger' line
+! fatal: tag on stdin did not pass our strict fsck check
+! error: tag input does not pass fsck: missingTaggerEntry: invalid format - expected 'tagger' line
+! fatal: tag on stdin did not pass our strict fsck check
+! error: tag input does not pass fsck: badTagName: invalid 'tag' name: t 1
+! fatal: tag on stdin did not pass our strict fsck check
+! error: tag input does not pass fsck: unterminatedHeader: unterminated header
+! fatal: tag on stdin did not pass our strict fsck check
+! error: tag input does not pass fsck: unterminatedHeader: unterminated header
+! fatal: tag on stdin did not pass our strict fsck check
+= 128
+
+$ echo m | git commit-tree $T; echo m | git commit-tree $T -p HEAD -p HEAD; git commit-tree -m a -m b $T; echo body >/w/f; git commit-tree -F /w/f -m x $T; git commit-tree HEAD -m x; git commit-tree nope -m x; git commit-tree $T -p nope -m x; git commit-tree $T -p $T -m x; git commit-tree; git commit-tree $T $T -m x; git commit-tree -F nope $T; git commit-tree -p HEAD^{tree} $T </dev/null; git commit-tree v1^{tree} -p v1 -m tagged; git commit-tree -m '' $T; git commit-tree $T -S -m x 2>/dev/null; echo "$?"
+| edb1f991f5b268c6354700d50a75e3d2da1a9f49
+| 678858bd02e43344b21ef0fcaed83757983c6b6f
+| bdd8b141c9fb23c4510b366858f9fb3eff967203
+| d4b7221bc6a6b234e1884cbe76846f531ab636db
+| c6518141de3a834145ca5a91afecdade9c5e805c
+| 1
+! error: duplicate parent eac03e05a9ffda09dda269b8375e0ca07f01e1a0 ignored
+! fatal: eac03e05a9ffda09dda269b8375e0ca07f01e1a0 is not a valid 'tree' object
+! fatal: not a valid object name nope
+! fatal: not a valid object name nope
+! fatal: 394758d52dc9c2b8e87a05b8ebcc87f1828b3d3a is not a valid 'commit' object
+! fatal: must give exactly one tree
+! fatal: must give exactly one tree
+! fatal: could not open 'nope' for reading: No such file or directory
+! fatal: 394758d52dc9c2b8e87a05b8ebcc87f1828b3d3a is not a valid 'commit' object
+! fatal: e76140a697b17d29a473c55321f021e1b439dd8b is not a valid 'commit' object
+
+$ git unpack-file HEAD:a >/w/n; test "$(cat "$(cat /w/n)")" = "$(cat a)" && echo ok; rm "$(cat /w/n)"; git unpack-file; git unpack-file nope; git unpack-file HEAD; git show-index </dev/null; git show-index nope; git var GIT_AUTHOR_IDENT; git var GIT_COMMITTER_IDENT; git var GIT_EDITOR; git var GIT_DEFAULT_BRANCH; git var NOPE; git var; git verify-commit HEAD; echo "$?"; git verify-commit nope; git verify-tag v1; echo "$?"; git verify-tag nope; git verify-tag br; git verify-commit; git verify-tag
+| ok
+| A U Thor <author@example.com> 1700000120 +0200
+| C O Mitter <committer@example.com> 1700000120 +0200
+| :
+| main
+| 1
+| 1
+! usage: git ...
+= 129
+
+$ git write-tree; git write-tree --prefix=d/; git write-tree --prefix=nope/; git read-tree HEAD~1; git write-tree; git status -s; git read-tree; git read-tree nope; git read-tree $B; git read-tree HEAD; git read-tree --prefix=pre/ HEAD:d; git ls-files; git read-tree --prefix=pre/ HEAD:d; git read-tree --prefix=pre/b HEAD:d; git read-tree --prefix=/x HEAD:d; git read-tree --empty; git ls-files; git read-tree --empty HEAD; git read-tree -u HEAD; git read-tree --reset -u HEAD; git status -s; git read-tree --prefix=pre2/ -u HEAD:d; ls pre2; git reset -q --hard; printf '100644 %s 1\tc\n100644 %s 2\tc\n' $B $B | git update-index --index-info; git write-tree; git read-tree -m HEAD; git read-tree HEAD; git write-tree --missing-ok; git ls-files | wc -l
+| 394758d52dc9c2b8e87a05b8ebcc87f1828b3d3a
+| 6be660545b31f61a82a87d2b1915f0b88bb9f16f
+| b1ea253509c6004817f83cd7659ab4e6c38b2981
+| D  d/b
+| D  dang
+| D  dl
+| D  link
+| D  loop
+| D  x
+| ?? d/
+| ?? dang
+| ?? dl
+| ?? link
+| ?? loop
+| ?? x
+| a
+| d/b
+| dang
+| dl
+| link
+| loop
+| pre/b
+| x
+| b
+| 394758d52dc9c2b8e87a05b8ebcc87f1828b3d3a
+| 7
+! fatal: git-write-tree: prefix nope/ not found
+! warning: read-tree: emptying the index with no arguments is deprecated; use --empty
+! fatal: Not a valid object name nope
+! fatal: failed to unpack tree object 5626abf0f72e58d7a153368ba57db4c673c0e171
+! error: Entry 'pre/b' overlaps with 'pre/b'.  Cannot bind.
+! fatal: Invalid prefix, prefix cannot start with '/'
+! fatal: passing trees as arguments contradicts --empty
+! fatal: -u is meaningless without -m, --reset, or --prefix
+! c: unmerged (5626abf0f72e58d7a153368ba57db4c673c0e171)
+! c: unmerged (5626abf0f72e58d7a153368ba57db4c673c0e171)
+! fatal: git-write-tree: error building trees
+! fatal: You need to resolve your current index first
+
+$ git checkout -q -b left HEAD; echo l >l; echo l >>a; git rm -q x; git add .; git commit -qm left; git checkout -q -b right main; echo r >r; echo r >>a; git add .; git commit -qm right; O=$(git merge-base left right); git read-tree -m $O; git reset -q --hard; git read-tree -m $O right left; git ls-files -s; git status -s; git read-tree --reset right; git read-tree -m --aggressive $O right left; git ls-files -s; git reset -q --hard; git read-tree -m -u $O right left; git status -s; git reset -q --hard; git clean -qfd; git read-tree -m -u right left; git status -s; git read-tree -m -u left right; git status -s; echo dirty >>a; git read-tree -m -u right left; echo dirty >r; git read-tree -m -u right left; git reset -q --hard; git read-tree -n -m -u right left; git status -s; git read-tree -i -m right left; git reset -q --hard; git read-tree -m -u HEAD HEAD HEAD HEAD; git read-tree -m; git read-tree -m HEAD --prefix=x/; git read-tree -u; git read-tree -v -m -u HEAD; git read-tree --index-output=.git/other HEAD~1; ls .git/other; git status -s; rm .git/other
+| 100644 5626abf0f72e58d7a153368ba57db4c673c0e171 1	a
+| 100644 c577c8de103868bc56a2123d180017111ebcb6d3 2	a
+| 100644 20fa06e6a89b971e6492f4020708f0b6f9b8e282 3	a
+| 100644 61780798228d17af2d34fce4cfbdf35556832472 0	d/b
+| 120000 f86c025901f56af16ab6b0c4f0ba6961b90a33d9 0	dang
+| 120000 c59d9b6344f1af00e504ba698129f07a34bbed8d 0	dl
+| 100644 1f9d725a9de833a65966881dce2e907b86e72c5e 0	l
+| 120000 2e65efe2a145dda7ee51d1741299f848e5bf752e 0	link
+| 120000 3475c52b99b490c75d41846d6bc2ca13d5748044 0	loop
+| 100644 4286f428e3b19fe84de503916ce0e7dc8deefea1 0	r
+| 100755 587be6b4c3f93f93c489c0111bba5596147a26cb 1	x
+| 100755 587be6b4c3f93f93c489c0111bba5596147a26cb 2	x
+| UU a
+| AD l
+| UD x
+| 100644 c577c8de103868bc56a2123d180017111ebcb6d3 0	a
+| 100644 61780798228d17af2d34fce4cfbdf35556832472 0	d/b
+| 120000 f86c025901f56af16ab6b0c4f0ba6961b90a33d9 0	dang
+| 120000 c59d9b6344f1af00e504ba698129f07a34bbed8d 0	dl
+| 120000 2e65efe2a145dda7ee51d1741299f848e5bf752e 0	link
+| 120000 3475c52b99b490c75d41846d6bc2ca13d5748044 0	loop
+| 100644 4286f428e3b19fe84de503916ce0e7dc8deefea1 0	r
+| 100755 587be6b4c3f93f93c489c0111bba5596147a26cb 0	x
+| UU a
+| A  l
+| UD x
+| M  a
+| A  l
+| D  r
+| D  x
+| .git/other
+! error: Entry 'a' not uptodate. Cannot merge.
+! error: Entry 'a' not uptodate. Cannot merge.
+! error: Entry 'a' not uptodate. Cannot merge.
+! fatal: you must specify at least one tree to merge
+! fatal: Which one? -m, --reset, or --prefix?
+! warning: read-tree: emptying the index with no arguments is deprecated; use --empty
+! fatal: -u is meaningless without -m, --reset, or --prefix
+
+$ git merge-file -p a a a; printf '1\n2\n3\n' >m0; printf '1\nx\n3\n' >m1; printf '1\ny\n3\n' >m2; git merge-file -p m1 m0 m2; echo "$?"; git merge-file -p -L A -L B -L C m1 m0 m2; git merge-file -p --diff3 m1 m0 m2; git merge-file -p --zdiff3 m1 m0 m2; git merge-file -p --ours m1 m0 m2; git merge-file -p --theirs m1 m0 m2; git merge-file -p --union m1 m0 m2; git merge-file -p --marker-size=3 m1 m0 m2; git merge-file -q m1 m0 m2; cat m1; git merge-file m1 m0; git merge-file -p m1 nope m2; git merge-file -p --object-id HEAD:a $O:a left:a; git merge-file --object-id right:a $O:a left:a; git merge-file --object-id nope $O:a left:a; printf '\0' >bin; git merge-file -p bin m0 m2; git merge-file -p -L 1 -L 2 -L 3 -L 4 m1 m0 m2; git merge-file -p --diff-algorithm=histogram m2 m0 m0; git merge-file --diff-algorithm=nope m1 m0 m2; rm m0 m1 m2 bin
+| one
+| r
+| 1
+| <<<<<<< m1
+| x
+| =======
+| y
+| >>>>>>> m2
+| 3
+| 1
+| 1
+| <<<<<<< A
+| x
+| =======
+| y
+| >>>>>>> C
+| 3
+| 1
+| <<<<<<< m1
+| x
+| ||||||| m0
+| 2
+| =======
+| y
+| >>>>>>> m2
+| 3
+| 1
+| <<<<<<< m1
+| x
+| ||||||| m0
+| 2
+| =======
+| y
+| >>>>>>> m2
+| 3
+| 1
+| x
+| 3
+| 1
+| y
+| 3
+| 1
+| x
+| y
+| 3
+| 1
+| <<< m1
+| x
+| ===
+| y
+| >>> m2
+| 3
+| 1
+| <<<<<<< m1
+| x
+| =======
+| y
+| >>>>>>> m2
+| 3
+| one
+| <<<<<<< HEAD:a
+| r
+| =======
+| l
+| >>>>>>> left:a
+| 8b17bc76f6abe02ee4fe5e95ebea0c87ba97f73c
+| 1
+| y
+| 3
+! usage: git ...
+
+$ git merge-tree left right; git merge-tree --write-tree left right; echo "$?"; git merge-tree --name-only left right; git merge-tree --no-messages left right; git merge-tree --messages left main; git merge-tree -z left right | tr '\0' '@'; git merge-tree -X ours left right; git merge-tree -X nope left right; git merge-tree --merge-base=main left right; git merge-tree --merge-base=nope left right; printf 'left right\nmain -- left right\nleft main\n' | git merge-tree --stdin | tr '\0' '@'; echo bad | git merge-tree --stdin; git merge-tree nope left; git merge-tree left; git merge-tree; git merge-tree --quiet left right; echo "$?"; git merge-tree --quiet left main; echo "$?"; E=$(git commit-tree -m e $T); git merge-tree left $E; git merge-tree --allow-unrelated-histories left $E; git merge-tree --stdin --merge-base=x </dev/null; git checkout -q main; rm -rf d dl
+| 27913e70c6e719cb5718532f5087b6e2cae61224
+| 100644 5626abf0f72e58d7a153368ba57db4c673c0e171 1	a
+| 100644 20fa06e6a89b971e6492f4020708f0b6f9b8e282 2	a
+| 100644 c577c8de103868bc56a2123d180017111ebcb6d3 3	a
+| 
+| Auto-merging a
+| CONFLICT (content): Merge conflict in a
+| 27913e70c6e719cb5718532f5087b6e2cae61224
+| 100644 5626abf0f72e58d7a153368ba57db4c673c0e171 1	a
+| 100644 20fa06e6a89b971e6492f4020708f0b6f9b8e282 2	a
+| 100644 c577c8de103868bc56a2123d180017111ebcb6d3 3	a
+| 
+| Auto-merging a
+| CONFLICT (content): Merge conflict in a
+| 1
+| 27913e70c6e719cb5718532f5087b6e2cae61224
+| a
+| 
+| Auto-merging a
+| CONFLICT (content): Merge conflict in a
+| 27913e70c6e719cb5718532f5087b6e2cae61224
+| 100644 5626abf0f72e58d7a153368ba57db4c673c0e171 1	a
+| 100644 20fa06e6a89b971e6492f4020708f0b6f9b8e282 2	a
+| 100644 c577c8de103868bc56a2123d180017111ebcb6d3 3	a
+| 00a574cb37caa3834da965f79d272fe10dcf31fa
+| 
+| 27913e70c6e719cb5718532f5087b6e2cae61224@100644 5626abf0f72e58d7a153368ba57db4c673c0e171 1	a@100644 20fa06e6a89b971e6492f4020708f0b6f9b8e282 2	a@100644 c577c8de103868bc56a2123d180017111ebcb6d3 3	a@@1@a@Auto-merging@Auto-merging a
+| @1@a@CONFLICT (contents)@CONFLICT (content): Merge conflict in a
+| @f04a776241167d50d1e2159d5791f06b3985a24d
+| 27913e70c6e719cb5718532f5087b6e2cae61224
+| 100644 5626abf0f72e58d7a153368ba57db4c673c0e171 1	a
+| 100644 20fa06e6a89b971e6492f4020708f0b6f9b8e282 2	a
+| 100644 c577c8de103868bc56a2123d180017111ebcb6d3 3	a
+| 
+| Auto-merging a
+| CONFLICT (content): Merge conflict in a
+| 0@27913e70c6e719cb5718532f5087b6e2cae61224@100644 5626abf0f72e58d7a153368ba57db4c673c0e171 1	a@100644 20fa06e6a89b971e6492f4020708f0b6f9b8e282 2	a@100644 c577c8de103868bc56a2123d180017111ebcb6d3 3	a@@1@a@Auto-merging@Auto-merging a
+| @1@a@CONFLICT (contents)@CONFLICT (content): Merge conflict in a
+| @@0@27913e70c6e719cb5718532f5087b6e2cae61224@100644 5626abf0f72e58d7a153368ba57db4c673c0e171 1	a@100644 20fa06e6a89b971e6492f4020708f0b6f9b8e282 2	a@100644 c577c8de103868bc56a2123d180017111ebcb6d3 3	a@@1@a@Auto-merging@Auto-merging a
+| @1@a@CONFLICT (contents)@CONFLICT (content): Merge conflict in a
+| @@1@00a574cb37caa3834da965f79d272fe10dcf31fa@@1
+| 0
+| 944daf2a9c6a2943f7d99f05cd522ba2840ed34f
+| 100644 20fa06e6a89b971e6492f4020708f0b6f9b8e282 2	a
+| 100644 5626abf0f72e58d7a153368ba57db4c673c0e171 3	a
+| 
+| Auto-merging a
+| CONFLICT (add/add): Merge conflict in a
+! fatal: unknown strategy option: -Xnope
+! fatal: could not parse as tree 'nope'
+! fatal: malformed input line: 'bad'.
+! merge-tree: nope - not something we can merge
+! usage: git ...
+
+$ printf 'a text\n*.o ignore\nd/* set -unset val=x !gone\nx diff=foo\n[attr]mine text -diff\nq mine\n' >.gitattributes; git check-attr -a a x d/b q; git check-attr text a q; git check-attr text val -- a d/b; git check-attr --all -z d/b | tr '\0' '@'; printf 'a\nx\n' | git check-attr --stdin diff; printf 'a\0x\0' | git check-attr --stdin -z diff | tr '\0' '@'; git check-attr; git check-attr text; git check-attr -- a; git check-attr --cached text a; git check-attr --source=HEAD text a; git check-attr --source=nope text a; git check-attr '' a; git check-attr --stdin; git check-attr text ../out; printf '"a"\n' | git check-attr --stdin -a; git add .gitattributes; git check-attr --cached text a; git rm -qf .gitattributes
+| a: text: set
+| x: diff: foo
+| d/b: set: set
+| d/b: unset: unset
+| d/b: val: x
+| q: diff: unset
+| q: text: set
+| q: mine: set
+| a: text: set
+| q: text: set
+| a: text: set
+| a: val: unspecified
+| d/b: text: unspecified
+| d/b: val: x
+| d/b@set@set@d/b@unset@unset@d/b@val@x@a: diff: unspecified
+| x: diff: foo
+| a@diff@unspecified@x@diff@foo@a: text: unspecified
+| a: text: unspecified
+| a: text: set
+| a: text: set
+! error: No attribute specified
+! usage: git ...
+
+$ printf '*.o\n!keep.o\n/top\nsub/\na*/b\n\\#x\n' >.gitignore; git check-ignore x.o keep.o top d/top sub ab/b '#x' a; git check-ignore -v x.o keep.o a; git check-ignore -v -n x.o keep.o a; git check-ignore -q x.o; echo "$?"; git check-ignore -q a x.o; git check-ignore -q -v x.o; git check-ignore -n x.o; printf 'x.o\nq\n' | git check-ignore --stdin; printf 'x.o\0q\0' | git check-ignore --stdin -z -v -n | tr '\0' '@'; git check-ignore; git check-ignore -z x.o; git check-ignore --stdin x.o; mkdir sub; echo >sub/f; git check-ignore -v sub/f; git add -f sub/f; git check-ignore -v sub/f; git check-ignore --no-index -v sub/f; git check-ignore ../out; git check-ignore ''; mkdir -p .git/info; echo y >.git/info/exclude; git check-ignore -v y; git config core.excludesFile /w/gl; echo gg >/w/gl; git check-ignore -v gg; git reset -q; rm -r sub .gitignore; git config --unset core.excludesFile
+| x.o
+| top
+| ab/b
+| #x
+| .gitignore:1:*.o	x.o
+| .gitignore:2:!keep.o	keep.o
+| .gitignore:1:*.o	x.o
+| .gitignore:2:!keep.o	keep.o
+| ::	a
+| 0
+| x.o
+| .gitignore@1@*.o@x.o@@@@q@.gitignore:4:sub/	sub/f
+| .gitignore:4:sub/	sub/f
+| .git/info/exclude:1:y	y
+| /w/gl:1:gg	gg
+! fatal: --quiet is only valid with a single pathname
+! fatal: cannot have both --quiet and --verbose
+! fatal: --non-matching is only valid with --verbose
+! fatal: no path specified
+! fatal: -z only makes sense with --stdin
+! fatal: cannot specify pathnames with --stdin
+! fatal: ../out: '../out' is outside repository at '/w/r'
+! fatal: empty string is not a valid pathspec. please use . instead if you meant to match all paths
+
+$ printf 'New <new@x> <author@example.com>\nOnly <only@x>\nTwo <two@x> Old <old@x>\n' >.mailmap; git check-mailmap 'A U Thor <author@example.com>'; git check-mailmap '<only@x>' 'Old <old@x>' 'Older <old@x>'; echo 'X <author@example.com>' | git check-mailmap --stdin; git check-mailmap; git check-mailmap nope; git check-mailmap author@example.com; git check-mailmap --mailmap-file=/w/none 'A <only@x>'; git -c mailmap.file=/w/mm check-mailmap 'A <a@a>'; git log -2 --format='%an|%aN|%aE'; git shortlog -se HEAD; git cat-file --use-mailmap commit HEAD | grep author; git cat-file --use-mailmap -s HEAD; rm .mailmap
+| New <new@x>
+| Only <only@x>
+| Two <two@x>
+| Older <old@x>
+| New <new@x>
+| <nope>
+| New <new@x>
+| Only <only@x>
+| A <a@a>
+| A U Thor|New|new@x
+| A U Thor|New|new@x
+|      2	New <new@x>
+| author New <new@x> 1700000120 +0200
+| 197
+! fatal: no contacts specified
+
+$ cd /w/r; git for-each-ref
+| cc90686f552eb0166d8d53bd0cca30884e2571b2 commit	refs/heads/br
+| 5148db7fa67b29d4e07731b0b3cab2ebdaf33433 commit	refs/heads/left
+| eac03e05a9ffda09dda269b8375e0ca07f01e1a0 commit	refs/heads/main
+| 558ade367c8dd9c6c8708653a5533f22f5d5717f commit	refs/heads/right
+| e76140a697b17d29a473c55321f021e1b439dd8b tag	refs/tags/v1
+
+$ git status --porcelain=v2 --branch
+| # branch.oid eac03e05a9ffda09dda269b8375e0ca07f01e1a0
+| # branch.head main
+| 1 .D N... 100644 100644 000000 61780798228d17af2d34fce4cfbdf35556832472 61780798228d17af2d34fce4cfbdf35556832472 d/b
+| 1 .D N... 120000 120000 000000 c59d9b6344f1af00e504ba698129f07a34bbed8d c59d9b6344f1af00e504ba698129f07a34bbed8d dl
+
+$ git ls-files -s
+| 100644 5626abf0f72e58d7a153368ba57db4c673c0e171 0	a
+| 100644 61780798228d17af2d34fce4cfbdf35556832472 0	d/b
+| 120000 f86c025901f56af16ab6b0c4f0ba6961b90a33d9 0	dang
+| 120000 c59d9b6344f1af00e504ba698129f07a34bbed8d 0	dl
+| 120000 2e65efe2a145dda7ee51d1741299f848e5bf752e 0	link
+| 120000 3475c52b99b490c75d41846d6bc2ca13d5748044 0	loop
+| 100755 587be6b4c3f93f93c489c0111bba5596147a26cb 0	x
+
+$ git reflog show --all 2>/dev/null | sort
+| 5148db7 HEAD@{9}: commit: left
+| 5148db7 refs/heads/left@{0}: commit: left
+| 558ade3 HEAD@{2}: reset: moving to HEAD
+| 558ade3 HEAD@{3}: reset: moving to HEAD
+| 558ade3 HEAD@{4}: reset: moving to HEAD
+| 558ade3 HEAD@{5}: reset: moving to HEAD
+| 558ade3 HEAD@{6}: reset: moving to HEAD
+| 558ade3 HEAD@{7}: commit: right
+| 558ade3 refs/heads/right@{0}: commit: right
+| cc90686 HEAD@{13}: commit (initial): one
+| cc90686 refs/heads/br@{0}: branch: Created from HEAD~1
+| cc90686 refs/heads/main@{1}: commit (initial): one
+| eac03e0 HEAD@{0}: reset: moving to HEAD
+| eac03e0 HEAD@{10}: checkout: moving from main to left
+| eac03e0 HEAD@{11}: reset: moving to HEAD
+| eac03e0 HEAD@{12}: commit: two
+| eac03e0 HEAD@{1}: checkout: moving from right to main
+| eac03e0 HEAD@{8}: checkout: moving from left to right
+| eac03e0 refs/heads/left@{1}: branch: Created from HEAD
+| eac03e0 refs/heads/main@{0}: commit: two
+| eac03e0 refs/heads/right@{1}: branch: Created from main
+
+$ find . -name .git -prune -o -type f -print | LC_ALL=C sort | while read -r f; do printf '== %s\n' "$f"; cat "$f"; done
+| == ./a
+| one
+| == ./x
+| x
+
+$ cat .git/HEAD
+| ref: refs/heads/main
+

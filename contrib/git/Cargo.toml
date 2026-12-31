@@ -1,0 +1,69 @@
+# `git` for bashkit: real repositories on the virtual filesystem.
+#
+# Important decision: a member of the root workspace, unlike the other crates in
+# contrib/. The CLI, C and Java packages of this repository offer it, and it adds
+# only three small crates to the lockfile.
+# See knowledge/integrations/git-command.md.
+
+[package]
+name = "bashkit-git"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.96"
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "The git command for bashkit: real repositories on the virtual filesystem"
+keywords = ["bash", "git", "sandbox", "agent", "everruns"]
+categories = ["command-line-utilities", "development-tools"]
+readme = "README.md"
+
+[features]
+default = ["http_client", "aws-lc-rs"]
+# Clone, fetch and push over HTTP(S), through the shell's own network client and
+# allowlist. Needs a crypto backend: `aws-lc-rs` (default, as in bashkit) or
+# `ring`.
+http_client = ["bashkit/http_client"]
+ring = ["bashkit/ring"]
+aws-lc-rs = ["bashkit/aws-lc-rs"]
+
+[dependencies]
+bashkit = { path = "../../crates/bashkit", version = "0.26.0", default-features = false }
+async-trait = { workspace = true }
+base64 = { workspace = true }
+# Text of commits and mails that is not UTF-8.
+encoding_rs = "0.8"
+flate2 = { workspace = true }
+futures-util = { workspace = true }
+memchr = "2"
+# What flate2 is built on: inflates without a window of its own (src/odb.rs).
+miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc", "simd"] }
+# The diff engine of gitoxide: Myers and histogram with git's heuristics.
+imara-diff = { version = "0.2", default-features = false }
+jiff = { workspace = true }
+jiff-tzdb = { workspace = true }
+regex = { workspace = true }
+# Detects the known SHA-1 collision attacks, as git's own SHA-1 does.
+sha1-checked = { version = "0.10", default-features = false, features = ["std"] }
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+# Grows the native stack for nested commands (src/roomy.rs), as bashkit does.
+stacker = "0.1.25"
+
+[dev-dependencies]
+bashkit = { path = "../../crates/bashkit", features = ["realfs", "jq", "mcpfs", "terminal"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "process"] }
+serde_json = { workspace = true }
+tempfile = "3"
+
+[[example]]
+name = "record"
+required-features = ["http_client"]
+
+[[example]]
+name = "git_host"
+required-features = ["http_client"]
+
+[[bench]]
+name = "git"
+harness = false
