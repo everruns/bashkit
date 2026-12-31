@@ -144,7 +144,7 @@ async function install(manager, flags) {
       'import { Bash } from "@everruns/bashkit";',
       ...addOns.map((n) => `import { ${n} } from "@everruns/bashkit-${n}";`),
       // llm wants a key. The script does not use it.
-      `const commands = [${addOns.map((n) => `${n}({ openaiKey: "none" })`)}];`,
+      `const commands = [${addOns.map((n) => (n === "llm" ? 'llm({ openaiKey: "none" })' : `${n}()`))}];`,
       `const script = ${JSON.stringify([...addOns.map((n) => `${n} --version >/dev/null`), "echo works"].join(" && "))};`,
       "console.log(new Bash({ commands }).executeSync(script).stdout);",
     ].join("\n"),
