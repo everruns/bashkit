@@ -1,5 +1,9 @@
 # Bashkit Knowledge Update Log
 
+## 2026-12-31
+
+* **Cancelled runs on main**: a push to main cancelled the Bash Oracle Scoreboard of the commit before it, which GitHub shows as a failed check. Only pull requests cancel their older runs now.
+
 ## 2026-12-30
 
 * **Commands of the host in Java (#3326)**: `Bash.builder().command(name, handler)`. Rust, Python, Node and WASM had such commands; the Java guest imported only `http` and `hook`. Output streams, input is read on demand, and the handler stops when its reader leaves or the script times out. The C ABI still has none. See [Java Package](runtimes/java-package.md).
