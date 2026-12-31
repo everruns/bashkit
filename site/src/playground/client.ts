@@ -13,25 +13,15 @@
 import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
-import { initBashkit, Terminal, type FileSystem } from "@everruns/bashkit-wasm";
+import { initBashkit, Terminal } from "@everruns/bashkit-wasm";
 import { runAgent } from "./agent";
 import { commands } from "./commands";
 import { addBinaryFiles, FILES } from "./examples";
-
-export interface PlaygroundEvents {
-  /** The shell is at its prompt; files may have changed. */
-  onIdle(fs: FileSystem): void;
-  onAgent(running: boolean): void;
-  model(): string;
-}
+import { DEFAULT_MODEL, setApiKey } from "./openrouter";
 
 export interface Playground {
   /** Type a command as if the user entered it. */
   run(command: string): void;
-  startAgent(task: string): void;
-  stop(): void;
-  /** Start over with fresh files. */
-  reset(): Promise<void>;
   focus(): void;
 }
 
@@ -65,9 +55,8 @@ const PS1 =
   `\\[\\e[1;34m\\]\\w\\[\\e[0m\\]\\$ \\[${PROMPT_END}\\]`;
 
 const BANNER =
-  "\x1b[1;32mbashkit\x1b[0m playground\r\n" +
-  "\x1b[2mSandboxed bash in WebAssembly.\x1b[0m\r\n" +
-  "Type \x1b[1mcat README.md\x1b[0m, or pick an example.\r\n\r\n";
+  "\x1b[1;32mbashkit\x1b[0m \x1b[2msandboxed bash, running in your browser\x1b[0m\r\n" +
+  "Start with \x1b[1mcat README.md\x1b[0m or a command below.\r\n\r\n";
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -82,10 +71,7 @@ export const plain = (text: string) =>
 /** Text from a model or a file must not move the cursor or change the title. */
 const printable = (text: string) => text.replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g, " ");
 
-export async function startPlayground(
-  mount: HTMLElement,
-  events: PlaygroundEvents,
-): Promise<Playground> {
+export async function startPlayground(mount: HTMLElement): Promise<Playground> {
   await initBashkit();
 
   const xterm = new XTerm({
@@ -119,7 +105,9 @@ export async function startPlayground(
       rows: xterm.rows,
       cols: xterm.cols,
       customBuiltins: commands({
-        model: events.model,
+        askKey: () => {
+          keyWanted = true;
+        },
         signal: () => interrupt.signal,
         startAgent: (task, model) => {
           pendingAgent = { task, model };
@@ -141,6 +129,9 @@ export async function startPlayground(
     };
   }
 
+  let keyWanted = false;
+  /** What was typed of a key so far; null when no key is being entered. */
+  let typedKey: string | null = null;
   let pendingAgent: { task: string; model?: string } | null = null;
 
   function flush(s: typeof session) {
@@ -197,12 +188,36 @@ export async function startPlayground(
     return s.running;
   }
 
-  /** After a command of the visitor: check examples, start a requested agent. */
+  /**
+   * Keystrokes of `llm keys set`. They never reach the session, so the key is
+   * in no history, variable or file that a command could read.
+   */
+  function enterKey(data: string) {
+    for (const char of data) {
+      if (char === "\x03") {
+        typedKey = null;
+        return printAbove(session, "Enter key: ^C");
+      }
+      if (char === "\r" || char === "\n") {
+        const key = typedKey?.trim();
+        typedKey = null;
+        if (key) setApiKey(key);
+        return printAbove(session, key ? "Key saved in this tab. Try: llm hello" : "No key given.");
+      }
+      if (char === "\x7f") typedKey = typedKey!.slice(0, -1);
+      else if (char > " " && char <= "~") typedKey += char;
+    }
+  }
+
+  /** After a command of the visitor: start what `llm keys set` or `agent` asked for. */
   async function settle(s = session) {
     await pump(s);
     if (s !== session || s.exited || !s.atPrompt) return;
-    events.onIdle(s.term.fs());
-    if (pendingAgent && !agent) {
+    if (keyWanted) {
+      keyWanted = false;
+      typedKey = "";
+      xterm.write("\r\x1b[KEnter key: ");
+    } else if (pendingAgent && !agent) {
       const { task, model } = pendingAgent;
       pendingAgent = null;
       void launch(task, model);
@@ -231,6 +246,10 @@ export async function startPlayground(
   }
 
   xterm.onData((data) => {
+    if (typedKey !== null) {
+      // Escape sequences (arrows, bracketed paste) are not part of a key.
+      return enterKey(data.replace(/\x1b\[[0-?]*[@-~]/g, ""));
+    }
     if (data.includes("\x03")) return stop();
     // The agent has the keyboard until it is done or stopped.
     if (agent) return;
@@ -253,12 +272,11 @@ export async function startPlayground(
     xterm.write(`\r\x1b[K${text}\r\n${s.exited ? "" : s.prompt}`);
   }
 
-  async function launch(task: string, model = events.model()) {
+  async function launch(task: string, model = DEFAULT_MODEL) {
     const s = session;
     const controller = new AbortController();
     const { signal } = controller;
     agent = controller;
-    events.onAgent(true);
     let script = 0;
 
     async function type(line: string) {
@@ -309,7 +327,6 @@ export async function startPlayground(
       } else {
         output = output.slice(0, output.length - plain(s.prompt).length);
       }
-      if (!s.exited && s === session) events.onIdle(s.term.fs());
       return output.trim();
     }
 
@@ -337,10 +354,7 @@ export async function startPlayground(
       const text = signal.aborted ? "stopped" : err instanceof Error ? err.message : String(err);
       printAbove(s, `\x1b[33m✦\x1b[0m \x1b[31m${printable(text)}\x1b[0m`);
     } finally {
-      if (agent === controller) {
-        agent = null;
-        events.onAgent(false);
-      }
+      if (agent === controller) agent = null;
     }
   }
 
@@ -350,16 +364,11 @@ export async function startPlayground(
 
   return {
     run(command) {
-      if (agent || session.exited) return;
+      if (agent || typedKey !== null || session.exited) return;
       // Ctrl-U clears whatever is half-typed on the prompt first.
       session.term.send(`\x15${command}\r`);
       void settle();
     },
-    startAgent(task) {
-      if (!agent && !session.exited) void launch(task);
-    },
-    stop,
-    reset,
     focus: () => xterm.focus(),
   };
 }

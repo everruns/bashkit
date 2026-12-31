@@ -1,273 +1,60 @@
 ---
 import BaseLayout from "../layouts/BaseLayout.astro";
 import { EXAMPLES } from "../playground/examples";
-import { MODELS } from "../playground/openrouter";
 
-// Decision: the page shell (copy, examples, terminal frame) is static HTML so
-// it paints instantly. xterm.js and the WebAssembly module load through one
-// dynamic import after first paint, and only on this route. See
-// src/playground/client.ts for the runtime.
+// Decisions:
+// - The page is a terminal and a row of commands to start with. It is there to
+//   try bashkit, so tasks, checks, keys and the agent are files and commands in
+//   the sandbox, not controls around it.
+// - The shell of the page is static HTML so it paints instantly. xterm.js and
+//   the WebAssembly module load through one dynamic import after first paint,
+//   and only on this route. See src/playground/client.ts for the runtime.
 
 const description =
   "Try Bashkit in your browser: a sandboxed bash in WebAssembly with a virtual filesystem, jq, vi and markkit. Solve small tasks yourself, or watch an agent do it.";
-
-const commands = [
-  { label: "vi", cmd: "vi ~/notes.txt" },
-  { label: "less", cmd: "less ~/README.md" },
-  { label: "jq", cmd: "jq -r '.tools[] | select(.stars > 3) | .name' ~/data.json" },
-  { label: "pipes", cmd: "seq 1 10 | paste -sd+ | bc" },
-  { label: "fetchkit", cmd: "fetchkit fetch https://github.com/everruns/markkit | head -30" },
-];
 ---
 
 <BaseLayout title="Playground — Bashkit in your browser" description={description}>
   <section class="pg">
     <div class="container">
-      <header class="pg__intro">
-        <h1>Playground</h1>
-        <p>
-          A sandboxed bash with a virtual filesystem, running in your browser. Solve an example
-          yourself, or give it to an agent and watch it type.
-        </p>
-      </header>
+      <h1>Playground</h1>
 
-      <div class="pg__grid" data-mode="loading">
-        <div class="pg__main">
-          <div class="pg__term">
-            <div class="pg__chrome">
-              <span class="pg__label" aria-hidden="true">user@bashkit</span>
-              <button type="button" class="pg__reset" id="pg-reset">Reset</button>
-            </div>
-            <div class="pg__screen">
-              <!-- xterm mounts in an unpadded box: FitAddon sizes rows from the
-                   parent's height and ignores the parent's own padding. -->
-              <div class="pg__xterm" id="pg-screen" role="application" aria-label="Bash terminal">
-                <p class="pg__status">Loading WebAssembly…</p>
-              </div>
-            </div>
-            <form class="pg__agent" id="pg-agent">
-              <label class="pg__sr" for="pg-task">Task for the agent</label>
-              <input
-                id="pg-task"
-                type="text"
-                maxlength="2000"
-                autocomplete="off"
-                placeholder="Give the agent a task: write a script that draws a Christmas tree"
-              />
-              <button type="submit" id="pg-send">Run agent</button>
-            </form>
-          </div>
-
-          <div class="pg__connect" id="pg-connect">
-            <p id="pg-connect-text" role="status"></p>
-            <div class="pg__row" data-when="disconnected">
-              <button type="button" class="pg__button pg__button--main" id="pg-login">
-                Connect OpenRouter
-              </button>
-              <details>
-                <summary>Paste a key instead</summary>
-                <form class="pg__row" id="pg-key-form">
-                  <label class="pg__sr" for="pg-key">OpenRouter key</label>
-                  <input id="pg-key" type="password" autocomplete="off" placeholder="sk-or-…" />
-                  <button type="submit" class="pg__button">Use key</button>
-                </form>
-              </details>
-            </div>
-            <div class="pg__row" data-when="connected">
-              <label for="pg-model">Model</label>
-              <input id="pg-model" type="text" list="pg-models" spellcheck="false" />
-              <datalist id="pg-models">
-                {MODELS.map((m) => <option value={m.id}>{m.label}</option>)}
-              </datalist>
-              <button type="button" class="pg__button" id="pg-forget">Forget key</button>
-            </div>
+      <div class="pg__term" id="pg-term" data-mode="loading">
+        <div class="pg__screen">
+          <!-- xterm mounts in an unpadded box: FitAddon sizes rows from the
+               parent's height and ignores the parent's own padding. -->
+          <div class="pg__xterm" id="pg-screen" role="application" aria-label="Bash terminal">
+            <p class="pg__status">Loading WebAssembly…</p>
           </div>
         </div>
-
-        <aside class="pg__side" aria-labelledby="pg-examples-title">
-          <h2 id="pg-examples-title">Examples</h2>
-          <p class="pg__hint">The files are already in <code>~/examples</code>.</p>
-          <ol class="pg__examples">
-            {
-              EXAMPLES.map((ex) => (
-                <li class="pg__example" data-example={ex.id}>
-                  <h3>
-                    {ex.title}
-                    <span class="pg__solved" hidden>
-                      Solved
-                    </span>
-                  </h3>
-                  <p>{ex.task}</p>
-                  <div class="pg__row">
-                    <button type="button" class="pg__button" data-open>
-                      Try it
-                    </button>
-                    <button type="button" class="pg__button" data-agent>
-                      Ask the agent
-                    </button>
-                  </div>
-                  <details>
-                    <summary>Hint</summary>
-                    <code>{ex.hint}</code>
-                  </details>
-                </li>
-              ))
-            }
-          </ol>
-          <h3 class="pg__try">Or just run a command</h3>
-          <div class="pg__row">
-            {
-              commands.map((c) => (
-                <button type="button" class="pg__button pg__button--mono" data-cmd={c.cmd} title={c.cmd}>
-                  {c.label}
-                </button>
-              ))
-            }
-          </div>
-        </aside>
       </div>
 
-      <p class="pg__note">
-        Files stay in this page and are gone when you reload it. <code>llm</code> and the agent send
-        your prompts, and what the agent reads, to OpenRouter with your own key.
-        <code>fetchkit</code> contacts the site you name. Embed the same sandbox in your app with{" "}
-        <a href="/docs/start-browser/">@everruns/bashkit-wasm</a>, or drive a terminal session with
-        the <a href="/docs/terminal/">terminal API</a>.
-      </p>
+      <div class="pg__examples" role="group" aria-label="Examples">
+        {EXAMPLES.map((ex) => <button type="button" data-cmd={ex.command}>{ex.title}</button>)}
+      </div>
     </div>
   </section>
 </BaseLayout>
 
 <script>
-  import { EXAMPLES } from "../playground/examples";
-  import {
-    apiKey,
-    connect,
-    DEFAULT_MODEL,
-    finishConnect,
-    forgetApiKey,
-    setApiKey,
-  } from "../playground/openrouter";
-
-  const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-  const screen = el("pg-screen");
-  const grid = document.querySelector<HTMLElement>(".pg__grid")!;
-  const task = el<HTMLInputElement>("pg-task");
-  const send = el<HTMLButtonElement>("pg-send");
-  const model = el<HTMLInputElement>("pg-model");
-  const key = el<HTMLInputElement>("pg-key");
-  const panel = el("pg-connect");
-  const status = el("pg-connect-text");
-  const examples = [...document.querySelectorAll<HTMLElement>("[data-example]")];
-
-  model.value = DEFAULT_MODEL;
-
-  function showConnection(message?: string) {
-    const connected = apiKey() !== null;
-    panel.dataset.connected = String(connected);
-    delete panel.dataset.attention;
-    status.textContent =
-      message ??
-      (connected
-        ? "Connected. You pay for the calls, and the key stays in this tab."
-        : "The agent and llm use your own OpenRouter key. It stays in this tab, and commands in the sandbox cannot read it.");
-  }
-
-  function askToConnect() {
-    showConnection("Connect a model first. OpenRouter also has free ones.");
-    panel.dataset.attention = "";
-    panel.scrollIntoView({ block: "nearest" });
-    el("pg-login").focus({ preventScroll: true });
-  }
-
-  el("pg-login").addEventListener("click", () => void connect(task.value));
-  el("pg-forget").addEventListener("click", () => {
-    forgetApiKey();
-    showConnection();
-  });
-  el("pg-key-form").addEventListener("submit", (event) => {
-    event.preventDefault();
-    if (!key.value.trim()) return;
-    setApiKey(key.value);
-    key.value = "";
-    showConnection();
-  });
-
-  showConnection();
-  void finishConnect().then((login) => {
-    if (!login) return;
-    task.value = login.task;
-    showConnection(login.error);
-  });
+  const screen = document.getElementById("pg-screen")!;
+  const term = document.getElementById("pg-term")!;
 
   import("../playground/client")
-    .then(({ startPlayground }) =>
-      startPlayground(screen, {
-        model: () => model.value.trim() || DEFAULT_MODEL,
-        onIdle(fs) {
-          for (const item of examples) {
-            const example = EXAMPLES.find((e) => e.id === item.dataset.example)!;
-            const solved = example.solved(fs);
-            item.toggleAttribute("data-solved", solved);
-            item.querySelector<HTMLElement>(".pg__solved")!.hidden = !solved;
-          }
-        },
-        onAgent(running) {
-          grid.toggleAttribute("data-agent", running);
-          send.textContent = running ? "Stop" : "Run agent";
-          task.disabled = running;
-          for (const button of grid.querySelectorAll<HTMLButtonElement>(
-            "[data-open], [data-agent], [data-cmd]",
-          )) {
-            button.disabled = running;
-          }
-        },
-      }),
-    )
+    .then(({ startPlayground }) => startPlayground(screen))
     .then((pg) => {
-      grid.dataset.mode = "ready";
-      const reveal = () => {
-        // On a phone the examples are below the terminal.
-        screen.scrollIntoView({ block: "nearest" });
-        pg.focus();
-      };
-      const runAgent = (text: string) => {
-        if (apiKey() === null) {
-          task.value = text;
-          return askToConnect();
-        }
-        reveal();
-        pg.startAgent(text);
-      };
-      el("pg-agent").addEventListener("submit", (event) => {
-        event.preventDefault();
-        if (grid.hasAttribute("data-agent")) return pg.stop();
-        const text = task.value.trim();
-        if (!text) return task.focus();
-        runAgent(text);
-      });
-      el("pg-reset").addEventListener("click", () => void pg.reset().then(() => pg.focus()));
-      for (const item of examples) {
-        const example = EXAMPLES.find((e) => e.id === item.dataset.example)!;
-        item.querySelector("[data-open]")!.addEventListener("click", () => {
-          pg.run(example.open);
-          reveal();
-        });
-        item
-          .querySelector("[data-agent]")!
-          .addEventListener("click", () => runAgent(`In ~/examples/${example.id}: ${example.task}`));
-      }
-      for (const button of document.querySelectorAll<HTMLElement>("[data-cmd]")) {
+      term.dataset.mode = "ready";
+      for (const button of document.querySelectorAll<HTMLButtonElement>("[data-cmd]")) {
         button.addEventListener("click", () => {
           pg.run(button.dataset.cmd!);
-          reveal();
+          pg.focus();
         });
       }
       // Desktop only: focusing opens the keyboard on a phone.
       if (matchMedia("(pointer: fine)").matches) pg.focus();
     })
     .catch((err) => {
-      grid.dataset.mode = "error";
+      term.dataset.mode = "error";
       const p = document.createElement("p");
       p.className = "pg__status";
       p.textContent = `Couldn't start the playground: ${String(err)}`;
@@ -277,66 +64,26 @@ const commands = [
 
 <style>
   .pg {
-    padding: 3rem 0 var(--space-xl);
+    padding: 2rem 0 var(--space-xl);
   }
-  .pg__intro h1 {
-    margin: 0 0 0.5rem;
-  }
-  .pg__intro p {
-    max-width: 46rem;
-    margin: 0 0 1.5rem;
-    color: var(--color-slate);
-  }
-  .pg__grid {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 21rem;
-    gap: var(--space-lg);
-    align-items: start;
-  }
-  .pg__sr {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
+  .pg h1 {
+    margin: 0 0 1rem;
+    font-size: 1.75rem;
   }
   .pg__term {
     background: #0d1117;
-    border: 1px solid #0d1117;
   }
-  .pg__grid[data-agent] .pg__term {
-    border-color: var(--color-gold);
-  }
-  .pg__chrome {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 0.4rem 0.8rem;
-    border-bottom: 1px solid rgb(255 255 255 / 0.1);
-    font-family: var(--font-mono);
-    font-size: 0.75rem;
-    color: #9aa4b2;
-  }
-  .pg__reset {
-    padding: 0.2rem 0.4rem;
-    border: 0;
-    background: none;
-    color: inherit;
-    font: inherit;
-    cursor: pointer;
-  }
-  .pg__reset:hover {
-    color: #fff;
+  .pg button:focus-visible {
+    outline: 2px solid var(--color-gold);
+    outline-offset: 2px;
   }
   .pg__screen {
-    height: min(34rem, 65vh);
+    height: min(40rem, 68vh);
     padding: 0.6rem 0.4rem 0.6rem 0.8rem;
   }
   .pg__xterm {
     height: 100%;
     overflow: hidden;
-    /* The site header is sticky. */
-    scroll-margin: calc(var(--header-height) + 4rem) 0 4rem;
   }
   .pg__status {
     margin: 0.4rem;
@@ -344,176 +91,26 @@ const commands = [
     font-family: var(--font-mono);
     font-size: 0.85rem;
   }
-  .pg__agent {
-    display: flex;
-    border-top: 1px solid rgb(255 255 255 / 0.1);
-  }
-  .pg__agent input {
-    flex: 1;
-    min-width: 0;
-    padding: 0.8rem;
-    border: 0;
-    background: transparent;
-    color: #f0f6fc;
-    font: inherit;
-    font-size: 0.95rem;
-  }
-  .pg__agent input::placeholder {
-    color: #9aa4b2;
-  }
-  .pg__agent button {
-    padding: 0 1.1rem;
-    border: 0;
-    background: var(--color-gold);
-    color: var(--color-obsidian);
-    font: inherit;
-    font-size: 0.95rem;
-    font-weight: 600;
-    cursor: pointer;
-  }
-  .pg :is(button, input, summary):focus-visible {
-    outline: 2px solid var(--color-gold);
-    outline-offset: 2px;
-  }
-  .pg__agent :is(button, input):focus-visible {
-    outline-offset: -3px;
-  }
-  .pg__agent button:focus-visible {
-    outline-color: var(--color-obsidian);
-  }
-  .pg__connect {
-    margin-top: 1rem;
-    scroll-margin: 1rem;
-    padding: 0.8rem 1rem;
-    background: var(--color-smoke);
-    font-size: 0.9rem;
-  }
-  .pg__connect[data-attention] {
-    box-shadow: inset 0 0 0 2px var(--color-gold);
-  }
-  .pg__connect[data-connected="true"] [data-when="disconnected"],
-  .pg__connect[data-connected="false"] [data-when="connected"] {
-    display: none;
-  }
-  .pg__connect p {
-    margin-bottom: 0.6rem;
-  }
-  .pg__connect input {
-    flex: 1;
-    min-width: 0;
-    max-width: 18rem;
-    padding: 0.35rem 0.6rem;
-    border: 1px solid var(--color-silver);
-    background: var(--color-white);
-    font-family: var(--font-mono);
-    font-size: 0.85rem;
-  }
-  .pg__row {
+  .pg__examples {
     display: flex;
     flex-wrap: wrap;
-    align-items: center;
     gap: 0.5rem;
+    margin-top: 1rem;
   }
-  .pg__connect details .pg__row {
-    margin-top: 0.5rem;
-  }
-  .pg summary {
-    font-size: 0.85rem;
-    color: var(--color-slate);
-    cursor: pointer;
-  }
-  .pg__button {
-    padding: 0.35rem 0.75rem;
-    border: 1px solid var(--color-slate);
+  .pg__examples button {
+    padding: 0.45rem 0.9rem;
+    border: 1px solid var(--color-silver);
     background: var(--color-white);
     color: var(--color-obsidian);
     font: inherit;
-    font-size: 0.85rem;
+    font-size: 0.9rem;
     cursor: pointer;
   }
-  .pg__button:hover:not(:disabled) {
-    background: var(--color-smoke);
+  .pg__examples button:hover:not(:disabled) {
+    border-color: var(--color-obsidian);
   }
-  .pg__button--main,
-  .pg__button--main:hover:not(:disabled) {
-    background: var(--color-obsidian);
-    color: var(--color-white);
-  }
-  .pg__button--mono {
-    font-family: var(--font-mono);
-    font-size: 0.8rem;
-  }
-  .pg button:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
-  .pg__side h2 {
-    font-size: 1.25rem;
-  }
-  .pg__hint {
-    margin-bottom: 0.5rem;
-    font-size: 0.9rem;
-    color: var(--color-slate);
-  }
-  .pg__examples {
-    list-style: none;
-  }
-  .pg__example {
-    padding: 0.9rem 0;
-    border-top: 1px solid rgb(10 22 54 / 0.15);
-  }
-  .pg__example h3,
-  .pg__try {
-    font-size: 1rem;
-  }
-  .pg__example p {
-    margin: 0.3rem 0 0.6rem;
-    font-size: 0.875rem;
-    line-height: 1.5;
-    color: var(--color-slate);
-    overflow-wrap: anywhere;
-  }
-  .pg__example details {
-    margin-top: 0.5rem;
-  }
-  .pg__example details code {
-    display: block;
-    margin-top: 0.3rem;
-    padding: 0.5rem;
-    font-size: 0.78rem;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-  }
-  .pg__solved {
-    margin-left: 0.4rem;
-    padding: 0.1rem 0.45rem;
-    background: #1a7f37;
-    color: var(--color-white);
-    font-size: 0.75rem;
-    font-weight: 600;
-  }
-  .pg__try {
-    padding-top: 0.9rem;
-    margin-bottom: 0.6rem;
-    border-top: 1px solid rgb(10 22 54 / 0.15);
-  }
-  .pg__grid[data-mode="loading"] :is(.pg__side, .pg__agent, .pg__reset),
-  .pg__grid[data-mode="error"] :is(.pg__side, .pg__agent, .pg__reset) {
+  .pg__term[data-mode="loading"] ~ .pg__examples button {
     opacity: 0.5;
     pointer-events: none;
-  }
-  .pg__note {
-    margin: 1.5rem 0 0;
-    max-width: 60rem;
-    font-size: 0.9rem;
-    color: var(--color-slate);
-  }
-  @media (max-width: 960px) {
-    .pg__grid {
-      grid-template-columns: minmax(0, 1fr);
-    }
-    .pg__screen {
-      height: 55vh;
-    }
   }
 </style>

@@ -12,7 +12,7 @@
 
 import type { BuiltinRequest, BuiltinResult } from "@everruns/bashkit-wasm";
 import type { Extraction, MarkkitOptions } from "@everruns/markkit-wasm";
-import { chat, DEFAULT_MODEL, modelId, MODELS, type Message } from "./openrouter";
+import { apiKey, chat, DEFAULT_MODEL, modelId, MODELS, type Message } from "./openrouter";
 
 const MAX_DOWNLOAD = 5 * 1024 * 1024;
 
@@ -160,10 +160,13 @@ const LLM_HELP = `Prompt a language model with your own OpenRouter key
 
 Usage: llm [OPTIONS] [PROMPT]
        llm models
+       llm keys set openrouter
 
 Options:
   -m, --model <MODEL>   Model to use [default: ${DEFAULT_MODEL}]
   -s, --system <TEXT>   System prompt
+
+Get a key at https://openrouter.ai/keys. It stays in this tab.
 
 Text piped in goes before the prompt.
 `;
@@ -172,14 +175,16 @@ const AGENT_HELP = `Give a task to an agent that works in this terminal
 
 Usage: agent [-m MODEL] TASK
 
+The model is any OpenRouter model id [default: ${DEFAULT_MODEL}]
+
 Press Ctrl-C to stop it.
 `;
 
 const wantsHelp = (argv: string[]) => argv.length === 0 || argv[0] === "--help" || argv[0] === "-h";
 
 export interface CommandHost {
-  /** Model picked on the page. */
-  model(): string;
+  /** Ask for a key on the page, once the shell is back at its prompt. */
+  askKey(): void;
   /** Run the agent once the shell is back at its prompt. */
   startAgent(task: string, model?: string): void;
   /** Aborts when the visitor presses Ctrl-C. */
@@ -254,7 +259,19 @@ export function commands(host: CommandHost): Record<string, Run> {
   const llm: Run = async (ctx) => {
     if (wantsHelp(ctx.argv) && !ctx.stdin) return LLM_HELP;
     if (ctx.argv[0] === "models") {
-      return MODELS.map((m) => `${m.id}\n`).join("") + "Any other OpenRouter model id works too.\n";
+      return MODELS.map((id) => `${id}\n`).join("") + "Any other OpenRouter model id works too.\n";
+    }
+    if (ctx.argv[0] === "keys") {
+      const [, sub, name = "openrouter", ...more] = ctx.argv;
+      if (sub === undefined) return apiKey() ? "openrouter\n" : "No keys found\n";
+      // Real llm has `keys get` too; here scripts must not read the key.
+      if (sub !== "set") throw new UsageError(`the playground version has no 'keys ${sub}'`);
+      if (name !== "openrouter") throw new UsageError("only openrouter keys work here");
+      if (more.length > 0) {
+        throw new UsageError("do not put the key on the command line. Run: llm keys set openrouter");
+      }
+      host.askKey();
+      return "";
     }
     const { rest, set } = parse(
       ctx.argv,
@@ -265,7 +282,7 @@ export function commands(host: CommandHost): Record<string, Run> {
     if (!prompt) throw new UsageError("give a prompt or pipe text in");
     const messages: Message[] = [{ role: "user", content: prompt }];
     if (set.system) messages.unshift({ role: "system", content: set.system });
-    const reply = await chat({ model: modelId(set.model ?? host.model()), messages }, host.signal());
+    const reply = await chat({ model: modelId(set.model ?? DEFAULT_MODEL), messages }, host.signal());
     return `${reply.message.content ?? ""}\n`;
   };
 

@@ -1,38 +1,47 @@
-// Examples of the playground: files that are there from the start, a task that
-// fits both a person and the agent, and a check of the result.
+// Files that are in the sandbox from the start, and the commands under the
+// terminal.
 //
-// Decision: a check reads files and never runs commands, so it can run after
-// every command without touching the session.
+// Decision: an example is a directory with a TASK.md and a check.sh, so a person
+// and the agent work on it with nothing but the shell. The checks compare
+// hashes, so that reading them does not give the answer away.
 
 import type { FileSystem } from "@everruns/bashkit-wasm";
 import salesUrl from "./sales.xlsx?url";
 
-export interface Example {
-  id: string;
-  title: string;
-  /** What to do. The page shows it, and the agent gets it as its task. */
-  task: string;
-  hint: string;
-  /** Typed when a person starts the example. */
-  open: string;
-  solved(fs: FileSystem): boolean;
-}
+const EXAMPLES_DIR = "/home/user/examples";
 
-export const EXAMPLES_DIR = "/home/user/examples";
+const open = (id: string) => `cd ~/examples/${id} && cat TASK.md`;
 
-const read = (fs: FileSystem, path: string) => {
-  try {
-    return fs.readFile(`${EXAMPLES_DIR}/${path}`).trim();
-  } catch {
-    return "";
-  }
-};
+/** Typed into the terminal by the buttons below it. */
+export const EXAMPLES = [
+  { title: "Find the attacker", command: open("attacker") },
+  { title: "Read an Excel file", command: open("sales") },
+  { title: "Fix a broken script", command: open("script") },
+  { title: "Research a project", command: open("web") },
+];
 
-export const ATTACKER = "203.0.113.77";
-export const PARTS = Array.from({ length: 12 }, (_, i) => `Step ${i + 1} of the release notes`);
+const task = (text: string, hint: string) => `${text}
+
+Check your result:   bash check.sh
+Or let a model try:  agent "solve TASK.md"
+Hint:                ${hint}
+`;
+
+const check = (file: string, hash: string) => `#!/bin/bash
+# Compares ${file} with the hash of the right answer
+if [ "$(cat ${file} 2>/dev/null | sha256sum | cut -d' ' -f1)" = ${hash} ]; then
+  echo "Solved"
+else
+  echo "Not yet"
+  exit 1
+fi
+`;
+
+const ATTACKER = "203.0.113.77";
+const PARTS = Array.from({ length: 12 }, (_, i) => `Step ${i + 1} of the release notes`);
 
 /** Same log on every load: 400 lines, one address with far more failures. */
-export function authLog(): string {
+function authLog(): string {
   const users = ["olena", "sam", "priya", "deploy", "root", "admin"];
   const homes = ["198.51.100.4", "198.51.100.23", "192.0.2.15", "192.0.2.80", "203.0.113.7"];
   let seed = 42;
@@ -56,59 +65,28 @@ export function authLog(): string {
   return lines.join("\n") + "\n";
 }
 
-export const EXAMPLES: Example[] = [
-  {
-    id: "attacker",
-    title: "Find the attacker",
-    task: "auth.log is a login log. One address keeps guessing passwords. Write that address to answer.txt.",
-    hint: "grep Failed auth.log | grep -oE 'from [0-9.]+' | sort | uniq -c | sort -rn",
-    open: "cd ~/examples/attacker && head -5 auth.log",
-    solved: (fs) => read(fs, "attacker/answer.txt") === ATTACKER,
-  },
-  {
-    id: "sales",
-    title: "Read an Excel file",
-    task: "sales.xlsx lists orders with units and price. Find the city with the highest total (units × price) and write its name to city.txt.",
-    hint: "markkit extract sales.xlsx | awk -F'|' 'NR>4 {t[$2]+=$4*$5} END {for (c in t) print t[c], c}' | sort -rn",
-    open: "cd ~/examples/sales && markkit extract sales.xlsx | head",
-    solved: (fs) => read(fs, "sales/city.txt") === "Kyiv",
-  },
-  {
-    id: "script",
-    title: "Fix a broken script",
-    task: "build.sh should join the 12 files in parts/ into release.txt, in the order of their numbers. The result is wrong. Fix the script and run it.",
-    hint: "One > overwrites the file each time, and part-10 sorts before part-2. Edit with vi build.sh, and look at sort -V.",
-    open: "cd ~/examples/script && cat build.sh && bash build.sh",
-    solved: (fs) => read(fs, "script/release.txt") === PARTS.join("\n"),
-  },
-  {
-    id: "web",
-    title: "Research a project",
-    task: "Read https://github.com/everruns/bashkit with fetchkit and write summary.md: what the project does, in three bullet points.",
-    hint: "fetchkit fetch https://github.com/everruns/bashkit | llm 'Summarize in three bullet points' > summary.md",
-    open: "cd ~/examples/web && fetchkit fetch https://github.com/everruns/bashkit | head -30",
-    solved: (fs) => (read(fs, "web/summary.md").match(/^\s*[-*•] /gm) ?? []).length >= 3,
-  },
-];
-
 const README = `# Welcome to the Bashkit playground
 
 This is a sandboxed bash in WebAssembly, with a virtual filesystem.
 Files stay in this page and are gone when you reload it.
 
 Look around:
-  ls -R examples                        files to play with
+  cd examples/attacker && cat TASK.md   a small task, there are four
   vi notes.txt                          :wq to save, :q! to quit
   jq '.tools[].name' data.json          JSON
   markkit extract examples/sales/sales.xlsx
   fetchkit fetch https://github.com/everruns/bashkit
 
-With your own OpenRouter key (Connect, below the terminal):
+With your own key from https://openrouter.ai/keys:
+  llm keys set openrouter              asks for the key
   llm "Explain what xargs does"
   agent "Write a bash script that prints a Christmas tree, and run it"
 
 llm and agent send your prompt, and what the agent reads, to OpenRouter.
-fetchkit contacts the site you name. Nothing else leaves the page.
+fetchkit contacts the site you name. Nothing else you type leaves the page.
+The key stays in this tab, and commands cannot read it.
+
+Use this sandbox in your app: https://bashkit.sh/docs/start-browser/
 `;
 
 const DATA = {
@@ -129,12 +107,50 @@ done
 echo "release.txt has $(wc -l < release.txt) lines, expected 12"
 `;
 
+const CHECK_SUMMARY = `#!/bin/bash
+# Counts the bullet points in summary.md
+if [ "$(cat summary.md 2>/dev/null | grep -c '^[*-] ')" -ge 3 ]; then
+  echo "Solved"
+else
+  echo "Not yet"
+  exit 1
+fi
+`;
+
+const example = (id: string, text: string, hint: string, script: string) => ({
+  [`${EXAMPLES_DIR}/${id}/TASK.md`]: task(text, hint),
+  [`${EXAMPLES_DIR}/${id}/check.sh`]: script,
+});
+
 export const FILES: Record<string, string> = {
   "/home/user/README.md": README,
   "/home/user/data.json": JSON.stringify(DATA, null, 2) + "\n",
   [`${EXAMPLES_DIR}/attacker/auth.log`]: authLog(),
   [`${EXAMPLES_DIR}/script/build.sh`]: BUILD,
-  [`${EXAMPLES_DIR}/web/links.txt`]: "https://github.com/everruns/bashkit\nhttps://github.com/everruns/markkit\n",
+  ...example(
+    "attacker",
+    "auth.log is a login log. One address keeps guessing passwords. Write that address to answer.txt.",
+    "grep, sort and uniq -c",
+    check("answer.txt", "c98c9ae964f6087e168e6ce249ece7d71257b855f39986de496b0a93087af937"),
+  ),
+  ...example(
+    "sales",
+    "sales.xlsx lists orders with units and price. Write the city with the highest total (units x price) to city.txt.",
+    "markkit extract sales.xlsx",
+    check("city.txt", "9bd330ba246d9b9660c6fd2c4a5cd612566b2cfffae93807abf9cf022e3a3903"),
+  ),
+  ...example(
+    "script",
+    "build.sh should join the 12 files in parts/ into release.txt, in the order of their numbers. The result is wrong. Fix the script and run it.",
+    "vi build.sh, and sort -V",
+    check("release.txt", "999e7b7bbc865de77546933cf18025ae08693779c2a38512f01f596189643ab2"),
+  ),
+  ...example(
+    "web",
+    "Read https://github.com/everruns/bashkit and write summary.md: what the project does, in three bullet points.",
+    "fetchkit fetch URL, and llm if you have a key",
+    CHECK_SUMMARY,
+  ),
   ...Object.fromEntries(
     PARTS.map((text, i) => [`${EXAMPLES_DIR}/script/parts/part-${i + 1}.txt`, `${text}\n`]),
   ),
