@@ -266,11 +266,13 @@ class BashTest {
         try (var bash = Bash.builder().commands("*", "git").build()) {
             expect(
                     bash.exec(
-                            "mkdir /repo && cd /repo && git init -q && echo hi > a.txt"
-                                    + " && git add a.txt && git commit -q -m first > /dev/null"),
+                            "mkdir /repo && cd /repo && git init -q"
+                                    + " && git config user.name A && git config user.email a@b.c"
+                                    + " && echo hi > a.txt && git add a.txt"
+                                    + " && git commit -q -m first > /dev/null"),
                     0,
                     "");
-            expect(bash, "git log | grep -q first && echo ok", "ok\n");
+            expect(bash, "git log --format='%an %s'", "A first\n");
         }
     }
 
