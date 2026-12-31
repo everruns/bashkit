@@ -1121,6 +1121,10 @@ fn parse_options(options: &JsValue) -> Result<Config, JsError> {
             .ok()
             .and_then(|v| v.as_string())
     };
+    let username = get_str("username");
+    if let Some(name) = &username {
+        bashkit::validate_username(name).map_err(JsError::new)?;
+    }
     let get_usize = |key: &str| -> Option<usize> {
         js_sys::Reflect::get(options, &JsValue::from_str(key))
             .ok()
@@ -1240,7 +1244,7 @@ fn parse_options(options: &JsValue) -> Result<Config, JsError> {
         git,
         external_functions,
         typescript_external_functions,
-        username: get_str("username"),
+        username,
         hostname: get_str("hostname"),
         cwd: get_str("cwd"),
         env,

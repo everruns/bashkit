@@ -1,6 +1,7 @@
 package com.everruns.bashkit;
 
 import java.io.IOException;
+import java.net.InetAddress;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -21,9 +22,16 @@ public interface HttpTransport {
     Response execute(Request request) throws IOException;
 
     /**
-     * The default transport over {@link java.net.http.HttpClient}, without JVM proxies; it rejects
-     * hosts resolving to private IPs unless {@link Request#privateIpsAllowed()}.
+     * Looks up a host name. Bashkit refuses the request if an address is private, unless the grant
+     * has {@link HttpAccess#withPrivateIps()}, which skips the lookup. Override it if your
+     * transport resolves names elsewhere, such as behind a proxy; an empty list or an exception
+     * fails the request.
      */
+    default List<InetAddress> resolve(String host) throws IOException {
+        return List.of(InetAddress.getAllByName(host));
+    }
+
+    /** The default transport over {@link java.net.http.HttpClient}, without JVM proxies. */
     static HttpTransport jdk() {
         return new JdkHttpTransport();
     }
@@ -37,6 +45,7 @@ public interface HttpTransport {
         private final Duration connectTimeout;
         private final long maxResponseBytes;
         private final boolean privateIpsAllowed;
+        private final List<InetAddress> addresses;
 
         Request(
                 String method,
@@ -46,7 +55,8 @@ public interface HttpTransport {
                 Duration timeout,
                 Duration connectTimeout,
                 long maxResponseBytes,
-                boolean privateIpsAllowed) {
+                boolean privateIpsAllowed,
+                List<InetAddress> addresses) {
             this.method = method;
             this.url = url;
             this.headers = headers;
@@ -55,6 +65,7 @@ public interface HttpTransport {
             this.connectTimeout = connectTimeout;
             this.maxResponseBytes = maxResponseBytes;
             this.privateIpsAllowed = privateIpsAllowed;
+            this.addresses = List.copyOf(addresses);
         }
 
         public String method() {
@@ -90,6 +101,15 @@ public interface HttpTransport {
         /** Whether the grant that allowed this request covers private IPs. */
         public boolean privateIpsAllowed() {
             return privateIpsAllowed;
+        }
+
+        /**
+         * The addresses of the host that Bashkit has checked; empty when private IPs are allowed.
+         * Connecting to one of them, rather than looking the name up again, leaves no gap for a
+         * DNS server that changes its answer.
+         */
+        public List<InetAddress> addresses() {
+            return addresses;
         }
     }
 

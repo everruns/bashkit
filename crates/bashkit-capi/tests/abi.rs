@@ -343,6 +343,10 @@ fn rejects_unknown_config_fields_and_versions() {
                 br#"{"schema_version":1,"profile":"permissive"}"#.as_slice(),
                 "unknown variant",
             ),
+            (
+                br#"{"schema_version":1,"username":"../../x"}"#.as_slice(),
+                "username must be one path segment",
+            ),
         ] {
             let mut bash = ptr::null_mut();
             let mut error = ptr::null_mut();

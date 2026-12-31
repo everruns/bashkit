@@ -11,7 +11,7 @@ use url::{Host, Url};
 
 use crate::wire::Reader;
 
-const FORMAT: u8 = 3;
+const FORMAT: u8 = 4;
 
 pub struct Config {
     pub profile: ExecutionProfileName,
@@ -42,8 +42,14 @@ impl Config {
             other => return Err(format!("unknown profile {other}")),
         };
         let username = r.str()?;
+        bashkit::validate_username(&username)?;
         let cwd = r.opt_str()?;
         let hostname = r.opt_str()?;
+        for (value, name) in [(&cwd, "cwd"), (&hostname, "hostname")] {
+            if value.as_deref() == Some("") {
+                return Err(format!("{name} must not be empty"));
+            }
+        }
         let env = (0..r.u32()?)
             .map(|_| Ok((r.str()?, r.str()?)))
             .collect::<Result<_, String>>()?;
@@ -57,6 +63,7 @@ impl Config {
         let mut http = Vec::new();
         for _ in 0..r.u32()? {
             let url = r.str()?;
+            check_grant(&url)?;
             let access = match r.str()?.as_str() {
                 "read_only" => Access::ReadOnly,
                 "read_write" => Access::ReadWrite,
@@ -65,6 +72,9 @@ impl Config {
             };
             let private = r.bool()?;
             let credential = if r.bool()? {
+                if url == "*" || url.contains("://*.") {
+                    return Err(format!("a credential needs an exact host: {url}"));
+                }
                 let credential = match r.str()?.as_str() {
                     "bearer" => Credential::bearer(r.str()?),
                     "header" => Credential::header(r.str()?, r.str()?),
@@ -98,6 +108,29 @@ impl Config {
             hooks,
             host_commands,
         })
+    }
+}
+
+/// `*`, or `scheme://host[:port][/path]` where the host may start with `*.`.
+/// Every host's grants pass here, whatever it checks itself.
+fn check_grant(grant: &str) -> Result<(), String> {
+    let valid = grant == "*"
+        || Url::parse(&grant.replacen("://*.", "://", 1)).is_ok_and(|url| {
+            let written = grant.split_once("://").map_or("", |(_, rest)| rest);
+            let host = written.split('/').next().unwrap_or_default();
+            matches!(url.scheme(), "http" | "https")
+                && !host.is_empty()
+                && !host.trim_start_matches("*.").contains('*')
+                && !host.contains('@')
+                && !grant.contains(['?', '#', '\\'])
+                && !grant.contains(char::is_whitespace)
+        });
+    if valid {
+        Ok(())
+    } else {
+        Err(format!(
+            "expected * or scheme://host[:port][/path], e.g. https://api.github.com: {grant}"
+        ))
     }
 }
 
@@ -254,29 +287,29 @@ impl HttpGrant {
             _ => self.access == Access::Full,
         }
     }
+}
 
-    /// Bashkit's own URL match; `*.domain` is matched here, then checked as the concrete host.
-    fn matches(&self, url: &Url, raw: &str) -> bool {
-        if self.url == "*" {
-            return true;
-        }
-        let pattern = match self.url.split_once("://*.") {
-            Some((scheme, rest)) => {
-                let (domain, tail) = rest.split_at(rest.find([':', '/']).unwrap_or(rest.len()));
-                match url.host_str() {
-                    Some(host) if host.ends_with(&format!(".{}", domain.to_ascii_lowercase())) => {
-                        format!("{scheme}://{host}{tail}")
-                    }
-                    _ => return false,
-                }
-            }
-            None => self.url.clone(),
-        };
-        NetworkAllowlist::new()
-            .block_private_ips(false)
-            .allow(pattern)
-            .is_allowed(raw)
+/// Bashkit's own URL match; `*.domain` is matched here, then checked as the concrete host.
+fn matches(grant: &str, url: &Url, raw: &str) -> bool {
+    if grant == "*" {
+        return true;
     }
+    let pattern = match grant.split_once("://*.") {
+        Some((scheme, rest)) => {
+            let (domain, tail) = rest.split_at(rest.find([':', '/']).unwrap_or(rest.len()));
+            match url.host_str() {
+                Some(host) if host.ends_with(&format!(".{}", domain.to_ascii_lowercase())) => {
+                    format!("{scheme}://{host}{tail}")
+                }
+                _ => return false,
+            }
+        }
+        None => grant.to_string(),
+    };
+    NetworkAllowlist::new()
+        .block_private_ips(false)
+        .allow(pattern)
+        .is_allowed(raw)
 }
 
 pub struct Http(Vec<HttpGrant>);
@@ -304,13 +337,28 @@ impl Http {
         allowlist.block_private_ips(!self.0.iter().any(|g| g.private))
     }
 
+    /// Whether a grant is for this host, whatever the path and method.
+    pub fn grants_host(&self, host: &str, port: u16) -> bool {
+        ["http", "https"].iter().any(|scheme| {
+            let raw = format!("{scheme}://{host}:{port}/");
+            Url::parse(&raw).is_ok_and(|url| {
+                self.0.iter().any(|g| {
+                    let path = g.url.split_once("://").and_then(|(scheme, rest)| {
+                        rest.find('/').map(|at| scheme.len() + "://".len() + at)
+                    });
+                    matches(&g.url[..path.unwrap_or(g.url.len())], &url, &raw)
+                })
+            })
+        })
+    }
+
     /// Whether a grant allows the request, and if so whether it may reach private IPs;
     /// the error is the reason for `HttpTransportError::Denied`.
     pub fn check(&self, method: &str, url: &str) -> Result<bool, String> {
         let parsed = Url::parse(url).map_err(|e| format!("invalid URL: {e}"))?;
         let shown = format!("{}{}", parsed.origin().ascii_serialization(), parsed.path());
         let (mut matched, mut allowed, mut private) = (false, false, false);
-        for grant in self.0.iter().filter(|g| g.matches(&parsed, url)) {
+        for grant in self.0.iter().filter(|g| matches(&g.url, &parsed, url)) {
             matched = true;
             if grant.allows(method) {
                 allowed = true;

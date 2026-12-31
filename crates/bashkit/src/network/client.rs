@@ -557,12 +557,58 @@ impl HttpClient {
     /// precheck resolved and validated (resolve-then-check). Empty when no
     /// resolution happened. Forwarded to custom transports as
     /// `pinned_addrs` so host boundaries can close the rebind TOCTOU window.
+    ///
+    /// This runs before the hooks, which may still rewrite the URL, so it does
+    /// not ask an injected transport for addresses. `admit` does, for the
+    /// final URL, with [`Self::enforce_final_url_security`].
     pub(crate) async fn enforce_url_security(&self, url: &str) -> Result<Vec<IpAddr>> {
         self.check_allowlist(url)?;
         if self.allowlist.is_blocking_private_ips() {
             return self.check_private_ip(url).await;
         }
         Ok(Vec::new())
+    }
+
+    /// [`Self::enforce_url_security`] for the URL that is about to be sent.
+    ///
+    /// THREAT[TM-NET-023]: the decision about private addresses is made here
+    /// for every transport. One that resolves names itself only reports the
+    /// addresses, and where nobody can resolve them the request is denied.
+    async fn enforce_final_url_security(&self, url: &str) -> Result<Vec<IpAddr>> {
+        self.check_allowlist(url)?;
+        if !self.allowlist.is_blocking_private_ips() {
+            return Ok(Vec::new());
+        }
+        if let Some(transport) = &self.transport
+            && let Ok(parsed) = url::Url::parse(url)
+            && let Some(url::Host::Domain(host)) = parsed.host()
+        {
+            let port = parsed.port_or_known_default().unwrap_or(80);
+            match transport.resolve(host, port).await {
+                Some(Ok(addrs)) if addrs.is_empty() => {
+                    return Err(Error::Network(format!("could not resolve host: {host}")));
+                }
+                Some(Ok(addrs)) => return Self::refuse_private(host, addrs),
+                Some(Err(e)) => return Err(Error::Network(e.to_string())),
+                None if cfg!(target_family = "wasm") => {
+                    return Err(Error::Network(format!(
+                        "access denied: the addresses of {host} are unknown, so they can't be \
+                         checked (SSRF protection); the transport needs HttpTransport::resolve"
+                    )));
+                }
+                None => {}
+            }
+        }
+        self.check_private_ip(url).await
+    }
+
+    fn refuse_private(host: &str, addrs: Vec<IpAddr>) -> Result<Vec<IpAddr>> {
+        match addrs.iter().find(|ip| is_private_ip(ip)) {
+            Some(ip) => Err(Error::Network(format!(
+                "access denied: {host} resolves to private IP {ip} (SSRF protection)"
+            ))),
+            None => Ok(addrs),
+        }
     }
 
     /// THREAT[TM-NET-002/004/023]: Pre-resolve DNS and block private IPs.
@@ -600,7 +646,7 @@ impl HttpClient {
             }
             return Ok(vec![ip]);
         }
-        // No resolver on wasm: same as the lookup-failure path below.
+        // No resolver on wasm. `enforce_final_url_security` denies the request.
         #[cfg(target_family = "wasm")]
         return Ok(Vec::new());
         #[cfg(not(target_family = "wasm"))]
@@ -615,18 +661,7 @@ impl HttpClient {
                 // See the function-level doc for why this stays fail-open.
                 return Ok(Vec::new());
             };
-            let mut validated = Vec::new();
-            for a in addrs {
-                if is_private_ip(&a.ip()) {
-                    return Err(Error::Network(format!(
-                        "access denied: {} resolves to private IP {} (SSRF protection)",
-                        host,
-                        a.ip()
-                    )));
-                }
-                validated.push(a.ip());
-            }
-            Ok(validated)
+            Self::refuse_private(host, addrs.map(|a| a.ip()).collect())
         }
     }
 
@@ -885,7 +920,7 @@ impl HttpClient {
         let headers = headers.into_owned();
         // Re-check security and canonicalize after hooks in case URL was rewritten.
         // The canonical URL is forwarded to signing, custom transports, and reqwest.
-        let pinned_addrs = self.enforce_url_security(&url).await?;
+        let pinned_addrs = self.enforce_final_url_security(&url).await?;
         let canonical_url = Self::canonicalize_dispatch_url(&url)?;
 
         self.check_scope()?;
@@ -1862,6 +1897,105 @@ mod tests {
         );
         assert_eq!(seen[0].url, "http://93.184.216.34/data");
         assert_eq!(seen[0].method, Method::Get);
+    }
+
+    /// Reports fixed addresses for every name and counts what it sends.
+    struct ResolvingTransport {
+        answer: std::result::Result<Vec<IpAddr>, HttpTransportError>,
+        asked: Mutex<Vec<(String, u16)>>,
+        sent: Mutex<Vec<Vec<IpAddr>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl HttpTransport for ResolvingTransport {
+        async fn execute(
+            &self,
+            request: HttpTransportRequest,
+        ) -> std::result::Result<Response, HttpTransportError> {
+            self.sent.lock().unwrap().push(request.pinned_addrs);
+            Ok(Response {
+                status: 200,
+                headers: vec![],
+                body: vec![],
+            })
+        }
+
+        async fn resolve(
+            &self,
+            host: &str,
+            port: u16,
+        ) -> Option<std::result::Result<Vec<IpAddr>, HttpTransportError>> {
+            self.asked.lock().unwrap().push((host.to_string(), port));
+            Some(self.answer.clone())
+        }
+    }
+
+    // THREAT[TM-NET-023]: a transport only reports addresses; bashkit decides.
+    #[tokio::test]
+    async fn addresses_from_the_transport_are_checked() {
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        let denied = "access denied: api.invalid resolves to private IP";
+        for (answer, error) in [
+            (Ok(vec![ip("93.184.216.34")]), None),
+            (Ok(vec![ip("10.0.0.1")]), Some(denied)),
+            (Ok(vec![ip("93.184.216.34"), ip("::1")]), Some(denied)),
+            (Ok(vec![]), Some("could not resolve host: api.invalid")),
+            (
+                Err(HttpTransportError::Transport("no DNS".into())),
+                Some("no DNS"),
+            ),
+        ] {
+            let transport = Arc::new(ResolvingTransport {
+                answer: answer.clone(),
+                asked: Mutex::default(),
+                sent: Mutex::default(),
+            });
+            let mut client = HttpClient::new(NetworkAllowlist::allow_all());
+            client.set_transport(transport.clone());
+            let got = client.get("https://api.invalid/x").await;
+            let asked = transport.asked.lock().unwrap().clone();
+            assert_eq!(asked, [("api.invalid".to_string(), 443)]);
+            let sent = transport.sent.lock().unwrap().clone();
+            match error {
+                None => {
+                    got.unwrap();
+                    assert_eq!(sent, [answer.unwrap()]);
+                }
+                Some(error) => {
+                    let got = got.unwrap_err().to_string();
+                    assert!(got.contains(error), "{got}");
+                    assert!(sent.is_empty());
+                }
+            }
+        }
+    }
+
+    // The final URL counts, and an opt-out of the check asks for nothing.
+    #[tokio::test]
+    async fn the_transport_resolves_only_the_final_host() {
+        let private = || {
+            Arc::new(ResolvingTransport {
+                answer: Ok(vec!["10.0.0.1".parse().unwrap()]),
+                asked: Mutex::default(),
+                sent: Mutex::default(),
+            })
+        };
+        let transport = private();
+        let mut client = HttpClient::new(NetworkAllowlist::allow_all());
+        client.set_transport(transport.clone());
+        client.set_before_http(vec![Box::new(|mut e| {
+            e.url = "http://rewritten.invalid:8080/".into();
+            crate::hooks::HookAction::Continue(e)
+        })]);
+        assert!(client.get("http://alias.invalid/").await.is_err());
+        let asked = transport.asked.lock().unwrap().clone();
+        assert_eq!(asked, [("rewritten.invalid".to_string(), 8080)]);
+
+        let transport = private();
+        let mut client = HttpClient::new(NetworkAllowlist::allow_all().block_private_ips(false));
+        client.set_transport(transport.clone());
+        client.get("http://api.invalid/").await.unwrap();
+        assert!(transport.asked.lock().unwrap().is_empty());
     }
 
     // THREAT[TM-NET-031]: caller Host/framing/proxy headers never reach the

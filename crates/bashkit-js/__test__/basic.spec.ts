@@ -2,6 +2,7 @@ import test from "ava";
 import {
   Bash,
   BashTool,
+  Terminal,
   ExecutionProfile,
   getVersion,
   BashError,
@@ -293,6 +294,15 @@ test("Bash: command substitution", (t) => {
 // ============================================================================
 // Bash — options
 // ============================================================================
+
+test("an invalid username is refused by every class", (t) => {
+  for (const username of ["../../x", "a/b", ".."]) {
+    for (const Shell of [Bash, BashTool, Terminal]) {
+      t.throws(() => new Shell({ username }), { message: /one path segment/ });
+    }
+  }
+  t.throws(() => new Bash({ username: "" }), { message: /must not be empty/ });
+});
 
 test("Bash: custom username", (t) => {
   const bash = new Bash({ username: "testuser" });
