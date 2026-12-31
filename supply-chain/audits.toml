@@ -1065,6 +1065,12 @@ criteria = "safe-to-deploy"
 delta = "2.0.24 -> 2.0.25"
 notes = "Reviewed delta 2.0.24->2.0.25 from the published crates: the only source change is the docs html_root_url line; all behaviour lives in thiserror-impl, reviewed separately. No unsafe or ambient-access changes."
 
+[[audits.thiserror]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "2.0.25 -> 2.0.26"
+notes = "Reviewed delta 2.0.25->2.0.26 from the published crates: the only source change is the docs html_root_url line; all behaviour lives in thiserror-impl, reviewed separately. No unsafe or ambient-access changes."
+
 [[audits.thiserror-impl]]
 who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"
@@ -1082,6 +1088,12 @@ who = "Bashkit maintenance review"
 criteria = "safe-to-deploy"
 delta = "2.0.24 -> 2.0.25"
 notes = "Reviewed delta 2.0.24->2.0.25 from the published crates: the display-format scanner now skips a leading `}` fill character when the spec starts `:}` followed by an alignment marker, so `{0:}<12?}`-style formats find their real end; the slice offsets are guarded by starts_with checks. Proc-macro parsing only; no new unsafe, dependencies or ambient access."
+
+[[audits.thiserror-impl]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "2.0.25 -> 2.0.26"
+notes = "Reviewed delta 2.0.25->2.0.26 from the published crates: display-format token scanning now consumes a half-open range `..` (not `..=` or `...`) and marks the next token as expression-beginning, so field shorthand after `..` is recognized (#473). Proc-macro parsing only; no new unsafe, dependencies or ambient access."
 
 [[audits.tinyvec]]
 who = "Mykhailo Chalyi <mike@chaliy.name>"
