@@ -319,7 +319,8 @@
 //! # Experimental: Git Support
 //!
 //! Enable the `git` feature for virtual git operations. All git data lives in
-//! the virtual filesystem.
+//! the virtual filesystem. Commits do not store file contents, and
+//! repositories made by real git are refused, never changed.
 //!
 //! ```toml
 //! [dependencies]

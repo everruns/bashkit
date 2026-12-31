@@ -32,15 +32,32 @@ on the virtual filesystem only. Configure via
 - Phase 2 (remote, virtual mode): `remote [-v]`, `remote add/remove` (fully
   functional); `clone`/`push`/`pull`/`fetch` validate URL against allowlist
   then return virtual-mode messages (no network in VFS-only mode)
-- Phase 3 (advanced): `branch [-d]`, `checkout [-b]`, `diff` (simplified),
-  `reset [--soft|--mixed|--hard]`
-- Future: `merge`, `rebase`, `stash`
-- Known gaps (seen by the `repo_workflow` eval): no content tracking, so
-  `status` never shows modified files and `commit -a` always commits; commit
-  hashes derive from the timestamp (two commits in one second share a hash);
-  `commit` always advances `refs/heads/master` and prints `[master ...]`, even
-  on another branch; `log --oneline`/`--format` and `status --porcelain` are
-  ignored (full format); `commit -q` still prints; `show --stat` fails.
+- Phase 3 (advanced): `branch [-d]`, `checkout [-b]` between branches of the
+  same commit, `reset [--soft|--mixed]`, `reset [HEAD] FILE...`,
+  `restore --staged FILE...`
+- Future: a new core on git's own format, in `contrib/`
+
+### No false success
+
+- Commits store no file contents. What would need them (`diff`,
+  `reset --hard`, `restore FILE`, `show REV:PATH`, `checkout` or `reset` to a
+  different commit) is an error that changes nothing.
+- An option or argument that is not implemented is an error, never ignored.
+- `status` cannot see that a committed file was edited or deleted, and says so
+  on stderr.
+- `commit` moves the branch that is checked out, or `HEAD` when detached.
+- Known gaps: commit ids have 8 digits, `commit -a` commits also without a
+  change, a deletion cannot be staged, and a local clone copies uncommitted
+  files too.
+
+### Repositories of real git (TM-GIT-016)
+
+The state is not git's format, so a write into a real repository destroys it.
+`GitClient::own_git_dir` guards every operation except `rev-parse` and reading
+`config`. It accepts a `.git` directory with a text `index` and nothing under
+`objects/`. Real git always has entries under `objects/`, and its index begins
+with `DIRC`. No marker file is needed, so repositories from earlier versions
+still work, and a real one that an earlier version damaged is refused.
 
 ### Security
 
@@ -77,19 +94,20 @@ Phase 1 uses a simplified storage format in the VFS:
 - `.git/HEAD` - Current branch reference
 - `.git/config` - Repository configuration (INI format)
 - `.git/index` - Staged files (newline-separated paths)
+- `.git/tracked` - Files of all commits (newline-separated paths)
 - `.git/commits` - Commit history (pipe-separated fields)
 - `.git/refs/heads/<branch>` - Branch references
 
-Gives full VFS isolation, correct user-facing behavior, foundation for future
-`gitoxide` (gix) integration (real network ops, full git object format,
-remote allowlist enforcement).
+Not git's own format: real git cannot read it, and this git cannot read real
+repositories.
 
 ### Testing
 
 Tests live under `crates/bashkit/tests/integration/`:
 `git_integration_tests.rs` (Phase 1), `git_security_tests.rs` (TM-GIT-*),
 `git_remote_security_tests.rs` (Phase 2), `git_advanced_tests.rs` (Phase 3),
-`git_inspection_tests.rs`.
+`git_inspection_tests.rs`, `git_honesty_tests.rs` (real repositories stay
+unchanged; what is unsupported is an error).
 
 ## See also
 

@@ -42,27 +42,18 @@ mod show {
     }
 
     #[tokio::test]
-    async fn show_file_at_rev() {
+    async fn show_file_at_rev_is_an_error() {
         let mut bash = create_git_bash();
         setup_repo(&mut bash).await;
         let result = bash
             .exec("cd /repo && git show HEAD:README.md")
             .await
             .unwrap();
-        assert_eq!(result.exit_code, 0);
-        assert!(result.stdout.contains("hello world"));
-    }
-
-    #[tokio::test]
-    async fn show_nonexistent_file() {
-        let mut bash = create_git_bash();
-        setup_repo(&mut bash).await;
-        let result = bash
-            .exec("cd /repo && git show HEAD:nofile.txt")
-            .await
-            .unwrap();
-        assert_ne!(result.exit_code, 0);
-        assert!(result.stderr.contains("does not exist"));
+        // The committed content is not stored; the file's present content
+        // would be a wrong answer.
+        assert_eq!(result.exit_code, 128);
+        assert_eq!(result.stdout, "");
+        assert!(result.stderr.contains("does not store file contents"));
     }
 
     #[tokio::test]

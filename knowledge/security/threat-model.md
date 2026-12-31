@@ -1379,6 +1379,7 @@ See `git_remote_security_tests.rs` and `git_integration_tests.rs`.
 | TM-GIT-013 | Git protocol bypass | Use git:// protocol | HTTPS only | **MITIGATED** |
 | TM-GIT-014 | Branch name path injection | `branch_create(name="../../config")` overwrites `.git/config` via `Path::join()` | `git/client.rs::validate_ref_name` rejects refs containing `..`, leading `/`, control chars, or other path-injection patterns before any `Path::join` | **MITIGATED** |
 | TM-GIT-015 | Terminal-escape/control-char injection via stored git metadata | Config values, author names, and commit messages are echoed back by `git config`/`git log`; embedded control characters could inject terminal escapes into agent-visible output | Values sanitized to strip control characters on output (`git/client.rs` config read + `format_log`) | **MITIGATED** |
+| TM-GIT-016 | Destruction of a real repository | `git add` and `git commit` on a writable host mount of a real clone replaced its index and branch with this builtin's text state | `GitClient::own_git_dir` accepts only a `.git` that this client made; every operation that writes or would misread real state starts there. Tests: `git_honesty_tests.rs` | **MITIGATED** |
 
 **TM-GIT-014**: branch names were used directly in `Path::join()` (`git/client.rs`), so
 `../../config` could overwrite `.git/config` (VFS-confined repo corruption). Fixed by
