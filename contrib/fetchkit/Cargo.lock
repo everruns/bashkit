@@ -805,9 +805,9 @@ dependencies = [
 
 [[package]]
 name = "fetchkit-cli"
-version = "0.7.2"
+version = "0.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7825c9cf5fbf9e4fe0e0c645c573cb28ecdb4efb71ba0fc0068d9ff7f462b284"
+checksum = "dcc2b8d94886aa99760ee6252ed4364a78ac2ef198d09129d23b4bcc67b23de8"
 dependencies = [
  "async-trait",
  "clap",
