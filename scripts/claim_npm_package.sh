@@ -24,7 +24,8 @@ cd "$work"
 
 for name in "$@"; do
   case "$name" in
-    @everruns/bashkit-markkit* | @everruns/bashkit-fetchkit* | @everruns/bashkit-llm*)
+    @everruns/bashkit-markkit* | @everruns/bashkit-fetchkit* | \
+      @everruns/bashkit-git* | @everruns/bashkit-llm*)
       workflow=publish-add-ons.yml ;;
     *) workflow=publish-js.yml ;;
   esac

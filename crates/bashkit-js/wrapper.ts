@@ -352,6 +352,12 @@ export interface BashOptions extends RuntimeFunctionOptions {
    */
   maxInputBytes?: number;
   /**
+   * Memory that the commands of one call may hold at a time for their work
+   * (default 32,000,000). A download is held as a whole, so a `git clone` of a
+   * large repository needs more.
+   */
+  maxLiveIntermediateBytes?: number;
+  /**
    * Maximum interpreter memory in bytes (variables, arrays, functions).
    *
    * Caps the total byte budget for variable storage and function bodies.
@@ -827,6 +833,7 @@ function toNativeOptions(
     maxSessionCommands: options?.maxSessionCommands,
     maxMemory: options?.maxMemory,
     maxInputBytes: options?.maxInputBytes,
+    maxLiveIntermediateBytes: options?.maxLiveIntermediateBytes,
     timeoutMs: options?.timeoutMs,
     files: resolvedFiles,
     mounts: options?.mounts?.map((m) => ({

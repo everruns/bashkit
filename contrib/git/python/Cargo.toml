@@ -1,0 +1,23 @@
+# Python package `bashkit-git`: `pip install "bashkit[git]"`.
+# Its own binary, so nobody downloads the commands that they did not pick.
+# Like contrib/git, a member of the root workspace.
+[package]
+name = "bashkit-git-python"
+version = "0.26.0"
+edition = "2024"
+rust-version = "1.96"
+license = "MIT"
+publish = false
+description = "The git command for the bashkit Python package"
+repository = "https://github.com/everruns/bashkit"
+
+[lib]
+name = "bashkit_git_native"
+crate-type = ["cdylib"]
+doc = false
+test = false
+
+[dependencies]
+bashkit-git = { path = ".." }
+bashkit-add-on = { path = "../../add-on", features = ["python"] }
+pyo3 = { version = "0.30.1", features = ["abi3-py39"] }

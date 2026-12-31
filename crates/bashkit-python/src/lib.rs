@@ -393,6 +393,7 @@ struct PyNetworkConfig {
     allow_all: bool,
     block_private_ips: bool,
     timeout: Option<Duration>,
+    max_response_bytes: Option<usize>,
     credentials: Vec<PyCredentialInjection>,
     credential_placeholders: Vec<PyCredentialPlaceholder>,
 }
@@ -452,6 +453,10 @@ impl PyNetworkConfig {
             let limits = builder.execution_profile().http_limits().clone();
             builder = builder.http_limits(limits.timeout(timeout));
         }
+        if let Some(bytes) = self.max_response_bytes {
+            let limits = builder.execution_profile().http_limits().clone();
+            builder = builder.http_limits(limits.max_response_bytes(bytes));
+        }
         for inj in &self.credentials {
             builder = builder.credential(&inj.pattern, inj.spec.clone().into_credential());
         }
@@ -498,6 +503,7 @@ fn parse_network_config(network: Option<&Bound<'_, PyDict>>) -> PyResult<Option<
             "allow_all",
             "block_private_ips",
             "timeout_seconds",
+            "max_response_bytes",
             "credentials",
             "credential_placeholders",
         ];
@@ -505,7 +511,7 @@ fn parse_network_config(network: Option<&Bound<'_, PyDict>>) -> PyResult<Option<
             let key: String = key_obj.extract()?;
             if !KNOWN_KEYS.contains(&key.as_str()) {
                 return Err(PyValueError::new_err(format!(
-                    "network: unknown key '{key}' (supported: allow, allow_all, block_private_ips, timeout_seconds, credentials, credential_placeholders)"
+                    "network: unknown key '{key}' (supported: allow, allow_all, block_private_ips, timeout_seconds, max_response_bytes, credentials, credential_placeholders)"
                 )));
             }
         }
@@ -557,6 +563,18 @@ fn parse_network_config(network: Option<&Bound<'_, PyDict>>) -> PyResult<Option<
             _ => None,
         };
 
+        let max_response_bytes = match dict.get_item("max_response_bytes")? {
+            Some(value) if !value.is_none() => match value.extract::<i64>()? {
+                bytes if bytes > 0 => Some(usize::try_from(bytes).unwrap_or(usize::MAX)),
+                _ => {
+                    return Err(PyValueError::new_err(
+                        "network['max_response_bytes'] must be above 0",
+                    ));
+                }
+            },
+            _ => None,
+        };
+
         let credentials = parse_credential_injections(dict.get_item("credentials")?.as_ref())?;
         let credential_placeholders =
             parse_credential_placeholders(dict.get_item("credential_placeholders")?.as_ref())?;
@@ -566,6 +584,7 @@ fn parse_network_config(network: Option<&Bound<'_, PyDict>>) -> PyResult<Option<
             allow_all,
             block_private_ips,
             timeout,
+            max_response_bytes,
             credentials,
             credential_placeholders,
         }))
@@ -5306,19 +5325,23 @@ fn parse_fs_limits(
     Ok(Some(limits))
 }
 
-/// Apply `max_total_loop_iterations` / `max_input_bytes` over the profile's
-/// limits. Shared by the constructors and the `reset()` rebuilds, so the two
+/// Apply `max_total_loop_iterations`, `max_input_bytes` and
+/// `max_live_intermediate_bytes` over the profile's limits. Shared by the constructors and the `reset()` rebuilds, so the two
 /// cannot drift apart.
 fn apply_script_limits(
     mut limits: ExecutionLimits,
     max_total_loop_iterations: Option<u64>,
     max_input_bytes: Option<u64>,
+    max_live_intermediate_bytes: Option<u64>,
 ) -> ExecutionLimits {
     if let Some(total) = max_total_loop_iterations {
         limits = limits.max_total_loop_iterations(usize::try_from(total).unwrap_or(usize::MAX));
     }
     if let Some(bytes) = max_input_bytes {
         limits = limits.max_input_bytes(usize::try_from(bytes).unwrap_or(usize::MAX));
+    }
+    if let Some(bytes) = max_live_intermediate_bytes {
+        limits = limits.max_live_intermediate_bytes(bytes);
     }
     limits
 }
@@ -5562,6 +5585,7 @@ pub struct PyBash {
     max_total_loop_iterations: Option<u64>,
     /// Cap on the script size of one call, in bytes; `None` keeps the profile default.
     max_input_bytes: Option<u64>,
+    max_live_intermediate_bytes: Option<u64>,
 }
 
 // THREAT[TM-PY-030]: see the equivalent Drop on ScriptedTool.
@@ -5613,7 +5637,12 @@ impl PyBash {
             limits = limits
                 .max_loop_iterations(usize::try_from(max_loop_iterations).unwrap_or(usize::MAX));
         }
-        limits = apply_script_limits(limits, self.max_total_loop_iterations, self.max_input_bytes);
+        limits = apply_script_limits(
+            limits,
+            self.max_total_loop_iterations,
+            self.max_input_bytes,
+            self.max_live_intermediate_bytes,
+        );
         if let Some(timeout) = timeout {
             limits = limits.timeout(timeout);
         }
@@ -5700,6 +5729,7 @@ impl PyBash {
         fs_limits=None,
         max_total_loop_iterations=None,
         max_input_bytes=None,
+        max_live_intermediate_bytes=None,
         commands=None,
     ))]
     #[allow(clippy::too_many_arguments)]
@@ -5731,6 +5761,7 @@ impl PyBash {
         fs_limits: Option<&Bound<'_, PyDict>>,
         max_total_loop_iterations: Option<u64>,
         max_input_bytes: Option<u64>,
+        max_live_intermediate_bytes: Option<u64>,
         commands: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let core_profile = profile.core();
@@ -5759,7 +5790,12 @@ impl PyBash {
         if let Some(mli) = max_loop_iterations {
             limits = limits.max_loop_iterations(usize::try_from(mli).unwrap_or(usize::MAX));
         }
-        limits = apply_script_limits(limits, max_total_loop_iterations, max_input_bytes);
+        limits = apply_script_limits(
+            limits,
+            max_total_loop_iterations,
+            max_input_bytes,
+            max_live_intermediate_bytes,
+        );
         if let Some(timeout) = timeout {
             limits = limits.timeout(timeout);
         }
@@ -5881,6 +5917,7 @@ impl PyBash {
             max_session_commands,
             max_total_loop_iterations,
             max_input_bytes,
+            max_live_intermediate_bytes,
         })
     }
 
@@ -6383,6 +6420,7 @@ impl PyBash {
         fs_limits=None,
         max_total_loop_iterations=None,
         max_input_bytes=None,
+        max_live_intermediate_bytes=None,
         commands=None,
     ))]
     #[allow(clippy::too_many_arguments)]
@@ -6414,6 +6452,7 @@ impl PyBash {
         fs_limits: Option<&Bound<'_, PyDict>>,
         max_total_loop_iterations: Option<u64>,
         max_input_bytes: Option<u64>,
+        max_live_intermediate_bytes: Option<u64>,
         commands: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let bash = Self::new(
@@ -6444,6 +6483,7 @@ impl PyBash {
             fs_limits,
             max_total_loop_iterations,
             max_input_bytes,
+            max_live_intermediate_bytes,
             commands,
         )?;
         bash.restore_snapshot(py, data)?;
@@ -6480,6 +6520,7 @@ impl PyBash {
         fs_limits=None,
         max_total_loop_iterations=None,
         max_input_bytes=None,
+        max_live_intermediate_bytes=None,
         commands=None,
     ))]
     #[allow(clippy::too_many_arguments)]
@@ -6512,6 +6553,7 @@ impl PyBash {
         fs_limits: Option<&Bound<'_, PyDict>>,
         max_total_loop_iterations: Option<u64>,
         max_input_bytes: Option<u64>,
+        max_live_intermediate_bytes: Option<u64>,
         commands: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let bash = Self::new(
@@ -6542,6 +6584,7 @@ impl PyBash {
             fs_limits,
             max_total_loop_iterations,
             max_input_bytes,
+            max_live_intermediate_bytes,
             commands,
         )?;
         bash.restore_snapshot_keyed(py, data, key)?;
@@ -6851,6 +6894,7 @@ pub struct BashTool {
     max_total_loop_iterations: Option<u64>,
     /// Cap on the script size of one call, in bytes; `None` keeps the profile default.
     max_input_bytes: Option<u64>,
+    max_live_intermediate_bytes: Option<u64>,
 }
 
 // THREAT[TM-PY-030]: see the equivalent Drop on ScriptedTool.
@@ -6941,7 +6985,12 @@ impl BashTool {
             limits = limits
                 .max_loop_iterations(usize::try_from(max_loop_iterations).unwrap_or(usize::MAX));
         }
-        limits = apply_script_limits(limits, self.max_total_loop_iterations, self.max_input_bytes);
+        limits = apply_script_limits(
+            limits,
+            self.max_total_loop_iterations,
+            self.max_input_bytes,
+            self.max_live_intermediate_bytes,
+        );
         if let Some(timeout) = timeout {
             limits = limits.timeout(timeout);
         }
@@ -7013,7 +7062,12 @@ impl BashTool {
         if let Some(mli) = self.max_loop_iterations {
             limits = limits.max_loop_iterations(usize::try_from(mli).unwrap_or(usize::MAX));
         }
-        limits = apply_script_limits(limits, self.max_total_loop_iterations, self.max_input_bytes);
+        limits = apply_script_limits(
+            limits,
+            self.max_total_loop_iterations,
+            self.max_input_bytes,
+            self.max_live_intermediate_bytes,
+        );
         if let Some(ts) = self.timeout_seconds {
             limits = limits.timeout(parse_timeout_seconds(ts)?);
         }
@@ -7074,6 +7128,7 @@ impl BashTool {
         fs_limits=None,
         max_total_loop_iterations=None,
         max_input_bytes=None,
+        max_live_intermediate_bytes=None,
         commands=None,
     ))]
     fn new(
@@ -7106,6 +7161,7 @@ impl BashTool {
         fs_limits: Option<&Bound<'_, PyDict>>,
         max_total_loop_iterations: Option<u64>,
         max_input_bytes: Option<u64>,
+        max_live_intermediate_bytes: Option<u64>,
         commands: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let core_profile = profile.core();
@@ -7185,7 +7241,12 @@ impl BashTool {
         if let Some(mli) = max_loop_iterations {
             limits = limits.max_loop_iterations(usize::try_from(mli).unwrap_or(usize::MAX));
         }
-        limits = apply_script_limits(limits, max_total_loop_iterations, max_input_bytes);
+        limits = apply_script_limits(
+            limits,
+            max_total_loop_iterations,
+            max_input_bytes,
+            max_live_intermediate_bytes,
+        );
         if let Some(timeout) = timeout {
             limits = limits.timeout(timeout);
         }
@@ -7278,6 +7339,7 @@ impl BashTool {
             max_session_commands,
             max_total_loop_iterations,
             max_input_bytes,
+            max_live_intermediate_bytes,
         })
     }
 
@@ -7681,6 +7743,7 @@ impl BashTool {
         fs_limits=None,
         max_total_loop_iterations=None,
         max_input_bytes=None,
+        max_live_intermediate_bytes=None,
         commands=None,
     ))]
     #[allow(clippy::too_many_arguments)]
@@ -7714,6 +7777,7 @@ impl BashTool {
         fs_limits: Option<&Bound<'_, PyDict>>,
         max_total_loop_iterations: Option<u64>,
         max_input_bytes: Option<u64>,
+        max_live_intermediate_bytes: Option<u64>,
         commands: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let tool = Self::new(
@@ -7746,6 +7810,7 @@ impl BashTool {
             fs_limits,
             max_total_loop_iterations,
             max_input_bytes,
+            max_live_intermediate_bytes,
             commands,
         )?;
         tool.restore_snapshot(py, data)?;
@@ -7784,6 +7849,7 @@ impl BashTool {
         fs_limits=None,
         max_total_loop_iterations=None,
         max_input_bytes=None,
+        max_live_intermediate_bytes=None,
         commands=None,
     ))]
     #[allow(clippy::too_many_arguments)]
@@ -7818,6 +7884,7 @@ impl BashTool {
         fs_limits: Option<&Bound<'_, PyDict>>,
         max_total_loop_iterations: Option<u64>,
         max_input_bytes: Option<u64>,
+        max_live_intermediate_bytes: Option<u64>,
         commands: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let tool = Self::new(
@@ -7850,6 +7917,7 @@ impl BashTool {
             fs_limits,
             max_total_loop_iterations,
             max_input_bytes,
+            max_live_intermediate_bytes,
             commands,
         )?;
         tool.restore_snapshot_keyed(py, data, key)?;

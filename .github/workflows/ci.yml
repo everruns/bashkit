@@ -148,12 +148,23 @@ jobs:
           # getrandom needs an explicit JS backend opt-in on this target.
           RUSTFLAGS: --cfg getrandom_backend="wasm_js" -D warnings
 
+      # Without the network client: nothing in a browser package can use it.
+      - name: Check git for wasm32-unknown-unknown
+        run: cargo check -p bashkit-git --no-default-features --target wasm32-unknown-unknown --features bashkit/wasm_js
+        env:
+          RUSTFLAGS: --cfg getrandom_backend="wasm_js" -D warnings
+
       # WASI keeps the crate usable in non-JS wasm runtimes (wasmtime, and the
       # wasmtime-in-a-micro-VM guest of hyperlight-wasm). Same feature surface
       # as the browser package; no getrandom cfg here (wasip2 has a native
       # backend). Check-only: there is no WASI entry-point crate yet.
       - name: Check bashkit for wasm32-wasip2
         run: cargo check -p bashkit -p bashkit-scripted-tool --target wasm32-wasip2 --features bashkit/jq,bashkit/terminal,bashkit/http_client
+        env:
+          RUSTFLAGS: -D warnings
+
+      - name: Check git for wasm32-wasip2
+        run: cargo check -p bashkit-git --no-default-features --target wasm32-wasip2
         env:
           RUSTFLAGS: -D warnings
 
@@ -243,6 +254,18 @@ jobs:
           export PLAYWRIGHT_MODULE="$RUNNER_TEMP/bashkit-browser-test/node_modules/playwright/index.mjs"
           export CHROME_EXECUTABLE=$(node --input-type=module -e 'const {chromium} = await import(process.env.PLAYWRIGHT_MODULE); console.log(chromium.executablePath())')
           node crates/bashkit-wasm/scripts/test-runtime-browser.mjs
+
+      - name: Build git bundle
+        if: ${{ !matrix.execution_plan }}
+        run: BASHKIT_WASM_VARIANT=git BASHKIT_WASM_FEATURES=terminal,git bash crates/bashkit-wasm/scripts/build.sh release
+
+      - name: Git scripts recorded from git itself, and Chromium
+        if: ${{ !matrix.execution_plan }}
+        run: |
+          BASHKIT_WASM_VARIANT=git node --test crates/bashkit-wasm/__test__/git.test.mjs
+          export PLAYWRIGHT_MODULE="$RUNNER_TEMP/bashkit-browser-test/node_modules/playwright/index.mjs"
+          export CHROME_EXECUTABLE=$(node --input-type=module -e 'const {chromium} = await import(process.env.PLAYWRIGHT_MODULE); console.log(chromium.executablePath())')
+          node crates/bashkit-wasm/scripts/test-git-browser.mjs
 
       - name: Browser compatibility and transfer-size gates
         run: |

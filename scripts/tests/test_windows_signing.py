@@ -78,7 +78,7 @@ class WheelSigningTests(unittest.TestCase):
         self.assertEqual(rows["bashkit/_bashkit.pyd"], ["sha256=" + expected, str(len(signed))])
 
     def test_takes_the_add_on_wheels(self):
-        for name in ("bashkit_markkit", "bashkit_fetchkit", "bashkit_llm"):
+        for name in ("bashkit_markkit", "bashkit_fetchkit", "bashkit_git", "bashkit_llm"):
             with self.subTest(name=name):
                 self.assertEqual(wheel_helper.NATIVE_MODULES[name], f"{name}/_native.pyd")
                 source = ROOT / "contrib" / name.removeprefix("bashkit_") / "python/pyproject.toml"
