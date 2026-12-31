@@ -360,9 +360,7 @@ class FileSystem:
         ...
 
     @staticmethod
-    def host(
-        host: Any, *, max_file_size: int | None = None, max_dir_entries: int | None = None
-    ) -> FileSystem:
+    def host(host: Any, *, max_file_size: int | None = None, max_dir_entries: int | None = None) -> FileSystem:
         """Create a filesystem that a Python object answers.
 
         Every file operation of a script calls a method of ``host``. Nothing is
