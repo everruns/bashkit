@@ -883,54 +883,42 @@ not honor custom `max_db_bytes` while growing.
 
 ### Git Security (TM-GIT-*)
 
-Optional virtual git operations via the `git` feature. All operations are confined
-to the virtual filesystem.
-
-**Repository Access:**
-
-| Threat | Attack Example | Mitigation | Status |
-|--------|---------------|------------|--------|
-| Host identity leak (TM-GIT-002) | Commit reveals real name/email | Configurable virtual identity | MITIGATED |
-| Host git config (TM-GIT-003) | Read ~/.gitconfig | No host filesystem access | MITIGATED |
-| Credential theft (TM-GIT-004) | Access credential store | No host filesystem access | MITIGATED |
-| Repository escape (TM-GIT-005) | Clone outside VFS | All paths in VFS | MITIGATED |
-| Real repository destroyed (TM-GIT-016) | `git add`/`git commit` on a writable mount of a real clone | Repositories made by real git are recognized and refused | **MITIGATED** |
-
-**Git DoS:**
+`git` is the crate `bashkit-git`. It works on real repositories, on the virtual
+filesystem, and reaches servers only through the shell's HTTP client. Repositories
+and servers are untrusted input.
 
 | Threat | Attack Example | Mitigation | Status |
 |--------|---------------|------------|--------|
-| Large repo clone (TM-GIT-006) | Clone huge repository | Budgeted VFS copy, no remote download | MITIGATED |
-| Many git objects (TM-GIT-007) | Millions of objects | `max_file_count` FS limit | MITIGATED |
-| Deep history (TM-GIT-008) | Very long commit log | Log limit parameter | MITIGATED |
-| Large pack files (TM-GIT-009) | Huge .git/objects/pack | `max_file_size` FS limit | MITIGATED |
+| Unauthorized clone (TM-GIT-001) | `git clone https://evil.com/repo` | Every request goes through the shell's `HttpClient`, with its allowlist and private address checks | MITIGATED |
+| Host identity leak (TM-GIT-002) | Commit reveals the name or email of the host's user | Identity comes from the script or `Git::author`, else it is an error | MITIGATED |
+| Host git config access (TM-GIT-003) | Read ~/.gitconfig | All files through the VFS; `$HOME` is the shell's | MITIGATED |
+| Credential theft (TM-GIT-004) | Read the host's credential store | Same. Hosts add secrets with credential injection, outside the script's reach | MITIGATED |
+| Repository escape (TM-GIT-005) | `git clone` outside VFS | All paths in VFS | MITIGATED |
+| Large repo clone (TM-GIT-006) | Clone huge repository | `HttpLimits::max_response_bytes`, FS limits, timeout | MITIGATED |
+| Many git objects (TM-GIT-007) | Create millions of git objects | `max_file_count` FS limit | MITIGATED |
+| Deep history (TM-GIT-008) | Very long commit history | Every commit read is a step of the work budget; output limit | MITIGATED |
+| Large pack files (TM-GIT-009) | Huge .git/objects/pack | `max_file_size` FS limit; packs are read in parts | MITIGATED |
+| Push to unauthorized remote (TM-GIT-010) | `git push https://evil.com` | As TM-GIT-001 | MITIGATED |
+| Fetch from unauthorized remote (TM-GIT-011) | `git fetch https://evil.com` | As TM-GIT-001; also for each redirect | MITIGATED |
+| SSH key access (TM-GIT-012) | Use host SSH keys | No SSH transport | MITIGATED |
+| Git protocol bypass (TM-GIT-013) | `git://`, `ext::` | No other transports; `ext::` is refused | MITIGATED |
+| Ref name injection (TM-GIT-014) | `git branch ../../config` writes `.git/config` | `refs.rs::valid_name` before a name becomes a path | MITIGATED |
+| Terminal escapes in names and messages (TM-GIT-015) | `git log` of a commit with escapes | As real git prints them: messages raw, paths quoted. Text of servers is cleaned. See TM-INJ-008 | CALLER RISK |
+| Destruction of a real repository (TM-GIT-016) | A command that is cut off by a limit while it writes | Files are written aside and renamed, objects before references | MITIGATED |
+| Compression bomb (TM-GIT-017) | An object or a chain of deltas that unfolds to gigabytes | The size is known from the header and checked against `max_object_bytes` first, inflating stops there, chains are bounded, and all kept bytes are leased | MITIGATED |
+| Forged pack from a server (TM-GIT-018) | Wrong checksum, wrong names, missing bases | The whole pack is checked before a reference points to it, and names are computed here | MITIGATED |
+| Pattern blowup (TM-GIT-019) | `.gitignore` with many `*`, regular expressions | Linear memory and at most pattern times text steps; the `regex` crate | MITIGATED |
+| Ref names of a remote that leave the directory (TM-GIT-020) | A server advertises `refs/heads/../../config` | Same check as TM-GIT-014 | MITIGATED |
+| SHA-1 collision (TM-GIT-021) | Two objects of one name | `sha1-checked` detects the known attacks, as git does | MITIGATED |
+| Files outside of the working tree (TM-GIT-022) | Entries `..`, `.git`, `.GIT`, `git~1`, or a file below a symbolic link; the same in patches and in the index | `index.rs::safe_path` for every entry; writes never pass through a link | MITIGATED |
+| Malformed answers of a server (TM-GIT-023) | Lengths that lie | Lengths are checked against what arrived; nothing is allocated from one | MITIGATED |
+| A password goes to another server (TM-GIT-024) | A redirect to a host of the attacker | Passwords and cookies are dropped when scheme, host or port change | MITIGATED |
+| Work without end (TM-GIT-025) | A tree that contains itself many times over, a large diff | Every loop over repository data charges work, notices the deadline and yields to other tenants | MITIGATED |
+| Output blowup by a format (TM-GIT-026) | `%<(2000000000)` and the like | A cap on the cells that a format pads | MITIGATED |
+| Host git runs what a script left (TM-GIT-027) | A script with a writable mount of a host repository sets `.git/hooks/*` or `core.fsmonitor` in `.git/config`; git on the host runs it later | A writable mount gives these files away, with or without this command. Guides say to give untrusted scripts a clone of their own, or a read-only mount | CALLER RISK |
 
-**Virtual remote operations**
-
-The Git builtin checks HTTPS URLs against the configured allowlist on
-clone, push, fetch and pull. Even an allowed remote performs no network I/O.
-See `git_remote_security_tests.rs` and `git_integration_tests.rs`.
-
-| Threat | Attack Example | Mitigation | Status |
-|--------|---------------|------------|--------|
-| Unauthorized clone (TM-GIT-001) | `git clone evil.com` | Remote URL allowlist | MITIGATED |
-| Push to unauthorized (TM-GIT-010) | `git push evil.com` | Remote URL allowlist | MITIGATED |
-| Fetch from unauthorized (TM-GIT-011) | `git fetch evil.com` | Remote URL allowlist | MITIGATED |
-| SSH key access (TM-GIT-012) | Use host SSH keys | HTTPS only (no SSH) | MITIGATED |
-| Git protocol bypass (TM-GIT-013) | Use `git://` protocol | HTTPS only | MITIGATED |
-| Branch name injection (TM-GIT-014) | `git branch ../../config` | Validate branch names | **MITIGATED** |
-| Terminal-escape injection via git metadata (TM-GIT-015) | Control chars in config/author/commit echoed by `git config`/`git log` | Control characters stripped on output | **MITIGATED** |
-
-**Virtual Identity:**
-
-```rust,ignore
-use bashkit::Bash;
-
-let bash = Bash::builder()
-    .git_author("sandbox", "sandbox@example.com")
-    .build();
-// Commits use virtual identity, never host ~/.gitconfig
-```
+Hooks, aliases, editors and credential helpers that a repository names run as
+commands of the shell, in the sandbox. A clone brings no hooks.
 
 ### SSH Security (TM-SSH-*)
 
@@ -1138,7 +1126,7 @@ Bashkit includes comprehensive security tests:
 - **Host isolation tests** run every spec case on two simulated hosts with different clocks, zones and environments and expect the same output (`TM-INF-013`, `TM-INF-018`) in `tests/integration/host_state_isolation_tests.rs`.
 - **Self-reference tests** run references and calls that lead back to themselves on a 2 MiB stack (`TM-DOS-026`, `TM-DOS-110`) in `tests/integration/self_reference_tests.rs`.
 - **Embedded runtime tests** cover Python, CPython, TypeScript and SQLite in `tests/integration/{python,cpython,typescript,sqlite}_security_tests.rs`.
-- **Git Security**: `tests/integration/git_security_tests.rs` + `tests/integration/git_remote_security_tests.rs`
+- **Git Security**: `contrib/git/tests/hostile.rs` + `contrib/git/tests/limits.rs` + `contrib/git/tests/http.rs`
 - **Audit PoC Tests**: `tests/integration/security_audit_pocs.rs` - 2026-03 deep audit findings
 - **Fuzz Testing**: [`fuzz/`][fuzz] - 32 cargo-fuzz targets across parser, lexer, builtins, network allowlist, terminal, runtimes, and snapshots
 

@@ -42,8 +42,6 @@ async fn test_find_current_dir() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -77,8 +75,6 @@ async fn test_find_name_pattern() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -110,8 +106,6 @@ async fn test_find_type_file() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -143,8 +137,6 @@ async fn test_find_type_directory() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -179,8 +171,6 @@ async fn test_find_maxdepth() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -207,8 +197,6 @@ async fn test_find_nonexistent() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -234,8 +222,6 @@ async fn test_find_missing_name_arg() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -261,8 +247,6 @@ async fn test_find_unknown_type() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -309,8 +293,6 @@ async fn test_find_deep_recursion() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -379,8 +361,6 @@ async fn test_find_very_deep_nesting() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -435,8 +415,6 @@ async fn test_find_and_ls_consistency() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -455,8 +433,6 @@ async fn test_find_and_ls_consistency() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -505,8 +481,6 @@ async fn test_find_with_empty_subdirs() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -547,8 +521,6 @@ async fn test_find_from_specific_path() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -594,8 +566,6 @@ async fn test_find_mindepth() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -643,8 +613,6 @@ async fn test_find_mindepth_with_type() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -671,8 +639,6 @@ async fn test_find_mindepth_with_type() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -708,8 +674,6 @@ async fn test_find_mindepth_2() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -745,8 +709,6 @@ async fn test_find_mindepth_missing_arg() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -772,8 +734,6 @@ async fn test_find_mindepth_invalid_value() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -845,8 +805,6 @@ async fn test_find_with_overlay_fs() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -941,8 +899,6 @@ async fn test_find_with_mountable_fs() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -1011,8 +967,6 @@ async fn test_find_printf_rejects_oversized_single_entry_output() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -1056,8 +1010,6 @@ async fn test_find_printf_rejects_oversized_aggregate_output() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,

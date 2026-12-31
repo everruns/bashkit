@@ -391,8 +391,6 @@ mod tests {
             stdin: crate::builtins::test_stream_opt(stdin),
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -418,8 +416,6 @@ mod tests {
             stdin: None,
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,

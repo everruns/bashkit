@@ -49,8 +49,9 @@ silently failed.
 2. **Update CHANGELOG.md** (format below).
 3. **Update version across all manifests** (must match the workspace version):
    workspace `Cargo.toml`, the `bashkit` path-dep pins in
-   `crates/bashkit-cli/Cargo.toml` (with those of `bashkit-markkit` and
-   `bashkit-fetchkit`) and `crates/bashkit-scripted-tool/Cargo.toml`,
+   `crates/bashkit-cli/Cargo.toml` (with those of `bashkit-git`, `bashkit-markkit`
+   and `bashkit-fetchkit`), `contrib/git/Cargo.toml` and
+   `crates/bashkit-scripted-tool/Cargo.toml`,
    `package.version` and the `bashkit` requirement in
    `contrib/markkit/Cargo.toml` and `contrib/fetchkit/Cargo.toml`,
    `contrib/{markkit,fetchkit,llm}/{python,node}/Cargo.toml` and
@@ -97,16 +98,16 @@ silently failed.
      `target/package/` before the size check; measuring the old publish output
      path stopped 0.19.0 before any Rust crate upload. Regression coverage
      exercises both sides of the 10 MiB boundary without registry credentials.
-   - Verify the five release packages that Cargo can stage together with the pinned Cargo:
-     `cargo publish --dry-run -p bashkit-cpython-wasm -p bashkit-monty-types -p bashkit-monty -p bashkit -p bashkit-scripted-tool`
+   - Verify the six release packages that Cargo can stage together with the pinned Cargo:
+     `cargo publish --dry-run -p bashkit-cpython-wasm -p bashkit-monty-types -p bashkit-monty -p bashkit -p bashkit-git -p bashkit-scripted-tool`
      (`--allow-dirty` during preparation). Cargo stages selected workspace
      packages in a temporary registry and builds the packaged dependency graph,
      including new internal crates that do not exist on crates.io yet. A lone
      core dry-run cannot resolve the unpublished CPython dependency; a proxy
      against an older published core would miss the new package graph. No
      manifest rewriting or `--no-verify` is needed. `just release-check` runs
-     this exact preflight, and checks only the archives of the contrib crates and
-     of `bashkit-cli`, which depends on them. Individual dry-runs in `publish.yml` still follow
+     this exact preflight, and checks only the archives of `bashkit-markkit`,
+     `bashkit-fetchkit` and `bashkit-cli`, which depends on both. Individual dry-runs in `publish.yml` still follow
      dependency order after each prerequisite reaches crates.io. Packaging
      caught the v0.4.0 → v0.4.1 incident: a rustdoc guide outside the crate
      directory built locally but was absent from the archive.
@@ -127,9 +128,9 @@ silently failed.
    `publish-wasm.yml`, `cli-binaries.yml`, and `c-api-binaries.yml` to
    completion, run the
    post-release verification commands, and only declare "shipped" when all
-   published artifacts (all eight crates on crates.io: `bashkit-cpython-wasm`,
+   published artifacts (all nine crates on crates.io: `bashkit-cpython-wasm`,
    `bashkit-monty-types`, `bashkit-monty`, `bashkit`, `bashkit-scripted-tool`,
-   `bashkit-cli`, `bashkit-markkit`, `bashkit-fetchkit`; `bashkit`
+   `bashkit-git`, `bashkit-cli`, `bashkit-markkit`, `bashkit-fetchkit`; `bashkit`
    on PyPI, both npm packages, Homebrew, and the C ABI archives) report the new
    version. If one fails, open a hotfix PR rather than leaving the release
    half-shipped.
@@ -166,12 +167,13 @@ trust this repository, the publishing workflow filename, and the `release`
 environment. The workflow is [`publish.yml`](../../.github/workflows/publish.yml).
 The GitHub `release` environment must allow only the `main` branch and `v*`
 tags, preserving the existing main-based recovery path. The validated immutable
-release source and dependency order remain mandatory. Check all eight crates:
+release source and dependency order remain mandatory. Check all nine crates:
 `bashkit-cpython-wasm`, `bashkit-monty-types`, `bashkit-monty`, `bashkit`,
-`bashkit-cli`, `bashkit-scripted-tool`, `bashkit-markkit`, and `bashkit-fetchkit`.
+`bashkit-git`, `bashkit-cli`, `bashkit-scripted-tool`, `bashkit-markkit`, and
+`bashkit-fetchkit`.
 
 The repository's three-day registry age floor still protects normal dependency
-updates. Only the six `publish.yml` jobs with same-release crate dependencies
+updates. Only the seven `publish.yml` jobs with same-release crate dependencies
 allow newly published versions while building the validated, immutable tag.
 The preflight reads the crates.io sparse index for each exact tagged version.
 If the version exists, it packages the tag source and checks the archive SHA-256
@@ -190,6 +192,14 @@ and `publish.yml` verifies them once the new `bashkit` is live. The same goes fo
 `bashkit-cli`: its features `markkit` and `fetchkit` are optional dependencies on
 both crates, and crates.io refuses a crate whose dependencies are not there. So
 `publish-bashkit-cli` needs both of their jobs.
+
+`bashkit-git` (`contrib/git`) is a member of the root workspace, since
+`bashkit-cli` depends on it: its job runs between those of `bashkit` and
+`bashkit-cli`. It is not on crates.io yet. It needs `bashkit` 0.27.0, so its first
+real version can't be published earlier. Before that release an owner publishes a
+placeholder (an empty crate `bashkit-git` 0.0.0) and sets up the trusted publisher.
+Without it, the job fails and `bashkit-cli` waits; publishing 0.27.0 of the tag by
+hand and running the failed jobs again also works.
 
 A new crate needs its first version published by an owner with a suitably scoped
 API token before crates.io permits a trusted publisher. Complete that bootstrap
@@ -278,7 +288,7 @@ a Windows runner.
 Confirm each target (workflow → check):
 
 - GitHub Release (`release.yml`): `gh release view vX.Y.Z`
-- crates.io (`publish.yml`): `cargo search` for `bashkit-cpython-wasm`, `bashkit-monty-types`, `bashkit-monty`, `bashkit`, `bashkit-scripted-tool`, `bashkit-cli`, `bashkit-markkit`, `bashkit-fetchkit`
+- crates.io (`publish.yml`): `cargo search` for `bashkit-cpython-wasm`, `bashkit-monty-types`, `bashkit-monty`, `bashkit`, `bashkit-git`, `bashkit-scripted-tool`, `bashkit-cli`, `bashkit-markkit`, `bashkit-fetchkit`
 - PyPI (`publish-python.yml`): `pip index versions bashkit`
 - npm Node (`publish-js.yml`): `npm view @everruns/bashkit version`;
   `npm dist-tags ls @everruns/bashkit` ("latest" points at it);
@@ -340,8 +350,8 @@ Use the latest entries in `CHANGELOG.md` as the template. Rules:
 ## Publishing Order
 
 Crates publish in dependency order: `bashkit` (no internal deps) then
-`bashkit-scripted-tool`, `bashkit-markkit` and `bashkit-fetchkit` (each depends only on
-bashkit), then `bashkit-cli` (depends on bashkit and the last two). Python wheels (native matrix + the
+`bashkit-scripted-tool`, `bashkit-git`, `bashkit-markkit` and `bashkit-fetchkit` (each
+depends only on bashkit), then `bashkit-cli` (depends on bashkit and the last three). Python wheels (native matrix + the
 reduced-feature Pyodide/Emscripten wheel, see [Emscripten Wheels](../runtimes/emscripten-wheels.md))
 and both npm packages publish independently (no crates.io dependency). CI
 workflows handle ordering automatically on GitHub Release.

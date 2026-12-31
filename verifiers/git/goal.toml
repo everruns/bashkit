@@ -1,0 +1,32 @@
+# The goal: a git client in bashkit that nobody can tell from real git, on
+# repositories that both use, within the limits of the shell.
+#
+# Requested by the project owner on 2026-12-30. The numbers are a proposal:
+# changing one changes what the score means, so every report prints this
+# file's fingerprint, and results recorded under another one earn nothing.
+# Work on the score never edits this file.
+
+[meta]                       # not fingerprinted
+title = "git verifier"
+
+[like]
+corpus_share = 1.0           # C1: written steps with the same output
+session_share = 0.98         # C2: random sessions that are the same to the end
+handover_share = 0.98        # H1: the same when both work in one repository
+# C3: real git's own tests that pass. The rest is what we leave out on
+# purpose: signatures, submodules, sha256, reftable, partial clones, servers,
+# trace2. The `[[left_out]]` lists in contrib/git/upstream.toml say more.
+upstream_share = 0.80
+option_share = 0.90          # C4: options of the commands we have
+
+[speed]
+usual_ratio = 2.0            # P1: times as long as real git, a repository of 2,000 files
+big_ratio = 5.0              # P2: a command counts within this, or within a second
+big_share = 0.95
+
+[care]
+line_coverage = 0.90         # T1
+upstream_accounted = 1.0     # U1
+
+[approval]                   # not fingerprinted
+carry_from = []

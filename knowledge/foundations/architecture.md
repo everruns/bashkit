@@ -28,9 +28,11 @@ Bashkit uses a Cargo workspace with multiple crates:
 | `crates/bashkit-js/` | JavaScript bindings (NAPI-RS) |
 | `crates/bashkit-capi/` | Versioned native C ABI |
 | `crates/bashkit-eval/` | LLM eval study (mira framework) |
+| `contrib/git/` | The `git` command, a member of this workspace |
+| `contrib/{markkit,fetchkit,llm}/` | Optional commands, each a workspace of its own |
 
 Core library modules: `parser/`, `interpreter/`, `fs/`, `builtins/`,
-`network/`, `git/`, `ssh/`. `ScriptedTool` / `ToolDef` / `ToolRegistry` live in
+`network/`, `ssh/`. `ScriptedTool` / `ToolDef` / `ToolRegistry` live in
 the separate `crates/bashkit-scripted-tool/` crate. See source, structure evolves.
 
 ### Public API

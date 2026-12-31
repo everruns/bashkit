@@ -253,7 +253,7 @@ fn configure_bash(args: &Args, mode: CliMode) -> bashkit::BashBuilder {
     }
 
     if !args.no_git {
-        builder = builder.git(bashkit::GitConfig::new());
+        builder = builder.command("git", bashkit_git::Git::new());
     }
 
     #[cfg(feature = "python")]
@@ -1122,7 +1122,7 @@ mod tests {
         let args = Args::parse_from(["bashkit", "--no-git", "-c", "git init /repo"]);
         let mut bash = build_bash(&args, CliMode::Command);
         let result = bash.exec("git init /repo").await.expect("exec");
-        assert!(result.stderr.contains("not configured"));
+        assert!(result.stderr.contains("command not found"));
     }
 
     #[tokio::test]

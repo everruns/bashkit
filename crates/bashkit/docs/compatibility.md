@@ -73,9 +73,9 @@ compliance spec for details.
 
 | Group | Count |
 |-------|-------|
-| Always-on builtins | 215 |
-| Feature-gated builtins in the canonical inventory (`jq`/`yq`, `git`, `ssh`/`scp`/`sftp`, `python`/`python3`, `sqlite`/`sqlite3`, `ts`/`typescript`/`node`/`deno`/`bun`) | 15 |
-| **Total** (plus optional `vi` under its Cargo feature) | **230** |
+| Always-on builtins | 216 |
+| Feature-gated builtins in the canonical inventory (`jq`/`yq`, `mcpfs`, `ssh`/`scp`/`sftp`, `python`/`python3`, `sqlite`/`sqlite3`, `ts`/`typescript`/`node`/`deno`/`bun`) | 15 |
+| **Total** (plus optional `vi` under its Cargo feature) | **231** |
 
 ---
 

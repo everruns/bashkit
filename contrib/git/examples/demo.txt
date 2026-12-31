@@ -1,0 +1,9 @@
+git clone --depth 50 https://github.com/everruns/fetchkit && cd fetchkit
+git config color.ui always
+git log --oneline -5
+git switch -c docs/title
+sed -i '1s/.*/# FetchKit, web pages for agents/' README.md
+git diff
+git commit -am "docs: say what it is in the title"
+git log --graph --oneline --stat -2
+git push https://gitlab.com/somebody/else.git HEAD

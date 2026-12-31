@@ -287,7 +287,9 @@ impl FileSystem for FollowFs {
     }
 
     async fn lstat(&self, path: &Path) -> Result<Metadata> {
-        retry_resolved!(self, parent_followed, path, |p| self.inner.stat(p).await)
+        // Not `stat`: a namespace checks where a link leads before it answers
+        // that, and fails for one that loops or leads outside.
+        retry_resolved!(self, parent_followed, path, |p| self.inner.lstat(p).await)
     }
 
     async fn read_dir(&self, path: &Path) -> Result<Vec<DirEntry>> {

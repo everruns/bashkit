@@ -1,0 +1,1044 @@
+$ git init -q . && git config maintenance.auto false && seq 1 30 >a && seq 1 5 >b && printf 'x\0y' >bin && mkdir d && echo in >d/f && git add -A && git commit -qm one && git tag base
+
+$ printf -- '--- a/a\n+++ b/a\n@@ -1,3 +1,4 @@\n 1\n+one\n 2\n 3\n' >p1; git apply p1 && git diff --stat && git checkout -q a
+|  a | 1 +
+|  1 file changed, 1 insertion(+)
+
+$ printf -- '--- a\n+++ a\n@@ -1,3 +1,4 @@\n 1\n+one\n 2\n 3\n' >p0; git apply p0; git apply -p0 p0 && git diff --stat && git checkout -q a
+! error: patch failed: a:1
+! error: a: patch does not apply
+= 1
+
+$ printf -- 'diff -u a a\n--- /dev/null\t2023-01-01\n+++ new\t2023-01-02 10:00:00\n@@ -0,0 +1,2 @@\n+n1\n+n2\n' >pn; git apply -p0 pn && cat new; git apply -p0 -R pn; ls
+| n1
+| n2
+| a
+| b
+| bin
+| d
+| p0
+| p1
+| pn
+
+$ printf -- '--- b/b\n+++ /dev/null\n@@ -1,5 +0,0 @@\n-1\n-2\n-3\n-4\n-5\n' >pd; git apply --stat --summary --apply pd; ls; git checkout -q b
+|  b |    5 -----
+|  1 file changed, 5 deletions(-)
+|  delete mode 100644 b
+| a
+| bin
+| d
+| p0
+| p1
+| pd
+| pn
+
+$ printf -- '--- old/a\t1970-01-01 00:00:00 +0000\n+++ new/zz\t2023-01-01\n@@ -0,0 +1 @@\n+z\n' >pe; git apply pe; cat zz; rm -f zz
+| z
+
+$ printf 'garbage\n' >g; git apply g; git apply --allow-empty g; : >empty; git apply empty; git apply --allow-empty empty
+! error: No valid patches in input (allow with "--allow-empty")
+! error: No valid patches in input (allow with "--allow-empty")
+
+$ printf -- '@@ -1,3 +1,4 @@\n 1\n+one\n 2\n 3\n' >nohead; git apply nohead
+! error: patch fragment without header at nohead:1: @@ -1,3 +1,4 @@
+= 128
+
+$ printf 'diff --git a/a b/a\nindex 123..456\n' >nohunk; git apply nohunk
+! error: patch with only garbage at nohunk:3
+= 128
+
+$ printf 'diff --git a/a b/a\n--- a/a\n+++ b/a\n' >nohunk; git apply nohunk
+! error: patch with only garbage at nohunk:4
+= 128
+
+$ printf 'diff --git a/a b/c\n--- a/b\n+++ b/c\n@@ -1 +1 @@\n-1\n+2\n' >pbad; git apply pbad
+! error: patch failed: b:1
+! error: b: patch does not apply
+= 1
+
+$ printf 'diff --git a/a b/a\nnew file mode 100644\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-1\n+2\n' >pbad; git apply pbad
+! error: git apply: bad git-diff - expected /dev/null at pbad:3
+= 128
+
+$ printf 'diff --git a/a b/a\ndeleted file mode 100644\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-1\n+2\n' >pbad; git apply pbad
+! error: git apply: bad git-diff - expected /dev/null at pbad:4
+= 128
+
+$ printf 'diff --git a/a b/a\nold mode 1006xx\n' >pbad; git apply pbad
+! error: invalid mode at pbad:2: 1006xx
+! 
+= 128
+
+$ printf 'diff --git a/a b/a\nold mode 100644\nnew mode 100755\n' >pm; git apply --index pm && git ls-files -s a && git apply --index -R pm && git ls-files -s a
+! error: a: does not match index
+= 1
+
+$ printf 'diff --git a/a b/a\nold mode 100755\nnew mode 100644\n' >pm2; git apply pm2; git diff
+| diff --git a/a b/a
+| index e8823e1..9d72ef8 100644
+| --- a/a
+| +++ b/a
+| @@ -1,4 +1,5 @@
+|  1
+| +one
+|  2
+|  3
+|  4
+! warning: a has type 100644, expected 100755
+
+$ printf 'diff --git a/d/f b/d/g\nsimilarity index 100%%\nrename from d/f\nrename to d/g\n' >pr; git apply --index pr && git status -s && git apply --index -R pr && git status -s -uno
+|  M a
+| R  d/f -> d/g
+| ?? empty
+| ?? g
+| ?? nohead
+| ?? nohunk
+| ?? p0
+| ?? p1
+| ?? pbad
+| ?? pd
+| ?? pe
+| ?? pm
+| ?? pm2
+| ?? pn
+| ?? pr
+|  M a
+
+$ printf 'diff --git a/d/f b/e/g\nsimilarity index 100%%\ncopy from d/f\ncopy to e/g\n' >pc; git apply --stat --summary --numstat pc; git apply --index pc && git status -s -uno; git reset -q --hard
+|  e/g |    0 
+|  1 file changed, 0 insertions(+), 0 deletions(-)
+| 0	0	e/g
+|  copy d/f => e/g (100%)
+|  M a
+| A  e/g
+
+$ printf 'diff --git a/d/f b/d/g\nsimilarity index 1xx\nrename from d/f\nrename to d/g\n' >pbad; git apply pbad; git reset -q --hard
+
+$ printf 'diff --git a/d/f b/d/g\nrename from d/f\nrename to d/other\n' >pbad; git apply pbad
+
+$ printf 'diff --git a/a\n--- a/a\n' >pbad; git apply pbad
+! error: git diff header lacks filename information at pbad:3
+= 128
+
+$ git reset -q --hard; rm -f d/g; printf 'diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1,3 +1,4 @@\n 1\n+one\n 2\n' >short; git apply short
+! error: corrupt patch at short:8
+= 128
+
+$ printf 'diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1,3 +1,4 @@\n 1\n+one\n 2\nxx\n' >short; git apply short
+! error: corrupt patch at short:8
+= 128
+
+$ printf 'diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1,9 +1,9 @@\n 1\n+one\n 2\n 3\n' >rec; git apply rec; git apply --recount rec && git diff --stat; git checkout -q a
+|  a | 1 +
+|  1 file changed, 1 insertion(+)
+! error: corrupt patch at rec:9
+
+$ printf 'diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1,9 +1,9 @@\n 1\n+one\n 2\n 3\njunk\n' >rec; git apply --recount rec; git diff --stat; git checkout -q a
+! warning: recount: unexpected line: junk
+! 
+! error: corrupt patch at rec:9
+
+$ printf -- '--- a/a\n+++ b/a\n@@ -5,4 +5,5 @@\n 15\n 16\n+here\n 17\n 18\n' >off; git apply -v off && git diff; git checkout -q a
+| diff --git a/a b/a
+| index e8823e1..a8ecf0a 100644
+| --- a/a
+| +++ b/a
+| @@ -14,6 +14,7 @@
+|  14
+|  15
+|  16
+| +here
+|  17
+|  18
+|  19
+! Checking patch a...
+! Hunk #1 succeeded at 15 (offset 10 lines).
+! Applied patch a cleanly.
+
+$ printf -- '--- a/a\n+++ b/a\n@@ -15,5 +15,6 @@\n xx\n 16\n+here\n 17\n 18\n yy\n' >fz; git apply fz; git apply -v -C1 fz && git diff; git checkout -q a
+| diff --git a/a b/a
+| index e8823e1..a8ecf0a 100644
+| --- a/a
+| +++ b/a
+| @@ -14,6 +14,7 @@
+|  14
+|  15
+|  16
+| +here
+|  17
+|  18
+|  19
+! error: patch failed: a:15
+! error: a: patch does not apply
+! Checking patch a...
+! Hunk #1 succeeded at 16 (offset 2 lines).
+! Context reduced to (1/1) to apply fragment at 16
+! Applied patch a cleanly.
+
+$ printf -- '--- a/a\n+++ b/a\n@@ -15,4 +15,4 @@\n 15\n-16\n+here\n 17\n 18\n@@ -20,3 +20,3 @@\n 20\n-xx\n+yy\n 22\n' >rj; git apply --reject rj; cat a.rej; git diff --stat; rm -f a.rej; git checkout -q a
+| diff a/a b/a	(rejected hunks)
+| @@ -20,3 +20,3 @@
+|  20
+| -xx
+| +yy
+|  22
+|  a | 2 +-
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+! Checking patch a...
+! error: while searching for:
+! 20
+! xx
+! 22
+! 
+! error: patch failed: a:20
+! Applying patch a with 1 reject...
+! Hunk #1 applied cleanly.
+! Rejected hunk #2.
+
+$ git apply --reject --3way rj; git apply --cached --index rj; git apply --cached rj; git apply -v --reject off
+! error: options '--reject' and '--3way' cannot be used together
+! error: patch failed: a:20
+! error: a: patch does not apply
+! error: patch failed: a:20
+! error: a: patch does not apply
+! Checking patch a...
+! Hunk #1 succeeded at 15 (offset 10 lines).
+! Applied patch a cleanly.
+
+$ git reset -q --hard; git apply --include='b*' p1 -v; git diff --stat; git apply --exclude=a p1; git diff --stat; git apply --exclude='z*' --include='a' p1; git diff --stat; git checkout -q a
+|  a | 1 +
+|  1 file changed, 1 insertion(+)
+! Skipped patch 'a'.
+
+$ git apply --directory=sub/dir pn -p0 && find sub && rm -r sub
+| sub
+| sub/dir
+| sub/dir/new
+
+$ (cd d; git apply ../p1; git apply --stat ../p1; git diff --stat; printf -- '--- a/d/f\n+++ b/d/f\n@@ -1 +1 @@\n-in\n+out\n' | git apply - && cat f; git checkout -q f)
+|  d/a |    1 +
+|  1 file changed, 1 insertion(+)
+| out
+! error: d/a: No such file or directory
+
+$ printf -- '--- a/b\n+++ b/b\n@@ -1,3 +1,4 @@\n 1\n+tail  \n 2\n 3\n' >ws; git apply ws; git checkout -q b; for w in nowarn warn fix strip error error-all bogus; do echo "== $w"; git apply --whitespace=$w ws; cat -A b | head -2; git checkout -q b; done
+| == nowarn
+| 1$
+| tail  $
+| == warn
+| 1$
+| tail  $
+| == fix
+| 1$
+| tail$
+| == strip
+| 1$
+| tail$
+| == error
+| 1$
+| 2$
+| == error-all
+| 1$
+| 2$
+| == bogus
+| 1$
+| 2$
+! ws:5: trailing whitespace.
+! tail  
+! warning: 1 line adds whitespace errors.
+! ws:5: trailing whitespace.
+! tail  
+! warning: 1 line adds whitespace errors.
+! ws:5: trailing whitespace.
+! tail  
+! warning: 1 line applied after fixing whitespace errors.
+! ws:5: trailing whitespace.
+! tail  
+! warning: 1 line applied after fixing whitespace errors.
+! ws:5: trailing whitespace.
+! tail  
+! error: 1 line adds whitespace errors.
+! ws:5: trailing whitespace.
+! tail  
+! error: 1 line adds whitespace errors.
+! error: unrecognized whitespace option 'bogus'
+
+$ printf -- '--- a/b\n+++ b/b\n@@ -3,3 +3,6 @@\n 3\n 4\n 5\n+\n+\n+\n' >eof; git apply eof; git checkout -q b; git apply --whitespace=fix eof; cat -A b; git checkout -q b; git apply --whitespace=error eof
+| 1$
+| 2$
+| 3$
+| 4$
+| 5$
+! eof:7: new blank line at EOF.
+! +
+! warning: 1 line adds whitespace errors.
+! eof:7: new blank line at EOF.
+! +
+! warning: 1 line adds whitespace errors.
+! eof:7: new blank line at EOF.
+! +
+! error: 1 line adds whitespace errors.
+= 128
+
+$ printf -- '--- a/b\n+++ b/b\n@@ -1,2 +1,9 @@\n 1\n+a \n+b \n+c \n+d \n+e \n+f \n+g \n 2\n' >many; git apply many; git checkout -q b; git apply --whitespace=error-all many; git apply --whitespace=error many; git -c apply.whitespace=fix apply many; cat -A b; git checkout -q b
+| 1$
+| a$
+| b$
+| c$
+| d$
+| e$
+| f$
+| g$
+| 2$
+| 3$
+| 4$
+| 5$
+! many:5: trailing whitespace.
+! a 
+! many:6: trailing whitespace.
+! b 
+! many:7: trailing whitespace.
+! c 
+! many:8: trailing whitespace.
+! d 
+! many:9: trailing whitespace.
+! e 
+! warning: squelched 2 whitespace errors
+! warning: 7 lines add whitespace errors.
+! many:5: trailing whitespace.
+! a 
+! many:6: trailing whitespace.
+! b 
+! many:7: trailing whitespace.
+! c 
+! many:8: trailing whitespace.
+! d 
+! many:9: trailing whitespace.
+! e 
+! many:10: trailing whitespace.
+! f 
+! many:11: trailing whitespace.
+! g 
+! error: 7 lines add whitespace errors.
+! many:5: trailing whitespace.
+! a 
+! many:6: trailing whitespace.
+! b 
+! many:7: trailing whitespace.
+! c 
+! many:8: trailing whitespace.
+! d 
+! many:9: trailing whitespace.
+! e 
+! warning: squelched 2 whitespace errors
+! error: 7 lines add whitespace errors.
+! many:5: trailing whitespace.
+! a 
+! many:6: trailing whitespace.
+! b 
+! many:7: trailing whitespace.
+! c 
+! many:8: trailing whitespace.
+! d 
+! many:9: trailing whitespace.
+! e 
+! warning: squelched 2 whitespace errors
+! warning: 7 lines applied after fixing whitespace errors.
+
+$ printf 'one two\nthree\n' >s; git add s; git commit -qm s; printf -- '--- a/s\n+++ b/s\n@@ -1,2 +1,3 @@\n one   two\n+mid\n three\n' >sp; git apply sp; git apply --ignore-space-change sp && cat s; git checkout -q s; git apply --ignore-whitespace sp && cat s; git checkout -q s; git -c apply.ignorewhitespace=change apply sp && git diff --stat; git checkout -q s
+| one two
+| mid
+| three
+| one two
+| mid
+| three
+|  s | 1 +
+|  1 file changed, 1 insertion(+)
+! error: patch failed: s:1
+! error: s: patch does not apply
+
+$ printf 'a' >nl; git add nl; git commit -qm nl; printf 'b' >nl; git diff >nlp; cat nlp; git checkout -q nl; git apply nlp; cat nl; git checkout -q nl; printf 'a\n' >nl; git apply nlp; git apply --inaccurate-eof nlp; git checkout -q nl
+| diff --git a/nl b/nl
+| index 2e65efe..63d8dbd 100644
+| --- a/nl
+| +++ b/nl
+| @@ -1 +1 @@
+| -a
+| \ No newline at end of file
+| +b
+| \ No newline at end of file
+| b\
+! error: patch failed: nl:1
+! error: nl: patch does not apply
+! error: patch failed: nl:1
+! error: nl: patch does not apply
+
+$ printf 'x\0z' >bin; git diff --binary >bp; git diff >bq; git checkout -q bin; git apply bp && git diff --stat; git apply -R bp && git status -s -uno; git apply bq; git apply --stat bp; git apply --numstat bp; git apply --binary bp; git checkout -q bin
+|  bin | Bin 3 -> 3 bytes
+|  1 file changed, 0 insertions(+), 0 deletions(-)
+|  bin |  Bin
+|  1 file changed, 0 insertions(+), 0 deletions(-)
+| -	-	bin
+! error: cannot apply binary patch to 'bin' without full index line
+! error: bin: patch does not apply
+
+$ sed 's/^z.*/zcmV-/' bp >bbad; git apply bbad; echo q >bin; git apply bp; git checkout -q bin; sed -n 1,5p bp >bcut; git apply bcut
+! error: the patch applies to 'bin' (bca70f35318f31dd1d1d1d2d2e64c19b880899ff), which does not match the current contents.
+! error: bin: patch does not apply
+! error: corrupt binary patch at bcut:6: 
+! error: No valid patches in input (allow with "--allow-empty")
+= 128
+
+$ seq 1 400 | tr '\n' '\0' >big; git add big; git commit -qm big; (cat big; echo more) >t && mv t big; git diff --binary >dl; git checkout -q big; git apply dl && git diff --stat; git apply -R dl && git status -s -uno; rm -f dl
+|  big | Bin 1492 -> 1497 bytes
+|  1 file changed, 0 insertions(+), 0 deletions(-)
+
+$ git checkout -qb three base; sed -i 's/^5$/five/' a; git commit -qam five; git diff base HEAD >p5; git checkout -q base; sed -i 's/^4$/four/;s/^6$/six/' a; git commit -qam 46; git apply p5; git apply -3 p5; git status -s -uno; cat a | head -14; git reset -q --hard
+| UU a
+| 1
+| 2
+| 3
+| <<<<<<< ours
+| four
+| 5
+| six
+| =======
+| 4
+| five
+| 6
+| >>>>>>> theirs
+| 7
+| 8
+! error: patch failed: a:2
+! error: a: patch does not apply
+! Applied patch to 'a' with conflicts.
+! U a
+
+$ for f in ours theirs union; do git apply -3 --$f p5; sed -n 3,8p a; git reset -q --hard; done; git apply --ours p5; git apply -3 --cached p5; git ls-files -u; git reset -q --hard
+| 3
+| four
+| 5
+| six
+| 7
+| 8
+| 3
+| 4
+| five
+| 6
+| 7
+| 8
+| 3
+| four
+| 5
+| six
+| 4
+| five
+| 100644 e8823e1766638e70fd9e260913a383f8fe68a237 1	a
+| 100644 d81f2032f3bdd118ef92dcb94e9314b530818177 2	a
+| 100644 a86ab4f32d64b7df4b046c93b407da0a136874e7 3	a
+! Applied patch to 'a' cleanly.
+! Applied patch to 'a' cleanly.
+! Applied patch to 'a' cleanly.
+! fatal: --ours, --theirs, and --union require --3way
+! Applied patch to 'a' with conflicts.
+! U a
+
+$ git checkout -q base; seq 1 20 >fresh; git add fresh; git diff --cached >pf; git reset -q --hard; seq 2 21 >fresh; git add fresh; git apply -3 pf; git status -s -uno; git rm -qf fresh
+| AA fresh
+! Performing three-way merge...
+! Applied patch to 'fresh' with conflicts.
+! U fresh
+
+$ git checkout -q base; echo zz >other; git add other; git diff --cached >po; git apply po; git apply --index po; git rm -q --cached other; git apply --index po; git apply -N po; rm other; git apply -N po; git status -s -uno; git reset -q --hard; rm -f other
+|  A other
+! error: other: already exists in working directory
+! error: other: already exists in index
+! error: other: already exists in working directory
+! error: other: already exists in working directory
+
+$ echo dirty >>a; git apply --index p1; git apply --check p1; echo $?; git apply --check p5; echo $?; git checkout -q a; git apply --index p1 && git status -s -uno; git reset -q --hard
+| 0
+| 0
+| M  a
+! error: a: does not match index
+
+$ git apply --numstat p1 p5; git apply --numstat -z p1 | tr '\0' '@'; echo; git apply --summary pr pc pd pm; git apply --stat --no-add p1; git apply --no-add p1; git diff --stat; git checkout -q a
+| 1	0	a
+| 1	1	a
+| 1	0	a@
+|  rename d/{f => g} (100%)
+|  copy d/f => e/g (100%)
+|  delete b
+|  mode change 100644 => 100755 a
+|  a |    1 +
+|  1 file changed, 1 insertion(+)
+
+$ cat p1 | git apply; git diff --stat; git checkout -q a; git apply nope; git apply p1 nope; git diff --stat; git apply -C x p1; git apply -p x p1
+|  a | 1 +
+|  1 file changed, 1 insertion(+)
+|  a | 1 +
+|  1 file changed, 1 insertion(+)
+! error: can't open patch 'nope': No such file or directory
+! error: can't open patch 'nope': No such file or directory
+! error: switch `C' expects a non-negative integer value with an optional k/m/g suffix
+! fatal: option -p expects a non-negative integer, got 'x'
+= 128
+
+$ git apply --build-fake-ancestor=fake p5 && GIT_INDEX_FILE=fake git ls-files -s; rm -f fake; git apply --build-fake-ancestor=fake p1; ls fake
+| 100644 e8823e1766638e70fd9e260913a383f8fe68a237 0	a
+! error: sha1 information is lacking or useless (a).
+! ls: cannot access 'fake': No such file or directory
+= 2
+
+$ ln -s d lnk; git add lnk; git commit -qm lnk; printf -- '--- /dev/null\n+++ b/lnk/new\n@@ -0,0 +1 @@\n+n\n' >pl; git apply pl; git apply --index pl; printf 'diff --git a/lnk b/lnk\ndeleted file mode 120000\n--- a/lnk\n+++ /dev/null\n@@ -1 +0,0 @@\n-d\n\\ No newline at end of file\n' >pk; git apply --index pk && git status -s -uno; git apply --index -R pk; git status -s -uno; git reset -q --hard
+|  M a
+| D  lnk
+|  M a
+! error: affected file 'lnk/new' is beyond a symbolic link
+! error: affected file 'lnk/new' is beyond a symbolic link
+
+$ printf -- '--- /dev/null\n+++ b/../out\n@@ -0,0 +1 @@\n+n\n' >pu; git apply pu; git apply --unsafe-paths pu; printf -- '--- /dev/null\n+++ b/.git/x\n@@ -0,0 +1 @@\n+n\n' >pu; git apply pu
+! error: invalid path '../out'
+! error: invalid path '.git/x'
+= 128
+
+$ printf 'diff --git "a/q\\tx" "b/q\\tx"\nnew file mode 100644\n--- /dev/null\n+++ "b/q\\tx"\n@@ -0,0 +1 @@\n+n\n' >pq; git apply --stat pq; git apply --numstat pq
+|  "q\tx" |    1 +
+|  1 file changed, 1 insertion(+)
+| 1	0	"q\tx"
+
+$ git apply -z --stat p1; git apply --unidiff-zero p1; git checkout -q a; git diff -U0 base three -- a >u0; git apply u0; git apply --unidiff-zero u0; git diff --stat; git checkout -q a
+|  a |    1 +
+|  1 file changed, 1 insertion(+)
+|  a | 2 +-
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+! error: patch failed: a:5
+! error: a: patch does not apply
+
+$ cat p1 p5 >two; git apply -v two; git diff --stat; git apply -R -v two; git status -s -uno; cat p1 p1 >dup; git apply dup; git apply -R p1
+|  a | 3 ++-
+|  1 file changed, 2 insertions(+), 1 deletion(-)
+! Checking patch a...
+! Checking patch a...
+! Hunk #1 succeeded at 3 (offset 1 line).
+! Applied patch a cleanly.
+! Applied patch a cleanly.
+! Checking patch a...
+! Hunk #1 succeeded at 3 (offset -1 lines).
+! Checking patch a...
+! Applied patch a cleanly.
+! Applied patch a cleanly.
+! error: patch failed: a:1
+! error: a: patch does not apply
+! error: patch failed: a:1
+! error: a: patch does not apply
+= 1
+
+$ printf 'diff --git a/e1 b/e1\nnew file mode 100644\nindex 0000000..e69de29\n' >e1; git apply e1 && ls e1 && git apply --check e1; git apply -R e1; ls e1; git apply --index e1; git status -s -uno
+| e1
+! error: e1: already exists in working directory
+! error: removal patch leaves file contents
+! error: e1: patch does not apply
+! error: e1: already exists in working directory
+
+$ printf 'diff --git a/m b/m\nnew file mode 160000\nindex 0000000..30d9b65\n--- /dev/null\n+++ b/m\n@@ -0,0 +1 @@\n+Subproject commit 30d9b65882d4b6ef6f785531b79411b481d02a94\n' >sm; git apply --index sm; git ls-files -s m; git apply --cached -R sm; git ls-files -s m
+| 160000 30d9b65882d4b6ef6f785531b79411b481d02a94 0	m
+
+$ cd ..; mkdir plain; cd plain; printf 'x\n' >f; printf -- '--- a/f\n+++ b/f\n@@ -1 +1 @@\n-x\n+y\n' >p; GIT_CEILING_DIRECTORIES=/w git apply p && cat f; GIT_CEILING_DIRECTORIES=/w git apply --index p; GIT_CEILING_DIRECTORIES=/w git apply --cached p; GIT_CEILING_DIRECTORIES=/w git apply -3 p; cd ../r
+| y
+! error: '--index' outside a repository
+! error: '--cached' outside a repository
+! error: '--3way' outside a repository
+
+$ printf -- '--- a/a\n+++ b/a\n@@ -1,2 +1,1 @@\n 1\n-2\n' >rm2; git apply rm2; git diff --shortstat; git checkout -q a; printf -- '--- a/b\n+++ b/b\n@@ -1,5 +0,0 @@\n-1\n-2\n-3\n-4\n-5\n' >emp; git apply emp; ls -l b | wc -l; git checkout -q b; printf -- 'diff --git a/b b/b\ndeleted file mode 100644\n--- a/b\n+++ /dev/null\n@@ -1,4 +0,0 @@\n-1\n-2\n-3\n-4\n' >left; git apply left; git status -s -uno
+| 1
+! error: patch failed: a:1
+! error: a: patch does not apply
+! error: patch failed: b:1
+! error: b: patch does not apply
+
+$ cd /w/r; git for-each-ref
+| f0c771b71ee4eb92aaf550d4d282297208789bc6 commit	refs/heads/main
+| 7fea850c903994ae0e25c8fb98b50a473649d0c6 commit	refs/heads/three
+| cc78f173614668ce35bd35e34c286307652fce94 commit	refs/tags/base
+
+$ git status --porcelain=v2 --branch
+| # branch.oid 2f0501ba6b0e6d53c726eb90e6f6dd83a84360da
+| # branch.head (detached)
+| ? bbad
+| ? bcut
+| ? bp
+| ? bq
+| ? d/other
+| ? dup
+| ? e1
+| ? emp
+| ? empty
+| ? eof
+| ? fz
+| ? g
+| ? left
+| ? many
+| ? nlp
+| ? nohead
+| ? nohunk
+| ? off
+| ? p0
+| ? p1
+| ? p5
+| ? pbad
+| ? pc
+| ? pd
+| ? pe
+| ? pf
+| ? pk
+| ? pl
+| ? pm
+| ? pm2
+| ? pn
+| ? po
+| ? pq
+| ? pr
+| ? pu
+| ? rec
+| ? rj
+| ? rm2
+| ? short
+| ? sm
+| ? sp
+| ? two
+| ? u0
+| ? ws
+
+$ git ls-files -s
+| 100644 e8823e1766638e70fd9e260913a383f8fe68a237 0	a
+| 100644 8a1218a1024a212bb3db30becd860315f9f3ac52 0	b
+| 100644 d5d0b8b4c4c9e936890870f6799cfbb5ba984470 0	bin
+| 100644 4935e88d323e7973308dd73cccf2837fc3c7de22 0	d/f
+| 120000 c59d9b6344f1af00e504ba698129f07a34bbed8d 0	lnk
+
+$ git reflog show --all 2>/dev/null | sort
+| 2f0501b HEAD@{0}: commit: lnk
+| 6db0c7a HEAD@{2}: commit: 46
+| 7d740d4 HEAD@{7}: commit: nl
+| 7d740d4 refs/heads/main@{1}: commit: nl
+| 7fea850 HEAD@{4}: commit: five
+| 7fea850 refs/heads/three@{0}: commit: five
+| bbd9b41 HEAD@{8}: commit: s
+| bbd9b41 refs/heads/main@{2}: commit: s
+| cc78f17 HEAD@{10}: reset: moving to HEAD
+| cc78f17 HEAD@{11}: reset: moving to HEAD
+| cc78f17 HEAD@{12}: reset: moving to HEAD
+| cc78f17 HEAD@{13}: commit (initial): one
+| cc78f17 HEAD@{1}: checkout: moving from 6db0c7aabbce8c7d39c685778ff3e99181fc5197 to base
+| cc78f17 HEAD@{3}: checkout: moving from three to base
+| cc78f17 HEAD@{5}: checkout: moving from main to three
+| cc78f17 HEAD@{9}: reset: moving to HEAD
+| cc78f17 refs/heads/main@{3}: commit (initial): one
+| cc78f17 refs/heads/three@{1}: branch: Created from base
+| f0c771b HEAD@{6}: commit: big
+| f0c771b refs/heads/main@{0}: commit: big
+
+$ find . -name .git -prune -o -type f -print | LC_ALL=C sort | while read -r f; do printf '== %s\n' "$f"; cat "$f"; done
+| == ./a
+| 1
+| 2
+| 3
+| 4
+| 5
+| 6
+| 7
+| 8
+| 9
+| 10
+| 11
+| 12
+| 13
+| 14
+| 15
+| 16
+| 17
+| 18
+| 19
+| 20
+| 21
+| 22
+| 23
+| 24
+| 25
+| 26
+| 27
+| 28
+| 29
+| 30
+| == ./b
+| 1
+| 2
+| 3
+| 4
+| 5
+| == ./bbad
+| diff --git a/bin b/bin
+| index d5d0b8b4c4c9e936890870f6799cfbb5ba984470..4a270318359d8c2a960136495bceeae9eee22424 100644
+| GIT binary patch
+| literal 3
+| Kcmb<mr~&{1<pA>l
+| 
+| literal 3
+| Kcmb<ms0083<N)#j
+| 
+| == ./bcut
+| diff --git a/bin b/bin
+| index d5d0b8b4c4c9e936890870f6799cfbb5ba984470..4a270318359d8c2a960136495bceeae9eee22424 100644
+| GIT binary patch
+| literal 3
+| Kcmb<mr~&{1<pA>l
+| == ./bin
+| x\x00y== ./bp
+| diff --git a/bin b/bin
+| index d5d0b8b4c4c9e936890870f6799cfbb5ba984470..4a270318359d8c2a960136495bceeae9eee22424 100644
+| GIT binary patch
+| literal 3
+| Kcmb<mr~&{1<pA>l
+| 
+| literal 3
+| Kcmb<ms0083<N)#j
+| 
+| == ./bq
+| diff --git a/bin b/bin
+| index d5d0b8b..4a27031 100644
+| Binary files a/bin and b/bin differ
+| == ./d/f
+| in
+| == ./d/other
+| in
+| == ./dup
+| --- a/a
+| +++ b/a
+| @@ -1,3 +1,4 @@
+|  1
+| +one
+|  2
+|  3
+| --- a/a
+| +++ b/a
+| @@ -1,3 +1,4 @@
+|  1
+| +one
+|  2
+|  3
+| == ./e1
+| diff --git a/e1 b/e1
+| new file mode 100644
+| index 0000000..e69de29
+| == ./emp
+| --- a/b
+| +++ b/b
+| @@ -1,5 +0,0 @@
+| -1
+| -2
+| -3
+| -4
+| -5
+| == ./empty
+| == ./eof
+| --- a/b
+| +++ b/b
+| @@ -3,3 +3,6 @@
+|  3
+|  4
+|  5
+| +
+| +
+| +
+| == ./fz
+| --- a/a
+| +++ b/a
+| @@ -15,5 +15,6 @@
+|  xx
+|  16
+| +here
+|  17
+|  18
+|  yy
+| == ./g
+| garbage
+| == ./left
+| diff --git a/b b/b
+| deleted file mode 100644
+| --- a/b
+| +++ /dev/null
+| @@ -1,4 +0,0 @@
+| -1
+| -2
+| -3
+| -4
+| == ./many
+| --- a/b
+| +++ b/b
+| @@ -1,2 +1,9 @@
+|  1
+| +a 
+| +b 
+| +c 
+| +d 
+| +e 
+| +f 
+| +g 
+|  2
+| == ./nlp
+| diff --git a/nl b/nl
+| index 2e65efe..63d8dbd 100644
+| --- a/nl
+| +++ b/nl
+| @@ -1 +1 @@
+| -a
+| \ No newline at end of file
+| +b
+| \ No newline at end of file
+| == ./nohead
+| @@ -1,3 +1,4 @@
+|  1
+| +one
+|  2
+|  3
+| == ./nohunk
+| diff --git a/a b/a
+| --- a/a
+| +++ b/a
+| == ./off
+| --- a/a
+| +++ b/a
+| @@ -5,4 +5,5 @@
+|  15
+|  16
+| +here
+|  17
+|  18
+| == ./p0
+| --- a
+| +++ a
+| @@ -1,3 +1,4 @@
+|  1
+| +one
+|  2
+|  3
+| == ./p1
+| --- a/a
+| +++ b/a
+| @@ -1,3 +1,4 @@
+|  1
+| +one
+|  2
+|  3
+| == ./p5
+| diff --git a/a b/a
+| index e8823e1..a86ab4f 100644
+| --- a/a
+| +++ b/a
+| @@ -2,7 +2,7 @@
+|  2
+|  3
+|  4
+| -5
+| +five
+|  6
+|  7
+|  8
+| == ./pbad
+| diff --git a/a
+| --- a/a
+| == ./pc
+| diff --git a/d/f b/e/g
+| similarity index 100%
+| copy from d/f
+| copy to e/g
+| == ./pd
+| --- b/b
+| +++ /dev/null
+| @@ -1,5 +0,0 @@
+| -1
+| -2
+| -3
+| -4
+| -5
+| == ./pe
+| --- old/a	1970-01-01 00:00:00 +0000
+| +++ new/zz	2023-01-01
+| @@ -0,0 +1 @@
+| +z
+| == ./pf
+| diff --git a/fresh b/fresh
+| new file mode 100644
+| index 0000000..0ff3bbb
+| --- /dev/null
+| +++ b/fresh
+| @@ -0,0 +1,20 @@
+| +1
+| +2
+| +3
+| +4
+| +5
+| +6
+| +7
+| +8
+| +9
+| +10
+| +11
+| +12
+| +13
+| +14
+| +15
+| +16
+| +17
+| +18
+| +19
+| +20
+| == ./pk
+| diff --git a/lnk b/lnk
+| deleted file mode 120000
+| --- a/lnk
+| +++ /dev/null
+| @@ -1 +0,0 @@
+| -d
+| \ No newline at end of file
+| == ./pl
+| --- /dev/null
+| +++ b/lnk/new
+| @@ -0,0 +1 @@
+| +n
+| == ./pm
+| diff --git a/a b/a
+| old mode 100644
+| new mode 100755
+| == ./pm2
+| diff --git a/a b/a
+| old mode 100755
+| new mode 100644
+| == ./pn
+| diff -u a a
+| --- /dev/null	2023-01-01
+| +++ new	2023-01-02 10:00:00
+| @@ -0,0 +1,2 @@
+| +n1
+| +n2
+| == ./po
+| diff --git a/other b/other
+| new file mode 100644
+| index 0000000..d7f758c
+| --- /dev/null
+| +++ b/other
+| @@ -0,0 +1 @@
+| +zz
+| == ./pq
+| diff --git "a/q\tx" "b/q\tx"
+| new file mode 100644
+| --- /dev/null
+| +++ "b/q\tx"
+| @@ -0,0 +1 @@
+| +n
+| == ./pr
+| diff --git a/d/f b/d/g
+| similarity index 100%
+| rename from d/f
+| rename to d/g
+| == ./pu
+| --- /dev/null
+| +++ b/.git/x
+| @@ -0,0 +1 @@
+| +n
+| == ./rec
+| diff --git a/a b/a
+| --- a/a
+| +++ b/a
+| @@ -1,9 +1,9 @@
+|  1
+| +one
+|  2
+|  3
+| junk
+| == ./rj
+| --- a/a
+| +++ b/a
+| @@ -15,4 +15,4 @@
+|  15
+| -16
+| +here
+|  17
+|  18
+| @@ -20,3 +20,3 @@
+|  20
+| -xx
+| +yy
+|  22
+| == ./rm2
+| --- a/a
+| +++ b/a
+| @@ -1,2 +1,1 @@
+|  1
+| -2
+| == ./short
+| diff --git a/a b/a
+| --- a/a
+| +++ b/a
+| @@ -1,3 +1,4 @@
+|  1
+| +one
+|  2
+| xx
+| == ./sm
+| diff --git a/m b/m
+| new file mode 160000
+| index 0000000..30d9b65
+| --- /dev/null
+| +++ b/m
+| @@ -0,0 +1 @@
+| +Subproject commit 30d9b65882d4b6ef6f785531b79411b481d02a94
+| == ./sp
+| --- a/s
+| +++ b/s
+| @@ -1,2 +1,3 @@
+|  one   two
+| +mid
+|  three
+| == ./two
+| --- a/a
+| +++ b/a
+| @@ -1,3 +1,4 @@
+|  1
+| +one
+|  2
+|  3
+| diff --git a/a b/a
+| index e8823e1..a86ab4f 100644
+| --- a/a
+| +++ b/a
+| @@ -2,7 +2,7 @@
+|  2
+|  3
+|  4
+| -5
+| +five
+|  6
+|  7
+|  8
+| == ./u0
+| diff --git a/a b/a
+| index e8823e1..a86ab4f 100644
+| --- a/a
+| +++ b/a
+| @@ -5 +5 @@
+| -5
+| +five
+| == ./ws
+| --- a/b
+| +++ b/b
+| @@ -1,3 +1,4 @@
+|  1
+| +tail  
+|  2
+|  3
+
+$ cat .git/HEAD
+| 2f0501ba6b0e6d53c726eb90e6f6dd83a84360da
+

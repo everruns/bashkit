@@ -1,0 +1,2211 @@
+$ git init -q . && git config maintenance.auto false && commit base a && git branch old && commit one b && commit two c && commit three d && commit four e && git tag tip && git checkout -q -b side base 2>/dev/null || git checkout -q -b side old; commit s1 s; commit s2 a side; git checkout -q main; todo() { printf '%b' "$1" >/w/todo; GIT_SEQUENCE_EDITOR='cp /w/todo' git rebase -i "${2:-old}"; }; back() { git rebase --abort 2>/dev/null; git checkout -qf main; git reset -q --hard tip; }; P() { git log --reverse --format="pick %h %s" old..tip | sed -n "$1p"; }; L() { git log --format='%s %an' --reverse old..; }; export GIT_EDITOR=true
+
+$ GIT_SEQUENCE_EDITOR=cat git rebase -i old; GIT_SEQUENCE_EDITOR=cat git rebase -i old --keep-empty; GIT_SEQUENCE_EDITOR=false git rebase -i old; echo "$?"; git status -sb; todo ''; todo '# nothing\n\n'; todo 'noop\n'; L; back
+| pick e398f25 # one
+| pick 9d2e2d6 # two
+| pick 9a94976 # three
+| pick 4b227fe # four
+| 
+| # Rebase a2e1edb..4b227fe onto a2e1edb (4 commands)
+| #
+| # Commands:
+| # p, pick <commit> = use commit
+| # r, reword <commit> = use commit, but edit the commit message
+| # e, edit <commit> = use commit, but stop for amending
+| # s, squash <commit> = use commit, but meld into previous commit
+| # f, fixup [-C | -c] <commit> = like "squash" but keep only the previous
+| #                    commit's log message, unless -C is used, in which case
+| #                    keep only this commit's message; -c is same as -C but
+| #                    opens the editor
+| # x, exec <command> = run command (the rest of the line) using shell
+| # b, break = stop here (continue rebase later with 'git rebase --continue')
+| # d, drop <commit> = remove commit
+| # l, label <label> = label current HEAD with a name
+| # t, reset <label> = reset HEAD to a label
+| # m, merge [-C <commit> | -c <commit>] <label> [# <oneline>]
+| #         create a merge commit using the original merge commit's
+| #         message (or the oneline, if no original merge commit was
+| #         specified); use -c <commit> to reword the commit message
+| # u, update-ref <ref> = track a placeholder for the <ref> to be updated
+| #                       to this position in the new commits. The <ref> is
+| #                       updated at the end of the rebase
+| #
+| # These lines can be re-ordered; they are executed from top to bottom.
+| #
+| # If you remove a line here THAT COMMIT WILL BE LOST.
+| #
+| # However, if you remove everything, the rebase will be aborted.
+| #
+| pick e398f25 # one
+| pick 9d2e2d6 # two
+| pick 9a94976 # three
+| pick 4b227fe # four
+| 
+| # Rebase a2e1edb..4b227fe onto a2e1edb (4 commands)
+| #
+| # Commands:
+| # p, pick <commit> = use commit
+| # r, reword <commit> = use commit, but edit the commit message
+| # e, edit <commit> = use commit, but stop for amending
+| # s, squash <commit> = use commit, but meld into previous commit
+| # f, fixup [-C | -c] <commit> = like "squash" but keep only the previous
+| #                    commit's log message, unless -C is used, in which case
+| #                    keep only this commit's message; -c is same as -C but
+| #                    opens the editor
+| # x, exec <command> = run command (the rest of the line) using shell
+| # b, break = stop here (continue rebase later with 'git rebase --continue')
+| # d, drop <commit> = remove commit
+| # l, label <label> = label current HEAD with a name
+| # t, reset <label> = reset HEAD to a label
+| # m, merge [-C <commit> | -c <commit>] <label> [# <oneline>]
+| #         create a merge commit using the original merge commit's
+| #         message (or the oneline, if no original merge commit was
+| #         specified); use -c <commit> to reword the commit message
+| # u, update-ref <ref> = track a placeholder for the <ref> to be updated
+| #                       to this position in the new commits. The <ref> is
+| #                       updated at the end of the rebase
+| #
+| # These lines can be re-ordered; they are executed from top to bottom.
+| #
+| # If you remove a line here THAT COMMIT WILL BE LOST.
+| #
+| # However, if you remove everything, the rebase will be aborted.
+| #
+| 1
+| ## main
+! Successfully rebased and updated refs/heads/main.
+! Successfully rebased and updated refs/heads/main.
+! error: there was a problem with the editor 'false'
+! error: nothing to do
+! error: nothing to do
+! Successfully rebased and updated refs/heads/main.
+
+$ todo "$(P 4)\n$(P 3)\n$(P 1)\n"; L; git status -s; back; todo "$(P 1)\ndrop $(P 2 | cut -c6-)\n$(P 3)\nd $(P 4 | cut -c6-)\n"; L; back
+| four A U Thor
+| three A U Thor
+| one A U Thor
+| one A U Thor
+| three A U Thor
+! Rebasing (1/3)\x0dRebasing (2/3)\x0dRebasing (3/3)\x0dSuccessfully rebased and updated refs/heads/main.
+! Rebasing (3/4)\x0dRebasing (4/4)\x0dSuccessfully rebased and updated refs/heads/main.
+
+$ GIT_EDITOR="sed -i 1s/.*/changed/" todo "reword $(P 1 | cut -c6-)\n$(P 2)\nr $(P 3 | cut -c6-)\n"; L; back; GIT_EDITOR=false todo "reword $(P 1 | cut -c6-)\n$(P 2)\n"; git status; git rebase --continue; L; back; GIT_EDITOR="sed -i d" todo "$(P 1)\nreword $(P 2 | cut -c6-)\n"; git status -s; back
+| [detached HEAD f016fda] changed
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:16:20 2023 +0200
+|  1 file changed, 1 insertion(+)
+|  create mode 100644 b
+| [detached HEAD b03bbfb] changed
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:18:20 2023 +0200
+|  1 file changed, 1 insertion(+)
+|  create mode 100644 d
+| changed A U Thor
+| two A U Thor
+| changed A U Thor
+| interactive rebase in progress; onto a2e1edb
+| Last command done (1 command done):
+|    reword e398f25 one
+| Next command to do (1 remaining command):
+|    pick 9d2e2d6 two
+|   (use "git rebase --edit-todo" to view and edit)
+| You are currently editing a commit while rebasing branch 'main' on 'a2e1edb'.
+|   (use "git commit --amend" to amend the current commit)
+|   (use "git rebase --continue" once you are satisfied with your changes)
+| 
+| nothing to commit, working tree clean
+| one A U Thor
+| two A U Thor
+! Rebasing (1/3)\x0dRebasing (2/3)\x0dRebasing (3/3)\x0dSuccessfully rebased and updated refs/heads/main.
+! Rebasing (1/2)\x0derror: there was a problem with the editor 'false'
+! Please supply the message using either -m or -F option.
+! You can amend the commit now, with
+! 
+!   git commit --amend 
+! 
+! Once you are satisfied with your changes, run
+! 
+!   git rebase --continue
+! Rebasing (2/2)\x0dSuccessfully rebased and updated refs/heads/main.
+! Rebasing (2/2)\x0dAborting commit due to empty commit message.
+! You can amend the commit now, with
+! 
+!   git commit --amend 
+! 
+! Once you are satisfied with your changes, run
+! 
+!   git rebase --continue
+
+$ todo "$(P 1)\nsquash $(P 2 | cut -c6-)\nfixup $(P 3 | cut -c6-)\n$(P 4)\n"; git log -2 --stat --format='%B|%an|%ad' ; back; GIT_EDITOR=cat todo "$(P 1)\ns $(P 2 | cut -c6-)\ns $(P 3 | cut -c6-)\nf $(P 4 | cut -c6-)\n"; git log -1 --format=%B; back; todo "$(P 1)\nfixup -C $(P 2 | cut -c6-)\n$(P 3)\n"; L; back; GIT_EDITOR="sed -i 1s/^/x/" todo "$(P 1)\nfixup -c $(P 2 | cut -c6-)\n"; L; back; todo "$(P 1)\nfixup $(P 2 | cut -c6-)\nfixup -C $(P 3 | cut -c6-)\nfixup $(P 4 | cut -c6-)\n"; L; back
+| [detached HEAD 165fc20] one
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:16:20 2023 +0200
+|  3 files changed, 3 insertions(+)
+|  create mode 100644 b
+|  create mode 100644 c
+|  create mode 100644 d
+| four
+| |A U Thor|Wed Nov 15 00:19:20 2023 +0200
+| 
+|  e | 1 +
+|  1 file changed, 1 insertion(+)
+| one
+| 
+| two
+| |A U Thor|Wed Nov 15 00:16:20 2023 +0200
+| 
+|  b | 1 +
+|  c | 1 +
+|  d | 1 +
+|  3 files changed, 3 insertions(+)
+| # This is a combination of 4 commits.
+| # This is the 1st commit message:
+| 
+| one
+| 
+| # This is the commit message #2:
+| 
+| two
+| 
+| # This is the commit message #3:
+| 
+| three
+| 
+| # The commit message #4 will be skipped:
+| 
+| # four
+| 
+| # Please enter the commit message for your changes. Lines starting
+| # with '#' will be ignored, and an empty message aborts the commit.
+| #
+| # Author:    A U Thor <author@example.com>
+| # Date:      Wed Nov 15 00:16:20 2023 +0200
+| #
+| # interactive rebase in progress; onto a2e1edb
+| # Last commands done (4 commands done):
+| #    squash 9a94976 three
+| #    fixup 4b227fe four
+| # No commands remaining.
+| # You are currently rebasing branch 'main' on 'a2e1edb'.
+| #
+| # Changes to be committed:
+| #	new file:   b
+| #	new file:   c
+| #	new file:   d
+| #	new file:   e
+| #
+| [detached HEAD c2caf9f] one
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:16:20 2023 +0200
+|  4 files changed, 4 insertions(+)
+|  create mode 100644 b
+|  create mode 100644 c
+|  create mode 100644 d
+|  create mode 100644 e
+| one
+| 
+| two
+| 
+| three
+| 
+| two A U Thor
+| three A U Thor
+| [detached HEAD 1168d43] x# This is a combination of 2 commits.
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:16:20 2023 +0200
+|  2 files changed, 2 insertions(+)
+|  create mode 100644 b
+|  create mode 100644 c
+| x# This is a combination of 2 commits. A U Thor
+| three A U Thor
+! Rebasing (2/4)\x0dRebasing (3/4)\x0dRebasing (4/4)\x0dSuccessfully rebased and updated refs/heads/main.
+! Rebasing (2/4)\x0dRebasing (3/4)\x0dRebasing (4/4)\x0dSuccessfully rebased and updated refs/heads/main.
+! Rebasing (2/3)\x0dRebasing (3/3)\x0dSuccessfully rebased and updated refs/heads/main.
+! Rebasing (2/2)\x0dSuccessfully rebased and updated refs/heads/main.
+! Rebasing (2/4)\x0dRebasing (3/4)\x0dRebasing (4/4)\x0dSuccessfully rebased and updated refs/heads/main.
+
+$ todo "squash $(P 1 | cut -c6-)\n"; todo "fixup $(P 1 | cut -c6-)\n$(P 2)\n"; git status | head -5; back; todo "bogus x\n$(P 1)\n"; git rebase --continue; git rebase --edit-todo; echo "$(P 1)" >/w/todo; GIT_SEQUENCE_EDITOR='cp /w/todo' git rebase --edit-todo; git rebase --continue; L; back; todo "pick\n"; back; todo "pick nope\n"; back; todo "exec\n"; back; todo "label a b\n"; back; todo "label x:y\n"; back; todo "break now\n"; back; todo "update-ref HEAD\n"; back; todo "merge\n"; back; todo "reset nope\n"; back
+| interactive rebase in progress; onto a2e1edb
+| No commands done.
+| Next command to do (1 remaining command):
+|    squash e398f25 one
+|   (use "git rebase --edit-todo" to view and edit)
+| one A U Thor
+! error: cannot 'squash' without a previous commit
+! You can fix this with 'git rebase --edit-todo' and then run 'git rebase --continue'.
+! Or you can abort the rebase with 'git rebase --abort'.
+! fatal: It seems that there is already a rebase-merge directory, and
+! I wonder if you are in the middle of another rebase.  If that is the
+! case, please try
+! 	git rebase (--continue | --abort | --skip)
+! If that is not the case, please
+! 	rm -fr ".git/rebase-merge"
+! and run me again.  I am stopping in case you still have something
+! valuable there.
+! 
+! error: invalid command 'bogus'
+! error: invalid line 1: bogus x
+! You can fix this with 'git rebase --edit-todo' and then run 'git rebase --continue'.
+! Or you can abort the rebase with 'git rebase --abort'.
+! error: invalid command 'bogus'
+! error: invalid line 1: bogus x
+! error: please fix this using 'git rebase --edit-todo'.
+! error: invalid command 'bogus'
+! error: invalid line 1: bogus x
+! error: invalid command 'bogus'
+! error: invalid line 1: bogus x
+! You can fix this with 'git rebase --edit-todo' and then run 'git rebase --continue'.
+! Or you can abort the rebase with 'git rebase --abort'.
+! error: invalid command 'bogus'
+! error: invalid line 1: bogus x
+! Rebasing (1/1)\x0dSuccessfully rebased and updated refs/heads/main.
+! error: missing arguments for pick
+! error: invalid line 1: pick
+! You can fix this with 'git rebase --edit-todo' and then run 'git rebase --continue'.
+! Or you can abort the rebase with 'git rebase --abort'.
+! error: could not parse 'nope'
+! error: invalid line 1: pick nope
+! You can fix this with 'git rebase --edit-todo' and then run 'git rebase --continue'.
+! Or you can abort the rebase with 'git rebase --abort'.
+! error: missing arguments for exec
+! error: invalid line 1: exec
+! You can fix this with 'git rebase --edit-todo' and then run 'git rebase --continue'.
+! Or you can abort the rebase with 'git rebase --abort'.
+! error: 'a b' is not a valid label
+! error: invalid line 1: label a b
+! You can fix this with 'git rebase --edit-todo' and then run 'git rebase --continue'.
+! Or you can abort the rebase with 'git rebase --abort'.
+! error: 'x:y' is not a valid label
+! error: invalid line 1: label x:y
+! You can fix this with 'git rebase --edit-todo' and then run 'git rebase --continue'.
+! Or you can abort the rebase with 'git rebase --abort'.
+! error: break does not accept arguments: 'now
+! '
+! error: invalid line 1: break now
+! You can fix this with 'git rebase --edit-todo' and then run 'git rebase --continue'.
+! Or you can abort the rebase with 'git rebase --abort'.
+! error: update-ref requires a fully qualified refname e.g. refs/heads/HEAD
+! error: invalid line 1: update-ref HEAD
+! You can fix this with 'git rebase --edit-todo' and then run 'git rebase --continue'.
+! Or you can abort the rebase with 'git rebase --abort'.
+! error: missing arguments for merge
+! error: invalid line 1: merge
+! You can fix this with 'git rebase --edit-todo' and then run 'git rebase --continue'.
+! Or you can abort the rebase with 'git rebase --abort'.
+! Rebasing (1/1)\x0derror: could not resolve 'nope'
+! hint: Could not execute the todo command
+! hint:
+! hint:     reset nope
+! hint:
+! hint: It has been rescheduled; To edit the command before continuing, please
+! hint: edit the todo list first:
+! hint:
+! hint:     git rebase --edit-todo
+! hint:     git rebase --continue
+
+$ todo "edit $(P 1 | cut -c6-)\n$(P 2)\ne $(P 3 | cut -c6-)\n"; git status; echo more >>b; git rebase --continue; git add b; git rebase --continue; git status -s; git log -1 --format=%s; git commit -q --amend -m 'three!'; git rebase --continue; L; git show --stat --format=%s HEAD~2; back; todo "edit $(P 1 | cut -c6-)\n$(P 2)\n"; commit extra x; git rebase --continue; L; back
+| interactive rebase in progress; onto a2e1edb
+| Last command done (1 command done):
+|    edit e398f25 one
+| Next commands to do (2 remaining commands):
+|    pick 9d2e2d6 two
+|    edit 9a94976 three
+|   (use "git rebase --edit-todo" to view and edit)
+| You are currently editing a commit while rebasing branch 'main' on 'a2e1edb'.
+|   (use "git commit --amend" to amend the current commit)
+|   (use "git rebase --continue" once you are satisfied with your changes)
+| 
+| nothing to commit, working tree clean
+| You must edit all merge conflicts and then
+| mark them as resolved using git add
+| [detached HEAD bd8845b] one
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:16:20 2023 +0200
+|  1 file changed, 2 insertions(+)
+|  create mode 100644 b
+| three
+| one A U Thor
+| two A U Thor
+| three! A U Thor
+| one
+| 
+|  b | 2 ++
+|  1 file changed, 2 insertions(+)
+| one A U Thor
+| extra A U Thor
+| two A U Thor
+! Rebasing (1/3)\x0dStopped at e398f25...  one
+! You can amend the commit now, with
+! 
+!   git commit --amend 
+! 
+! Once you are satisfied with your changes, run
+! 
+!   git rebase --continue
+! Rebasing (2/3)\x0dRebasing (3/3)\x0dStopped at 9a94976...  three
+! You can amend the commit now, with
+! 
+!   git commit --amend 
+! 
+! Once you are satisfied with your changes, run
+! 
+!   git rebase --continue
+! Successfully rebased and updated refs/heads/main.
+! Rebasing (1/2)\x0dStopped at e398f25...  one
+! You can amend the commit now, with
+! 
+!   git commit --amend 
+! 
+! Once you are satisfied with your changes, run
+! 
+!   git rebase --continue
+! Rebasing (2/2)\x0dSuccessfully rebased and updated refs/heads/main.
+
+$ todo "$(P 1)\nexec echo hi; echo err >&2\n$(P 2)\nx false\n$(P 3)\nexec exit 3\n"; git status | head -14; git rebase --continue; git rebase --skip; L; back; todo "$(P 1)\nx echo dirt >>b\n$(P 2)\n"; git checkout b; git rebase --continue; L; back; git rebase --exec 'git log -1 --format=ran:%s' --exec true old; back; GIT_SEQUENCE_EDITOR=cat git rebase -i -x 'echo x' old; git rebase -x '' old; git rebase -x 'a
+> b' old; back
+| hi
+| interactive rebase in progress; onto a2e1edb
+| Last commands done (4 commands done):
+|    pick 9d2e2d6 two
+|    exec false
+|   (see more in file .git/rebase-merge/done)
+| Next commands to do (2 remaining commands):
+|    pick 9a94976 three
+|    exec exit 3
+|   (use "git rebase --edit-todo" to view and edit)
+| You are currently editing a commit while rebasing branch 'main' on 'a2e1edb'.
+|   (use "git commit --amend" to amend the current commit)
+|   (use "git rebase --continue" once you are satisfied with your changes)
+| 
+| nothing to commit, working tree clean
+| one A U Thor
+| two A U Thor
+| three A U Thor
+| one A U Thor
+| two A U Thor
+| ran:one
+| ran:two
+| ran:three
+| ran:four
+| pick e398f25 # one
+| exec echo x
+| pick 9d2e2d6 # two
+| exec echo x
+| pick 9a94976 # three
+| exec echo x
+| pick 4b227fe # four
+| exec echo x
+| 
+| # Rebase a2e1edb..4b227fe onto a2e1edb (8 commands)
+| #
+| # Commands:
+| # p, pick <commit> = use commit
+| # r, reword <commit> = use commit, but edit the commit message
+| # e, edit <commit> = use commit, but stop for amending
+| # s, squash <commit> = use commit, but meld into previous commit
+| # f, fixup [-C | -c] <commit> = like "squash" but keep only the previous
+| #                    commit's log message, unless -C is used, in which case
+| #                    keep only this commit's message; -c is same as -C but
+| #                    opens the editor
+| # x, exec <command> = run command (the rest of the line) using shell
+| # b, break = stop here (continue rebase later with 'git rebase --continue')
+| # d, drop <commit> = remove commit
+| # l, label <label> = label current HEAD with a name
+| # t, reset <label> = reset HEAD to a label
+| # m, merge [-C <commit> | -c <commit>] <label> [# <oneline>]
+| #         create a merge commit using the original merge commit's
+| #         message (or the oneline, if no original merge commit was
+| #         specified); use -c <commit> to reword the commit message
+| # u, update-ref <ref> = track a placeholder for the <ref> to be updated
+| #                       to this position in the new commits. The <ref> is
+| #                       updated at the end of the rebase
+| #
+| # These lines can be re-ordered; they are executed from top to bottom.
+| #
+| # If you remove a line here THAT COMMIT WILL BE LOST.
+| #
+| # However, if you remove everything, the rebase will be aborted.
+| #
+| x
+| x
+| x
+| x
+! Rebasing (2/6)\x0dExecuting: echo hi; echo err >&2
+! err
+! Rebasing (3/6)\x0dRebasing (4/6)\x0dExecuting: false
+! warning: execution failed: false
+! You can fix the problem, and then run
+! 
+!   git rebase --continue
+! 
+! 
+! Rebasing (5/6)\x0dRebasing (6/6)\x0dExecuting: exit 3
+! warning: execution failed: exit 3
+! You can fix the problem, and then run
+! 
+!   git rebase --continue
+! 
+! 
+! Successfully rebased and updated refs/heads/main.
+! Rebasing (2/3)\x0dExecuting: echo dirt >>b
+! error: cannot rebase: You have unstaged changes.
+! warning: execution succeeded: echo dirt >>b
+! but left changes to the index and/or the working tree.
+! Commit or stash your changes, and then run
+! 
+!   git rebase --continue
+! 
+! 
+! Updated 1 path from the index
+! Rebasing (3/3)\x0dSuccessfully rebased and updated refs/heads/main.
+! Rebasing (2/12)\x0dExecuting: git log -1 --format=ran:%s
+! Rebasing (3/12)\x0dExecuting: true
+! Rebasing (4/12)\x0dRebasing (5/12)\x0dExecuting: git log -1 --format=ran:%s
+! Rebasing (6/12)\x0dExecuting: true
+! Rebasing (7/12)\x0dRebasing (8/12)\x0dExecuting: git log -1 --format=ran:%s
+! Rebasing (9/12)\x0dExecuting: true
+! Rebasing (10/12)\x0dRebasing (11/12)\x0dExecuting: git log -1 --format=ran:%s
+! Rebasing (12/12)\x0dExecuting: true
+! Successfully rebased and updated refs/heads/main.
+! Rebasing (2/8)\x0dExecuting: echo x
+! Rebasing (3/8)\x0dRebasing (4/8)\x0dExecuting: echo x
+! Rebasing (5/8)\x0dRebasing (6/8)\x0dExecuting: echo x
+! Rebasing (7/8)\x0dRebasing (8/8)\x0dExecuting: echo x
+! Successfully rebased and updated refs/heads/main.
+! error: empty exec command
+! error: exec commands cannot contain newlines
+
+$ todo "break\n$(P 1)\nb\n"; git status; git rebase --show-current-patch; git rebase --continue; L; git rebase --continue; git rebase --continue; back; todo "label onto\n$(P 1)\nlabel one\nreset onto\n$(P 2)\nmerge -C $(git rev-parse --short tip) one # joined\nmerge one\n"; git log --graph --format=%s; git for-each-ref refs/rewritten; back; todo "label onto\n$(P 1)\nlabel one\nt onto\n$(P 2)\nmerge -c tip one # t\nm onto one\n"; git log --graph --format=%s; back; todo "reset [new root]\n$(P 1)\n"; git log --graph --format=%s; back; todo "$(P 1)\nmerge nope\n"; back
+| interactive rebase in progress; onto a2e1edb
+| Last command done (1 command done):
+|    break
+| Next commands to do (2 remaining commands):
+|    pick e398f25 one
+|    break
+|   (use "git rebase --edit-todo" to view and edit)
+| You are currently editing a commit while rebasing branch 'main' on 'a2e1edb'.
+|   (use "git commit --amend" to amend the current commit)
+|   (use "git rebase --continue" once you are satisfied with your changes)
+| 
+| nothing to commit, working tree clean
+| one A U Thor
+| *   four
+| |\  
+| | * one
+| * | two
+| |/  
+| * base
+| [detached HEAD 24a732d] four
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:19:20 2023 +0200
+| Already up to date.
+| *   four
+| |\  
+| | * one
+| * | two
+| |/  
+| * base
+| * one
+! Rebasing (1/3)\x0dStopped at a2e1edb (base)
+! fatal: bad revision 'REBASE_HEAD'
+! Rebasing (2/3)\x0dRebasing (3/3)\x0dStopped at e398f25 (one)
+! Successfully rebased and updated refs/heads/main.
+! fatal: no rebase in progress
+! Rebasing (1/7)\x0dRebasing (2/7)\x0dRebasing (3/7)\x0dRebasing (4/7)\x0dRebasing (5/7)\x0dRebasing (6/7)\x0dRebasing (7/7)\x0dSuccessfully rebased and updated refs/heads/main.
+! Rebasing (1/7)\x0dRebasing (2/7)\x0dRebasing (3/7)\x0dRebasing (4/7)\x0dRebasing (5/7)\x0dRebasing (6/7)\x0dRebasing (7/7)\x0dSuccessfully rebased and updated refs/heads/main.
+! Rebasing (1/2)\x0dRebasing (2/2)\x0dSuccessfully rebased and updated refs/heads/main.
+! Rebasing (2/2)\x0derror: could not resolve 'nope'
+! error: unable to parse 'nope'
+! hint: Could not execute the todo command
+! hint:
+! hint:     merge nope
+! hint:
+! hint: It has been rescheduled; To edit the command before continuing, please
+! hint: edit the todo list first:
+! hint:
+! hint:     git rebase --edit-todo
+! hint:     git rebase --continue
+
+$ git branch in HEAD~2; git branch in2 HEAD~2; GIT_SEQUENCE_EDITOR=cat git rebase -i --update-refs old; todo "$(P 1)\nupdate-ref refs/heads/in\n$(P 3)\n"; git log -1 --format=%s in; git rev-parse in in2 | uniq | wc -l; back; git rebase --update-refs --onto side old; git log --format='%s %D' side~1..; git branch -f in HEAD~2 ; git branch -D in in2; back; git -c rebase.updateRefs=true rebase side; git reset -q --hard tip
+| pick e398f25 # one
+| pick 9d2e2d6 # two
+| update-ref refs/heads/in2
+| 
+| update-ref refs/heads/in
+| 
+| pick 9a94976 # three
+| pick 4b227fe # four
+| 
+| # Rebase a2e1edb..4b227fe onto a2e1edb (6 commands)
+| #
+| # Commands:
+| # p, pick <commit> = use commit
+| # r, reword <commit> = use commit, but edit the commit message
+| # e, edit <commit> = use commit, but stop for amending
+| # s, squash <commit> = use commit, but meld into previous commit
+| # f, fixup [-C | -c] <commit> = like "squash" but keep only the previous
+| #                    commit's log message, unless -C is used, in which case
+| #                    keep only this commit's message; -c is same as -C but
+| #                    opens the editor
+| # x, exec <command> = run command (the rest of the line) using shell
+| # b, break = stop here (continue rebase later with 'git rebase --continue')
+| # d, drop <commit> = remove commit
+| # l, label <label> = label current HEAD with a name
+| # t, reset <label> = reset HEAD to a label
+| # m, merge [-C <commit> | -c <commit>] <label> [# <oneline>]
+| #         create a merge commit using the original merge commit's
+| #         message (or the oneline, if no original merge commit was
+| #         specified); use -c <commit> to reword the commit message
+| # u, update-ref <ref> = track a placeholder for the <ref> to be updated
+| #                       to this position in the new commits. The <ref> is
+| #                       updated at the end of the rebase
+| #
+| # These lines can be re-ordered; they are executed from top to bottom.
+| #
+| # If you remove a line here THAT COMMIT WILL BE LOST.
+| #
+| # However, if you remove everything, the rebase will be aborted.
+| #
+| one
+| 2
+| four HEAD -> main
+| three 
+| two in2
+| one in
+| s2 side
+| Deleted branch in (was b3ebac0).
+| Deleted branch in2 (was b3ebac0).
+! Rebasing (3/6)\x0dRebasing (4/6)\x0dRebasing (5/6)\x0dRebasing (6/6)\x0dSuccessfully rebased and updated refs/heads/main.
+! Updated the following refs with --update-refs:
+! 	refs/heads/in
+! 	refs/heads/in2
+! Rebasing (2/3)\x0dRebasing (3/3)\x0dSuccessfully rebased and updated refs/heads/main.
+! Updated the following refs with --update-refs:
+! 	refs/heads/in
+! Rebasing (1/6)\x0dRebasing (2/6)\x0dRebasing (3/6)\x0dRebasing (4/6)\x0dRebasing (5/6)\x0dRebasing (6/6)\x0dSuccessfully rebased and updated refs/heads/main.
+! Updated the following refs with --update-refs:
+! 	refs/heads/in
+! 	refs/heads/in2
+! Rebasing (1/4)\x0dRebasing (2/4)\x0dRebasing (3/4)\x0dRebasing (4/4)\x0dSuccessfully rebased and updated refs/heads/main.
+
+$ git rebase side; git status; git diff; git rebase --show-current-patch | head -8; git rebase side; git checkout --theirs a 2>/dev/null; echo r >a; git rebase --continue; git add a; git rebase --continue; git log --oneline --graph --all; back
+| On branch main
+| nothing to commit, working tree clean
+| Current branch main is up to date.
+| * d550f97 four
+| * 488ac82 three
+| * b3ebac0 two
+| * b519774 one
+| * a30e4de s2
+| * 10385fe s1
+| | * 4b227fe four
+| | * 9a94976 three
+| | * 9d2e2d6 two
+| | * e398f25 one
+| |/  
+| * a2e1edb base
+! Rebasing (1/4)\x0dRebasing (2/4)\x0dRebasing (3/4)\x0dRebasing (4/4)\x0dSuccessfully rebased and updated refs/heads/main.
+! fatal: no rebase in progress
+! fatal: no rebase in progress
+! fatal: no rebase in progress
+
+$ commit clash a mine; git tag clash; git rebase side; git status; git diff --name-status; git rebase --skip; L; git reset -q --hard clash; git rebase side; echo both >a; git add a; GIT_EDITOR='sed -i 1s/$/!/' git rebase --continue; git log -2 --format=%s; git reset -q --hard clash; git rebase side; git rebase --quit; git status -s; git log -1 --format=%s; git checkout -qf main; git reset -q --hard clash; git rebase side; git reset -q --hard; git rebase --continue; git status -sb; git reset -q --hard tip
+| Auto-merging a
+| CONFLICT (content): Merge conflict in a
+| interactive rebase in progress; onto a30e4de
+| Last commands done (5 commands done):
+|    pick 4b227fe # four
+|    pick 3e9898c # clash
+|   (see more in file .git/rebase-merge/done)
+| No commands remaining.
+| You are currently rebasing branch 'main' on 'a30e4de'.
+|   (fix conflicts and then run "git rebase --continue")
+|   (use "git rebase --skip" to skip this patch)
+|   (use "git rebase --abort" to check out the original branch)
+| 
+| Unmerged paths:
+|   (use "git restore --staged <file>..." to unstage)
+|   (use "git add <file>..." to mark resolution)
+| 	both modified:   a
+| 
+| no changes added to commit (use "git add" and/or "git commit -a")
+| U	a
+| M	a
+| s1 A U Thor
+| s2 A U Thor
+| one A U Thor
+| two A U Thor
+| three A U Thor
+| four A U Thor
+| Auto-merging a
+| CONFLICT (content): Merge conflict in a
+| [detached HEAD b9d563c] clash!
+|  Author: A U Thor <author@example.com>
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+| clash!
+| four
+| Auto-merging a
+| CONFLICT (content): Merge conflict in a
+| UU a
+| four
+| Auto-merging a
+| CONFLICT (content): Merge conflict in a
+| ## main
+! Rebasing (1/5)\x0dRebasing (2/5)\x0dRebasing (3/5)\x0dRebasing (4/5)\x0dRebasing (5/5)\x0derror: could not apply 3e9898c... clash
+! hint: Resolve all conflicts manually, mark them as resolved with
+! hint: "git add/rm <conflicted_files>", then run "git rebase --continue".
+! hint: You can instead skip this commit: run "git rebase --skip".
+! hint: To abort and get back to the state before "git rebase", run "git rebase --abort".
+! hint: Disable this message with "git config set --global advice.mergeConflict false"
+! Could not apply 3e9898c... # clash
+! Successfully rebased and updated refs/heads/main.
+! Rebasing (1/5)\x0dRebasing (2/5)\x0dRebasing (3/5)\x0dRebasing (4/5)\x0dRebasing (5/5)\x0derror: could not apply 3e9898c... clash
+! hint: Resolve all conflicts manually, mark them as resolved with
+! hint: "git add/rm <conflicted_files>", then run "git rebase --continue".
+! hint: You can instead skip this commit: run "git rebase --skip".
+! hint: To abort and get back to the state before "git rebase", run "git rebase --abort".
+! hint: Disable this message with "git config set --global advice.mergeConflict false"
+! Could not apply 3e9898c... # clash
+! Successfully rebased and updated refs/heads/main.
+! Rebasing (1/5)\x0dRebasing (2/5)\x0dRebasing (3/5)\x0dRebasing (4/5)\x0dRebasing (5/5)\x0derror: could not apply 3e9898c... clash
+! hint: Resolve all conflicts manually, mark them as resolved with
+! hint: "git add/rm <conflicted_files>", then run "git rebase --continue".
+! hint: You can instead skip this commit: run "git rebase --skip".
+! hint: To abort and get back to the state before "git rebase", run "git rebase --abort".
+! hint: Disable this message with "git config set --global advice.mergeConflict false"
+! Could not apply 3e9898c... # clash
+! Rebasing (1/5)\x0dRebasing (2/5)\x0dRebasing (3/5)\x0dRebasing (4/5)\x0dRebasing (5/5)\x0derror: could not apply 3e9898c... clash
+! hint: Resolve all conflicts manually, mark them as resolved with
+! hint: "git add/rm <conflicted_files>", then run "git rebase --continue".
+! hint: You can instead skip this commit: run "git rebase --skip".
+! hint: To abort and get back to the state before "git rebase", run "git rebase --abort".
+! hint: Disable this message with "git config set --global advice.mergeConflict false"
+! Could not apply 3e9898c... # clash
+! Successfully rebased and updated refs/heads/main.
+
+$ git rebase -X theirs side; git reset -q --hard clash; git rebase -Xours side; cat a; git reset -q --hard clash; git rebase -X theirs side; cat a; git reset -q --hard clash; git rebase -X nope side; git rebase -s ours side; git status -s; back; git reset -q --hard clash; git rebase -s resolve side; back; git rebase -s nope side; back
+| side
+| mine
+| Auto-merging a
+| CONFLICT (content): Merge conflict in a
+| UU a
+| Trying simple merge.
+| Trying simple merge.
+| Trying simple merge.
+| Trying simple merge.
+| Trying simple merge.
+| Simple merge failed, trying Automatic merge.
+| Auto-merging a
+! Rebasing (1/4)\x0dRebasing (2/4)\x0dRebasing (3/4)\x0dRebasing (4/4)\x0dSuccessfully rebased and updated refs/heads/main.
+! Rebasing (1/5)\x0dRebasing (2/5)\x0dRebasing (3/5)\x0dRebasing (4/5)\x0dRebasing (5/5)\x0ddropping 3e9898c5d6d591666cee8351a0e20c8322ec8524 clash -- patch contents already upstream
+! Successfully rebased and updated refs/heads/main.
+! Rebasing (1/5)\x0dRebasing (2/5)\x0dRebasing (3/5)\x0dRebasing (4/5)\x0dRebasing (5/5)\x0dSuccessfully rebased and updated refs/heads/main.
+! Rebasing (1/5)\x0dRebasing (2/5)\x0dRebasing (3/5)\x0dRebasing (4/5)\x0dRebasing (5/5)\x0derror: could not apply 3e9898c... clash
+! hint: Resolve all conflicts manually, mark them as resolved with
+! hint: "git add/rm <conflicted_files>", then run "git rebase --continue".
+! hint: You can instead skip this commit: run "git rebase --skip".
+! hint: To abort and get back to the state before "git rebase", run "git rebase --abort".
+! hint: Disable this message with "git config set --global advice.mergeConflict false"
+! Could not apply 3e9898c... # clash
+! fatal: It seems that there is already a rebase-merge directory, and
+! I wonder if you are in the middle of another rebase.  If that is the
+! case, please try
+! 	git rebase (--continue | --abort | --skip)
+! If that is not the case, please
+! 	rm -fr ".git/rebase-merge"
+! and run me again.  I am stopping in case you still have something
+! valuable there.
+! 
+! Rebasing (1/5)\x0dRebasing (2/5)\x0dRebasing (3/5)\x0dRebasing (4/5)\x0dRebasing (5/5)\x0dERROR: content conflict in a
+! fatal: merge program failed
+! error: could not apply 3e9898c... clash
+! hint: Resolve all conflicts manually, mark them as resolved with
+! hint: "git add/rm <conflicted_files>", then run "git rebase --continue".
+! hint: You can instead skip this commit: run "git rebase --skip".
+! hint: To abort and get back to the state before "git rebase", run "git rebase --abort".
+! hint: Disable this message with "git config set --global advice.mergeConflict false"
+! Could not apply 3e9898c... # clash
+! Rebasing (1/4)\x0dgit: 'merge-nope' is not a git command. See 'git --help'.
+! error: could not apply e398f25... one
+! hint: Resolve all conflicts manually, mark them as resolved with
+! hint: "git add/rm <conflicted_files>", then run "git rebase --continue".
+! hint: You can instead skip this commit: run "git rebase --skip".
+! hint: To abort and get back to the state before "git rebase", run "git rebase --abort".
+! hint: Disable this message with "git config set --global advice.mergeConflict false"
+! Could not apply e398f25... # one
+
+$ git rebase --onto side HEAD~1; L; back; git rebase --onto side~1 HEAD~2 HEAD~1; git log --oneline -3; git status -sb; back; git rebase --onto main...side side; back; git rebase --onto main...main HEAD~1; back; git rebase --keep-base side; L; back; git rebase --keep-base --onto a b; git rebase --onto nope side; git rebase nope; git rebase side nope; git rebase a b c; git rebase --root --onto side; git log --format=%s | head -3; back; git rebase --root; git log --format=%s --reverse | head -1; back; todo "$(P 1)\n" --root; git log --format=%s; back
+| s1 A U Thor
+| s2 A U Thor
+| four A U Thor
+| 2a7f31a three
+| 10385fe s1
+| a2e1edb base
+| ## HEAD (no branch)
+| Current branch main is up to date.
+| Current branch main is up to date.
+| one A U Thor
+| two A U Thor
+| three A U Thor
+| four A U Thor
+| four
+| three
+| two
+| base
+| one
+! Rebasing (1/1)\x0dSuccessfully rebased and updated refs/heads/main.
+! Rebasing (1/1)\x0dSuccessfully rebased and updated detached HEAD.
+! Rebasing (1/1)\x0ddropping 4b227fe1399cb08b1b389c665f992c128dd9b023 four -- patch contents already upstream
+! Successfully rebased and updated refs/heads/main.
+! fatal: options '--keep-base' and '--onto' cannot be used together
+! fatal: Does not point to a valid commit 'nope'
+! fatal: invalid upstream 'nope'
+! fatal: no such branch/commit 'nope'
+! usage: git ...
+
+$ git rebase; git rebase -i; git branch -u side; git rebase; back; git rebase --fork-point; back; git rebase --no-fork-point side; back; git branch --unset-upstream; git rebase side side; back; git rebase side~1 side; back; git rebase HEAD; git rebase --no-ff HEAD~1; back; git rebase -f HEAD~2; L; back; git rebase --force-rebase HEAD~1 -q; back
+| There is no tracking information for the current branch.
+| Please specify which branch you want to rebase against.
+| See git-rebase(1) for details.
+| 
+|     git rebase '<branch>'
+| 
+| If you wish to set tracking information for this branch you can do so with:
+| 
+|     git branch --set-upstream-to=<remote>/<branch> main
+| 
+| There is no tracking information for the current branch.
+| Please specify which branch you want to rebase against.
+| See git-rebase(1) for details.
+| 
+|     git rebase '<branch>'
+| 
+| If you wish to set tracking information for this branch you can do so with:
+| 
+|     git branch --set-upstream-to=<remote>/<branch> main
+| 
+| branch 'main' set up to track 'side'.
+| Current branch side is up to date.
+| Current branch side is up to date.
+| Current branch main is up to date.
+| Current branch main is up to date, rebase forced.
+| Current branch main is up to date, rebase forced.
+| one A U Thor
+| two A U Thor
+| three A U Thor
+| four A U Thor
+! Rebasing (1/4)\x0dRebasing (2/4)\x0dRebasing (3/4)\x0dRebasing (4/4)\x0dSuccessfully rebased and updated refs/heads/main.
+! Rebasing (1/4)\x0dRebasing (2/4)\x0dRebasing (3/4)\x0dRebasing (4/4)\x0dSuccessfully rebased and updated refs/heads/main.
+! Rebasing (1/4)\x0dRebasing (2/4)\x0dRebasing (3/4)\x0dRebasing (4/4)\x0dSuccessfully rebased and updated refs/heads/main.
+! Rebasing (1/1)\x0dSuccessfully rebased and updated refs/heads/main.
+! Rebasing (1/2)\x0dRebasing (2/2)\x0dSuccessfully rebased and updated refs/heads/main.
+
+$ echo d >>a; git rebase side; git add a; git rebase old; git rebase --autostash side; git status -s; back; echo d >>b; git rebase --autostash side; git status -s; git stash list; back; git reset -q --hard clash; echo d >>b; git -c rebase.autoStash=true rebase side; git status; git rebase --abort; git status -s; git reset -q --hard tip; echo d >>a; git rebase --autostash side; git stash list; git status -s; git reset -q --hard tip; git stash clear; echo d >>a; git rebase --no-autostash side; git reset -q --hard
+| Created autostash: f372342
+| UU a
+| Created autostash: be45bfd
+|  M b
+| stash@{0}: autostash
+| Created autostash: 9bd86f2
+| Auto-merging a
+| CONFLICT (content): Merge conflict in a
+| interactive rebase in progress; onto a30e4de
+| Last commands done (5 commands done):
+|    pick 4b227fe # four
+|    pick 3e9898c # clash
+|   (see more in file .git/rebase-merge/done)
+| No commands remaining.
+| You are currently rebasing branch 'main' on 'a30e4de'.
+|   (fix conflicts and then run "git rebase --continue")
+|   (use "git rebase --skip" to skip this patch)
+|   (use "git rebase --abort" to check out the original branch)
+| 
+| Unmerged paths:
+|   (use "git restore --staged <file>..." to unstage)
+|   (use "git add <file>..." to mark resolution)
+| 	both modified:   a
+| 
+| no changes added to commit (use "git add" and/or "git commit -a")
+|  M b
+| Created autostash: 2b7e679
+| stash@{0}: autostash
+| stash@{1}: autostash
+| UU a
+! error: cannot rebase: You have unstaged changes.
+! error: Please commit or stash them.
+! error: cannot rebase: Your index contains uncommitted changes.
+! error: Please commit or stash them.
+! Rebasing (1/4)\x0dRebasing (2/4)\x0dRebasing (3/4)\x0dRebasing (4/4)\x0dYour local changes are stashed, however applying them
+! resulted in conflicts.  You can either resolve the conflicts
+! and then discard the stash with "git stash drop", or, if you
+! do not want to resolve them now, run "git reset --hard" and
+! apply the local changes later by running "git stash pop".
+! Successfully rebased and updated refs/heads/main.
+! Rebasing (1/4)\x0dRebasing (2/4)\x0dRebasing (3/4)\x0dRebasing (4/4)\x0dApplied autostash.
+! Successfully rebased and updated refs/heads/main.
+! Rebasing (1/5)\x0dRebasing (2/5)\x0dRebasing (3/5)\x0dRebasing (4/5)\x0dRebasing (5/5)\x0derror: could not apply 3e9898c... clash
+! hint: Resolve all conflicts manually, mark them as resolved with
+! hint: "git add/rm <conflicted_files>", then run "git rebase --continue".
+! hint: You can instead skip this commit: run "git rebase --skip".
+! hint: To abort and get back to the state before "git rebase", run "git rebase --abort".
+! hint: Disable this message with "git config set --global advice.mergeConflict false"
+! Could not apply 3e9898c... # clash
+! Applied autostash.
+! Rebasing (1/4)\x0dRebasing (2/4)\x0dRebasing (3/4)\x0dRebasing (4/4)\x0dYour local changes are stashed, however applying them
+! resulted in conflicts.  You can either resolve the conflicts
+! and then discard the stash with "git stash drop", or, if you
+! do not want to resolve them now, run "git reset --hard" and
+! apply the local changes later by running "git stash pop".
+! Successfully rebased and updated refs/heads/main.
+! error: cannot rebase: You have unstaged changes.
+! error: Please commit or stash them.
+
+$ git commit -q --allow-empty -m empty; git commit -q --allow-empty -m 'fixup! two'; commit 'squash! one' b sq; commit 'amend! three' d am; git tag auto; GIT_SEQUENCE_EDITOR=cat git rebase -i --autosquash old; L; git reset -q --hard auto; git rebase --autosquash old; L; git reset -q --hard auto; git -c rebase.autoSquash=true rebase -i --no-autosquash old; L; git reset -q --hard auto; git rebase --no-keep-empty old; L; git reset -q --hard auto; git rebase --keep-empty side; L; back
+| pick e398f25 # one
+| squash 6805911 # squash! one
+| pick 9d2e2d6 # two
+| fixup 7d4dad6 # fixup! two # empty
+| pick 9a94976 # three
+| fixup -C e5052e5 # amend! three
+| pick 4b227fe # four
+| pick dfdd3a5 # empty # empty
+| 
+| # Rebase a2e1edb..e5052e5 onto a2e1edb (8 commands)
+| #
+| # Commands:
+| # p, pick <commit> = use commit
+| # r, reword <commit> = use commit, but edit the commit message
+| # e, edit <commit> = use commit, but stop for amending
+| # s, squash <commit> = use commit, but meld into previous commit
+| # f, fixup [-C | -c] <commit> = like "squash" but keep only the previous
+| #                    commit's log message, unless -C is used, in which case
+| #                    keep only this commit's message; -c is same as -C but
+| #                    opens the editor
+| # x, exec <command> = run command (the rest of the line) using shell
+| # b, break = stop here (continue rebase later with 'git rebase --continue')
+| # d, drop <commit> = remove commit
+| # l, label <label> = label current HEAD with a name
+| # t, reset <label> = reset HEAD to a label
+| # m, merge [-C <commit> | -c <commit>] <label> [# <oneline>]
+| #         create a merge commit using the original merge commit's
+| #         message (or the oneline, if no original merge commit was
+| #         specified); use -c <commit> to reword the commit message
+| # u, update-ref <ref> = track a placeholder for the <ref> to be updated
+| #                       to this position in the new commits. The <ref> is
+| #                       updated at the end of the rebase
+| #
+| # These lines can be re-ordered; they are executed from top to bottom.
+| #
+| # If you remove a line here THAT COMMIT WILL BE LOST.
+| #
+| # However, if you remove everything, the rebase will be aborted.
+| #
+| [detached HEAD 163d942] one
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:16:20 2023 +0200
+|  1 file changed, 1 insertion(+)
+|  create mode 100644 b
+| one A U Thor
+| two A U Thor
+|  A U Thor
+| four A U Thor
+| empty A U Thor
+| [detached HEAD 163d942] one
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:16:20 2023 +0200
+|  1 file changed, 1 insertion(+)
+|  create mode 100644 b
+| one A U Thor
+| two A U Thor
+|  A U Thor
+| four A U Thor
+| empty A U Thor
+| one A U Thor
+| two A U Thor
+| three A U Thor
+| four A U Thor
+| empty A U Thor
+| fixup! two A U Thor
+| squash! one A U Thor
+| amend! three A U Thor
+| Current branch main is up to date.
+| one A U Thor
+| two A U Thor
+| three A U Thor
+| four A U Thor
+| empty A U Thor
+| fixup! two A U Thor
+| squash! one A U Thor
+| amend! three A U Thor
+| s1 A U Thor
+| s2 A U Thor
+| one A U Thor
+| two A U Thor
+| three A U Thor
+| four A U Thor
+| empty A U Thor
+| fixup! two A U Thor
+| squash! one A U Thor
+| amend! three A U Thor
+! Rebasing (2/8)\x0dRebasing (3/8)\x0dRebasing (4/8)\x0dRebasing (5/8)\x0dRebasing (6/8)\x0dRebasing (7/8)\x0dRebasing (8/8)\x0dSuccessfully rebased and updated refs/heads/main.
+! Rebasing (2/8)\x0dRebasing (3/8)\x0dRebasing (4/8)\x0dRebasing (5/8)\x0dRebasing (6/8)\x0dRebasing (7/8)\x0dRebasing (8/8)\x0dSuccessfully rebased and updated refs/heads/main.
+! Successfully rebased and updated refs/heads/main.
+! Rebasing (1/8)\x0dRebasing (2/8)\x0dRebasing (3/8)\x0dRebasing (4/8)\x0dRebasing (5/8)\x0dRebasing (6/8)\x0dRebasing (7/8)\x0dRebasing (8/8)\x0dSuccessfully rebased and updated refs/heads/main.
+
+$ git checkout -q -b cp side; git cherry-pick tip~1 tip~2 >/dev/null; git checkout -q main; git rebase cp; L; back; git rebase --reapply-cherry-picks cp; L; back; git rebase --reapply-cherry-picks --empty=keep cp; L; back; git rebase --reapply-cherry-picks --empty=stop cp; git status; git rebase --skip; git commit --allow-empty -qm kept; git rebase --continue; L; back; git rebase --empty=ask cp; git rebase --empty=nope cp; git rebase --empty=drop cp; back; git branch -D cp
+| s1 A U Thor
+| s2 A U Thor
+| three A U Thor
+| two A U Thor
+| one A U Thor
+| four A U Thor
+| s1 A U Thor
+| s2 A U Thor
+| three A U Thor
+| two A U Thor
+| one A U Thor
+| four A U Thor
+| s1 A U Thor
+| s2 A U Thor
+| three A U Thor
+| two A U Thor
+| one A U Thor
+| two A U Thor
+| three A U Thor
+| four A U Thor
+| interactive rebase in progress; onto a8818aa
+| Last commands done (2 commands done):
+|    pick e398f25 # one
+|    pick 9d2e2d6 # two
+| Next commands to do (2 remaining commands):
+|    pick 9a94976 # three
+|    pick 4b227fe # four
+|   (use "git rebase --edit-todo" to view and edit)
+| You are currently rebasing branch 'main' on 'a8818aa'.
+|   (all conflicts fixed: run "git rebase --continue")
+| 
+| nothing to commit, working tree clean
+| s1 A U Thor
+| s2 A U Thor
+| three A U Thor
+| two A U Thor
+| one A U Thor
+| kept A U Thor
+| four A U Thor
+| Current branch main is up to date.
+| Deleted branch cp (was a8818aa).
+! warning: skipped previously applied commit 9d2e2d6
+! warning: skipped previously applied commit 9a94976
+! hint: use --reapply-cherry-picks to include skipped commits
+! hint: Disable this message with "git config set --global advice.skippedCherryPicks false"
+! Rebasing (1/2)\x0dRebasing (2/2)\x0dSuccessfully rebased and updated refs/heads/main.
+! Rebasing (1/4)\x0dRebasing (2/4)\x0ddropping 9d2e2d60962361feb561d1ce6d507c2dfbc99c7b two -- patch contents already upstream
+! Rebasing (3/4)\x0ddropping 9a949767db63b41293d188a18e7bd06c0c0c47d1 three -- patch contents already upstream
+! Rebasing (4/4)\x0dSuccessfully rebased and updated refs/heads/main.
+! Rebasing (1/4)\x0dRebasing (2/4)\x0dRebasing (3/4)\x0dRebasing (4/4)\x0dSuccessfully rebased and updated refs/heads/main.
+! Rebasing (1/4)\x0dRebasing (2/4)\x0dThe previous cherry-pick is now empty, possibly due to conflict resolution.
+! If you wish to commit it anyway, use:
+! 
+!     git commit --allow-empty
+! 
+! Otherwise, please use 'git rebase --skip'
+! interactive rebase in progress; onto a8818aa
+! Last commands done (2 commands done):
+!    pick e398f25 # one
+!    pick 9d2e2d6 # two
+! Next commands to do (2 remaining commands):
+!    pick 9a94976 # three
+!    pick 4b227fe # four
+!   (use "git rebase --edit-todo" to view and edit)
+! You are currently rebasing branch 'main' on 'a8818aa'.
+!   (all conflicts fixed: run "git rebase --continue")
+! 
+! nothing to commit, working tree clean
+! Could not apply 9d2e2d6... # two
+! Rebasing (3/4)\x0dThe previous cherry-pick is now empty, possibly due to conflict resolution.
+! If you wish to commit it anyway, use:
+! 
+!     git commit --allow-empty
+! 
+! Otherwise, please use 'git rebase --skip'
+! interactive rebase in progress; onto a8818aa
+! Last commands done (3 commands done):
+!    pick 9d2e2d6 # two
+!    pick 9a94976 # three
+!   (see more in file .git/rebase-merge/done)
+! Next command to do (1 remaining command):
+!    pick 4b227fe # four
+!   (use "git rebase --edit-todo" to view and edit)
+! You are currently rebasing branch 'main' on 'a8818aa'.
+!   (all conflicts fixed: run "git rebase --continue")
+! 
+! nothing to commit, working tree clean
+! Could not apply 9a94976... # three
+! Rebasing (4/4)\x0dSuccessfully rebased and updated refs/heads/main.
+! warning: --empty=ask is deprecated; use '--empty=stop' instead.
+! warning: skipped previously applied commit 9d2e2d6
+! warning: skipped previously applied commit 9a94976
+! hint: use --reapply-cherry-picks to include skipped commits
+! hint: Disable this message with "git config set --global advice.skippedCherryPicks false"
+! Rebasing (1/2)\x0dRebasing (2/2)\x0dSuccessfully rebased and updated refs/heads/main.
+! fatal: unrecognized empty type 'nope'; valid values are "drop", "keep", and "stop".
+
+$ git rebase --signoff side; git log -1 --format=%B; back; git rebase --trailer 'Reviewed-by: R <r@x>' side; git log -1 --format=%B; back; git rebase --committer-date-is-author-date side; git log -1 --format='%ad|%cd'; back; cp -r . ../late; cd ../late; git rebase --reset-author-date --committer-date-is-author-date side >/dev/null; git log -4 --format='%s %at %ct' | awk '{ print $1, ($2 == $3) }'; cd ../r; rm -r ../late; git rebase --ignore-whitespace side; back; git rebase --stat side; back; git rebase -n side; back; git -c rebase.stat=true rebase side; back; git rebase -v side; back; git rebase -q side; back
+| four
+| 
+| Signed-off-by: C O Mitter <committer@example.com>
+| 
+| four
+| 
+| Reviewed-by: R <r@x>
+| 
+| Wed Nov 15 00:19:20 2023 +0200|Wed Nov 15 00:19:20 2023 +0200
+| four 1
+| three 1
+| two 1
+| one 1
+|  a | 2 +-
+|  s | 1 +
+|  2 files changed, 2 insertions(+), 1 deletion(-)
+|  create mode 100644 s
+|  a | 2 +-
+|  s | 1 +
+|  2 files changed, 2 insertions(+), 1 deletion(-)
+|  create mode 100644 s
+| Changes from a2e1edb09ada6a984ce50447e29f44ff569dc0cf to a30e4de9c1b4757f8f83dc9cb5845b69ef7ab12d:
+|  a | 2 +-
+|  s | 1 +
+|  2 files changed, 2 insertions(+), 1 deletion(-)
+|  create mode 100644 s
+|  a | 2 +-
+|  s | 1 +
+|  2 files changed, 2 insertions(+), 1 deletion(-)
+! Rebasing (1/4)\x0dRebasing (2/4)\x0dRebasing (3/4)\x0dRebasing (4/4)\x0dSuccessfully rebased and updated refs/heads/main.
+! Rebasing (1/4)\x0dRebasing (2/4)\x0dRebasing (3/4)\x0dRebasing (4/4)\x0dSuccessfully rebased and updated refs/heads/main.
+! Rebasing (1/4)\x0dRebasing (2/4)\x0dRebasing (3/4)\x0dRebasing (4/4)\x0dSuccessfully rebased and updated refs/heads/main.
+! Rebasing (1/4)\x0dRebasing (2/4)\x0dRebasing (3/4)\x0dRebasing (4/4)\x0dSuccessfully rebased and updated refs/heads/main.
+! Rebasing (1/4)\x0dRebasing (2/4)\x0dRebasing (3/4)\x0dRebasing (4/4)\x0dSuccessfully rebased and updated refs/heads/main.
+! Rebasing (1/4)\x0dRebasing (2/4)\x0dRebasing (3/4)\x0dRebasing (4/4)\x0dSuccessfully rebased and updated refs/heads/main.
+! Rebasing (1/4)\x0dRebasing (2/4)\x0dRebasing (3/4)\x0dRebasing (4/4)\x0dSuccessfully rebased and updated refs/heads/main.
+! Rebasing (1/4)\x0dRebasing (2/4)\x0dRebasing (3/4)\x0dRebasing (4/4)\x0dSuccessfully rebased and updated refs/heads/main.
+! Rebasing (1/4)
+! Rebasing (2/4)
+! Rebasing (3/4)
+! Rebasing (4/4)
+! Successfully rebased and updated refs/heads/main.
+
+$ git checkout -q -b m1 old; commit x1 x; git checkout -q main; git merge -q --no-ff -m joined m1; commit after z; git tag merged; git rebase side; git log --graph --format=%s old..; git reset -q --hard merged; git rebase -r side; git log --graph --format=%s old..; git reset -q --hard merged; GIT_SEQUENCE_EDITOR=cat git rebase -i -r old | sed 's/[0-9a-f]\{7\}/H/g'; git reset -q --hard merged; git rebase --rebase-merges=rebase-cousins side; git log --graph --format=%s old..; git reset -q --hard merged; git rebase --rebase-merges=nope side; git -c rebase.rebaseMerges=true rebase side; git log --merges --format=%s; git reset -q --hard merged; git rebase -p side; git rebase --no-rebase-merges side; git log --merges --format=%s; back
+| * after
+| * x1
+| * four
+| * three
+| * two
+| * one
+| * s2
+| * s1
+| * after
+| *   joined
+| |\  
+| | * x1
+| * | four
+| * | three
+| * | two
+| * | one
+| |/  
+| * s2
+| * s1
+| label onto
+| 
+| # Branch m1
+| reset onto
+| pick H # x1
+| label m1
+| 
+| reset onto
+| pick H # one
+| pick H # two
+| pick H # three
+| pick H # four
+| merge -C H m1 # joined
+| pick H # after
+| 
+| # Rebase H..H onto H (11 commands)
+| #
+| # Commands:
+| # p, pick <commit> = use commit
+| # r, reword <commit> = use commit, but edit the commit message
+| # e, edit <commit> = use commit, but stop for amending
+| # s, squash <commit> = use commit, but meld into previous commit
+| # f, fixup [-C | -c] <commit> = like "squash" but keep only the previous
+| #                    commit's log message, unless -C is used, in which case
+| #                    keep only this commit's message; -c is same as -C but
+| #                    opens the editor
+| # x, exec <command> = run command (the rest of the line) using shell
+| # b, break = stop here (continue rebase later with 'git rebase --continue')
+| # d, drop <commit> = remove commit
+| # l, label <label> = label current HEAD with a name
+| # t, reset <label> = reset HEAD to a label
+| # m, merge [-C <commit> | -c <commit>] <label> [# <oneline>]
+| #         create a merge commit using the original merge commit's
+| #         message (or the oneline, if no original merge commit was
+| #         specified); use -c <commit> to reword the commit message
+| # u, update-ref <ref> = track a placeholder for the <ref> to be updated
+| #                       to this position in the new commits. The <ref> is
+| #                       updated at the end of the rebase
+| #
+| # These lines can be re-ordered; they are executed from top to bottom.
+| #
+| # If you remove a line here THAT COMMIT WILL BE LOST.
+| #
+| # However, if you remove everything, the rebase will be aborted.
+| #
+| * after
+| *   joined
+| |\  
+| | * x1
+| * | four
+| * | three
+| * | two
+| * | one
+| |/  
+| * s2
+| * s1
+| joined
+! Rebasing (1/6)\x0dRebasing (2/6)\x0dRebasing (3/6)\x0dRebasing (4/6)\x0dRebasing (5/6)\x0dRebasing (6/6)\x0dSuccessfully rebased and updated refs/heads/main.
+! Rebasing (1/11)\x0dRebasing (2/11)\x0dRebasing (3/11)\x0dRebasing (4/11)\x0dRebasing (5/11)\x0dRebasing (6/11)\x0dRebasing (7/11)\x0dRebasing (8/11)\x0dRebasing (9/11)\x0dRebasing (10/11)\x0dRebasing (11/11)\x0dSuccessfully rebased and updated refs/heads/main.
+! Rebasing (1/11)\x0dRebasing (2/11)\x0dRebasing (3/11)\x0dRebasing (4/11)\x0dRebasing (5/11)\x0dRebasing (6/11)\x0dRebasing (7/11)\x0dRebasing (8/11)\x0dRebasing (9/11)\x0dRebasing (10/11)\x0dRebasing (11/11)\x0dSuccessfully rebased and updated refs/heads/main.
+! Rebasing (1/11)\x0dRebasing (2/11)\x0dRebasing (3/11)\x0dRebasing (4/11)\x0dRebasing (5/11)\x0dRebasing (6/11)\x0dRebasing (7/11)\x0dRebasing (8/11)\x0dRebasing (9/11)\x0dRebasing (10/11)\x0dRebasing (11/11)\x0dSuccessfully rebased and updated refs/heads/main.
+! fatal: Unknown rebase-merges mode: nope
+! Rebasing (1/11)\x0dRebasing (2/11)\x0dRebasing (3/11)\x0dRebasing (4/11)\x0dRebasing (5/11)\x0dRebasing (6/11)\x0dRebasing (7/11)\x0dRebasing (8/11)\x0dRebasing (9/11)\x0dRebasing (10/11)\x0dRebasing (11/11)\x0dSuccessfully rebased and updated refs/heads/main.
+! fatal: --preserve-merges was replaced by --rebase-merges
+! Note: Your `pull.rebase` configuration may also be set to 'preserve',
+! which is no longer supported; use 'merges' instead
+! Rebasing (1/6)\x0dRebasing (2/6)\x0dRebasing (3/6)\x0dRebasing (4/6)\x0dRebasing (5/6)\x0dRebasing (6/6)\x0dSuccessfully rebased and updated refs/heads/main.
+
+$ mkdir -p .git/hooks; printf '#!/bin/sh\necho "pre-rebase $*"; exit 1\n' >.git/hooks/pre-rebase; chmod +x .git/hooks/pre-rebase; git rebase side; git rebase --no-verify side; back; rm .git/hooks/pre-rebase; printf '#!/bin/sh\necho "rewrite $*"; wc -l\n' >.git/hooks/post-rewrite; printf '#!/bin/sh\necho "post-checkout $3"\n' >.git/hooks/post-checkout; printf '#!/bin/sh\necho "pre-commit"\n' >.git/hooks/pre-commit; chmod +x .git/hooks/*; git rebase side; todo "$(P 1)\nreword $(P 2 | cut -c6-)\nfixup $(P 3 | cut -c6-)\n"; back; rm .git/hooks/post-rewrite .git/hooks/post-checkout .git/hooks/pre-commit
+| [detached HEAD 0fd8c0a] two
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:17:20 2023 +0200
+|  1 file changed, 1 insertion(+)
+|  create mode 100644 c
+! pre-rebase side
+! error: The pre-rebase hook refused to rebase.
+! Rebasing (1/4)\x0dRebasing (2/4)\x0dRebasing (3/4)\x0dRebasing (4/4)\x0dSuccessfully rebased and updated refs/heads/main.
+! post-checkout 1
+! Rebasing (1/4)\x0dRebasing (2/4)\x0dRebasing (3/4)\x0dRebasing (4/4)\x0drewrite rebase
+! 4
+! Successfully rebased and updated refs/heads/main.
+! post-checkout 1
+! Rebasing (2/3)\x0dpre-commit
+! rewrite amend
+! 1
+! Rebasing (3/3)\x0drewrite amend
+! 1
+! rewrite rebase
+! 2
+! Successfully rebased and updated refs/heads/main.
+! post-checkout 1
+
+$ git rebase --continue; git rebase --abort; git rebase --skip; git rebase --quit; git rebase --edit-todo; git rebase --show-current-patch; git rebase --continue x; git rebase --continue --abort; git rebase --onto; git rebase --nope; git rebase -i --apply side; git rebase --root side x y; git rebase -C1 -i side; git rebase --apply --empty=keep side; git rebase --apply --reapply-cherry-picks side; git -c rebase.backend=nope rebase side; back; git -c rebase.missingCommitsCheck=warn rebase -i old; GIT_SEQUENCE_EDITOR='sed -i 1d' git -c rebase.missingCommitsCheck=warn rebase -i old; back; GIT_SEQUENCE_EDITOR='sed -i 1d' git -c rebase.missingCommitsCheck=error rebase -i old; git rebase --continue; back; GIT_SEQUENCE_EDITOR=cat git -c rebase.abbreviateCommands=true -c rebase.instructionFormat='%an %s' rebase -i old; back; git checkout -q tip; git rebase side; git status -sb; git checkout -q main
+| p e398f25 # A U Thor one
+| p 9d2e2d6 # A U Thor two
+| p 9a94976 # A U Thor three
+| p 4b227fe # A U Thor four
+| 
+| # Rebase a2e1edb..4b227fe onto a2e1edb (4 commands)
+| #
+| # Commands:
+| # p, pick <commit> = use commit
+| # r, reword <commit> = use commit, but edit the commit message
+| # e, edit <commit> = use commit, but stop for amending
+| # s, squash <commit> = use commit, but meld into previous commit
+| # f, fixup [-C | -c] <commit> = like "squash" but keep only the previous
+| #                    commit's log message, unless -C is used, in which case
+| #                    keep only this commit's message; -c is same as -C but
+| #                    opens the editor
+| # x, exec <command> = run command (the rest of the line) using shell
+| # b, break = stop here (continue rebase later with 'git rebase --continue')
+| # d, drop <commit> = remove commit
+| # l, label <label> = label current HEAD with a name
+| # t, reset <label> = reset HEAD to a label
+| # m, merge [-C <commit> | -c <commit>] <label> [# <oneline>]
+| #         create a merge commit using the original merge commit's
+| #         message (or the oneline, if no original merge commit was
+| #         specified); use -c <commit> to reword the commit message
+| # u, update-ref <ref> = track a placeholder for the <ref> to be updated
+| #                       to this position in the new commits. The <ref> is
+| #                       updated at the end of the rebase
+| #
+| # These lines can be re-ordered; they are executed from top to bottom.
+| #
+| # If you remove a line here THAT COMMIT WILL BE LOST.
+| #
+| # However, if you remove everything, the rebase will be aborted.
+| #
+| ## HEAD (no branch)
+! fatal: no rebase in progress
+! fatal: no rebase in progress
+! fatal: no rebase in progress
+! fatal: no rebase in progress
+! fatal: no rebase in progress
+! fatal: no rebase in progress
+! usage: git ...
+
+$ todo "edit $(P 1 | cut -c6-)\nexec true\n$(P 2)\nfixup $(P 3 | cut -c6-)\n$(P 4)\n"; ls .git/rebase-merge | sort; cat .git/rebase-merge/done | cut -d' ' -f1; cat .git/rebase-merge/head-name .git/rebase-merge/msgnum .git/rebase-merge/end; git rebase --edit-todo; GIT_SEQUENCE_EDITOR=cat git rebase --edit-todo; git log -g --format=%gs -3; git checkout -q side; git rebase --abort; git status -sb; git log -g --format=%gs -3; back
+| amend
+| author-script
+| done
+| end
+| git-rebase-todo
+| git-rebase-todo.backup
+| head-name
+| interactive
+| message
+| msgnum
+| no-reschedule-failed-exec
+| onto
+| orig-head
+| patch
+| stopped-sha
+| edit
+| refs/heads/main
+| 1
+| 5
+| exec true
+| pick 9d2e2d6 two
+| fixup 9a94976 three
+| pick 4b227fe four
+| #
+| # Commands:
+| # p, pick <commit> = use commit
+| # r, reword <commit> = use commit, but edit the commit message
+| # e, edit <commit> = use commit, but stop for amending
+| # s, squash <commit> = use commit, but meld into previous commit
+| # f, fixup [-C | -c] <commit> = like "squash" but keep only the previous
+| #                    commit's log message, unless -C is used, in which case
+| #                    keep only this commit's message; -c is same as -C but
+| #                    opens the editor
+| # x, exec <command> = run command (the rest of the line) using shell
+| # b, break = stop here (continue rebase later with 'git rebase --continue')
+| # d, drop <commit> = remove commit
+| # l, label <label> = label current HEAD with a name
+| # t, reset <label> = reset HEAD to a label
+| # m, merge [-C <commit> | -c <commit>] <label> [# <oneline>]
+| #         create a merge commit using the original merge commit's
+| #         message (or the oneline, if no original merge commit was
+| #         specified); use -c <commit> to reword the commit message
+| # u, update-ref <ref> = track a placeholder for the <ref> to be updated
+| #                       to this position in the new commits. The <ref> is
+| #                       updated at the end of the rebase
+| #
+| # These lines can be re-ordered; they are executed from top to bottom.
+| #
+| # If you remove a line here THAT COMMIT WILL BE LOST.
+| #
+| # You are editing the todo file of an ongoing interactive rebase.
+| # To continue rebase after editing, run:
+| #     git rebase --continue
+| #
+| rebase: fast-forward
+| rebase (start): checkout old
+| checkout: moving from 6cd6515bea0ceaa61dce1dd047a881695d7cd292 to main
+| ## main
+| rebase (abort): returning to refs/heads/main
+| checkout: moving from e398f25cae46eff89c5f8d24c854ec0238838a72 to side
+| rebase: fast-forward
+! Rebasing (1/5)\x0dStopped at e398f25...  one
+! You can amend the commit now, with
+! 
+!   git commit --amend 
+! 
+! Once you are satisfied with your changes, run
+! 
+!   git rebase --continue
+
+$ cd /w/r; git for-each-ref
+| f5a06fcf18c4d6bbd6775963520d2a499885e9a1 commit	refs/heads/m1
+| 4b227fe1399cb08b1b389c665f992c128dd9b023 commit	refs/heads/main
+| a2e1edb09ada6a984ce50447e29f44ff569dc0cf commit	refs/heads/old
+| a30e4de9c1b4757f8f83dc9cb5845b69ef7ab12d commit	refs/heads/side
+| e5052e50a601674e4d4efec9c188346810bc9829 commit	refs/tags/auto
+| 3e9898c5d6d591666cee8351a0e20c8322ec8524 commit	refs/tags/clash
+| 6c59b6a5ca75eb0d19077eb0950c901ee4210ce6 commit	refs/tags/merged
+| 4b227fe1399cb08b1b389c665f992c128dd9b023 commit	refs/tags/tip
+
+$ git status --porcelain=v2 --branch
+| # branch.oid 4b227fe1399cb08b1b389c665f992c128dd9b023
+| # branch.head main
+
+$ git ls-files -s
+| 100644 df967b96a579e45a18b8251732d16804b2e56a55 0	a
+| 100644 5626abf0f72e58d7a153368ba57db4c673c0e171 0	b
+| 100644 f719efd430d52bcfc8566a43b2eb655688d38871 0	c
+| 100644 2bdf67abb163a4ffb2d7f3f0880c9fe5068ce782 0	d
+| 100644 8510665149157c2bc901848c3e0b746954e9cbd9 0	e
+
+$ git reflog show --all 2>/dev/null | sort
+| 00b0bf4 HEAD@{353}: rebase (start): checkout 00b0bf493cdb33300cf59fc0aa56f82f1b2e4279
+| 00b0bf4 HEAD@{362}: rebase (start): checkout 00b0bf493cdb33300cf59fc0aa56f82f1b2e4279
+| 01426ac HEAD@{623}: checkout: moving from main to main
+| 01426ac HEAD@{624}: rebase (finish): returning to refs/heads/main
+| 01426ac HEAD@{625}: rebase (pick): three
+| 01426ac refs/heads/main@{132}: rebase (finish): refs/heads/main onto a2e1edb09ada6a984ce50447e29f44ff569dc0cf
+| 08f3996 HEAD@{507}: rebase (pick): two
+| 08f3996 HEAD@{515}: rebase (pick): two
+| 097307b HEAD@{614}: rebase (fixup): # This is a combination of 3 commits.
+| 0b89eb1 HEAD@{193}: rebase (pick): two
+| 0d2b9e7 HEAD@{130}: rebase (pick): one
+| 0d2b9e7 HEAD@{138}: rebase (pick): one
+| 0d2b9e7 HEAD@{146}: rebase (pick): one
+| 0d2b9e7 HEAD@{154}: rebase (pick): one
+| 0d2b9e7 HEAD@{162}: rebase (pick): one
+| 0d2b9e7 HEAD@{170}: rebase (pick): one
+| 0d2b9e7 HEAD@{243}: rebase (pick): one
+| 0d2f889 HEAD@{213}: rebase (pick): three
+| 0fd8c0a HEAD@{39}: rebase (reword): two
+| 10385fe HEAD@{382}: rebase (start): checkout side~1
+| 10385fe HEAD@{684}: commit: s1
+| 10385fe refs/heads/side@{1}: commit: s1
+| 1168d43 HEAD@{618}: checkout: moving from main to main
+| 1168d43 HEAD@{619}: rebase (finish): returning to refs/heads/main
+| 1168d43 HEAD@{620}: rebase (fixup): x# This is a combination of 2 commits.
+| 1168d43 refs/heads/main@{130}: rebase (finish): refs/heads/main onto a2e1edb09ada6a984ce50447e29f44ff569dc0cf
+| 12cb462 HEAD@{200}: rebase (pick): one
+| 12cb462 HEAD@{207}: rebase (pick): one
+| 12cb462 HEAD@{215}: rebase (pick): one
+| 12cb462 HEAD@{221}: rebase (pick): one
+| 12cb462 HEAD@{227}: rebase (pick): one
+| 12f2b0d HEAD@{104}: rebase (pick): three
+| 12f2b0d HEAD@{115}: rebase (pick): three
+| 12f2b0d HEAD@{44}: rebase (pick): three
+| 12f2b0d HEAD@{52}: rebase (pick): three
+| 12f2b0d HEAD@{62}: rebase (pick): three
+| 12f2b0d HEAD@{71}: rebase (pick): three
+| 12f2b0d HEAD@{82}: rebase (pick): three
+| 12f2b0d HEAD@{8}: rebase (pick): three
+| 1535bc1 HEAD@{185}: rebase (pick): two
+| 163d942 HEAD@{256}: rebase (squash): one
+| 163d942 HEAD@{265}: rebase (squash): one
+| 165fc20 HEAD@{639}: rebase (fixup): one
+| 17177a5 HEAD@{106}: rebase (pick): one
+| 17177a5 HEAD@{10}: rebase (pick): one
+| 17177a5 HEAD@{117}: rebase (pick): one
+| 17177a5 HEAD@{46}: rebase (pick): one
+| 17177a5 HEAD@{54}: rebase (pick): one
+| 17177a5 HEAD@{64}: rebase (pick): one
+| 17177a5 HEAD@{73}: rebase (pick): one
+| 17177a5 HEAD@{84}: rebase (pick): one
+| 1bb877a HEAD@{210}: checkout: moving from main to main
+| 1bb877a HEAD@{211}: rebase (finish): returning to refs/heads/main
+| 1bb877a HEAD@{212}: rebase (pick): four
+| 1bb877a refs/heads/main@{44}: rebase (finish): refs/heads/main onto a8818aa2e0671b7dd467c296cfde5cb2c4ff674a
+| 1fc8ecd HEAD@{181}: checkout: moving from main to main
+| 1fc8ecd HEAD@{182}: rebase (finish): returning to refs/heads/main
+| 1fc8ecd HEAD@{183}: rebase (pick): four
+| 1fc8ecd refs/heads/main@{36}: rebase (finish): refs/heads/main onto a30e4de9c1b4757f8f83dc9cb5845b69ef7ab12d
+| 22b6aaa HEAD@{657}: rebase (reword): three
+| 2303d23 HEAD@{239}: rebase (pick): empty
+| 24a732d HEAD@{504}: checkout: moving from main to main
+| 24a732d HEAD@{505}: rebase (finish): returning to refs/heads/main
+| 24a732d HEAD@{506}: rebase (merge): four
+| 24a732d HEAD@{512}: checkout: moving from main to main
+| 24a732d HEAD@{513}: rebase (finish): returning to refs/heads/main
+| 24a732d HEAD@{514}: rebase (merge): four
+| 24a732d refs/heads/main@{112}: rebase (finish): refs/heads/main onto a2e1edb09ada6a984ce50447e29f44ff569dc0cf
+| 24a732d refs/heads/main@{114}: rebase (finish): refs/heads/main onto a2e1edb09ada6a984ce50447e29f44ff569dc0cf
+| 2703bec HEAD@{184}: rebase (pick): three
+| 2a5bf2f HEAD@{253}: rebase (fixup):
+| 2a5bf2f HEAD@{262}: rebase (fixup):
+| 2a7f31a HEAD@{381}: rebase (pick): three
+| 2d16444 HEAD@{557}: checkout: moving from main to main
+| 2d16444 HEAD@{558}: rebase (finish): returning to refs/heads/main
+| 2d16444 HEAD@{559}: commit (amend): three!
+| 2d16444 refs/heads/main@{124}: rebase (finish): refs/heads/main onto a2e1edb09ada6a984ce50447e29f44ff569dc0cf
+| 32234b7 HEAD@{560}: rebase (edit): three
+| 3e829fa HEAD@{21}: rebase (pick): three
+| 3e829fa HEAD@{28}: rebase (pick): three
+| 3e9898c HEAD@{280}: rebase (abort): returning to refs/heads/main
+| 3e9898c HEAD@{286}: reset: moving to clash
+| 3e9898c HEAD@{393}: checkout: moving from main to main
+| 3e9898c HEAD@{394}: rebase (abort): returning to refs/heads/main
+| 3e9898c HEAD@{400}: reset: moving to clash
+| 3e9898c HEAD@{402}: checkout: moving from main to main
+| 3e9898c HEAD@{403}: rebase (abort): returning to refs/heads/main
+| 3e9898c HEAD@{409}: reset: moving to clash
+| 3e9898c HEAD@{417}: reset: moving to clash
+| 3e9898c HEAD@{424}: reset: moving to clash
+| 3e9898c HEAD@{438}: reset: moving to clash
+| 3e9898c HEAD@{439}: checkout: moving from c59d50c8b7c7675632f2447ca462135d930e4e78 to main
+| 3e9898c HEAD@{445}: reset: moving to clash
+| 3e9898c HEAD@{453}: reset: moving to clash
+| 3e9898c HEAD@{460}: commit: clash
+| 3e9898c refs/heads/main@{100}: commit: clash
+| 3e9898c refs/heads/main@{62}: reset: moving to clash
+| 3e9898c refs/heads/main@{86}: reset: moving to clash
+| 3e9898c refs/heads/main@{88}: reset: moving to clash
+| 3e9898c refs/heads/main@{90}: reset: moving to clash
+| 3e9898c refs/heads/main@{92}: reset: moving to clash
+| 3e9898c refs/heads/main@{96}: reset: moving to clash
+| 3e9898c refs/heads/main@{98}: reset: moving to clash
+| 418e20e HEAD@{276}: rebase (pick): two
+| 418e20e HEAD@{283}: rebase (pick): two
+| 418e20e HEAD@{292}: rebase (pick): two
+| 418e20e HEAD@{300}: rebase (pick): two
+| 418e20e HEAD@{330}: rebase (pick): two
+| 418e20e HEAD@{338}: rebase (pick): two
+| 418e20e HEAD@{346}: rebase (pick): two
+| 418e20e HEAD@{368}: rebase (pick): two
+| 418e20e HEAD@{397}: rebase (pick): two
+| 418e20e HEAD@{406}: rebase (pick): two
+| 418e20e HEAD@{414}: rebase (pick): two
+| 418e20e HEAD@{421}: rebase (pick): two
+| 418e20e HEAD@{428}: rebase (pick): two
+| 418e20e HEAD@{435}: rebase (pick): two
+| 418e20e HEAD@{442}: rebase (pick): two
+| 418e20e HEAD@{450}: rebase (pick): two
+| 418e20e HEAD@{457}: rebase (pick): two
+| 43174fc HEAD@{203}: checkout: moving from main to main
+| 43174fc HEAD@{204}: rebase (finish): returning to refs/heads/main
+| 43174fc HEAD@{205}: rebase (pick): four
+| 43174fc refs/heads/main@{42}: rebase (finish): refs/heads/main onto a8818aa2e0671b7dd467c296cfde5cb2c4ff674a
+| 466ffcc HEAD@{350}: checkout: moving from main to main
+| 466ffcc HEAD@{351}: rebase (finish): returning to refs/heads/main
+| 466ffcc HEAD@{352}: rebase (pick): one
+| 466ffcc refs/heads/main@{80}: rebase (finish): refs/heads/main onto 00b0bf493cdb33300cf59fc0aa56f82f1b2e4279
+| 46bf47e HEAD@{22}: rebase (pick): two
+| 46bf47e HEAD@{29}: rebase (pick): two
+| 46e0545 HEAD@{384}: checkout: moving from main to main
+| 46e0545 HEAD@{385}: rebase (finish): returning to refs/heads/main
+| 46e0545 HEAD@{386}: rebase (pick): four
+| 46e0545 refs/heads/main@{84}: rebase (finish): refs/heads/main onto a30e4de9c1b4757f8f83dc9cb5845b69ef7ab12d
+| 488ac82 HEAD@{465}: rebase (pick): three
+| 488ac82 HEAD@{472}: rebase (pick): three
+| 488ac82 HEAD@{480}: rebase (pick): three
+| 4b227fe HEAD@{0}: reset: moving to tip
+| 4b227fe HEAD@{121}: checkout: moving from m1 to main
+| 4b227fe HEAD@{124}: reset: moving to tip
+| 4b227fe HEAD@{12}: checkout: moving from main to tip
+| 4b227fe HEAD@{132}: reset: moving to tip
+| 4b227fe HEAD@{13}: reset: moving to tip
+| 4b227fe HEAD@{140}: reset: moving to tip
+| 4b227fe HEAD@{148}: reset: moving to tip
+| 4b227fe HEAD@{14}: checkout: moving from main to main
+| 4b227fe HEAD@{156}: reset: moving to tip
+| 4b227fe HEAD@{15}: rebase (finish): returning to refs/heads/main
+| 4b227fe HEAD@{164}: reset: moving to tip
+| 4b227fe HEAD@{16}: rebase (start): checkout old
+| 4b227fe HEAD@{172}: reset: moving to tip
+| 4b227fe HEAD@{17}: reset: moving to tip
+| 4b227fe HEAD@{180}: reset: moving to tip
+| 4b227fe HEAD@{188}: reset: moving to tip
+| 4b227fe HEAD@{196}: reset: moving to tip
+| 4b227fe HEAD@{1}: checkout: moving from main to main
+| 4b227fe HEAD@{202}: reset: moving to tip
+| 4b227fe HEAD@{209}: reset: moving to tip
+| 4b227fe HEAD@{217}: reset: moving to tip
+| 4b227fe HEAD@{223}: reset: moving to tip
+| 4b227fe HEAD@{229}: checkout: moving from cp to main
+| 4b227fe HEAD@{233}: reset: moving to tip
+| 4b227fe HEAD@{24}: reset: moving to tip
+| 4b227fe HEAD@{271}: reset: moving to HEAD
+| 4b227fe HEAD@{272}: reset: moving to tip
+| 4b227fe HEAD@{279}: reset: moving to tip
+| 4b227fe HEAD@{287}: reset: moving to tip
+| 4b227fe HEAD@{295}: reset: moving to tip
+| 4b227fe HEAD@{2}: rebase (abort): returning to refs/heads/main
+| 4b227fe HEAD@{303}: reset: moving to tip
+| 4b227fe HEAD@{308}: reset: moving to tip
+| 4b227fe HEAD@{314}: reset: moving to tip
+| 4b227fe HEAD@{319}: reset: moving to tip
+| 4b227fe HEAD@{31}: rebase (finish): returning to refs/heads/main
+| 4b227fe HEAD@{320}: checkout: moving from side to main
+| 4b227fe HEAD@{322}: reset: moving to tip
+| 4b227fe HEAD@{323}: checkout: moving from side to main
+| 4b227fe HEAD@{325}: reset: moving to tip
+| 4b227fe HEAD@{32}: rebase (start): checkout old
+| 4b227fe HEAD@{333}: reset: moving to tip
+| 4b227fe HEAD@{33}: reset: moving to tip
+| 4b227fe HEAD@{341}: reset: moving to tip
+| 4b227fe HEAD@{349}: reset: moving to tip
+| 4b227fe HEAD@{34}: checkout: moving from main to main
+| 4b227fe HEAD@{354}: reset: moving to tip
+| 4b227fe HEAD@{355}: checkout: moving from main to main
+| 4b227fe HEAD@{356}: rebase (finish): returning to refs/heads/main
+| 4b227fe HEAD@{357}: rebase: fast-forward
+| 4b227fe HEAD@{35}: reset: moving to tip
+| 4b227fe HEAD@{363}: reset: moving to tip
+| 4b227fe HEAD@{371}: reset: moving to tip
+| 4b227fe HEAD@{372}: checkout: moving from main to main
+| 4b227fe HEAD@{373}: reset: moving to tip
+| 4b227fe HEAD@{374}: checkout: moving from main to main
+| 4b227fe HEAD@{375}: rebase (finish): returning to refs/heads/main
+| 4b227fe HEAD@{376}: rebase (start): checkout main...main
+| 4b227fe HEAD@{377}: reset: moving to tip
+| 4b227fe HEAD@{378}: checkout: moving from main to main
+| 4b227fe HEAD@{379}: reset: moving to tip
+| 4b227fe HEAD@{380}: checkout: moving from 2a7f31a41bbcb3b574532964fd031bfd5a9e71f0 to main
+| 4b227fe HEAD@{383}: reset: moving to tip
+| 4b227fe HEAD@{388}: reset: moving to tip
+| 4b227fe HEAD@{389}: checkout: moving from main to main
+| 4b227fe HEAD@{390}: rebase (abort): returning to refs/heads/main
+| 4b227fe HEAD@{392}: reset: moving to tip
+| 4b227fe HEAD@{401}: reset: moving to tip
+| 4b227fe HEAD@{431}: reset: moving to tip
+| 4b227fe HEAD@{461}: reset: moving to tip
+| 4b227fe HEAD@{469}: reset: moving to tip
+| 4b227fe HEAD@{476}: reset: moving to tip
+| 4b227fe HEAD@{484}: reset: moving to tip
+| 4b227fe HEAD@{489}: rebase (finish): returning to refs/heads/main
+| 4b227fe HEAD@{48}: reset: moving to tip
+| 4b227fe HEAD@{490}: rebase: fast-forward
+| 4b227fe HEAD@{493}: reset: moving to tip
+| 4b227fe HEAD@{494}: checkout: moving from main to main
+| 4b227fe HEAD@{495}: rebase (abort): returning to refs/heads/main
+| 4b227fe HEAD@{497}: reset: moving to tip
+| 4b227fe HEAD@{503}: reset: moving to tip
+| 4b227fe HEAD@{511}: reset: moving to tip
+| 4b227fe HEAD@{519}: reset: moving to tip
+| 4b227fe HEAD@{524}: reset: moving to tip
+| 4b227fe HEAD@{525}: checkout: moving from main to main
+| 4b227fe HEAD@{526}: rebase (finish): returning to refs/heads/main
+| 4b227fe HEAD@{527}: rebase: fast-forward
+| 4b227fe HEAD@{531}: reset: moving to tip
+| 4b227fe HEAD@{532}: checkout: moving from main to main
+| 4b227fe HEAD@{533}: rebase (finish): returning to refs/heads/main
+| 4b227fe HEAD@{534}: rebase: fast-forward
+| 4b227fe HEAD@{538}: reset: moving to tip
+| 4b227fe HEAD@{543}: reset: moving to tip
+| 4b227fe HEAD@{549}: reset: moving to tip
+| 4b227fe HEAD@{556}: reset: moving to tip
+| 4b227fe HEAD@{565}: reset: moving to tip
+| 4b227fe HEAD@{566}: checkout: moving from main to main
+| 4b227fe HEAD@{567}: rebase (abort): returning to refs/heads/main
+| 4b227fe HEAD@{569}: reset: moving to tip
+| 4b227fe HEAD@{56}: reset: moving to tip
+| 4b227fe HEAD@{570}: checkout: moving from main to main
+| 4b227fe HEAD@{571}: rebase (abort): returning to refs/heads/main
+| 4b227fe HEAD@{573}: reset: moving to tip
+| 4b227fe HEAD@{574}: checkout: moving from main to main
+| 4b227fe HEAD@{575}: rebase (abort): returning to refs/heads/main
+| 4b227fe HEAD@{577}: reset: moving to tip
+| 4b227fe HEAD@{578}: checkout: moving from main to main
+| 4b227fe HEAD@{579}: rebase (abort): returning to refs/heads/main
+| 4b227fe HEAD@{581}: reset: moving to tip
+| 4b227fe HEAD@{582}: checkout: moving from main to main
+| 4b227fe HEAD@{583}: rebase (abort): returning to refs/heads/main
+| 4b227fe HEAD@{585}: reset: moving to tip
+| 4b227fe HEAD@{586}: checkout: moving from main to main
+| 4b227fe HEAD@{587}: rebase (abort): returning to refs/heads/main
+| 4b227fe HEAD@{589}: reset: moving to tip
+| 4b227fe HEAD@{590}: checkout: moving from main to main
+| 4b227fe HEAD@{591}: rebase (abort): returning to refs/heads/main
+| 4b227fe HEAD@{593}: reset: moving to tip
+| 4b227fe HEAD@{594}: checkout: moving from main to main
+| 4b227fe HEAD@{595}: rebase (abort): returning to refs/heads/main
+| 4b227fe HEAD@{597}: reset: moving to tip
+| 4b227fe HEAD@{598}: checkout: moving from main to main
+| 4b227fe HEAD@{599}: rebase (abort): returning to refs/heads/main
+| 4b227fe HEAD@{601}: reset: moving to tip
+| 4b227fe HEAD@{606}: reset: moving to tip
+| 4b227fe HEAD@{607}: checkout: moving from main to main
+| 4b227fe HEAD@{608}: rebase (abort): returning to refs/heads/main
+| 4b227fe HEAD@{610}: reset: moving to tip
+| 4b227fe HEAD@{617}: reset: moving to tip
+| 4b227fe HEAD@{622}: reset: moving to tip
+| 4b227fe HEAD@{628}: reset: moving to tip
+| 4b227fe HEAD@{635}: reset: moving to tip
+| 4b227fe HEAD@{642}: reset: moving to tip
+| 4b227fe HEAD@{643}: checkout: moving from main to main
+| 4b227fe HEAD@{644}: rebase (abort): returning to refs/heads/main
+| 4b227fe HEAD@{647}: reset: moving to tip
+| 4b227fe HEAD@{653}: reset: moving to tip
+| 4b227fe HEAD@{662}: reset: moving to tip
+| 4b227fe HEAD@{667}: reset: moving to tip
+| 4b227fe HEAD@{674}: reset: moving to tip
+| 4b227fe HEAD@{678}: rebase (finish): returning to refs/heads/main
+| 4b227fe HEAD@{679}: rebase (start): checkout old
+| 4b227fe HEAD@{680}: rebase (finish): returning to refs/heads/main
+| 4b227fe HEAD@{681}: rebase (start): checkout old
+| 4b227fe HEAD@{682}: checkout: moving from side to main
+| 4b227fe HEAD@{686}: commit: four
+| 4b227fe HEAD@{6}: checkout: moving from 6cd6515bea0ceaa61dce1dd047a881695d7cd292 to main
+| 4b227fe HEAD@{92}: rebase: fast-forward
+| 4b227fe refs/heads/main@{0}: reset: moving to tip
+| 4b227fe refs/heads/main@{101}: reset: moving to tip
+| 4b227fe refs/heads/main@{103}: reset: moving to tip
+| 4b227fe refs/heads/main@{105}: reset: moving to tip
+| 4b227fe refs/heads/main@{107}: reset: moving to tip
+| 4b227fe refs/heads/main@{109}: reset: moving to tip
+| 4b227fe refs/heads/main@{111}: reset: moving to tip
+| 4b227fe refs/heads/main@{113}: reset: moving to tip
+| 4b227fe refs/heads/main@{115}: reset: moving to tip
+| 4b227fe refs/heads/main@{117}: reset: moving to tip
+| 4b227fe refs/heads/main@{119}: reset: moving to tip
+| 4b227fe refs/heads/main@{121}: reset: moving to tip
+| 4b227fe refs/heads/main@{123}: reset: moving to tip
+| 4b227fe refs/heads/main@{125}: reset: moving to tip
+| 4b227fe refs/heads/main@{127}: reset: moving to tip
+| 4b227fe refs/heads/main@{129}: reset: moving to tip
+| 4b227fe refs/heads/main@{131}: reset: moving to tip
+| 4b227fe refs/heads/main@{133}: reset: moving to tip
+| 4b227fe refs/heads/main@{135}: reset: moving to tip
+| 4b227fe refs/heads/main@{137}: reset: moving to tip
+| 4b227fe refs/heads/main@{139}: reset: moving to tip
+| 4b227fe refs/heads/main@{141}: reset: moving to tip
+| 4b227fe refs/heads/main@{143}: reset: moving to tip
+| 4b227fe refs/heads/main@{145}: reset: moving to tip
+| 4b227fe refs/heads/main@{147}: commit: four
+| 4b227fe refs/heads/main@{21}: reset: moving to tip
+| 4b227fe refs/heads/main@{23}: reset: moving to tip
+| 4b227fe refs/heads/main@{25}: reset: moving to tip
+| 4b227fe refs/heads/main@{27}: reset: moving to tip
+| 4b227fe refs/heads/main@{29}: reset: moving to tip
+| 4b227fe refs/heads/main@{2}: reset: moving to tip
+| 4b227fe refs/heads/main@{31}: reset: moving to tip
+| 4b227fe refs/heads/main@{33}: reset: moving to tip
+| 4b227fe refs/heads/main@{35}: reset: moving to tip
+| 4b227fe refs/heads/main@{37}: reset: moving to tip
+| 4b227fe refs/heads/main@{39}: reset: moving to tip
+| 4b227fe refs/heads/main@{41}: reset: moving to tip
+| 4b227fe refs/heads/main@{43}: reset: moving to tip
+| 4b227fe refs/heads/main@{45}: reset: moving to tip
+| 4b227fe refs/heads/main@{47}: reset: moving to tip
+| 4b227fe refs/heads/main@{49}: reset: moving to tip
+| 4b227fe refs/heads/main@{4}: reset: moving to tip
+| 4b227fe refs/heads/main@{59}: reset: moving to tip
+| 4b227fe refs/heads/main@{61}: reset: moving to tip
+| 4b227fe refs/heads/main@{63}: reset: moving to tip
+| 4b227fe refs/heads/main@{65}: reset: moving to tip
+| 4b227fe refs/heads/main@{67}: reset: moving to tip
+| 4b227fe refs/heads/main@{69}: reset: moving to tip
+| 4b227fe refs/heads/main@{71}: reset: moving to tip
+| 4b227fe refs/heads/main@{73}: reset: moving to tip
+| 4b227fe refs/heads/main@{75}: reset: moving to tip
+| 4b227fe refs/heads/main@{77}: reset: moving to tip
+| 4b227fe refs/heads/main@{79}: reset: moving to tip
+| 4b227fe refs/heads/main@{7}: reset: moving to tip
+| 4b227fe refs/heads/main@{81}: reset: moving to tip
+| 4b227fe refs/heads/main@{83}: reset: moving to tip
+| 4b227fe refs/heads/main@{85}: reset: moving to tip
+| 4b227fe refs/heads/main@{87}: reset: moving to tip
+| 4b227fe refs/heads/main@{94}: reset: moving to tip
+| 4b227fe refs/heads/main@{9}: reset: moving to tip
+| 4d31d96 HEAD@{615}: rebase (fixup): # This is a combination of 2 commits.
+| 5510e84 HEAD@{125}: checkout: moving from main to main
+| 5510e84 HEAD@{126}: rebase (finish): returning to refs/heads/main
+| 5510e84 HEAD@{127}: rebase (pick): four
+| 5510e84 HEAD@{133}: checkout: moving from main to main
+| 5510e84 HEAD@{134}: rebase (finish): returning to refs/heads/main
+| 5510e84 HEAD@{135}: rebase (pick): four
+| 5510e84 HEAD@{141}: checkout: moving from main to main
+| 5510e84 HEAD@{142}: rebase (finish): returning to refs/heads/main
+| 5510e84 HEAD@{143}: rebase (pick): four
+| 5510e84 HEAD@{149}: checkout: moving from main to main
+| 5510e84 HEAD@{150}: rebase (finish): returning to refs/heads/main
+| 5510e84 HEAD@{151}: rebase (pick): four
+| 5510e84 HEAD@{157}: checkout: moving from main to main
+| 5510e84 HEAD@{158}: rebase (finish): returning to refs/heads/main
+| 5510e84 HEAD@{159}: rebase (pick): four
+| 5510e84 HEAD@{165}: checkout: moving from main to main
+| 5510e84 HEAD@{166}: rebase (finish): returning to refs/heads/main
+| 5510e84 HEAD@{167}: rebase (pick): four
+| 5510e84 HEAD@{240}: rebase (pick): four
+| 5510e84 refs/heads/main@{22}: rebase (finish): refs/heads/main onto a30e4de9c1b4757f8f83dc9cb5845b69ef7ab12d
+| 5510e84 refs/heads/main@{24}: rebase (finish): refs/heads/main onto a30e4de9c1b4757f8f83dc9cb5845b69ef7ab12d
+| 5510e84 refs/heads/main@{26}: rebase (finish): refs/heads/main onto a30e4de9c1b4757f8f83dc9cb5845b69ef7ab12d
+| 5510e84 refs/heads/main@{28}: rebase (finish): refs/heads/main onto a30e4de9c1b4757f8f83dc9cb5845b69ef7ab12d
+| 5510e84 refs/heads/main@{30}: rebase (finish): refs/heads/main onto a30e4de9c1b4757f8f83dc9cb5845b69ef7ab12d
+| 5510e84 refs/heads/main@{32}: rebase (finish): refs/heads/main onto a30e4de9c1b4757f8f83dc9cb5845b69ef7ab12d
+| 572b97f HEAD@{197}: checkout: moving from main to main
+| 572b97f HEAD@{198}: rebase (finish): returning to refs/heads/main
+| 572b97f HEAD@{199}: rebase (pick): four
+| 572b97f HEAD@{218}: checkout: moving from main to main
+| 572b97f HEAD@{219}: rebase (finish): returning to refs/heads/main
+| 572b97f HEAD@{220}: rebase (pick): four
+| 572b97f HEAD@{224}: checkout: moving from main to main
+| 572b97f HEAD@{225}: rebase (finish): returning to refs/heads/main
+| 572b97f HEAD@{226}: rebase (pick): four
+| 572b97f refs/heads/main@{40}: rebase (finish): refs/heads/main onto a8818aa2e0671b7dd467c296cfde5cb2c4ff674a
+| 572b97f refs/heads/main@{46}: rebase (finish): refs/heads/main onto a8818aa2e0671b7dd467c296cfde5cb2c4ff674a
+| 572b97f refs/heads/main@{48}: rebase (finish): refs/heads/main onto a8818aa2e0671b7dd467c296cfde5cb2c4ff674a
+| 5c4849e HEAD@{113}: rebase (pick): x1
+| 5c4849e HEAD@{60}: rebase (pick): x1
+| 5cb9767 HEAD@{672}: rebase (pick): four
+| 5d69f43 HEAD@{108}: rebase (pick): x1
+| 5d69f43 HEAD@{75}: rebase (pick): x1
+| 5d69f43 HEAD@{86}: rebase (pick): x1
+| 5e964d7 HEAD@{177}: rebase (pick): two
+| 606ab12 HEAD@{498}: checkout: moving from main to main
+| 606ab12 HEAD@{499}: rebase (finish): returning to refs/heads/main
+| 606ab12 HEAD@{500}: rebase (pick): one
+| 606ab12 refs/heads/main@{110}: rebase (finish): refs/heads/main onto a2e1edb09ada6a984ce50447e29f44ff569dc0cf
+| 6805911 HEAD@{268}: commit: squash! one
+| 6805911 refs/heads/main@{56}: commit: squash! one
+| 6bf76d2 HEAD@{105}: rebase (pick): two
+| 6bf76d2 HEAD@{116}: rebase (pick): two
+| 6bf76d2 HEAD@{45}: rebase (pick): two
+| 6bf76d2 HEAD@{53}: rebase (pick): two
+| 6bf76d2 HEAD@{63}: rebase (pick): two
+| 6bf76d2 HEAD@{72}: rebase (pick): two
+| 6bf76d2 HEAD@{83}: rebase (pick): two
+| 6bf76d2 HEAD@{9}: rebase (pick): two
+| 6c59b6a HEAD@{110}: reset: moving to merged
+| 6c59b6a HEAD@{119}: commit: after
+| 6c59b6a HEAD@{66}: reset: moving to merged
+| 6c59b6a HEAD@{77}: reset: moving to merged
+| 6c59b6a HEAD@{88}: reset: moving to merged
+| 6c59b6a HEAD@{89}: rebase (finish): returning to refs/heads/main
+| 6c59b6a HEAD@{90}: rebase: fast-forward
+| 6c59b6a HEAD@{99}: reset: moving to merged
+| 6c59b6a refs/heads/main@{11}: reset: moving to merged
+| 6c59b6a refs/heads/main@{13}: reset: moving to merged
+| 6c59b6a refs/heads/main@{15}: reset: moving to merged
+| 6c59b6a refs/heads/main@{17}: reset: moving to merged
+| 6c59b6a refs/heads/main@{19}: commit: after
+| 6cd6515 HEAD@{103}: rebase (pick): four
+| 6cd6515 HEAD@{114}: rebase (pick): four
+| 6cd6515 HEAD@{42}: rebase (finish): returning to refs/heads/main
+| 6cd6515 HEAD@{43}: rebase (pick): four
+| 6cd6515 HEAD@{49}: checkout: moving from main to main
+| 6cd6515 HEAD@{50}: rebase (finish): returning to refs/heads/main
+| 6cd6515 HEAD@{51}: rebase (pick): four
+| 6cd6515 HEAD@{61}: rebase (pick): four
+| 6cd6515 HEAD@{70}: rebase (pick): four
+| 6cd6515 HEAD@{7}: rebase (pick): four
+| 6cd6515 HEAD@{81}: rebase (pick): four
+| 6cd6515 refs/heads/main@{6}: rebase (finish): refs/heads/main onto a30e4de9c1b4757f8f83dc9cb5845b69ef7ab12d
+| 6cd6515 refs/heads/main@{8}: rebase (finish): refs/heads/main onto a30e4de9c1b4757f8f83dc9cb5845b69ef7ab12d
+| 74c8d7d HEAD@{658}: rebase (pick): two
+| 7784375 HEAD@{238}: rebase (pick): fixup! two
+| 77f4584 HEAD@{231}: cherry-pick: three
+| 78e16a0 HEAD@{561}: rebase (pick): two
+| 7a27c37 HEAD@{550}: checkout: moving from main to main
+| 7a27c37 HEAD@{551}: rebase (finish): returning to refs/heads/main
+| 7a27c37 HEAD@{552}: rebase (pick): two
+| 7a27c37 refs/heads/main@{122}: rebase (finish): refs/heads/main onto a2e1edb09ada6a984ce50447e29f44ff569dc0cf
+| 7a6a0c9 HEAD@{611}: checkout: moving from main to main
+| 7a6a0c9 HEAD@{612}: rebase (finish): returning to refs/heads/main
+| 7a6a0c9 HEAD@{613}: rebase (fixup): three
+| 7a6a0c9 refs/heads/main@{128}: rebase (finish): refs/heads/main onto a2e1edb09ada6a984ce50447e29f44ff569dc0cf
+| 7bf2533 HEAD@{186}: rebase (pick): one
+| 7ca8a2d HEAD@{254}: rebase (pick): three
+| 7ca8a2d HEAD@{263}: rebase (pick): three
+| 7d4dad6 HEAD@{269}: commit: fixup! two
+| 7d4dad6 refs/heads/main@{57}: commit: fixup! two
+| 7e92f2e HEAD@{312}: rebase (pick): three
+| 7efb095 HEAD@{250}: rebase (finish): returning to refs/heads/main
+| 7efb095 HEAD@{251}: rebase (pick): empty
+| 7efb095 HEAD@{259}: rebase (finish): returning to refs/heads/main
+| 7efb095 HEAD@{260}: rebase (pick): empty
+| 7efb095 refs/heads/main@{52}: rebase (finish): refs/heads/main onto a2e1edb09ada6a984ce50447e29f44ff569dc0cf
+| 7efb095 refs/heads/main@{54}: rebase (finish): refs/heads/main onto a2e1edb09ada6a984ce50447e29f44ff569dc0cf
+| 8fbac0a HEAD@{100}: rebase (finish): returning to refs/heads/main
+| 8fbac0a HEAD@{101}: rebase (pick): after
+| 8fbac0a HEAD@{67}: rebase (finish): returning to refs/heads/main
+| 8fbac0a HEAD@{68}: rebase (pick): after
+| 8fbac0a HEAD@{78}: rebase (finish): returning to refs/heads/main
+| 8fbac0a HEAD@{79}: rebase (pick): after
+| 8fbac0a refs/heads/main@{12}: rebase (finish): refs/heads/main onto a30e4de9c1b4757f8f83dc9cb5845b69ef7ab12d
+| 8fbac0a refs/heads/main@{14}: rebase (finish): refs/heads/main onto a30e4de9c1b4757f8f83dc9cb5845b69ef7ab12d
+| 8fbac0a refs/heads/main@{16}: rebase (finish): refs/heads/main onto a30e4de9c1b4757f8f83dc9cb5845b69ef7ab12d
+| 942abd9 HEAD@{626}: rebase (fixup): two
+| 95b5ba9 HEAD@{410}: rebase (finish): returning to refs/heads/main
+| 95b5ba9 HEAD@{411}: rebase (pick): clash
+| 95b5ba9 refs/heads/main@{89}: rebase (finish): refs/heads/main onto a30e4de9c1b4757f8f83dc9cb5845b69ef7ab12d
+| 9a94976 HEAD@{307}: rebase (start): checkout HEAD~1
+| 9a94976 HEAD@{318}: rebase (start): checkout HEAD~1
+| 9a94976 HEAD@{358}: rebase: fast-forward
+| 9a94976 HEAD@{491}: rebase: fast-forward
+| 9a94976 HEAD@{528}: rebase: fast-forward
+| 9a94976 HEAD@{535}: rebase: fast-forward
+| 9a94976 HEAD@{544}: checkout: moving from main to main
+| 9a94976 HEAD@{545}: rebase (finish): returning to refs/heads/main
+| 9a94976 HEAD@{546}: rebase: fast-forward
+| 9a94976 HEAD@{687}: commit: three
+| 9a94976 HEAD@{93}: rebase: fast-forward
+| 9a94976 refs/heads/main@{120}: rebase (finish): refs/heads/main onto a2e1edb09ada6a984ce50447e29f44ff569dc0cf
+| 9a94976 refs/heads/main@{148}: commit: three
+| 9d2e2d6 HEAD@{313}: rebase (start): checkout HEAD~2
+| 9d2e2d6 HEAD@{359}: rebase: fast-forward
+| 9d2e2d6 HEAD@{40}: rebase: fast-forward
+| 9d2e2d6 HEAD@{492}: rebase (start): checkout old
+| 9d2e2d6 HEAD@{529}: rebase: fast-forward
+| 9d2e2d6 HEAD@{536}: rebase: fast-forward
+| 9d2e2d6 HEAD@{539}: checkout: moving from main to main
+| 9d2e2d6 HEAD@{540}: rebase (finish): returning to refs/heads/main
+| 9d2e2d6 HEAD@{541}: rebase: fast-forward
+| 9d2e2d6 HEAD@{547}: rebase: fast-forward
+| 9d2e2d6 HEAD@{645}: rebase: fast-forward
+| 9d2e2d6 HEAD@{648}: checkout: moving from main to main
+| 9d2e2d6 HEAD@{649}: rebase (finish): returning to refs/heads/main
+| 9d2e2d6 HEAD@{650}: rebase: fast-forward
+| 9d2e2d6 HEAD@{688}: commit: two
+| 9d2e2d6 HEAD@{94}: rebase: fast-forward
+| 9d2e2d6 refs/heads/main@{118}: rebase (finish): refs/heads/main onto a2e1edb09ada6a984ce50447e29f44ff569dc0cf
+| 9d2e2d6 refs/heads/main@{138}: rebase (finish): refs/heads/main onto a2e1edb09ada6a984ce50447e29f44ff569dc0cf
+| 9d2e2d6 refs/heads/main@{149}: commit: two
+| 9f46133 HEAD@{633}: rebase (squash): # This is a combination of 2 commits.
+| 9f46133 HEAD@{640}: rebase (squash): # This is a combination of 2 commits.
+| 9f7c411 HEAD@{255}: rebase (pick): two
+| 9f7c411 HEAD@{264}: rebase (pick): two
+| a2e1edb HEAD@{123}: checkout: moving from main to m1
+| a2e1edb HEAD@{23}: rebase (start): checkout old
+| a2e1edb HEAD@{30}: rebase (start): checkout old
+| a2e1edb HEAD@{361}: rebase: fast-forward
+| a2e1edb HEAD@{502}: rebase (start): checkout old
+| a2e1edb HEAD@{508}: rebase (reset): 'onto'
+| a2e1edb HEAD@{510}: rebase (start): checkout old
+| a2e1edb HEAD@{516}: rebase (reset): 'onto'
+| a2e1edb HEAD@{518}: rebase (start): checkout old
+| a2e1edb HEAD@{523}: rebase (start): checkout old
+| a2e1edb HEAD@{555}: rebase (start): checkout old
+| a2e1edb HEAD@{564}: rebase (start): checkout old
+| a2e1edb HEAD@{568}: rebase (start): checkout old
+| a2e1edb HEAD@{572}: rebase (start): checkout old
+| a2e1edb HEAD@{576}: rebase (start): checkout old
+| a2e1edb HEAD@{580}: rebase (start): checkout old
+| a2e1edb HEAD@{584}: rebase (start): checkout old
+| a2e1edb HEAD@{588}: rebase (start): checkout old
+| a2e1edb HEAD@{592}: rebase (start): checkout old
+| a2e1edb HEAD@{596}: rebase (start): checkout old
+| a2e1edb HEAD@{5}: rebase (start): checkout old
+| a2e1edb HEAD@{600}: rebase (start): checkout old
+| a2e1edb HEAD@{605}: rebase (start): checkout old
+| a2e1edb HEAD@{609}: rebase (start): checkout old
+| a2e1edb HEAD@{652}: rebase (start): checkout old
+| a2e1edb HEAD@{661}: rebase (start): checkout old
+| a2e1edb HEAD@{673}: rebase (start): checkout old
+| a2e1edb HEAD@{675}: checkout: moving from main to main
+| a2e1edb HEAD@{676}: rebase (finish): returning to refs/heads/main
+| a2e1edb HEAD@{677}: rebase (start): checkout old
+| a2e1edb HEAD@{685}: checkout: moving from main to side
+| a2e1edb HEAD@{690}: commit (initial): base
+| a2e1edb HEAD@{96}: rebase (reset): 'onto'
+| a2e1edb HEAD@{98}: rebase (start): checkout old
+| a2e1edb refs/heads/m1@{1}: branch: Created from old
+| a2e1edb refs/heads/main@{146}: rebase (finish): refs/heads/main onto a2e1edb09ada6a984ce50447e29f44ff569dc0cf
+| a2e1edb refs/heads/main@{151}: commit (initial): base
+| a2e1edb refs/heads/old@{0}: branch: Created from main
+| a2e1edb refs/heads/side@{2}: branch: Created from old
+| a30e4de HEAD@{107}: rebase (reset): 'onto'
+| a30e4de HEAD@{109}: rebase (start): checkout side
+| a30e4de HEAD@{118}: rebase (start): checkout side
+| a30e4de HEAD@{11}: rebase (start): checkout side
+| a30e4de HEAD@{131}: rebase (start): checkout side
+| a30e4de HEAD@{139}: rebase (start): checkout side
+| a30e4de HEAD@{147}: rebase (start): checkout side
+| a30e4de HEAD@{155}: rebase (start): checkout side
+| a30e4de HEAD@{163}: rebase (start): checkout side
+| a30e4de HEAD@{171}: rebase (start): checkout side
+| a30e4de HEAD@{179}: rebase (start): checkout side
+| a30e4de HEAD@{187}: rebase (start): checkout side
+| a30e4de HEAD@{195}: rebase (start): checkout side
+| a30e4de HEAD@{232}: checkout: moving from main to cp
+| a30e4de HEAD@{244}: rebase (start): checkout side
+| a30e4de HEAD@{278}: rebase (start): checkout side
+| a30e4de HEAD@{285}: rebase (start): checkout side
+| a30e4de HEAD@{294}: rebase (start): checkout side
+| a30e4de HEAD@{302}: rebase (start): checkout side
+| a30e4de HEAD@{321}: rebase: checkout side
+| a30e4de HEAD@{324}: rebase: checkout side
+| a30e4de HEAD@{332}: rebase (start): checkout side
+| a30e4de HEAD@{340}: rebase (start): checkout refs/heads/side
+| a30e4de HEAD@{348}: rebase (start): checkout refs/heads/side
+| a30e4de HEAD@{370}: rebase (start): checkout side
+| a30e4de HEAD@{387}: rebase (start): checkout side
+| a30e4de HEAD@{391}: rebase (start): checkout side
+| a30e4de HEAD@{399}: rebase (start): checkout side
+| a30e4de HEAD@{3}: checkout: moving from e398f25cae46eff89c5f8d24c854ec0238838a72 to side
+| a30e4de HEAD@{408}: rebase (start): checkout side
+| a30e4de HEAD@{416}: rebase (start): checkout side
+| a30e4de HEAD@{423}: rebase (start): checkout side
+| a30e4de HEAD@{430}: rebase (start): checkout side
+| a30e4de HEAD@{437}: rebase (start): checkout side
+| a30e4de HEAD@{444}: rebase (start): checkout side
+| a30e4de HEAD@{452}: rebase (start): checkout side
+| a30e4de HEAD@{459}: rebase (start): checkout side
+| a30e4de HEAD@{468}: rebase (start): checkout side
+| a30e4de HEAD@{475}: rebase (start): checkout side
+| a30e4de HEAD@{47}: rebase (start): checkout side
+| a30e4de HEAD@{483}: rebase (start): checkout side
+| a30e4de HEAD@{55}: rebase (start): checkout side
+| a30e4de HEAD@{65}: rebase (start): checkout side
+| a30e4de HEAD@{683}: commit: s2
+| a30e4de HEAD@{74}: rebase (reset): 'onto'
+| a30e4de HEAD@{76}: rebase (start): checkout side
+| a30e4de HEAD@{85}: rebase (reset): 'onto'
+| a30e4de HEAD@{87}: rebase (start): checkout side
+| a30e4de refs/heads/side@{0}: commit: s2
+| a5d172a HEAD@{120}: merge m1: Merge made by the 'ort' strategy.
+| a5d172a HEAD@{91}: rebase: fast-forward
+| a5d172a refs/heads/main@{20}: merge m1: Merge made by the 'ort' strategy.
+| a8818aa HEAD@{201}: rebase (start): checkout cp
+| a8818aa HEAD@{208}: rebase (start): checkout cp
+| a8818aa HEAD@{216}: rebase (start): checkout cp
+| a8818aa HEAD@{222}: rebase (start): checkout cp
+| a8818aa HEAD@{228}: rebase (start): checkout cp
+| a8818aa HEAD@{230}: cherry-pick: two
+| a8f2194 HEAD@{663}: checkout: moving from main to main
+| a8f2194 HEAD@{664}: rebase (finish): returning to refs/heads/main
+| a8f2194 HEAD@{665}: rebase (pick): three
+| a8f2194 refs/heads/main@{142}: rebase (finish): refs/heads/main onto a2e1edb09ada6a984ce50447e29f44ff569dc0cf
+| ab4bf59 HEAD@{671}: rebase (pick): three
+| b03bbfb HEAD@{654}: checkout: moving from main to main
+| b03bbfb HEAD@{655}: rebase (finish): returning to refs/heads/main
+| b03bbfb HEAD@{656}: rebase (reword): changed
+| b03bbfb refs/heads/main@{140}: rebase (finish): refs/heads/main onto a2e1edb09ada6a984ce50447e29f44ff569dc0cf
+| b3ebac0 HEAD@{466}: rebase (pick): two
+| b3ebac0 HEAD@{473}: rebase (pick): two
+| b3ebac0 HEAD@{481}: rebase (pick): two
+| b40df9a HEAD@{36}: checkout: moving from main to main
+| b40df9a HEAD@{37}: rebase (finish): returning to refs/heads/main
+| b40df9a HEAD@{38}: rebase (fixup): two
+| b40df9a refs/heads/main@{5}: rebase (finish): refs/heads/main onto a2e1edb09ada6a984ce50447e29f44ff569dc0cf
+| b518729 HEAD@{501}: rebase (reset): '[new root]'
+| b519774 HEAD@{467}: rebase (pick): one
+| b519774 HEAD@{474}: rebase (pick): one
+| b519774 HEAD@{482}: rebase (pick): one
+| b5d35b1 HEAD@{214}: rebase (pick): two
+| b6cd5b5 HEAD@{237}: rebase (pick): squash! one
+| b7e0897 HEAD@{111}: rebase (finish): returning to refs/heads/main
+| b7e0897 HEAD@{112}: rebase (pick): after
+| b7e0897 HEAD@{57}: checkout: moving from main to main
+| b7e0897 HEAD@{58}: rebase (finish): returning to refs/heads/main
+| b7e0897 HEAD@{59}: rebase (pick): after
+| b7e0897 refs/heads/main@{10}: rebase (finish): refs/heads/main onto a30e4de9c1b4757f8f83dc9cb5845b69ef7ab12d
+| b7e0897 refs/heads/main@{18}: rebase (finish): refs/heads/main onto a30e4de9c1b4757f8f83dc9cb5845b69ef7ab12d
+| b81964f HEAD@{668}: checkout: moving from main to main
+| b81964f HEAD@{669}: rebase (finish): returning to refs/heads/main
+| b81964f HEAD@{670}: rebase (pick): one
+| b81964f refs/heads/main@{144}: rebase (finish): refs/heads/main onto a2e1edb09ada6a984ce50447e29f44ff569dc0cf
+| b9d563c HEAD@{446}: rebase (finish): returning to refs/heads/main
+| b9d563c HEAD@{447}: rebase (continue): clash!
+| b9d563c refs/heads/main@{97}: rebase (finish): refs/heads/main onto a30e4de9c1b4757f8f83dc9cb5845b69ef7ab12d
+| ba4c6b4 HEAD@{189}: checkout: moving from main to main
+| ba4c6b4 HEAD@{190}: rebase (finish): returning to refs/heads/main
+| ba4c6b4 HEAD@{191}: rebase (pick): four
+| ba4c6b4 refs/heads/main@{38}: rebase (finish): refs/heads/main onto a30e4de9c1b4757f8f83dc9cb5845b69ef7ab12d
+| babdab3 HEAD@{275}: rebase (pick): three
+| babdab3 HEAD@{282}: rebase (pick): three
+| babdab3 HEAD@{291}: rebase (pick): three
+| babdab3 HEAD@{299}: rebase (pick): three
+| babdab3 HEAD@{329}: rebase (pick): three
+| babdab3 HEAD@{337}: rebase (pick): three
+| babdab3 HEAD@{345}: rebase (pick): three
+| babdab3 HEAD@{367}: rebase (pick): three
+| babdab3 HEAD@{396}: rebase (pick): three
+| babdab3 HEAD@{405}: rebase (pick): three
+| babdab3 HEAD@{413}: rebase (pick): three
+| babdab3 HEAD@{420}: rebase (pick): three
+| babdab3 HEAD@{427}: rebase (pick): three
+| babdab3 HEAD@{434}: rebase (pick): three
+| babdab3 HEAD@{441}: rebase (pick): three
+| babdab3 HEAD@{449}: rebase (pick): three
+| babdab3 HEAD@{456}: rebase (pick): three
+| bd8845b HEAD@{562}: rebase (continue): one
+| c239293 HEAD@{18}: checkout: moving from main to main
+| c239293 HEAD@{19}: rebase (finish): returning to refs/heads/main
+| c239293 HEAD@{20}: rebase (pick): four
+| c239293 HEAD@{25}: checkout: moving from main to main
+| c239293 HEAD@{26}: rebase (finish): returning to refs/heads/main
+| c239293 HEAD@{27}: rebase (pick): four
+| c239293 refs/heads/main@{1}: rebase (finish): refs/heads/main onto a2e1edb09ada6a984ce50447e29f44ff569dc0cf
+| c239293 refs/heads/main@{3}: rebase (finish): refs/heads/main onto a2e1edb09ada6a984ce50447e29f44ff569dc0cf
+| c2caf9f HEAD@{629}: checkout: moving from main to main
+| c2caf9f HEAD@{630}: rebase (finish): returning to refs/heads/main
+| c2caf9f HEAD@{631}: rebase (fixup): one
+| c2caf9f refs/heads/main@{134}: rebase (finish): refs/heads/main onto a2e1edb09ada6a984ce50447e29f44ff569dc0cf
+| c4ad654 HEAD@{194}: rebase (pick): one
+| c59d50c HEAD@{273}: rebase (finish): returning to refs/heads/main
+| c59d50c HEAD@{274}: rebase (pick): four
+| c59d50c HEAD@{281}: rebase (pick): four
+| c59d50c HEAD@{288}: checkout: moving from main to main
+| c59d50c HEAD@{289}: rebase (finish): returning to refs/heads/main
+| c59d50c HEAD@{290}: rebase (pick): four
+| c59d50c HEAD@{296}: checkout: moving from main to main
+| c59d50c HEAD@{297}: rebase (finish): returning to refs/heads/main
+| c59d50c HEAD@{298}: rebase (pick): four
+| c59d50c HEAD@{326}: checkout: moving from main to main
+| c59d50c HEAD@{327}: rebase (finish): returning to refs/heads/main
+| c59d50c HEAD@{328}: rebase (pick): four
+| c59d50c HEAD@{334}: checkout: moving from main to main
+| c59d50c HEAD@{335}: rebase (finish): returning to refs/heads/main
+| c59d50c HEAD@{336}: rebase (pick): four
+| c59d50c HEAD@{342}: checkout: moving from main to main
+| c59d50c HEAD@{343}: rebase (finish): returning to refs/heads/main
+| c59d50c HEAD@{344}: rebase (pick): four
+| c59d50c HEAD@{364}: checkout: moving from main to main
+| c59d50c HEAD@{365}: rebase (finish): returning to refs/heads/main
+| c59d50c HEAD@{366}: rebase (pick): four
+| c59d50c HEAD@{395}: rebase (pick): four
+| c59d50c HEAD@{404}: rebase (pick): four
+| c59d50c HEAD@{412}: rebase (pick): four
+| c59d50c HEAD@{418}: rebase (finish): returning to refs/heads/main
+| c59d50c HEAD@{419}: rebase (pick): four
+| c59d50c HEAD@{425}: rebase (finish): returning to refs/heads/main
+| c59d50c HEAD@{426}: rebase (pick): four
+| c59d50c HEAD@{432}: rebase (finish): returning to refs/heads/main
+| c59d50c HEAD@{433}: rebase (pick): four
+| c59d50c HEAD@{440}: rebase (pick): four
+| c59d50c HEAD@{448}: rebase (pick): four
+| c59d50c HEAD@{454}: rebase (finish): returning to refs/heads/main
+| c59d50c HEAD@{455}: rebase (pick): four
+| c59d50c refs/heads/main@{60}: rebase (finish): refs/heads/main onto a30e4de9c1b4757f8f83dc9cb5845b69ef7ab12d
+| c59d50c refs/heads/main@{64}: rebase (finish): refs/heads/main onto a30e4de9c1b4757f8f83dc9cb5845b69ef7ab12d
+| c59d50c refs/heads/main@{66}: rebase (finish): refs/heads/main onto a30e4de9c1b4757f8f83dc9cb5845b69ef7ab12d
+| c59d50c refs/heads/main@{74}: rebase (finish): refs/heads/main onto a30e4de9c1b4757f8f83dc9cb5845b69ef7ab12d
+| c59d50c refs/heads/main@{76}: rebase (finish): refs/heads/main onto a30e4de9c1b4757f8f83dc9cb5845b69ef7ab12d
+| c59d50c refs/heads/main@{78}: rebase (finish): refs/heads/main onto a30e4de9c1b4757f8f83dc9cb5845b69ef7ab12d
+| c59d50c refs/heads/main@{82}: rebase (finish): refs/heads/main onto a30e4de9c1b4757f8f83dc9cb5845b69ef7ab12d
+| c59d50c refs/heads/main@{91}: rebase (finish): refs/heads/main onto a30e4de9c1b4757f8f83dc9cb5845b69ef7ab12d
+| c59d50c refs/heads/main@{93}: rebase (finish): refs/heads/main onto a30e4de9c1b4757f8f83dc9cb5845b69ef7ab12d
+| c59d50c refs/heads/main@{95}: rebase (finish): refs/heads/main onto a30e4de9c1b4757f8f83dc9cb5845b69ef7ab12d
+| c59d50c refs/heads/main@{99}: rebase (finish): refs/heads/main onto a30e4de9c1b4757f8f83dc9cb5845b69ef7ab12d
+| cb24c69 HEAD@{102}: rebase (merge): joined
+| cb24c69 HEAD@{69}: rebase (merge): joined
+| cb24c69 HEAD@{80}: rebase (merge): joined
+| cc5ede0 HEAD@{178}: rebase (pick): one
+| d550f97 HEAD@{462}: checkout: moving from main to main
+| d550f97 HEAD@{463}: rebase (finish): returning to refs/heads/main
+| d550f97 HEAD@{464}: rebase (pick): four
+| d550f97 HEAD@{470}: rebase (finish): returning to refs/heads/main
+| d550f97 HEAD@{471}: rebase (pick): four
+| d550f97 HEAD@{477}: checkout: moving from main to main
+| d550f97 HEAD@{478}: rebase (finish): returning to refs/heads/main
+| d550f97 HEAD@{479}: rebase (pick): four
+| d550f97 refs/heads/main@{102}: rebase (finish): refs/heads/main onto a30e4de9c1b4757f8f83dc9cb5845b69ef7ab12d
+| d550f97 refs/heads/main@{104}: rebase (finish): refs/heads/main onto a30e4de9c1b4757f8f83dc9cb5845b69ef7ab12d
+| d550f97 refs/heads/main@{106}: rebase (finish): refs/heads/main onto a30e4de9c1b4757f8f83dc9cb5845b69ef7ab12d
+| d5c628c HEAD@{304}: checkout: moving from main to main
+| d5c628c HEAD@{305}: rebase (finish): returning to refs/heads/main
+| d5c628c HEAD@{306}: rebase (pick): four
+| d5c628c HEAD@{315}: checkout: moving from main to main
+| d5c628c HEAD@{316}: rebase (finish): returning to refs/heads/main
+| d5c628c HEAD@{317}: rebase (pick): four
+| d5c628c refs/heads/main@{68}: rebase (finish): refs/heads/main onto 9a949767db63b41293d188a18e7bd06c0c0c47d1
+| d5c628c refs/heads/main@{72}: rebase (finish): refs/heads/main onto 9a949767db63b41293d188a18e7bd06c0c0c47d1
+| dbaff2e HEAD@{277}: rebase (pick): one
+| dbaff2e HEAD@{284}: rebase (pick): one
+| dbaff2e HEAD@{293}: rebase (pick): one
+| dbaff2e HEAD@{301}: rebase (pick): one
+| dbaff2e HEAD@{331}: rebase (pick): one
+| dbaff2e HEAD@{339}: rebase (pick): one
+| dbaff2e HEAD@{347}: rebase (pick): one
+| dbaff2e HEAD@{369}: rebase (pick): one
+| dbaff2e HEAD@{398}: rebase (pick): one
+| dbaff2e HEAD@{407}: rebase (pick): one
+| dbaff2e HEAD@{415}: rebase (pick): one
+| dbaff2e HEAD@{422}: rebase (pick): one
+| dbaff2e HEAD@{429}: rebase (pick): one
+| dbaff2e HEAD@{436}: rebase (pick): one
+| dbaff2e HEAD@{443}: rebase (pick): one
+| dbaff2e HEAD@{451}: rebase (pick): one
+| dbaff2e HEAD@{458}: rebase (pick): one
+| dfdd3a5 HEAD@{270}: commit: empty
+| dfdd3a5 refs/heads/main@{58}: commit: empty
+| e2fcf12 HEAD@{636}: checkout: moving from main to main
+| e2fcf12 HEAD@{637}: rebase (finish): returning to refs/heads/main
+| e2fcf12 HEAD@{638}: rebase (pick): four
+| e2fcf12 refs/heads/main@{136}: rebase (finish): refs/heads/main onto a2e1edb09ada6a984ce50447e29f44ff569dc0cf
+| e398f25 HEAD@{257}: rebase (start): checkout old
+| e398f25 HEAD@{266}: rebase (start): checkout old
+| e398f25 HEAD@{360}: rebase: fast-forward
+| e398f25 HEAD@{41}: rebase (start): checkout old
+| e398f25 HEAD@{488}: rebase (start): checkout old
+| e398f25 HEAD@{496}: rebase (start): checkout old
+| e398f25 HEAD@{4}: rebase: fast-forward
+| e398f25 HEAD@{509}: rebase: fast-forward
+| e398f25 HEAD@{517}: rebase: fast-forward
+| e398f25 HEAD@{520}: checkout: moving from main to main
+| e398f25 HEAD@{521}: rebase (finish): returning to refs/heads/main
+| e398f25 HEAD@{522}: rebase: fast-forward
+| e398f25 HEAD@{530}: rebase (start): checkout old
+| e398f25 HEAD@{537}: rebase (start): checkout old
+| e398f25 HEAD@{542}: rebase (start): checkout old
+| e398f25 HEAD@{548}: rebase (start): checkout old
+| e398f25 HEAD@{554}: rebase: fast-forward
+| e398f25 HEAD@{563}: rebase: fast-forward
+| e398f25 HEAD@{602}: checkout: moving from main to main
+| e398f25 HEAD@{603}: rebase (finish): returning to refs/heads/main
+| e398f25 HEAD@{604}: rebase: fast-forward
+| e398f25 HEAD@{616}: rebase (start): checkout old
+| e398f25 HEAD@{621}: rebase (start): checkout old
+| e398f25 HEAD@{627}: rebase (start): checkout old
+| e398f25 HEAD@{634}: rebase (start): checkout old
+| e398f25 HEAD@{641}: rebase (start): checkout old
+| e398f25 HEAD@{646}: rebase (start): checkout old
+| e398f25 HEAD@{651}: rebase: fast-forward
+| e398f25 HEAD@{660}: rebase: fast-forward
+| e398f25 HEAD@{666}: rebase (start): checkout old
+| e398f25 HEAD@{689}: commit: one
+| e398f25 HEAD@{95}: rebase: fast-forward
+| e398f25 refs/heads/main@{116}: rebase (finish): refs/heads/main onto a2e1edb09ada6a984ce50447e29f44ff569dc0cf
+| e398f25 refs/heads/main@{126}: rebase (finish): refs/heads/main onto a2e1edb09ada6a984ce50447e29f44ff569dc0cf
+| e398f25 refs/heads/main@{150}: commit: one
+| e3b637c HEAD@{234}: checkout: moving from main to main
+| e3b637c HEAD@{235}: rebase (finish): returning to refs/heads/main
+| e3b637c HEAD@{236}: rebase (pick): amend! three
+| e3b637c refs/heads/main@{50}: rebase (finish): refs/heads/main onto a30e4de9c1b4757f8f83dc9cb5845b69ef7ab12d
+| e3e73f6 HEAD@{553}: commit: extra
+| e4d05da HEAD@{173}: checkout: moving from main to main
+| e4d05da HEAD@{174}: rebase (finish): returning to refs/heads/main
+| e4d05da HEAD@{175}: rebase (pick): four
+| e4d05da refs/heads/main@{34}: rebase (finish): refs/heads/main onto a30e4de9c1b4757f8f83dc9cb5845b69ef7ab12d
+| e5052e5 HEAD@{245}: reset: moving to auto
+| e5052e5 HEAD@{246}: reset: moving to auto
+| e5052e5 HEAD@{247}: rebase (finish): returning to refs/heads/main
+| e5052e5 HEAD@{248}: rebase (start): checkout old
+| e5052e5 HEAD@{249}: reset: moving to auto
+| e5052e5 HEAD@{258}: reset: moving to auto
+| e5052e5 HEAD@{267}: commit: amend! three
+| e5052e5 refs/heads/main@{51}: reset: moving to auto
+| e5052e5 refs/heads/main@{53}: reset: moving to auto
+| e5052e5 refs/heads/main@{55}: commit: amend! three
+| e764da3 HEAD@{309}: checkout: moving from main to main
+| e764da3 HEAD@{310}: rebase (finish): returning to refs/heads/main
+| e764da3 HEAD@{311}: rebase (pick): four
+| e764da3 refs/heads/main@{70}: rebase (finish): refs/heads/main onto 9d2e2d60962361feb561d1ce6d507c2dfbc99c7b
+| e9d81b5 HEAD@{128}: rebase (pick): three
+| e9d81b5 HEAD@{136}: rebase (pick): three
+| e9d81b5 HEAD@{144}: rebase (pick): three
+| e9d81b5 HEAD@{152}: rebase (pick): three
+| e9d81b5 HEAD@{160}: rebase (pick): three
+| e9d81b5 HEAD@{168}: rebase (pick): three
+| e9d81b5 HEAD@{241}: rebase (pick): three
+| eabda34 HEAD@{176}: rebase (pick): three
+| ec84572 HEAD@{206}: commit (rebase): kept
+| f016fda HEAD@{659}: rebase (reword): changed
+| f4cd981 HEAD@{485}: checkout: moving from main to main
+| f4cd981 HEAD@{486}: rebase (finish): returning to refs/heads/main
+| f4cd981 HEAD@{487}: rebase (pick): three
+| f4cd981 refs/heads/main@{108}: rebase (finish): refs/heads/main onto a2e1edb09ada6a984ce50447e29f44ff569dc0cf
+| f5a06fc HEAD@{122}: commit: x1
+| f5a06fc HEAD@{97}: rebase: fast-forward
+| f5a06fc refs/heads/m1@{0}: commit: x1
+| f5d4c5f HEAD@{252}: rebase (pick): four
+| f5d4c5f HEAD@{261}: rebase (pick): four
+| fc161f8 HEAD@{192}: rebase (pick): three
+| fdb789f HEAD@{632}: rebase (squash): # This is a combination of 3 commits.
+| fe16cd5 HEAD@{129}: rebase (pick): two
+| fe16cd5 HEAD@{137}: rebase (pick): two
+| fe16cd5 HEAD@{145}: rebase (pick): two
+| fe16cd5 HEAD@{153}: rebase (pick): two
+| fe16cd5 HEAD@{161}: rebase (pick): two
+| fe16cd5 HEAD@{169}: rebase (pick): two
+| fe16cd5 HEAD@{242}: rebase (pick): two
+
+$ find . -name .git -prune -o -type f -print | LC_ALL=C sort | while read -r f; do printf '== %s\n' "$f"; cat "$f"; done
+| == ./a
+| base
+| == ./b
+| one
+| == ./c
+| two
+| == ./d
+| three
+| == ./e
+| four
+
+$ cat .git/HEAD
+| ref: refs/heads/main
+

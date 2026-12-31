@@ -306,10 +306,10 @@ export const DOC_META: DocMeta[] = [
   {
     slug: "git",
     title: "Git",
-    summary: "Sandboxed git on the virtual filesystem with a configurable identity.",
-    seoTitle: "Bashkit sandboxed git on the virtual filesystem",
+    summary: "Git on real repositories: set it up, clone and push, work on a host folder, limits.",
+    seoTitle: "Git for AI agents in a sandbox: real repositories in Bashkit",
     seoDescription:
-      "Run git inside Bashkit on the virtual filesystem: init, add, commit, branch, log, and allowlisted remotes with a configurable identity and no host access.",
+      "Give a sandboxed shell git on real repositories: clone, commit, merge, rebase and push to hosts you allow, on virtual or mounted folders.",
     section: "Runtimes",
     editPath: "docs/git.md",
   },

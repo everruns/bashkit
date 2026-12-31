@@ -1,0 +1,753 @@
+$ git init -q . && commit one a && mkdir -p d/e && commit two d/b && commit three d/e/c && echo '*.o' >.gitignore && git add .gitignore && tick && git commit -qm ign
+
+$ git mv a z
+
+$ git status --short
+| R  a -> z
+
+$ git mv nope x
+! fatal: bad source, source=nope, destination=x
+= 128
+
+$ git mv z d
+
+$ git mv d/b .
+
+$ git status --short
+| R  d/b -> b
+| R  a -> d/z
+
+$ git mv -v b b2
+| Renaming b to b2
+
+$ git mv -n b2 b3
+| Checking rename of 'b2' to 'b3'
+| Renaming b2 to b3
+
+$ git mv b2 d/z
+! fatal: destination exists, source=b2, destination=d/z
+= 128
+
+$ git mv -f b2 d/z
+
+$ git mv -k nope d
+
+$ git mv d dd
+
+$ git mv d/e d/e/f
+! fatal: bad source, source=d/e, destination=d/e/f
+= 128
+
+$ git mv dd b9
+
+$ git ls-files
+| .gitignore
+| b9/e/c
+| b9/z
+
+$ echo u >u; git mv u v
+! fatal: not under version control, source=u, destination=v
+= 128
+
+$ git mv b9/e .
+
+$ git ls-files
+| .gitignore
+| b9/z
+| e/c
+
+$ git mv
+! usage: git ...
+= 129
+
+$ git mv a
+! usage: git ...
+= 129
+
+$ git mv e b9 newdir
+! fatal: destination 'newdir' is not a directory
+= 128
+
+$ mkdir newdir; git mv e b9 newdir
+
+$ git ls-files
+| .gitignore
+| newdir/b9/z
+| newdir/e/c
+
+$ git reset -q --hard; git clean -qfd; git rm a
+| rm 'a'
+
+$ git status --short
+| D  a
+
+$ git reset -q --hard; git rm --cached a
+| rm 'a'
+
+$ git status --short
+| D  a
+| ?? a
+
+$ git reset -q; echo m >>a; git rm a
+! error: the following file has local modifications:
+!     a
+! (use --cached to keep the file, or -f to force removal)
+= 1
+
+$ git rm -f a
+| rm 'a'
+
+$ git reset -q --hard; echo m >>a; git add a; git rm a
+! error: the following file has changes staged in the index:
+!     a
+! (use --cached to keep the file, or -f to force removal)
+= 1
+
+$ git rm --cached a
+| rm 'a'
+
+$ git reset -q --hard; git rm d
+! fatal: not removing 'd' recursively without -r
+= 128
+
+$ git rm -r d
+| rm 'd/b'
+| rm 'd/e/c'
+
+$ ls
+| a
+
+$ git reset -q --hard; git rm -n -r .
+| rm '.gitignore'
+| rm 'a'
+| rm 'd/b'
+| rm 'd/e/c'
+
+$ git rm -q 'd/*'
+
+$ git reset -q --hard; git rm nope
+! fatal: pathspec 'nope' did not match any files
+= 128
+
+$ git rm --ignore-unmatch nope
+
+$ git rm
+! fatal: No pathspec was given. Which files should I remove?
+= 128
+
+$ rm a; git rm a
+| rm 'a'
+
+$ git reset -q --hard; echo a | git rm --pathspec-from-file=-
+| rm 'a'
+
+$ git reset -q --hard; mkdir k; echo k >k/k; git add k; git rm -r k
+! error: the following file has changes staged in the index:
+!     k/k
+! (use --cached to keep the file, or -f to force removal)
+= 1
+
+$ git rm -rf k
+| rm 'k/k'
+
+$ ls
+| a
+| d
+
+$ echo u >u; mkdir -p n/m; echo q >n/m/q; echo o >x.o; git clean
+! fatal: clean.requireForce is true and -f not given: refusing to clean
+= 128
+
+$ git clean -n
+| Would remove u
+
+$ git clean -nd
+| Would remove n/
+| Would remove u
+
+$ git clean -ndx
+| Would remove n/
+| Would remove u
+| Would remove x.o
+
+$ git clean -ndX
+| Would remove x.o
+
+$ git clean -f u
+| Removing u
+
+$ git clean -fd -e n
+
+$ git clean -fdq
+
+$ git clean -fdX
+| Removing x.o
+
+$ ls -A | grep -v ^.git$
+| .gitignore
+| a
+| d
+
+$ git init -q sub
+
+$ echo i >sub/i; git clean -fd
+
+$ git clean -ffd
+| Removing sub/
+
+$ ls
+| a
+| d
+
+$ mkdir emp; git clean -n
+
+$ git clean -nd
+| Would remove emp/
+
+$ git clean -fd emp
+| Removing emp/
+
+$ git config clean.requireForce false
+
+$ echo u >u; git clean
+| Removing u
+
+$ ls
+| a
+| d
+
+$ git clean --nope
+! error: unknown option `nope'
+! usage: git ...
+= 129
+
+$ echo 1 >n1; echo 2 >n2; mkdir s; echo 3 >s/n3; git add -n .
+| add 'n1'
+| add 'n2'
+| add 's/n3'
+
+$ git add -v n1
+| add 'n1'
+
+$ git add nope; git add
+! fatal: pathspec 'nope' did not match any files
+! Nothing specified, nothing added.
+! hint: Maybe you wanted to say 'git add .'?
+! hint: Disable this message with "git config set --global advice.addEmptyPathspec false"
+
+$ git add --ignore-missing -n nope
+
+$ git add -A s
+
+$ git status --short
+| A  n1
+| A  s/n3
+| ?? n2
+
+$ echo 4 >>a; rm d/b; git add -u
+
+$ git status --short
+| M  a
+| D  d/b
+| A  n1
+| A  s/n3
+| ?? n2
+
+$ git reset -q; git add --ignore-removal .
+
+$ git status --short
+| M  a
+|  D d/b
+| A  n1
+| A  n2
+| A  s/n3
+
+$ git reset -q; git add -N n2
+
+$ git status --short
+|  M a
+|  D d/b
+|  A n2
+| ?? n1
+| ?? s/
+
+$ git diff --stat
+|  a   | 1 +
+|  d/b | 1 -
+|  n2  | 1 +
+|  3 files changed, 2 insertions(+), 1 deletion(-)
+
+$ git add --chmod=+x a
+
+$ git ls-files -s a
+| 100755 d738dbba76ce362fc4def0ede8568161333fe92c 0	a
+
+$ git add --chmod=x a
+! fatal: --chmod param 'x' must be either -x or +x
+= 128
+
+$ git reset -q --hard; echo x >x.o; git add x.o; git add .; git add -f x.o
+! The following paths are ignored by one of your .gitignore files:
+! x.o
+! hint: Use -f if you really want to add them.
+! hint: Disable this message with "git config set --global advice.addIgnoredFile false"
+
+$ git status --short
+| A  n1
+| A  s/n3
+| A  x.o
+
+$ git add --refresh a
+
+$ git add --renormalize a
+
+$ git add -A -u
+! fatal: options '-u/--update' and '-A/--all' cannot be used together
+= 128
+
+$ printf 'n1\0' >../p; git add --pathspec-from-file=../p --pathspec-file-nul
+
+$ git add ':(exclude)a'
+
+$ git add ':(nope)a'
+! fatal: Invalid pathspec magic 'nope' in ':(nope)a'
+= 128
+
+$ git add ../../x; cd d; git add ..; git add -A :/
+! fatal: ../../x: '../../x' is outside repository at '/w/r'
+
+$ cd ..; git reset -q --hard; git clean -qfdx; echo 5 >>a; git restore a
+
+$ cat a
+| one
+
+$ echo 5 >>a; git add a; git restore --staged a
+
+$ git status --short
+|  M a
+
+$ git restore -s HEAD~1 -SW a
+
+$ git restore nope
+! error: pathspec 'nope' did not match any file(s) known to git
+= 1
+
+$ git restore
+! fatal: you must specify path(s) to restore
+= 128
+
+$ git restore --source=nope a
+! fatal: could not resolve 'nope'
+= 128
+
+$ rm d/b; git restore .
+
+$ ls d
+| b
+| e
+
+$ git restore --source=HEAD~2 --staged d/e/c
+
+$ git status --short
+| D  d/e/c
+| ?? d/e/
+
+$ git restore --staged --worktree .
+
+$ git restore -q --ignore-unmerged a
+
+$ echo 6 >>a; git restore -p a </dev/null | head -3
+| diff --git a/a b/a
+| index 5626abf..d092644 100644
+| --- a/a
+
+$ git restore --no-overlay -s HEAD~3 .
+
+$ git status --short
+|  D .gitignore
+|  D d/b
+|  D d/e/c
+
+$ git reset -q --hard; echo 7 >>a; git reset
+| Unstaged changes after reset:
+| M	a
+
+$ git add a; git reset HEAD a
+| Unstaged changes after reset:
+| M	a
+
+$ git reset --soft HEAD~1
+
+$ git status --short
+| A  .gitignore
+|  M a
+
+$ git reset --mixed HEAD@{1}
+| Unstaged changes after reset:
+| M	a
+
+$ git reset --hard HEAD~1
+| HEAD is now at 5c51f3f three
+
+$ git reset --hard ORIG_HEAD
+| HEAD is now at be3f938 ign
+
+$ git reset --keep HEAD~1
+
+$ echo 8 >>a; git reset --keep HEAD~1
+
+$ git reset --merge HEAD
+
+$ cat a
+| one
+| 8
+
+$ git reset nope
+! fatal: ambiguous argument 'nope': unknown revision or path not in the working tree.
+! Use '--' to separate paths from revisions, like this:
+! 'git <command> [<revision>...] -- [<file>...]'
+= 128
+
+$ git reset -- nope
+| Unstaged changes after reset:
+| M	a
+
+$ git reset --hard a
+! fatal: Cannot do hard reset with paths.
+= 128
+
+$ git reset --soft a
+! fatal: Cannot do soft reset with paths.
+= 128
+
+$ git reset -N HEAD~1
+| Unstaged changes after reset:
+| M	a
+| A	d/b
+
+$ git reset -q HEAD~1 -- d; git status --short
+|  M a
+|  A d/b
+! fatal: Failed to resolve 'HEAD~1' as a valid tree.
+
+$ git reset --hard main@{3}
+| HEAD is now at be3f938 ign
+
+$ git log --oneline -1
+| be3f938 ign
+
+$ git reset --mixed -q
+
+$ git reset HEAD~1 HEAD
+
+$ git reset --hard HEAD:d
+! error: object 67dcafa4df66860fcb505448626cc37defdcb83f is a tree, not a commit
+! fatal: Could not parse object 'HEAD:d'.
+= 128
+
+$ git reset --pathspec-from-file=../p
+
+$ git reset --nope
+! error: unknown option `nope'
+! usage: git ...
+= 129
+
+$ git reflog -5
+| be3f938 HEAD@{0}: reset: moving to HEAD
+| be3f938 HEAD@{1}: reset: moving to main@{3}
+| cc90686 HEAD@{2}: reset: moving to HEAD~1
+| 34d437f HEAD@{3}: reset: moving to HEAD
+| 34d437f HEAD@{4}: reset: moving to HEAD~1
+
+$ git archive HEAD | tar tf -
+| .gitignore
+| a
+| d/
+| d/b
+| d/e/
+| d/e/c
+
+$ git archive --prefix=p/ HEAD d | tar tf -
+| p/
+| p/d/
+| p/d/b
+| p/d/e/
+| p/d/e/c
+
+$ git archive --format=tar HEAD:d | tar tf -
+| b
+| e/
+| e/c
+
+$ git archive -l
+| tar
+| tgz
+| tar.gz
+| zip
+
+$ git archive --format=zip HEAD >../o.zip
+
+$ head -c2 ../o.zip
+| PK\
+
+$ echo; git archive -o ../o.tar.gz HEAD; gzip -dc ../o.tar.gz | tar tf -
+| 
+| .gitignore
+| a
+| d/
+| d/b
+| d/e/
+| d/e/c
+
+$ git archive --format=nope HEAD
+! fatal: Unknown archive format 'nope'
+= 128
+
+$ git archive nope
+! fatal: not a valid object name: nope
+= 128
+
+$ git archive HEAD nope
+! fatal: pathspec 'nope' did not match any files
+= 128
+
+$ git archive -v HEAD 2>&1 >/dev/null
+| .gitignore
+| a
+| d/
+| d/b
+| d/e/
+| d/e/c
+
+$ echo 'a export-ignore' >.gitattributes; git archive --worktree-attributes HEAD | tar tf -
+| .gitignore
+| d/
+| d/b
+| d/e/
+| d/e/c
+
+$ git archive --add-file=a --add-virtual-file=virt:text HEAD d | tar tf -
+| d/
+| d/b
+| d/e/
+| d/e/c
+| a
+| virt
+
+$ git archive HEAD | git get-tar-commit-id 2>/dev/null
+| be3f938bb368d584b1cd1486c289b714ec72749f
+
+$ git archive
+! usage: git ...
+= 129
+
+$ rm .gitattributes; git fsck | sort
+| dangling blob 00750edc07d6415dcc07ae0351e9397b0222b7ba
+| dangling blob 0cfbf08886fca9a91cb753ec8734c84fcbe52c9f
+| dangling blob 326bb3aa0b8391829216f151669b8ad02c48a6f7
+| dangling blob 431913659dfaca674513ec4a84da30a58f952195
+| dangling blob 4f438f1954797822f01cd21b61688ab9436b1597
+| dangling blob 587be6b4c3f93f93c489c0111bba5596147a26cb
+| dangling blob b68fde2a051d9af2fe3ff4c96c0898e5a3212e4d
+| dangling blob d00491fd7e5bb6fa28c517a0bb32b8b506539d4d
+| dangling blob d738dbba76ce362fc4def0ede8568161333fe92c
+| dangling blob e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
+
+$ git fsck --full --strict | sort
+| dangling blob 00750edc07d6415dcc07ae0351e9397b0222b7ba
+| dangling blob 0cfbf08886fca9a91cb753ec8734c84fcbe52c9f
+| dangling blob 326bb3aa0b8391829216f151669b8ad02c48a6f7
+| dangling blob 431913659dfaca674513ec4a84da30a58f952195
+| dangling blob 4f438f1954797822f01cd21b61688ab9436b1597
+| dangling blob 587be6b4c3f93f93c489c0111bba5596147a26cb
+| dangling blob b68fde2a051d9af2fe3ff4c96c0898e5a3212e4d
+| dangling blob d00491fd7e5bb6fa28c517a0bb32b8b506539d4d
+| dangling blob d738dbba76ce362fc4def0ede8568161333fe92c
+| dangling blob e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
+
+$ git fsck --root | sort
+| dangling blob 00750edc07d6415dcc07ae0351e9397b0222b7ba
+| dangling blob 0cfbf08886fca9a91cb753ec8734c84fcbe52c9f
+| dangling blob 326bb3aa0b8391829216f151669b8ad02c48a6f7
+| dangling blob 431913659dfaca674513ec4a84da30a58f952195
+| dangling blob 4f438f1954797822f01cd21b61688ab9436b1597
+| dangling blob 587be6b4c3f93f93c489c0111bba5596147a26cb
+| dangling blob b68fde2a051d9af2fe3ff4c96c0898e5a3212e4d
+| dangling blob d00491fd7e5bb6fa28c517a0bb32b8b506539d4d
+| dangling blob d738dbba76ce362fc4def0ede8568161333fe92c
+| dangling blob e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
+| root cc90686f552eb0166d8d53bd0cca30884e2571b2
+
+$ git fsck --tags | sort
+| dangling blob 00750edc07d6415dcc07ae0351e9397b0222b7ba
+| dangling blob 0cfbf08886fca9a91cb753ec8734c84fcbe52c9f
+| dangling blob 326bb3aa0b8391829216f151669b8ad02c48a6f7
+| dangling blob 431913659dfaca674513ec4a84da30a58f952195
+| dangling blob 4f438f1954797822f01cd21b61688ab9436b1597
+| dangling blob 587be6b4c3f93f93c489c0111bba5596147a26cb
+| dangling blob b68fde2a051d9af2fe3ff4c96c0898e5a3212e4d
+| dangling blob d00491fd7e5bb6fa28c517a0bb32b8b506539d4d
+| dangling blob d738dbba76ce362fc4def0ede8568161333fe92c
+| dangling blob e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
+
+$ git fsck --unreachable | sort | head -3
+| unreachable blob 00750edc07d6415dcc07ae0351e9397b0222b7ba
+| unreachable blob 0cfbf08886fca9a91cb753ec8734c84fcbe52c9f
+| unreachable blob 326bb3aa0b8391829216f151669b8ad02c48a6f7
+
+$ git fsck --dangling --no-reflogs | wc -l
+| 10
+
+$ git fsck --lost-found | wc -l
+| 10
+
+$ git fsck --connectivity-only | sort
+| dangling blob 00750edc07d6415dcc07ae0351e9397b0222b7ba
+| dangling blob 0cfbf08886fca9a91cb753ec8734c84fcbe52c9f
+| dangling blob 326bb3aa0b8391829216f151669b8ad02c48a6f7
+| dangling blob 431913659dfaca674513ec4a84da30a58f952195
+| dangling blob 4f438f1954797822f01cd21b61688ab9436b1597
+| dangling blob 587be6b4c3f93f93c489c0111bba5596147a26cb
+| dangling blob b68fde2a051d9af2fe3ff4c96c0898e5a3212e4d
+| dangling blob d00491fd7e5bb6fa28c517a0bb32b8b506539d4d
+| dangling blob d738dbba76ce362fc4def0ede8568161333fe92c
+| dangling blob e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
+
+$ git fsck HEAD | sort
+| dangling blob 00750edc07d6415dcc07ae0351e9397b0222b7ba
+| dangling blob 0cfbf08886fca9a91cb753ec8734c84fcbe52c9f
+| dangling blob 326bb3aa0b8391829216f151669b8ad02c48a6f7
+| dangling blob 431913659dfaca674513ec4a84da30a58f952195
+| dangling blob 4f438f1954797822f01cd21b61688ab9436b1597
+| dangling blob 587be6b4c3f93f93c489c0111bba5596147a26cb
+| dangling blob b68fde2a051d9af2fe3ff4c96c0898e5a3212e4d
+| dangling blob d00491fd7e5bb6fa28c517a0bb32b8b506539d4d
+| dangling blob d738dbba76ce362fc4def0ede8568161333fe92c
+| dangling blob e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
+
+$ git fsck nope | sort
+| dangling blob 00750edc07d6415dcc07ae0351e9397b0222b7ba
+| dangling blob 0cfbf08886fca9a91cb753ec8734c84fcbe52c9f
+| dangling blob 326bb3aa0b8391829216f151669b8ad02c48a6f7
+| dangling blob 431913659dfaca674513ec4a84da30a58f952195
+| dangling blob 4f438f1954797822f01cd21b61688ab9436b1597
+| dangling blob 587be6b4c3f93f93c489c0111bba5596147a26cb
+| dangling blob b68fde2a051d9af2fe3ff4c96c0898e5a3212e4d
+| dangling blob d00491fd7e5bb6fa28c517a0bb32b8b506539d4d
+| dangling blob d738dbba76ce362fc4def0ede8568161333fe92c
+| dangling blob e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
+| dangling commit be3f938bb368d584b1cd1486c289b714ec72749f
+! error: invalid parameter: expected sha1, got 'nope'
+! notice: No default references
+
+$ git prune -n | wc -l
+| 10
+
+$ git prune -v --expire=now | wc -l
+| 10
+
+$ git gc -q
+
+$ git gc --prune=now
+
+$ git count-objects -v | grep -v size
+| count: 0
+| in-pack: 15
+| packs: 1
+| prune-packable: 0
+| garbage: 0
+
+$ git gc --auto
+
+$ git repack
+| Nothing new to pack.
+
+$ git repack -a -d
+
+$ git repack -adfq
+
+$ git repack -k -A -d
+! fatal: options '-A' and '-k/--keep-unreachable' cannot be used together
+= 128
+
+$ git count-objects
+| 0 objects, 0 kilobytes
+
+$ git prune-packed 2>/dev/null
+
+$ git gc --aggressive -q
+
+$ git fsck
+
+$ ls .git/objects/pack | sed 's/.*\.//' | sort
+| idx
+| pack
+| rev
+
+$ git log --oneline | head -2
+| be3f938 ign
+| 5c51f3f three
+
+$ git pack-refs
+
+$ git gc --nope
+! error: unknown option `nope'
+! usage: git ...
+= 129
+
+$ o=$(git rev-parse HEAD:a); echo broken | git hash-object -w --stdin >/dev/null
+
+$ git repack -adkq
+
+$ printf 'tree %s\nauthor x\ncommitter y\n\nm\n' "$(git rev-parse HEAD^{tree})" | git hash-object -t commit -w --stdin
+! error: object fails fsck: missingEmail: invalid author/committer line - missing email
+! fatal: refusing to create malformed object
+= 128
+
+$ printf 'tree %s\nauthor x\ncommitter y\n\nm\n' "$(git rev-parse HEAD^{tree})" | git hash-object -t commit -w --literally --stdin
+| d12609c01d023b53ffc00301883d33f2619c1ad8
+
+$ git fsck
+| dangling commit d12609c01d023b53ffc00301883d33f2619c1ad8
+| dangling blob 57f89ed173cae22442fad153c14536788d557663
+! error in commit d12609c01d023b53ffc00301883d33f2619c1ad8: missingEmail: invalid author/committer line - missing email
+= 1
+
+$ printf '100644 .git\0aaaaaaaaaaaaaaaaaaaa' | git hash-object -t tree -w --literally --stdin
+| 204b60738bbf3fc0ec4c396e0e23c8c062a70d36
+
+$ git fsck 2>&1 | sort
+| dangling blob 57f89ed173cae22442fad153c14536788d557663
+| dangling commit d12609c01d023b53ffc00301883d33f2619c1ad8
+| dangling tree 204b60738bbf3fc0ec4c396e0e23c8c062a70d36
+| error in commit d12609c01d023b53ffc00301883d33f2619c1ad8: missingEmail: invalid author/committer line - missing email
+| warning in tree 204b60738bbf3fc0ec4c396e0e23c8c062a70d36: hasDotgit: contains '.git'
+
+$ cd /w/r; git for-each-ref
+| be3f938bb368d584b1cd1486c289b714ec72749f commit	refs/heads/main
+
+$ git status --porcelain=v2 --branch
+| # branch.oid be3f938bb368d584b1cd1486c289b714ec72749f
+| # branch.head main
+
+$ git ls-files -s
+| 100644 5761abcfdf0c26a75374c945dfe366eaeee04285 0	.gitignore
+| 100644 5626abf0f72e58d7a153368ba57db4c673c0e171 0	a
+| 100644 f719efd430d52bcfc8566a43b2eb655688d38871 0	d/b
+| 100644 2bdf67abb163a4ffb2d7f3f0880c9fe5068ce782 0	d/e/c
+
+$ git reflog show --all 2>/dev/null | sort
+
+$ find . -name .git -prune -o -type f -print | LC_ALL=C sort | while read -r f; do printf '== %s\n' "$f"; cat "$f"; done
+| == ./.gitignore
+| *.o
+| == ./a
+| one
+| == ./d/b
+| two
+| == ./d/e/c
+| three
+
+$ cat .git/HEAD
+| ref: refs/heads/main
+

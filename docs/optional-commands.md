@@ -8,7 +8,7 @@ There are two kinds:
 
 - **Built-in options** are part of Bashkit. You turn them on with a Cargo feature
   in Rust, or an argument in Python and Node.
-- **Add-ons** (`markkit`, `fetchkit`, `llm`) are separate packages: a crate in
+- **Add-ons** (`git`, `markkit`, `fetchkit`, `llm`) are separate packages: a crate in
   Rust, an extra in Python, an npm package in Node. Each has a binary of its own,
   so you download only the ones you pick.
 
@@ -17,13 +17,13 @@ There are two kinds:
 | Commands | Rust | Python | Node | CLI |
 |---|---|---|---|---|
 | [`jq`, `yq`](../crates/bashkit/docs/jq.md) | feature `jq` | on | on | on |
-| [`git`](git.md) | feature `git` | no | no | on |
 | [`ssh`, `scp`, `sftp`](../crates/bashkit/docs/ssh.md) | feature `ssh` | no | no | no |
 | [`python`, `python3`](../crates/bashkit/docs/python.md) | feature `python` | `python=True` | `python: true` | on |
 | [`ts`, `typescript`, `node`, `deno`, `bun`](builtin_typescript.md) | feature `typescript` | `typescript=True` (`BashTool`) | `typescript: true` | no |
 | [`sqlite`, `sqlite3`](../crates/bashkit/docs/sqlite.md) | feature `sqlite` | `sqlite=True` (`Bash`) | `sqlite: true` | on |
 | [`mcpfs`](../crates/bashkit/docs/mcpfs.md) | feature `mcpfs` | `mcp=[...]` | `mcp: [...]` | feature `mcpfs` |
 | [`vi`](terminal.md) | feature `terminal` | in a `Terminal` | in a `Terminal` | no |
+| [`git`](git.md) | crate `bashkit-git` | no | no | on |
 | [`markkit`](markkit-fetchkit.md) | crate `bashkit-markkit` | extra `markkit` | `@everruns/bashkit-markkit` | feature `markkit` |
 | [`fetchkit`](markkit-fetchkit.md) | crate `bashkit-fetchkit` | extra `fetchkit` | `@everruns/bashkit-fetchkit` | feature `fetchkit` |
 | [`llm`](llm-command.md) | crate `bashkit-llm` | extra `llm` | `@everruns/bashkit-llm` | no |
@@ -38,20 +38,19 @@ A built-in option takes two steps: the Cargo feature compiles it, and a call on
 the builder turns it on.
 
 ```bash
-cargo add bashkit --features git,sqlite
+cargo add bashkit --features sqlite
 ```
 
 ```rust,no_run
-use bashkit::{Bash, GitConfig};
+use bashkit::Bash;
 
 # #[tokio::main]
 # async fn main() -> bashkit::Result<()> {
 let mut bash = Bash::builder()
-    .git(GitConfig::new().author("Agent", "agent@example.com"))
     .sqlite()
     .env("BASHKIT_ALLOW_INPROCESS_SQLITE", "1")
     .build();
-bash.exec("git init /repo").await?;
+bash.exec("sqlite :memory: 'SELECT 1 + 2'").await?;
 # Ok(())
 # }
 ```
@@ -59,7 +58,6 @@ bash.exec("git init /repo").await?;
 | Feature | Builder call |
 |---|---|
 | `jq` | none, the feature is enough |
-| `git` | `.git(GitConfig::new())` |
 | `ssh` | `.ssh(SshConfig::new().allow("host"))` |
 | `python` | `.python()` and the variable `BASHKIT_ALLOW_INPROCESS_PYTHON=1` |
 | `typescript` | `.typescript()` |
@@ -76,7 +74,7 @@ An add-on also takes two steps: add its crate, then register the command. An
 add-on has the version of the `bashkit` it works with:
 
 ```bash
-cargo add bashkit bashkit-markkit
+cargo add bashkit bashkit-git bashkit-markkit
 ```
 
 `bashkit-llm` is not on crates.io. [Its guide](llm-command.md) shows how to add
@@ -88,14 +86,16 @@ use bashkit::Bash;
 # #[tokio::main]
 # async fn main() -> bashkit::Result<()> {
 let mut bash = Bash::builder()
+    .command("git", bashkit_git::Git::new().author("Agent", "agent@example.com"))
     .command("markkit", bashkit_markkit::Markkit)
     .build();
+bash.exec("git init /repo").await?;
 bash.exec("markkit extract report.pdf --file").await?;
 # Ok(())
 # }
 ```
 
-This is the form of Bashkit 0.27. [markkit and fetchkit](markkit-fetchkit.md) also
+This is the form of Bashkit 0.27, the first version with `bashkit-git`. [markkit and fetchkit](markkit-fetchkit.md) also
 shows the one for 0.26, and [The llm command](llm-command.md) has the setup with
 network access and secrets.
 

@@ -744,6 +744,32 @@ mod security_tests {
     }
 
     #[tokio::test]
+    async fn a_session_sees_links_that_lead_nowhere() {
+        let mem = Arc::new(InMemoryFs::new());
+        mem.mkdir(Path::new("/sub"), false).await.unwrap();
+        for (target, link) in [("loop", "/sub/loop"), ("../out", "/sub/up")] {
+            mem.symlink(Path::new(target), Path::new(link))
+                .await
+                .unwrap();
+        }
+        mem.write_file(Path::new("/out"), b"secret").await.unwrap();
+        let ns = NamespaceFs::builder()
+            .mount_readwrite_from("/work", mem, "/sub")
+            .unwrap()
+            .build();
+        let session = FollowFs::new(Arc::new(ns));
+        for link in ["/work/loop", "/work/up"] {
+            let link = Path::new(link);
+            assert_eq!(
+                session.lstat(link).await.unwrap().file_type,
+                FileType::Symlink
+            );
+            assert!(session.stat(link).await.is_err());
+            assert!(session.read_file(link).await.is_err());
+        }
+    }
+
+    #[tokio::test]
     async fn wrappers_delegate_lstat_through_follow_fs() {
         let mem = Arc::new(InMemoryFs::new());
         mem.write_file(Path::new("/target.txt"), b"hello")

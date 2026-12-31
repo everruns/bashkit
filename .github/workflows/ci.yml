@@ -493,7 +493,7 @@ jobs:
       - name: Run terminal tests
         if: matrix.suite == 'features'
         run: |
-          cargo test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" -p bashkit --features terminal,git --lib -- terminal:: interpreter::pipe:: builtins::vi:: builtins::pager:: builtins::nano::
+          cargo test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" -p bashkit --features terminal --lib -- terminal:: interpreter::pipe:: builtins::vi:: builtins::pager:: builtins::nano::
           cargo test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" -p bashkit --features terminal --test integration -- terminal_tests l_term_
           cargo test --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" -p bashkit --features terminal --doc terminal
 
@@ -685,7 +685,7 @@ jobs:
 
       - name: Build examples
         if: matrix.part == 'build'
-        run: cargo build --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" --examples --features "git,http_client,ssh,sqlite"
+        run: cargo build --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" --examples --features "http_client,ssh,sqlite"
 
       - name: Run C API examples
         if: matrix.part == 'build'
@@ -704,7 +704,7 @@ jobs:
           cargo run --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" --example resource_limits
           cargo run --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" --example text_processing
           cargo run --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" --example live_mounts
-          cargo run --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" --example git_workflow --features git
+          cargo run --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" -p bashkit-git --example git_workflow
           cargo run --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" --example python_external_functions --features python
           cargo run --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" --example python_skill_imports --features python
           cargo run --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan,bashkit/experimental_jq' || '' }}" --example cpython_scripts --features cpython

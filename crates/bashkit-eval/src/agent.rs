@@ -5,7 +5,7 @@
 // hidden `verify` probe run after the loop. See knowledge/operations/eval.md.
 
 use anyhow::{Context, Result};
-use bashkit::{Bash, BashBuilder, BashTool, CPython, GitConfig, Sqlite, Tool};
+use bashkit::{Bash, BashBuilder, BashTool, CPython, Sqlite, Tool};
 use serde::{Deserialize, Serialize};
 
 use crate::dataset::EvalTask;
@@ -63,7 +63,8 @@ pub const EVAL_GIT_AUTHOR: (&str, &str) = ("Eval Agent", "eval@bashkit-eval.inva
 /// Runtime opt-in env var for the embedded sqlite builtin (Turso is BETA).
 pub const SQLITE_OPT_IN: (&str, &str) = ("BASHKIT_ALLOW_INPROCESS_SQLITE", "1");
 
-/// Enable the embedded runtimes every eval `Bash` gets: real CPython 3.14
+/// Enable what every eval `Bash` gets on top of the built-in commands: `git`,
+/// real CPython 3.14
 /// (`python`/`python3`, WASI guest, default `CPythonLimits`) and sqlite
 /// (`sqlite`/`sqlite3`, runtime opt-in set).
 ///
@@ -73,6 +74,10 @@ pub const SQLITE_OPT_IN: (&str, &str) = ("BASHKIT_ALLOW_INPROCESS_SQLITE", "1");
 /// `bashkit-replay` so gap telemetry replays on the same environment.
 pub fn with_eval_runtimes(builder: BashBuilder) -> BashBuilder {
     builder
+        .command(
+            "git",
+            bashkit_git::Git::new().author(EVAL_GIT_AUTHOR.0, EVAL_GIT_AUTHOR.1),
+        )
         .cpython()
         .sqlite()
         .env(SQLITE_OPT_IN.0, SQLITE_OPT_IN.1)
@@ -104,12 +109,7 @@ pub fn eval_tool() -> BashTool {
 /// not a model failure. Shared with the reference-solution test so CI proves
 /// every task is solvable on the exact starting state the model sees.
 pub async fn build_task_bash(task: &EvalTask) -> Result<Bash> {
-    let mut builder = with_eval_runtimes(
-        Bash::builder()
-            .username("eval")
-            .hostname("bashkit-eval")
-            .git(GitConfig::new().author(EVAL_GIT_AUTHOR.0, EVAL_GIT_AUTHOR.1)),
-    );
+    let mut builder = with_eval_runtimes(Bash::builder().username("eval").hostname("bashkit-eval"));
 
     for (path, content) in &task.files {
         builder = builder.mount_text(path, content);

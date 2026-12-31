@@ -1,0 +1,720 @@
+$ git init -q . && git config maintenance.auto false && commit one a && commit two b && git branch side HEAD~1 && git tag v1 && git init -q --bare ../up && git remote add origin ../up && git push -q origin main main:rem main:rem2 && git fetch -q; unset HOME; ls .git/worktrees; git worktree list
+| /w/r 30d9b65 [main]
+! ls: cannot access '.git/worktrees': No such file or directory
+
+$ git worktree add ../w1; git worktree add ../w1; git worktree add ../w2 side; git worktree add ../w3 side; git worktree add -f ../w3 side; git worktree add ../w4 main; git worktree add ../w4 v1; git worktree add ../w5 nope; git worktree add; git worktree add a b c; git worktree list; git branch
+| HEAD is now at 30d9b65 two
+| HEAD is now at cc90686 one
+| HEAD is now at cc90686 one
+| HEAD is now at 30d9b65 two
+| /w/r  30d9b65 [main]
+| /w/w1 30d9b65 [w1]
+| /w/w2 cc90686 [side]
+| /w/w3 cc90686 [side]
+| /w/w4 30d9b65 (detached HEAD)
+| * main
+| + side
+| + w1
+! Preparing worktree (new branch 'w1')
+! Preparing worktree (checking out 'w1')
+! fatal: '../w1' already exists
+! Preparing worktree (checking out 'side')
+! Preparing worktree (checking out 'side')
+! fatal: 'side' is already used by worktree at '/w/w2'
+! Preparing worktree (checking out 'side')
+! Preparing worktree (checking out 'main')
+! fatal: 'main' is already used by worktree at '/w/r'
+! Preparing worktree (detached HEAD 30d9b65)
+! fatal: invalid reference: nope
+! usage: git ...
+
+$ git worktree add -b nb ../w6 v1; git worktree add -b nb ../w7; git worktree add -B nb ../w7; git worktree add -B side2 ../w7 HEAD~1; git worktree add -B w1 ../w8; git worktree add -b x -B y ../w9; git worktree add --detach ../w9; git worktree add -d -b z ../w10; git worktree list
+| HEAD is now at 30d9b65 two
+| HEAD is now at cc90686 one
+| HEAD is now at 30d9b65 two
+| /w/r  30d9b65 [main]
+| /w/w1 30d9b65 [w1]
+| /w/w2 cc90686 [side]
+| /w/w3 cc90686 [side]
+| /w/w4 30d9b65 (detached HEAD)
+| /w/w6 30d9b65 [nb]
+| /w/w7 cc90686 [side2]
+| /w/w9 30d9b65 (detached HEAD)
+! Preparing worktree (new branch 'nb')
+! Preparing worktree (new branch 'nb')
+! fatal: a branch named 'nb' already exists
+! fatal: 'nb' is already used by worktree at '/w/w6'
+! Preparing worktree (new branch 'side2')
+! fatal: 'w1' is already used by worktree at '/w/w1'
+! fatal: options '-b', '-B', and '--detach' cannot be used together
+! Preparing worktree (detached HEAD 30d9b65)
+! fatal: options '-b', '-B', and '--detach' cannot be used together
+
+$ git worktree add ../rem; git -C ../rem status -sb; git worktree add --guess-remote ../rem2; git -C ../rem2 status -sb; git worktree add ../wr rem2; git -c worktree.guessRemote=true worktree add ../rem3; git worktree add --track -b tr ../wt origin/rem; git -C ../wt status -sb; git worktree add --no-track -b tr2 ../wt2 origin/rem; git -C ../wt2 status -sb; git worktree add --track ../wt3
+| HEAD is now at 30d9b65 two
+| ## rem
+| branch 'rem2' set up to track 'origin/rem2'.
+| HEAD is now at 30d9b65 two
+| ## rem2...origin/rem2
+| HEAD is now at 30d9b65 two
+| branch 'tr' set up to track 'origin/rem'.
+| HEAD is now at 30d9b65 two
+| ## tr...origin/rem
+| HEAD is now at 30d9b65 two
+| ## tr2
+| branch 'wt3' set up to track 'main'.
+| HEAD is now at 30d9b65 two
+! Preparing worktree (new branch 'rem')
+! Preparing worktree (new branch 'rem2')
+! Preparing worktree (checking out 'rem2')
+! fatal: 'rem2' is already used by worktree at '/w/rem2'
+! Preparing worktree (new branch 'rem3')
+! Preparing worktree (new branch 'tr')
+! Preparing worktree (new branch 'tr2')
+! Preparing worktree (new branch 'wt3')
+
+$ mkdir ../full; echo x >../full/f; git worktree add ../full; mkdir ../void; git worktree add ../void; git worktree add -q ../sub/deep/w; ls ../sub/deep/w; git worktree add ../sub/w; cat ../sub/w/.git | sed 's/.*worktrees/worktrees/'; ls .git/worktrees; cat .git/worktrees/w1/commondir; cat .git/worktrees/w/HEAD
+| HEAD is now at 30d9b65 two
+| a
+| b
+| rem
+| rem2
+| rem3
+| void
+| w
+| w1
+| w2
+| w3
+| w4
+| w6
+| w7
+| w9
+| wt
+| wt2
+| wt3
+| ../..
+| ref: refs/heads/w
+! Preparing worktree (new branch 'full')
+! fatal: '../full' already exists
+! Preparing worktree (new branch 'void')
+! Preparing worktree (checking out 'w')
+! fatal: 'w' is already used by worktree at '/w/sub/deep/w'
+! cat: ../sub/w/.git: No such file or directory
+
+$ git worktree add --no-checkout ../nc; ls ../nc; git -C ../nc status -s; git worktree add --orphan ../orp; git -C ../orp status -sb; git worktree add --orphan -b oo ../orp2; git worktree add --orphan -b oo ../orp3; git worktree add --orphan ../orp4 main; git worktree add --orphan --detach ../orp4; git worktree add --orphan --no-checkout ../orp4
+| D  a
+| D  b
+| ## No commits yet on orp
+! Preparing worktree (new branch 'nc')
+! Preparing worktree (new branch 'orp')
+! Preparing worktree (new branch 'oo')
+! Preparing worktree (new branch 'oo')
+! fatal: option '--orphan' and commit-ish cannot be used together
+! fatal: options '--orphan' and '--detach' cannot be used together
+! fatal: options '--orphan' and '--no-checkout' cannot be used together
+= 128
+
+$ git worktree add --lock ../lk; git worktree add --lock --reason 'on usb' ../lk2; git worktree add --reason x ../lk3; git worktree list | grep lock; git worktree list -v | grep -A1 lk; git worktree list --porcelain | sed -n '/lk/,/^$/p'; git worktree list --porcelain -z | tr '\0' '@' | wc -l; git worktree list -z; git worktree list -v --porcelain; git worktree list x
+| HEAD is now at 30d9b65 two
+| HEAD is now at 30d9b65 two
+| /w/lk         30d9b65 [lk] locked
+| /w/lk2        30d9b65 [lk2] locked
+| /w/lk         30d9b65 [lk]
+| 	locked: added with --lock
+| /w/lk2        30d9b65 [lk2]
+| 	locked: on usb
+| worktree /w/lk
+| HEAD 30d9b65882d4b6ef6f785531b79411b481d02a94
+| branch refs/heads/lk
+| locked added with --lock
+| 
+| worktree /w/lk2
+| HEAD 30d9b65882d4b6ef6f785531b79411b481d02a94
+| branch refs/heads/lk2
+| locked on usb
+| 
+| 0
+! Preparing worktree (new branch 'lk')
+! Preparing worktree (new branch 'lk2')
+! fatal: the option '--reason' requires '--lock'
+! fatal: the option '-z' requires '--porcelain'
+! fatal: options '--verbose' and '--porcelain' cannot be used together
+! usage: git ...
+= 129
+
+$ git worktree lock ../w1; git worktree lock ../w1; git worktree lock --reason why ../w2; git worktree lock ../nope; git worktree lock .; git worktree lock; git worktree unlock ../w1; git worktree unlock ../w1; git worktree unlock .; git worktree unlock
+! fatal: '../w1' is already locked
+! fatal: '../nope' is not a working tree
+! fatal: The main working tree cannot be locked or unlocked
+! usage: git ...
+= 129
+
+$ git worktree remove ../w2; git worktree remove -f ../w2; git worktree unlock ../w2; git worktree remove ../w2; ls -d ../w2; echo d >>../w1/a; git worktree remove ../w1; git checkout -q -f --ignore-other-worktrees w1 2>/dev/null; git checkout -q main; git worktree remove -f ../w1; git branch -d w1; echo u >../w4/u; git worktree remove ../w4; rm ../w4/u; git worktree remove w4; git worktree remove .; git worktree remove ../nope; git worktree remove; git worktree remove a b; git worktree remove -f -f ../lk
+| Deleted branch w1 (was 30d9b65).
+! fatal: cannot remove a locked working tree, lock reason: why
+! use 'remove -f -f' to override or unlock first
+! fatal: cannot remove a locked working tree, lock reason: why
+! use 'remove -f -f' to override or unlock first
+! ls: cannot access '../w2': No such file or directory
+! fatal: '../w1' contains modified or untracked files, use --force to delete it
+! fatal: '../w4' contains modified or untracked files, use --force to delete it
+! fatal: '.' is a main working tree
+! fatal: '../nope' is not a working tree
+! usage: git ...
+
+$ git worktree move ../w6 ../m6; ls ../m6; git -C ../m6 status -sb; git worktree move ../m6 ../sub; ls ../sub; git worktree move ../sub/m6 ../w7; git worktree move ../lk2 ../lk9; git worktree move -f ../lk2 ../lk9; git worktree move -f -f ../lk2 ../lk9; git worktree move . ../x; git worktree move ../nope ../x; git worktree move ../w7; git worktree move ../w7 ../full/f; git worktree list | sed 's/ .*//'
+| a
+| b
+| ## nb
+| deep
+| m6
+| /w/r
+| /w/lk9
+| /w/nc
+| /w/orp
+| /w/orp2
+| /w/orp3
+| /w/rem
+| /w/rem2
+| /w/rem3
+| /w/sub/deep/w
+| /w/void
+| /w/w3
+| /w/w7
+| /w/w7/m6
+| /w/w9
+| /w/wt
+| /w/wt2
+| /w/wt3
+! fatal: cannot move a locked working tree, lock reason: on usb
+! use 'move -f -f' to override or unlock first
+! fatal: cannot move a locked working tree, lock reason: on usb
+! use 'move -f -f' to override or unlock first
+! fatal: '.' is a main working tree
+! fatal: '../nope' is not a working tree
+! usage: git ...
+
+$ rm -r ../w7 ../w8 ../w9; git worktree list; git worktree list -v | grep -A1 w7; git worktree list --porcelain | grep -A5 w9$; git worktree prune -n 2>&1 | sort; git worktree prune -v 2>&1 | sort; git worktree list | wc -l; git worktree prune x; rm -r ../lk9; git worktree prune -v; git worktree add ../lk9; git worktree add -f ../lk9; git worktree add -f -f ../lk9; git worktree list | grep lk9
+| /w/r          30d9b65 [main]
+| /w/lk9        30d9b65 [lk2] locked
+| /w/nc         30d9b65 [nc]
+| /w/orp        0000000 [orp]
+| /w/orp2       0000000 [oo]
+| /w/orp3       0000000 [oo]
+| /w/rem        30d9b65 [rem]
+| /w/rem2       30d9b65 [rem2]
+| /w/rem3       30d9b65 [rem3]
+| /w/sub/deep/w 30d9b65 [w]
+| /w/void       30d9b65 [void]
+| /w/w3         cc90686 [side]
+| /w/w7         cc90686 [side2] prunable
+| /w/w7/m6      30d9b65 [nb] prunable
+| /w/w9         30d9b65 (detached HEAD) prunable
+| /w/wt         30d9b65 [tr]
+| /w/wt2        30d9b65 [tr2]
+| /w/wt3        30d9b65 [wt3]
+| /w/w7         cc90686 [side2]
+| 	prunable: gitdir file points to non-existent location
+| /w/w7/m6      30d9b65 [nb]
+| 	prunable: gitdir file points to non-existent location
+| worktree /w/w9
+| HEAD 30d9b65882d4b6ef6f785531b79411b481d02a94
+| detached
+| prunable gitdir file points to non-existent location
+| 
+| worktree /w/wt
+| Removing worktrees/w6: gitdir file points to non-existent location
+| Removing worktrees/w7: gitdir file points to non-existent location
+| Removing worktrees/w9: gitdir file points to non-existent location
+| Removing worktrees/w6: gitdir file points to non-existent location
+| Removing worktrees/w7: gitdir file points to non-existent location
+| Removing worktrees/w9: gitdir file points to non-existent location
+| 15
+| HEAD is now at 30d9b65 two
+| /w/lk9        30d9b65 [lk9]
+! rm: cannot remove '../w8': No such file or directory
+! usage: git ...
+
+$ rm -r ../rem; git worktree add ../rem; git worktree add -f ../rem; git worktree prune --expire=now -v; git worktree remove ../rem; rm -r ../rem2; git worktree remove ../rem2; git worktree prune --expire=1.year.ago -v
+| HEAD is now at 30d9b65 two
+! Preparing worktree (checking out 'rem')
+! fatal: '../rem' is a missing but already registered worktree;
+! use 'add -f' to override, or 'prune' or 'remove' to clear
+! Preparing worktree (checking out 'rem')
+
+$ mv ../wt ../wtm; git worktree list | grep wt; git -C ../wtm worktree repair; git worktree list | grep wt; mv ../wtm ../wtn; git worktree repair ../wtn; git worktree list | grep wtn; echo junk >../wt2/.git; git worktree repair; git -C ../wt2 status -sb; git worktree repair ../nope; rm ../wt2/.git; git worktree repair ../wt2; git worktree repair; git -C ../wt2 status -sb
+| /w/wt         30d9b65 [tr] prunable
+| /w/wt2        30d9b65 [tr2]
+| /w/wt3        30d9b65 [wt3]
+| /w/wt2        30d9b65 [tr2]
+| /w/wt3        30d9b65 [wt3]
+| /w/wtm        30d9b65 [tr]
+| /w/wtn        30d9b65 [tr]
+| ## tr2
+| ## tr2
+! repair: gitdir incorrect: /w/r/.git/worktrees/wt/gitdir
+! repair: gitdir incorrect: /w/r/.git/worktrees/wt/gitdir
+! repair: .git file broken: /w/wt2
+! error: not a valid path: ../nope
+! error: unable to locate repository; .git file broken: /w/wt2/.git
+! repair: .git file broken: /w/wt2
+
+$ cd ../wtn; git worktree list | head -1; git rev-parse --git-dir --git-common-dir --show-toplevel --is-inside-work-tree; git rev-parse --git-path HEAD --git-path objects --git-path index; commit inwt q; git log --oneline --all | head -3; git checkout main; git checkout --ignore-other-worktrees main; git checkout -q tr; git switch main; git branch -d main; git stash list; echo w >>a; git stash; cd ../r; git stash list; git stash clear
+| /w/r          30d9b65 [main]
+| /w/r/.git/worktrees/wt
+| /w/r/.git
+| /w/wtn
+| true
+| /w/r/.git/worktrees/wt/HEAD
+| /w/r/.git/objects
+| /w/r/.git/worktrees/wt/index
+| 35bbe1e inwt
+| 30d9b65 two
+| cc90686 one
+| Saved working directory and index state WIP on tr: 35bbe1e inwt
+| stash@{0}: WIP on tr: 35bbe1e inwt
+! fatal: 'main' is already used by worktree at '/w/r'
+! Switched to branch 'main'
+! fatal: 'main' is already used by worktree at '/w/r'
+! error: cannot delete branch 'main' used by worktree at '/w/r'
+
+$ git -C ../wtn bisect start -q HEAD HEAD~2; git worktree list | grep wtn; git checkout tr; git worktree add ../again tr; git -C ../wtn bisect reset -q; git -C ../wtn update-ref refs/worktree/foo HEAD; git for-each-ref refs/worktree; git -C ../wtn for-each-ref refs/worktree --format='%(refname)'; git rev-parse worktrees/wt/HEAD main-worktree/HEAD | wc -l; git -C ../wtn rev-parse --verify main-worktree/HEAD; git rev-parse worktrees/nope/HEAD
+| status: waiting for both 'good' and 'bad' commits
+| /w/wtn        35bbe1e [tr]
+| refs/worktree/foo
+| 2
+| 30d9b65882d4b6ef6f785531b79411b481d02a94
+| worktrees/nope/HEAD
+! fatal: 'tr' is already used by worktree at '/w/wtn'
+! Preparing worktree (checking out 'tr')
+! fatal: 'tr' is already used by worktree at '/w/wtn'
+! error: '-q' is not a valid commit
+! fatal: ambiguous argument 'worktrees/nope/HEAD': unknown revision or path not in the working tree.
+! Use '--' to separate paths from revisions, like this:
+! 'git <command> [<revision>...] -- [<file>...]'
+= 128
+
+$ git config extensions.worktreeConfig true; git config --worktree x.y main; git -C ../wtn config --worktree x.y other; git config x.y; git -C ../wtn config x.y; ls .git/config.worktree; git worktree nope; git worktree; git config worktree.useRelativePaths true; git worktree add -q --detach ../rel; cat ../rel/.git; cat .git/worktrees/rel/gitdir; git -C ../rel status -sb; git config extensions.relativeWorktrees
+| main
+| other
+| .git/config.worktree
+| gitdir: ../r/.git/worktrees/rel
+| ../../../../rel/.git
+| ## HEAD (no branch)
+| true
+! error: unknown subcommand: `nope'
+! usage: git ...
+
+$ git init --bare ../b1; git init --bare ../b1; git init --separate-git-dir ../sep ../s1; cat ../s1/.git | wc -l; git -C ../s1 status -sb; git init --separate-git-dir ../sep2 ../s1; ls ../sep; ls -d ../sep2; git init --separate-git-dir ../q --bare ../q1; git init -b trunk ../i1; git -C ../i1 symbolic-ref HEAD; git init -b other ../i1; git init -b 'a..b' ../i2; git -c init.defaultBranch=dflt init ../i3; git -C ../i3 symbolic-ref HEAD; git init -q --object-format=nope ../i4; git init --ref-format=nope ../i4; git init --ref-format=files ../i4; git init a b
+| Initialized empty Git repository in /w/b1/
+| Reinitialized existing Git repository in /w/b1/
+| Initialized empty Git repository in /w/sep/
+| 1
+| ## No commits yet on master
+| Reinitialized existing Git repository in /w/sep2/
+| ../sep2
+| Initialized empty Git repository in /w/i1/.git/
+| refs/heads/trunk
+| Reinitialized existing Git repository in /w/i1/.git/
+| Initialized empty Git repository in /w/i3/.git/
+| refs/heads/dflt
+| Initialized empty Git repository in /w/i4/.git/
+! hint: Using 'master' as the name for the initial branch. This default branch name
+! hint: will change to "main" in Git 3.0. To configure the initial branch name
+! hint: to use in all of your new repositories, which will suppress this warning,
+! hint: call:
+! hint:
+! hint: 	git config --global init.defaultBranch <name>
+! hint:
+! hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+! hint: 'development'. The just-created branch can be renamed via this command:
+! hint:
+! hint: 	git branch -m <name>
+! hint:
+! hint: Disable this message with "git config set --global advice.defaultBranchName false"
+! hint: Using 'master' as the name for the initial branch. This default branch name
+! hint: will change to "main" in Git 3.0. To configure the initial branch name
+! hint: to use in all of your new repositories, which will suppress this warning,
+! hint: call:
+! hint:
+! hint: 	git config --global init.defaultBranch <name>
+! hint:
+! hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+! hint: 'development'. The just-created branch can be renamed via this command:
+! hint:
+! hint: 	git branch -m <name>
+! hint:
+! hint: Disable this message with "git config set --global advice.defaultBranchName false"
+! ls: cannot access '../sep': No such file or directory
+! fatal: options '--separate-git-dir' and '--bare' cannot be used together
+! warning: re-init: ignored --initial-branch=other
+! fatal: invalid initial branch name: 'a..b'
+! fatal: unknown hash algorithm 'nope'
+! fatal: unknown ref storage format specified via command line: 'nope'
+! hint: Using 'master' as the name for the initial branch. This default branch name
+! hint: will change to "main" in Git 3.0. To configure the initial branch name
+! hint: to use in all of your new repositories, which will suppress this warning,
+! hint: call:
+! hint:
+! hint: 	git config --global init.defaultBranch <name>
+! hint:
+! hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+! hint: 'development'. The just-created branch can be renamed via this command:
+! hint:
+! hint: 	git branch -m <name>
+! hint:
+! hint: Disable this message with "git config set --global advice.defaultBranchName false"
+! usage: git ...
+= 129
+
+$ mkdir -p ../tpl/hooks ../tpl/info; echo hk >../tpl/hooks/x; echo '*.t' >../tpl/info/exclude; ln -s x ../tpl/hooks/y; git init --template ../tpl ../t1; find ../t1/.git/hooks ../t1/.git/info | sort; git init --template= ../t2; ls ../t2/.git; git init --template=../notpl ../t3; (unset GIT_TEMPLATE_DIR; git -c init.templateDir=../tpl init -q ../t4); ls ../t4/.git/hooks; GIT_TEMPLATE_DIR=../tpl git init -q ../t5; ls ../t5/.git/hooks; for m in group all umask 0640 world true false 0640x; do git init --shared=$m ../sh-$m; git -C ../sh-$m config core.sharedRepository; done; git init --shared ../shx; git -C ../shx config core.sharedRepository
+| Initialized empty Git repository in /w/t1/.git/
+| ../t1/.git/hooks
+| ../t1/.git/hooks/x
+| ../t1/.git/hooks/y
+| ../t1/.git/info
+| ../t1/.git/info/exclude
+| Initialized empty Git repository in /w/t2/.git/
+| HEAD
+| config
+| objects
+| refs
+| Initialized empty Git repository in /w/t3/.git/
+| x
+| y
+| x
+| y
+| Initialized empty shared Git repository in /w/sh-group/.git/
+| 1
+| Initialized empty shared Git repository in /w/sh-all/.git/
+| 2
+| Initialized empty Git repository in /w/sh-umask/.git/
+| Initialized empty shared Git repository in /w/sh-0640/.git/
+| 0640
+| Initialized empty shared Git repository in /w/sh-world/.git/
+| 2
+| Initialized empty shared Git repository in /w/sh-true/.git/
+| 1
+| Initialized empty Git repository in /w/sh-false/.git/
+| Initialized empty shared Git repository in /w/shx/.git/
+| 1
+! hint: Using 'master' as the name for the initial branch. This default branch name
+! hint: will change to "main" in Git 3.0. To configure the initial branch name
+! hint: to use in all of your new repositories, which will suppress this warning,
+! hint: call:
+! hint:
+! hint: 	git config --global init.defaultBranch <name>
+! hint:
+! hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+! hint: 'development'. The just-created branch can be renamed via this command:
+! hint:
+! hint: 	git branch -m <name>
+! hint:
+! hint: Disable this message with "git config set --global advice.defaultBranchName false"
+! hint: Using 'master' as the name for the initial branch. This default branch name
+! hint: will change to "main" in Git 3.0. To configure the initial branch name
+! hint: to use in all of your new repositories, which will suppress this warning,
+! hint: call:
+! hint:
+! hint: 	git config --global init.defaultBranch <name>
+! hint:
+! hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+! hint: 'development'. The just-created branch can be renamed via this command:
+! hint:
+! hint: 	git branch -m <name>
+! hint:
+! hint: Disable this message with "git config set --global advice.defaultBranchName false"
+! warning: templates not found in /w/r/../notpl
+! hint: Using 'master' as the name for the initial branch. This default branch name
+! hint: will change to "main" in Git 3.0. To configure the initial branch name
+! hint: to use in all of your new repositories, which will suppress this warning,
+! hint: call:
+! hint:
+! hint: 	git config --global init.defaultBranch <name>
+! hint:
+! hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+! hint: 'development'. The just-created branch can be renamed via this command:
+! hint:
+! hint: 	git branch -m <name>
+! hint:
+! hint: Disable this message with "git config set --global advice.defaultBranchName false"
+! hint: Using 'master' as the name for the initial branch. This default branch name
+! hint: will change to "main" in Git 3.0. To configure the initial branch name
+! hint: to use in all of your new repositories, which will suppress this warning,
+! hint: call:
+! hint:
+! hint: 	git config --global init.defaultBranch <name>
+! hint:
+! hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+! hint: 'development'. The just-created branch can be renamed via this command:
+! hint:
+! hint: 	git branch -m <name>
+! hint:
+! hint: Disable this message with "git config set --global advice.defaultBranchName false"
+! hint: Using 'master' as the name for the initial branch. This default branch name
+! hint: will change to "main" in Git 3.0. To configure the initial branch name
+! hint: to use in all of your new repositories, which will suppress this warning,
+! hint: call:
+! hint:
+! hint: 	git config --global init.defaultBranch <name>
+! hint:
+! hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+! hint: 'development'. The just-created branch can be renamed via this command:
+! hint:
+! hint: 	git branch -m <name>
+! hint:
+! hint: Disable this message with "git config set --global advice.defaultBranchName false"
+! hint: Using 'master' as the name for the initial branch. This default branch name
+! hint: will change to "main" in Git 3.0. To configure the initial branch name
+! hint: to use in all of your new repositories, which will suppress this warning,
+! hint: call:
+! hint:
+! hint: 	git config --global init.defaultBranch <name>
+! hint:
+! hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+! hint: 'development'. The just-created branch can be renamed via this command:
+! hint:
+! hint: 	git branch -m <name>
+! hint:
+! hint: Disable this message with "git config set --global advice.defaultBranchName false"
+! hint: Using 'master' as the name for the initial branch. This default branch name
+! hint: will change to "main" in Git 3.0. To configure the initial branch name
+! hint: to use in all of your new repositories, which will suppress this warning,
+! hint: call:
+! hint:
+! hint: 	git config --global init.defaultBranch <name>
+! hint:
+! hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+! hint: 'development'. The just-created branch can be renamed via this command:
+! hint:
+! hint: 	git branch -m <name>
+! hint:
+! hint: Disable this message with "git config set --global advice.defaultBranchName false"
+! hint: Using 'master' as the name for the initial branch. This default branch name
+! hint: will change to "main" in Git 3.0. To configure the initial branch name
+! hint: to use in all of your new repositories, which will suppress this warning,
+! hint: call:
+! hint:
+! hint: 	git config --global init.defaultBranch <name>
+! hint:
+! hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+! hint: 'development'. The just-created branch can be renamed via this command:
+! hint:
+! hint: 	git branch -m <name>
+! hint:
+! hint: Disable this message with "git config set --global advice.defaultBranchName false"
+! hint: Using 'master' as the name for the initial branch. This default branch name
+! hint: will change to "main" in Git 3.0. To configure the initial branch name
+! hint: to use in all of your new repositories, which will suppress this warning,
+! hint: call:
+! hint:
+! hint: 	git config --global init.defaultBranch <name>
+! hint:
+! hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+! hint: 'development'. The just-created branch can be renamed via this command:
+! hint:
+! hint: 	git branch -m <name>
+! hint:
+! hint: Disable this message with "git config set --global advice.defaultBranchName false"
+! hint: Using 'master' as the name for the initial branch. This default branch name
+! hint: will change to "main" in Git 3.0. To configure the initial branch name
+! hint: to use in all of your new repositories, which will suppress this warning,
+! hint: call:
+! hint:
+! hint: 	git config --global init.defaultBranch <name>
+! hint:
+! hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+! hint: 'development'. The just-created branch can be renamed via this command:
+! hint:
+! hint: 	git branch -m <name>
+! hint:
+! hint: Disable this message with "git config set --global advice.defaultBranchName false"
+! fatal: bad boolean config value '0640x' for 'arg'
+! fatal: cannot change to '../sh-0640x': No such file or directory
+! hint: Using 'master' as the name for the initial branch. This default branch name
+! hint: will change to "main" in Git 3.0. To configure the initial branch name
+! hint: to use in all of your new repositories, which will suppress this warning,
+! hint: call:
+! hint:
+! hint: 	git config --global init.defaultBranch <name>
+! hint:
+! hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+! hint: 'development'. The just-created branch can be renamed via this command:
+! hint:
+! hint: 	git branch -m <name>
+! hint:
+! hint: Disable this message with "git config set --global advice.defaultBranchName false"
+
+$ GIT_DIR=../gd git init; ls ../gd/HEAD; GIT_DIR=../gd2 GIT_WORK_TREE=../gw git init; git --git-dir=../gd2 config core.worktree | wc -l; GIT_WORK_TREE=../gw git init ../gg; git --git-dir=../gd3 --work-tree=. init; git --bare init ../bb; git -C ../bb config core.bare; mkdir ../in; cd ../in; git --bare init; ls -d HEAD objects refs; cd ../r
+| Initialized empty Git repository in /w/gd/
+| ../gd/HEAD
+| Initialized empty Git repository in /w/gd2/
+| 1
+| Initialized empty Git repository in /w/gd3/
+| Initialized empty Git repository in /w/bb/
+| true
+| Initialized empty Git repository in /w/in/
+| HEAD
+| objects
+| refs
+! hint: Using 'master' as the name for the initial branch. This default branch name
+! hint: will change to "main" in Git 3.0. To configure the initial branch name
+! hint: to use in all of your new repositories, which will suppress this warning,
+! hint: call:
+! hint:
+! hint: 	git config --global init.defaultBranch <name>
+! hint:
+! hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+! hint: 'development'. The just-created branch can be renamed via this command:
+! hint:
+! hint: 	git branch -m <name>
+! hint:
+! hint: Disable this message with "git config set --global advice.defaultBranchName false"
+! hint: Using 'master' as the name for the initial branch. This default branch name
+! hint: will change to "main" in Git 3.0. To configure the initial branch name
+! hint: to use in all of your new repositories, which will suppress this warning,
+! hint: call:
+! hint:
+! hint: 	git config --global init.defaultBranch <name>
+! hint:
+! hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+! hint: 'development'. The just-created branch can be renamed via this command:
+! hint:
+! hint: 	git branch -m <name>
+! hint:
+! hint: Disable this message with "git config set --global advice.defaultBranchName false"
+! fatal: GIT_WORK_TREE (or --work-tree=<directory>) not allowed without specifying GIT_DIR (or --git-dir=<directory>)
+! hint: Using 'master' as the name for the initial branch. This default branch name
+! hint: will change to "main" in Git 3.0. To configure the initial branch name
+! hint: to use in all of your new repositories, which will suppress this warning,
+! hint: call:
+! hint:
+! hint: 	git config --global init.defaultBranch <name>
+! hint:
+! hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+! hint: 'development'. The just-created branch can be renamed via this command:
+! hint:
+! hint: 	git branch -m <name>
+! hint:
+! hint: Disable this message with "git config set --global advice.defaultBranchName false"
+! hint: Using 'master' as the name for the initial branch. This default branch name
+! hint: will change to "main" in Git 3.0. To configure the initial branch name
+! hint: to use in all of your new repositories, which will suppress this warning,
+! hint: call:
+! hint:
+! hint: 	git config --global init.defaultBranch <name>
+! hint:
+! hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+! hint: 'development'. The just-created branch can be renamed via this command:
+! hint:
+! hint: 	git branch -m <name>
+! hint:
+! hint: Disable this message with "git config set --global advice.defaultBranchName false"
+! hint: Using 'master' as the name for the initial branch. This default branch name
+! hint: will change to "main" in Git 3.0. To configure the initial branch name
+! hint: to use in all of your new repositories, which will suppress this warning,
+! hint: call:
+! hint:
+! hint: 	git config --global init.defaultBranch <name>
+! hint:
+! hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+! hint: 'development'. The just-created branch can be renamed via this command:
+! hint:
+! hint: 	git branch -m <name>
+! hint:
+! hint: Disable this message with "git config set --global advice.defaultBranchName false"
+
+$ B=$(git rev-parse HEAD); git update-index --add --cacheinfo 160000,$B,sm; git rm -q --cached sm; git submodule; git submodule status; git submodule summary
+
+$ cd /w/r; git for-each-ref
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 commit	refs/heads/full
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 commit	refs/heads/lk
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 commit	refs/heads/lk2
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 commit	refs/heads/lk9
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 commit	refs/heads/main
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 commit	refs/heads/nb
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 commit	refs/heads/nc
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 commit	refs/heads/rem
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 commit	refs/heads/rem2
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 commit	refs/heads/rem3
+| cc90686f552eb0166d8d53bd0cca30884e2571b2 commit	refs/heads/side
+| cc90686f552eb0166d8d53bd0cca30884e2571b2 commit	refs/heads/side2
+| 35bbe1eb5a67e402abad28876b147af9328c518f commit	refs/heads/tr
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 commit	refs/heads/tr2
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 commit	refs/heads/void
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 commit	refs/heads/w
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 commit	refs/heads/wt3
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 commit	refs/remotes/origin/HEAD
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 commit	refs/remotes/origin/main
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 commit	refs/remotes/origin/rem
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 commit	refs/remotes/origin/rem2
+| 30d9b65882d4b6ef6f785531b79411b481d02a94 commit	refs/tags/v1
+
+$ git status --porcelain=v2 --branch
+| # branch.oid 30d9b65882d4b6ef6f785531b79411b481d02a94
+| # branch.head main
+
+$ git ls-files -s
+| 100644 5626abf0f72e58d7a153368ba57db4c673c0e171 0	a
+| 100644 f719efd430d52bcfc8566a43b2eb655688d38871 0	b
+
+$ git reflog show --all 2>/dev/null | sort
+| 30d9b65 HEAD@{0}: checkout: moving from w1 to main
+| 30d9b65 HEAD@{1}: checkout: moving from main to w1
+| 30d9b65 HEAD@{2}: commit: two
+| 30d9b65 refs/heads/full@{0}: branch: Created from HEAD
+| 30d9b65 refs/heads/lk2@{0}: branch: Created from HEAD
+| 30d9b65 refs/heads/lk9@{0}: branch: Created from HEAD
+| 30d9b65 refs/heads/lk@{0}: branch: Created from HEAD
+| 30d9b65 refs/heads/main@{0}: commit: two
+| 30d9b65 refs/heads/nb@{0}: branch: Created from v1
+| 30d9b65 refs/heads/nc@{0}: branch: Created from HEAD
+| 30d9b65 refs/heads/rem2@{0}: branch: Created from refs/remotes/origin/rem2
+| 30d9b65 refs/heads/rem3@{0}: branch: Created from HEAD
+| 30d9b65 refs/heads/rem@{0}: branch: Created from HEAD
+| 30d9b65 refs/heads/tr2@{0}: branch: Created from origin/rem
+| 30d9b65 refs/heads/tr@{1}: branch: Created from origin/rem
+| 30d9b65 refs/heads/void@{0}: branch: Created from HEAD
+| 30d9b65 refs/heads/w@{0}: branch: Created from HEAD
+| 30d9b65 refs/heads/wt3@{0}: branch: Created from HEAD
+| 30d9b65 refs/remotes/origin/HEAD@{0}: fetch
+| 30d9b65 refs/remotes/origin/main@{0}: update by push
+| 30d9b65 refs/remotes/origin/rem2@{0}: update by push
+| 30d9b65 refs/remotes/origin/rem@{0}: update by push
+| 30d9b65 worktrees/lk9/HEAD@{0}: reset: moving to HEAD
+| 30d9b65 worktrees/lk9/HEAD@{1}: 
+| 30d9b65 worktrees/nc/HEAD@{0}: 
+| 30d9b65 worktrees/rel/HEAD@{0}: 
+| 30d9b65 worktrees/rem3/HEAD@{0}: reset: moving to HEAD
+| 30d9b65 worktrees/rem3/HEAD@{1}: 
+| 30d9b65 worktrees/void/HEAD@{0}: reset: moving to HEAD
+| 30d9b65 worktrees/void/HEAD@{1}: 
+| 30d9b65 worktrees/w/HEAD@{0}: reset: moving to HEAD
+| 30d9b65 worktrees/w/HEAD@{1}: 
+| 30d9b65 worktrees/wt/HEAD@{2}: checkout: moving from tr to main
+| 30d9b65 worktrees/wt/HEAD@{4}: reset: moving to HEAD
+| 30d9b65 worktrees/wt/HEAD@{5}: 
+| 30d9b65 worktrees/wt2/HEAD@{0}: reset: moving to HEAD
+| 30d9b65 worktrees/wt2/HEAD@{1}: 
+| 30d9b65 worktrees/wt3/HEAD@{0}: reset: moving to HEAD
+| 30d9b65 worktrees/wt3/HEAD@{1}: 
+| 35bbe1e refs/heads/tr@{0}: commit: inwt
+| 35bbe1e worktrees/wt/HEAD@{0}: reset: moving to HEAD
+| 35bbe1e worktrees/wt/HEAD@{1}: checkout: moving from main to tr
+| 35bbe1e worktrees/wt/HEAD@{3}: commit: inwt
+| cc90686 HEAD@{3}: commit (initial): one
+| cc90686 refs/heads/main@{1}: commit (initial): one
+| cc90686 refs/heads/side2@{0}: branch: Created from HEAD~1
+| cc90686 refs/heads/side@{0}: branch: Created from HEAD~1
+| cc90686 worktrees/w3/HEAD@{0}: reset: moving to HEAD
+| cc90686 worktrees/w3/HEAD@{1}: 
+
+$ find . -name .git -prune -o -type f -print | LC_ALL=C sort | while read -r f; do printf '== %s\n' "$f"; cat "$f"; done
+| == ./a
+| one
+| == ./b
+| two
+
+$ cat .git/HEAD
+| ref: refs/heads/main
+

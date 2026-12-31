@@ -177,7 +177,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
     def test_release_check_verifies_the_exact_unpublished_package_graph(self) -> None:
         justfile = (ROOT / "justfile").read_text()
         recipe = justfile.split("\nrelease-check:\n", 1)[1].split("\n# Create and push", 1)[0]
-        staged, unstaged = recipe.split("# The contrib crates", 1)
+        staged, unstaged = recipe.split("# The other contrib crates", 1)
 
         # New internal dependencies are absent from crates.io until publication.
         # Cargo stages them together only when every release package is selected.
@@ -186,12 +186,13 @@ class ReleaseWorkflowTests(unittest.TestCase):
             "bashkit-monty-types",
             "bashkit-monty",
             "bashkit",
+            "bashkit-git",
             "bashkit-scripted-tool",
         ):
             self.assertRegex(staged, rf"-p {package}(?:\s|$)")
         self.assertIn("--dry-run", staged)
         self.assertNotIn("--no-verify", staged)
-        # Cargo can't stage the contrib crates that the CLI depends on, so a
+        # Cargo can't stage these two dependencies of the CLI, so a
         # dry run of the CLI would look for their new version on crates.io.
         self.assertNotIn("-p bashkit-cli", staged)
         self.assertRegex(
@@ -202,8 +203,8 @@ class ReleaseWorkflowTests(unittest.TestCase):
 
     def test_contrib_crates_are_released_with_bashkit(self) -> None:
         """Every publishable crate in contrib/ has bashkit's version and a job
-        in publish.yml. Each has its own workspace, so a version bump of the
-        root workspace does not reach it."""
+        in publish.yml. Most have a workspace of their own, so a version bump
+        of the root workspace does not reach them."""
         version = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["package"]["version"]
         publish = (ROOT / ".github/workflows/publish.yml").read_text()
         jobs = yaml.safe_load(publish)["jobs"]
@@ -216,6 +217,13 @@ class ReleaseWorkflowTests(unittest.TestCase):
             if package.get("publish", True) is False:
                 continue
             name, folder = package["name"], path.parent.name
+            if package["version"] == {"workspace": True}:
+                # A member of the root workspace is staged with the others.
+                self.assertRegex(recipe, rf"-p {name}(?:\s|$)")
+                self.assertIn(f"publish-{name}", jobs["publish-bashkit-cli"]["needs"])
+                self.assertIn(f"publish-{name}", jobs["verify-publish"]["needs"])
+                self.assertIn(name, verified)
+                continue
             found.append(name)
             with self.subTest(crate=name):
                 self.assertEqual(package["version"], version)

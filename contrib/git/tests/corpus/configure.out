@@ -1,0 +1,447 @@
+$ git init -q . && git config user.name 'Some One' && git config --get user.name && cat .git/config
+| Some One
+| [core]
+| 	repositoryformatversion = 0
+| 	filemode = true
+| 	bare = false
+| 	logallrefupdates = true
+| [user]
+| 	name = Some One
+
+$ git config list --local
+| core.repositoryformatversion=0
+| core.filemode=true
+| core.bare=false
+| core.logallrefupdates=true
+| user.name=Some One
+
+$ git config --list --show-origin --show-scope
+| global	file:/w/home/.gitconfig	init.defaultbranch=main
+| local	file:.git/config	core.repositoryformatversion=0
+| local	file:.git/config	core.filemode=true
+| local	file:.git/config	core.bare=false
+| local	file:.git/config	core.logallrefupdates=true
+| local	file:.git/config	user.name=Some One
+
+$ git config set section.key value && git config get section.key
+| value
+
+$ git config set --append section.key 'second value' && git config get --all section.key
+| value
+| second value
+
+$ git config get section.key
+| second value
+
+$ git config --get-all section.key
+| value
+| second value
+
+$ git config --get section.key
+| second value
+
+$ git config section.key other
+! warning: section.key has multiple values
+! error: cannot overwrite multiple values with a single value
+!        Use a regexp, --add or --replace-all to change section.key.
+= 5
+
+$ git config set --all section.key other && cat .git/config
+| [core]
+| 	repositoryformatversion = 0
+| 	filemode = true
+| 	bare = false
+| 	logallrefupdates = true
+| [user]
+| 	name = Some One
+| [section]
+| 	key = other
+
+$ git config --add section.key third && git config --replace-all section.key new third && git config --get-all section.key
+| other
+| new
+
+$ git config set --value=new section.key newer && git config --get-all section.key
+| other
+| newer
+
+$ git config --unset section.key; echo $?
+| 5
+! warning: section.key has multiple values
+
+$ git config --unset-all section.key; echo $?
+| 0
+
+$ git config --unset section.key
+= 5
+
+$ git config unset nope.x
+= 5
+
+$ git config 'remote.or igin.url' '  spaces # and "quotes" \ back ' && cat .git/config && git config --get 'remote.or igin.url'
+| [core]
+| 	repositoryformatversion = 0
+| 	filemode = true
+| 	bare = false
+| 	logallrefupdates = true
+| [user]
+| 	name = Some One
+| [remote "or igin"]
+| 	url = "  spaces # and \"quotes\" \\ back "
+|   spaces # and "quotes" \ back 
+
+$ git config num.k 2k && git config --type=int num.k && git config --int num.k && git config --type=int --get num.k && git config --bool num.k
+| 2048
+| 2048
+| 2048
+| true
+
+$ git config flag.on yes && git config --type=bool flag.on && git config --bool-or-int flag.on && git config --bool-or-int num.k && git config --type=int flag.on
+| true
+| true
+| 2048
+! fatal: bad numeric config value 'yes' for 'flag.on' in file .git/config: invalid unit
+= 128
+
+$ git config p.path '~/x' && git config --type=path p.path && git config --path p.path
+| /w/home/x
+| /w/home/x
+
+$ git config e.date '2 days ago' && git config --type=expiry-date e.never never
+
+$ git config --type=expiry-date --get e.never
+| 0
+
+$ git config e.never
+| never
+
+$ git config c.red 'bold red' && git config --type=color c.red | cat -v && git config --get-color c.none 'blue reverse' | cat -v && git config --get-color c.red | cat -v
+| ^[[1;31m
+| ^[[7;34m^[[1;31m\
+
+$ git config --type=color c.bad nocolor
+! error: invalid color value: nocolor
+! fatal: cannot parse color 'nocolor'
+= 128
+
+$ git config --get-colorbool color.ui
+= 1
+
+$ git config color.ui always
+
+$ git config --get-colorbool color.ui true
+| true
+
+$ git config --get-colorbool color.diff false
+| true
+
+$ git config set --type=bool flag.off off && git config flag.off && git config --bool flag.bad 1 && git config flag.bad && git config --bool flag.bad maybe
+| false
+| true
+! fatal: bad boolean config value 'maybe' for 'flag.bad'
+= 128
+
+$ git config set --type=nope a.b c
+! fatal: unrecognized --type argument, nope
+= 128
+
+$ git config --type=int num.k abc
+! fatal: bad numeric config value 'abc' for 'num.k': invalid unit
+= 128
+
+$ git config --get-regexp '^num|flag'
+| num.k 2k
+| flag.on yes
+| flag.off false
+| flag.bad true
+
+$ git config --name-only --get-regexp 'flag.*'
+| flag.on
+| flag.off
+| flag.bad
+
+$ git config get --all --show-names --regexp 'flag.*'
+| flag.on yes
+| flag.off false
+| flag.bad true
+
+$ git config --get-regexp nothing
+= 1
+
+$ git config -z --list | tr '\0' '@'
+| init.defaultbranch
+| main@core.repositoryformatversion
+| 0@core.filemode
+| true@core.bare
+| false@core.logallrefupdates
+| true@user.name
+| Some One@remote.or igin.url
+|   spaces # and "quotes" \ back @num.k
+| 2k@flag.on
+| yes@flag.off
+| false@flag.bad
+| true@p.path
+| ~/x@e.date
+| 2 days ago@e.never
+| never@c.red
+| bold red@color.ui
+| always@\
+
+$ echo; git config --rename-section flag marks && git config --list | grep marks
+| 
+| marks.on=yes
+| marks.off=false
+| marks.bad=true
+
+$ git config --remove-section marks && cat .git/config
+| [core]
+| 	repositoryformatversion = 0
+| 	filemode = true
+| 	bare = false
+| 	logallrefupdates = true
+| [user]
+| 	name = Some One
+| [remote "or igin"]
+| 	url = "  spaces # and \"quotes\" \\ back "
+| [num]
+| 	k = 2k
+| [p]
+| 	path = ~/x
+| [e]
+| 	date = 2 days ago
+| 	never = never
+| [c]
+| 	red = bold red
+| [color]
+| 	ui = always
+
+$ git config --remove-section marks
+! fatal: no such section: marks
+= 128
+
+$ git config rename-section num.sub nope
+! fatal: no such section: num.sub
+= 128
+
+$ git config rename-section num counts && git config remove-section counts
+
+$ git config bad
+! error: key does not contain a section: bad
+= 1
+
+$ git config 'bad key.x' y
+! error: invalid key: bad key.x
+= 1
+
+$ git config .x y
+! error: key does not contain a section: .x
+= 2
+
+$ git config a.1x y
+! error: invalid key: a.1x
+= 1
+
+$ git config 'a.b
+> c.d' y
+! error: invalid key (newline): a.b
+! c.d
+= 1
+
+$ git config -f other.cfg x.y z && cat other.cfg && git config --file other.cfg --list && git config -f missing.cfg --list
+| [x]
+| 	y = z
+| x.y=z
+! fatal: unable to read config file 'missing.cfg': No such file or directory
+= 128
+
+$ printf '[a]\n\tb = 1\n[include]\n\tpath = inc.cfg\n' >top.cfg && printf '[a]\n\tb = 2\n[c "D.e"]\n\tf\n' >inc.cfg && git config -f top.cfg --list; git config -f top.cfg --includes --list
+| a.b=1
+| include.path=inc.cfg
+| a.b=1
+| include.path=inc.cfg
+| a.b=2
+| c.D.e.f
+
+$ git config -f top.cfg --includes --show-origin --get-all a.b
+| file:top.cfg	1
+| file:inc.cfg	2
+
+$ git config --file inc.cfg --get c.D.e.f
+| 
+
+$ git config --file inc.cfg --bool c.D.e.f
+| true
+
+$ git config -f inc.cfg C.D.e.F
+| 
+
+$ git config -f inc.cfg c.d.e.f
+= 1
+
+$ printf '[a]\n b = "x\\ty" ; note\n c = one \\\n two\n d = "a;b"#x\n[A "s"] e=1\n' | git config --file - --list
+| a.b=x	y
+| a.c=one  two
+| a.d=a;b
+| a.s.e=1
+
+$ printf '[broken\n' >bad.cfg; git config -f bad.cfg --list
+! fatal: bad config line 1 in file bad.cfg
+= 128
+
+$ printf '[a]\nb = "open\n' >bad.cfg; git config -f bad.cfg a.b
+! fatal: bad config line 2 in file bad.cfg
+= 128
+
+$ printf '[a]\nb = \\q\n' >bad.cfg; git config -f bad.cfg a.b
+! fatal: bad config line 2 in file bad.cfg
+= 128
+
+$ git -c x.y=1 -c x.z config --get-regexp '^x'
+| x.y 1
+| x.z
+
+$ git -c x.y= config x.y
+| 
+
+$ GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=q.a GIT_CONFIG_VALUE_0=1 GIT_CONFIG_KEY_1=q.b GIT_CONFIG_VALUE_1=2 git config --get-regexp '^q'
+| q.a 1
+| q.b 2
+
+$ GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=q.a git config q.a
+! error: missing config value GIT_CONFIG_VALUE_0
+! fatal: unable to parse command-line config
+= 128
+
+$ git --config-env=z.y=HOME config z.y
+| /w/home
+
+$ git --config-env=z.y=NOPE config z.y
+! fatal: missing environment variable 'NOPE' for configuration 'z.y'
+= 128
+
+$ git config --global a.global yes && git config --show-scope a.global && cat ~/.gitconfig && git config --global --unset a.global
+| global	yes
+| [init]
+| 	defaultBranch = main
+| [a]
+| 	global = yes
+
+$ git config --default fallback --get not.there
+| fallback
+
+$ git config get --default=x not.there
+| x
+
+$ printf '# top\n[k]\n\t# about v\n\tv = 1 # why\n\tw = 2\n[k]\n\tx = 3\n' >c.cfg && git config -f c.cfg k.v 9 && git config -f c.cfg k.n new && git config -f c.cfg --unset k.w && git config -f c.cfg --unset k.x && cat c.cfg; git config --comment 'by hand' m.n 1 && git config set --comment='# more' m.o 2 && tail -3 .git/config
+| # top
+| [k]
+| 	# about v
+| 	v = 9
+| [k]
+| 	n = new
+| [m]
+| 	n = 1 # by hand
+| 	o = 2 # more
+
+$ git config -f c.cfg --fixed-value --replace-all k.v a. 9 && git config -f c.cfg --fixed-value --get k.v a. && git config -f c.cfg --get k.v 'a\.'
+| a.
+| a.
+
+$ git config includeIf.gitdir:/w/.path ../../yes.cfg && printf '[got]\n\tit = 1\n' >yes.cfg
+
+$ git config got.it
+= 1
+
+$ git config includeIf.onbranch:main.path ../yes.cfg && git config got.it && git checkout -q -b other && git config got.it
+| 1
+= 1
+
+$ git config --edit
+
+$ EDITOR='sed -i s/Some/Any/' git config edit && git config user.name
+| Any One
+
+$ git config --worktree a.b c && git config a.b
+| c
+
+$ git config --get-urlmatch http https://x.example/y
+= 1
+
+$ git config http.sslVerify true && git config http.https://x.example.proxy p && git config --get-urlmatch http https://x.example/y && git config get --url=https://x.example/z http.proxy
+| http.proxy p
+| http.sslverify true
+| p
+
+$ cd / && git config --local a.b; git config x.y
+! fatal: --local can only be used inside a git repository
+= 1
+
+$ cd / && git config --blob HEAD:x a.b; cd /w/r && git add inc.cfg && git commit -qm x && git config --blob HEAD:inc.cfg --list; git config get
+| a.b=2
+| c.D.e.f
+! fatal: --blob can only be used inside a git repository
+! error: wrong number of arguments, should be 1
+= 129
+
+$ git config set a.b
+! error: missing value to set to the variable 'a.b'
+= 129
+
+$ git config --get a.b c d e
+! error: wrong number of arguments, should be from 1 to 2
+= 129
+
+$ git config --get --unset a.b
+! error: options '--unset' and '--get' cannot be used together
+= 129
+
+$ cd /w/r; git for-each-ref
+| 625febc6e976b04641b36e4a18f41f80e7ea7c6a commit	refs/heads/other
+
+$ git status --porcelain=v2 --branch
+| # branch.oid 625febc6e976b04641b36e4a18f41f80e7ea7c6a
+| # branch.head other
+| ? bad.cfg
+| ? c.cfg
+| ? other.cfg
+| ? top.cfg
+| ? yes.cfg
+
+$ git ls-files -s
+| 100644 051969089884e12a46b260a57d86dc5ddc8191a1 0	inc.cfg
+
+$ git reflog show --all 2>/dev/null | sort
+| \x1b[33m625febc\x1b[m HEAD@{0}: commit (initial): x
+| \x1b[33m625febc\x1b[m refs/heads/other@{0}: commit (initial): x
+
+$ find . -name .git -prune -o -type f -print | LC_ALL=C sort | while read -r f; do printf '== %s\n' "$f"; cat "$f"; done
+| == ./bad.cfg
+| [a]
+| b = \q
+| == ./c.cfg
+| # top
+| [k]
+| 	# about v
+| 	v = a.
+| [k]
+| 	n = new
+| == ./inc.cfg
+| [a]
+| 	b = 2
+| [c "D.e"]
+| 	f
+| == ./other.cfg
+| [x]
+| 	y = z
+| == ./top.cfg
+| [a]
+| 	b = 1
+| [include]
+| 	path = inc.cfg
+| == ./yes.cfg
+| [got]
+| 	it = 1
+
+$ cat .git/HEAD
+| ref: refs/heads/other
+

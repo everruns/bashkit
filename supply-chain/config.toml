@@ -26,6 +26,10 @@ criteria = "safe-to-deploy"
 audit-as-crates-io = false
 criteria = "safe-to-deploy"
 
+[policy.bashkit-git]
+audit-as-crates-io = false
+criteria = "safe-to-deploy"
+
 [policy.bashkit-js]
 audit-as-crates-io = false
 criteria = "safe-to-deploy"
@@ -758,7 +762,7 @@ version = "2.5.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.fetchkit]]
-version = "0.7.2"
+version = "0.7.3"
 criteria = "safe-to-deploy"
 
 [[exemptions.fetchkit-cli]]
@@ -1048,6 +1052,11 @@ criteria = "safe-to-deploy"
 [[exemptions.idna_adapter]]
 version = "1.0.0"
 criteria = "safe-to-deploy"
+
+[[exemptions.imara-diff]]
+version = "0.2.0"
+criteria = "safe-to-deploy"
+notes = "For contrib/git. Read: no I/O; unsafe only for the vector of the Myers search, whose indexes stay within its two halves."
 
 [[exemptions.include_dir]]
 version = "0.7.4"
@@ -1580,7 +1589,7 @@ version = "0.13.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.pdf-inspector]]
-version = "1.25.2"
+version = "1.27.2"
 criteria = "safe-to-deploy"
 
 [[exemptions.pem-rfc7468]]
@@ -2199,8 +2208,18 @@ version = "0.5.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.sha1]]
+version = "0.10.7"
+criteria = "safe-to-deploy"
+notes = "For contrib/git, below sha1-checked. RustCrypto; unsafe for SIMD and a cast between equal layouts."
+
+[[exemptions.sha1]]
 version = "0.11.0"
 criteria = "safe-to-deploy"
+
+[[exemptions.sha1-checked]]
+version = "0.10.0"
+criteria = "safe-to-deploy"
+notes = "For contrib/git. RustCrypto; one unsafe cast between equal layouts."
 
 [[exemptions.sha2]]
 version = "0.10.9"

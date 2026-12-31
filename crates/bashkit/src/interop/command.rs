@@ -43,6 +43,7 @@ use super::fs::{
 };
 use crate::command::{RemoteCall, RemoteIo};
 use crate::interpreter::output::Stream;
+use crate::time_compat::{SystemTime, UNIX_EPOCH};
 use crate::{
     Command, CommandContext, CommandInput, CommandOutput, CommandStatus, Error, FileSystem, Result,
     async_trait,
@@ -252,6 +253,12 @@ struct WireCall {
     args: Vec<String>,
     env: HashMap<String, String>,
     cwd: PathBuf,
+    /// The script's clock, in milliseconds from 1970. A shell from before this
+    /// field leaves the add-on with the host's clock.
+    #[serde(default)]
+    now_ms: Option<i64>,
+    #[serde(default)]
+    home: Option<String>,
     /// Milliseconds left of the execution's time limit.
     #[serde(default)]
     deadline_ms: Option<u64>,
@@ -780,6 +787,8 @@ impl Command for ImportedCommand {
             args: ctx.args.to_vec(),
             env: ctx.env.clone(),
             cwd: ctx.cwd.to_path_buf(),
+            now_ms: Some(to_unix_ms(ctx.now())),
+            home: ctx.home().map(str::to_string),
             deadline_ms: ctx.remaining_deadline().map(millis),
             http,
         })?;
@@ -959,6 +968,22 @@ unsafe extern "C" fn command_execute(
     unsafe { report(err, body) }
 }
 
+fn to_unix_ms(time: SystemTime) -> i64 {
+    match time.duration_since(UNIX_EPOCH) {
+        Ok(after) => i64::try_from(after.as_millis()).unwrap_or(i64::MAX),
+        Err(before) => i64::try_from(before.duration().as_millis()).map_or(i64::MIN, |ms| -ms),
+    }
+}
+
+fn from_unix_ms(ms: i64) -> SystemTime {
+    let distance = Duration::from_millis(ms.unsigned_abs());
+    let time = match ms < 0 {
+        true => UNIX_EPOCH.checked_sub(distance),
+        false => UNIX_EPOCH.checked_add(distance),
+    };
+    time.unwrap_or(UNIX_EPOCH)
+}
+
 async fn run(
     command: &dyn Command,
     request: WireCall,
@@ -974,6 +999,8 @@ async fn run(
         io: shell.clone(),
         #[cfg(feature = "http_client")]
         http_client: request.http.map(|limits| remote_http(&shell, limits)),
+        now: request.now_ms.map_or_else(SystemTime::now, from_unix_ms),
+        home: request.home,
         deadline: request.deadline_ms.map(Duration::from_millis),
     }
     .context()?;

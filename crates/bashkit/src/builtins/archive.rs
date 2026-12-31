@@ -1564,7 +1564,10 @@ async fn list_tar(
             }
         };
 
-        if verbose {
+        // What pax keeps for itself (`git archive` writes one) is no member.
+        let own = matches!(header[156], b'g' | b'x');
+        if own {
+        } else if verbose {
             // Parse mode
             let mode = parse_octal(&header[100..108]) as u32;
             let size_val = parse_octal(&header[124..136]);
@@ -1900,8 +1903,6 @@ impl Builtin for Gunzip {
             stdin: ctx.stdin,
             #[cfg(feature = "http_client")]
             http_client: ctx.http_client,
-            #[cfg(feature = "git")]
-            git_client: ctx.git_client,
             #[cfg(feature = "ssh")]
             ssh_client: ctx.ssh_client,
             shell: ctx.shell,
@@ -2396,8 +2397,6 @@ mod tests {
             stdin: None,
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -2410,6 +2409,37 @@ mod tests {
                 let name = tar_list_name(&ctx, input).unwrap();
                 assert_eq!(&*name, String::from_utf8_lossy(input).as_ref());
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn tar_lists_no_pax_headers() {
+        // `git archive` starts with a `g` header that holds the commit.
+        let mut bash = crate::Bash::new();
+        let made = bash
+            .exec("cd /tmp; echo hello >a; tar -cf a.tar a")
+            .await
+            .unwrap();
+        assert_eq!(made.exit_code, 0, "{}", made.stderr);
+        let plain = bash.fs().read_file(Path::new("/tmp/a.tar")).await.unwrap();
+        for kind in *b"gx" {
+            let mut header = plain[..1024].to_vec();
+            header[156] = kind;
+            header[148..156].fill(b' ');
+            let sum: u32 = header[..512].iter().map(|b| u32::from(*b)).sum();
+            header[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+            // The content of a pax header: a length and `key=value`.
+            header[512..518].copy_from_slice(b"6 a=b\n");
+            header.extend_from_slice(&plain);
+            bash.fs()
+                .write_file(Path::new("/tmp/b.tar"), &header)
+                .await
+                .unwrap();
+            let listed = bash
+                .exec("cd /tmp; tar -tf b.tar; tar -tvf b.tar | wc -l")
+                .await
+                .unwrap();
+            assert_eq!(listed.stdout, "a\n1\n", "{}", listed.stderr);
         }
     }
 
@@ -2438,8 +2468,6 @@ mod tests {
             stdin: None,
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -2460,8 +2488,6 @@ mod tests {
             stdin: None,
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -2542,8 +2568,6 @@ mod tests {
             stdin: None,
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -2582,8 +2606,6 @@ mod tests {
             stdin: None,
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -2607,8 +2629,6 @@ mod tests {
             stdin: None,
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -2646,8 +2666,6 @@ mod tests {
             stdin: None,
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -2674,8 +2692,6 @@ mod tests {
             stdin: None,
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -2705,8 +2721,6 @@ mod tests {
             stdin: None,
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -2742,8 +2756,6 @@ mod tests {
             stdin: None,
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -2763,8 +2775,6 @@ mod tests {
             stdin: None,
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -2797,8 +2807,6 @@ mod tests {
             stdin: None,
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -2830,8 +2838,6 @@ mod tests {
             stdin: None,
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -2850,8 +2856,6 @@ mod tests {
             stdin: None,
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -2884,8 +2888,6 @@ mod tests {
             stdin: None,
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -2912,8 +2914,6 @@ mod tests {
             stdin: None,
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -2943,8 +2943,6 @@ mod tests {
             stdin: None,
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -2972,8 +2970,6 @@ mod tests {
             stdin: None,
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -3007,8 +3003,6 @@ mod tests {
             stdin: None,
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,
@@ -3026,8 +3020,6 @@ mod tests {
             stdin: None,
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             shell: None,

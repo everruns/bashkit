@@ -1,0 +1,414 @@
+$ git init -q . && for i in 1 2 3 4 5 6 7 8 9 10; do commit "c$i" f "line $i"; git tag "t$i"; done
+
+$ git bisect start
+| status: waiting for both 'good' and 'bad' commits
+
+$ git bisect log
+| git bisect start
+| # status: waiting for both 'good' and 'bad' commits
+
+$ git bisect bad
+| status: waiting for 'good' commit(s), 'bad' commit known
+
+$ git bisect good t1
+| Bisecting: 4 revisions left to test after this (roughly 2 steps)
+| [9eae5858c4137cefbaddb38bda8baae2ba57b999] c5
+
+$ git bisect log
+| git bisect start
+| # status: waiting for both 'good' and 'bad' commits
+| # bad: [00761131b89fa171c473c8c360be80be9cbb74ee] c10
+| git bisect bad 00761131b89fa171c473c8c360be80be9cbb74ee
+| # status: waiting for 'good' commit(s), 'bad' commit known
+| # good: [66be5c3872bd1cd1750086b2391e78f4d491aa9a] c1
+| git bisect good 66be5c3872bd1cd1750086b2391e78f4d491aa9a
+
+$ git bisect visualize --oneline 2>&1 | head -5
+| 0076113 c10
+| 16fcd49 c9
+| 95da186 c8
+| 456c168 c7
+| 4088523 c6
+
+$ git bisect terms
+| Your current terms are 'good' for the old state
+| and 'bad' for the new state.
+
+$ git bisect good
+| Bisecting: 2 revisions left to test after this (roughly 1 step)
+| [456c1681f7c8fd48c691f6d3c9c2fd5482d92f67] c7
+
+$ git status
+| HEAD detached at 456c168
+| You are currently bisecting, started from branch 'main'.
+|   (use "git bisect reset" to get back to the original branch)
+| 
+| nothing to commit, working tree clean
+
+$ git bisect bad
+| Bisecting: 0 revisions left to test after this (roughly 0 steps)
+| [40885237af8e2855fc88046da976a021bb7bc30a] c6
+
+$ git bisect skip
+| There are only 'skip'ped commits left to test.
+| The first 'bad' commit could be any of:
+| 40885237af8e2855fc88046da976a021bb7bc30a
+| 456c1681f7c8fd48c691f6d3c9c2fd5482d92f67
+| We cannot bisect more!
+= 2
+
+$ git bisect log
+| git bisect start
+| # status: waiting for both 'good' and 'bad' commits
+| # bad: [00761131b89fa171c473c8c360be80be9cbb74ee] c10
+| git bisect bad 00761131b89fa171c473c8c360be80be9cbb74ee
+| # status: waiting for 'good' commit(s), 'bad' commit known
+| # good: [66be5c3872bd1cd1750086b2391e78f4d491aa9a] c1
+| git bisect good 66be5c3872bd1cd1750086b2391e78f4d491aa9a
+| # good: [9eae5858c4137cefbaddb38bda8baae2ba57b999] c5
+| git bisect good 9eae5858c4137cefbaddb38bda8baae2ba57b999
+| # bad: [456c1681f7c8fd48c691f6d3c9c2fd5482d92f67] c7
+| git bisect bad 456c1681f7c8fd48c691f6d3c9c2fd5482d92f67
+| # skip: [40885237af8e2855fc88046da976a021bb7bc30a] c6
+| git bisect skip 40885237af8e2855fc88046da976a021bb7bc30a
+| # only skipped commits left to test
+| # possible first 'bad' commit: [456c1681f7c8fd48c691f6d3c9c2fd5482d92f67] c7
+| # possible first 'bad' commit: [40885237af8e2855fc88046da976a021bb7bc30a] c6
+
+$ git bisect replay nowhere
+! error: cannot read file 'nowhere' for replaying
+= 1
+
+$ git bisect reset
+! Previous HEAD position was 4088523 c6
+! Switched to branch 'main'
+
+$ git status -sb
+| ## main
+
+$ git bisect start t10 t2
+| Bisecting: 3 revisions left to test after this (roughly 2 steps)
+| [40885237af8e2855fc88046da976a021bb7bc30a] c6
+
+$ git bisect skip t4..t6
+| Bisecting: 3 revisions left to test after this (roughly 2 steps)
+| [456c1681f7c8fd48c691f6d3c9c2fd5482d92f67] c7
+
+$ git bisect good t3
+| Bisecting: 3 revisions left to test after this (roughly 2 steps)
+| [95da1867972899b33689249a3b267187513534da] c8
+
+$ git bisect bad t7
+| Bisecting: 1 revision left to test after this (roughly 1 step)
+| [0a83234ac8545578aa352ddb000758054f795661] c4
+
+$ git bisect reset t5 && git log --oneline -1
+| 9eae585 c5
+! Previous HEAD position was 0a83234 c4
+! HEAD is now at 9eae585 c5
+
+$ git checkout -q main && git bisect start --term-new=broken --term-old=fixed; git bisect broken t9
+| status: waiting for both 'fixed' and 'broken' commits
+| status: waiting for 'fixed' commit(s), 'broken' commit known
+
+$ git bisect fixed t3
+| Bisecting: 2 revisions left to test after this (roughly 2 steps)
+| [40885237af8e2855fc88046da976a021bb7bc30a] c6
+
+$ git bisect terms --term-new
+| broken
+
+$ git bisect terms --term-good
+| fixed
+
+$ git bisect bad
+! error: Invalid command: you're currently in a broken/fixed bisect
+! fatal: unknown command: 'bad'
+! 
+! usage: git ...
+= 129
+
+$ git bisect log >../log
+
+$ git bisect reset
+! Previous HEAD position was 4088523 c6
+! Switched to branch 'main'
+
+$ git bisect replay ../log
+| status: waiting for both 'fixed' and 'broken' commits
+| Bisecting: 2 revisions left to test after this (roughly 2 steps)
+| [40885237af8e2855fc88046da976a021bb7bc30a] c6
+
+$ git bisect reset
+! Previous HEAD position was 4088523 c6
+! Switched to branch 'main'
+
+$ printf '#!/bin/sh\ngrep -q "line [1-6]$" f\n' >../check && chmod +x ../check && git bisect start t10 t1 && git bisect run sh ../check; git bisect reset
+| Bisecting: 4 revisions left to test after this (roughly 2 steps)
+| [9eae5858c4137cefbaddb38bda8baae2ba57b999] c5
+| running 'sh' '../check'
+| Bisecting: 2 revisions left to test after this (roughly 1 step)
+| [456c1681f7c8fd48c691f6d3c9c2fd5482d92f67] c7
+| running 'sh' '../check'
+| Bisecting: 0 revisions left to test after this (roughly 0 steps)
+| [40885237af8e2855fc88046da976a021bb7bc30a] c6
+| running 'sh' '../check'
+| 456c1681f7c8fd48c691f6d3c9c2fd5482d92f67 is the first 'bad' commit
+| commit 456c1681f7c8fd48c691f6d3c9c2fd5482d92f67
+| Author: A U Thor <author@example.com>
+| Date:   Wed Nov 15 00:21:20 2023 +0200
+| 
+|     c7
+| 
+|  f | 2 +-
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+| bisect found first 'bad' commit
+! Previous HEAD position was 4088523 c6
+! Switched to branch 'main'
+
+$ git bisect start t10 t1 && git bisect run sh -c 'case $(cat f) in *5) exit 125;; *4|*3|*2|*1) exit 0;; esac; exit 1'
+| Bisecting: 4 revisions left to test after this (roughly 2 steps)
+| [9eae5858c4137cefbaddb38bda8baae2ba57b999] c5
+| running 'sh' '-c' 'case $(cat f) in *5) exit 125;; *4|*3|*2|*1) exit 0;; esac; exit 1'
+| Bisecting: 3 revisions left to test after this (roughly 2 steps)
+| [40885237af8e2855fc88046da976a021bb7bc30a] c6
+| running 'sh' '-c' 'case $(cat f) in *5) exit 125;; *4|*3|*2|*1) exit 0;; esac; exit 1'
+| Bisecting: 1 revision left to test after this (roughly 1 step)
+| [0a83234ac8545578aa352ddb000758054f795661] c4
+| running 'sh' '-c' 'case $(cat f) in *5) exit 125;; *4|*3|*2|*1) exit 0;; esac; exit 1'
+| There are only 'skip'ped commits left to test.
+| The first 'bad' commit could be any of:
+| 9eae5858c4137cefbaddb38bda8baae2ba57b999
+| 40885237af8e2855fc88046da976a021bb7bc30a
+| We cannot bisect more!
+! error: bisect run cannot continue any more
+= 2
+
+$ git bisect reset
+! Previous HEAD position was 0a83234 c4
+! Switched to branch 'main'
+
+$ git bisect start t10 t1 && git bisect run sh -c 'exit 200'
+| Bisecting: 4 revisions left to test after this (roughly 2 steps)
+| [9eae5858c4137cefbaddb38bda8baae2ba57b999] c5
+| running 'sh' '-c' 'exit 200'
+! error: bisect run failed: exit code 200 from 'sh' '-c' 'exit 200' is < 0 or >= 128
+= 56
+
+$ git bisect reset
+! Previous HEAD position was 9eae585 c5
+! Switched to branch 'main'
+
+$ git bisect start --no-checkout t10 t1 && git rev-parse BISECT_HEAD && git bisect good && cat f
+| Bisecting: 4 revisions left to test after this (roughly 2 steps)
+| [9eae5858c4137cefbaddb38bda8baae2ba57b999] c5
+| 9eae5858c4137cefbaddb38bda8baae2ba57b999
+| Bisecting: 2 revisions left to test after this (roughly 1 step)
+| [456c1681f7c8fd48c691f6d3c9c2fd5482d92f67] c7
+| line 10
+
+$ git bisect reset
+
+$ git bisect start --first-parent t10 t1 -- f
+| Bisecting: 4 revisions left to test after this (roughly 2 steps)
+| [9eae5858c4137cefbaddb38bda8baae2ba57b999] c5
+
+$ git bisect next
+| Bisecting: 4 revisions left to test after this (roughly 2 steps)
+| [9eae5858c4137cefbaddb38bda8baae2ba57b999] c5
+
+$ git bisect reset
+! Previous HEAD position was 9eae585 c5
+! Switched to branch 'main'
+
+$ git bisect start --term-new=bisect
+| status: waiting for both 'good' and 'bisect' commits
+
+$ git bisect start --term-new=good --term-old=x
+! Already on 'main'
+! error: can't change the meaning of the term 'good'
+= 1
+
+$ git bisect start nope t1
+| status: waiting for both 'good' and 'bad' commits
+! Already on 'main'
+
+$ git bisect good t1
+| status: waiting for 'bad' commit, 1 'good' commit known
+
+$ git bisect reset
+! Already on 'main'
+
+$ git bisect start t1 t10
+! Some 'good' revs are not ancestors of the 'bad' rev.
+! git bisect cannot work properly in this case.
+! Maybe you mistook 'good' and 'bad' revs?
+= 1
+
+$ git bisect reset
+
+$ git bisect start
+| status: waiting for both 'good' and 'bad' commits
+
+$ git bisect bad t8 && git bisect good t1 t2 t3
+| status: waiting for 'good' commit(s), 'bad' commit known
+| Bisecting: 2 revisions left to test after this (roughly 1 step)
+| [9eae5858c4137cefbaddb38bda8baae2ba57b999] c5
+
+$ git for-each-ref refs/bisect
+| 95da1867972899b33689249a3b267187513534da commit	refs/bisect/bad
+| 66be5c3872bd1cd1750086b2391e78f4d491aa9a commit	refs/bisect/good-66be5c3872bd1cd1750086b2391e78f4d491aa9a
+| 754dd50ea7efa28d8b5748846c97d0abae7c7278 commit	refs/bisect/good-754dd50ea7efa28d8b5748846c97d0abae7c7278
+| e7446e454ef2e3480f6fdde3dcab4e43f0afe4e2 commit	refs/bisect/good-e7446e454ef2e3480f6fdde3dcab4e43f0afe4e2
+
+$ git bisect reset
+! Previous HEAD position was 9eae585 c5
+! Switched to branch 'main'
+
+$ git for-each-ref refs/bisect
+
+$ git checkout -q -b side t4 && commit s1 g && commit s2 g && git checkout -q main && tick && git merge -q --no-edit side && commit after h && git bisect start HEAD t2; git bisect good side
+| Bisecting: 5 revisions left to test after this (roughly 3 steps)
+| [95da1867972899b33689249a3b267187513534da] c8
+| Bisecting: 3 revisions left to test after this (roughly 2 steps)
+| [95da1867972899b33689249a3b267187513534da] c8
+
+$ git bisect good
+| Bisecting: 1 revision left to test after this (roughly 1 step)
+| [00761131b89fa171c473c8c360be80be9cbb74ee] c10
+
+$ git bisect good
+| Bisecting: 0 revisions left to test after this (roughly 0 steps)
+| [3de3d7374708ed8efb1e819c0acd1d9a7a1ca81d] Merge branch 'side'
+
+$ git bisect reset
+! Previous HEAD position was 3de3d73 Merge branch 'side'
+! Switched to branch 'main'
+
+$ git bisect start side t8
+| Bisecting: a merge base must be tested
+| [0a83234ac8545578aa352ddb000758054f795661] c4
+
+$ git bisect reset
+! Previous HEAD position was 0a83234 c4
+! Switched to branch 'main'
+
+$ git bisect nope
+! fatal: unknown command: 'nope'
+! 
+! usage: git ...
+= 129
+
+$ git bisect run
+! error: 'git bisect run' failed: no command provided.
+= 1
+
+$ git bisect skip
+! You need to start by "git bisect start"
+! 
+= 1
+
+$ cd /w/r; git for-each-ref
+| d0aed8754b874d0cd07039c53c138ce1036508b8 commit	refs/heads/main
+| 6e886ad39334d3e2fe5ea5fc5c7d9c133326f403 commit	refs/heads/side
+| 66be5c3872bd1cd1750086b2391e78f4d491aa9a commit	refs/tags/t1
+| 00761131b89fa171c473c8c360be80be9cbb74ee commit	refs/tags/t10
+| 754dd50ea7efa28d8b5748846c97d0abae7c7278 commit	refs/tags/t2
+| e7446e454ef2e3480f6fdde3dcab4e43f0afe4e2 commit	refs/tags/t3
+| 0a83234ac8545578aa352ddb000758054f795661 commit	refs/tags/t4
+| 9eae5858c4137cefbaddb38bda8baae2ba57b999 commit	refs/tags/t5
+| 40885237af8e2855fc88046da976a021bb7bc30a commit	refs/tags/t6
+| 456c1681f7c8fd48c691f6d3c9c2fd5482d92f67 commit	refs/tags/t7
+| 95da1867972899b33689249a3b267187513534da commit	refs/tags/t8
+| 16fcd49d23050b36908215b672f24a828b68f319 commit	refs/tags/t9
+
+$ git status --porcelain=v2 --branch
+| # branch.oid d0aed8754b874d0cd07039c53c138ce1036508b8
+| # branch.head main
+
+$ git ls-files -s
+| 100644 8e2f2c7c5e64e0bb60d41becdb9ad75175cc7f41 0	f
+| 100644 5e28b27ad652e6f72ac4b68f912f147de7332a24 0	g
+| 100644 294186e497a23bf3fbfde12aacc7f720f668fe9a 0	h
+
+$ git reflog show --all 2>/dev/null | sort
+| 0076113 HEAD@{12}: checkout: moving from 9eae5858c4137cefbaddb38bda8baae2ba57b999 to main
+| 0076113 HEAD@{14}: checkout: moving from main to main
+| 0076113 HEAD@{15}: checkout: moving from main to main
+| 0076113 HEAD@{16}: checkout: moving from main to main
+| 0076113 HEAD@{17}: checkout: moving from 9eae5858c4137cefbaddb38bda8baae2ba57b999 to main
+| 0076113 HEAD@{19}: checkout: moving from 9eae5858c4137cefbaddb38bda8baae2ba57b999 to main
+| 0076113 HEAD@{21}: checkout: moving from 0a83234ac8545578aa352ddb000758054f795661 to main
+| 0076113 HEAD@{25}: checkout: moving from 40885237af8e2855fc88046da976a021bb7bc30a to main
+| 0076113 HEAD@{29}: checkout: moving from 40885237af8e2855fc88046da976a021bb7bc30a to main
+| 0076113 HEAD@{31}: checkout: moving from 40885237af8e2855fc88046da976a021bb7bc30a to main
+| 0076113 HEAD@{33}: checkout: moving from 9eae5858c4137cefbaddb38bda8baae2ba57b999 to main
+| 0076113 HEAD@{39}: checkout: moving from 40885237af8e2855fc88046da976a021bb7bc30a to main
+| 0076113 HEAD@{43}: commit: c10
+| 0076113 HEAD@{4}: checkout: moving from 95da1867972899b33689249a3b267187513534da to 00761131b89fa171c473c8c360be80be9cbb74ee
+| 0076113 HEAD@{8}: checkout: moving from side to main
+| 0076113 refs/heads/main@{2}: commit: c10
+| 0a83234 HEAD@{11}: checkout: moving from main to side
+| 0a83234 HEAD@{1}: checkout: moving from main to 0a83234ac8545578aa352ddb000758054f795661
+| 0a83234 HEAD@{22}: checkout: moving from 40885237af8e2855fc88046da976a021bb7bc30a to 0a83234ac8545578aa352ddb000758054f795661
+| 0a83234 HEAD@{35}: checkout: moving from 95da1867972899b33689249a3b267187513534da to 0a83234ac8545578aa352ddb000758054f795661
+| 0a83234 HEAD@{49}: commit: c4
+| 0a83234 refs/heads/main@{8}: commit: c4
+| 0a83234 refs/heads/side@{2}: branch: Created from t4
+| 16fcd49 HEAD@{44}: commit: c9
+| 16fcd49 refs/heads/main@{3}: commit: c9
+| 3de3d73 HEAD@{3}: checkout: moving from 00761131b89fa171c473c8c360be80be9cbb74ee to 3de3d7374708ed8efb1e819c0acd1d9a7a1ca81d
+| 3de3d73 HEAD@{7}: merge side: Merge made by the 'ort' strategy.
+| 3de3d73 refs/heads/main@{1}: merge side: Merge made by the 'ort' strategy.
+| 4088523 HEAD@{23}: checkout: moving from 9eae5858c4137cefbaddb38bda8baae2ba57b999 to 40885237af8e2855fc88046da976a021bb7bc30a
+| 4088523 HEAD@{26}: checkout: moving from 456c1681f7c8fd48c691f6d3c9c2fd5482d92f67 to 40885237af8e2855fc88046da976a021bb7bc30a
+| 4088523 HEAD@{30}: checkout: moving from main to 40885237af8e2855fc88046da976a021bb7bc30a
+| 4088523 HEAD@{32}: checkout: moving from main to 40885237af8e2855fc88046da976a021bb7bc30a
+| 4088523 HEAD@{38}: checkout: moving from main to 40885237af8e2855fc88046da976a021bb7bc30a
+| 4088523 HEAD@{40}: checkout: moving from 456c1681f7c8fd48c691f6d3c9c2fd5482d92f67 to 40885237af8e2855fc88046da976a021bb7bc30a
+| 4088523 HEAD@{47}: commit: c6
+| 4088523 refs/heads/main@{6}: commit: c6
+| 456c168 HEAD@{27}: checkout: moving from 9eae5858c4137cefbaddb38bda8baae2ba57b999 to 456c1681f7c8fd48c691f6d3c9c2fd5482d92f67
+| 456c168 HEAD@{37}: checkout: moving from 40885237af8e2855fc88046da976a021bb7bc30a to 456c1681f7c8fd48c691f6d3c9c2fd5482d92f67
+| 456c168 HEAD@{41}: checkout: moving from 9eae5858c4137cefbaddb38bda8baae2ba57b999 to 456c1681f7c8fd48c691f6d3c9c2fd5482d92f67
+| 456c168 HEAD@{46}: commit: c7
+| 456c168 refs/heads/main@{5}: commit: c7
+| 66be5c3 HEAD@{52}: commit (initial): c1
+| 66be5c3 refs/heads/main@{11}: commit (initial): c1
+| 6e886ad HEAD@{9}: commit: s2
+| 6e886ad refs/heads/side@{0}: commit: s2
+| 754dd50 HEAD@{51}: commit: c2
+| 754dd50 refs/heads/main@{10}: commit: c2
+| 95b59b2 HEAD@{10}: commit: s1
+| 95b59b2 refs/heads/side@{1}: commit: s1
+| 95da186 HEAD@{36}: checkout: moving from 456c1681f7c8fd48c691f6d3c9c2fd5482d92f67 to 95da1867972899b33689249a3b267187513534da
+| 95da186 HEAD@{45}: commit: c8
+| 95da186 HEAD@{5}: checkout: moving from main to 95da1867972899b33689249a3b267187513534da
+| 95da186 refs/heads/main@{4}: commit: c8
+| 9eae585 HEAD@{13}: checkout: moving from main to 9eae5858c4137cefbaddb38bda8baae2ba57b999
+| 9eae585 HEAD@{18}: checkout: moving from main to 9eae5858c4137cefbaddb38bda8baae2ba57b999
+| 9eae585 HEAD@{20}: checkout: moving from main to 9eae5858c4137cefbaddb38bda8baae2ba57b999
+| 9eae585 HEAD@{24}: checkout: moving from main to 9eae5858c4137cefbaddb38bda8baae2ba57b999
+| 9eae585 HEAD@{28}: checkout: moving from main to 9eae5858c4137cefbaddb38bda8baae2ba57b999
+| 9eae585 HEAD@{34}: checkout: moving from 0a83234ac8545578aa352ddb000758054f795661 to t5
+| 9eae585 HEAD@{42}: checkout: moving from main to 9eae5858c4137cefbaddb38bda8baae2ba57b999
+| 9eae585 HEAD@{48}: commit: c5
+| 9eae585 refs/heads/main@{7}: commit: c5
+| d0aed87 HEAD@{0}: checkout: moving from 0a83234ac8545578aa352ddb000758054f795661 to main
+| d0aed87 HEAD@{2}: checkout: moving from 3de3d7374708ed8efb1e819c0acd1d9a7a1ca81d to main
+| d0aed87 HEAD@{6}: commit: after
+| d0aed87 refs/heads/main@{0}: commit: after
+| e7446e4 HEAD@{50}: commit: c3
+| e7446e4 refs/heads/main@{9}: commit: c3
+
+$ find . -name .git -prune -o -type f -print | LC_ALL=C sort | while read -r f; do printf '== %s\n' "$f"; cat "$f"; done
+| == ./f
+| line 10
+| == ./g
+| s2
+| == ./h
+| after
+
+$ cat .git/HEAD
+| ref: refs/heads/main
+

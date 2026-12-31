@@ -48,6 +48,8 @@ class OptionalCommands(unittest.TestCase):
     def test_add_on_packages_exist(self):
         """Each binding's setup line names the package that contrib/ builds."""
         for entry in (e for e in ENTRIES if e["kind"] == "add-on"):
+            if not entry["python"] and not entry["node"]:
+                continue  # Rust only
             with self.subTest(entry["id"]):
                 base = ROOT / "contrib" / entry["id"]
                 python = (base / "python/pyproject.toml").read_text()
