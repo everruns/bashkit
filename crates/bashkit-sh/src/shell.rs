@@ -23,11 +23,29 @@ mod wasi_fs;
 #[cfg(unix)]
 const MAX_READ_BYTES: u64 = 64 * 1024 * 1024;
 
+/// The interpreter takes a new stack for a command that finds less than 512 KiB
+/// left. The first stack may be that small, as Unikraft's is, and then every
+/// command and every part of its output would map and unmap one.
+#[cfg(unix)]
+const STACK: usize = 8 * 1024 * 1024;
+
 pub fn main() {
     std::panic::set_hook(Box::new(|_| eprintln!("sh: internal error")));
     #[cfg(unix)]
-    end_on_signals();
+    {
+        end_on_signals();
+        let thread = std::thread::Builder::new().stack_size(STACK);
+        // It ends the process itself, unless it panics.
+        if let Ok(thread) = thread.spawn(start) {
+            let _ = thread.join();
+        }
+        std::process::exit(126);
+    }
+    #[cfg(not(unix))]
+    start()
+}
 
+fn start() {
     let args: Vec<String> = std::env::args_os()
         .skip(1)
         .map(|a| a.to_string_lossy().into_owned())
@@ -106,7 +124,7 @@ fn working_directory() -> std::path::PathBuf {
     std::env::current_dir().unwrap_or_else(|_| "/".into())
 }
 
-/// WASI has none; `images/shell/wasi-runtime` says it in `PWD`.
+/// WASI has none; `images/shell/runtimes` says it in `PWD`.
 #[cfg(target_os = "wasi")]
 fn working_directory() -> std::path::PathBuf {
     std::env::var_os("PWD").map_or_else(|| "/".into(), Into::into)

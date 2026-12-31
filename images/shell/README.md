@@ -55,17 +55,48 @@ The profile is for the default features: it has no calls for the network.
 
 ## Without Linux
 
-`--target wasi` builds the same shell as a WebAssembly module, for containerd
-with a wasmtime shim:
+Two Docker runtimes in [runtimes](runtimes) start the shell with plain
+`docker run`, but not as a Linux process:
+
+| | `--runtime vm` | `--runtime wasi` |
+|---|---|---|
+| What runs | the same image, in a virtual machine with a Unikraft kernel of 0.6 MB | the image of `--target wasi`, a WebAssembly module in wasmtime |
+| Start and end of `sh -c :` | 1.0 s without KVM | 0.3 s (`runc`: 0.25 s) |
+| Line editor and history | yes | no |
+| Platforms | x86_64 | x86_64, arm64 |
 
 ```bash
-docker build -f images/shell/Dockerfile --target wasi -t bashkit-shell:wasi .
-ctr run --rm --runtime io.containerd.wasmtime.v1 --platform wasi/wasm \
-  docker.io/library/bashkit-shell:wasi c1 /sh.wasm -c 'echo hi'
+# Once, on the machine with Docker. `vm` works the same way.
+sudo docker build -f images/shell/runtimes/Dockerfile --target wasi -o /usr/local images/shell
 ```
 
-It has no network and no line editor. `docker run` cannot start it: Docker adds
-a time namespace, which the shim refuses.
+```json
+{ "runtimes": {
+    "vm": { "path": "/usr/local/bin/vm-runtime" },
+    "wasi": { "path": "/usr/local/bin/wasi-runtime" } } }
+```
+
+That goes into `/etc/docker/daemon.json`; restart Docker after it. Then:
+
+```bash
+docker run -it --rm --runtime vm bashkit-shell
+
+docker build -f images/shell/Dockerfile --target wasi -t bashkit-shell:wasi .
+docker run --rm --runtime wasi bashkit-shell:wasi sh -c 'echo hi; exit 3'
+images/shell/test.sh bashkit-shell --runtime vm
+```
+
+Arguments, environment, volumes, stdin, exit codes, `docker stop`, `docker exec`
+and limits on memory work as in any container. What does not:
+
+- **No network** in either.
+- `docker build` ignores runtimes, so `RUN` lines run on Linux, and not at all in
+  the WASI image.
+- `vm` needs `/dev/kvm` to be fast. Without it QEMU translates all code, and
+  large redirected output is slow: 4 MB with `cat > file` take 15 s.
+- `vm`: `docker exec` starts a second machine on the same files. It does not see
+  the first one's memory or programs. `--init` does not work.
+- `wasi`: Ctrl-C at the prompt ends the container.
 
 ## Limits
 

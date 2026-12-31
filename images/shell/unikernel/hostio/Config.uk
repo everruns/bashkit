@@ -1,0 +1,13 @@
+menuconfig LIBHOSTIO
+	bool "hostio: the program's streams and exit code over one virtio port"
+	default y
+	select LIBPOSIX_FD
+	select LIBPOSIX_FDTAB
+	select LIBPOSIX_ENVIRON
+	select LIBPOSIX_PROCESS_SIGNAL
+	select LIBUKCONSOLE
+	select LIBUKFILE
+	select LIBUKLOCK_MUTEX
+	select LIBUKLOCK_SEMAPHORE
+	select LIBUKSCHED
+	select LIBVIRTIO_CONSOLE

@@ -1,5 +1,5 @@
-# Builds the container images whose shell is bashkit (images/shell) and tests the
-# Linux one in Docker. Publishes nothing.
+# Builds the container images whose shell is bashkit (images/shell) and tests them
+# in Docker, also as WebAssembly and as a unikernel. Publishes nothing.
 name: Shell image
 
 on:
@@ -10,6 +10,7 @@ on:
       - "crates/bashkit-sh/**"
       - "crates/bashkit/src/fs/**"
       - "crates/bashkit/src/interpreter/stdin*.rs"
+      - "deny.toml"
       - "crates/bashkit-cli/src/interactive.rs"
       - "crates/bashkit-cli/src/prompt.rs"
       - "crates/bashkit-wasi/src/wasi_fs.rs"
@@ -49,14 +50,55 @@ jobs:
           images/shell/test.sh bashkit-shell --network none --cap-drop ALL \
             --security-opt no-new-privileges --security-opt seccomp=images/shell/seccomp.json
 
-  wasi:
-    name: Shell image (WASI)
+  # The same tests for containers that are no Linux processes: `wasi` runs the
+  # WebAssembly image, `vm` the Linux one as a unikernel.
+  without-linux:
+    name: Shell image (${{ matrix.runtime }} runtime)
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runtime: wasi, target: wasi }
+          - { runtime: vm, target: shell }
+    env:
+      RUNTIME: ${{ matrix.runtime }}
+      TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
+      - name: Lint
+        working-directory: images/shell/runtimes
+        run: |
+          cargo fmt -- --check
+          cargo clippy --locked --all-targets --no-default-features --features "$RUNTIME" -- -D warnings
+
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2
+        with:
+          tool: cargo-deny
+
+      - name: License check (cargo-deny)
+        working-directory: images/shell/runtimes
+        run: cargo deny --config ../../../deny.toml check licenses sources
+
       - name: Build
-        run: docker build -f images/shell/Dockerfile --target wasi -t bashkit-shell:wasi .
+        run: |
+          docker build -f images/shell/runtimes/Dockerfile --target "$RUNTIME" -o dist images/shell &
+          docker build -f images/shell/Dockerfile --target "$TARGET" -t bashkit-shell .
+          wait $!
+
+      - name: Tell Docker about the runtime
+        run: |
+          sudo cp -r dist/. /usr/local/
+          config=$(sudo cat /etc/docker/daemon.json 2>/dev/null || echo '{}')
+          jq --arg name "$RUNTIME" '.runtimes[$name].path = "/usr/local/bin/\($name)-runtime"' <<<"$config" |
+            sudo tee /etc/docker/daemon.json
+          sudo systemctl restart docker
+          ls -l /dev/kvm || true
+
+      - name: Test
+        run: time images/shell/test.sh bashkit-shell --runtime "$RUNTIME"

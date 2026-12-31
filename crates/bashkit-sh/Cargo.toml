@@ -17,7 +17,7 @@ doc = false
 
 [features]
 default = ["interactive", "jq"]
-interactive = ["dep:rustyline", "dep:terminal_size"]
+interactive = ["dep:anyhow", "dep:rustyline", "dep:terminal_size"]
 jq = ["bashkit/jq"]
 # curl and wget, with TLS in the binary. The container's network is the boundary.
 http = ["bashkit/http_client", "bashkit/aws-lc-rs"]
@@ -32,7 +32,7 @@ tokio = { workspace = true, features = ["rt", "time"] }
 
 [target.'cfg(unix)'.dependencies]
 bashkit = { path = "../bashkit", default-features = false, features = ["realfs"] }
-anyhow.workspace = true
+anyhow = { workspace = true, optional = true }
 rustyline = { version = "19", optional = true }
 signal-hook = "0.4"
 terminal_size = { version = "0.4", optional = true }

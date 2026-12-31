@@ -50,17 +50,38 @@ in [images/shell/README.md](../../images/shell/README.md).
 
 ## Without a Linux kernel
 
-| Form | What it needs | State |
+| Form | What runs the program | State |
 |---|---|---|
-| `scratch` image with `seccomp.json` | host kernel, 100 system calls | tested in CI |
-| WASI module, `--target wasi` | containerd with a wasmtime shim | built in CI, run by hand |
-| The static binary on Unikraft | a virtual machine; no Linux in it | booted by hand |
+| `scratch` image with `seccomp.json` | the host kernel, 100 system calls | tested in CI |
+| `--runtime vm`, the same image | Unikraft in a virtual machine | tested in CI, x86_64 |
+| `--runtime wasi`, `--target wasi` | wasmtime | tested in CI |
 
-- The WASI image runs in containerd through runwasi's shim library. Docker 29
-  cannot start it: it adds a time namespace, which the shim's `libcontainer`
-  refuses. Docker also calls its Wasm workloads deprecated. Each start compiles
-  the module (about 3 s) unless the shim keeps compiled modules.
-- Unikraft's `base` kernel (0.21, 1.8 MB, x86_64) loads the unchanged binary
-  from an initrd. Files, pipes and `jq` work. The exit code does not reach QEMU.
+`images/shell/test.sh` is the same for all three.
+
+- **Runtimes of our own that wrap `runc`** (`images/shell/runtimes`). `runc` still
+  makes the container: namespaces, cgroups, user, mounts, signals. Only its first
+  program is another one, a small host for the machine or the module. So Docker's
+  options work without code for each, and an escape from the guest ends up in a
+  container. Found ready-made: `crun` with wasmtime loses exit codes; runwasi
+  refuses the time namespace of Docker 29; `urunc` needs KVM and a file for itself
+  in the image, and returns QEMU's exit code in place of the program's.
+- **`wasi` compiles once.** A module takes 3 s to compile. The runtime does that
+  before the container exists and keeps the result under the module's hash in
+  `/var/cache/wasi-runtime`. Compiled code is trusted, so only root may write
+  there (TM-FS-023).
+- **`vm` shares only the container's files** with the guest, over 9p from
+  `/rootfs`. QEMU, its libraries and `/proc` are outside of that directory, so the
+  guest cannot reach the memory of its own host (TM-FS-024).
+- **`hostio`** (`images/shell/unikernel/hostio`) is a Unikraft library: arguments,
+  stdin, stdout, stderr, terminal settings, window size and the exit code go in
+  frames over a virtio console. The exit code is sent last; the host then ends QEMU.
+- **Two patches to Unikraft**: the user of the container is the user of the guest,
+  and `path_conv` no longer drops the `/` before a name that starts with a dot,
+  which put `/dir/.x` into `/dir.x`. Sources are pinned by commit in
+  `runtimes/Dockerfile`.
+- **The shell runs in a thread with a stack of 8 MiB.** Unikraft's first stack has
+  512 KiB, below what the interpreter wants free, so it mapped 4 MiB for each poll.
+- **Large redirected output is slow in `vm`.** Output is appended in parts of
+  4 KB, and each part takes about 12 operations over 9p.
 - Hyperlight has no files or processes to be a container's shell with; see
   [Non-JS WebAssembly Embedding](../runtimes/non-js-wasm.md).

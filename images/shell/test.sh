@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Checks a built image the way a container's shell is used.
 #   images/shell/test.sh IMAGE [docker run options]
+# LARGE_INPUT is how many bytes "a large input" has.
 set -uo pipefail
 image=${1:?usage: test.sh IMAGE [docker run options]}
 shift
@@ -51,7 +52,8 @@ check "volume" "FROM-HOST" "$(cat "$tmp/vol/out" 2>/dev/null)"
 check "write to a file that is a mount" "new" \
   "$(run -v "$tmp/vol/in:/in" "$image" sh -c 'echo new > /in; cat /in')"
 echo from-host >"$tmp/vol/in"
-check "a large input" "120000000" "$(head -c 120000000 /dev/zero | run -i "$image" sh -c 'cat > f; wc -c < f')"
+large=${LARGE_INPUT:-120000000}
+check "a large input" "$large" "$(head -c "$large" /dev/zero | run -i "$image" sh -c 'cat > f; wc -c < f')"
 
 cat >"$tmp/Dockerfile" <<EOF
 FROM $image

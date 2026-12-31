@@ -1,0 +1,14 @@
+diff --git a/lib/vfscore/task.c b/lib/vfscore/task.c
+index ef6e9f2..3d33476 100644
+--- a/lib/vfscore/task.c
++++ b/lib/vfscore/task.c
+@@ -77,7 +77,8 @@ path_conv(const char *wd, const char *cpath, char *full)
+ 		strlcpy(full, wd, PATH_MAX);
+ 		len = strlen(wd);
+ 		tgt += len;
+-		if (len > 1 && path[0] != '.') {
++		/* Names that only start with a dot need the slash too. */
++		if (len > 1 && strcmp(path, ".")) {
+ 			*tgt = '/';
+ 			tgt++;
+ 			len++;
