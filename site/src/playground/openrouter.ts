@@ -76,6 +76,9 @@ export async function chat(
   if (!response.ok || !choice?.message) {
     if (response.status === 401) throw new Error("OpenRouter refused the key");
     if (response.status === 402) throw new Error("the OpenRouter key has no credits left");
+    if (response.status === 429) {
+      throw new Error(`${request.model} is busy, which free models often are. Try again or pick another model`);
+    }
     throw new Error(body?.error?.message ?? `OpenRouter answered with status ${response.status}`);
   }
   return { message: choice.message, cost: Number(body.usage?.cost) || 0 };
