@@ -21,7 +21,7 @@ Files come from the virtual filesystem, never from the host. URL sources go thro
 it, turn the default features off.
 
 The crate has the version of the `bashkit` it works with. The crypto backend is
-`ring` by default; `aws-lc-rs` is the other choice, as in bashkit.
+`aws-lc-rs` by default; `ring` is the other choice, as in bashkit.
 
 See [the guide](https://github.com/everruns/bashkit/blob/main/docs/markkit-fetchkit.md)
 for limits and for the flags that are refused in the sandbox.
