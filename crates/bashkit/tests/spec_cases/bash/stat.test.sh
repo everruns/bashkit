@@ -86,18 +86,19 @@ stat -c '%N' stn stl
 
 ### stat_times
 # %x %y are times in TZ, %X %Y seconds since the epoch
-cd /tmp && touch -d '2024-01-15 10:40:00.123456789 UTC' st_time
+# In steps of 100 ns, the precision of times on Windows
+cd /tmp && touch -d '2024-01-15 10:40:00.1234567 UTC' st_time
 stat -c '%y|%Y' st_time
 stat -c '%x|%X' st_time
 stat -c '%n %s %y' st_time
 TZ=America/Chicago stat -c '%y|%Y' st_time
 TZ=CET-1 stat -c '%y|%Y' st_time
 ### expect
-2024-01-15 10:40:00.123456789 +0000|1705315200
-2024-01-15 10:40:00.123456789 +0000|1705315200
-st_time 0 2024-01-15 10:40:00.123456789 +0000
-2024-01-15 04:40:00.123456789 -0600|1705315200
-2024-01-15 11:40:00.123456789 +0100|1705315200
+2024-01-15 10:40:00.123456700 +0000|1705315200
+2024-01-15 10:40:00.123456700 +0000|1705315200
+st_time 0 2024-01-15 10:40:00.123456700 +0000
+2024-01-15 04:40:00.123456700 -0600|1705315200
+2024-01-15 11:40:00.123456700 +0100|1705315200
 ### end
 
 ### stat_change_and_birth_times

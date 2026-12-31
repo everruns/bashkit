@@ -28,8 +28,6 @@ Awesomely fast virtual sandbox with bash and file system. Written in Rust.
 - **Git** - Real repositories on the virtual filesystem: clone, commit, merge, rebase, push (`bashkit-git` crate)
 - **Experimental: Python support** - Embedded Python interpreter via [Monty](https://github.com/pydantic/monty) (`python` feature), or real CPython 3.14 in a WebAssembly sandbox (`cpython` feature)
 - **Experimental: TypeScript support** - Embedded TypeScript interpreter via [ZapCode](https://github.com/TheUncharted/zapcode) (`typescript` feature)
-- **Experimental: script execution plans** - Opt-in compilation of scalar arithmetic and control flow, with interpreter fallback (`experimental_execution_plan` feature; [details](crates/bashkit/docs/compatibility.md#experimental-execution-plans))
-- **Experimental: owned jq containers** - Checked value/resource storage shared by jq and yq (`experimental_jq`, off by default; [details](crates/bashkit/docs/jq.md#experimental-owned-containers))
 - **Experimental: SQLite support** - Embedded SQLite-compatible engine via [Turso](https://github.com/tursodatabase/turso) (`sqlite` feature)
 
 ## Install

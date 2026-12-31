@@ -45,7 +45,7 @@ fn rounds() -> usize {
 /// here at 455-710 ms natively (debug, 20 tenants on 4 worker threads), so the
 /// previous 10 s budget left only ~14x headroom against an AddressSanitizer
 /// build that `testing.md` documents as ~15x slower. Nightly #46806775136 lost
-/// that race on the `execution-plan` leg and reported
+/// that race and reported
 /// `python3: execution timed out after 10.0s` where `MemoryError` was
 /// expected, while required CI -- not instrumented -- stayed green. 600 s is
 /// ~850x the native cost, which covers ASAN and Miri and still fails an

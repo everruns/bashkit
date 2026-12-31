@@ -32,7 +32,7 @@ jobs:
         run: echo "matrix=$(python3 scripts/fuzz-smoke.py --matrix)" >> "$GITHUB_OUTPUT"
 
   fuzz:
-    name: Fuzz (${{ matrix.target }}, plan=${{ matrix.execution_plan }}, owned-jq=${{ matrix.experimental_jq }})
+    name: Fuzz (${{ matrix.target }})
     needs: targets
     runs-on: ubuntu-latest
     strategy:
@@ -70,9 +70,9 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
         with:
           path: crates/bashkit/fuzz/corpus
-          key: fuzz-corpus-${{ matrix.target }}-${{ matrix.execution_plan }}-${{ matrix.experimental_jq }}-${{ github.sha }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.sha }}
           restore-keys: |
-            fuzz-corpus-${{ matrix.target }}-${{ matrix.execution_plan }}-${{ matrix.experimental_jq }}-
+            fuzz-corpus-${{ matrix.target }}-
 
       - name: Run fuzzer - ${{ matrix.target }}
         working-directory: crates/bashkit
@@ -101,7 +101,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: fuzz-crashes-${{ matrix.target }}-${{ matrix.execution_plan }}-${{ matrix.experimental_jq }}
+          name: fuzz-crashes-${{ matrix.target }}
           path: |
             crates/bashkit/fuzz/artifacts/${{ matrix.target }}
           retention-days: 30

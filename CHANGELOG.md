@@ -9,6 +9,7 @@
 
 - **`ScriptedTool` only in its own module**: the old names in the package roots are gone. Python: `from bashkit.scripted import ScriptedTool`. Node: `import { ScriptedTool } from "@everruns/bashkit/scripted"`, also for the types `ScriptedToolOptions` and `ToolCallback`. They have been deprecated since 0.19.0 ([#3361](https://github.com/everruns/bashkit/pull/3361)).
 - **`bashkit-scripted-tool` without `ToolCallback` and `AsyncToolCallback`**: use `SyncToolExec` and `AsyncToolExec`, the same types ([#3361](https://github.com/everruns/bashkit/pull/3361)).
+- **Cargo features `experimental_execution_plan` and `experimental_jq` are gone.** They were off by default, and no published package was built with them. Scripts and `jq` run as they do without them. Remove the feature from your `Cargo.toml` ([#3373](https://github.com/everruns/bashkit/pull/3373)).
 
 - **On WASI and wasm, an `HttpTransport` has to resolve host names** with the new `HttpTransport::resolve`, so that bashkit can refuse private addresses. Without it, requests to host names are denied unless the allowlist has `block_private_ips(false)`. Native builds go on using the system's DNS ([#3379](https://github.com/everruns/bashkit/pull/3379)).
 - **An invalid `username` is an error.** It must be one path segment: not empty, `.` or `..`, and without `/`, `\` and NUL. Python, Node, the browser package and the C API report it when the shell is made; a shell built in Rust refuses every script. `bashkit::validate_username` checks a name ([#3379](https://github.com/everruns/bashkit/pull/3379)).
