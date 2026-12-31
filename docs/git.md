@@ -169,7 +169,7 @@ the time that commands take.
 | Random sessions that are the same to the last byte of output | 243 of 250 |
 | Sessions where both take turns in one repository | 247 of 250 |
 | Repositories we wrote where `git fsck --strict` finds a fault | 0 of 500 |
-| git's own tests that pass, of all that need a working git | 18,265 of 31,228 |
+| git's own tests that pass, of all that need a working git | 18,266 of 31,228 |
 | Everyday commands in a repository of 2,000 files | 1.7 times the time of git, start of its process included |
 | `git log -20` on Linux, with 98,000 files | 9 ms |
 | `git status` on Linux | 2.2 s, git takes 0.2 s |
