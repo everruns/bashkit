@@ -75,9 +75,11 @@ in [images/shell/README.md](../../images/shell/README.md).
 - **`hostio`** (`images/shell/unikernel/hostio`) is a Unikraft library: arguments,
   stdin, stdout, stderr, terminal settings, window size and the exit code go in
   frames over a virtio console. The exit code is sent last; the host then ends QEMU.
-- **Two patches to Unikraft**: the user of the container is the user of the guest,
-  and `path_conv` no longer drops the `/` before a name that starts with a dot,
-  which put `/dir/.x` into `/dir.x`. Sources are pinned by commit in
+- **Three patches to Unikraft**: the user of the container is the user of the guest;
+  `path_conv` no longer drops the `/` before a name that starts with a dot, which
+  put `/dir/.x` into `/dir.x`; and closing a file no longer syncs it to the host's
+  disk, which took most of the time of a write. Linux does not either, and the
+  host's page cache outlives the machine. Sources are pinned by commit in
   `runtimes/Dockerfile`.
 - **The shell runs in a thread with a stack of 8 MiB.** Unikraft's first stack has
   512 KiB, below what the interpreter wants free, so it mapped 4 MiB for each poll.

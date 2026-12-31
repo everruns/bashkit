@@ -98,7 +98,18 @@ jobs:
           jq --arg name "$RUNTIME" '.runtimes[$name].path = "/usr/local/bin/\($name)-runtime"' <<<"$config" |
             sudo tee /etc/docker/daemon.json
           sudo systemctl restart docker
-          ls -l /dev/kvm || true
+
+      # Without it the tests pass too, only slower.
+      - name: Check for hardware virtualization
+        if: matrix.runtime == 'vm'
+        run: |
+          id=$(docker run -d --runtime vm bashkit-shell sh -c 'sleep 60')
+          sleep 3
+          process=$(pgrep -f -- '-accel [k]vm|-accel [t]cg' | tail -1)
+          sudo ls -l /dev/kvm "/proc/$process/root/dev/kvm" || true
+          tr '\0' ' ' < <(sudo cat "/proc/$process/cmdline") | tee machine
+          docker rm -f "$id"
+          grep -q -- '-accel kvm' machine
 
       - name: Test
         run: time images/shell/test.sh bashkit-shell --runtime "$RUNTIME"
