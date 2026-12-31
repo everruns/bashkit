@@ -74,7 +74,8 @@ this when adding a step or a job:
 - **Caches share 10 GB.** One round took 18 GB, so four of five jobs found
   nothing, and pull requests pushed out what main had saved. Only main saves,
   and a job has a cache only where a cold build would be long. Nightly jobs
-  have none.
+  have none, and release workflows must have none (TM-INF-038): a release would
+  ship what any earlier job on main had put there.
 - **rust-cache keys use the job id, not the workflow.** `test` in `ci.yml` read
   the small cache of `test` in `python.yml`. Give such a job a `shared-key`.
 - The macOS and Windows jobs of `js.yml` build without LTO. Its Linux jobs and

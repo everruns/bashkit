@@ -366,7 +366,7 @@ bash.exec("git clone --depth 1 https://github.com/everruns/fetchkit").await?;
 ## Experimental: Python Support
 
 Enable the `python` feature to embed the [Monty](https://github.com/pydantic/monty) Python interpreter (pure Rust, Python 3.12).
-Bashkit uses a slightly patched Monty 1.5, published as `bashkit-monty` and `bashkit-monty-types`: the patch adds a per-run memory probe and a VM checkpoint hook, so concurrent runs in one process get separate memory limits and honour cancellation. The upstream proposal is [pydantic/monty#740](https://github.com/pydantic/monty/pull/740); the forks go away once upstream has the hooks.
+Bashkit uses a slightly patched Monty 1.7, published as `bashkit-monty` and `bashkit-monty-types`: the patch adds a per-run memory probe and a VM checkpoint hook, so concurrent runs in one process get separate memory limits and honour cancellation. The upstream proposal is [pydantic/monty#740](https://github.com/pydantic/monty/pull/740); the forks go away once upstream has the hooks.
 Python code runs in-memory with configurable resource limits and VFS bridging, files created
 by bash are readable from Python and vice versa.
 
@@ -407,7 +407,7 @@ static GLOBAL: bashkit::MeteredAllocator<mimalloc::MiMalloc> =
 ```
 
 An allocator you already wrap can call `bashkit::vm_meter::charge_current`/`refund_current` instead.
-Limitations: file I/O is VFS-scoped, no network, simple classes only (no inheritance), no third-party imports.
+Limitations: file I/O is VFS-scoped, no network, classes without `super()`, generators or `@property`, no third-party imports.
 See [crates/bashkit/docs/python.md](crates/bashkit/docs/python.md) for the full guide.
 
 For full CPython 3.14 (complete language and stdlib, CPython CLI semantics), enable the

@@ -292,9 +292,10 @@ it to a matrix, and close the issue when its list is done. See
 
 Run-level green is not the same as a safe workflow definition. Audit
 `.github/workflows/` itself each pass; the enforced invariants live in
-`scripts/tests/test_ci_supply_chain.py` and `scripts/tests/test_maintenance_security.py`
-(TM-INF-026, TM-INF-027, TM-INF-034), so a new workflow that violates one fails
-`just test` rather than silently shipping.
+`scripts/tests/test_ci_supply_chain.py`, `scripts/tests/test_maintenance_security.py`
+and `scripts/tests/test_release_security.py` (TM-INF-026, TM-INF-027, TM-INF-034,
+TM-INF-038), so a new workflow that violates one fails `just test` rather than
+silently shipping.
 
 - **Checkout credentials**: every `actions/checkout` sets
   `persist-credentials: false` unless the job authenticates a `git`/`gh` call.

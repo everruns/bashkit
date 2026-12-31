@@ -18,6 +18,7 @@ allow = [
     "Unicode-DFS-2016",       # Unicode Data Files and Software License (unicode_names2 via monty/ruff, --all-features only)
     "BSL-1.0",                # Boost Software License (error-code via clipboard-win via rustyline, Windows-only)
     "Python-2.0",             # CPython license (bashkit-cpython-wasm embeds CPython built to WASI)
+    "Python-2.0.1",           # Same license as Python 3 ships it (stdlib modules vendored in bashkit-monty)
 ]
 
 # Review unclear/dual licenses
@@ -26,7 +27,7 @@ confidence-threshold = 0.8
 # Allow specific exceptions
 exceptions = [
     # Blue Oak Model License 1.0.0: permissive (MIT-style, with an explicit
-    # patent grant), OSI approved. Scoped to the crates Monty 1.5 needs for
+    # patent grant), OSI approved. Scoped to the crates Monty 1.7 needs for
     # snapshot serialization (via bashkit-monty) rather than allowed globally.
     { allow = ["BlueOak-1.0.0"], crate = "minicbor" },
     { allow = ["BlueOak-1.0.0"], crate = "minicbor-serde" },

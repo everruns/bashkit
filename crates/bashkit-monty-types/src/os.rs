@@ -101,6 +101,9 @@ pub enum OsFunctionCall {
     /// Append bytes to file.
     #[strum(serialize = "Path.append_bytes")]
     AppendBytes(PathBytesDataArgs),
+    /// Overwrite bytes at an absolute offset in an existing file.
+    #[strum(serialize = "Path.write_bytes_at")]
+    WriteBytesAt(WriteBytesAtArgs),
 
     // ---- FS mutate (custom shapes) ----------------------------------------
     /// Open a file. The host performs the open-time effect (truncate for
@@ -109,6 +112,9 @@ pub enum OsFunctionCall {
     /// handle across calls.
     #[strum(serialize = "open")]
     Open(OpenCallArgs),
+    /// Create a new empty file, refusing every existing entry, and return its file handle.
+    #[strum(serialize = "Path.create_exclusive")]
+    CreateExclusive(CreateExclusiveCallArgs),
     /// Create directory (`parents`/`exist_ok` kwargs).
     #[strum(serialize = "Path.mkdir")]
     Mkdir(MkdirCallArgs),
@@ -237,7 +243,9 @@ impl OsFunctionCall {
             // Multi-field variants delegate to their derived `ToArgs`.
             Self::WriteText(a) | Self::AppendText(a) => a.to_args(),
             Self::WriteBytes(a) | Self::AppendBytes(a) => a.to_args(),
+            Self::WriteBytesAt(a) => a.to_args(),
             Self::Open(a) => a.to_args(),
+            Self::CreateExclusive(a) => a.to_args(),
             Self::Mkdir(a) => a.to_args(),
             Self::Rename(a) => a.to_args(),
             Self::Scan(a) => a.to_args(),
@@ -270,7 +278,9 @@ impl OsFunctionCall {
             | Self::WriteBytes(_)
             | Self::AppendText(_)
             | Self::AppendBytes(_)
+            | Self::WriteBytesAt(_)
             | Self::Mkdir(_)
+            | Self::CreateExclusive(_)
             | Self::Unlink(_)
             | Self::Rmdir(_)
             | Self::Rename(_) => true,
@@ -362,7 +372,9 @@ impl OsFunctionCall {
             | Self::Rmdir(p) => Some(p.as_str()),
             Self::WriteText(a) | Self::AppendText(a) => Some(a.path.as_str()),
             Self::WriteBytes(a) | Self::AppendBytes(a) => Some(a.path.as_str()),
+            Self::WriteBytesAt(a) => Some(a.path.as_str()),
             Self::Open(a) => Some(a.path.as_str()),
+            Self::CreateExclusive(a) => Some(a.path.as_str()),
             Self::Mkdir(a) => Some(a.path.as_str()),
             Self::Scan(a) => Some(a.path.as_str()),
             Self::Rename(a) => Some(a.src.as_str()),
@@ -413,7 +425,9 @@ impl OsFunctionCall {
             | Self::Rmdir(p) => (Some(p), None),
             Self::WriteText(a) | Self::AppendText(a) => (Some(&mut a.path), None),
             Self::WriteBytes(a) | Self::AppendBytes(a) => (Some(&mut a.path), None),
+            Self::WriteBytesAt(a) => (Some(&mut a.path), None),
             Self::Open(a) => (Some(&mut a.path), None),
+            Self::CreateExclusive(a) => (Some(&mut a.path), None),
             Self::Mkdir(a) => (Some(&mut a.path), None),
             Self::Scan(a) => (Some(&mut a.path), None),
             Self::Rename(a) => (Some(&mut a.src), Some(&mut a.dst)),
@@ -619,11 +633,66 @@ pub struct PathBytesDataArgs {
     pub data: Vec<u8>,
 }
 
+/// A binary overwrite; hosts must validate the range before modifying storage.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, monty_macros::ToArgs)]
+pub struct WriteBytesAtArgs {
+    pub path: MontyPath,
+    pub offset: u64,
+    #[serde(with = "serde_bytes")]
+    pub data: Vec<u8>,
+}
+
+impl WriteBytesAtArgs {
+    /// Restricts positions and their sum to the signed file-position range.
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.offset > i64::MAX as u64
+            || self
+                .offset
+                .checked_add(self.data.len() as u64)
+                .is_none_or(|end| end > i64::MAX as u64)
+        {
+            Err("write range exceeds the supported file-position range")
+        } else {
+            Ok(())
+        }
+    }
+}
+
 /// Arguments to `open()`: a virtual path and a parsed file mode.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, monty_macros::ToArgs)]
 pub struct OpenCallArgs {
     pub path: MontyPath,
     pub mode: FileMode,
+}
+
+/// Exclusive file creation, independent of the access mode of the returned handle.
+/// Native hosts apply `permissions` at creation, subject to umask; virtual filesystems use their access policy.
+/// Backends must validate these arguments before modifying storage.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, monty_macros::ToArgs)]
+pub struct CreateExclusiveCallArgs {
+    pub path: MontyPath,
+    pub mode: FileMode,
+    /// Owner, group and other read/write bits; execute bits are rejected.
+    #[from_args(kw_only)]
+    pub permissions: u32,
+}
+
+impl CreateExclusiveCallArgs {
+    /// Rejects unsupported update modes, execute bits and bits outside the access mask.
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.permissions > 0o777 {
+            Err("permissions must be between 0 and 0o777")
+        } else if self.permissions & 0o111 != 0 {
+            Err("execute permission bits are not supported")
+        } else if matches!(
+            self.mode,
+            FileMode::ReadUpdate(_) | FileMode::WriteUpdate(false) | FileMode::AppendUpdate(_)
+        ) {
+            Err("update modes ('+') are not yet supported")
+        } else {
+            Ok(())
+        }
+    }
 }
 
 /// `mkdir(path, parents=False, exist_ok=False)` shape. `parents`/`exist_ok`
