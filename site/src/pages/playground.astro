@@ -20,6 +20,16 @@ const description =
       <h1>Playground</h1>
 
       <div class="pg__term" id="pg-term" data-mode="loading">
+        <button type="button" class="pg__full" id="pg-full" aria-pressed="false" title="Full screen">
+          <span class="pg__sr">Full screen</span>
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+            <path
+              d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"></path>
+          </svg>
+        </button>
         <div class="pg__screen">
           <!-- xterm mounts in an unpadded box: FitAddon sizes rows from the
                parent's height and ignores the parent's own padding. -->
@@ -39,6 +49,46 @@ const description =
 <script>
   const screen = document.getElementById("pg-screen")!;
   const term = document.getElementById("pg-term")!;
+
+  const full = document.getElementById("pg-full")!;
+
+  // Decision: a browser leaves real full screen on Escape, which vi needs. So
+  // that is used only where the page can keep the key (Chromium: hold Escape to
+  // leave). Elsewhere, and on phones, the terminal fills the window instead.
+  const keyboard = (navigator as { keyboard?: { lock?(keys: string[]): Promise<void> } }).keyboard;
+
+  // An on-screen keyboard covers the page without resizing it.
+  const fitWindow = () => {
+    const isFull = term.hasAttribute("data-full");
+    term.style.height = isFull && window.visualViewport ? `${window.visualViewport.height}px` : "";
+  };
+  window.visualViewport?.addEventListener("resize", fitWindow);
+
+  function setFull(on: boolean) {
+    term.toggleAttribute("data-full", on);
+    document.documentElement.style.overflow = on ? "hidden" : "";
+    full.setAttribute("aria-pressed", String(on));
+    full.title = on ? "Leave full screen" : "Full screen";
+    fitWindow();
+  }
+
+  full.addEventListener("click", async () => {
+    const on = !term.hasAttribute("data-full");
+    setFull(on);
+    screen.querySelector("textarea")?.focus();
+    try {
+      if (!on && document.fullscreenElement) await document.exitFullscreen();
+      if (on && keyboard?.lock && document.fullscreenEnabled) {
+        await term.requestFullscreen();
+        await keyboard.lock(["Escape"]);
+      }
+    } catch {
+      // The browser refused; the terminal still fills the window.
+    }
+  });
+  document.addEventListener("fullscreenchange", () => {
+    if (!document.fullscreenElement) setFull(false);
+  });
 
   import("../playground/client")
     .then(({ startPlayground }) => startPlayground(screen))
@@ -71,7 +121,38 @@ const description =
     font-size: 1.75rem;
   }
   .pg__term {
+    position: relative;
     background: #0d1117;
+  }
+  .pg__term[data-full] {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+  }
+  .pg__term[data-full] .pg__screen {
+    height: 100%;
+  }
+  .pg__full {
+    position: absolute;
+    top: 0.4rem;
+    right: 1.2rem;
+    z-index: 10;
+    display: flex;
+    padding: 0.5rem;
+    border: 0;
+    background: #0d1117;
+    color: #9aa4b2;
+    cursor: pointer;
+  }
+  .pg__full:hover {
+    color: #fff;
+  }
+  .pg__sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
   .pg button:focus-visible {
     outline: 2px solid var(--color-gold);
