@@ -9,7 +9,9 @@ cat file.py | llm -m claude-sonnet-5.6 "Review this code"
 llm -m gpt-6-luna -s "You are terse" "What is 2+2?"
 ```
 
-The command is opt-in: a shell has it only if the host registers it. The crate
+The command is opt-in: a shell has it only if the host registers it. Python and
+Node hosts install a package, [`bashkit[llm]`](python/README.md) or
+[`@everruns/bashkit-llm`](node/README.md). The crate
 is not published, and it has its own workspace because the Everruns crates need
 Rust 1.100, which is newer than what bashkit needs. Depend on it by path or git:
 

@@ -27,8 +27,9 @@ are refused, and those releases can read snapshots without a tree.
 
 ## Host callbacks on snapshot construction
 
-JS `BashTool.fromSnapshot` and `fromSnapshotKeyed` register the caller's supplied
-`customBuiltins` after the native interpreter restores state. JS functions are
+JS `fromSnapshot` and `fromSnapshotKeyed` of `Bash` and `BashTool` register the
+caller's `customBuiltins` and `commands` before the native interpreter restores
+state, because the capability fingerprint refuses a shell that lacks a command. JS functions are
 not serialized: callers reattach them through construction options, and the
 registered callbacks then survive `reset()` like ordinary constructor callbacks.
 

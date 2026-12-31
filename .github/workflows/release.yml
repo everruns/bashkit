@@ -142,6 +142,16 @@ jobs:
           gh workflow run publish-js.yml --ref "$TAG"
           gh workflow run publish-wasm.yml --ref "$TAG"
 
+      # Off until the packages of contrib/*/python and contrib/*/node are set up on
+      # PyPI and npm: knowledge/operations/release-process.md, "Add-on packages".
+      - name: Trigger the add-on packages
+        if: vars.PUBLISH_ADD_ONS == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.version.outputs.tag }}"
+          gh workflow run publish-add-ons.yml --ref "$TAG"
+
       - name: Trigger CLI binary builds for release tag
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

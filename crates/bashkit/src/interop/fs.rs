@@ -234,9 +234,19 @@ unsafe impl Sync for BashkitFsAbiHandleV1 {}
 unsafe impl Send for BashkitFsAbiOwnedHandleV1 {}
 unsafe impl Sync for BashkitFsAbiOwnedHandleV1 {}
 
+/// Takes an operation to poll elsewhere. `false`: it will never run.
+pub(crate) type Spawn =
+    Box<dyn Fn(futures_util::future::BoxFuture<'static, ()>) -> bool + Send + Sync>;
+
+enum Runner {
+    Own(Runtime),
+    /// Operations run where the exporter polls them (`interop::command`).
+    Shared(Spawn),
+}
+
 struct ExportState {
     fs: Arc<dyn FileSystem>,
-    rt: Runtime,
+    runner: Runner,
 }
 
 impl ExportState {
@@ -246,9 +256,14 @@ impl ExportState {
         Fut: Future<Output = BashResult<T>> + Send + 'static,
     {
         let (tx, rx) = sync_channel(1);
-        self.rt.handle().spawn(async move {
+        let operation = async move {
             let _ = tx.send(fut.await.map_err(bash_error_to_io));
-        });
+        };
+        match &self.runner {
+            Runner::Own(rt) => drop(rt.handle().spawn(operation)),
+            // A refused operation drops `tx`, which ends the wait below.
+            Runner::Shared(spawn) => drop(spawn(Box::pin(operation))),
+        }
         rx.recv().map_err(|_| {
             IoError::new(
                 ErrorKind::BrokenPipe,
@@ -263,9 +278,21 @@ pub fn export_filesystem(fs: Arc<dyn FileSystem>) -> io::Result<BashkitFsAbiOwne
         .worker_threads(1)
         .enable_all()
         .build()?;
-    let state = Arc::new(ExportState { fs, rt });
+    Ok(export_with(fs, Runner::Own(rt)))
+}
+
+/// [`export_filesystem`] without a runtime of its own.
+pub(crate) fn export_filesystem_on(
+    fs: Arc<dyn FileSystem>,
+    spawn: Spawn,
+) -> BashkitFsAbiOwnedHandleV1 {
+    export_with(fs, Runner::Shared(spawn))
+}
+
+fn export_with(fs: Arc<dyn FileSystem>, runner: Runner) -> BashkitFsAbiOwnedHandleV1 {
+    let state = Arc::new(ExportState { fs, runner });
     let instance = Arc::into_raw(state).cast::<c_void>();
-    Ok(BashkitFsAbiOwnedHandleV1 {
+    BashkitFsAbiOwnedHandleV1 {
         handle: BashkitFsAbiHandleV1 {
             abi_version: BASHKIT_FS_ABI_VERSION_V1,
             _reserved: 0,
@@ -274,7 +301,7 @@ pub fn export_filesystem(fs: Arc<dyn FileSystem>) -> io::Result<BashkitFsAbiOwne
             release: Some(release_export_state),
             vtable: &EXPORT_VTABLE,
         },
-    })
+    }
 }
 
 /// Import a filesystem from a raw FFI handle.

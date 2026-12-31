@@ -52,6 +52,8 @@ silently failed.
    `crates/bashkit-cli/Cargo.toml` and `crates/bashkit-scripted-tool/Cargo.toml`,
    `package.version` and the `bashkit` requirement in
    `contrib/markkit/Cargo.toml` and `contrib/fetchkit/Cargo.toml`,
+   `contrib/{markkit,fetchkit,llm}/{python,node}/Cargo.toml` and
+   `contrib/{markkit,fetchkit,llm}/node/package.json`,
    `crates/bashkit-js/package.json`,
    `crates/bashkit-wasm/package.json`, and `Cargo.lock`
    (`cargo update -p bashkit -p bashkit-cli -p bashkit-scripted-tool ...`).
@@ -191,6 +193,29 @@ publishing cannot yank versions. Preserve any token needed for separate yank or
 bootstrap operations; remove obsolete publishing credentials only after a real
 OIDC publication succeeds and their other consumers have been checked.
 
+## Add-on packages
+
+`publish-add-ons.yml` publishes `bashkit-markkit`, `bashkit-fetchkit` and
+`bashkit-llm` to PyPI, and `@everruns/bashkit-{markkit,fetchkit,llm}` with five
+platform packages each to npm. `release.yml` starts it at the release tag when the
+repository variable `PUBLISH_ADD_ONS` is `true`. Until then no add-on is published,
+and `publish-python.yml` removes the extras `markkit`, `fetchkit` and `llm`, because
+a stranger could claim the names (TM-INF-037). Before the first release with them,
+a person does this once:
+
+1. On PyPI, add three pending publishers (account, Publishing): projects
+   `bashkit-markkit`, `bashkit-fetchkit` and `bashkit-llm`, owner `everruns`,
+   repository `bashkit`, workflow `publish-add-ons.yml`, environment
+   `release-python`. A pending publisher does not reserve the name, so do it
+   shortly before the release.
+2. As a member of the npm organization:
+   `scripts/claim_npm_package.sh @everruns/bashkit-{markkit,fetchkit,llm}{,-darwin-x64,-darwin-arm64,-linux-x64-gnu,-linux-arm64-gnu,-win32-x64-msvc}`.
+3. Set the repository variable `PUBLISH_ADD_ONS` to `true`.
+
+The workflow runs only at a release tag, because Windows signing requires one. If
+a job fails, use "Re-run failed jobs": the binaries are kept, so what is public
+already passes. `add-ons.yml` builds and tests the same packages on pull requests.
+
 ## Pre-Release Checklist
 
 Apply the [ship checklist](../../.agents/skills/ship/SKILL.md). For a release,
@@ -298,6 +323,8 @@ Use the latest entries in `CHANGELOG.md` as the template. Rules:
 - `bashkit-cli` on crates.io (CLI tool)
 - `bashkit` on PyPI (pre-built wheels)
 - `@everruns/bashkit` on npm (native NAPI-RS bindings)
+- `bashkit-markkit`, `bashkit-fetchkit`, `bashkit-llm` on PyPI and
+  `@everruns/bashkit-{markkit,fetchkit,llm}` on npm ([add-ons](#add-on-packages))
 - `@everruns/bashkit-wasm` on npm (single-threaded browser WebAssembly)
 - `bashkit-capi` native archives containing `libbashkit` on GitHub Releases
 
@@ -480,6 +507,7 @@ from `main`; build checkout remains pinned to the tag.
 
 ## Authentication
 
+- Add-ons: see [Add-on packages](#add-on-packages).
 - `CARGO_REGISTRY_TOKEN` (crates.io token, publish scopes) in GitHub Actions secrets.
 - PyPI trusted publishing: configure publisher at pypi.org for repo `everruns/bashkit`, workflow `publish-python.yml`, environment `release-python`.
 - npm trusted publishing (GitHub OIDC), no npm token secret. On npmjs.com, each

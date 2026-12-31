@@ -62,7 +62,8 @@ interface BuiltinContext {
   readonly signal: AbortSignal;                // execution-scoped cancellation
   throwIfCancelled(): void;                    // throws AbortError if cancelled
   onCancel(handler: () => void): () => void;   // run handler on cancel, returns unsubscribe
-  fetch(input: any, init?: any): Promise<Response>; // fetch with signal pre-wired
+  readonly http: ShellHttpClient | null;       // the shell's own HTTP client, null without `network`
+  fetch(input: any, init?: any): Promise<Response>; // Node's global fetch with signal pre-wired
 }
 
 type BuiltinCallback = (ctx: BuiltinContext) => string | Promise<string>;
@@ -89,11 +90,35 @@ const bash = new Bash({
 });
 ```
 
+## Requests that keep to the allowlist
+
+If a script chooses the URL, use `ctx.http.fetch()`. It is the client behind
+`curl`, so the shell's `network` options apply: the allowlist, the block on
+private addresses, injected credentials and limits. `ctx.fetch()` is Node's own
+`fetch` and applies none of them.
+
+```typescript
+const bash = new Bash({
+  network: { allow: ["https://api.example.com"] },
+  customBuiltins: {
+    order: async (ctx) => {
+      if (!ctx.http) throw new Error("this shell has no network");
+      const response = await ctx.http.fetch(`https://api.example.com/orders/${ctx.argv[0]}`);
+      return await response.text();
+    },
+  },
+});
+```
+
+It takes the arguments of `fetch` and returns a `Response`. A refused URL throws an
+error with the `code` `EACCES`, a timeout one with `ETIMEDOUT`. Redirects are not
+followed: read the `location` header and ask again, so that every hop is checked.
+
 ## Cancellation
 
 Every invocation carries an execution-scoped `AbortSignal` that aborts on
 `bash.cancel()`, caller-signal abort, and execution timeout. Pass it (or use
-`ctx.fetch`, which pre-wires it) so hanging I/O aborts promptly instead of
+`ctx.http` or `ctx.fetch`, which pre-wire it) so hanging I/O aborts promptly instead of
 hanging the shell:
 
 ```typescript
@@ -192,9 +217,14 @@ console.log(r.stdout);                                       // from-function
 | Operation | Custom builtins |
 |-----------|----------------|
 | `bash.reset()` | **Preserved.** The registry is host-side; only interpreter shell state and VFS are reset. |
-| `bash.snapshot()` / `restoreSnapshot()` | **Not preserved.** Snapshots contain interpreter state only. Re-pass `customBuiltins` (or call `addBuiltin`) after restoring. |
+| `bash.snapshot()` / `restoreSnapshot()` | **Not in the snapshot**, which holds interpreter state only. Register the same names before `restoreSnapshot()`: it refuses a shell that lacks a command that the snapshot had. |
 | `Bash.fromSnapshot(data, options)` | Same as `restoreSnapshot`: pass `customBuiltins` in the `options`. |
 | `bash.addBuiltin` / `removeBuiltin` | Take effect immediately for the next `execute()`. No interpreter rebuild. |
+
+## Commands from add-on packages
+
+`markkit`, `fetchkit` and `llm` come as native packages that you pass in
+`commands`. See [Optional commands](optional-commands.md#node-add-ons).
 
 ## `BashTool`
 

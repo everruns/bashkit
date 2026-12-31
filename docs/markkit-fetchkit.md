@@ -15,7 +15,48 @@ command line as their standalone binaries**:
 
 [Optional commands](optional-commands.md) compares all commands that are off by default.
 
-Each command is a crate of its own, for Rust hosts:
+### Python
+
+```bash
+pip install "bashkit[markkit,fetchkit]"
+```
+
+```python
+from bashkit import Bash
+from bashkit_fetchkit import fetchkit
+from bashkit_markkit import markkit
+
+bash = Bash(
+    commands=[markkit(), fetchkit()],
+    network={"allow": ["https://docs.rs"]},
+)
+print(bash.execute_sync("fetchkit fetch https://docs.rs/tokio").stdout)
+```
+
+### Node
+
+```bash
+npm install @everruns/bashkit @everruns/bashkit-markkit @everruns/bashkit-fetchkit
+```
+
+```typescript
+import { Bash } from "@everruns/bashkit";
+import { fetchkit } from "@everruns/bashkit-fetchkit";
+import { markkit } from "@everruns/bashkit-markkit";
+
+const bash = new Bash({
+  commands: [markkit(), fetchkit()],
+  network: { allow: ["https://docs.rs"] },
+});
+const page = await bash.execute("fetchkit fetch https://docs.rs/tokio");
+```
+
+The Python and Node packages come with Bashkit 0.27. Pick only the ones you need:
+each has a binary of its own.
+
+### Rust
+
+Each command is a crate of its own:
 [`bashkit-markkit`](https://crates.io/crates/bashkit-markkit) and
 [`bashkit-fetchkit`](https://crates.io/crates/bashkit-fetchkit). Add the ones you
 want. They have the version of the `bashkit` they work with:
@@ -25,7 +66,8 @@ cargo add bashkit --features http_client
 cargo add bashkit-markkit bashkit-fetchkit
 ```
 
-Then register them:
+Then register them. This is the form of Bashkit 0.27; version 0.26 of the crates
+takes `.builtin("markkit", Box::new(bashkit_markkit::Markkit))`:
 
 ```rust,no_run
 use bashkit::{Bash, NetworkAllowlist};
@@ -33,8 +75,8 @@ use bashkit::{Bash, NetworkAllowlist};
 # #[tokio::main]
 # async fn main() -> bashkit::Result<()> {
 let mut bash = Bash::builder()
-    .builtin("markkit", Box::new(bashkit_markkit::Markkit))
-    .builtin("fetchkit", Box::new(bashkit_fetchkit::Fetchkit))
+    .command("markkit", bashkit_markkit::Markkit)
+    .command("fetchkit", bashkit_fetchkit::Fetchkit)
     .network(NetworkAllowlist::new().allow("https://docs.rs"))
     .build();
 let out = bash.exec("fetchkit fetch https://docs.rs/tokio").await?;

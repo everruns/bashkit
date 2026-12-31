@@ -66,9 +66,16 @@ from bashkit._bashkit import (
     get_version,
 )
 
-# Streaming command I/O needs the native asyncio bridge.
+# Streaming command I/O needs the native asyncio bridge, `ctx.http` sockets.
 try:
-    from bashkit._bashkit import CommandContext, CommandInput, CommandOutput, CommandStatus
+    from bashkit._bashkit import (
+        CommandContext,
+        CommandInput,
+        CommandOutput,
+        CommandStatus,
+        HttpClient,
+        HttpResponse,
+    )
 except ImportError:
     pass  # Reduced Pyodide builds do not export the native async command API.
 
@@ -90,6 +97,8 @@ __all__ = [
     "CapabilityFingerprint",
     "ExecResult",
     "FileSystem",
+    "HttpClient",
+    "HttpResponse",
     "PackedCommit",
     "ShellState",
     "ScriptAnalysis",
@@ -122,6 +131,5 @@ def __getattr__(name: str):
 
 
 if "CommandStatus" not in globals():
-    __all__ = [
-        name for name in __all__ if name not in {"CommandContext", "CommandInput", "CommandOutput", "CommandStatus"}
-    ]
+    _NATIVE_ONLY = {"CommandContext", "CommandInput", "CommandOutput", "CommandStatus", "HttpClient", "HttpResponse"}
+    __all__ = [name for name in __all__ if name not in _NATIVE_ONLY]

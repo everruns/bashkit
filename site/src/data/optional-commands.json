@@ -119,9 +119,11 @@
     "crate": "bashkit-markkit",
     "summary": "PDF, DOCX, XLSX, HTML and more to Markdown.",
     "guide": "markkit-fetchkit",
-    "rust": ".builtin(\"markkit\", Box::new(Markkit))",
-    "python": null,
-    "node": null,
+    "rust": ".command(\"markkit\", Markkit)",
+    "pythonExtra": "markkit",
+    "python": "Bash(commands=[markkit()])",
+    "nodePackage": "@everruns/bashkit-markkit",
+    "node": "new Bash({ commands: [markkit()] })",
     "cli": null
   },
   {
@@ -133,9 +135,11 @@
     "crate": "bashkit-fetchkit",
     "summary": "Web pages as Markdown, from URLs you allow.",
     "guide": "markkit-fetchkit",
-    "rust": ".builtin(\"fetchkit\", Box::new(Fetchkit))",
-    "python": null,
-    "node": null,
+    "rust": ".command(\"fetchkit\", Fetchkit)",
+    "pythonExtra": "fetchkit",
+    "python": "Bash(commands=[fetchkit()])",
+    "nodePackage": "@everruns/bashkit-fetchkit",
+    "node": "new Bash({ commands: [fetchkit()] })",
     "cli": null
   },
   {
@@ -148,8 +152,10 @@
     "summary": "Language model calls, with keys held by the host.",
     "guide": "llm-command",
     "rust": ".command(\"llm\", llm)",
-    "python": null,
-    "node": null,
+    "pythonExtra": "llm",
+    "python": "Bash(commands=[llm(anthropic_key=key)])",
+    "nodePackage": "@everruns/bashkit-llm",
+    "node": "new Bash({ commands: [llm({ anthropicKey: key })] })",
     "cli": null
   }
 ]

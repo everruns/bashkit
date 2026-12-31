@@ -2,11 +2,16 @@
 
 ## 2026-12-31
 
+* **Cancelled runs on main**: a push to main cancelled the Bash Oracle Scoreboard of the commit before it, which GitHub shows as a failed check. Only pull requests cancel their older runs now.
 * **A test that failed only around New Year**: `scripts_see_the_same_on_every_host` looks for the real date in what scripts print. A spec case computes 2027-01-01 from a fixed date, so CI turned red on 2026-12-31. A date that the case itself expects is no leak now.
 * **`bashkit-markkit` and `bashkit-fetchkit` on crates.io**: 0.26.0 was published by hand, and `publish.yml` publishes both with every release from now on. `test_release_workflow.py` fails when a publishable crate in `contrib/` has another version than bashkit or no publish job. See [Release Process](operations/release-process.md).
 
 ## 2026-12-30
 
+* **Add-on packages for Python and Node**: `markkit`, `fetchkit` and `llm` as packages with a binary each, passed to a shell in `commands`. They cross two copies of bashkit through the new `interop::command`, so `Markkit` and `Fetchkit` are a `Command` now. See [Add-on Packages](integrations/add-on-packages.md).
+* **Threats**: new TM-INT-015 (command handles), TM-NET-039 (callbacks that skip the allowlist: `ctx.http` is the shell's client in Python and Node) and TM-INF-037 (extras that name unclaimed PyPI projects). See [Threat Model](security/threat-model.md).
+* **Node snapshots with callbacks**: a snapshot of a shell with `customBuiltins` or `commands` could not be restored with `fromSnapshot`, because the commands were registered after the check for missing ones, and `Bash.fromSnapshot` ignored `commands`. Missed because the tests restored only shells without them.
+* **`printf '\x00'`** dropped the NUL, a rule from the time when output was text. Found by the test of the command interface, which pipes binary data.
 * **Post-quantum key exchange for HTTPS**: the default rustls backend is `aws-lc-rs` again, after `ring` from 0.2.1 to 0.26.0, and it wins when both are on. `ring` offers elliptic curves only. It came in for one cross build that a native runner has replaced since. New TM-NET-040. See [Dependencies](operations/dependencies.md).
 * **Commands of the host in Java (#3326)**: `Bash.builder().command(name, handler)`. Rust, Python, Node and WASM had such commands; the Java guest imported only `http` and `hook`. Output streams, input is read on demand, and the handler stops when its reader leaves or the script times out. The C ABI still has none. See [Java Package](runtimes/java-package.md).
 * **Pipeline stages that wait**: `sleep 2 | echo x` printed after two seconds, and `sleep 1 | sleep 1 | sleep 1` took three. A stage that is one builtin ran to its end before the next one started, on the assumption that this loses nothing. It loses time where the builtin waits: for a clock, the network, the host, a `$( )`, or input that is still being written. Missed because the tests of live pipelines compared output, or had a loop in front, which runs live. See [Parallel Execution](foundations/parallel-execution.md#pipelines).

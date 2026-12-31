@@ -8,8 +8,9 @@ There are two kinds:
 
 - **Built-in options** are part of Bashkit. You turn them on with a Cargo feature
   in Rust, or an argument in Python and Node.
-- **Add-ons** (`markkit`, `fetchkit`, `llm`) are separate crates. Bashkit without
-  them contains none of their code. They are for Rust hosts today.
+- **Add-ons** (`markkit`, `fetchkit`, `llm`) are separate packages: a crate in
+  Rust, an extra in Python, an npm package in Node. Each has a binary of its own,
+  so you download only the ones you pick.
 
 ## What is available where
 
@@ -23,9 +24,9 @@ There are two kinds:
 | [`sqlite`, `sqlite3`](../crates/bashkit/docs/sqlite.md) | feature `sqlite` | `sqlite=True` (`Bash`) | `sqlite: true` | on |
 | [`mcpfs`](../crates/bashkit/docs/mcpfs.md) | feature `mcpfs` | `mcp=[...]` | `mcp: [...]` | feature `mcpfs` |
 | [`vi`](terminal.md) | feature `terminal` | in a `Terminal` | in a `Terminal` | no |
-| [`markkit`](markkit-fetchkit.md) | crate `bashkit-markkit` | no | no | no |
-| [`fetchkit`](markkit-fetchkit.md) | crate `bashkit-fetchkit` | no | no | no |
-| [`llm`](llm-command.md) | crate `bashkit-llm` | no | no | no |
+| [`markkit`](markkit-fetchkit.md) | crate `bashkit-markkit` | extra `markkit` | `@everruns/bashkit-markkit` | no |
+| [`fetchkit`](markkit-fetchkit.md) | crate `bashkit-fetchkit` | extra `fetchkit` | `@everruns/bashkit-fetchkit` | no |
+| [`llm`](llm-command.md) | crate `bashkit-llm` | extra `llm` | `@everruns/bashkit-llm` | no |
 
 `curl`, `wget` and `http` are always there, but reach nothing until you allow
 hosts. See [Networking](networking.md). In Rust they also need the feature
@@ -69,7 +70,7 @@ bash.exec("git init /repo").await?;
 `python` and `typescript` also need `bashkit::MeteredAllocator` as the program's
 global allocator. Their guides show a complete program.
 
-### Add-ons
+### Rust add-ons
 
 An add-on also takes two steps: add its crate, then register the command. An
 add-on has the version of the `bashkit` it works with:
@@ -87,19 +88,20 @@ use bashkit::Bash;
 # #[tokio::main]
 # async fn main() -> bashkit::Result<()> {
 let mut bash = Bash::builder()
-    .builtin("markkit", Box::new(bashkit_markkit::Markkit))
+    .command("markkit", bashkit_markkit::Markkit)
     .build();
 bash.exec("markkit extract report.pdf --file").await?;
 # Ok(())
 # }
 ```
 
-[markkit and fetchkit](markkit-fetchkit.md) and [The llm command](llm-command.md)
-have the full setup, with network access and secrets.
+This is the form of Bashkit 0.27. [markkit and fetchkit](markkit-fetchkit.md) also
+shows the one for 0.26, and [The llm command](llm-command.md) has the setup with
+network access and secrets.
 
 ## Python
 
-The package already contains what it supports. Pass an argument to turn it on:
+The package already contains the built-in options. Pass an argument to turn one on:
 
 ```python
 from bashkit import Bash, BashTool
@@ -115,6 +117,38 @@ tool = BashTool(
 print(tool.execute_sync("ts -c 'console.log(1 + 2)'").stdout)  # 3
 ```
 
+### Python add-ons
+
+An add-on takes two steps (from Bashkit 0.27). Install it as an extra, with as
+many names as you need:
+
+```bash
+pip install "bashkit[markkit,llm]"
+```
+
+Then pass the command to each shell that may use it. Installing alone turns
+nothing on:
+
+```python
+from bashkit import Bash
+from bashkit_llm import llm
+from bashkit_markkit import markkit
+
+bash = Bash(
+    commands=[
+        markkit(),
+        llm(anthropic_key=key, default_model="claude-sonnet-5.6", max_calls=50),
+    ],
+    timeout_seconds=300,  # models can take longer than the default of 30
+)
+bash.execute_sync("markkit extract report.pdf --file | llm 'Summarize'")
+```
+
+`BashTool` takes `commands` too, and names the commands in its `help()`.
+`bash.add_command("md", markkit())` adds one later, here under another name.
+`fetchkit()`, and `markkit()` for URLs, reach only the hosts of `Bash(network=...)`.
+There are wheels for Linux (x86_64, arm64), macOS and Windows (x86_64).
+
 ## Node
 
 ```typescript
@@ -123,6 +157,38 @@ import { Bash } from "@everruns/bashkit";
 const bash = new Bash({ python: true, typescript: true, sqlite: true });
 console.log(bash.executeSync("sqlite :memory: 'SELECT 1 + 2'").stdout); // 3
 ```
+
+### Node add-ons
+
+An add-on takes two steps (from Bashkit 0.27). Install its package:
+
+```bash
+npm install @everruns/bashkit @everruns/bashkit-markkit @everruns/bashkit-llm
+```
+
+Then pass the command to each shell that may use it. Installing alone turns
+nothing on:
+
+```typescript
+import { Bash } from "@everruns/bashkit";
+import { llm } from "@everruns/bashkit-llm";
+import { markkit } from "@everruns/bashkit-markkit";
+
+const bash = new Bash({
+  commands: [
+    markkit(),
+    llm({ anthropicKey: key, defaultModel: "claude-sonnet-5.6", maxCalls: 50 }),
+  ],
+  timeoutMs: 300_000, // models can take longer than the default of 30 seconds
+});
+await bash.execute("markkit extract report.pdf --file | llm 'Summarize'");
+```
+
+`BashTool` takes `commands` too, and names the commands in its `help()`.
+`bash.addCommand("md", markkit())` adds one later, here under another name.
+`fetchkit()`, and `markkit()` for URLs, reach only the hosts of the `network`
+option. Add-ons work with `executeSync()`, unlike JavaScript callbacks. The
+browser package cannot load them.
 
 ## CLI
 
