@@ -243,7 +243,7 @@ is the only way to record publisher facts, which `[[trusted.*]]` crates such as
 `tokio` need on every bump. `bashkit-scripted-tool` went public in 0.20.0 with
 no entry and nothing failed until #2792 needed that refresh.
 `scripts/tests/test_ci_supply_chain.py` derives the published set from the
-`release-check` recipe and fails when one of those crates has no entry; a new
+`release-check` recipe (staged and packaged crates) and fails when one of those crates has no entry; a new
 published crate must be added in both places.
 
 ## JavaScript test-tool audit boundary

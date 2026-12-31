@@ -177,6 +177,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
     def test_release_check_verifies_the_exact_unpublished_package_graph(self) -> None:
         justfile = (ROOT / "justfile").read_text()
         recipe = justfile.split("\nrelease-check:\n", 1)[1].split("\n# Create and push", 1)[0]
+        staged, unstaged = recipe.split("# The contrib crates", 1)
 
         # New internal dependencies are absent from crates.io until publication.
         # Cargo stages them together only when every release package is selected.
@@ -185,12 +186,17 @@ class ReleaseWorkflowTests(unittest.TestCase):
             "bashkit-monty-types",
             "bashkit-monty",
             "bashkit",
-            "bashkit-cli",
             "bashkit-scripted-tool",
         ):
-            self.assertRegex(recipe, rf"-p {package}(?:\s|$)")
-        self.assertIn("--dry-run", recipe)
-        self.assertNotIn("--no-verify", recipe.split("# The contrib crates", 1)[0])
+            self.assertRegex(staged, rf"-p {package}(?:\s|$)")
+        self.assertIn("--dry-run", staged)
+        self.assertNotIn("--no-verify", staged)
+        # Cargo can't stage the contrib crates that the CLI depends on, so a
+        # dry run of the CLI would look for their new version on crates.io.
+        self.assertNotIn("-p bashkit-cli", staged)
+        self.assertRegex(
+            unstaged, r"cargo package -p bashkit-cli .*--no-verify --exclude-lockfile"
+        )
         self.assertNotIn("LATEST_CORE", recipe)
         self.assertNotIn("cli_publish_proxy", recipe)
 
@@ -224,6 +230,15 @@ class ReleaseWorkflowTests(unittest.TestCase):
                 self.assertRegex(recipe, rf"for crate in [^;]*\b{folder}\b")
         self.assertIn("bashkit-markkit", found)
         self.assertIn("bashkit-fetchkit", found)
+
+        # crates.io refuses a crate whose dependency isn't there, an optional
+        # one too, so the CLI comes after every contrib crate it can turn on.
+        cli = tomllib.loads((ROOT / "crates/bashkit-cli/Cargo.toml").read_text())
+        used = [name for name in found if name in cli["dependencies"]]
+        self.assertEqual(used, ["bashkit-fetchkit", "bashkit-markkit"])
+        for name in used:
+            self.assertEqual(cli["dependencies"][name]["version"], version)
+            self.assertIn(f"publish-{name}", jobs["publish-bashkit-cli"]["needs"])
 
     def test_homebrew_release_metadata_matches_repository_policy(self) -> None:
         workflow = (ROOT / ".github/workflows/cli-binaries.yml").read_text()
