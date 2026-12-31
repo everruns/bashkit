@@ -779,9 +779,9 @@ checksum = "c6e8948ce679d00a02a94739ea185595dca7118ed04feb991127e443bd3d761f"
 
 [[package]]
 name = "fetchkit"
-version = "0.7.2"
+version = "0.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "44dad6aca1684b78cd1c27e4d5d767b636a05ba0c7b113503db150c01f1ef970"
+checksum = "a3e164a46dce7db17a8c9ad5138a0186fe3d9425166d9ec90f00ce3fee1df9e2"
 dependencies = [
  "async-trait",
  "bytes",
@@ -790,7 +790,7 @@ dependencies = [
  "markkit",
  "pdf-inspector",
  "percent-encoding",
- "quick-xml 0.42.0",
+ "quick-xml 0.43.0",
  "reqwest",
  "schemars",
  "serde",
@@ -1609,9 +1609,9 @@ dependencies = [
 
 [[package]]
 name = "pdf-inspector"
-version = "1.25.2"
+version = "1.27.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ef5970f05a55de82c8d6d6fd5f8ff162b50fc7828cc1fd0abd965abad6fcbc5b"
+checksum = "17963df7dbf27f7ecae99574cb57216f60e75247b53a53ec7dc017ceff53b93a"
 dependencies = [
  "env_logger",
  "include_dir",
