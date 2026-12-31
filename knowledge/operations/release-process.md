@@ -201,11 +201,15 @@ and `publish-python.yml` removes the extras `markkit`, `fetchkit` and `llm`, bec
 a stranger could claim the names (TM-INF-037). Before the first release with them,
 a person does this once:
 
-1. On PyPI, add three pending publishers (account, Publishing): projects
-   `bashkit-markkit`, `bashkit-fetchkit` and `bashkit-llm`, owner `everruns`,
-   repository `bashkit`, workflow `publish-add-ons.yml`, environment
-   `release-python`. A pending publisher does not reserve the name, so do it
-   shortly before the release.
+1. On PyPI, add three pending publishers (account, Publishing), all with owner
+   `everruns`, repository `bashkit` and workflow `publish-add-ons.yml`:
+   `bashkit-markkit`, `bashkit-fetchkit` and `bashkit-llm`, with environment
+   `release-python-markkit`, `release-python-fetchkit` and `release-python-llm`.
+   PyPI rejects a second pending publisher with the same settings, hence an
+   environment for each. A pending publisher does not reserve the name, so do it
+   shortly before the release. In the repository settings, create the three
+   environments with the protection rules of `release-python`: GitHub creates a
+   missing one on first use, without rules.
 2. As a member of the npm organization:
    `scripts/claim_npm_package.sh @everruns/bashkit-{markkit,fetchkit,llm}{,-darwin-x64,-darwin-arm64,-linux-x64-gnu,-linux-arm64-gnu,-win32-x64-msvc}`.
 3. Set the repository variable `PUBLISH_ADD_ONS` to `true`.

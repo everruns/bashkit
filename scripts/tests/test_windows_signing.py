@@ -254,7 +254,8 @@ class SigningWorkflowTests(unittest.TestCase):
         self.assertEqual(signing["with"]["signed-artifact-name"], "pypi_files-${{ matrix.add_on }}-windows-x64")
         publish = jobs["publish-python"]
         self.assertIn("sign-windows", publish["needs"])
-        self.assertEqual(publish["environment"]["name"], "release-python")
+        # PyPI wants an environment per pending publisher.
+        self.assertEqual(publish["environment"]["name"], "release-python-${{ matrix.add_on }}")
         download = next(s for s in publish["steps"] if s.get("uses", "").startswith("actions/download-artifact@"))
         self.assertEqual(download["with"]["pattern"], "pypi_files-${{ matrix.add_on }}-*")
 
