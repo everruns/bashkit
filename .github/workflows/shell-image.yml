@@ -111,5 +111,22 @@ jobs:
           docker rm -f "$id"
           grep -q -- '-accel kvm' machine
 
+      - name: Measure
+        if: matrix.runtime == 'vm'
+        run: |
+          cat > measure.sh <<'EOF'
+          t=/sys/kernel/tracing/events/kvm
+          head -c 10000000 /dev/zero > z
+          for c in ':' 'cat > /dev/null' 'cat > f' 'head -c 9000000 /dev/zero' 'i=0; while [ $i -lt 200000 ]; do i=$((i+1)); done' 'for i in $(seq 200); do echo $i > f$i; done'; do
+            echo "=== $c"
+            echo 'hist:keys=exit_reason:sort=hitcount.descending' > $t/kvm_exit/trigger
+            echo 'hist:keys=port,rw:sort=hitcount.descending' > $t/kvm_pio/trigger
+            echo 'hist:keys=gpa.hex,type:sort=hitcount.descending' > $t/kvm_mmio/trigger
+            time docker run --rm -i --runtime vm bashkit-shell sh -c "$c" < z > /dev/null
+            for e in kvm_exit kvm_pio kvm_mmio; do echo "-- $e"; grep '{' $t/$e/hist | tail -12; echo "!$(grep -o '^hist[^ ]*' $t/$e/trigger)" > $t/$e/trigger; done
+          done
+          EOF
+          sudo bash measure.sh 2>&1 || true
+
       - name: Test
         run: time images/shell/test.sh bashkit-shell --runtime "$RUNTIME"
