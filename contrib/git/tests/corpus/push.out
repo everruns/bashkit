@@ -1,0 +1,660 @@
+$ # push, to repositories next to ours.
+> git init -q --bare ../up.git; git init -q; commit one a; commit two a; git branch topic HEAD~1
+
+$ git push
+! fatal: No configured push destination.
+! Either specify the URL from the command-line or configure a remote repository using
+! 
+!     git remote add <name> <url>
+! 
+! and then push using the remote name
+! 
+!     git push <name>
+! 
+! To push to multiple remotes at once, configure a remote group using
+! 
+!     git config remotes.<groupname> "<remote1> <remote2>"
+! 
+! and then push using the group name
+! 
+!     git push <groupname>
+! 
+= 128
+
+$ git remote add origin ../up.git; git push
+! fatal: The current branch main has no upstream branch.
+! To push the current branch and set the remote as upstream, use
+! 
+!     git push --set-upstream origin main
+! 
+! To have this happen automatically for branches without a tracking
+! upstream, see 'push.autoSetupRemote' in 'git help config'.
+! 
+= 128
+
+$ git push -u origin main; git status -sb; git config --get-regexp branch
+| branch 'main' set up to track 'origin/main'.
+| ## main...origin/main
+| init.defaultbranch main
+| branch.main.remote origin
+| branch.main.merge refs/heads/main
+! To ../up.git
+!  * [new branch]      main -> main
+
+$ git push; git push -v; git push -q; git push --porcelain
+| To ../up.git
+| =	refs/heads/main:refs/heads/main	[up to date]
+| Done
+! Everything up-to-date
+! Pushing to ../up.git
+! To ../up.git
+!  = [up to date]      main -> main
+! updating local tracking ref 'refs/remotes/origin/main'
+! Everything up-to-date
+
+$ commit three a; git push --dry-run; git push; git reflog show origin/main
+| 9dceabe refs/remotes/origin/main@{0}: update by push
+| 6f94462 refs/remotes/origin/main@{1}: update by push
+! To ../up.git
+!    6f94462..9dceabe  main -> main
+! To ../up.git
+!    6f94462..9dceabe  main -> main
+
+$ git push origin topic v1; git push origin nope; git push origin nope:x topic
+! error: src refspec v1 does not match any
+! error: failed to push some refs to '../up.git'
+! error: src refspec nope does not match any
+! error: failed to push some refs to '../up.git'
+! error: src refspec nope does not match any
+! error: failed to push some refs to '../up.git'
+= 1
+
+$ git push origin topic; git tag light; git tag -a -m ann v1.0; git push origin light v1.0; git push --tags; git push origin tag v1.0
+! To ../up.git
+!  * [new branch]      topic -> topic
+! To ../up.git
+!  * [new tag]         light -> light
+!  * [new tag]         v1.0 -> v1.0
+! Everything up-to-date
+! Everything up-to-date
+
+$ git push origin topic:refs/heads/a/b HEAD:refs/custom/x main~1:refs/heads/old; git push origin main~1:zz; git push origin main:zz light:yy
+! To ../up.git
+!  * [new branch]      topic -> a/b
+!  * [new reference]   HEAD -> refs/custom/x
+!  * [new branch]      main~1 -> old
+! error: The destination you provided is not a full refname (i.e.,
+! starting with "refs/"). We tried to guess what you meant by:
+! 
+! - Looking for a ref that matches 'zz' on the remote side.
+! - Checking if the <src> being pushed ('main~1')
+!   is a ref in "refs/{heads,tags}/". If so we add a corresponding
+!   refs/{heads,tags}/ prefix on the remote side.
+! 
+! Neither worked, so we gave up. You must fully qualify the ref.
+! hint: The <src> part of the refspec is a commit object.
+! hint: Did you mean to create a new branch by pushing to
+! hint: 'main~1:refs/heads/zz'?
+! error: failed to push some refs to '../up.git'
+! To ../up.git
+!  * [new branch]      main -> zz
+!  * [new tag]         light -> yy
+
+$ git for-each-ref; git -C ../up.git for-each-ref
+| 9dceabef5ef3e75ffc1f7e5450acc083b47a849e commit	refs/heads/main
+| cc90686f552eb0166d8d53bd0cca30884e2571b2 commit	refs/heads/topic
+| cc90686f552eb0166d8d53bd0cca30884e2571b2 commit	refs/remotes/origin/a/b
+| 9dceabef5ef3e75ffc1f7e5450acc083b47a849e commit	refs/remotes/origin/main
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc commit	refs/remotes/origin/old
+| cc90686f552eb0166d8d53bd0cca30884e2571b2 commit	refs/remotes/origin/topic
+| 9dceabef5ef3e75ffc1f7e5450acc083b47a849e commit	refs/remotes/origin/zz
+| 9dceabef5ef3e75ffc1f7e5450acc083b47a849e commit	refs/tags/light
+| 0708031ad5ae5f579c80e9ab981908e3a7d0fcf5 tag	refs/tags/v1.0
+| 9dceabef5ef3e75ffc1f7e5450acc083b47a849e commit	refs/custom/x
+| cc90686f552eb0166d8d53bd0cca30884e2571b2 commit	refs/heads/a/b
+| 9dceabef5ef3e75ffc1f7e5450acc083b47a849e commit	refs/heads/main
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc commit	refs/heads/old
+| cc90686f552eb0166d8d53bd0cca30884e2571b2 commit	refs/heads/topic
+| 9dceabef5ef3e75ffc1f7e5450acc083b47a849e commit	refs/heads/zz
+| 9dceabef5ef3e75ffc1f7e5450acc083b47a849e commit	refs/tags/light
+| 0708031ad5ae5f579c80e9ab981908e3a7d0fcf5 tag	refs/tags/v1.0
+| 9dceabef5ef3e75ffc1f7e5450acc083b47a849e commit	refs/tags/yy
+
+$ git commit -q --amend -m 'three again'; git push; git push --force; git log -1 --format=%s origin/main
+| three again
+! To ../up.git
+!  ! [rejected]        main -> main (non-fast-forward)
+! error: failed to push some refs to '../up.git'
+! hint: Updates were rejected because the tip of your current branch is behind
+! hint: its remote counterpart. If you want to integrate the remote changes,
+! hint: use 'git pull' before pushing again.
+! hint: See the 'Note about fast-forwards' in 'git push --help' for details.
+! To ../up.git
+!  + 9dceabe...c4c677a main -> main (forced update)
+
+$ git commit -q --amend -m 'three, third time'; git push origin +main; git reflog show origin/main
+| 1bc6d46 refs/remotes/origin/main@{0}: update by push
+| c4c677a refs/remotes/origin/main@{1}: update by push
+| 9dceabe refs/remotes/origin/main@{2}: update by push
+| 6f94462 refs/remotes/origin/main@{3}: update by push
+! To ../up.git
+!  + c4c677a...1bc6d46 main -> main (forced update)
+
+$ git clone -q ../up.git ../other; cd ../other; commit other b; git push; cd ../r; commit mine c; git push
+! To /w/r/../up.git
+!    1bc6d46..38d5697  main -> main
+! To ../up.git
+!  ! [rejected]        main -> main (fetch first)
+! error: failed to push some refs to '../up.git'
+! hint: Updates were rejected because the remote contains work that you do not
+! hint: have locally. This is usually caused by another repository pushing to
+! hint: the same ref. If you want to integrate the remote changes, use
+! hint: 'git pull' before pushing again.
+! hint: See the 'Note about fast-forwards' in 'git push --help' for details.
+= 1
+
+$ git fetch; git push; git pull -q --no-rebase --no-edit; git push
+! From ../up
+!    1bc6d46..38d5697  main       -> origin/main
+!  * [new tag]         yy         -> yy
+! To ../up.git
+!  ! [rejected]        main -> main (non-fast-forward)
+! error: failed to push some refs to '../up.git'
+! hint: Updates were rejected because the tip of your current branch is behind
+! hint: its remote counterpart. If you want to integrate the remote changes,
+! hint: use 'git pull' before pushing again.
+! hint: See the 'Note about fast-forwards' in 'git push --help' for details.
+! To ../up.git
+!    38d5697..1aca52d  main -> main
+
+$ git tag -f light HEAD; git push origin light; git push -f origin light; git push origin light; git push --porcelain origin main:old light:refs/tags/v1.0
+| Updated tag 'light' (was 9dceabe)
+| To ../up.git
+|  	refs/heads/main:refs/heads/old	6f94462..1aca52d
+| !	refs/tags/light:refs/tags/v1.0	[rejected] (already exists)
+| Done
+! To ../up.git
+!  ! [rejected]        light -> light (already exists)
+! error: failed to push some refs to '../up.git'
+! hint: Updates were rejected because the tag already exists in the remote.
+! To ../up.git
+!  + 9dceabe...1aca52d light -> light (forced update)
+! Everything up-to-date
+! error: failed to push some refs to '../up.git'
+! hint: Updates were rejected because the tag already exists in the remote.
+= 1
+
+$ git push origin :topic; git push origin --delete a/b nope; git push -d origin old; git push -d origin; git push --delete origin a:b; git push --delete --tags origin x
+! To ../up.git
+!  - [deleted]         topic
+! error: unable to delete 'nope': remote ref does not exist
+! error: failed to push some refs to '../up.git'
+! To ../up.git
+!  - [deleted]         old
+! fatal: --delete doesn't make sense without any refs
+! fatal: --delete only accepts plain target ref names
+! fatal: options '--delete' and '--tags' cannot be used together
+= 128
+
+$ git push origin --delete yy zz; git branch -r
+|   origin/HEAD -> origin/main
+|   origin/a/b
+|   origin/main
+! To ../up.git
+!  - [deleted]         zz
+!  - [deleted]         yy
+
+$ git checkout -q -b feature; commit f f; git push; git -c push.default=current push; git -c push.default=nothing push
+! fatal: The current branch feature has no upstream branch.
+! To push the current branch and set the remote as upstream, use
+! 
+!     git push --set-upstream origin feature
+! 
+! To have this happen automatically for branches without a tracking
+! upstream, see 'push.autoSetupRemote' in 'git help config'.
+! 
+! To ../up.git
+!  * [new branch]      feature -> feature
+! fatal: You didn't specify any refspecs to push, and push.default is "nothing".
+= 128
+
+$ git -c push.default=upstream push; git -c push.autoSetupRemote=true push; git config --get-regexp branch.feature
+| branch 'feature' set up to track 'origin/feature'.
+| branch.feature.remote origin
+| branch.feature.merge refs/heads/feature
+! fatal: The current branch feature has no upstream branch.
+! To push the current branch and set the remote as upstream, use
+! 
+!     git push --set-upstream origin feature
+! 
+! To have this happen automatically for branches without a tracking
+! upstream, see 'push.autoSetupRemote' in 'git help config'.
+! 
+! Everything up-to-date
+
+$ git checkout -q -b local -t origin/feature; commit g f; git push; git -c push.default=upstream push; git push origin HEAD; git push origin @:refs/heads/again
+! fatal: The upstream branch of your current branch does not match
+! the name of your current branch.  To push to the upstream branch
+! on the remote, use
+! 
+!     git push origin HEAD:feature
+! 
+! To push to the branch of the same name on the remote, use
+! 
+!     git push origin HEAD
+! 
+! To choose either option permanently, see push.default in 'git help config'.
+! 
+! To avoid automatically configuring an upstream branch when its name
+! won't match the local branch, see option 'simple' of branch.autoSetupMerge
+! in 'git help config'.
+! 
+! To ../up.git
+!    9a026c2..7288876  local -> feature
+! To ../up.git
+!  * [new branch]      HEAD -> local
+! To ../up.git
+!  * [new branch]      HEAD -> again
+
+$ git -c push.default=matching push -v; git push origin :
+! Pushing to ../up.git
+! To ../up.git
+!  = [up to date]      local -> local
+!  = [up to date]      main -> main
+!  ! [rejected]        feature -> feature (non-fast-forward)
+! updating local tracking ref 'refs/remotes/origin/local'
+! updating local tracking ref 'refs/remotes/origin/main'
+! error: failed to push some refs to '../up.git'
+! hint: Updates were rejected because a pushed branch tip is behind its remote
+! hint: counterpart. If you want to integrate the remote changes, use 'git pull'
+! hint: before pushing again.
+! hint: See the 'Note about fast-forwards' in 'git push --help' for details.
+! To ../up.git
+!  ! [rejected]        feature -> feature (non-fast-forward)
+! error: failed to push some refs to '../up.git'
+! hint: Updates were rejected because a pushed branch tip is behind its remote
+! hint: counterpart. If you want to integrate the remote changes, use 'git pull'
+! hint: before pushing again.
+! hint: See the 'Note about fast-forwards' in 'git push --help' for details.
+= 1
+
+$ git checkout -q --detach; git push; git push origin HEAD; git push origin HEAD:refs/heads/det; git checkout -q main
+! fatal: You are not currently on a branch.
+! To push the history leading to the current (detached HEAD)
+! state now, use
+! 
+!     git push origin HEAD:<name-of-remote-branch>
+! 
+! error: The destination you provided is not a full refname (i.e.,
+! starting with "refs/"). We tried to guess what you meant by:
+! 
+! - Looking for a ref that matches 'HEAD' on the remote side.
+! - Checking if the <src> being pushed ('HEAD')
+!   is a ref in "refs/{heads,tags}/". If so we add a corresponding
+!   refs/{heads,tags}/ prefix on the remote side.
+! 
+! Neither worked, so we gave up. You must fully qualify the ref.
+! hint: The <src> part of the refspec is a commit object.
+! hint: Did you mean to create a new branch by pushing to
+! hint: 'HEAD:refs/heads/HEAD'?
+! error: failed to push some refs to '../up.git'
+! To ../up.git
+!  * [new branch]      HEAD -> det
+
+$ git push --all --dry-run; git push --all; git push --all origin main; git push --mirror origin main; git push --mirror --all
+! To ../up.git
+!  * [new branch]      topic -> topic
+!  ! [rejected]        feature -> feature (non-fast-forward)
+! error: failed to push some refs to '../up.git'
+! hint: Updates were rejected because a pushed branch tip is behind its remote
+! hint: counterpart. If you want to integrate the remote changes, use 'git pull'
+! hint: before pushing again.
+! hint: See the 'Note about fast-forwards' in 'git push --help' for details.
+! To ../up.git
+!  * [new branch]      topic -> topic
+!  ! [rejected]        feature -> feature (non-fast-forward)
+! error: failed to push some refs to '../up.git'
+! hint: Updates were rejected because a pushed branch tip is behind its remote
+! hint: counterpart. If you want to integrate the remote changes, use 'git pull'
+! hint: before pushing again.
+! hint: See the 'Note about fast-forwards' in 'git push --help' for details.
+! fatal: --all can't be combined with refspecs
+! fatal: --mirror can't be combined with refspecs
+! fatal: options '--all/--branches' and '--mirror' cannot be used together
+= 128
+
+$ git push --force-with-lease=main:HEAD~1 origin main~1:main; git push --force-with-lease=main origin main~1:main; git push --force-with-lease origin main
+! To ../up.git
+!  ! [rejected]        main~1 -> main (stale info)
+! error: failed to push some refs to '../up.git'
+! To ../up.git
+!  + 1aca52d...b35d576 main~1 -> main (forced update)
+! To ../up.git
+!    b35d576..1aca52d  main -> main
+
+$ cd ../other; git pull -q; commit more b; git push -q; cd ../r; git commit -q --amend -m rewritten; git push --force-with-lease; git push --force-with-lease=main: origin main; git fetch -q; git push --force-with-lease --force-if-includes origin main; git push --force-with-lease origin main
+! To ../up.git
+!  ! [rejected]        main -> main (stale info)
+! error: failed to push some refs to '../up.git'
+! To ../up.git
+!  ! [rejected]        main -> main (stale info)
+! error: failed to push some refs to '../up.git'
+! To ../up.git
+!  ! [rejected]        main -> main (remote ref updated since checkout)
+! error: failed to push some refs to '../up.git'
+! hint: Updates were rejected because the tip of the remote-tracking branch has
+! hint: been updated since the last checkout. If you want to integrate the
+! hint: remote changes, use 'git pull' before pushing again.
+! hint: See the 'Note about fast-forwards' in 'git push --help' for details.
+! To ../up.git
+!  + d67d8d0...85095fd main -> main (forced update)
+
+$ git config remote.origin.push refs/heads/main:refs/heads/mapped; git push; git push origin main; git config --unset remote.origin.push
+! To ../up.git
+!  * [new branch]      main -> mapped
+! Everything up-to-date
+
+$ git push --atomic origin main~1:main topic:newone; git push --atomic origin topic:newone main:other
+! error: atomic push failed for ref refs/heads/main. status: 2
+! To ../up.git
+!  ! [rejected]        main~1 -> main (non-fast-forward)
+!  ! [rejected]        topic -> newone (atomic push failed)
+! error: failed to push some refs to '../up.git'
+! hint: Updates were rejected because the tip of your current branch is behind
+! hint: its remote counterpart. If you want to integrate the remote changes,
+! hint: use 'git pull' before pushing again.
+! hint: See the 'Note about fast-forwards' in 'git push --help' for details.
+! To ../up.git
+!  * [new branch]      topic -> newone
+!  * [new branch]      main -> other
+
+$ git push --prune origin 'refs/heads/*:refs/heads/*'; git push --dry-run --porcelain --prune origin 'refs/heads/m*:refs/heads/*'
+| To ../up.git
+| -	:refs/heads/feature	[deleted]
+| -	:refs/heads/local	[deleted]
+| -	:refs/heads/main	[deleted]
+| -	:refs/heads/topic	[deleted]
+| *	refs/heads/main:refs/heads/ain	[new branch]
+| Done
+! To ../up.git
+!  - [deleted]         a/b
+!  - [deleted]         again
+!  - [deleted]         det
+!  - [deleted]         mapped
+!  - [deleted]         newone
+!  - [deleted]         other
+!  ! [rejected]        feature -> feature (non-fast-forward)
+! error: failed to push some refs to '../up.git'
+! hint: Updates were rejected because a pushed branch tip is behind its remote
+! hint: counterpart. If you want to integrate the remote changes, use 'git pull'
+! hint: before pushing again.
+! hint: See the 'Note about fast-forwards' in 'git push --help' for details.
+
+$ commit h a; git tag -a -m h h1; git tag h2; git push --follow-tags; git push --no-follow-tags
+! To ../up.git
+!    85095fd..399d8c5  main -> main
+!  * [new tag]         h1 -> h1
+! Everything up-to-date
+
+$ git push nowhere main; git push origin/main; git push ../nope main; git push ''; git push origin 'a b'; git push origin main:'x y'; git push origin tag
+! fatal: 'nowhere' does not appear to be a git repository
+! fatal: Could not read from remote repository.
+! 
+! Please make sure you have the correct access rights
+! and the repository exists.
+! fatal: 'origin/main' is not a valid push target
+! hint: Did you mean to use: git push origin main?
+! hint: Disable this message with "git config set --global advice.pushRepoLooksLikeRef false"
+! fatal: '../nope' does not appear to be a git repository
+! fatal: Could not read from remote repository.
+! 
+! Please make sure you have the correct access rights
+! and the repository exists.
+! fatal: bad repository ''
+! fatal: invalid refspec 'a b'
+! fatal: invalid refspec 'main:x y'
+! fatal: tag shorthand without <tag>
+= 128
+
+$ git init -q ../work; cd ../work; commit w w; cd ../r; git push ../work main; git push ../work main:incoming -f; git push -f ../work main
+! To ../work
+!  ! [rejected]        main -> main (fetch first)
+! error: failed to push some refs to '../work'
+! hint: Updates were rejected because the remote contains work that you do not
+! hint: have locally. This is usually caused by another repository pushing to
+! hint: the same ref. If you want to integrate the remote changes, use
+! hint: 'git pull' before pushing again.
+! hint: See the 'Note about fast-forwards' in 'git push --help' for details.
+! To ../work
+!  * [new branch]      main -> incoming
+! remote: error: refusing to update checked out branch: refs/heads/main        
+! remote: error: By default, updating the current branch in a non-bare repository        
+! remote: is denied, because it will make the index and work tree inconsistent        
+! remote: with what you pushed, and will require 'git reset --hard' to match        
+! remote: the work tree to HEAD.        
+! remote: 
+! remote: You can set the 'receive.denyCurrentBranch' configuration variable        
+! remote: to 'ignore' or 'warn' in the remote repository to allow pushing into        
+! remote: its current branch; however, this is not recommended unless you        
+! remote: arranged to update its work tree to match what you pushed in some        
+! remote: other way.        
+! remote: 
+! remote: To squelch this message and still keep the default behaviour, set        
+! remote: 'receive.denyCurrentBranch' configuration variable to 'refuse'.        
+! To ../work
+!  ! [remote rejected] main -> main (branch is currently checked out)
+! error: failed to push some refs to '../work'
+= 1
+
+$ cd ../work; git config receive.denyCurrentBranch updateInstead; git status -s; cd ../r; git push -f ../work main; cat ../work/a; git -C ../work status -s; commit i a; echo dirty > ../work/w; git push ../work main
+| h
+! To ../work
+!  + c59ea40...399d8c5 main -> main (forced update)
+! To ../work
+!    399d8c5..2b77e61  main -> main
+
+$ cd ../work; git config receive.denyCurrentBranch ignore; git config receive.denyDeletes true; git config receive.denyNonFastForwards true; cd ../r; git push ../work main; git push ../work :incoming; git push -f ../work main~1:main
+! Everything up-to-date
+! remote: error: denying ref deletion for refs/heads/incoming        
+! To ../work
+!  ! [remote rejected] incoming (deletion prohibited)
+! error: failed to push some refs to '../work'
+! remote: error: denying non-fast-forward refs/heads/main (you should pull first)        
+! To ../work
+!  ! [remote rejected] main~1 -> main (non-fast-forward)
+! error: failed to push some refs to '../work'
+= 1
+
+$ mkdir -p .git/hooks; printf '#!/bin/sh\necho "pre-push $1 $2"; cat\nexit ${FAIL:-0}\n' > .git/hooks/pre-push; chmod +x .git/hooks/pre-push; commit j a; FAIL=1 git push; git push origin main topic:t2; git push --no-verify origin :t2; chmod -x .git/hooks/pre-push
+| pre-push origin ../up.git
+| refs/heads/main 91d05eceaf8d13fb5624842645375c68c474275b refs/heads/main 399d8c5fc94fd8ab4e2c112240bf5e37093ddc0e
+| pre-push origin ../up.git
+| refs/heads/main 91d05eceaf8d13fb5624842645375c68c474275b refs/heads/main 399d8c5fc94fd8ab4e2c112240bf5e37093ddc0e
+| refs/heads/topic cc90686f552eb0166d8d53bd0cca30884e2571b2 refs/heads/t2 0000000000000000000000000000000000000000
+! error: failed to push some refs to '../up.git'
+! To ../up.git
+!    399d8c5..91d05ec  main -> main
+!  * [new branch]      topic -> t2
+! To ../up.git
+!  - [deleted]         t2
+
+$ git config advice.ignoredHook false; mkdir -p ../up.git/hooks; printf '#!/bin/sh\necho "update $1"\ncase $1 in *bad*) echo "no bad names" >&2; exit 1;; esac\n' > ../up.git/hooks/update; printf '#!/bin/sh\necho post; cat\n' > ../up.git/hooks/post-receive; chmod +x ../up.git/hooks/update ../up.git/hooks/post-receive; git push origin main:good main:bad
+! remote: update refs/heads/good        
+! remote: update refs/heads/bad        
+! remote: no bad names        
+! remote: error: hook declined to update refs/heads/bad        
+! remote: post        
+! remote: 0000000000000000000000000000000000000000 91d05eceaf8d13fb5624842645375c68c474275b refs/heads/good        
+! To ../up.git
+!  * [new branch]      main -> good
+!  ! [remote rejected] main -> bad (hook declined)
+! error: failed to push some refs to '../up.git'
+= 1
+
+$ git push --atomic origin main:good2 main:bad2; printf '#!/bin/sh\necho pre; cat; echo; exit 1\n' > ../up.git/hooks/pre-receive; chmod +x ../up.git/hooks/pre-receive; git push origin main:good3; mv ../up.git/hooks ../up.git/hooks-off
+! remote: update refs/heads/good2        
+! remote: update refs/heads/bad2        
+! remote: no bad names        
+! remote: error: hook declined to update refs/heads/bad2        
+! To ../up.git
+!  ! [remote rejected] main -> good2 (atomic push failure)
+!  ! [remote rejected] main -> bad2 (hook declined)
+! error: failed to push some refs to '../up.git'
+! remote: pre        
+! remote: 0000000000000000000000000000000000000000 91d05eceaf8d13fb5624842645375c68c474275b refs/heads/good3        
+! remote: 
+! To ../up.git
+!  ! [remote rejected] main -> good3 (pre-receive hook declined)
+! error: failed to push some refs to '../up.git'
+
+$ git config remotes.both 'origin work'; git remote add work ../work; git push both main:twice; git push --atomic both main:twice; git config remote.origin.pushurl ../up.git; git config --add remote.origin.pushurl ../work; git push -v origin main:thrice
+| Pushing to origin
+| Pushing to work
+! To ../up.git
+!  * [new branch]      main -> twice
+! To ../work
+!  * [new branch]      main -> twice
+! fatal: --atomic can only be used when pushing to one remote
+! Pushing to ../up.git
+! To ../up.git
+!  * [new branch]      main -> thrice
+! updating local tracking ref 'refs/remotes/origin/thrice'
+! Pushing to ../work
+! To ../work
+!  * [new branch]      main -> thrice
+! updating local tracking ref 'refs/remotes/origin/thrice'
+
+$ git push -o "a" origin main:opt; git push --repo=work main; git push -u origin main:elsewhere light; git config --get-regexp branch.main
+| branch 'main' set up to track 'origin/elsewhere'.
+| branch 'main' set up to track 'origin/elsewhere'.
+| branch.main.remote origin
+| branch.main.merge refs/heads/elsewhere
+! fatal: the receiving end does not support push options
+! fatal: the remote end hung up unexpectedly
+! fatal: 'main' does not appear to be a git repository
+! fatal: Could not read from remote repository.
+! 
+! Please make sure you have the correct access rights
+! and the repository exists.
+! To ../up.git
+!  * [new branch]      main -> elsewhere
+! To ../work
+!  * [new branch]      main -> elsewhere
+!  * [new tag]         light -> light
+
+$ git -C ../up.git for-each-ref; git -C ../up.git fsck
+| 9dceabef5ef3e75ffc1f7e5450acc083b47a849e commit	refs/custom/x
+| 91d05eceaf8d13fb5624842645375c68c474275b commit	refs/heads/elsewhere
+| 72888765a48a3dc0a75e740c16387f6a9f70b57d commit	refs/heads/feature
+| 91d05eceaf8d13fb5624842645375c68c474275b commit	refs/heads/good
+| 72888765a48a3dc0a75e740c16387f6a9f70b57d commit	refs/heads/local
+| 91d05eceaf8d13fb5624842645375c68c474275b commit	refs/heads/main
+| 91d05eceaf8d13fb5624842645375c68c474275b commit	refs/heads/thrice
+| cc90686f552eb0166d8d53bd0cca30884e2571b2 commit	refs/heads/topic
+| 91d05eceaf8d13fb5624842645375c68c474275b commit	refs/heads/twice
+| f4fd00031ae73e84262a9c32e4e36266c7027591 tag	refs/tags/h1
+| 1aca52dd428ffb8571598f9c8357b7e1fc857436 commit	refs/tags/light
+| 0708031ad5ae5f579c80e9ab981908e3a7d0fcf5 tag	refs/tags/v1.0
+| dangling commit c4c677a1583b09058bcc456184c07ce527e481af
+| dangling commit d67d8d0042d26553f624872320d041cb535dcf7a
+
+$ cd /w/r; git for-each-ref
+| 9a026c29d93e3abba3c304f9d6204322686944d7 commit	refs/heads/feature
+| 72888765a48a3dc0a75e740c16387f6a9f70b57d commit	refs/heads/local
+| 91d05eceaf8d13fb5624842645375c68c474275b commit	refs/heads/main
+| cc90686f552eb0166d8d53bd0cca30884e2571b2 commit	refs/heads/topic
+| 91d05eceaf8d13fb5624842645375c68c474275b commit	refs/remotes/origin/HEAD
+| 91d05eceaf8d13fb5624842645375c68c474275b commit	refs/remotes/origin/elsewhere
+| 72888765a48a3dc0a75e740c16387f6a9f70b57d commit	refs/remotes/origin/feature
+| 91d05eceaf8d13fb5624842645375c68c474275b commit	refs/remotes/origin/good
+| 72888765a48a3dc0a75e740c16387f6a9f70b57d commit	refs/remotes/origin/local
+| 91d05eceaf8d13fb5624842645375c68c474275b commit	refs/remotes/origin/main
+| 91d05eceaf8d13fb5624842645375c68c474275b commit	refs/remotes/origin/thrice
+| cc90686f552eb0166d8d53bd0cca30884e2571b2 commit	refs/remotes/origin/topic
+| 91d05eceaf8d13fb5624842645375c68c474275b commit	refs/remotes/origin/twice
+| 91d05eceaf8d13fb5624842645375c68c474275b commit	refs/remotes/work/twice
+| f4fd00031ae73e84262a9c32e4e36266c7027591 tag	refs/tags/h1
+| 399d8c5fc94fd8ab4e2c112240bf5e37093ddc0e commit	refs/tags/h2
+| 1aca52dd428ffb8571598f9c8357b7e1fc857436 commit	refs/tags/light
+| 0708031ad5ae5f579c80e9ab981908e3a7d0fcf5 tag	refs/tags/v1.0
+| 9dceabef5ef3e75ffc1f7e5450acc083b47a849e commit	refs/tags/yy
+
+$ git status --porcelain=v2 --branch
+| # branch.oid 91d05eceaf8d13fb5624842645375c68c474275b
+| # branch.head main
+| # branch.upstream origin/elsewhere
+| # branch.ab +0 -0
+
+$ git ls-files -s
+| 100644 4c559f78b26ea595d3ce35f6836e75cdcc8cbdfe 0	a
+| 100644 e45c9c2666d44e0327c1f9c239a74c508336053e 0	b
+| 100644 351be5bf6e17c59ea560546d69654115ecb2fd8d 0	c
+
+$ git reflog show --all 2>/dev/null | sort
+| 1aca52d HEAD@{10}: pull -q --no-rebase --no-edit: Merge made by the 'ort' strategy.
+| 1aca52d HEAD@{4}: checkout: moving from 72888765a48a3dc0a75e740c16387f6a9f70b57d to main
+| 1aca52d HEAD@{9}: checkout: moving from main to feature
+| 1aca52d refs/heads/feature@{1}: branch: Created from HEAD
+| 1aca52d refs/heads/main@{4}: pull -q --no-rebase --no-edit: Merge made by the 'ort' strategy.
+| 1aca52d refs/remotes/origin/main@{4}: update by push
+| 1aca52d refs/remotes/origin/main@{6}: update by push
+| 1bc6d46 HEAD@{12}: commit (amend): three, third time
+| 1bc6d46 refs/heads/main@{6}: commit (amend): three, third time
+| 1bc6d46 refs/remotes/origin/main@{8}: update by push
+| 2b77e61 HEAD@{1}: commit: i
+| 2b77e61 refs/heads/main@{1}: commit: i
+| 38d5697 refs/remotes/origin/HEAD@{0}: fetch
+| 38d5697 refs/remotes/origin/main@{7}: fetch: fast-forward
+| 399d8c5 HEAD@{2}: commit: h
+| 399d8c5 refs/heads/main@{2}: commit: h
+| 399d8c5 refs/remotes/origin/main@{1}: update by push
+| 6f94462 HEAD@{15}: commit: two
+| 6f94462 refs/heads/main@{9}: commit: two
+| 6f94462 refs/remotes/origin/main@{11}: update by push
+| 7288876 HEAD@{5}: checkout: moving from local to HEAD
+| 7288876 HEAD@{6}: commit: g
+| 7288876 refs/heads/local@{0}: commit: g
+| 7288876 refs/remotes/origin/feature@{0}: update by push
+| 7288876 refs/remotes/origin/local@{0}: update by push
+| 85095fd HEAD@{3}: commit (amend): rewritten
+| 85095fd refs/heads/main@{3}: commit (amend): rewritten
+| 85095fd refs/remotes/origin/main@{2}: update by push
+| 91d05ec HEAD@{0}: commit: j
+| 91d05ec refs/heads/main@{0}: commit: j
+| 91d05ec refs/remotes/origin/elsewhere@{0}: update by push
+| 91d05ec refs/remotes/origin/good@{0}: update by push
+| 91d05ec refs/remotes/origin/main@{0}: update by push
+| 91d05ec refs/remotes/origin/thrice@{0}: update by push
+| 91d05ec refs/remotes/origin/twice@{0}: update by push
+| 91d05ec refs/remotes/work/twice@{0}: update by push
+| 9a026c2 HEAD@{7}: checkout: moving from feature to local
+| 9a026c2 HEAD@{8}: commit: f
+| 9a026c2 refs/heads/feature@{0}: commit: f
+| 9a026c2 refs/heads/local@{1}: branch: Created from origin/feature
+| 9a026c2 refs/remotes/origin/feature@{1}: update by push
+| 9dceabe HEAD@{14}: commit: three
+| 9dceabe refs/heads/main@{8}: commit: three
+| 9dceabe refs/remotes/origin/main@{10}: update by push
+| b35d576 HEAD@{11}: commit: mine
+| b35d576 refs/heads/main@{5}: commit: mine
+| b35d576 refs/remotes/origin/main@{5}: update by push
+| c4c677a HEAD@{13}: commit (amend): three again
+| c4c677a refs/heads/main@{7}: commit (amend): three again
+| c4c677a refs/remotes/origin/main@{9}: update by push
+| cc90686 HEAD@{16}: commit (initial): one
+| cc90686 refs/heads/main@{10}: commit (initial): one
+| cc90686 refs/heads/topic@{0}: branch: Created from HEAD~1
+| cc90686 refs/remotes/origin/topic@{0}: update by push
+| d67d8d0 refs/remotes/origin/main@{3}: fetch -q: fast-forward
+
+$ find . -name .git -prune -o -type f -print | LC_ALL=C sort | while read -r f; do printf '== %s\n' "$f"; cat "$f"; done
+| == ./a
+| j
+| == ./b
+| other
+| == ./c
+| mine
+
+$ cat .git/HEAD
+| ref: refs/heads/main
+

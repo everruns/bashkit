@@ -102,10 +102,6 @@ fn shell() -> Bash {
     {
         builder = builder.sqlite();
     }
-    #[cfg(feature = "git")]
-    {
-        builder = builder.git(bashkit::GitConfig::new());
-    }
     builder.build()
 }
 

@@ -1,0 +1,1117 @@
+$ git init -q . && git config maintenance.auto false && seq 1 9 >a && commit base z && git add a && git commit -qm a0 && git branch old && commit one b && sed -i s/^2/two/ a && git commit -qam two && commit three c && sed -i s/^8/eight/ a && git commit -qam four && git tag tip && git checkout -q -b w old; export GIT_EDITOR=true; back() { git cherry-pick --quit 2>/dev/null; git revert --quit 2>/dev/null; git reset -q --hard old; }; L() { git log --format=%s old..; }
+
+$ git cherry-pick tip; L; git cherry-pick tip; git status; git cherry-pick --skip; back; git cherry-pick old..tip; L; back; git cherry-pick tip tip~1; L; back; git cherry-pick ^tip~2 tip; L; back; git cherry-pick tip~4..tip~2 tip; L; back; git cherry-pick old..old; git cherry-pick; git cherry-pick nope; git cherry-pick tip nope
+| Auto-merging a
+| [w 3e7d992] four
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:17:20 2023 +0200
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+| four
+| Auto-merging a
+| On branch w
+| You are currently cherry-picking commit d246f1c.
+|   (all conflicts fixed: run "git cherry-pick --continue")
+|   (use "git cherry-pick --skip" to skip this patch)
+|   (use "git cherry-pick --abort" to cancel the cherry-pick operation)
+| 
+| nothing to commit, working tree clean
+| On branch w
+| You are currently cherry-picking commit d246f1c.
+|   (all conflicts fixed: run "git cherry-pick --continue")
+|   (use "git cherry-pick --skip" to skip this patch)
+|   (use "git cherry-pick --abort" to cancel the cherry-pick operation)
+| 
+| nothing to commit, working tree clean
+| [w 6753ea1] one
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:16:20 2023 +0200
+|  1 file changed, 1 insertion(+)
+|  create mode 100644 b
+| [w a33dd3d] two
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:16:20 2023 +0200
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+| [w 36c01ea] three
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:17:20 2023 +0200
+|  1 file changed, 1 insertion(+)
+|  create mode 100644 c
+| [w 0279fdc] four
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:17:20 2023 +0200
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+| four
+| three
+| two
+| one
+| Auto-merging a
+| [w 3e7d992] four
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:17:20 2023 +0200
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+| [w c0c51c7] three
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:17:20 2023 +0200
+|  1 file changed, 1 insertion(+)
+|  create mode 100644 c
+| three
+| four
+| [w 923d207] three
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:17:20 2023 +0200
+|  1 file changed, 1 insertion(+)
+|  create mode 100644 c
+| Auto-merging a
+| [w 1a503ec] four
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:17:20 2023 +0200
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+| four
+| three
+| [w 6753ea1] one
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:16:20 2023 +0200
+|  1 file changed, 1 insertion(+)
+|  create mode 100644 b
+| [w a33dd3d] two
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:16:20 2023 +0200
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+| [w 36c01ea] three
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:17:20 2023 +0200
+|  1 file changed, 1 insertion(+)
+|  create mode 100644 c
+| [w 0279fdc] four
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:17:20 2023 +0200
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+| four
+| three
+| two
+| one
+! The previous cherry-pick is now empty, possibly due to conflict resolution.
+! If you wish to commit it anyway, use:
+! 
+!     git commit --allow-empty
+! 
+! Otherwise, please use 'git cherry-pick --skip'
+! error: empty commit set passed
+! fatal: cherry-pick failed
+! usage: git ...
+= 128
+
+$ git cherry-pick -x tip; git log -1 --format=%B; back; git cherry-pick -s tip; git log -1 --format=%B; back; git cherry-pick -x -s tip~3; git cherry-pick -x -e tip; git log -1 --format=%B; back; git cherry-pick -n tip~3 tip; git status -s; git cherry-pick tip~1; git cherry-pick -n tip~1; git status -s; back; git cherry-pick --ff tip~3; git log -1 --format=%h; git rev-parse --short tip~3; git cherry-pick --ff tip; back; git cherry-pick --ff -x tip; git cherry-pick --ff -n tip; git cherry-pick --ff -s tip; GIT_EDITOR='sed -i 1s/^/E/' git cherry-pick -e tip; L; back
+| Auto-merging a
+| [w d717b18] four
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:17:20 2023 +0200
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+| four
+| 
+| (cherry picked from commit d246f1c4da981ae26e847315663ff7587e7d2245)
+| 
+| Auto-merging a
+| [w 7e30645] four
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:17:20 2023 +0200
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+| four
+| 
+| Signed-off-by: C O Mitter <committer@example.com>
+| 
+| [w 6999091] one
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:16:20 2023 +0200
+|  1 file changed, 1 insertion(+)
+|  create mode 100644 b
+| Auto-merging a
+| [w ca77af0] four
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:17:20 2023 +0200
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+| four
+| 
+| (cherry picked from commit d246f1c4da981ae26e847315663ff7587e7d2245)
+| 
+| Auto-merging a
+| M  a
+| A  b
+| M  a
+| A  b
+| A  c
+| d81bb58
+| d81bb58
+| Auto-merging a
+| [w 6543e26] four
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:17:20 2023 +0200
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+| Auto-merging a
+| [w 2db68f7] Efour
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:17:20 2023 +0200
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+| Efour
+! error: your local changes would be overwritten by cherry-pick.
+! hint: commit your changes or stash them to proceed.
+! fatal: cherry-pick failed
+! fatal: cherry-pick: -x cannot be used with --ff
+! fatal: cherry-pick: --no-commit cannot be used with --ff
+! fatal: cherry-pick: --signoff cannot be used with --ff
+
+$ sed -i s/^2/ZWEI/ a; git commit -qam zwei; git tag zwei; git cherry-pick tip~2; git status; git diff; cat .git/CHERRY_PICK_HEAD | wc -c; git cherry-pick tip; git commit -qm x; git cherry-pick --continue; git cherry-pick --abort; git status -s; git cherry-pick old..tip; git status; ls .git/sequencer; cat .git/sequencer/todo | wc -l; git cherry-pick --continue; seq 1 9 >a; git add a; git cherry-pick --continue; L; git reset -q --hard zwei; git cherry-pick old..tip; git cherry-pick --skip; L; git reset -q --hard zwei; git cherry-pick old..tip; git cherry-pick --quit; git status -s; git reset -q --hard; L; git reset -q --hard zwei; git cherry-pick old..tip; git reset -q --hard; git commit -q --allow-empty -m mine; git cherry-pick --abort; L; git reset -q --hard zwei
+| Auto-merging a
+| CONFLICT (content): Merge conflict in a
+| On branch w
+| You are currently cherry-picking commit 2db5d1e.
+|   (fix conflicts and run "git cherry-pick --continue")
+|   (use "git cherry-pick --skip" to skip this patch)
+|   (use "git cherry-pick --abort" to cancel the cherry-pick operation)
+| 
+| Unmerged paths:
+|   (use "git add <file>..." to mark resolution)
+| 	both modified:   a
+| 
+| no changes added to commit (use "git add" and/or "git commit -a")
+| diff --cc a
+| index 1359169,73aebbe..0000000
+| --- a/a
+| +++ b/a
+| @@@ -1,5 -1,5 +1,9 @@@
+|   1
+| ++<<<<<<< HEAD
+|  +ZWEI
+| ++=======
+| + two
+| ++>>>>>>> 2db5d1e (two)
+|   3
+|   4
+|   5
+| 41
+| U	a
+| U	a
+| [w 1df71bb] one
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:16:20 2023 +0200
+|  1 file changed, 1 insertion(+)
+|  create mode 100644 b
+| Auto-merging a
+| CONFLICT (content): Merge conflict in a
+| On branch w
+| You are currently cherry-picking commit 2db5d1e.
+|   (fix conflicts and run "git cherry-pick --continue")
+|   (use "git cherry-pick --skip" to skip this patch)
+|   (use "git cherry-pick --abort" to cancel the cherry-pick operation)
+| 
+| Unmerged paths:
+|   (use "git add <file>..." to mark resolution)
+| 	both modified:   a
+| 
+| no changes added to commit (use "git add" and/or "git commit -a")
+| abort-safety
+| head
+| todo
+| 3
+| U	a
+| [w 6b0f131] two
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:16:20 2023 +0200
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+| [w 803ec80] three
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:17:20 2023 +0200
+|  1 file changed, 1 insertion(+)
+|  create mode 100644 c
+| Auto-merging a
+| [w 7506b37] four
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:17:20 2023 +0200
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+| four
+| three
+| two
+| one
+| zwei
+| [w 1df71bb] one
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:16:20 2023 +0200
+|  1 file changed, 1 insertion(+)
+|  create mode 100644 b
+| Auto-merging a
+| CONFLICT (content): Merge conflict in a
+| [w 071458b] three
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:17:20 2023 +0200
+|  1 file changed, 1 insertion(+)
+|  create mode 100644 c
+| Auto-merging a
+| [w 4e08c6e] four
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:17:20 2023 +0200
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+| four
+| three
+| one
+| zwei
+| [w 1df71bb] one
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:16:20 2023 +0200
+|  1 file changed, 1 insertion(+)
+|  create mode 100644 b
+| Auto-merging a
+| CONFLICT (content): Merge conflict in a
+| UU a
+| one
+| zwei
+| [w 1df71bb] one
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:16:20 2023 +0200
+|  1 file changed, 1 insertion(+)
+|  create mode 100644 b
+| Auto-merging a
+| CONFLICT (content): Merge conflict in a
+| mine
+| one
+| zwei
+! error: could not apply 2db5d1e... two
+! hint: After resolving the conflicts, mark them with
+! hint: "git add/rm <pathspec>", then run
+! hint: "git cherry-pick --continue".
+! hint: You can instead skip this commit with "git cherry-pick --skip".
+! hint: To abort and get back to the state before "git cherry-pick",
+! hint: run "git cherry-pick --abort".
+! hint: Disable this message with "git config set --global advice.mergeConflict false"
+! error: Cherry-picking is not possible because you have unmerged files.
+! hint: Fix them up in the work tree, and then use 'git add/rm <file>'
+! hint: as appropriate to mark resolution and make a commit.
+! fatal: cherry-pick failed
+! error: Committing is not possible because you have unmerged files.
+! hint: Fix them up in the work tree, and then use 'git add/rm <file>'
+! hint: as appropriate to mark resolution and make a commit.
+! fatal: Exiting because of an unresolved conflict.
+! error: Committing is not possible because you have unmerged files.
+! hint: Fix them up in the work tree, and then use 'git add/rm <file>'
+! hint: as appropriate to mark resolution and make a commit.
+! fatal: Exiting because of an unresolved conflict.
+! error: could not apply 2db5d1e... two
+! hint: After resolving the conflicts, mark them with
+! hint: "git add/rm <pathspec>", then run
+! hint: "git cherry-pick --continue".
+! hint: You can instead skip this commit with "git cherry-pick --skip".
+! hint: To abort and get back to the state before "git cherry-pick",
+! hint: run "git cherry-pick --abort".
+! hint: Disable this message with "git config set --global advice.mergeConflict false"
+! error: Committing is not possible because you have unmerged files.
+! hint: Fix them up in the work tree, and then use 'git add/rm <file>'
+! hint: as appropriate to mark resolution and make a commit.
+! fatal: Exiting because of an unresolved conflict.
+! error: could not apply 2db5d1e... two
+! hint: After resolving the conflicts, mark them with
+! hint: "git add/rm <pathspec>", then run
+! hint: "git cherry-pick --continue".
+! hint: You can instead skip this commit with "git cherry-pick --skip".
+! hint: To abort and get back to the state before "git cherry-pick",
+! hint: run "git cherry-pick --abort".
+! hint: Disable this message with "git config set --global advice.mergeConflict false"
+! error: could not apply 2db5d1e... two
+! hint: After resolving the conflicts, mark them with
+! hint: "git add/rm <pathspec>", then run
+! hint: "git cherry-pick --continue".
+! hint: You can instead skip this commit with "git cherry-pick --skip".
+! hint: To abort and get back to the state before "git cherry-pick",
+! hint: run "git cherry-pick --abort".
+! hint: Disable this message with "git config set --global advice.mergeConflict false"
+! error: could not apply 2db5d1e... two
+! hint: After resolving the conflicts, mark them with
+! hint: "git add/rm <pathspec>", then run
+! hint: "git cherry-pick --continue".
+! hint: You can instead skip this commit with "git cherry-pick --skip".
+! hint: To abort and get back to the state before "git cherry-pick",
+! hint: run "git cherry-pick --abort".
+! hint: Disable this message with "git config set --global advice.mergeConflict false"
+! warning: You seem to have moved HEAD. Not rewinding, check your HEAD!
+
+$ git cherry-pick -X theirs tip~2; sed -n 2p a; git reset -q --hard zwei; git cherry-pick -Xours tip~2; git status -s; git cherry-pick --abort; git cherry-pick --strategy=ours tip~2; git status -s; git cherry-pick --skip; git cherry-pick --strategy=resolve tip~2; git cherry-pick --abort; git cherry-pick --strategy=nope tip; git cherry-pick --allow-empty --strategy=ours tip~2; git log -1 --format=%s; git reset -q --hard zwei; git cherry-pick --keep-redundant-commits -Xours tip~2; git log -1 --stat --format=%s; git reset -q --hard zwei; git cherry-pick --empty=drop -Xours tip~2 tip; L; git reset -q --hard zwei; git cherry-pick --empty=keep -Xours tip~2; L; git reset -q --hard zwei; git cherry-pick --empty=stop -Xours tip~2; git cherry-pick --abort; git cherry-pick --empty=nope tip; back
+| Auto-merging a
+| [w 5755d67] two
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:16:20 2023 +0200
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+| two
+| Auto-merging a
+| On branch w
+| You are currently cherry-picking commit 2db5d1e.
+|   (all conflicts fixed: run "git cherry-pick --continue")
+|   (use "git cherry-pick --skip" to skip this patch)
+|   (use "git cherry-pick --abort" to cancel the cherry-pick operation)
+| 
+| nothing to commit, working tree clean
+| On branch w
+| You are currently cherry-picking commit 2db5d1e.
+|   (all conflicts fixed: run "git cherry-pick --continue")
+|   (use "git cherry-pick --skip" to skip this patch)
+|   (use "git cherry-pick --abort" to cancel the cherry-pick operation)
+| 
+| nothing to commit, working tree clean
+| Trying simple merge.
+| Simple merge failed, trying Automatic merge.
+| Auto-merging a
+| On branch w
+| You are currently cherry-picking commit 2db5d1e.
+|   (all conflicts fixed: run "git cherry-pick --continue")
+|   (use "git cherry-pick --skip" to skip this patch)
+|   (use "git cherry-pick --abort" to cancel the cherry-pick operation)
+| 
+| nothing to commit, working tree clean
+| zwei
+| Auto-merging a
+| [w 2dffe5b] two
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:16:20 2023 +0200
+| two
+| Auto-merging a
+| Auto-merging a
+| [w 0fe65fb] four
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:17:20 2023 +0200
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+| four
+| zwei
+| Auto-merging a
+| [w 2dffe5b] two
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:16:20 2023 +0200
+| two
+| zwei
+| Auto-merging a
+| On branch w
+| You are currently cherry-picking commit 2db5d1e.
+|   (all conflicts fixed: run "git cherry-pick --continue")
+|   (use "git cherry-pick --skip" to skip this patch)
+|   (use "git cherry-pick --abort" to cancel the cherry-pick operation)
+| 
+| nothing to commit, working tree clean
+! The previous cherry-pick is now empty, possibly due to conflict resolution.
+! If you wish to commit it anyway, use:
+! 
+!     git commit --allow-empty
+! 
+! Otherwise, please use 'git cherry-pick --skip'
+! The previous cherry-pick is now empty, possibly due to conflict resolution.
+! If you wish to commit it anyway, use:
+! 
+!     git commit --allow-empty
+! 
+! Otherwise, please use 'git cherry-pick --skip'
+! ERROR: content conflict in a
+! fatal: merge program failed
+! error: could not apply 2db5d1e... two
+! hint: After resolving the conflicts, mark them with
+! hint: "git add/rm <pathspec>", then run
+! hint: "git cherry-pick --continue".
+! hint: You can instead skip this commit with "git cherry-pick --skip".
+! hint: To abort and get back to the state before "git cherry-pick",
+! hint: run "git cherry-pick --abort".
+! hint: Disable this message with "git config set --global advice.mergeConflict false"
+! git: 'merge-nope' is not a git command. See 'git --help'.
+! error: could not apply d246f1c... four
+! hint: After resolving the conflicts, mark them with
+! hint: "git add/rm <pathspec>", then run
+! hint: "git cherry-pick --continue".
+! hint: You can instead skip this commit with "git cherry-pick --skip".
+! hint: To abort and get back to the state before "git cherry-pick",
+! hint: run "git cherry-pick --abort".
+! hint: Disable this message with "git config set --global advice.mergeConflict false"
+! The previous cherry-pick is now empty, possibly due to conflict resolution.
+! If you wish to commit it anyway, use:
+! 
+!     git commit --allow-empty
+! 
+! Otherwise, please use 'git cherry-pick --skip'
+! dropping 2db5d1e6add7dfceda4232d4c90a13abe754056f two -- patch contents already upstream
+! The previous cherry-pick is now empty, possibly due to conflict resolution.
+! If you wish to commit it anyway, use:
+! 
+!     git commit --allow-empty
+! 
+! Otherwise, please use 'git cherry-pick --skip'
+! error: invalid value for '--empty': 'nope'
+
+$ git checkout -q -b side old; commit s1 s; git checkout -q w; git merge -q --no-ff -m mrg side; git tag mrg; back; commit w1 w; git cherry-pick mrg; git cherry-pick -m 1 mrg; L; git cherry-pick -m 1 tip; git cherry-pick -m 3 mrg; git cherry-pick -m 0 mrg; git cherry-pick -m x mrg; git reset -q --hard mrg; git revert mrg; git revert -m 1 mrg; git log -1 --format=%B; git status -s; git reset -q --hard mrg; git revert -m 2 mrg; git revert -m 1 HEAD~1; back
+| [w b0b3ae8] mrg
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:18:20 2023 +0200
+|  1 file changed, 1 insertion(+)
+|  create mode 100644 s
+| mrg
+| w1
+| Auto-merging a
+| [w 28cc8c3] four
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:17:20 2023 +0200
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+| [w 5390613] Revert "mrg"
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:19:20 2023 +0200
+|  1 file changed, 1 deletion(-)
+|  delete mode 100644 s
+| Revert "mrg"
+| 
+| This reverts commit 5c709c9b5651ecea713195c5c916614ec1fde5f5, reversing
+| changes made to d168a1eb5e87bf0ca9e20346db9e814cffe7a0b9.
+| 
+| On branch w
+| nothing to commit, working tree clean
+| [w f321963] Revert "a0"
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:19:20 2023 +0200
+|  1 file changed, 9 deletions(-)
+|  delete mode 100644 a
+! error: commit 5c709c9b5651ecea713195c5c916614ec1fde5f5 is a merge but no -m option was given.
+! fatal: cherry-pick failed
+! error: commit 5c709c9b5651ecea713195c5c916614ec1fde5f5 does not have parent 3
+! fatal: cherry-pick failed
+! error: option `mainline' expects a number greater than zero
+! error: option `mainline' expects a number greater than zero
+! error: commit 5c709c9b5651ecea713195c5c916614ec1fde5f5 is a merge but no -m option was given.
+! fatal: revert failed
+
+$ git reset -q --hard tip; git revert HEAD; git log -1 --format=%B; git revert HEAD; git log -1 --format=%B; git revert --no-edit HEAD; git log -1 --format=%B; git reset -q --hard tip; git revert HEAD~2..HEAD; git log -3 --format=%s; git reset -q --hard tip; git revert -n HEAD HEAD~1; git status; git revert --continue; git reset -q --hard tip; git revert -s HEAD~3; git log -1 --format=%B; git revert --reference HEAD~1; git log -1 --format=%B; git -c revert.reference=true revert HEAD~2; git log -1 --format=%B; git reset -q --hard tip; git revert --no-commit HEAD; git revert HEAD~1; git reset -q --hard tip
+| [w 95f725e] Revert "four"
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:19:20 2023 +0200
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+| Revert "four"
+| 
+| This reverts commit d246f1c4da981ae26e847315663ff7587e7d2245.
+| 
+| [w fa2bd32] Reapply "four"
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:19:20 2023 +0200
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+| Reapply "four"
+| 
+| This reverts commit 95f725edb30ca8f0bf571b975bf303d9e1a9d014.
+| 
+| [w 0d9aba3] Revert "Reapply "four""
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:19:20 2023 +0200
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+| Revert "Reapply "four""
+| 
+| This reverts commit fa2bd32dcea28321db8dffbaf1ff5402aa49ed6b.
+| 
+| [w 95f725e] Revert "four"
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:19:20 2023 +0200
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+| [w 1d38b52] Revert "three"
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:19:20 2023 +0200
+|  1 file changed, 1 deletion(-)
+|  delete mode 100644 c
+| Revert "three"
+| Revert "four"
+| four
+| On branch w
+| You are currently reverting commit 4ce5d1d.
+|   (all conflicts fixed: run "git revert --continue")
+|   (use "git revert --skip" to skip this patch)
+|   (use "git revert --abort" to cancel the revert operation)
+| 
+| Changes to be committed:
+|   (use "git restore --staged <file>..." to unstage)
+| 	modified:   a
+| 	deleted:    c
+| 
+| [w d12296f] Revert "three"
+|  Author: A U Thor <author@example.com>
+|  2 files changed, 1 insertion(+), 2 deletions(-)
+|  delete mode 100644 c
+| [w b65e784] Revert "one"
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:19:20 2023 +0200
+|  1 file changed, 1 deletion(-)
+|  delete mode 100644 b
+| Revert "one"
+| 
+| This reverts commit d81bb5822cd5b77e603b66250800c3360080b5c8.
+| 
+| Signed-off-by: C O Mitter <committer@example.com>
+| 
+| [w 4dd410e] # *** SAY WHY WE ARE REVERTING ON THE TITLE LINE ***
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:19:20 2023 +0200
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+| # *** SAY WHY WE ARE REVERTING ON THE TITLE LINE ***
+| 
+| This reverts commit d246f1c (four, 2023-11-15).
+| 
+| On branch w
+| nothing to commit, working tree clean
+| # *** SAY WHY WE ARE REVERTING ON THE TITLE LINE ***
+| 
+| This reverts commit d246f1c (four, 2023-11-15).
+| 
+! error: your local changes would be overwritten by revert.
+! hint: commit your changes or stash them to proceed.
+! fatal: revert failed
+
+$ sed -i s/^two/deux/ a; git commit -qam deux; git revert HEAD~3; git status; git revert --abort; git status -s; git revert HEAD~4..HEAD~1; git status; git revert --skip; git log -4 --format=%s; git reset -q --hard tip; git revert --continue; git revert --abort; git revert --skip; git revert --quit; git revert; git revert --continue x; git revert --abort --quit; git revert -x HEAD; git revert HEAD~20; git revert --ff HEAD; git cherry-pick --reference tip; git cherry-pick --continue -n; git cherry-pick --nope; git revert old; git status -s; git reset -q --hard tip; git revert HEAD~4; git status -s; git reset -q --hard tip
+| Auto-merging a
+| CONFLICT (content): Merge conflict in a
+| On branch w
+| You are currently reverting commit 2db5d1e.
+|   (fix conflicts and run "git revert --continue")
+|   (use "git revert --skip" to skip this patch)
+|   (use "git revert --abort" to cancel the revert operation)
+| 
+| Unmerged paths:
+|   (use "git restore --staged <file>..." to unstage)
+|   (use "git add <file>..." to mark resolution)
+| 	both modified:   a
+| 
+| no changes added to commit (use "git add" and/or "git commit -a")
+| Auto-merging a
+| [w 9eac0e8] Revert "four"
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:19:20 2023 +0200
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+| [w b238b7f] Revert "three"
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:19:20 2023 +0200
+|  1 file changed, 1 deletion(-)
+|  delete mode 100644 c
+| Auto-merging a
+| CONFLICT (content): Merge conflict in a
+| On branch w
+| You are currently reverting commit 2db5d1e.
+|   (fix conflicts and run "git revert --continue")
+|   (use "git revert --skip" to skip this patch)
+|   (use "git revert --abort" to cancel the revert operation)
+| 
+| Unmerged paths:
+|   (use "git restore --staged <file>..." to unstage)
+|   (use "git add <file>..." to mark resolution)
+| 	both modified:   a
+| 
+| no changes added to commit (use "git add" and/or "git commit -a")
+| Revert "three"
+| Revert "four"
+| deux
+| four
+| CONFLICT (modify/delete): a deleted in parent of d168a1e (a0) and modified in HEAD.  Version HEAD of a left in tree.
+| UD a
+| CONFLICT (modify/delete): a deleted in parent of d168a1e (a0) and modified in HEAD.  Version HEAD of a left in tree.
+| UD a
+! error: could not revert 2db5d1e... two
+! hint: After resolving the conflicts, mark them with
+! hint: "git add/rm <pathspec>", then run
+! hint: "git revert --continue".
+! hint: You can instead skip this commit with "git revert --skip".
+! hint: To abort and get back to the state before "git revert",
+! hint: run "git revert --abort".
+! hint: Disable this message with "git config set --global advice.mergeConflict false"
+! error: could not revert 2db5d1e... two
+! hint: After resolving the conflicts, mark them with
+! hint: "git add/rm <pathspec>", then run
+! hint: "git revert --continue".
+! hint: You can instead skip this commit with "git revert --skip".
+! hint: To abort and get back to the state before "git revert",
+! hint: run "git revert --abort".
+! hint: Disable this message with "git config set --global advice.mergeConflict false"
+! error: no cherry-pick or revert in progress
+! fatal: revert failed
+! error: no cherry-pick or revert in progress
+! fatal: revert failed
+! error: no revert in progress
+! fatal: revert failed
+! usage: git ...
+
+$ echo d >>a; git revert HEAD; git revert HEAD~1; git status -s; git checkout -q a; echo d >>a; git add a; git cherry-pick old; git revert HEAD~1; git reset -q --hard tip; echo u >s; git cherry-pick side; rm s; git cherry-pick side; git log -1 --format=%s; git reset -q --hard tip; git rm -q a; git commit -qm rma; git cherry-pick tip; git status; git add a; git cherry-pick --continue; git log -1 --format=%s; git reset -q --hard tip; printf 'subj\nbody\n\n  # not\n\n\nend  \n' | git commit -q --allow-empty --cleanup=verbatim -F -; V=$(git rev-parse HEAD); git reset -q --hard HEAD~1; git cherry-pick --allow-empty $V; git log -1 --format=%B; git cherry-pick --allow-empty --cleanup=strip $V; git log -1 --format=%B; git cherry-pick --cleanup=nope $V; git commit -q --allow-empty --allow-empty-message -m ''; V=$(git rev-parse HEAD); git reset -q --hard HEAD~1; git cherry-pick --allow-empty $V; git cherry-pick --allow-empty --allow-empty-message $V; git log --format='%s|' -1; git cherry-pick --abort; git reset -q --hard tip
+| [w 2363f3b] Revert "three"
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:19:20 2023 +0200
+|  1 file changed, 1 deletion(-)
+|  delete mode 100644 c
+|  M a
+| [w 991b744] s1
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:18:20 2023 +0200
+|  1 file changed, 1 insertion(+)
+|  create mode 100644 s
+| s1
+| CONFLICT (modify/delete): a deleted in HEAD and modified in d246f1c (four).  Version d246f1c (four) of a left in tree.
+| On branch w
+| You are currently cherry-picking commit d246f1c.
+|   (fix conflicts and run "git cherry-pick --continue")
+|   (use "git cherry-pick --skip" to skip this patch)
+|   (use "git cherry-pick --abort" to cancel the cherry-pick operation)
+| 
+| Unmerged paths:
+|   (use "git add/rm <file>..." as appropriate to mark resolution)
+| 	deleted by us:   a
+| 
+| no changes added to commit (use "git add" and/or "git commit -a")
+| [w 0650925] four
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:17:20 2023 +0200
+|  1 file changed, 9 insertions(+)
+|  create mode 100644 a
+| four
+| [w fabb6f8] subj body
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:19:20 2023 +0200
+| subj
+| body
+| 
+|   # not
+| 
+| 
+| end  
+| 
+| [w c8a0220] subj body
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:19:20 2023 +0200
+| subj
+| body
+| 
+|   # not
+| 
+| end
+| 
+| [w 86c97b6] 
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:19:20 2023 +0200
+| [w aa80ad6] 
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:19:20 2023 +0200
+| |
+! error: Your local changes to the following files would be overwritten by merge:
+! 	a
+! Please commit your changes or stash them before you merge.
+! Aborting
+! fatal: revert failed
+! error: your local changes would be overwritten by cherry-pick.
+! hint: commit your changes or stash them to proceed.
+! fatal: cherry-pick failed
+! error: your local changes would be overwritten by revert.
+! hint: commit your changes or stash them to proceed.
+! fatal: revert failed
+! error: The following untracked working tree files would be overwritten by merge:
+! 	s
+! Please move or remove them before you merge.
+! Aborting
+! fatal: cherry-pick failed
+! error: could not apply d246f1c... four
+! hint: After resolving the conflicts, mark them with
+! hint: "git add/rm <pathspec>", then run
+! hint: "git cherry-pick --continue".
+! hint: You can instead skip this commit with "git cherry-pick --skip".
+! hint: To abort and get back to the state before "git cherry-pick",
+! hint: run "git cherry-pick --abort".
+! hint: Disable this message with "git config set --global advice.mergeConflict false"
+! fatal: Invalid cleanup mode nope
+! error: no cherry-pick or revert in progress
+! fatal: cherry-pick failed
+
+$ git checkout -q --orphan root; git rm -rfq .; git cherry-pick tip~3; git log --format=%s; git cherry-pick --abort; git checkout -q --orphan root2; git rm -rfq .; git cherry-pick tip; git status -s; git cherry-pick --abort; git revert tip; git checkout -qf w; mkdir -p .git/hooks; printf '#!/bin/sh\necho "pre $*"\n' >.git/hooks/pre-commit; printf '#!/bin/sh\necho "msg $2"; echo hook >>$1\n' >.git/hooks/prepare-commit-msg; chmod +x .git/hooks/*; back; git cherry-pick tip; git log -1 --format=%B; git revert HEAD; git log -1 --format=%B; rm .git/hooks/pre-commit .git/hooks/prepare-commit-msg; back; echo tip~3 | git cherry-pick --stdin; L; git log --reverse --format=%H old..tip | git cherry-pick --stdin; L; back; git -c advice.mergeConflict=false cherry-pick zwei tip~2; back; git -c merge.conflictStyle=diff3 cherry-pick zwei tip~2; cat a; back; git -c rerere.autoupdate=true cherry-pick --rerere-autoupdate zwei; back
+| [root dff385e] one
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:16:20 2023 +0200
+|  1 file changed, 1 insertion(+)
+|  create mode 100644 b
+| one
+| CONFLICT (modify/delete): a deleted in HEAD and modified in d246f1c (four).  Version d246f1c (four) of a left in tree.
+| DU a
+| Auto-merging a
+| [w ed9e1f8] four hook
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:17:20 2023 +0200
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+| four
+| hook
+| 
+| [w 789ca18] Revert "four"
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:19:20 2023 +0200
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+| Revert "four"
+| 
+| This reverts commit ed9e1f8d943067b5fad3cf4b6aa3c5d26c9a9e63.
+| hook
+| 
+| [w 0730071] one
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:16:20 2023 +0200
+|  1 file changed, 1 insertion(+)
+|  create mode 100644 b
+| one
+| On branch w
+| You are currently cherry-picking commit d81bb58.
+|   (all conflicts fixed: run "git cherry-pick --continue")
+|   (use "git cherry-pick --skip" to skip this patch)
+|   (use "git cherry-pick --abort" to cancel the cherry-pick operation)
+| 
+| nothing to commit, working tree clean
+| one
+| [w 36dfaa6] zwei
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:17:20 2023 +0200
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+| Auto-merging a
+| CONFLICT (content): Merge conflict in a
+| [w 36dfaa6] zwei
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:17:20 2023 +0200
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+| Auto-merging a
+| CONFLICT (content): Merge conflict in a
+| 1
+| <<<<<<< HEAD
+| ZWEI
+| ||||||| parent of 2db5d1e (two)
+| 2
+| =======
+| two
+| >>>>>>> 2db5d1e (two)
+| 3
+| 4
+| 5
+| 6
+| 7
+| 8
+| 9
+| [w 36dfaa6] zwei
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:17:20 2023 +0200
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+! error: no cherry-pick or revert in progress
+! fatal: cherry-pick failed
+! error: could not apply d246f1c... four
+! hint: After resolving the conflicts, mark them with
+! hint: "git add/rm <pathspec>", then run
+! hint: "git cherry-pick --continue".
+! hint: You can instead skip this commit with "git cherry-pick --skip".
+! hint: To abort and get back to the state before "git cherry-pick",
+! hint: run "git cherry-pick --abort".
+! hint: Disable this message with "git config set --global advice.mergeConflict false"
+! error: cannot abort from a branch yet to be born
+! fatal: cherry-pick failed
+! error: Reverting is not possible because you have unmerged files.
+! hint: Fix them up in the work tree, and then use 'git add/rm <file>'
+! hint: as appropriate to mark resolution and make a commit.
+! fatal: revert failed
+! msg message
+! msg message
+! The previous cherry-pick is now empty, possibly due to conflict resolution.
+! If you wish to commit it anyway, use:
+! 
+!     git commit --allow-empty
+! 
+! Otherwise, please use 'git cherry-pick --skip'
+! error: could not apply 2db5d1e... two
+! error: could not apply 2db5d1e... two
+! hint: After resolving the conflicts, mark them with
+! hint: "git add/rm <pathspec>", then run
+! hint: "git cherry-pick --continue".
+! hint: You can instead skip this commit with "git cherry-pick --skip".
+! hint: To abort and get back to the state before "git cherry-pick",
+! hint: run "git cherry-pick --abort".
+! hint: Disable this message with "git config set --global advice.mergeConflict false"
+
+$ cd /w/r; git for-each-ref
+| d246f1c4da981ae26e847315663ff7587e7d2245 commit	refs/heads/main
+| d168a1eb5e87bf0ca9e20346db9e814cffe7a0b9 commit	refs/heads/old
+| dff385e280787c9cdf8af3acaa69374823e3f042 commit	refs/heads/root
+| cd5828989761b51d115d0d29ef255fc657193523 commit	refs/heads/side
+| d168a1eb5e87bf0ca9e20346db9e814cffe7a0b9 commit	refs/heads/w
+| 5c709c9b5651ecea713195c5c916614ec1fde5f5 commit	refs/tags/mrg
+| d246f1c4da981ae26e847315663ff7587e7d2245 commit	refs/tags/tip
+| d5bc08a8f2432d4a87e08e3c99f98716ea185eaf commit	refs/tags/zwei
+
+$ git status --porcelain=v2 --branch
+| # branch.oid d168a1eb5e87bf0ca9e20346db9e814cffe7a0b9
+| # branch.head w
+
+$ git ls-files -s
+| 100644 07193989308c972f8a2d0f1b3a15c29ea4ac565b 0	a
+| 100644 df967b96a579e45a18b8251732d16804b2e56a55 0	z
+
+$ git reflog show --all 2>/dev/null | sort
+| 0279fdc HEAD@{112}: cherry-pick: four
+| 0279fdc HEAD@{123}: cherry-pick: four
+| 0279fdc refs/heads/w@{103}: cherry-pick: four
+| 0279fdc refs/heads/w@{92}: cherry-pick: four
+| 0650925 HEAD@{24}: commit (cherry-pick): four
+| 0650925 refs/heads/w@{22}: commit (cherry-pick): four
+| 071458b HEAD@{88}: cherry-pick: three
+| 071458b refs/heads/w@{71}: cherry-pick: three
+| 0730071 HEAD@{7}: cherry-pick: one
+| 0730071 refs/heads/w@{7}: cherry-pick: one
+| 0d9aba3 HEAD@{48}: revert: Revert "Reapply "four""
+| 0d9aba3 refs/heads/w@{41}: revert: Revert "Reapply "four""
+| 0fe65fb HEAD@{70}: cherry-pick: four
+| 0fe65fb refs/heads/w@{59}: cherry-pick: four
+| 105a1e1 HEAD@{36}: reset: moving to 105a1e182e25b46868d23bc5367c4dc9df647110
+| 105a1e1 HEAD@{37}: commit: deux
+| 105a1e1 refs/heads/w@{31}: commit: deux
+| 189023e HEAD@{136}: commit (initial): base
+| 189023e refs/heads/main@{5}: commit (initial): base
+| 1a503ec HEAD@{117}: cherry-pick: four
+| 1a503ec refs/heads/w@{97}: cherry-pick: four
+| 1d38b52 HEAD@{45}: revert: Revert "three"
+| 1d38b52 refs/heads/w@{38}: revert: Revert "three"
+| 1df71bb HEAD@{81}: reset: moving to HEAD
+| 1df71bb HEAD@{82}: cherry-pick: one
+| 1df71bb HEAD@{84}: reset: moving to HEAD
+| 1df71bb HEAD@{85}: cherry-pick: one
+| 1df71bb HEAD@{89}: reset: moving to 1df71bb74662d798eed6c7cde428c03245352705
+| 1df71bb HEAD@{90}: cherry-pick: one
+| 1df71bb HEAD@{95}: cherry-pick: one
+| 1df71bb refs/heads/w@{66}: cherry-pick: one
+| 1df71bb refs/heads/w@{68}: cherry-pick: one
+| 1df71bb refs/heads/w@{72}: cherry-pick: one
+| 1df71bb refs/heads/w@{77}: cherry-pick: one
+| 2363f3b HEAD@{29}: revert: Revert "three"
+| 2363f3b refs/heads/w@{27}: revert: Revert "three"
+| 28cc8c3 HEAD@{57}: cherry-pick: four
+| 28cc8c3 refs/heads/w@{50}: cherry-pick: four
+| 2db5d1e HEAD@{133}: commit: two
+| 2db5d1e refs/heads/main@{2}: commit: two
+| 2db68f7 HEAD@{99}: cherry-pick: Efour
+| 2db68f7 refs/heads/w@{80}: cherry-pick: Efour
+| 2dffe5b HEAD@{68}: cherry-pick: two
+| 2dffe5b HEAD@{72}: cherry-pick: two
+| 2dffe5b refs/heads/w@{57}: cherry-pick: two
+| 2dffe5b refs/heads/w@{61}: cherry-pick: two
+| 36c01ea HEAD@{113}: cherry-pick: three
+| 36c01ea HEAD@{124}: cherry-pick: three
+| 36c01ea refs/heads/w@{104}: cherry-pick: three
+| 36c01ea refs/heads/w@{93}: cherry-pick: three
+| 36dfaa6 HEAD@{1}: cherry-pick: zwei
+| 36dfaa6 HEAD@{3}: cherry-pick: zwei
+| 36dfaa6 HEAD@{5}: cherry-pick: zwei
+| 36dfaa6 refs/heads/w@{1}: cherry-pick: zwei
+| 36dfaa6 refs/heads/w@{3}: cherry-pick: zwei
+| 36dfaa6 refs/heads/w@{5}: cherry-pick: zwei
+| 3e7d992 HEAD@{121}: cherry-pick: four
+| 3e7d992 HEAD@{128}: reset: moving to 3e7d9926b3e542d9dd8db3676e0adb6c134a137a
+| 3e7d992 HEAD@{129}: cherry-pick: four
+| 3e7d992 refs/heads/w@{101}: cherry-pick: four
+| 3e7d992 refs/heads/w@{108}: cherry-pick: four
+| 4ce5d1d HEAD@{132}: commit: three
+| 4ce5d1d refs/heads/main@{1}: commit: three
+| 4dd410e HEAD@{40}: revert: # *** SAY WHY WE ARE REVERTING ON THE TITLE LINE ***
+| 4dd410e refs/heads/w@{33}: revert: # *** SAY WHY WE ARE REVERTING ON THE TITLE LINE ***
+| 4e08c6e HEAD@{87}: cherry-pick: four
+| 4e08c6e refs/heads/w@{70}: cherry-pick: four
+| 521c885 HEAD@{80}: commit: mine
+| 521c885 refs/heads/w@{65}: commit: mine
+| 5390613 HEAD@{55}: revert: Revert "mrg"
+| 5390613 refs/heads/w@{48}: revert: Revert "mrg"
+| 5755d67 HEAD@{78}: cherry-pick: two
+| 5755d67 refs/heads/w@{63}: cherry-pick: two
+| 5c709c9 HEAD@{54}: reset: moving to mrg
+| 5c709c9 HEAD@{56}: reset: moving to mrg
+| 5c709c9 HEAD@{61}: merge side: Merge made by the 'ort' strategy.
+| 5c709c9 refs/heads/w@{47}: reset: moving to mrg
+| 5c709c9 refs/heads/w@{49}: reset: moving to mrg
+| 5c709c9 refs/heads/w@{54}: merge side: Merge made by the 'ort' strategy.
+| 6543e26 HEAD@{101}: cherry-pick: four
+| 6543e26 refs/heads/w@{82}: cherry-pick: four
+| 6753ea1 HEAD@{115}: cherry-pick: one
+| 6753ea1 HEAD@{126}: cherry-pick: one
+| 6753ea1 refs/heads/w@{106}: cherry-pick: one
+| 6753ea1 refs/heads/w@{95}: cherry-pick: one
+| 6999091 HEAD@{106}: cherry-pick: one
+| 6999091 refs/heads/w@{86}: cherry-pick: one
+| 6b0f131 HEAD@{94}: commit (cherry-pick): two
+| 6b0f131 refs/heads/w@{76}: commit (cherry-pick): two
+| 7506b37 HEAD@{92}: cherry-pick: four
+| 7506b37 refs/heads/w@{74}: cherry-pick: four
+| 789ca18 HEAD@{9}: revert: Revert "four"
+| 789ca18 refs/heads/w@{9}: revert: Revert "four"
+| 7e30645 HEAD@{108}: cherry-pick: four
+| 7e30645 refs/heads/w@{88}: cherry-pick: four
+| 803ec80 HEAD@{93}: cherry-pick: three
+| 803ec80 refs/heads/w@{75}: cherry-pick: three
+| 86c97b6 HEAD@{16}: cherry-pick:
+| 86c97b6 HEAD@{18}: commit:
+| 86c97b6 refs/heads/w@{14}: cherry-pick:
+| 86c97b6 refs/heads/w@{16}: commit:
+| 923d207 HEAD@{118}: cherry-pick: three
+| 923d207 refs/heads/w@{98}: cherry-pick: three
+| 95f725e HEAD@{46}: revert: Revert "four"
+| 95f725e HEAD@{50}: revert: Revert "four"
+| 95f725e refs/heads/w@{39}: revert: Revert "four"
+| 95f725e refs/heads/w@{43}: revert: Revert "four"
+| 991b744 HEAD@{27}: cherry-pick: s1
+| 991b744 refs/heads/w@{25}: cherry-pick: s1
+| 9eac0e8 HEAD@{35}: revert: Revert "four"
+| 9eac0e8 refs/heads/w@{30}: revert: Revert "four"
+| a33dd3d HEAD@{114}: cherry-pick: two
+| a33dd3d HEAD@{125}: cherry-pick: two
+| a33dd3d refs/heads/w@{105}: cherry-pick: two
+| a33dd3d refs/heads/w@{94}: cherry-pick: two
+| aa80ad6 HEAD@{15}: cherry-pick:
+| aa80ad6 refs/heads/w@{13}: cherry-pick:
+| b0b3ae8 HEAD@{58}: cherry-pick: mrg
+| b0b3ae8 refs/heads/w@{51}: cherry-pick: mrg
+| b238b7f HEAD@{33}: reset: moving to b238b7f2b0c4b0fc7d88ddeca108af87c33adaa9
+| b238b7f HEAD@{34}: revert: Revert "three"
+| b238b7f refs/heads/w@{29}: revert: Revert "three"
+| b65e784 HEAD@{41}: revert: Revert "one"
+| b65e784 refs/heads/w@{34}: revert: Revert "one"
+| c0c51c7 HEAD@{120}: cherry-pick: three
+| c0c51c7 refs/heads/w@{100}: cherry-pick: three
+| c8a0220 HEAD@{17}: reset: moving to HEAD~1
+| c8a0220 HEAD@{19}: cherry-pick: subj
+| c8a0220 refs/heads/w@{15}: reset: moving to HEAD~1
+| c8a0220 refs/heads/w@{17}: cherry-pick: subj
+| ca77af0 HEAD@{105}: cherry-pick: four
+| ca77af0 refs/heads/w@{85}: cherry-pick: four
+| cd58289 HEAD@{63}: commit: s1
+| cd58289 refs/heads/side@{0}: commit: s1
+| d12296f HEAD@{43}: commit: Revert "three"
+| d12296f refs/heads/w@{36}: commit: Revert "three"
+| d168a1e HEAD@{0}: reset: moving to old
+| d168a1e HEAD@{100}: reset: moving to old
+| d168a1e HEAD@{103}: reset: moving to old
+| d168a1e HEAD@{104}: reset: moving to old
+| d168a1e HEAD@{107}: reset: moving to old
+| d168a1e HEAD@{109}: reset: moving to old
+| d168a1e HEAD@{111}: reset: moving to old
+| d168a1e HEAD@{116}: reset: moving to old
+| d168a1e HEAD@{119}: reset: moving to old
+| d168a1e HEAD@{11}: reset: moving to old
+| d168a1e HEAD@{122}: reset: moving to old
+| d168a1e HEAD@{127}: reset: moving to old
+| d168a1e HEAD@{130}: checkout: moving from main to w
+| d168a1e HEAD@{135}: commit: a0
+| d168a1e HEAD@{2}: reset: moving to old
+| d168a1e HEAD@{4}: reset: moving to old
+| d168a1e HEAD@{52}: reset: moving to old
+| d168a1e HEAD@{60}: reset: moving to old
+| d168a1e HEAD@{62}: checkout: moving from side to w
+| d168a1e HEAD@{64}: checkout: moving from w to side
+| d168a1e HEAD@{65}: reset: moving to old
+| d168a1e HEAD@{6}: reset: moving to old
+| d168a1e HEAD@{8}: reset: moving to old
+| d168a1e HEAD@{98}: reset: moving to old
+| d168a1e refs/heads/main@{4}: commit: a0
+| d168a1e refs/heads/old@{0}: branch: Created from main
+| d168a1e refs/heads/side@{1}: branch: Created from old
+| d168a1e refs/heads/w@{0}: reset: moving to old
+| d168a1e refs/heads/w@{102}: reset: moving to old
+| d168a1e refs/heads/w@{107}: reset: moving to old
+| d168a1e refs/heads/w@{109}: branch: Created from old
+| d168a1e refs/heads/w@{11}: reset: moving to old
+| d168a1e refs/heads/w@{2}: reset: moving to old
+| d168a1e refs/heads/w@{45}: reset: moving to old
+| d168a1e refs/heads/w@{4}: reset: moving to old
+| d168a1e refs/heads/w@{53}: reset: moving to old
+| d168a1e refs/heads/w@{55}: reset: moving to old
+| d168a1e refs/heads/w@{6}: reset: moving to old
+| d168a1e refs/heads/w@{79}: reset: moving to old
+| d168a1e refs/heads/w@{81}: reset: moving to old
+| d168a1e refs/heads/w@{84}: reset: moving to old
+| d168a1e refs/heads/w@{87}: reset: moving to old
+| d168a1e refs/heads/w@{89}: reset: moving to old
+| d168a1e refs/heads/w@{8}: reset: moving to old
+| d168a1e refs/heads/w@{91}: reset: moving to old
+| d168a1e refs/heads/w@{96}: reset: moving to old
+| d168a1e refs/heads/w@{99}: reset: moving to old
+| d246f1c HEAD@{12}: checkout: moving from root2 to w
+| d246f1c HEAD@{131}: commit: four
+| d246f1c HEAD@{14}: reset: moving to tip
+| d246f1c HEAD@{21}: reset: moving to HEAD~1
+| d246f1c HEAD@{23}: reset: moving to tip
+| d246f1c HEAD@{26}: reset: moving to tip
+| d246f1c HEAD@{28}: reset: moving to tip
+| d246f1c HEAD@{30}: reset: moving to tip
+| d246f1c HEAD@{31}: reset: moving to tip
+| d246f1c HEAD@{32}: reset: moving to tip
+| d246f1c HEAD@{38}: reset: moving to tip
+| d246f1c HEAD@{39}: reset: moving to tip
+| d246f1c HEAD@{42}: reset: moving to tip
+| d246f1c HEAD@{44}: reset: moving to tip
+| d246f1c HEAD@{47}: reset: moving to tip
+| d246f1c HEAD@{51}: reset: moving to tip
+| d246f1c refs/heads/main@{0}: commit: four
+| d246f1c refs/heads/w@{12}: reset: moving to tip
+| d246f1c refs/heads/w@{19}: reset: moving to HEAD~1
+| d246f1c refs/heads/w@{21}: reset: moving to tip
+| d246f1c refs/heads/w@{24}: reset: moving to tip
+| d246f1c refs/heads/w@{26}: reset: moving to tip
+| d246f1c refs/heads/w@{28}: reset: moving to tip
+| d246f1c refs/heads/w@{32}: reset: moving to tip
+| d246f1c refs/heads/w@{35}: reset: moving to tip
+| d246f1c refs/heads/w@{37}: reset: moving to tip
+| d246f1c refs/heads/w@{40}: reset: moving to tip
+| d246f1c refs/heads/w@{44}: reset: moving to tip
+| d5bc08a HEAD@{66}: reset: moving to d5bc08a8f2432d4a87e08e3c99f98716ea185eaf
+| d5bc08a HEAD@{67}: reset: moving to zwei
+| d5bc08a HEAD@{69}: reset: moving to zwei
+| d5bc08a HEAD@{71}: reset: moving to zwei
+| d5bc08a HEAD@{73}: reset: moving to zwei
+| d5bc08a HEAD@{74}: reset: moving to d5bc08a8f2432d4a87e08e3c99f98716ea185eaf
+| d5bc08a HEAD@{75}: reset: moving to d5bc08a8f2432d4a87e08e3c99f98716ea185eaf
+| d5bc08a HEAD@{76}: reset: moving to d5bc08a8f2432d4a87e08e3c99f98716ea185eaf
+| d5bc08a HEAD@{77}: reset: moving to zwei
+| d5bc08a HEAD@{79}: reset: moving to zwei
+| d5bc08a HEAD@{83}: reset: moving to zwei
+| d5bc08a HEAD@{86}: reset: moving to zwei
+| d5bc08a HEAD@{91}: reset: moving to zwei
+| d5bc08a HEAD@{96}: reset: moving to d5bc08a8f2432d4a87e08e3c99f98716ea185eaf
+| d5bc08a HEAD@{97}: commit: zwei
+| d5bc08a refs/heads/w@{56}: reset: moving to zwei
+| d5bc08a refs/heads/w@{58}: reset: moving to zwei
+| d5bc08a refs/heads/w@{60}: reset: moving to zwei
+| d5bc08a refs/heads/w@{62}: reset: moving to zwei
+| d5bc08a refs/heads/w@{64}: reset: moving to zwei
+| d5bc08a refs/heads/w@{67}: reset: moving to zwei
+| d5bc08a refs/heads/w@{69}: reset: moving to zwei
+| d5bc08a refs/heads/w@{73}: reset: moving to zwei
+| d5bc08a refs/heads/w@{78}: commit: zwei
+| d717b18 HEAD@{110}: cherry-pick: four
+| d717b18 refs/heads/w@{90}: cherry-pick: four
+| d81bb58 HEAD@{102}: cherry-pick: fast-forward
+| d81bb58 HEAD@{134}: commit: one
+| d81bb58 refs/heads/main@{3}: commit: one
+| d81bb58 refs/heads/w@{83}: cherry-pick: fast-forward
+| dff385e HEAD@{13}: cherry-pick: one
+| dff385e refs/heads/root@{0}: cherry-pick: one
+| e6f8893 HEAD@{25}: commit: rma
+| e6f8893 refs/heads/w@{23}: commit: rma
+| ed9e1f8 HEAD@{10}: cherry-pick: four
+| ed9e1f8 refs/heads/w@{10}: cherry-pick: four
+| f321963 HEAD@{53}: revert: Revert "a0"
+| f321963 refs/heads/w@{46}: revert: Revert "a0"
+| f9f0b33 HEAD@{59}: commit: w1
+| f9f0b33 refs/heads/w@{52}: commit: w1
+| fa2bd32 HEAD@{49}: revert: Reapply "four"
+| fa2bd32 refs/heads/w@{42}: revert: Reapply "four"
+| fabb6f8 HEAD@{20}: cherry-pick: subj
+| fabb6f8 HEAD@{22}: commit: subj
+| fabb6f8 refs/heads/w@{18}: cherry-pick: subj
+| fabb6f8 refs/heads/w@{20}: commit: subj
+
+$ find . -name .git -prune -o -type f -print | LC_ALL=C sort | while read -r f; do printf '== %s\n' "$f"; cat "$f"; done
+| == ./a
+| 1
+| 2
+| 3
+| 4
+| 5
+| 6
+| 7
+| 8
+| 9
+| == ./z
+| base
+
+$ cat .git/HEAD
+| ref: refs/heads/w
+

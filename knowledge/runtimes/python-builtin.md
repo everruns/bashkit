@@ -31,7 +31,7 @@ interpreter written in Rust.
 ### Feature Flag and Registration
 
 The `python` cargo feature enables compilation; registration is opt-in via
-the builder (matching the `git` pattern):
+the builder:
 
 ```rust
 let bash = Bash::builder()

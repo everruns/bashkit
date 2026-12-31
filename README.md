@@ -25,7 +25,7 @@ Awesomely fast virtual sandbox with bash and file system. Written in Rust.
 - **Scripted tool orchestration** - Compose ToolDef+callback pairs into multi-tool bash scripts ([`bashkit-scripted-tool`](crates/bashkit-scripted-tool) crate)
 - **Async-first** - Built on tokio
 - **Language bindings** - Python (PyO3) and JavaScript/TypeScript (NAPI-RS) for Node.js, Bun, and Deno
-- **Experimental: Git support** - Virtual git operations on the virtual filesystem (`git` feature)
+- **Git** - Real repositories on the virtual filesystem: clone, commit, merge, rebase, push (`bashkit-git` crate)
 - **Experimental: Python support** - Embedded Python interpreter via [Monty](https://github.com/pydantic/monty) (`python` feature), or real CPython 3.14 in a WebAssembly sandbox (`cpython` feature)
 - **Experimental: TypeScript support** - Embedded TypeScript interpreter via [ZapCode](https://github.com/TheUncharted/zapcode) (`typescript` feature)
 - **Experimental: script execution plans** - Opt-in compilation of scalar arithmetic and control flow, with interpreter fallback (`experimental_execution_plan` feature; [details](crates/bashkit/docs/compatibility.md#experimental-execution-plans))
@@ -41,7 +41,7 @@ cargo add bashkit
 Optional features:
 
 ```bash
-cargo add bashkit --features git              # Virtual git operations
+cargo add bashkit-git                         # git on real repositories
 cargo add bashkit --features python           # Embedded Python interpreter
 cargo add bashkit --features cpython          # Real CPython 3.14 (WebAssembly sandbox)
 cargo add bashkit --features typescript       # Embedded TypeScript interpreter
@@ -187,7 +187,7 @@ The full-feature inventory lists 231 registered command names, including aliases
 | Data formats | `csv`, `json`, `yaml`, `tomlq`, `template`, `envsubst` |
 | Network | `curl`, `wget` (requires allowlist), `http` |
 | DevOps | `assert`, `dotenv`, `glob`, `log`, `retry`, `semver`, `verify`, `parallel`, `patch` |
-| Experimental | `python`, `python3` (requires `python` or `cpython` feature), `ts`, `typescript`, `node`, `deno`, `bun` (requires `typescript` feature), `git` (requires `git` feature), `ssh`, `scp`, `sftp` (requires `ssh` feature), `sqlite`, `sqlite3` (requires `sqlite` feature) |
+| Experimental | `python`, `python3` (requires `python` or `cpython` feature), `ts`, `typescript`, `node`, `deno`, `bun` (requires `typescript` feature), `git` (crate `bashkit-git`), `ssh`, `scp`, `sftp` (requires `ssh` feature), `sqlite`, `sqlite3` (requires `sqlite` feature) |
 
 ## Shell Features
 
@@ -342,30 +342,26 @@ See [docs/custom_builtins_js.md](docs/custom_builtins_js.md) for the full JS gui
 (sync vs async, `BashTool`, error handling, snapshot/restore behavior).
 Working example: [`examples/custom_builtins.mjs`](examples/custom_builtins.mjs).
 
-## Experimental: Git Support
+## Git
 
-Enable the `git` feature for virtual git operations on the virtual filesystem.
-Commits do not store file contents, and repositories made by real git are refused.
-See [docs/git.md](docs/git.md) for what works.
+The `bashkit-git` crate adds `git` for real repositories: it reads and writes git's
+own format, clones, fetches and pushes over HTTPS to hosts you allow, and follows
+git 2.98 in options, output and exit codes. See [docs/git.md](docs/git.md).
 
 ```bash
-cargo add bashkit --features git
+cargo add bashkit bashkit-git
 ```
 
 ```rust
-use bashkit::{Bash, GitConfig};
+use bashkit::{Bash, NetworkAllowlist};
+use bashkit_git::Git;
 
 let mut bash = Bash::builder()
-    .git(GitConfig::new()
-        .author("Deploy Bot", "deploy@example.com"))
+    .command("git", Git::new().author("Deploy Bot", "deploy@example.com"))
+    .network(NetworkAllowlist::new().allow("https://github.com/everruns/"))
     .build();
-
-// Local operations: init, add, commit, status, log
-// Branch operations: branch, checkout (same commit), reset, restore --staged
-// Remote operations: remote add/remove, clone/push/pull/fetch (virtual mode)
+bash.exec("git clone --depth 1 https://github.com/everruns/fetchkit").await?;
 ```
-
-See [knowledge/integrations/git-support.md](knowledge/integrations/git-support.md) for the full specification.
 
 ## Experimental: Python Support
 

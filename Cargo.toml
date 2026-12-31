@@ -4,7 +4,7 @@
 
 [workspace]
 resolver = "2"
-members = ["crates/*"]
+members = ["crates/*", "contrib/git"]
 
 [workspace.package]
 version = "0.26.0"

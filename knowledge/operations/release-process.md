@@ -49,7 +49,8 @@ silently failed.
 2. **Update CHANGELOG.md** (format below).
 3. **Update version across all manifests** (must match the workspace version):
    workspace `Cargo.toml`, the `bashkit` path-dep pins in
-   `crates/bashkit-cli/Cargo.toml` and `crates/bashkit-scripted-tool/Cargo.toml`,
+   `crates/bashkit-cli/Cargo.toml` (also `bashkit-git`), `contrib/git/Cargo.toml`
+   and `crates/bashkit-scripted-tool/Cargo.toml`,
    `package.version` and the `bashkit` requirement in
    `contrib/markkit/Cargo.toml` and `contrib/fetchkit/Cargo.toml`,
    `contrib/{markkit,fetchkit,llm}/{python,node}/Cargo.toml` and
@@ -125,9 +126,9 @@ silently failed.
    `publish-wasm.yml`, `cli-binaries.yml`, and `c-api-binaries.yml` to
    completion, run the
    post-release verification commands, and only declare "shipped" when all
-   published artifacts (all eight crates on crates.io: `bashkit-cpython-wasm`,
+   published artifacts (all nine crates on crates.io: `bashkit-cpython-wasm`,
    `bashkit-monty-types`, `bashkit-monty`, `bashkit`, `bashkit-scripted-tool`,
-   `bashkit-cli`, `bashkit-markkit`, `bashkit-fetchkit`; `bashkit`
+   `bashkit-git`, `bashkit-cli`, `bashkit-markkit`, `bashkit-fetchkit`; `bashkit`
    on PyPI, both npm packages, Homebrew, and the C ABI archives) report the new
    version. If one fails, open a hotfix PR rather than leaving the release
    half-shipped.
@@ -164,12 +165,13 @@ trust this repository, the publishing workflow filename, and the `release`
 environment. The workflow is [`publish.yml`](../../.github/workflows/publish.yml).
 The GitHub `release` environment must allow only the `main` branch and `v*`
 tags, preserving the existing main-based recovery path. The validated immutable
-release source and dependency order remain mandatory. Check all eight crates:
+release source and dependency order remain mandatory. Check all nine crates:
 `bashkit-cpython-wasm`, `bashkit-monty-types`, `bashkit-monty`, `bashkit`,
-`bashkit-cli`, `bashkit-scripted-tool`, `bashkit-markkit`, and `bashkit-fetchkit`.
+`bashkit-git`, `bashkit-cli`, `bashkit-scripted-tool`, `bashkit-markkit`, and
+`bashkit-fetchkit`.
 
 The repository's three-day registry age floor still protects normal dependency
-updates. Only the six `publish.yml` jobs with same-release crate dependencies
+updates. Only the seven `publish.yml` jobs with same-release crate dependencies
 allow newly published versions while building the validated, immutable tag.
 The preflight reads the crates.io sparse index for each exact tagged version.
 If the version exists, it packages the tag source and checks the archive SHA-256
@@ -185,6 +187,14 @@ so their jobs run in their folders, with their lockfiles. An owner published
 their first version, 0.26.0, by hand. `release-check` can't dry-run them, since
 Cargo stages new packages only within one workspace: it checks their archives,
 and `publish.yml` verifies them once the new `bashkit` is live.
+
+`bashkit-git` (`contrib/git`) is a member of the root workspace, since
+`bashkit-cli` depends on it: its job runs between those of `bashkit` and
+`bashkit-cli`. It is not on crates.io yet. It needs `bashkit` 0.27.0, so its first
+real version can't be published earlier. Before that release an owner publishes a
+placeholder (an empty crate `bashkit-git` 0.0.0) and sets up the trusted publisher.
+Without it, the job fails and `bashkit-cli` waits; publishing 0.27.0 of the tag by
+hand and running the failed jobs again also works.
 
 A new crate needs its first version published by an owner with a suitably scoped
 API token before crates.io permits a trusted publisher. Complete that bootstrap
@@ -269,7 +279,7 @@ a Windows runner.
 Confirm each target (workflow → check):
 
 - GitHub Release (`release.yml`): `gh release view vX.Y.Z`
-- crates.io (`publish.yml`): `cargo search` for `bashkit-cpython-wasm`, `bashkit-monty-types`, `bashkit-monty`, `bashkit`, `bashkit-scripted-tool`, `bashkit-cli`, `bashkit-markkit`, `bashkit-fetchkit`
+- crates.io (`publish.yml`): `cargo search` for `bashkit-cpython-wasm`, `bashkit-monty-types`, `bashkit-monty`, `bashkit`, `bashkit-git`, `bashkit-scripted-tool`, `bashkit-cli`, `bashkit-markkit`, `bashkit-fetchkit`
 - PyPI (`publish-python.yml`): `pip index versions bashkit`
 - npm Node (`publish-js.yml`): `npm view @everruns/bashkit version`;
   `npm dist-tags ls @everruns/bashkit` ("latest" points at it);

@@ -1,0 +1,1753 @@
+$ git init -q . && git config maintenance.auto false && mkdir -p lib/x && seq 1 30 >a && seq 101 130 >lib/one && seq 201 230 >lib/two && seq 301 330 >lib/x/three && printf 'p\0q' >bin && echo s >s && git add -A && git commit -qm base && git tag base; at() { git checkout -qB "$1" "$2"; }; done_() { git add -A; tick; git commit -qm "$1"; }; try() { git checkout -qB t "$1" && tick && git merge --no-edit "${@:2}"; echo "= $?"; git status -s; git ls-files -s | cut -c1-14,48-; git reset -q --hard; git clean -qfd; }
+
+$ at l base; git mv lib/one lib/uno; sed -i 's/^105$/l/' lib/uno; done_ l; at r base; sed -i 's/^120$/r/' lib/one; done_ r; try l r; try r l
+| Auto-merging lib/uno
+| Merge made by the 'ort' strategy.
+|  lib/uno | 2 +-
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+| = 0
+| 100644 e8823e1 0	a
+| 100644 4f1514f 0	bin
+| 100644 b0230a9 0	lib/two
+| 100644 baa3569 0	lib/uno
+| 100644 9b0bce0 0	lib/x/three
+| 100644 b478595 0	s
+| Auto-merging lib/uno
+| Merge made by the 'ort' strategy.
+|  lib/{one => uno} | 2 +-
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+|  rename lib/{one => uno} (96%)
+| = 0
+| 100644 e8823e1 0	a
+| 100644 4f1514f 0	bin
+| 100644 b0230a9 0	lib/two
+| 100644 baa3569 0	lib/uno
+| 100644 9b0bce0 0	lib/x/three
+| 100644 b478595 0	s
+
+$ at r2 base; git mv lib/one lib/eins; done_ r2; try l r2; try r2 l
+| CONFLICT (rename/rename): lib/one renamed to lib/uno in HEAD and to lib/eins in r2.
+| Automatic merge failed; fix conflicts and then commit the result.
+| = 1
+| UA lib/eins
+| DD lib/one
+| AU lib/uno
+| 100644 e8823e1 0	a
+| 100644 4f1514f 0	bin
+| 100644 8217e84 3	lib/eins
+| 100644 1d6faa2 1	lib/one
+| 100644 b0230a9 0	lib/two
+| 100644 8217e84 2	lib/uno
+| 100644 9b0bce0 0	lib/x/three
+| 100644 b478595 0	s
+| CONFLICT (rename/rename): lib/one renamed to lib/eins in HEAD and to lib/uno in l.
+| Automatic merge failed; fix conflicts and then commit the result.
+| = 1
+| AU lib/eins
+| DD lib/one
+| UA lib/uno
+| 100644 e8823e1 0	a
+| 100644 4f1514f 0	bin
+| 100644 8217e84 2	lib/eins
+| 100644 1d6faa2 1	lib/one
+| 100644 b0230a9 0	lib/two
+| 100644 8217e84 3	lib/uno
+| 100644 9b0bce0 0	lib/x/three
+| 100644 b478595 0	s
+
+$ at r3 base; git mv lib/one lib/uno; sed -i 's/^105$/zz/' lib/uno; done_ r3; try l r3; git checkout -q t; git merge -q l r3; git reset -q --hard
+| Auto-merging lib/uno
+| CONFLICT (content): Merge conflict in lib/uno
+| Automatic merge failed; fix conflicts and then commit the result.
+| = 1
+| UU lib/uno
+| 100644 e8823e1 0	a
+| 100644 4f1514f 0	bin
+| 100644 b0230a9 0	lib/two
+| 100644 1d6faa2 1	lib/uno
+| 100644 8217e84 2	lib/uno
+| 100644 e7edc31 3	lib/uno
+| 100644 9b0bce0 0	lib/x/three
+| 100644 b478595 0	s
+| Auto-merging lib/uno
+| CONFLICT (content): Merge conflict in lib/uno
+| Automatic merge failed; fix conflicts and then commit the result.
+
+$ at r4 base; git rm -q lib/one; done_ r4; try l r4; try r4 l
+| CONFLICT (rename/delete): lib/one renamed to lib/uno in HEAD, but deleted in r4.
+| CONFLICT (modify/delete): lib/uno deleted in r4 and modified in HEAD.  Version HEAD of lib/uno left in tree.
+| Automatic merge failed; fix conflicts and then commit the result.
+| = 1
+| UD lib/uno
+| 100644 e8823e1 0	a
+| 100644 4f1514f 0	bin
+| 100644 b0230a9 0	lib/two
+| 100644 1d6faa2 1	lib/uno
+| 100644 8217e84 2	lib/uno
+| 100644 9b0bce0 0	lib/x/three
+| 100644 b478595 0	s
+| CONFLICT (rename/delete): lib/one renamed to lib/uno in l, but deleted in HEAD.
+| CONFLICT (modify/delete): lib/uno deleted in HEAD and modified in l.  Version l of lib/uno left in tree.
+| Automatic merge failed; fix conflicts and then commit the result.
+| = 1
+| DU lib/uno
+| 100644 e8823e1 0	a
+| 100644 4f1514f 0	bin
+| 100644 b0230a9 0	lib/two
+| 100644 1d6faa2 1	lib/uno
+| 100644 8217e84 3	lib/uno
+| 100644 9b0bce0 0	lib/x/three
+| 100644 b478595 0	s
+
+$ at r5 base; git rm -q lib/one; echo new >lib/uno; done_ r5; try l r5; try r5 l
+| CONFLICT (rename/delete): lib/one renamed to lib/uno in HEAD, but deleted in r5.
+| Auto-merging lib/uno
+| CONFLICT (add/add): Merge conflict in lib/uno
+| Automatic merge failed; fix conflicts and then commit the result.
+| = 1
+| AA lib/uno
+| 100644 e8823e1 0	a
+| 100644 4f1514f 0	bin
+| 100644 b0230a9 0	lib/two
+| 100644 8217e84 2	lib/uno
+| 100644 3e75765 3	lib/uno
+| 100644 9b0bce0 0	lib/x/three
+| 100644 b478595 0	s
+| CONFLICT (rename/delete): lib/one renamed to lib/uno in l, but deleted in HEAD.
+| Auto-merging lib/uno
+| CONFLICT (add/add): Merge conflict in lib/uno
+| Automatic merge failed; fix conflicts and then commit the result.
+| = 1
+| AA lib/uno
+| 100644 e8823e1 0	a
+| 100644 4f1514f 0	bin
+| 100644 b0230a9 0	lib/two
+| 100644 3e75765 2	lib/uno
+| 100644 8217e84 3	lib/uno
+| 100644 9b0bce0 0	lib/x/three
+| 100644 b478595 0	s
+
+$ at l6 base; git mv lib/one same; done_ l6; at r6 base; git mv lib/two same; done_ r6; try l6 r6
+| Auto-merging same
+| CONFLICT (add/add): Merge conflict in same
+| Automatic merge failed; fix conflicts and then commit the result.
+| = 1
+| D  lib/two
+| AA same
+| 100644 e8823e1 0	a
+| 100644 4f1514f 0	bin
+| 100644 9b0bce0 0	lib/x/three
+| 100644 b478595 0	s
+| 100644 1d6faa2 2	same
+| 100644 b0230a9 3	same
+
+$ at dl base; git mv lib new; done_ dl; at dr base; echo n >lib/added; echo m >lib/x/added; git mv s lib/s; done_ dr; try dl dr; try dr dl
+| CONFLICT (file location): lib/added added in dr inside a directory that was renamed in HEAD, suggesting it should perhaps be moved to new/added.
+| CONFLICT (file location): lib/s added in dr inside a directory that was renamed in HEAD, suggesting it should perhaps be moved to new/s.
+| CONFLICT (file location): lib/x/added added in dr inside a directory that was renamed in HEAD, suggesting it should perhaps be moved to new/x/added.
+| Automatic merge failed; fix conflicts and then commit the result.
+| = 1
+| UA new/added
+| UA new/s
+| UA new/x/added
+| D  s
+| 100644 e8823e1 0	a
+| 100644 4f1514f 0	bin
+| 100644 8ba3a16 3	new/added
+| 100644 1d6faa2 0	new/one
+| 100644 b478595 3	new/s
+| 100644 b0230a9 0	new/two
+| 100644 28ce6a8 3	new/x/added
+| 100644 9b0bce0 0	new/x/three
+| CONFLICT (file location): lib/added added in HEAD inside a directory that was renamed in dl, suggesting it should perhaps be moved to new/added.
+| CONFLICT (file location): lib/s added in HEAD inside a directory that was renamed in dl, suggesting it should perhaps be moved to new/s.
+| CONFLICT (file location): lib/x/added added in HEAD inside a directory that was renamed in dl, suggesting it should perhaps be moved to new/x/added.
+| Automatic merge failed; fix conflicts and then commit the result.
+| = 1
+| D  lib/added
+| D  lib/s
+| D  lib/x/added
+| AU new/added
+| R  lib/one -> new/one
+| AU new/s
+| R  lib/two -> new/two
+| AU new/x/added
+| R  lib/x/three -> new/x/three
+| 100644 e8823e1 0	a
+| 100644 4f1514f 0	bin
+| 100644 8ba3a16 2	new/added
+| 100644 1d6faa2 0	new/one
+| 100644 b478595 2	new/s
+| 100644 b0230a9 0	new/two
+| 100644 28ce6a8 2	new/x/added
+| 100644 9b0bce0 0	new/x/three
+
+$ git config merge.directoryRenames true; try dl dr; try dr dl; git config merge.directoryRenames false; try dl dr; git config --unset merge.directoryRenames
+| Path updated: lib/added added in dr inside a directory that was renamed in HEAD; moving it to new/added.
+| Path updated: lib/s added in dr inside a directory that was renamed in HEAD; moving it to new/s.
+| Path updated: lib/x/added added in dr inside a directory that was renamed in HEAD; moving it to new/x/added.
+| Merge made by the 'ort' strategy.
+|  new/added   | 1 +
+|  s => new/s  | 0
+|  new/x/added | 1 +
+|  3 files changed, 2 insertions(+)
+|  create mode 100644 new/added
+|  rename s => new/s (100%)
+|  create mode 100644 new/x/added
+| = 0
+| 100644 e8823e1 0	a
+| 100644 4f1514f 0	bin
+| 100644 8ba3a16 0	new/added
+| 100644 1d6faa2 0	new/one
+| 100644 b478595 0	new/s
+| 100644 b0230a9 0	new/two
+| 100644 28ce6a8 0	new/x/added
+| 100644 9b0bce0 0	new/x/three
+| Path updated: lib/added added in HEAD inside a directory that was renamed in dl; moving it to new/added.
+| Path updated: lib/s added in HEAD inside a directory that was renamed in dl; moving it to new/s.
+| Path updated: lib/x/added added in HEAD inside a directory that was renamed in dl; moving it to new/x/added.
+| Merge made by the 'ort' strategy.
+|  {lib => new}/added   | 0
+|  {lib => new}/one     | 0
+|  {lib => new}/s       | 0
+|  {lib => new}/two     | 0
+|  {lib => new}/x/added | 0
+|  {lib => new}/x/three | 0
+|  6 files changed, 0 insertions(+), 0 deletions(-)
+|  rename {lib => new}/added (100%)
+|  rename {lib => new}/one (100%)
+|  rename {lib => new}/s (100%)
+|  rename {lib => new}/two (100%)
+|  rename {lib => new}/x/added (100%)
+|  rename {lib => new}/x/three (100%)
+| = 0
+| 100644 e8823e1 0	a
+| 100644 4f1514f 0	bin
+| 100644 8ba3a16 0	new/added
+| 100644 1d6faa2 0	new/one
+| 100644 b478595 0	new/s
+| 100644 b0230a9 0	new/two
+| 100644 28ce6a8 0	new/x/added
+| 100644 9b0bce0 0	new/x/three
+| Merge made by the 'ort' strategy.
+|  lib/added   | 1 +
+|  s => lib/s  | 0
+|  lib/x/added | 1 +
+|  3 files changed, 2 insertions(+)
+|  create mode 100644 lib/added
+|  rename s => lib/s (100%)
+|  create mode 100644 lib/x/added
+| = 0
+| 100644 e8823e1 0	a
+| 100644 4f1514f 0	bin
+| 100644 8ba3a16 0	lib/added
+| 100644 b478595 0	lib/s
+| 100644 28ce6a8 0	lib/x/added
+| 100644 1d6faa2 0	new/one
+| 100644 b0230a9 0	new/two
+| 100644 9b0bce0 0	new/x/three
+
+$ at ds base; mkdir n1 n2; git mv lib/one n1; git mv lib/two n2; git mv lib/x/three n1; done_ ds; try ds dr
+| CONFLICT (directory rename split): Unclear where to rename lib to; it was renamed to multiple other directories, with no destination getting a majority of the files.
+| CONFLICT (file location): lib/x/added added in dr inside a directory that was renamed in HEAD, suggesting it should perhaps be moved to n1/added.
+| Automatic merge failed; fix conflicts and then commit the result.
+| = 1
+| A  lib/added
+| R  s -> lib/s
+| UA n1/added
+| 100644 e8823e1 0	a
+| 100644 4f1514f 0	bin
+| 100644 8ba3a16 0	lib/added
+| 100644 b478595 0	lib/s
+| 100644 28ce6a8 3	n1/added
+| 100644 1d6faa2 0	n1/one
+| 100644 9b0bce0 0	n1/three
+| 100644 b0230a9 0	n2/two
+
+$ at dm base; mkdir -p new; git mv lib/one lib/two new; done_ dm; try dm dr
+| Merge made by the 'ort' strategy.
+|  lib/added   | 1 +
+|  s => lib/s  | 0
+|  lib/x/added | 1 +
+|  3 files changed, 2 insertions(+)
+|  create mode 100644 lib/added
+|  rename s => lib/s (100%)
+|  create mode 100644 lib/x/added
+| = 0
+| 100644 e8823e1 0	a
+| 100644 4f1514f 0	bin
+| 100644 8ba3a16 0	lib/added
+| 100644 b478595 0	lib/s
+| 100644 28ce6a8 0	lib/x/added
+| 100644 9b0bce0 0	lib/x/three
+| 100644 1d6faa2 0	new/one
+| 100644 b0230a9 0	new/two
+
+$ at tl base; rm a; ln -s s a; done_ tl; at tr base; sed -i 's/^5$/five/' a; done_ tr; try tl tr; try tr tl
+| CONFLICT (distinct types): a had different types on each side; renamed one of them so each can be recorded somewhere.
+| Automatic merge failed; fix conflicts and then commit the result.
+| = 1
+| AU a
+| DU a~tr
+| 120000 2f259b7 2	a
+| 100644 e8823e1 1	a~tr
+| 100644 a86ab4f 3	a~tr
+| 100644 4f1514f 0	bin
+| 100644 1d6faa2 0	lib/one
+| 100644 b0230a9 0	lib/two
+| 100644 9b0bce0 0	lib/x/three
+| 100644 b478595 0	s
+| CONFLICT (distinct types): a had different types on each side; renamed one of them so each can be recorded somewhere.
+| Automatic merge failed; fix conflicts and then commit the result.
+| = 1
+| UA a
+| UD a~HEAD
+| 120000 2f259b7 3	a
+| 100644 e8823e1 1	a~HEAD
+| 100644 a86ab4f 2	a~HEAD
+| 100644 4f1514f 0	bin
+| 100644 1d6faa2 0	lib/one
+| 100644 b0230a9 0	lib/two
+| 100644 9b0bce0 0	lib/x/three
+| 100644 b478595 0	s
+
+$ at sl base; rm s; ln -s one s; done_ sl; at sr base; rm s; ln -s two s; done_ sr; try sl sr; try sl sr -Xours; try sl sr -Xtheirs
+| CONFLICT (content): Merge conflict in s
+| Automatic merge failed; fix conflicts and then commit the result.
+| = 1
+| UU s
+| 100644 e8823e1 0	a
+| 100644 4f1514f 0	bin
+| 100644 1d6faa2 0	lib/one
+| 100644 b0230a9 0	lib/two
+| 100644 9b0bce0 0	lib/x/three
+| 100644 b478595 1	s
+| 120000 43dd47e 2	s
+| 120000 64c5e58 3	s
+| Merge made by the 'ort' strategy.
+| = 0
+| 100644 e8823e1 0	a
+| 100644 4f1514f 0	bin
+| 100644 1d6faa2 0	lib/one
+| 100644 b0230a9 0	lib/two
+| 100644 9b0bce0 0	lib/x/three
+| 120000 43dd47e 0	s
+| Merge made by the 'ort' strategy.
+|  s | 2 +-
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+| = 0
+| 100644 e8823e1 0	a
+| 100644 4f1514f 0	bin
+| 100644 1d6faa2 0	lib/one
+| 100644 b0230a9 0	lib/two
+| 100644 9b0bce0 0	lib/x/three
+| 120000 64c5e58 0	s
+
+$ at bl base; printf 'p\0l' >bin; done_ bl; at br base; printf 'p\0r' >bin; done_ br; try bl br; try bl br -Xours; try bl br -Xtheirs; git show bl:bin | od -c | head -1
+| warning: Cannot merge binary files: bin (HEAD vs. br)
+| Auto-merging bin
+| CONFLICT (content): Merge conflict in bin
+| Automatic merge failed; fix conflicts and then commit the result.
+| = 1
+| UU bin
+| 100644 e8823e1 0	a
+| 100644 4f1514f 1	bin
+| 100644 4972011 2	bin
+| 100644 ca589b7 3	bin
+| 100644 1d6faa2 0	lib/one
+| 100644 b0230a9 0	lib/two
+| 100644 9b0bce0 0	lib/x/three
+| 100644 b478595 0	s
+| Auto-merging bin
+| Merge made by the 'ort' strategy.
+| = 0
+| 100644 e8823e1 0	a
+| 100644 4972011 0	bin
+| 100644 1d6faa2 0	lib/one
+| 100644 b0230a9 0	lib/two
+| 100644 9b0bce0 0	lib/x/three
+| 100644 b478595 0	s
+| Auto-merging bin
+| Merge made by the 'ort' strategy.
+|  bin | Bin 3 -> 3 bytes
+|  1 file changed, 0 insertions(+), 0 deletions(-)
+| = 0
+| 100644 e8823e1 0	a
+| 100644 ca589b7 0	bin
+| 100644 1d6faa2 0	lib/one
+| 100644 b0230a9 0	lib/two
+| 100644 9b0bce0 0	lib/x/three
+| 100644 b478595 0	s
+| 0000000   p  \0   l
+
+$ at ml base; chmod +x a; done_ ml; at mr base; sed -i 's/^5$/five/' a; done_ mr; try ml mr; at mm base; rm s; echo s2 >s; chmod +x s; done_ mm; at mn base; echo s3 >s; done_ mn; try mm mn
+| Merge made by the 'ort' strategy.
+|  a | 2 +-
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+| = 0
+| 100755 a86ab4f 0	a
+| 100644 4f1514f 0	bin
+| 100644 1d6faa2 0	lib/one
+| 100644 b0230a9 0	lib/two
+| 100644 9b0bce0 0	lib/x/three
+| 100644 b478595 0	s
+| Auto-merging s
+| CONFLICT (content): Merge conflict in s
+| Automatic merge failed; fix conflicts and then commit the result.
+| = 1
+| UU s
+| 100644 e8823e1 0	a
+| 100644 4f1514f 0	bin
+| 100644 1d6faa2 0	lib/one
+| 100644 b0230a9 0	lib/two
+| 100644 9b0bce0 0	lib/x/three
+| 100644 b478595 1	s
+| 100755 5e28b27 2	s
+| 100644 c4bf846 3	s
+
+$ at fl base; rm s; mkdir s; echo f >s/f; done_ fl; at fr base; echo s9 >s; done_ fr; try fl fr; try fr fl
+| CONFLICT (file/directory): directory in the way of s from fr; moving it to s~fr instead.
+| CONFLICT (modify/delete): s~fr deleted in HEAD and modified in fr.  Version fr of s~fr left in tree.
+| Automatic merge failed; fix conflicts and then commit the result.
+| = 1
+| DU s~fr
+| 100644 e8823e1 0	a
+| 100644 4f1514f 0	bin
+| 100644 1d6faa2 0	lib/one
+| 100644 b0230a9 0	lib/two
+| 100644 9b0bce0 0	lib/x/three
+| 100644 6a69f92 0	s/f
+| 100644 b478595 1	s~fr
+| 100644 d37b509 3	s~fr
+| CONFLICT (file/directory): directory in the way of s from HEAD; moving it to s~HEAD instead.
+| CONFLICT (modify/delete): s~HEAD deleted in fl and modified in HEAD.  Version HEAD of s~HEAD left in tree.
+| Automatic merge failed; fix conflicts and then commit the result.
+| = 1
+| D  s
+| A  s/f
+| UD s~HEAD
+| 100644 e8823e1 0	a
+| 100644 4f1514f 0	bin
+| 100644 1d6faa2 0	lib/one
+| 100644 b0230a9 0	lib/two
+| 100644 9b0bce0 0	lib/x/three
+| 100644 6a69f92 0	s/f
+| 100644 b478595 1	s~HEAD
+| 100644 d37b509 2	s~HEAD
+
+$ at al base; seq 1 10 >both; done_ al; at ar base; seq 1 9 >both; chmod +x both; done_ ar; try al ar
+| Auto-merging both
+| CONFLICT (add/add): Merge conflict in both
+| Automatic merge failed; fix conflicts and then commit the result.
+| = 1
+| AA both
+| 100644 e8823e1 0	a
+| 100644 4f1514f 0	bin
+| 100644 f00c965 2	both
+| 100755 0719398 3	both
+| 100644 1d6faa2 0	lib/one
+| 100644 b0230a9 0	lib/two
+| 100644 9b0bce0 0	lib/x/three
+| 100644 b478595 0	s
+
+$ at c1 base; sed -i 's/^10$/ten/' a; done_ c1; at c2 base; sed -i 's/^20$/twenty/' a; done_ c2; git checkout -q c1; git merge -q --no-edit c2; git checkout -q c2; git merge -q --no-edit c1~1; sed -i 's/^ten$/TEN/' a; done_ c2b; git checkout -q c1; sed -i 's/^twenty$/TWENTY/' a; done_ c1b; git merge-base --all c1 c2 | wc -l; try c1 c2
+| Auto-merging a
+| Auto-merging a
+| 2
+| Auto-merging a
+| Merge made by the 'ort' strategy.
+|  a | 2 +-
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+| = 0
+| 100644 e3d5bf9 0	a
+| 100644 4f1514f 0	bin
+| 100644 1d6faa2 0	lib/one
+| 100644 b0230a9 0	lib/two
+| 100644 9b0bce0 0	lib/x/three
+| 100644 b478595 0	s
+
+$ git checkout -q c1; sed -i 's/^ten$/tenner/' a; done_ c1c; try c1 c2; git checkout -qB t c1; git -c merge.conflictStyle=diff3 merge c2; cat a | sed -n 8,20p; git reset -q --hard; git -c merge.conflictStyle=zdiff3 merge c2; sed -n 8,20p a; git reset -q --hard; git -c merge.conflictStyle=nope merge c2
+| Auto-merging a
+| CONFLICT (content): Merge conflict in a
+| Automatic merge failed; fix conflicts and then commit the result.
+| = 1
+| UU a
+| 100644 432fc13 1	a
+| 100644 895c7b8 2	a
+| 100644 f9fbdbb 3	a
+| 100644 4f1514f 0	bin
+| 100644 1d6faa2 0	lib/one
+| 100644 b0230a9 0	lib/two
+| 100644 9b0bce0 0	lib/x/three
+| 100644 b478595 0	s
+| Auto-merging a
+| CONFLICT (content): Merge conflict in a
+| Automatic merge failed; fix conflicts and then commit the result.
+| 8
+| 9
+| <<<<<<< HEAD
+| tenner
+| ||||||| merged common ancestors
+| ten
+| =======
+| TEN
+| >>>>>>> c2
+| 11
+| 12
+| 13
+| 14
+| Auto-merging a
+| CONFLICT (content): Merge conflict in a
+| Automatic merge failed; fix conflicts and then commit the result.
+| 8
+| 9
+| <<<<<<< HEAD
+| tenner
+| ||||||| merged common ancestors
+| ten
+| =======
+| TEN
+| >>>>>>> c2
+| 11
+| 12
+| 13
+| 14
+! error: unknown style 'nope' given for 'merge.conflictstyle'
+! fatal: unable to parse 'merge.conflictstyle' from command-line config
+= 128
+
+$ at x1 base; sed -i 's/^10$/A/' a; done_ x1; at x2 base; sed -i 's/^10$/B/' a; done_ x2; git checkout -q x1; git merge -q x2; echo M1 >mm; git checkout --ours a; done_ m1; git checkout -q x2; git merge -q x1~1; git checkout --ours a; done_ m2; git merge-base --all x1 x2 | wc -l; try x1 x2; git checkout -qB t x1; git -c merge.conflictStyle=diff3 merge x2; sed -n 5,30p a; git reset -q --hard
+| Auto-merging a
+| CONFLICT (content): Merge conflict in a
+| Automatic merge failed; fix conflicts and then commit the result.
+| Auto-merging a
+| CONFLICT (content): Merge conflict in a
+| Automatic merge failed; fix conflicts and then commit the result.
+| 2
+| Auto-merging a
+| CONFLICT (content): Merge conflict in a
+| Automatic merge failed; fix conflicts and then commit the result.
+| = 1
+| UU a
+| 100644 d77b620 1	a
+| 100644 ffff35e 2	a
+| 100644 eb82b79 3	a
+| 100644 4f1514f 0	bin
+| 100644 1d6faa2 0	lib/one
+| 100644 b0230a9 0	lib/two
+| 100644 9b0bce0 0	lib/x/three
+| 100644 726d7c9 0	mm
+| 100644 b478595 0	s
+| Auto-merging a
+| CONFLICT (content): Merge conflict in a
+| Automatic merge failed; fix conflicts and then commit the result.
+| 5
+| 6
+| 7
+| 8
+| 9
+| <<<<<<< HEAD
+| A
+| ||||||| merged common ancestors
+| <<<<<<<<< Temporary merge branch 1
+| A
+| ||||||||| 227262a
+| 10
+| =========
+| B
+| >>>>>>>>> Temporary merge branch 2
+| =======
+| B
+| >>>>>>> x2
+| 11
+| 12
+| 13
+| 14
+| 15
+| 16
+| 17
+| 18
+! Updated 1 path from the index
+! Updated 1 path from the index
+
+$ at wl base; sed 's/$/  /' a >t; mv t a; done_ wl; at wr base; sed -i 's/^5$/five/' a; done_ wr; try wl wr -Xignore-space-at-eol; try wl wr -Xignore-space-change; try wl wr -Xignore-all-space; try wl wr -Xignore-cr-at-eol | tail -3
+| Auto-merging a
+| Merge made by the 'ort' strategy.
+|  a | 60 ++++++++++++++++++++++++++++++------------------------------
+|  1 file changed, 30 insertions(+), 30 deletions(-)
+| = 0
+| 100644 a86ab4f 0	a
+| 100644 4f1514f 0	bin
+| 100644 1d6faa2 0	lib/one
+| 100644 b0230a9 0	lib/two
+| 100644 9b0bce0 0	lib/x/three
+| 100644 b478595 0	s
+| Auto-merging a
+| Merge made by the 'ort' strategy.
+|  a | 60 ++++++++++++++++++++++++++++++------------------------------
+|  1 file changed, 30 insertions(+), 30 deletions(-)
+| = 0
+| 100644 a86ab4f 0	a
+| 100644 4f1514f 0	bin
+| 100644 1d6faa2 0	lib/one
+| 100644 b0230a9 0	lib/two
+| 100644 9b0bce0 0	lib/x/three
+| 100644 b478595 0	s
+| Auto-merging a
+| Merge made by the 'ort' strategy.
+|  a | 60 ++++++++++++++++++++++++++++++------------------------------
+|  1 file changed, 30 insertions(+), 30 deletions(-)
+| = 0
+| 100644 a86ab4f 0	a
+| 100644 4f1514f 0	bin
+| 100644 1d6faa2 0	lib/one
+| 100644 b0230a9 0	lib/two
+| 100644 9b0bce0 0	lib/x/three
+| 100644 b478595 0	s
+| 100644 b0230a9 0	lib/two
+| 100644 9b0bce0 0	lib/x/three
+| 100644 b478595 0	s
+
+$ try l r -Xno-renames; try l r -Xfind-renames; try l r -Xfind-renames=90%; try l r -Xrename-threshold=99; try l r -Xpatience; try l r -Xdiff-algorithm=histogram; try l r -Xdiff-algorithm=nope; try l r -Xnope; try l r -Xrenormalize -Xno-renormalize
+| CONFLICT (modify/delete): lib/one deleted in HEAD and modified in r.  Version r of lib/one left in tree.
+| Automatic merge failed; fix conflicts and then commit the result.
+| = 1
+| DU lib/one
+| 100644 e8823e1 0	a
+| 100644 4f1514f 0	bin
+| 100644 1d6faa2 1	lib/one
+| 100644 912ef58 3	lib/one
+| 100644 b0230a9 0	lib/two
+| 100644 8217e84 0	lib/uno
+| 100644 9b0bce0 0	lib/x/three
+| 100644 b478595 0	s
+| Auto-merging lib/uno
+| Merge made by the 'ort' strategy.
+|  lib/uno | 2 +-
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+| = 0
+| 100644 e8823e1 0	a
+| 100644 4f1514f 0	bin
+| 100644 b0230a9 0	lib/two
+| 100644 baa3569 0	lib/uno
+| 100644 9b0bce0 0	lib/x/three
+| 100644 b478595 0	s
+| Auto-merging lib/uno
+| Merge made by the 'ort' strategy.
+|  lib/uno | 2 +-
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+| = 0
+| 100644 e8823e1 0	a
+| 100644 4f1514f 0	bin
+| 100644 b0230a9 0	lib/two
+| 100644 baa3569 0	lib/uno
+| 100644 9b0bce0 0	lib/x/three
+| 100644 b478595 0	s
+| CONFLICT (modify/delete): lib/one deleted in HEAD and modified in r.  Version r of lib/one left in tree.
+| Automatic merge failed; fix conflicts and then commit the result.
+| = 1
+| DU lib/one
+| 100644 e8823e1 0	a
+| 100644 4f1514f 0	bin
+| 100644 1d6faa2 1	lib/one
+| 100644 912ef58 3	lib/one
+| 100644 b0230a9 0	lib/two
+| 100644 8217e84 0	lib/uno
+| 100644 9b0bce0 0	lib/x/three
+| 100644 b478595 0	s
+| Auto-merging lib/uno
+| Merge made by the 'ort' strategy.
+|  lib/uno | 2 +-
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+| = 0
+| 100644 e8823e1 0	a
+| 100644 4f1514f 0	bin
+| 100644 b0230a9 0	lib/two
+| 100644 baa3569 0	lib/uno
+| 100644 9b0bce0 0	lib/x/three
+| 100644 b478595 0	s
+| Auto-merging lib/uno
+| Merge made by the 'ort' strategy.
+|  lib/uno | 2 +-
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+| = 0
+| 100644 e8823e1 0	a
+| 100644 4f1514f 0	bin
+| 100644 b0230a9 0	lib/two
+| 100644 baa3569 0	lib/uno
+| 100644 9b0bce0 0	lib/x/three
+| 100644 b478595 0	s
+| = 128
+| 100644 e8823e1 0	a
+| 100644 4f1514f 0	bin
+| 100644 b0230a9 0	lib/two
+| 100644 8217e84 0	lib/uno
+| 100644 9b0bce0 0	lib/x/three
+| 100644 b478595 0	s
+| = 128
+| 100644 e8823e1 0	a
+| 100644 4f1514f 0	bin
+| 100644 b0230a9 0	lib/two
+| 100644 8217e84 0	lib/uno
+| 100644 9b0bce0 0	lib/x/three
+| 100644 b478595 0	s
+| Auto-merging lib/uno
+| Merge made by the 'ort' strategy.
+|  lib/uno | 2 +-
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+| = 0
+| 100644 e8823e1 0	a
+| 100644 4f1514f 0	bin
+| 100644 b0230a9 0	lib/two
+| 100644 baa3569 0	lib/uno
+| 100644 9b0bce0 0	lib/x/three
+| 100644 b478595 0	s
+! fatal: unknown strategy option: -Xdiff-algorithm=nope
+! fatal: unknown strategy option: -Xnope
+
+$ git config merge.renames false; try l r; git config merge.renames copies; try l r; git config --unset merge.renames; git config diff.renames false; try l r; git config --unset diff.renames; git config merge.renameLimit 1; try l r; git config --unset merge.renameLimit
+| CONFLICT (modify/delete): lib/one deleted in HEAD and modified in r.  Version r of lib/one left in tree.
+| Automatic merge failed; fix conflicts and then commit the result.
+| = 1
+| DU lib/one
+| 100644 e8823e1 0	a
+| 100644 4f1514f 0	bin
+| 100644 1d6faa2 1	lib/one
+| 100644 912ef58 3	lib/one
+| 100644 b0230a9 0	lib/two
+| 100644 8217e84 0	lib/uno
+| 100644 9b0bce0 0	lib/x/three
+| 100644 b478595 0	s
+| Auto-merging lib/uno
+| Merge made by the 'ort' strategy.
+|  lib/uno | 2 +-
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+| = 0
+| 100644 e8823e1 0	a
+| 100644 4f1514f 0	bin
+| 100644 b0230a9 0	lib/two
+| 100644 baa3569 0	lib/uno
+| 100644 9b0bce0 0	lib/x/three
+| 100644 b478595 0	s
+| CONFLICT (modify/delete): lib/one deleted in HEAD and modified in r.  Version r of lib/one left in tree.
+| Automatic merge failed; fix conflicts and then commit the result.
+| = 1
+| DU lib/one
+| 100644 e8823e1 0	a
+| 100644 4f1514f 0	bin
+| 100644 1d6faa2 1	lib/one
+| 100644 912ef58 3	lib/one
+| 100644 b0230a9 0	lib/two
+| 100644 8217e84 0	lib/uno
+| 100644 9b0bce0 0	lib/x/three
+| 100644 b478595 0	s
+| Auto-merging lib/uno
+| Merge made by the 'ort' strategy.
+|  lib/uno | 2 +-
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+| = 0
+| 100644 e8823e1 0	a
+| 100644 4f1514f 0	bin
+| 100644 b0230a9 0	lib/two
+| 100644 baa3569 0	lib/uno
+| 100644 9b0bce0 0	lib/x/three
+| 100644 b478595 0	s
+
+$ at ul base; sed -i 's/^10$/L/' a; echo 'a merge=union' >.gitattributes; done_ ul; at ur base; sed -i 's/^10$/R/' a; done_ ur; try ul ur; git show t:a | sed -n 9,12p; git checkout -q ul; echo 'a merge=binary' >.gitattributes; done_ ub; try ul ur; git checkout -q ul; echo 'a -merge' >.gitattributes; done_ un; try ul ur; git checkout -q ul; echo 'a conflict-marker-size=10' >.gitattributes; done_ us; git checkout -qB t ul; git merge ur; sed -n 9,16p a; git reset -q --hard; git checkout -q ul; echo 'a merge=text' >.gitattributes; done_ ut; try ul ur
+| Auto-merging a
+| Merge made by the 'ort' strategy.
+|  a | 1 +
+|  1 file changed, 1 insertion(+)
+| = 0
+| 100644 862e117 0	.gitattributes
+| 100644 e5b3119 0	a
+| 100644 4f1514f 0	bin
+| 100644 1d6faa2 0	lib/one
+| 100644 b0230a9 0	lib/two
+| 100644 9b0bce0 0	lib/x/three
+| 100644 b478595 0	s
+| 9
+| L
+| R
+| 11
+| warning: Cannot merge binary files: a (HEAD vs. ur)
+| Auto-merging a
+| CONFLICT (content): Merge conflict in a
+| Automatic merge failed; fix conflicts and then commit the result.
+| = 1
+| UU a
+| 100644 a9efa99 0	.gitattributes
+| 100644 e8823e1 1	a
+| 100644 b5fdc9d 2	a
+| 100644 670c995 3	a
+| 100644 4f1514f 0	bin
+| 100644 1d6faa2 0	lib/one
+| 100644 b0230a9 0	lib/two
+| 100644 9b0bce0 0	lib/x/three
+| 100644 b478595 0	s
+| warning: Cannot merge binary files: a (HEAD vs. ur)
+| Auto-merging a
+| CONFLICT (content): Merge conflict in a
+| Automatic merge failed; fix conflicts and then commit the result.
+| = 1
+| UU a
+| 100644 ca9b04c 0	.gitattributes
+| 100644 e8823e1 1	a
+| 100644 b5fdc9d 2	a
+| 100644 670c995 3	a
+| 100644 4f1514f 0	bin
+| 100644 1d6faa2 0	lib/one
+| 100644 b0230a9 0	lib/two
+| 100644 9b0bce0 0	lib/x/three
+| 100644 b478595 0	s
+| Auto-merging a
+| CONFLICT (content): Merge conflict in a
+| Automatic merge failed; fix conflicts and then commit the result.
+| 9
+| <<<<<<<<<< HEAD
+| L
+| ==========
+| R
+| >>>>>>>>>> ur
+| 11
+| 12
+| Auto-merging a
+| CONFLICT (content): Merge conflict in a
+| Automatic merge failed; fix conflicts and then commit the result.
+| = 1
+| UU a
+| 100644 bc3db9a 0	.gitattributes
+| 100644 e8823e1 1	a
+| 100644 b5fdc9d 2	a
+| 100644 670c995 3	a
+| 100644 4f1514f 0	bin
+| 100644 1d6faa2 0	lib/one
+| 100644 b0230a9 0	lib/two
+| 100644 9b0bce0 0	lib/x/three
+| 100644 b478595 0	s
+
+$ L=$(git rev-parse c1) R=$(git rev-parse c2); at gl base; git update-index --add --cacheinfo 160000,$L,sub; git commit -qm gl; at gr base; git update-index --add --cacheinfo 160000,$R,sub; git commit -qm gr; git checkout -qB t gl; git merge gr; git ls-files -s sub; git reset -q --hard
+| Failed to merge submodule sub (not checked out)
+| CONFLICT (submodule): Merge conflict in sub
+| Automatic merge failed; fix conflicts and then commit the result.
+| 160000 187f18d012aafefbb514e8c52bdc389511575d86 2	sub
+| 160000 483f2fa2dc9d864e07d498fa6da7f34e0f724370 3	sub
+! hint: Recursive merging with submodules currently only supports trivial cases.
+! hint: Please manually handle the merging of each conflicted submodule.
+! hint: This can be accomplished with the following steps:
+! hint:  - come back to superproject and run:
+! hint:
+! hint:       git add sub
+! hint:
+! hint:    to record the above merge or update
+! hint:  - resolve any other conflicts in the superproject
+! hint:  - commit the resulting index in the superproject
+! hint:
+! hint: Disable this message with "git config set --global advice.submoduleMergeConflict false"
+
+$ git checkout -qB t l; git merge -s ours --no-edit r; git log -1 --format=%s; git reset -q --hard HEAD~1; git merge -s resolve --no-edit c1; git reset -q --hard l; git merge -s recursive --no-edit c1; git reset -q --hard l; git merge -s nope c1; git merge -s octopus --no-edit c1; git reset -q --hard; git checkout -q base; git merge --no-edit c1 tr; git log -1 --format=%p | wc -w; git status -s
+| Merge made by the 'ours' strategy.
+| Merge branch 'r' into t
+| Trying really trivial in-index merge...
+| Nope.
+| Trying simple merge.
+| Merge made by the 'resolve' strategy.
+|  a | 4 ++--
+|  1 file changed, 2 insertions(+), 2 deletions(-)
+| Merge made by the 'recursive' strategy.
+|  a | 4 ++--
+|  1 file changed, 2 insertions(+), 2 deletions(-)
+| Trying really trivial in-index merge...
+| Nope.
+| Fast-forwarding to: c1
+| Trying simple merge with tr
+| Simple merge did not work, trying automatic merge.
+| Auto-merging a
+| Merge made by the 'octopus' strategy.
+|  a | 6 +++---
+|  1 file changed, 3 insertions(+), 3 deletions(-)
+| 2
+! error: Merge requires file-level merging
+! Could not find merge strategy 'nope'.
+! Available strategies are: octopus ours recursive resolve subtree.
+! error: Merge requires file-level merging
+! Merge with strategy octopus failed.
+
+$ git checkout -qB t l; git merge --no-edit c1 tr mr; git log -1 --format='%s|%p' | wc -w; git reset -q --hard l; git merge c1 x1; git status -s; git reset -q --hard; git merge --squash c1 tr; git status -s; git reset -q --hard
+| Trying simple merge with c1
+| Trying simple merge with tr
+| Simple merge did not work, trying automatic merge.
+| Auto-merging a
+| Trying simple merge with mr
+| Simple merge did not work, trying automatic merge.
+| Auto-merging a
+| Merge made by the 'octopus' strategy.
+|  a | 6 +++---
+|  1 file changed, 3 insertions(+), 3 deletions(-)
+| 11
+| Trying simple merge with c1
+| Trying simple merge with x1
+| Simple merge did not work, trying automatic merge.
+| Auto-merging a
+| Automatic merge failed; fix conflicts and then commit the result.
+| UU a
+| A  mm
+| Trying simple merge with c1
+| Trying simple merge with tr
+| Simple merge did not work, trying automatic merge.
+| Auto-merging a
+| Squash commit -- not updating HEAD
+| M  a
+! ERROR: content conflict in a
+! fatal: merge program failed
+! Automatic merge went well; stopped before committing as requested
+
+$ git merge-tree --quiet l r; echo $?; git merge-tree --quiet l r3; echo $?; git merge-tree --write-tree l r; git merge-tree --write-tree l r3; git merge-tree --write-tree --name-only l r3; git merge-tree --write-tree --no-messages -z l r3 | tr '\0' '@'; echo; git merge-tree --write-tree --merge-base=base l c1; git merge-tree --messages l c1; git merge-tree --quiet -z l r; git merge-tree nope l; git merge-tree l; git merge-tree --name-only dl dr; git merge-tree x1 x2; git merge-tree --allow-unrelated-histories l r; printf 'l r\nl r3\n' | git merge-tree --stdin | tr '\0' '@'
+| 0
+| 1
+| a242c6cedb9a8a993f653a30b3d7944cf78d801e
+| f93b0686b2686e1c1ec5d3c4fb3074c6712f5b78
+| 100644 1d6faa25cbfebd6b8dd9cf5d6e1aee2271c04c39 1	lib/uno
+| 100644 8217e84f4ff32ecb256ded7368b1c6108ba5b7a2 2	lib/uno
+| 100644 e7edc31739513ac7d78e29fdcea068ee674be68f 3	lib/uno
+| 
+| Auto-merging lib/uno
+| CONFLICT (content): Merge conflict in lib/uno
+| f93b0686b2686e1c1ec5d3c4fb3074c6712f5b78
+| lib/uno
+| 
+| Auto-merging lib/uno
+| CONFLICT (content): Merge conflict in lib/uno
+| f93b0686b2686e1c1ec5d3c4fb3074c6712f5b78@100644 1d6faa25cbfebd6b8dd9cf5d6e1aee2271c04c39 1	lib/uno@100644 8217e84f4ff32ecb256ded7368b1c6108ba5b7a2 2	lib/uno@100644 e7edc31739513ac7d78e29fdcea068ee674be68f 3	lib/uno@
+| ed54914ca453c3414958514c17259f43de1283d6
+| ed54914ca453c3414958514c17259f43de1283d6
+| 
+| afd9de229542ff98db7a4adc884fe03cc6baf8e1
+| new/added
+| new/s
+| new/x/added
+| 
+| CONFLICT (file location): lib/added added in dr inside a directory that was renamed in dl, suggesting it should perhaps be moved to new/added.
+| CONFLICT (file location): lib/s added in dr inside a directory that was renamed in dl, suggesting it should perhaps be moved to new/s.
+| CONFLICT (file location): lib/x/added added in dr inside a directory that was renamed in dl, suggesting it should perhaps be moved to new/x/added.
+| 193b824f01855ba8d5c8ab69e1fea4822c07ef6c
+| 100644 d77b6205570ee9c5e2e7c0839d5e4c0d8f3784de 1	a
+| 100644 ffff35eb6ff24454918916b3fbcf168bbacde3a1 2	a
+| 100644 eb82b793cc8c9bc5dfba4711725f6275129cc7dd 3	a
+| 
+| Auto-merging a
+| CONFLICT (content): Merge conflict in a
+| a242c6cedb9a8a993f653a30b3d7944cf78d801e
+| 1@a242c6cedb9a8a993f653a30b3d7944cf78d801e@@0@f93b0686b2686e1c1ec5d3c4fb3074c6712f5b78@100644 1d6faa25cbfebd6b8dd9cf5d6e1aee2271c04c39 1	lib/uno@100644 8217e84f4ff32ecb256ded7368b1c6108ba5b7a2 2	lib/uno@100644 e7edc31739513ac7d78e29fdcea068ee674be68f 3	lib/uno@@1@lib/uno@Auto-merging@Auto-merging lib/uno
+| @1@lib/uno@CONFLICT (contents)@CONFLICT (content): Merge conflict in lib/uno
+| @@\
+! fatal: options '--quiet' and '-z' cannot be used together
+! merge-tree: nope - not something we can merge
+! usage: git ...
+
+$ git merge-file; seq 1 9 >m1; seq 1 9 >m2; seq 1 9 >m3; sed -i 's/3/x/' m1; sed -i 's/7/y/' m3; git merge-file -p m1 m2 m3; sed -i 's/3/z/' m3; git merge-file -p m1 m2 m3; echo $?; git merge-file -p --diff3 -L A -L B -L C m1 m2 m3; for o in ours theirs union zdiff3 marker-size=3 'diff-algorithm=patience'; do git merge-file -p --$o m1 m2 m3; done; git merge-file -q m1 m2 m3; cat m1; git merge-file -p bin m2 m3; git merge-file -p nope m2 m3; git merge-file --object-id -p base:a l:a x1:a | head -12
+| 1
+| 2
+| x
+| 4
+| 5
+| 6
+| y
+| 8
+| 9
+| 1
+| 2
+| <<<<<<< m1
+| x
+| =======
+| z
+| >>>>>>> m3
+| 4
+| 5
+| 6
+| y
+| 8
+| 9
+| 1
+| 1
+| 2
+| <<<<<<< A
+| x
+| ||||||| B
+| 3
+| =======
+| z
+| >>>>>>> C
+| 4
+| 5
+| 6
+| y
+| 8
+| 9
+| 1
+| 2
+| x
+| 4
+| 5
+| 6
+| y
+| 8
+| 9
+| 1
+| 2
+| z
+| 4
+| 5
+| 6
+| y
+| 8
+| 9
+| 1
+| 2
+| x
+| z
+| 4
+| 5
+| 6
+| y
+| 8
+| 9
+| 1
+| 2
+| <<<<<<< m1
+| x
+| ||||||| m2
+| 3
+| =======
+| z
+| >>>>>>> m3
+| 4
+| 5
+| 6
+| y
+| 8
+| 9
+| 1
+| 2
+| <<< m1
+| x
+| ===
+| z
+| >>> m3
+| 4
+| 5
+| 6
+| y
+| 8
+| 9
+| 1
+| 2
+| <<<<<<< m1
+| x
+| =======
+| z
+| >>>>>>> m3
+| 4
+| 5
+| 6
+| y
+| 8
+| 9
+| 1
+| 2
+| <<<<<<< m1
+| x
+| =======
+| z
+| >>>>>>> m3
+| 4
+| 5
+| 6
+| y
+| 8
+| 9
+| 1
+| 2
+| 3
+| 4
+| 5
+| 6
+| 7
+| 8
+| 9
+| A
+| 11
+| 12
+! usage: git ...
+
+$ cd /w/r; git for-each-ref
+| a936a2337a3f098b7eb284550b789d9c9268b157 commit	refs/heads/al
+| b91565deb94155d78cf57b1c9d1817306954e4bb commit	refs/heads/ar
+| 145c3d228daa1476ab8025b29e6bbbb6c1b92e98 commit	refs/heads/bl
+| 1e24b5384ee44427ccaf56db2ce8af4728ebe5eb commit	refs/heads/br
+| 187f18d012aafefbb514e8c52bdc389511575d86 commit	refs/heads/c1
+| 483f2fa2dc9d864e07d498fa6da7f34e0f724370 commit	refs/heads/c2
+| 778b48b4d6e6a3425784f8f5d92615cd1023a9bf commit	refs/heads/dl
+| 149eae94f4d17b84a564d8fe169dda1de6c9b1fe commit	refs/heads/dm
+| 138c484e6eaf19eebb4e2ff0c29d8bf93c89600c commit	refs/heads/dr
+| 3ddd6c3ade5281b51880ae04e0e420dc27279735 commit	refs/heads/ds
+| b5b66a1b0c3ff8285fc42395ec49b651a32013dc commit	refs/heads/fl
+| 1ac199c7748e1f09fecc3588505bf25dab8a1bbe commit	refs/heads/fr
+| 2d102abea238f9263d535cf062df45184dab3e36 commit	refs/heads/gl
+| 79f9dca6169c6054b00b95b29888a7d9f41f2eb5 commit	refs/heads/gr
+| 8e1934073b750180a357c262d2b7382dc76de4e1 commit	refs/heads/l
+| 4e844f0177c64232d766490ee1103fb7643e6547 commit	refs/heads/l6
+| 227262a0f97aff4e4b70c9585b53aa561b3d1cfa commit	refs/heads/main
+| ff8fd2990bd15c180cdd1d38d946fa5e7b5e613b commit	refs/heads/ml
+| 2744fd6f78d8a65caaea81748f16d39bac25d7b2 commit	refs/heads/mm
+| ee401da6e61fea06b7d89b91ecc5a5727e430606 commit	refs/heads/mn
+| 1f1ccc48c79ccfbdc304f35774db555a7a339641 commit	refs/heads/mr
+| 134e6a8c42f330c5850dc4e39887bac25efeabe2 commit	refs/heads/r
+| a758ef575d56f5762a9fe8e91aa4be16fa8b8c69 commit	refs/heads/r2
+| f06c73a617fb8abdd83c15ffa2d6f742c9af1095 commit	refs/heads/r3
+| b9f20eac249ca61b2ecccd90ff73a465eb8a6003 commit	refs/heads/r4
+| 12304c6debe6713e1e1b78f25d101ad01c9ce048 commit	refs/heads/r5
+| 1d96ae1a341d29d70a26b5b1f8df0d312fd46d17 commit	refs/heads/r6
+| fb55f6b90128cfb3b7956f8f7936443acfc427bb commit	refs/heads/sl
+| f7a27fcdccdf4d411e5df702f8632587d91fdadc commit	refs/heads/sr
+| 8e1934073b750180a357c262d2b7382dc76de4e1 commit	refs/heads/t
+| 7308adf751d53676b2eb3133a390121fd55e18c9 commit	refs/heads/tl
+| e7ebfa0a2ce29bf1c1ea46acd9fd6240b1f71fff commit	refs/heads/tr
+| 3ed8f99dcd63c2b55557e1d76f985bb23e90f72d commit	refs/heads/ul
+| c246497028720e34152177c480939c07001f35d8 commit	refs/heads/ur
+| 1f6ae89674e349cac5eebe01d387ade0846db7fe commit	refs/heads/wl
+| b17867e5127a82579f9c12d07af0883c519080fa commit	refs/heads/wr
+| 562faa78458617bec17d3b35f21e050fd1f7ef1e commit	refs/heads/x1
+| dd5d4db4a126545a639a9fb109058184ff3f6ded commit	refs/heads/x2
+| 227262a0f97aff4e4b70c9585b53aa561b3d1cfa commit	refs/tags/base
+
+$ git status --porcelain=v2 --branch
+| # branch.oid 8e1934073b750180a357c262d2b7382dc76de4e1
+| # branch.head t
+| ? m1
+| ? m2
+| ? m3
+
+$ git ls-files -s
+| 100644 e8823e1766638e70fd9e260913a383f8fe68a237 0	a
+| 100644 4f1514f2f9a331ef73ef6ce7069d376e39619a8f 0	bin
+| 100644 b0230a9bb5b08b5ab473dc4bf1c72eb6231f364c 0	lib/two
+| 100644 8217e84f4ff32ecb256ded7368b1c6108ba5b7a2 0	lib/uno
+| 100644 9b0bce090ff515b22c3086031bf67d033daa96e7 0	lib/x/three
+| 100644 b4785957bc986dc39c629de9fac9df46972c00fc 0	s
+
+$ git reflog show --all 2>/dev/null | sort
+| 0a467de HEAD@{172}: reset: moving to HEAD
+| 0a467de HEAD@{173}: merge br: Merge made by the 'ort' strategy.
+| 0a467de refs/heads/t@{47}: merge br: Merge made by the 'ort' strategy.
+| 12304c6 HEAD@{245}: reset: moving to HEAD
+| 12304c6 HEAD@{246}: checkout: moving from t to t
+| 12304c6 HEAD@{247}: branch: Reset to r5
+| 12304c6 HEAD@{250}: commit: r5
+| 12304c6 refs/heads/r5@{0}: commit: r5
+| 12304c6 refs/heads/t@{69}: branch: Reset to r5
+| 123f465 HEAD@{52}: reset: moving to HEAD
+| 123f465 HEAD@{53}: merge r: Merge made by the 'ort' strategy.
+| 123f465 refs/heads/t@{18}: merge r: Merge made by the 'ort' strategy.
+| 134e6a8 HEAD@{274}: checkout: moving from t to t
+| 134e6a8 HEAD@{275}: branch: Reset to r
+| 134e6a8 HEAD@{279}: commit: r
+| 134e6a8 refs/heads/r@{0}: commit: r
+| 134e6a8 refs/heads/t@{76}: branch: Reset to r
+| 138c484 HEAD@{224}: checkout: moving from t to t
+| 138c484 HEAD@{225}: branch: Reset to dr
+| 138c484 HEAD@{230}: reset: moving to HEAD
+| 138c484 HEAD@{231}: checkout: moving from t to t
+| 138c484 HEAD@{232}: branch: Reset to dr
+| 138c484 HEAD@{235}: commit: dr
+| 138c484 refs/heads/dr@{0}: commit: dr
+| 138c484 refs/heads/t@{63}: branch: Reset to dr
+| 138c484 refs/heads/t@{66}: branch: Reset to dr
+| 145c3d2 HEAD@{174}: checkout: moving from t to t
+| 145c3d2 HEAD@{175}: branch: Reset to bl
+| 145c3d2 HEAD@{178}: checkout: moving from t to t
+| 145c3d2 HEAD@{179}: branch: Reset to bl
+| 145c3d2 HEAD@{180}: reset: moving to HEAD
+| 145c3d2 HEAD@{181}: checkout: moving from br to t
+| 145c3d2 HEAD@{184}: commit: bl
+| 145c3d2 refs/heads/bl@{0}: commit: bl
+| 145c3d2 refs/heads/t@{48}: branch: Reset to bl
+| 145c3d2 refs/heads/t@{50}: branch: Reset to bl
+| 149eae9 HEAD@{211}: checkout: moving from dm to t
+| 149eae9 HEAD@{212}: commit: dm
+| 149eae9 refs/heads/dm@{0}: commit: dm
+| 149eae9 refs/heads/t@{58}: branch: Reset to dm
+| 187f18d HEAD@{122}: reset: moving to HEAD
+| 187f18d HEAD@{123}: reset: moving to HEAD
+| 187f18d HEAD@{124}: checkout: moving from t to t
+| 187f18d HEAD@{125}: branch: Reset to c1
+| 187f18d HEAD@{126}: reset: moving to HEAD
+| 187f18d HEAD@{127}: checkout: moving from c1 to t
+| 187f18d HEAD@{128}: commit: c1c
+| 187f18d refs/heads/c1@{0}: commit: c1c
+| 187f18d refs/heads/t@{38}: branch: Reset to c1
+| 1ac199c HEAD@{150}: reset: moving to HEAD
+| 1ac199c HEAD@{151}: checkout: moving from t to t
+| 1ac199c HEAD@{152}: branch: Reset to fr
+| 1ac199c HEAD@{155}: commit: fr
+| 1ac199c refs/heads/fr@{0}: commit: fr
+| 1ac199c refs/heads/t@{42}: branch: Reset to fr
+| 1d96ae1 HEAD@{241}: commit: r6
+| 1d96ae1 refs/heads/r6@{0}: commit: r6
+| 1e24b53 HEAD@{182}: commit: br
+| 1e24b53 refs/heads/br@{0}: commit: br
+| 1f1ccc4 HEAD@{168}: commit: mr
+| 1f1ccc4 refs/heads/mr@{0}: commit: mr
+| 1f6ae89 HEAD@{100}: checkout: moving from t to t
+| 1f6ae89 HEAD@{101}: branch: Reset to wl
+| 1f6ae89 HEAD@{104}: checkout: moving from wr to t
+| 1f6ae89 HEAD@{107}: commit: wl
+| 1f6ae89 HEAD@{91}: reset: moving to HEAD
+| 1f6ae89 HEAD@{92}: checkout: moving from t to t
+| 1f6ae89 HEAD@{93}: branch: Reset to wl
+| 1f6ae89 HEAD@{96}: checkout: moving from t to t
+| 1f6ae89 HEAD@{97}: branch: Reset to wl
+| 1f6ae89 refs/heads/t@{30}: branch: Reset to wl
+| 1f6ae89 refs/heads/t@{32}: branch: Reset to wl
+| 1f6ae89 refs/heads/t@{34}: branch: Reset to wl
+| 1f6ae89 refs/heads/t@{36}: branch: Reset to wl
+| 1f6ae89 refs/heads/wl@{0}: commit: wl
+| 227262a HEAD@{106}: checkout: moving from wl to wr
+| 227262a HEAD@{108}: checkout: moving from t to wl
+| 227262a HEAD@{119}: checkout: moving from x1 to x2
+| 227262a HEAD@{121}: checkout: moving from t to x1
+| 227262a HEAD@{141}: checkout: moving from c1 to c2
+| 227262a HEAD@{143}: checkout: moving from t to c1
+| 227262a HEAD@{147}: checkout: moving from al to ar
+| 227262a HEAD@{149}: checkout: moving from t to al
+| 227262a HEAD@{156}: checkout: moving from fl to fr
+| 227262a HEAD@{158}: checkout: moving from t to fl
+| 227262a HEAD@{162}: checkout: moving from mm to mn
+| 227262a HEAD@{164}: checkout: moving from t to mm
+| 227262a HEAD@{169}: checkout: moving from ml to mr
+| 227262a HEAD@{171}: checkout: moving from t to ml
+| 227262a HEAD@{183}: checkout: moving from bl to br
+| 227262a HEAD@{185}: checkout: moving from t to bl
+| 227262a HEAD@{197}: checkout: moving from sl to sr
+| 227262a HEAD@{199}: checkout: moving from t to sl
+| 227262a HEAD@{19}: checkout: moving from gl to gr
+| 227262a HEAD@{206}: checkout: moving from tl to tr
+| 227262a HEAD@{208}: checkout: moving from t to tl
+| 227262a HEAD@{213}: checkout: moving from t to dm
+| 227262a HEAD@{217}: checkout: moving from t to ds
+| 227262a HEAD@{21}: checkout: moving from t to gl
+| 227262a HEAD@{236}: checkout: moving from dl to dr
+| 227262a HEAD@{238}: checkout: moving from t to dl
+| 227262a HEAD@{242}: checkout: moving from l6 to r6
+| 227262a HEAD@{244}: checkout: moving from t to l6
+| 227262a HEAD@{251}: checkout: moving from t to r5
+| 227262a HEAD@{258}: checkout: moving from t to r4
+| 227262a HEAD@{264}: checkout: moving from t to r3
+| 227262a HEAD@{271}: checkout: moving from t to r2
+| 227262a HEAD@{280}: checkout: moving from l to r
+| 227262a HEAD@{282}: checkout: moving from main to l
+| 227262a HEAD@{283}: commit (initial): base
+| 227262a HEAD@{42}: checkout: moving from ul to ur
+| 227262a HEAD@{44}: checkout: moving from t to ul
+| 227262a HEAD@{6}: checkout: moving from t to base
+| 227262a refs/heads/al@{1}: branch: Created from base
+| 227262a refs/heads/ar@{1}: branch: Created from base
+| 227262a refs/heads/bl@{1}: branch: Created from base
+| 227262a refs/heads/br@{1}: branch: Created from base
+| 227262a refs/heads/c1@{4}: branch: Created from base
+| 227262a refs/heads/c2@{3}: branch: Created from base
+| 227262a refs/heads/dl@{1}: branch: Created from base
+| 227262a refs/heads/dm@{1}: branch: Created from base
+| 227262a refs/heads/dr@{1}: branch: Created from base
+| 227262a refs/heads/ds@{1}: branch: Created from base
+| 227262a refs/heads/fl@{1}: branch: Created from base
+| 227262a refs/heads/fr@{1}: branch: Created from base
+| 227262a refs/heads/gl@{1}: branch: Created from base
+| 227262a refs/heads/gr@{1}: branch: Created from base
+| 227262a refs/heads/l6@{1}: branch: Created from base
+| 227262a refs/heads/l@{1}: branch: Created from base
+| 227262a refs/heads/main@{0}: commit (initial): base
+| 227262a refs/heads/ml@{1}: branch: Created from base
+| 227262a refs/heads/mm@{1}: branch: Created from base
+| 227262a refs/heads/mn@{1}: branch: Created from base
+| 227262a refs/heads/mr@{1}: branch: Created from base
+| 227262a refs/heads/r2@{1}: branch: Created from base
+| 227262a refs/heads/r3@{1}: branch: Created from base
+| 227262a refs/heads/r4@{1}: branch: Created from base
+| 227262a refs/heads/r5@{1}: branch: Created from base
+| 227262a refs/heads/r6@{1}: branch: Created from base
+| 227262a refs/heads/r@{1}: branch: Created from base
+| 227262a refs/heads/sl@{1}: branch: Created from base
+| 227262a refs/heads/sr@{1}: branch: Created from base
+| 227262a refs/heads/tl@{1}: branch: Created from base
+| 227262a refs/heads/tr@{1}: branch: Created from base
+| 227262a refs/heads/ul@{5}: branch: Created from base
+| 227262a refs/heads/ur@{1}: branch: Created from base
+| 227262a refs/heads/wl@{1}: branch: Created from base
+| 227262a refs/heads/wr@{1}: branch: Created from base
+| 227262a refs/heads/x1@{2}: branch: Created from base
+| 227262a refs/heads/x2@{2}: branch: Created from base
+| 265ba4d HEAD@{129}: checkout: moving from t to c1
+| 265ba4d HEAD@{132}: checkout: moving from c1 to t
+| 265ba4d HEAD@{133}: commit: c1b
+| 265ba4d refs/heads/c1@{1}: commit: c1b
+| 265ba4d refs/heads/t@{40}: branch: Reset to c1
+| 2744fd6 HEAD@{159}: reset: moving to HEAD
+| 2744fd6 HEAD@{160}: checkout: moving from mn to t
+| 2744fd6 HEAD@{163}: commit: mm
+| 2744fd6 refs/heads/mm@{0}: commit: mm
+| 2744fd6 refs/heads/t@{44}: branch: Reset to mm
+| 2d102ab HEAD@{16}: reset: moving to HEAD
+| 2d102ab HEAD@{17}: checkout: moving from gr to t
+| 2d102ab HEAD@{20}: commit: gl
+| 2d102ab refs/heads/gl@{0}: commit: gl
+| 2d102ab refs/heads/t@{9}: branch: Reset to gl
+| 380a47f HEAD@{84}: reset: moving to HEAD
+| 380a47f HEAD@{85}: merge r: Merge made by the 'ort' strategy.
+| 380a47f refs/heads/t@{28}: merge r: Merge made by the 'ort' strategy.
+| 3b15dae HEAD@{272}: reset: moving to HEAD
+| 3b15dae HEAD@{273}: merge l: Merge made by the 'ort' strategy.
+| 3b15dae refs/heads/t@{75}: merge l: Merge made by the 'ort' strategy.
+| 3ddd6c3 HEAD@{214}: reset: moving to HEAD
+| 3ddd6c3 HEAD@{215}: checkout: moving from ds to t
+| 3ddd6c3 HEAD@{216}: commit: ds
+| 3ddd6c3 refs/heads/ds@{0}: commit: ds
+| 3ddd6c3 refs/heads/t@{59}: branch: Reset to ds
+| 3ed8f99 HEAD@{22}: reset: moving to HEAD
+| 3ed8f99 HEAD@{23}: checkout: moving from ul to t
+| 3ed8f99 HEAD@{24}: commit: ut
+| 3ed8f99 refs/heads/t@{10}: branch: Reset to ul
+| 3ed8f99 refs/heads/ul@{0}: commit: ut
+| 4603e27 HEAD@{226}: reset: moving to HEAD
+| 4603e27 HEAD@{227}: merge dr: Merge made by the 'ort' strategy.
+| 4603e27 refs/heads/t@{64}: merge dr: Merge made by the 'ort' strategy.
+| 483f2fa HEAD@{135}: commit: c2b
+| 483f2fa refs/heads/c2@{0}: commit: c2b
+| 491d9bc HEAD@{37}: checkout: moving from t to ul
+| 491d9bc HEAD@{40}: checkout: moving from ur to t
+| 491d9bc HEAD@{43}: commit: ul
+| 491d9bc refs/heads/t@{15}: branch: Reset to ul
+| 491d9bc refs/heads/ul@{4}: commit: ul
+| 4e844f0 HEAD@{239}: reset: moving to HEAD
+| 4e844f0 HEAD@{240}: checkout: moving from r6 to t
+| 4e844f0 HEAD@{243}: commit: l6
+| 4e844f0 refs/heads/l6@{0}: commit: l6
+| 4e844f0 refs/heads/t@{68}: branch: Reset to l6
+| 556e717 HEAD@{3}: merge c1 tr mr: Merge made by the 'octopus' strategy.
+| 556e717 refs/heads/t@{1}: merge c1 tr mr: Merge made by the 'octopus' strategy.
+| 562faa7 HEAD@{109}: reset: moving to HEAD
+| 562faa7 HEAD@{110}: checkout: moving from t to t
+| 562faa7 HEAD@{111}: branch: Reset to x1
+| 562faa7 HEAD@{112}: reset: moving to HEAD
+| 562faa7 HEAD@{113}: checkout: moving from x2 to t
+| 562faa7 HEAD@{116}: commit (merge): m1
+| 562faa7 refs/heads/t@{37}: branch: Reset to x1
+| 562faa7 refs/heads/x1@{0}: commit (merge): m1
+| 56a65a2 HEAD@{165}: reset: moving to HEAD
+| 56a65a2 HEAD@{166}: merge mr: Merge made by the 'ort' strategy.
+| 56a65a2 refs/heads/t@{45}: merge mr: Merge made by the 'ort' strategy.
+| 5e5ee33 HEAD@{136}: merge c1~1: Merge made by the 'ort' strategy.
+| 5e5ee33 refs/heads/c2@{1}: merge c1~1: Merge made by the 'ort' strategy.
+| 63727f8 HEAD@{59}: reset: moving to HEAD
+| 63727f8 HEAD@{60}: merge r: Merge made by the 'ort' strategy.
+| 63727f8 refs/heads/t@{20}: merge r: Merge made by the 'ort' strategy.
+| 63f57e6 HEAD@{176}: reset: moving to HEAD
+| 63f57e6 HEAD@{177}: merge br: Merge made by the 'ort' strategy.
+| 63f57e6 refs/heads/t@{49}: merge br: Merge made by the 'ort' strategy.
+| 6d10da7 HEAD@{134}: checkout: moving from c2 to c1
+| 6d10da7 HEAD@{138}: merge c2: Merge made by the 'ort' strategy.
+| 6d10da7 refs/heads/c1@{2}: merge c2: Merge made by the 'ort' strategy.
+| 6dee08c HEAD@{73}: reset: moving to HEAD
+| 6dee08c HEAD@{74}: merge r: Merge made by the 'ort' strategy.
+| 6dee08c refs/heads/t@{24}: merge r: Merge made by the 'ort' strategy.
+| 7207ae6 HEAD@{102}: reset: moving to HEAD
+| 7207ae6 HEAD@{103}: merge wr: Merge made by the 'ort' strategy.
+| 7207ae6 refs/heads/t@{35}: merge wr: Merge made by the 'ort' strategy.
+| 7308adf HEAD@{203}: reset: moving to HEAD
+| 7308adf HEAD@{204}: checkout: moving from tr to t
+| 7308adf HEAD@{207}: commit: tl
+| 7308adf refs/heads/t@{56}: branch: Reset to tl
+| 7308adf refs/heads/tl@{0}: commit: tl
+| 778b48b HEAD@{220}: checkout: moving from t to t
+| 778b48b HEAD@{221}: branch: Reset to dl
+| 778b48b HEAD@{228}: checkout: moving from t to t
+| 778b48b HEAD@{229}: branch: Reset to dl
+| 778b48b HEAD@{233}: reset: moving to HEAD
+| 778b48b HEAD@{234}: checkout: moving from dr to t
+| 778b48b HEAD@{237}: commit: dl
+| 778b48b refs/heads/dl@{0}: commit: dl
+| 778b48b refs/heads/t@{61}: branch: Reset to dl
+| 778b48b refs/heads/t@{65}: branch: Reset to dl
+| 778b48b refs/heads/t@{67}: branch: Reset to dl
+| 78719ca HEAD@{94}: reset: moving to HEAD
+| 78719ca HEAD@{95}: merge wr: Merge made by the 'ort' strategy.
+| 78719ca refs/heads/t@{31}: merge wr: Merge made by the 'ort' strategy.
+| 79f9dca HEAD@{18}: commit: gr
+| 79f9dca refs/heads/gr@{0}: commit: gr
+| 84661e7 HEAD@{98}: reset: moving to HEAD
+| 84661e7 HEAD@{99}: merge wr: Merge made by the 'ort' strategy.
+| 84661e7 refs/heads/t@{33}: merge wr: Merge made by the 'ort' strategy.
+| 8ae20dd HEAD@{190}: reset: moving to HEAD
+| 8ae20dd HEAD@{191}: merge sr: Merge made by the 'ort' strategy.
+| 8ae20dd refs/heads/t@{53}: merge sr: Merge made by the 'ort' strategy.
+| 8e19340 HEAD@{0}: reset: moving to HEAD
+| 8e19340 HEAD@{10}: reset: moving to l
+| 8e19340 HEAD@{12}: reset: moving to HEAD~1
+| 8e19340 HEAD@{14}: checkout: moving from t to t
+| 8e19340 HEAD@{15}: branch: Reset to l
+| 8e19340 HEAD@{1}: reset: moving to HEAD
+| 8e19340 HEAD@{248}: reset: moving to HEAD
+| 8e19340 HEAD@{249}: checkout: moving from r5 to t
+| 8e19340 HEAD@{255}: reset: moving to HEAD
+| 8e19340 HEAD@{256}: checkout: moving from r4 to t
+| 8e19340 HEAD@{259}: reset: moving to HEAD
+| 8e19340 HEAD@{260}: checkout: moving from t to t
+| 8e19340 HEAD@{261}: reset: moving to HEAD
+| 8e19340 HEAD@{262}: checkout: moving from r3 to t
+| 8e19340 HEAD@{268}: reset: moving to HEAD
+| 8e19340 HEAD@{269}: checkout: moving from r2 to t
+| 8e19340 HEAD@{278}: checkout: moving from r to t
+| 8e19340 HEAD@{281}: commit: l
+| 8e19340 HEAD@{2}: reset: moving to l
+| 8e19340 HEAD@{47}: checkout: moving from t to t
+| 8e19340 HEAD@{48}: branch: Reset to l
+| 8e19340 HEAD@{49}: reset: moving to HEAD
+| 8e19340 HEAD@{4}: checkout: moving from d0ea5929f3fa0c931d4cdcbc83cd6e646f4923f6 to t
+| 8e19340 HEAD@{50}: checkout: moving from t to t
+| 8e19340 HEAD@{51}: branch: Reset to l
+| 8e19340 HEAD@{54}: checkout: moving from t to t
+| 8e19340 HEAD@{55}: branch: Reset to l
+| 8e19340 HEAD@{56}: reset: moving to HEAD
+| 8e19340 HEAD@{57}: checkout: moving from t to t
+| 8e19340 HEAD@{58}: branch: Reset to l
+| 8e19340 HEAD@{61}: checkout: moving from t to t
+| 8e19340 HEAD@{62}: branch: Reset to l
+| 8e19340 HEAD@{63}: reset: moving to HEAD
+| 8e19340 HEAD@{64}: checkout: moving from t to t
+| 8e19340 HEAD@{65}: branch: Reset to l
+| 8e19340 HEAD@{66}: reset: moving to HEAD
+| 8e19340 HEAD@{67}: checkout: moving from t to t
+| 8e19340 HEAD@{68}: branch: Reset to l
+| 8e19340 HEAD@{71}: checkout: moving from t to t
+| 8e19340 HEAD@{72}: branch: Reset to l
+| 8e19340 HEAD@{75}: checkout: moving from t to t
+| 8e19340 HEAD@{76}: branch: Reset to l
+| 8e19340 HEAD@{77}: reset: moving to HEAD
+| 8e19340 HEAD@{78}: checkout: moving from t to t
+| 8e19340 HEAD@{79}: branch: Reset to l
+| 8e19340 HEAD@{7}: reset: moving to HEAD
+| 8e19340 HEAD@{82}: checkout: moving from t to t
+| 8e19340 HEAD@{83}: branch: Reset to l
+| 8e19340 HEAD@{86}: checkout: moving from t to t
+| 8e19340 HEAD@{87}: branch: Reset to l
+| 8e19340 HEAD@{88}: reset: moving to HEAD
+| 8e19340 HEAD@{89}: checkout: moving from t to t
+| 8e19340 HEAD@{8}: reset: moving to l
+| 8e19340 HEAD@{90}: branch: Reset to l
+| 8e19340 refs/heads/l@{0}: commit: l
+| 8e19340 refs/heads/t@{0}: reset: moving to l
+| 8e19340 refs/heads/t@{17}: branch: Reset to l
+| 8e19340 refs/heads/t@{19}: branch: Reset to l
+| 8e19340 refs/heads/t@{21}: branch: Reset to l
+| 8e19340 refs/heads/t@{23}: branch: Reset to l
+| 8e19340 refs/heads/t@{25}: branch: Reset to l
+| 8e19340 refs/heads/t@{27}: branch: Reset to l
+| 8e19340 refs/heads/t@{29}: branch: Reset to l
+| 8e19340 refs/heads/t@{2}: reset: moving to l
+| 8e19340 refs/heads/t@{4}: reset: moving to l
+| 8e19340 refs/heads/t@{6}: reset: moving to HEAD~1
+| 8e19340 refs/heads/t@{70}: branch: Reset to l
+| 8e19340 refs/heads/t@{72}: branch: Reset to l
+| 8e19340 refs/heads/t@{74}: branch: Reset to l
+| 8e19340 refs/heads/t@{78}: branch: Created from l
+| 8e19340 refs/heads/t@{8}: branch: Reset to l
+| 92eb3cf HEAD@{45}: reset: moving to HEAD
+| 92eb3cf HEAD@{46}: merge r: Merge made by the 'ort' strategy.
+| 92eb3cf refs/heads/t@{16}: merge r: Merge made by the 'ort' strategy.
+| 935b68c HEAD@{115}: checkout: moving from x1 to x2
+| 935b68c HEAD@{118}: commit: x2
+| 935b68c refs/heads/x2@{1}: commit: x2
+| 985615e HEAD@{137}: checkout: moving from c1 to c2
+| 985615e HEAD@{140}: commit: c2
+| 985615e refs/heads/c2@{2}: commit: c2
+| 9fbc3dd HEAD@{186}: reset: moving to HEAD
+| 9fbc3dd HEAD@{187}: merge sr: Merge made by the 'ort' strategy.
+| 9fbc3dd refs/heads/t@{51}: merge sr: Merge made by the 'ort' strategy.
+| a758ef5 HEAD@{265}: reset: moving to HEAD
+| a758ef5 HEAD@{266}: checkout: moving from t to t
+| a758ef5 HEAD@{267}: branch: Reset to r2
+| a758ef5 HEAD@{270}: commit: r2
+| a758ef5 refs/heads/r2@{0}: commit: r2
+| a758ef5 refs/heads/t@{73}: branch: Reset to r2
+| a936a23 HEAD@{144}: reset: moving to HEAD
+| a936a23 HEAD@{145}: checkout: moving from ar to t
+| a936a23 HEAD@{148}: commit: al
+| a936a23 refs/heads/al@{0}: commit: al
+| a936a23 refs/heads/t@{41}: branch: Reset to al
+| ac161d8 HEAD@{222}: reset: moving to HEAD
+| ac161d8 HEAD@{223}: merge dl: Merge made by the 'ort' strategy.
+| ac161d8 refs/heads/t@{62}: merge dl: Merge made by the 'ort' strategy.
+| adedb65 HEAD@{80}: reset: moving to HEAD
+| adedb65 HEAD@{81}: merge r: Merge made by the 'ort' strategy.
+| adedb65 refs/heads/t@{26}: merge r: Merge made by the 'ort' strategy.
+| b17867e HEAD@{105}: commit: wr
+| b17867e refs/heads/wr@{0}: commit: wr
+| b2c5408 HEAD@{209}: reset: moving to HEAD
+| b2c5408 HEAD@{210}: merge dr: Merge made by the 'ort' strategy.
+| b2c5408 refs/heads/t@{57}: merge dr: Merge made by the 'ort' strategy.
+| b5b66a1 HEAD@{153}: reset: moving to HEAD
+| b5b66a1 HEAD@{154}: checkout: moving from fr to t
+| b5b66a1 HEAD@{157}: commit: fl
+| b5b66a1 refs/heads/fl@{0}: commit: fl
+| b5b66a1 refs/heads/t@{43}: branch: Reset to fl
+| b734156 HEAD@{33}: checkout: moving from t to ul
+| b734156 HEAD@{34}: reset: moving to HEAD
+| b734156 HEAD@{35}: checkout: moving from ul to t
+| b734156 HEAD@{36}: commit: ub
+| b734156 refs/heads/t@{13}: branch: Reset to ul
+| b734156 refs/heads/ul@{3}: commit: ub
+| b91565d HEAD@{146}: commit: ar
+| b91565d refs/heads/ar@{0}: commit: ar
+| b9f20ea HEAD@{252}: reset: moving to HEAD
+| b9f20ea HEAD@{253}: checkout: moving from t to t
+| b9f20ea HEAD@{254}: branch: Reset to r4
+| b9f20ea HEAD@{257}: commit: r4
+| b9f20ea refs/heads/r4@{0}: commit: r4
+| b9f20ea refs/heads/t@{71}: branch: Reset to r4
+| c246497 HEAD@{41}: commit: ur
+| c246497 refs/heads/ur@{0}: commit: ur
+| c615f00 HEAD@{218}: reset: moving to HEAD
+| c615f00 HEAD@{219}: merge dr: Merge made by the 'ort' strategy.
+| c615f00 refs/heads/t@{60}: merge dr: Merge made by the 'ort' strategy.
+| ca0b700 HEAD@{29}: checkout: moving from t to ul
+| ca0b700 HEAD@{30}: reset: moving to HEAD
+| ca0b700 HEAD@{31}: checkout: moving from ul to t
+| ca0b700 HEAD@{32}: commit: un
+| ca0b700 refs/heads/t@{12}: branch: Reset to ul
+| ca0b700 refs/heads/ul@{2}: commit: un
+| ca3fefe HEAD@{11}: merge c1: Merge made by the 'resolve' strategy.
+| ca3fefe HEAD@{9}: merge c1: Merge made by the 'recursive' strategy.
+| ca3fefe refs/heads/t@{3}: merge c1: Merge made by the 'recursive' strategy.
+| ca3fefe refs/heads/t@{5}: merge c1: Merge made by the 'resolve' strategy.
+| d0d4fb2 HEAD@{117}: checkout: moving from x2 to x1
+| d0d4fb2 HEAD@{120}: commit: x1
+| d0d4fb2 refs/heads/x1@{1}: commit: x1
+| d0ea592 HEAD@{5}: merge c1 tr: Merge made by the 'octopus' strategy.
+| d105694 HEAD@{25}: checkout: moving from t to ul
+| d105694 HEAD@{26}: reset: moving to HEAD
+| d105694 HEAD@{27}: checkout: moving from ul to t
+| d105694 HEAD@{28}: commit: us
+| d105694 refs/heads/t@{11}: branch: Reset to ul
+| d105694 refs/heads/ul@{1}: commit: us
+| d80402f HEAD@{139}: checkout: moving from c2 to c1
+| d80402f HEAD@{142}: commit: c1
+| d80402f refs/heads/c1@{3}: commit: c1
+| dd5d4db HEAD@{114}: commit (merge): m2
+| dd5d4db refs/heads/x2@{0}: commit (merge): m2
+| e7ebfa0 HEAD@{200}: reset: moving to HEAD
+| e7ebfa0 HEAD@{201}: checkout: moving from t to t
+| e7ebfa0 HEAD@{202}: branch: Reset to tr
+| e7ebfa0 HEAD@{205}: commit: tr
+| e7ebfa0 refs/heads/t@{55}: branch: Reset to tr
+| e7ebfa0 refs/heads/tr@{0}: commit: tr
+| e815b84 HEAD@{13}: merge r: Merge made by the 'ours' strategy.
+| e815b84 refs/heads/t@{7}: merge r: Merge made by the 'ours' strategy.
+| ec49503 HEAD@{69}: reset: moving to HEAD
+| ec49503 HEAD@{70}: merge r: Merge made by the 'ort' strategy.
+| ec49503 refs/heads/t@{22}: merge r: Merge made by the 'ort' strategy.
+| ee401da HEAD@{161}: commit: mn
+| ee401da refs/heads/mn@{0}: commit: mn
+| efe5873 HEAD@{276}: reset: moving to HEAD
+| efe5873 HEAD@{277}: merge r: Merge made by the 'ort' strategy.
+| efe5873 refs/heads/t@{77}: merge r: Merge made by the 'ort' strategy.
+| f06c73a HEAD@{263}: commit: r3
+| f06c73a refs/heads/r3@{0}: commit: r3
+| f5a9194 HEAD@{38}: reset: moving to HEAD
+| f5a9194 HEAD@{39}: merge ur: Merge made by the 'ort' strategy.
+| f5a9194 refs/heads/t@{14}: merge ur: Merge made by the 'ort' strategy.
+| f7a27fc HEAD@{196}: commit: sr
+| f7a27fc refs/heads/sr@{0}: commit: sr
+| f93a201 HEAD@{130}: reset: moving to HEAD
+| f93a201 HEAD@{131}: merge c2: Merge made by the 'ort' strategy.
+| f93a201 refs/heads/t@{39}: merge c2: Merge made by the 'ort' strategy.
+| fb55f6b HEAD@{188}: checkout: moving from t to t
+| fb55f6b HEAD@{189}: branch: Reset to sl
+| fb55f6b HEAD@{192}: checkout: moving from t to t
+| fb55f6b HEAD@{193}: branch: Reset to sl
+| fb55f6b HEAD@{194}: reset: moving to HEAD
+| fb55f6b HEAD@{195}: checkout: moving from sr to t
+| fb55f6b HEAD@{198}: commit: sl
+| fb55f6b refs/heads/sl@{0}: commit: sl
+| fb55f6b refs/heads/t@{52}: branch: Reset to sl
+| fb55f6b refs/heads/t@{54}: branch: Reset to sl
+| ff8fd29 HEAD@{167}: checkout: moving from mr to t
+| ff8fd29 HEAD@{170}: commit: ml
+| ff8fd29 refs/heads/ml@{0}: commit: ml
+| ff8fd29 refs/heads/t@{46}: branch: Reset to ml
+
+$ find . -name .git -prune -o -type f -print | LC_ALL=C sort | while read -r f; do printf '== %s\n' "$f"; cat "$f"; done
+| == ./a
+| 1
+| 2
+| 3
+| 4
+| 5
+| 6
+| 7
+| 8
+| 9
+| 10
+| 11
+| 12
+| 13
+| 14
+| 15
+| 16
+| 17
+| 18
+| 19
+| 20
+| 21
+| 22
+| 23
+| 24
+| 25
+| 26
+| 27
+| 28
+| 29
+| 30
+| == ./bin
+| p\x00q== ./lib/two
+| 201
+| 202
+| 203
+| 204
+| 205
+| 206
+| 207
+| 208
+| 209
+| 210
+| 211
+| 212
+| 213
+| 214
+| 215
+| 216
+| 217
+| 218
+| 219
+| 220
+| 221
+| 222
+| 223
+| 224
+| 225
+| 226
+| 227
+| 228
+| 229
+| 230
+| == ./lib/uno
+| 101
+| 102
+| 103
+| 104
+| l
+| 106
+| 107
+| 108
+| 109
+| 110
+| 111
+| 112
+| 113
+| 114
+| 115
+| 116
+| 117
+| 118
+| 119
+| 120
+| 121
+| 122
+| 123
+| 124
+| 125
+| 126
+| 127
+| 128
+| 129
+| 130
+| == ./lib/x/three
+| 301
+| 302
+| 303
+| 304
+| 305
+| 306
+| 307
+| 308
+| 309
+| 310
+| 311
+| 312
+| 313
+| 314
+| 315
+| 316
+| 317
+| 318
+| 319
+| 320
+| 321
+| 322
+| 323
+| 324
+| 325
+| 326
+| 327
+| 328
+| 329
+| 330
+| == ./m1
+| 1
+| 2
+| <<<<<<< m1
+| x
+| =======
+| z
+| >>>>>>> m3
+| 4
+| 5
+| 6
+| y
+| 8
+| 9
+| == ./m2
+| 1
+| 2
+| 3
+| 4
+| 5
+| 6
+| 7
+| 8
+| 9
+| == ./m3
+| 1
+| 2
+| z
+| 4
+| 5
+| 6
+| y
+| 8
+| 9
+| == ./s
+| s
+
+$ cat .git/HEAD
+| ref: refs/heads/t
+

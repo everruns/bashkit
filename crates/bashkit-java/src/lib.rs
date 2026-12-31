@@ -13,7 +13,7 @@ use std::cell::RefCell;
 use std::slice;
 use std::sync::Arc;
 
-use bashkit::{Bash, ExecutionProfile, GitConfig};
+use bashkit::{Bash, ExecutionProfile};
 
 // Monty and ZapCode enforce their memory limits through this allocator.
 #[global_allocator]
@@ -83,7 +83,7 @@ fn build(config: &[u8]) -> Result<Bash, String> {
         builder = builder.typescript_with_limits(limits.typescript);
     }
     if builtins.runtime("git") {
-        builder = builder.git(GitConfig::new());
+        builder = builder.command("git", bashkit_git::Git::new());
     }
     builder = builder.builtin_filter(move |name| builtins.keeps(name));
     for name in p.host_commands {

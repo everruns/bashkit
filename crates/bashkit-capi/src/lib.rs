@@ -403,7 +403,8 @@ fn build_from_config(
         .profile(profile)
         .limits(limits)
         .filesystem_limits(fs_limits)
-        .readonly_filesystem(config.readonly_filesystem);
+        .readonly_filesystem(config.readonly_filesystem)
+        .command("git", bashkit_git::Git::new());
     if let Some(cwd) = config.cwd {
         builder = builder.cwd(cwd);
     }

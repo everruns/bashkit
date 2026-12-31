@@ -1,0 +1,280 @@
+$ git init -q -b main . && printf 'foo\nbar foo\nfoo bar\n' >a && printf 'bar\nx1\n\nMixed Case\nlast' >b && mkdir d && printf 'foo.bar(1);\n\tfoo\n' >d/c && git add . && git commit -qm one
+
+$ git grep foo
+| a:foo
+| a:bar foo
+| a:foo bar
+| d/c:foo.bar(1);
+| d/c:	foo
+
+$ git grep 'foo$'
+| a:foo
+| a:bar foo
+| d/c:	foo
+
+$ git grep 'bar$' -- a b
+| a:foo bar
+| b:bar
+
+$ git grep '^bar'
+| a:bar foo
+| b:bar
+
+$ git grep -n 'o\b'
+| a:1:foo
+| a:2:bar foo
+| a:3:foo bar
+| d/c:1:foo.bar(1);
+| d/c:2:	foo
+
+$ git grep -c 'foo'
+| a:3
+| d/c:2
+
+$ git grep -l 'r$'
+| a
+| b
+
+$ git grep -L 'r$'
+| d/c
+
+$ git grep -i 'mixed case$'
+| b:Mixed Case
+
+$ git grep -v foo -- a
+= 1
+
+$ git grep -e foo --and -e bar
+| a:bar foo
+| a:foo bar
+| d/c:foo.bar(1);
+
+$ git grep -E 'x[0-9]+$'
+| b:x1
+
+$ git grep -F 'foo.bar('
+| d/c:foo.bar(1);
+
+$ git grep -w -o foo d
+| d/c:foo
+| d/c:foo
+
+$ git grep 'last$' HEAD
+| HEAD:b:last
+
+$ git grep -q nothing
+= 1
+
+$ cat >r.rs <<'X'
+> pub struct Shape {
+>     a: u32,
+> }
+> impl Shape {
+>     pub(crate) async fn area(&self) -> u32 {
+>         let one = 1;
+>         let two = 2;
+>         let three = 3;
+>         let four = 4;
+>         one + two + three + four
+>     }
+> }
+> X
+> cat >c.cpp <<'X'
+> class Shape {
+> public:
+> 	int area() const
+> 	{
+> 		int one = 1;
+> 		int two = 2;
+> 		int three = 3;
+> 		int four = 4;
+> 		return one + two + three + four;
+> 	}
+> };
+> X
+> printf '*.rs diff=rust\n*.cpp diff=cpp\n' >.gitattributes && git add . && git commit -qm two
+
+$ sed -i 's/three = 3/three = 30/' r.rs c.cpp
+
+$ git diff
+| diff --git a/c.cpp b/c.cpp
+| index ed08a6a..8b0e8d5 100644
+| --- a/c.cpp
+| +++ b/c.cpp
+| @@ -4,7 +4,7 @@ class Shape {
+|  	{
+|  		int one = 1;
+|  		int two = 2;
+| -		int three = 3;
+| +		int three = 30;
+|  		int four = 4;
+|  		return one + two + three + four;
+|  	}
+| diff --git a/r.rs b/r.rs
+| index 6b54ee2..e4e22ad 100644
+| --- a/r.rs
+| +++ b/r.rs
+| @@ -5,7 +5,7 @@ impl Shape {
+|      pub(crate) async fn area(&self) -> u32 {
+|          let one = 1;
+|          let two = 2;
+| -        let three = 3;
+| +        let three = 30;
+|          let four = 4;
+|          one + two + three + four
+|      }
+
+$ git diff -W r.rs
+| diff --git a/r.rs b/r.rs
+| index 6b54ee2..e4e22ad 100644
+| --- a/r.rs
+| +++ b/r.rs
+| @@ -5,8 +5,8 @@ impl Shape {
+|      pub(crate) async fn area(&self) -> u32 {
+|          let one = 1;
+|          let two = 2;
+| -        let three = 3;
+| +        let three = 30;
+|          let four = 4;
+|          one + two + three + four
+|      }
+|  }
+
+$ git grep -p 'four ='
+| c.cpp=class Shape {
+| c.cpp:		int four = 4;
+| r.rs=    pub(crate) async fn area(&self) -> u32 {
+| r.rs:        let four = 4;
+
+$ git diff --word-diff
+| diff --git a/c.cpp b/c.cpp
+| index ed08a6a..8b0e8d5 100644
+| --- a/c.cpp
+| +++ b/c.cpp
+| @@ -4,7 +4,7 @@ class Shape {
+| 	{
+| 		int one = 1;
+| 		int two = 2;
+| 		int three = [-3-]{+30+};
+| 		int four = 4;
+| 		return one + two + three + four;
+| 	}
+| diff --git a/r.rs b/r.rs
+| index 6b54ee2..e4e22ad 100644
+| --- a/r.rs
+| +++ b/r.rs
+| @@ -5,7 +5,7 @@ impl Shape {
+|     pub(crate) async fn area(&self) -> u32 {
+|         let one = 1;
+|         let two = 2;
+|         let three = [-3-]{+30+};
+|         let four = 4;
+|         one + two + three + four
+|     }
+
+$ git config diff.wordRegex '[a-z]+' && git diff --word-diff=porcelain c.cpp
+| diff --git a/c.cpp b/c.cpp
+| index ed08a6a..8b0e8d5 100644
+| --- a/c.cpp
+| +++ b/c.cpp
+| @@ -4,7 +4,7 @@ class Shape {
+|  	{
+| ~
+|  		int one = 1;
+| ~
+|  		int two = 2;
+| ~
+|  		int three = 
+| -3
+| +30
+|  ;
+| ~
+|  		int four = 4;
+| ~
+|  		return one + two + three + four;
+| ~
+|  	}
+| ~
+
+$ git config diff.cpp.wordRegex '.' && git diff --color-words c.cpp
+| \x1b[1mdiff --git a/c.cpp b/c.cpp\x1b[m
+| \x1b[1mindex ed08a6a..8b0e8d5 100644\x1b[m
+| \x1b[1m--- a/c.cpp\x1b[m
+| \x1b[1m+++ b/c.cpp\x1b[m
+| \x1b[36m@@ -4,7 +4,7 @@\x1b[m \x1b[mclass Shape {\x1b[m
+| 	{\x1b[m
+| 		int one = 1;\x1b[m
+| 		int two = 2;\x1b[m
+| 		int three = 3\x1b[32m0\x1b[m;
+| 		int four = 4;\x1b[m
+| 		return one + two + three + four;\x1b[m
+| 	}\x1b[m
+
+$ cd /w/r; git for-each-ref
+| 82b132d87009315d731838024bbb943dda4c3bff commit	refs/heads/main
+
+$ git status --porcelain=v2 --branch
+| # branch.oid 82b132d87009315d731838024bbb943dda4c3bff
+| # branch.head main
+| 1 .M N... 100644 100644 100644 ed08a6a4218530c0e72366279807e284907c83a1 ed08a6a4218530c0e72366279807e284907c83a1 c.cpp
+| 1 .M N... 100644 100644 100644 6b54ee2dc248d6f1902afcffa4f33ee98c3d5083 6b54ee2dc248d6f1902afcffa4f33ee98c3d5083 r.rs
+
+$ git ls-files -s
+| 100644 3c38967513fc8c973699231cd4da799edc746716 0	.gitattributes
+| 100644 ea4f1fd87b3e083df59041e7e845fe72229745c9 0	a
+| 100644 f4ac96a0f045ffd99df8d18798cee808f8a43361 0	b
+| 100644 ed08a6a4218530c0e72366279807e284907c83a1 0	c.cpp
+| 100644 c2d7ce726987589b5794e215bd4aaeb79a012a5d 0	d/c
+| 100644 6b54ee2dc248d6f1902afcffa4f33ee98c3d5083 0	r.rs
+
+$ git reflog show --all 2>/dev/null | sort
+| 7228dc1 HEAD@{1}: commit (initial): one
+| 7228dc1 refs/heads/main@{1}: commit (initial): one
+| 82b132d HEAD@{0}: commit: two
+| 82b132d refs/heads/main@{0}: commit: two
+
+$ find . -name .git -prune -o -type f -print | LC_ALL=C sort | while read -r f; do printf '== %s\n' "$f"; cat "$f"; done
+| == ./.gitattributes
+| *.rs diff=rust
+| *.cpp diff=cpp
+| == ./a
+| foo
+| bar foo
+| foo bar
+| == ./b
+| bar
+| x1
+| 
+| Mixed Case
+| last== ./c.cpp
+| class Shape {
+| public:
+| 	int area() const
+| 	{
+| 		int one = 1;
+| 		int two = 2;
+| 		int three = 30;
+| 		int four = 4;
+| 		return one + two + three + four;
+| 	}
+| };
+| == ./d/c
+| foo.bar(1);
+| 	foo
+| == ./r.rs
+| pub struct Shape {
+|     a: u32,
+| }
+| impl Shape {
+|     pub(crate) async fn area(&self) -> u32 {
+|         let one = 1;
+|         let two = 2;
+|         let three = 30;
+|         let four = 4;
+|         one + two + three + four
+|     }
+| }
+
+$ cat .git/HEAD
+| ref: refs/heads/main
+

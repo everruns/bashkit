@@ -1,0 +1,784 @@
+$ git init
+| Initialized empty Git repository in /w/r/.git/
+
+$ git init
+| Reinitialized existing Git repository in /w/r/.git/
+
+$ git init -q --bare ../bare
+
+$ cat ../bare/config
+| [core]
+| 	repositoryformatversion = 0
+| 	filemode = true
+| 	bare = true
+
+$ git init -b x ../named
+| Initialized empty Git repository in /w/named/.git/
+
+$ cat ../named/.git/HEAD
+| ref: refs/heads/x
+
+$ git init --separate-git-dir ../sep.git ../work
+| Initialized empty Git repository in /w/sep.git/
+
+$ cat ../work/.git
+| gitdir: /w/sep.git
+
+$ git init a b
+! usage: git ...
+= 129
+
+$ git init --object-format=nope ../q
+! fatal: unknown hash algorithm 'nope'
+= 128
+
+$ git init --initial-branch=a..b ../q
+! fatal: invalid initial branch name: 'a..b'
+= 128
+
+$ git init -q --shared ../sh
+
+$ git config -f ../sh/.git/config core.sharedRepository
+| 1
+
+$ mkdir ../tpl; echo hi >../tpl/hello; git init -q --template=../tpl ../tt
+
+$ ls ../tt/.git
+| HEAD
+| config
+| hello
+| objects
+| refs
+
+$ git init -q -b other .
+! warning: re-init: ignored --initial-branch=other
+
+$ git config --global init.defaultBranch trunk
+
+$ git init -q ../tr
+
+$ cat ../tr/.git/HEAD
+| ref: refs/heads/trunk
+
+$ git config --global init.defaultBranch main
+
+$ commit one a; mkdir -p d/e; echo x >d/e/f; git add .; tick; git commit -qm two; cd d/e; git rev-parse --show-toplevel --show-prefix --show-cdup --git-dir --absolute-git-dir --is-inside-work-tree --is-inside-git-dir --is-bare-repository --is-shallow-repository --show-ref-format --show-object-format --git-common-dir --show-superproject-working-tree --shared-index-path
+| /w/r
+| d/e/
+| ../../
+| /w/r/.git
+| /w/r/.git
+| true
+| false
+| false
+| false
+| files
+| sha1
+| ../../.git
+
+$ git rev-parse --path-format=relative --git-dir --show-toplevel
+| ../../.git
+| ../../
+
+$ git rev-parse --path-format=absolute --git-dir
+| /w/r/.git
+
+$ git rev-parse --git-path objects
+| ../../.git/objects
+
+$ git rev-parse --prefix d/ -- f
+| --
+| d/f
+
+$ cd ../../.git; git rev-parse --is-inside-git-dir --is-inside-work-tree
+| true
+| false
+
+$ git status
+! fatal: this operation must be run in a work tree
+= 128
+
+$ cd objects; git rev-parse --git-dir
+| /w/r/.git
+
+$ cd ../..; git rev-parse HEAD; git rev-parse --short HEAD; git rev-parse --short=10 HEAD; git rev-parse --verify HEAD~1; git rev-parse --verify nope; git rev-parse -q --verify nope; git rev-parse nope; git rev-parse HEAD nope; git rev-parse --symbolic HEAD main; git rev-parse --symbolic-full-name HEAD main; git rev-parse --abbrev-ref HEAD; git rev-parse --abbrev-ref=strict main; git rev-parse --abbrev-ref=loose main; git rev-parse --not HEAD ^HEAD~1; git rev-parse HEAD~1..HEAD; git rev-parse HEAD~1...HEAD; git rev-parse HEAD^!; git rev-parse HEAD^@; git rev-parse --all; git rev-parse --branches; git rev-parse --tags; git rev-parse --remotes; git rev-parse --glob='heads/*'; git rev-parse --exclude=refs/heads/main --all; git rev-parse --default HEAD; git rev-parse --default HEAD -- a; git rev-parse --revs-only HEAD a --stat; git rev-parse --no-revs HEAD a; git rev-parse --flags HEAD --stat; git rev-parse --no-flags HEAD --stat; git rev-parse --sq HEAD a; echo; git rev-parse --sq-quote "a b" c\'d; git rev-parse --since=1700000000; git rev-parse --until=1700000000; git rev-parse --local-env-vars | head -3; git rev-parse --disambiguate=$(git rev-parse HEAD | cut -c1-6); git rev-parse HEAD:a HEAD:./a :a :0:a :1:a
+| bce443807531fc9246e960f95b58e374a9c378e8
+| bce4438
+| bce4438075
+| cc90686f552eb0166d8d53bd0cca30884e2571b2
+| nope
+| bce443807531fc9246e960f95b58e374a9c378e8
+| nope
+| HEAD
+| main
+| refs/heads/main
+| refs/heads/main
+| main
+| main
+| main
+| ^bce443807531fc9246e960f95b58e374a9c378e8
+| cc90686f552eb0166d8d53bd0cca30884e2571b2
+| bce443807531fc9246e960f95b58e374a9c378e8
+| ^cc90686f552eb0166d8d53bd0cca30884e2571b2
+| bce443807531fc9246e960f95b58e374a9c378e8
+| cc90686f552eb0166d8d53bd0cca30884e2571b2
+| ^cc90686f552eb0166d8d53bd0cca30884e2571b2
+| bce443807531fc9246e960f95b58e374a9c378e8
+| ^cc90686f552eb0166d8d53bd0cca30884e2571b2
+| cc90686f552eb0166d8d53bd0cca30884e2571b2
+| bce443807531fc9246e960f95b58e374a9c378e8
+| bce443807531fc9246e960f95b58e374a9c378e8
+| bce443807531fc9246e960f95b58e374a9c378e8
+| bce443807531fc9246e960f95b58e374a9c378e8
+| bce443807531fc9246e960f95b58e374a9c378e8
+| --
+| a
+| bce443807531fc9246e960f95b58e374a9c378e8
+| a
+| bce443807531fc9246e960f95b58e374a9c378e8
+| --stat
+| bce443807531fc9246e960f95b58e374a9c378e8
+| 'bce443807531fc9246e960f95b58e374a9c378e8' 'a' 
+|  'a b' 'c'\''d'
+| --max-age=1700000000
+| --min-age=1700000000
+| GIT_ALTERNATE_OBJECT_DIRECTORIES
+| GIT_CONFIG
+| GIT_CONFIG_PARAMETERS
+| bce443807531fc9246e960f95b58e374a9c378e8
+| 5626abf0f72e58d7a153368ba57db4c673c0e171
+| 5626abf0f72e58d7a153368ba57db4c673c0e171
+| 5626abf0f72e58d7a153368ba57db4c673c0e171
+| 5626abf0f72e58d7a153368ba57db4c673c0e171
+| :1:a
+! fatal: Needed a single revision
+! fatal: ambiguous argument 'nope': unknown revision or path not in the working tree.
+! Use '--' to separate paths from revisions, like this:
+! 'git <command> [<revision>...] -- [<file>...]'
+! fatal: ambiguous argument 'nope': unknown revision or path not in the working tree.
+! Use '--' to separate paths from revisions, like this:
+! 'git <command> [<revision>...] -- [<file>...]'
+! fatal: path 'a' is in the index, but not at stage 1
+! hint: Did you mean ':0:a'?
+= 128
+
+$ git rev-parse HEAD^{commit} HEAD^{tree} HEAD^{} HEAD^0
+| bce443807531fc9246e960f95b58e374a9c378e8
+| 629b3790d1ddd70796699f9cf1096bbd521eeea5
+| bce443807531fc9246e960f95b58e374a9c378e8
+| bce443807531fc9246e960f95b58e374a9c378e8
+
+$ git rev-parse HEAD^2
+| HEAD^2
+! fatal: ambiguous argument 'HEAD^2': unknown revision or path not in the working tree.
+! Use '--' to separate paths from revisions, like this:
+! 'git <command> [<revision>...] -- [<file>...]'
+= 128
+
+$ git rev-parse HEAD~5
+| HEAD~5
+! fatal: ambiguous argument 'HEAD~5': unknown revision or path not in the working tree.
+! Use '--' to separate paths from revisions, like this:
+! 'git <command> [<revision>...] -- [<file>...]'
+= 128
+
+$ git rev-parse '@' '@~1'
+| bce443807531fc9246e960f95b58e374a9c378e8
+| cc90686f552eb0166d8d53bd0cca30884e2571b2
+
+$ git rev-parse '@{0}' 'main@{0}'
+| bce443807531fc9246e960f95b58e374a9c378e8
+| bce443807531fc9246e960f95b58e374a9c378e8
+
+$ git rev-parse '@{9}'
+! fatal: log for 'main' only has 2 entries
+= 128
+
+$ git rev-parse '@{u}'
+! fatal: no upstream configured for branch 'main'
+= 128
+
+$ git rev-parse 'main@{upstream}'
+! fatal: no upstream configured for branch 'main'
+= 128
+
+$ git rev-parse '@{push}'
+! fatal: no upstream configured for branch 'main'
+= 128
+
+$ git rev-parse '@{-1}'
+| @{-1}
+! fatal: ambiguous argument '@{-1}': unknown revision or path not in the working tree.
+! Use '--' to separate paths from revisions, like this:
+! 'git <command> [<revision>...] -- [<file>...]'
+= 128
+
+$ git rev-parse ':/one'
+| cc90686f552eb0166d8d53bd0cca30884e2571b2
+
+$ git rev-parse 'HEAD^{/one}'
+| cc90686f552eb0166d8d53bd0cca30884e2571b2
+
+$ git rev-parse ':/nothing'
+| :/nothing
+! fatal: ambiguous argument ':/nothing': unknown revision or path not in the working tree.
+! Use '--' to separate paths from revisions, like this:
+! 'git <command> [<revision>...] -- [<file>...]'
+= 128
+
+$ git rev-parse HEAD:nope
+| HEAD:nope
+! fatal: path 'nope' does not exist in 'HEAD'
+= 128
+
+$ git rev-parse :nope
+| :nope
+! fatal: path 'nope' does not exist (neither on disk nor in the index)
+= 128
+
+$ git rev-parse a:b
+| a:b
+! fatal: invalid object name 'a'.
+= 128
+
+$ git rev-parse 0000
+| 0000
+! fatal: ambiguous argument '0000': unknown revision or path not in the working tree.
+! Use '--' to separate paths from revisions, like this:
+! 'git <command> [<revision>...] -- [<file>...]'
+= 128
+
+$ git rev-parse 'main@{yesterday}'
+| bce443807531fc9246e960f95b58e374a9c378e8
+
+$ git rev-parse --end-of-options HEAD
+| --end-of-options
+| bce443807531fc9246e960f95b58e374a9c378e8
+
+$ git rev-parse --short nope
+! fatal: Needed a single revision
+= 128
+
+$ git rev-parse -- a
+| --
+| a
+
+$ git rev-parse HEAD^{nope}
+| HEAD^{nope}
+! fatal: ambiguous argument 'HEAD^{nope}': unknown revision or path not in the working tree.
+! Use '--' to separate paths from revisions, like this:
+! 'git <command> [<revision>...] -- [<file>...]'
+= 128
+
+$ git worktree list
+| /w/r bce4438 [main]
+
+$ git worktree add ../wt1
+| HEAD is now at bce4438 two
+! Preparing worktree (new branch 'wt1')
+
+$ git worktree add -b feat ../wt2 HEAD~1
+| HEAD is now at cc90686 one
+! Preparing worktree (new branch 'feat')
+
+$ git worktree add --detach ../wt3
+| HEAD is now at bce4438 two
+! Preparing worktree (detached HEAD bce4438)
+
+$ git worktree add ../wt4 feat
+! Preparing worktree (checking out 'feat')
+! fatal: 'feat' is already used by worktree at '/w/wt2'
+= 128
+
+$ git worktree add -f ../wt4 feat
+| HEAD is now at cc90686 one
+! Preparing worktree (checking out 'feat')
+
+$ git worktree add ../wt1
+! Preparing worktree (checking out 'wt1')
+! fatal: '../wt1' already exists
+= 128
+
+$ git worktree add --orphan -b orph ../wt5
+! Preparing worktree (new branch 'orph')
+
+$ git worktree add --no-checkout -q ../wt6
+
+$ ls -A ../wt6
+| .git
+
+$ git worktree list
+| /w/r   bce4438 [main]
+| /w/wt1 bce4438 [wt1]
+| /w/wt2 cc90686 [feat]
+| /w/wt3 bce4438 (detached HEAD)
+| /w/wt4 cc90686 [feat]
+| /w/wt5 0000000 [orph]
+| /w/wt6 bce4438 [wt6]
+
+$ git worktree list --porcelain
+| worktree /w/r
+| HEAD bce443807531fc9246e960f95b58e374a9c378e8
+| branch refs/heads/main
+| 
+| worktree /w/wt1
+| HEAD bce443807531fc9246e960f95b58e374a9c378e8
+| branch refs/heads/wt1
+| 
+| worktree /w/wt2
+| HEAD cc90686f552eb0166d8d53bd0cca30884e2571b2
+| branch refs/heads/feat
+| 
+| worktree /w/wt3
+| HEAD bce443807531fc9246e960f95b58e374a9c378e8
+| detached
+| 
+| worktree /w/wt4
+| HEAD cc90686f552eb0166d8d53bd0cca30884e2571b2
+| branch refs/heads/feat
+| 
+| worktree /w/wt5
+| HEAD 0000000000000000000000000000000000000000
+| branch refs/heads/orph
+| 
+| worktree /w/wt6
+| HEAD bce443807531fc9246e960f95b58e374a9c378e8
+| branch refs/heads/wt6
+| 
+
+$ git worktree list -v
+| /w/r   bce4438 [main]
+| /w/wt1 bce4438 [wt1]
+| /w/wt2 cc90686 [feat]
+| /w/wt3 bce4438 (detached HEAD)
+| /w/wt4 cc90686 [feat]
+| /w/wt5 0000000 [orph]
+| /w/wt6 bce4438 [wt6]
+
+$ cat ../wt1/.git
+| gitdir: /w/r/.git/worktrees/wt1
+
+$ cat .git/worktrees/wt1/gitdir .git/worktrees/wt1/commondir .git/worktrees/wt1/HEAD
+| /w/wt1/.git
+| ../..
+| ref: refs/heads/wt1
+
+$ git branch
+| + feat
+| * main
+| + wt1
+| + wt6
+
+$ git branch -d feat
+! error: cannot delete branch 'feat' used by worktree at '/w/wt2'
+= 1
+
+$ git checkout wt1
+! fatal: 'wt1' is already used by worktree at '/w/wt1'
+= 128
+
+$ git -C ../wt1 rev-parse --git-dir --git-common-dir --show-toplevel
+| /w/r/.git/worktrees/wt1
+| /w/r/.git
+| /w/wt1
+
+$ git -C ../wt1 status -sb
+| ## wt1
+
+$ git worktree lock --reason 'keep it' ../wt1
+
+$ git worktree lock ../wt1
+! fatal: '../wt1' is already locked, reason: keep it
+= 128
+
+$ git worktree list
+| /w/r   bce4438 [main]
+| /w/wt1 bce4438 [wt1] locked
+| /w/wt2 cc90686 [feat]
+| /w/wt3 bce4438 (detached HEAD)
+| /w/wt4 cc90686 [feat]
+| /w/wt5 0000000 [orph]
+| /w/wt6 bce4438 [wt6]
+
+$ git worktree remove ../wt1
+! fatal: cannot remove a locked working tree, lock reason: keep it
+! use 'remove -f -f' to override or unlock first
+= 128
+
+$ git worktree unlock ../wt1
+
+$ git worktree unlock ../wt1
+! fatal: '../wt1' is not locked
+= 128
+
+$ echo z >../wt1/z; git worktree remove ../wt1
+! fatal: '../wt1' contains modified or untracked files, use --force to delete it
+= 128
+
+$ git worktree remove -f ../wt1
+
+$ git worktree move ../wt2 ../moved
+
+$ git worktree list
+| /w/r     bce4438 [main]
+| /w/moved cc90686 [feat]
+| /w/wt3   bce4438 (detached HEAD)
+| /w/wt4   cc90686 [feat]
+| /w/wt5   0000000 [orph]
+| /w/wt6   bce4438 [wt6]
+
+$ git worktree move . ../x
+! fatal: '.' is a main working tree
+= 128
+
+$ rm -rf ../wt3; git worktree list
+| /w/r     bce4438 [main]
+| /w/moved cc90686 [feat]
+| /w/wt3   bce4438 (detached HEAD) prunable
+| /w/wt4   cc90686 [feat]
+| /w/wt5   0000000 [orph]
+| /w/wt6   bce4438 [wt6]
+
+$ git worktree prune -n -v
+! Removing worktrees/wt3: gitdir file points to non-existent location
+
+$ git worktree prune -v
+! Removing worktrees/wt3: gitdir file points to non-existent location
+
+$ git worktree list --porcelain | grep -c ^worktree
+| 5
+
+$ git worktree repair
+
+$ git worktree remove nope
+! fatal: 'nope' is not a working tree
+= 128
+
+$ git worktree nope
+! error: unknown subcommand: `nope'
+! usage: git ...
+= 129
+
+$ git worktree
+! error: need a subcommand
+! usage: git ...
+= 129
+
+$ git config extensions.worktreeConfig true
+
+$ git -C ../moved config --worktree a.b c
+
+$ git -C ../moved config a.b
+| c
+
+$ git config a.b
+= 1
+
+$ cd /; git status
+! fatal: not a git repository (or any of the parent directories): .git
+= 128
+
+$ git rev-parse --git-dir
+! fatal: not a git repository (or any of the parent directories): .git
+= 128
+
+$ git --git-dir=/w/r/.git log --oneline -1
+| bce4438 two
+
+$ git --git-dir=/w/r/.git --work-tree=/w/r status --short
+
+$ GIT_DIR=/w/r/.git git rev-parse --show-toplevel
+| /
+
+$ GIT_DIR=/w/r/.git GIT_WORK_TREE=/w/r git rev-parse --show-toplevel --is-inside-work-tree
+| /w/r
+| false
+
+$ git -C /w/bare rev-parse --is-bare-repository --git-dir
+| true
+| .
+
+$ git -C /w/bare status
+! fatal: this operation must be run in a work tree
+= 128
+
+$ git -C /w/bare add x
+! fatal: this operation must be run in a work tree
+= 128
+
+$ cd /w/work && git rev-parse --git-dir; echo 'gitdir: /nope' >/w/named/bad; mkdir /w/b2; echo garbage >/w/b2/.git; git -C /w/b2 status
+| /w/sep.git
+! fatal: invalid gitfile format: /w/b2/.git
+= 128
+
+$ echo 'gitdir: nope' >/w/b2/.git; git -C /w/b2 status
+! fatal: gitfile does not point to a valid repository: /w/b2/.git
+= 128
+
+$ mkdir -p /w/b3/.git; git -C /w/b3 status
+! fatal: not a git repository (or any of the parent directories): .git
+= 128
+
+$ cd /w/r; GIT_TRACE=1 git status -s 2>&1 | sed 's/^[0-9:.]* git.c:[0-9]* *//' | head -1
+| trace: built-in: git status -s
+
+$ GIT_TRACE=../trace git version
+| git version 2.98.0
+! warning: unknown trace value for 'GIT_TRACE': ../trace
+!          If you want to trace into a file, then please set GIT_TRACE
+!          to an absolute pathname (starting with /)
+
+$ sed 's/^[0-9:.]* *//' ../trace
+! sed: can't read ../trace: No such file or directory
+= 2
+
+$ git config core.repositoryformatversion 7
+
+$ git status
+! fatal: Expected git repo version <= 1, found 7
+= 128
+
+$ git config -f .git/config core.repositoryformatversion 1
+! warning: Expected git repo version <= 1, found 7
+
+$ git config -f .git/config extensions.nope 1
+
+$ git status
+! fatal: unknown repository extension found:
+! 	nope
+= 128
+
+$ git config -f .git/config --unset extensions.nope
+! warning: unknown repository extension found:
+! 	nope
+
+$ git config -f .git/config core.repositoryformatversion 0
+
+$ git status -s
+
+$ git config core.bare true
+
+$ git status
+! fatal: this operation must be run in a work tree
+= 128
+
+$ git -c core.bare=false status -s
+! fatal: this operation must be run in a work tree
+= 128
+
+$ git config -f .git/config core.bare false
+
+$ git config core.worktree /w/r/d
+
+$ git status -s
+|  D a
+|  D d/e/f
+| ?? e/
+
+$ git config -f .git/config --unset core.worktree
+
+$ git check-ignore -v a
+= 1
+
+$ printf '*.o\n!keep.o\n/top\ndir/\na/**/z\n\\#x\n\\!y\nt[ab]c\n**/deep\nq?\nsp\\ \n' >.gitignore; for f in x.o keep.o top sub/top dir dir/x a/z a/b/c/z '#x' '!y' tac tcc m/n/deep q1 q 'sp ' d/x.o; do git check-ignore -v -n -- "$f"; done
+| .gitignore:1:*.o	x.o
+| .gitignore:2:!keep.o	keep.o
+| .gitignore:3:/top	top
+| ::	sub/top
+| ::	dir
+| .gitignore:4:dir/	dir/x
+| .gitignore:5:a/**/z	a/z
+| .gitignore:5:a/**/z	a/b/c/z
+| .gitignore:6:\#x	#x
+| .gitignore:7:\!y	!y
+| .gitignore:8:t[ab]c	tac
+| ::	tcc
+| .gitignore:9:**/deep	m/n/deep
+| .gitignore:10:q?	q1
+| ::	q
+| .gitignore:11:sp\ 	sp 
+| .gitignore:1:*.o	d/x.o
+
+$ printf 'x.o\nnope\n' | git check-ignore --stdin
+| x.o
+
+$ git check-ignore -q x.o; echo $?
+| 0
+
+$ printf 'x.o\0' | git check-ignore -z -v --stdin | tr '\0' '@'
+| .gitignore@1@*.o@x.o@\
+
+$ echo; mkdir -p dir; echo '!x' >dir/.gitignore; git check-ignore -v dir/x
+| 
+| .gitignore:4:dir/	dir/x
+
+$ mkdir -p .git/info; echo 'zz' >.git/info/exclude; git check-ignore -v zz
+| .git/info/exclude:1:zz	zz
+
+$ git config core.excludesFile ../ex
+
+$ echo yy >../ex; git check-ignore -v yy
+| ../ex:1:yy	yy
+
+$ git check-ignore
+! fatal: no path specified
+= 128
+
+$ git check-ignore --stdin x </dev/null
+! fatal: cannot specify pathnames with --stdin
+= 128
+
+$ git check-ignore --no-index a
+= 1
+
+$ git status --short --ignored
+| ?? .gitignore
+| !! dir/
+
+$ touch x.o top; git status --short --ignored
+| ?? .gitignore
+| !! dir/
+| !! top
+| !! x.o
+
+$ git status --ignored
+| On branch main
+| Untracked files:
+|   (use "git add <file>..." to include in what will be committed)
+| 	.gitignore
+| 
+| Ignored files:
+|   (use "git add -f <file>..." to include in what will be committed)
+| 	dir/
+| 	top
+| 	x.o
+| 
+| nothing added to commit but untracked files present (use "git add" to track)
+
+$ git status --ignored=matching --short
+| ?? .gitignore
+| !! dir/
+| !! top
+| !! x.o
+
+$ git add x.o; git add -f x.o
+! The following paths are ignored by one of your .gitignore files:
+! x.o
+! hint: Use -f if you really want to add them.
+! hint: Disable this message with "git config set --global advice.addIgnoredFile false"
+
+$ git add --ignore-errors -n top
+! The following paths are ignored by one of your .gitignore files:
+! top
+! hint: Use -f if you really want to add them.
+! hint: Disable this message with "git config set --global advice.addIgnoredFile false"
+= 1
+
+$ printf '* text=auto\n*.c diff=cpp -merge !text\n[attr]mac x y=1 -z\nm mac\na eol=lf\n' >.gitattributes; git check-attr -a a.c m a
+| a.c: diff: cpp
+| a.c: merge: unset
+| m: text: auto
+| m: mac: set
+| m: x: set
+| m: y: 1
+| m: z: unset
+| a: text: auto
+| a: eol: lf
+
+$ git check-attr diff merge -- a.c
+| a.c: diff: cpp
+| a.c: merge: unset
+
+$ git check-attr --all -z a.c | tr '\0' '@'
+| a.c@diff@cpp@a.c@merge@unset@\
+
+$ echo; printf 'a.c\nm\n' | git check-attr --stdin diff x
+| 
+| a.c: diff: cpp
+| a.c: x: unspecified
+| m: diff: unspecified
+| m: x: set
+
+$ git check-attr
+! error: No attribute specified
+! usage: git ...
+= 129
+
+$ git check-attr diff
+! error: No file specified
+! usage: git ...
+= 129
+
+$ git check-attr --cached diff a.c
+| a.c: diff: unspecified
+
+$ git check-attr --source=HEAD diff a.c
+| a.c: diff: unspecified
+
+$ git check-attr 'bad name' -- a
+! error: bad name: not a valid attribute name
+= 255
+
+$ cd /w/r; git for-each-ref
+| cc90686f552eb0166d8d53bd0cca30884e2571b2 commit	refs/heads/feat
+| bce443807531fc9246e960f95b58e374a9c378e8 commit	refs/heads/main
+| bce443807531fc9246e960f95b58e374a9c378e8 commit	refs/heads/wt1
+| bce443807531fc9246e960f95b58e374a9c378e8 commit	refs/heads/wt6
+
+$ git status --porcelain=v2 --branch
+| # branch.oid bce443807531fc9246e960f95b58e374a9c378e8
+| # branch.head main
+| 1 A. N... 000000 100644 100644 0000000000000000000000000000000000000000 e69de29bb2d1d6434b8b29ae775ad8c2e48c5391 x.o
+| ? .gitattributes
+| ? .gitignore
+
+$ git ls-files -s
+| 100644 5626abf0f72e58d7a153368ba57db4c673c0e171 0	a
+| 100644 587be6b4c3f93f93c489c0111bba5596147a26cb 0	d/e/f
+| 100644 e69de29bb2d1d6434b8b29ae775ad8c2e48c5391 0	x.o
+
+$ git reflog show --all 2>/dev/null | sort
+| bce4438 HEAD@{0}: commit: two
+| bce4438 refs/heads/main@{0}: commit: two
+| bce4438 refs/heads/wt1@{0}: branch: Created from HEAD
+| bce4438 refs/heads/wt6@{0}: branch: Created from HEAD
+| bce4438 worktrees/wt6/HEAD@{0}: 
+| cc90686 HEAD@{1}: commit (initial): one
+| cc90686 refs/heads/feat@{0}: branch: Created from HEAD~1
+| cc90686 refs/heads/main@{1}: commit (initial): one
+| cc90686 worktrees/wt2/HEAD@{0}: reset: moving to HEAD
+| cc90686 worktrees/wt2/HEAD@{1}: 
+| cc90686 worktrees/wt4/HEAD@{0}: reset: moving to HEAD
+| cc90686 worktrees/wt4/HEAD@{1}: 
+
+$ find . -name .git -prune -o -type f -print | LC_ALL=C sort | while read -r f; do printf '== %s\n' "$f"; cat "$f"; done
+| == ./.gitattributes
+| * text=auto
+| *.c diff=cpp -merge !text
+| [attr]mac x y=1 -z
+| m mac
+| a eol=lf
+| == ./.gitignore
+| *.o
+| !keep.o
+| /top
+| dir/
+| a/**/z
+| \#x
+| \!y
+| t[ab]c
+| **/deep
+| q?
+| sp\ 
+| == ./a
+| one
+| == ./d/e/f
+| x
+| == ./dir/.gitignore
+| !x
+| == ./top
+| == ./x.o
+
+$ cat .git/HEAD
+| ref: refs/heads/main
+

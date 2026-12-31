@@ -102,8 +102,6 @@ async fn run_jq_result_with_args(args: &[&str], input: &str) -> Result<ExecResul
         stdin: Some(test_stream(input)),
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -140,8 +138,6 @@ async fn run_jq_with_files(
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -1141,8 +1137,6 @@ async fn env_access_returns_shell_var() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -1171,8 +1165,6 @@ async fn dollar_env_returns_shell_env() {
         stdin: Some(test_stream("null")),
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -1206,8 +1198,6 @@ async fn env_does_not_pollute_process_env() {
         stdin: None,
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,

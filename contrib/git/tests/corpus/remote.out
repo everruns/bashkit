@@ -1,0 +1,587 @@
+$ # Remotes: their configuration, what they have, and what they lose.
+> git init -q ../up; cd ../up; commit one a; commit two a; git branch topic; git checkout -q -b fix/deep; commit three b; git tag -a -m 'version 1' v1.0; git tag light HEAD~1; git checkout -q main
+
+$ cd ../r; git init -q
+
+$ git remote; git remote -v
+
+$ git remote add origin ../up; git remote; git remote -v; cat .git/config
+| origin
+| origin	../up (fetch)
+| origin	../up (push)
+| [core]
+| 	repositoryformatversion = 0
+| 	filemode = true
+| 	bare = false
+| 	logallrefupdates = true
+| [remote "origin"]
+| 	url = ../up
+| 	fetch = +refs/heads/*:refs/remotes/origin/*
+
+$ git remote add origin other
+! error: remote origin already exists.
+= 3
+
+$ git remote add -f second ../up
+| Updating second
+! From ../up
+!  * [new branch]      fix/deep   -> second/fix/deep
+!  * [new branch]      main       -> second/main
+!  * [new branch]      topic      -> second/topic
+!  * [new tag]         light      -> light
+!  * [new tag]         v1.0       -> v1.0
+
+$ git remote add 'bad name' x; git remote add origin/sub x; git remote add sec x; git remote add '' x
+! fatal: 'bad name' is not a valid remote name
+! fatal: remote name 'origin/sub' is a subset of existing remote 'origin'
+! fatal: '' is not a valid remote name
+= 128
+
+$ git remote add -t main -t topic -m main --no-tags third ../r/../up; cat .git/config; git symbolic-ref refs/remotes/third/HEAD
+| [core]
+| 	repositoryformatversion = 0
+| 	filemode = true
+| 	bare = false
+| 	logallrefupdates = true
+| [remote "origin"]
+| 	url = ../up
+| 	fetch = +refs/heads/*:refs/remotes/origin/*
+| [remote "second"]
+| 	url = ../up
+| 	fetch = +refs/heads/*:refs/remotes/second/*
+| [remote "sec"]
+| 	url = x
+| 	fetch = +refs/heads/*:refs/remotes/sec/*
+| [remote "third"]
+| 	url = ../r/../up
+| 	fetch = +refs/heads/main:refs/remotes/third/main
+| 	fetch = +refs/heads/topic:refs/remotes/third/topic
+| 	tagOpt = --no-tags
+| refs/remotes/third/main
+
+$ git remote add --mirror=fetch mir ../up; git remote add --mirror=push out ../up; git remote add --mirror old ../up; git remote add --mirror=both x ../up
+! warning: --mirror is dangerous and deprecated; please
+! 	 use --mirror=fetch or --mirror=push instead
+! error: unknown --mirror argument: both
+= 129
+
+$ git remote -v
+| mir	../up (fetch)
+| mir	../up (push)
+| old	../up (fetch)
+| old	../up (push)
+| origin	../up (fetch)
+| origin	../up (push)
+| out	../up (fetch)
+| out	../up (push)
+| sec	x (fetch)
+| sec	x (push)
+| second	../up (fetch)
+| second	../up (push)
+| third	../r/../up (fetch)
+| third	../r/../up (push)
+
+$ git fetch
+! From ../up
+!  * [new branch]      fix/deep   -> origin/fix/deep
+!  * [new branch]      main       -> origin/main
+!  * [new branch]      topic      -> origin/topic
+
+$ git fetch third; git branch -a -vv
+|   remotes/origin/HEAD     -> origin/main
+|   remotes/origin/fix/deep 35cc314 three
+|   remotes/origin/main     6f94462 two
+|   remotes/origin/topic    6f94462 two
+|   remotes/second/HEAD     -> second/main
+|   remotes/second/fix/deep 35cc314 three
+|   remotes/second/main     6f94462 two
+|   remotes/second/topic    6f94462 two
+|   remotes/third/HEAD      -> third/main
+|   remotes/third/main      6f94462 two
+|   remotes/third/topic     6f94462 two
+! From ../r/../up
+!  * [new branch]      main       -> third/main
+!  * [new branch]      topic      -> third/topic
+
+$ git remote show origin
+| * remote origin
+|   Fetch URL: ../up
+|   Push  URL: ../up
+|   HEAD branch: main
+|   Remote branches:
+|     fix/deep tracked
+|     main     tracked
+|     topic    tracked
+
+$ git remote show -n origin; git remote show -n out; git remote show -n third
+| * remote origin
+|   Fetch URL: ../up
+|   Push  URL: ../up
+|   HEAD branch: (not queried)
+|   Remote branches: (status not queried)
+|     fix/deep
+|     main
+|     topic
+|   Local ref configured for 'git push' (status not queried):
+|     (matching) pushes to (matching)
+| * remote out
+|   Fetch URL: ../up
+|   Push  URL: ../up
+|   HEAD branch: (not queried)
+|   Local refs will be mirrored by 'git push'
+| * remote third
+|   Fetch URL: ../r/../up
+|   Push  URL: ../r/../up
+|   HEAD branch: (not queried)
+|   Remote branches: (status not queried)
+|     main
+|     topic
+|   Local ref configured for 'git push' (status not queried):
+|     (matching) pushes to (matching)
+
+$ git checkout topic; git checkout -b mine origin/main; git checkout -q mine; git config branch.mine.remote origin; git config branch.mine.merge refs/heads/main; git checkout -q --no-track -b topic origin/main; git config branch.topic.rebase true; git config branch.mine.pushRemote third; git remote show origin
+| * remote origin
+|   Fetch URL: ../up
+|   Push  URL: ../up
+|   HEAD branch: main
+|   Remote branches:
+|     fix/deep tracked
+|     main     tracked
+|     topic    tracked
+|   Local branch configured for 'git pull':
+|     mine merges with remote main
+|   Local ref configured for 'git push':
+|     topic pushes to topic (up to date)
+! hint: Branch name 'topic' appears in multiple remotes:
+! hint:   origin
+! hint:   second
+! hint:   third
+! hint: If you meant to check out a remote tracking branch on <remote>,
+! hint: you can do so by fully qualifying the name with the --track option:
+! hint:
+! hint:     git checkout --track <remote>/topic
+! hint:
+! hint: If you'd like to always have checkouts of an ambiguous name prefer
+! hint: one remote, e.g. the 'origin' remote, consider setting
+! hint: checkout.defaultRemote=origin in your config.
+! fatal: 'topic' matched multiple (3) remote tracking branches
+! fatal: not tracking: ambiguous information for ref 'refs/remotes/origin/main'
+! hint: There are multiple remotes whose fetch refspecs map to the remote
+! hint: tracking ref 'refs/remotes/origin/main':
+! hint:   origin
+! hint:   mir
+! hint:   old
+! hint:
+! hint: This is typically a configuration error.
+! hint:
+! hint: To support setting up tracking branches, ensure that
+! hint: different remotes' fetch refspecs map into different
+! hint: tracking namespaces.
+
+$ cd ../up; git branch -D topic; git branch extra; git checkout -q -b master; git branch -D main; cd ../r; git remote show origin
+| Deleted branch topic (was 6f94462).
+| Deleted branch main (was 6f94462).
+| * remote origin
+|   Fetch URL: ../up
+|   Push  URL: ../up
+|   HEAD branch: master
+|   Remote branches:
+|     extra                     new (next fetch will store in remotes/origin)
+|     fix/deep                  tracked
+|     master                    new (next fetch will store in remotes/origin)
+|     refs/remotes/origin/main  stale (use 'git remote prune' to remove)
+|     refs/remotes/origin/topic stale (use 'git remote prune' to remove)
+|   Local branch configured for 'git pull':
+|     mine merges with remote main
+
+$ git remote prune -n origin
+| Pruning origin
+| URL: ../up
+|  * [would prune] origin/main
+|  * [would prune] origin/topic
+|  refs/remotes/origin/HEAD will become dangling after refs/remotes/origin/main is deleted
+
+$ git remote prune origin; git remote prune origin
+| Pruning origin
+| URL: ../up
+|  * [pruned] origin/main
+|  * [pruned] origin/topic
+|  refs/remotes/origin/HEAD has become dangling after refs/remotes/origin/main was deleted
+
+$ git remote set-head origin -a
+! error: Not a valid ref: refs/remotes/origin/master
+= 1
+
+$ git remote set-head origin main; git remote set-head origin nope; git remote set-head origin extra; git remote set-head origin -a
+! error: Not a valid ref: refs/remotes/origin/main
+! error: Not a valid ref: refs/remotes/origin/nope
+! error: Not a valid ref: refs/remotes/origin/extra
+! error: Not a valid ref: refs/remotes/origin/master
+= 1
+
+$ git fetch origin; git remote set-head origin -a; git remote set-head origin -a; git symbolic-ref refs/remotes/origin/HEAD
+| 'origin/HEAD' has changed from 'main' and now points to 'master'
+| 'origin/HEAD' is unchanged and points to 'master'
+| refs/remotes/origin/master
+! From ../up
+!  * [new branch]      extra      -> origin/extra
+!  * [new branch]      master     -> origin/master
+
+$ git remote set-head origin -d; git symbolic-ref refs/remotes/origin/HEAD
+! fatal: ref refs/remotes/origin/HEAD is not a symbolic ref
+= 128
+
+$ git remote rename second renamed; git remote -v; git config --get-regexp 'remote.renamed'; git for-each-ref refs/remotes/renamed refs/remotes/second
+| mir	../up (fetch)
+| mir	../up (push)
+| old	../up (fetch)
+| old	../up (push)
+| origin	../up (fetch)
+| origin	../up (push)
+| out	../up (fetch)
+| out	../up (push)
+| renamed	../up (fetch)
+| renamed	../up (push)
+| sec	x (fetch)
+| sec	x (push)
+| third	../r/../up (fetch)
+| third	../r/../up (push)
+| remote.renamed.url ../up
+| remote.renamed.fetch +refs/heads/*:refs/remotes/renamed/*
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc commit	refs/remotes/renamed/HEAD
+| 35cc314fae44f308462dabff845ba4e8f1b3b198 commit	refs/remotes/renamed/fix/deep
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc commit	refs/remotes/renamed/main
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc commit	refs/remotes/renamed/topic
+
+$ cat .git/logs/refs/remotes/renamed/extra | cut -d' ' -f1-4,7-
+! cat: .git/logs/refs/remotes/renamed/extra: No such file or directory
+
+$ git remote rename nope x; git remote rename origin renamed; git remote rename origin 'a b'; git remote rename mir mirror2
+! error: No such remote: 'nope'
+! error: remote renamed already exists.
+! fatal: 'a b' is not a valid remote name
+! warning: Not updating non-default fetch refspec
+! 	+refs/*:refs/*
+! 	Please update the configuration manually if necessary.
+
+$ git config remote.pushDefault origin; git remote rename origin upstream; cat .git/config
+| [core]
+| 	repositoryformatversion = 0
+| 	filemode = true
+| 	bare = false
+| 	logallrefupdates = true
+| [remote "upstream"]
+| 	url = ../up
+| 	fetch = +refs/heads/*:refs/remotes/upstream/*
+| [remote "renamed"]
+| 	url = ../up
+| 	fetch = +refs/heads/*:refs/remotes/renamed/*
+| [remote "sec"]
+| 	url = x
+| 	fetch = +refs/heads/*:refs/remotes/sec/*
+| [remote "third"]
+| 	url = ../r/../up
+| 	fetch = +refs/heads/main:refs/remotes/third/main
+| 	fetch = +refs/heads/topic:refs/remotes/third/topic
+| 	tagOpt = --no-tags
+| [remote "mirror2"]
+| 	url = ../up
+| 	fetch = +refs/*:refs/*
+| [remote "out"]
+| 	url = ../up
+| 	mirror = true
+| [remote "old"]
+| 	url = ../up
+| 	fetch = +refs/*:refs/*
+| 	mirror = true
+| [branch "mine"]
+| 	remote = upstream
+| 	merge = refs/heads/main
+| 	pushRemote = third
+| [branch "topic"]
+| 	rebase = true
+| [remote]
+| 	pushDefault = upstream
+
+$ git symbolic-ref refs/remotes/upstream/HEAD refs/remotes/upstream/extra; git remote rename upstream origin; git symbolic-ref refs/remotes/origin/HEAD
+| refs/remotes/origin/extra
+
+$ git remote rm nope; git remote get-url nope; git remote set-url nope x; git remote set-branches nope x
+! error: No such remote: 'nope'
+! error: No such remote 'nope'
+! error: No such remote 'nope'
+! error: No such remote 'nope'
+= 2
+
+$ git remote get-url origin; git remote get-url --push --all out; git remote set-url --add origin more; git remote set-url --push origin ssh://git@example.com/x.git; git remote -v
+| ../up
+| ../up
+| mirror2	../up (fetch)
+| mirror2	../up (push)
+| old	../up (fetch)
+| old	../up (push)
+| origin	../up (fetch)
+| origin	ssh://git@example.com/x.git (push)
+| out	../up (fetch)
+| out	../up (push)
+| renamed	../up (fetch)
+| renamed	../up (push)
+| sec	x (fetch)
+| sec	x (push)
+| third	../r/../up (fetch)
+| third	../r/../up (push)
+
+$ git remote get-url --all origin; git remote get-url --push origin
+| ../up
+| more
+| ssh://git@example.com/x.git
+
+$ git remote set-url origin new; git remote set-url origin new mor; git remote set-url origin new2 zzz; git remote set-url --delete origin 'up|new'; git remote set-url --delete origin new; git remote get-url --all origin
+| ../up
+! warning: remote.origin.url has multiple values
+! fatal: could not set 'remote.origin.url' to 'new'
+! fatal: No such URL found: zzz
+! fatal: Will not delete all non-push URLs
+
+$ git remote set-url --delete --push origin example; git remote set-url --add --delete origin x
+! fatal: --add --delete doesn't make sense
+= 128
+
+$ git remote set-url origin ../up; git remote -v
+| mirror2	../up (fetch)
+| mirror2	../up (push)
+| old	../up (fetch)
+| old	../up (push)
+| origin	../up (fetch)
+| origin	../up (push)
+| out	../up (fetch)
+| out	../up (push)
+| renamed	../up (fetch)
+| renamed	../up (push)
+| sec	x (fetch)
+| sec	x (push)
+| third	../r/../up (fetch)
+| third	../r/../up (push)
+
+$ git remote set-branches origin main topic; git remote set-branches --add origin 'fix/*'; git config --get-all remote.origin.fetch
+| +refs/heads/main:refs/remotes/origin/main
+| +refs/heads/topic:refs/remotes/origin/topic
+| +refs/heads/fix/*:refs/remotes/origin/fix/*
+
+$ git remote set-branches origin '*'; git config --get-all remote.origin.fetch
+| +refs/heads/*:refs/remotes/origin/*
+
+$ git config url.../up.insteadOf short:; git remote add ins short:; git remote -v | grep ins; git ls-remote short: HEAD; git config url.pushy.pushInsteadOf ../up; git remote -v | grep ins
+| ins	../up (fetch)
+| ins	../up (push)
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc	HEAD
+| ins	../up (fetch)
+| ins	../up (push)
+
+$ git ls-remote ../up
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc	HEAD
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc	refs/heads/extra
+| 35cc314fae44f308462dabff845ba4e8f1b3b198	refs/heads/fix/deep
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc	refs/heads/master
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc	refs/tags/light
+| ed48c6795a9635304912f644936e6db8e688ee00	refs/tags/v1.0
+| 35cc314fae44f308462dabff845ba4e8f1b3b198	refs/tags/v1.0^{}
+
+$ git ls-remote --tags ../up; git ls-remote --branches ../up; git ls-remote --refs ../up; git ls-remote -h -t ../up
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc	refs/tags/light
+| ed48c6795a9635304912f644936e6db8e688ee00	refs/tags/v1.0
+| 35cc314fae44f308462dabff845ba4e8f1b3b198	refs/tags/v1.0^{}
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc	refs/heads/extra
+| 35cc314fae44f308462dabff845ba4e8f1b3b198	refs/heads/fix/deep
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc	refs/heads/master
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc	refs/heads/extra
+| 35cc314fae44f308462dabff845ba4e8f1b3b198	refs/heads/fix/deep
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc	refs/heads/master
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc	refs/tags/light
+| ed48c6795a9635304912f644936e6db8e688ee00	refs/tags/v1.0
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc	refs/heads/extra
+| 35cc314fae44f308462dabff845ba4e8f1b3b198	refs/heads/fix/deep
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc	refs/heads/master
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc	refs/tags/light
+| ed48c6795a9635304912f644936e6db8e688ee00	refs/tags/v1.0
+| 35cc314fae44f308462dabff845ba4e8f1b3b198	refs/tags/v1.0^{}
+
+$ git ls-remote ../up master; git ls-remote ../up 'v*'; git ls-remote --exit-code ../up nope; git ls-remote --symref ../up HEAD
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc	refs/heads/master
+| ed48c6795a9635304912f644936e6db8e688ee00	refs/tags/v1.0
+| 35cc314fae44f308462dabff845ba4e8f1b3b198	refs/tags/v1.0^{}
+| ref: refs/heads/master	HEAD
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc	HEAD
+
+$ git ls-remote --sort=-refname ../up; git ls-remote --sort=v:refname --tags ../up; git ls-remote --get-url origin
+| 35cc314fae44f308462dabff845ba4e8f1b3b198	refs/tags/v1.0^{}
+| ed48c6795a9635304912f644936e6db8e688ee00	refs/tags/v1.0
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc	refs/tags/light
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc	refs/heads/master
+| 35cc314fae44f308462dabff845ba4e8f1b3b198	refs/heads/fix/deep
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc	refs/heads/extra
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc	HEAD
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc	refs/tags/light
+| ed48c6795a9635304912f644936e6db8e688ee00	refs/tags/v1.0
+| 35cc314fae44f308462dabff845ba4e8f1b3b198	refs/tags/v1.0^{}
+| ../up
+
+$ git ls-remote; git ls-remote -q origin extra; git ls-remote nowhere; git ls-remote ''
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc	HEAD
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc	refs/heads/extra
+| 35cc314fae44f308462dabff845ba4e8f1b3b198	refs/heads/fix/deep
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc	refs/heads/master
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc	refs/tags/light
+| ed48c6795a9635304912f644936e6db8e688ee00	refs/tags/v1.0
+| 35cc314fae44f308462dabff845ba4e8f1b3b198	refs/tags/v1.0^{}
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc	refs/heads/extra
+! From ../up
+! fatal: 'nowhere' does not appear to be a git repository
+! fatal: Could not read from remote repository.
+! 
+! Please make sure you have the correct access rights
+! and the repository exists.
+! fatal: bad repository ''
+= 128
+
+$ git config remotes.few 'origin renamed'; git remote update few; git remote update; git remote -v update -p origin
+| Fetching origin
+| Fetching renamed
+| Fetching origin
+| Fetching renamed
+| Fetching sec
+| Fetching third
+| Fetching mirror2
+| Fetching out
+| Fetching old
+| Fetching ins
+| Fetching origin
+! From ../up
+!  * [new branch]      extra      -> renamed/extra
+!  * [new branch]      master     -> renamed/master
+! fatal: 'x' does not appear to be a git repository
+! fatal: Could not read from remote repository.
+! 
+! Please make sure you have the correct access rights
+! and the repository exists.
+! error: could not fetch sec
+! fatal: couldn't find remote ref refs/heads/main
+! error: could not fetch third
+! From ../up
+!  * [new branch]      extra      -> extra
+!  * [new branch]      fix/deep   -> fix/deep
+!  * [new branch]      master     -> master
+! From ../up
+!  * branch            HEAD       -> FETCH_HEAD
+! From ../up
+!  * [new branch]      extra      -> ins/extra
+!  * [new branch]      fix/deep   -> ins/fix/deep
+!  * [new branch]      master     -> ins/master
+! From ../up
+!  = [up to date]      extra      -> origin/extra
+!  = [up to date]      fix/deep   -> origin/fix/deep
+!  = [up to date]      master     -> origin/master
+
+$ git remote rm mirror2; git remote remove origin; git remote; git for-each-ref refs/remotes; cat .git/config
+| ins
+| old
+| out
+| renamed
+| sec
+| third
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc commit	refs/remotes/ins/HEAD
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc commit	refs/remotes/ins/extra
+| 35cc314fae44f308462dabff845ba4e8f1b3b198 commit	refs/remotes/ins/fix/deep
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc commit	refs/remotes/ins/master
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc commit	refs/remotes/origin/HEAD
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc commit	refs/remotes/origin/extra
+| 35cc314fae44f308462dabff845ba4e8f1b3b198 commit	refs/remotes/origin/fix/deep
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc commit	refs/remotes/origin/master
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc commit	refs/remotes/renamed/HEAD
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc commit	refs/remotes/renamed/extra
+| 35cc314fae44f308462dabff845ba4e8f1b3b198 commit	refs/remotes/renamed/fix/deep
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc commit	refs/remotes/renamed/main
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc commit	refs/remotes/renamed/master
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc commit	refs/remotes/renamed/topic
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc commit	refs/remotes/third/HEAD
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc commit	refs/remotes/third/main
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc commit	refs/remotes/third/topic
+| [core]
+| 	repositoryformatversion = 0
+| 	filemode = true
+| 	bare = false
+| 	logallrefupdates = true
+| [remote "renamed"]
+| 	url = ../up
+| 	fetch = +refs/heads/*:refs/remotes/renamed/*
+| [remote "sec"]
+| 	url = x
+| 	fetch = +refs/heads/*:refs/remotes/sec/*
+| [remote "third"]
+| 	url = ../r/../up
+| 	fetch = +refs/heads/main:refs/remotes/third/main
+| 	fetch = +refs/heads/topic:refs/remotes/third/topic
+| 	tagOpt = --no-tags
+| [remote "out"]
+| 	url = ../up
+| 	mirror = true
+| [remote "old"]
+| 	url = ../up
+| 	fetch = +refs/*:refs/*
+| 	mirror = true
+| [branch "mine"]
+| 	pushRemote = third
+| [branch "topic"]
+| 	rebase = true
+| [url "../up"]
+| 	insteadOf = short:
+| [remote "ins"]
+| 	url = short:
+| 	fetch = +refs/heads/*:refs/remotes/ins/*
+| [url "pushy"]
+| 	pushInsteadOf = ../up
+| [remotes]
+| 	few = origin renamed
+
+$ git remote rm out; git remote rm old; git remote rm third; git remote rm renamed; git remote rm ins; git remote
+| sec
+! Note: Some branches outside the refs/remotes/ hierarchy were not removed;
+! to delete them, use:
+!   git branch -d extra
+!   git branch -d fix/deep
+!   git branch -d master
+!   git branch -d mine
+!   git branch -d topic
+
+$ cd /w/r; git for-each-ref
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc commit	refs/heads/extra
+| 35cc314fae44f308462dabff845ba4e8f1b3b198 commit	refs/heads/fix/deep
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc commit	refs/heads/master
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc commit	refs/heads/mine
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc commit	refs/heads/topic
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc commit	refs/tags/light
+| ed48c6795a9635304912f644936e6db8e688ee00 tag	refs/tags/v1.0
+
+$ git status --porcelain=v2 --branch
+| # branch.oid 6f94462f91f875f17b6e7e1343f68bb8e4850bfc
+| # branch.head topic
+
+$ git ls-files -s
+| 100644 f719efd430d52bcfc8566a43b2eb655688d38871 0	a
+
+$ git reflog show --all 2>/dev/null | sort
+| 35cc314 refs/heads/fix/deep@{0}: fetch --append --no-auto-gc --no-write-commit-graph mirror2: storing head
+| 6f94462 HEAD@{0}: checkout: moving from mine to topic
+| 6f94462 HEAD@{1}: checkout: moving from main to mine
+| 6f94462 refs/heads/extra@{0}: fetch --append --no-auto-gc --no-write-commit-graph mirror2: storing head
+| 6f94462 refs/heads/master@{0}: fetch --append --no-auto-gc --no-write-commit-graph mirror2: storing head
+| 6f94462 refs/heads/mine@{0}: branch: Created from origin/main
+| 6f94462 refs/heads/topic@{0}: branch: Created from origin/main
+
+$ find . -name .git -prune -o -type f -print | LC_ALL=C sort | while read -r f; do printf '== %s\n' "$f"; cat "$f"; done
+| == ./a
+| two
+
+$ cat .git/HEAD
+| ref: refs/heads/topic
+

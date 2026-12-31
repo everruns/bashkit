@@ -1,0 +1,271 @@
+$ git init -q; commit base a; commit b1 b; git checkout -q -b topic; commit t1 t; commit t2 u; commit t3 a changed; git checkout -q main; commit m1 m; git log --graph --all --oneline
+| * de1917c m1
+| | * 5efec39 t3
+| | * f57ea27 t2
+| | * 52596cd t1
+| |/  
+| * 8e49b18 b1
+| * a2e1edb base
+
+$ git checkout topic; git rebase main; git log --graph --oneline
+| * 2aebb00 t3
+| * df0e1f7 t2
+| * 224710f t1
+| * de1917c m1
+| * 8e49b18 b1
+| * a2e1edb base
+! Switched to branch 'topic'
+! Rebasing (1/3)\x0dRebasing (2/3)\x0dRebasing (3/3)\x0dSuccessfully rebased and updated refs/heads/topic.
+
+$ git rebase main
+| Current branch topic is up to date.
+
+$ git checkout main; commit m2 a mainside; git checkout -q topic; git rebase main
+| Auto-merging a
+| CONFLICT (content): Merge conflict in a
+! Switched to branch 'main'
+! Rebasing (1/3)\x0dRebasing (2/3)\x0dRebasing (3/3)\x0derror: could not apply 2aebb00... t3
+! hint: Resolve all conflicts manually, mark them as resolved with
+! hint: "git add/rm <conflicted_files>", then run "git rebase --continue".
+! hint: You can instead skip this commit: run "git rebase --skip".
+! hint: To abort and get back to the state before "git rebase", run "git rebase --abort".
+! hint: Disable this message with "git config set --global advice.mergeConflict false"
+! Could not apply 2aebb00... # t3
+= 1
+
+$ git status
+| interactive rebase in progress; onto af6c65e
+| Last commands done (3 commands done):
+|    pick df0e1f7 # t2
+|    pick 2aebb00 # t3
+|   (see more in file .git/rebase-merge/done)
+| No commands remaining.
+| You are currently rebasing branch 'topic' on 'af6c65e'.
+|   (fix conflicts and then run "git rebase --continue")
+|   (use "git rebase --skip" to skip this patch)
+|   (use "git rebase --abort" to check out the original branch)
+| 
+| Unmerged paths:
+|   (use "git restore --staged <file>..." to unstage)
+|   (use "git add <file>..." to mark resolution)
+| 	both modified:   a
+| 
+| no changes added to commit (use "git add" and/or "git commit -a")
+
+$ cat a
+| <<<<<<< HEAD
+| mainside
+| =======
+| changed
+| >>>>>>> 2aebb00 (t3)
+
+$ git rebase --continue
+| a: needs merge
+| You must edit all merge conflicts and then
+| mark them as resolved using git add
+= 1
+
+$ echo resolved > a; git add a; git rebase --continue; git log --oneline
+| [detached HEAD 047df1e] t3
+|  Author: A U Thor <author@example.com>
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+| 047df1e t3
+| ec15ab4 t2
+| 1337ff6 t1
+| af6c65e m2
+| de1917c m1
+| 8e49b18 b1
+| a2e1edb base
+! Successfully rebased and updated refs/heads/topic.
+
+$ git cherry-pick main~1; git status -s
+| On branch topic
+| You are currently cherry-picking commit de1917c.
+|   (all conflicts fixed: run "git cherry-pick --continue")
+|   (use "git cherry-pick --skip" to skip this patch)
+|   (use "git cherry-pick --abort" to cancel the cherry-pick operation)
+| 
+| nothing to commit, working tree clean
+! The previous cherry-pick is now empty, possibly due to conflict resolution.
+! If you wish to commit it anyway, use:
+! 
+!     git commit --allow-empty
+! 
+! Otherwise, please use 'git cherry-pick --skip'
+
+$ git cherry-pick --abort
+
+$ git revert HEAD --no-edit; git log -2
+| [topic c1ef0f0] Revert "t3"
+|  Author: A U Thor <author@example.com>
+|  Date: Wed Nov 15 00:21:20 2023 +0200
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+| commit c1ef0f0daefad46b485f65e78335b38e28d76a32
+| Author: A U Thor <author@example.com>
+| Date:   Wed Nov 15 00:21:20 2023 +0200
+| 
+|     Revert "t3"
+|     
+|     This reverts commit 047df1e14baab0b882b9fff8481a8a34379c0414.
+| 
+| commit 047df1e14baab0b882b9fff8481a8a34379c0414
+| Author: A U Thor <author@example.com>
+| Date:   Wed Nov 15 00:19:20 2023 +0200
+| 
+|     t3
+
+$ git rebase -i --autosquash main
+! Successfully rebased and updated refs/heads/topic.
+
+$ git commit --allow-empty -qm 'fixup! t1'; GIT_SEQUENCE_EDITOR=cat git rebase -i --autosquash main; git log --oneline
+| pick 1337ff6 # t1
+| fixup 98d5141 # fixup! t1 # empty
+| pick ec15ab4 # t2
+| pick 047df1e # t3
+| pick c1ef0f0 # Revert "t3"
+| 
+| # Rebase af6c65e..98d5141 onto af6c65e (5 commands)
+| #
+| # Commands:
+| # p, pick <commit> = use commit
+| # r, reword <commit> = use commit, but edit the commit message
+| # e, edit <commit> = use commit, but stop for amending
+| # s, squash <commit> = use commit, but meld into previous commit
+| # f, fixup [-C | -c] <commit> = like "squash" but keep only the previous
+| #                    commit's log message, unless -C is used, in which case
+| #                    keep only this commit's message; -c is same as -C but
+| #                    opens the editor
+| # x, exec <command> = run command (the rest of the line) using shell
+| # b, break = stop here (continue rebase later with 'git rebase --continue')
+| # d, drop <commit> = remove commit
+| # l, label <label> = label current HEAD with a name
+| # t, reset <label> = reset HEAD to a label
+| # m, merge [-C <commit> | -c <commit>] <label> [# <oneline>]
+| #         create a merge commit using the original merge commit's
+| #         message (or the oneline, if no original merge commit was
+| #         specified); use -c <commit> to reword the commit message
+| # u, update-ref <ref> = track a placeholder for the <ref> to be updated
+| #                       to this position in the new commits. The <ref> is
+| #                       updated at the end of the rebase
+| #
+| # These lines can be re-ordered; they are executed from top to bottom.
+| #
+| # If you remove a line here THAT COMMIT WILL BE LOST.
+| #
+| # However, if you remove everything, the rebase will be aborted.
+| #
+| c1ef0f0 Revert "t3"
+| 047df1e t3
+| ec15ab4 t2
+| 1337ff6 t1
+| af6c65e m2
+| de1917c m1
+| 8e49b18 b1
+| a2e1edb base
+! Rebasing (2/5)\x0dRebasing (3/5)\x0dRebasing (4/5)\x0dRebasing (5/5)\x0dSuccessfully rebased and updated refs/heads/topic.
+
+$ git rebase --onto main~1 main topic; git log --oneline --graph --all
+| Auto-merging a
+| CONFLICT (content): Merge conflict in a
+| * c1ef0f0 Revert "t3"
+| * 047df1e t3
+| * ec15ab4 t2
+| * 1337ff6 t1
+| * af6c65e m2
+| | * 2343f75 t2
+| | * f0f07e9 t1
+| |/  
+| * de1917c m1
+| * 8e49b18 b1
+| * a2e1edb base
+! Rebasing (1/4)\x0dRebasing (2/4)\x0dRebasing (3/4)\x0derror: could not apply 047df1e... t3
+! hint: Resolve all conflicts manually, mark them as resolved with
+! hint: "git add/rm <conflicted_files>", then run "git rebase --continue".
+! hint: You can instead skip this commit: run "git rebase --skip".
+! hint: To abort and get back to the state before "git rebase", run "git rebase --abort".
+! hint: Disable this message with "git config set --global advice.mergeConflict false"
+! Could not apply 047df1e... # t3
+
+$ git rebase --abort
+
+$ cd /w/r; git for-each-ref
+| af6c65e81834092ad656cae5a6bb5a49552fc36f commit	refs/heads/main
+| c1ef0f0daefad46b485f65e78335b38e28d76a32 commit	refs/heads/topic
+
+$ git status --porcelain=v2 --branch
+| # branch.oid c1ef0f0daefad46b485f65e78335b38e28d76a32
+| # branch.head topic
+
+$ git ls-files -s
+| 100644 30305bbaebba8e349ab281b7391c946c005fcdd7 0	a
+| 100644 c9c6af7f78bc47490dbf3e822cf2f3c24d4b9061 0	b
+| 100644 63a911f26fe84ea7fd8a863a636cfac908895ec9 0	m
+| 100644 795ea43143ebd1173b2ff6d1f24e7705306545dd 0	t
+| 100644 9bc7ad0d42bb3581c31ef220203f8d951552b94f 0	u
+
+$ git reflog show --all 2>/dev/null | sort
+| 047df1e HEAD@{13}: reset: moving to 047df1e14baab0b882b9fff8481a8a34379c0414
+| 047df1e HEAD@{14}: rebase (finish): returning to refs/heads/topic
+| 047df1e HEAD@{15}: rebase (continue): t3
+| 047df1e HEAD@{6}: rebase: fast-forward
+| 047df1e refs/heads/topic@{3}: rebase (finish): refs/heads/topic onto af6c65e81834092ad656cae5a6bb5a49552fc36f
+| 1337ff6 HEAD@{17}: rebase (pick): t1
+| 1337ff6 HEAD@{8}: rebase (start): checkout main
+| 224710f HEAD@{25}: rebase (pick): t1
+| 2343f75 HEAD@{1}: rebase (pick): t2
+| 2aebb00 HEAD@{19}: checkout: moving from main to topic
+| 2aebb00 HEAD@{22}: rebase (finish): returning to refs/heads/topic
+| 2aebb00 HEAD@{23}: rebase (pick): t3
+| 2aebb00 refs/heads/topic@{4}: rebase (finish): refs/heads/topic onto de1917c2070b94a2c6c0ef2c8140d14fc3e304ce
+| 52596cd HEAD@{32}: commit: t1
+| 52596cd refs/heads/topic@{7}: commit: t1
+| 5efec39 HEAD@{27}: checkout: moving from main to topic
+| 5efec39 HEAD@{30}: commit: t3
+| 5efec39 refs/heads/topic@{5}: commit: t3
+| 8e49b18 HEAD@{29}: checkout: moving from topic to main
+| 8e49b18 HEAD@{33}: checkout: moving from main to topic
+| 8e49b18 HEAD@{34}: commit: b1
+| 8e49b18 refs/heads/main@{2}: commit: b1
+| 8e49b18 refs/heads/topic@{8}: branch: Created from HEAD
+| 98d5141 HEAD@{9}: commit: fixup! t1
+| 98d5141 refs/heads/topic@{1}: commit: fixup! t1
+| a2e1edb HEAD@{35}: commit (initial): base
+| a2e1edb refs/heads/main@{3}: commit (initial): base
+| af6c65e HEAD@{18}: rebase (start): checkout main
+| af6c65e HEAD@{20}: commit: m2
+| af6c65e refs/heads/main@{0}: commit: m2
+| c1ef0f0 HEAD@{0}: rebase (abort): returning to refs/heads/topic
+| c1ef0f0 HEAD@{10}: rebase (finish): returning to refs/heads/topic
+| c1ef0f0 HEAD@{11}: rebase (start): checkout main
+| c1ef0f0 HEAD@{12}: revert: Revert "t3"
+| c1ef0f0 HEAD@{4}: rebase (finish): returning to refs/heads/topic
+| c1ef0f0 HEAD@{5}: rebase: fast-forward
+| c1ef0f0 refs/heads/topic@{0}: rebase (finish): refs/heads/topic onto af6c65e81834092ad656cae5a6bb5a49552fc36f
+| c1ef0f0 refs/heads/topic@{2}: revert: Revert "t3"
+| de1917c HEAD@{21}: checkout: moving from topic to main
+| de1917c HEAD@{26}: rebase (start): checkout main
+| de1917c HEAD@{28}: commit: m1
+| de1917c HEAD@{3}: rebase (start): checkout main~1
+| de1917c refs/heads/main@{1}: commit: m1
+| df0e1f7 HEAD@{24}: rebase (pick): t2
+| ec15ab4 HEAD@{16}: rebase (pick): t2
+| ec15ab4 HEAD@{7}: rebase: fast-forward
+| f0f07e9 HEAD@{2}: rebase (pick): t1
+| f57ea27 HEAD@{31}: commit: t2
+| f57ea27 refs/heads/topic@{6}: commit: t2
+
+$ find . -name .git -prune -o -type f -print | LC_ALL=C sort | while read -r f; do printf '== %s\n' "$f"; cat "$f"; done
+| == ./a
+| mainside
+| == ./b
+| b1
+| == ./m
+| m1
+| == ./t
+| t1
+| == ./u
+| t2
+
+$ cat .git/HEAD
+| ref: refs/heads/topic
+

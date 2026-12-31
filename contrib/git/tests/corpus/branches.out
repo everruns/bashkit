@@ -1,0 +1,254 @@
+$ git init -q; commit one a; commit two b; git branch topic; git branch
+| * main
+|   topic
+
+$ git checkout topic; commit three c; commit four a other; git log --oneline
+| cb6a07d four
+| ead360d three
+| 30d9b65 two
+| cc90686 one
+! Switched to branch 'topic'
+
+$ git checkout main; commit five d; git branch -vv
+| * main  c240c29 five
+|   topic cb6a07d four
+! Switched to branch 'main'
+
+$ git merge topic
+| Merge made by the 'ort' strategy.
+|  a | 2 +-
+|  c | 1 +
+|  2 files changed, 2 insertions(+), 1 deletion(-)
+|  create mode 100644 c
+
+$ git log --graph --oneline --decorate
+| *   02a4867 (HEAD -> main) Merge branch 'topic'
+| |\  
+| | * cb6a07d (topic) four
+| | * ead360d three
+| * | c240c29 five
+| |/  
+| * 30d9b65 two
+| * cc90686 one
+
+$ git branch -d topic; git branch -D main
+| Deleted branch topic (was cb6a07d).
+! error: cannot delete branch 'main' used by worktree at '/w/r'
+= 1
+
+$ git checkout -b conflict HEAD~1; commit six a mine; git merge main
+| Auto-merging a
+| CONFLICT (content): Merge conflict in a
+| Automatic merge failed; fix conflicts and then commit the result.
+! Switched to a new branch 'conflict'
+= 1
+
+$ git status
+| On branch conflict
+| You have unmerged paths.
+|   (fix conflicts and run "git merge --continue")
+|   (use "git merge --abort" to abort the merge)
+| 
+| Changes to be committed:
+| 	new file:   c
+| 
+| Unmerged paths:
+|   (use "git add <file>..." to mark resolution)
+| 	both modified:   a
+| 
+
+$ git diff
+| diff --cc a
+| index 351be5b,e45c9c2..0000000
+| --- a/a
+| +++ b/a
+| @@@ -1,1 -1,1 +1,5 @@@
+| ++<<<<<<< HEAD
+|  +mine
+| ++=======
+| + other
+| ++>>>>>>> main
+
+$ cat a
+| <<<<<<< HEAD
+| mine
+| =======
+| other
+| >>>>>>> main
+
+$ git add a; git commit -m merged; git log --graph --format='%h %s %p'
+| [conflict 6d00d7e] merged
+|  Author: A U Thor <author@example.com>
+| *   6d00d7e merged b51889f 02a4867
+| |\  
+| | *   02a4867 Merge branch 'topic' c240c29 cb6a07d
+| | |\  
+| | | * cb6a07d four ead360d
+| | | * ead360d three 30d9b65
+| * | | b51889f six c240c29
+| |/ /  
+| * / c240c29 five 30d9b65
+| |/  
+| * 30d9b65 two cc90686
+| * cc90686 one 
+
+$ git reset --hard HEAD~1; git status
+| HEAD is now at b51889f six
+| On branch conflict
+| nothing to commit, working tree clean
+
+$ git tag v1; git tag -a v2 -m 'Tag two'; git tag -n; git show v2; git describe
+| v1              six
+| v2              Tag two
+| tag v2
+| Tagger: C O Mitter <committer@example.com>
+| Date:   Wed Nov 15 00:20:20 2023 +0200
+| 
+| Tag two
+| 
+| commit b51889f8ef9582a732ecaf88b33837bf36579978
+| Author: A U Thor <author@example.com>
+| Date:   Wed Nov 15 00:20:20 2023 +0200
+| 
+|     six
+| 
+| diff --git a/a b/a
+| index 5626abf..351be5b 100644
+| --- a/a
+| +++ b/a
+| @@ -1 +1 @@
+| -one
+| +mine
+| v2
+
+$ git switch -c new v1; git switch -; git checkout v1; git status
+| HEAD detached at v1
+| nothing to commit, working tree clean
+! Switched to a new branch 'new'
+! Switched to branch 'conflict'
+! Note: switching to 'v1'.
+! 
+! You are in 'detached HEAD' state. You can look around, make experimental
+! changes and commit them, and you can discard any commits you make in this
+! state without impacting any branches by switching back to a branch.
+! 
+! If you want to create a new branch to retain commits you create, you may
+! do so (now or later) by using -c with the switch command. Example:
+! 
+!   git switch -c <new-branch-name>
+! 
+! Or undo this operation with:
+! 
+!   git switch -
+! 
+! Turn off this advice by setting config variable advice.detachedHead to false
+! 
+! HEAD is now at b51889f six
+
+$ git checkout nothing
+! error: pathspec 'nothing' did not match any file(s) known to git
+= 1
+
+$ git switch main; git reset --soft HEAD^; git status -sb
+| ## main
+| M  a
+| A  c
+! Previous HEAD position was b51889f six
+! Switched to branch 'main'
+
+$ git stash; git stash list; git stash show -p; git stash pop
+| Saved working directory and index state WIP on main: c240c29 five
+| stash@{0}: WIP on main: c240c29 five
+| diff --git a/a b/a
+| index 5626abf..e45c9c2 100644
+| --- a/a
+| +++ b/a
+| @@ -1 +1 @@
+| -one
+| +other
+| diff --git a/c b/c
+| new file mode 100644
+| index 0000000..2bdf67a
+| --- /dev/null
+| +++ b/c
+| @@ -0,0 +1 @@
+| +three
+| On branch main
+| Changes to be committed:
+|   (use "git restore --staged <file>..." to unstage)
+| 	new file:   c
+| 
+| Changes not staged for commit:
+|   (use "git add <file>..." to update what will be committed)
+|   (use "git restore <file>..." to discard changes in working directory)
+| 	modified:   a
+| 
+| Dropped refs/stash@{0} (98fe10294fce448e6636e28053f9c830509ca185)
+
+$ git reset HEAD; git reset --hard ORIG_HEAD
+| Unstaged changes after reset:
+| M	a
+| HEAD is now at c240c29 five
+
+$ cd /w/r; git for-each-ref
+| b51889f8ef9582a732ecaf88b33837bf36579978 commit	refs/heads/conflict
+| c240c2925e16d5c2e78ed1aeb9c0a853d60d62fd commit	refs/heads/main
+| b51889f8ef9582a732ecaf88b33837bf36579978 commit	refs/heads/new
+| b51889f8ef9582a732ecaf88b33837bf36579978 commit	refs/tags/v1
+| ca4cf2882554b22184dbc26144beaf88133b1212 tag	refs/tags/v2
+
+$ git status --porcelain=v2 --branch
+| # branch.oid c240c2925e16d5c2e78ed1aeb9c0a853d60d62fd
+| # branch.head main
+| ? c
+
+$ git ls-files -s
+| 100644 5626abf0f72e58d7a153368ba57db4c673c0e171 0	a
+| 100644 f719efd430d52bcfc8566a43b2eb655688d38871 0	b
+| 100644 54f9d6da5c91d556e6b54340b1327573073030af 0	d
+
+$ git reflog show --all 2>/dev/null | sort
+| 02a4867 HEAD@{12}: merge topic: Merge made by the 'ort' strategy.
+| 02a4867 HEAD@{4}: checkout: moving from b51889f8ef9582a732ecaf88b33837bf36579978 to main
+| 02a4867 refs/heads/main@{1}: merge topic: Merge made by the 'ort' strategy.
+| 30d9b65 HEAD@{14}: checkout: moving from topic to main
+| 30d9b65 HEAD@{17}: checkout: moving from main to topic
+| 30d9b65 HEAD@{18}: commit: two
+| 30d9b65 refs/heads/main@{3}: commit: two
+| 6d00d7e HEAD@{9}: commit (merge): merged
+| 6d00d7e refs/heads/conflict@{1}: commit (merge): merged
+| b51889f HEAD@{10}: commit: six
+| b51889f HEAD@{5}: checkout: moving from conflict to v1
+| b51889f HEAD@{6}: checkout: moving from new to conflict
+| b51889f HEAD@{7}: checkout: moving from conflict to new
+| b51889f HEAD@{8}: reset: moving to HEAD~1
+| b51889f refs/heads/conflict@{0}: reset: moving to HEAD~1
+| b51889f refs/heads/conflict@{2}: commit: six
+| b51889f refs/heads/new@{0}: branch: Created from v1
+| c240c29 HEAD@{0}: reset: moving to ORIG_HEAD
+| c240c29 HEAD@{11}: checkout: moving from main to conflict
+| c240c29 HEAD@{13}: commit: five
+| c240c29 HEAD@{1}: reset: moving to HEAD
+| c240c29 HEAD@{2}: reset: moving to HEAD
+| c240c29 HEAD@{3}: reset: moving to HEAD^
+| c240c29 refs/heads/conflict@{3}: branch: Created from HEAD~1
+| c240c29 refs/heads/main@{0}: reset: moving to HEAD^
+| c240c29 refs/heads/main@{2}: commit: five
+| cb6a07d HEAD@{15}: commit: four
+| cc90686 HEAD@{19}: commit (initial): one
+| cc90686 refs/heads/main@{4}: commit (initial): one
+| ead360d HEAD@{16}: commit: three
+
+$ find . -name .git -prune -o -type f -print | LC_ALL=C sort | while read -r f; do printf '== %s\n' "$f"; cat "$f"; done
+| == ./a
+| one
+| == ./b
+| two
+| == ./c
+| three
+| == ./d
+| five
+
+$ cat .git/HEAD
+| ref: refs/heads/main
+

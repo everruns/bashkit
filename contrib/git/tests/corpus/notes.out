@@ -1,0 +1,322 @@
+$ git init -q . && commit one a && commit two b && commit three c
+
+$ git notes add -m 'first note'
+
+$ git notes
+| aa93d5bc06369541d7d1a7a6ad0a3975d17fb571 ead360d696616b692e4a07fe9351a78dbd3be980
+
+$ git notes list HEAD
+| aa93d5bc06369541d7d1a7a6ad0a3975d17fb571
+
+$ git notes show
+| first note
+
+$ git log -2
+| commit ead360d696616b692e4a07fe9351a78dbd3be980
+| Author: A U Thor <author@example.com>
+| Date:   Wed Nov 15 00:17:20 2023 +0200
+| 
+|     three
+| 
+| Notes:
+|     first note
+| 
+| commit 30d9b65882d4b6ef6f785531b79411b481d02a94
+| Author: A U Thor <author@example.com>
+| Date:   Wed Nov 15 00:16:20 2023 +0200
+| 
+|     two
+
+$ git log -1 --format='%s|%N|'
+| three|first note
+| |
+
+$ git notes add -m again
+! error: Cannot add notes. Found existing notes for object ead360d696616b692e4a07fe9351a78dbd3be980. Use '-f' to overwrite existing notes
+= 1
+
+$ git notes add -f -m 'replaced' -m 'second part'
+! Overwriting existing notes for object ead360d696616b692e4a07fe9351a78dbd3be980
+
+$ git notes show HEAD
+| replaced
+| 
+| second part
+
+$ git notes append -m 'more' && git notes show
+| replaced
+| 
+| second part
+| 
+| more
+
+$ git notes append -m 'other' HEAD~1 && git notes show HEAD~1
+| other
+
+$ git notes append --no-separator -m x && git notes append --separator='---' -m y && git notes show
+| replaced
+| 
+| second part
+| 
+| more
+| x
+| ---
+| y
+
+$ git notes copy HEAD HEAD~2 && git notes show HEAD~2
+| replaced
+| 
+| second part
+| 
+| more
+| x
+| ---
+| y
+
+$ git notes copy HEAD HEAD~1
+! error: Cannot copy notes. Found existing notes for object 30d9b65882d4b6ef6f785531b79411b481d02a94. Use '-f' to overwrite existing notes
+= 1
+
+$ git notes copy -f HEAD HEAD~1 && git notes show HEAD~1 | wc -l
+| 8
+! Overwriting existing notes for object 30d9b65882d4b6ef6f785531b79411b481d02a94
+
+$ echo 'from a file' >n && git notes add -f -F n HEAD~2 && git notes show HEAD~2; printf 'x\n' | git notes add -f -F - HEAD~2 && git notes show HEAD~2
+| from a file
+| x
+! Overwriting existing notes for object cc90686f552eb0166d8d53bd0cca30884e2571b2
+! Overwriting existing notes for object cc90686f552eb0166d8d53bd0cca30884e2571b2
+
+$ git notes add -f -C "$(git notes list HEAD)" HEAD~2 && git notes show HEAD~2
+| replaced
+| 
+| second part
+| 
+| more
+| x
+| ---
+| y
+! Overwriting existing notes for object cc90686f552eb0166d8d53bd0cca30884e2571b2
+
+$ git notes remove HEAD~2 && git notes list
+| abc4061915cab831a8d4db905c9b12bf792e9d9b 30d9b65882d4b6ef6f785531b79411b481d02a94
+| abc4061915cab831a8d4db905c9b12bf792e9d9b ead360d696616b692e4a07fe9351a78dbd3be980
+! Removing note for object HEAD~2
+
+$ git notes remove HEAD~2
+! Object HEAD~2 has no note
+= 1
+
+$ git notes remove --ignore-missing HEAD~2
+! Object HEAD~2 has no note
+
+$ git rev-parse HEAD HEAD~1 | git notes remove --stdin && git notes list
+! Removing note for object ead360d696616b692e4a07fe9351a78dbd3be980
+! Removing note for object 30d9b65882d4b6ef6f785531b79411b481d02a94
+
+$ git notes --ref=review add -m 'looks good' && git notes --ref review show
+| looks good
+
+$ git log -1 --notes=review
+| commit ead360d696616b692e4a07fe9351a78dbd3be980
+| Author: A U Thor <author@example.com>
+| Date:   Wed Nov 15 00:17:20 2023 +0200
+| 
+|     three
+| 
+| Notes (review):
+|     looks good
+
+$ git log -1 --notes='*'
+| commit ead360d696616b692e4a07fe9351a78dbd3be980
+| Author: A U Thor <author@example.com>
+| Date:   Wed Nov 15 00:17:20 2023 +0200
+| 
+|     three
+| 
+| Notes (review):
+|     looks good
+
+$ git log -1 --no-notes
+| commit ead360d696616b692e4a07fe9351a78dbd3be980
+| Author: A U Thor <author@example.com>
+| Date:   Wed Nov 15 00:17:20 2023 +0200
+| 
+|     three
+
+$ git log -1 --show-notes=review --format=medium
+| commit ead360d696616b692e4a07fe9351a78dbd3be980
+| Author: A U Thor <author@example.com>
+| Date:   Wed Nov 15 00:17:20 2023 +0200
+| 
+|     three
+| 
+| Notes (review):
+|     looks good
+
+$ GIT_NOTES_REF=refs/notes/env git notes add -m env && GIT_NOTES_REF=refs/notes/env git notes get-ref
+| refs/notes/env
+
+$ git config core.notesRef refs/notes/review && git notes list && git log -1 && git config --unset core.notesRef
+| 635fe1ef669adc05236149ad5b4f0fa6e3065822 ead360d696616b692e4a07fe9351a78dbd3be980
+| commit ead360d696616b692e4a07fe9351a78dbd3be980
+| Author: A U Thor <author@example.com>
+| Date:   Wed Nov 15 00:17:20 2023 +0200
+| 
+|     three
+| 
+| Notes (review):
+|     looks good
+
+$ git config notes.displayRef 'refs/notes/*' && git log -1 && git config --unset notes.displayRef
+| commit ead360d696616b692e4a07fe9351a78dbd3be980
+| Author: A U Thor <author@example.com>
+| Date:   Wed Nov 15 00:17:20 2023 +0200
+| 
+|     three
+| 
+| Notes (env):
+|     env
+| 
+| Notes (review):
+|     looks good
+
+$ git notes prune -v
+
+$ git notes add -m '' HEAD
+! Removing note for object ead360d696616b692e4a07fe9351a78dbd3be980
+
+$ git notes add --allow-empty -m '' HEAD && git notes list
+| e69de29bb2d1d6434b8b29ae775ad8c2e48c5391 ead360d696616b692e4a07fe9351a78dbd3be980
+
+$ git notes show nope
+! fatal: failed to resolve 'nope' as a valid ref.
+= 128
+
+$ git notes nope
+! error: unknown subcommand: `nope'
+! usage: git ...
+= 129
+
+$ git notes add -m x HEAD^{tree} && git notes show HEAD^{tree}
+| x
+
+$ git log --oneline refs/notes/commits | head -3
+| 9fac855 Notes added by 'git notes add'
+| 2ef5924 Notes added by 'git notes add'
+| a100704 Notes removed by 'git notes remove'
+
+$ git ls-tree -r refs/notes/commits | wc -l
+| 2
+
+$ git notes get-ref
+| refs/notes/commits
+
+$ git show --notes HEAD | head -12
+| commit ead360d696616b692e4a07fe9351a78dbd3be980
+| Author: A U Thor <author@example.com>
+| Date:   Wed Nov 15 00:17:20 2023 +0200
+| 
+|     three
+| 
+| Notes:
+| 
+| diff --git a/c b/c
+| new file mode 100644
+| index 0000000..2bdf67a
+| --- /dev/null
+
+$ git format-patch --stdout --notes -1 | tail -20
+| Subject: [PATCH] three
+| 
+| ---
+| 
+| Notes:
+| 
+|  c | 1 +
+|  1 file changed, 1 insertion(+)
+|  create mode 100644 c
+| 
+| diff --git a/c b/c
+| new file mode 100644
+| index 0000000..2bdf67a
+| --- /dev/null
+| +++ b/c
+| @@ -0,0 +1 @@
+| +three
+| -- 
+| 2.98.0
+| 
+
+$ commit four d && git notes add -m kept && git config notes.rewriteRef refs/notes/commits && tick && git commit -q --amend -m 'four b' && git notes show; git notes merge -s ours refs/notes/review
+| kept
+| Using local notes for ead360d696616b692e4a07fe9351a78dbd3be980
+
+$ git notes edit nope
+! fatal: failed to resolve 'nope' as a valid ref.
+= 128
+
+$ cd /w/r; git for-each-ref
+| b2f84901acbd46f4bbd0aa488ddee48ad2587303 commit	refs/heads/main
+| 854ff1cdede28f900f25d31e25ae6c497c8ba730 commit	refs/notes/commits
+| cc1d422b4bb2ac38ad259dc11f886343e11c8e4b commit	refs/notes/env
+| 9aecedb174ed3d8c39e3fcc7ed142c373e3112c9 commit	refs/notes/review
+
+$ git status --porcelain=v2 --branch
+| # branch.oid b2f84901acbd46f4bbd0aa488ddee48ad2587303
+| # branch.head main
+| ? n
+
+$ git ls-files -s
+| 100644 5626abf0f72e58d7a153368ba57db4c673c0e171 0	a
+| 100644 f719efd430d52bcfc8566a43b2eb655688d38871 0	b
+| 100644 2bdf67abb163a4ffb2d7f3f0880c9fe5068ce782 0	c
+| 100644 8510665149157c2bc901848c3e0b746954e9cbd9 0	d
+
+$ git reflog show --all 2>/dev/null | sort
+| 2ef5924 refs/notes/commits@{4}: notes: Notes added by 'git notes add'
+| 2f78865 refs/notes/commits@{11}: notes: Notes added by 'git notes copy'
+| 30d9b65 HEAD@{3}: commit: two
+| 30d9b65 refs/heads/main@{3}: commit: two
+| 50c5df0 refs/notes/commits@{10}: notes: Notes added by 'git notes copy'
+| 55d3013 refs/notes/commits@{9}: notes: Notes added by 'git notes add'
+| 5ac1590 refs/notes/commits@{17}: notes: Notes added by 'git notes add'
+| 637ff48 refs/notes/commits@{1}: notes: Notes added by 'git commit --amend'
+| 6bbcd5f refs/notes/commits@{8}: notes: Notes added by 'git notes add'
+| 854ff1c refs/notes/commits@{0}: notes: Merged notes from refs/notes/review into refs/notes/commits
+| 8841f6c refs/notes/commits@{16}: notes: Notes added by 'git notes add'
+| 8e41b7c refs/notes/commits@{7}: notes: Notes added by 'git notes add'
+| 949881a refs/notes/commits@{15}: notes: Notes added by 'git notes append'
+| 9aecedb refs/notes/review@{0}: notes: Notes added by 'git notes add'
+| 9fac855 refs/notes/commits@{3}: notes: Notes added by 'git notes add'
+| a100704 refs/notes/commits@{5}: notes: Notes removed by 'git notes remove'
+| b2f8490 HEAD@{0}: commit (amend): four b
+| b2f8490 refs/heads/main@{0}: commit (amend): four b
+| c6dfabe refs/notes/commits@{12}: notes: Notes added by 'git notes append'
+| cc1d422 refs/notes/env@{0}: notes: Notes added by 'git notes add'
+| cc90686 HEAD@{4}: commit (initial): one
+| cc90686 refs/heads/main@{4}: commit (initial): one
+| d1eb081 refs/notes/commits@{2}: notes: Notes added by 'git notes add'
+| dad4d1c refs/notes/commits@{6}: notes: Notes removed by 'git notes remove'
+| ead360d HEAD@{2}: commit: three
+| ead360d refs/heads/main@{2}: commit: three
+| f20a10c HEAD@{1}: commit: four
+| f20a10c refs/heads/main@{1}: commit: four
+| f36f6c7 refs/notes/commits@{14}: notes: Notes added by 'git notes append'
+| f961310 refs/notes/commits@{13}: notes: Notes added by 'git notes append'
+
+$ find . -name .git -prune -o -type f -print | LC_ALL=C sort | while read -r f; do printf '== %s\n' "$f"; cat "$f"; done
+| == ./a
+| one
+| == ./b
+| two
+| == ./c
+| three
+| == ./d
+| four
+| == ./n
+| from a file
+
+$ cat .git/HEAD
+| ref: refs/heads/main
+

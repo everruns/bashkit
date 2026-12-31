@@ -18,10 +18,6 @@ async fn stdout(builder: BashBuilder, script: &str) -> String {
     {
         builder = builder.sqlite();
     }
-    #[cfg(feature = "git")]
-    {
-        builder = builder.git(bashkit::GitConfig::new());
-    }
     #[cfg(feature = "cpython")]
     {
         builder = builder.cpython();
@@ -139,20 +135,6 @@ async fn extreme_clocks_do_not_panic() {
                 .expect("runs");
         }
     }
-}
-
-#[cfg(feature = "git")]
-#[tokio::test]
-async fn commits_are_dated_by_the_sandbox_and_have_their_own_ids() {
-    let out = fixed(
-        "git init -q r; cd r; for m in one two two; do echo $m >> f; git add f; git commit -q -m $m; done
-         git log",
-    )
-    .await;
-    assert_eq!(out.matches("Sun Sep 09 01:46:40 2001").count(), 3, "{out}");
-    let ids: std::collections::BTreeSet<&str> =
-        out.lines().filter(|l| l.starts_with("commit ")).collect();
-    assert_eq!(ids.len(), 3, "{out}");
 }
 
 #[cfg(feature = "cpython")]

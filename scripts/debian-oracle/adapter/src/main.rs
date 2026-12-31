@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, SystemTime};
 
-use bashkit::{Bash, ExecOptions, ExecutionLimits, FileSystem, FileType, GitConfig};
+use bashkit::{Bash, ExecOptions, ExecutionLimits, FileSystem, FileType};
 use harness::{Bytes, Entry, Invocation, MemTree, Outcome};
 
 const CASE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -73,7 +73,7 @@ async fn run_case(inv: &Invocation) -> Outcome {
         .limits(ExecutionLimits::cli())
         .username("root")
         .hostname("oracle")
-        .git(GitConfig::new())
+        .command("git", bashkit_git::Git::new())
         .sqlite();
     for (k, v) in inv.full_env() {
         builder = builder.env(k, v);

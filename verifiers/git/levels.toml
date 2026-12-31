@@ -1,0 +1,17 @@
+[L1]
+name = "code"
+certainty = 0.60
+what = "The crate's own tests, with outputs of real git that were recorded before. Needs no git"
+paid = false
+
+[L2]
+name = "twin"
+certainty = 1.00
+what = "Measured now, on this machine, beside real git 2.98.0 built from source"
+paid = false
+
+[L3]
+name = "live"
+certainty = 1.00
+what = "A public server over the internet"
+paid = false

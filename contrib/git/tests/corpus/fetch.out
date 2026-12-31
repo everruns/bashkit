@@ -1,0 +1,488 @@
+$ # fetch and pull, from repositories next to ours.
+> git init -q ../up; cd ../up; commit one a; commit two a; git branch topic; git tag -a -m 'version 1' v1.0; cd ../r
+
+$ git init -q; git fetch; git fetch origin; git pull
+! fatal: 'origin' does not appear to be a git repository
+! fatal: Could not read from remote repository.
+! 
+! Please make sure you have the correct access rights
+! and the repository exists.
+! There is no tracking information for the current branch.
+! Please specify which branch you want to merge with.
+! See git-pull(1) for details.
+! 
+!     git pull <remote> <branch>
+! 
+! If you wish to set tracking information for this branch you can do so with:
+! 
+!     git branch --set-upstream-to=<remote>/<branch> main
+! 
+= 1
+
+$ git remote add origin ../up; git fetch; git status; cat .git/FETCH_HEAD
+| On branch main
+| 
+| No commits yet
+| 
+| nothing to commit (create/copy files and use "git add" to track)
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc	not-for-merge	branch 'main' of ../up
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc	not-for-merge	branch 'topic' of ../up
+| 1613d35f105da178ab1f255b6be2fdb5106f4e10	not-for-merge	tag 'v1.0' of ../up
+! From ../up
+!  * [new branch]      main       -> origin/main
+!  * [new branch]      topic      -> origin/topic
+!  * [new tag]         v1.0       -> v1.0
+
+$ git fetch; git fetch -v; git fetch -q
+! From ../up
+!  = [up to date]      main       -> origin/main
+!  = [up to date]      topic      -> origin/topic
+
+$ git merge origin/main; git branch -u origin/main
+| branch 'main' set up to track 'origin/main'.
+
+$ cd ../up; commit three a; git tag light; git checkout -q -b new/one; commit four b; git checkout -q main; cd ../r
+
+$ git fetch --dry-run 2>&1 | uniq; git rev-parse origin/main
+| From ../up
+|    6f94462..9dceabe  main       -> origin/main
+|  * [new branch]      new/one    -> origin/new/one
+|  * [new tag]         light      -> light
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc
+
+$ git fetch; cat .git/FETCH_HEAD; git status -sb
+| 9dceabef5ef3e75ffc1f7e5450acc083b47a849e		branch 'main' of ../up
+| d9261750e68ddee3aca238e99a4d1118d09866bb	not-for-merge	branch 'new/one' of ../up
+| 6f94462f91f875f17b6e7e1343f68bb8e4850bfc	not-for-merge	branch 'topic' of ../up
+| 9dceabef5ef3e75ffc1f7e5450acc083b47a849e	not-for-merge	tag 'light' of ../up
+| ## main...origin/main [behind 1]
+! From ../up
+!    6f94462..9dceabe  main       -> origin/main
+!  * [new branch]      new/one    -> origin/new/one
+!  * [new tag]         light      -> light
+
+$ git pull; git log --oneline -3; git reflog -2
+| Updating 6f94462..9dceabe
+| Fast-forward
+|  a | 2 +-
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+| 9dceabe three
+| 6f94462 two
+| cc90686 one
+| 9dceabe HEAD@{0}: pull: Fast-forward
+| 6f94462 HEAD@{1}: initial pull
+
+$ git pull
+| Already up to date.
+
+$ cd ../up; git checkout -q topic; git commit -q --amend -m 'two again'; git checkout -q main; commit five a; git tag -f light; cd ../r; git fetch --tags
+| Updated tag 'light' (was 9dceabe)
+! From ../up
+!    9dceabe..aa72a59 main       -> origin/main
+!  + 6f94462...dce57af topic      -> origin/topic  (forced update)
+!  ! [rejected] light      -> light  (would clobber existing tag)
+= 1
+
+$ git fetch --force --tags; git fetch origin main:refs/heads/copy topic:topic2 v1.0
+! From ../up
+!  t [tag update]      light      -> light
+! From ../up
+!  * [new branch]      main       -> copy
+!  * [new branch]      topic      -> topic2
+!  * tag               v1.0       -> FETCH_HEAD
+
+$ git branch -a; cat .git/FETCH_HEAD
+|   copy
+| * main
+|   topic2
+|   remotes/origin/HEAD -> origin/main
+|   remotes/origin/main
+|   remotes/origin/new/one
+|   remotes/origin/topic
+| aa72a593777c11356e2cbacf1f220376bb114c2a		branch 'main' of ../up
+| dce57af6e2a49af459cb1228c3641eb5fe30dbf1		branch 'topic' of ../up
+| 1613d35f105da178ab1f255b6be2fdb5106f4e10		tag 'v1.0' of ../up
+
+$ git fetch origin nope; git fetch origin main:main; git fetch ../nowhere; git fetch origin topic:copy; git fetch origin +topic:copy
+! fatal: couldn't find remote ref nope
+! fatal: refusing to fetch into branch 'refs/heads/main' checked out at '/w/r'
+! fatal: '../nowhere' does not appear to be a git repository
+! fatal: Could not read from remote repository.
+! 
+! Please make sure you have the correct access rights
+! and the repository exists.
+! From ../up
+!  ! [rejected] topic      -> copy  (non-fast-forward)
+! From ../up
+!  + aa72a59...dce57af topic      -> copy  (forced update)
+
+$ git fetch ../up main; git log -1 --format=%s FETCH_HEAD; git fetch ../up; cat .git/FETCH_HEAD
+| five
+| aa72a593777c11356e2cbacf1f220376bb114c2a		../up
+! From ../up
+!  * branch            main       -> FETCH_HEAD
+! From ../up
+!  * branch            HEAD       -> FETCH_HEAD
+
+$ git fetch --porcelain; git fetch --porcelain origin main:c2 +topic:c2
+! fatal: Cannot fetch both refs/heads/main and refs/heads/topic to refs/heads/c2
+= 128
+
+$ git config fetch.output compact; git fetch origin main:refs/remotes/origin/zz topic:t3; git config --unset fetch.output
+! From ../up
+!  * [new branch]      main       -> origin/zz
+!  * [new branch]      topic      -> t3
+
+$ cd ../up; git branch -D new/one; git branch new; cd ../r; git fetch
+| Deleted branch new/one (was d926175).
+! error: some local refs could not be updated; try running
+!  'git remote prune origin' to remove any old, conflicting branches
+! From ../up
+!  ! [new branch]      new        -> origin/new  (unable to update local ref)
+= 1
+
+$ git fetch --prune --dry-run; git fetch --prune
+! From ../up
+!  - [deleted]         (none)     -> origin/new/one
+!  - [deleted]         (none)     -> origin/zz
+!  * [new branch]      new        -> origin/new
+! From ../up
+!  - [deleted]         (none)     -> origin/new/one
+!  - [deleted]         (none)     -> origin/zz
+!  * [new branch]      new        -> origin/new
+
+$ cd ../up; git branch -m new gone; cd ../r; git config fetch.prune true; git fetch; git config --unset fetch.prune
+! From ../up
+!  - [deleted]         (none)     -> origin/new
+!  * [new branch]      gone       -> origin/gone
+
+$ git fetch --prune origin '+refs/heads/t*:refs/remotes/origin/t*'; git for-each-ref refs/remotes
+| aa72a593777c11356e2cbacf1f220376bb114c2a commit	refs/remotes/origin/HEAD
+| aa72a593777c11356e2cbacf1f220376bb114c2a commit	refs/remotes/origin/gone
+| aa72a593777c11356e2cbacf1f220376bb114c2a commit	refs/remotes/origin/main
+| dce57af6e2a49af459cb1228c3641eb5fe30dbf1 commit	refs/remotes/origin/topic
+
+$ git fetch --append origin topic; cat .git/FETCH_HEAD; git fetch --no-tags -v origin
+| dce57af6e2a49af459cb1228c3641eb5fe30dbf1		branch 'topic' of ../up
+| dce57af6e2a49af459cb1228c3641eb5fe30dbf1		branch 'topic' of ../up
+! From ../up
+!  * branch            topic      -> FETCH_HEAD
+! From ../up
+!  = [up to date]      main       -> origin/main
+!  = [up to date]      gone       -> origin/gone
+!  = [up to date]      topic      -> origin/topic
+
+$ git config remotes.all2 'origin origin'; git fetch --multiple origin; git fetch all2; git fetch --all; git fetch --all origin; git fetch nothing-here --multiple
+| Fetching origin
+| Fetching origin
+! fatal: fetch --all does not take a repository argument
+! fatal: no such remote or remote group: nothing-here
+= 128
+
+$ commit local c; git pull; git status -sb
+| ## main...origin/main [ahead 1, behind 1]
+! hint: You have divergent branches and need to specify how to reconcile them.
+! hint: You can do so by running one of the following commands sometime before
+! hint: your next pull:
+! hint:
+! hint:   git config pull.rebase false  # merge
+! hint:   git config pull.rebase true   # rebase
+! hint:   git config pull.ff only       # fast-forward only
+! hint:
+! hint: You can replace "git config" with "git config --global" to set a default
+! hint: preference for all repositories. You can also pass --rebase, --no-rebase,
+! hint: or --ff-only on the command line to override the configured default per
+! hint: invocation.
+! fatal: Need to specify how to reconcile divergent branches.
+
+$ git pull --ff-only; git pull --no-rebase; git log --oneline --graph -4; git log -1 --format=%B
+| Merge made by the 'ort' strategy.
+|  a | 2 +-
+|  1 file changed, 1 insertion(+), 1 deletion(-)
+| *   45a3375 Merge branch 'main' of ../up
+| |\  
+| | * aa72a59 five
+| * | f595af0 local
+| |/  
+| * 9dceabe three
+| Merge branch 'main' of ../up
+| 
+! hint: Diverging branches can't be fast-forwarded, you need to either:
+! hint:
+! hint: 	git merge --no-ff
+! hint:
+! hint: or:
+! hint:
+! hint: 	git rebase
+! hint:
+! hint: Disable this message with "git config set --global advice.diverging false"
+! fatal: Not possible to fast-forward, aborting.
+
+$ git reset -q --hard HEAD~1; git pull --rebase; git log --oneline -3; git reflog -4
+| 30595c2 local
+| aa72a59 five
+| 9dceabe three
+| 30595c2 HEAD@{0}: pull --rebase (finish): returning to refs/heads/main
+| 30595c2 HEAD@{1}: pull --rebase (pick): local
+| aa72a59 HEAD@{2}: pull --rebase (start): checkout aa72a593777c11356e2cbacf1f220376bb114c2a
+| f595af0 HEAD@{3}: reset: moving to HEAD~1
+! Rebasing (1/1)\x0dSuccessfully rebased and updated refs/heads/main.
+
+$ cd ../up; commit six a; git checkout -q topic; commit side d; git checkout -q main; cd ../r; git pull origin main topic; git log -1 --format='%s%n%P'; git log --oneline --graph -6
+| local
+| aa72a593777c11356e2cbacf1f220376bb114c2a
+| * 30595c2 local
+| * aa72a59 five
+| * 9dceabe three
+| * 6f94462 two
+| * cc90686 one
+! From ../up
+!  * branch            main       -> FETCH_HEAD
+!  * branch            topic      -> FETCH_HEAD
+!    aa72a59..b823382  main       -> origin/main
+!    dce57af..3266bf0  topic      -> origin/topic
+! hint: You have divergent branches and need to specify how to reconcile them.
+! hint: You can do so by running one of the following commands sometime before
+! hint: your next pull:
+! hint:
+! hint:   git config pull.rebase false  # merge
+! hint:   git config pull.rebase true   # rebase
+! hint:   git config pull.ff only       # fast-forward only
+! hint:
+! hint: You can replace "git config" with "git config --global" to set a default
+! hint: preference for all repositories. You can also pass --rebase, --no-rebase,
+! hint: or --ff-only on the command line to override the configured default per
+! hint: invocation.
+! fatal: Need to specify how to reconcile divergent branches.
+
+$ echo dirty >> a; cd ../up; commit seven a; cd ../r; git pull --no-rebase; git pull --rebase; git checkout a
+! From ../up
+!    b823382..d94e4e0  main       -> origin/main
+! error: Your local changes to the following files would be overwritten by merge:
+! 	a
+! Please commit your changes or stash them before you merge.
+! Aborting
+! Merge with strategy ort failed.
+! error: cannot pull with rebase: You have unstaged changes.
+! error: Please commit or stash them.
+! Updated 1 path from the index
+
+$ commit clash a; git pull --no-rebase; git status; git merge --abort
+| Auto-merging a
+| CONFLICT (content): Merge conflict in a
+| Automatic merge failed; fix conflicts and then commit the result.
+| On branch main
+| Your branch and 'origin/main' have diverged,
+| and have 2 and 2 different commits each, respectively.
+|   (use "git pull" if you want to integrate the remote branch with yours)
+| 
+| You have unmerged paths.
+|   (fix conflicts and run "git merge --continue")
+|   (use "git merge --abort" to abort the merge)
+| 
+| Unmerged paths:
+|   (use "git add <file>..." to mark resolution)
+| 	both modified:   a
+| 
+| no changes added to commit (use "git add" and/or "git commit -a")
+
+$ git config pull.rebase true; git pull; git status; git rebase --abort; git config --unset pull.rebase
+| Auto-merging a
+| CONFLICT (content): Merge conflict in a
+| interactive rebase in progress; onto d94e4e0
+| Last commands done (2 commands done):
+|    pick 30595c2 # local
+|    pick c6c0ba2 # clash
+| No commands remaining.
+| You are currently rebasing branch 'main' on 'd94e4e0'.
+|   (fix conflicts and then run "git rebase --continue")
+|   (use "git rebase --skip" to skip this patch)
+|   (use "git rebase --abort" to check out the original branch)
+| 
+| Unmerged paths:
+|   (use "git restore --staged <file>..." to unstage)
+|   (use "git add <file>..." to mark resolution)
+| 	both modified:   a
+| 
+| no changes added to commit (use "git add" and/or "git commit -a")
+! Rebasing (1/2)\x0dRebasing (2/2)\x0derror: could not apply c6c0ba2... clash
+! hint: Resolve all conflicts manually, mark them as resolved with
+! hint: "git add/rm <conflicted_files>", then run "git rebase --continue".
+! hint: You can instead skip this commit: run "git rebase --skip".
+! hint: To abort and get back to the state before "git rebase", run "git rebase --abort".
+! hint: Disable this message with "git config set --global advice.mergeConflict false"
+! Could not apply c6c0ba2... # clash
+
+$ git pull --rebase --autostash -X theirs; git log --oneline -2
+| b3aea15 clash
+| fbf5fc8 local
+! Rebasing (1/2)\x0dRebasing (2/2)\x0dSuccessfully rebased and updated refs/heads/main.
+
+$ git checkout -q -b lonely; git pull; git pull origin; git pull origin nope
+! There is no tracking information for the current branch.
+! Please specify which branch you want to merge with.
+! See git-pull(1) for details.
+! 
+!     git pull <remote> <branch>
+! 
+! If you wish to set tracking information for this branch you can do so with:
+! 
+!     git branch --set-upstream-to=origin/<branch> lonely
+! 
+! You asked to pull from the remote 'origin', but did not specify
+! a branch. Because this is not the default configured remote
+! for your current branch, you must specify a branch on the command line.
+! fatal: couldn't find remote ref nope
+= 1
+
+$ git checkout -q --detach; git pull; git checkout -q main
+! You are not currently on a branch.
+! Please specify which branch you want to merge with.
+! See git-pull(1) for details.
+! 
+!     git pull <remote> <branch>
+! 
+
+$ git fetch --set-upstream origin topic; git config --get-regexp 'branch.main'; git fetch -u origin main:main; git fetch origin --depth 0; git fetch --unshallow
+| branch.main.remote origin
+| branch.main.merge refs/heads/topic
+! From ../up
+!  * branch            topic      -> FETCH_HEAD
+! From ../up
+!  ! [rejected] main       -> main  (non-fast-forward)
+! fatal: depth 0 is not a positive number
+! fatal: --unshallow on a complete repository does not make sense
+= 128
+
+$ git fetch origin HEAD; git fetch origin 'refs/tags/*:refs/tags/x/*'; git tag
+| light
+| v1.0
+| x/light
+| x/v1.0
+! From ../up
+!  * branch            HEAD       -> FETCH_HEAD
+! From ../up
+!  * [new tag]         light      -> x/light
+!  * [new tag]         v1.0       -> x/v1.0
+
+$ git fetch origin refs/heads/main:refs/heads/side/x refs/heads/topic:refs/heads/side/x; git fetch origin ':'; git fetch origin a..b
+! fatal: Cannot fetch both refs/heads/main and refs/heads/topic to refs/heads/side/x
+! From ../up
+!  * branch            HEAD       -> FETCH_HEAD
+! fatal: invalid refspec 'a..b'
+= 128
+
+$ git fetch origin tag v1.0; git fetch origin tag; cat .git/FETCH_HEAD
+| 1613d35f105da178ab1f255b6be2fdb5106f4e10		tag 'v1.0' of ../up
+! fatal: you need to specify a tag name
+
+$ git config --add remote.origin.fetch '^refs/heads/topic'; git update-ref -d refs/remotes/origin/topic; git fetch; git branch -r
+|   origin/HEAD -> origin/main
+|   origin/gone
+|   origin/main
+
+$ git fetch origin $(git -C ../up rev-parse main~1); cat .git/FETCH_HEAD; git fetch origin 1234567890123456789012345678901234567890 2>&1 | sort
+| b823382652bf1c9fd4eff2ddd33d4c71e1575cee		'b823382652bf1c9fd4eff2ddd33d4c71e1575cee' of ../up
+| fatal: git upload-pack: not our ref 1234567890123456789012345678901234567890
+| fatal: remote error: upload-pack: not our ref 1234567890123456789012345678901234567890
+! From ../up
+!  * branch            b823382652bf1c9fd4eff2ddd33d4c71e1575cee -> FETCH_HEAD
+
+$ git init -q ../s; cd ../s; git fetch --depth 2 ../up main; git log --oneline FETCH_HEAD; cat .git/shallow; git fetch --depth 1 ../up main; cat .git/shallow; cd ../r
+| d94e4e0 seven
+| b823382 six
+| b823382652bf1c9fd4eff2ddd33d4c71e1575cee
+| b823382652bf1c9fd4eff2ddd33d4c71e1575cee
+| d94e4e045feac1afeea115d53bcbb050536e55e6
+! From ../up
+!  * branch            main       -> FETCH_HEAD
+! From ../up
+!  * branch            main       -> FETCH_HEAD
+
+$ cd ../s; git remote add origin ../up; git fetch --deepen 1 origin; git log --oneline origin/main; git fetch --unshallow; ls .git/shallow; git log --oneline origin/main | wc -l; git fsck; cd ../r
+| d94e4e0 seven
+| b823382 six
+| 6
+! From ../up
+!  * [new branch]      gone       -> origin/gone
+!  * [new branch]      main       -> origin/main
+!  * [new branch]      topic      -> origin/topic
+!  * [new tag]         light      -> light
+! From ../up
+!  * [new tag]         v1.0       -> v1.0
+! ls: cannot access '.git/shallow': No such file or directory
+
+$ cd /w/r; git for-each-ref
+| dce57af6e2a49af459cb1228c3641eb5fe30dbf1 commit	refs/heads/copy
+| b3aea155fbed3b6b48d733d87ae2a2cc6795ceab commit	refs/heads/lonely
+| b3aea155fbed3b6b48d733d87ae2a2cc6795ceab commit	refs/heads/main
+| dce57af6e2a49af459cb1228c3641eb5fe30dbf1 commit	refs/heads/t3
+| dce57af6e2a49af459cb1228c3641eb5fe30dbf1 commit	refs/heads/topic2
+| d94e4e045feac1afeea115d53bcbb050536e55e6 commit	refs/remotes/origin/HEAD
+| aa72a593777c11356e2cbacf1f220376bb114c2a commit	refs/remotes/origin/gone
+| d94e4e045feac1afeea115d53bcbb050536e55e6 commit	refs/remotes/origin/main
+| aa72a593777c11356e2cbacf1f220376bb114c2a commit	refs/tags/light
+| 1613d35f105da178ab1f255b6be2fdb5106f4e10 tag	refs/tags/v1.0
+| aa72a593777c11356e2cbacf1f220376bb114c2a commit	refs/tags/x/light
+| 1613d35f105da178ab1f255b6be2fdb5106f4e10 tag	refs/tags/x/v1.0
+
+$ git status --porcelain=v2 --branch
+| # branch.oid b3aea155fbed3b6b48d733d87ae2a2cc6795ceab
+| # branch.head main
+| # branch.upstream origin/topic
+
+$ git ls-files -s
+| 100644 169adbaddd767a36d057744cf495cd44460a2eb8 0	a
+| 100644 40830374235df1c19661a2901b7ca73cc9499f3d 0	c
+
+$ git reflog show --all 2>/dev/null | sort
+| 30595c2 HEAD@{12}: pull --rebase (finish): returning to refs/heads/main
+| 30595c2 HEAD@{13}: pull --rebase (pick): local
+| 30595c2 refs/heads/main@{2}: pull --rebase (finish): refs/heads/main onto aa72a593777c11356e2cbacf1f220376bb114c2a
+| 45a3375 HEAD@{16}: pull --no-rebase: Merge made by the 'ort' strategy.
+| 45a3375 refs/heads/main@{4}: pull --no-rebase: Merge made by the 'ort' strategy.
+| 6f94462 HEAD@{19}: initial pull
+| 6f94462 refs/heads/main@{7}: initial pull
+| 6f94462 refs/remotes/origin/HEAD@{0}: fetch
+| 6f94462 refs/remotes/origin/main@{4}: fetch: storing head
+| 9dceabe HEAD@{18}: pull: Fast-forward
+| 9dceabe refs/heads/main@{6}: pull: Fast-forward
+| 9dceabe refs/remotes/origin/main@{3}: fetch: fast-forward
+| aa72a59 HEAD@{14}: pull --rebase (start): checkout aa72a593777c11356e2cbacf1f220376bb114c2a
+| aa72a59 refs/heads/copy@{1}: fetch origin main:refs/heads/copy topic:topic2 v1.0: storing head
+| aa72a59 refs/remotes/origin/gone@{0}: fetch: storing head
+| aa72a59 refs/remotes/origin/main@{2}: fetch --tags: fast-forward
+| b3aea15 HEAD@{0}: checkout: moving from b3aea155fbed3b6b48d733d87ae2a2cc6795ceab to main
+| b3aea15 HEAD@{1}: checkout: moving from lonely to HEAD
+| b3aea15 HEAD@{2}: checkout: moving from main to lonely
+| b3aea15 HEAD@{3}: pull --rebase --autostash -X theirs (finish): returning to refs/heads/main
+| b3aea15 HEAD@{4}: pull --rebase --autostash -X theirs (pick): clash
+| b3aea15 refs/heads/lonely@{0}: branch: Created from HEAD
+| b3aea15 refs/heads/main@{0}: pull --rebase --autostash -X theirs (finish): refs/heads/main onto d94e4e045feac1afeea115d53bcbb050536e55e6
+| b823382 refs/remotes/origin/main@{1}: pull origin main topic: fast-forward
+| c6c0ba2 HEAD@{10}: reset: moving to HEAD
+| c6c0ba2 HEAD@{11}: commit: clash
+| c6c0ba2 HEAD@{7}: rebase (abort): returning to refs/heads/main
+| c6c0ba2 refs/heads/main@{1}: commit: clash
+| d94e4e0 HEAD@{6}: pull --rebase --autostash -X theirs (start): checkout d94e4e045feac1afeea115d53bcbb050536e55e6
+| d94e4e0 HEAD@{9}: pull (start): checkout d94e4e045feac1afeea115d53bcbb050536e55e6
+| d94e4e0 refs/remotes/origin/main@{0}: pull --no-rebase: fast-forward
+| dce57af refs/heads/copy@{0}: fetch origin +topic:copy: forced-update
+| dce57af refs/heads/t3@{0}: fetch origin main:refs/remotes/origin/zz topic:t3: storing head
+| dce57af refs/heads/topic2@{0}: fetch origin main:refs/heads/copy topic:topic2 v1.0: storing head
+| f595af0 HEAD@{15}: reset: moving to HEAD~1
+| f595af0 HEAD@{17}: commit: local
+| f595af0 refs/heads/main@{3}: reset: moving to HEAD~1
+| f595af0 refs/heads/main@{5}: commit: local
+| fbf5fc8 HEAD@{5}: pull --rebase --autostash -X theirs (pick): local
+| fbf5fc8 HEAD@{8}: pull (pick): local
+
+$ find . -name .git -prune -o -type f -print | LC_ALL=C sort | while read -r f; do printf '== %s\n' "$f"; cat "$f"; done
+| == ./a
+| clash
+| == ./c
+| local
+
+$ cat .git/HEAD
+| ref: refs/heads/main
+

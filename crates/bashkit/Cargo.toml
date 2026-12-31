@@ -260,11 +260,6 @@ failpoints = ["fail/failpoints"]
 # Enable structured logging via tracing crate
 # Usage: cargo build --features logging
 logging = ["tracing"]
-# Enable git builtin for sandboxed git operations
-# Phase 1: Local operations (init, config, add, commit, status, log)
-# Phase 2 will add gix dependency for remote operations
-# Usage: cargo build --features git
-git = []
 # Enable ssh/scp/sftp builtins for remote command execution and file transfer
 # Usage: cargo build --features ssh
 ssh = ["russh"]
@@ -302,7 +297,7 @@ mcpfs = ["dep:anyhow", "tokio/time"]
 # Enable RealFs backend for accessing host filesystem directories
 # WARNING: This intentionally breaks the sandbox boundary.
 # Usage: cargo build --features realfs
-realfs = ["dep:rand", "dep:cap-std"]
+realfs = ["dep:rand", "dep:cap-std", "dep:rustix"]
 # Enable native-extension interop contracts such as bashkit::interop::fs.
 interop = ["tokio/rt-multi-thread"]
 
@@ -387,10 +382,6 @@ required-features = ["terminal"]
 [[example]]
 name = "agent_tool"
 required-features = ["http_client"]
-
-[[example]]
-name = "git_workflow"
-required-features = ["git"]
 
 [[example]]
 name = "ssh_supabase"
@@ -488,6 +479,11 @@ stacker = "0.1.25"
 # pulled in by `wasm_js`. A non-JS wasm embedder gets time_compat::host_clock
 # instead and links none of them: their imports would be unresolvable in a
 # runtime with no JS engine.
+# Reads from memory that the kernel answers at once (fs/realfs.rs). cap-std
+# brings it in as well.
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", default-features = false, features = ["std"], optional = true }
+
 [target.'cfg(target_family = "wasm")'.dependencies]
 web-time = { workspace = true, optional = true }
 

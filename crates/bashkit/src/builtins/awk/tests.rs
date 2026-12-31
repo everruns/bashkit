@@ -44,8 +44,6 @@ async fn run_awk(args: &[&str], stdin: Option<&str>) -> Result<ExecResult> {
         stdin: crate::builtins::test_stream_opt(stdin),
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -693,8 +691,6 @@ async fn run_awk_with_fs(
         stdin: crate::builtins::test_stream_opt(stdin),
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -933,8 +929,6 @@ async fn run_awk_with_file(
         stdin: crate::builtins::test_stream_opt(stdin),
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,
@@ -1176,8 +1170,6 @@ async fn run_awk_with_custom_fs(
         stdin: crate::builtins::test_stream_opt(stdin),
         #[cfg(feature = "http_client")]
         http_client: None,
-        #[cfg(feature = "git")]
-        git_client: None,
         #[cfg(feature = "ssh")]
         ssh_client: None,
         shell: None,

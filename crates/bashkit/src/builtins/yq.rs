@@ -166,8 +166,6 @@ impl Builtin for Yq {
                 stdin: Some(&jq_stdin),
                 #[cfg(feature = "http_client")]
                 http_client: ctx.http_client,
-                #[cfg(feature = "git")]
-                git_client: ctx.git_client,
                 #[cfg(feature = "ssh")]
                 ssh_client: ctx.ssh_client,
                 shell: ctx.shell,

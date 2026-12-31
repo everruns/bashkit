@@ -42,6 +42,16 @@ pub trait Command: Send + Sync {
     fn llm_hint(&self) -> Option<&'static str> {
         None
     }
+
+    /// A plan that runs other commands, for invocations that need one, such as
+    /// `git commit` opening `$EDITOR`. `Some` replaces [`execute`](Self::execute)
+    /// for this invocation, as [`Builtin::execution_plan`] does.
+    async fn execution_plan(
+        &self,
+        _ctx: &BuiltinContext<'_>,
+    ) -> Result<Option<crate::ExecutionPlan>> {
+        Ok(None)
+    }
 }
 
 /// Capabilities available for one command invocation.
@@ -66,6 +76,8 @@ pub struct CommandContext<'a> {
     /// without network access.
     #[cfg(feature = "http_client")]
     pub http_client: Option<Arc<crate::HttpClient>>,
+    now: crate::time_compat::SystemTime,
+    home: Option<String>,
     extensions: Arc<crate::ExecutionExtensions>,
 }
 
@@ -75,6 +87,19 @@ impl CommandContext<'_> {
         self.execution_extension::<crate::builtins::ExecutionDeadline>()?
             .try_with(crate::builtins::ExecutionDeadline::remaining)
             .ok()
+    }
+
+    /// The time the script sees, which a host can fix or shift
+    /// (THREAT[TM-INF-018]). Never read the host clock for a time that a
+    /// script can observe.
+    pub fn now(&self) -> crate::time_compat::SystemTime {
+        self.now
+    }
+
+    /// The user's home directory, `$HOME`. The shell sets it without exporting
+    /// it, so [`env`](Self::env) has it only when the host or script does.
+    pub fn home(&self) -> Option<&str> {
+        self.home.as_deref()
     }
 
     /// A revocable request-scoped host extension.
@@ -104,6 +129,13 @@ struct InputState {
     _storage: crate::ExecutionBudgetLease,
 }
 
+fn budget_of(ctx: &BuiltinContext<'_>) -> Result<ExecutionBudget> {
+    ctx.execution_budget()
+        .ok_or_else(|| Error::Internal("missing command budget".into()))?
+        .try_with(Clone::clone)
+        .map_err(|_| Error::Cancelled)
+}
+
 /// A clone shares the input cursor; every operation checks its request budget.
 #[derive(Clone)]
 pub struct CommandInput {
@@ -123,6 +155,25 @@ impl CommandInput {
                 _storage: budget.lease_bytes(0)?,
             })),
             budget: budget.clone(),
+        })
+    }
+
+    /// The input of a builtin, for the driver of an
+    /// [`ExecutionPlan`](crate::ExecutionPlan): it outlives the context, and
+    /// the commands it runs do not share this input.
+    pub fn of(ctx: &BuiltinContext<'_>) -> Result<Self> {
+        let budget = budget_of(ctx)?;
+        let storage = budget.lease_bytes(ctx.stdin.map_or(0, StreamData::len))?;
+        Ok(Self {
+            budget,
+            state: Arc::new(tokio::sync::Mutex::new(InputState {
+                buffered: ctx.stdin.cloned().unwrap_or_default(),
+                offset: 0,
+                pipe: ctx.shell.as_ref().and_then(|s| s.stdin_pipe.clone()),
+                #[cfg(feature = "interop")]
+                remote: None,
+                _storage: storage,
+            })),
         })
     }
 
@@ -338,6 +389,8 @@ pub(crate) struct RemoteCall<'a> {
     pub io: Arc<dyn RemoteIo>,
     #[cfg(feature = "http_client")]
     pub http_client: Option<Arc<crate::HttpClient>>,
+    pub now: crate::time_compat::SystemTime,
+    pub home: Option<String>,
     pub deadline: Option<std::time::Duration>,
 }
 
@@ -379,6 +432,8 @@ impl<'a> RemoteCall<'a> {
             stderr: output(Stream::Err),
             #[cfg(feature = "http_client")]
             http_client: self.http_client,
+            now: self.now,
+            home: self.home,
             extensions: Arc::new(extensions),
         })
     }
@@ -409,11 +464,7 @@ pub(crate) struct CommandIo {
 
 impl CommandIo {
     pub(crate) fn new(ctx: &BuiltinContext<'_>) -> Result<Self> {
-        let budget = ctx
-            .execution_budget()
-            .ok_or_else(|| Error::Internal("missing command budget".into()))?
-            .try_with(Clone::clone)
-            .map_err(|_| Error::Cancelled)?;
+        let budget = budget_of(ctx)?;
         // Collected output is on its way to a redirect, a variable or the
         // caller's accumulator, not yet the final result: it is bounded by the
         // request's live-memory budget (an error when exceeded), as a
@@ -565,24 +616,18 @@ impl Builtin for CommandAdapter {
         self.command.llm_hint()
     }
 
+    async fn execution_plan(
+        &self,
+        ctx: &BuiltinContext<'_>,
+    ) -> Result<Option<crate::ExecutionPlan>> {
+        self.command.execution_plan(ctx).await
+    }
+
     async fn execute(&self, ctx: BuiltinContext<'_>) -> Result<ExecResult> {
         let io = CommandIo::new(&ctx)?;
         let budget = io.stdout.budget.clone();
-        let input_pipe = ctx.shell.as_ref().and_then(|s| s.stdin_pipe.clone());
         let consumed_slot = ctx.shell.as_ref().and_then(|s| s.stdin_consumed.clone());
-        let input_storage = budget.lease_bytes(ctx.stdin.map_or(0, StreamData::len))?;
-        let buffered = ctx.stdin.cloned().unwrap_or_default();
-        let input = CommandInput {
-            budget: budget.clone(),
-            state: Arc::new(tokio::sync::Mutex::new(InputState {
-                buffered,
-                offset: 0,
-                pipe: input_pipe,
-                #[cfg(feature = "interop")]
-                remote: None,
-                _storage: input_storage,
-            })),
-        };
+        let input = CommandInput::of(&ctx)?;
         // The shell keeps what the command did not read for the next reader
         // (`seq 3 | while read n; do cmd; done`).
         let input_state = Arc::clone(&input.state);
@@ -597,6 +642,12 @@ impl Builtin for CommandAdapter {
             stderr: io.stderr.clone(),
             #[cfg(feature = "http_client")]
             http_client: ctx.http_client.cloned(),
+            now: ctx.now(),
+            home: ctx
+                .env
+                .get("HOME")
+                .or_else(|| ctx.variables.get("HOME"))
+                .cloned(),
             extensions: ctx
                 .shell
                 .as_ref()

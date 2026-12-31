@@ -2275,9 +2275,6 @@ pub struct Interpreter {
     /// HTTP client for network builtins (curl, wget)
     #[cfg(feature = "http_client")]
     http_client: Option<Arc<crate::network::HttpClient>>,
-    /// Git client for git builtins
-    #[cfg(feature = "git")]
-    git_client: Option<Arc<crate::builtins::git::GitClient>>,
     /// SSH client for ssh/scp/sftp builtins
     #[cfg(feature = "ssh")]
     ssh_client: Option<Arc<crate::builtins::ssh::SshClient>>,
@@ -2934,10 +2931,6 @@ impl Interpreter {
             Arc::new(builtins::Id::with_username(&username_val)),
         );
 
-        // Git builtin (requires git feature and configuration at runtime)
-        #[cfg(feature = "git")]
-        builtins.insert("git".to_string(), Arc::new(builtins::Git));
-
         // SSH builtins (requires ssh feature and configuration at runtime)
         #[cfg(feature = "ssh")]
         {
@@ -3070,8 +3063,6 @@ impl Interpreter {
             test_set_vars: Vec::new(),
             #[cfg(feature = "http_client")]
             http_client: None,
-            #[cfg(feature = "git")]
-            git_client: None,
             #[cfg(feature = "ssh")]
             ssh_client: None,
             job_stdin: Default::default(),
@@ -3335,8 +3326,6 @@ impl Interpreter {
             lineno_unset: self.lineno_unset,
             #[cfg(feature = "http_client")]
             http_client: self.http_client.clone(),
-            #[cfg(feature = "git")]
-            git_client: self.git_client.clone(),
             #[cfg(feature = "ssh")]
             ssh_client: self.ssh_client.clone(),
             stdin: Default::default(),
@@ -4619,14 +4608,6 @@ impl Interpreter {
     #[cfg(feature = "http_client")]
     pub(crate) fn http_client_mut(&mut self) -> Option<&mut crate::network::HttpClient> {
         self.http_client.as_mut().and_then(Arc::get_mut)
-    }
-
-    /// Set the git client for git builtins.
-    ///
-    /// This is only available when the `git` feature is enabled.
-    #[cfg(feature = "git")]
-    pub fn set_git_client(&mut self, client: crate::builtins::git::GitClient) {
-        self.git_client = Some(Arc::new(client));
     }
 
     /// Set the SSH client for ssh/scp/sftp builtins.
@@ -11114,8 +11095,6 @@ impl Interpreter {
                     stdin,
                     #[cfg(feature = "http_client")]
                     http_client: http_client.as_ref(),
-                    #[cfg(feature = "git")]
-                    git_client: self.git_client.as_deref(),
                     #[cfg(feature = "ssh")]
                     ssh_client: self.ssh_client.as_deref(),
                     shell: Some(shell_ref),
@@ -11269,8 +11248,6 @@ impl Interpreter {
                 stdin,
                 #[cfg(feature = "http_client")]
                 http_client: http_client.as_ref(),
-                #[cfg(feature = "git")]
-                git_client: self.git_client.as_deref(),
                 #[cfg(feature = "ssh")]
                 ssh_client: self.ssh_client.as_deref(),
                 shell: Some(shell_ref),
