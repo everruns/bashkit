@@ -1185,7 +1185,7 @@ async fn exec(repo: &mut Repo, command: &str, flags: &Flags) -> Res<i32> {
             &top,
             false,
         )
-        .await
+        .await?
     else {
         return Err(GitError::fatal("commands cannot run here"));
     };

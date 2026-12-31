@@ -1,11 +1,11 @@
-# Fork of pydantic/monty monty-types-1.5.0 (MIT) for bashkit's in-process Python.
+# Fork of pydantic/monty monty-types-1.7.0 (MIT) for bashkit's in-process Python.
 #
 # Important decision (security): bashkit runs many tenants' Python in one
 # process. Upstream Monty enforces `max_memory` through a process-wide
 # allocator counter and has no in-VM host checkpoint, so bashkit carries a
 # small patch in `bashkit-monty-types` (`set_memory_probe`, pydantic/monty#740,
 # and `set_checkpoint_hook`) and republishes `monty` against it. Source is
-# upstream monty-types-1.5.0 unchanged except marked edits; the library names stay `monty` /
+# upstream monty-types-1.7.0 unchanged except marked edits; the library names stay `monty` /
 # `monty_types` so code reads as upstream. Drop both crates once upstream ships
 # the hooks. See knowledge/runtimes/python-builtin.md.
 #
@@ -22,7 +22,7 @@ rust-version = "1.96"
 authors = ["Samuel Colvin <samuel@pydantic.dev>", "Everruns"]
 license = "MIT"
 repository.workspace = true
-description = "Fork of pydantic/monty's monty-types 1.5.0 with an embedder memory probe and checkpoint hook, for bashkit's python3"
+description = "Fork of pydantic/monty's monty-types 1.7.0 with an embedder memory probe and checkpoint hook, for bashkit's python3"
 keywords = ["python", "interpreter", "sandbox", "bashkit"]
 categories = ["compilers", "emulators"]
 readme = "README.md"
@@ -36,22 +36,23 @@ test = false
 doctest = false
 
 [dependencies]
-chrono = { version = "0.4", features = ["serde"] }
-jiff = { version = "0.2", features = ["std", "serde"], default-features = false }
+jiff = { version = "1.0", features = ["std", "serde"], default-features = false }
+# bashkit fork: 1.6 and later need Rust 1.98, see bashkit-monty/Cargo.toml.
 monty-macros = { version = "=1.5.0" }
 num-bigint = { version = "0.4", features = ["serde"] }
 num-traits = { version = "0.2" }
-ruff_python_stdlib = { version = "0.0.14" }
+# bashkit fork: 0.0.15 is the last ruff release that builds on Rust 1.96.
+ruff_python_stdlib = { version = "0.0.15" }
 serde = { version = "1.0", features = ["derive", "rc"] }
 serde_bytes = { version = "0.11" }
-strum = { version = "0.27", features = ["derive", "phf"] }
+strum = { version = "0.28", features = ["derive", "phf"] }
 unicode-general-category = { version = "1" }
 
-[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+[target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dependencies]
 web-time = { version = "1.1" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-nix = { version = "0.32", features = ["fs", "time"], optional = true } # bashkit fork: follow nix 0.32 (upstream monty-types 1.5.0 pins 0.31); only ClockId/time use, unaffected by accept/vmsplice breaking changes
+nix = { version = "0.32", features = ["fs", "time"], optional = true } # bashkit fork: follow nix 0.32 (upstream monty-types 1.7.0 pins 0.31); only ClockId/time use, unaffected by accept/vmsplice breaking changes
 
 [features]
 cpu-clock = ["dep:nix"]

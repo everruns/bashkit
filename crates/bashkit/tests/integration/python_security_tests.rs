@@ -288,6 +288,79 @@ mod blackbox_class_escape {
 mod whitebox_resource_limits {
     use super::*;
 
+    /// A repr that goes over the memory limit has to stop there. It used to cut
+    /// off one container at a time and never look at the clock again.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn shared_graph_repr_over_the_memory_limit_stops() {
+        for (name, code) in [
+            (
+                "partial",
+                "from functools import partial\nx = partial(print)\nfor _ in range(30):\n    x = partial(print, x, x)\ns = repr(x)",
+            ),
+            (
+                "list",
+                "x = [\"a\" * 1000]\nfor _ in range(30):\n    x = [x, x]\ns = repr(x)",
+            ),
+        ] {
+            let mut bash = bash_python_limits(
+                PythonLimits::default()
+                    .max_memory(4 * 1024 * 1024)
+                    .max_duration(std::time::Duration::from_secs(5)),
+            );
+            let script = format!("python3 -c '{code}'");
+            let started = std::time::Instant::now();
+            let task = tokio::spawn(async move { bash.exec(&script).await });
+            let r = tokio::time::timeout(std::time::Duration::from_secs(30), task)
+                .await
+                .unwrap_or_else(|_| panic!("{name}: still running after 30s"))
+                .unwrap()
+                .unwrap();
+            assert_eq!(r.exit_code, 1, "{name}: {}", r.stderr);
+            assert!(r.stderr.contains("MemoryError"), "{name}: {}", r.stderr);
+            assert!(
+                started.elapsed() < std::time::Duration::from_secs(15),
+                "{name}: took {:?}",
+                started.elapsed()
+            );
+        }
+    }
+
+    /// Class inheritance is new in Monty 1.7: building and walking long chains
+    /// stays inside the limits.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn class_hierarchies_respect_time_limit() {
+        let chain = "def child(B):\n    class C(B): pass\n    return C\nclass A:\n    v = 1\n";
+        for (name, code) in [
+            ("build", format!("{chain}while True: A = child(A)")),
+            (
+                "lookup",
+                format!("{chain}for _ in range(200): A = child(A)\na = A()\nwhile True: a.v"),
+            ),
+            (
+                "fields",
+                "from dataclasses import dataclass\n@dataclass\nclass A:\n    a: int = 1\n    b: int = 1\ndef child(B):\n    @dataclass\n    class C(B):\n        c: int = 1\n    return C\nwhile True: A = child(A)".to_owned(),
+            ),
+        ] {
+            let mut bash = bash_python_limits(
+                PythonLimits::default().max_duration(std::time::Duration::from_millis(500)),
+            );
+            let script = format!("python3 -c '{code}'");
+            let started = std::time::Instant::now();
+            let task = tokio::spawn(async move { bash.exec(&script).await });
+            let r = tokio::time::timeout(std::time::Duration::from_secs(20), task)
+                .await
+                .unwrap_or_else(|_| panic!("{name}: still running after 20s"))
+                .unwrap()
+                .unwrap();
+            assert_eq!(r.exit_code, 124, "{name}: {}", r.stderr);
+            assert!(
+                started.elapsed() < std::time::Duration::from_secs(10),
+                "{name}: took {:?}",
+                started.elapsed()
+            );
+        }
+    }
+
     /// Regression: walking a shared graph (`x = [x, x]` thirty times is
     /// 2^30 nested two-item lists, or two-field dataclasses) in repr, `==`, `<` or `in` never read the
     /// clock, because the fork polled time by the index within one list. It ran for minutes past
@@ -319,6 +392,35 @@ mod whitebox_resource_limits {
             (
                 "dataclass",
                 "from dataclasses import dataclass\n@dataclass\nclass D:\n    a: object\n    b: object\nd = D(1, 1)\nfor _ in range(30):\n    d = D(d, d)\ns = repr(d)",
+            ),
+            // These walks had no clock check of their own in upstream Monty.
+            (
+                "dataclass eq",
+                "from dataclasses import dataclass\n@dataclass\nclass D:\n    a: object\n    b: object\ndef make():\n    d = D(1, 1)\n    for _ in range(30):\n        d = D(d, d)\n    return d\nb = make() == make()",
+            ),
+            (
+                "dataclass hash",
+                "from dataclasses import dataclass\n@dataclass(frozen=True)\nclass D:\n    a: object\n    b: object\ndef make():\n    d = D(1, 1)\n    for _ in range(30):\n        d = D(d, d)\n    return d\nh = hash(make())",
+            ),
+            (
+                "child dataclass eq",
+                "from dataclasses import dataclass\n@dataclass\nclass D:\n    a: object\n    b: object\n@dataclass\nclass E(D):\n    c: object\ndef make():\n    d = E(1, 1, 1)\n    for _ in range(30):\n        d = E(d, d, 1)\n    return d\nb = make() == make()",
+            ),
+            (
+                "namedtuple eq",
+                "from collections import namedtuple\nN = namedtuple(\"N\", \"a b\")\ndef make():\n    d = N(1, 1)\n    for _ in range(30):\n        d = N(d, d)\n    return d\nb = make() == make()",
+            ),
+            (
+                "deque eq",
+                "from collections import deque\ndef make():\n    d = deque([1])\n    for _ in range(30):\n        d = deque([d, d])\n    return d\nb = make() == make()",
+            ),
+            (
+                "isinstance",
+                "def make():\n    d = (str,)\n    for _ in range(30):\n        d = (d, d)\n    return d\nb = isinstance(1, make())",
+            ),
+            (
+                "deepcopy",
+                "import copy\ndef make():\n    d = (1,)\n    for _ in range(30):\n        d = (d, d)\n    return d\nc = copy.deepcopy(make())",
             ),
         ] {
             let mut bash = bash_python_limits(

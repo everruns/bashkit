@@ -18,8 +18,10 @@ Crate `bashkit-git` in `contrib/git`, from 0.27. Up to 0.26 `git` was a feature 
 real repositories behind a writable mount (TM-GIT-016). That one is removed, with
 `GitConfig`, `BashBuilder::git` and the feature.
 
-The CLI, the C API, the Java package and the eval register it. Python and Node do
-not have it yet; there it would be an [add-on package](add-on-packages.md).
+The CLI, the C API, the Java package and the eval register it. Python and Node have
+it as an [add-on package](add-on-packages.md) (`contrib/git/python`,
+`contrib/git/node`), browsers as `@everruns/bashkit-wasm/git`, a bundle of its own
+without the network client (4.9 MB compressed, 3.0 MB without git).
 
 ## Decisions
 
@@ -56,8 +58,8 @@ not have it yet; there it would be an [add-on package](add-on-packages.md).
 Facts that are not obvious in the code:
 
 - A command that may start another one (an editor, a hook, an alias with `!`,
-  `rebase --exec`) runs as an `ExecutionPlan::Driver`: the shell runs the steps, so
-  its limits and its terminal hold for them.
+  `rebase --exec`) says so in `Command::runs_commands` and starts it with
+  `CommandContext::shell`: the shell runs it, so its limits and its terminal hold.
 - Names that are not UTF-8 are kept as private characters (U+10FF00 plus the byte)
   and refused on checkout, since paths of the VFS are text.
 - Received packs are stored as they came. Packs we write hold whole objects, no
@@ -88,10 +90,14 @@ In CI, `contrib/git/tests`:
 
 - `corpus.rs` replays the scripts in `tests/corpus` and compares with the outputs of
   real git recorded there. Every script runs on an in-memory filesystem, an
-  overlay, a namespace and a host folder.
+  overlay, a namespace and a host folder, and through the binary interface of the
+  add-on packages. `crates/bashkit-wasm/__test__/git.test.mjs` runs them all on the
+  browser bundle, and `scripts/test-git-browser.mjs` checks Chromium.
 - `folders.rs`: files that are made when read, read-only folders, snapshots, two
   shells in one repository, an MCP server in the working tree.
-- `http.rs`: clone, fetch and push against `git http-backend`, checked with `fsck`.
+- `http.rs`: clone, fetch and push against `git http-backend`, checked with `fsck`,
+  and a branch that we and real git work on in turns: merges, rebases, conflicts,
+  force pushes.
 - `hostile.rs`: hand-made repositories that want to do harm. `limits.rs`: commands
   cut off at every point, full disks, time and memory.
 - `terminal.rs`, `host.rs`, and unit tests in the modules.
@@ -101,7 +107,10 @@ reflogs with the fixed dates of the scripts, and a recording then changes by its
 
 Outside CI, `verifiers/git` scores how close the command is to real git: random
 sessions in both, both in turns in one repository, upstream's own test suite,
-speed, coverage. Its README has the points and the latest result. Run it before a
+speed, coverage. `roundtrip.py` does the work of `http.rs` on a real server, with
+commits pushed to a branch of a GitHub repository. Servers differ: GitHub answers
+500 to a push from a shallow clone when the `shallow` line has no end of line, which
+`git http-backend` accepts. Its README has the points and the latest result. Run it before a
 release that changes `contrib/git`, and after moving to a new upstream version.
 
 `contrib/git/benches/git.rs` measures beside real git, on a made-up repository or

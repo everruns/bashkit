@@ -1,5 +1,4 @@
 use std::{
-    borrow::Cow,
     collections::hash_map::DefaultHasher,
     fmt::Write,
     hash::{Hash, Hasher},
@@ -12,15 +11,17 @@ use monty_types::ExcType;
 use crate::{
     annotations,
     args::ArgValues,
-    asyncio::{Awaiter, Coroutine, ExternalFuture, ExternalFutureState, GatherFuture, GatherState},
+    asyncio::{
+        Awaiter, Coroutine, ExternalFuture, ExternalFutureState, GatherFuture, GatherState, TaskFuture,
+        TaskFutureState, WaitFuture, WaitFutureState,
+    },
     bytecode::{CallResult, VM},
     defer_drop,
     exception_private::{ExcTypeExt, RunResult, SimpleException},
-    expressions::CmpOperator,
-    hash::{HashValue, identity_hash},
-    heap::{DropWithContext, HeapId, HeapItem, HeapObjectRead, HeapReadOutput},
+    hash::HashValue,
+    heap::{HeapId, HeapItem, HeapObjectRead, HeapReadOutput},
     intern::FunctionId,
-    types::{LazyHeapSet, LongInt, PyTrait, Type},
+    types::{LazyHeapSet, LongInt, PyTrait, Type, TypeRef},
     value::{EitherStr, Value},
 };
 
@@ -41,7 +42,7 @@ macro_rules! heap_payloads {
     ($consumer:ident) => {
         $consumer! {
             #[serde(rename = "S")]
-            Str(inline $crate::types::Str),
+            Str(inline $crate::types::HeapStr),
             #[serde(rename = "B")]
             Bytes(inline $crate::types::Bytes),
             #[serde(rename = "L")]
@@ -122,6 +123,8 @@ macro_rules! heap_payloads {
             SetIterator(inline $crate::types::SetIterator),
             /// A `callable_iterator` object from `iter(callable, sentinel)`.
             CallableIterator(inline $crate::types::callable_iterator::CallableIterator),
+            /// A lazy `map` or `filter`, retaining its callback and source iterators.
+            MapFilter(boxed $crate::types::map_filter::MapFilter),
             /// An arbitrary-precision integer used when a Python `int` does not fit in `i64`.
             #[serde(rename = "G")]
             LongInt(inline $crate::types::LongInt),
@@ -137,6 +140,10 @@ macro_rules! heap_payloads {
             GatherFuture(boxed $crate::asyncio::GatherFuture),
             /// An external future driven by the host.
             ExternalFuture(boxed $crate::asyncio::ExternalFuture),
+            /// A Python-visible `asyncio.Task` handle and completion record.
+            Task(boxed $crate::asyncio::TaskFuture),
+            /// An `asyncio.wait()` result tracking its inputs to completion.
+            WaitFuture(boxed $crate::asyncio::WaitFuture),
             /// A filesystem path from `pathlib.Path`.
             Path(inline $crate::types::Path),
             /// A path-backed file object returned by `open()`.
@@ -268,10 +275,13 @@ impl HeapData {
             | Self::DictValueIterator(_)
             | Self::SetIterator(_)
             | Self::CallableIterator(_)
+            | Self::MapFilter(_)
             | Self::Module(_)
             | Self::Coroutine(_)
             | Self::GatherFuture(_)
             | Self::ExternalFuture(_)
+            | Self::Task(_)
+            | Self::WaitFuture(_)
             | Self::Partial(_)
             | Self::GenericAlias(_)
             | Self::Union(_)
@@ -334,14 +344,14 @@ impl HeapData {
         )
     }
 
-    /// Returns the Python `Type` for this heap data without requiring VM access.
+    /// Returns the Python type of this heap data without requiring VM access.
     ///
     /// This is a lightweight alternative to the `PyTrait::py_type` dispatch on
     /// `HeapReadOutput`, useful in error messages and diagnostics where only a
     /// `&Heap` is available (not a full `&VM`).
     #[must_use]
-    pub(crate) fn py_type(&self) -> Type {
-        match self {
+    pub(crate) fn py_type(&self) -> TypeRef {
+        TypeRef::Native(match self {
             Self::Str(_) => Type::Str,
             Self::Bytes(_) => Type::Bytes,
             Self::List(_) => Type::List,
@@ -365,12 +375,12 @@ impl HeapData {
             Self::Cell(_) => Type::Cell,
             Self::Range(_) => Type::Range,
             Self::Slice(_) => Type::Slice,
-            Self::Exception(e) => Type::Exception(e.exc_type()),
-            Self::HostClass(_) => Type::HostClass,
-            Self::HostClassType(_) => Type::Type,
-            // A class object's type is `type`; an instance's carries its class id.
-            Self::Class(_) => Type::Type,
-            Self::Instance(instance) => Type::Instance(instance.class()),
+            Self::Exception(e) => Type::from(e.exc_type()),
+            // An instance's type is its class object.
+            Self::HostClass(instance) => return TypeRef::Class(instance.class_id()),
+            Self::Instance(instance) => return TypeRef::Class(instance.class()),
+            // A class object's type is `type`.
+            Self::HostClassType(_) | Self::Class(_) => Type::Type,
             Self::BoundMethod(_) => Type::Function,
             Self::DataclassField(_) => Type::DataclassField,
             Self::DataclassMethod(_) => Type::Function,
@@ -379,6 +389,8 @@ impl HeapData {
             Self::Complex(_) => Type::Complex,
             Self::Module(_) => Type::Module,
             Self::Coroutine(_) | Self::GatherFuture(_) | Self::ExternalFuture(_) => Type::Coroutine,
+            Self::Task(_) => Type::Task,
+            Self::WaitFuture(_) => Type::Coroutine,
             Self::Path(_) => Type::Path,
             Self::OpenFile(file) => file.file_type(),
             Self::RePattern(_) => Type::RePattern,
@@ -399,6 +411,7 @@ impl HeapData {
             Self::DictValueIterator(_) => Type::DictValueIterator,
             Self::SetIterator(_) => Type::SetIterator,
             Self::CallableIterator(_) => Type::CallableIterator,
+            Self::MapFilter(iter) => iter.py_type(),
             Self::Itertools(i) => i.py_type(),
             Self::DirScan(scan) => scan.py_type(),
             Self::Csv(csv) => csv.py_type(),
@@ -406,7 +419,7 @@ impl HeapData {
             Self::DecimalContext(_) => Type::DecimalContext,
             Self::DecimalSignalDict(_) => Type::DecimalSignalDict,
             Self::DecimalContextManager(_) => Type::DecimalContextManager,
-        }
+        })
     }
 }
 
@@ -518,8 +531,8 @@ fn call_def(
 }
 
 impl<'h> PyTrait<'h> for HeapObjectRead<'h, Closure> {
-    fn py_type(&self, _: &VM<'h>) -> Type {
-        Type::Function
+    fn py_type(&self, _: &VM<'h>) -> TypeRef {
+        Type::Function.into()
     }
 
     fn py_len(&self, _: &VM<'h>) -> Option<usize> {
@@ -575,8 +588,8 @@ impl<'h> PyTrait<'h> for HeapObjectRead<'h, Closure> {
 }
 
 impl<'h> PyTrait<'h> for HeapObjectRead<'h, FunctionDefaults> {
-    fn py_type(&self, _: &VM<'h>) -> Type {
-        Type::Function
+    fn py_type(&self, _: &VM<'h>) -> TypeRef {
+        Type::Function.into()
     }
 
     fn py_len(&self, _: &VM<'h>) -> Option<usize> {
@@ -670,9 +683,7 @@ impl HeapItem for GatherFuture {
         // completed successfully. `Pending` and `Failed` carry no heap refs.
         match &mut self.state {
             GatherState::Awaited(awaited) => {
-                if let Awaiter::GatherSlot { gather, .. } = &awaited.awaiter {
-                    stack.push(*gather);
-                }
+                stack.extend(awaited.awaiter.heap_ref());
                 for result in awaited.results.iter_mut().flatten() {
                     result.py_dec_ref_ids(stack);
                 }
@@ -685,436 +696,50 @@ impl HeapItem for GatherFuture {
 
 impl HeapItem for ExternalFuture {
     fn py_dec_ref_ids(&mut self, stack: &mut Vec<HeapId>) {
-        // `Pending { awaiter: Some(Awaiter::GatherSlot { gather, .. }) }`
-        // owns an inc_ref on `gather` — release it when this entry is
-        // freed. `Awaiter::Task` and `None` own nothing. `Resolved` owns
-        // the cached value; `Failed` carries no heap refs. A pending sleep
-        // result is owned until resolution takes it.
+        // A pending awaiter owns the reference reported by
+        // `Awaiter::heap_ref` (a gather, wait future or task) — release it
+        // when this entry is freed. `Awaiter::Task` and `None` own nothing.
+        // `Resolved` owns the cached value; `Failed` carries no heap refs. A
+        // pending sleep result is owned until resolution takes it.
         if let Some(result) = &mut self.sleep_result {
             result.py_dec_ref_ids(stack);
         }
         match &mut self.state {
             ExternalFutureState::Resolved(value) => value.py_dec_ref_ids(stack),
-            ExternalFutureState::Pending {
-                awaiter: Some(Awaiter::GatherSlot { gather, .. }),
-            } => stack.push(*gather),
-            ExternalFutureState::Pending {
-                awaiter: None | Some(Awaiter::Task(_)),
+            ExternalFutureState::Pending { awaiter: Some(awaiter) } => {
+                stack.extend(awaiter.heap_ref());
             }
-            | ExternalFutureState::Failed(_) => {}
+            ExternalFutureState::Pending { awaiter: None } | ExternalFutureState::Failed(_) => {}
         }
     }
 }
 
-/// Exhaustive concrete-type dispatch shared by storage and logical views.
-macro_rules! heap_read_output_py_trait_forward {
-    ($self:expr, |$value:ident| $body:expr, else $fallback:expr) => {
-        $crate::heap_data::heap_read_output_py_trait_forward!(
-            $self, |$value| $body, {
-                Self::LongInt($value) => $body,
-                Self::Cell(_)
-                | Self::Exception(_)
-                | Self::Module(_)
-                | Self::Coroutine(_)
-                | Self::GatherFuture(_)
-                | Self::ExternalFuture(_) => $fallback,
-            }
-        )
-    };
-    ($self:expr, |$value:ident| $body:expr, {$($custom:tt)*}) => {
-        match $self {
-            Self::Str($value) => $body,
-            Self::Bytes($value) => $body,
-            Self::List($value) => $body,
-            Self::Deque($value) => $body,
-            Self::ListIterator($value) => $body,
-            Self::DequeIterator($value) => $body,
-            Self::TupleIterator($value) => $body,
-            Self::StringIterator($value) => $body,
-            Self::BytesIterator($value) => $body,
-            Self::RangeIterator($value) => $body,
-            Self::DictKeyIterator($value) => $body,
-            Self::DictItemIterator($value) => $body,
-            Self::DictValueIterator($value) => $body,
-            Self::SetIterator($value) => $body,
-            Self::CallableIterator($value) => $body,
-            Self::Itertools($value) => $body,
-            Self::DirScan($value) => $body,
-            Self::Csv($value) => $body,
-            Self::Partial($value) => $body,
-            Self::Random($value) => $body,
-            Self::HashObject($value) => $body,
-            Self::GenericAlias($value) => $body,
-            Self::Union($value) => $body,
-            Self::ForwardRef($value) => $body,
-            Self::LruCache($value) => $body,
-            Self::Tuple($value) => $body,
-            Self::NamedTuple($value) => $body,
-            Self::NamedTupleClass($value) => $body,
-            Self::Dict($value) => $body,
-            Self::DictKeysView($value) => $body,
-            Self::DictItemsView($value) => $body,
-            Self::DictValuesView($value) => $body,
-            Self::Set($value) => $body,
-            Self::FrozenSet($value) => $body,
-            Self::Range($value) => $body,
-            Self::Slice($value) => $body,
-            Self::HostClass($value) => $body,
-            Self::HostClassType($value) => $body,
-            Self::Class($value) => $body,
-            Self::Instance($value) => $body,
-            Self::BoundMethod($value) => $body,
-            Self::DataclassField($value) => $body,
-            Self::DataclassMethod($value) => $body,
-            Self::DataclassParams($value) => $body,
-            Self::Complex($value) => $body,
-            Self::Path($value) => $body,
-            Self::OpenFile($value) => $body,
-            Self::RePattern($value) => $body,
-            Self::ReMatch($value) => $body,
-            Self::Date($value) => $body,
-            Self::DateTime($value) => $body,
-            Self::Time($value) => $body,
-            Self::TimeDelta($value) => $body,
-            Self::TimeZone($value) => $body,
-            Self::Closure($value) => $body,
-            Self::FunctionDefaults($value) => $body,
-            Self::ExtFunction($value) => $body,
-            Self::Decimal($value) => $body,
-            Self::DecimalContext($value) => $body,
-            Self::DecimalSignalDict($value) => $body,
-            Self::DecimalContextManager($value) => $body,
-            $($custom)*
+impl HeapItem for TaskFuture {
+    fn py_dec_ref_ids(&mut self, stack: &mut Vec<HeapId>) {
+        stack.push(self.coroutine_id);
+        stack.extend(self.awaiters.iter().filter_map(Awaiter::heap_ref));
+        if let TaskFutureState::Completed(value) = &mut self.state {
+            value.py_dec_ref_ids(stack);
         }
-    };
+    }
 }
 
-pub(crate) use heap_read_output_py_trait_forward;
-
-// Only unmigrated protocols dispatch here; normalized operations use PyValue.
-impl<'h> PyTrait<'h> for HeapReadOutput<'h> {
-    fn py_len(&self, vm: &VM<'h>) -> Option<usize> {
-        heap_read_output_py_trait_forward!(self, |value| value.py_len(vm), else None)
-    }
-
-    /// Forwards so host class instances and named tuples name their real class.
-    fn py_type_name(&self, vm: &VM<'h>) -> Cow<'h, str> {
-        heap_read_output_py_trait_forward!(
-            self,
-            |value| value.py_type_name(vm),
-            else self.py_type(vm).name(vm.heap, vm.interns)
-        )
-    }
-
-    fn py_matmul_impl(&self, other: &Value, vm: &mut VM<'h>) -> RunResult<Option<Value>> {
-        heap_read_output_py_trait_forward!(self, |value| value.py_matmul_impl(other, vm), else Ok(None))
-    }
-
-    fn py_rmatmul_impl(&self, other: &Value, vm: &mut VM<'h>) -> RunResult<Option<Value>> {
-        heap_read_output_py_trait_forward!(self, |value| value.py_rmatmul_impl(other, vm), else Ok(None))
-    }
-
-    fn py_call(&mut self, args: ArgValues, vm: &mut VM<'h>) -> RunResult<CallResult> {
-        heap_read_output_py_trait_forward!(
-            self,
-            |value| value.py_call(args, vm),
-            else {
-                args.drop_with(vm);
-                Err(ExcType::type_error_not_callable_object(&self.py_type_name(vm)))
-            }
-        )
-    }
-
-    fn py_is_iterator(&self, vm: &VM<'h>) -> bool {
-        match self {
-            // A user-defined class is an iterator only if it defines `__next__`.
-            Self::Instance(inst) => inst.py_is_iterator(vm),
-            // Every built-in iterator is identified by its type, so there is no
-            // list to keep in step with new iterator types here.
-            other => other.py_type(vm).is_iterator(),
-        }
-    }
-
-    fn py_is_iterable(&self, vm: &VM<'h>) -> bool {
-        heap_read_output_py_trait_forward!(self, |value| value.py_is_iterable(vm), else false)
-    }
-
-    fn py_is_context_manager(&self, vm: &VM<'h>) -> bool {
-        // Only types that implement the protocol return true; everything else
-        // inherits the default `false`. The `with` statement gates `py_enter`
-        // / `py_exit` on this check, so a real context manager whose
-        // `__enter__` happens to raise `AttributeError` is no longer
-        // misdiagnosed as "not a context manager".
-        heap_read_output_py_trait_forward!(self, |value| value.py_is_context_manager(vm), else false)
-    }
-
-    fn py_enter(&mut self, vm: &mut VM<'h>) -> RunResult<CallResult> {
-        // Only types that override the trait default need explicit arms; all
-        // others fall through to the catch-all `AttributeError`, matching how
-        // `py_call_attr` is structured.
-        heap_read_output_py_trait_forward!(
-            self,
-            |value| value.py_enter(vm),
-            else { Err(ExcType::attribute_error(self.py_type_name(vm), "__enter__")) }
-        )
-    }
-
-    fn py_exit(&mut self, vm: &mut VM<'h>, exc: Option<HeapId>) -> RunResult<CallResult> {
-        heap_read_output_py_trait_forward!(
-            self,
-            |value| value.py_exit(vm, exc),
-            else { Err(ExcType::attribute_error(self.py_type_name(vm), "__exit__")) }
-        )
-    }
-
-    fn py_type(&self, vm: &VM<'h>) -> Type {
-        heap_read_output_py_trait_forward!(
-            self,
-            |value| value.py_type(vm),
-            else {
-                match self {
-                    Self::Cell(_) => Type::Cell,
-                    Self::Exception(e) => e.py_type(vm),
-                    Self::Module(_) => Type::Module,
-                    Self::Coroutine(_) | Self::GatherFuture(_) | Self::ExternalFuture(_) => Type::Coroutine,
-                    _ => unreachable!("py-trait variants handled by heap_read_output_py_trait_forward"),
+impl HeapItem for WaitFuture {
+    fn py_dec_ref_ids(&mut self, stack: &mut Vec<HeapId>) {
+        match &mut self.state {
+            WaitFutureState::Unawaited(wait) => {
+                wait.fs.py_dec_ref_ids(stack);
+                if let Some(return_when) = &mut wait.return_when {
+                    return_when.py_dec_ref_ids(stack);
                 }
+                stack.extend(wait.timer);
             }
-        )
-    }
-
-    fn py_eq_impl(&self, other: &Value, vm: &mut VM<'h>) -> RunResult<Option<bool>> {
-        heap_read_output_py_trait_forward!(
-            self,
-            |value| value.py_eq_impl(other, vm),
-            else {
-                match self {
-                    Self::Cell(_)
-                    | Self::Exception(_)
-                    | Self::Module(_)
-                    | Self::Coroutine(_)
-                    | Self::GatherFuture(_)
-                    | Self::ExternalFuture(_) => Ok(None),
-                    _ => unreachable!("py-trait variants handled by heap_read_output_py_trait_forward"),
-                }
+            WaitFutureState::Pending(wait) => {
+                stack.extend(wait.inputs.iter().copied());
+                stack.extend(wait.awaiter.as_ref().and_then(Awaiter::heap_ref));
+                stack.extend(wait.timer);
             }
-        )
-    }
-
-    /// Dispatches hashing to per-type `PyTrait` implementations where possible.
-    fn py_hash(&self, vm: &mut VM<'h>) -> RunResult<Option<HashValue>> {
-        heap_read_output_py_trait_forward!(
-            self,
-            |value| value.py_hash(vm),
-            else {
-                match self {
-                    Self::Cell(value) => Ok(Some(identity_hash(value.id()))),
-                    // modules hash by identity, as CPython's do
-                    Self::Module(value) => Ok(Some(identity_hash(value.id()))),
-                    Self::Exception(_)
-                    | Self::Coroutine(_)
-                    | Self::GatherFuture(_)
-                    | Self::ExternalFuture(_) => Ok(None),
-                    _ => unreachable!("py-trait variants handled by heap_read_output_py_trait_forward"),
-                }
-            }
-        )
-    }
-
-    fn py_iadd_impl(&mut self, other: &Value, vm: &mut VM<'h>) -> RunResult<bool> {
-        heap_read_output_py_trait_forward!(self, |value| value.py_iadd_impl(other, vm), else Ok(false))
-    }
-
-    fn py_imul_impl(&mut self, other: &Value, vm: &mut VM<'h>) -> RunResult<bool> {
-        heap_read_output_py_trait_forward!(self, |value| value.py_imul_impl(other, vm), else Ok(false))
-    }
-
-    fn py_ixor_impl(&mut self, other: &Value, vm: &mut VM<'h>) -> RunResult<bool> {
-        heap_read_output_py_trait_forward!(self, |value| value.py_ixor_impl(other, vm), else Ok(false))
-    }
-
-    fn py_isub_impl(&mut self, other: &Value, vm: &mut VM<'h>) -> RunResult<bool> {
-        heap_read_output_py_trait_forward!(self, |value| value.py_isub_impl(other, vm), else Ok(false))
-    }
-
-    fn py_iand_impl(&mut self, other: &Value, vm: &mut VM<'h>) -> RunResult<bool> {
-        heap_read_output_py_trait_forward!(self, |value| value.py_iand_impl(other, vm), else Ok(false))
-    }
-
-    fn py_ior_impl(&mut self, other: &Value, vm: &mut VM<'h>) -> RunResult<bool> {
-        heap_read_output_py_trait_forward!(self, |value| value.py_ior_impl(other, vm), else Ok(false))
-    }
-
-    fn py_cmp_op(&self, other: &Value, op: CmpOperator, vm: &mut VM<'h>) -> RunResult<Option<bool>> {
-        heap_read_output_py_trait_forward!(self, |value| value.py_cmp_op(other, op, vm), else Ok(None))
-    }
-
-    fn py_setitem(&mut self, key: Value, value: Value, vm: &mut VM<'h>) -> RunResult<()> {
-        heap_read_output_py_trait_forward!(
-            self,
-            |item| item.py_setitem(key, value, vm),
-            else {
-                key.drop_with(vm);
-                value.drop_with(vm);
-                Err(ExcType::type_error_not_sub_assignment(
-                    &self.py_type_name(vm),
-                ))
-            }
-        )
-    }
-
-    fn py_set_attr(&mut self, name: &EitherStr, value: Value, vm: &mut VM<'h>) -> RunResult<()> {
-        if let Self::Module(module) = self {
-            return module.py_set_attr(name, value, vm);
-        }
-        heap_read_output_py_trait_forward!(
-            self,
-            |item| item.py_set_attr(name, value, vm),
-            else {
-                value.drop_with(vm);
-                let type_name = self.py_type_name(vm);
-                Err(ExcType::attribute_error_no_setattr(
-                    &type_name,
-                    name.as_str(vm.interns),
-                ))
-            }
-        )
-    }
-
-    fn py_getattr(&self, attr: &EitherStr, vm: &mut VM<'h>) -> RunResult<Option<CallResult>> {
-        heap_read_output_py_trait_forward!(
-            self,
-            |value| value.py_getattr(attr, vm),
-            else {
-                match self {
-                    Self::Module(m) => Ok(m.py_getattr(attr, vm)),
-                    Self::Exception(e) => Ok(e.py_getattr(attr, vm)),
-                    _ => Ok(None),
-                }
-            }
-        )
-    }
-
-    fn py_iter(&self, vm: &mut VM<'h>) -> RunResult<CallResult> {
-        match self {
-            Self::Str(value) => value.py_iter(vm),
-            Self::Bytes(value) => value.py_iter(vm),
-            Self::List(value) => value.py_iter(vm),
-            Self::Deque(value) => value.py_iter(vm),
-            Self::ListIterator(value) => value.py_iter(vm),
-            Self::DequeIterator(value) => value.py_iter(vm),
-            Self::TupleIterator(value) => value.py_iter(vm),
-            Self::StringIterator(value) => value.py_iter(vm),
-            Self::BytesIterator(value) => value.py_iter(vm),
-            Self::RangeIterator(value) => value.py_iter(vm),
-            Self::DictKeyIterator(value) => value.py_iter(vm),
-            Self::DictItemIterator(value) => value.py_iter(vm),
-            Self::DictValueIterator(value) => value.py_iter(vm),
-            Self::SetIterator(value) => value.py_iter(vm),
-            Self::CallableIterator(value) => value.py_iter(vm),
-            Self::Itertools(value) => value.py_iter(vm),
-            Self::DirScan(value) => value.py_iter(vm),
-            Self::Csv(value) => value.py_iter(vm),
-            Self::Tuple(value) => value.py_iter(vm),
-            Self::NamedTuple(value) => value.py_iter(vm),
-            Self::Dict(value) => value.py_iter(vm),
-            Self::DictKeysView(value) => value.py_iter(vm),
-            Self::DictItemsView(value) => value.py_iter(vm),
-            Self::DictValuesView(value) => value.py_iter(vm),
-            Self::Set(value) => value.py_iter(vm),
-            Self::FrozenSet(value) => value.py_iter(vm),
-            Self::Range(value) => value.py_iter(vm),
-            Self::Slice(value) => value.py_iter(vm),
-            Self::HostClass(value) => value.py_iter(vm),
-            Self::HostClassType(value) => value.py_iter(vm),
-            Self::Class(value) => value.py_iter(vm),
-            Self::Instance(value) => value.py_iter(vm),
-            Self::BoundMethod(value) => value.py_iter(vm),
-            Self::DataclassField(value) => value.py_iter(vm),
-            Self::DataclassMethod(value) => value.py_iter(vm),
-            Self::DataclassParams(value) => value.py_iter(vm),
-            Self::Path(value) => value.py_iter(vm),
-            Self::OpenFile(value) => value.py_iter(vm),
-            Self::ReMatch(value) => value.py_iter(vm),
-            Self::RePattern(value) => value.py_iter(vm),
-            Self::Date(value) => value.py_iter(vm),
-            Self::DateTime(value) => value.py_iter(vm),
-            Self::Time(value) => value.py_iter(vm),
-            Self::TimeDelta(value) => value.py_iter(vm),
-            Self::TimeZone(value) => value.py_iter(vm),
-            Self::DecimalSignalDict(value) => value.py_iter(vm),
-            Self::Decimal(_)
-            | Self::DecimalContext(_)
-            | Self::DecimalContextManager(_)
-            | Self::NamedTupleClass(_)
-            | Self::Closure(_)
-            | Self::FunctionDefaults(_)
-            | Self::ExtFunction(_)
-            | Self::Partial(_)
-            | Self::Random(_)
-            | Self::HashObject(_)
-            | Self::GenericAlias(_)
-            | Self::Union(_)
-            | Self::ForwardRef(_)
-            | Self::LruCache(_)
-            | Self::Cell(_)
-            | Self::Exception(_)
-            | Self::LongInt(_)
-            | Self::Complex(_)
-            | Self::Module(_)
-            | Self::Coroutine(_)
-            | Self::GatherFuture(_)
-            | Self::ExternalFuture(_) => Err(ExcType::type_error_not_iterable(&self.py_type_name(vm))),
-        }
-    }
-
-    fn py_next(&mut self, vm: &mut VM<'h>) -> RunResult<Option<Value>> {
-        match self {
-            Self::Str(value) => value.py_next(vm),
-            Self::Bytes(value) => value.py_next(vm),
-            Self::List(value) => value.py_next(vm),
-            Self::ListIterator(value) => value.py_next(vm),
-            Self::DequeIterator(value) => value.py_next(vm),
-            Self::TupleIterator(value) => value.py_next(vm),
-            Self::StringIterator(value) => value.py_next(vm),
-            Self::BytesIterator(value) => value.py_next(vm),
-            Self::RangeIterator(value) => value.py_next(vm),
-            Self::DictKeyIterator(value) => value.py_next(vm),
-            Self::DictItemIterator(value) => value.py_next(vm),
-            Self::DictValueIterator(value) => value.py_next(vm),
-            Self::SetIterator(value) => value.py_next(vm),
-            Self::CallableIterator(value) => value.py_next(vm),
-            Self::Itertools(value) => value.py_next(vm),
-            Self::DirScan(value) => value.py_next(vm),
-            Self::Csv(value) => value.py_next(vm),
-            Self::Tuple(value) => value.py_next(vm),
-            Self::NamedTuple(value) => value.py_next(vm),
-            Self::Dict(value) => value.py_next(vm),
-            Self::DictKeysView(value) => value.py_next(vm),
-            Self::DictItemsView(value) => value.py_next(vm),
-            Self::DictValuesView(value) => value.py_next(vm),
-            Self::Set(value) => value.py_next(vm),
-            Self::FrozenSet(value) => value.py_next(vm),
-            Self::Range(value) => value.py_next(vm),
-            Self::Slice(value) => value.py_next(vm),
-            Self::HostClass(value) => value.py_next(vm),
-            Self::HostClassType(value) => value.py_next(vm),
-            Self::Class(value) => value.py_next(vm),
-            Self::Instance(value) => value.py_next(vm),
-            Self::BoundMethod(value) => value.py_next(vm),
-            Self::DataclassField(value) => value.py_next(vm),
-            Self::DataclassMethod(value) => value.py_next(vm),
-            Self::DataclassParams(value) => value.py_next(vm),
-            Self::Path(value) => value.py_next(vm),
-            Self::OpenFile(value) => value.py_next(vm),
-            Self::ReMatch(value) => value.py_next(vm),
-            Self::RePattern(value) => value.py_next(vm),
-            Self::Date(value) => value.py_next(vm),
-            Self::DateTime(value) => value.py_next(vm),
-            Self::Time(value) => value.py_next(vm),
-            Self::TimeDelta(value) => value.py_next(vm),
-            Self::TimeZone(value) => value.py_next(vm),
-            other => Err(ExcType::type_error_not_iterator(&other.py_type_name(vm))),
+            WaitFutureState::Consumed => {}
         }
     }
 }

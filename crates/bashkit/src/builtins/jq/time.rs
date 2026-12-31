@@ -60,9 +60,9 @@ pub(super) fn funs() -> Vec<Fun<D>> {
             v(0),
             Native::<D>::new(|cv| {
                 let zone = cv.0.data().time.zone();
-                bome(
-                    zone.and_then(|zone| wall_seconds(timestamp(&cv.1)?.to_zoned(zone).datetime())),
-                )
+                bome(zone.and_then(|zone| {
+                    wall_seconds(timestamp(&cv.1)?.to_zoned_datetime(zone).datetime())
+                }))
             }),
         ),
         (
@@ -76,7 +76,7 @@ pub(super) fn funs() -> Vec<Fun<D>> {
                         parsed.set_offset(Some(Offset::UTC));
                     }
                     let zoned = parsed
-                        .to_zoned_with(&TimeZoneDatabase::none())
+                        .to_zoned_datetime_with(&TimeZoneDatabase::none())
                         .map_err(Error::str)?;
                     wall_seconds(zoned.datetime())
                 })
@@ -92,7 +92,7 @@ fn text(value: &Val) -> Result<&str> {
 /// A wall time as the seconds that `gmtime` turns into its fields.
 fn wall_seconds(wall: DateTime) -> Result<Val> {
     let at = wall
-        .to_zoned(TimeZone::UTC)
+        .to_zoned_datetime(TimeZone::UTC)
         .map_err(Error::str)?
         .timestamp();
     Ok(match isize::try_from(at.as_second()) {

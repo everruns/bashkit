@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check that the Monty forks differ from upstream only where marked.
 
-crates/bashkit-monty and crates/bashkit-monty-types are copies of Monty 1.5.0
+crates/bashkit-monty and crates/bashkit-monty-types are copies of Monty 1.7.0
 from crates.io with a few local edits, each marked with a `bashkit fork:`
 comment. This compares every file in the forks with the pinned upstream
 `.crate` and fails on any changed region that has no marker in or just above
@@ -38,16 +38,16 @@ MARKER = 'bashkit fork:'
 # comment/attribute block attached to the changed item is searched in full on
 # top of this, however long it is, see `marker_window`.
 MARKER_WINDOW = 3
-VERSION = '1.5.0'
+VERSION = '1.7.0'
 UPSTREAM = {
     # fork directory: (crates.io name, sha256 of the .crate)
     'bashkit-monty': (
         'monty',
-        'cd3e3404a0a11ea8669e30dab21b27462554536b29500b75824582ce850ebbbe',
+        'bf82d3894ecfa787716c1511358ec63e02efa07e100ca6967d8babd428d26c3c',
     ),
     'bashkit-monty-types': (
         'monty-types',
-        '7a6d36dbb6f4f754e5f12ad3040e5c1d0455aee431f46cd48d36cf309e58691a',
+        'a43e001fb18232bdb255dc9f6d5379910f8564c9c77736bfbb5679f0602baa3e',
     ),
 }
 # Fork-only packaging files, not upstream source. Cargo.toml is not diffed as

@@ -246,7 +246,7 @@ class DependabotCoverageTests(unittest.TestCase):
                 )
 
     def test_fork_only_deps_are_ignored_by_the_root_entry(self):
-        # crates/bashkit-monty(-types) are forks of Monty 1.5.0 and keep its
+        # crates/bashkit-monty(-types) are forks of Monty 1.7.0 and keep its
         # dependency versions until upstream source is re-copied. Crates only
         # they declare must not be bumped by Dependabot (#2848 did, and broke
         # the fork build). Shared ones stay bumpable for bashkit's sake.
@@ -336,7 +336,7 @@ class DependabotCoverageTests(unittest.TestCase):
             with self.subTest(crate=name):
                 self.assertEqual(manifest['package']['version'], version)
                 self.assertEqual(manifest['dependencies']['bashkit']['version'], version)
-        for name in ('markkit', 'fetchkit', 'llm'):
+        for name in ('markkit', 'fetchkit', 'git', 'llm'):
             for binding in ('python', 'node'):
                 manifest = tomllib.loads((ROOT / 'contrib' / name / binding / 'Cargo.toml').read_text())
                 with self.subTest(package=f'{name}/{binding}'):

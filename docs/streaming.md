@@ -59,6 +59,49 @@ Pass stdin, invocation arguments or request-scoped extensions through
 `.options(ExecOptions)`. See the [Rust API reference](https://docs.rs/bashkit/latest/bashkit/struct.Execution.html)
 for the full builder API.
 
+### Commands that start other commands
+
+A command can run functions, scripts and other commands of the shell, as `git
+commit` runs `$EDITOR`. Say for which arguments in `runs_commands`, and `ctx.shell()`
+has the shell. What it starts has the script's functions, files and limits:
+
+```rust
+use bashkit::{async_trait, Bash, Command, CommandContext, CommandStatus, SubCommand};
+
+struct Twice;
+
+#[async_trait]
+impl Command for Twice {
+    fn runs_commands(&self, _args: &[String]) -> bool {
+        true
+    }
+
+    async fn execute(&self, ctx: CommandContext<'_>) -> bashkit::Result<CommandStatus> {
+        let (Some(shell), Some((name, args))) = (ctx.shell(), ctx.args.split_first()) else {
+            return Ok(CommandStatus::with_code(2));
+        };
+        let command = SubCommand {
+            name: name.clone(),
+            args: args.to_vec(),
+            stdin: None,
+            assignments: Vec::new(),
+        };
+        // Its output goes where ours goes. `capture` returns it instead.
+        shell.run(command.clone(), None).await?;
+        let last = shell.run(command, None).await?;
+        Ok(CommandStatus::with_code(last.exit_code))
+    }
+}
+
+# #[tokio::main]
+# async fn main() -> bashkit::Result<()> {
+let mut bash = Bash::builder().command("twice", Twice).build();
+let result = bash.exec("hi() { echo \"hi $1\"; }; twice hi you").await?;
+assert_eq!(result.stdout, "hi you\nhi you\n");
+# Ok(())
+# }
+```
+
 ## Python
 
 Install the [native Python package](start-python.md), then register an async

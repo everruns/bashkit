@@ -41,12 +41,12 @@ criteria = "safe-to-deploy"
 [policy.bashkit-monty]
 audit-as-crates-io = false
 criteria = "safe-to-deploy"
-notes = "In-workspace fork of pydantic/monty 1.5.0; local edits are marked `bashkit fork:`."
+notes = "In-workspace fork of pydantic/monty 1.7.0; local edits are marked `bashkit fork:`."
 
 [policy.bashkit-monty-types]
 audit-as-crates-io = false
 criteria = "safe-to-deploy"
-notes = "In-workspace fork of pydantic/monty-types 1.5.0 plus the memory-probe and checkpoint hooks; local edits are marked `bashkit fork:`."
+notes = "In-workspace fork of pydantic/monty-types 1.7.0 plus the memory-probe and checkpoint hooks; local edits are marked `bashkit fork:`."
 
 [policy.bashkit-python]
 audit-as-crates-io = false
@@ -1139,27 +1139,27 @@ version = "3.0.2"
 criteria = "safe-to-deploy"
 
 [[exemptions.jiff]]
-version = "0.2.35"
-criteria = "safe-to-deploy"
-
-[[exemptions.jiff]]
 version = "0.2.46"
 criteria = "safe-to-deploy"
 
-[[exemptions.jiff-core]]
-version = "0.1.0"
+[[exemptions.jiff]]
+version = "1.1.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.jiff-core]]
 version = "0.1.8"
 criteria = "safe-to-deploy"
 
-[[exemptions.jiff-static]]
-version = "0.2.35"
+[[exemptions.jiff-core]]
+version = "1.1.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.jiff-static]]
 version = "0.2.46"
+criteria = "safe-to-deploy"
+
+[[exemptions.jiff-static]]
+version = "1.1.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.jiff-tzdb]]
@@ -1176,7 +1176,7 @@ criteria = "safe-to-deploy"
 notes = "IANA zone data and a lookup by name; no unsafe code, no I/O, no dependencies, no build script."
 
 [[exemptions.jiter]]
-version = "0.18.0"
+version = "0.19.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.jni]]
@@ -1605,11 +1605,6 @@ version = "0.11.3"
 criteria = "safe-to-deploy"
 
 [[exemptions.phf]]
-version = "0.12.1"
-criteria = "safe-to-deploy"
-notes = "Compile-time perfect-hash runtime used by strum; no unsafe code."
-
-[[exemptions.phf]]
 version = "0.13.1"
 criteria = "safe-to-deploy"
 
@@ -1630,19 +1625,11 @@ version = "0.11.3"
 criteria = "safe-to-deploy"
 
 [[exemptions.phf_generator]]
-version = "0.12.1"
-criteria = "safe-to-deploy"
-
-[[exemptions.phf_generator]]
 version = "0.13.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.phf_generator]]
 version = "0.14.0"
-criteria = "safe-to-deploy"
-
-[[exemptions.phf_macros]]
-version = "0.12.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.phf_macros]]
@@ -1656,11 +1643,6 @@ criteria = "safe-to-deploy"
 [[exemptions.phf_shared]]
 version = "0.11.3"
 criteria = "safe-to-deploy"
-
-[[exemptions.phf_shared]]
-version = "0.12.1"
-criteria = "safe-to-deploy"
-notes = "Hash primitives used by phf; no unsafe code."
 
 [[exemptions.phf_shared]]
 version = "0.13.1"
@@ -1951,35 +1933,35 @@ version = "0.10.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.ruff_python_ast]]
-version = "0.0.14"
+version = "0.0.15"
 criteria = "safe-to-deploy"
 
 [[exemptions.ruff_python_codegen]]
-version = "0.0.14"
+version = "0.0.15"
 criteria = "safe-to-deploy"
 
 [[exemptions.ruff_python_literal]]
-version = "0.0.14"
+version = "0.0.15"
 criteria = "safe-to-deploy"
 
 [[exemptions.ruff_python_parser]]
-version = "0.0.14"
+version = "0.0.15"
 criteria = "safe-to-deploy"
 
 [[exemptions.ruff_python_stdlib]]
-version = "0.0.14"
+version = "0.0.15"
 criteria = "safe-to-deploy"
 
 [[exemptions.ruff_python_trivia]]
-version = "0.0.14"
+version = "0.0.15"
 criteria = "safe-to-deploy"
 
 [[exemptions.ruff_source_file]]
-version = "0.0.14"
+version = "0.0.15"
 criteria = "safe-to-deploy"
 
 [[exemptions.ruff_text_size]]
-version = "0.0.14"
+version = "0.0.15"
 criteria = "safe-to-deploy"
 
 [[exemptions.russh]]
@@ -2306,7 +2288,7 @@ version = "0.1.5"
 criteria = "safe-to-deploy"
 
 [[exemptions.speedate]]
-version = "0.17.0"
+version = "0.18.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.spin]]
@@ -2386,7 +2368,7 @@ version = "0.26.3"
 criteria = "safe-to-deploy"
 
 [[exemptions.strum]]
-version = "0.27.2"
+version = "0.28.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.strum_macros]]
@@ -2394,7 +2376,7 @@ version = "0.26.4"
 criteria = "safe-to-deploy"
 
 [[exemptions.strum_macros]]
-version = "0.27.2"
+version = "0.28.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.subtle]]
@@ -2609,8 +2591,16 @@ criteria = "safe-to-deploy"
 version = "1.3.0"
 criteria = "safe-to-deploy"
 
+[[exemptions.unicode_names2]]
+version = "4.0.0"
+criteria = "safe-to-deploy"
+
 [[exemptions.unicode_names2_generator]]
 version = "1.3.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.unicode_names2_generator]]
+version = "4.0.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.unit-prefix]]
@@ -2730,6 +2720,10 @@ criteria = "safe-to-deploy"
 
 [[exemptions.weezl]]
 version = "0.2.1"
+criteria = "safe-to-deploy"
+
+[[exemptions.wide]]
+version = "1.8.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.winapi]]

@@ -39,10 +39,11 @@ deepagents = ["deepagents>=0.7.32", "langchain-anthropic>=0.3"]
 pydantic-ai = ["pydantic-ai>=1.0"]
 # Commands with a binary of their own (contrib/*/python). No version: a command
 # built for another ABI is refused with a message that says so. The names have to
-# be ours on PyPI (TM-INF-037) before a release carries them, so publish-python.yml drops these
-# lines until the repository variable PUBLISH_ADD_ONS is `true`.
+# be ours on PyPI (TM-INF-037) before a release carries them, so publish-python.yml
+# publishes bashkit only once these packages are there in its version.
 markkit = ["bashkit-markkit"]
 fetchkit = ["bashkit-fetchkit"]
+git = ["bashkit-git"]
 llm = ["bashkit-llm"]
 dev = ["pytest>=7.0", "pytest-asyncio>=0.23", "pytest-timeout>=2.2"]
 

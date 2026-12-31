@@ -15,7 +15,68 @@ def jobs(name):
     return yaml.safe_load((ROOT / '.github/workflows' / name).read_text())['jobs']
 
 
+# Everything that builds, tests, signs or uploads what a release ships.
+RELEASE_WORKFLOWS = (
+    'add-ons.yml', 'c-api-binaries.yml', 'cli-binaries.yml', 'publish-add-ons.yml',
+    'publish-js.yml', 'publish-python.yml', 'publish-wasm.yml', 'publish.yml',
+    'release.yml', 'sign-windows-wheel.yml', 'windows-signing.yml', 'windows-signing-smoke.yml',
+)
+
+
+def uses_actions_cache(step):
+    """Whether a step reads or writes the Actions cache in a release run."""
+    action = step.get('uses', '').split('@')[0].lower()
+    options = step.get('with', {})
+    if step.get('if') == '${{ !inputs.release }}':
+        return False
+    # Both cache by default, setup-node when package.json names npm.
+    switch = {'astral-sh/setup-uv': 'enable-cache', 'actions/setup-node': 'package-manager-cache'}.get(action)
+    if switch and options.get(switch) is not False:
+        return True
+    # rust-cache, actions/cache and the like, then `cache:` of the setup actions
+    # and `sccache:` of maturin-action.
+    return 'cache' in action or any(
+        'cache' in key and value not in (False, 'false', '') for key, value in options.items())
+
+
 class ReleaseSecurityTests(unittest.TestCase):
+    def test_release_workflows_do_not_use_the_actions_cache(self):
+        """THREAT[TM-INF-038]: a release tag reads the caches of main, so code that
+        ran once in any job on main could put its files into what we publish."""
+        for name in RELEASE_WORKFLOWS:
+            for job_name, job in jobs(name).items():
+                for step in job.get('steps', []):
+                    with self.subTest(workflow=name, job=job_name, step=step.get('name') or step.get('uses')):
+                        self.assertFalse(uses_actions_cache(step))
+
+    def test_every_workflow_that_can_publish_is_on_the_no_cache_list(self):
+        for path in (ROOT / '.github/workflows').glob('*.yml'):
+            publishes = [
+                name for name, job in jobs(path.name).items()
+                if {'id-token', 'contents'} & {
+                    k for k, v in (job.get('permissions') or {}).items() if v == 'write'}
+            ]
+            if publishes:
+                with self.subTest(workflow=path.name, jobs=publishes):
+                    self.assertIn(path.name, RELEASE_WORKFLOWS)
+
+    def test_cache_detection(self):
+        for step, expected in (
+            ({'uses': 'actions/cache@x'}, True),
+            ({'uses': 'actions/cache/restore@x'}, True),
+            ({'uses': 'Swatinem/rust-cache@x'}, True),
+            ({'uses': 'actions/setup-node@x', 'with': {'cache': 'pnpm', 'package-manager-cache': False}}, True),
+            ({'uses': 'actions/setup-node@x', 'with': {'node-version': '24'}}, True),
+            ({'uses': 'actions/setup-node@x', 'with': {'package-manager-cache': False}}, False),
+            ({'uses': 'astral-sh/setup-uv@x'}, True),
+            ({'uses': 'astral-sh/setup-uv@x', 'with': {'enable-cache': False}}, False),
+            ({'uses': 'PyO3/maturin-action@x', 'with': {'sccache': 'true'}}, True),
+            ({'uses': 'Swatinem/rust-cache@x', 'if': '${{ !inputs.release }}'}, False),
+            ({'run': 'echo cache'}, False),
+        ):
+            with self.subTest(step=step):
+                self.assertEqual(uses_actions_cache(step), expected)
+
     def test_crates_oidc_is_scoped_to_publish_jobs_after_verification(self):
         workflow = yaml.safe_load((ROOT / '.github/workflows/publish.yml').read_text())
         self.assertNotIn('id-token', workflow['permissions'])

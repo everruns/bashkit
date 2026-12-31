@@ -334,9 +334,12 @@ impl Builtin for Python {
         Some(
             "python/python3: Embedded Python (Monty), not CPython. \
              Stdlib: json, math, re, datetime, pathlib, os, sys, typing, csv, collections, \
-             itertools, functools, dataclasses, hashlib, base64, random, decimal, unicodedata; \
+             itertools, functools, dataclasses, hashlib, base64, random, decimal, unicodedata, \
+             statistics, bisect, copy, fnmatch, tomllib, asyncio, time; \
              no sys.exit/sys.stdin. File I/O via pathlib.Path and open() against the VFS. \
-             Simple classes only (no inheritance), no generators (yield). \
+             Classes with inheritance, but no super(), property/classmethod/staticmethod, \
+             metaclasses or subclasses of built-in types (no custom exceptions); \
+             no generators (yield), no del. \
              No HTTP/network, subprocess or third-party imports. Output via print().",
         )
     }
@@ -640,6 +643,7 @@ async fn run_python(
         }
     };
 
+    let mut written_end: WrittenEnd = None;
     loop {
         if let Some(budget) = &execution_budget {
             budget.consume_work(1)?;
@@ -675,6 +679,7 @@ async fn run_python(
                     &read,
                     &meter,
                     imports.as_ref(),
+                    &mut written_end,
                 )
                 .await;
                 if let Some(budget) = &execution_budget {
@@ -695,6 +700,8 @@ async fn run_python(
                 if let Some(budget) = &execution_budget {
                     budget.consume_work(100)?;
                 }
+                // The host function may write to the same file system.
+                written_end = None;
                 let result = if let Some(ef) = external_fns {
                     call_external_with_deadline(
                         ef,
@@ -709,13 +716,8 @@ async fn run_python(
                     )
                     .await
                 } else {
-                    // No external functions registered; return error
-                    ExtFunctionResult::Error(MontyException::new(
-                        ExcType::RuntimeError,
-                        Some(
-                            "no external function handler configured (external functions not enabled)".into(),
-                        ),
-                    ))
+                    // No host functions here, so the name is simply unknown.
+                    ExtFunctionResult::NotFound(call.function_name.clone())
                 };
 
                 match in_vm!(call.resume(result, PrintWriter::CollectStreams(&mut buf, print_cap)))
@@ -843,7 +845,69 @@ async fn call_external_with_deadline(
 // VFS bridging: Monty OsCall → Bashkit FileSystem
 // ---------------------------------------------------------------------------
 
-/// TRIAL PORT (monty 1.4): dispatch on the typed OsFunctionCall enum.
+/// The file that the last OS call wrote as bytes and where its data ends.
+///
+/// Decision: Monty 1.7 sends binary writes with an offset, and only the file's
+/// length tells an append from an overwrite. A script that streams to a file
+/// would pay one extra `stat` per write, a round trip on remote backends, so
+/// the end is remembered between two writes in a row to the same file. Every
+/// other OS call and every host function forgets it.
+type WrittenEnd = Option<(PathBuf, u64)>;
+
+/// Write `data` at `offset` for a file opened in a binary write mode.
+/// Returns whether the data now ends the file.
+///
+/// `FileSystem` has no positional write, so an overwrite inside the file reads
+/// it (bounded and charged like `Path.read_bytes`) and writes it back.
+///
+/// THREAT[TM-PY-041]: a write past the end is refused, not filled with zeros:
+/// `seek(2**40)` and one byte would otherwise allocate the whole gap.
+async fn write_bytes_at(
+    path: &Path,
+    offset: u64,
+    data: &[u8],
+    fs: &Arc<dyn FileSystem>,
+    read: &super::vfs_read::VfsRead,
+    known_end: Option<u64>,
+) -> std::result::Result<bool, ExtFunctionResult> {
+    let fail = |error| map_vfs_error(error, path);
+    if data.is_empty() {
+        return Ok(known_end == Some(offset));
+    }
+    // The null devices keep nothing, so their size never follows the offset.
+    let device = path == Path::new("/dev/null") || path == Path::new("/dev/zero");
+    if known_end != Some(offset) && !device {
+        let meta = fs.stat(path).await.map_err(fail)?;
+        // A pipe has no positions: every write goes to its end.
+        if offset > meta.size && !meta.file_type.is_fifo() {
+            return Err(ExtFunctionResult::Error(MontyException::new(
+                ExcType::NotImplementedError,
+                Some("writing past the end of a file is not supported".into()),
+            )));
+        }
+        if offset < meta.size {
+            let charge = |bytes| read.reserve(bytes);
+            let mut content = fs
+                .read_file_bounded(path, Some(&charge))
+                .await
+                .map_err(fail)?;
+            // The file may have changed since `stat`; stay inside what was read.
+            let start = usize::try_from(offset)
+                .unwrap_or(usize::MAX)
+                .min(content.len());
+            let kept = (content.len() - start).min(data.len());
+            read.reserve(data.len()).map_err(fail)?;
+            content.splice(start..start + kept, data.iter().copied());
+            fs.write_file(path, &content).await.map_err(fail)?;
+            return Ok(false);
+        }
+    }
+    fs.append_file(path, data).await.map_err(fail)?;
+    Ok(true)
+}
+
+/// Answers one typed OS call of the VM.
+#[allow(clippy::too_many_arguments)]
 async fn handle_os_call(
     function: OsFunctionCall,
     fs: &Arc<dyn FileSystem>,
@@ -852,8 +916,10 @@ async fn handle_os_call(
     read: &super::vfs_read::VfsRead,
     meter: &crate::vm_meter::VmMeter,
     imports: Option<&VfsImports>,
+    written_end: &mut WrittenEnd,
 ) -> ExtFunctionResult {
     use OsFunctionCall as F;
+    let last_written = written_end.take();
     let charge = |bytes| read.reserve(bytes);
     let rp = |p: &monty_types::MontyPath| {
         if p.is_empty() {
@@ -880,11 +946,17 @@ async fn handle_os_call(
         F::Open(a) => {
             let path = rp(&a.path);
             match open_vfs_file(&path, a.mode, fs).await {
-                Ok(()) => ret(MontyObject::file_handle(MontyFileHandle {
-                    path: path.to_string_lossy().to_string(),
-                    mode: a.mode,
-                    position: 0,
-                })),
+                Ok(()) => {
+                    let handle = MontyFileHandle {
+                        path: path.to_string_lossy().to_string(),
+                        mode: a.mode,
+                        position: 0,
+                    };
+                    if matches!(a.mode, FileMode::Write(_) | FileMode::WriteUpdate(_)) {
+                        *written_end = Some((path, 0));
+                    }
+                    ret(MontyObject::file_handle(handle))
+                }
                 Err(e) => map_vfs_error(e, &path),
             }
         }
@@ -952,6 +1024,26 @@ async fn handle_os_call(
             match fs.write_file(&path, &a.data).await {
                 Ok(()) => ret(MontyObject::int(a.data.len() as i64)),
                 Err(e) => map_vfs_error(e, &path),
+            }
+        }
+        F::WriteBytesAt(a) => {
+            if let Err(message) = a.validate() {
+                return ExtFunctionResult::Error(MontyException::new(
+                    ExcType::ValueError,
+                    Some(message.into()),
+                ));
+            }
+            let path = rp(&a.path);
+            let known_end = last_written.and_then(|(file, end)| (file == path).then_some(end));
+            match write_bytes_at(&path, a.offset, &a.data, fs, read, known_end).await {
+                Ok(ends_file) => {
+                    let count = a.data.len();
+                    if ends_file {
+                        *written_end = Some((path, a.offset.saturating_add(count as u64)));
+                    }
+                    ret(MontyObject::int(count as i64))
+                }
+                Err(error) => error,
             }
         }
         F::AppendBytes(a) => {
@@ -2256,18 +2348,33 @@ mod tests {
             let r = run(&["-c", &format!("import {module}")], None).await;
             assert_eq!(r.exit_code, 0, "hint names {module}: {}", r.stderr);
         }
-        assert!(hint.contains("Simple classes only (no inheritance)"));
+        assert!(hint.contains("Classes with inheritance"));
         let r = run(
             &[
                 "-c",
-                "class A:\n    def __init__(self):\n        self.v = 1\nprint(A().v)",
+                "class A:\n    def __init__(self):\n        self.v = 1\nclass B(A): pass\nprint(B().v)",
             ],
             None,
         )
         .await;
         assert_eq!(r.stdout, "1\n", "{}", r.stderr);
-        let r = run(&["-c", "class A: pass\nclass B(A): pass"], None).await;
-        assert_ne!(r.exit_code, 0, "inheritance now works; update the hint");
+        for (claim, code) in [
+            (
+                "no super()",
+                "class A: pass\nclass B(A):\n    def __init__(self): super().__init__()\nB()",
+            ),
+            (
+                "property/classmethod/staticmethod",
+                "class A:\n    @property\n    def p(self): return 1",
+            ),
+            ("metaclasses", "class A(metaclass=type): pass"),
+            ("no custom exceptions", "class E(ValueError): pass"),
+            ("no del", "x = [1]\ndel x[0]"),
+        ] {
+            assert!(hint.contains(claim), "hint lost {claim}");
+            let r = run(&["-c", code], None).await;
+            assert_ne!(r.exit_code, 0, "{claim} is out of date; update the hint");
+        }
         assert!(hint.contains("no generators (yield)"));
         let r = run(&["-c", "def g():\n    yield 1\nlist(g())"], None).await;
         assert_ne!(r.exit_code, 0, "generators now work; update the hint");

@@ -1,0 +1,25 @@
+# npm package `@everruns/bashkit-git`. Its own binary, so nobody downloads the
+# commands that they did not pick. Like contrib/git, a member of the root workspace.
+[package]
+name = "bashkit-git-node"
+version = "0.26.0"
+edition = "2024"
+rust-version = "1.96"
+license = "MIT"
+publish = false
+description = "The git command for the bashkit Node package"
+repository = "https://github.com/everruns/bashkit"
+
+[lib]
+crate-type = ["cdylib"]
+doc = false
+test = false
+
+[dependencies]
+bashkit-git = { path = ".." }
+bashkit-add-on = { path = "../../add-on", features = ["node"] }
+napi = { version = "3.0.0", default-features = false, features = ["napi8"] }
+napi-derive = "3.0.0"
+
+[build-dependencies]
+napi-build = "2.3.1"

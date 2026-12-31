@@ -505,7 +505,7 @@ async fn command(
                     crate::config::to_environment(host, &globals.config),
                 ));
             }
-            return match host.shell("sh", words, settings, &cwd, false).await {
+            return match host.shell("sh", words, settings, &cwd, false).await? {
                 Some(result) => Ok(result.exit_code),
                 None => bail!("alias '{name}' cannot run a command here"),
             };

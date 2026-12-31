@@ -599,6 +599,8 @@ pub(crate) async fn create(
     if plain {
         return Ok(false);
     }
+    // Git's template has examples in it; scripts write their own there.
+    host.mkdirs(&vfs_join(git_dir, "hooks")).await?;
     host.write(
         &vfs_join(git_dir, "description"),
         b"Unnamed repository; edit this file 'description' to name the repository.\n",

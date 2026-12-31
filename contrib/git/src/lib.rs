@@ -84,13 +84,10 @@ mod guide {}
 
 use std::sync::Arc;
 
-use bashkit::{
-    BuiltinContext, Command, CommandContext, CommandStatus, ExecutionBudget, ExecutionPlan,
-    async_trait,
-};
+use bashkit::{Command, CommandContext, CommandStatus, ExecutionBudget, async_trait};
 
 use error::GitError;
-use host::{Host, Parts, Settings, Sink};
+use host::{Host, Parts, Settings};
 
 /// The upstream release that this command follows, as `git version` prints it.
 pub const UPSTREAM_VERSION: &str = "2.98.0";
@@ -162,8 +159,9 @@ impl Command for Git {
             stdin: Some(ctx.stdin.clone()),
             now: ctx.now(),
             budget,
-            out: Sink::Live(ctx.stdout.clone()),
-            err: Sink::Live(ctx.stderr.clone()),
+            out: ctx.stdout.clone(),
+            err: ctx.stderr.clone(),
+            shell: ctx.shell().cloned(),
         }));
         let result = cmd::run(&host, ctx.args).await;
         match finish(&host, result).await {
@@ -174,11 +172,15 @@ impl Command for Git {
         }
     }
 
-    async fn execution_plan(
-        &self,
-        ctx: &BuiltinContext<'_>,
-    ) -> bashkit::Result<Option<ExecutionPlan>> {
-        plan::plan(self, ctx).await
+    fn llm_hint(&self) -> Option<&'static str> {
+        Some(
+            "git: Real repositories. Remotes are https:// URLs or paths. \
+             No SSH, submodules, LFS or signatures.",
+        )
+    }
+
+    fn runs_commands(&self, args: &[String]) -> bool {
+        plan::may_run(args)
     }
 }
 

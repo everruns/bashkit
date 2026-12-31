@@ -1,36 +1,12 @@
 //! Commands that need the shell: `$EDITOR`, hooks, `bisect run`.
 //!
-//! Important decision: git runs as one future that can ask for a command and
-//! wait for its result. The driver polls that future and hands each request to
-//! the interpreter, so editors and hooks run in the same sandbox, with the
-//! same limits, as any other command of the script.
+//! Editors and hooks run in the same sandbox, with the same limits, as any
+//! other command of the script ([`bashkit::CommandShell`]).
 
-use std::future::Future;
-use std::pin::Pin;
-use std::sync::{Arc, Mutex};
-use std::task::Poll;
+use bashkit::{ExecResult, SubCommand};
 
-use bashkit::{
-    BuiltinContext, CommandInput, ExecResult, ExecutionBudget, ExecutionPlan, PlanDriver, PlanStep,
-    SubCommand, async_trait,
-};
-
-use crate::Git;
 use crate::error::{GitError, Res};
-use crate::host::{Host, Parts, Sink, lock};
-
-pub(crate) struct Request {
-    command: SubCommand,
-    cwd: std::path::PathBuf,
-    capture: bool,
-}
-
-/// Where the future leaves a request and finds the answer.
-#[derive(Default)]
-pub(crate) struct Slot {
-    request: Mutex<Option<Request>>,
-    reply: Mutex<Option<ExecResult>>,
-}
+use crate::host::Host;
 
 /// The commands that may start another one.
 const COMMANDS: &[&str] = &[
@@ -64,128 +40,15 @@ fn is_patch(arg: &str) -> bool {
     arg == "--patch" || arg.starts_with('-') && !arg.starts_with("--") && arg.contains('p')
 }
 
-pub(crate) async fn plan(
-    git: &Git,
-    ctx: &BuiltinContext<'_>,
-) -> bashkit::Result<Option<ExecutionPlan>> {
-    let name = crate::cmd::command_name(ctx.args);
-    let alias = name.is_some_and(|n| !crate::cmd::is_command(n));
-    let listed = name.is_some_and(|n| {
-        COMMANDS.contains(&n)
-            || ["add", "reset", "restore"].contains(&n) && ctx.args.iter().any(|a| is_patch(a))
-    });
-    if !listed && !alias {
-        return Ok(None);
-    }
-    let budget = ctx
-        .execution_extension::<ExecutionBudget>()
-        .and_then(|b| b.try_with(Clone::clone).ok());
-    let slot = Arc::new(Slot::default());
-    let mut host = Host::new(Parts {
-        fs: ctx.fs.clone(),
-        cwd: ctx.cwd.clone(),
-        env: crate::with_home(ctx.env, ctx.variables.get("HOME").map(String::as_str)),
-        settings: git.settings.clone(),
-        #[cfg(feature = "http_client")]
-        http: ctx.http_client.cloned(),
-        stdin: Some(CommandInput::of(ctx)?),
-        now: ctx.now(),
-        budget,
-        out: Sink::Held,
-        err: Sink::Held,
-    });
-    host.slot = Some(slot.clone());
-    let host = Arc::new(host);
-    let args = ctx.args.to_vec();
-    let run_host = host.clone();
-    let future = Box::pin(async move {
-        let result = crate::cmd::run(&run_host, &args).await;
-        crate::finish(&run_host, result).await
-    });
-    Ok(Some(ExecutionPlan::Driver(Box::new(Driver {
-        host,
-        slot,
-        future: Mutex::new(Some(future)),
-        shown: (Vec::new(), Vec::new()),
-        after: None,
-        passing: false,
-    }))))
-}
-
-type Run = Pin<Box<dyn Future<Output = Res<i32>> + Send>>;
-
-struct Driver {
-    host: Arc<Host>,
-    slot: Arc<Slot>,
-    future: Mutex<Option<Run>>,
-    /// Everything printed so far, for callers that capture.
-    shown: (Vec<u8>, Vec<u8>),
-    /// The step to take after output was passed on.
-    after: Option<PlanStep>,
-    /// The command that runs now shows what it prints.
-    passing: bool,
-}
-
-#[async_trait]
-impl PlanDriver for Driver {
-    async fn next(&mut self, last: Option<ExecResult>) -> bashkit::Result<PlanStep> {
-        if let Some(step) = self.after.take() {
-            return Ok(step);
-        }
-        if let Some(result) = last {
-            // The result of the whole command holds everything it showed.
-            if self.passing {
-                self.shown.0.extend_from_slice(result.stdout.as_bytes());
-                self.shown.1.extend_from_slice(result.stderr.as_bytes());
-            }
-            *lock(&self.slot.reply) = Some(result);
-        }
-        let slot = self.slot.clone();
-        let Some(mut future) = lock(&self.future).take() else {
-            return Ok(PlanStep::Done(ExecResult::with_code("", 1)));
-        };
-        let outcome = std::future::poll_fn(|cx| match future.as_mut().poll(cx) {
-            Poll::Ready(result) => Poll::Ready(Err(result)),
-            Poll::Pending => match lock(&slot.request).take() {
-                Some(request) => Poll::Ready(Ok(request)),
-                None => Poll::Pending,
-            },
-        })
-        .await;
-        let (out, err) = self.host.take_held();
-        self.shown.0.extend_from_slice(&out);
-        self.shown.1.extend_from_slice(&err);
-        let step = match outcome {
-            Ok(request) => {
-                *lock(&self.future) = Some(future);
-                let (command, cwd) = (request.command, Some(request.cwd));
-                self.passing = !request.capture;
-                match request.capture {
-                    true => PlanStep::Capture { command, cwd },
-                    false => PlanStep::Run { command, cwd },
-                }
-            }
-            Err(result) => {
-                let code = match result {
-                    Ok(code) => code,
-                    Err(GitError::Shell(error)) => return Err(error),
-                    Err(_) => 141,
-                };
-                let mut done = ExecResult::with_code("", code);
-                done.stdout = std::mem::take(&mut self.shown.0).into();
-                done.stderr = std::mem::take(&mut self.shown.1).into();
-                PlanStep::Done(done)
-            }
-        };
-        if out.is_empty() && err.is_empty() {
-            return Ok(step);
-        }
-        self.after = Some(step);
-        Ok(PlanStep::Emit {
-            stdout: out.into(),
-            stderr: err.into(),
-        })
-    }
+/// Whether `git` with these arguments may start another command.
+pub(crate) fn may_run(args: &[String]) -> bool {
+    let Some(name) = crate::cmd::command_name(args) else {
+        return false;
+    };
+    // What is no command may be an alias.
+    !crate::cmd::is_command(name)
+        || COMMANDS.contains(&name)
+        || ["add", "reset", "restore"].contains(&name) && args.iter().any(|a| is_patch(a))
 }
 
 impl Host {
@@ -197,7 +60,7 @@ impl Host {
         env: Vec<(String, String)>,
         cwd: &std::path::Path,
         capture: bool,
-    ) -> Option<ExecResult> {
+    ) -> Res<Option<ExecResult>> {
         self.shell_with(name, args, env, cwd, capture, None).await
     }
 
@@ -210,25 +73,22 @@ impl Host {
         cwd: &std::path::Path,
         capture: bool,
         stdin: Option<String>,
-    ) -> Option<ExecResult> {
-        let slot = self.slot.as_ref()?;
-        *lock(&slot.request) = Some(Request {
-            command: SubCommand {
-                name: name.into(),
-                args,
-                stdin: stdin.map(Into::into),
-                assignments: env,
-            },
-            cwd: cwd.to_path_buf(),
-            capture,
-        });
-        Some(
-            std::future::poll_fn(|_| match lock(&slot.reply).take() {
-                Some(reply) => Poll::Ready(reply),
-                None => Poll::Pending,
-            })
-            .await,
-        )
+    ) -> Res<Option<ExecResult>> {
+        let Some(shell) = &self.shell else {
+            return Ok(None);
+        };
+        self.flush().await?;
+        let command = SubCommand {
+            name: name.into(),
+            args,
+            stdin: stdin.map(Into::into),
+            assignments: env,
+        };
+        let cwd = Some(cwd.to_path_buf());
+        Ok(Some(match capture {
+            true => shell.capture(command, cwd).await?,
+            false => shell.run(command, cwd).await?,
+        }))
     }
 
     /// Let the user edit a file. The program is `$GIT_EDITOR` and so on.
@@ -258,7 +118,7 @@ impl Host {
             editor.clone(),
             path.display().to_string(),
         ];
-        let Some(result) = self.shell("sh", args, Vec::new(), &self.cwd, false).await else {
+        let Some(result) = self.shell("sh", args, Vec::new(), &self.cwd, false).await? else {
             return Err(GitError::error(
                 1,
                 "Terminal is dumb, but EDITOR unset\nPlease supply the message using either -m or -F option.",
@@ -319,7 +179,7 @@ impl Host {
         let args = args.iter().map(|a| a.to_string()).collect();
         let done = self
             .shell_with(&path.display().to_string(), args, env, &cwd, true, stdin)
-            .await;
+            .await?;
         if let Some(done) = done.as_ref().filter(|_| !quiet) {
             // All that a hook says goes to stderr, but for this one.
             match name {
@@ -337,7 +197,7 @@ impl Host {
         repo: &crate::repo::Repo,
         name: &str,
     ) -> Res<Option<std::path::PathBuf>> {
-        if self.slot.is_none() {
+        if self.shell.is_none() {
             return Ok(None);
         }
         let dir = match repo.config.get("core.hookspath") {

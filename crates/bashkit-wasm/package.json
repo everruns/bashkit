@@ -17,13 +17,20 @@
       "types": "./runtimes/index.d.ts",
       "default": "./runtimes/index.js"
     },
-    "./runtimes/bashkit_wasm_bg.wasm": "./runtimes/bashkit_wasm_bg.wasm"
+    "./runtimes/bashkit_wasm_bg.wasm": "./runtimes/bashkit_wasm_bg.wasm",
+    "./git": {
+      "types": "./git/index.d.ts",
+      "default": "./git/index.js"
+    },
+    "./git/bashkit_wasm_bg.wasm": "./git/bashkit_wasm_bg.wasm"
   },
   "sideEffects": [
     "./index.js",
     "./bashkit_wasm.js",
     "./runtimes/index.js",
-    "./runtimes/bashkit_wasm.js"
+    "./runtimes/bashkit_wasm.js",
+    "./git/index.js",
+    "./git/bashkit_wasm.js"
   ],
   "files": [
     "index.js",
@@ -35,7 +42,8 @@
     "build-info.json",
     "README.md",
     "runtime-functions.js",
-    "runtimes/"
+    "runtimes/",
+    "git/"
   ],
   "license": "MIT",
   "author": "Mykhailo Chalyi <mike@chaliy.name>",

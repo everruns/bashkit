@@ -107,8 +107,10 @@
     "summary": "Real Git repositories: clone, commit, merge, push.",
     "guide": "git",
     "rust": ".command(\"git\", Git::new())",
-    "python": null,
-    "node": null,
+    "pythonExtra": "git",
+    "python": "Bash(commands=[git()])",
+    "nodePackage": "@everruns/bashkit-git",
+    "node": "new Bash({ commands: [git()] })",
     "cli": "on"
   },
   {
