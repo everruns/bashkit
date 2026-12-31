@@ -41,16 +41,10 @@ impl Default for Settings {
 #[derive(Debug, Default)]
 pub(crate) struct Lease(#[allow(dead_code)] Option<ExecutionBudgetLease>);
 
-/// Where output goes: straight to the shell, or into the result of a plan.
-pub(crate) enum Sink {
-    Live(CommandOutput),
-    Held,
-}
-
 struct Stream {
-    sink: Sink,
+    output: CommandOutput,
     /// Shared between a command and its copies with another directory.
-    buffer: Arc<Mutex<(Vec<u8>, Vec<Lease>)>>,
+    buffer: Arc<Mutex<Vec<u8>>>,
 }
 
 const FLUSH_AT: usize = 32 * 1024;
@@ -73,7 +67,7 @@ pub(crate) struct Host {
     last_yield: Mutex<Instant>,
     serial: AtomicU32,
     /// Set when this command can start others.
-    pub(crate) slot: Option<Arc<crate::plan::Slot>>,
+    pub(crate) shell: Option<bashkit::CommandShell>,
 }
 
 /// Output that is held back.
@@ -95,8 +89,9 @@ pub(crate) struct Parts {
     pub(crate) stdin: Option<CommandInput>,
     pub(crate) now: SystemTime,
     pub(crate) budget: Option<ExecutionBudget>,
-    pub(crate) out: Sink,
-    pub(crate) err: Sink,
+    pub(crate) out: CommandOutput,
+    pub(crate) err: CommandOutput,
+    pub(crate) shell: Option<bashkit::CommandShell>,
 }
 
 /// A lock that a panic elsewhere cannot poison for good.
@@ -119,8 +114,8 @@ fn cannot_create(path: &Path, error: bashkit::Error) -> GitError {
 
 impl Host {
     pub(crate) fn new(parts: Parts) -> Self {
-        let stream = |sink| Stream {
-            sink,
+        let stream = |output| Stream {
+            output,
             buffer: Arc::default(),
         };
         Self {
@@ -139,7 +134,7 @@ impl Host {
             pending_work: AtomicU64::new(0),
             last_yield: Mutex::new(Instant::now()),
             serial: AtomicU32::new(0),
-            slot: None,
+            shell: parts.shell,
         }
     }
 
@@ -260,11 +255,8 @@ impl Host {
         }
         let full = {
             let mut buffer = lock(&stream.buffer);
-            if matches!(stream.sink, Sink::Held) {
-                buffer.1.push(self.lease(bytes.len())?);
-            }
-            buffer.0.extend_from_slice(bytes);
-            buffer.0.len() >= FLUSH_AT
+            buffer.extend_from_slice(bytes);
+            buffer.len() >= FLUSH_AT
         };
         if full {
             self.flush_stream(stream).await?;
@@ -273,12 +265,9 @@ impl Host {
     }
 
     async fn flush_stream(&self, stream: &Stream) -> Res<()> {
-        let Sink::Live(output) = &stream.sink else {
-            return Ok(());
-        };
-        let bytes = std::mem::take(&mut lock(&stream.buffer).0);
+        let bytes = std::mem::take(&mut *lock(&stream.buffer));
         if !bytes.is_empty() {
-            output.write_all(&bytes).await?;
+            stream.output.write_all(&bytes).await?;
         }
         Ok(())
     }
@@ -286,13 +275,6 @@ impl Host {
     pub(crate) async fn flush(&self) -> Res<()> {
         self.flush_stream(&self.out).await?;
         self.flush_stream(&self.err).await
-    }
-
-    /// Output that was held: (stdout, stderr).
-    pub(crate) fn take_held(&self) -> (Vec<u8>, Vec<u8>) {
-        let out = std::mem::take(&mut *lock(&self.out.buffer)).0;
-        let err = std::mem::take(&mut *lock(&self.err.buffer)).0;
-        (out, err)
     }
 
     /// All of standard input.
@@ -319,12 +301,16 @@ impl Host {
 
     /// `None`: there is nothing at `path`.
     pub(crate) async fn read_opt(&self, path: &Path) -> Res<Option<Vec<u8>>> {
+        #[cfg(not(target_family = "wasm"))]
         let result = if self.budget.is_some() {
             let charge = |bytes: usize| self.charge_input(bytes);
             self.fs.read_file_bounded(path, Some(&charge)).await
         } else {
             self.fs.read_file(path).await
         };
+        // Reads are not bounded there: charged below, once it is read.
+        #[cfg(target_family = "wasm")]
+        let result = Err(std::io::Error::from(std::io::ErrorKind::Unsupported).into());
         let result = match result {
             // A backend that cannot charge before it reads.
             Err(bashkit::Error::Io(e)) if e.kind() == std::io::ErrorKind::Unsupported => {
@@ -336,7 +322,13 @@ impl Host {
             }
             // More than a file system hands out at once: an index of 90,000 files
             // is that large. In parts it is charged and leased like the rest.
-            Err(bashkit::Error::Io(e)) if e.kind() == std::io::ErrorKind::FileTooLarge => {
+            // Behind the binary interface of an add-on it has no kind.
+            Err(bashkit::Error::Io(e))
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::FileTooLarge | std::io::ErrorKind::Other
+                ) =>
+            {
                 match self.read_in_parts(path).await? {
                     Some(bytes) => Ok(bytes),
                     None => Err(e.into()),
@@ -774,10 +766,7 @@ impl Host {
     /// The same command in another directory (`git -C`).
     pub(crate) fn at(&self, cwd: PathBuf) -> Self {
         let share = |stream: &Stream| Stream {
-            sink: match &stream.sink {
-                Sink::Live(out) => Sink::Live(out.clone()),
-                Sink::Held => Sink::Held,
-            },
+            output: stream.output.clone(),
             buffer: stream.buffer.clone(),
         };
         Self {
@@ -796,7 +785,7 @@ impl Host {
             pending_work: AtomicU64::new(0),
             last_yield: Mutex::new(Instant::now()),
             serial: AtomicU32::new(0),
-            slot: self.slot.clone(),
+            shell: self.shell.clone(),
         }
     }
 

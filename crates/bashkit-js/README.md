@@ -561,19 +561,25 @@ in flight, so the underlying `Promise<string>` callback could never run.
 
 ## Add-on Commands
 
-`markkit` (documents to Markdown), `fetchkit` (web pages to Markdown) and `llm`
-(language models) are packages of their own, each with its own native binary:
+`git`, `markkit` (documents to Markdown), `fetchkit` (web pages to Markdown) and
+`llm` (language models) are packages of their own, each with its own native binary:
 
 ```bash
-npm install @everruns/bashkit-markkit
+npm install @everruns/bashkit-git @everruns/bashkit-markkit
 ```
 
 ```typescript
 import { Bash } from "@everruns/bashkit";
+import { git } from "@everruns/bashkit-git";
 import { markkit } from "@everruns/bashkit-markkit";
 
-const bash = new Bash({ commands: [markkit()] });
-bash.executeSync("markkit extract report.pdf --file");
+const author = { name: "Agent", email: "agent@example.com" };
+const bash = new Bash({ commands: [git({ author }), markkit()] });
+bash.executeSync(`
+  git init -q repo && cd repo
+  markkit extract ../report.pdf --file > report.md
+  git add . && git commit -m "Add the report"
+`);
 ```
 
 A shell has a command only if you pass it in `commands`. It uses that shell's
@@ -698,6 +704,7 @@ const bash = new Bash({
     allow: ["https://api.example.com/**"],
     blockPrivateIps: true, // default
     timeoutMs: 60_000, // longest single request (default 30 s, at most 10 min)
+    maxResponseBytes: 50_000_000, // largest single answer (default 10 MiB)
   },
 });
 
@@ -835,6 +842,7 @@ import {
 - `maxSessionCommands?: number`, session-wide cap on commands across calls (default 100,000)
 - `maxMemory?: number`
 - `maxInputBytes?: number`
+- `maxLiveIntermediateBytes?: number`, working memory of the commands
 - `fsLimits?: FsLimits`, filesystem quotas over the profile's: `maxTotalBytes`, `maxFileSize`, `maxFileCount`, `maxDirCount`, `maxPathDepth`, `maxFilenameLength`, `maxPathLength`
 - `readonlyFilesystem?: boolean`, deny every change after `files` and `mounts` are applied
 - `timeoutMs?: number`, execution timeout; also the limit of each embedded Python, TypeScript and SQLite run (default 30 s)

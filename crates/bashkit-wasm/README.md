@@ -339,6 +339,24 @@ node crates/bashkit-wasm/bench/artifact.mjs crates/bashkit-wasm/pkg --check
 The [browser benchmark methodology](https://github.com/everruns/bashkit/blob/main/crates/bashkit-wasm/bench/README.md) describes reproducible
 cold-start and execution experiments and the measured profile tradeoff.
 
+## Optional git
+
+Import `@everruns/bashkit-wasm/git` for the bundle with the `git` command, and turn
+it on with `new Bash({ git: true })` or `git: { author: { name, email } }`:
+
+```js
+import { initBashkit, Bash } from "@everruns/bashkit-wasm/git";
+
+await initBashkit();
+const bash = new Bash({ git: { author: { name: "Agent", email: "agent@example.com" } } });
+await bash.execute("git init -q -b main /repo && cd /repo && echo a > a && git add a && git commit -m one");
+```
+
+It works on real repositories in the virtual filesystem. The package has no
+network, so `clone`, `fetch` and `push` reach only other repositories there. See
+[Git](../../docs/git.md#browser). Build it with
+`BASHKIT_WASM_VARIANT=git BASHKIT_WASM_FEATURES=terminal,git scripts/build.sh release`.
+
 ## Optional Python/TypeScript and host functions
 
 Import `@everruns/bashkit-wasm/runtimes` for the runtime-enabled single-threaded

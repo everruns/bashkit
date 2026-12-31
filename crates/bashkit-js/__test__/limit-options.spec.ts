@@ -144,6 +144,23 @@ test("maxInputBytes: a longer script is refused on every build path", (t) => {
   }
 });
 
+test("maxLiveIntermediateBytes: bounds what a command holds on every build path", (t) => {
+  const script = "seq 1 20000 | sort | tail -n 1";
+  t.is(new Bash().executeSync(script).stdout, "9999\n");
+  for (const [name, bash] of builds({ maxLiveIntermediateBytes: 50_000 })) {
+    let message = "";
+    try {
+      const result = bash.executeSync(script);
+      t.not(result.exitCode, 0, name);
+      t.is(result.stdout, "", name);
+      message = `${result.stderr}${result.error ?? ""}`;
+    } catch (error) {
+      message = String(error);
+    }
+    t.regex(message, /live intermediate bytes/, name);
+  }
+});
+
 // Issue #3305: the limit for one file holds for reads from host directories
 // too. It was 10 MB there, whatever fsLimits said. `sort` needs the whole file;
 // `head` reads a large one in parts, so its size does not matter.

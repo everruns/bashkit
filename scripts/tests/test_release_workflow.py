@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import pathlib
 import re
 import subprocess
@@ -23,7 +24,7 @@ INSTALLER = "scripts/install-binaryen.sh"
 NPM_PACKUMENT_MAX_AGE_SECONDS = 300
 
 
-ADD_ONS = ("markkit", "fetchkit", "llm")
+ADD_ONS = ("markkit", "fetchkit", "git", "llm")
 
 
 class ReleaseWorkflowTests(unittest.TestCase):
@@ -65,30 +66,46 @@ class ReleaseWorkflowTests(unittest.TestCase):
             with self.subTest(package_manifest=package_manifest):
                 self.assertIn(f'"version": "{workspace_version}"', manifest)
 
-    def test_add_ons_are_published_only_after_their_names_are_claimed(self) -> None:
+    def test_bashkit_waits_for_the_add_ons_that_its_extras_name(self) -> None:
         """An extra of a published bashkit that names a free PyPI project would let
-        anybody run code in our users' installs, so both follow one switch."""
+        anybody run code in our users' installs."""
         release = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
         steps = [s for job in release["jobs"].values() for s in job["steps"]]
         trigger = [s for s in steps if "publish-add-ons.yml" in s.get("run", "")]
-        self.assertEqual([s["if"] for s in trigger], ["vars.PUBLISH_ADD_ONS == 'true'"])
+        self.assertEqual([s.get("if") for s in trigger], [None])
 
         manifest = (ROOT / "crates/bashkit-python/pyproject.toml").read_text()
+        extras = re.findall(r'^\w+ = \["bashkit-(\w+)"\]$', manifest, re.M)
+        self.assertEqual(sorted(extras), sorted(ADD_ONS))
+
         jobs = yaml.safe_load((ROOT / ".github/workflows/publish-python.yml").read_text())["jobs"]
-        for name in ("build-sdist", "build", "build-emscripten"):
-            with self.subTest(job=name):
-                drop = jobs[name]["steps"][1]
-                self.assertEqual(drop["if"], "vars.PUBLISH_ADD_ONS != 'true'")
-                with tempfile.TemporaryDirectory() as directory:
-                    path = pathlib.Path(directory) / "crates/bashkit-python/pyproject.toml"
-                    path.parent.mkdir(parents=True)
-                    path.write_text(manifest)
-                    subprocess.run(["bash", "-ec", drop["run"]], cwd=directory, check=True)
-                    left = path.read_text()
-                self.assertNotRegex(left, r'"bashkit-')
-                self.assertIn("deepagents = ", left)
-        for name in ADD_ONS:
-            self.assertIn(f'\n{name} = ["bashkit-{name}"]\n', manifest)
+        steps = jobs["publish"]["steps"]
+        runs = [s.get("run", "") for s in steps]
+        guard = next(i for i, run in enumerate(runs) if "pypi.org/pypi/" in run)
+        upload = next(i for i, run in enumerate(runs) if "uv publish" in run)
+        self.assertLess(guard, upload)
+        for missing in (None, *ADD_ONS):
+            with self.subTest(missing=missing), tempfile.TemporaryDirectory() as directory:
+                root = pathlib.Path(directory)
+                (root / "dist").mkdir()
+                (root / "dist/bashkit-1.2.3.tar.gz").touch()
+                curl = root / "curl"
+                curl.write_text(
+                    '#!/bin/sh\nfor url; do :; done\necho "$url" >> asked\n'
+                    f'case "$url" in */bashkit-{missing}/*) exit 22 ;; esac\n'
+                )
+                curl.chmod(0o755)
+                env = {**os.environ, "PATH": f"{root}:{os.environ['PATH']}"}
+                done = subprocess.run(
+                    ["bash", "-ec", runs[guard]], cwd=root, env=env, capture_output=True, text=True
+                )
+                self.assertEqual(done.returncode == 0, missing is None, done.stdout)
+                asked = (root / "asked").read_text().split()
+                if missing is None:
+                    urls = [f"https://pypi.org/pypi/bashkit-{n}/1.2.3/json" for n in extras]
+                    self.assertEqual(asked, urls)
+                else:
+                    self.assertIn(f"bashkit-{missing} 1.2.3 is not on PyPI", done.stdout)
 
     def test_publish_js_skips_ava_on_node_20(self) -> None:
         """ava >= 8 needs Node 22.20+; publish-js must split like ci's js.yml.

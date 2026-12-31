@@ -7,6 +7,7 @@ so no real public network is contacted.
 """
 
 import socket
+import threading
 import time
 
 import pytest
@@ -164,6 +165,27 @@ class TestNetworkTimeout:
             r = bash.execute_sync(f"curl -s {url}/slow")
             assert r.exit_code == 28, r.stderr
             assert time.monotonic() - start < 10
+
+    def test_max_response_bytes(self):
+        body = b"x" * 5000
+        answer = b"HTTP/1.1 200 OK\r\nContent-Length: 5000\r\nConnection: close\r\n\r\n" + body
+
+        def serve(server):
+            for _ in range(2):
+                with server.accept()[0] as client:
+                    client.recv(4096)
+                    client.sendall(answer)
+
+        with socket.create_server(("127.0.0.1", 0)) as server:
+            threading.Thread(target=serve, args=(server,), daemon=True).start()
+            url = f"http://127.0.0.1:{server.getsockname()[1]}"
+            for limit, code in ((4999, 1), (5000, 0)):
+                network = {"allow": [url], "block_private_ips": False, "max_response_bytes": limit}
+                r = Bash(network=network).execute_sync(f"curl -s {url}/ | wc -c; exit ${{PIPESTATUS[0]}}")
+                assert bool(r.exit_code) == bool(code), r.stderr
+        for value in (0, -1):
+            with pytest.raises(ValueError, match="max_response_bytes"):
+                Bash(network={"allow": [], "max_response_bytes": value})
 
     @pytest.mark.parametrize("value", [0, -1, 601, float("nan"), float("inf"), "5"])
     def test_validation(self, value):

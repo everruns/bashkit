@@ -102,6 +102,16 @@ jobs:
           export CHROME_EXECUTABLE=$(node --input-type=module -e 'const {chromium} = await import(process.env.PLAYWRIGHT_MODULE); console.log(chromium.executablePath())')
           node crates/bashkit-wasm/scripts/test-runtime-browser.mjs
 
+      - name: Build git bundle
+        run: BASHKIT_WASM_VARIANT=git BASHKIT_WASM_FEATURES=terminal,git bash crates/bashkit-wasm/scripts/build.sh release
+
+      - name: Git scripts recorded from git itself, and Chromium
+        run: |
+          BASHKIT_WASM_VARIANT=git node --test crates/bashkit-wasm/__test__/git.test.mjs
+          export PLAYWRIGHT_MODULE="$RUNNER_TEMP/bashkit-browser-test/node_modules/playwright/index.mjs"
+          export CHROME_EXECUTABLE=$(node --input-type=module -e 'const {chromium} = await import(process.env.PLAYWRIGHT_MODULE); console.log(chromium.executablePath())')
+          node crates/bashkit-wasm/scripts/test-git-browser.mjs
+
       - name: Browser compatibility and transfer-size gates
         run: |
           node crates/bashkit-wasm/bench/compat.mjs

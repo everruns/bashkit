@@ -31,7 +31,7 @@ verifiers/git/verify --record --big-repo ~/linux             # adds the run to r
 | H1 | 6 | Both take turns in one repository | `handover.py` |
 | S1 | 10, gate | `git fsck --strict` finds no fault in what we wrote | `twins.py`, `handover.py` |
 | S2 | 8, gate | Hostile repositories, and commands cut off by a limit | `contrib/git/tests` |
-| E1 | 7 | Clone, fetch, push and pull; at level `live` from public servers | `http.rs`, `live.py` |
+| E1 | 7 | Clone, fetch, push and pull; at level `live` from public servers, and work on a branch there together with real git | `http.rs`, `live.py`, `roundtrip.py` |
 | E2 | 4 | Every kind of folder | `folders.rs` |
 | P1 | 5 | Time of everyday commands beside real git | `contrib/git/benches/git.rs` |
 | P2 | 5 | Commands on the Linux repository | the same with `--big` |
@@ -48,6 +48,10 @@ They are a proposal until the owner of the project says otherwise.
 | `code` | 0.60 | The crate's tests, with recorded outputs. Needs no git |
 | `twin` | 1.00 | Measured now, beside real git |
 | `live` | 1.00 | Public servers over the internet |
+
+The work on a branch needs a repository that you may push to:
+`GIT_ROUNDTRIP="https://github.com/OWNER/REPOSITORY BRANCH"`. The branch must be new
+and is deleted at the end. Add `--overwrite` for one that may exist and stays.
 
 ## When something differs
 

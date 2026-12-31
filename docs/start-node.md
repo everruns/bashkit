@@ -24,7 +24,7 @@ console.log(result.stdout);
 ## Optional commands
 
 `python`, `typescript` and `sqlite` are off until you turn them on, for example
-`new Bash({ sqlite: true })`. `markkit`, `fetchkit` and `llm` are packages of
+`new Bash({ sqlite: true })`. `git`, `markkit`, `fetchkit` and `llm` are packages of
 their own. See [Optional commands](optional-commands.md).
 
 ## Python and TypeScript host functions
