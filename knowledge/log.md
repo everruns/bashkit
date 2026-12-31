@@ -28,6 +28,7 @@ Entries stay for about a month. Older ones are in the git history of this file.
 * **Links on namespaces**: `NamespaceFs` checks in `stat` where a link leads, and `FollowFs::lstat` asked for `stat`, so `ls -l` and `rm` failed on a link that leads nowhere or in a loop. It asks for `lstat` now. `tar -t` no longer lists the header entries of the pax format.
 * **Threats**: new TM-GIT-017 to TM-GIT-027 for repositories and servers that are hostile. TM-GIT-015 is a caller's risk now: `git log` prints messages raw, as real git does. See [Threat Model](security/threat-model.md).
 * **Eval**: repo tasks look for commits with `git log` in the hidden `verify` probe, no longer in `.git/commits`, a file of the old command.
+* **The rust-dependencies bump (#3371)**: thiserror 2.0.27 and rustix 1.1.7 carry their cargo-vet coverage in `supply-chain/` - delta audits for thiserror and thiserror-impl 2.0.26 -> 2.0.27 and rustix 1.1.6 -> 1.1.7, each reviewed from the published crates (thiserror-impl learns Unicode identifiers in format shorthands through `unicode-ident`, already vetted; rustix 1.1.7 is wrapper correctness fixes with no new dependency in the graph). Dependabot cannot write `supply-chain/`, so its bump alone fails the Audit job.
 
 ## 2026-12-30
 

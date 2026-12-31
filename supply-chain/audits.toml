@@ -907,6 +907,12 @@ The breaking change in this release is server-side only: Handler::auth_publickey
 Source safety review of the delta, not a cryptographic audit.
 """
 
+[[audits.rustix]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "1.1.6 -> 1.1.7"
+notes = "Reviewed delta 1.1.6->1.1.7 from the published crates (33 upstream commits): correctness fixes in the existing libc/linux_raw wrappers -- zeroed stat buffers, sockets whose sun_path fills the array, fd_set length asserts before casts, correct StatVfs.f_favail, msync/OFD fcntl/clock_getres error paths -- plus Errno::try_from_raw_os_error, Apple mknodat/mkfifoat, termios output flags, Android pidfd and Redox fs/time unmasking, and futex::fd deprecated to always return NOSYS. The libc floor rises to 0.2.192 (already locked) and the windows-sys range widens to <0.102; no new dependency enters the graph, build.rs is unchanged, and new unsafe is only in moved getauxval/mknodat calls and the range-checked Errno constructor. Bashkit's direct preadv2 use is unchanged."
+
 [[audits.rustls]]
 who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"
@@ -1071,6 +1077,12 @@ criteria = "safe-to-deploy"
 delta = "2.0.25 -> 2.0.26"
 notes = "Reviewed delta 2.0.25->2.0.26 from the published crates: the only source change is the docs html_root_url line; all behaviour lives in thiserror-impl, reviewed separately. No unsafe or ambient-access changes."
 
+[[audits.thiserror]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "2.0.26 -> 2.0.27"
+notes = "Reviewed delta 2.0.26->2.0.27 from the published crates: the only source change is the docs html_root_url line; all behaviour lives in thiserror-impl, reviewed separately. No unsafe or ambient-access changes."
+
 [[audits.thiserror-impl]]
 who = "Mykhailo Chalyi <mike@chaliy.name>"
 criteria = "safe-to-deploy"
@@ -1094,6 +1106,12 @@ who = "Bashkit maintenance review"
 criteria = "safe-to-deploy"
 delta = "2.0.25 -> 2.0.26"
 notes = "Reviewed delta 2.0.25->2.0.26 from the published crates: display-format token scanning now consumes a half-open range `..` (not `..=` or `...`) and marks the next token as expression-beginning, so field shorthand after `..` is recognized (#473). Proc-macro parsing only; no new unsafe, dependencies or ambient access."
+
+[[audits.thiserror-impl]]
+who = "Bashkit maintenance review"
+criteria = "safe-to-deploy"
+delta = "2.0.26 -> 2.0.27"
+notes = "Reviewed delta 2.0.26->2.0.27 from the published crates: format-shorthand and path scanning now recognize Unicode identifiers (`unicode_ident::is_xid_start` / `is_xid_continue`) instead of ASCII ranges, so fields such as café or 路径 work (#474); adds the unicode-ident dependency (1.0.24, already vetted). Proc-macro parsing only; no new unsafe or ambient access."
 
 [[audits.tinyvec]]
 who = "Mykhailo Chalyi <mike@chaliy.name>"
