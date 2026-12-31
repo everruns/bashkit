@@ -11,7 +11,7 @@
 
 - **`markkit`, `fetchkit` and `llm` in Python and Node.** Each is a package with a binary of its own, so `pip install "bashkit[markkit,llm]"` or `npm install @everruns/bashkit-markkit` downloads only the ones you pick. A shell has a command only if you pass it: `Bash(commands=[markkit()])`, `new Bash({ commands: [markkit()] })`. See [Optional commands](docs/optional-commands.md) ([#3342](https://github.com/everruns/bashkit/pull/3342)).
 - **`ctx.http` for command callbacks in Python and Node.** It is the HTTP client of the shell, so requests keep to the `network` allowlist, credentials and limits. `ctx.fetch` in Node stays the global `fetch` ([#3342](https://github.com/everruns/bashkit/pull/3342)).
-- **`markkit` and `fetchkit` in the CLI**, as opt-in features: `cargo install bashkit-cli --features markkit,fetchkit` ([#PRNUM](https://github.com/everruns/bashkit/pull/PRNUM)).
+- **`markkit` and `fetchkit` in the CLI**, as opt-in features: `cargo install bashkit-cli --features markkit,fetchkit` ([#3353](https://github.com/everruns/bashkit/pull/3353)).
 - **Commands from another native library** (`bashkit::interop::command`, feature `interop`): `export_command` and `import_command` pass a Rust `Command` between two binaries with their own copies of bashkit ([#3342](https://github.com/everruns/bashkit/pull/3342)).
 
 ### Fixed
