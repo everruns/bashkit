@@ -1,5 +1,7 @@
-//! Bashkit as a WASI reactor for the Java binding: one shell per instance, with
-//! `(ptr, len)` pairs packed as `ptr << 32 | len`.
+//! Bashkit as a WASI reactor for hosts without a JavaScript engine: one shell per
+//! instance, with `(ptr, len)` pairs packed as `ptr << 32 | len`.
+//!
+//! The README documents the interface for authors of hosts. Change both together.
 #![cfg(target_os = "wasi")]
 
 mod commands;
@@ -14,6 +16,14 @@ use std::slice;
 use std::sync::Arc;
 
 use bashkit::{Bash, ExecutionProfile};
+
+/// Version of the exports, the imports and every encoding that crosses them.
+///
+/// Important decision: one number for all of it. Any change that an existing host
+/// could notice raises it, even an added field, since the encodings are positional.
+/// Say so in the changelog and in the README. The host sends the version that it
+/// speaks as the first byte of the configuration, and another one is refused.
+pub(crate) const INTERFACE_VERSION: u8 = 1;
 
 // Monty and ZapCode enforce their memory limits through this allocator.
 #[global_allocator]
@@ -105,7 +115,7 @@ fn build(config: &[u8]) -> Result<Bash, String> {
     }
     builder = builder.builtin_filter(move |name| builtins.keeps(name));
     for name in p.host_commands {
-        builder = builder.command(name, commands::JavaCommand);
+        builder = builder.command(name, commands::HostCommand);
     }
     builder = hooks::register(builder, p.hooks)?;
 
@@ -124,11 +134,17 @@ fn build(config: &[u8]) -> Result<Bash, String> {
         builder = builder
             .network(http.allowlist())
             .http_limits(limits.http)
-            .http_transport(Arc::new(host::JavaHttp(http)));
+            .http_transport(Arc::new(host::HostHttp(http)));
     }
     let root = wasi_fs::ZeroRoot::new(limits.fs);
     ROOT.with(|r| *r.borrow_mut() = Some(root.clone()));
     Ok(builder.fs(root).build())
+}
+
+/// See [`INTERFACE_VERSION`]. This export and its signature stay in every version.
+#[unsafe(no_mangle)]
+pub extern "C" fn bashkit_interface_version() -> u32 {
+    INTERFACE_VERSION.into()
 }
 
 #[unsafe(no_mangle)]
@@ -164,7 +180,7 @@ pub unsafe extern "C" fn bashkit_init(ptr: *const u8, len: u32) -> u32 {
 }
 
 /// Returns a buffer of `i32 exit_code, u32 stdout_len, u32 stderr_len, stdout, stderr`
-/// (little-endian), or 0 with the reason in `bashkit_last_error`.
+/// (little-endian; the output is bytes, not always UTF-8), or 0 with the reason in `bashkit_last_error`.
 ///
 /// # Safety
 /// `ptr` must point to `len` readable bytes.
@@ -174,12 +190,12 @@ pub unsafe extern "C" fn bashkit_exec(ptr: *const u8, len: u32) -> u64 {
         .map_err(|e| e.to_string())
         .and_then(|script| {
             with_shell(|bash| {
-                // Java may have changed the files since the last exec.
+                // The host may have changed the files since the last exec.
                 ROOT.with(|r| r.borrow().as_ref().map(|r| r.resync()));
                 let r = RUNTIME.with(|rt| rt.block_on(bash.exec(script)));
                 Ok(match r {
-                    Ok(r) => (r.exit_code, r.stdout.to_string(), r.stderr.to_string()),
-                    Err(e) => (1, String::new(), format!("{e}\n")),
+                    Ok(r) => (r.exit_code, r.stdout.into_bytes(), r.stderr.into_bytes()),
+                    Err(e) => (1, Vec::new(), format!("{e}\n").into_bytes()),
                 })
             })
         });
@@ -189,8 +205,8 @@ pub unsafe extern "C" fn bashkit_exec(ptr: *const u8, len: u32) -> u64 {
             buf.extend_from_slice(&exit_code.to_le_bytes());
             buf.extend_from_slice(&(stdout.len() as u32).to_le_bytes());
             buf.extend_from_slice(&(stderr.len() as u32).to_le_bytes());
-            buf.extend_from_slice(stdout.as_bytes());
-            buf.extend_from_slice(stderr.as_bytes());
+            buf.extend_from_slice(&stdout);
+            buf.extend_from_slice(&stderr);
             leak(buf)
         }
         Err(e) => {

@@ -1,11 +1,12 @@
-//! Commands that Java implements, through the `bashkit_java.command` import (#3326).
+//! Commands that the host implements, through the `bashkit_wasi.command` import (#3326).
 //!
 //! The guest has one thread, so an import that blocked until a command is done could neither
-//! stream nor let the next stage of a pipeline run. Java runs the command on a thread of its own,
+//! stream nor let the next stage of a pipeline run. The host runs the command on its own (Java on a
+//! thread for each),
 //! and the guest asks for its next event in a loop:
 //!
 //! - `stdout` or `stderr` with bytes, which go to the command's output. A full pipe suspends the
-//!   loop, so Java's bounded buffer fills and the command waits.
+//!   loop, so the host's bounded buffer fills and the command waits.
 //! - `stdin`, once per read: the command waits for input. It is read only then, and sent with
 //!   `input`.
 //! - `wait`: nothing yet. The loop pauses, so other stages, timers and the deadline run.
@@ -24,7 +25,7 @@ use crate::wire::{Reader, Writer};
 /// Longest pause between two looks at a command that has nothing to say.
 const MAX_PAUSE_MS: u64 = 8;
 
-pub struct JavaCommand;
+pub struct HostCommand;
 
 enum Event {
     Stdout(Vec<u8>),
@@ -34,7 +35,7 @@ enum Event {
     Exit(i32),
 }
 
-/// A command that Java has started and not reported as ended.
+/// A command that the host has started and not reported as ended.
 struct Running {
     id: u32,
     ended: bool,
@@ -108,7 +109,7 @@ impl Drop for Running {
 }
 
 #[async_trait::async_trait]
-impl Command for JavaCommand {
+impl Command for HostCommand {
     async fn execute(&self, ctx: CommandContext<'_>) -> Result<CommandStatus> {
         let mut command = Running::start(&ctx)?;
         // A read goes on beside the output: a command with two threads can write, or end, while
@@ -117,7 +118,7 @@ impl Command for JavaCommand {
         // How often in a row there was nothing.
         let mut idle = 0;
         loop {
-            // The first wait is in Java, which has the next output at once if it is on its way.
+            // The first wait is in the host, which has the next output at once if it is on its way.
             let wait_ms = u32::from(idle == 1 && reading.is_none());
             idle = match command.next(wait_ms)? {
                 Event::Stdout(bytes) => {

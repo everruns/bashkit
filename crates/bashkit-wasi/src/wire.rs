@@ -1,4 +1,4 @@
-//! Little-endian, length-prefixed encoding shared with `Wire.java`. Enums travel by name.
+//! Little-endian, length-prefixed encoding of everything that crosses the interface. Enums travel by name.
 
 #[derive(Default)]
 pub struct Writer(pub Vec<u8>);

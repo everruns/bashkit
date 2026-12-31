@@ -8,7 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-/** Decodes the guest's {@code bashkit_java.http} import, see {@code host.rs}. */
+/** Decodes the guest's {@code bashkit_wasi.http} import, see {@code host.rs}. */
 final class HostCalls {
 
     private HostCalls() {}

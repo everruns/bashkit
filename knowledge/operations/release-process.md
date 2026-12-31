@@ -125,13 +125,13 @@ silently failed.
 7. **Create PR**: same title, changelog excerpt + publish-readiness report in description.
 8. **Monitor post-merge publishing**: watch `release.yml` create the
    Release + tag, watch `publish.yml`, `publish-python.yml`, `publish-js.yml`,
-   `publish-wasm.yml`, `cli-binaries.yml`, and `c-api-binaries.yml` to
-   completion, run the
+   `publish-wasm.yml`, `cli-binaries.yml`, `c-api-binaries.yml`, and
+   `wasi-binaries.yml` to completion, run the
    post-release verification commands, and only declare "shipped" when all
    published artifacts (all nine crates on crates.io: `bashkit-cpython-wasm`,
    `bashkit-monty-types`, `bashkit-monty`, `bashkit`, `bashkit-scripted-tool`,
    `bashkit-git`, `bashkit-cli`, `bashkit-markkit`, `bashkit-fetchkit`; `bashkit`
-   on PyPI, both npm packages, Homebrew, and the C ABI archives) report the new
+   on PyPI, both npm packages, Homebrew, the C ABI archives, and `bashkit_wasi.wasm`) report the new
    version. If one fails, open a hotfix PR rather than leaving the release
    half-shipped.
    Three days after publishing (the `minimum-release-age` of `site/.npmrc`), raise
@@ -300,6 +300,7 @@ Confirm each target (workflow → check):
   `npm dist-tags ls @everruns/bashkit-wasm` ("latest" points at it)
 - Homebrew (`cli-binaries.yml`): `everruns/homebrew-tap` formula bumped
 - C ABI (`c-api-binaries.yml`): five target archives and SHA-256 files attached
+- WASI (`wasi-binaries.yml`): `bashkit_wasi.wasm` and its SHA-256 file attached
 
 If a workflow fails: `gh run view <run-id> --log-failed`, identify root
 cause, re-run (transient) or open a hotfix PR (code/packaging bug, see
@@ -527,6 +528,20 @@ shell steps. To recover an existing release after a workflow-only fix, dispatch
 the current `main` workflow with the original tag input. Validation accepts only
 the tag revision or current `main`, and still requires the tag to be reachable
 from `main`; build checkout remains pinned to the tag.
+
+### wasi-binaries.yml
+
+Dispatched by `release.yml` from the verified release tag. Builds
+`bashkit_wasi.wasm`, runs it from the Python host, and attaches it with a
+SHA-256 file. The upload is a job of its own, so that the build and the test
+have no token that can write. It has no tag input: it builds the commit that it is
+started at, which has to be a release tag. A run on `main` that builds another commit
+could write the caches of `main` (CodeQL `actions/cache-poisoning`). To repeat it, run
+`gh workflow run wasi-binaries.yml --ref vX.Y.Z`. A mistake in the workflow itself needs a
+patch release, or a manual upload of a build from the tag.
+When `INTERFACE_VERSION` in `crates/bashkit-wasi/src/lib.rs` differs from the one
+in the last release, the changelog names it under Breaking Changes: hosts have
+to change. See [WASI Module](../runtimes/wasi-module.md).
 
 ## Authentication
 

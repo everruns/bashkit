@@ -27,6 +27,8 @@ Bashkit uses a Cargo workspace with multiple crates:
 | `crates/bashkit-python/` | Python bindings (PyO3) |
 | `crates/bashkit-js/` | JavaScript bindings (NAPI-RS) |
 | `crates/bashkit-capi/` | Versioned native C ABI |
+| `crates/bashkit-wasi/` | WebAssembly module for WASI runtimes, `bashkit_wasi.wasm` |
+| `crates/bashkit-java/` | Java binding on top of `bashkit-wasi` (Maven, no crate) |
 | `crates/bashkit-eval/` | LLM eval study (mira framework) |
 | `contrib/git/` | The `git` command and its Python and Node packages, members of this workspace |
 | `contrib/{markkit,fetchkit,llm}/` | Optional commands, each a workspace of its own |

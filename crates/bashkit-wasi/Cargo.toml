@@ -1,13 +1,14 @@
-# Bashkit as a wasm32-wasip1 module, run on the JVM by the Java binding.
+# Bashkit as a wasm32-wasip1 module for any WASI runtime. The Java binding runs it on the JVM.
+# Published as an asset of the GitHub releases, not on crates.io.
 
 [package]
-name = "bashkit-java"
+name = "bashkit-wasi"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-description = "Bashkit as a WASI module for the Java binding"
+description = "Bashkit as a WASI module for hosts without a JavaScript engine"
 publish = false
 
 [lib]

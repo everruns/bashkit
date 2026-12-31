@@ -227,7 +227,7 @@ public final class Bash implements AutoCloseable {
 
     private HostFunction hostFunction(String name, UnaryOperator<byte[]> handler) {
         return new HostFunction(
-                "bashkit_java",
+                "bashkit_wasi",
                 name,
                 FunctionType.of(List.of(ValType.I32, ValType.I32), List.of(ValType.I64)),
                 (instance, args) -> {

@@ -421,7 +421,7 @@ pub struct ZeroRoot {
     fs: PosixFs<WasiFs>,
     // THREAT[TM-DOS-160]: `None` only for a caller's root with no limits set.
     limits: Option<FsLimits>,
-    // Walked again after `resync`, since Java may change the files between execs.
+    // Walked again after `resync`, since the host may change the files between execs.
     usage: Mutex<Option<FsUsage>>,
     // Held from check to usage update, so concurrent jobs cannot pass the same check
     // (`InMemoryFs` holds its entries lock the same way).

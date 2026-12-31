@@ -627,6 +627,15 @@ Use this when a native addon can't load (browsers, edge); for a native
 Node.js / Bun / Deno addon use `@everruns/bashkit` above. See
 [crates/bashkit-wasm](crates/bashkit-wasm/README.md) for details.
 
+### WASI runtimes
+
+Experimental. JavaScript: use `@everruns/bashkit-wasm`. Anything else that runs
+WebAssembly: use `bashkit_wasi.wasm`, a file on each
+[release](https://github.com/everruns/bashkit/releases) after 0.26.0. Your program
+gives it a directory and functions for HTTP, hooks and commands. See
+[crates/bashkit-wasi](crates/bashkit-wasi/README.md) for the interface and an example
+host in Python.
+
 ### Java
 
 Experimental. Bashkit compiled to `wasm32-wasip1` and translated to JVM
