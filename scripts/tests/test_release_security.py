@@ -19,7 +19,7 @@ def jobs(name):
 RELEASE_WORKFLOWS = (
     'add-ons.yml', 'c-api-binaries.yml', 'cli-binaries.yml', 'publish-add-ons.yml',
     'publish-js.yml', 'publish-python.yml', 'publish-wasm.yml', 'publish.yml',
-    'release.yml', 'sign-windows-wheel.yml', 'windows-signing.yml', 'windows-signing-smoke.yml',
+    'release.yml', 'sign-windows-wheel.yml', 'wasi-binaries.yml', 'windows-signing.yml', 'windows-signing-smoke.yml',
 )
 
 
@@ -158,7 +158,7 @@ if sys.argv[1] == 'diff':
                 self.assertEqual((root / 'tap/Formula/bashkit.rb').read_text(), 'fixture formula\n')
 
     def test_binary_builds_use_validated_immutable_commit(self):
-        for name in ('c-api-binaries.yml', 'cli-binaries.yml', 'publish.yml'):
+        for name in ('c-api-binaries.yml', 'cli-binaries.yml', 'publish.yml', 'wasi-binaries.yml'):
             with self.subTest(workflow=name):
                 workflow = jobs(name)
                 validator = workflow['validate-tag']
@@ -178,7 +178,7 @@ if sys.argv[1] == 'diff':
                 self.assertGreater(script.index('echo "sha=$TAG_SHA"'), script.index('git merge-base'))
 
     def test_validation_reads_refetched_tree_and_returns_stable_sha(self):
-        for name in ('c-api-binaries.yml', 'cli-binaries.yml', 'publish.yml'):
+        for name in ('c-api-binaries.yml', 'cli-binaries.yml', 'publish.yml', 'wasi-binaries.yml'):
             with self.subTest(workflow=name), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 origin = root / 'origin'

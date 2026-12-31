@@ -16,6 +16,7 @@
 
 ### Added
 
+- **`bashkit_wasi.wasm` on each release**, with a SHA-256 file: Bashkit for WASI runtimes such as wasmtime, from any language. It is the module that the Java binding runs, with its own [interface](crates/bashkit-wasi/README.md), version 1, and an example host in Python. Experimental ([#PRNUM](https://github.com/everruns/bashkit/pull/PRNUM)).
 - **`markkit`, `fetchkit` and `llm` in Python and Node.** Each is a package with a binary of its own, so `pip install "bashkit[markkit,llm]"` or `npm install @everruns/bashkit-markkit` downloads only the ones you pick. A shell has a command only if you pass it: `Bash(commands=[markkit()])`, `new Bash({ commands: [markkit()] })`. See [Optional commands](docs/optional-commands.md) ([#3342](https://github.com/everruns/bashkit/pull/3342)).
 - **`ctx.http` for command callbacks in Python and Node.** It is the HTTP client of the shell, so requests keep to the `network` allowlist, credentials and limits. `ctx.fetch` in Node stays the global `fetch` ([#3342](https://github.com/everruns/bashkit/pull/3342)).
 - **`markkit` and `fetchkit` in the CLI**, as opt-in features: `cargo install bashkit-cli --features markkit,fetchkit` ([#3353](https://github.com/everruns/bashkit/pull/3353)).

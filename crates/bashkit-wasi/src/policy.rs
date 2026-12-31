@@ -1,4 +1,4 @@
-//! The policy encoded by `GuestConfig.java`, and the HTTP grant check.
+//! The configuration given to `bashkit_init`, and the HTTP grant check.
 
 use std::collections::HashSet;
 use std::time::Duration;
@@ -10,8 +10,6 @@ use bashkit::{
 use url::{Host, Url};
 
 use crate::wire::Reader;
-
-const FORMAT: u8 = 4;
 
 pub struct Config {
     pub profile: ExecutionProfileName,
@@ -25,15 +23,19 @@ pub struct Config {
     pub caller_root: bool,
     pub http: Vec<HttpGrant>,
     pub hooks: HashSet<String>,
-    /// Commands that Java implements.
+    /// Commands that the host implements.
     pub host_commands: Vec<String>,
 }
 
 impl Config {
     pub fn decode(data: &[u8]) -> Result<Self, String> {
         let mut r = Reader::new(data);
-        if r.u8()? != FORMAT {
-            return Err("config format mismatch between Java and the wasm".to_string());
+        let version = r.u8()?;
+        if version != crate::INTERFACE_VERSION {
+            return Err(format!(
+                "the host speaks interface version {version}, this module has version {}",
+                crate::INTERFACE_VERSION
+            ));
         }
         let profile = match r.str()?.as_str() {
             "standard" => ExecutionProfileName::Standard,
@@ -264,7 +266,7 @@ fn fs_limits(fs: &mut Option<FsLimits>) -> &mut FsLimits {
     fs.get_or_insert_with(FsLimits::unlimited)
 }
 
-/// `Access.java`, in the same order.
+/// What a grant allows.
 #[derive(Clone, Copy, PartialEq, PartialOrd)]
 enum Access {
     ReadOnly,

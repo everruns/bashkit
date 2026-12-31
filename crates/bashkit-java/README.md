@@ -212,8 +212,8 @@ rustup target add wasm32-wasip1
 just build-java
 ```
 
-This builds the guest (`src/`, a cdylib that wraps Bashkit and imports `http`, `resolve`,
-`hook` and `command` from Java) with `cargo build -p bashkit-java --target wasm32-wasip1 --profile wasm-release`, then the
+This builds the guest, [bashkit-wasi](../bashkit-wasi/README.md), with
+`cargo build -p bashkit-wasi --target wasm32-wasip1 --profile wasm-release`, then the
 Maven project in this directory, whose `core` module translates it to bytecode and runs the
 tests, and installs `com.everruns:bashkit:999-SNAPSHOT` in the local Maven repository. To test
 another build of the guest, pass `-Dbashkit.wasm=<path>` to Maven.

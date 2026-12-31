@@ -153,6 +153,7 @@ Verify spec expectations against host `bash` with `just check-bash-compat`.
 | Python (PyO3) | `crates/bashkit-python/` | `just python-lint`, [Python Package](knowledge/runtimes/python-package.md) |
 | Node / Bun / Deno (NAPI-RS) | `crates/bashkit-js/` | [Node Package](knowledge/runtimes/node-package.md) |
 | Browser / Edge (WASM) | `crates/bashkit-wasm/` | `just build-wasm`, [Browser Package](knowledge/runtimes/browser-package.md) |
+| WASI module | `crates/bashkit-wasi/` | `just build-wasi`, [WASI Module](knowledge/runtimes/wasi-module.md) |
 | C ABI | `crates/bashkit-capi/` | `./scripts/build-c-api.sh`, [C API](knowledge/runtimes/c-api.md) |
 | Docs site | `site/` | [Documentation Architecture](knowledge/operations/documentation.md) |
 

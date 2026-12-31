@@ -1,4 +1,4 @@
-//! Java hooks through the `bashkit_java.hook` import, for the points Java listens to.
+//! The host's hooks through the `bashkit_wasi.hook` import, for the points it listens to.
 
 use std::collections::HashSet;
 
@@ -11,7 +11,7 @@ use bashkit::hooks::{
 use crate::host;
 use crate::wire::{Reader, Writer};
 
-/// Encoded as `Hooks.java` expects; `POINT` names its `Hooks.Point`.
+/// Encoded as the README says; `POINT` is the name of the point there.
 trait Event: Sized + Send + 'static {
     const POINT: &'static str;
     fn write(&self, w: &mut Writer);
@@ -148,7 +148,7 @@ impl Event for ExitEvent {
     }
 }
 
-/// Java answers a cancel flag, then the event or the reason to cancel.
+/// The host answers a cancel flag, then the event or the reason to cancel.
 fn interceptor<E: Event>() -> Interceptor<E> {
     Box::new(|event: E| {
         let mut w = Writer::default();
@@ -165,7 +165,7 @@ fn interceptor<E: Event>() -> Interceptor<E> {
     })
 }
 
-/// Registers an interceptor for each point Java has hooks for.
+/// Registers an interceptor for each point the host has hooks for.
 pub fn register(
     mut builder: BashBuilder,
     mut points: HashSet<String>,

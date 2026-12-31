@@ -1,4 +1,4 @@
-//! Calls into Java through the `bashkit_java` host imports.
+//! Calls into the host through the `bashkit_wasi` host imports.
 
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -8,7 +8,7 @@ use bashkit::{HttpResponse, HttpTransport, HttpTransportError, HttpTransportRequ
 use crate::policy::Http;
 use crate::wire::{Reader, Writer};
 
-#[link(wasm_import_module = "bashkit_java")]
+#[link(wasm_import_module = "bashkit_wasi")]
 unsafe extern "C" {
     #[link_name = "http"]
     fn host_http(ptr: *const u8, len: u32) -> u64;
@@ -36,7 +36,7 @@ fn call(f: unsafe extern "C" fn(*const u8, u32) -> u64, request: Writer) -> Vec<
     unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len)) }.into_vec()
 }
 
-/// The error that Java names with `kind`, followed by its message.
+/// The error that the host names with `kind`, followed by its message.
 fn failure(kind: &str, r: &mut Reader) -> HttpTransportError {
     match (kind, r.str()) {
         (_, Err(e)) => HttpTransportError::Transport(e),
@@ -48,7 +48,7 @@ fn failure(kind: &str, r: &mut Reader) -> HttpTransportError {
     }
 }
 
-/// The addresses of a host name. Java only looks them up, the caller checks them.
+/// The addresses of a host name. The host only looks them up, the caller checks them.
 fn resolve(host: &str, port: u16) -> Result<Vec<IpAddr>, HttpTransportError> {
     let mut w = Writer::default();
     w.str(host).u32(port.into());
@@ -74,10 +74,10 @@ fn resolve(host: &str, port: u16) -> Result<Vec<IpAddr>, HttpTransportError> {
         .map_err(HttpTransportError::Transport)
 }
 
-/// Checks each request against the grants, then sends it through Java.
-pub struct JavaHttp(pub Arc<Http>);
+/// Checks each request against the grants, then sends it through the host.
+pub struct HostHttp(pub Arc<Http>);
 
-impl JavaHttp {
+impl HostHttp {
     /// The addresses to connect to. Bashkit has checked them, unless some
     /// grant lets private IPs through: its switch is for the whole shell.
     /// THREAT[TM-NET-023]: the grant of this request decides then.
@@ -117,7 +117,7 @@ fn domain(url: &str) -> Option<(String, u16)> {
 }
 
 #[async_trait::async_trait]
-impl HttpTransport for JavaHttp {
+impl HttpTransport for HostHttp {
     async fn execute(
         &self,
         request: HttpTransportRequest,

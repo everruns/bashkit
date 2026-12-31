@@ -158,3 +158,10 @@ jobs:
         run: |
           TAG="v${{ steps.version.outputs.version }}"
           gh workflow run c-api-binaries.yml --ref "$TAG" -f "tag=$TAG"
+
+      - name: Trigger WASI module build for release tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v${{ steps.version.outputs.version }}"
+          gh workflow run wasi-binaries.yml --ref "$TAG" -f "tag=$TAG"

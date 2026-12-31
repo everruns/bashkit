@@ -133,6 +133,11 @@ let mut bash = Bash::builder()
     .build();
 ```
 
+A username must be one path segment, since it names the home directory: not empty,
+`.` or `..`, and without `/`, `\` and NUL. Python, Node, the browser package, Java
+and C report another one as an error when the shell is made. A shell built in Rust
+refuses every script; `bashkit::validate_username` checks a name before.
+
 ## Network allowlist
 
 HTTP for `curl`/`wget` requires the `http_client` feature and an explicit

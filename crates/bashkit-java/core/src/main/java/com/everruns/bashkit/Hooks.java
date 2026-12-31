@@ -7,7 +7,7 @@ import java.util.Map;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
-/** The hooks of one shell, called by the guest's {@code bashkit_java.hook} import. */
+/** The hooks of one shell, called by the guest's {@code bashkit_wasi.hook} import. */
 final class Hooks {
 
     private static final System.Logger LOG = System.getLogger(Hooks.class.getName());

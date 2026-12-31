@@ -7,10 +7,11 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 
-/** Encodes a {@link Policy} for {@code bashkit_init}, see {@code policy.rs}. */
+/** Encodes a {@link Policy} for {@code bashkit_init}, see {@code policy.rs} of bashkit-wasi. */
 final class GuestConfig {
 
-    private static final int FORMAT = 4;
+    /** The version of the interface that this package speaks, see the bashkit-wasi README. */
+    private static final int INTERFACE_VERSION = 1;
 
     private GuestConfig() {}
 
@@ -20,7 +21,7 @@ final class GuestConfig {
             List<Hooks.Point> hookPoints,
             Collection<String> hostCommands,
             boolean callerRoot) {
-        var w = new Wire.Writer().u8(FORMAT).name(policy.profile());
+        var w = new Wire.Writer().u8(INTERFACE_VERSION).name(policy.profile());
         w.str(policy.username()).optStr(policy.cwd()).optStr(policy.hostname());
         w.u32(policy.env().size());
         policy.env().forEach((k, v) -> w.str(k).str(v));

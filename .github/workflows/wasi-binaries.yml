@@ -1,0 +1,131 @@
+# THREAT[TM-INF-027]: build only the immutable SHA exported by tag validation.
+# THREAT[TM-INF-038]: no job here may use the Actions cache.
+# bashkit_wasi.wasm for WASI runtimes, dispatched from the verified release workflow.
+# The build has no write token; only `upload`, which runs no code of ours, has one.
+# Existing tags may be rebuilt only with the tagged or current main workflow definition.
+name: Publish WASI Module
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (for example, v0.14.5)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  validate-tag:
+    name: Validate release tag
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.validate.outputs.tag }}
+      sha: ${{ steps.source.outputs.sha }}
+    steps:
+      - name: Validate workflow input
+        id: validate
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          if [[ ! "$INPUT_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Error: tag must match vMAJOR.MINOR.PATCH." >&2
+            exit 1
+          fi
+          echo "tag=$INPUT_TAG" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.validate.outputs.tag }}
+          fetch-depth: 0
+
+      - name: Verify tag source
+        id: source
+        env:
+          RELEASE_TAG: ${{ steps.validate.outputs.tag }}
+        run: |
+          git fetch --force origin main:refs/remotes/origin/main \
+            "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG"
+          TAG_SHA=$(git rev-list -n 1 "$RELEASE_TAG")
+          # Validate and build this exact commit even if the tag later moves.
+          git checkout --detach "$TAG_SHA"
+          VERSION="${RELEASE_TAG#v}"
+          CARGO_VERSION=$(grep '^version' Cargo.toml | head -1 | sed 's/.*"\(.*\)".*/\1/')
+          if [ "$VERSION" != "$CARGO_VERSION" ]; then
+            echo "Error: tag $RELEASE_TAG does not match Cargo.toml $CARGO_VERSION" >&2
+            exit 1
+          fi
+          MAIN_SHA=$(git rev-parse origin/main)
+          if [ "$GITHUB_SHA" != "$TAG_SHA" ] && [ "$GITHUB_SHA" != "$MAIN_SHA" ]; then
+            echo "Error: workflow ref must be $RELEASE_TAG or current main" >&2
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$TAG_SHA" origin/main; then
+            echo "Error: $RELEASE_TAG is not reachable from origin/main" >&2
+            exit 1
+          fi
+          echo "sha=$TAG_SHA" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build and test the module
+    needs: validate-tag
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate-tag.outputs.sha }}
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@9522411a9bce8484da960823fc2f46e52f981f71 # 1.100.0
+        with:
+          targets: wasm32-wasip1
+
+      - name: Build
+        run: cargo build --locked -p bashkit-wasi --target wasm32-wasip1 --profile wasm-release
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Test from a Python host
+        run: |
+          python -m pip install -r crates/bashkit-wasi/examples/python/requirements.txt
+          python crates/bashkit-wasi/examples/python/test_host.py
+
+      - name: Checksum
+        run: |
+          mkdir dist
+          cp target/wasm32-wasip1/wasm-release/bashkit_wasi.wasm dist/
+          cd dist
+          sha256sum bashkit_wasi.wasm > bashkit_wasi.wasm.sha256
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: bashkit-wasi
+          path: dist/
+          if-no-files-found: error
+          retention-days: 5
+
+  upload:
+    name: Upload to release
+    needs: [validate-tag, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: bashkit-wasi
+          path: dist
+
+      - name: Upload to release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.validate-tag.outputs.tag }}
+        run: |
+          cd dist
+          sha256sum -c bashkit_wasi.wasm.sha256
+          gh release upload "$RELEASE_TAG" bashkit_wasi.wasm bashkit_wasi.wasm.sha256 --clobber
