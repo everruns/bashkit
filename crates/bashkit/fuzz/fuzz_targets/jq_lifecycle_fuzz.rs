@@ -1,6 +1,6 @@
 //! Structured native jq lifecycle/resource fuzzing, independently of its parser
-//! grammar. Runs with both storage backends and both shell execution modes.
-//! `cargo +nightly fuzz run jq_lifecycle_fuzz --features experimental_jq`
+//! grammar. 
+//! `cargo +nightly fuzz run jq_lifecycle_fuzz`
 
 #![no_main]
 

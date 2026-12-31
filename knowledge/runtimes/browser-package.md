@@ -308,39 +308,11 @@ solve transfer size; size-oriented LLVM code generation is the larger lever.
 The more aggressive `opt-level = "z"` was rejected because representative
 arithmetic slowed about 50%, despite a larger download saving.
 
-The opt-in execution-plan build keeps the same optimization passes and has a
-compiler budget profile selected from its build metadata: first 3.300 MB gzip and
-2.350 MB Brotli, after combining mixed plans with compound-output metering and
-shell stdin ownership (#3146 added 3.2 KB Brotli to the compiler bundle; the
-default package stayed under its cap). The #3157-#3159 fixes (subshell EXIT
-traps, per-operand error reporting in about 40 builtins, endless devices)
-added about 13 KB gzip to every package, so both profiles' gzip and Brotli
-caps rose by 15-20 KB. The measured compiler package is
-3,144,949 bytes gzip and 2,235,418 bytes Brotli in total.
-The #3162-#3168 fixes (single-copy UTF-8 stream buffers, running VFS totals,
-shared process-substitution input, GNU tar option table) pushed the default
-package to 3,143,160 bytes gzip and the compiler package to 8,011,242 bytes
-raw / 3,172,332 gzip / 2,252,781 Brotli, so caps rose by 10-20 KB and the raw
-cap to 8.05 MB.
-The #3190-#3192 fixes (exact `bc` decimals, byte-based line tools) added
-13.6 KB gzip and pushed the default package to 3,157,005 bytes gzip and
-2,245,103 bytes Brotli, so its caps rose by 15 KB and 10 KB.
-The compiler package then had 558 bytes of gzip room, too little for the next
-fix: #3198 measured 8,045,710 raw / 3,188,482 gzip / 2,264,675 Brotli. This
-opt-in profile now has its own raw cap (8.3 MB) and 3-4% room in all
-three, so ordinary fixes do not need a cap change; the default caps stayed then.
-The same thing then happened to the default package: #3225, #3222 and #3223
-each fitted alone, and together measured 8,051,179 raw / 3,185,927 gzip /
-2,265,271 Brotli, a few KB over all three caps. Normal packages now have
-8.25 MB raw / 3.260 MB gzip / 2.320 MB Brotli caps, about 2.4% room, so
-ordinary fixes no longer turn main red.
-The array, stdin and pattern work for #3199-#3203 measured
-8,007,892 raw / 3,169,790 gzip / 2,250,078 Brotli, 4.8 KB over the previous
-3.165 MB gzip cap. The fixes for #3213, #3242, #3243, #3246, #3251, #3253 and
-#3257 used up that room: the last five measured 8,259,505 raw / 3,279,250 gzip /
-2,330,075 Brotli (compiler profile 8,322,556 / 3,306,336 / 2,348,490), 31 KB of
-gzip more than before them. Caps are now 8.40 MB / 3.340 MB / 2.370 MB, and
-8.45 MB / 3.370 MB / 2.390 MB for the compiler profile, about 1.7% room. Both profiles keep all runtime resource limits.
+Caps leave about 2% room, so that ordinary fixes do not turn main red: twice,
+changes that each fitted alone went over a cap together. Raise them after a
+measurement, not in advance. The fixes of #3157 to #3257 took the package from
+about 3.14 to 3.28 MB gzip, and the caps to 8.40 MB raw / 3.340 MB gzip /
+2.370 MB Brotli. Raising a cap changes no runtime resource limit.
 
 Shared code and function order then took the default package to 8,049,313 raw /
 3,066,147 gzip / 2,272,798 Brotli, with the caps unchanged:
@@ -363,14 +335,11 @@ gzip / 2,188,654 Brotli.
 Compare builds with the same function order: layout alone moves gzip by tens of KB.
 A second Binaryen flatten/rereloop/convergence pass was rejected: it saved about
 10 KB but jq timings regressed in fixed-CPU probes. Execution speed takes
-precedence over that small transfer saving. Tests enforce explicit feature
-selection and every limit in both profiles.
+precedence over that small transfer saving. Tests enforce every cap.
 
 CI and publication run the same bounded GNU Bash regression sample and raw /
 gzip / Brotli size budgets under `crates/bashkit-wasm/bench/`, in addition to
-all package integration tests. The default package gzip ceiling is 3,370,000
-bytes, including compound-output memory accounting; the optional compiler
-profile uses the separately enforced allowances above.
+all package integration tests. The caps are in `size-budget.json`.
 VFS read admission callbacks compile into builds with embedded Python or
 TypeScript. The browser bundle without those runtimes omits the callbacks.
 Browser wall-clock results are recorded, not

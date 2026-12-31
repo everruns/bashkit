@@ -236,26 +236,6 @@ updates:
       # job. Keep its Wasmtime release series in step with the root workspace.
       - dependency-name: "wasmtime"
 
-  # The compiler experiment resolves its own locked benchmark dependencies.
-  # Published measurements retain the lockfile from their recorded commit.
-  - package-ecosystem: "cargo"
-    directory: "/experiments/mixed-execution-plan"
-    schedule:
-      interval: "weekly"
-    cooldown:
-      default-days: 3
-    commit-message:
-      prefix: "chore(deps)"
-    allow:
-      - dependency-name: "tokio"
-      - dependency-name: "serde_json"
-    groups:
-      compiler-benchmark-dependencies:
-        patterns:
-          - "*"
-    ignore:
-      - dependency-name: "wasmtime"
-
   # python/ and node/ of each contrib folder are left out of `allow`: their pyo3 and
   # napi have to match contrib/add-on, which has no lockfile, so all are raised by
   # hand together.

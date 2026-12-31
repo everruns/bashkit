@@ -15,12 +15,6 @@ Living document (updated as limitations are added/lifted)
 
 ## Summary
 
-The optional execution-plan compiler is experimental and disabled by default.
-It accelerates a conservative scalar subset and falls back for other syntax;
-this does not expand or restrict the accepted Bash language. Compilation consumes
-request budgets and can reject tighter limits earlier. The remaining substitution
-performance regression is tracked in [Execution Plans](../foundations/script-execution-plan.md).
-
 The negative spec: what Bashkit deliberately does NOT do (and why), plus
 known partial implementations. Absences can't be recovered from code, so
 they're recorded here; everything positive is generated or tested instead:
@@ -229,7 +223,6 @@ pass in CI); only divergences and boundaries are recorded here.
 | L-JQ-002 | jq | Regex natives compile the pattern per filter invocation; mapping `test`/`match`/`split` over many inputs can repeat compilation because jaq's native callback has no per-run cache state | `regex_compat.rs::re_native` |
 | L-JQ-003 | jq | A program nests at most 2,000 levels (200 on wasm); a chain of operators counts one level each, so an array literal holds about 2,000 elements. User-defined recursion that is not in tail position, or that passes a changed filter to itself (`f(g \| g)`), goes about 2,000 levels deep (64 on wasm). Both stop with an error (exit 3 and 5) for host stack safety. Other tail recursion is unaffected; unbounded recursion stops at the execution timeout | `jq_non_tail_recursion_is_bounded_on_a_two_mib_stack`, `jq_recursive_filters_stop_without_host_abort_or_hang`, `finite_user_recursion_stays_available`, `self_reference_tests` |
 | L-JQ-004 | jq | Input number literals are read as 64-bit floats, so jq 1.7's literal preservation is partial: `1.0` and `2.5` print as written, but `1.50` prints `1.5`, `1e2` prints `100.0`, `-0` prints `0` and integers past 2^64 lose digits. Computed numbers print like jq (`1024`, `1e+17`). Integer arithmetic stays exact where jq rounds to doubles | `input_number_literals_keep_their_form_until_computed` |
-| L-JQ-005 | jq/yq | Opt-in `experimental_jq` owns container admission but retains jaq's language/evaluator. Conservative table growth, COW and comparison scratch admission can reject earlier near the memory ceiling than the established backend; release defaults leave the experiment disabled | `owned::tests`, [owned boundary](../runtimes/jaq-json-vendor.md#experimental-owned-boundary) |
 | L-FMT-001 | fmt | Line breaks come from the uutils Knuth-Plass breaker, not GNU's cost function, so a paragraph can wrap at different words than GNU `fmt` (same width limits, same paragraphs). `-t` indents continuation lines like uutils. GNU `fmt.c` is GPL and cannot be ported into MIT bashkit | `fmt.test.sh` cases marked `bash_diff` |
 | L-YQ-001 | yq | Expressions are Bashkit jq expressions; mikefarah/yq-only node, comment, style, anchor, tag, filename, and eval-all operators are not implemented | stance |
 | L-YQ-002 | yq | YAML conversion follows YAML 1.1, deterministically sorts mapping keys at the JSON-value boundary, drops comments/style/anchors, and rejects aliases, custom tags, non-string mapping keys, and non-finite numbers rather than expanding graphs or silently corrupting data | `yaml_aliases_are_rejected_before_expansion`, `yaml_tags_and_non_string_keys_fail_closed`, `yaml_duplicate_keys_and_lossy_numbers_fail_closed`, `inplace_update_is_atomic_and_suppresses_stdout` |
