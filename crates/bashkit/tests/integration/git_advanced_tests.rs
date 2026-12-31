@@ -202,14 +202,14 @@ mod diff_operations {
     use super::*;
 
     #[tokio::test]
-    async fn test_diff_basic() {
+    async fn test_diff_is_an_error() {
         let mut bash = create_git_bash();
         setup_repo_with_commit(&mut bash).await;
 
         let result = bash.exec("cd /repo && git diff").await.unwrap();
-        assert_eq!(result.exit_code, 0);
-        // Simplified diff in virtual mode
-        assert!(result.stdout.contains("Diff output"));
+        assert_eq!(result.exit_code, 128);
+        assert_eq!(result.stdout, "");
+        assert!(result.stderr.contains("does not store file contents"));
     }
 
     #[tokio::test]
@@ -237,6 +237,11 @@ mod reset_operations {
         // Reset soft
         let result = bash.exec("cd /repo && git reset --soft").await.unwrap();
         assert_eq!(result.exit_code, 0);
+        let status = bash
+            .exec("cd /repo && git status --porcelain")
+            .await
+            .unwrap();
+        assert_eq!(status.stdout, "A  new.txt\n");
     }
 
     #[tokio::test]
@@ -244,18 +249,23 @@ mod reset_operations {
         let mut bash = create_git_bash();
         setup_repo_with_commit(&mut bash).await;
 
-        // Stage a file
-        bash.exec("echo 'new' > /repo/new.txt").await.unwrap();
-        bash.exec("cd /repo && git add new.txt").await.unwrap();
+        // Stage a new and a tracked file
+        bash.exec("echo 'new' | tee /repo/new.txt > /repo/README.md")
+            .await
+            .unwrap();
+        bash.exec("cd /repo && git add .").await.unwrap();
 
         // Reset mixed (default)
         let result = bash.exec("cd /repo && git reset --mixed").await.unwrap();
         assert_eq!(result.exit_code, 0);
-        assert!(result.stdout.contains("Unstaged changes"));
+        assert_eq!(
+            result.stdout,
+            "Unstaged changes after reset:\nM\tREADME.md\n"
+        );
     }
 
     #[tokio::test]
-    async fn test_reset_hard() {
+    async fn test_reset_hard_is_an_error() {
         let mut bash = create_git_bash();
         setup_repo_with_commit(&mut bash).await;
 
@@ -265,8 +275,13 @@ mod reset_operations {
 
         // Reset hard
         let result = bash.exec("cd /repo && git reset --hard").await.unwrap();
-        assert_eq!(result.exit_code, 0);
-        assert!(result.stdout.contains("HEAD is now at"));
+        assert_eq!(result.exit_code, 128);
+        assert_eq!(result.stdout, "");
+        let status = bash
+            .exec("cd /repo && git status --porcelain")
+            .await
+            .unwrap();
+        assert_eq!(status.stdout, "A  new.txt\n", "nothing was changed");
     }
 
     #[tokio::test]
@@ -313,7 +328,6 @@ mod help_messages {
         // All Phase 3 commands should be in help
         assert!(result.stderr.contains("branch"));
         assert!(result.stderr.contains("checkout"));
-        assert!(result.stderr.contains("diff"));
         assert!(result.stderr.contains("reset"));
     }
 }

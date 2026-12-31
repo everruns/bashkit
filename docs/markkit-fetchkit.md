@@ -57,19 +57,17 @@ each has a binary of its own.
 ### Rust
 
 Each command is a crate of its own:
-[`contrib/markkit`](https://github.com/everruns/bashkit/tree/main/contrib/markkit)
-and [`contrib/fetchkit`](https://github.com/everruns/bashkit/tree/main/contrib/fetchkit).
-Add the ones you want by path or git. Take `bashkit` from the same source, so
-that all use one copy:
+[`bashkit-markkit`](https://crates.io/crates/bashkit-markkit) and
+[`bashkit-fetchkit`](https://crates.io/crates/bashkit-fetchkit). Add the ones you
+want. They have the version of the `bashkit` they work with:
 
-```toml
-[dependencies]
-bashkit = { git = "https://github.com/everruns/bashkit" }
-bashkit-markkit = { git = "https://github.com/everruns/bashkit" }
-bashkit-fetchkit = { git = "https://github.com/everruns/bashkit" }
+```bash
+cargo add bashkit --features http_client
+cargo add bashkit-markkit bashkit-fetchkit
 ```
 
-Then register them:
+Then register them. This is the form of Bashkit 0.27; version 0.26 of the crates
+takes `.builtin("markkit", Box::new(bashkit_markkit::Markkit))`:
 
 ```rust,no_run
 use bashkit::{Bash, NetworkAllowlist};

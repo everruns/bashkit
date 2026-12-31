@@ -72,14 +72,15 @@ global allocator. Their guides show a complete program.
 
 ### Rust add-ons
 
-An add-on also takes two steps: add its crate, then register the command. Take
-`bashkit` from the same source, so that all use one copy:
+An add-on also takes two steps: add its crate, then register the command. An
+add-on has the version of the `bashkit` it works with:
 
-```toml
-[dependencies]
-bashkit = { git = "https://github.com/everruns/bashkit" }
-bashkit-markkit = { git = "https://github.com/everruns/bashkit" }
+```bash
+cargo add bashkit bashkit-markkit
 ```
+
+`bashkit-llm` is not on crates.io. [Its guide](llm-command.md) shows how to add
+it from the repository.
 
 ```rust,no_run
 use bashkit::Bash;
@@ -94,8 +95,9 @@ bash.exec("markkit extract report.pdf --file").await?;
 # }
 ```
 
-[markkit and fetchkit](markkit-fetchkit.md) and [The llm command](llm-command.md)
-have the full setup, with network access and secrets.
+This is the form of Bashkit 0.27. [markkit and fetchkit](markkit-fetchkit.md) also
+shows the one for 0.26, and [The llm command](llm-command.md) has the setup with
+network access and secrets.
 
 ## Python
 

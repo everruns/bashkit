@@ -20,6 +20,7 @@ use crate::fs::FileSystem;
 use sha2::{Digest, Sha256};
 
 use super::config::GitConfig;
+use crate::builtins::grep_pattern::{CompileOptions, Syntax, compile};
 use crate::fs::vfs_join;
 
 /// Git client for virtual operations.
@@ -86,6 +87,39 @@ impl GitClient {
         &self.config
     }
 
+    /// The `.git` directory of `repo_path`, if this client made it.
+    ///
+    /// THREAT[TM-GIT-016]: the state kept here is not git's own format, so one
+    /// write into a real repository (a writable host mount) destroys its index
+    /// and branch. Every operation that writes, or that would misread real
+    /// state, starts here. A real repository always shows itself: `init` and
+    /// `clone` put entries under `objects/`, which this client leaves empty,
+    /// and an index begins with a `DIRC` header. This client writes a text
+    /// index at `init`, so repositories from earlier versions still pass.
+    pub(super) async fn own_git_dir(fs: &Arc<dyn FileSystem>, repo_path: &Path) -> Result<PathBuf> {
+        let git_dir = vfs_join(repo_path, ".git");
+        if !fs.exists(&git_dir).await? {
+            return Err(Error::Internal(format!(
+                "fatal: not a git repository: {}",
+                repo_path.display()
+            )));
+        }
+        let objects = vfs_join(&git_dir, "objects");
+        let index = vfs_join(&git_dir, "index");
+        let own = fs.stat(&git_dir).await?.file_type.is_dir()
+            && !(fs.exists(&objects).await? && !fs.read_dir(&objects).await?.is_empty())
+            && fs.exists(&index).await?
+            && !fs.read_file(&index).await?.starts_with(b"DIRC\0\0\0");
+        if !own {
+            return Err(Error::Internal(format!(
+                "fatal: '{}' was made by another git and cannot be used here\n\
+                 hint: bashkit's git keeps its own format; the repository was not changed",
+                git_dir.display()
+            )));
+        }
+        Ok(git_dir)
+    }
+
     /// Initialize a new git repository.
     ///
     /// Creates the `.git` directory structure at the specified path.
@@ -109,6 +143,7 @@ impl GitClient {
 
         // Check if already initialized
         if fs.exists(&git_dir).await? {
+            Self::own_git_dir(fs, repo_path).await?;
             return Ok(format!(
                 "Reinitialized existing Git repository in {}/.git/\n",
                 repo_path.display()
@@ -181,7 +216,9 @@ impl GitClient {
         let parts: Vec<&str> = key_lower.split('.').collect();
 
         if parts.len() != 2 {
-            return Ok(None);
+            return Err(Error::Internal(format!(
+                "fatal: '{key}': only keys of the form section.name are supported"
+            )));
         }
 
         let (section, name) = (parts[0], parts[1]);
@@ -218,15 +255,7 @@ impl GitClient {
         key: &str,
         value: &str,
     ) -> Result<()> {
-        let config_path = vfs_join(repo_path, ".git/config");
-
-        if !fs.exists(&config_path).await? {
-            return Err(Error::Internal(format!(
-                "fatal: not a git repository: {}",
-                repo_path.display()
-            )));
-        }
-
+        let config_path = vfs_join(&Self::own_git_dir(fs, repo_path).await?, "config");
         let content = fs.read_file(&config_path).await?;
         let content = String::from_utf8_lossy(&content);
 
@@ -302,15 +331,8 @@ impl GitClient {
         repo_path: &Path,
         paths: &[&str],
     ) -> Result<()> {
-        let git_dir = vfs_join(repo_path, ".git");
+        let git_dir = Self::own_git_dir(fs, repo_path).await?;
         let index_path = vfs_join(&git_dir, "index");
-
-        if !fs.exists(&git_dir).await? {
-            return Err(Error::Internal(format!(
-                "fatal: not a git repository: {}",
-                repo_path.display()
-            )));
-        }
 
         // Load current index
         let mut staged: HashSet<String> = HashSet::new();
@@ -331,25 +353,27 @@ impl GitClient {
             } else {
                 vfs_join(repo_path, path_str)
             };
-
-            // Handle "." to add all files
-            if *path_str == "." {
-                self.add_directory_recursive(fs, repo_path, repo_path, &mut staged)
-                    .await?;
+            let path = crate::fs::normalize_path(&path);
+            let Ok(rel_path) = path.strip_prefix(repo_path) else {
+                return Err(Error::Internal(format!(
+                    "fatal: {path_str}: '{path_str}' is outside repository at '{}'",
+                    repo_path.display()
+                )));
+            };
+            if rel_path.starts_with(".git") {
                 continue;
             }
 
-            if fs.exists(&path).await? {
-                // Get relative path from repo root
-                let rel_path = path
-                    .strip_prefix(repo_path)
-                    .unwrap_or(&path)
-                    .to_string_lossy()
-                    .to_string();
-
-                if !rel_path.starts_with(".git") {
-                    staged.insert(rel_path);
-                }
+            if !fs.exists(&path).await? {
+                return Err(Error::Internal(format!(
+                    "fatal: pathspec '{path_str}' did not match any files"
+                )));
+            }
+            if fs.stat(&path).await?.file_type.is_dir() {
+                self.add_directory_recursive(fs, repo_path, &path, &mut staged)
+                    .await?;
+            } else {
+                staged.insert(rel_path.to_string_lossy().to_string());
             }
         }
 
@@ -407,16 +431,9 @@ impl GitClient {
         message: &str,
         when: chrono::DateTime<chrono::Utc>,
     ) -> Result<String> {
-        let git_dir = vfs_join(repo_path, ".git");
+        let git_dir = Self::own_git_dir(fs, repo_path).await?;
         let index_path = vfs_join(&git_dir, "index");
         let commits_path = vfs_join(&git_dir, "commits");
-
-        if !fs.exists(&git_dir).await? {
-            return Err(Error::Internal(format!(
-                "fatal: not a git repository: {}",
-                repo_path.display()
-            )));
-        }
 
         // Check if there are staged files
         if !fs.exists(&index_path).await? {
@@ -504,12 +521,28 @@ impl GitClient {
         // Clear index after commit
         fs.write_file(&index_path, b"").await?;
 
-        // Update HEAD
-        let head_ref_path = vfs_join(&git_dir, "refs/heads/master");
-        fs.write_file(&head_ref_path, hash.as_bytes()).await?;
+        // Move the branch that HEAD names, or HEAD itself when detached.
+        let head_path = vfs_join(&git_dir, "HEAD");
+        let head = fs.read_file(&head_path).await?;
+        let head = String::from_utf8_lossy(&head);
+        let place = match head.trim().strip_prefix("ref: refs/heads/") {
+            Some(branch) => {
+                Self::validate_ref_name(branch)?;
+                let path = vfs_join(&vfs_join(&git_dir, "refs/heads"), branch);
+                if let Some(parent) = path.parent() {
+                    fs.mkdir(parent, true).await?;
+                }
+                fs.write_file(&path, hash.as_bytes()).await?;
+                super::sanitize_git_output(branch)
+            }
+            None => {
+                fs.write_file(&head_path, hash.as_bytes()).await?;
+                "detached HEAD".to_string()
+            }
+        };
 
         Ok(format!(
-            "[master {}] {}\n",
+            "[{place} {}] {}\n",
             &hash[..7.min(hash.len())],
             message.lines().next().unwrap_or(message)
         ))
@@ -517,15 +550,8 @@ impl GitClient {
 
     /// Get repository status.
     pub async fn status(&self, fs: &Arc<dyn FileSystem>, repo_path: &Path) -> Result<GitStatus> {
-        let git_dir = vfs_join(repo_path, ".git");
+        let git_dir = Self::own_git_dir(fs, repo_path).await?;
         let index_path = vfs_join(&git_dir, "index");
-
-        if !fs.exists(&git_dir).await? {
-            return Err(Error::Internal(format!(
-                "fatal: not a git repository: {}",
-                repo_path.display()
-            )));
-        }
 
         let mut status = GitStatus {
             branch: "master".to_string(),
@@ -628,15 +654,8 @@ impl GitClient {
         repo_path: &Path,
         limit: Option<usize>,
     ) -> Result<Vec<GitLogEntry>> {
-        let git_dir = vfs_join(repo_path, ".git");
+        let git_dir = Self::own_git_dir(fs, repo_path).await?;
         let commits_path = vfs_join(&git_dir, "commits");
-
-        if !fs.exists(&git_dir).await? {
-            return Err(Error::Internal(format!(
-                "fatal: not a git repository: {}",
-                repo_path.display()
-            )));
-        }
 
         let mut entries = Vec::new();
 
@@ -703,6 +722,35 @@ impl GitClient {
         output
     }
 
+    /// Format `git log --oneline` output, sanitized like [`Self::format_log`].
+    pub(super) fn format_log_oneline(&self, entries: &[GitLogEntry]) -> String {
+        entries
+            .iter()
+            .map(|entry| {
+                let subject = entry.message.lines().next().unwrap_or("");
+                format!(
+                    "{} {}\n",
+                    entry.hash.get(..7).unwrap_or(&entry.hash),
+                    super::sanitize_git_output(subject)
+                )
+            })
+            .collect()
+    }
+
+    /// Format `git status --porcelain` output, sanitized like
+    /// [`Self::format_status`].
+    pub(super) fn format_status_short(&self, status: &GitStatus) -> String {
+        [
+            ("A ", &status.staged),
+            (" M", &status.modified),
+            ("??", &status.untracked),
+        ]
+        .into_iter()
+        .flat_map(|(mark, files)| files.iter().map(move |file| (mark, file)))
+        .map(|(mark, file)| format!("{mark} {}\n", super::sanitize_git_output(file)))
+        .collect()
+    }
+
     /// Format git status output.
     ///
     /// Branch names and file paths are sanitized to strip control
@@ -762,14 +810,7 @@ impl GitClient {
         name: &str,
         url: &str,
     ) -> Result<()> {
-        let git_dir = vfs_join(repo_path, ".git");
-
-        if !fs.exists(&git_dir).await? {
-            return Err(Error::Internal(format!(
-                "fatal: not a git repository: {}",
-                repo_path.display()
-            )));
-        }
+        let git_dir = Self::own_git_dir(fs, repo_path).await?;
 
         // Validate URL against allowlist
         self.config.is_url_allowed(url).map_err(Error::Internal)?;
@@ -808,15 +849,8 @@ impl GitClient {
         repo_path: &Path,
         name: &str,
     ) -> Result<()> {
-        let git_dir = vfs_join(repo_path, ".git");
+        let git_dir = Self::own_git_dir(fs, repo_path).await?;
         let remotes_path = vfs_join(&git_dir, "remotes");
-
-        if !fs.exists(&git_dir).await? {
-            return Err(Error::Internal(format!(
-                "fatal: not a git repository: {}",
-                repo_path.display()
-            )));
-        }
 
         if !fs.exists(&remotes_path).await? {
             return Err(Error::Internal(format!("error: no such remote: {}", name)));
@@ -852,15 +886,8 @@ impl GitClient {
         fs: &Arc<dyn FileSystem>,
         repo_path: &Path,
     ) -> Result<Vec<Remote>> {
-        let git_dir = vfs_join(repo_path, ".git");
+        let git_dir = Self::own_git_dir(fs, repo_path).await?;
         let remotes_path = vfs_join(&git_dir, "remotes");
-
-        if !fs.exists(&git_dir).await? {
-            return Err(Error::Internal(format!(
-                "fatal: not a git repository: {}",
-                repo_path.display()
-            )));
-        }
 
         let mut remotes = Vec::new();
 
@@ -1009,15 +1036,8 @@ impl GitClient {
         fs: &Arc<dyn FileSystem>,
         repo_path: &Path,
     ) -> Result<Vec<Branch>> {
-        let git_dir = vfs_join(repo_path, ".git");
+        let git_dir = Self::own_git_dir(fs, repo_path).await?;
         let refs_heads = vfs_join(&git_dir, "refs/heads");
-
-        if !fs.exists(&git_dir).await? {
-            return Err(Error::Internal(format!(
-                "fatal: not a git repository: {}",
-                repo_path.display()
-            )));
-        }
 
         // Get current branch
         let current_branch = self.get_current_branch(fs, repo_path).await?;
@@ -1166,16 +1186,9 @@ impl GitClient {
         name: &str,
     ) -> Result<()> {
         Self::validate_ref_name(name)?;
-        let git_dir = vfs_join(repo_path, ".git");
+        let git_dir = Self::own_git_dir(fs, repo_path).await?;
         let refs_heads = vfs_join(&git_dir, "refs/heads");
         let branch_path = vfs_join(&refs_heads, name);
-
-        if !fs.exists(&git_dir).await? {
-            return Err(Error::Internal(format!(
-                "fatal: not a git repository: {}",
-                repo_path.display()
-            )));
-        }
 
         if fs.exists(&branch_path).await? {
             return Err(Error::Internal(format!(
@@ -1213,15 +1226,8 @@ impl GitClient {
         name: &str,
     ) -> Result<()> {
         Self::validate_ref_name(name)?;
-        let git_dir = vfs_join(repo_path, ".git");
+        let git_dir = Self::own_git_dir(fs, repo_path).await?;
         let branch_path = vfs_join(&vfs_join(&git_dir, "refs/heads"), name);
-
-        if !fs.exists(&git_dir).await? {
-            return Err(Error::Internal(format!(
-                "fatal: not a git repository: {}",
-                repo_path.display()
-            )));
-        }
 
         // Can't delete current branch
         let current = self.get_current_branch(fs, repo_path).await?;
@@ -1252,19 +1258,24 @@ impl GitClient {
         target: &str,
     ) -> Result<String> {
         Self::validate_ref_name(target)?;
-        let git_dir = vfs_join(repo_path, ".git");
+        let git_dir = Self::own_git_dir(fs, repo_path).await?;
         let head_path = vfs_join(&git_dir, "HEAD");
         let branch_path = vfs_join(&vfs_join(&git_dir, "refs/heads"), target);
-
-        if !fs.exists(&git_dir).await? {
-            return Err(Error::Internal(format!(
-                "fatal: not a git repository: {}",
-                repo_path.display()
-            )));
-        }
+        // No commit keeps file contents, so only a switch that leaves the
+        // files as they are can be done.
+        let current = self.resolve_ref(fs, &git_dir, "HEAD").await?;
+        let other_commit = || {
+            Error::Internal(format!(
+                "fatal: cannot switch to '{target}': it is a different commit, and bashkit's git \
+                 does not store file contents\nhint: nothing was changed"
+            ))
+        };
 
         // Check if target is a branch
         if fs.exists(&branch_path).await? {
+            if self.resolve_ref(fs, &git_dir, target).await? != current {
+                return Err(other_commit());
+            }
             // Update HEAD to point to branch
             let head_content = format!("ref: refs/heads/{}", target);
             fs.write_file(&head_path, head_content.as_bytes()).await?;
@@ -1272,8 +1283,11 @@ impl GitClient {
         } else {
             // Check if it's a commit hash (simplified - just check if it looks like a hash)
             if target.len() >= 7 && target.chars().all(|c| c.is_ascii_hexdigit()) {
+                if !current.starts_with(target) {
+                    return Err(other_commit());
+                }
                 // Detached HEAD
-                fs.write_file(&head_path, target.as_bytes()).await?;
+                fs.write_file(&head_path, current.as_bytes()).await?;
                 Ok(format!(
                     "Note: switching to '{}'.\n\n\
                      You are in 'detached HEAD' state.\n",
@@ -1288,7 +1302,17 @@ impl GitClient {
         }
     }
 
+    /// Error for what would need the contents of committed files.
+    fn no_contents(what: &str) -> Error {
+        Error::Internal(format!(
+            "fatal: '{what}' is not supported: bashkit's git does not store file contents\n\
+             hint: nothing was changed"
+        ))
+    }
+
     /// Show diff between working tree and HEAD (or between commits).
+    ///
+    /// Always an error: contents are not stored, so there is nothing to compare.
     pub async fn diff(
         &self,
         fs: &Arc<dyn FileSystem>,
@@ -1296,18 +1320,8 @@ impl GitClient {
         _from: Option<&str>,
         _to: Option<&str>,
     ) -> Result<String> {
-        let git_dir = vfs_join(repo_path, ".git");
-
-        if !fs.exists(&git_dir).await? {
-            return Err(Error::Internal(format!(
-                "fatal: not a git repository: {}",
-                repo_path.display()
-            )));
-        }
-
-        // Simplified diff: just show a placeholder
-        // Full diff implementation would require tracking file content hashes
-        Ok("# Diff output (simplified in virtual mode)\n".to_string())
+        Self::own_git_dir(fs, repo_path).await?;
+        Err(Self::no_contents("diff"))
     }
 
     /// Reset HEAD to a commit.
@@ -1318,35 +1332,59 @@ impl GitClient {
         mode: &str,
         target: Option<&str>,
     ) -> Result<String> {
-        let git_dir = vfs_join(repo_path, ".git");
+        let git_dir = Self::own_git_dir(fs, repo_path).await?;
 
-        if !fs.exists(&git_dir).await? {
+        if !matches!(mode, "--soft" | "--mixed" | "--hard") {
             return Err(Error::Internal(format!(
-                "fatal: not a git repository: {}",
-                repo_path.display()
-            )));
-        }
-
-        let _target = target.unwrap_or("HEAD");
-
-        match mode {
-            "--soft" | "--mixed" | "--hard" => {
-                // Clear staged files (index)
-                let index_path = vfs_join(&git_dir, "index");
-                fs.write_file(&index_path, b"").await?;
-
-                Ok(match mode {
-                    "--soft" => "".to_string(),
-                    "--mixed" => "Unstaged changes after reset:\n".to_string(),
-                    "--hard" => "HEAD is now at (reset complete)\n".to_string(),
-                    _ => "".to_string(),
-                })
-            }
-            _ => Err(Error::Internal(format!(
                 "error: unknown switch `{}`",
                 mode.trim_start_matches('-')
-            ))),
+            )));
         }
+        if mode == "--hard" {
+            return Err(Self::no_contents("reset --hard"));
+        }
+        if let Some(target) = target
+            && target != "HEAD"
+        {
+            let current = self.resolve_ref(fs, &git_dir, "HEAD").await?;
+            if self.resolve_ref(fs, &git_dir, target).await? != current {
+                return Err(Error::Internal(format!(
+                    "fatal: cannot reset to '{target}': only HEAD is supported\n\
+                     hint: nothing was changed"
+                )));
+            }
+        }
+        // `--soft` keeps the index, and HEAD is where it was.
+        if mode == "--soft" {
+            return Ok(String::new());
+        }
+        let tracked = self.read_lines(fs, &vfs_join(&git_dir, "tracked")).await?;
+        let index_path = vfs_join(&git_dir, "index");
+        let mut changed = self.read_lines(fs, &index_path).await?;
+        fs.write_file(&index_path, b"").await?;
+        changed.retain(|file| tracked.contains(file));
+        if changed.is_empty() {
+            return Ok(String::new());
+        }
+        changed.shared_sort();
+        let mut output = "Unstaged changes after reset:\n".to_string();
+        for file in changed {
+            output.push_str(&format!("M\t{}\n", super::sanitize_git_output(&file)));
+        }
+        Ok(output)
+    }
+
+    /// The non-empty lines of a state file; none if it does not exist.
+    async fn read_lines(&self, fs: &Arc<dyn FileSystem>, path: &Path) -> Result<Vec<String>> {
+        if !fs.exists(path).await? {
+            return Ok(Vec::new());
+        }
+        let content = fs.read_file(path).await?;
+        Ok(String::from_utf8_lossy(&content)
+            .lines()
+            .filter(|line| !line.is_empty())
+            .map(str::to_string)
+            .collect())
     }
 
     /// Format branch list output.
@@ -1367,47 +1405,22 @@ impl GitClient {
 
     // ==================== Inspection Commands ====================
 
-    /// Show commit details or file content at a revision.
+    /// Show commit details.
     ///
-    /// Supports: `git show` (latest commit), `git show <hash>`, `git show <hash>:<path>`.
+    /// Supports: `git show` (latest commit) and `git show <hash>`.
     pub async fn show(
         &self,
         fs: &Arc<dyn FileSystem>,
         repo_path: &Path,
         target: Option<&str>,
     ) -> Result<String> {
-        let git_dir = vfs_join(repo_path, ".git");
-        if !fs.exists(&git_dir).await? {
-            return Err(Error::Internal(format!(
-                "fatal: not a git repository: {}",
-                repo_path.display()
-            )));
-        }
-
+        Self::own_git_dir(fs, repo_path).await?;
         let target = target.unwrap_or("HEAD");
 
-        // Handle <rev>:<path> syntax — show file content at revision
-        if let Some((rev, path)) = target.split_once(':') {
-            // Only HEAD is supported — other revisions require history tracking
-            if rev != "HEAD" {
-                return Err(Error::Execution(format!(
-                    "fatal: unsupported revision '{}' (only HEAD is supported in virtual git)",
-                    rev
-                )));
-            }
-            let safe_path = Self::validate_repo_pathspec(path)?;
-            let file_path = vfs_join(repo_path, &safe_path);
-            if fs.exists(&file_path).await? {
-                let content = fs.read_file(&file_path).await?;
-                // Sanitize file content from VFS (TM-GIT-015)
-                return Ok(super::sanitize_git_output(&String::from_utf8_lossy(
-                    &content,
-                )));
-            }
-            return Err(Error::Internal(format!(
-                "fatal: path '{}' does not exist",
-                path
-            )));
+        // <rev>:<path> would need the contents of that commit.
+        if let Some((_, path)) = target.split_once(':') {
+            Self::validate_repo_pathspec(path)?;
+            return Err(Self::no_contents("show <rev>:<path>"));
         }
 
         // Show commit — find matching commit
@@ -1436,14 +1449,7 @@ impl GitClient {
         fs: &Arc<dyn FileSystem>,
         repo_path: &Path,
     ) -> Result<Vec<String>> {
-        let git_dir = vfs_join(repo_path, ".git");
-        if !fs.exists(&git_dir).await? {
-            return Err(Error::Internal(format!(
-                "fatal: not a git repository: {}",
-                repo_path.display()
-            )));
-        }
-
+        let git_dir = Self::own_git_dir(fs, repo_path).await?;
         let tracked_path = vfs_join(&git_dir, "tracked");
         let mut files = Vec::new();
         if fs.exists(&tracked_path).await? {
@@ -1507,7 +1513,12 @@ impl GitClient {
                 }
                 "--abbrev-ref" => {
                     i += 1;
-                    if i < args.len() && args[i] == "HEAD" {
+                    if args.get(i) != Some(&"HEAD") {
+                        return Err(Error::Internal(
+                            "fatal: --abbrev-ref: only HEAD is supported".to_string(),
+                        ));
+                    }
+                    {
                         let head_content = fs.read_file(&vfs_join(&git_dir, "HEAD")).await?;
                         let head = String::from_utf8_lossy(&head_content);
                         if let Some(branch) = head.trim().strip_prefix("ref: refs/heads/") {
@@ -1574,9 +1585,9 @@ impl GitClient {
         Ok(output)
     }
 
-    /// Restore file content from index or HEAD (git restore).
+    /// Unstage files (`git restore --staged <file>`).
     ///
-    /// Supports: `git restore <file>` (from index/HEAD), `git restore --staged <file>`.
+    /// Without `staged` it is an error: contents are not stored.
     pub async fn restore(
         &self,
         fs: &Arc<dyn FileSystem>,
@@ -1584,50 +1595,40 @@ impl GitClient {
         paths: &[&str],
         staged: bool,
     ) -> Result<String> {
-        let git_dir = vfs_join(repo_path, ".git");
-        if !fs.exists(&git_dir).await? {
-            return Err(Error::Internal(format!(
-                "fatal: not a git repository: {}",
-                repo_path.display()
-            )));
+        let git_dir = Self::own_git_dir(fs, repo_path).await?;
+        if !staged {
+            return Err(Self::no_contents("restore"));
         }
-
-        if staged {
-            // Unstage files (remove from index)
-            let index_path = vfs_join(&git_dir, "index");
-            if fs.exists(&index_path).await? {
-                let content = fs.read_file(&index_path).await?;
-                let content = String::from_utf8_lossy(&content);
-                let paths_set: HashSet<&str> = paths.iter().copied().collect();
-                let new_index: String = content
-                    .lines()
-                    .filter(|l| !l.is_empty() && !paths_set.contains(l.trim()))
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                fs.write_file(&index_path, new_index.as_bytes()).await?;
-            }
-            return Ok(String::new());
-        }
-
-        // Restore working tree files from tracked versions
-        // Since we don't store per-commit snapshots, this is a no-op message
+        let known = self.ls_files(fs, repo_path).await?;
+        let mut specs = Vec::new();
         for path in paths {
-            let file_path = vfs_join(repo_path, path);
-            if !fs.exists(&file_path).await? {
+            let spec = Self::validate_repo_pathspec(path)?;
+            if !known
+                .iter()
+                .any(|file| Self::tracked_file_matches_pathspec(file, &spec))
+            {
                 return Err(Error::Internal(format!(
-                    "error: pathspec '{}' did not match any file(s) known to git",
-                    path
+                    "error: pathspec '{path}' did not match any file(s) known to git"
                 )));
             }
+            specs.push(spec);
         }
-
+        // Unstage files (remove from index)
+        let index_path = vfs_join(&git_dir, "index");
+        let mut index = self.read_lines(fs, &index_path).await?;
+        index.retain(|file| {
+            !specs
+                .iter()
+                .any(|spec| Self::tracked_file_matches_pathspec(file, spec))
+        });
+        fs.write_file(&index_path, index.join("\n").as_bytes())
+            .await?;
         Ok(String::new())
     }
 
     /// Find merge base between two refs (git merge-base).
     ///
-    /// Simplified: returns the oldest common commit hash if both refs point
-    /// to the same branch lineage, or the first commit otherwise.
+    /// Simplified: history is one line, so it is the older of the two.
     pub async fn merge_base(
         &self,
         fs: &Arc<dyn FileSystem>,
@@ -1635,14 +1636,7 @@ impl GitClient {
         ref1: &str,
         ref2: &str,
     ) -> Result<String> {
-        let git_dir = vfs_join(repo_path, ".git");
-        if !fs.exists(&git_dir).await? {
-            return Err(Error::Internal(format!(
-                "fatal: not a git repository: {}",
-                repo_path.display()
-            )));
-        }
-
+        let git_dir = Self::own_git_dir(fs, repo_path).await?;
         // Resolve refs to commit hashes
         let hash1 = self.resolve_ref(fs, &git_dir, ref1).await?;
         let hash2 = self.resolve_ref(fs, &git_dir, ref2).await?;
@@ -1663,11 +1657,10 @@ impl GitClient {
                 let base_idx = p1.max(p2); // later in array = older commit
                 Ok(format!("{}\n", entries[base_idx].hash))
             }
-            _ => {
-                // Fall back to oldest commit (entries is non-empty, checked above)
-                let last = entries.last().expect("entries is non-empty");
-                Ok(format!("{}\n", last.hash))
-            }
+            (known, _) => Err(Error::Internal(format!(
+                "fatal: Not a valid object name {}",
+                if known.is_some() { ref2 } else { ref1 }
+            ))),
         }
     }
 
@@ -1679,13 +1672,16 @@ impl GitClient {
         pattern: &str,
         paths: &[&str],
     ) -> Result<String> {
-        let git_dir = vfs_join(repo_path, ".git");
-        if !fs.exists(&git_dir).await? {
-            return Err(Error::Internal(format!(
-                "fatal: not a git repository: {}",
-                repo_path.display()
-            )));
-        }
+        Self::own_git_dir(fs, repo_path).await?;
+        let options = CompileOptions {
+            syntax: Syntax::Basic,
+            icase: false,
+            word: false,
+            line: false,
+            null_data: false,
+        };
+        let (matcher, _) = compile(&[pattern.to_string()], &options)
+            .map_err(|e| Error::Internal(format!("fatal: command line, '{pattern}': {e}")))?;
 
         // Search only tracked paths inside the repository. Explicit pathspecs
         // filter tracked files; they are never read directly from the VFS.
@@ -1724,7 +1720,7 @@ impl GitClient {
             let content = fs.read_file(&file_path).await?;
             let content = String::from_utf8_lossy(&content);
             for (i, line) in content.lines().enumerate() {
-                if line.contains(pattern) {
+                if matcher.is_match(line) {
                     // Sanitize file path and line content (TM-GIT-015)
                     output.push_str(&format!(
                         "{}:{}:{}\n",
@@ -1746,6 +1742,9 @@ impl GitClient {
         git_dir: &Path,
         refspec: &str,
     ) -> Result<String> {
+        if refspec.is_empty() {
+            return Err(Error::Internal("fatal: Not a valid object name".into()));
+        }
         if refspec == "HEAD" {
             let head_content = fs.read_file(&vfs_join(git_dir, "HEAD")).await?;
             let head = String::from_utf8_lossy(&head_content);

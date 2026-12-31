@@ -82,14 +82,15 @@ async fn main() -> anyhow::Result<()> {
     let result = bash.exec("cd /project && git branch").await?;
     println!("{}", result.stdout);
 
-    // Switch back to master
-    println!("11. Switch back to master:");
+    // Commits do not store file contents, so another commit cannot be checked
+    // out: git says so and changes nothing.
+    println!("11. Try to switch back to master:");
     let result = bash.exec("cd /project && git checkout master").await?;
-    println!("{}", result.stdout);
+    println!("exit {}: {}", result.exit_code, result.stderr);
 
     // View full log
-    println!("12. View log on master:");
-    let result = bash.exec("cd /project && git log").await?;
+    println!("12. View log:");
+    let result = bash.exec("cd /project && git log --oneline").await?;
     println!("{}", result.stdout);
 
     // Show git config

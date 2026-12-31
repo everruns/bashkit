@@ -345,7 +345,8 @@ Working example: [`examples/custom_builtins.mjs`](examples/custom_builtins.mjs).
 ## Experimental: Git Support
 
 Enable the `git` feature for virtual git operations on the virtual filesystem.
-All git data lives in the VFS, no host filesystem access.
+Commits do not store file contents, and repositories made by real git are refused.
+See [docs/git.md](docs/git.md) for what works.
 
 ```bash
 cargo add bashkit --features git
@@ -360,7 +361,7 @@ let mut bash = Bash::builder()
     .build();
 
 // Local operations: init, add, commit, status, log
-// Branch operations: branch, checkout, diff, reset
+// Branch operations: branch, checkout (same commit), reset, restore --staged
 // Remote operations: remote add/remove, clone/push/pull/fetch (virtual mode)
 ```
 
