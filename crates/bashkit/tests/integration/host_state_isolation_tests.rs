@@ -109,8 +109,15 @@ fn shell() -> Bash {
     builder.build()
 }
 
+struct Script {
+    text: String,
+    /// What the spec case says it prints. A date in here is computed from the
+    /// script, so it is no leak on the day that it names.
+    expected: String,
+}
+
 /// Every script, by a name for messages.
-fn scripts() -> BTreeMap<String, String> {
+fn scripts() -> BTreeMap<String, Script> {
     let cases = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/spec_cases");
     let mut scripts = BTreeMap::new();
     for language in ["bash", "awk", "grep", "sed", "jq", "yq"] {
@@ -120,13 +127,21 @@ fn scripts() -> BTreeMap<String, String> {
                 continue;
             }
             for test in tests.into_iter().filter(|t| !t.skip) {
-                scripts.insert(format!("{language}/{file}/{}", test.name), test.script);
+                let script = Script {
+                    text: test.script,
+                    expected: test.expected_stdout,
+                };
+                scripts.insert(format!("{language}/{file}/{}", test.name), script);
             }
         }
     }
     assert!(scripts.len() > 3000, "spec cases not found");
     for (i, probe) in PROBES.iter().enumerate() {
-        scripts.insert(format!("probe/{i:02}"), (*probe).to_string());
+        let script = Script {
+            text: (*probe).to_string(),
+            expected: String::new(),
+        };
+        scripts.insert(format!("probe/{i:02}"), script);
     }
     scripts
 }
@@ -149,7 +164,7 @@ async fn host_state_child() {
                 let Some((name, script)) = next else {
                     return seen;
                 };
-                let output = match shell().exec(&script).await {
+                let output = match shell().exec(&script.text).await {
                     Ok(r) => format!("{}\n{}\n{}", r.exit_code, r.stdout, r.stderr),
                     Err(e) => format!("error: {e}"),
                 };
@@ -266,14 +281,14 @@ fn scripts_see_the_same_on_every_host() {
     let scripts = scripts();
     let dates = real_dates();
     let mut leaks = Vec::new();
-    for (name, script) in &scripts {
+    for (name, case) in &scripts {
+        let script = &case.text;
         let [a, b] = [&printed[0][name], &printed[1][name]];
         if a.contains(CANARY) && !script.contains(CANARY) {
             leaks.push(format!("{name}: a value of the host\n{script}\n{a}"));
-        } else if let Some(date) = dates
-            .iter()
-            .find(|date| a.contains(*date) && !script.contains(*date))
-        {
+        } else if let Some(date) = dates.iter().find(|date| {
+            a.contains(*date) && !script.contains(*date) && !case.expected.contains(*date)
+        }) {
             leaks.push(format!("{name}: the real date ({date})\n{script}\n{a}"));
         } else if a != b && !RANDOM.iter().any(|word| script.contains(word)) {
             leaks.push(format!(

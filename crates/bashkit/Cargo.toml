@@ -163,7 +163,7 @@ branches = { workspace = true, optional = true }
 experimental_execution_plan = []
 # Diagnostic only: compare AST/plan execution in one binary using request data.
 experimental_plan_benchmark_control = ["experimental_execution_plan"]
-default = ["bash_tool", "ring", "tzdata", "iconv_charsets"]
+default = ["bash_tool", "aws-lc-rs", "tzdata", "iconv_charsets"]
 # Named IANA timezone support for the `date` builtin's `TZ=` handling, from the
 # database in jiff-tzdb. On by default.
 #
@@ -238,20 +238,18 @@ jq = [
     "dep:serde_norway",
 ]
 # HTTP client (curl/wget) over rustls. Does NOT imply a crypto backend: pick
-# `ring` (on by default) or `aws-lc-rs`. Enabling neither is a compile error.
+# `aws-lc-rs` (on by default) or `ring`. Enabling neither is a compile error.
 # On wasm (no sockets) reqwest/rustls are not built: requests need `http_transport`.
 http_client = ["reqwest", "rustls", "dep:webpki-root-certs"]
 # Crypto backend for the rustls-based HTTP client. Exactly one is used at
-# runtime; `ring` wins when both are on, which keeps Cargo's additive feature
-# unification sound (a consumer asking for `aws-lc-rs` still compiles and still
-# installs exactly one provider when something else re-enables `ring`).
+# runtime; `aws-lc-rs` wins when both are on, so a crate elsewhere in the graph
+# that enables `ring` cannot take post-quantum key exchange away.
 #
-# Important decision: `ring` is the default because it keeps the dependency
-# tree free of C-compiled crypto (no aws-lc-sys), which is what keeps
-# cross-compiled aarch64 manylinux wheel builds green — that cross sysroot is
-# missing `AT_HWCAP2` and aws-lc-sys trips over it. `aws-lc-rs` exists for
-# consumers who need a FIPS-capable backend or who already link aws-lc-rs and
-# want to avoid shipping two crypto libraries.
+# Important decision: `aws-lc-rs` is the default because it offers the hybrid
+# X25519MLKEM768 key exchange. `ring` offers only P-384, X25519 and P-256, so
+# traffic recorded today could be decrypted later. `ring` exists for consumers
+# whose toolchain cannot build aws-lc-sys (C and assembly). History:
+# knowledge/operations/dependencies.md.
 ring = ["rustls?/ring"]
 aws-lc-rs = ["rustls?/aws-lc-rs"]
 # Enable Ed25519 request signing per RFC 9421 / web-bot-auth profile
@@ -474,7 +472,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "fs"] }
 reqwest = { workspace = true, optional = true }
 # Direct rustls dep so we can install the crypto provider ourselves at runtime
 # (paired with reqwest's `rustls-no-provider` feature). Optional, gated under
-# http_client. The backend is chosen by the `ring` (default) / `aws-lc-rs`
+# http_client. The backend is chosen by the `aws-lc-rs` (default) / `ring`
 # features, not pinned here.
 rustls = { workspace = true, optional = true }
 # Grows the native stack on demand while polling nested interpreter
