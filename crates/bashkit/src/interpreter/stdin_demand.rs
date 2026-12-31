@@ -447,11 +447,7 @@ pub(super) fn known_demand(name: &str, args: &[String], bundled: bool) -> Option
         | "who" | "zip" => StdinDemand::Nothing,
         // They ask for confirmation on stdin.
         "cp" | "ln" | "mv" | "rm" => {
-            let asks = args.iter().any(|a| {
-                a.starts_with("--interactive")
-                    || (a.starts_with('-') && !a.starts_with("--") && a.contains(['i', 'I']))
-            });
-            if asks {
+            if asks_questions(args) {
                 return None;
             }
             StdinDemand::Nothing
@@ -519,6 +515,15 @@ pub(super) fn known_demand(name: &str, args: &[String], bundled: bool) -> Option
         _ => return filter_demand(name, args),
     };
     Some(demand)
+}
+
+/// `rm -i`, `mv --interactive`: the command may read answers from stdin.
+fn asks_questions(args: &[String]) -> bool {
+    let takes = options("St", "", &["target-directory", "suffix"]);
+    let parsed = Parsed::new(args, &takes);
+    let long = "interactive";
+    let mut names = parsed.options.iter().map(|(name, _)| *name);
+    names.any(|n| n == "I" || long.starts_with(n))
 }
 
 /// `json get PATH [FILE]`: words of a subcommand, itself included, before
@@ -662,6 +667,7 @@ pub(super) fn pipe_block(name: &str, args: &[String]) -> Option<usize> {
         "head" if matches!(head_demand(args), StdinDemand::Lines(_)) => Some(8 * 1024),
         "sed" if !builtins::sed_is_unbuffered(args) => Some(4 * 1024),
         "grep" | "egrep" | "fgrep" => Some(64 * 1024),
+        "cp" | "mv" | "rm" if asks_questions(args) => Some(4 * 1024),
         _ => None,
     }
 }
@@ -859,6 +865,8 @@ mod tests {
             assert_eq!(demand(not), Some(StdinDemand::Nothing), "{not}"); // debug-ok: assert-failure message
         }
         assert_eq!(demand("rm -i f"), None);
+        assert_eq!(demand("mv --inter f g"), None);
+        assert_eq!(demand("mv -tdist f"), Some(StdinDemand::Nothing));
         assert_eq!(
             demand("dd bs=2 count=3 skip=1"),
             Some(StdinDemand::Bytes(8))

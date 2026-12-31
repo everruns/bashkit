@@ -84,6 +84,23 @@ no-clobber and self/descendant-copy rejection. Behavioral and GNU differential
 regressions live in `cp_directory_dot_tests`; the public
 [filesystem guide](../../docs/filesystem.md) shows the layout.
 
+### Files that are there already
+
+An option that protects files is done or refused, never accepted and ignored:
+`mv -n` once overwrote without a word. `builtins/overwrite.rs` holds the
+options that `cp` and `mv` share (`-i`, `-n`, `-u`, `--update=`, `-t`, `-T`) and
+reads the answers of `-i` from stdin, for `rm` as well; the end of the input is
+no. An option that neither command does fails with `option not supported by
+bashkit`. So does any new entry in `CP_LONG` or `MV_LONG` until it is matched.
+A destination is looked at itself, not through a link, unless its name ends in
+`/`, `.` or `..` or a regular file is copied onto it, as in GNU. Types are checked
+here, because the in-memory filesystem puts a link in the place of a directory.
+Gaps are L-FS-009 in [Known Limitations](../operations/limitations.md).
+
+Two names of one file are refused before any option asks (`mv link target`): the
+move would put a link to itself in the place of the file. A name that ends in
+`/` is a directory, so `mv a b/` never replaces a file `b`.
+
 ### Navigation resource accounting
 
 `cd` borrows its target and `CDPATH` rather than cloning them. It searches
