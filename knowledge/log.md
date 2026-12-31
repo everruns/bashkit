@@ -1,5 +1,9 @@
 # Bashkit Knowledge Update Log
 
+## 2026-12-31
+
+* **A test that failed only around New Year**: `scripts_see_the_same_on_every_host` looks for the real date in what scripts print. A spec case computes 2027-01-01 from a fixed date, so CI turned red on 2026-12-31. A date that the case itself expects is no leak now.
+
 ## 2026-12-30
 
 * **Post-quantum key exchange for HTTPS**: the default rustls backend is `aws-lc-rs` again, after `ring` from 0.2.1 to 0.26.0, and it wins when both are on. `ring` offers elliptic curves only. It came in for one cross build that a native runner has replaced since. New TM-NET-040. See [Dependencies](operations/dependencies.md).
