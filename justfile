@@ -35,18 +35,6 @@ test:
     cargo test --features http_client
     cargo test --features failpoints --test security_failpoint_tests -- --test-threads=1
 
-# Full workspace/doc suites plus serialized native/security fault injection.
-# Uses the same broad feature slice as CI; optional runtime slices remain in CI.
-test-execution-plan:
-    cargo test --workspace --lib --bins --tests --features http_client,ssh,sqlite,bashkit/experimental_execution_plan
-    cargo test --workspace --doc --features http_client,ssh,sqlite,bashkit/experimental_execution_plan
-    cargo test -p bashkit --features failpoints,experimental_execution_plan --lib --test security_failpoint_tests -- --test-threads=1
-
-# Discover and smoke every fuzz target with the optional compiler enabled.
-# Requires the pinned nightly and cargo-fuzz (see scripts/fuzz-smoke.py).
-fuzz-execution-plan:
-    python3 scripts/fuzz-smoke.py --execution-plan
-
 # Run fail-point tests only (single-threaded, requires failpoints feature)
 test-failpoints:
     cargo test --features failpoints --test security_failpoint_tests -- --test-threads=1
@@ -332,30 +320,16 @@ bench-parallel:
     ./scripts/bench-parallel.sh
     pnpm --dir site run data:performance
 
-# Compare jq backends in alternating rounds; save raw estimates and /benches data.
-bench-jq *args:
-    python3 scripts/bench-jq.py {{args}}
-
-# Native jq/yq conformance with independent storage and shell execution modes.
+# Native jq/yq conformance.
 test-jq:
     cargo test --locked -p bashkit --no-default-features --features jq --lib --test integration -- jq yq
-    cargo test --locked -p bashkit --no-default-features --features experimental_jq --lib --test integration -- jq yq
-    cargo test --locked -p bashkit --no-default-features --features jq,experimental_execution_plan --lib --test integration -- jq yq
-    cargo test --locked -p bashkit --no-default-features --features experimental_jq,experimental_execution_plan --lib --test integration -- jq yq
 
 # The same discovered jq/yq lifecycle targets as native PR/nightly fuzzing.
 fuzz-jq:
     #!/usr/bin/env bash
     set -euo pipefail
-    for jq_plan in "" --execution-plan; do
-        for jq_owned in "" --experimental-jq; do
-            for jq_target in jq_fuzz yq_fuzz jq_lifecycle_fuzz; do
-                fuzz_args=(--target "$jq_target")
-                [[ -z "$jq_plan" ]] || fuzz_args+=("$jq_plan")
-                [[ -z "$jq_owned" ]] || fuzz_args+=("$jq_owned")
-                python3 scripts/fuzz-smoke.py "${fuzz_args[@]}"
-            done
-        done
+    for jq_target in jq_fuzz yq_fuzz jq_lifecycle_fuzz; do
+        python3 scripts/fuzz-smoke.py --target "$jq_target"
     done
 
 # Large-tree stress tests at millions of files (release; TM-DOS-140)

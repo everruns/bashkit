@@ -885,9 +885,8 @@ proptest! {
     }
 }
 
-// Unlike arbitrary shell text, these bounded scalar programs reliably reach
-// the execution-plan backend when enabled. Keep the real Bash oracle as well
-// as the in-process compiler/AST libFuzzer oracle.
+// Unlike arbitrary shell text, these bounded scalar programs are always valid,
+// so real Bash is a usable oracle for arithmetic and loop control.
 #[cfg(unix)]
 proptest! {
     #[test]

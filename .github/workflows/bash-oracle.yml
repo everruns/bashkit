@@ -33,13 +33,9 @@ env:
 
 jobs:
   scoreboard:
-    name: Bash oracle scoreboard (${{ matrix.execution_plan && 'execution-plan' || 'interpreter' }})
+    name: Bash oracle scoreboard
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        execution_plan: [false, true]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -54,7 +50,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Build CLI
-        run: cargo build --features="${{ matrix.execution_plan && 'bashkit/experimental_execution_plan' || '' }}" -p bashkit-cli
+        run: cargo build -p bashkit-cli
 
       - name: Run scoreboard
         run: python3 scripts/bash-oracle/run.py

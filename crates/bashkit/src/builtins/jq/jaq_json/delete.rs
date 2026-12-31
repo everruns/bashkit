@@ -132,7 +132,7 @@ fn range(key: &Val, len: usize) -> Result<(usize, usize), Error> {
 }
 
 /// Drop the elements in `ranges` (sorted, may overlap) from `list`.
-pub(in super::super) fn remove_ranges(list: &mut Vec<Val>, ranges: &[(usize, usize)]) {
+fn remove_ranges(list: &mut Vec<Val>, ranges: &[(usize, usize)]) {
     let mut ranges = ranges.iter().peekable();
     let mut index = 0;
     list.retain(|_| {
@@ -145,7 +145,7 @@ pub(in super::super) fn remove_ranges(list: &mut Vec<Val>, ranges: &[(usize, usi
 }
 
 /// Drop `keys` (sorted) from `map`, which keeps its order.
-pub(in super::super) fn remove_keys(map: &mut super::Map, keys: &[&Val]) {
+fn remove_keys(map: &mut super::Map, keys: &[&Val]) {
     if let [key] = keys {
         map.shift_remove(*key);
         return;
@@ -153,7 +153,6 @@ pub(in super::super) fn remove_keys(map: &mut super::Map, keys: &[&Val]) {
     map.retain(|key, _| keys.binary_search_by(|k| compare(k, key)).is_err());
 }
 
-#[cfg(not(feature = "experimental_jq"))]
 impl super::Metered<Vec<Val>> {
     fn remove_ranges(&mut self, ranges: &[(usize, usize)]) {
         remove_ranges(self, ranges);
@@ -161,7 +160,6 @@ impl super::Metered<Vec<Val>> {
     }
 }
 
-#[cfg(not(feature = "experimental_jq"))]
 impl super::Metered<super::Map> {
     fn remove_keys(&mut self, keys: &[&Val]) {
         remove_keys(self, keys);

@@ -368,13 +368,10 @@ panicked. Resolved with `wrapping_*` ops, masked shift amounts, clamped exponent
 
 **Implementation**: `timeout` 30s + `parser_timeout` 5s + `max_parser_operations` 100K in `limits.rs` (TM-DOS-023/024); `AWK_MAX_PARSER_DEPTH` 100 (`builtins/awk/parser.rs`) and `MAX_JQ_JSON_DEPTH` 100 (`builtins/jq/`) for TM-DOS-027; `MAX_LCS_CELLS` 10M (`builtins/diff.rs`) for TM-DOS-028.
 
-The opt-in `experimental_jq` value boundary centralizes array/object depth,
-capacity and COW checks in an API with no mutable body access. Both storage
-backends poll interruption during lifecycle traversals, since small shared trees can require very
-large comparison/hash/format work. jaq parser/evaluator controls remain
-separate and unchanged. See
-[experimental owned boundary](../runtimes/jaq-json-vendor.md#experimental-owned-boundary)
-for ownership scope, limit exceptions, tests and the unwind requirement.
+jq value operations poll interruption during lifecycle traversals, since small
+shared trees can require very large comparison/hash/format work. See
+[Vendored jaq-json](../runtimes/jaq-json-vendor.md) for the tests and the unwind
+requirement.
 
 ---
 
@@ -1972,10 +1969,10 @@ implementation, called by the CI `audit` job and the nightly `advisories` job.
 It audits all three ecosystems on every run and reports each separately, so one
 ecosystem's advisory never masks another's.
 
-The repository holds **eight** independent cargo workspaces — each carries a
+The repository holds **seven** independent cargo workspaces — each carries a
 `[workspace]` table and so resolves its own lockfile: the root plus
 `contrib/llm`, `crates/bashkit/fuzz`, `examples/hyperlight`,
-`examples/hyperlight/host`, `experiments/mixed-execution-plan`,
+`examples/hyperlight/host`,
 `crates/bashkit-js/test-fixtures/random-fs` and
 `crates/bashkit-python/test-fixtures/random-fs`. A root-only scan sees only the
 first, so CI **discovers** every `Cargo.lock` in the tree and audits each one
@@ -2169,13 +2166,13 @@ should take: the dependency is actually gone, not merely unmatched.
 
 ### Fuzzing Targets
 
-All 31 `cargo-fuzz` targets live under `crates/bashkit/fuzz/fuzz_targets/` and
+All 30 `cargo-fuzz` targets live under `crates/bashkit/fuzz/fuzz_targets/` and
 assert no-panic, bounded execution, and diagnostic non-leak invariants
 (`TM-INF-022`):
 
 | Area | Targets (`crates/bashkit/fuzz/fuzz_targets/`) | Focus |
 |------|-----------------------------------------------|-------|
-| Shell front-end & analysis | `lexer_fuzz.rs`, `parser_fuzz.rs`, `arithmetic_fuzz.rs`, `conditional_regex_fuzz.rs`, `glob_fuzz.rs`, `analyze_fuzz.rs`, `script_plan_fuzz.rs` | Parser hangs/recursion, tokenization, integer overflow, regex/glob DoS, static analysis & execution-plan invariants |
+| Shell front-end & analysis | `lexer_fuzz.rs`, `parser_fuzz.rs`, `arithmetic_fuzz.rs`, `conditional_regex_fuzz.rs`, `glob_fuzz.rs`, `analyze_fuzz.rs` | Parser hangs/recursion, tokenization, integer overflow, regex/glob DoS, static analysis |
 | Text, patching & build builtins | `awk_fuzz.rs`, `sed_fuzz.rs`, `grep_fuzz.rs`, `printf_fuzz.rs`, `envsubst_fuzz.rs`, `template_fuzz.rs`, `patch_fuzz.rs`, `make_fuzz.rs` | UTF-8 boundary safety, regex/backtrack caps, format/template diagnostics, diff/patch path containment (`TM-ESC-036`), Makefile parsing |
 | Structured data, archives & network | `jq_fuzz.rs`, `jq_lifecycle_fuzz.rs`, `yq_fuzz.rs`, `tomlq_fuzz.rs`, `csv_fuzz.rs`, `base64_fuzz.rs`, `archive_fuzz.rs`, `http_allowlist_fuzz.rs` | Parser/evaluator DoS, archive/decompression bombs, URL allowlist & SSRF private-IP blocking (`TM-NET-034`), diagnostic non-leak |
 | Snapshots, terminal & embedded runtimes | `snapshot_fuzz.rs`, `terminal_fuzz.rs`, `sqlite_fuzz.rs`, `python_fuzz.rs`, `python_diff_fuzz.rs`, `cpython_fuzz.rs`, `cpython_http_fuzz.rs`, `ts_fuzz.rs` | Snapshot deserialization/integrity, terminal clamping (`TM-DOS-154`), SQLite pragma/budget bounds, Monty/CPython/ZapCode isolation, CPython HTTP bridge validation |
