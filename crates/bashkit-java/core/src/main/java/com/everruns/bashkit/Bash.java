@@ -108,6 +108,9 @@ public final class Bash implements AutoCloseable {
                                                 hostFunction(
                                                         "http",
                                                         r -> HostCalls.http(httpTransport, r)),
+                                                hostFunction(
+                                                        "resolve",
+                                                        r -> HostCalls.resolve(httpTransport, r)),
                                                 hostFunction("hook", hooks::call),
                                                 hostFunction("command", commands::call))
                                         .build())

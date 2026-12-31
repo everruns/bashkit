@@ -10,7 +10,7 @@ import java.util.Map;
 /** Encodes a {@link Policy} for {@code bashkit_init}, see {@code policy.rs}. */
 final class GuestConfig {
 
-    private static final int FORMAT = 3;
+    private static final int FORMAT = 4;
 
     private GuestConfig() {}
 

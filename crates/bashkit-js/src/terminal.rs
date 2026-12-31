@@ -73,7 +73,7 @@ pub struct Terminal {
 #[napi]
 impl Terminal {
     #[napi(constructor)]
-    pub fn new(options: Option<TerminalOptions>) -> Self {
+    pub fn new(options: Option<TerminalOptions>) -> napi::Result<Self> {
         let opts = options.unwrap_or(TerminalOptions {
             rows: None,
             cols: None,
@@ -84,6 +84,9 @@ impl Terminal {
         });
         let size = TerminalSize::new(clamp_dim(opts.rows, 24), clamp_dim(opts.cols, 80));
         let (username, hostname, cwd) = (opts.username, opts.hostname, opts.cwd);
+        if let Some(u) = &username {
+            bashkit::validate_username(u).map_err(napi::Error::from_reason)?;
+        }
         let env = opts.env.unwrap_or_default();
         // Each `session` passed to `call` gets a shell built the same way.
         let factory = move || {
@@ -102,12 +105,12 @@ impl Terminal {
             }
             builder
         };
-        Self {
+        Ok(Self {
             tool: Arc::new(Mutex::new(TerminalTool::with_sessions(
                 size,
                 Box::new(factory),
             ))),
-        }
+        })
     }
 
     /// Clone the Arc before blocking on the lock, so no raw-pointer-derived

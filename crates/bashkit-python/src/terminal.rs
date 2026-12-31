@@ -69,6 +69,9 @@ impl PyTerminal {
         cwd: Option<String>,
         env: Option<HashMap<String, String>>,
     ) -> PyResult<Self> {
+        if let Some(u) = &username {
+            bashkit::validate_username(u).map_err(PyValueError::new_err)?;
+        }
         let env = env.unwrap_or_default();
         // Each `session` passed to `call` gets a shell built the same way.
         let factory = move || {

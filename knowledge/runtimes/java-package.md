@@ -25,8 +25,8 @@ for the JIT into smaller methods. Every dependency is target-gated to
 `target_os = "wasi"` and the crate is empty elsewhere, so workspace builds and
 tests are unaffected.
 
-**Narrow host interface.** The guest imports three functions from the
-`bashkit_java` module, `http`, `hook` and `command`, all `(ptr, len) -> ptr << 32 | len`
+**Narrow host interface.** The guest imports four functions from the
+`bashkit_java` module, `http`, `resolve`, `hook` and `command`, all `(ptr, len) -> ptr << 32 | len`
 over a small little-endian wire format (`wire.rs`, `Wire.java`). Enums cross it
 by name, never by position, so reordering an enum on either side can't change
 a profile, a grant or a hook point. It exports
@@ -66,12 +66,19 @@ hop and sends the request through Java. A denial is
 credential is Bashkit's `credential(url, ...)`, so it matches by URL alone: any
 method, whichever grant allows the request.
 
-**The JDK transport repeats the private-IP check.** It ignores JVM proxy
-settings, resolves the host, and refuses any address in `is_private_ip`'s
-ranges (`NetworkTest.privateIpsMatchBashkit` runs one table through both).
-`java.net.http` resolves the host again to connect and has no resolver hook,
-so that window stays open (TM-NET-036); a transport whose client filters
-addresses at connect time closes it. Its connect timeout rounds down to one of
+**Checks are in Rust, lookups in Java.** Java resolves host names (`resolve`) and
+the guest decides about the addresses, for custom transports too. Bashkit's
+private-IP switch is for the whole shell, so when one grant has
+`withPrivateIps()` the guest checks the others per request. Only names that a grant
+covers are looked up: a wildcard grant opens bashkit's own allowlist, and a lookup
+alone can carry data out. The user name, the form of the grants, and the rule that a
+credential needs an exact host are checked by the guest as well; Java repeats them
+for exceptions at the call that is wrong.
+
+**The JDK transport can't pin addresses.** It ignores JVM proxy
+settings. `java.net.http` resolves the host again to connect and has no resolver
+hook, so that window stays open (TM-NET-036); a transport that connects to
+`Request.addresses()` closes it. Its connect timeout rounds down to one of
 nine buckets, one client each, so a script can't start a selector thread per
 `--connect-timeout` value (TM-DOS-161).
 
@@ -111,7 +118,8 @@ the instance mid-call, so `Bash` marks it aborted and every later call throws
 `IllegalStateException` (TM-INT-014). Reads and writes of guest memory at
 pointers the guest returned abort the same way, and `abort()` sets the flag
 before reading the panic text, so an error while reading it can't leave the
-instance usable.
+instance usable. The guest
+refuses calls after a trap by itself too (`exclusive` in `lib.rs`).
 
 **One version source.** The poms carry `999-SNAPSHOT` and never repeat the
 workspace version; a Maven release sets it from `Cargo.toml` with

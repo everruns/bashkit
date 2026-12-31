@@ -11,7 +11,7 @@ import threading
 
 import pytest
 
-from bashkit import Bash, BashTool
+from bashkit import Bash, BashTool, Terminal
 from bashkit.scripted import ScriptedTool
 
 # ===========================================================================
@@ -498,3 +498,10 @@ async def test_async_error_propagation():
     r = await bash.execute("exit 42")
     assert r.exit_code == 42
     assert r.success is False
+
+
+@pytest.mark.parametrize("shell", [Bash, BashTool, Terminal])
+@pytest.mark.parametrize("username", ["", ".", "..", "../../x", "a/b"])
+def test_an_invalid_username_is_refused(shell, username):
+    with pytest.raises(ValueError, match="username must"):
+        shell(username=username)

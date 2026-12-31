@@ -9,7 +9,7 @@ mod policy;
 mod wasi_fs;
 mod wire;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::slice;
 use std::sync::Arc;
 
@@ -20,6 +20,8 @@ use bashkit::{Bash, ExecutionProfile};
 static ALLOC: bashkit::MeteredAllocator = bashkit::MeteredAllocator;
 
 thread_local! {
+    /// Set while a call runs. A trap leaves it set, and nothing clears it then.
+    static RUNNING: Cell<bool> = const { Cell::new(false) };
     static SHELL: RefCell<Option<Bash>> = const { RefCell::new(None) };
     static ROOT: RefCell<Option<Arc<wasi_fs::ZeroRoot>>> = const { RefCell::new(None) };
     static LAST_ERROR: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
@@ -46,10 +48,26 @@ unsafe fn input<'a>(ptr: *const u8, len: u32) -> &'a [u8] {
     unsafe { slice::from_raw_parts(ptr, len as usize) }
 }
 
+/// Runs `f` unless another call is still running: a callback of the host called
+/// back, or an earlier call trapped.
+///
+/// THREAT[TM-INT-014]: after a trap the shell's state is half changed, so the
+/// instance refuses every later call, also from a host that goes on using it.
+fn exclusive<T>(f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    if RUNNING.replace(true) {
+        return Err("this shell is running, or a call into it was aborted".to_string());
+    }
+    let result = f();
+    RUNNING.set(false);
+    result
+}
+
 fn with_shell<T>(f: impl FnOnce(&mut Bash) -> Result<T, String>) -> Result<T, String> {
-    SHELL.with(|s| match s.borrow_mut().as_mut() {
-        Some(bash) => f(bash),
-        None => Err("shell not initialized".to_string()),
+    exclusive(|| {
+        SHELL.with(|s| match s.borrow_mut().as_mut() {
+            Some(bash) => f(bash),
+            None => Err("shell not initialized".to_string()),
+        })
     })
 }
 
@@ -131,11 +149,13 @@ pub unsafe extern "C" fn bashkit_free(ptr: *mut u8, len: u32) {
 /// `ptr` must point to `len` readable bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bashkit_init(ptr: *const u8, len: u32) -> u32 {
-    match build(unsafe { input(ptr, len) }) {
-        Ok(bash) => {
-            SHELL.with(|s| *s.borrow_mut() = Some(bash));
-            0
-        }
+    let config = unsafe { input(ptr, len) };
+    match exclusive(|| {
+        let bash = build(config)?;
+        SHELL.with(|s| *s.borrow_mut() = Some(bash));
+        Ok(())
+    }) {
+        Ok(()) => 0,
         Err(e) => {
             fail(e);
             1
