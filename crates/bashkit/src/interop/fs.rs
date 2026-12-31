@@ -484,7 +484,9 @@ impl ImportedFileSystem {
         let base = *vtable_ref;
         let vtable_owned = if handle._reserved == BASHKIT_FS_ABI_MORE {
             // SAFETY: the value says that the table is this larger one.
-            unsafe { *handle.vtable.cast::<BashkitFsAbiVTableV1More>() }
+            unsafe { handle.vtable.cast::<BashkitFsAbiVTableV1More>().as_ref() }
+                .copied()
+                .ok_or_else(|| missing_abi_field("vtable"))?
         } else {
             BashkitFsAbiVTableV1More {
                 base,
