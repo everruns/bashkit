@@ -305,8 +305,9 @@ print(bash.execute_sync("grep -l et /notes/*").stdout)  # /notes/b.txt
   `await bash.execute()`. An object tied to one thread, such as a `sqlite3`
   connection, needs `check_same_thread=False` for the latter.
 - **Limits.** `max_file_size` is the largest file that `read_file` may return
-  (default 10,000,000 bytes). One directory may have 100,000 entries. A running
-  method is not interrupted by the execution timeout.
+  (default 10,000,000 bytes), and `max_dir_entries` the most entries one
+  `read_dir` may return (default 100,000). A listing above that is an error, and
+  a glob over it ends the script. A running method is not interrupted by the execution timeout.
 
 ## Network Access
 
@@ -934,7 +935,7 @@ Returned by `analyze(script)`.
 - `chmod(path, mode)`
 - `read_link(path) -> str`
 - `FileSystem.real(host_path, writable=False, max_file_size=None) -> FileSystem`; `max_file_size` is the largest file a read may return (default 10,000,000 bytes)
-- `FileSystem.host(obj, *, max_file_size=None) -> FileSystem`; a filesystem that the methods of `obj` answer, see [above](#a-file-system-answered-by-python)
+- `FileSystem.host(obj, *, max_file_size=None, max_dir_entries=None) -> FileSystem`; a filesystem that the methods of `obj` answer, see [above](#a-file-system-answered-by-python)
 - `FileSystem.from_capsule(capsule) -> FileSystem`
 - `FileSystem.to_capsule() -> object`
 

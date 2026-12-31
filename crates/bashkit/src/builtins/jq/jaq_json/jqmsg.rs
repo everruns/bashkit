@@ -130,6 +130,24 @@ pub(crate) fn iter(v: Val) -> Error<Val> {
     Error::str(std::format!("Cannot iterate over {}", described(&v)))
 }
 
+/// An element of the argument of `delpaths` is not a path.
+pub(crate) fn path_not_array(path: &Val) -> Error<Val> {
+    let kind = type_name(path);
+    Error::str(std::format!("Path must be specified as array, not {kind}"))
+}
+
+/// `delpaths` with a key that `from`, an array or object, cannot have.
+pub(crate) fn delete(key: &Val, from: &Val) -> Error<Val> {
+    let part = if matches!(from, Val::Arr(_)) { "element" } else { "field" };
+    let (key, from) = (type_name(key), type_name(from));
+    Error::str(std::format!("Cannot delete {key} {part} of {from}"))
+}
+
+/// `delpaths` from a value that has no parts.
+pub(crate) fn delete_from(value: &Val) -> Error<Val> {
+    Error::str(std::format!("Cannot delete fields from {}", type_name(value)))
+}
+
 /// `{(k): v}` with a key that is not a string.
 pub(crate) fn object_key(k: &Val) -> Error<Val> {
     Error::str(std::format!("Cannot use {} as object key", described(k)))

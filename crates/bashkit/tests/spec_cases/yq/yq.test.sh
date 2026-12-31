@@ -177,3 +177,10 @@ yq '.name' /tmp/yq-auto.json
 ### expect
 bashkit
 ### end
+
+### yq_del_takes_several_elements
+printf 'a: [0, 1, 2]\n' | yq 'del(.a[0,1])'
+### expect
+a:
+- 2
+### end

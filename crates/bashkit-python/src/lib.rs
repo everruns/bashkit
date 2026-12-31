@@ -245,6 +245,37 @@ fn interpreter_at_exit() -> bool {
     INTERPRETER_AT_EXIT.load(Ordering::Acquire)
 }
 
+/// `Python::attach` for a callback, which may run on a thread that Python did
+/// not start. Without a kept thread state, attaching there makes one and
+/// detaching destroys it: 30 us a call, and `threading.local()` data of the
+/// callback is gone each time (#3359).
+fn attach_worker<R>(f: impl for<'py> FnOnce(Python<'py>) -> R) -> R {
+    #[cfg(not(target_family = "wasm"))]
+    async_bridge::keep_thread_state();
+    Python::attach(f)
+}
+
+/// Call `callable`. On a worker thread it runs in an empty Context of its own:
+/// the thread and its state are shared by every interpreter of the process, so
+/// a ContextVar set in one callback must not show up in the next one.
+fn call_in_own_context<'py>(
+    callable: &Bound<'py, PyAny>,
+    args: Bound<'py, pyo3::types::PyTuple>,
+) -> PyResult<Bound<'py, PyAny>> {
+    #[cfg(not(target_family = "wasm"))]
+    if async_bridge::is_kept_thread() {
+        let py = callable.py();
+        let run = py
+            .import("contextvars")?
+            .call_method0("Context")?
+            .getattr("run")?;
+        let mut all = vec![callable.clone()];
+        all.extend(args.iter());
+        return run.call1(pyo3::types::PyTuple::new(py, all)?);
+    }
+    callable.call1(args)
+}
+
 /// Registered with `atexit` at module import; not part of the public API.
 #[pyfunction]
 fn _mark_interpreter_at_exit(_py: Python<'_>) {
@@ -914,8 +945,9 @@ impl PythonLazyFilesFs {
         // THREAT[TM-DOS-FFI]: Lazy Python file providers are host callbacks
         // reachable from sandboxed reads; cap returned bytes before copying into
         // Rust-owned VFS data, then keep the provider retryable if VFS write fails.
-        let loaded = Python::attach(|py| -> std::result::Result<Vec<u8>, String> {
-            let value = provider.bind(py).call0().map_err(|e| e.to_string())?;
+        let loaded = attach_worker(|py| -> std::result::Result<Vec<u8>, String> {
+            let value = call_in_own_context(provider.bind(py), pyo3::types::PyTuple::empty(py))
+                .map_err(|e| e.to_string())?;
             let text = value.cast::<PyString>().map_err(|_| {
                 format!(
                     "{PY_FILE_PROVIDER_TYPE_ERROR_PREFIX}file provider for '{}' must return str",
@@ -2361,10 +2393,18 @@ impl PyFileSystem {
 
     /// A file system that `host`, a Python object, answers (#3322).
     #[staticmethod]
-    #[pyo3(signature = (host, *, max_file_size=None))]
-    fn host(host: &Bound<'_, PyAny>, max_file_size: Option<u64>) -> PyResult<Self> {
-        let limit = max_file_size.unwrap_or(FsLimits::default().max_file_size);
-        let fs = PosixFs::new(host_fs::PyHostFs::new(host, limit)?);
+    #[pyo3(signature = (host, *, max_file_size=None, max_dir_entries=None))]
+    fn host(
+        host: &Bound<'_, PyAny>,
+        max_file_size: Option<u64>,
+        max_dir_entries: Option<usize>,
+    ) -> PyResult<Self> {
+        let backend = host_fs::PyHostFs::new(
+            host,
+            max_file_size.unwrap_or(FsLimits::default().max_file_size),
+            max_dir_entries.unwrap_or(host_fs::MAX_DIR_ENTRIES),
+        )?;
+        let fs = PosixFs::new(backend);
         Ok(Self::from_static(fs.into(), make_runtime()?))
     }
 
@@ -4413,14 +4453,14 @@ async fn call_python_callback_async(
     callback: &Py<PyAny>,
     args: Vec<Py<PyAny>>,
 ) -> Result<Py<PyAny>, String> {
-    let awaitable = Python::attach(|py| session.invoke(py, callback, args))
+    let awaitable = attach_worker(|py| session.invoke(py, callback, args))
         .map_err(|e| format!("{callback_name}: {e}"))?;
 
     // Caller-loop scheduling is native-only; on wasm we always use the private
     // event-loop fallback (current-thread, no cross-loop bridging).
     #[cfg(not(target_family = "wasm"))]
     let result = if session.current_caller_loop_locals().is_some() {
-        let future = Python::attach(|py| PyCancellableLoopFuture::new(py, session, awaitable))
+        let future = attach_worker(|py| PyCancellableLoopFuture::new(py, session, awaitable))
             .map_err(|e| format!("{callback_name}: {e}"))?;
         future
             .wait()
@@ -4539,7 +4579,7 @@ async fn call_python_string_callback_async(
     args: Vec<Py<PyAny>>,
 ) -> Result<String, String> {
     let result = call_python_callback_async(session, callback_name, callback, args).await?;
-    Python::attach(|py| extract_python_string_callback_result(py, callback_name, &result))
+    attach_worker(|py| extract_python_string_callback_result(py, callback_name, &result))
 }
 
 struct PyCustomBuiltinAdapter {
@@ -4568,7 +4608,7 @@ impl PyCustomBuiltinAdapter {
 impl Builtin for PyCustomBuiltinAdapter {
     async fn execute(&self, ctx: BuiltinContext<'_>) -> bashkit::Result<RustExecResult> {
         let session = ctx.execution_extension::<Arc<PyCallbackSession>>();
-        let builtin_arg = Python::attach(|py| -> Result<Py<PyAny>, String> {
+        let builtin_arg = attach_worker(|py| -> Result<Py<PyAny>, String> {
             let builtin_arg = make_py_builtin_context(py, &self.name, &ctx, &self.rt)
                 .map_err(|e| format!("{}: {}", self.name, e))?
                 .into_bound(py)
@@ -4601,7 +4641,7 @@ impl Builtin for PyCustomBuiltinAdapter {
                     let call = async {
                         session
                             .try_with(|session| {
-                                Python::attach(|py| {
+                                attach_worker(|py| {
                                     call_python_callback_sync(
                                         py,
                                         session.as_ref(),
@@ -4625,7 +4665,7 @@ impl Builtin for PyCustomBuiltinAdapter {
 
         Ok(match callback_result {
             Ok(result) => {
-                let output = Python::attach(|py| {
+                let output = attach_worker(|py| {
                     extract_custom_builtin_callback_result(py, &self.name, &result)
                 })
                 .unwrap_or_else(|msg| RustExecResult::err(msg, 1));
@@ -4842,7 +4882,7 @@ fn build_python_output_callback(
             return;
         }
 
-        let callback_result = Python::attach(|py| {
+        let callback_result = attach_worker(|py| {
             // Each chunk runs in its own copy of the caller's snapshot (see entry_context).
             let result = entry_context(on_output.context.bind(py))?.call_method1(
                 "run",
@@ -4982,14 +5022,14 @@ async fn exec_bash_with_optional_output(
 #[cfg(not(target_family = "wasm"))]
 fn make_external_handler(py_handler: Py<PyAny>) -> PythonExternalFnHandler {
     Arc::new(move |fn_name, args, kwargs| {
-        let py_handler = Python::attach(|py| py_handler.clone_ref(py));
+        let py_handler = attach_worker(|py| py_handler.clone_ref(py));
         Box::pin(async move {
             let result = async {
                 let session = bashkit::RuntimeCallContext::current()
                     .execution_extension::<Arc<PyCallbackSession>>()
                     .ok_or_else(|| "missing Python callback session".to_string())?;
                 let callback_session = session.try_with(Clone::clone).map_err(|e| e.to_string())?;
-                let py_args = Python::attach(|py| -> PyResult<Vec<Py<PyAny>>> {
+                let py_args = attach_worker(|py| -> PyResult<Vec<Py<PyAny>>> {
                     let positional = args
                         .iter()
                         .map(|o| monty_to_py(py, o))
@@ -5014,7 +5054,7 @@ fn make_external_handler(py_handler: Py<PyAny>) -> PythonExternalFnHandler {
                     ))
                     .await
                     .map_err(|e| e.to_string())??;
-                Python::attach(|py| py_to_monty(py, value.bind(py))).map_err(|e| e.to_string())
+                attach_worker(|py| py_to_monty(py, value.bind(py))).map_err(|e| e.to_string())
             }
             .await;
             match result {
@@ -5146,13 +5186,13 @@ fn make_typescript_external_handler_native(
     {
         let handler = handler.clone_ref(py);
         Arc::new(move |name, args| {
-            let handler = Python::attach(|py| handler.clone_ref(py));
+            let handler = attach_worker(|py| handler.clone_ref(py));
             Box::pin(async move {
                 let session = bashkit::RuntimeCallContext::current()
                     .execution_extension::<Arc<PyCallbackSession>>()
                     .ok_or_else(|| "missing Python callback session".to_string())?;
                 let callback_session = session.try_with(Clone::clone).map_err(|e| e.to_string())?;
-                let args = Python::attach(|py| -> PyResult<Vec<Py<PyAny>>> {
+                let args = attach_worker(|py| -> PyResult<Vec<Py<PyAny>>> {
                     Ok(vec![
                         name.into_pyobject(py)?.into_any().unbind(),
                         PyList::new(
@@ -5175,7 +5215,7 @@ fn make_typescript_external_handler_native(
                     ))
                     .await
                     .map_err(|e| e.to_string())??;
-                Python::attach(|py| py_to_zapcode(value.bind(py), 0)).map_err(|e| e.to_string())
+                attach_worker(|py| py_to_zapcode(value.bind(py), 0)).map_err(|e| e.to_string())
             })
         })
     }
@@ -8218,9 +8258,9 @@ impl ScriptedTool {
                 builder = builder.async_tool_fn(def, move |args: ToolArgs| {
                     let session = session.clone();
                     let tool_name = tool_name.clone();
-                    let py_callback = Python::attach(|py| py_callback.clone_ref(py));
+                    let py_callback = attach_worker(|py| py_callback.clone_ref(py));
                     async move {
-                        let py_args = Python::attach(|py| make_py_tool_callback_args(py, &args))?;
+                        let py_args = attach_worker(|py| make_py_tool_callback_args(py, &args))?;
                         call_python_string_callback_async(
                             session,
                             &tool_name,

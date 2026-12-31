@@ -29,22 +29,22 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use bashkit::time::{SystemTime, UNIX_EPOCH};
 use bashkit::{
     DirEntry, FileReader, FileType, FsBackend, Metadata, ReadCharge, Result, async_trait,
-    charge_dir_entry, charge_read,
+    charge_dir_entry, charge_read, too_many_dir_entries,
 };
 use serde::Deserialize;
 use serde_json::json;
 
 use crate::lazy_fs::{
     LazyFsTsfn, MAX_LISTING_ENTRY_BYTES, MAX_LISTING_RESPONSE_BYTES, dispatch, in_execution_scope,
-    invalid, max_file_response_bytes, whole,
+    invalid, listing_refused, max_file_response_bytes, whole,
 };
 
 /// Files up to this size are read whole, also by a host with `readRange`.
 const IN_PARTS_ABOVE: u64 = 1 << 20;
 /// Most bytes asked of `readRange` at a time.
 const MAX_PART_BYTES: usize = 1 << 20;
-/// Most entries one `readDir` may return, as in `LazyFs`.
-const MAX_DIR_ENTRIES: usize = 100_000;
+/// Default for the most entries one `readDir` may return, as in `LazyFs`.
+pub(crate) const MAX_DIR_ENTRIES: usize = 100_000;
 /// Largest response without content: metadata, a link target, an error.
 const MAX_SMALL_RESPONSE_BYTES: u64 = 64 * 1024;
 
@@ -77,6 +77,16 @@ struct WireResponse {
     base64: Option<String>,
     /// Set for content that the dispatcher refused to encode.
     oversize: Option<f64>,
+    /// Why the dispatcher refused a listing, see `listing_refused`.
+    refused: Option<String>,
+}
+
+/// Room for `max_entries` entries, as the dispatcher estimates them: 512 bytes
+/// and twice the name. V8 has no longer strings than 512 MiB.
+fn listing_response_bytes(max_entries: usize) -> u64 {
+    (max_entries as u64)
+        .saturating_mul(640)
+        .clamp(MAX_LISTING_RESPONSE_BYTES, 512 << 20)
 }
 
 /// The calls, shared by the backend and its readers.
@@ -143,10 +153,16 @@ pub(crate) struct JsHostFs {
     /// Names of the methods the object has, fixed when it was made.
     methods: Vec<String>,
     max_file_size: u64,
+    max_dir_entries: usize,
 }
 
 impl JsHostFs {
-    pub(crate) fn new(callback: LazyFsTsfn, methods: Vec<String>, max_file_size: u64) -> Self {
+    pub(crate) fn new(
+        callback: LazyFsTsfn,
+        methods: Vec<String>,
+        max_file_size: u64,
+        max_dir_entries: usize,
+    ) -> Self {
         Self {
             calls: Arc::new(Calls {
                 callback: Arc::new(callback),
@@ -154,6 +170,7 @@ impl JsHostFs {
             }),
             methods,
             max_file_size,
+            max_dir_entries,
         }
     }
 
@@ -188,18 +205,22 @@ impl JsHostFs {
         max_entries: usize,
         charge: ReadCharge<'_>,
     ) -> Result<Vec<DirEntry>> {
+        let max_bytes = listing_response_bytes(max_entries);
         let request = json!({
             "op": "readDir",
             "path": path_str(path)?,
             "limit": max_entries,
-            "maxBytes": MAX_LISTING_ENTRY_BYTES,
+            "maxBytes": max_bytes - (MAX_LISTING_RESPONSE_BYTES - MAX_LISTING_ENTRY_BYTES),
         });
-        let resp = self.calls.call(request, MAX_LISTING_RESPONSE_BYTES).await?;
+        let resp = self.calls.call(request, max_bytes).await?;
+        if let Some(refused) = resp.refused {
+            return Err(listing_refused(&refused, max_entries));
+        }
         let wire = resp
             .entries
             .ok_or_else(|| invalid("host filesystem returned no entries"))?;
         if wire.len() > max_entries {
-            return Err(invalid("host filesystem returned too many entries"));
+            return Err(too_many_dir_entries(max_entries));
         }
         let mut entries = Vec::new();
         for entry in wire {
@@ -293,16 +314,16 @@ impl FsBackend for JsHostFs {
     }
 
     async fn read_dir(&self, path: &Path) -> Result<Vec<DirEntry>> {
-        self.list(path, MAX_DIR_ENTRIES, None).await
+        self.list(path, self.max_dir_entries, None).await
     }
 
     async fn read_dir_limited(&self, path: &Path, max_entries: usize) -> Result<Vec<DirEntry>> {
-        self.list(path, max_entries.min(MAX_DIR_ENTRIES), None)
+        self.list(path, max_entries.min(self.max_dir_entries), None)
             .await
     }
 
     async fn read_dir_bounded(&self, path: &Path, charge: ReadCharge<'_>) -> Result<Vec<DirEntry>> {
-        self.list(path, MAX_DIR_ENTRIES, charge).await
+        self.list(path, self.max_dir_entries, charge).await
     }
 
     async fn exists(&self, path: &Path) -> Result<bool> {

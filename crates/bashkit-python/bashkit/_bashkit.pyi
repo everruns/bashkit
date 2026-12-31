@@ -365,7 +365,7 @@ class FileSystem:
         ...
 
     @staticmethod
-    def host(host: Any, *, max_file_size: int | None = None) -> FileSystem:
+    def host(host: Any, *, max_file_size: int | None = None, max_dir_entries: int | None = None) -> FileSystem:
         """Create a filesystem that a Python object answers.
 
         Every file operation of a script calls a method of ``host``. Nothing is
@@ -396,6 +396,9 @@ class FileSystem:
             host: Object with the methods above.
             max_file_size: Largest file ``read_file`` may return, in bytes
                 (default 10,000,000). ``read_range`` is not limited by it.
+            max_dir_entries: Most entries ``read_dir`` may return (default
+                100,000). A glob over a larger directory ends the script with
+                an error.
 
         Example::
 

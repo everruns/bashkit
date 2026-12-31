@@ -1009,7 +1009,7 @@ FileSystem.fromNative(nativeFs: any, owner?: object): FileSystem
 ### `host`
 
 ```typescript
-FileSystem.host(host: HostFileSystem, options?: { maxFileSize?: number }): FileSystem
+FileSystem.host(host: HostFileSystem, options?: { maxDirEntries?: number; maxFileSize?: number }): FileSystem
 ```
 
 Create a filesystem that an object of the host answers.
@@ -1041,6 +1041,9 @@ await bash.execute("cat /notes/a.txt");
 
 `options.maxFileSize` is the largest file that `read` may return, in bytes
 (default 10,000,000). `readRange` is not limited by it.
+`options.maxDirEntries` is the most entries that `readDir` may return
+(default 100,000). A glob over a larger directory ends the script with an
+error.
 
 ### `lazy`
 

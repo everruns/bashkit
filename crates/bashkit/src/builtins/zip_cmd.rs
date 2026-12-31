@@ -261,30 +261,33 @@ async fn collect_files_recursive(
     fs: &std::sync::Arc<dyn crate::fs::FileSystem>,
     dir: &std::path::Path,
     prefix: &str,
-) -> Vec<(String, PathBuf)> {
+) -> std::result::Result<Vec<(String, PathBuf)>, String> {
     let mut result = Vec::new();
     let mut dirs = vec![(dir.to_path_buf(), prefix.to_string())];
 
     while let Some((current, current_prefix)) = dirs.pop() {
-        if let Ok(entries) = fs.read_dir(&current).await {
-            for entry in entries {
-                let path = vfs_join(&current, &entry.name);
-                let entry_prefix = if current_prefix.is_empty() {
-                    entry.name.clone()
-                } else {
-                    format!("{}/{}", current_prefix, entry.name)
-                };
-                if entry.metadata.file_type.is_dir() {
-                    dirs.push((path, entry_prefix));
-                } else if entry.metadata.file_type.is_file() {
-                    result.push((entry_prefix, path));
-                }
+        // An archive without the files of a directory looks complete (#3360).
+        let entries = fs.read_dir(&current).await.map_err(|e| {
+            let reason = crate::error::io_error_reason(&e);
+            format!("zip: {current_prefix}: {reason}\n")
+        })?;
+        for entry in entries {
+            let path = vfs_join(&current, &entry.name);
+            let entry_prefix = if current_prefix.is_empty() {
+                entry.name.clone()
+            } else {
+                format!("{}/{}", current_prefix, entry.name)
+            };
+            if entry.metadata.file_type.is_dir() {
+                dirs.push((path, entry_prefix));
+            } else if entry.metadata.file_type.is_file() {
+                result.push((entry_prefix, path));
             }
         }
     }
 
     result.shared_sort_by(|a, b| a.0.cmp(&b.0));
-    result
+    Ok(result)
 }
 
 #[async_trait]
@@ -320,7 +323,10 @@ impl Builtin for Zip {
                         1,
                     ));
                 }
-                let dir_files = collect_files_recursive(&ctx.fs, &path, file_arg).await;
+                let dir_files = match collect_files_recursive(&ctx.fs, &path, file_arg).await {
+                    Ok(files) => files,
+                    Err(message) => return Ok(ExecResult::err(message, 18)),
+                };
                 for (rel_path, file_path) in dir_files {
                     let metadata = ctx.fs.stat(&file_path).await?;
                     // THREAT[TM-DOS-106]: Admit the VFS read before it creates

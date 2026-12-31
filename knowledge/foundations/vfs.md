@@ -728,6 +728,11 @@ uses the transport of `FileSystem.lazy()` and its rules: `execute()` only, no
 calls from helper threads, no C ABI export. The WASM `fs` object replaces the
 whole filesystem and cannot be mounted. Java's `fs(Path)` takes any
 `java.nio.file` file system. The C API mounts host directories only.
+A listing over the bound (100,000 entries, `max_dir_entries` / `maxDirEntries`)
+fails with `too_many_dir_entries`. Commands report that like any failed listing,
+but a glob ends the script (#3360): bash treats a directory that it can't read as
+empty, and a directory that is too large is not empty. Custom filesystems get the
+same by returning that error, or any `ResourceLimit`.
 All three bindings turn errno names into errors with one table,
 `fs/errno.rs`.
 
