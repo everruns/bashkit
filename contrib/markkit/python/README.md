@@ -1,6 +1,6 @@
 # bashkit-markkit
 
-The `markkit` command for [bashkit](https://pypi.org/project/bashkit/): documents and web pages to Markdown.
+The `mk` command of [markkit](https://github.com/everruns/markkit) for [bashkit](https://pypi.org/project/bashkit/): documents and web pages to Markdown.
 
 ```bash
 pip install "bashkit[markkit]"
@@ -11,7 +11,7 @@ from bashkit import Bash
 from bashkit_markkit import markkit
 
 bash = Bash(commands=[markkit()])
-print(bash.execute_sync('echo "<h1>Hi</h1>" | markkit extract -').stdout)
+print(bash.execute_sync('echo "<h1>Hi</h1>" | mk extract -').stdout)
 ```
 
 Installing the package turns nothing on: a shell has the command only if you pass

@@ -7,7 +7,7 @@ edition = "2024"
 rust-version = "1.96"
 license = "MIT"
 publish = false
-description = "The markkit command for the bashkit Node package"
+description = "The mk command (markkit) for the bashkit Node package"
 repository = "https://github.com/everruns/bashkit"
 
 [lib]

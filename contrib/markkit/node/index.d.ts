@@ -5,5 +5,5 @@ export interface AddOnCommand {
   readonly external: unknown;
 }
 
-/** The `markkit` command, for `new Bash({ commands: [markkit()] })`. */
+/** The `mk` command, for `new Bash({ commands: [markkit()] })`. */
 export declare function markkit(): AddOnCommand;

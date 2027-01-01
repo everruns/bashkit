@@ -1,12 +1,12 @@
 # bashkit-markkit
 
-A `markkit` command for [bashkit](https://github.com/everruns/bashkit) shells. It
+The `mk` command for [bashkit](https://github.com/everruns/bashkit) shells. It
 turns documents (HTML, PDF, DOCX, PPTX, spreadsheets, ODT, EPUB and more) to Markdown, with the
 exact command line of the standalone [markkit](https://github.com/everruns/markkit).
 
 ```bash
-markkit extract report.pdf --file
-cat page.html | markkit extract - --json | jq -r .markdown
+mk extract report.pdf --file
+cat page.html | mk extract - --json | jq -r .markdown
 ```
 
 The command is opt-in: a shell has it only if the host registers it. Python and
@@ -15,7 +15,7 @@ Node hosts install a package, [`bashkit[markkit]`](python/README.md) or
 
 ```rust
 let mut bash = bashkit::Bash::builder()
-    .command("markkit", bashkit_markkit::Markkit)
+    .command("mk", bashkit_markkit::Markkit)
     .build();
 ```
 

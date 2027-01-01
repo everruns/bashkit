@@ -5,7 +5,7 @@ build-backend = "maturin"
 [project]
 name = "bashkit-markkit"
 dynamic = ["version"]
-description = "The markkit command for bashkit: documents to Markdown"
+description = "The mk command (markkit) for bashkit: documents to Markdown"
 readme = "README.md"
 authors = [{ name = "Mykhailo Chalyi", email = "mike@chaliy.name" }]
 license = { text = "MIT" }

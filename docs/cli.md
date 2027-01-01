@@ -65,7 +65,7 @@ cargo binstall bashkit-cli
 | `sqlite` | on | `sqlite`/`sqlite3` builtin via Turso (BETA upstream) |
 | `realfs` | off | `--mount-ro` / `--mount-rw` host filesystem mounts |
 | `mcpfs` | off | `--mcp` MCP servers mounted as files ([guide](../crates/bashkit/docs/mcpfs.md#cli)) |
-| `markkit` | off | `markkit` command: documents to Markdown ([guide](markkit-fetchkit.md)). From 0.27 |
+| `markkit` | off | `mk` command: documents to Markdown ([guide](markkit-fetchkit.md)). From 0.27 |
 | `fetchkit` | off | `fetchkit` command: web pages to Markdown ([guide](markkit-fetchkit.md)). From 0.27 |
 
 [Optional commands](optional-commands.md) compares this with the Rust, Python and

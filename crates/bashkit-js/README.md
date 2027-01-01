@@ -561,7 +561,7 @@ in flight, so the underlying `Promise<string>` callback could never run.
 
 ## Add-on Commands
 
-`git`, `markkit` (documents to Markdown), `fetchkit` (web pages to Markdown) and
+`git`, `mk` of markkit (documents to Markdown), `fetchkit` (web pages to Markdown) and
 `llm` (language models) are packages of their own, each with its own native binary:
 
 ```bash
@@ -577,7 +577,7 @@ const author = { name: "Agent", email: "agent@example.com" };
 const bash = new Bash({ commands: [git({ author }), markkit()] });
 bash.executeSync(`
   git init -q repo && cd repo
-  markkit extract ../report.pdf --file > report.md
+  mk extract ../report.pdf --file > report.md
   git add . && git commit -m "Add the report"
 `);
 ```

@@ -127,11 +127,11 @@ def server(tmp_path_factory):
     server.shutdown()
 
 
-@pytest.mark.parametrize("name", ["markkit", "fetchkit", "git"])
-def test_package(name):
-    command = add_on(name)()
+@pytest.mark.parametrize(("package", "name"), [("markkit", "mk"), ("fetchkit", "fetchkit"), ("git", "git")])
+def test_package(package, name):
+    command = add_on(package)()
     assert command.name == name
-    assert command.version == importlib.import_module(f"bashkit_{name}").__version__
+    assert command.version == importlib.import_module(f"bashkit_{package}").__version__
     assert Bash().execute_sync(f"{name} --version").exit_code == 127
     assert Bash(commands=[command]).execute_sync(f"{name} --version").exit_code == 0
     assert f"- {name}: " in BashTool(commands=[command]).help()
@@ -139,12 +139,12 @@ def test_package(name):
 
 def test_markkit(server):
     bash = Bash(commands=[add_on("markkit")()], network={"allow": [server], "block_private_ips": False})
-    result = bash.execute_sync("echo '<h1>Hi</h1>' | markkit extract -")
+    result = bash.execute_sync("echo '<h1>Hi</h1>' | mk extract -")
     assert (result.stdout, result.exit_code) == ("# Hi\n", 0)
     bash.fs().write_file("/tmp/a.docx", docx("Hello from a document"))
-    assert "Hello from a document" in bash.execute_sync("cd /tmp && markkit extract --file a.docx").stdout
-    assert "# Title" in bash.execute_sync(f"markkit extract {server}/page").stdout
-    denied = bash.execute_sync("markkit extract http://not-allowed.example/")
+    assert "Hello from a document" in bash.execute_sync("cd /tmp && mk extract --file a.docx").stdout
+    assert "# Title" in bash.execute_sync(f"mk extract {server}/page").stdout
+    denied = bash.execute_sync("mk extract http://not-allowed.example/")
     assert denied.exit_code != 0
     assert "access denied" in denied.stderr
 
@@ -273,7 +273,7 @@ def test_llm_refuses_bad_options():
 @pytest.mark.filterwarnings("ignore::DeprecationWarning")
 def test_works_after_fork():
     command = add_on("markkit")()
-    script = "echo '# a' | markkit extract -"
+    script = "echo '# a' | mk extract -"
     assert Bash(commands=[command]).execute_sync(script).exit_code == 0
     pid = os.fork()
     if pid == 0:

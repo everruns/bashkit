@@ -1,4 +1,4 @@
-//! The `markkit` command for [bashkit](https://docs.rs/bashkit): the markkit CLI,
+//! The `mk` command for [bashkit](https://docs.rs/bashkit): the markkit CLI,
 //! unchanged, on the virtual filesystem and the network allowlist.
 //!
 //! The command is opt-in: a shell has it only if the host registers it.
@@ -7,9 +7,9 @@
 //! # #[tokio::main]
 //! # async fn main() -> bashkit::Result<()> {
 //! let mut bash = bashkit::Bash::builder()
-//!     .command("markkit", bashkit_markkit::Markkit)
+//!     .command("mk", bashkit_markkit::Markkit)
 //!     .build();
-//! let out = bash.exec("echo '<h1>Hi</h1>' | markkit extract -").await?;
+//! let out = bash.exec("echo '<h1>Hi</h1>' | mk extract -").await?;
 //! assert_eq!(out.stdout, "# Hi\n");
 //! # Ok(())
 //! # }
@@ -18,7 +18,7 @@
 //! # Decisions
 //!
 //! - **Same CLI, same code.** Arguments go to `markkit_cli::run`, the function
-//!   the standalone `markkit` binary calls. Flags, help, version, error text
+//!   the standalone `mk` binary calls. Flags, help, version, error text
 //!   and exit codes are therefore identical; nothing here parses arguments.
 //!   See `knowledge/integrations/markkit-fetchkit-commands.md`.
 //! - **Host boundary.** `Host` is the only bridge: stdout/stderr buffers,
@@ -57,7 +57,7 @@ use bashkit::{
 use markkit::{Extraction, Limits};
 use markkit_cli::{CliHost, HostFeature};
 
-/// The `markkit` command. Register it with [`bashkit::BashBuilder::command`].
+/// The `mk` command. Register it with [`bashkit::BashBuilder::command`].
 pub struct Markkit;
 
 #[async_trait]
@@ -75,7 +75,7 @@ impl Command for Markkit {
                 .remaining_deadline()
                 .map(|left| std::time::Instant::now() + left),
         };
-        let args: Vec<String> = std::iter::once("markkit".to_string())
+        let args: Vec<String> = std::iter::once("mk".to_string())
             .chain(ctx.args.iter().cloned())
             .collect();
         let host = Arc::new(host);
@@ -87,9 +87,9 @@ impl Command for Markkit {
 
     fn llm_hint(&self) -> Option<&'static str> {
         Some(
-            "markkit: Convert HTML, PDF, DOCX, PPTX, XLSX, ODT, EPUB and more to Markdown \
-             (`markkit extract FILE --file`, `markkit extract URL`, `... | markkit extract -`). \
-             Same CLI as the standalone markkit. URLs need network allowlist; no --ocr, no mcp.",
+            "mk: Convert HTML, PDF, DOCX, PPTX, XLSX, ODT, EPUB, email and more to Markdown \
+             (`mk extract FILE --file`, `mk extract URL`, `... | mk extract -`). \
+             Same CLI as the standalone mk of markkit. URLs need network allowlist; no --ocr, no mcp.",
         )
     }
 }
