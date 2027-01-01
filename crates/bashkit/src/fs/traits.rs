@@ -111,12 +111,6 @@ pub mod fs_errors {
     pub fn not_a_directory() -> crate::Error {
         IoError::new(ErrorKind::NotADirectory, "not a directory").into()
     }
-
-    /// Error for non-empty directory removal without recursive flag.
-    #[inline]
-    pub fn directory_not_empty() -> crate::Error {
-        IoError::new(ErrorKind::DirectoryNotEmpty, "directory not empty").into()
-    }
 }
 
 /// Optional filesystem extensions for resource tracking and special file types.
@@ -835,13 +829,6 @@ mod tests {
         let err = fs_errors::not_a_directory();
         let msg = format!("{err}");
         assert!(msg.contains("not a directory"), "got: {msg}");
-    }
-
-    #[test]
-    fn fs_error_directory_not_empty_message() {
-        let err = fs_errors::directory_not_empty();
-        let msg = format!("{err}");
-        assert!(msg.contains("directory not empty"), "got: {msg}");
     }
 
     // --- FileType ---

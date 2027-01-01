@@ -7,24 +7,13 @@
 //! actually execute.
 
 use async_trait::async_trait;
-use std::sync::Arc;
 
 use super::{Builtin, Context};
 use crate::error::Result;
-use crate::fs::FileSystem;
 use crate::interpreter::ExecResult;
 
 /// source/. builtin stub — real execution is in Interpreter::execute_source.
-pub struct Source {
-    #[allow(dead_code)]
-    fs: Arc<dyn FileSystem>,
-}
-
-impl Source {
-    pub fn new(fs: Arc<dyn FileSystem>) -> Self {
-        Self { fs }
-    }
-}
+pub struct Source;
 
 #[async_trait]
 impl Builtin for Source {

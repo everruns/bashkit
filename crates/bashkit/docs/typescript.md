@@ -67,6 +67,20 @@ sanitized errors, callback instance, and request-local trace as shell and
 Python calls. After any external call, prefer the last-expression return pattern
 because ZapCode does not retain later `console.log()` output.
 
+### Command aliases
+
+Five commands are registered, all running the same ZapCode interpreter:
+
+| Command | Inline flag | Example |
+|---------|-------------|---------|
+| `ts` | `-c` | `ts -c "console.log('hi')"` |
+| `typescript` | `-c` | `typescript -c "1 + 2"` |
+| `node` | `-e` | `node -e "console.log('hi')"` |
+| `deno` | `-e` | `deno -e "console.log('hi')"` |
+| `bun` | `-e` | `bun -e "console.log('hi')"` |
+
+Both `-c` and `-e` are accepted by all aliases.
+
 ### Inline Code
 
 ```bash
@@ -106,6 +120,30 @@ result=$(ts -c "console.log(42 * 3)")
 echo "Result: $result"
 
 echo "console.log('piped')" | ts
+```
+
+### Example: data processing pipeline
+
+Bash and TypeScript can work together in a single session, each using their
+strengths:
+
+```bash
+# Step 1: Bash generates raw data
+for i in $(seq 1 5); do
+    echo "$i,$((i * 10))" >> /tmp/data.csv
+done
+
+# Step 2: TypeScript processes it
+ts -c "
+const csv = await readFile('/tmp/data.csv');
+const values = csv.trim().split('\n').map(line => +line.split(',')[1]);
+const total = values.reduce((sum, value) => sum + value, 0);
+await writeFile('/tmp/summary.txt', 'Total: ' + total + '\n');
+"
+
+# Step 3: Bash uses the result
+cat /tmp/summary.txt
+# Output: Total: 150
 ```
 
 ## Virtual Filesystem (VFS) Bridging
@@ -280,10 +318,38 @@ let help = tool.help();
 The builtin's `llm_hint()` is automatically included in the tool's documentation,
 so LLMs know not to generate code using `import`, `eval()`, or HTTP.
 
+## Supported TypeScript features
+
+| Feature | Example |
+|---------|---------|
+| Variables | `let x = 10; const y = 20;` |
+| Arrow functions | `const add = (a: number, b: number) => a + b;` |
+| Template literals | `` `hello ${name}` `` |
+| Destructuring | `const { x, y } = obj; const [a, b] = arr;` |
+| Async/await | `const data = await readFile('/tmp/f.txt');` |
+| Array methods | `.map()`, `.filter()`, `.reduce()`, `.forEach()`, `.find()` |
+| Loops | `for`, `for...of`, `while`, `do...while` |
+| Conditionals | `if/else`, ternary, `switch/case` with `return` inside a function |
+| Type annotations | Parsed and accepted but not enforced at runtime |
+| Math | `Math.floor()`, `Math.min()`, `Math.max()`, `Math.round()` etc. |
+| JSON | `JSON.parse()`, `JSON.stringify()` |
+| Closures | Full lexical scoping with closure capture |
+| Generators | `function*` with `yield` |
+
 ## Limitations
 
 **No `import`/`require`.** ZapCode has no module system. All code runs in a
 single scope.
+
+**No `for...in`, rest elements or destructured parameters.** `for...in` is an
+error. `const [a, ...rest] = arr` leaves `rest` undefined, and a parameter such as
+`([a, b]) => a + b` gets the wrong value. Use `for...of`, `slice()` and a plain
+parameter.
+
+**`switch` only inside a function.** At the top level of a script, a `switch` with
+`break` fails.
+
+**No `Number()` or `parseInt()`.** Use a unary plus: `+"42"`.
 
 **No `eval()`/`Function()`.** Dynamic code generation is blocked at the
 language level.

@@ -20,7 +20,7 @@ Awesomely fast virtual sandbox with bash and file system. Written in Rust.
 - **Multi-tenant isolation** - Each interpreter instance is fully independent
 - **Custom builtins** - Extend with domain-specific commands
 - **LLM tool contract** - `BashTool` with discovery metadata, streaming output, and system prompts
-- **Script analysis** - Inspect commands, arguments, and file writes *before* running, to drive permission prompts ([guide](docs/script-analysis.md))
+- **Script analysis** - Inspect commands, arguments, and file writes *before* running, to drive permission prompts ([guide](crates/bashkit/docs/script-analysis.md))
 - **Snapshotting** - Serialize shell state and VFS contents for checkpoint/resume workflows
 - **Scripted tool orchestration** - Compose ToolDef+callback pairs into multi-tool bash scripts ([`bashkit-scripted-tool`](crates/bashkit-scripted-tool) crate)
 - **Async-first** - Built on tokio
@@ -149,7 +149,7 @@ Advisory only: names built at runtime (`$cmd`, `$(echo rm)`), `eval`/`source`
 report as *unknown* and set `is_opaque()`; wrappers such as `sudo` report the
 command they run, an allowlist
 check must consult it. Available in Rust, Node (`bash.analyze()`), and Python
-(`bash.analyze()`). See [docs/script-analysis.md](docs/script-analysis.md).
+(`bash.analyze()`). See [crates/bashkit/docs/script-analysis.md](crates/bashkit/docs/script-analysis.md).
 
 ## Overview
 

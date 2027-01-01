@@ -19,7 +19,7 @@ There are two kinds:
 | [`jq`, `yq`](../crates/bashkit/docs/jq.md) | feature `jq` | on | on | on |
 | [`ssh`, `scp`, `sftp`](../crates/bashkit/docs/ssh.md) | feature `ssh` | no | no | no |
 | [`python`, `python3`](../crates/bashkit/docs/python.md) | feature `python` | `python=True` | `python: true` | on |
-| [`ts`, `typescript`, `node`, `deno`, `bun`](builtin_typescript.md) | feature `typescript` | `typescript=True` (`BashTool`) | `typescript: true` | no |
+| [`ts`, `typescript`, `node`, `deno`, `bun`](../crates/bashkit/docs/typescript.md) | feature `typescript` | `typescript=True` (`BashTool`) | `typescript: true` | no |
 | [`sqlite`, `sqlite3`](../crates/bashkit/docs/sqlite.md) | feature `sqlite` | `sqlite=True` (`Bash`) | `sqlite: true` | on |
 | [`mcpfs`](../crates/bashkit/docs/mcpfs.md) | feature `mcpfs` | `mcp=[...]` | `mcp: [...]` | feature `mcpfs` |
 | [`vi`](terminal.md) | feature `terminal` | in a `Terminal` | in a `Terminal` | no |

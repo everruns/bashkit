@@ -46,6 +46,12 @@ Save a new Criterion benchmark's first run as a baseline using
 > derived from the same generated timeline (latest full run per model within
 > 7 days of the newest run), so they cannot drift from the results folder.
 
+### Which benchmark runs stay
+
+`/benches` shows the newest run only. The tree keeps the newest `bashkit-bench` run per
+operating system and the newest report of each Criterion bench. When you save a
+new one, delete the one it replaces; git history keeps it.
+
 ### Which eval runs stay
 
 Only the raw data of the latest full lineup, and of runs newer than it, stays in

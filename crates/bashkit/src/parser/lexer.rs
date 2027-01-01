@@ -187,8 +187,6 @@ impl CondRegex {
 /// Lexer for bash scripts.
 #[derive(Clone)]
 pub struct Lexer<'a> {
-    #[allow(dead_code)] // Stored for error reporting in future
-    input: &'a str,
     /// Current position in the input
     position: Position,
     chars: std::iter::Peekable<std::str::Chars<'a>>,
@@ -251,7 +249,6 @@ impl<'a> Lexer<'a> {
     /// THREAT[TM-DOS-044]: Limits recursion in read_command_subst_into().
     pub fn with_max_subst_depth(input: &'a str, max_depth: usize) -> Self {
         Self {
-            input,
             position: Position::new(),
             chars: input.chars().peekable(),
             reinject_buf: VecDeque::new(),
