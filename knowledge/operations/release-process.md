@@ -231,6 +231,11 @@ Before the first release of an add-on, a person does this once:
    shortly before the release. In the repository settings, create the four
    environments with the protection rules of `release-python`: GitHub creates a
    missing one on first use, without rules.
+   PyPI allows an account three pending publishers at a time. `bashkit-git` has
+   none yet for that reason. In the first release with add-ons, its PyPI job fails
+   and `publish-python.yml` stops before the upload. Once one of the other three is
+   public, add the publisher of `bashkit-git`, then re-run the failed jobs of
+   `publish-add-ons.yml` and after them those of `publish-python.yml`.
 2. As a member of the npm organization:
    `scripts/claim_npm_package.sh @everruns/bashkit-{markkit,fetchkit,git,llm}{,-darwin-x64,-darwin-arm64,-linux-x64-gnu,-linux-arm64-gnu,-win32-x64-msvc}`.
 
