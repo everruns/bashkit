@@ -95,6 +95,13 @@ diagnostics use those same destinations. Saved original stdout/stderr copies
 and sink failure. Top-level list elements flush saved-descriptor output before
 the next element can emit, preserving per-destination order.
 
+Rust handlers can collect remaining stdin with `CommandInput::read_to_end`.
+It reuses `read_chunk` for shared cursor, cancellation and input accounting.
+`CommandInputBytes` keeps the buffer capacity charged until drop without
+building a text view. Across command interop, the shell charges reads and
+the add-on budgets the collected buffer. `streaming_audit_tests` and
+`command_interop` cover binary reads, budget rejection and session reuse.
+
 Internal streaming readers charge each pipe read to aggregate input/work.
 `InputChunks` uses capacity-owning byte buffers for records and returned pieces;
 `cat` and `tr` whole-input paths keep capture leases while consuming data. A
@@ -245,8 +252,9 @@ API parity or new process-host functionality follows from sharing the core.
 ## Incremental roadmap and acceptance
 
 Current progress: the command boundary, explicit sinks/capture and live final
-filter/handler routing are implemented. Whole-input collection helpers, general
-fd lifecycle, process substitutions and the remaining tool/job/terminal queues
+filter/handler routing are implemented. Rust commands have a budgeted whole-input
+helper. Buffered utility migration, general fd lifecycle, live process
+substitutions and the remaining tool/job/terminal queues
 are still roadmap work. The matrix reports current support independently of
 these future acceptance targets.
 
@@ -257,7 +265,7 @@ these future acceptance targets.
 1. **Public command I/O and capture policy.** Settle reader/writer, completion,
    close, cancellation and capture semantics. Prove a custom handler works as
    producer, intermediate filter and final filter with deterministic readiness
-   gates. Provide budgeted whole-input helpers for commands needing them.
+   gates. Extend budgeted collection to other command surfaces as needed.
 2. **General stage routing.** Remove the final-stage and generic-stdin barriers
    together; route sinks, redirects and explicit descriptor inheritance through
    the same I/O contract. Test shell-state isolation and `lastpipe` separately.

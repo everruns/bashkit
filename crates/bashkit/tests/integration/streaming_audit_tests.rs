@@ -7,6 +7,43 @@ use bashkit::{
 use std::sync::Arc;
 use tokio::sync::Notify;
 
+struct Collect;
+
+#[async_trait]
+impl Command for Collect {
+    async fn execute(&self, ctx: CommandContext<'_>) -> bashkit::Result<CommandStatus> {
+        let input = ctx.stdin.clone();
+        if !ctx.args.is_empty() {
+            let first = ctx.stdin.read_chunk().await?.unwrap();
+            ctx.stdout.write_all(&first).await?;
+        }
+        let rest = input.read_to_end().await?;
+        assert!(ctx.stdin.read_to_end().await?.is_empty());
+        ctx.stdout.write_all(&rest).await?;
+        Ok(CommandStatus::success())
+    }
+}
+
+#[tokio::test]
+async fn command_collection_reads_remaining_bytes_through_shared_eof() {
+    let mut bash = Bash::builder().command("collect", Collect).build();
+    let bytes = [0, 255, 128, b'x'].repeat(4097);
+    for script in [
+        "collect prefix",
+        "cat | collect",
+        "cat > /input; collect < /input",
+    ] {
+        let result = bash
+            .execute(script)
+            .options(bashkit::ExecOptions::new().stdin(bytes.clone()))
+            .capture(bytes.len())
+            .await
+            .unwrap();
+        assert_eq!(result.exit_code, 0, "{script}");
+        assert_eq!(result.stdout.as_bytes(), bytes, "{script}");
+    }
+}
+
 struct Chunks;
 
 #[async_trait]
@@ -24,6 +61,7 @@ impl Command for Chunks {
 #[tokio::test]
 async fn streaming_builtin_input_consumes_shared_budget() {
     for filter in [
+        "collect",
         "cat",
         "grep -q x",
         "grep absent",
@@ -34,6 +72,7 @@ async fn streaming_builtin_input_consumes_shared_budget() {
         let mut bash = Bash::builder()
             .limits(ExecutionLimits::new().max_aggregate_input_bytes(16_384))
             .command("chunks", Chunks)
+            .command("collect", Collect)
             .build();
         let script = format!("chunks 32 | {filter}");
         let result = bash.execute(&script).await;
@@ -59,10 +98,11 @@ async fn streaming_builtin_input_consumes_shared_budget() {
 
 #[tokio::test]
 async fn streaming_records_and_collectors_admit_memory_before_growth() {
-    for filter in ["grep -q x", "grep absent", "cat -n"] {
+    for filter in ["collect", "grep -q x", "grep absent", "cat -n"] {
         let mut bash = Bash::builder()
             .limits(ExecutionLimits::new().max_live_intermediate_bytes(65_536))
             .command("chunks", Chunks)
+            .command("collect", Collect)
             .build();
         let script = format!("chunks 128 | {filter}");
         let result = bash.execute(&script).await;

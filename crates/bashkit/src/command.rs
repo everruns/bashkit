@@ -164,6 +164,24 @@ pub(crate) fn write_error_text(name: &str, error: std::io::Error) -> String {
     )
 }
 
+/// Raw bytes collected by [`CommandInput::read_to_end`]. The allocation
+/// counts against the request's live memory budget until this value drops.
+pub struct CommandInputBytes(crate::limits::BudgetedBytes);
+
+impl std::ops::Deref for CommandInputBytes {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl AsRef<[u8]> for CommandInputBytes {
+    fn as_ref(&self) -> &[u8] {
+        self
+    }
+}
+
 /// A clone shares the input cursor; every operation checks its request budget.
 #[derive(Clone)]
 pub struct CommandInput {
@@ -203,10 +221,24 @@ impl CommandInput {
         })
     }
 
+    /// Collect the remaining input through EOF, preserving arbitrary bytes.
+    ///
+    /// Reads share the cursor with all clones, just like repeated
+    /// [`read_chunk`](Self::read_chunk) calls. A read or budget failure
+    /// returns an error and drops the partial buffer. Consumed input stays
+    /// consumed. Prefer incremental reads when the command can stream.
+    pub async fn read_to_end(&self) -> Result<CommandInputBytes> {
+        let mut bytes = crate::limits::BudgetedBytes::new(Some(&self.budget))?;
+        while let Some(chunk) = self.read_chunk().await? {
+            bytes.try_extend_from_slice(&chunk)?;
+        }
+        Ok(CommandInputBytes(bytes))
+    }
+
     /// Read at most one pipe-sized chunk. `None` means EOF.
     pub async fn read_chunk(&self) -> Result<Option<Vec<u8>>> {
         self.budget.check()?;
-        // Whether the bytes were counted when they were read from a file.
+        // File readers and remote shells already charge input and work.
         let mut counted = false;
         let bytes = self
             .budget
@@ -214,6 +246,7 @@ impl CommandInput {
                 let mut state = self.state.lock().await;
                 #[cfg(feature = "interop")]
                 if let Some(remote) = &state.remote {
+                    counted = true;
                     return remote.read().await;
                 }
                 if state.offset < state.buffered.len() {
@@ -457,7 +490,7 @@ impl<'a> RemoteCall<'a> {
     /// them here.
     pub(crate) fn context(self) -> Result<CommandContext<'a>> {
         let budget = ExecutionBudget::left(None, Arc::default());
-        let mut extensions = crate::ExecutionExtensions::new().with(self.budget);
+        let mut extensions = crate::ExecutionExtensions::new().with(self.budget.clone());
         if let Some(deadline) = self.deadline {
             let _ = extensions.insert(crate::builtins::ExecutionDeadline::new(
                 crate::time_compat::RunTime::start(),
@@ -475,7 +508,8 @@ impl<'a> RemoteCall<'a> {
             env: self.env,
             cwd: self.cwd,
             fs: self.fs,
-            stdin: CommandInput::remote(self.io.clone(), &budget)?,
+            // The shell charges reads, but the add-on owns any collected bytes.
+            stdin: CommandInput::remote(self.io.clone(), &self.budget)?,
             stdout: output(Stream::Out),
             stderr: output(Stream::Err),
             #[cfg(feature = "http_client")]
