@@ -9,57 +9,8 @@ use std::path::{Path, PathBuf};
 use crate::error::Result;
 
 use super::Interpreter;
+use crate::char_class::{self, Wide};
 use crate::fs::vfs_join;
-
-/// Expand a POSIX character class name into a list of characters.
-pub(super) fn expand_posix_class(name: &str, out: &mut Vec<char>) {
-    match name {
-        "space" => out.extend([' ', '\t', '\n', '\r', '\x0b', '\x0c']),
-        "blank" => out.extend([' ', '\t']),
-        "digit" => out.extend('0'..='9'),
-        "lower" => out.extend('a'..='z'),
-        "upper" => out.extend('A'..='Z'),
-        "alpha" => {
-            out.extend('a'..='z');
-            out.extend('A'..='Z');
-        }
-        "alnum" => {
-            out.extend('a'..='z');
-            out.extend('A'..='Z');
-            out.extend('0'..='9');
-        }
-        "xdigit" => {
-            out.extend('0'..='9');
-            out.extend('a'..='f');
-            out.extend('A'..='F');
-        }
-        "punct" => {
-            for c in '!'..='/' {
-                out.push(c);
-            }
-            for c in ':'..='@' {
-                out.push(c);
-            }
-            for c in '['..='`' {
-                out.push(c);
-            }
-            for c in '{'..='~' {
-                out.push(c);
-            }
-        }
-        "print" => {
-            out.extend(' '..='~');
-        }
-        "graph" => {
-            out.extend('!'..='~');
-        }
-        "cntrl" => {
-            out.extend((0u8..=31).map(|b| b as char));
-            out.push(127 as char);
-        }
-        _ => {} // Unknown class: ignore
-    }
-}
 
 /// Matching knobs for one pattern match. Callers pick them per context:
 /// `[[ == ]]` always understands extglob (bash 5.2), `case` and parameter
@@ -289,6 +240,12 @@ impl Interpreter {
         if steps.get() == 0 {
             return false;
         }
+        // A step can be as long as the value times the pattern, so the steps
+        // alone do not bound the time.
+        if !self.may_go_on() {
+            steps.set(0);
+            return false;
+        }
         steps.set(steps.get() - 1);
 
         let PatternOpts { nocase, extglob } = opts;
@@ -298,7 +255,11 @@ impl Interpreter {
         // costs far more than a step and is charged as such.
         if extglob && value.len() > Self::MAX_EXTGLOB_RECURSION && Self::has_extglob_op(pattern) {
             steps.set(steps.get().saturating_sub(100));
-            if let Some(re) = super::pattern_regex::whole(pattern, opts) {
+            let Some(wide) = self.wide_classes(value, pattern) else {
+                steps.set(0);
+                return false;
+            };
+            if let Some(re) = super::pattern_regex::whole(pattern, &wide, opts) {
                 return re.is_match(value);
             }
             if steps.get() == 0 {
@@ -335,6 +296,7 @@ impl Interpreter {
         let mut star_at_end = false;
         let mut star_val: Option<std::iter::Peekable<std::str::Chars>> = None;
         let mut star_no_more_bracket_closes = false;
+        let mut backtracks = 0usize;
 
         // On a content mismatch, resume from the most recent `*`, letting it
         // consume one more value char. With no active `*`, the match fails.
@@ -342,6 +304,11 @@ impl Interpreter {
             () => {{
                 if let (Some(sp), Some(sv)) = (&star_pat, star_val.as_mut()) {
                     if sv.peek().is_some() {
+                        backtracks += 1;
+                        if backtracks.is_multiple_of(64) && !self.may_go_on() {
+                            steps.set(0);
+                            return false;
+                        }
                         sv.next();
                         pattern_chars = sp.clone();
                         value_chars = sv.clone();
@@ -446,10 +413,7 @@ impl Interpreter {
                     // invalid (e.g. "[]"), we fall back to literal '[' match.
                     let saved_pattern = pattern_chars.clone();
                     pattern_chars.next(); // consume '['
-                    let match_char = if nocase { v.to_ascii_lowercase() } else { v };
-                    if let Some(matched) =
-                        self.match_bracket_expr(&mut pattern_chars, match_char, nocase)
-                    {
+                    if let Some(matched) = self.match_bracket_expr(&mut pattern_chars, v, nocase) {
                         if matched {
                             value_chars.next();
                         } else {
@@ -669,6 +633,22 @@ impl Interpreter {
         }
     }
 
+    /// What the classes of `pattern` have to know about `value`. `None` when
+    /// they are too many; the script then ends with an error.
+    pub(super) fn wide_classes(&self, value: &str, pattern: &str) -> Option<Wide> {
+        if value.is_ascii() || !pattern.contains("[:") || self.is_c_locale() {
+            Some(Wide::NONE)
+        } else {
+            let wide = Wide::of(value, pattern);
+            if wide.is_none() {
+                self.refuse(crate::limits::LimitExceeded::Memory(
+                    "too many character classes in a pattern".into(),
+                ));
+            }
+            wide
+        }
+    }
+
     /// Match a bracket expression [abc], [a-z], [!abc], [^abc]
     /// Returns Some(true) if matched, Some(false) if not matched, None if invalid
     ///
@@ -711,10 +691,11 @@ impl Interpreter {
                             None => return None,
                         }
                     }
-                    let mut class_chars = Vec::new();
-                    expand_posix_class(&class_name, &mut class_chars);
                     first = false;
-                    matched |= class_chars.iter().any(|c| fold(*c) == probe);
+                    // An unknown class has no members, and `nocase` does not
+                    // change a class. Only wide characters ask for the locale.
+                    matched |= char_class::contains(&class_name, value_char) == Some(true)
+                        && (value_char.is_ascii() || !self.is_c_locale());
                     continue;
                 }
                 Some('\\') => pattern_chars.next()?,
@@ -737,8 +718,7 @@ impl Interpreter {
             };
             if c <= end {
                 let (start_cmp, end_cmp) = (fold(c), fold(end));
-                matched |= (probe >= start_cmp && probe <= end_cmp)
-                    || (value_char >= c && value_char <= end);
+                matched |= (probe >= start_cmp && probe <= end_cmp) || (probe >= c && probe <= end);
             }
         }
         Some(if negate { !matched } else { matched })

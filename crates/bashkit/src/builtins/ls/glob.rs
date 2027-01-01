@@ -7,6 +7,8 @@
 //! THREAT[TM-DOS-031]: `*` uses a single backtracking restore point, so the
 //! worst case is O(value.len * pattern.len), never exponential.
 
+use crate::char_class;
+
 /// Match `value` against shell `pattern` (case-sensitive).
 pub(crate) fn glob_match(value: &str, pattern: &str) -> bool {
     fnmatch(value, pattern, false)
@@ -69,24 +71,6 @@ fn match_one(p: &[char], pi: usize, c: char, nocase: bool) -> Option<usize> {
     }
 }
 
-fn class_matches(name: &str, c: char) -> Option<bool> {
-    Some(match name {
-        "alpha" => c.is_alphabetic(),
-        "digit" => c.is_ascii_digit(),
-        "alnum" => c.is_alphanumeric(),
-        "upper" => c.is_uppercase(),
-        "lower" => c.is_lowercase(),
-        "space" => c.is_whitespace(),
-        "blank" => c == ' ' || c == '\t',
-        "punct" => c.is_ascii_punctuation(),
-        "print" => !c.is_control(),
-        "graph" => !c.is_control() && !c.is_whitespace(),
-        "cntrl" => c.is_control(),
-        "xdigit" => c.is_ascii_hexdigit(),
-        _ => return None,
-    })
-}
-
 /// Evaluate a bracket expression starting at `p[start] == '['`.
 /// Returns `(matched, index_after_bracket)`, or None if unterminated.
 fn match_bracket(p: &[char], start: usize, c: char, nocase: bool) -> Option<(bool, usize)> {
@@ -107,11 +91,12 @@ fn match_bracket(p: &[char], start: usize, c: char, nocase: bool) -> Option<(boo
             let rest: String = p[i + 2..].iter().collect();
             if let Some(end) = rest.find(":]") {
                 let name = &rest[..end];
-                if let Some(m) = class_matches(name, c) {
+                if let Some(m) = char_class::contains(name, c) {
                     matched |= m
                         || (nocase
-                            && (class_matches(name, c.to_ascii_lowercase()) == Some(true)
-                                || class_matches(name, c.to_ascii_uppercase()) == Some(true)));
+                            && (char_class::contains(name, c.to_ascii_lowercase()) == Some(true)
+                                || char_class::contains(name, c.to_ascii_uppercase())
+                                    == Some(true)));
                     i += 2 + name.chars().count() + 2;
                     continue;
                 }
