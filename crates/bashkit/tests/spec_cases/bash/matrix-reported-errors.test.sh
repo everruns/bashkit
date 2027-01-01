@@ -531,6 +531,7 @@ readonly r=1; readonly -a ra=(1 2); :
 trap 'echo bye $?' EXIT; if { set -u; echo $nope; }; then echo yes; else echo no; fi
 echo "end $? $r ${ra[*]}"
 ### exit_code: 1
+### bash_diff: the host gate runs `bash -c`, where a fatal expansion error is 127; a script's is 1
 ### expect
 bye 1
 ### end
@@ -660,6 +661,7 @@ readonly r=1; readonly -a ra=(1 2); :
 trap 'echo bye $?' EXIT; { echo ${nope?m}; echo more $?; } > out; cat out
 echo "end $? $r ${ra[*]}"
 ### exit_code: 1
+### bash_diff: the host gate runs `bash -c`, where a fatal expansion error is 127; a script's is 1
 ### expect
 bye 1
 ### end
