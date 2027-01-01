@@ -318,7 +318,7 @@ class NetworkTest {
                     assertTrue(got.stderr().contains("resolves to private IP"), got::toString);
                 }
                 addresses.clear();
-                var none = bash.exec("curl -s https://api.example.com/x");
+                var none = bash.exec("curl -sS https://api.example.com/x");
                 assertTrue(none.stderr().contains("could not resolve host"), none::toString);
                 assertTrue(sent.isEmpty());
                 addresses.addAll(List.of("1.1.1.1", "2606:4700:4700::1111"));
