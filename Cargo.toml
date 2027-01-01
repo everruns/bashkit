@@ -240,13 +240,6 @@ inherits = "release"
 opt-level = "s"
 lto = "fat"
 
-# The container image is pulled over the network, so size counts there as well.
-# Panics still unwind: one failed command must not end the shell.
-[profile.image]
-inherits = "release"
-opt-level = "s"
-lto = "fat"
-
 # Important decision: separate `bench` profile uses fat LTO for the most
 # aggressive cross-crate inlining. Criterion benches run rarely and we'd
 # rather spend extra compile time once than miss inlining opportunities

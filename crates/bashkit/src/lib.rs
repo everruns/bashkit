@@ -727,7 +727,6 @@ pub struct ExecOptions {
     arg0: Option<String>,
     positional: Option<Vec<String>>,
     stdin: Option<StreamData>,
-    stdin_reader: Option<Box<dyn FileReader>>,
     stream_output: Option<std::sync::Arc<execution::ExecutionOutput>>,
     timeout: Option<std::time::Duration>,
 }
@@ -810,19 +809,6 @@ impl ExecOptions {
         self
     }
 
-    /// Provide stdin that is read only when a command asks for it, for input
-    /// that is not there yet or may never end: a pipe that stays open, or a
-    /// client that types. Replaces [`stdin`](Self::stdin).
-    ///
-    /// `reader` is asked for one part after the other; an empty part is the end
-    /// of the input. Its [`size`](FileReader::size) is not used. Each part counts
-    /// against [`ExecutionLimits::max_aggregate_input_bytes`]. A read that never
-    /// returns ends with the execution's timeout or cancellation.
-    pub fn stdin_reader(mut self, reader: Box<dyn FileReader>) -> Self {
-        self.stdin_reader = Some(reader);
-        self
-    }
-
     /// Cap this execution's wall-clock time at `timeout`.
     ///
     /// The cap can only tighten the configured
@@ -863,15 +849,11 @@ struct Invocation {
     arg0: Option<String>,
     positional: Option<Vec<String>>,
     stdin: Option<StreamData>,
-    stdin_reader: Option<Box<dyn FileReader>>,
 }
 
 impl Invocation {
     fn is_empty(&self) -> bool {
-        self.arg0.is_none()
-            && self.positional.is_none()
-            && self.stdin.is_none()
-            && self.stdin_reader.is_none()
+        self.arg0.is_none() && self.positional.is_none() && self.stdin.is_none()
     }
 }
 
@@ -1054,7 +1036,6 @@ impl Bash {
             arg0,
             positional,
             stdin,
-            stdin_reader,
             stream_output,
             timeout,
         } = options;
@@ -1062,7 +1043,6 @@ impl Bash {
             arg0,
             positional,
             stdin,
-            stdin_reader,
         };
         #[cfg(feature = "terminal")]
         let run_time = time_compat::RunTime::start_with(self.input_wait_clock.clone());
@@ -1380,9 +1360,6 @@ impl Bash {
         if installed_invocation {
             if let Some(stdin) = invocation.stdin {
                 self.interpreter.set_pipeline_stdin(stdin);
-            }
-            if let Some(reader) = invocation.stdin_reader {
-                self.interpreter.set_live_stdin(reader)?;
             }
             if invocation.arg0.is_some() || invocation.positional.is_some() {
                 self.interpreter.push_toplevel_positional(

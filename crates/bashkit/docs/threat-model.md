@@ -1028,7 +1028,6 @@ an embedder-supplied JavaScript object.
 | Java filesystem widens the sandbox (TM-FS-019) | `fileSystem(path)` gives a script the embedder's `java.nio` filesystem | The default root is private and in memory; a caller-supplied root is the embedder's to scope, and gets only the filesystem limits the embedder sets | ACCEPTED |
 | `username` escapes the home folder (TM-FS-020) | `username("../../x")` makes a host create the home folder outside its root | Core accepts one path segment only; a shell with another name refuses every script | MITIGATED |
 | Builder files change the mode of host mounts (TM-FS-021) | With any `mount_text` file, writes into a read-only host mount succeeded in memory and writes into a writable one never reached the host | The copy-on-write layer of those files is below the host mounts; only the given files show through | MITIGATED |
-| A shell on the real root outside of a container (TM-FS-022) | `bashkit-sh`, the `/bin/sh` of a container image, gives scripts the machine's files and environment | A separate, unpublished program; the CLI cannot be turned into it. The container is the boundary | ACCEPTED (container only) |
 
 ### Unicode Security (TM-UNI-*)
 

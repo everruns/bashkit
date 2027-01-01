@@ -1,9 +1,0 @@
-*
-!Cargo.toml
-!Cargo.lock
-!crates
-!contrib
-!LICENSE
-!README.md
-**/target
-**/node_modules

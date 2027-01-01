@@ -121,16 +121,6 @@ impl ShellStdin {
         }))))
     }
 
-    /// Input that the host reads when a command asks for it. A pipe, not a
-    /// file: what a command read ahead cannot be put back.
-    pub(super) fn of_input(
-        reader: Box<dyn crate::fs::FileReader>,
-        budget: &crate::limits::ExecutionBudget,
-    ) -> crate::error::Result<Self> {
-        let parts = crate::fs::FileParts::of_input(reader, budget);
-        Ok(Self::new(None, Some(Pipe::of_file(parts, budget)?)))
-    }
-
     /// The pipe for a command that reads it as it goes. Not a file that
     /// others read on in when the command may stop early: it reads ahead,
     /// and only `fill` can give back what it did not use.

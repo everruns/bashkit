@@ -21,8 +21,6 @@
 
 #[cfg(feature = "interactive")]
 mod interactive;
-#[cfg(feature = "interactive")]
-mod prompt;
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, ValueEnum};
