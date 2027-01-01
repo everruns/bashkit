@@ -34,14 +34,26 @@ const SIGNALS: &[(&str, i32)] = &[
     ("PIPE", 13),
     ("ALRM", 14),
     ("TERM", 15),
+    ("STKFLT", 16),
     ("CHLD", 17),
     ("CONT", 18),
     ("STOP", 19),
     ("TSTP", 20),
+    ("TTIN", 21),
+    ("TTOU", 22),
+    ("URG", 23),
+    ("XCPU", 24),
+    ("XFSZ", 25),
+    ("VTALRM", 26),
+    ("PROF", 27),
+    ("WINCH", 28),
+    ("IO", 29),
+    ("PWR", 30),
+    ("SYS", 31),
 ];
 
 /// Signal number for `9`, `KILL`, `SIGKILL`, `kill` (case-insensitive).
-fn parse_signal(spec: &str) -> Option<i32> {
+pub(super) fn parse_signal(spec: &str) -> Option<i32> {
     if let Ok(n) = spec.parse::<i32>() {
         return (0..=64).contains(&n).then_some(n);
     }
@@ -495,110 +507,432 @@ fn user_name(ctx: &Context<'_>) -> String {
 /// user format), `-o pid=` / `-o pid,comm` (subset of keywords).
 pub struct Ps;
 
+/// Keywords of `-o` that the process table has no value for: they print `-`.
+const PS_NO_VALUE: &[&str] = &[
+    "%cpu",
+    "%mem",
+    "blocked",
+    "bsdstart",
+    "c",
+    "caught",
+    "class",
+    "cls",
+    "cp",
+    "cputime",
+    "cputimes",
+    "drs",
+    "egid",
+    "egroup",
+    "etime",
+    "etimes",
+    "f",
+    "fgid",
+    "fgroup",
+    "flag",
+    "flags",
+    "fsgid",
+    "fsgroup",
+    "gid",
+    "group",
+    "ignored",
+    "lstart",
+    "lwp",
+    "maj_flt",
+    "majflt",
+    "min_flt",
+    "minflt",
+    "ni",
+    "nice",
+    "nlwp",
+    "nwchan",
+    "pcpu",
+    "pending",
+    "pgid",
+    "pgrp",
+    "pmem",
+    "policy",
+    "pri",
+    "psr",
+    "rgid",
+    "rgroup",
+    "rss",
+    "rssize",
+    "rsz",
+    "rtprio",
+    "sess",
+    "session",
+    "sid",
+    "sig",
+    "sig_block",
+    "sig_catch",
+    "sig_ignore",
+    "sig_pend",
+    "sigcatch",
+    "sigignore",
+    "sigmask",
+    "size",
+    "spid",
+    "start",
+    "start_time",
+    "stackp",
+    "stime",
+    "sz",
+    "tgid",
+    "thcount",
+    "tid",
+    "tpgid",
+    "trs",
+    "vsize",
+    "vsz",
+    "wchan",
+];
+
+/// What `ps` was asked for.
+#[derive(Default)]
+struct PsArgs {
+    full: bool,
+    bsd_user: bool,
+    no_header: bool,
+    /// Keyword and header.
+    columns: Option<Vec<(String, String)>>,
+    /// Whether the processes were named: then none found is status 1.
+    selects: bool,
+    pids: Vec<u32>,
+    ppids: Vec<u32>,
+    names: Vec<String>,
+    users: Vec<String>,
+    /// Keyword, and whether to reverse.
+    sort: Vec<(String, bool)>,
+}
+
+struct PsRow<'a> {
+    pid: u32,
+    name: &'a str,
+    command: &'a str,
+    user: &'a str,
+}
+
+impl PsRow<'_> {
+    fn ppid(&self) -> u32 {
+        if self.pid == SHELL_PID { 0 } else { SHELL_PID }
+    }
+
+    fn field(&self, keyword: &str) -> Option<String> {
+        Some(match keyword {
+            "pid" => self.pid.to_string(),
+            "ppid" => self.ppid().to_string(),
+            "comm" | "ucmd" | "ucomm" => self.name.to_string(),
+            "args" | "cmd" | "command" => self.command.to_string(),
+            "user" | "uname" | "euser" | "ruser" => self.user.to_string(),
+            "uid" | "euid" | "ruid" => "1000".to_string(),
+            "stat" | "state" | "s" => "S".to_string(),
+            "tty" | "tt" | "tname" => "pts/0".to_string(),
+            "time" => "00:00:00".to_string(),
+            _ if PS_NO_VALUE.contains(&keyword) => "-".to_string(),
+            _ => return None,
+        })
+    }
+}
+
+/// Words of a list option: `1,2` or `1 2`.
+fn ps_list(list: &str) -> impl Iterator<Item = &str> {
+    list.split([',', ' ']).filter(|word| !word.is_empty())
+}
+
+impl PsArgs {
+    fn parse(args: &[String]) -> std::result::Result<Self, String> {
+        let mut parsed = Self::default();
+        let mut args = args.iter();
+        while let Some(arg) = args.next() {
+            if let Some(long) = arg.strip_prefix("--").filter(|long| !long.is_empty()) {
+                parsed.long(long, &mut args)?;
+            } else if let Some(letters) = arg.strip_prefix('-') {
+                let mut rest = args.clone();
+                match parsed.cluster(letters, true, &mut rest) {
+                    Ok(()) => args = rest,
+                    // `ps -ax` and `ps -aux`: procps reads them without `-`.
+                    Err(_) if letters.bytes().all(|b| b"axuw".contains(&b)) => {
+                        parsed.cluster(letters, false, &mut args)?;
+                    }
+                    Err(error) => return Err(error),
+                }
+            } else if arg.starts_with(|c: char| c.is_ascii_digit()) {
+                parsed.pids(arg)?;
+            } else {
+                parsed.cluster(arg, false, &mut args)?;
+            }
+        }
+        Ok(parsed)
+    }
+
+    fn pids(&mut self, list: &str) -> std::result::Result<(), String> {
+        self.selects = true;
+        for word in ps_list(list) {
+            let pid = word
+                .parse()
+                .map_err(|_| "error: process ID list syntax error".to_string())?;
+            self.pids.push(pid);
+        }
+        Ok(())
+    }
+
+    fn format(&mut self, spec: &str) {
+        let columns = self.columns.get_or_insert_with(Vec::new);
+        for word in ps_list(spec) {
+            let (keyword, header) = match word.split_once('=') {
+                Some((keyword, header)) => (keyword, header.to_string()),
+                None => (word, word.to_ascii_uppercase()),
+            };
+            columns.push((keyword.to_string(), header));
+        }
+    }
+
+    /// Letters of one argument, with (`unix`) or without a `-`.
+    fn cluster(
+        &mut self,
+        letters: &str,
+        unix: bool,
+        args: &mut std::slice::Iter<'_, String>,
+    ) -> std::result::Result<(), String> {
+        for (i, letter) in letters.char_indices() {
+            let rest = &letters[i + letter.len_utf8()..];
+            let mut value = |what: &str| match rest {
+                "" => args.next().map(String::as_str).ok_or_else(|| {
+                    format!(
+                        "error: {what} must follow {}{letter}",
+                        if unix { "-" } else { "" }
+                    )
+                }),
+                attached => Ok(attached),
+            };
+            match letter {
+                'o' => {
+                    let spec = value("format specification")?;
+                    self.format(spec);
+                    return Ok(());
+                }
+                'p' => {
+                    let list = value("list of process IDs")?;
+                    return self.pids(list);
+                }
+                'C' if unix => {
+                    let list = value("list of command names")?;
+                    self.selects = true;
+                    self.names.extend(ps_list(list).map(str::to_string));
+                    return Ok(());
+                }
+                'u' | 'U' if unix => {
+                    let list = value("list of users")?;
+                    self.selects = true;
+                    self.users.extend(ps_list(list).map(str::to_string));
+                    return Ok(());
+                }
+                'f' if unix => self.full = true,
+                'u' => self.bsd_user = true,
+                'h' if !unix => self.no_header = true,
+                // Every process is listed anyway, and lines are not cut.
+                'A' | 'a' | 'd' | 'e' | 'H' | 'w' | 'y' if unix => {}
+                'a' | 'c' | 'e' | 'f' | 'r' | 'w' | 'x' if !unix => {}
+                'F' | 'G' | 'L' | 'M' | 'N' | 'O' | 'T' | 'Z' | 'c' | 'g' | 'j' | 'l' | 'm'
+                | 'n' | 'q' | 's' | 't'
+                    if unix =>
+                {
+                    return Err(format!("ps: -{letter}: option not supported by bashkit"));
+                }
+                'H' | 'L' | 'M' | 'O' | 'S' | 'T' | 'U' | 'X' | 'Z' | 'j' | 'k' | 'l' | 'm'
+                | 'n' | 'q' | 's' | 't' | 'v'
+                    if !unix =>
+                {
+                    return Err(format!("ps: {letter}: option not supported by bashkit"));
+                }
+                _ if unix => return Err("error: unsupported SysV option".to_string()),
+                _ => return Err("error: unsupported option (BSD syntax)".to_string()),
+            }
+        }
+        Ok(())
+    }
+
+    fn long(
+        &mut self,
+        long: &str,
+        args: &mut std::slice::Iter<'_, String>,
+    ) -> std::result::Result<(), String> {
+        let (name, attached) = match long.split_once('=') {
+            Some((name, value)) => (name, Some(value)),
+            None => (long, None),
+        };
+        let mut value = |what: &str| {
+            attached
+                .or_else(|| args.next().map(String::as_str))
+                .ok_or_else(|| format!("error: {what} must follow --{name}"))
+        };
+        match name {
+            "no-headers" | "no-heading" | "noheader" | "noheaders" | "noheading" => {
+                self.no_header = true;
+            }
+            "headers" | "heading" | "forest" | "cumulative" => {}
+            "format" => {
+                let spec = value("format specification")?;
+                self.format(spec);
+            }
+            "pid" => {
+                let list = value("list of process IDs")?;
+                self.pids(list)?;
+            }
+            "ppid" => {
+                let list = value("list of process IDs")?;
+                self.selects = true;
+                for word in ps_list(list) {
+                    let pid = word
+                        .parse()
+                        .map_err(|_| "error: process ID list syntax error".to_string())?;
+                    self.ppids.push(pid);
+                }
+            }
+            "user" | "User" => {
+                let list = value("list of users")?;
+                self.selects = true;
+                self.users.extend(ps_list(list).map(str::to_string));
+            }
+            "sort" => {
+                let list = value("sort specification")?;
+                for word in ps_list(list) {
+                    let keyword = word.trim_start_matches(['+', '-']);
+                    self.sort.push((keyword.to_string(), word.starts_with('-')));
+                }
+            }
+            "cols" | "columns" | "width" | "rows" | "lines" => {
+                value("number")?;
+            }
+            "context" | "deselect" | "group" | "Group" | "quick-pid" | "sid" | "tty" => {
+                return Err(format!("ps: --{name}: option not supported by bashkit"));
+            }
+            _ => return Err("error: unknown gnu long option".to_string()),
+        }
+        Ok(())
+    }
+}
+
 #[async_trait]
 impl Builtin for Ps {
     async fn execute(&self, ctx: Context<'_>) -> Result<ExecResult> {
-        let mut full = false;
-        let mut bsd_user = false;
-        let mut columns: Option<Vec<String>> = None;
-        let mut pid_filter: Option<Vec<u32>> = None;
-        let mut args = ctx.args.iter();
-        while let Some(arg) = args.next() {
-            match arg.as_str() {
-                "-o" | "-O" => {
-                    if let Some(spec) = args.next() {
-                        columns = Some(spec.split(',').map(str::to_string).collect());
-                    }
-                }
-                "-p" | "--pid" => {
-                    if let Some(list) = args.next() {
-                        pid_filter = Some(
-                            list.split(',')
-                                .filter_map(|p| p.trim().parse().ok())
-                                .collect(),
-                        );
-                    }
-                }
-                a if !a.starts_with('-') && a.contains('u') => bsd_user = true,
-                a if a.starts_with('-') && a.contains('f') => full = true,
-                _ => {}
-            }
-        }
-        let rows: Vec<_> = process_rows(&ctx)
-            .into_iter()
-            .filter(|(pid, ..)| pid_filter.as_ref().is_none_or(|f| f.contains(pid)))
-            .collect();
-        if pid_filter.is_some() && rows.is_empty() {
-            return Ok(ExecResult::with_code(
-                if columns.is_some() {
-                    String::new()
-                } else {
-                    "    PID TTY          TIME CMD\n".to_string()
-                },
-                1,
-            ));
+        if let Some(r) = super::check_help_version(
+            ctx.args,
+            "Usage: ps [options]\nList the shell and its background jobs.\n\n  -A, -e, -a, -d, a, x\tall processes (always the case)\n  -C NAMES\tby command name\n  -p, --pid PIDS\tby process ID\n      --ppid PIDS\tby parent process ID\n  -u, -U USERS\tby user\n  -f\t\tfull format\n  u\t\tuser format\n  -o FORMAT\tcolumns to print, as pid,comm or pid=\n      --no-headers, h\tprint no header line\n      --sort KEYS\tsort by columns, with - in reverse\n      --help\tdisplay this help and exit\n      --version\toutput version information and exit\n",
+            Some("ps (bashkit) 0.1"),
+        ) {
+            return Ok(r);
         }
         let user = user_name(&ctx);
-        let mut out = String::new();
-        if let Some(cols) = columns {
-            let headers: Vec<(String, Option<String>)> = cols
+        let table = process_rows(&ctx);
+        let mut rows: Vec<PsRow<'_>> = table
+            .iter()
+            .map(|(pid, name, command)| PsRow {
+                pid: *pid,
+                name,
+                command,
+                user: &user,
+            })
+            .collect();
+        let known = |keyword: &str| rows.first().is_some_and(|row| row.field(keyword).is_some());
+        let is_user = |word: &str| word == user || word == "1000";
+        let parsed = PsArgs::parse(ctx.args).and_then(|args| {
+            let mut columns = args.columns.iter().flatten();
+            if let Some((bad, _)) = columns.find(|(keyword, _)| !known(keyword)) {
+                Err(format!(
+                    "error: unknown user-defined format specifier \"{bad}\""
+                ))
+            } else if args.sort.iter().any(|(keyword, _)| !known(keyword)) {
+                Err("error: unknown sort specifier".to_string())
+            } else if args
+                .users
                 .iter()
-                .map(|c| match c.split_once('=') {
-                    Some((k, h)) => (k.to_string(), Some(h.to_string())),
-                    None => (c.clone(), None),
-                })
-                .collect();
-            let header: Vec<String> = headers
-                .iter()
-                .map(|(k, h)| h.clone().unwrap_or_else(|| k.to_ascii_uppercase()))
-                .collect();
-            if header.iter().any(|h| !h.is_empty()) {
-                out.push_str(&format!("{}\n", header.join(" ")));
+                .any(|word| !is_user(word) && word.parse::<u32>().is_err() && word != "root")
+            {
+                Err("error: user name does not exist".to_string())
+            } else {
+                Ok(args)
             }
-            for (pid, name, cmd) in &rows {
-                let fields: Vec<String> = headers
+        });
+        let args = match parsed {
+            Ok(args) => args,
+            Err(error) => {
+                return Ok(ExecResult::err(
+                    format!(
+                        "{error}\n\nUsage:\n ps [options]\n\n Try 'ps --help' for more information.\n"
+                    ),
+                    1,
+                ));
+            }
+        };
+        if args.selects {
+            let everyone = args.users.iter().any(|word| is_user(word));
+            rows.retain(|row| {
+                everyone
+                    || args.pids.contains(&row.pid)
+                    || args.ppids.contains(&row.ppid())
+                    || args.names.iter().any(|name| name == row.name)
+            });
+        }
+        for (keyword, reverse) in args.sort.iter().rev() {
+            rows.sort_by(|a, b| {
+                let order = match (a.field(keyword), b.field(keyword)) {
+                    (Some(a), Some(b)) => match (a.parse::<u64>(), b.parse::<u64>()) {
+                        (Ok(a), Ok(b)) => a.cmp(&b),
+                        _ => a.cmp(&b),
+                    },
+                    _ => std::cmp::Ordering::Equal,
+                };
+                if *reverse { order.reverse() } else { order }
+            });
+        }
+        let mut out = String::new();
+        let mut header = |line: &str| {
+            if !args.no_header {
+                out.push_str(line);
+                out.push('\n');
+            }
+        };
+        if let Some(columns) = &args.columns {
+            let names: Vec<&str> = columns.iter().map(|(_, header)| header.as_str()).collect();
+            if names.iter().any(|name| !name.is_empty()) {
+                header(&names.join(" "));
+            }
+            for row in &rows {
+                let fields: Vec<String> = columns
                     .iter()
-                    .map(|(k, _)| match k.as_str() {
-                        "pid" => pid.to_string(),
-                        "ppid" => if *pid == SHELL_PID { "0" } else { "1" }.to_string(),
-                        "comm" | "ucomm" => name.clone(),
-                        "args" | "cmd" | "command" => cmd.clone(),
-                        "user" | "uname" => user.clone(),
-                        "uid" => "1000".to_string(),
-                        "stat" | "s" => "S".to_string(),
-                        "tty" | "tt" => "pts/0".to_string(),
-                        "time" => "00:00:00".to_string(),
-                        _ => "-".to_string(),
-                    })
+                    .filter_map(|(keyword, _)| row.field(keyword))
                     .collect();
                 out.push_str(&format!("{}\n", fields.join(" ")));
             }
-        } else if bsd_user {
-            out.push_str(
-                "USER         PID %CPU %MEM    VSZ   RSS TTY      STAT START   TIME COMMAND\n",
-            );
-            for (pid, _, cmd) in &rows {
+        } else if args.bsd_user {
+            header("USER         PID %CPU %MEM    VSZ   RSS TTY      STAT START   TIME COMMAND");
+            for row in &rows {
                 out.push_str(&format!(
                     "{:<8} {:>7}  0.0  0.0      0     0 pts/0    S    00:00   0:00 {}\n",
-                    user, pid, cmd
+                    row.user, row.pid, row.command
                 ));
             }
-        } else if full {
-            out.push_str("UID          PID    PPID  C STIME TTY          TIME CMD\n");
-            for (pid, _, cmd) in &rows {
-                let ppid = if *pid == SHELL_PID { 0 } else { SHELL_PID };
+        } else if args.full {
+            header("UID          PID    PPID  C STIME TTY          TIME CMD");
+            for row in &rows {
                 out.push_str(&format!(
                     "{:<8} {:>7} {:>7}  0 00:00 pts/0    00:00:00 {}\n",
-                    user, pid, ppid, cmd
+                    row.user,
+                    row.pid,
+                    row.ppid(),
+                    row.command
                 ));
             }
         } else {
-            out.push_str("    PID TTY          TIME CMD\n");
-            for (pid, name, _) in &rows {
-                out.push_str(&format!("{:>7} pts/0    00:00:00 {}\n", pid, name));
+            header("    PID TTY          TIME CMD");
+            for row in &rows {
+                out.push_str(&format!("{:>7} pts/0    00:00:00 {}\n", row.pid, row.name));
             }
         }
-        Ok(ExecResult::ok(out))
+        // As in procps, processes that were asked for and not found are a
+        // failure without a message.
+        Ok(ExecResult::with_code(out, i32::from(rows.is_empty())))
     }
 }
 

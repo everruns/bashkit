@@ -13395,6 +13395,10 @@ impl Interpreter {
         args: &[String],
         redirects: &[Redirect],
     ) -> Result<ExecResult> {
+        let args = match args.split_first() {
+            Some((first, rest)) if first == "--" => rest,
+            _ => args,
+        };
         if args.is_empty() {
             let result = ExecResult::err(self.diag("let: expression expected\n"), 1);
             return self.redirect_result(result, redirects).await;
@@ -13744,6 +13748,17 @@ impl Interpreter {
         args: &[String],
         redirects: &[Redirect],
     ) -> Result<ExecResult> {
+        let args = match args.split_first() {
+            Some((first, rest)) if first == "--" => rest,
+            Some((first, _)) if first.len() > 1 && first.starts_with('-') => {
+                let option: String = first.chars().take(2).collect();
+                let message = self.diag(format!("getopts: {option}: invalid option\n"));
+                let usage = "getopts: usage: getopts optstring name [arg ...]\n";
+                let result = ExecResult::err(format!("{message}{usage}"), 2);
+                return self.redirect_result(result, redirects).await;
+            }
+            _ => args,
+        };
         let bad_name = args.get(1).filter(|n| !is_valid_var_name(n)).cloned();
         let mut result = Box::pin(self.execute_getopts_inner(args, redirects)).await?;
         if let Some(name) = bad_name

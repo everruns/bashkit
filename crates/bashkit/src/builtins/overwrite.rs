@@ -100,6 +100,12 @@ pub(crate) struct Overwrite {
     pub(crate) makes_link: Option<&'static str>,
     /// `cp -f`
     pub(crate) forced: bool,
+    /// `cp -v`
+    pub(crate) verbose: bool,
+    /// What `-v` printed.
+    pub(crate) copied: String,
+    /// The operand whose tree is being copied: its path, and as it was given.
+    pub(crate) tree: Option<(PathBuf, String)>,
     /// `-t DIR`
     target_dir: Option<String>,
     /// `-T`
@@ -379,6 +385,28 @@ impl Overwrite {
     }
 
     /// Remember that this command wrote `source` to `dst`.
+    /// Note the copy of `source` for `-v`.
+    pub(crate) fn copied(&mut self, source: &str, shown: &str) {
+        if self.verbose {
+            self.copied.push_str(&format!("'{source}' -> '{shown}'\n"));
+        }
+    }
+
+    /// The same for an entry of a tree.
+    pub(crate) fn copied_in_tree(&mut self, source: &Path, shown: &str) {
+        let name = match &self.tree {
+            Some((root, name)) if self.verbose => match source.strip_prefix(root) {
+                Ok(rest) if rest.as_os_str().is_empty() => name.clone(),
+                Ok(rest) => vfs_join(Path::new(name.as_str()), rest)
+                    .to_string_lossy()
+                    .into_owned(),
+                Err(_) => source.to_string_lossy().into_owned(),
+            },
+            _ => return,
+        };
+        self.copied(&name, shown);
+    }
+
     pub(crate) fn wrote(&mut self, source: &Path, dst: PathBuf) {
         self.made.insert(dst, source.to_path_buf());
     }

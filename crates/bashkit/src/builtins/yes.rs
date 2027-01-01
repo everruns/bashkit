@@ -2,6 +2,7 @@
 
 use async_trait::async_trait;
 
+use super::arg_parser::gnu_getopt;
 use super::limits::{YES_MAX_LINES as MAX_LINES, YES_MAX_OUTPUT_BYTES as MAX_OUTPUT_BYTES};
 use super::{Builtin, BuiltinHelper, Context};
 use crate::error::Result;
@@ -60,10 +61,14 @@ impl Builtin for Yes {
         ) {
             return Ok(r);
         }
-        let text = if ctx.args.is_empty() {
+        let words = match gnu_getopt("yes", ctx.args, "", &[], false, 1) {
+            Ok((_, words)) => words,
+            Err(usage) => return Ok(usage),
+        };
+        let text = if words.is_empty() {
             "y".to_string()
         } else {
-            ctx.args.join(" ")
+            words.join(" ")
         };
 
         // THREAT[TM-DOS-109]: the cap always ends `yes`; say so on stderr so a

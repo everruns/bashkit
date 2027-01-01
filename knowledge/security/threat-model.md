@@ -1101,6 +1101,7 @@ matches literal host strings exactly, never resolved IPs; no DNS lookup.
 | TM-NET-038 | Bundled roots override the host's trust decision | A host narrows or empties its certificate store, and the client trusts the bundled Mozilla roots instead | The system store is used whenever it has any certificate. Bundled roots apply only on Linux when the default locations hold none; a store named by `SSL_CERT_FILE`/`SSL_CERT_DIR` that yields nothing is an error (`network/bundled_roots.rs`). Emptying the default locations does not disable HTTPS: use the URL allowlist, which applies either way | **MITIGATED** |
 | TM-NET-039 | Command callbacks skip the allowlist | A script gives a URL to a command written in Python or JavaScript, which opens it with `requests` or `fetch`: no allowlist, no block on private addresses | `ctx.http` gives callbacks the client of their shell, with allowlist, credentials, hooks and limits, and without following redirects; it is null in a shell without `network`. `ctx.fetch` in Node stays the global `fetch` and the docs say so. A callback is host code and can still use any other client. Tests: `test_callback_http.py`, `callback-http.spec.ts` | **MITIGATED** (caller) |
 | TM-NET-040 | Recorded HTTPS traffic is decrypted later | An observer stores the traffic of `curl`/`wget` and breaks the elliptic-curve key exchange when that becomes possible | The default backend `aws-lc-rs` offers the hybrid X25519MLKEM768 key exchange first, and wins when `ring` is enabled too. A server without it negotiates a curve, and builds with only `ring`, or with a provider that the embedder installed, offer what that provider has. Tested via `threat_https_offers_post_quantum_key_exchange_first` | **MITIGATED** (where the server supports it) |
+| TM-NET-041 | curl/wget options that multiply, prolong or misdirect a transfer | `--retry 1000000 --retry-delay 1` holds the shell without an execution timeout; many URLs collect more output than one response may have; `-OJ` or `--content-disposition` lets a server choose the name `../../etc/passwd`; `--proto-redir`, `-L` or a retry reaches a URL that was not checked; `-u` or a cookie follows a redirect to another host | Pauses between retries end after `CURL_MAX_RETRY_WAIT_SECONDS` together or at the execution deadline; the output of all URLs together has the response cap; a name from a server is cut to its last component; every hop and attempt goes through the same allowlist check; credentials and cookies are dropped at another origin. Regressions: `curl_option_tests` | **MITIGATED** |
 
 **Current Risk**: LOW - Multiple mitigations in place
 
@@ -1178,11 +1179,12 @@ enable `ssh` can still prefer Ed25519 keys to avoid RSA code paths entirely.
 2. Connect with timeout (10s TCP + TLS); failure → "request failed" (exit 1)
 3. Content-Length pre-check, header > 10MB aborts early ("response too large", exit 63)
 4. Stream response with size limit, abort if accumulated bytes > 10MB (exit 63)
-5. Redirects (only with `-L`): each Location URL re-checked against allowlist from step 1; max 10 redirects
+5. Redirects (curl only with `-L`): each Location URL re-checked against allowlist from step 1; at most 10 redirects (wget 20), fewer with `--max-redirs`
 
 **Exit Codes**:
 - 0: Success
 - 1: General error
+- 2: Unknown, unsupported or malformed option
 - 3: URL malformed
 - 7: Access denied (allowlist)
 - 22: HTTP error (with -f flag)

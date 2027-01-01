@@ -505,7 +505,16 @@ pub struct Times;
 
 #[async_trait]
 impl Builtin for Times {
-    async fn execute(&self, _ctx: Context<'_>) -> Result<ExecResult> {
+    async fn execute(&self, ctx: Context<'_>) -> Result<ExecResult> {
+        if let Some(arg) = ctx.args.first().filter(|a| a.len() > 1 && *a != "--")
+            && arg.starts_with('-')
+        {
+            let option: String = arg.chars().take(2).collect();
+            return Ok(ExecResult::err(
+                format!("times: {option}: invalid option\ntimes: usage: times\n"),
+                2,
+            ));
+        }
         // In Bashkit's virtual environment, we don't have real process times
         // Return zeros as per POSIX format
         let output = "0m0.000s 0m0.000s\n0m0.000s 0m0.000s\n".to_string();

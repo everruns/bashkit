@@ -6,6 +6,7 @@
 use async_trait::async_trait;
 use std::time::Duration;
 
+use super::arg_parser::{OptArg, gnu_getopt};
 use super::limits::TIMEOUT_MAX_SECONDS as MAX_TIMEOUT_SECONDS;
 use super::{Builtin, Context, ExecutionPlan, SubCommand};
 use crate::error::Result;
@@ -102,32 +103,45 @@ fn parse_timeout_args(
         ));
     }
 
+    let (opts, args) = gnu_getopt(
+        "timeout",
+        args,
+        "k:s:v",
+        &[
+            ("foreground", OptArg::No, 'f'),
+            ("kill-after", OptArg::Required, 'k'),
+            ("preserve-status", OptArg::No, 'p'),
+            ("signal", OptArg::Required, 's'),
+            ("verbose", OptArg::No, 'v'),
+        ],
+        false,
+        125,
+    )?;
     let mut preserve_status = false;
-    let mut p = super::arg_parser::ArgParser::new(args);
-
-    while !p.is_done() {
-        if p.flag("--preserve-status") {
-            preserve_status = true;
-        } else if p.flag_any(&["-k", "-s"]) {
-            // These options take a value, skip it
-            p.advance();
-        } else if p.is_flag() {
-            let Some(s) = p.current() else {
-                p.advance();
-                continue;
-            };
-            if !s.chars().nth(1).is_some_and(|c| c.is_ascii_digit()) {
-                p.advance();
-            } else {
-                break; // Negative-looking number is actually a duration
+    for opt in opts {
+        let value = opt.value.unwrap_or_default();
+        match opt.key {
+            'p' => preserve_status = true,
+            // Checked, then dropped: the command is ended at once, whatever
+            // the signal.
+            'k' if parse_duration(&value).is_none() => {
+                return Err(ExecResult::err(
+                    format!("timeout: invalid time interval '{value}'\n"),
+                    125,
+                ));
             }
-        } else {
-            break; // Found duration
+            's' if super::jobctl::parse_signal(&value).is_none() => {
+                return Err(ExecResult::err(
+                    format!("timeout: '{value}': invalid signal\n"),
+                    125,
+                ));
+            }
+            _ => {}
         }
     }
-    let mut arg_idx = args.len() - p.rest().len();
+    let mut arg_idx = 0;
 
-    if arg_idx >= args.len() {
+    if args.is_empty() {
         return Err(ExecResult::err(
             "timeout: missing operand\nUsage: timeout DURATION COMMAND [ARGS...]\n".to_string(),
             125,
@@ -165,7 +179,7 @@ impl Builtin for Timeout {
     async fn execute(&self, ctx: Context<'_>) -> Result<ExecResult> {
         if let Some(r) = super::check_help_version(
             ctx.args,
-            "Usage: timeout [OPTION] DURATION COMMAND [ARG]...\nStart COMMAND, and kill it if still running after DURATION.\n\nDURATION may be: Ns (seconds), Nm (minutes), Nh (hours), Nd (days).\nDefault unit is seconds. The execution timeout still\napplies; without one the maximum is 300 seconds.\n\n  -k DURATION\tsend KILL signal after DURATION if command still running\n  -s SIGNAL\tspecify the signal to send (ignored, always uses timeout)\n  --preserve-status\texit with the command's status even on timeout\n  --help\tdisplay this help and exit\n  --version\toutput version information and exit\n",
+            "Usage: timeout [OPTION] DURATION COMMAND [ARG]...\nStart COMMAND, and kill it if still running after DURATION.\n\nDURATION may be: Ns (seconds), Nm (minutes), Nh (hours), Nd (days).\nDefault unit is seconds. The execution timeout still\napplies; without one the maximum is 300 seconds.\n\n  -k, --kill-after=DURATION\tsend KILL signal after DURATION if command still running\n  -s, --signal=SIGNAL\tspecify the signal to send (ignored, always uses timeout)\n  --foreground\t(no effect)\n  -v, --verbose\t(no effect)\n  --preserve-status\texit with the command's status even on timeout\n  --help\tdisplay this help and exit\n  --version\toutput version information and exit\n",
             Some("timeout (bashkit) 0.1"),
         ) {
             return Ok(r);

@@ -57,7 +57,7 @@ compliance spec for details.
 | `test` | `-f`, `-d`, `-e`, `-z`, `-n`, `-eq`, `-ne`, `-lt`, `-gt`, `-le`, `-ge` | Conditionals |
 | `[` | (same as test) | Alias for test |
 | `export` | `VAR=value` | Export variables |
-| `read` | `VAR`, `-r`, `-a`, `-d`, `-n`, `-p`, `-s`, `-t` | Read a record; without `-r` backslashes escape and `\<newline>` continues; status 1 at end of input |
+| `read` | `VAR`, `-r`, `-a`, `-d`, `-n`, `-N`, `-p`, `-s`, `-t`, `-u` | Read a record; without `-r` backslashes escape and `\<newline>` continues; status 1 at end of input |
 | `set` | `-e`, `+e`, positional | Set options and positional params |
 | `unset` | `VAR` | Unset variable |
 | `shift` | `[N]` | Shift positional params |
@@ -83,7 +83,7 @@ compliance spec for details.
 | `tail` | `-n N`, `-N` | Last N lines (default 10) |
 | `basename` | `NAME [SUFFIX]` | Strip directory from path |
 | `dirname` | `NAME` | Strip last path component |
-| `mkdir` | `-p` | Create directories |
+| `mkdir` | `-p`, `-m MODE`, `-v` | Create directories |
 | `rm` | `-rf`, `-d`, `-i`, `-I`, `--interactive` | Remove files/directories |
 | `cp` | `-r`, `-a`, `-n`, `-i`, `-f`, `-u`/`--update`, `-t`, `-T` | Copy files |
 | `mv` | `-n`, `-i`, `-f`, `-u`/`--update`, `-t`, `-T`, `-v` | Move/rename files |
@@ -103,8 +103,8 @@ compliance spec for details.
 | `uuidgen` | `-r` | Random (v4) UUID from the OS CSPRNG |
 | `openssl` | `rand [-hex\|-base64] [-out FILE] NUM` | Only `rand`; other subcommands fail with `Invalid command` |
 | `make` | `-f`, `-C`, `-n`, `-k`, `-q`, `-s`, `-i`, `-B`, `-e`, `-j` (sequential), `VAR=value` | GNU make subset; recipes run in the sandbox shell; no built-in implicit rules, `$(eval)` or `vpath` (L-MAKE-001..003) |
-| `curl` | `-s`, `-o`, `-X`, `-d`/`--data`, `--data-raw`, `--data-binary`, `--data-urlencode`, `-G`/`--get`, `-H`, `-I`, `-f`, `-L`, `-w`, `--compressed`, `-u`, `-A`, `-e`, `-v`, `-m` | HTTP client (requires http_client feature) |
-| `wget` | `-q`, `-O`, `--spider`, `--header`, `-U`, `--post-data`, `-t` | Download files (requires http_client feature) |
+| `curl` | All options of curl 8.5 are known; `-d` and its variants, `-F`, `-T`, `-G`, `-X`, `-H`, `-L`, `-f`, `-o`, `-O`, `-J`, `-w`, `-i`, `-I`, `-D`, `-u`, `-A`, `-e`, `-b NAME=VALUE`, `-r`, `-C`, `-m`, `--retry`, `--json` work, one that cannot work here is an error (L-CURL-001) | HTTP client (requires http_client feature) |
+| `wget` | All options of wget 1.21 are known; `-q`, `-nv`, `-O`, `-P`, `-c`, `-nc`, `-i`, `-S`, `--spider`, `--header`, `-U`, `--method`, `--post-data`, `--post-file`, `-T` work, recursion is an error (L-WGET-001) | Download files (requires http_client feature) |
 | `time` | `[-p] [-f FORMAT] [-o FILE] [-a] [-v] [--] PIPELINE` | Reserved-word timing; elapsed/status/Bashkit counters are truthful, host CPU/RSS fields say `unavailable` |
 | `timeout` | `DURATION COMMAND` | Run with time limit (the execution timeout still applies; max 300s without one) |
 | `ls` | `-l`, `-a`, `-h`, `-1`, `-R`, `-t`, `-S`, `-X`, `-r`, `-F`, `-C`, `-d`, `-b`, `-N`, `-Q`, `--quoting-style` (not `locale`/`clocale`) | List directory contents |
@@ -113,8 +113,8 @@ compliance spec for details.
 | `xargs` | `-I`, `-n`, `-d` | Build commands from stdin |
 | `tee` | `-a` | Write to files and stdout |
 | `watch` | `INTERVAL COMMAND` | Execute periodically (virtual mode) |
-| `file` | (none) | Detect file type via magic bytes |
-| `less` | (none) | View file (behaves like cat in virtual mode) |
+| `file` | `-b`, `-i`, `-L`, `-F` and more | Detect file type via magic bytes |
+| `less` | Display options have no effect | View file (behaves like cat in virtual mode) |
 | `stat` | `-c FORMAT` (`%n %N %s %a %A %F`, times `%x %y %z %w` and `%X %Y %Z %W`) | Display file metadata |
 | `tar` | `-c`, `-x`, `-t`, `-v`, `-f`, `-z`/`--gzip`, `-j`/`--bzip2`, `-C`, `-O`, `-P`/`--absolute-names`, `-T`/`--files-from`, `--strip-components`, `--exclude`, `-k`/`--keep-old-files`, `--skip-old-files`, `--` | Archive operations; auto-detects gzip/bzip2 while reading |
 | `gzip` | `-d`, `-k`, `-f` | Compress files |
@@ -450,8 +450,8 @@ Default limits (configurable):
 |---------|--------|-------|
 | HTTP client | ✅ | Full implementation with security mitigations |
 | URL allowlist | ✅ | Default-deny whitelist security model |
-| `curl` builtin | ✅ | Full HTTP client; ordered data variants, `@file`, and `-G` query aggregation included |
-| `wget` builtin | ✅ | Full downloader with `-q`, `-O`, `--spider`, `--header`, `-U`, `--post-data`, `-t` |
+| `curl` builtin | ✅ | Options are parsed as curl does it (`-fsSL`, `-XPOST`, `--max-time=5`); an unknown one is an error; ordered data variants, `@file`, multipart, redirects, retries |
+| `wget` builtin | ✅ | Options are parsed as wget does it; an unknown one is an error; no recursion |
 | Response limits | ✅ | 10MB max response size, 30s timeout (`HttpLimits`) |
 | Redirect security | ✅ | Redirects require explicit `-L` and allowlist check |
 | Raw sockets | ❌ | Not planned |

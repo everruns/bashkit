@@ -19,6 +19,7 @@
 //! [`CommandPlacement`]) rather than skipped, so `echo $(rm -rf /)` never looks
 //! like a bare `echo`.
 
+use crate::builtins::curl_args::{CURL, Curl, Opt, WGET, Wget, find_long, find_short};
 use crate::error::Result;
 use crate::interpreter::Interpreter;
 use crate::interpreter::brace_expansion::BraceBudget;
@@ -1961,25 +1962,19 @@ fn resolved_by_walker(name: &str) -> bool {
     ) || crate::builtins::sysextra::RUNNER_NAMES.contains(&name)
 }
 
-/// Short curl options that take a value; the rest are boolean.
-const CURL_SHORT_WITH_VALUE: &str = "AbcCdDeEFHKmoPQrtTuUwxXyYz";
-
-/// Long curl options whose value is a file sent in the request.
-fn curl_long_upload(option: &str) -> Option<fn(&str) -> Option<&str>> {
+/// The file that a value of this curl option sends, if it takes one.
+// Decision: options are read with the builtin's own tables, so a spelling that
+// the builtin takes (`--data-bin @f`) cannot hide an upload here.
+fn curl_upload(option: Opt<Curl>) -> Option<fn(&str) -> Option<&str>> {
+    let Opt::Do(option) = option else {
+        return None;
+    };
     match option {
-        "data" | "data-binary" | "data-ascii" | "json" => Some(at_file),
-        "data-urlencode" => Some(urlencode_file),
-        "form" => Some(form_file),
-        "upload-file" => Some(plain_file),
-        _ => None,
-    }
-}
-
-fn curl_short_upload(flag: char) -> Option<fn(&str) -> Option<&str>> {
-    match flag {
-        'd' => Some(at_file),
-        'F' => Some(form_file),
-        'T' => Some(plain_file),
+        Curl::Data | Curl::DataBinary | Curl::Json | Curl::Header => Some(at_file),
+        Curl::DataUrlencode => Some(urlencode_file),
+        Curl::UrlQuery => Some(url_query_file),
+        Curl::Form => Some(form_file),
+        Curl::UploadFile => Some(plain_file),
         _ => None,
     }
 }
@@ -2001,11 +1996,19 @@ fn urlencode_file(value: &str) -> Option<&str> {
     Some(&value[at + 1..]).filter(|p| !p.is_empty() && *p != "-")
 }
 
-/// `-F name=@file[;type=…]` or `name=<file`.
+/// `--url-query`: the same, but what follows a `+` is sent as it is.
+fn url_query_file(value: &str) -> Option<&str> {
+    urlencode_file(value).filter(|_| !value.starts_with('+'))
+}
+
+/// `-F name=@file[;type=…]` or `name=<file`, also with the path in quotes.
 fn form_file(value: &str) -> Option<&str> {
     let (_, rest) = value.split_once('=')?;
     let path = rest.strip_prefix('@').or_else(|| rest.strip_prefix('<'))?;
-    let path = path.split(';').next().unwrap_or(path);
+    let path = match path.strip_prefix('"').and_then(|p| p.split_once('"')) {
+        Some((quoted, _)) => quoted,
+        None => path.split(';').next().unwrap_or(path),
+    };
     Some(path).filter(|p| !p.is_empty() && *p != "-")
 }
 
@@ -2043,25 +2046,24 @@ fn curl_uploads(args: &[Option<String>], push: &mut impl FnMut(Option<&str>, Opt
             break;
         }
         if let Some(long) = arg.strip_prefix("--") {
-            // Bashkit's curl also takes `--data=value` (real curl does not), so
-            // analysis follows the builtin: an `=value` is the inline value.
+            // An `=value` is the inline value, as in curl 8.16 and later.
             let (name, inline) = match long.split_once('=') {
                 Some((name, value)) => (name, Some(value)),
                 None => (long, None),
             };
-            if let Some(extract) = curl_long_upload(name) {
-                let option = format!("--{name}");
-                let value = match inline {
-                    Some(v) => Some(Some(v)),
-                    None => {
-                        let v = args.get(i).map(|v| v.as_deref());
-                        i += 1;
-                        v
-                    }
-                };
-                if let Some(value) = value {
-                    record(push, &option, value, extract);
+            let Some(row) = find_long(CURL, name).ok().filter(|row| row.takes_value) else {
+                continue;
+            };
+            let value = match inline {
+                Some(v) => Some(Some(v)),
+                None => {
+                    let v = args.get(i).map(|v| v.as_deref());
+                    i += 1;
+                    v
                 }
+            };
+            if let (Some(extract), Some(value)) = (curl_upload(row.opt), value) {
+                record(push, &format!("--{}", row.long), value, extract);
             }
             continue;
         }
@@ -2071,9 +2073,9 @@ fn curl_uploads(args: &[Option<String>], push: &mut impl FnMut(Option<&str>, Opt
         // Bundled short options: booleans first, then at most one that takes
         // a value (attached `-d@f` or the next argument).
         for (pos, flag) in flags.char_indices() {
-            if !CURL_SHORT_WITH_VALUE.contains(flag) {
+            let Some(row) = find_short(CURL, flag).filter(|row| row.takes_value) else {
                 continue;
-            }
+            };
             let attached = &flags[pos + flag.len_utf8()..];
             let value = if attached.is_empty() {
                 let v = args.get(i).map(|v| v.as_deref());
@@ -2082,7 +2084,7 @@ fn curl_uploads(args: &[Option<String>], push: &mut impl FnMut(Option<&str>, Opt
             } else {
                 Some(Some(attached))
             };
-            if let (Some(extract), Some(value)) = (curl_short_upload(flag), value) {
+            if let (Some(extract), Some(value)) = (curl_upload(row.opt), value) {
                 record(push, &format!("-{flag}"), value, extract);
             }
             break;
@@ -2096,19 +2098,38 @@ fn wget_uploads(args: &[Option<String>], push: &mut impl FnMut(Option<&str>, Opt
         let arg = args[i].as_deref();
         i += 1;
         let Some(arg) = arg else { continue };
-        for option in ["--post-file", "--body-file"] {
-            if arg == option {
+        if arg == "--" {
+            break;
+        }
+        let row = if let Some(long) = arg.strip_prefix("--") {
+            let (name, inline) = match long.split_once('=') {
+                Some((name, value)) => (name, Some(value)),
+                None => (long, None),
+            };
+            find_long(WGET, name).ok().map(|row| (row, inline))
+        } else if let Some(flags) = arg.strip_prefix('-') {
+            // At most the last one of a bundle takes a value.
+            let found = flags.char_indices().find_map(|(pos, flag)| {
+                let row = find_short(WGET, flag).filter(|row| row.takes_value)?;
+                Some((row, &flags[pos + flag.len_utf8()..]))
+            });
+            found.map(|(row, rest)| (row, Some(rest).filter(|rest| !rest.is_empty())))
+        } else {
+            None
+        };
+        let Some((row, inline)) = row.filter(|(row, _)| row.takes_value) else {
+            continue;
+        };
+        let value = match inline {
+            Some(value) => Some(Some(value)),
+            None => {
                 let value = args.get(i).map(|v| v.as_deref());
                 i += 1;
-                if let Some(value) = value {
-                    record(push, option, value, plain_file);
-                }
-            } else if let Some(value) = arg
-                .strip_prefix(option)
-                .and_then(|rest| rest.strip_prefix('='))
-            {
-                record(push, option, Some(value), plain_file);
+                value
             }
+        };
+        if let (Opt::Do(Wget::PostFile | Wget::BodyFile), Some(value)) = (row.opt, value) {
+            record(push, &format!("--{}", row.long), value, plain_file);
         }
     }
 }
@@ -2217,6 +2238,26 @@ mod tests {
         );
         // The inline value does not swallow the next argument.
         assert!(uploads("curl --data=a=1 @/not-data https://x.test").is_empty());
+    }
+
+    #[test]
+    fn upload_options_are_found_in_every_spelling_the_builtin_takes() {
+        assert_eq!(
+            uploads("curl --data-bin @/a -H @/b --url-query q@/c -F 'f=@\"/d;e\"' https://x.test"),
+            vec![
+                up("curl", Some("--data-binary"), Some("/a")),
+                up("curl", Some("-H"), Some("/b")),
+                up("curl", Some("--url-query"), Some("/c")),
+                up("curl", Some("-F"), Some("/d;e")),
+            ]
+        );
+        assert_eq!(
+            uploads("wget -qO- --post-f /a https://x.test"),
+            vec![up("wget", Some("--post-file"), Some("/a"))]
+        );
+        // A value is not an option.
+        assert!(uploads("curl --output -d @/a; wget -O --post-file=/a u").is_empty());
+        assert!(uploads("curl --url-query +a@b https://x.test").is_empty());
     }
 
     #[test]

@@ -10,6 +10,7 @@
 
 use async_trait::async_trait;
 
+use super::arg_parser::{OptArg, gnu_getopt};
 use super::{Builtin, Context, ExecutionPlan, SubCommand};
 use crate::error::Result;
 use crate::interpreter::ExecResult;
@@ -153,6 +154,9 @@ impl Builtin for UserInfo {
                 ) {
                     return Ok(r);
                 }
+                if let Err(usage) = gnu_getopt("users", ctx.args, "", &[], true, 1) {
+                    return Ok(usage);
+                }
                 Ok(ExecResult::ok(String::new()))
             }
             UserInfoKind::Who => {
@@ -163,7 +167,36 @@ impl Builtin for UserInfo {
                 ) {
                     return Ok(r);
                 }
-                Ok(ExecResult::ok(String::new()))
+                let longs = [
+                    ("all", OptArg::No, 'a'),
+                    ("boot", OptArg::No, 'b'),
+                    ("dead", OptArg::No, 'd'),
+                    ("heading", OptArg::No, 'H'),
+                    ("login", OptArg::No, 'l'),
+                    ("lookup", OptArg::No, 'L'),
+                    ("process", OptArg::No, 'p'),
+                    ("count", OptArg::No, 'q'),
+                    ("runlevel", OptArg::No, 'r'),
+                    ("short", OptArg::No, 's'),
+                    ("time", OptArg::No, 't'),
+                    ("mesg", OptArg::No, 'T'),
+                    ("message", OptArg::No, 'T'),
+                    ("writable", OptArg::No, 'T'),
+                    ("users", OptArg::No, 'u'),
+                ];
+                let opts = match gnu_getopt("who", ctx.args, "abdHlmpqrstTuw", &longs, true, 1) {
+                    Ok((opts, _)) => opts,
+                    Err(usage) => return Ok(usage),
+                };
+                // The others choose among sessions and events; there are none.
+                let has = |key: char| opts.iter().any(|opt| opt.key == key);
+                Ok(ExecResult::ok(if has('q') {
+                    "\n# users=0\n"
+                } else if has('H') {
+                    "NAME     LINE         TIME         COMMENT\n"
+                } else {
+                    ""
+                }))
             }
         }
     }
@@ -818,6 +851,13 @@ fn parse_sudo(args: &[String]) -> Run {
                 i += 1;
                 break;
             }
+            // It would run the file's name as a command.
+            "-e" | "--edit" => {
+                return Run::Done(ExecResult::err(
+                    "sudo: -e: no editor is available\n".to_string(),
+                    1,
+                ));
+            }
             // Options with a value.
             "-u" | "--user" | "-g" | "--group" | "-C" | "--close-from" | "-p" | "--prompt"
             | "-h" | "--host" | "-r" | "--role" | "-t" | "--type" | "-U" | "--other-user"
@@ -838,10 +878,47 @@ fn parse_sudo(args: &[String]) -> Run {
                         .to_string(),
                 ));
             }
-            _ if a.starts_with("--") && a.len() > 2 => i += 1,
+            // `--user=root`, or one that changes nothing here.
+            _ if a.split_once('=').is_some_and(|(name, _)| {
+                [
+                    "--user",
+                    "--group",
+                    "--close-from",
+                    "--prompt",
+                    "--host",
+                    "--role",
+                    "--type",
+                    "--other-user",
+                    "--chdir",
+                    "--command-timeout",
+                    "--preserve-env",
+                ]
+                .contains(&name)
+            }) || [
+                "--askpass",
+                "--background",
+                "--bell",
+                "--set-home",
+                "--no-update",
+                "--non-interactive",
+                "--preserve-env",
+                "--preserve-groups",
+                "--reset-timestamp",
+                "--stdin",
+            ]
+            .contains(&a) =>
+            {
+                i += 1
+            }
+            _ if a.starts_with("--") && a.len() > 2 => {
+                return Run::Done(super::invalid_option("sudo", a, 1));
+            }
             _ if a.starts_with('-') && a.len() > 1 => {
                 // Clustered short flags (`-nE`); a value flag at the end of
                 // the cluster takes the next operand (`-nu root`).
+                if let Some(c) = a[1..].chars().find(|c| !SUDO_SHORT.contains(*c)) {
+                    return Run::Done(super::invalid_option("sudo", &format!("-{c}"), 1));
+                }
                 if a[1..].contains(['s', 'i']) {
                     shell = true;
                 }
@@ -883,6 +960,9 @@ fn parse_sudo(args: &[String]) -> Run {
         Run::Command("env".to_string(), env_args)
     }
 }
+
+/// Short options that may be in a cluster.
+const SUDO_SHORT: &str = "ABbEHikNnPSsugCphrtUDT";
 
 fn is_var_name(s: &str) -> bool {
     let mut chars = s.chars();

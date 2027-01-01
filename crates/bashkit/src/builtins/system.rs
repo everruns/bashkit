@@ -10,6 +10,7 @@
 
 use async_trait::async_trait;
 
+use super::arg_parser::{OptArg, gnu_getopt};
 use super::{Builtin, Context};
 use crate::error::Result;
 use crate::interpreter::ExecResult;
@@ -97,6 +98,9 @@ impl Builtin for Hostname {
                 return Ok(ExecResult::ok(format!("{domain}\n")));
             }
             _ => {}
+        }
+        if let Some(arg) = ctx.args.iter().find(|a| a.len() > 1 && a.starts_with('-')) {
+            return Ok(super::invalid_option("hostname", arg, 255));
         }
         // Ignore any attempts to set hostname
         if !ctx.args.is_empty() {
@@ -270,6 +274,17 @@ impl Builtin for Whoami {
         ) {
             return Ok(r);
         }
+        match gnu_getopt("whoami", ctx.args, "", &[], true, 1) {
+            Ok((_, operands)) => {
+                if let Some(operand) = operands.first() {
+                    return Ok(ExecResult::err(
+                        format!("whoami: extra operand '{operand}'\n"),
+                        1,
+                    ));
+                }
+            }
+            Err(usage) => return Ok(usage),
+        }
         Ok(ExecResult::ok(format!("{}\n", self.username)))
     }
 }
@@ -306,61 +321,74 @@ impl Builtin for Id {
     async fn execute(&self, ctx: Context<'_>) -> Result<ExecResult> {
         if let Some(r) = super::check_help_version(
             ctx.args,
-            "Usage: id [OPTION]...\nPrint virtual user and group information.\n\n  -u, --user\tprint only the effective user ID\n  -g, --group\tprint only the effective group ID\n  -n, --name\tprint a name instead of a number (with -u or -g)\n  --help\tdisplay this help and exit\n  --version\toutput version information and exit\n",
+            "Usage: id [OPTION]... [USER]...\nPrint virtual user and group information.\n\n  -u, --user\tprint only the effective user ID\n  -g, --group\tprint only the effective group ID\n  -G, --groups\tprint all group IDs\n  -n, --name\tprint a name instead of a number (with -u, -g or -G)\n  -r, --real\tprint the real ID instead of the effective ID\n  -z, --zero\tdelimit entries with NUL characters\n  --help\tdisplay this help and exit\n  --version\toutput version information and exit\n",
             Some("id (bashkit) 0.1"),
         ) {
             return Ok(r);
         }
 
-        // Reject unknown options like GNU id; -u/-g/-n (and -un/-gn combos)
-        // are honored below, other real-id flags are accepted and ignored.
-        for arg in ctx.args {
-            if let Some(long) = arg.strip_prefix("--") {
-                match long.split('=').next().unwrap_or("") {
-                    "user" | "group" | "groups" | "name" | "real" | "zero" => {}
-                    _ => return Ok(super::invalid_option("id", arg, 1)),
-                }
-            } else if arg.starts_with('-') && arg.len() > 1 {
-                for c in arg[1..].chars() {
-                    match c {
-                        'u' | 'g' | 'G' | 'n' | 'r' | 'a' | 'z' => {}
-                        _ => return Ok(super::invalid_option("id", &format!("-{c}"), 1)),
-                    }
-                }
+        let (opts, users) = match gnu_getopt(
+            "id",
+            ctx.args,
+            "agGnruzZ",
+            &[
+                ("context", OptArg::No, 'Z'),
+                ("group", OptArg::No, 'g'),
+                ("groups", OptArg::No, 'G'),
+                ("name", OptArg::No, 'n'),
+                ("real", OptArg::No, 'r'),
+                ("user", OptArg::No, 'u'),
+                ("zero", OptArg::No, 'z'),
+            ],
+            true,
+            1,
+        ) {
+            Ok(parsed) => parsed,
+            Err(usage) => return Ok(usage),
+        };
+        let fail = |message: &str| Ok(ExecResult::err(format!("id: {message}\n"), 1));
+        let has = |key: char| opts.iter().any(|opt| opt.key == key);
+        if has('Z') {
+            return fail("--context (-Z) works only on an SELinux-enabled kernel");
+        }
+        // One user with one group: `-g` and `-G` agree, and real and
+        // effective IDs are the same.
+        let choices = ['u', 'g', 'G'].into_iter().filter(|key| has(*key)).count();
+        if choices > 1 {
+            return fail("cannot print \"only\" of more than one choice");
+        }
+        if choices == 0 && (has('n') || has('r')) {
+            return fail("cannot print only names or real IDs in default format");
+        }
+        if choices == 0 && has('z') {
+            return fail("option --zero not permitted in default format");
+        }
+        let line = if choices == 0 {
+            format!(
+                "uid={}({}) gid={}({}) groups={}({})",
+                SANDBOX_UID, self.username, SANDBOX_GID, self.username, SANDBOX_GID, self.username
+            )
+        } else if has('n') {
+            self.username.clone()
+        } else if has('u') {
+            SANDBOX_UID.to_string()
+        } else {
+            SANDBOX_GID.to_string()
+        };
+        let end = if has('z') { '\0' } else { '\n' };
+        if users.is_empty() {
+            return Ok(ExecResult::ok(format!("{line}{end}")));
+        }
+        let mut output = String::new();
+        let mut errors = super::OperandErrors::default();
+        for user in &users {
+            if *user == self.username || *user == SANDBOX_UID.to_string() {
+                output.push_str(&format!("{line}{end}"));
+            } else {
+                errors.note(format!("id: '{user}': no such user"));
             }
         }
-
-        // Check for specific flags
-        for arg in ctx.args {
-            match arg.as_str() {
-                "-u" | "--user" => {
-                    return Ok(ExecResult::ok(format!("{}\n", SANDBOX_UID)));
-                }
-                "-g" | "--group" => {
-                    return Ok(ExecResult::ok(format!("{}\n", SANDBOX_GID)));
-                }
-                "-n" | "--name" => {
-                    // -n is usually combined with -u or -g
-                    continue;
-                }
-                _ => {}
-            }
-        }
-
-        // Check for -un or -gn combinations
-        let args_str: String = ctx.args.iter().map(|s| s.as_str()).collect();
-        if args_str.contains('u') && args_str.contains('n') {
-            return Ok(ExecResult::ok(format!("{}\n", self.username)));
-        }
-        if args_str.contains('g') && args_str.contains('n') {
-            return Ok(ExecResult::ok(format!("{}\n", self.username)));
-        }
-
-        // Default output format
-        Ok(ExecResult::ok(format!(
-            "uid={}({}) gid={}({}) groups={}({})\n",
-            SANDBOX_UID, self.username, SANDBOX_GID, self.username, SANDBOX_GID, self.username
-        )))
+        Ok(errors.finish(ExecResult::ok(output)))
     }
 }
 

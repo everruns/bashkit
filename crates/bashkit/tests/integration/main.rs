@@ -59,6 +59,8 @@ pub mod coreutils_differential_tests;
 pub mod cp_directory_dot_tests;
 pub mod credential_injection_tests;
 pub mod curl_data_compat_tests;
+#[cfg(feature = "http_client")]
+pub mod curl_option_tests;
 pub mod custom_builtins_tests;
 pub mod custom_fs_tests;
 pub mod function_metadata_security_tests;
@@ -227,6 +229,7 @@ pub mod tty_tests;
 pub mod typescript_integration_tests;
 pub mod typescript_security_tests;
 pub mod unicode_security_tests;
+pub mod unknown_option_tests;
 pub mod unset_function_tests;
 pub mod urandom_tests;
 pub mod vfs_separator_tests;

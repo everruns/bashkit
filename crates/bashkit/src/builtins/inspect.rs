@@ -3,7 +3,9 @@
 use super::clap_cache::cached_command;
 use async_trait::async_trait;
 
+use super::arg_parser::{OptArg, gnu_getopt};
 use super::ls::quoting::{QuotingStyle, quote_name};
+use super::overwrite::unsupported;
 use super::{Builtin, Context, resolve_path};
 use crate::error::Result;
 use crate::fs::FileType;
@@ -41,8 +43,140 @@ impl Builtin for Less {
             return Ok(ExecResult::ok(String::new()));
         }
 
+        let PagerArgs {
+            files, warnings, ..
+        } = less_args(ctx.args);
+        let result = self.show(&ctx, &files).await?;
+        Ok(ExecResult {
+            stderr: format!("{warnings}{}", result.stderr).into(),
+            ..result
+        })
+    }
+}
+
+/// The command line of `less` or `more`.
+pub(crate) struct PagerArgs {
+    pub(crate) files: Vec<String>,
+    /// About options that do not exist: `less` says so and goes on.
+    pub(crate) warnings: String,
+    #[cfg_attr(not(feature = "terminal"), allow(dead_code))]
+    pub(crate) quit_if_one_screen: bool,
+}
+
+/// Read `less` options. They change only what a terminal shows, so all but
+/// `-F` are dropped, with their values. The first file ends the options.
+pub(crate) fn less_args(args: &[String]) -> PagerArgs {
+    const FLAGS: &str = "aABcdeEfFgGiIJKLmMnNqQrRsSuUwWX~";
+    const WITH_VALUE: &str = "bDhjkoOpPtTxyz\"#";
+    const LONG_FLAGS: &str = "search-skip-screen auto-buffers clear-screen dumb quit-at-eof \
+        force quit-if-one-screen hilite-search ignore-case status-column quit-on-intr \
+        no-lessopen long-prompt line-numbers quiet silent raw-control-chars \
+        squeeze-blank-lines chop-long-lines underline-special hilite-unread no-init tilde \
+        autosave color-default exit-follow-on-close file-size follow-name form-feed \
+        incsearch intr line-num-width modelines mouse no-edit-warn no-histdups no-keypad \
+        no-number-headers no-paste no-poll no-search-headers no-vbell old-bot proc-backspace \
+        proc-return proc-tab redraw-on-quit rscroll save-marks search-options \
+        show-preproc-errors status-col-width status-line use-backslash use-color wordwrap";
+    const LONG_WITH_VALUE: &str = "buffers color cmd header jump-target lesskey-content \
+        lesskey-file lesskey-src log-file match-shift max-back-scroll max-forw-scroll pattern \
+        prompt quotes shift tabs tag tag-file wheel-lines window";
+    let mut parsed = PagerArgs {
+        files: Vec::new(),
+        warnings: String::new(),
+        quit_if_one_screen: false,
+    };
+    let mut warn = |option: String| {
+        parsed.warnings.push_str(&format!(
+            "There is no {option} option (\"less --help\" for help)\n"
+        ));
+    };
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        if arg == "--" {
+            break;
+        } else if let Some(long) = arg.strip_prefix("--") {
+            let (name, value) = match long.split_once('=') {
+                Some((name, value)) => (name, Some(value)),
+                None => (long, None),
+            };
+            let lower = name.to_ascii_lowercase();
+            let is = |list: &str| list.split_whitespace().any(|w| w.starts_with(&lower));
+            if is(LONG_WITH_VALUE) {
+                if value.is_none() {
+                    args.next();
+                }
+            } else if !is(LONG_FLAGS) {
+                warn(name.to_string());
+            }
+            parsed.quit_if_one_screen |= lower == "quit-if-one-screen";
+        } else if arg.starts_with('-') && arg.len() > 1 {
+            for (i, letter) in arg.char_indices().skip(1) {
+                if WITH_VALUE.contains(letter) {
+                    if i + letter.len_utf8() == arg.len() {
+                        args.next();
+                    }
+                    break;
+                }
+                // `-5` is the size of a screen.
+                if !FLAGS.contains(letter) && !letter.is_ascii_digit() {
+                    warn(format!("-{letter}"));
+                    break;
+                }
+                parsed.quit_if_one_screen |= letter == 'F';
+            }
+        } else if !(arg.starts_with('+') && arg.len() > 1) {
+            parsed.files.push(arg.clone());
+            break;
+        }
+    }
+    parsed.files.extend(args.cloned());
+    parsed
+}
+
+/// Read `more` options, which outside a terminal change nothing either.
+#[cfg(feature = "terminal")]
+#[allow(clippy::result_large_err)]
+pub(crate) fn more_args(args: &[String]) -> std::result::Result<PagerArgs, ExecResult> {
+    // `-5` is the size of a screen, `+5` and `+/word` the place to start.
+    let is_number = |digits: &str| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit());
+    let args: Vec<String> = args
+        .iter()
+        .filter(|arg| match arg.split_at_checked(1) {
+            Some(("-", rest)) => !is_number(rest),
+            Some(("+", rest)) => !is_number(rest) && !rest.starts_with('/'),
+            _ => true,
+        })
+        .cloned()
+        .collect();
+    let (_, files) = gnu_getopt(
+        "more",
+        &args,
+        "dflcpesun:",
+        &[
+            ("clean-print", OptArg::No, 'p'),
+            ("exit-on-eof", OptArg::No, 'e'),
+            ("lines", OptArg::Required, 'n'),
+            ("logical", OptArg::No, 'f'),
+            ("no-pause", OptArg::No, 'l'),
+            ("plain", OptArg::No, 'u'),
+            ("print-over", OptArg::No, 'c'),
+            ("silent", OptArg::No, 'd'),
+            ("squeeze", OptArg::No, 's'),
+        ],
+        true,
+        1,
+    )?;
+    Ok(PagerArgs {
+        files,
+        warnings: String::new(),
+        quit_if_one_screen: true,
+    })
+}
+
+impl Less {
+    /// Print `files`, or stdin.
+    pub(crate) async fn show(&self, ctx: &Context<'_>, files: &[String]) -> Result<ExecResult> {
         let mut output = String::new();
-        let files: Vec<_> = ctx.args.iter().filter(|a| !a.starts_with('-')).collect();
 
         if files.is_empty() {
             if let Some(stdin) = ctx.stdin {
@@ -95,7 +229,7 @@ impl Builtin for File {
     async fn execute(&self, ctx: Context<'_>) -> Result<ExecResult> {
         if let Some(r) = super::check_help_version(
             ctx.args,
-            "Usage: file FILE...\nDetermine file type.\n\n  --help\tdisplay this help and exit\n  --version\toutput version information and exit\n",
+            "Usage: file [OPTION...] FILE...\nDetermine file type.\n\n  -b, --brief\tdo not print file names\n  -E\t\tfail if a file cannot be read\n  -F, --separator=STRING\tuse STRING after the file name instead of ':'\n  -h, --no-dereference\tdo not follow symbolic links (default)\n  -i, --mime\tprint the MIME type and encoding\n      --mime-type\tprint the MIME type\n      --mime-encoding\tprint the MIME encoding\n  -L, --dereference\tfollow symbolic links\n  -0, --print0\tend each file name with NUL\n  --help\tdisplay this help and exit\n  --version\toutput version information and exit\n",
             Some("file (bashkit) 0.1"),
         ) {
             return Ok(r);
@@ -107,8 +241,30 @@ impl Builtin for File {
             ));
         }
 
+        let (opts, files) = match gnu_getopt("file", ctx.args, FILE_SHORT, FILE_LONG, true, 1) {
+            Ok(parsed) => parsed,
+            Err(usage) => return Ok(usage),
+        };
+        let mut style = FileStyle::default();
+        for opt in opts {
+            match opt.key {
+                'b' => style.brief = true,
+                'i' => (style.mime, style.encoding) = (true, true),
+                't' => (style.mime, style.encoding) = (true, false),
+                'g' => (style.mime, style.encoding) = (false, true),
+                'F' => style.separator = opt.value.unwrap_or_default(),
+                '0' => style.nul = true,
+                'L' => style.follow = true,
+                'h' => style.follow = false,
+                'E' => style.fail = true,
+                // No effect here: names are not padded, there are no special
+                // files to skip, and output is not held back.
+                'k' | 'N' | 'n' | 'p' | 'r' | 's' | 'S' => {}
+                key => return Ok(unsupported("file", FILE_LONG, key)),
+            }
+        }
+
         let mut output = String::new();
-        let files: Vec<_> = ctx.args.iter().filter(|a| !a.starts_with('-')).collect();
 
         if files.is_empty() {
             return Ok(ExecResult::err(
@@ -117,17 +273,36 @@ impl Builtin for File {
             ));
         }
 
-        for file in files {
+        for file in &files {
+            if file.as_str() == "-" {
+                let content = ctx.stdin_bytes().unwrap_or_default();
+                let kind = determine_file_content_type(content);
+                output.push_str(&style.line("/dev/stdin", &kind, content));
+                continue;
+            }
             let path = resolve_path(ctx.cwd, file);
 
-            // `file` describes a link itself.
-            let Ok(metadata) = ctx.fs.lstat(&path).await else {
-                output.push_str(&format!(
-                    "{}: cannot open '{}' (No such file or directory)\n",
-                    file, file
-                ));
+            // `file` describes a link itself, unless -L is given.
+            let found = match style.follow {
+                true => ctx.fs.stat(&path).await,
+                false => ctx.fs.lstat(&path).await,
+            };
+            let Ok(metadata) = found else {
+                if style.fail {
+                    return Ok(ExecResult::with_code(
+                        format!(
+                            "{output}{file}: ERROR: cannot stat '{file}' (No such file or directory)\n"
+                        ),
+                        1,
+                    ));
+                }
+                let missing = format!("cannot open '{file}' (No such file or directory)");
+                output.push_str(&style.prefix(file));
+                output.push_str(&missing);
+                output.push('\n');
                 continue;
             };
+            let mut content = Vec::new();
             let file_type_str = match metadata.file_type {
                 FileType::Directory => "directory".to_string(),
                 FileType::Symlink => {
@@ -142,17 +317,139 @@ impl Builtin for File {
                         "empty".to_string()
                     } else {
                         // Read some bytes to determine content type
-                        let content = ctx.fs.read_file(&path).await?;
+                        content = ctx.fs.read_file(&path).await?;
                         determine_file_content_type(&content)
                     }
                 }
                 FileType::Fifo => "fifo (named pipe)".to_string(),
             };
 
-            output.push_str(&format!("{}: {}\n", file, file_type_str));
+            output.push_str(&style.line(file, &file_type_str, &content));
         }
 
         Ok(ExecResult::ok(output))
+    }
+}
+
+const FILE_SHORT: &str = "0bcCde:Ef:F:hiklLm:nNpP:rsSvzZ";
+/// `A`, `t`, `g`, `x` and `X` are keys only, for long options without a short one.
+const FILE_LONG: &[(&str, OptArg, char)] = &[
+    ("apple", OptArg::No, 'A'),
+    ("brief", OptArg::No, 'b'),
+    ("checking-printout", OptArg::No, 'c'),
+    ("compile", OptArg::No, 'C'),
+    ("debug", OptArg::No, 'd'),
+    ("dereference", OptArg::No, 'L'),
+    ("exclude", OptArg::Required, 'e'),
+    ("exclude-quiet", OptArg::Required, 'X'),
+    ("extension", OptArg::No, 'x'),
+    ("files-from", OptArg::Required, 'f'),
+    ("keep-going", OptArg::No, 'k'),
+    ("list", OptArg::No, 'l'),
+    ("magic-file", OptArg::Required, 'm'),
+    ("mime", OptArg::No, 'i'),
+    ("mime-encoding", OptArg::No, 'g'),
+    ("mime-type", OptArg::No, 't'),
+    ("no-buffer", OptArg::No, 'n'),
+    ("no-dereference", OptArg::No, 'h'),
+    ("no-pad", OptArg::No, 'N'),
+    ("no-sandbox", OptArg::No, 'S'),
+    ("parameter", OptArg::Required, 'P'),
+    ("preserve-date", OptArg::No, 'p'),
+    ("print0", OptArg::No, '0'),
+    ("raw", OptArg::No, 'r'),
+    ("separator", OptArg::Required, 'F'),
+    ("special-files", OptArg::No, 's'),
+    ("uncompress", OptArg::No, 'z'),
+    ("uncompress-noreport", OptArg::No, 'Z'),
+];
+
+/// How `file` prints a line.
+struct FileStyle {
+    brief: bool,
+    /// `--mime-type`, and with `encoding` also `-i`.
+    mime: bool,
+    encoding: bool,
+    separator: String,
+    nul: bool,
+    follow: bool,
+    /// `-E`: a missing file ends the run with status 1.
+    fail: bool,
+}
+
+impl Default for FileStyle {
+    fn default() -> Self {
+        Self {
+            brief: false,
+            mime: false,
+            encoding: false,
+            separator: ":".to_string(),
+            nul: false,
+            follow: false,
+            fail: false,
+        }
+    }
+}
+
+impl FileStyle {
+    fn prefix(&self, name: &str) -> String {
+        if self.brief {
+            return String::new();
+        }
+        let nul = if self.nul { "\0" } else { "" };
+        format!("{name}{nul}{} ", self.separator)
+    }
+
+    fn line(&self, name: &str, kind: &str, content: &[u8]) -> String {
+        let encoding = match kind {
+            _ if content.is_empty() => "binary",
+            _ if content.contains(&0) => "binary",
+            _ if content.is_ascii() => "us-ascii",
+            _ if std::str::from_utf8(content).is_ok() => "utf-8",
+            _ => "binary",
+        };
+        let what = match (self.mime, self.encoding) {
+            (false, false) => kind.to_string(),
+            (true, false) => mime_type(kind, content).to_string(),
+            (false, true) => encoding.to_string(),
+            (true, true) => format!("{}; charset={encoding}", mime_type(kind, content)),
+        };
+        format!("{}{what}\n", self.prefix(name))
+    }
+}
+
+/// The MIME type for what [`determine_file_content_type`] or `file` said.
+fn mime_type(kind: &str, content: &[u8]) -> &'static str {
+    match kind {
+        "directory" => "inode/directory",
+        "empty" => "inode/x-empty",
+        "fifo (named pipe)" => "inode/fifo",
+        "ELF executable" => "application/x-executable",
+        "Zip archive" => "application/zip",
+        "gzip compressed data" => "application/gzip",
+        "bzip2 compressed data" => "application/x-bzip2",
+        "XZ compressed data" => "application/x-xz",
+        "PNG image data" => "image/png",
+        "JPEG image data" => "image/jpeg",
+        "GIF image data" => "image/gif",
+        "PDF document" => "application/pdf",
+        "RIFF (little-endian) data" => match content.get(8..12) {
+            Some(b"WAVE") => "audio/x-wav",
+            Some(b"WEBP") => "image/webp",
+            Some(b"AVI ") => "video/x-msvideo",
+            _ => "application/octet-stream",
+        },
+        "Bourne-Again shell script" => "text/x-shellscript",
+        "Python script" => "text/x-script.python",
+        "Perl script" => "text/x-perl",
+        "Ruby script" => "text/x-ruby",
+        "Node.js script" => "application/javascript",
+        "JSON text" => "application/json",
+        "XML text" => "text/xml",
+        "HTML document" => "text/html",
+        "data" => "application/octet-stream",
+        _ if kind.starts_with("symbolic link") => "inode/symlink",
+        _ => "text/plain",
     }
 }
 
@@ -346,7 +643,10 @@ impl Builtin for Stat {
                     None
                 };
                 output.push_str(&format_stat(file, &metadata, fmt, target.as_deref(), tz));
-                output.push('\n');
+                // --printf adds no newline of its own.
+                if matches.contains_id("format") {
+                    output.push('\n');
+                }
             } else if terse {
                 output.push_str(&terse_stat_format(file, &metadata));
             } else {
