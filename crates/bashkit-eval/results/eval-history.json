@@ -1,0 +1,4400 @@
+[
+ {
+  "id": "eval-anthropic-claude-haiku-4-5-2026-02-07-052023",
+  "kind": "llm-eval",
+  "provider": "anthropic",
+  "model": "claude-haiku-4-5",
+  "baseline": null,
+  "label": "anthropic/claude-haiku-4-5",
+  "date": "2026-02-07",
+  "timestamp": "2026-02-07T05:20:23Z",
+  "source": "crates/bashkit-eval/results/eval-anthropic-claude-haiku-4-5-2026-02-07-052023.json",
+  "reportSource": "crates/bashkit-eval/results/eval-anthropic-claude-haiku-4-5-2026-02-07-052023.md",
+  "tasks": 25,
+  "passed": 19,
+  "scorePct": 91.5,
+  "toolSuccessPct": 80.2,
+  "avgTurns": 5.4,
+  "avgToolCalls": 4.64,
+  "avgDurationMs": 9881,
+  "inputTokens": 312188,
+  "outputTokens": 29393,
+  "categories": [
+   {
+    "category": "text_processing",
+    "tasks": 3,
+    "passed": 1,
+    "rate": 50
+   },
+   {
+    "category": "complex_tasks",
+    "tasks": 3,
+    "passed": 0,
+    "rate": 75
+   },
+   {
+    "category": "data_transformation",
+    "tasks": 3,
+    "passed": 2,
+    "rate": 93.8
+   },
+   {
+    "category": "file_operations",
+    "tasks": 3,
+    "passed": 3,
+    "rate": 100
+   },
+   {
+    "category": "scripting",
+    "tasks": 3,
+    "passed": 3,
+    "rate": 100
+   },
+   {
+    "category": "archive_operations",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "system_info",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "jq_mastery",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "error_recovery",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "pipelines",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ },
+ {
+  "id": "eval-openai-gpt-5.2-2026-02-07-052037",
+  "kind": "llm-eval",
+  "provider": "openai",
+  "model": "gpt-5.2",
+  "baseline": null,
+  "label": "openai/gpt-5.2",
+  "date": "2026-02-07",
+  "timestamp": "2026-02-07T05:20:37Z",
+  "source": "crates/bashkit-eval/results/eval-openai-gpt-5.2-2026-02-07-052037.json",
+  "reportSource": "crates/bashkit-eval/results/eval-openai-gpt-5.2-2026-02-07-052037.md",
+  "tasks": 25,
+  "passed": 19,
+  "scorePct": 86.8,
+  "toolSuccessPct": 57.1,
+  "avgTurns": 4.2,
+  "avgToolCalls": 3.36,
+  "avgDurationMs": 10059,
+  "inputTokens": 147871,
+  "outputTokens": 15067,
+  "categories": [
+   {
+    "category": "complex_tasks",
+    "tasks": 3,
+    "passed": 1,
+    "rate": 56.3
+   },
+   {
+    "category": "scripting",
+    "tasks": 3,
+    "passed": 1,
+    "rate": 66.7
+   },
+   {
+    "category": "text_processing",
+    "tasks": 3,
+    "passed": 2,
+    "rate": 87.5
+   },
+   {
+    "category": "data_transformation",
+    "tasks": 3,
+    "passed": 2,
+    "rate": 93.8
+   },
+   {
+    "category": "file_operations",
+    "tasks": 3,
+    "passed": 3,
+    "rate": 100
+   },
+   {
+    "category": "error_recovery",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "archive_operations",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "pipelines",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "jq_mastery",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "system_info",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ },
+ {
+  "id": "eval-anthropic-claude-opus-4-6-2026-02-07-052536",
+  "kind": "llm-eval",
+  "provider": "anthropic",
+  "model": "claude-opus-4-6",
+  "baseline": null,
+  "label": "anthropic/claude-opus-4-6",
+  "date": "2026-02-07",
+  "timestamp": "2026-02-07T05:25:36Z",
+  "source": "crates/bashkit-eval/results/eval-anthropic-claude-opus-4-6-2026-02-07-052536.json",
+  "reportSource": "crates/bashkit-eval/results/eval-anthropic-claude-opus-4-6-2026-02-07-052536.md",
+  "tasks": 25,
+  "passed": 17,
+  "scorePct": 86.8,
+  "toolSuccessPct": 75.2,
+  "avgTurns": 6.2,
+  "avgToolCalls": 5.64,
+  "avgDurationMs": 22480,
+  "inputTokens": 319405,
+  "outputTokens": 27106,
+  "categories": [
+   {
+    "category": "complex_tasks",
+    "tasks": 3,
+    "passed": 0,
+    "rate": 56.3
+   },
+   {
+    "category": "system_info",
+    "tasks": 2,
+    "passed": 1,
+    "rate": 71.4
+   },
+   {
+    "category": "pipelines",
+    "tasks": 2,
+    "passed": 1,
+    "rate": 80
+   },
+   {
+    "category": "scripting",
+    "tasks": 3,
+    "passed": 2,
+    "rate": 86.7
+   },
+   {
+    "category": "text_processing",
+    "tasks": 3,
+    "passed": 2,
+    "rate": 87.5
+   },
+   {
+    "category": "data_transformation",
+    "tasks": 3,
+    "passed": 2,
+    "rate": 93.8
+   },
+   {
+    "category": "file_operations",
+    "tasks": 3,
+    "passed": 3,
+    "rate": 100
+   },
+   {
+    "category": "jq_mastery",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "archive_operations",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "error_recovery",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ },
+ {
+  "id": "eval-anthropic-claude-haiku-4-5-2026-02-08-061414",
+  "kind": "llm-eval",
+  "provider": "anthropic",
+  "model": "claude-haiku-4-5",
+  "baseline": null,
+  "label": "anthropic/claude-haiku-4-5",
+  "date": "2026-02-08",
+  "timestamp": "2026-02-08T06:14:14Z",
+  "source": "crates/bashkit-eval/results/eval-anthropic-claude-haiku-4-5-2026-02-08-061414.json",
+  "reportSource": "crates/bashkit-eval/results/eval-anthropic-claude-haiku-4-5-2026-02-08-061414.md",
+  "tasks": 25,
+  "passed": 23,
+  "scorePct": 98.1,
+  "toolSuccessPct": 87.1,
+  "avgTurns": 4.48,
+  "avgToolCalls": 3.72,
+  "avgDurationMs": 6893,
+  "inputTokens": 166538,
+  "outputTokens": 19473,
+  "categories": [
+   {
+    "category": "scripting",
+    "tasks": 3,
+    "passed": 2,
+    "rate": 93.3
+   },
+   {
+    "category": "file_operations",
+    "tasks": 3,
+    "passed": 2,
+    "rate": 93.8
+   },
+   {
+    "category": "text_processing",
+    "tasks": 3,
+    "passed": 3,
+    "rate": 100
+   },
+   {
+    "category": "data_transformation",
+    "tasks": 3,
+    "passed": 3,
+    "rate": 100
+   },
+   {
+    "category": "complex_tasks",
+    "tasks": 3,
+    "passed": 3,
+    "rate": 100
+   },
+   {
+    "category": "system_info",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "archive_operations",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "pipelines",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "jq_mastery",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "error_recovery",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ },
+ {
+  "id": "eval-openai-gpt-5.2-2026-02-08-061445",
+  "kind": "llm-eval",
+  "provider": "openai",
+  "model": "gpt-5.2",
+  "baseline": null,
+  "label": "openai/gpt-5.2",
+  "date": "2026-02-08",
+  "timestamp": "2026-02-08T06:14:45Z",
+  "source": "crates/bashkit-eval/results/eval-openai-gpt-5.2-2026-02-08-061445.json",
+  "reportSource": "crates/bashkit-eval/results/eval-openai-gpt-5.2-2026-02-08-061445.md",
+  "tasks": 25,
+  "passed": 18,
+  "scorePct": 81.1,
+  "toolSuccessPct": 77.7,
+  "avgTurns": 4.84,
+  "avgToolCalls": 4.12,
+  "avgDurationMs": 8202,
+  "inputTokens": 84322,
+  "outputTokens": 9621,
+  "categories": [
+   {
+    "category": "archive_operations",
+    "tasks": 2,
+    "passed": 1,
+    "rate": 50
+   },
+   {
+    "category": "scripting",
+    "tasks": 3,
+    "passed": 1,
+    "rate": 53.3
+   },
+   {
+    "category": "data_transformation",
+    "tasks": 3,
+    "passed": 2,
+    "rate": 62.5
+   },
+   {
+    "category": "pipelines",
+    "tasks": 2,
+    "passed": 1,
+    "rate": 80
+   },
+   {
+    "category": "error_recovery",
+    "tasks": 2,
+    "passed": 1,
+    "rate": 85.7
+   },
+   {
+    "category": "complex_tasks",
+    "tasks": 3,
+    "passed": 2,
+    "rate": 87.5
+   },
+   {
+    "category": "text_processing",
+    "tasks": 3,
+    "passed": 3,
+    "rate": 100
+   },
+   {
+    "category": "file_operations",
+    "tasks": 3,
+    "passed": 3,
+    "rate": 100
+   },
+   {
+    "category": "system_info",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "jq_mastery",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ },
+ {
+  "id": "eval-anthropic-claude-opus-4-6-2026-02-08-062003",
+  "kind": "llm-eval",
+  "provider": "anthropic",
+  "model": "claude-opus-4-6",
+  "baseline": null,
+  "label": "anthropic/claude-opus-4-6",
+  "date": "2026-02-08",
+  "timestamp": "2026-02-08T06:20:03Z",
+  "source": "crates/bashkit-eval/results/eval-anthropic-claude-opus-4-6-2026-02-08-062003.json",
+  "reportSource": "crates/bashkit-eval/results/eval-anthropic-claude-opus-4-6-2026-02-08-062003.md",
+  "tasks": 25,
+  "passed": 21,
+  "scorePct": 93.4,
+  "toolSuccessPct": 87.4,
+  "avgTurns": 6.12,
+  "avgToolCalls": 5.72,
+  "avgDurationMs": 20885,
+  "inputTokens": 242338,
+  "outputTokens": 26325,
+  "categories": [
+   {
+    "category": "complex_tasks",
+    "tasks": 3,
+    "passed": 1,
+    "rate": 68.8
+   },
+   {
+    "category": "scripting",
+    "tasks": 3,
+    "passed": 2,
+    "rate": 93.3
+   },
+   {
+    "category": "data_transformation",
+    "tasks": 3,
+    "passed": 2,
+    "rate": 93.8
+   },
+   {
+    "category": "file_operations",
+    "tasks": 3,
+    "passed": 3,
+    "rate": 100
+   },
+   {
+    "category": "text_processing",
+    "tasks": 3,
+    "passed": 3,
+    "rate": 100
+   },
+   {
+    "category": "pipelines",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "jq_mastery",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "system_info",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "error_recovery",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "archive_operations",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ },
+ {
+  "id": "eval-openai-gpt-5.2-2026-02-09-054424",
+  "kind": "llm-eval",
+  "provider": "openai",
+  "model": "gpt-5.2",
+  "baseline": null,
+  "label": "openai/gpt-5.2",
+  "date": "2026-02-09",
+  "timestamp": "2026-02-09T05:44:24Z",
+  "source": "crates/bashkit-eval/results/eval-openai-gpt-5.2-2026-02-09-054424.json",
+  "reportSource": "crates/bashkit-eval/results/eval-openai-gpt-5.2-2026-02-09-054424.md",
+  "tasks": 37,
+  "passed": 23,
+  "scorePct": 79.9,
+  "toolSuccessPct": 71.3,
+  "avgTurns": 3.78,
+  "avgToolCalls": 2.92,
+  "avgDurationMs": 7805,
+  "inputTokens": 119122,
+  "outputTokens": 16864,
+  "categories": [
+   {
+    "category": "archive_operations",
+    "tasks": 2,
+    "passed": 0,
+    "rate": 16.7
+   },
+   {
+    "category": "scripting",
+    "tasks": 4,
+    "passed": 1,
+    "rate": 52.6
+   },
+   {
+    "category": "complex_tasks",
+    "tasks": 4,
+    "passed": 2,
+    "rate": 66.7
+   },
+   {
+    "category": "text_processing",
+    "tasks": 4,
+    "passed": 3,
+    "rate": 69.2
+   },
+   {
+    "category": "pipelines",
+    "tasks": 3,
+    "passed": 1,
+    "rate": 80
+   },
+   {
+    "category": "json_processing",
+    "tasks": 8,
+    "passed": 5,
+    "rate": 88.7
+   },
+   {
+    "category": "data_transformation",
+    "tasks": 5,
+    "passed": 4,
+    "rate": 89.7
+   },
+   {
+    "category": "file_operations",
+    "tasks": 3,
+    "passed": 3,
+    "rate": 100
+   },
+   {
+    "category": "error_recovery",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "system_info",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ },
+ {
+  "id": "eval-anthropic-claude-haiku-4-5-20251001-2026-02-09-054558",
+  "kind": "llm-eval",
+  "provider": "anthropic",
+  "model": "claude-haiku-4-5-20251001",
+  "baseline": null,
+  "label": "anthropic/claude-haiku-4-5-20251001",
+  "date": "2026-02-09",
+  "timestamp": "2026-02-09T05:45:58Z",
+  "source": "crates/bashkit-eval/results/eval-anthropic-claude-haiku-4-5-20251001-2026-02-09-054558.json",
+  "reportSource": "crates/bashkit-eval/results/eval-anthropic-claude-haiku-4-5-20251001-2026-02-09-054558.md",
+  "tasks": 37,
+  "passed": 32,
+  "scorePct": 94.6,
+  "toolSuccessPct": 80.7,
+  "avgTurns": 4.84,
+  "avgToolCalls": 4.05,
+  "avgDurationMs": 10345,
+  "inputTokens": 285917,
+  "outputTokens": 35290,
+  "categories": [
+   {
+    "category": "complex_tasks",
+    "tasks": 4,
+    "passed": 3,
+    "rate": 91.7
+   },
+   {
+    "category": "text_processing",
+    "tasks": 4,
+    "passed": 3,
+    "rate": 92.3
+   },
+   {
+    "category": "json_processing",
+    "tasks": 8,
+    "passed": 7,
+    "rate": 92.5
+   },
+   {
+    "category": "data_transformation",
+    "tasks": 5,
+    "passed": 4,
+    "rate": 93.1
+   },
+   {
+    "category": "scripting",
+    "tasks": 4,
+    "passed": 3,
+    "rate": 94.7
+   },
+   {
+    "category": "file_operations",
+    "tasks": 3,
+    "passed": 3,
+    "rate": 100
+   },
+   {
+    "category": "pipelines",
+    "tasks": 3,
+    "passed": 3,
+    "rate": 100
+   },
+   {
+    "category": "error_recovery",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "system_info",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "archive_operations",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ },
+ {
+  "id": "eval-anthropic-claude-opus-4-6-2026-02-09-142736",
+  "kind": "llm-eval",
+  "provider": "anthropic",
+  "model": "claude-opus-4-6",
+  "baseline": null,
+  "label": "anthropic/claude-opus-4-6",
+  "date": "2026-02-09",
+  "timestamp": "2026-02-09T14:27:36Z",
+  "source": "crates/bashkit-eval/results/eval-anthropic-claude-opus-4-6-2026-02-09-142736.json",
+  "reportSource": "crates/bashkit-eval/results/eval-anthropic-claude-opus-4-6-2026-02-09-142736.md",
+  "tasks": 37,
+  "passed": 29,
+  "scorePct": 87,
+  "toolSuccessPct": 82.3,
+  "avgTurns": 5.57,
+  "avgToolCalls": 5.35,
+  "avgDurationMs": 40907,
+  "inputTokens": 315328,
+  "outputTokens": 30847,
+  "categories": [
+   {
+    "category": "complex_tasks",
+    "tasks": 4,
+    "passed": 1,
+    "rate": 54.2
+   },
+   {
+    "category": "text_processing",
+    "tasks": 4,
+    "passed": 3,
+    "rate": 69.2
+   },
+   {
+    "category": "data_transformation",
+    "tasks": 5,
+    "passed": 3,
+    "rate": 89.7
+   },
+   {
+    "category": "json_processing",
+    "tasks": 8,
+    "passed": 7,
+    "rate": 90.6
+   },
+   {
+    "category": "scripting",
+    "tasks": 4,
+    "passed": 3,
+    "rate": 94.7
+   },
+   {
+    "category": "pipelines",
+    "tasks": 3,
+    "passed": 3,
+    "rate": 100
+   },
+   {
+    "category": "file_operations",
+    "tasks": 3,
+    "passed": 3,
+    "rate": 100
+   },
+   {
+    "category": "error_recovery",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "system_info",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "archive_operations",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ },
+ {
+  "id": "eval-anthropic-claude-sonnet-4-20250514-2026-02-17-230312",
+  "kind": "llm-eval",
+  "provider": "anthropic",
+  "model": "claude-sonnet-4-20250514",
+  "baseline": null,
+  "label": "anthropic/claude-sonnet-4-20250514",
+  "date": "2026-02-17",
+  "timestamp": "2026-02-17T23:03:12Z",
+  "source": "crates/bashkit-eval/results/eval-anthropic-claude-sonnet-4-20250514-2026-02-17-230312.json",
+  "reportSource": "crates/bashkit-eval/results/eval-anthropic-claude-sonnet-4-20250514-2026-02-17-230312.md",
+  "tasks": 3,
+  "passed": 3,
+  "scorePct": 100,
+  "toolSuccessPct": 100,
+  "avgTurns": 2.33,
+  "avgToolCalls": 1.33,
+  "avgDurationMs": 4522,
+  "inputTokens": 4468,
+  "outputTokens": 489,
+  "categories": [
+   {
+    "category": "basic",
+    "tasks": 3,
+    "passed": 3,
+    "rate": 100
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ },
+ {
+  "id": "eval-anthropic-claude-sonnet-4-20250514-2026-02-17-231336",
+  "kind": "llm-eval",
+  "provider": "anthropic",
+  "model": "claude-sonnet-4-20250514",
+  "baseline": null,
+  "label": "anthropic/claude-sonnet-4-20250514",
+  "date": "2026-02-17",
+  "timestamp": "2026-02-17T23:13:36Z",
+  "source": "crates/bashkit-eval/results/eval-anthropic-claude-sonnet-4-20250514-2026-02-17-231336.json",
+  "reportSource": "crates/bashkit-eval/results/eval-anthropic-claude-sonnet-4-20250514-2026-02-17-231336.md",
+  "tasks": 37,
+  "passed": 32,
+  "scorePct": 92.9,
+  "toolSuccessPct": 89,
+  "avgTurns": 5.73,
+  "avgToolCalls": 4.92,
+  "avgDurationMs": 16511,
+  "inputTokens": 248295,
+  "outputTokens": 30238,
+  "categories": [
+   {
+    "category": "complex_tasks",
+    "tasks": 4,
+    "passed": 2,
+    "rate": 62.5
+   },
+   {
+    "category": "text_processing",
+    "tasks": 4,
+    "passed": 3,
+    "rate": 92.3
+   },
+   {
+    "category": "scripting",
+    "tasks": 4,
+    "passed": 3,
+    "rate": 94.7
+   },
+   {
+    "category": "json_processing",
+    "tasks": 8,
+    "passed": 7,
+    "rate": 96.2
+   },
+   {
+    "category": "data_transformation",
+    "tasks": 5,
+    "passed": 5,
+    "rate": 100
+   },
+   {
+    "category": "file_operations",
+    "tasks": 3,
+    "passed": 3,
+    "rate": 100
+   },
+   {
+    "category": "pipelines",
+    "tasks": 3,
+    "passed": 3,
+    "rate": 100
+   },
+   {
+    "category": "archive_operations",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "system_info",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "error_recovery",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ },
+ {
+  "id": "eval-anthropic-claude-haiku-4-5-20251001-2026-02-25-044801",
+  "kind": "llm-eval",
+  "provider": "anthropic",
+  "model": "claude-haiku-4-5-20251001",
+  "baseline": null,
+  "label": "anthropic/claude-haiku-4-5-20251001",
+  "date": "2026-02-25",
+  "timestamp": "2026-02-25T04:48:01Z",
+  "source": "crates/bashkit-eval/results/eval-anthropic-claude-haiku-4-5-20251001-2026-02-25-044801.json",
+  "reportSource": "crates/bashkit-eval/results/eval-anthropic-claude-haiku-4-5-20251001-2026-02-25-044801.md",
+  "tasks": 37,
+  "passed": 35,
+  "scorePct": 97.8,
+  "toolSuccessPct": 96.2,
+  "avgTurns": 3.76,
+  "avgToolCalls": 2.81,
+  "avgDurationMs": 5195,
+  "inputTokens": 171357,
+  "outputTokens": 21399,
+  "categories": [
+   {
+    "category": "scripting",
+    "tasks": 4,
+    "passed": 3,
+    "rate": 89.5
+   },
+   {
+    "category": "json_processing",
+    "tasks": 8,
+    "passed": 7,
+    "rate": 96.2
+   },
+   {
+    "category": "data_transformation",
+    "tasks": 5,
+    "passed": 5,
+    "rate": 100
+   },
+   {
+    "category": "complex_tasks",
+    "tasks": 4,
+    "passed": 4,
+    "rate": 100
+   },
+   {
+    "category": "text_processing",
+    "tasks": 4,
+    "passed": 4,
+    "rate": 100
+   },
+   {
+    "category": "file_operations",
+    "tasks": 3,
+    "passed": 3,
+    "rate": 100
+   },
+   {
+    "category": "pipelines",
+    "tasks": 3,
+    "passed": 3,
+    "rate": 100
+   },
+   {
+    "category": "error_recovery",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "archive_operations",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "system_info",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ },
+ {
+  "id": "eval-openai-gpt-5.2-2026-02-25-044904",
+  "kind": "llm-eval",
+  "provider": "openai",
+  "model": "gpt-5.2",
+  "baseline": null,
+  "label": "openai/gpt-5.2",
+  "date": "2026-02-25",
+  "timestamp": "2026-02-25T04:49:04Z",
+  "source": "crates/bashkit-eval/results/eval-openai-gpt-5.2-2026-02-25-044904.json",
+  "reportSource": "crates/bashkit-eval/results/eval-openai-gpt-5.2-2026-02-25-044904.md",
+  "tasks": 37,
+  "passed": 27,
+  "scorePct": 86.4,
+  "toolSuccessPct": 72.5,
+  "avgTurns": 3.65,
+  "avgToolCalls": 2.76,
+  "avgDurationMs": 6598,
+  "inputTokens": 87447,
+  "outputTokens": 13514,
+  "categories": [
+   {
+    "category": "archive_operations",
+    "tasks": 2,
+    "passed": 0,
+    "rate": 50
+   },
+   {
+    "category": "scripting",
+    "tasks": 4,
+    "passed": 2,
+    "rate": 63.2
+   },
+   {
+    "category": "text_processing",
+    "tasks": 4,
+    "passed": 3,
+    "rate": 69.2
+   },
+   {
+    "category": "complex_tasks",
+    "tasks": 4,
+    "passed": 2,
+    "rate": 87.5
+   },
+   {
+    "category": "data_transformation",
+    "tasks": 5,
+    "passed": 4,
+    "rate": 89.7
+   },
+   {
+    "category": "pipelines",
+    "tasks": 3,
+    "passed": 2,
+    "rate": 90
+   },
+   {
+    "category": "json_processing",
+    "tasks": 8,
+    "passed": 7,
+    "rate": 92.5
+   },
+   {
+    "category": "file_operations",
+    "tasks": 3,
+    "passed": 3,
+    "rate": 100
+   },
+   {
+    "category": "system_info",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "error_recovery",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ },
+ {
+  "id": "eval-anthropic-claude-sonnet-4-20250514-2026-02-25-045328",
+  "kind": "llm-eval",
+  "provider": "anthropic",
+  "model": "claude-sonnet-4-20250514",
+  "baseline": null,
+  "label": "anthropic/claude-sonnet-4-20250514",
+  "date": "2026-02-25",
+  "timestamp": "2026-02-25T04:53:28Z",
+  "source": "crates/bashkit-eval/results/eval-anthropic-claude-sonnet-4-20250514-2026-02-25-045328.json",
+  "reportSource": "crates/bashkit-eval/results/eval-anthropic-claude-sonnet-4-20250514-2026-02-25-045328.md",
+  "tasks": 37,
+  "passed": 34,
+  "scorePct": 97.3,
+  "toolSuccessPct": 95.4,
+  "avgTurns": 4.97,
+  "avgToolCalls": 4.08,
+  "avgDurationMs": 14049,
+  "inputTokens": 196792,
+  "outputTokens": 24758,
+  "categories": [
+   {
+    "category": "scripting",
+    "tasks": 4,
+    "passed": 2,
+    "rate": 84.2
+   },
+   {
+    "category": "json_processing",
+    "tasks": 8,
+    "passed": 7,
+    "rate": 96.2
+   },
+   {
+    "category": "data_transformation",
+    "tasks": 5,
+    "passed": 5,
+    "rate": 100
+   },
+   {
+    "category": "complex_tasks",
+    "tasks": 4,
+    "passed": 4,
+    "rate": 100
+   },
+   {
+    "category": "text_processing",
+    "tasks": 4,
+    "passed": 4,
+    "rate": 100
+   },
+   {
+    "category": "file_operations",
+    "tasks": 3,
+    "passed": 3,
+    "rate": 100
+   },
+   {
+    "category": "pipelines",
+    "tasks": 3,
+    "passed": 3,
+    "rate": 100
+   },
+   {
+    "category": "error_recovery",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "archive_operations",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "system_info",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ },
+ {
+  "id": "eval-anthropic-claude-opus-4-6-2026-02-25-045611",
+  "kind": "llm-eval",
+  "provider": "anthropic",
+  "model": "claude-opus-4-6",
+  "baseline": null,
+  "label": "anthropic/claude-opus-4-6",
+  "date": "2026-02-25",
+  "timestamp": "2026-02-25T04:56:11Z",
+  "source": "crates/bashkit-eval/results/eval-anthropic-claude-opus-4-6-2026-02-25-045611.json",
+  "reportSource": "crates/bashkit-eval/results/eval-anthropic-claude-opus-4-6-2026-02-25-045611.md",
+  "tasks": 37,
+  "passed": 33,
+  "scorePct": 92.9,
+  "toolSuccessPct": 89.9,
+  "avgTurns": 4.97,
+  "avgToolCalls": 4.57,
+  "avgDurationMs": 18138,
+  "inputTokens": 275924,
+  "outputTokens": 32578,
+  "categories": [
+   {
+    "category": "complex_tasks",
+    "tasks": 4,
+    "passed": 3,
+    "rate": 70.8
+   },
+   {
+    "category": "scripting",
+    "tasks": 4,
+    "passed": 2,
+    "rate": 89.5
+   },
+   {
+    "category": "json_processing",
+    "tasks": 8,
+    "passed": 7,
+    "rate": 92.5
+   },
+   {
+    "category": "data_transformation",
+    "tasks": 5,
+    "passed": 5,
+    "rate": 100
+   },
+   {
+    "category": "text_processing",
+    "tasks": 4,
+    "passed": 4,
+    "rate": 100
+   },
+   {
+    "category": "pipelines",
+    "tasks": 3,
+    "passed": 3,
+    "rate": 100
+   },
+   {
+    "category": "file_operations",
+    "tasks": 3,
+    "passed": 3,
+    "rate": 100
+   },
+   {
+    "category": "archive_operations",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "system_info",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "error_recovery",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ },
+ {
+  "id": "eval-anthropic-claude-haiku-4-5-20251001-2026-02-27-040636",
+  "kind": "llm-eval",
+  "provider": "anthropic",
+  "model": "claude-haiku-4-5-20251001",
+  "baseline": null,
+  "label": "anthropic/claude-haiku-4-5-20251001",
+  "date": "2026-02-27",
+  "timestamp": "2026-02-27T04:06:36Z",
+  "source": "crates/bashkit-eval/results/eval-anthropic-claude-haiku-4-5-20251001-2026-02-27-040636.json",
+  "reportSource": "crates/bashkit-eval/results/eval-anthropic-claude-haiku-4-5-20251001-2026-02-27-040636.md",
+  "tasks": 52,
+  "passed": 43,
+  "scorePct": 91.7,
+  "toolSuccessPct": 92.8,
+  "avgTurns": 5.08,
+  "avgToolCalls": 4.29,
+  "avgDurationMs": 8366,
+  "inputTokens": 397596,
+  "outputTokens": 46276,
+  "categories": [
+   {
+    "category": "file_operations",
+    "tasks": 4,
+    "passed": 3,
+    "rate": 70.8
+   },
+   {
+    "category": "text_processing",
+    "tasks": 6,
+    "passed": 5,
+    "rate": 75
+   },
+   {
+    "category": "scripting",
+    "tasks": 7,
+    "passed": 4,
+    "rate": 86.5
+   },
+   {
+    "category": "code_search",
+    "tasks": 2,
+    "passed": 1,
+    "rate": 92.3
+   },
+   {
+    "category": "environment",
+    "tasks": 2,
+    "passed": 1,
+    "rate": 93.3
+   },
+   {
+    "category": "data_transformation",
+    "tasks": 6,
+    "passed": 5,
+    "rate": 94.6
+   },
+   {
+    "category": "pipelines",
+    "tasks": 5,
+    "passed": 4,
+    "rate": 95
+   },
+   {
+    "category": "json_processing",
+    "tasks": 8,
+    "passed": 8,
+    "rate": 100
+   },
+   {
+    "category": "complex_tasks",
+    "tasks": 6,
+    "passed": 6,
+    "rate": 100
+   },
+   {
+    "category": "error_recovery",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "archive_operations",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "system_info",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ },
+ {
+  "id": "eval-openai-gpt-5.2-2026-02-27-043813",
+  "kind": "llm-eval",
+  "provider": "openai",
+  "model": "gpt-5.2",
+  "baseline": null,
+  "label": "openai/gpt-5.2",
+  "date": "2026-02-27",
+  "timestamp": "2026-02-27T04:38:13Z",
+  "source": "crates/bashkit-eval/results/eval-openai-gpt-5.2-2026-02-27-043813.json",
+  "reportSource": "crates/bashkit-eval/results/eval-openai-gpt-5.2-2026-02-27-043813.md",
+  "tasks": 52,
+  "passed": 32,
+  "scorePct": 79.4,
+  "toolSuccessPct": 88.2,
+  "avgTurns": 3.38,
+  "avgToolCalls": 2.44,
+  "avgDurationMs": 6753,
+  "inputTokens": 123013,
+  "outputTokens": 20725,
+  "categories": [
+   {
+    "category": "archive_operations",
+    "tasks": 2,
+    "passed": 1,
+    "rate": 50
+   },
+   {
+    "category": "code_search",
+    "tasks": 2,
+    "passed": 0,
+    "rate": 53.8
+   },
+   {
+    "category": "scripting",
+    "tasks": 7,
+    "passed": 3,
+    "rate": 64.9
+   },
+   {
+    "category": "pipelines",
+    "tasks": 5,
+    "passed": 2,
+    "rate": 65
+   },
+   {
+    "category": "file_operations",
+    "tasks": 4,
+    "passed": 2,
+    "rate": 66.7
+   },
+   {
+    "category": "text_processing",
+    "tasks": 6,
+    "passed": 5,
+    "rate": 78.6
+   },
+   {
+    "category": "data_transformation",
+    "tasks": 6,
+    "passed": 4,
+    "rate": 80
+   },
+   {
+    "category": "environment",
+    "tasks": 2,
+    "passed": 1,
+    "rate": 86.7
+   },
+   {
+    "category": "complex_tasks",
+    "tasks": 6,
+    "passed": 4,
+    "rate": 89.5
+   },
+   {
+    "category": "json_processing",
+    "tasks": 8,
+    "passed": 6,
+    "rate": 94.6
+   },
+   {
+    "category": "error_recovery",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "system_info",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ },
+ {
+  "id": "eval-anthropic-claude-sonnet-4-6-2026-02-27-043854",
+  "kind": "llm-eval",
+  "provider": "anthropic",
+  "model": "claude-sonnet-4-6",
+  "baseline": null,
+  "label": "anthropic/claude-sonnet-4-6",
+  "date": "2026-02-27",
+  "timestamp": "2026-02-27T04:38:54Z",
+  "source": "crates/bashkit-eval/results/eval-anthropic-claude-sonnet-4-6-2026-02-27-043854.json",
+  "reportSource": "crates/bashkit-eval/results/eval-anthropic-claude-sonnet-4-6-2026-02-27-043854.md",
+  "tasks": 26,
+  "passed": 23,
+  "scorePct": 93.9,
+  "toolSuccessPct": 86.5,
+  "avgTurns": 4.5,
+  "avgToolCalls": 4,
+  "avgDurationMs": 15066,
+  "inputTokens": 211595,
+  "outputTokens": 27426,
+  "categories": [
+   {
+    "category": "archive_operations",
+    "tasks": 2,
+    "passed": 1,
+    "rate": 50
+   },
+   {
+    "category": "system_info",
+    "tasks": 2,
+    "passed": 1,
+    "rate": 57.1
+   },
+   {
+    "category": "complex_tasks",
+    "tasks": 3,
+    "passed": 2,
+    "rate": 93.8
+   },
+   {
+    "category": "text_processing",
+    "tasks": 3,
+    "passed": 3,
+    "rate": 100
+   },
+   {
+    "category": "scripting",
+    "tasks": 3,
+    "passed": 3,
+    "rate": 100
+   },
+   {
+    "category": "data_transformation",
+    "tasks": 3,
+    "passed": 3,
+    "rate": 100
+   },
+   {
+    "category": "file_operations",
+    "tasks": 3,
+    "passed": 3,
+    "rate": 100
+   },
+   {
+    "category": "json_processing",
+    "tasks": 3,
+    "passed": 3,
+    "rate": 100
+   },
+   {
+    "category": "pipelines",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "error_recovery",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ },
+ {
+  "id": "eval-anthropic-claude-opus-4-6-2026-02-27-043856",
+  "kind": "llm-eval",
+  "provider": "anthropic",
+  "model": "claude-opus-4-6",
+  "baseline": null,
+  "label": "anthropic/claude-opus-4-6",
+  "date": "2026-02-27",
+  "timestamp": "2026-02-27T04:38:56Z",
+  "source": "crates/bashkit-eval/results/eval-anthropic-claude-opus-4-6-2026-02-27-043856.json",
+  "reportSource": "crates/bashkit-eval/results/eval-anthropic-claude-opus-4-6-2026-02-27-043856.md",
+  "tasks": 23,
+  "passed": 23,
+  "scorePct": 100,
+  "toolSuccessPct": 90.5,
+  "avgTurns": 4.65,
+  "avgToolCalls": 4.13,
+  "avgDurationMs": 15994,
+  "inputTokens": 143073,
+  "outputTokens": 16086,
+  "categories": [
+   {
+    "category": "file_operations",
+    "tasks": 3,
+    "passed": 3,
+    "rate": 100
+   },
+   {
+    "category": "text_processing",
+    "tasks": 3,
+    "passed": 3,
+    "rate": 100
+   },
+   {
+    "category": "scripting",
+    "tasks": 3,
+    "passed": 3,
+    "rate": 100
+   },
+   {
+    "category": "data_transformation",
+    "tasks": 3,
+    "passed": 3,
+    "rate": 100
+   },
+   {
+    "category": "system_info",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "json_processing",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "error_recovery",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "pipelines",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "archive_operations",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "complex_tasks",
+    "tasks": 1,
+    "passed": 1,
+    "rate": 100
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ },
+ {
+  "id": "eval-openai-responses-gpt-5.3-codex-2026-02-27-055543",
+  "kind": "llm-eval",
+  "provider": "openai-responses",
+  "model": "gpt-5.3-codex",
+  "baseline": null,
+  "label": "openai-responses/gpt-5.3-codex",
+  "date": "2026-02-27",
+  "timestamp": "2026-02-27T05:55:43Z",
+  "source": "crates/bashkit-eval/results/eval-openai-responses-gpt-5.3-codex-2026-02-27-055543.json",
+  "reportSource": "crates/bashkit-eval/results/eval-openai-responses-gpt-5.3-codex-2026-02-27-055543.md",
+  "tasks": 37,
+  "passed": 30,
+  "scorePct": 93,
+  "toolSuccessPct": 71.6,
+  "avgTurns": 3.46,
+  "avgToolCalls": 2.57,
+  "avgDurationMs": 17155,
+  "inputTokens": 96511,
+  "outputTokens": 32865,
+  "categories": [
+   {
+    "category": "scripting",
+    "tasks": 4,
+    "passed": 3,
+    "rate": 78.9
+   },
+   {
+    "category": "error_recovery",
+    "tasks": 2,
+    "passed": 1,
+    "rate": 85.7
+   },
+   {
+    "category": "data_transformation",
+    "tasks": 5,
+    "passed": 3,
+    "rate": 86.2
+   },
+   {
+    "category": "complex_tasks",
+    "tasks": 4,
+    "passed": 2,
+    "rate": 87.5
+   },
+   {
+    "category": "file_operations",
+    "tasks": 3,
+    "passed": 2,
+    "rate": 93.8
+   },
+   {
+    "category": "json_processing",
+    "tasks": 8,
+    "passed": 8,
+    "rate": 100
+   },
+   {
+    "category": "text_processing",
+    "tasks": 4,
+    "passed": 4,
+    "rate": 100
+   },
+   {
+    "category": "pipelines",
+    "tasks": 3,
+    "passed": 3,
+    "rate": 100
+   },
+   {
+    "category": "system_info",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "archive_operations",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ },
+ {
+  "id": "eval-openai-gpt-5.2-2026-02-28-204052",
+  "kind": "llm-eval",
+  "provider": "openai",
+  "model": "gpt-5.2",
+  "baseline": null,
+  "label": "openai/gpt-5.2",
+  "date": "2026-02-28",
+  "timestamp": "2026-02-28T20:40:52Z",
+  "source": "crates/bashkit-eval/results/eval-openai-gpt-5.2-2026-02-28-204052.json",
+  "reportSource": "crates/bashkit-eval/results/eval-openai-gpt-5.2-2026-02-28-204052.md",
+  "tasks": 58,
+  "passed": 41,
+  "scorePct": 77.3,
+  "toolSuccessPct": 67.3,
+  "avgTurns": 3.55,
+  "avgToolCalls": 2.69,
+  "avgDurationMs": 7194,
+  "inputTokens": 200797,
+  "outputTokens": 28751,
+  "categories": [
+   {
+    "category": "config_management",
+    "tasks": 2,
+    "passed": 0,
+    "rate": 7.1
+   },
+   {
+    "category": "archive_operations",
+    "tasks": 2,
+    "passed": 1,
+    "rate": 33.3
+   },
+   {
+    "category": "build_simulation",
+    "tasks": 2,
+    "passed": 0,
+    "rate": 36.4
+   },
+   {
+    "category": "complex_tasks",
+    "tasks": 6,
+    "passed": 3,
+    "rate": 45.9
+   },
+   {
+    "category": "scripting",
+    "tasks": 7,
+    "passed": 3,
+    "rate": 64.9
+   },
+   {
+    "category": "file_operations",
+    "tasks": 4,
+    "passed": 3,
+    "rate": 70.8
+   },
+   {
+    "category": "text_processing",
+    "tasks": 6,
+    "passed": 5,
+    "rate": 85.7
+   },
+   {
+    "category": "pipelines",
+    "tasks": 5,
+    "passed": 4,
+    "rate": 90
+   },
+   {
+    "category": "json_processing",
+    "tasks": 8,
+    "passed": 7,
+    "rate": 96.4
+   },
+   {
+    "category": "data_transformation",
+    "tasks": 6,
+    "passed": 5,
+    "rate": 97.1
+   },
+   {
+    "category": "database_operations",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "code_search",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "system_info",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "error_recovery",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "environment",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ },
+ {
+  "id": "eval-anthropic-claude-haiku-4-5-20251001-2026-02-28-204232",
+  "kind": "llm-eval",
+  "provider": "anthropic",
+  "model": "claude-haiku-4-5-20251001",
+  "baseline": null,
+  "label": "anthropic/claude-haiku-4-5-20251001",
+  "date": "2026-02-28",
+  "timestamp": "2026-02-28T20:42:32Z",
+  "source": "crates/bashkit-eval/results/eval-anthropic-claude-haiku-4-5-20251001-2026-02-28-204232.json",
+  "reportSource": "crates/bashkit-eval/results/eval-anthropic-claude-haiku-4-5-20251001-2026-02-28-204232.md",
+  "tasks": 58,
+  "passed": 54,
+  "scorePct": 97.2,
+  "toolSuccessPct": 87.8,
+  "avgTurns": 4.9,
+  "avgToolCalls": 4.1,
+  "avgDurationMs": 8912,
+  "inputTokens": 546648,
+  "outputTokens": 69289,
+  "categories": [
+   {
+    "category": "config_management",
+    "tasks": 2,
+    "passed": 1,
+    "rate": 64.3
+   },
+   {
+    "category": "file_operations",
+    "tasks": 4,
+    "passed": 3,
+    "rate": 91.7
+   },
+   {
+    "category": "database_operations",
+    "tasks": 2,
+    "passed": 1,
+    "rate": 91.7
+   },
+   {
+    "category": "scripting",
+    "tasks": 7,
+    "passed": 6,
+    "rate": 97.3
+   },
+   {
+    "category": "json_processing",
+    "tasks": 8,
+    "passed": 8,
+    "rate": 100
+   },
+   {
+    "category": "data_transformation",
+    "tasks": 6,
+    "passed": 6,
+    "rate": 100
+   },
+   {
+    "category": "complex_tasks",
+    "tasks": 6,
+    "passed": 6,
+    "rate": 100
+   },
+   {
+    "category": "text_processing",
+    "tasks": 6,
+    "passed": 6,
+    "rate": 100
+   },
+   {
+    "category": "pipelines",
+    "tasks": 5,
+    "passed": 5,
+    "rate": 100
+   },
+   {
+    "category": "error_recovery",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "build_simulation",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "system_info",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "archive_operations",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "environment",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "code_search",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ },
+ {
+  "id": "eval-openresponses-gpt-5.3-codex-2026-02-28-205331",
+  "kind": "llm-eval",
+  "provider": "openresponses",
+  "model": "gpt-5.3-codex",
+  "baseline": null,
+  "label": "openresponses/gpt-5.3-codex",
+  "date": "2026-02-28",
+  "timestamp": "2026-02-28T20:53:31Z",
+  "source": "crates/bashkit-eval/results/eval-openresponses-gpt-5.3-codex-2026-02-28-205331.json",
+  "reportSource": "crates/bashkit-eval/results/eval-openresponses-gpt-5.3-codex-2026-02-28-205331.md",
+  "tasks": 58,
+  "passed": 51,
+  "scorePct": 91,
+  "toolSuccessPct": 82.8,
+  "avgTurns": 4.1,
+  "avgToolCalls": 3.21,
+  "avgDurationMs": 20302,
+  "inputTokens": 238948,
+  "outputTokens": 68519,
+  "categories": [
+   {
+    "category": "config_management",
+    "tasks": 2,
+    "passed": 0,
+    "rate": 21.4
+   },
+   {
+    "category": "file_operations",
+    "tasks": 4,
+    "passed": 3,
+    "rate": 66.7
+   },
+   {
+    "category": "build_simulation",
+    "tasks": 2,
+    "passed": 1,
+    "rate": 72.7
+   },
+   {
+    "category": "scripting",
+    "tasks": 7,
+    "passed": 6,
+    "rate": 89.2
+   },
+   {
+    "category": "data_transformation",
+    "tasks": 6,
+    "passed": 4,
+    "rate": 91.4
+   },
+   {
+    "category": "json_processing",
+    "tasks": 8,
+    "passed": 8,
+    "rate": 100
+   },
+   {
+    "category": "text_processing",
+    "tasks": 6,
+    "passed": 6,
+    "rate": 100
+   },
+   {
+    "category": "complex_tasks",
+    "tasks": 6,
+    "passed": 6,
+    "rate": 100
+   },
+   {
+    "category": "pipelines",
+    "tasks": 5,
+    "passed": 5,
+    "rate": 100
+   },
+   {
+    "category": "code_search",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "error_recovery",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "system_info",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "environment",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "database_operations",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "archive_operations",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ },
+ {
+  "id": "eval-anthropic-claude-opus-4-6-2026-02-28-205358",
+  "kind": "llm-eval",
+  "provider": "anthropic",
+  "model": "claude-opus-4-6",
+  "baseline": null,
+  "label": "anthropic/claude-opus-4-6",
+  "date": "2026-02-28",
+  "timestamp": "2026-02-28T20:53:58Z",
+  "source": "crates/bashkit-eval/results/eval-anthropic-claude-opus-4-6-2026-02-28-205358.json",
+  "reportSource": "crates/bashkit-eval/results/eval-anthropic-claude-opus-4-6-2026-02-28-205358.md",
+  "tasks": 58,
+  "passed": 50,
+  "scorePct": 91,
+  "toolSuccessPct": 87.7,
+  "avgTurns": 4.98,
+  "avgToolCalls": 4.64,
+  "avgDurationMs": 20817,
+  "inputTokens": 517521,
+  "outputTokens": 61283,
+  "categories": [
+   {
+    "category": "config_management",
+    "tasks": 2,
+    "passed": 1,
+    "rate": 57.1
+   },
+   {
+    "category": "build_simulation",
+    "tasks": 2,
+    "passed": 1,
+    "rate": 63.6
+   },
+   {
+    "category": "file_operations",
+    "tasks": 4,
+    "passed": 3,
+    "rate": 70.8
+   },
+   {
+    "category": "database_operations",
+    "tasks": 2,
+    "passed": 1,
+    "rate": 83.3
+   },
+   {
+    "category": "complex_tasks",
+    "tasks": 6,
+    "passed": 4,
+    "rate": 86.5
+   },
+   {
+    "category": "scripting",
+    "tasks": 7,
+    "passed": 6,
+    "rate": 91.9
+   },
+   {
+    "category": "json_processing",
+    "tasks": 8,
+    "passed": 7,
+    "rate": 96.4
+   },
+   {
+    "category": "text_processing",
+    "tasks": 6,
+    "passed": 6,
+    "rate": 100
+   },
+   {
+    "category": "data_transformation",
+    "tasks": 6,
+    "passed": 6,
+    "rate": 100
+   },
+   {
+    "category": "pipelines",
+    "tasks": 5,
+    "passed": 5,
+    "rate": 100
+   },
+   {
+    "category": "system_info",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "error_recovery",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "environment",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "archive_operations",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "code_search",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ },
+ {
+  "id": "eval-anthropic-claude-sonnet-4-6-2026-02-28-211120",
+  "kind": "llm-eval",
+  "provider": "anthropic",
+  "model": "claude-sonnet-4-6",
+  "baseline": null,
+  "label": "anthropic/claude-sonnet-4-6",
+  "date": "2026-02-28",
+  "timestamp": "2026-02-28T21:11:20Z",
+  "source": "crates/bashkit-eval/results/eval-anthropic-claude-sonnet-4-6-2026-02-28-211120.json",
+  "reportSource": "crates/bashkit-eval/results/eval-anthropic-claude-sonnet-4-6-2026-02-28-211120.md",
+  "tasks": 58,
+  "passed": 48,
+  "scorePct": 92.5,
+  "toolSuccessPct": 85.1,
+  "avgTurns": 5.16,
+  "avgToolCalls": 4.5,
+  "avgDurationMs": 21165,
+  "inputTokens": 561128,
+  "outputTokens": 67103,
+  "categories": [
+   {
+    "category": "archive_operations",
+    "tasks": 2,
+    "passed": 1,
+    "rate": 33.3
+   },
+   {
+    "category": "system_info",
+    "tasks": 2,
+    "passed": 1,
+    "rate": 57.1
+   },
+   {
+    "category": "config_management",
+    "tasks": 2,
+    "passed": 1,
+    "rate": 64.3
+   },
+   {
+    "category": "build_simulation",
+    "tasks": 2,
+    "passed": 1,
+    "rate": 72.7
+   },
+   {
+    "category": "scripting",
+    "tasks": 7,
+    "passed": 4,
+    "rate": 86.5
+   },
+   {
+    "category": "file_operations",
+    "tasks": 4,
+    "passed": 2,
+    "rate": 87.5
+   },
+   {
+    "category": "pipelines",
+    "tasks": 5,
+    "passed": 4,
+    "rate": 95
+   },
+   {
+    "category": "json_processing",
+    "tasks": 8,
+    "passed": 8,
+    "rate": 100
+   },
+   {
+    "category": "text_processing",
+    "tasks": 6,
+    "passed": 6,
+    "rate": 100
+   },
+   {
+    "category": "complex_tasks",
+    "tasks": 6,
+    "passed": 6,
+    "rate": 100
+   },
+   {
+    "category": "data_transformation",
+    "tasks": 6,
+    "passed": 6,
+    "rate": 100
+   },
+   {
+    "category": "code_search",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "environment",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "database_operations",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "error_recovery",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ },
+ {
+  "id": "scripting-eval-scripted-openai-gpt-5.4-2026-03-14-174422",
+  "kind": "scripting-eval",
+  "provider": "openai",
+  "model": "gpt-5.4",
+  "baseline": false,
+  "label": "openai/gpt-5.4",
+  "date": "2026-03-14",
+  "timestamp": "2026-03-14T17:44:22Z",
+  "source": "crates/bashkit-eval/results/scripting-eval-scripted-openai-gpt-5.4-2026-03-14-174422.json",
+  "reportSource": "crates/bashkit-eval/results/scripting-eval-scripted-openai-gpt-5.4-2026-03-14-174422.md",
+  "tasks": 4,
+  "passed": 3,
+  "scorePct": 93.1,
+  "toolSuccessPct": 92.9,
+  "avgTurns": 3.75,
+  "avgToolCalls": 3.5,
+  "avgDurationMs": 9262,
+  "inputTokens": 21808,
+  "outputTokens": 1830,
+  "categories": [
+   {
+    "category": "many_tools",
+    "tasks": 4,
+    "passed": 3,
+    "rate": 93.1
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ },
+ {
+  "id": "scripting-eval-scripted-openai-gpt-5.4-2026-03-14-174433",
+  "kind": "scripting-eval",
+  "provider": "openai",
+  "model": "gpt-5.4",
+  "baseline": false,
+  "label": "openai/gpt-5.4",
+  "date": "2026-03-14",
+  "timestamp": "2026-03-14T17:44:33Z",
+  "source": "crates/bashkit-eval/results/scripting-eval-scripted-openai-gpt-5.4-2026-03-14-174433.json",
+  "reportSource": "crates/bashkit-eval/results/scripting-eval-scripted-openai-gpt-5.4-2026-03-14-174433.md",
+  "tasks": 3,
+  "passed": 3,
+  "scorePct": 100,
+  "toolSuccessPct": 75,
+  "avgTurns": 2.33,
+  "avgToolCalls": 1.33,
+  "avgDurationMs": 3586,
+  "inputTokens": 5250,
+  "outputTokens": 540,
+  "categories": [
+   {
+    "category": "large_output",
+    "tasks": 3,
+    "passed": 3,
+    "rate": 100
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ },
+ {
+  "id": "scripting-eval-scripted-openai-gpt-5.4-2026-03-14-174446",
+  "kind": "scripting-eval",
+  "provider": "openai",
+  "model": "gpt-5.4",
+  "baseline": false,
+  "label": "openai/gpt-5.4",
+  "date": "2026-03-14",
+  "timestamp": "2026-03-14T17:44:46Z",
+  "source": "crates/bashkit-eval/results/scripting-eval-scripted-openai-gpt-5.4-2026-03-14-174446.json",
+  "reportSource": "crates/bashkit-eval/results/scripting-eval-scripted-openai-gpt-5.4-2026-03-14-174446.md",
+  "tasks": 3,
+  "passed": 2,
+  "scorePct": 84.6,
+  "toolSuccessPct": 100,
+  "avgTurns": 2,
+  "avgToolCalls": 1,
+  "avgDurationMs": 4256,
+  "inputTokens": 4136,
+  "outputTokens": 779,
+  "categories": [
+   {
+    "category": "paginated_responses",
+    "tasks": 3,
+    "passed": 2,
+    "rate": 84.6
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ },
+ {
+  "id": "scripting-eval-scripted-openai-gpt-5.4-2026-03-14-174458",
+  "kind": "scripting-eval",
+  "provider": "openai",
+  "model": "gpt-5.4",
+  "baseline": false,
+  "label": "openai/gpt-5.4",
+  "date": "2026-03-14",
+  "timestamp": "2026-03-14T17:44:58Z",
+  "source": "crates/bashkit-eval/results/scripting-eval-scripted-openai-gpt-5.4-2026-03-14-174458.json",
+  "reportSource": "crates/bashkit-eval/results/scripting-eval-scripted-openai-gpt-5.4-2026-03-14-174458.md",
+  "tasks": 4,
+  "passed": 0,
+  "scorePct": 75,
+  "toolSuccessPct": 100,
+  "avgTurns": 2.25,
+  "avgToolCalls": 1.5,
+  "avgDurationMs": 2898,
+  "inputTokens": 7151,
+  "outputTokens": 471,
+  "categories": [
+   {
+    "category": "discovery",
+    "tasks": 4,
+    "passed": 0,
+    "rate": 75
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ },
+ {
+  "id": "scripting-eval-baseline-openai-gpt-5.4-2026-03-14-174521",
+  "kind": "scripting-eval",
+  "provider": "openai",
+  "model": "gpt-5.4",
+  "baseline": true,
+  "label": "openai/gpt-5.4",
+  "date": "2026-03-14",
+  "timestamp": "2026-03-14T17:45:21Z",
+  "source": "crates/bashkit-eval/results/scripting-eval-baseline-openai-gpt-5.4-2026-03-14-174521.json",
+  "reportSource": "crates/bashkit-eval/results/scripting-eval-baseline-openai-gpt-5.4-2026-03-14-174521.md",
+  "tasks": 4,
+  "passed": 3,
+  "scorePct": 96.6,
+  "toolSuccessPct": 100,
+  "avgTurns": 3,
+  "avgToolCalls": 3.75,
+  "avgDurationMs": 5574,
+  "inputTokens": 12002,
+  "outputTokens": 1090,
+  "categories": [
+   {
+    "category": "many_tools",
+    "tasks": 4,
+    "passed": 3,
+    "rate": 96.6
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ },
+ {
+  "id": "scripting-eval-baseline-openai-gpt-5.4-2026-03-14-174530",
+  "kind": "scripting-eval",
+  "provider": "openai",
+  "model": "gpt-5.4",
+  "baseline": true,
+  "label": "openai/gpt-5.4",
+  "date": "2026-03-14",
+  "timestamp": "2026-03-14T17:45:30Z",
+  "source": "crates/bashkit-eval/results/scripting-eval-baseline-openai-gpt-5.4-2026-03-14-174530.json",
+  "reportSource": "crates/bashkit-eval/results/scripting-eval-baseline-openai-gpt-5.4-2026-03-14-174530.md",
+  "tasks": 3,
+  "passed": 2,
+  "scorePct": 90,
+  "toolSuccessPct": 100,
+  "avgTurns": 2,
+  "avgToolCalls": 1,
+  "avgDurationMs": 2889,
+  "inputTokens": 8019,
+  "outputTokens": 336,
+  "categories": [
+   {
+    "category": "large_output",
+    "tasks": 3,
+    "passed": 2,
+    "rate": 90
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ },
+ {
+  "id": "scripting-eval-baseline-openai-gpt-5.4-2026-03-14-174541",
+  "kind": "scripting-eval",
+  "provider": "openai",
+  "model": "gpt-5.4",
+  "baseline": true,
+  "label": "openai/gpt-5.4",
+  "date": "2026-03-14",
+  "timestamp": "2026-03-14T17:45:41Z",
+  "source": "crates/bashkit-eval/results/scripting-eval-baseline-openai-gpt-5.4-2026-03-14-174541.json",
+  "reportSource": "crates/bashkit-eval/results/scripting-eval-baseline-openai-gpt-5.4-2026-03-14-174541.md",
+  "tasks": 3,
+  "passed": 3,
+  "scorePct": 100,
+  "toolSuccessPct": 100,
+  "avgTurns": 3.33,
+  "avgToolCalls": 6.33,
+  "avgDurationMs": 3626,
+  "inputTokens": 5673,
+  "outputTokens": 472,
+  "categories": [
+   {
+    "category": "paginated_responses",
+    "tasks": 3,
+    "passed": 3,
+    "rate": 100
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ },
+ {
+  "id": "scripting-eval-scripted-openai-gpt-4o-2026-03-24-003610",
+  "kind": "scripting-eval",
+  "provider": "openai",
+  "model": "gpt-4o",
+  "baseline": false,
+  "label": "openai/gpt-4o",
+  "date": "2026-03-24",
+  "timestamp": "2026-03-24T00:36:10Z",
+  "source": "crates/bashkit-eval/results/scripting-eval-scripted-openai-gpt-4o-2026-03-24-003610.json",
+  "reportSource": "crates/bashkit-eval/results/scripting-eval-scripted-openai-gpt-4o-2026-03-24-003610.md",
+  "tasks": 4,
+  "passed": 3,
+  "scorePct": 91.7,
+  "toolSuccessPct": 100,
+  "avgTurns": 4,
+  "avgToolCalls": 3.25,
+  "avgDurationMs": 5151,
+  "inputTokens": 12253,
+  "outputTokens": 516,
+  "categories": [
+   {
+    "category": "discovery",
+    "tasks": 4,
+    "passed": 3,
+    "rate": 91.7
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ },
+ {
+  "id": "eval-anthropic-claude-haiku-4-5-20251001-2026-05-26-012523",
+  "kind": "llm-eval",
+  "provider": "anthropic",
+  "model": "claude-haiku-4-5-20251001",
+  "baseline": null,
+  "label": "anthropic/claude-haiku-4-5-20251001",
+  "date": "2026-05-26",
+  "timestamp": "2026-05-26T01:25:23Z",
+  "source": "crates/bashkit-eval/results/eval-anthropic-claude-haiku-4-5-20251001-2026-05-26-012523.json",
+  "reportSource": "crates/bashkit-eval/results/eval-anthropic-claude-haiku-4-5-20251001-2026-05-26-012523.md",
+  "tasks": 58,
+  "passed": 54,
+  "scorePct": 98.4,
+  "toolSuccessPct": 92.3,
+  "avgTurns": 4.28,
+  "avgToolCalls": 3.36,
+  "avgDurationMs": 8262,
+  "inputTokens": 372316,
+  "outputTokens": 53645,
+  "categories": [
+   {
+    "category": "file_operations",
+    "tasks": 4,
+    "passed": 3,
+    "rate": 91.7
+   },
+   {
+    "category": "scripting",
+    "tasks": 7,
+    "passed": 5,
+    "rate": 94.3
+   },
+   {
+    "category": "data_transformation",
+    "tasks": 6,
+    "passed": 5,
+    "rate": 97.1
+   },
+   {
+    "category": "json_processing",
+    "tasks": 8,
+    "passed": 8,
+    "rate": 100
+   },
+   {
+    "category": "text_processing",
+    "tasks": 6,
+    "passed": 6,
+    "rate": 100
+   },
+   {
+    "category": "complex_tasks",
+    "tasks": 6,
+    "passed": 6,
+    "rate": 100
+   },
+   {
+    "category": "pipelines",
+    "tasks": 5,
+    "passed": 5,
+    "rate": 100
+   },
+   {
+    "category": "environment",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "archive_operations",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "database_operations",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "config_management",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "error_recovery",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "system_info",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "build_simulation",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "code_search",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ },
+ {
+  "id": "eval-anthropic-claude-sonnet-4-6-2026-05-26-014508",
+  "kind": "llm-eval",
+  "provider": "anthropic",
+  "model": "claude-sonnet-4-6",
+  "baseline": null,
+  "label": "anthropic/claude-sonnet-4-6",
+  "date": "2026-05-26",
+  "timestamp": "2026-05-26T01:45:08Z",
+  "source": "crates/bashkit-eval/results/eval-anthropic-claude-sonnet-4-6-2026-05-26-014508.json",
+  "reportSource": "crates/bashkit-eval/results/eval-anthropic-claude-sonnet-4-6-2026-05-26-014508.md",
+  "tasks": 58,
+  "passed": 49,
+  "scorePct": 94,
+  "toolSuccessPct": 91,
+  "avgTurns": 4.12,
+  "avgToolCalls": 3.24,
+  "avgDurationMs": 20426,
+  "inputTokens": 413200,
+  "outputTokens": 68169,
+  "categories": [
+   {
+    "category": "system_info",
+    "tasks": 2,
+    "passed": 1,
+    "rate": 50
+   },
+   {
+    "category": "config_management",
+    "tasks": 2,
+    "passed": 1,
+    "rate": 64.3
+   },
+   {
+    "category": "code_search",
+    "tasks": 2,
+    "passed": 0,
+    "rate": 84.6
+   },
+   {
+    "category": "pipelines",
+    "tasks": 5,
+    "passed": 3,
+    "rate": 85
+   },
+   {
+    "category": "text_processing",
+    "tasks": 6,
+    "passed": 5,
+    "rate": 89.3
+   },
+   {
+    "category": "scripting",
+    "tasks": 7,
+    "passed": 5,
+    "rate": 91.4
+   },
+   {
+    "category": "json_processing",
+    "tasks": 8,
+    "passed": 8,
+    "rate": 100
+   },
+   {
+    "category": "complex_tasks",
+    "tasks": 6,
+    "passed": 6,
+    "rate": 100
+   },
+   {
+    "category": "data_transformation",
+    "tasks": 6,
+    "passed": 6,
+    "rate": 100
+   },
+   {
+    "category": "file_operations",
+    "tasks": 4,
+    "passed": 4,
+    "rate": 100
+   },
+   {
+    "category": "database_operations",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "environment",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "error_recovery",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "build_simulation",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "archive_operations",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ },
+ {
+  "id": "eval-anthropic-claude-opus-4-7-2026-05-26-020742",
+  "kind": "llm-eval",
+  "provider": "anthropic",
+  "model": "claude-opus-4-7",
+  "baseline": null,
+  "label": "anthropic/claude-opus-4-7",
+  "date": "2026-05-26",
+  "timestamp": "2026-05-26T02:07:42Z",
+  "source": "crates/bashkit-eval/results/eval-anthropic-claude-opus-4-7-2026-05-26-020742.json",
+  "reportSource": "crates/bashkit-eval/results/eval-anthropic-claude-opus-4-7-2026-05-26-020742.md",
+  "tasks": 58,
+  "passed": 56,
+  "scorePct": 97.8,
+  "toolSuccessPct": 90.3,
+  "avgTurns": 3.95,
+  "avgToolCalls": 3.02,
+  "avgDurationMs": 23349,
+  "inputTokens": 439514,
+  "outputTokens": 62545,
+  "categories": [
+   {
+    "category": "config_management",
+    "tasks": 2,
+    "passed": 1,
+    "rate": 64.3
+   },
+   {
+    "category": "file_operations",
+    "tasks": 4,
+    "passed": 3,
+    "rate": 91.7
+   },
+   {
+    "category": "json_processing",
+    "tasks": 8,
+    "passed": 8,
+    "rate": 100
+   },
+   {
+    "category": "scripting",
+    "tasks": 7,
+    "passed": 7,
+    "rate": 100
+   },
+   {
+    "category": "complex_tasks",
+    "tasks": 6,
+    "passed": 6,
+    "rate": 100
+   },
+   {
+    "category": "text_processing",
+    "tasks": 6,
+    "passed": 6,
+    "rate": 100
+   },
+   {
+    "category": "data_transformation",
+    "tasks": 6,
+    "passed": 6,
+    "rate": 100
+   },
+   {
+    "category": "pipelines",
+    "tasks": 5,
+    "passed": 5,
+    "rate": 100
+   },
+   {
+    "category": "error_recovery",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "database_operations",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "archive_operations",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "build_simulation",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "environment",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "code_search",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "system_info",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ },
+ {
+  "id": "eval-openai-gpt-5.5-2026-05-26-021853",
+  "kind": "llm-eval",
+  "provider": "openai",
+  "model": "gpt-5.5",
+  "baseline": null,
+  "label": "openai/gpt-5.5",
+  "date": "2026-05-26",
+  "timestamp": "2026-05-26T02:18:53Z",
+  "source": "crates/bashkit-eval/results/eval-openai-gpt-5.5-2026-05-26-021853.json",
+  "reportSource": "crates/bashkit-eval/results/eval-openai-gpt-5.5-2026-05-26-021853.md",
+  "tasks": 58,
+  "passed": 50,
+  "scorePct": 92.7,
+  "toolSuccessPct": 91.5,
+  "avgTurns": 3.02,
+  "avgToolCalls": 2.03,
+  "avgDurationMs": 11560,
+  "inputTokens": 117599,
+  "outputTokens": 32240,
+  "categories": [
+   {
+    "category": "file_operations",
+    "tasks": 4,
+    "passed": 2,
+    "rate": 66.7
+   },
+   {
+    "category": "system_info",
+    "tasks": 2,
+    "passed": 1,
+    "rate": 66.7
+   },
+   {
+    "category": "scripting",
+    "tasks": 7,
+    "passed": 6,
+    "rate": 88.6
+   },
+   {
+    "category": "pipelines",
+    "tasks": 5,
+    "passed": 4,
+    "rate": 90
+   },
+   {
+    "category": "data_transformation",
+    "tasks": 6,
+    "passed": 5,
+    "rate": 91.4
+   },
+   {
+    "category": "json_processing",
+    "tasks": 8,
+    "passed": 6,
+    "rate": 92.9
+   },
+   {
+    "category": "text_processing",
+    "tasks": 6,
+    "passed": 6,
+    "rate": 100
+   },
+   {
+    "category": "complex_tasks",
+    "tasks": 6,
+    "passed": 6,
+    "rate": 100
+   },
+   {
+    "category": "error_recovery",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "build_simulation",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "config_management",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "archive_operations",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "code_search",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "environment",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "database_operations",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ },
+ {
+  "id": "eval-openresponses-gpt-5.3-codex-2026-05-26-023642",
+  "kind": "llm-eval",
+  "provider": "openresponses",
+  "model": "gpt-5.3-codex",
+  "baseline": null,
+  "label": "openresponses/gpt-5.3-codex",
+  "date": "2026-05-26",
+  "timestamp": "2026-05-26T02:36:42Z",
+  "source": "crates/bashkit-eval/results/eval-openresponses-gpt-5.3-codex-2026-05-26-023642.json",
+  "reportSource": "crates/bashkit-eval/results/eval-openresponses-gpt-5.3-codex-2026-05-26-023642.md",
+  "tasks": 58,
+  "passed": 54,
+  "scorePct": 93,
+  "toolSuccessPct": 86.8,
+  "avgTurns": 2.97,
+  "avgToolCalls": 1.97,
+  "avgDurationMs": 14127,
+  "inputTokens": 91068,
+  "outputTokens": 48606,
+  "categories": [
+   {
+    "category": "system_info",
+    "tasks": 2,
+    "passed": 1,
+    "rate": 50
+   },
+   {
+    "category": "file_operations",
+    "tasks": 4,
+    "passed": 3,
+    "rate": 66.7
+   },
+   {
+    "category": "scripting",
+    "tasks": 7,
+    "passed": 5,
+    "rate": 68.6
+   },
+   {
+    "category": "json_processing",
+    "tasks": 8,
+    "passed": 8,
+    "rate": 100
+   },
+   {
+    "category": "data_transformation",
+    "tasks": 6,
+    "passed": 6,
+    "rate": 100
+   },
+   {
+    "category": "complex_tasks",
+    "tasks": 6,
+    "passed": 6,
+    "rate": 100
+   },
+   {
+    "category": "text_processing",
+    "tasks": 6,
+    "passed": 6,
+    "rate": 100
+   },
+   {
+    "category": "pipelines",
+    "tasks": 5,
+    "passed": 5,
+    "rate": 100
+   },
+   {
+    "category": "database_operations",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "build_simulation",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "archive_operations",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "config_management",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "environment",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "error_recovery",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   },
+   {
+    "category": "code_search",
+    "tasks": 2,
+    "passed": 2,
+    "rate": 100
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ },
+ {
+  "id": "mira-20260626T215632Z-fccf-anthropic-claude-opus-4-8",
+  "kind": "llm-eval",
+  "provider": "anthropic",
+  "model": "claude-opus-4-8",
+  "baseline": null,
+  "label": "anthropic/claude-opus-4-8",
+  "date": "2026-06-26",
+  "timestamp": "2026-06-26T21:56:32.000Z",
+  "source": "crates/bashkit-eval/results/mira/20260626T215632Z-fccf/report.json",
+  "reportSource": "crates/bashkit-eval/results/mira/20260626T215632Z-fccf/report.html",
+  "tasks": 58,
+  "passed": 55,
+  "scorePct": 94.8,
+  "toolSuccessPct": 95.7,
+  "avgTurns": 3.81,
+  "avgToolCalls": 2.83,
+  "avgDurationMs": 13216,
+  "inputTokens": 282219,
+  "outputTokens": 55980,
+  "categories": [
+   {
+    "tasks": 2,
+    "passed": 1,
+    "category": "config_management",
+    "rate": 50
+   },
+   {
+    "tasks": 4,
+    "passed": 3,
+    "category": "file_operations",
+    "rate": 75
+   },
+   {
+    "tasks": 7,
+    "passed": 6,
+    "category": "scripting",
+    "rate": 85.7
+   },
+   {
+    "tasks": 8,
+    "passed": 8,
+    "category": "json_processing",
+    "rate": 100
+   },
+   {
+    "tasks": 6,
+    "passed": 6,
+    "category": "text_processing",
+    "rate": 100
+   },
+   {
+    "tasks": 6,
+    "passed": 6,
+    "category": "data_transformation",
+    "rate": 100
+   },
+   {
+    "tasks": 6,
+    "passed": 6,
+    "category": "complex_tasks",
+    "rate": 100
+   },
+   {
+    "tasks": 5,
+    "passed": 5,
+    "category": "pipelines",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "error_recovery",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "system_info",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "archive_operations",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "code_search",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "environment",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "database_operations",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "build_simulation",
+    "rate": 100
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ },
+ {
+  "id": "mira-20260626T215632Z-fccf-anthropic-claude-haiku-4-5",
+  "kind": "llm-eval",
+  "provider": "anthropic",
+  "model": "claude-haiku-4-5",
+  "baseline": null,
+  "label": "anthropic/claude-haiku-4-5",
+  "date": "2026-06-26",
+  "timestamp": "2026-06-26T21:56:32.000Z",
+  "source": "crates/bashkit-eval/results/mira/20260626T215632Z-fccf/report.json",
+  "reportSource": "crates/bashkit-eval/results/mira/20260626T215632Z-fccf/report.html",
+  "tasks": 58,
+  "passed": 55,
+  "scorePct": 94.8,
+  "toolSuccessPct": 94,
+  "avgTurns": 4.33,
+  "avgToolCalls": 3.43,
+  "avgDurationMs": 7671,
+  "inputTokens": 388945,
+  "outputTokens": 51428,
+  "categories": [
+   {
+    "tasks": 7,
+    "passed": 5,
+    "category": "scripting",
+    "rate": 71.4
+   },
+   {
+    "tasks": 4,
+    "passed": 3,
+    "category": "file_operations",
+    "rate": 75
+   },
+   {
+    "tasks": 8,
+    "passed": 8,
+    "category": "json_processing",
+    "rate": 100
+   },
+   {
+    "tasks": 6,
+    "passed": 6,
+    "category": "text_processing",
+    "rate": 100
+   },
+   {
+    "tasks": 6,
+    "passed": 6,
+    "category": "data_transformation",
+    "rate": 100
+   },
+   {
+    "tasks": 6,
+    "passed": 6,
+    "category": "complex_tasks",
+    "rate": 100
+   },
+   {
+    "tasks": 5,
+    "passed": 5,
+    "category": "pipelines",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "error_recovery",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "system_info",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "archive_operations",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "code_search",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "environment",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "database_operations",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "config_management",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "build_simulation",
+    "rate": 100
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ },
+ {
+  "id": "mira-20260626T215632Z-fccf-anthropic-claude-sonnet-4-6",
+  "kind": "llm-eval",
+  "provider": "anthropic",
+  "model": "claude-sonnet-4-6",
+  "baseline": null,
+  "label": "anthropic/claude-sonnet-4-6",
+  "date": "2026-06-26",
+  "timestamp": "2026-06-26T21:56:32.000Z",
+  "source": "crates/bashkit-eval/results/mira/20260626T215632Z-fccf/report.json",
+  "reportSource": "crates/bashkit-eval/results/mira/20260626T215632Z-fccf/report.html",
+  "tasks": 58,
+  "passed": 49,
+  "scorePct": 84.5,
+  "toolSuccessPct": 93.2,
+  "avgTurns": 4.16,
+  "avgToolCalls": 3.29,
+  "avgDurationMs": 20572,
+  "inputTokens": 412905,
+  "outputTokens": 68769,
+  "categories": [
+   {
+    "tasks": 2,
+    "passed": 1,
+    "category": "code_search",
+    "rate": 50
+   },
+   {
+    "tasks": 2,
+    "passed": 1,
+    "category": "build_simulation",
+    "rate": 50
+   },
+   {
+    "tasks": 5,
+    "passed": 3,
+    "category": "pipelines",
+    "rate": 60
+   },
+   {
+    "tasks": 6,
+    "passed": 4,
+    "category": "text_processing",
+    "rate": 66.7
+   },
+   {
+    "tasks": 7,
+    "passed": 5,
+    "category": "scripting",
+    "rate": 71.4
+   },
+   {
+    "tasks": 4,
+    "passed": 3,
+    "category": "file_operations",
+    "rate": 75
+   },
+   {
+    "tasks": 8,
+    "passed": 8,
+    "category": "json_processing",
+    "rate": 100
+   },
+   {
+    "tasks": 6,
+    "passed": 6,
+    "category": "data_transformation",
+    "rate": 100
+   },
+   {
+    "tasks": 6,
+    "passed": 6,
+    "category": "complex_tasks",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "error_recovery",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "system_info",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "archive_operations",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "environment",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "database_operations",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "config_management",
+    "rate": 100
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ },
+ {
+  "id": "mira-20260627T003205Z-8e70-openai-gpt-5.5",
+  "kind": "llm-eval",
+  "provider": "openai",
+  "model": "gpt-5.5",
+  "baseline": null,
+  "label": "openai/gpt-5.5",
+  "date": "2026-06-27",
+  "timestamp": "2026-06-27T00:32:05.000Z",
+  "source": "crates/bashkit-eval/results/mira/20260627T003205Z-8e70/report.json",
+  "reportSource": "crates/bashkit-eval/results/mira/20260627T003205Z-8e70/report.html",
+  "tasks": 58,
+  "passed": 51,
+  "scorePct": 87.9,
+  "toolSuccessPct": 89.7,
+  "avgTurns": 3,
+  "avgToolCalls": 2.02,
+  "avgDurationMs": 8504,
+  "inputTokens": 116669,
+  "outputTokens": 31099,
+  "categories": [
+   {
+    "tasks": 2,
+    "passed": 1,
+    "category": "system_info",
+    "rate": 50
+   },
+   {
+    "tasks": 6,
+    "passed": 4,
+    "category": "data_transformation",
+    "rate": 66.7
+   },
+   {
+    "tasks": 7,
+    "passed": 5,
+    "category": "scripting",
+    "rate": 71.4
+   },
+   {
+    "tasks": 4,
+    "passed": 3,
+    "category": "file_operations",
+    "rate": 75
+   },
+   {
+    "tasks": 8,
+    "passed": 7,
+    "category": "json_processing",
+    "rate": 87.5
+   },
+   {
+    "tasks": 6,
+    "passed": 6,
+    "category": "text_processing",
+    "rate": 100
+   },
+   {
+    "tasks": 6,
+    "passed": 6,
+    "category": "complex_tasks",
+    "rate": 100
+   },
+   {
+    "tasks": 5,
+    "passed": 5,
+    "category": "pipelines",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "error_recovery",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "archive_operations",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "code_search",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "environment",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "database_operations",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "config_management",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "build_simulation",
+    "rate": 100
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ },
+ {
+  "id": "mira-20260627T003205Z-8e70-openresponses-gpt-5.3-codex",
+  "kind": "llm-eval",
+  "provider": "openresponses",
+  "model": "gpt-5.3-codex",
+  "baseline": null,
+  "label": "openresponses/gpt-5.3-codex",
+  "date": "2026-06-27",
+  "timestamp": "2026-06-27T00:32:05.000Z",
+  "source": "crates/bashkit-eval/results/mira/20260627T003205Z-8e70/report.json",
+  "reportSource": "crates/bashkit-eval/results/mira/20260627T003205Z-8e70/report.html",
+  "tasks": 58,
+  "passed": 54,
+  "scorePct": 93.1,
+  "toolSuccessPct": 84.6,
+  "avgTurns": 3.43,
+  "avgToolCalls": 2.47,
+  "avgDurationMs": 12567,
+  "inputTokens": 116889,
+  "outputTokens": 57704,
+  "categories": [
+   {
+    "tasks": 2,
+    "passed": 1,
+    "category": "system_info",
+    "rate": 50
+   },
+   {
+    "tasks": 4,
+    "passed": 3,
+    "category": "file_operations",
+    "rate": 75
+   },
+   {
+    "tasks": 5,
+    "passed": 4,
+    "category": "pipelines",
+    "rate": 80
+   },
+   {
+    "tasks": 7,
+    "passed": 6,
+    "category": "scripting",
+    "rate": 85.7
+   },
+   {
+    "tasks": 8,
+    "passed": 8,
+    "category": "json_processing",
+    "rate": 100
+   },
+   {
+    "tasks": 6,
+    "passed": 6,
+    "category": "text_processing",
+    "rate": 100
+   },
+   {
+    "tasks": 6,
+    "passed": 6,
+    "category": "data_transformation",
+    "rate": 100
+   },
+   {
+    "tasks": 6,
+    "passed": 6,
+    "category": "complex_tasks",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "error_recovery",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "archive_operations",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "code_search",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "environment",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "database_operations",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "config_management",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "build_simulation",
+    "rate": 100
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ },
+ {
+  "id": "mira-20261009T045508Z-b39f-anthropic-claude-opus-5-5",
+  "kind": "llm-eval",
+  "provider": "anthropic",
+  "model": "claude-opus-5-5",
+  "baseline": null,
+  "label": "anthropic/claude-opus-5-5",
+  "date": "2026-10-09",
+  "timestamp": "2026-10-09T04:55:08.000Z",
+  "source": "crates/bashkit-eval/results/mira/20261009T045508Z-b39f/report.json",
+  "reportSource": "crates/bashkit-eval/results/mira/20261009T045508Z-b39f/report.html",
+  "tasks": 58,
+  "passed": 57,
+  "scorePct": 98.3,
+  "toolSuccessPct": 94.6,
+  "avgTurns": 2.91,
+  "avgToolCalls": 1.91,
+  "avgDurationMs": 8343,
+  "inputTokens": 164051,
+  "outputTokens": 40194,
+  "categories": [
+   {
+    "tasks": 6,
+    "passed": 5,
+    "category": "complex_tasks",
+    "rate": 83.3
+   },
+   {
+    "tasks": 8,
+    "passed": 8,
+    "category": "json_processing",
+    "rate": 100
+   },
+   {
+    "tasks": 7,
+    "passed": 7,
+    "category": "scripting",
+    "rate": 100
+   },
+   {
+    "tasks": 6,
+    "passed": 6,
+    "category": "text_processing",
+    "rate": 100
+   },
+   {
+    "tasks": 6,
+    "passed": 6,
+    "category": "data_transformation",
+    "rate": 100
+   },
+   {
+    "tasks": 5,
+    "passed": 5,
+    "category": "pipelines",
+    "rate": 100
+   },
+   {
+    "tasks": 4,
+    "passed": 4,
+    "category": "file_operations",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "error_recovery",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "system_info",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "archive_operations",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "code_search",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "environment",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "database_operations",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "config_management",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "build_simulation",
+    "rate": 100
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ },
+ {
+  "id": "mira-20261009T045508Z-b39f-anthropic-claude-sonnet-5-5",
+  "kind": "llm-eval",
+  "provider": "anthropic",
+  "model": "claude-sonnet-5-5",
+  "baseline": null,
+  "label": "anthropic/claude-sonnet-5-5",
+  "date": "2026-10-09",
+  "timestamp": "2026-10-09T04:55:08.000Z",
+  "source": "crates/bashkit-eval/results/mira/20261009T045508Z-b39f/report.json",
+  "reportSource": "crates/bashkit-eval/results/mira/20261009T045508Z-b39f/report.html",
+  "tasks": 58,
+  "passed": 58,
+  "scorePct": 100,
+  "toolSuccessPct": 94.7,
+  "avgTurns": 2.91,
+  "avgToolCalls": 1.97,
+  "avgDurationMs": 5852,
+  "inputTokens": 158602,
+  "outputTokens": 30449,
+  "categories": [
+   {
+    "tasks": 8,
+    "passed": 8,
+    "category": "json_processing",
+    "rate": 100
+   },
+   {
+    "tasks": 7,
+    "passed": 7,
+    "category": "scripting",
+    "rate": 100
+   },
+   {
+    "tasks": 6,
+    "passed": 6,
+    "category": "text_processing",
+    "rate": 100
+   },
+   {
+    "tasks": 6,
+    "passed": 6,
+    "category": "data_transformation",
+    "rate": 100
+   },
+   {
+    "tasks": 6,
+    "passed": 6,
+    "category": "complex_tasks",
+    "rate": 100
+   },
+   {
+    "tasks": 5,
+    "passed": 5,
+    "category": "pipelines",
+    "rate": 100
+   },
+   {
+    "tasks": 4,
+    "passed": 4,
+    "category": "file_operations",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "error_recovery",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "system_info",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "archive_operations",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "code_search",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "environment",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "database_operations",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "config_management",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "build_simulation",
+    "rate": 100
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ },
+ {
+  "id": "mira-20261009T045508Z-b39f-openai-gpt-6.1-sol",
+  "kind": "llm-eval",
+  "provider": "openai",
+  "model": "gpt-6.1-sol",
+  "baseline": null,
+  "label": "openai/gpt-6.1-sol",
+  "date": "2026-10-09",
+  "timestamp": "2026-10-09T04:55:08.000Z",
+  "source": "crates/bashkit-eval/results/mira/20261009T045508Z-b39f/report.json",
+  "reportSource": "crates/bashkit-eval/results/mira/20261009T045508Z-b39f/report.html",
+  "tasks": 58,
+  "passed": 54,
+  "scorePct": 93.1,
+  "toolSuccessPct": 91.4,
+  "avgTurns": 2.4,
+  "avgToolCalls": 1.4,
+  "avgDurationMs": 8229,
+  "inputTokens": 51483,
+  "outputTokens": 15576,
+  "categories": [
+   {
+    "tasks": 2,
+    "passed": 1,
+    "category": "code_search",
+    "rate": 50
+   },
+   {
+    "tasks": 7,
+    "passed": 5,
+    "category": "scripting",
+    "rate": 71.4
+   },
+   {
+    "tasks": 4,
+    "passed": 3,
+    "category": "file_operations",
+    "rate": 75
+   },
+   {
+    "tasks": 8,
+    "passed": 8,
+    "category": "json_processing",
+    "rate": 100
+   },
+   {
+    "tasks": 6,
+    "passed": 6,
+    "category": "text_processing",
+    "rate": 100
+   },
+   {
+    "tasks": 6,
+    "passed": 6,
+    "category": "data_transformation",
+    "rate": 100
+   },
+   {
+    "tasks": 6,
+    "passed": 6,
+    "category": "complex_tasks",
+    "rate": 100
+   },
+   {
+    "tasks": 5,
+    "passed": 5,
+    "category": "pipelines",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "error_recovery",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "system_info",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "archive_operations",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "environment",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "database_operations",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "config_management",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "build_simulation",
+    "rate": 100
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ },
+ {
+  "id": "mira-20261009T045508Z-b39f-openai-gpt-6-luna",
+  "kind": "llm-eval",
+  "provider": "openai",
+  "model": "gpt-6-luna",
+  "baseline": null,
+  "label": "openai/gpt-6-luna",
+  "date": "2026-10-09",
+  "timestamp": "2026-10-09T04:55:08.000Z",
+  "source": "crates/bashkit-eval/results/mira/20261009T045508Z-b39f/report.json",
+  "reportSource": "crates/bashkit-eval/results/mira/20261009T045508Z-b39f/report.html",
+  "tasks": 58,
+  "passed": 51,
+  "scorePct": 87.9,
+  "toolSuccessPct": 92.9,
+  "avgTurns": 2.45,
+  "avgToolCalls": 1.45,
+  "avgDurationMs": 6044,
+  "inputTokens": 60252,
+  "outputTokens": 19916,
+  "categories": [
+   {
+    "tasks": 2,
+    "passed": 1,
+    "category": "code_search",
+    "rate": 50
+   },
+   {
+    "tasks": 7,
+    "passed": 5,
+    "category": "scripting",
+    "rate": 71.4
+   },
+   {
+    "tasks": 4,
+    "passed": 3,
+    "category": "file_operations",
+    "rate": 75
+   },
+   {
+    "tasks": 5,
+    "passed": 4,
+    "category": "pipelines",
+    "rate": 80
+   },
+   {
+    "tasks": 6,
+    "passed": 5,
+    "category": "data_transformation",
+    "rate": 83.3
+   },
+   {
+    "tasks": 8,
+    "passed": 7,
+    "category": "json_processing",
+    "rate": 87.5
+   },
+   {
+    "tasks": 6,
+    "passed": 6,
+    "category": "text_processing",
+    "rate": 100
+   },
+   {
+    "tasks": 6,
+    "passed": 6,
+    "category": "complex_tasks",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "error_recovery",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "system_info",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "archive_operations",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "environment",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "database_operations",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "config_management",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "build_simulation",
+    "rate": 100
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ },
+ {
+  "id": "mira-20261009T045508Z-b39f-openrouter-google-gemini-3.8-flash",
+  "kind": "llm-eval",
+  "provider": "openrouter",
+  "model": "gemini-3.8-flash",
+  "baseline": null,
+  "label": "openrouter/google/gemini-3.8-flash",
+  "date": "2026-10-09",
+  "timestamp": "2026-10-09T04:55:08.000Z",
+  "source": "crates/bashkit-eval/results/mira/20261009T045508Z-b39f/report.json",
+  "reportSource": "crates/bashkit-eval/results/mira/20261009T045508Z-b39f/report.html",
+  "tasks": 58,
+  "passed": 54,
+  "scorePct": 93.1,
+  "toolSuccessPct": 92.9,
+  "avgTurns": 6.38,
+  "avgToolCalls": 5.55,
+  "avgDurationMs": 15039,
+  "inputTokens": 229352,
+  "outputTokens": 46678,
+  "categories": [
+   {
+    "tasks": 2,
+    "passed": 1,
+    "category": "code_search",
+    "rate": 50
+   },
+   {
+    "tasks": 4,
+    "passed": 3,
+    "category": "file_operations",
+    "rate": 75
+   },
+   {
+    "tasks": 6,
+    "passed": 5,
+    "category": "text_processing",
+    "rate": 83.3
+   },
+   {
+    "tasks": 7,
+    "passed": 6,
+    "category": "scripting",
+    "rate": 85.7
+   },
+   {
+    "tasks": 8,
+    "passed": 8,
+    "category": "json_processing",
+    "rate": 100
+   },
+   {
+    "tasks": 6,
+    "passed": 6,
+    "category": "data_transformation",
+    "rate": 100
+   },
+   {
+    "tasks": 6,
+    "passed": 6,
+    "category": "complex_tasks",
+    "rate": 100
+   },
+   {
+    "tasks": 5,
+    "passed": 5,
+    "category": "pipelines",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "error_recovery",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "system_info",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "archive_operations",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "environment",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "database_operations",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "config_management",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "build_simulation",
+    "rate": 100
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ },
+ {
+  "id": "mira-20261009T045508Z-b39f-openrouter-moonshotai-kimi-k3",
+  "kind": "llm-eval",
+  "provider": "openrouter",
+  "model": "kimi-k3",
+  "baseline": null,
+  "label": "openrouter/moonshotai/kimi-k3",
+  "date": "2026-10-09",
+  "timestamp": "2026-10-09T04:55:08.000Z",
+  "source": "crates/bashkit-eval/results/mira/20261009T045508Z-b39f/report.json",
+  "reportSource": "crates/bashkit-eval/results/mira/20261009T045508Z-b39f/report.html",
+  "tasks": 58,
+  "passed": 58,
+  "scorePct": 100,
+  "toolSuccessPct": 95.8,
+  "avgTurns": 3.76,
+  "avgToolCalls": 2.84,
+  "avgDurationMs": 11586,
+  "inputTokens": 173765,
+  "outputTokens": 53109,
+  "categories": [
+   {
+    "tasks": 8,
+    "passed": 8,
+    "category": "json_processing",
+    "rate": 100
+   },
+   {
+    "tasks": 7,
+    "passed": 7,
+    "category": "scripting",
+    "rate": 100
+   },
+   {
+    "tasks": 6,
+    "passed": 6,
+    "category": "text_processing",
+    "rate": 100
+   },
+   {
+    "tasks": 6,
+    "passed": 6,
+    "category": "data_transformation",
+    "rate": 100
+   },
+   {
+    "tasks": 6,
+    "passed": 6,
+    "category": "complex_tasks",
+    "rate": 100
+   },
+   {
+    "tasks": 5,
+    "passed": 5,
+    "category": "pipelines",
+    "rate": 100
+   },
+   {
+    "tasks": 4,
+    "passed": 4,
+    "category": "file_operations",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "error_recovery",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "system_info",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "archive_operations",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "code_search",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "environment",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "database_operations",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "config_management",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "build_simulation",
+    "rate": 100
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ },
+ {
+  "id": "mira-20261009T045508Z-b39f-openrouter-meta-muse-spark-1.3-contributor",
+  "kind": "llm-eval",
+  "provider": "openrouter",
+  "model": "muse-spark-1.3-contributor",
+  "baseline": null,
+  "label": "openrouter/meta/muse-spark-1.3-contributor",
+  "date": "2026-10-09",
+  "timestamp": "2026-10-09T04:55:08.000Z",
+  "source": "crates/bashkit-eval/results/mira/20261009T045508Z-b39f/report.json",
+  "reportSource": "crates/bashkit-eval/results/mira/20261009T045508Z-b39f/report.html",
+  "tasks": 58,
+  "passed": 58,
+  "scorePct": 100,
+  "toolSuccessPct": 95.7,
+  "avgTurns": 3.79,
+  "avgToolCalls": 2.81,
+  "avgDurationMs": 29004,
+  "inputTokens": 292635,
+  "outputTokens": 128421,
+  "categories": [
+   {
+    "tasks": 8,
+    "passed": 8,
+    "category": "json_processing",
+    "rate": 100
+   },
+   {
+    "tasks": 7,
+    "passed": 7,
+    "category": "scripting",
+    "rate": 100
+   },
+   {
+    "tasks": 6,
+    "passed": 6,
+    "category": "text_processing",
+    "rate": 100
+   },
+   {
+    "tasks": 6,
+    "passed": 6,
+    "category": "data_transformation",
+    "rate": 100
+   },
+   {
+    "tasks": 6,
+    "passed": 6,
+    "category": "complex_tasks",
+    "rate": 100
+   },
+   {
+    "tasks": 5,
+    "passed": 5,
+    "category": "pipelines",
+    "rate": 100
+   },
+   {
+    "tasks": 4,
+    "passed": 4,
+    "category": "file_operations",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "error_recovery",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "system_info",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "archive_operations",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "code_search",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "environment",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "database_operations",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "config_management",
+    "rate": 100
+   },
+   {
+    "tasks": 2,
+    "passed": 2,
+    "category": "build_simulation",
+    "rate": 100
+   }
+  ],
+  "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
+ }
+]

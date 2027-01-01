@@ -91,6 +91,16 @@ export const DOC_META: DocMeta[] = [
     editPath: "docs/start-browser.md",
   },
   {
+    slug: "start-wasi",
+    title: "WASI runtimes",
+    summary: "Run the sandbox in wasmtime and other WebAssembly runtimes without JavaScript.",
+    seoTitle: "Get started with Bashkit in WASI runtimes",
+    seoDescription:
+      "Run the Bashkit sandbox in wasmtime or another WASI runtime with bashkit_wasi.wasm: download, verify, first script, and what your program has to provide.",
+    section: "Getting started",
+    editPath: "docs/start-wasi.md",
+  },
+  {
     slug: "start-pyodide",
     title: "Pyodide & JupyterLite",
     summary: "Run the sandbox in Python-in-the-browser via the Emscripten wheel.",

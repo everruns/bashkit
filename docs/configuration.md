@@ -133,6 +133,11 @@ let mut bash = Bash::builder()
     .build();
 ```
 
+A username must be one path segment, since it names the home directory: not empty,
+`.` or `..`, and without `/`, `\` and NUL. Python, Node, the browser package, Java
+and C report another one as an error when the shell is made. A shell built in Rust
+refuses every script; `bashkit::validate_username` checks a name before.
+
 ## Network allowlist
 
 HTTP for `curl`/`wget` requires the `http_client` feature and an explicit
@@ -199,6 +204,8 @@ three:
 |-------|------|--------|------|
 | Iterations over all loops of a call | `ExecutionLimits::max_total_loop_iterations` | `max_total_loop_iterations=` | `maxTotalLoopIterations` |
 | Script size in bytes | `ExecutionLimits::max_input_bytes` | `max_input_bytes=` | `maxInputBytes` |
+| Working memory of the commands of a call | `ExecutionLimits::max_live_intermediate_bytes` | `max_live_intermediate_bytes=` | `maxLiveIntermediateBytes` |
+| Largest HTTP answer | `HttpLimits::max_response_bytes` | `network={"max_response_bytes": n}` | `network: { maxResponseBytes: n }` |
 | Filesystem quotas | `BashBuilder::filesystem_limits` | `fs_limits=` | `fsLimits` |
 | Read-only filesystem | `BashBuilder::readonly_filesystem` | `readonly_filesystem=` | `readonlyFilesystem` |
 

@@ -74,19 +74,22 @@ lives there, next to the pin, so it cannot drift away from what it explains.
 Monty is not taken from crates.io. Upstream 1.x replaced the custom tracker
 trait with a concrete tracker and per-VM memory accounting with a process-global
 allocator probe, which breaks bashkit's in-process multi-tenant contract. Bashkit
-embeds Monty 1.5.0 as two workspace forks, `bashkit-monty` and
+embeds Monty 1.7.0 as two workspace forks, `bashkit-monty` and
 `bashkit-monty-types` (lib names `monty`/`monty_types`), that add a memory probe
 and a checkpoint hook. They are published with each release before `bashkit`.
 Upgrade by re-copying upstream source and re-applying the `bashkit fork:`
-edits. See [Python Builtin](../runtimes/python-builtin.md#monty-15-embedding-forks-per-vm-metering-checkpoint-hook).
+edits. See [Python Builtin](../runtimes/python-builtin.md#monty-17-embedding-forks-per-vm-metering-checkpoint-hook).
 
-Monty 1.6.0–1.7.0 and `monty-types` 1.6.0–1.7.0 require Rust 1.98. Keep the 1.5.0
-fork base while Bashkit supports Rust 1.96. The upstream checker still
-reports new releases and advisories. The 2026-12-27 maintenance check
-found no open advisories for the 1.5.0 base.
+Upstream declares Rust 1.98 since 1.6.0. The forks keep Bashkit's floor of 1.96
+with three groups of marked edits: ten calls of newer std helpers written out,
+the `ruff_*` crates at 0.0.15 (the last release for Rust 1.96), and
+`monty-macros` at 1.5.0 without its new `explicit_discriminants` attribute, a
+compile-time lint. `scripts/check-msrv-consumer.py` proves the floor. Monty 1.8,
+in beta in December 2026, needs new macros (`pyattrs`), so that move takes a
+third fork or a higher floor.
 
 `scripts/check_monty_fork.py` (CI lint job, `just check-monty-fork`) diffs both
-forks against the SHA-256-pinned upstream 1.5.0 `.crate` files and fails on any
+forks against the SHA-256-pinned upstream 1.7.0 `.crate` files and fails on any
 changed region without a `bashkit fork:` marker in it, in the comment or
 attribute block attached to it (however long), or up to three lines above it,
 on fork-only files without a marker header, on upstream files missing from
@@ -141,7 +144,7 @@ What the 1.4.0 -> 1.5.0 re-sync (the first one) took, beyond that list:
 - **Features and added dependencies are not markable**, so the fork has to
   take them: 1.5.0 put upstream's Linux thread-CPU clock behind `cpu-clock`,
   which `monty` enables on `monty-types`, pulling in `nix` (already exempt in
-  `supply-chain/config.toml`). Update the `monty-macros` exemption too -- it is
+  `.cargo/supply-chain/config.toml`). Update the `monty-macros` exemption too -- it is
   pinned `=<version>` by upstream and keyed per exact version.
 - **Vendor the test files `src/` includes.** `#[cfg(test)]` modules inside
   `src/` `#[path]`-include files under `tests/`, and CI's
@@ -156,6 +159,18 @@ What the 1.4.0 -> 1.5.0 re-sync (the first one) took, beyond that list:
   `MemoryError`. 1.5.0 also passes an `ImportArgs` (module plus search path)
   where the host import callback took a bare name; bashkit offers host modules
   only and answers `NotFound` on the name, which keeps file imports out.
+
+What the 1.5.0 -> 1.7.0 re-sync added to that:
+
+- **Try the declared Rust version before believing it.** Building pure upstream
+  on 1.96 showed ten small errors, not a real need for 1.98.
+- **Probe the time limit again.** New types bring new walks. Nested shared
+  objects through `==`, `hash`, `repr`, `copy`, `isinstance` and class lookup
+  found three that ran past the limit, so the check moved into the recursion
+  counter.
+- **Compare new features with CPython, not only run them.** Dataclass
+  inheritance ran without an error and printed wrong values.
+- **jiff is linked once.** `monty-types` and bashkit must be on one major.
 
 ### A fork dependency may be marked ahead of upstream
 
@@ -199,16 +214,8 @@ every such bump unmergeable: #2860 (fancy-regex 0.17 -> 0.20, getrandom
 0.3 -> 0.4) is the shape, and it would have come back every week. Holding the
 fork at upstream's version instead put two majors of fancy-regex in the graph.
 
-`postcard` is marked for a different reason: not a shared-crate bump but a
-security one. Upstream Monty leaves its default features on, and postcard's
-`default = ["heapless-cas"]` exists only to pull in `heapless` 0.7, which
-collected nine unsoundness advisories on 2026-11-18 while postcard's newest
-release still required `heapless ^0.7`. Turning the default features off drops
-the unsound code out of the build instead of suppressing its advisories, and
-costs nothing here because only `alloc`-level postcard APIs are used.
-
-`fancy-regex`, `getrandom`, `jiter`, `postcard` (in `bashkit-monty`) and `nix`
-(in `bashkit-monty-types`) are marked today. Taking a shared bump therefore
+`fancy-regex` and `nix` are marked ahead today, `monty-macros` and `ruff_*`
+behind (the Rust floor above). Taking a shared bump therefore
 means moving the fork line too, marking it, and re-applying whatever source
 adaptation the new major needs. `fancy-regex` was unmarked briefly at the 1.5.0
 re-sync when upstream Monty reached 0.20 (retiring the old `Captures<'_, str>`
@@ -238,7 +245,7 @@ the same name and version is also published, the two descriptions collide and
 `cargo vet` refuses to run until an entry says which to believe. The gap is
 quiet where it matters: CI runs `cargo vet --locked`, which never reaches that
 check, so the Audit job stays green while the command is broken for every
-developer and for refreshing `supply-chain/imports.lock` -- the non-locked run
+developer and for refreshing `.cargo/supply-chain/imports.lock` -- the non-locked run
 is the only way to record publisher facts, which `[[trusted.*]]` crates such as
 `tokio` need on every bump. `bashkit-scripted-tool` went public in 0.20.0 with
 no entry and nothing failed until #2792 needed that refresh.
@@ -384,7 +391,7 @@ Add `email` back only with a deliberate floor raise to 1.98 or later. See
   committed lockfiles (cargo accepts only `auto`/`lockfile-only` as
   `versioning-strategy`; `increase` made the whole config fail to parse).
 - Crates only the Monty forks declare are ignored in the "/" entry: the forks
-  keep Monty 1.5.0's versions until upstream source is re-copied. Shared deps
+  keep Monty 1.7.0's versions until upstream source is re-copied. Shared deps
   stay bumpable.
 - Explicit 3-day release cooldowns on every entry (`cooldown.default-days: 3`,
   without `semver-*-days` on `github-actions`), mirrored by Cargo
@@ -486,10 +493,6 @@ worth keeping so the question does not get re-litigated from scratch.
   `foldhash`, held at `0.2` against upstream's `^0.1` so the build links one
   copy instead of two (`hashbrown` requires 0.2). See
   [Vendored jaq-json](../runtimes/jaq-json-vendor.md) for the sync procedure.
-  `experimental_jq` opts into Bashkit-owned checked array/object containers
-  around the shared memory meter. jaq-core and jaq-std remain dependencies;
-  ownership of this value/resource boundary is independent of language parsing
-  and evaluation. The established `jq` feature keeps its current storage path.
 
 ## Gate rather than reimplement
 
@@ -521,9 +524,8 @@ with it:
 - `date` hands the bytes from `jiff_tzdb::get` to `TimeZone::tzif` and never
   asks a jiff `TimeZoneDatabase` (`TM-INF-018`; `host_zoneinfo_is_never_read`
   covers it).
-- bashkit depends on `jiff-tzdb` 1 itself, because jiff 0.2 only takes 0.1.x,
-  which has had no release since 1.0.0. So `jiff` can stay on the version of
-  monty-types while Dependabot moves the zone rules. jaq-std is built without its
+- bashkit depends on `jiff-tzdb` 1 itself. So `jiff` can stay on the major
+  version of monty-types while Dependabot moves the zone rules. jaq-std is built without its
   `time` feature, which brought a second database; see
   [jq](../foundations/jq.md#time-and-time-zone).
 

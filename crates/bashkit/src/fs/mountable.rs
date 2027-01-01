@@ -240,6 +240,13 @@ impl MountableFs {
         // every failure before source deletion can roll the destination back.
         if destination.is_some() {
             to_fs.remove(to, false).await?;
+            // One host directory can be mounted twice. If the source went with
+            // the destination, they are one file: put it back.
+            if matches!(from_fs.lstat(from).await, Err(crate::Error::Io(e)) if e.kind() == ErrorKind::NotFound)
+            {
+                Self::restore_cross_mount_destination(to_fs, to, destination.as_ref()).await?;
+                return Err(IoError::other("source and destination are the same file").into());
+            }
         }
         if let Err(operation_error) = Self::install_cross_mount_entry(to_fs, to, &source).await {
             return match Self::restore_cross_mount_destination(

@@ -15,7 +15,68 @@ def jobs(name):
     return yaml.safe_load((ROOT / '.github/workflows' / name).read_text())['jobs']
 
 
+# Everything that builds, tests, signs or uploads what a release ships.
+RELEASE_WORKFLOWS = (
+    'add-ons.yml', 'c-api-binaries.yml', 'cli-binaries.yml', 'publish-add-ons.yml',
+    'publish-js.yml', 'publish-python.yml', 'publish-wasm.yml', 'publish.yml',
+    'release.yml', 'sign-windows-wheel.yml', 'wasi-binaries.yml', 'windows-signing.yml', 'windows-signing-smoke.yml',
+)
+
+
+def uses_actions_cache(step):
+    """Whether a step reads or writes the Actions cache in a release run."""
+    action = step.get('uses', '').split('@')[0].lower()
+    options = step.get('with', {})
+    if step.get('if') == '${{ !inputs.release }}':
+        return False
+    # Both cache by default, setup-node when package.json names npm.
+    switch = {'astral-sh/setup-uv': 'enable-cache', 'actions/setup-node': 'package-manager-cache'}.get(action)
+    if switch and options.get(switch) is not False:
+        return True
+    # rust-cache, actions/cache and the like, then `cache:` of the setup actions
+    # and `sccache:` of maturin-action.
+    return 'cache' in action or any(
+        'cache' in key and value not in (False, 'false', '') for key, value in options.items())
+
+
 class ReleaseSecurityTests(unittest.TestCase):
+    def test_release_workflows_do_not_use_the_actions_cache(self):
+        """THREAT[TM-INF-038]: a release tag reads the caches of main, so code that
+        ran once in any job on main could put its files into what we publish."""
+        for name in RELEASE_WORKFLOWS:
+            for job_name, job in jobs(name).items():
+                for step in job.get('steps', []):
+                    with self.subTest(workflow=name, job=job_name, step=step.get('name') or step.get('uses')):
+                        self.assertFalse(uses_actions_cache(step))
+
+    def test_every_workflow_that_can_publish_is_on_the_no_cache_list(self):
+        for path in (ROOT / '.github/workflows').glob('*.yml'):
+            publishes = [
+                name for name, job in jobs(path.name).items()
+                if {'id-token', 'contents'} & {
+                    k for k, v in (job.get('permissions') or {}).items() if v == 'write'}
+            ]
+            if publishes:
+                with self.subTest(workflow=path.name, jobs=publishes):
+                    self.assertIn(path.name, RELEASE_WORKFLOWS)
+
+    def test_cache_detection(self):
+        for step, expected in (
+            ({'uses': 'actions/cache@x'}, True),
+            ({'uses': 'actions/cache/restore@x'}, True),
+            ({'uses': 'Swatinem/rust-cache@x'}, True),
+            ({'uses': 'actions/setup-node@x', 'with': {'cache': 'pnpm', 'package-manager-cache': False}}, True),
+            ({'uses': 'actions/setup-node@x', 'with': {'node-version': '24'}}, True),
+            ({'uses': 'actions/setup-node@x', 'with': {'package-manager-cache': False}}, False),
+            ({'uses': 'astral-sh/setup-uv@x'}, True),
+            ({'uses': 'astral-sh/setup-uv@x', 'with': {'enable-cache': False}}, False),
+            ({'uses': 'PyO3/maturin-action@x', 'with': {'sccache': 'true'}}, True),
+            ({'uses': 'Swatinem/rust-cache@x', 'if': '${{ !inputs.release }}'}, False),
+            ({'run': 'echo cache'}, False),
+        ):
+            with self.subTest(step=step):
+                self.assertEqual(uses_actions_cache(step), expected)
+
     def test_crates_oidc_is_scoped_to_publish_jobs_after_verification(self):
         workflow = yaml.safe_load((ROOT / '.github/workflows/publish.yml').read_text())
         self.assertNotIn('id-token', workflow['permissions'])
@@ -155,6 +216,50 @@ if sys.argv[1] == 'diff':
                 # The successful validation's exported SHA still builds old source.
                 git('checkout', '--detach', valid, cwd=checkout)
                 self.assertEqual((checkout / 'Cargo.toml').read_text(), 'version = "1.2.3"\n')
+
+    def test_wasi_module_is_built_only_at_a_release_tag(self):
+        """THREAT[TM-INF-038]: no input chooses the source, so no run on main builds another commit."""
+        text = (ROOT / '.github/workflows/wasi-binaries.yml').read_text()
+        self.assertNotIn('inputs', text.split('\njobs:')[1])
+        workflow = jobs('wasi-binaries.yml')
+        for job in workflow.values():
+            for step in job['steps']:
+                if step.get('uses', '').startswith('actions/checkout@'):
+                    self.assertNotIn('ref', step.get('with', {}))
+        self.assertNotIn('permissions', workflow['build'])
+        self.assertEqual(workflow['build']['needs'], 'verify-tag')
+        self.assertEqual(workflow['upload']['needs'], 'build')
+        script = next(s['run'] for s in workflow['verify-tag']['steps'] if s.get('name') == 'Verify tag source')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            def git(*args, cwd=root / 'origin'):
+                return subprocess.check_output(['git', *args], cwd=cwd, stderr=subprocess.DEVNULL, text=True).strip()
+            (root / 'origin').mkdir()
+            git('init', '-b', 'main')
+            git('config', 'user.name', 'Release test fixture')
+            git('config', 'user.email', 'fixture@example.invalid')
+            (root / 'origin/Cargo.toml').write_text('version = "1.2.3"\n')
+            git('add', '.')
+            git('commit', '-m', 'release')
+            release = git('rev-parse', 'HEAD')
+            git('checkout', '-b', 'other')
+            git('commit', '--allow-empty', '-m', 'not on main')
+            outside = git('rev-parse', 'HEAD')
+            git('clone', str(root / 'origin'), str(root / 'checkout'), cwd=root)
+            for ref_type, name, sha, reason in (
+                    ('tag', 'v1.2.3', release, None),
+                    ('branch', 'main', release, 'run this at a release tag'),
+                    ('tag', 'nightly', release, 'run this at a release tag'),
+                    ('tag', 'v1.2.4', release, 'does not match Cargo.toml'),
+                    ('tag', 'v1.2.3', outside, 'not reachable from origin/main')):
+                with self.subTest(ref_type=ref_type, name=name, reason=reason):
+                    git('checkout', '--detach', sha, cwd=root / 'checkout')
+                    env = dict(os.environ, GITHUB_REF_TYPE=ref_type, GITHUB_REF_NAME=name, GITHUB_SHA=sha,
+                               GITHUB_REF=f'refs/{ref_type}s/{name}')
+                    result = subprocess.run(['bash', '-e', '-c', script], cwd=root / 'checkout', env=env,
+                                            capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 1 if reason else 0, result.stderr)
+                    self.assertIn(reason or '', result.stderr)
 
     def test_crates_recovery_builds_original_tag_from_current_main_only(self):
         workflow = jobs('publish.yml')['validate-tag']

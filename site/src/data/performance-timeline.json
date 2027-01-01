@@ -3,13 +3,13 @@
   "sources": {
     "bench": "crates/bashkit-bench/results/*.json",
     "criterion": "crates/bashkit/benches/results/*.md",
-    "evals": "crates/bashkit-eval/results/*.json + results/mira/*/report.json",
+    "evals": "crates/bashkit-eval/results/eval-history.json + results/mira/*/cases",
     "gaps": "crates/bashkit-eval/results/gaps/gaps-*.json",
     "oilsSpec": "scripts/oils-spec/results/oils-spec-*.json"
   },
   "summary": {
     "benchRuns": 18,
-    "criterionRuns": 31,
+    "criterionRuns": 29,
     "evalRuns": 58,
     "latestBench": {
       "id": "bench-1600ca61ae8a-linux-x86_64-1795653548",
@@ -133,8 +133,9 @@
       "label": "openai/gpt-6-luna",
       "date": "2026-11-20",
       "timestamp": "2026-11-20T20:33:29.000Z",
-      "source": "crates/bashkit-eval/results/mira/20261120T203329Z-1c3d/report.json",
-      "reportSource": "crates/bashkit-eval/results/mira/20261120T203329Z-1c3d/report.html",
+      "source": "crates/bashkit-eval/results/mira/20261120T203329Z-1c3d",
+      "ref": "main",
+      "reportSource": "crates/bashkit-eval/README.md",
       "tasks": 88,
       "passed": 72,
       "scorePct": 81.8,
@@ -149,6 +150,12 @@
           "tasks": 2,
           "passed": 0,
           "category": "error_handling",
+          "rate": 0
+        },
+        {
+          "tasks": 1,
+          "passed": 0,
+          "category": "build_system",
           "rate": 0
         },
         {
@@ -170,12 +177,6 @@
           "rate": 0
         },
         {
-          "tasks": 1,
-          "passed": 0,
-          "category": "build_system",
-          "rate": 0
-        },
-        {
           "tasks": 8,
           "passed": 2,
           "category": "repo_workflow",
@@ -184,13 +185,13 @@
         {
           "tasks": 2,
           "passed": 1,
-          "category": "system_info",
+          "category": "runtime_state",
           "rate": 50
         },
         {
           "tasks": 2,
           "passed": 1,
-          "category": "runtime_state",
+          "category": "system_info",
           "rate": 50
         },
         {
@@ -214,13 +215,13 @@
         {
           "tasks": 6,
           "passed": 6,
-          "category": "data_transformation",
+          "category": "complex_tasks",
           "rate": 100
         },
         {
           "tasks": 6,
           "passed": 6,
-          "category": "complex_tasks",
+          "category": "data_transformation",
           "rate": 100
         },
         {
@@ -244,37 +245,7 @@
         {
           "tasks": 2,
           "passed": 2,
-          "category": "error_recovery",
-          "rate": 100
-        },
-        {
-          "tasks": 2,
-          "passed": 2,
           "category": "archive_operations",
-          "rate": 100
-        },
-        {
-          "tasks": 2,
-          "passed": 2,
-          "category": "code_search",
-          "rate": 100
-        },
-        {
-          "tasks": 2,
-          "passed": 2,
-          "category": "environment",
-          "rate": 100
-        },
-        {
-          "tasks": 2,
-          "passed": 2,
-          "category": "database_operations",
-          "rate": 100
-        },
-        {
-          "tasks": 2,
-          "passed": 2,
-          "category": "config_management",
           "rate": 100
         },
         {
@@ -286,7 +257,37 @@
         {
           "tasks": 2,
           "passed": 2,
+          "category": "environment",
+          "rate": 100
+        },
+        {
+          "tasks": 2,
+          "passed": 2,
+          "category": "config_management",
+          "rate": 100
+        },
+        {
+          "tasks": 2,
+          "passed": 2,
+          "category": "database_operations",
+          "rate": 100
+        },
+        {
+          "tasks": 2,
+          "passed": 2,
+          "category": "error_recovery",
+          "rate": 100
+        },
+        {
+          "tasks": 2,
+          "passed": 2,
           "category": "sqlite",
+          "rate": 100
+        },
+        {
+          "tasks": 2,
+          "passed": 2,
+          "category": "code_search",
           "rate": 100
         },
         {
@@ -310,12 +311,6 @@
         {
           "tasks": 1,
           "passed": 1,
-          "category": "python_sqlite",
-          "rate": 100
-        },
-        {
-          "tasks": 1,
-          "passed": 1,
           "category": "python_pipeline",
           "rate": 100
         },
@@ -323,6 +318,12 @@
           "tasks": 1,
           "passed": 1,
           "category": "runtime_limits",
+          "rate": 100
+        },
+        {
+          "tasks": 1,
+          "passed": 1,
+          "category": "python_sqlite",
           "rate": 100
         }
       ]
@@ -408,7 +409,8 @@
           "passed": 1,
           "rate": 100
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     "bestBenchmark": {
       "id": "bench-runsc-linux-x86_64-1770093060",
@@ -1156,13 +1158,13 @@
       ]
     },
     {
-      "id": "bench-mykhailosmin-macos-aarch64-1785952879",
+      "id": "bench-macos-aarch64-1785952879",
       "kind": "bashkit-bench",
-      "label": "mykhailosmin-macos-aarch64",
+      "label": "macos-aarch64",
       "date": "2026-08-05",
       "timestamp": "2026-08-05T18:01:19.000Z",
-      "source": "crates/bashkit-bench/results/bench-mykhailosmin-macos-aarch64-1785952879.json",
-      "reportSource": "crates/bashkit-bench/results/bench-mykhailosmin-macos-aarch64-1785952879.md",
+      "source": "crates/bashkit-bench/results/bench-macos-aarch64-1785952879.json",
+      "reportSource": "crates/bashkit-bench/results/bench-macos-aarch64-1785952879.md",
       "cases": 96,
       "speedup": 66.6,
       "bashkitMs": 27.97,
@@ -1269,13 +1271,13 @@
       ]
     },
     {
-      "id": "bench-mykhailosmin-macos-aarch64-1785975172",
+      "id": "bench-macos-aarch64-1785975172",
       "kind": "bashkit-bench",
-      "label": "mykhailosmin-macos-aarch64",
+      "label": "macos-aarch64",
       "date": "2026-08-06",
       "timestamp": "2026-08-06T00:12:52.000Z",
-      "source": "crates/bashkit-bench/results/bench-mykhailosmin-macos-aarch64-1785975172.json",
-      "reportSource": "crates/bashkit-bench/results/bench-mykhailosmin-macos-aarch64-1785975172.md",
+      "source": "crates/bashkit-bench/results/bench-macos-aarch64-1785975172.json",
+      "reportSource": "crates/bashkit-bench/results/bench-macos-aarch64-1785975172.md",
       "cases": 96,
       "speedup": 66.3,
       "bashkitMs": 50.58,
@@ -1495,13 +1497,13 @@
       ]
     },
     {
-      "id": "bench-mykhailosmac-macos-aarch64-1788629833",
+      "id": "bench-macos-aarch64-1788629833",
       "kind": "bashkit-bench",
-      "label": "mykhailosmac-macos-aarch64",
+      "label": "macos-aarch64",
       "date": "2026-09-05",
       "timestamp": "2026-09-05T17:37:13.000Z",
-      "source": "crates/bashkit-bench/results/bench-mykhailosmac-macos-aarch64-1788629833.json",
-      "reportSource": "crates/bashkit-bench/results/bench-mykhailosmac-macos-aarch64-1788629833.md",
+      "source": "crates/bashkit-bench/results/bench-macos-aarch64-1788629833.json",
+      "reportSource": "crates/bashkit-bench/results/bench-macos-aarch64-1788629833.md",
       "cases": 96,
       "speedup": 49.9,
       "bashkitMs": 20.16,
@@ -1608,13 +1610,13 @@
       ]
     },
     {
-      "id": "bench-mykhailosmin-macos-aarch64-1791857690",
+      "id": "bench-macos-aarch64-1791857690",
       "kind": "bashkit-bench",
-      "label": "mykhailosmin-macos-aarch64",
+      "label": "macos-aarch64",
       "date": "2026-10-13",
       "timestamp": "2026-10-13T02:14:50.000Z",
-      "source": "crates/bashkit-bench/results/bench-mykhailosmin-macos-aarch64-1791857690.json",
-      "reportSource": "crates/bashkit-bench/results/bench-mykhailosmin-macos-aarch64-1791857690.md",
+      "source": "crates/bashkit-bench/results/bench-macos-aarch64-1791857690.json",
+      "reportSource": "crates/bashkit-bench/results/bench-macos-aarch64-1791857690.md",
       "cases": 96,
       "speedup": 58.1,
       "bashkitMs": 27.91,
@@ -1721,13 +1723,13 @@
       ]
     },
     {
-      "id": "bench-mykhailosmin-macos-aarch64-1791865783",
+      "id": "bench-macos-aarch64-1791865783",
       "kind": "bashkit-bench",
-      "label": "mykhailosmin-macos-aarch64",
+      "label": "macos-aarch64",
       "date": "2026-10-13",
       "timestamp": "2026-10-13T04:29:43.000Z",
-      "source": "crates/bashkit-bench/results/bench-mykhailosmin-macos-aarch64-1791865783.json",
-      "reportSource": "crates/bashkit-bench/results/bench-mykhailosmin-macos-aarch64-1791865783.md",
+      "source": "crates/bashkit-bench/results/bench-macos-aarch64-1791865783.json",
+      "reportSource": "crates/bashkit-bench/results/bench-macos-aarch64-1791865783.md",
       "cases": 96,
       "speedup": 23.9,
       "bashkitMs": 103.2,
@@ -2682,14 +2684,14 @@
       "bestImprovement": null
     },
     {
-      "id": "criterion-awk-regex-mykhailos-mini-darwin-arm64-1785952907",
+      "id": "criterion-awk-regex-macos-aarch64-1785952907",
       "kind": "criterion",
       "family": "awk",
       "label": "Criterion AWK Runtime Regex Benchmark",
       "date": "2026-08-05",
       "timestamp": "2026-08-05T18:01:47.000Z",
-      "source": "crates/bashkit/benches/results/criterion-awk-regex-mykhailos-mini-darwin-arm64-1785952907.md",
-      "reportSource": "crates/bashkit/benches/results/criterion-awk-regex-mykhailos-mini-darwin-arm64-1785952907.md",
+      "source": "crates/bashkit/benches/results/criterion-awk-regex-macos-aarch64-1785952907.md",
+      "reportSource": "crates/bashkit/benches/results/criterion-awk-regex-macos-aarch64-1785952907.md",
       "cases": 4,
       "medianUs": 135730,
       "p95Us": 356601,
@@ -2703,14 +2705,14 @@
       "bestImprovement": null
     },
     {
-      "id": "criterion-sqlite-Mykhailos-Mini.lan-darwin-arm64-1785957173",
+      "id": "criterion-sqlite-macos-aarch64-1785957173",
       "kind": "criterion",
       "family": "sqlite",
       "label": "Criterion SQLite Builtin Benchmark",
       "date": "2026-08-05",
       "timestamp": "2026-08-05T19:12:53.000Z",
-      "source": "crates/bashkit/benches/results/criterion-sqlite-Mykhailos-Mini.lan-darwin-arm64-1785957173.md",
-      "reportSource": "crates/bashkit/benches/results/criterion-sqlite-Mykhailos-Mini.lan-darwin-arm64-1785957173.md",
+      "source": "crates/bashkit/benches/results/criterion-sqlite-macos-aarch64-1785957173.md",
+      "reportSource": "crates/bashkit/benches/results/criterion-sqlite-macos-aarch64-1785957173.md",
       "cases": 44,
       "medianUs": 172.41,
       "p95Us": 960.24,
@@ -2790,14 +2792,14 @@
       "bestImprovement": null
     },
     {
-      "id": "criterion-parallel-Mykhailos-Mac-mini.local-darwin-arm64-1788628263",
+      "id": "criterion-parallel-macos-aarch64-1788628263",
       "kind": "criterion",
       "family": "parallel",
       "label": "Criterion Parallel Execution Benchmark",
       "date": "2026-09-05",
       "timestamp": "2026-09-05T17:11:03.000Z",
-      "source": "crates/bashkit/benches/results/criterion-parallel-Mykhailos-Mac-mini.local-darwin-arm64-1788628263.md",
-      "reportSource": "crates/bashkit/benches/results/criterion-parallel-Mykhailos-Mac-mini.local-darwin-arm64-1788628263.md",
+      "source": "crates/bashkit/benches/results/criterion-parallel-macos-aarch64-1788628263.md",
+      "reportSource": "crates/bashkit/benches/results/criterion-parallel-macos-aarch64-1788628263.md",
       "cases": 33,
       "medianUs": 2078.5,
       "p95Us": 52804,
@@ -2811,14 +2813,14 @@
       "bestImprovement": null
     },
     {
-      "id": "criterion-sqlite-Mykhailos-Mac-mini.local-darwin-arm64-1788628889",
+      "id": "criterion-sqlite-macos-aarch64-1788628889",
       "kind": "criterion",
       "family": "sqlite",
       "label": "Criterion SQLite Builtin Benchmark",
       "date": "2026-09-05",
       "timestamp": "2026-09-05T17:21:29.000Z",
-      "source": "crates/bashkit/benches/results/criterion-sqlite-Mykhailos-Mac-mini.local-darwin-arm64-1788628889.md",
-      "reportSource": "crates/bashkit/benches/results/criterion-sqlite-Mykhailos-Mac-mini.local-darwin-arm64-1788628889.md",
+      "source": "crates/bashkit/benches/results/criterion-sqlite-macos-aarch64-1788628889.md",
+      "reportSource": "crates/bashkit/benches/results/criterion-sqlite-macos-aarch64-1788628889.md",
       "cases": 44,
       "medianUs": 1552.25,
       "p95Us": 12070.7,
@@ -3111,54 +3113,6 @@
       "bestImprovement": null
     },
     {
-      "id": "criterion-jq-owned-cloud-linux-x86_64-1795639828",
-      "kind": "criterion",
-      "family": "jq",
-      "label": "Criterion jq Experimental Owned Containers",
-      "date": "2026-11-25",
-      "timestamp": "2026-11-25T20:50:28.000Z",
-      "source": "crates/bashkit/benches/results/criterion-jq-owned-cloud-linux-x86_64-1795639828.md",
-      "reportSource": "crates/bashkit/benches/results/criterion-jq-owned-cloud-linux-x86_64-1795639828.md",
-      "cases": 8,
-      "medianUs": 6154.5,
-      "p95Us": 31649.3,
-      "medianChangePct": 0,
-      "meanChangePct": 1.8,
-      "bestChangePct": -6.8,
-      "fastestCase": {
-        "name": "`jq/single_lookup`",
-        "us": 577
-      },
-      "bestImprovement": {
-        "name": "`jq/interleaved_filters`",
-        "changePct": -6.8
-      }
-    },
-    {
-      "id": "criterion-jq-paired-linux-x86_64-1795651774",
-      "kind": "criterion",
-      "family": "jq",
-      "label": "Criterion jq Paired Backend Benchmark",
-      "date": "2026-11-26",
-      "timestamp": "2026-11-26T00:09:34.000Z",
-      "source": "crates/bashkit/benches/results/criterion-jq-paired-linux-x86_64-1795651774.md",
-      "reportSource": "crates/bashkit/benches/results/criterion-jq-paired-linux-x86_64-1795651774.md",
-      "cases": 15,
-      "medianUs": 3411,
-      "p95Us": 39658.9,
-      "medianChangePct": 0.3,
-      "meanChangePct": 1.5,
-      "bestChangePct": -2.6,
-      "fastestCase": {
-        "name": "`jq/single_lookup`",
-        "us": 496
-      },
-      "bestImprovement": {
-        "name": "`jq/object_copy_on_write`",
-        "changePct": -2.6
-      }
-    },
-    {
       "id": "criterion-parallel-1600ca61ae8a-linux-x86_64-1795653579",
       "kind": "criterion",
       "family": "parallel",
@@ -3262,7 +3216,8 @@
           "passed": 2,
           "rate": 100
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "eval-openai-gpt-5.2-2026-02-07-052037",
@@ -3345,7 +3300,8 @@
           "passed": 2,
           "rate": 100
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "eval-anthropic-claude-opus-4-6-2026-02-07-052536",
@@ -3428,7 +3384,8 @@
           "passed": 2,
           "rate": 100
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "eval-anthropic-claude-haiku-4-5-2026-02-08-061414",
@@ -3511,7 +3468,8 @@
           "passed": 2,
           "rate": 100
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "eval-openai-gpt-5.2-2026-02-08-061445",
@@ -3594,7 +3552,8 @@
           "passed": 2,
           "rate": 100
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "eval-anthropic-claude-opus-4-6-2026-02-08-062003",
@@ -3677,7 +3636,8 @@
           "passed": 2,
           "rate": 100
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "eval-openai-gpt-5.2-2026-02-09-054424",
@@ -3760,7 +3720,8 @@
           "passed": 2,
           "rate": 100
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "eval-anthropic-claude-haiku-4-5-20251001-2026-02-09-054558",
@@ -3843,7 +3804,8 @@
           "passed": 2,
           "rate": 100
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "eval-anthropic-claude-opus-4-6-2026-02-09-142736",
@@ -3926,7 +3888,8 @@
           "passed": 2,
           "rate": 100
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "eval-anthropic-claude-sonnet-4-20250514-2026-02-17-230312",
@@ -3955,7 +3918,8 @@
           "passed": 3,
           "rate": 100
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "eval-anthropic-claude-sonnet-4-20250514-2026-02-17-231336",
@@ -4038,7 +4002,8 @@
           "passed": 2,
           "rate": 100
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "eval-anthropic-claude-haiku-4-5-20251001-2026-02-25-044801",
@@ -4121,7 +4086,8 @@
           "passed": 2,
           "rate": 100
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "eval-openai-gpt-5.2-2026-02-25-044904",
@@ -4204,7 +4170,8 @@
           "passed": 2,
           "rate": 100
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "eval-anthropic-claude-sonnet-4-20250514-2026-02-25-045328",
@@ -4287,7 +4254,8 @@
           "passed": 2,
           "rate": 100
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "eval-anthropic-claude-opus-4-6-2026-02-25-045611",
@@ -4370,7 +4338,8 @@
           "passed": 2,
           "rate": 100
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "eval-anthropic-claude-haiku-4-5-20251001-2026-02-27-040636",
@@ -4465,7 +4434,8 @@
           "passed": 2,
           "rate": 100
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "eval-openai-gpt-5.2-2026-02-27-043813",
@@ -4560,7 +4530,8 @@
           "passed": 2,
           "rate": 100
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "eval-anthropic-claude-sonnet-4-6-2026-02-27-043854",
@@ -4643,7 +4614,8 @@
           "passed": 2,
           "rate": 100
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "eval-anthropic-claude-opus-4-6-2026-02-27-043856",
@@ -4726,7 +4698,8 @@
           "passed": 1,
           "rate": 100
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "eval-openai-responses-gpt-5.3-codex-2026-02-27-055543",
@@ -4809,7 +4782,8 @@
           "passed": 2,
           "rate": 100
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "eval-openai-gpt-5.2-2026-02-28-204052",
@@ -4922,7 +4896,8 @@
           "passed": 2,
           "rate": 100
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "eval-anthropic-claude-haiku-4-5-20251001-2026-02-28-204232",
@@ -5035,7 +5010,8 @@
           "passed": 2,
           "rate": 100
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "eval-openresponses-gpt-5.3-codex-2026-02-28-205331",
@@ -5148,7 +5124,8 @@
           "passed": 2,
           "rate": 100
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "eval-anthropic-claude-opus-4-6-2026-02-28-205358",
@@ -5261,7 +5238,8 @@
           "passed": 2,
           "rate": 100
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "eval-anthropic-claude-sonnet-4-6-2026-02-28-211120",
@@ -5374,7 +5352,8 @@
           "passed": 2,
           "rate": 100
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "scripting-eval-scripted-openai-gpt-5.4-2026-03-14-174422",
@@ -5403,7 +5382,8 @@
           "passed": 3,
           "rate": 93.1
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "scripting-eval-scripted-openai-gpt-5.4-2026-03-14-174433",
@@ -5432,7 +5412,8 @@
           "passed": 3,
           "rate": 100
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "scripting-eval-scripted-openai-gpt-5.4-2026-03-14-174446",
@@ -5461,7 +5442,8 @@
           "passed": 2,
           "rate": 84.6
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "scripting-eval-scripted-openai-gpt-5.4-2026-03-14-174458",
@@ -5490,7 +5472,8 @@
           "passed": 0,
           "rate": 75
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "scripting-eval-baseline-openai-gpt-5.4-2026-03-14-174521",
@@ -5519,7 +5502,8 @@
           "passed": 3,
           "rate": 96.6
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "scripting-eval-baseline-openai-gpt-5.4-2026-03-14-174530",
@@ -5548,7 +5532,8 @@
           "passed": 2,
           "rate": 90
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "scripting-eval-baseline-openai-gpt-5.4-2026-03-14-174541",
@@ -5577,7 +5562,8 @@
           "passed": 3,
           "rate": 100
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "scripting-eval-scripted-openai-gpt-4o-2026-03-24-003610",
@@ -5606,7 +5592,8 @@
           "passed": 3,
           "rate": 91.7
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "eval-anthropic-claude-haiku-4-5-20251001-2026-05-26-012523",
@@ -5719,7 +5706,8 @@
           "passed": 2,
           "rate": 100
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "eval-anthropic-claude-sonnet-4-6-2026-05-26-014508",
@@ -5832,7 +5820,8 @@
           "passed": 2,
           "rate": 100
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "eval-anthropic-claude-opus-4-7-2026-05-26-020742",
@@ -5945,7 +5934,8 @@
           "passed": 2,
           "rate": 100
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "eval-openai-gpt-5.5-2026-05-26-021853",
@@ -6058,7 +6048,8 @@
           "passed": 2,
           "rate": 100
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "eval-openresponses-gpt-5.3-codex-2026-05-26-023642",
@@ -6171,7 +6162,8 @@
           "passed": 2,
           "rate": 100
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "mira-20260626T215632Z-fccf-anthropic-claude-opus-4-8",
@@ -6284,7 +6276,8 @@
           "category": "build_simulation",
           "rate": 100
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "mira-20260626T215632Z-fccf-anthropic-claude-haiku-4-5",
@@ -6397,7 +6390,8 @@
           "category": "build_simulation",
           "rate": 100
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "mira-20260626T215632Z-fccf-anthropic-claude-sonnet-4-6",
@@ -6510,7 +6504,8 @@
           "category": "config_management",
           "rate": 100
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "mira-20260627T003205Z-8e70-openai-gpt-5.5",
@@ -6623,7 +6618,8 @@
           "category": "build_simulation",
           "rate": 100
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "mira-20260627T003205Z-8e70-openresponses-gpt-5.3-codex",
@@ -6736,7 +6732,8 @@
           "category": "build_simulation",
           "rate": 100
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "mira-20261009T045508Z-b39f-anthropic-claude-opus-5-5",
@@ -6849,7 +6846,8 @@
           "category": "build_simulation",
           "rate": 100
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "mira-20261009T045508Z-b39f-anthropic-claude-sonnet-5-5",
@@ -6962,7 +6960,8 @@
           "category": "build_simulation",
           "rate": 100
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "mira-20261009T045508Z-b39f-openai-gpt-6.1-sol",
@@ -7075,7 +7074,8 @@
           "category": "build_simulation",
           "rate": 100
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "mira-20261009T045508Z-b39f-openai-gpt-6-luna",
@@ -7188,7 +7188,8 @@
           "category": "build_simulation",
           "rate": 100
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "mira-20261009T045508Z-b39f-openrouter-google-gemini-3.8-flash",
@@ -7301,7 +7302,8 @@
           "category": "build_simulation",
           "rate": 100
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "mira-20261009T045508Z-b39f-openrouter-moonshotai-kimi-k3",
@@ -7414,7 +7416,8 @@
           "category": "build_simulation",
           "rate": 100
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "mira-20261009T045508Z-b39f-openrouter-meta-muse-spark-1.3-contributor",
@@ -7527,7 +7530,8 @@
           "category": "build_simulation",
           "rate": 100
         }
-      ]
+      ],
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "id": "mira-20261009T173925Z-a0a7-anthropic-claude-opus-5-5",
@@ -7538,8 +7542,9 @@
       "label": "anthropic/claude-opus-5-5",
       "date": "2026-10-09",
       "timestamp": "2026-10-09T17:39:25.000Z",
-      "source": "crates/bashkit-eval/results/mira/20261009T173925Z-a0a7/report.json",
-      "reportSource": "crates/bashkit-eval/results/mira/20261009T173925Z-a0a7/report.html",
+      "source": "crates/bashkit-eval/results/mira/20261009T173925Z-a0a7",
+      "ref": "main",
+      "reportSource": "crates/bashkit-eval/README.md",
       "tasks": 88,
       "passed": 87,
       "scorePct": 98.9,
@@ -7741,8 +7746,9 @@
       "label": "anthropic/claude-sonnet-5-5",
       "date": "2026-10-09",
       "timestamp": "2026-10-09T17:39:25.000Z",
-      "source": "crates/bashkit-eval/results/mira/20261009T173925Z-a0a7/report.json",
-      "reportSource": "crates/bashkit-eval/results/mira/20261009T173925Z-a0a7/report.html",
+      "source": "crates/bashkit-eval/results/mira/20261009T173925Z-a0a7",
+      "ref": "main",
+      "reportSource": "crates/bashkit-eval/README.md",
       "tasks": 88,
       "passed": 85,
       "scorePct": 96.6,
@@ -7944,8 +7950,9 @@
       "label": "openai/gpt-6-luna",
       "date": "2026-10-09",
       "timestamp": "2026-10-09T17:39:25.000Z",
-      "source": "crates/bashkit-eval/results/mira/20261009T173925Z-a0a7/report.json",
-      "reportSource": "crates/bashkit-eval/results/mira/20261009T173925Z-a0a7/report.html",
+      "source": "crates/bashkit-eval/results/mira/20261009T173925Z-a0a7",
+      "ref": "main",
+      "reportSource": "crates/bashkit-eval/README.md",
       "tasks": 88,
       "passed": 71,
       "scorePct": 80.7,
@@ -8147,8 +8154,9 @@
       "label": "openai/gpt-6.1-sol",
       "date": "2026-10-09",
       "timestamp": "2026-10-09T17:39:25.000Z",
-      "source": "crates/bashkit-eval/results/mira/20261009T173925Z-a0a7/report.json",
-      "reportSource": "crates/bashkit-eval/results/mira/20261009T173925Z-a0a7/report.html",
+      "source": "crates/bashkit-eval/results/mira/20261009T173925Z-a0a7",
+      "ref": "main",
+      "reportSource": "crates/bashkit-eval/README.md",
       "tasks": 88,
       "passed": 76,
       "scorePct": 86.4,
@@ -8350,8 +8358,9 @@
       "label": "openrouter/google/gemini-3.8-flash",
       "date": "2026-10-09",
       "timestamp": "2026-10-09T17:39:25.000Z",
-      "source": "crates/bashkit-eval/results/mira/20261009T173925Z-a0a7/report.json",
-      "reportSource": "crates/bashkit-eval/results/mira/20261009T173925Z-a0a7/report.html",
+      "source": "crates/bashkit-eval/results/mira/20261009T173925Z-a0a7",
+      "ref": "main",
+      "reportSource": "crates/bashkit-eval/README.md",
       "tasks": 88,
       "passed": 74,
       "scorePct": 84.1,
@@ -8553,8 +8562,9 @@
       "label": "openrouter/meta/muse-spark-1.3-contributor",
       "date": "2026-10-09",
       "timestamp": "2026-10-09T17:39:25.000Z",
-      "source": "crates/bashkit-eval/results/mira/20261009T173925Z-a0a7/report.json",
-      "reportSource": "crates/bashkit-eval/results/mira/20261009T173925Z-a0a7/report.html",
+      "source": "crates/bashkit-eval/results/mira/20261009T173925Z-a0a7",
+      "ref": "main",
+      "reportSource": "crates/bashkit-eval/README.md",
       "tasks": 88,
       "passed": 84,
       "scorePct": 95.5,
@@ -8756,8 +8766,9 @@
       "label": "openrouter/moonshotai/kimi-k3",
       "date": "2026-10-09",
       "timestamp": "2026-10-09T17:39:25.000Z",
-      "source": "crates/bashkit-eval/results/mira/20261009T173925Z-a0a7/report.json",
-      "reportSource": "crates/bashkit-eval/results/mira/20261009T173925Z-a0a7/report.html",
+      "source": "crates/bashkit-eval/results/mira/20261009T173925Z-a0a7",
+      "ref": "main",
+      "reportSource": "crates/bashkit-eval/README.md",
       "tasks": 88,
       "passed": 86,
       "scorePct": 97.7,
@@ -8959,8 +8970,9 @@
       "label": "openai/gpt-6-luna",
       "date": "2026-11-20",
       "timestamp": "2026-11-20T20:33:29.000Z",
-      "source": "crates/bashkit-eval/results/mira/20261120T203329Z-1c3d/report.json",
-      "reportSource": "crates/bashkit-eval/results/mira/20261120T203329Z-1c3d/report.html",
+      "source": "crates/bashkit-eval/results/mira/20261120T203329Z-1c3d",
+      "ref": "main",
+      "reportSource": "crates/bashkit-eval/README.md",
       "tasks": 88,
       "passed": 72,
       "scorePct": 81.8,
@@ -8975,6 +8987,12 @@
           "tasks": 2,
           "passed": 0,
           "category": "error_handling",
+          "rate": 0
+        },
+        {
+          "tasks": 1,
+          "passed": 0,
+          "category": "build_system",
           "rate": 0
         },
         {
@@ -8996,12 +9014,6 @@
           "rate": 0
         },
         {
-          "tasks": 1,
-          "passed": 0,
-          "category": "build_system",
-          "rate": 0
-        },
-        {
           "tasks": 8,
           "passed": 2,
           "category": "repo_workflow",
@@ -9010,13 +9022,13 @@
         {
           "tasks": 2,
           "passed": 1,
-          "category": "system_info",
+          "category": "runtime_state",
           "rate": 50
         },
         {
           "tasks": 2,
           "passed": 1,
-          "category": "runtime_state",
+          "category": "system_info",
           "rate": 50
         },
         {
@@ -9040,13 +9052,13 @@
         {
           "tasks": 6,
           "passed": 6,
-          "category": "data_transformation",
+          "category": "complex_tasks",
           "rate": 100
         },
         {
           "tasks": 6,
           "passed": 6,
-          "category": "complex_tasks",
+          "category": "data_transformation",
           "rate": 100
         },
         {
@@ -9070,37 +9082,7 @@
         {
           "tasks": 2,
           "passed": 2,
-          "category": "error_recovery",
-          "rate": 100
-        },
-        {
-          "tasks": 2,
-          "passed": 2,
           "category": "archive_operations",
-          "rate": 100
-        },
-        {
-          "tasks": 2,
-          "passed": 2,
-          "category": "code_search",
-          "rate": 100
-        },
-        {
-          "tasks": 2,
-          "passed": 2,
-          "category": "environment",
-          "rate": 100
-        },
-        {
-          "tasks": 2,
-          "passed": 2,
-          "category": "database_operations",
-          "rate": 100
-        },
-        {
-          "tasks": 2,
-          "passed": 2,
-          "category": "config_management",
           "rate": 100
         },
         {
@@ -9112,7 +9094,37 @@
         {
           "tasks": 2,
           "passed": 2,
+          "category": "environment",
+          "rate": 100
+        },
+        {
+          "tasks": 2,
+          "passed": 2,
+          "category": "config_management",
+          "rate": 100
+        },
+        {
+          "tasks": 2,
+          "passed": 2,
+          "category": "database_operations",
+          "rate": 100
+        },
+        {
+          "tasks": 2,
+          "passed": 2,
+          "category": "error_recovery",
+          "rate": 100
+        },
+        {
+          "tasks": 2,
+          "passed": 2,
           "category": "sqlite",
+          "rate": 100
+        },
+        {
+          "tasks": 2,
+          "passed": 2,
+          "category": "code_search",
           "rate": 100
         },
         {
@@ -9136,12 +9148,6 @@
         {
           "tasks": 1,
           "passed": 1,
-          "category": "python_sqlite",
-          "rate": 100
-        },
-        {
-          "tasks": 1,
-          "passed": 1,
           "category": "python_pipeline",
           "rate": 100
         },
@@ -9149,6 +9155,12 @@
           "tasks": 1,
           "passed": 1,
           "category": "runtime_limits",
+          "rate": 100
+        },
+        {
+          "tasks": 1,
+          "passed": 1,
+          "category": "python_sqlite",
           "rate": 100
         }
       ]
@@ -9452,126 +9464,6 @@
   },
   "oilsSpec": {
     "runs": [
-      {
-        "id": "oils-spec-linux-x86_64-20261008T103235Z",
-        "date": "2026-10-08",
-        "timestamp": "2026-10-08T10:32:35Z",
-        "source": "scripts/oils-spec/results/oils-spec-linux-x86_64-20261008T103235Z.json",
-        "reportSource": "scripts/oils-spec/results/oils-spec-linux-x86_64-20261008T103235Z.md",
-        "oilsRev": "57d3f0d088c3",
-        "bashkitCommit": "f86bd7c81ae3",
-        "bashVersion": "5.2.21(1)-release",
-        "cases": 2759,
-        "bashPass": 2693,
-        "bashkitPass": 2003,
-        "bashkitPassOfBash": 1997,
-        "passRate": 74.2
-      },
-      {
-        "id": "oils-spec-linux-x86_64-20261008T115238Z",
-        "date": "2026-10-08",
-        "timestamp": "2026-10-08T11:52:38Z",
-        "source": "scripts/oils-spec/results/oils-spec-linux-x86_64-20261008T115238Z.json",
-        "reportSource": "scripts/oils-spec/results/oils-spec-linux-x86_64-20261008T115238Z.md",
-        "oilsRev": "57d3f0d088c3",
-        "bashkitCommit": "bae540476f21",
-        "bashVersion": "5.2.21(1)-release",
-        "cases": 2759,
-        "bashPass": 2692,
-        "bashkitPass": 2086,
-        "bashkitPassOfBash": 2080,
-        "passRate": 77.3
-      },
-      {
-        "id": "oils-spec-linux-x86_64-20261008T132606Z",
-        "date": "2026-10-08",
-        "timestamp": "2026-10-08T13:26:06Z",
-        "source": "scripts/oils-spec/results/oils-spec-linux-x86_64-20261008T132606Z.json",
-        "reportSource": "scripts/oils-spec/results/oils-spec-linux-x86_64-20261008T132606Z.md",
-        "oilsRev": "57d3f0d088c3",
-        "bashkitCommit": "5f04b4810ec2",
-        "bashVersion": "5.2.21(1)-release",
-        "cases": 2759,
-        "bashPass": 2692,
-        "bashkitPass": 2127,
-        "bashkitPassOfBash": 2120,
-        "passRate": 78.8
-      },
-      {
-        "id": "oils-spec-linux-x86_64-20261008T152730Z",
-        "date": "2026-10-08",
-        "timestamp": "2026-10-08T15:27:30Z",
-        "source": "scripts/oils-spec/results/oils-spec-linux-x86_64-20261008T152730Z.json",
-        "reportSource": "scripts/oils-spec/results/oils-spec-linux-x86_64-20261008T152730Z.md",
-        "oilsRev": "57d3f0d088c3",
-        "bashkitCommit": "017d9bfb4f3d",
-        "bashVersion": "5.2.21(1)-release",
-        "cases": 2759,
-        "bashPass": 2692,
-        "bashkitPass": 2218,
-        "bashkitPassOfBash": 2211,
-        "passRate": 82.1
-      },
-      {
-        "id": "oils-spec-linux-x86_64-20261008T173631Z",
-        "date": "2026-10-08",
-        "timestamp": "2026-10-08T17:36:31Z",
-        "source": "scripts/oils-spec/results/oils-spec-linux-x86_64-20261008T173631Z.json",
-        "reportSource": "scripts/oils-spec/results/oils-spec-linux-x86_64-20261008T173631Z.md",
-        "oilsRev": "57d3f0d088c3",
-        "bashkitCommit": "26a3acc75177",
-        "bashVersion": "5.2.21(1)-release",
-        "cases": 2759,
-        "bashPass": 2693,
-        "bashkitPass": 2322,
-        "bashkitPassOfBash": 2316,
-        "passRate": 86
-      },
-      {
-        "id": "oils-spec-linux-x86_64-20261008T193817Z",
-        "date": "2026-10-08",
-        "timestamp": "2026-10-08T19:38:17Z",
-        "source": "scripts/oils-spec/results/oils-spec-linux-x86_64-20261008T193817Z.json",
-        "reportSource": "scripts/oils-spec/results/oils-spec-linux-x86_64-20261008T193817Z.md",
-        "oilsRev": "57d3f0d088c3",
-        "bashkitCommit": "fa242de13904",
-        "bashVersion": "5.2.21(1)-release",
-        "cases": 2759,
-        "bashPass": 2692,
-        "bashkitPass": 2402,
-        "bashkitPassOfBash": 2395,
-        "passRate": 89
-      },
-      {
-        "id": "oils-spec-linux-x86_64-20261008T211202Z",
-        "date": "2026-10-08",
-        "timestamp": "2026-10-08T21:12:02Z",
-        "source": "scripts/oils-spec/results/oils-spec-linux-x86_64-20261008T211202Z.json",
-        "reportSource": "scripts/oils-spec/results/oils-spec-linux-x86_64-20261008T211202Z.md",
-        "oilsRev": "57d3f0d088c3",
-        "bashkitCommit": "38a65ba78b0b",
-        "bashVersion": "5.2.21(1)-release",
-        "cases": 2759,
-        "bashPass": 2693,
-        "bashkitPass": 2509,
-        "bashkitPassOfBash": 2500,
-        "passRate": 92.8
-      },
-      {
-        "id": "oils-spec-linux-x86_64-20261008T225033Z",
-        "date": "2026-10-08",
-        "timestamp": "2026-10-08T22:50:33Z",
-        "source": "scripts/oils-spec/results/oils-spec-linux-x86_64-20261008T225033Z.json",
-        "reportSource": "scripts/oils-spec/results/oils-spec-linux-x86_64-20261008T225033Z.md",
-        "oilsRev": "57d3f0d088c3",
-        "bashkitCommit": "74d816bc7893",
-        "bashVersion": "5.2.21(1)-release",
-        "cases": 2759,
-        "bashPass": 2692,
-        "bashkitPass": 2588,
-        "bashkitPassOfBash": 2578,
-        "passRate": 95.8
-      },
       {
         "id": "oils-spec-linux-x86_64-20261009T010244Z",
         "date": "2026-10-09",
@@ -10146,7 +10038,8 @@
       "title": "claude-haiku-4-5: 91.5%",
       "detail": "19/25 tasks passed. Weakest category: text_processing (50%).",
       "metric": 91.5,
-      "source": "crates/bashkit-eval/results/eval-anthropic-claude-haiku-4-5-2026-02-07-052023.json"
+      "source": "crates/bashkit-eval/results/eval-anthropic-claude-haiku-4-5-2026-02-07-052023.json",
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "date": "2026-02-07",
@@ -10155,7 +10048,8 @@
       "title": "gpt-5.2: 86.8%",
       "detail": "19/25 tasks passed. Weakest category: complex_tasks (56.3%).",
       "metric": 86.8,
-      "source": "crates/bashkit-eval/results/eval-openai-gpt-5.2-2026-02-07-052037.json"
+      "source": "crates/bashkit-eval/results/eval-openai-gpt-5.2-2026-02-07-052037.json",
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "date": "2026-02-07",
@@ -10164,7 +10058,8 @@
       "title": "claude-opus-4-6: 86.8%",
       "detail": "17/25 tasks passed. Weakest category: complex_tasks (56.3%).",
       "metric": 86.8,
-      "source": "crates/bashkit-eval/results/eval-anthropic-claude-opus-4-6-2026-02-07-052536.json"
+      "source": "crates/bashkit-eval/results/eval-anthropic-claude-opus-4-6-2026-02-07-052536.json",
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "date": "2026-02-08",
@@ -10173,7 +10068,8 @@
       "title": "claude-haiku-4-5: 98.1%",
       "detail": "23/25 tasks passed. Weakest category: scripting (93.3%).",
       "metric": 98.1,
-      "source": "crates/bashkit-eval/results/eval-anthropic-claude-haiku-4-5-2026-02-08-061414.json"
+      "source": "crates/bashkit-eval/results/eval-anthropic-claude-haiku-4-5-2026-02-08-061414.json",
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "date": "2026-02-08",
@@ -10182,7 +10078,8 @@
       "title": "gpt-5.2: 81.1%",
       "detail": "18/25 tasks passed. Weakest category: archive_operations (50%).",
       "metric": 81.1,
-      "source": "crates/bashkit-eval/results/eval-openai-gpt-5.2-2026-02-08-061445.json"
+      "source": "crates/bashkit-eval/results/eval-openai-gpt-5.2-2026-02-08-061445.json",
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "date": "2026-02-08",
@@ -10191,7 +10088,8 @@
       "title": "claude-opus-4-6: 93.4%",
       "detail": "21/25 tasks passed. Weakest category: complex_tasks (68.8%).",
       "metric": 93.4,
-      "source": "crates/bashkit-eval/results/eval-anthropic-claude-opus-4-6-2026-02-08-062003.json"
+      "source": "crates/bashkit-eval/results/eval-anthropic-claude-opus-4-6-2026-02-08-062003.json",
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "date": "2026-02-09",
@@ -10200,7 +10098,8 @@
       "title": "gpt-5.2: 79.9%",
       "detail": "23/37 tasks passed. Weakest category: archive_operations (16.7%).",
       "metric": 79.9,
-      "source": "crates/bashkit-eval/results/eval-openai-gpt-5.2-2026-02-09-054424.json"
+      "source": "crates/bashkit-eval/results/eval-openai-gpt-5.2-2026-02-09-054424.json",
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "date": "2026-02-09",
@@ -10209,7 +10108,8 @@
       "title": "claude-haiku-4-5-20251001: 94.6%",
       "detail": "32/37 tasks passed. Weakest category: complex_tasks (91.7%).",
       "metric": 94.6,
-      "source": "crates/bashkit-eval/results/eval-anthropic-claude-haiku-4-5-20251001-2026-02-09-054558.json"
+      "source": "crates/bashkit-eval/results/eval-anthropic-claude-haiku-4-5-20251001-2026-02-09-054558.json",
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "date": "2026-02-09",
@@ -10218,7 +10118,8 @@
       "title": "claude-opus-4-6: 87%",
       "detail": "29/37 tasks passed. Weakest category: complex_tasks (54.2%).",
       "metric": 87,
-      "source": "crates/bashkit-eval/results/eval-anthropic-claude-opus-4-6-2026-02-09-142736.json"
+      "source": "crates/bashkit-eval/results/eval-anthropic-claude-opus-4-6-2026-02-09-142736.json",
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "date": "2026-02-17",
@@ -10227,7 +10128,8 @@
       "title": "claude-sonnet-4-20250514: 92.9%",
       "detail": "32/37 tasks passed. Weakest category: complex_tasks (62.5%).",
       "metric": 92.9,
-      "source": "crates/bashkit-eval/results/eval-anthropic-claude-sonnet-4-20250514-2026-02-17-231336.json"
+      "source": "crates/bashkit-eval/results/eval-anthropic-claude-sonnet-4-20250514-2026-02-17-231336.json",
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "date": "2026-02-25",
@@ -10236,7 +10138,8 @@
       "title": "claude-haiku-4-5-20251001: 97.8%",
       "detail": "35/37 tasks passed. Weakest category: scripting (89.5%).",
       "metric": 97.8,
-      "source": "crates/bashkit-eval/results/eval-anthropic-claude-haiku-4-5-20251001-2026-02-25-044801.json"
+      "source": "crates/bashkit-eval/results/eval-anthropic-claude-haiku-4-5-20251001-2026-02-25-044801.json",
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "date": "2026-02-25",
@@ -10245,7 +10148,8 @@
       "title": "gpt-5.2: 86.4%",
       "detail": "27/37 tasks passed. Weakest category: archive_operations (50%).",
       "metric": 86.4,
-      "source": "crates/bashkit-eval/results/eval-openai-gpt-5.2-2026-02-25-044904.json"
+      "source": "crates/bashkit-eval/results/eval-openai-gpt-5.2-2026-02-25-044904.json",
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "date": "2026-02-25",
@@ -10254,7 +10158,8 @@
       "title": "claude-sonnet-4-20250514: 97.3%",
       "detail": "34/37 tasks passed. Weakest category: scripting (84.2%).",
       "metric": 97.3,
-      "source": "crates/bashkit-eval/results/eval-anthropic-claude-sonnet-4-20250514-2026-02-25-045328.json"
+      "source": "crates/bashkit-eval/results/eval-anthropic-claude-sonnet-4-20250514-2026-02-25-045328.json",
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "date": "2026-02-25",
@@ -10263,7 +10168,8 @@
       "title": "claude-opus-4-6: 92.9%",
       "detail": "33/37 tasks passed. Weakest category: complex_tasks (70.8%).",
       "metric": 92.9,
-      "source": "crates/bashkit-eval/results/eval-anthropic-claude-opus-4-6-2026-02-25-045611.json"
+      "source": "crates/bashkit-eval/results/eval-anthropic-claude-opus-4-6-2026-02-25-045611.json",
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "date": "2026-02-27",
@@ -10272,7 +10178,8 @@
       "title": "claude-haiku-4-5-20251001: 91.7%",
       "detail": "43/52 tasks passed. Weakest category: file_operations (70.8%).",
       "metric": 91.7,
-      "source": "crates/bashkit-eval/results/eval-anthropic-claude-haiku-4-5-20251001-2026-02-27-040636.json"
+      "source": "crates/bashkit-eval/results/eval-anthropic-claude-haiku-4-5-20251001-2026-02-27-040636.json",
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "date": "2026-02-27",
@@ -10281,7 +10188,8 @@
       "title": "gpt-5.2: 79.4%",
       "detail": "32/52 tasks passed. Weakest category: archive_operations (50%).",
       "metric": 79.4,
-      "source": "crates/bashkit-eval/results/eval-openai-gpt-5.2-2026-02-27-043813.json"
+      "source": "crates/bashkit-eval/results/eval-openai-gpt-5.2-2026-02-27-043813.json",
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "date": "2026-02-27",
@@ -10290,7 +10198,8 @@
       "title": "claude-sonnet-4-6: 93.9%",
       "detail": "23/26 tasks passed. Weakest category: archive_operations (50%).",
       "metric": 93.9,
-      "source": "crates/bashkit-eval/results/eval-anthropic-claude-sonnet-4-6-2026-02-27-043854.json"
+      "source": "crates/bashkit-eval/results/eval-anthropic-claude-sonnet-4-6-2026-02-27-043854.json",
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "date": "2026-02-27",
@@ -10299,7 +10208,8 @@
       "title": "claude-opus-4-6: 100%",
       "detail": "23/23 tasks passed. Weakest category: file_operations (100%).",
       "metric": 100,
-      "source": "crates/bashkit-eval/results/eval-anthropic-claude-opus-4-6-2026-02-27-043856.json"
+      "source": "crates/bashkit-eval/results/eval-anthropic-claude-opus-4-6-2026-02-27-043856.json",
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "date": "2026-02-27",
@@ -10308,7 +10218,8 @@
       "title": "gpt-5.3-codex: 93%",
       "detail": "30/37 tasks passed. Weakest category: scripting (78.9%).",
       "metric": 93,
-      "source": "crates/bashkit-eval/results/eval-openai-responses-gpt-5.3-codex-2026-02-27-055543.json"
+      "source": "crates/bashkit-eval/results/eval-openai-responses-gpt-5.3-codex-2026-02-27-055543.json",
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "date": "2026-02-28",
@@ -10317,7 +10228,8 @@
       "title": "gpt-5.2: 77.3%",
       "detail": "41/58 tasks passed. Weakest category: config_management (7.1%).",
       "metric": 77.3,
-      "source": "crates/bashkit-eval/results/eval-openai-gpt-5.2-2026-02-28-204052.json"
+      "source": "crates/bashkit-eval/results/eval-openai-gpt-5.2-2026-02-28-204052.json",
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "date": "2026-02-28",
@@ -10326,7 +10238,8 @@
       "title": "claude-haiku-4-5-20251001: 97.2%",
       "detail": "54/58 tasks passed. Weakest category: config_management (64.3%).",
       "metric": 97.2,
-      "source": "crates/bashkit-eval/results/eval-anthropic-claude-haiku-4-5-20251001-2026-02-28-204232.json"
+      "source": "crates/bashkit-eval/results/eval-anthropic-claude-haiku-4-5-20251001-2026-02-28-204232.json",
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "date": "2026-02-28",
@@ -10335,7 +10248,8 @@
       "title": "gpt-5.3-codex: 91%",
       "detail": "51/58 tasks passed. Weakest category: config_management (21.4%).",
       "metric": 91,
-      "source": "crates/bashkit-eval/results/eval-openresponses-gpt-5.3-codex-2026-02-28-205331.json"
+      "source": "crates/bashkit-eval/results/eval-openresponses-gpt-5.3-codex-2026-02-28-205331.json",
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "date": "2026-02-28",
@@ -10344,7 +10258,8 @@
       "title": "claude-opus-4-6: 91%",
       "detail": "50/58 tasks passed. Weakest category: config_management (57.1%).",
       "metric": 91,
-      "source": "crates/bashkit-eval/results/eval-anthropic-claude-opus-4-6-2026-02-28-205358.json"
+      "source": "crates/bashkit-eval/results/eval-anthropic-claude-opus-4-6-2026-02-28-205358.json",
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "date": "2026-02-28",
@@ -10353,7 +10268,8 @@
       "title": "claude-sonnet-4-6: 92.5%",
       "detail": "48/58 tasks passed. Weakest category: archive_operations (33.3%).",
       "metric": 92.5,
-      "source": "crates/bashkit-eval/results/eval-anthropic-claude-sonnet-4-6-2026-02-28-211120.json"
+      "source": "crates/bashkit-eval/results/eval-anthropic-claude-sonnet-4-6-2026-02-28-211120.json",
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "date": "2026-03-14",
@@ -10380,7 +10296,8 @@
       "title": "gpt-5.4: 93.1%",
       "detail": "3/4 tasks passed. Weakest category: many_tools (93.1%).",
       "metric": 93.1,
-      "source": "crates/bashkit-eval/results/scripting-eval-scripted-openai-gpt-5.4-2026-03-14-174422.json"
+      "source": "crates/bashkit-eval/results/scripting-eval-scripted-openai-gpt-5.4-2026-03-14-174422.json",
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "date": "2026-03-14",
@@ -10389,7 +10306,8 @@
       "title": "gpt-5.4: 100%",
       "detail": "3/3 tasks passed. Weakest category: large_output (100%).",
       "metric": 100,
-      "source": "crates/bashkit-eval/results/scripting-eval-scripted-openai-gpt-5.4-2026-03-14-174433.json"
+      "source": "crates/bashkit-eval/results/scripting-eval-scripted-openai-gpt-5.4-2026-03-14-174433.json",
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "date": "2026-03-14",
@@ -10398,7 +10316,8 @@
       "title": "gpt-5.4: 84.6%",
       "detail": "2/3 tasks passed. Weakest category: paginated_responses (84.6%).",
       "metric": 84.6,
-      "source": "crates/bashkit-eval/results/scripting-eval-scripted-openai-gpt-5.4-2026-03-14-174446.json"
+      "source": "crates/bashkit-eval/results/scripting-eval-scripted-openai-gpt-5.4-2026-03-14-174446.json",
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "date": "2026-03-14",
@@ -10407,7 +10326,8 @@
       "title": "gpt-5.4: 75%",
       "detail": "0/4 tasks passed. Weakest category: discovery (75%).",
       "metric": 75,
-      "source": "crates/bashkit-eval/results/scripting-eval-scripted-openai-gpt-5.4-2026-03-14-174458.json"
+      "source": "crates/bashkit-eval/results/scripting-eval-scripted-openai-gpt-5.4-2026-03-14-174458.json",
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "date": "2026-03-14",
@@ -10416,7 +10336,8 @@
       "title": "gpt-5.4: 96.6%",
       "detail": "3/4 tasks passed. Weakest category: many_tools (96.6%).",
       "metric": 96.6,
-      "source": "crates/bashkit-eval/results/scripting-eval-baseline-openai-gpt-5.4-2026-03-14-174521.json"
+      "source": "crates/bashkit-eval/results/scripting-eval-baseline-openai-gpt-5.4-2026-03-14-174521.json",
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "date": "2026-03-14",
@@ -10425,7 +10346,8 @@
       "title": "gpt-5.4: 90%",
       "detail": "2/3 tasks passed. Weakest category: large_output (90%).",
       "metric": 90,
-      "source": "crates/bashkit-eval/results/scripting-eval-baseline-openai-gpt-5.4-2026-03-14-174530.json"
+      "source": "crates/bashkit-eval/results/scripting-eval-baseline-openai-gpt-5.4-2026-03-14-174530.json",
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "date": "2026-03-14",
@@ -10434,7 +10356,8 @@
       "title": "gpt-5.4: 100%",
       "detail": "3/3 tasks passed. Weakest category: paginated_responses (100%).",
       "metric": 100,
-      "source": "crates/bashkit-eval/results/scripting-eval-baseline-openai-gpt-5.4-2026-03-14-174541.json"
+      "source": "crates/bashkit-eval/results/scripting-eval-baseline-openai-gpt-5.4-2026-03-14-174541.json",
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "date": "2026-03-24",
@@ -10443,7 +10366,8 @@
       "title": "gpt-4o: 91.7%",
       "detail": "3/4 tasks passed. Weakest category: discovery (91.7%).",
       "metric": 91.7,
-      "source": "crates/bashkit-eval/results/scripting-eval-scripted-openai-gpt-4o-2026-03-24-003610.json"
+      "source": "crates/bashkit-eval/results/scripting-eval-scripted-openai-gpt-4o-2026-03-24-003610.json",
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "date": "2026-04-13",
@@ -10488,7 +10412,8 @@
       "title": "claude-haiku-4-5-20251001: 98.4%",
       "detail": "54/58 tasks passed. Weakest category: file_operations (91.7%).",
       "metric": 98.4,
-      "source": "crates/bashkit-eval/results/eval-anthropic-claude-haiku-4-5-20251001-2026-05-26-012523.json"
+      "source": "crates/bashkit-eval/results/eval-anthropic-claude-haiku-4-5-20251001-2026-05-26-012523.json",
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "date": "2026-05-26",
@@ -10515,7 +10440,8 @@
       "title": "claude-sonnet-4-6: 94%",
       "detail": "49/58 tasks passed. Weakest category: system_info (50%).",
       "metric": 94,
-      "source": "crates/bashkit-eval/results/eval-anthropic-claude-sonnet-4-6-2026-05-26-014508.json"
+      "source": "crates/bashkit-eval/results/eval-anthropic-claude-sonnet-4-6-2026-05-26-014508.json",
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "date": "2026-05-26",
@@ -10524,7 +10450,8 @@
       "title": "claude-opus-4-7: 97.8%",
       "detail": "56/58 tasks passed. Weakest category: config_management (64.3%).",
       "metric": 97.8,
-      "source": "crates/bashkit-eval/results/eval-anthropic-claude-opus-4-7-2026-05-26-020742.json"
+      "source": "crates/bashkit-eval/results/eval-anthropic-claude-opus-4-7-2026-05-26-020742.json",
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "date": "2026-05-26",
@@ -10533,7 +10460,8 @@
       "title": "gpt-5.5: 92.7%",
       "detail": "50/58 tasks passed. Weakest category: file_operations (66.7%).",
       "metric": 92.7,
-      "source": "crates/bashkit-eval/results/eval-openai-gpt-5.5-2026-05-26-021853.json"
+      "source": "crates/bashkit-eval/results/eval-openai-gpt-5.5-2026-05-26-021853.json",
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "date": "2026-05-26",
@@ -10542,7 +10470,8 @@
       "title": "gpt-5.3-codex: 93%",
       "detail": "54/58 tasks passed. Weakest category: system_info (50%).",
       "metric": 93,
-      "source": "crates/bashkit-eval/results/eval-openresponses-gpt-5.3-codex-2026-05-26-023642.json"
+      "source": "crates/bashkit-eval/results/eval-openresponses-gpt-5.3-codex-2026-05-26-023642.json",
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "date": "2026-05-26",
@@ -10578,7 +10507,8 @@
       "title": "claude-opus-4-8: 94.8%",
       "detail": "55/58 tasks passed. Weakest category: config_management (50%).",
       "metric": 94.8,
-      "source": "crates/bashkit-eval/results/mira/20260626T215632Z-fccf/report.json"
+      "source": "crates/bashkit-eval/results/mira/20260626T215632Z-fccf/report.json",
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "date": "2026-06-26",
@@ -10587,7 +10517,8 @@
       "title": "claude-haiku-4-5: 94.8%",
       "detail": "55/58 tasks passed. Weakest category: scripting (71.4%).",
       "metric": 94.8,
-      "source": "crates/bashkit-eval/results/mira/20260626T215632Z-fccf/report.json"
+      "source": "crates/bashkit-eval/results/mira/20260626T215632Z-fccf/report.json",
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "date": "2026-06-26",
@@ -10596,7 +10527,8 @@
       "title": "claude-sonnet-4-6: 84.5%",
       "detail": "49/58 tasks passed. Weakest category: code_search (50%).",
       "metric": 84.5,
-      "source": "crates/bashkit-eval/results/mira/20260626T215632Z-fccf/report.json"
+      "source": "crates/bashkit-eval/results/mira/20260626T215632Z-fccf/report.json",
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "date": "2026-06-27",
@@ -10605,7 +10537,8 @@
       "title": "gpt-5.5: 87.9%",
       "detail": "51/58 tasks passed. Weakest category: system_info (50%).",
       "metric": 87.9,
-      "source": "crates/bashkit-eval/results/mira/20260627T003205Z-8e70/report.json"
+      "source": "crates/bashkit-eval/results/mira/20260627T003205Z-8e70/report.json",
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "date": "2026-06-27",
@@ -10614,7 +10547,8 @@
       "title": "gpt-5.3-codex: 93.1%",
       "detail": "54/58 tasks passed. Weakest category: system_info (50%).",
       "metric": 93.1,
-      "source": "crates/bashkit-eval/results/mira/20260627T003205Z-8e70/report.json"
+      "source": "crates/bashkit-eval/results/mira/20260627T003205Z-8e70/report.json",
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "date": "2026-07-30",
@@ -10630,9 +10564,9 @@
       "timestamp": "2026-08-05T18:01:19.000Z",
       "kind": "Benchmark",
       "title": "66.6x faster than bash",
-      "detail": "96 parity/perf cases on mykhailosmin-macos-aarch64; output match 95.83%.",
+      "detail": "96 parity/perf cases on macos-aarch64; output match 95.83%.",
       "metric": 66.6,
-      "source": "crates/bashkit-bench/results/bench-mykhailosmin-macos-aarch64-1785952879.json"
+      "source": "crates/bashkit-bench/results/bench-macos-aarch64-1785952879.json"
     },
     {
       "date": "2026-08-05",
@@ -10641,7 +10575,7 @@
       "title": "awk",
       "detail": "`top_level_pattern` (`/bytes=1/`) at 39010 us median",
       "metric": 135730,
-      "source": "crates/bashkit/benches/results/criterion-awk-regex-mykhailos-mini-darwin-arm64-1785952907.md"
+      "source": "crates/bashkit/benches/results/criterion-awk-regex-macos-aarch64-1785952907.md"
     },
     {
       "date": "2026-08-05",
@@ -10650,16 +10584,16 @@
       "title": "sqlite",
       "detail": "sqlite_query/aggregate_in_memory/10000 at 161.48 us median",
       "metric": 172.41,
-      "source": "crates/bashkit/benches/results/criterion-sqlite-Mykhailos-Mini.lan-darwin-arm64-1785957173.md"
+      "source": "crates/bashkit/benches/results/criterion-sqlite-macos-aarch64-1785957173.md"
     },
     {
       "date": "2026-08-06",
       "timestamp": "2026-08-06T00:12:52.000Z",
       "kind": "Benchmark",
       "title": "66.3x faster than bash",
-      "detail": "96 parity/perf cases on mykhailosmin-macos-aarch64; output match 95.83%.",
+      "detail": "96 parity/perf cases on macos-aarch64; output match 95.83%.",
       "metric": 66.3,
-      "source": "crates/bashkit-bench/results/bench-mykhailosmin-macos-aarch64-1785975172.json"
+      "source": "crates/bashkit-bench/results/bench-macos-aarch64-1785975172.json"
     },
     {
       "date": "2026-08-16",
@@ -10704,7 +10638,7 @@
       "title": "parallel",
       "detail": "single_bash_new at 12.55 us median",
       "metric": 2078.5,
-      "source": "crates/bashkit/benches/results/criterion-parallel-Mykhailos-Mac-mini.local-darwin-arm64-1788628263.md"
+      "source": "crates/bashkit/benches/results/criterion-parallel-macos-aarch64-1788628263.md"
     },
     {
       "date": "2026-09-05",
@@ -10713,16 +10647,16 @@
       "title": "sqlite",
       "detail": "sqlite_query/aggregate_in_memory/100 at 370.97 us median",
       "metric": 1552.25,
-      "source": "crates/bashkit/benches/results/criterion-sqlite-Mykhailos-Mac-mini.local-darwin-arm64-1788628889.md"
+      "source": "crates/bashkit/benches/results/criterion-sqlite-macos-aarch64-1788628889.md"
     },
     {
       "date": "2026-09-05",
       "timestamp": "2026-09-05T17:37:13.000Z",
       "kind": "Benchmark",
       "title": "49.9x faster than bash",
-      "detail": "96 parity/perf cases on mykhailosmac-macos-aarch64; output match 100%.",
+      "detail": "96 parity/perf cases on macos-aarch64; output match 100%.",
       "metric": 49.9,
-      "source": "crates/bashkit-bench/results/bench-mykhailosmac-macos-aarch64-1788629833.json"
+      "source": "crates/bashkit-bench/results/bench-macos-aarch64-1788629833.json"
     },
     {
       "date": "2026-10-06",
@@ -10758,7 +10692,8 @@
       "title": "claude-opus-5-5: 98.3%",
       "detail": "57/58 tasks passed. Weakest category: complex_tasks (83.3%).",
       "metric": 98.3,
-      "source": "crates/bashkit-eval/results/mira/20261009T045508Z-b39f/report.json"
+      "source": "crates/bashkit-eval/results/mira/20261009T045508Z-b39f/report.json",
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "date": "2026-10-09",
@@ -10767,7 +10702,8 @@
       "title": "claude-sonnet-5-5: 100%",
       "detail": "58/58 tasks passed. Weakest category: json_processing (100%).",
       "metric": 100,
-      "source": "crates/bashkit-eval/results/mira/20261009T045508Z-b39f/report.json"
+      "source": "crates/bashkit-eval/results/mira/20261009T045508Z-b39f/report.json",
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "date": "2026-10-09",
@@ -10776,7 +10712,8 @@
       "title": "gpt-6.1-sol: 93.1%",
       "detail": "54/58 tasks passed. Weakest category: code_search (50%).",
       "metric": 93.1,
-      "source": "crates/bashkit-eval/results/mira/20261009T045508Z-b39f/report.json"
+      "source": "crates/bashkit-eval/results/mira/20261009T045508Z-b39f/report.json",
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "date": "2026-10-09",
@@ -10785,7 +10722,8 @@
       "title": "gpt-6-luna: 87.9%",
       "detail": "51/58 tasks passed. Weakest category: code_search (50%).",
       "metric": 87.9,
-      "source": "crates/bashkit-eval/results/mira/20261009T045508Z-b39f/report.json"
+      "source": "crates/bashkit-eval/results/mira/20261009T045508Z-b39f/report.json",
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "date": "2026-10-09",
@@ -10794,7 +10732,8 @@
       "title": "gemini-3.8-flash: 93.1%",
       "detail": "54/58 tasks passed. Weakest category: code_search (50%).",
       "metric": 93.1,
-      "source": "crates/bashkit-eval/results/mira/20261009T045508Z-b39f/report.json"
+      "source": "crates/bashkit-eval/results/mira/20261009T045508Z-b39f/report.json",
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "date": "2026-10-09",
@@ -10803,7 +10742,8 @@
       "title": "kimi-k3: 100%",
       "detail": "58/58 tasks passed. Weakest category: json_processing (100%).",
       "metric": 100,
-      "source": "crates/bashkit-eval/results/mira/20261009T045508Z-b39f/report.json"
+      "source": "crates/bashkit-eval/results/mira/20261009T045508Z-b39f/report.json",
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "date": "2026-10-09",
@@ -10812,7 +10752,8 @@
       "title": "muse-spark-1.3-contributor: 100%",
       "detail": "58/58 tasks passed. Weakest category: json_processing (100%).",
       "metric": 100,
-      "source": "crates/bashkit-eval/results/mira/20261009T045508Z-b39f/report.json"
+      "source": "crates/bashkit-eval/results/mira/20261009T045508Z-b39f/report.json",
+      "ref": "4f1ea80bd5056e1153078576b82a0389fefc26cd"
     },
     {
       "date": "2026-10-09",
@@ -10821,7 +10762,8 @@
       "title": "claude-opus-5-5: 98.9%",
       "detail": "87/88 tasks passed. Weakest category: repo_workflow (87.5%).",
       "metric": 98.9,
-      "source": "crates/bashkit-eval/results/mira/20261009T173925Z-a0a7/report.json"
+      "source": "crates/bashkit-eval/results/mira/20261009T173925Z-a0a7",
+      "ref": "main"
     },
     {
       "date": "2026-10-09",
@@ -10830,7 +10772,8 @@
       "title": "claude-sonnet-5-5: 96.6%",
       "detail": "85/88 tasks passed. Weakest category: build_system (0%).",
       "metric": 96.6,
-      "source": "crates/bashkit-eval/results/mira/20261009T173925Z-a0a7/report.json"
+      "source": "crates/bashkit-eval/results/mira/20261009T173925Z-a0a7",
+      "ref": "main"
     },
     {
       "date": "2026-10-09",
@@ -10839,7 +10782,8 @@
       "title": "gpt-6-luna: 80.7%",
       "detail": "71/88 tasks passed. Weakest category: error_handling (0%).",
       "metric": 80.7,
-      "source": "crates/bashkit-eval/results/mira/20261009T173925Z-a0a7/report.json"
+      "source": "crates/bashkit-eval/results/mira/20261009T173925Z-a0a7",
+      "ref": "main"
     },
     {
       "date": "2026-10-09",
@@ -10848,7 +10792,8 @@
       "title": "gpt-6.1-sol: 86.4%",
       "detail": "76/88 tasks passed. Weakest category: refactoring (0%).",
       "metric": 86.4,
-      "source": "crates/bashkit-eval/results/mira/20261009T173925Z-a0a7/report.json"
+      "source": "crates/bashkit-eval/results/mira/20261009T173925Z-a0a7",
+      "ref": "main"
     },
     {
       "date": "2026-10-09",
@@ -10857,7 +10802,8 @@
       "title": "gemini-3.8-flash: 84.1%",
       "detail": "74/88 tasks passed. Weakest category: runtime_state (0%).",
       "metric": 84.1,
-      "source": "crates/bashkit-eval/results/mira/20261009T173925Z-a0a7/report.json"
+      "source": "crates/bashkit-eval/results/mira/20261009T173925Z-a0a7",
+      "ref": "main"
     },
     {
       "date": "2026-10-09",
@@ -10866,7 +10812,8 @@
       "title": "muse-spark-1.3-contributor: 95.5%",
       "detail": "84/88 tasks passed. Weakest category: build_system (0%).",
       "metric": 95.5,
-      "source": "crates/bashkit-eval/results/mira/20261009T173925Z-a0a7/report.json"
+      "source": "crates/bashkit-eval/results/mira/20261009T173925Z-a0a7",
+      "ref": "main"
     },
     {
       "date": "2026-10-09",
@@ -10875,25 +10822,26 @@
       "title": "kimi-k3: 97.7%",
       "detail": "86/88 tasks passed. Weakest category: build_system (0%).",
       "metric": 97.7,
-      "source": "crates/bashkit-eval/results/mira/20261009T173925Z-a0a7/report.json"
+      "source": "crates/bashkit-eval/results/mira/20261009T173925Z-a0a7",
+      "ref": "main"
     },
     {
       "date": "2026-10-13",
       "timestamp": "2026-10-13T02:14:50.000Z",
       "kind": "Benchmark",
       "title": "58.1x faster than bash",
-      "detail": "96 parity/perf cases on mykhailosmin-macos-aarch64; output match 100%.",
+      "detail": "96 parity/perf cases on macos-aarch64; output match 100%.",
       "metric": 58.1,
-      "source": "crates/bashkit-bench/results/bench-mykhailosmin-macos-aarch64-1791857690.json"
+      "source": "crates/bashkit-bench/results/bench-macos-aarch64-1791857690.json"
     },
     {
       "date": "2026-10-13",
       "timestamp": "2026-10-13T04:29:43.000Z",
       "kind": "Benchmark",
       "title": "23.9x faster than bash",
-      "detail": "96 parity/perf cases on mykhailosmin-macos-aarch64; output match 100%.",
+      "detail": "96 parity/perf cases on macos-aarch64; output match 100%.",
       "metric": 23.9,
-      "source": "crates/bashkit-bench/results/bench-mykhailosmin-macos-aarch64-1791865783.json"
+      "source": "crates/bashkit-bench/results/bench-macos-aarch64-1791865783.json"
     },
     {
       "date": "2026-10-16",
@@ -10938,7 +10886,8 @@
       "title": "gpt-6-luna: 81.8%",
       "detail": "72/88 tasks passed. Weakest category: error_handling (0%).",
       "metric": 81.8,
-      "source": "crates/bashkit-eval/results/mira/20261120T203329Z-1c3d/report.json"
+      "source": "crates/bashkit-eval/results/mira/20261120T203329Z-1c3d",
+      "ref": "main"
     },
     {
       "date": "2026-11-21",
@@ -11038,24 +10987,6 @@
       "detail": "single_bash_new at 58.1 us median",
       "metric": 9875.3,
       "source": "crates/bashkit/benches/results/criterion-parallel-454522b0b8c5-linux-x86_64-1795580403.md"
-    },
-    {
-      "date": "2026-11-25",
-      "timestamp": "2026-11-25T20:50:28.000Z",
-      "kind": "Criterion",
-      "title": "jq",
-      "detail": "6.8% faster in `jq/interleaved_filters`",
-      "metric": 0,
-      "source": "crates/bashkit/benches/results/criterion-jq-owned-cloud-linux-x86_64-1795639828.md"
-    },
-    {
-      "date": "2026-11-26",
-      "timestamp": "2026-11-26T00:09:34.000Z",
-      "kind": "Criterion",
-      "title": "jq",
-      "detail": "2.6% faster in `jq/object_copy_on_write`",
-      "metric": 0.3,
-      "source": "crates/bashkit/benches/results/criterion-jq-paired-linux-x86_64-1795651774.md"
     },
     {
       "date": "2026-11-26",

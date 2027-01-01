@@ -31,6 +31,26 @@ const result = bash.executeSync('echo "Hello, browser!" | tr a-z A-Z');
 console.log(result.stdout); // HELLO, BROWSER!
 ```
 
+## Git
+
+`@everruns/bashkit-wasm/git` is the same package with the `git` command, 2 MB
+larger to download. Turn it on for each shell:
+
+```js
+import { initBashkit, Bash } from "@everruns/bashkit-wasm/git";
+
+await initBashkit();
+const bash = new Bash({ git: { author: { name: "Agent", email: "agent@example.com" } } });
+await bash.execute(`
+  git init -q -b main /repo && cd /repo
+  echo "# Notes" > README.md && git add . && git commit -m "Start"
+`);
+console.log((await bash.execute("cd /repo && git log --stat")).stdout);
+```
+
+Repositories live in the virtual filesystem. There is no network, so `clone` and
+`push` work only between folders there. See [Git](git.md#browser).
+
 ## Python and TypeScript host functions
 
 Use the optional runtime bundle when scripts need embedded Python or TypeScript:
@@ -53,7 +73,7 @@ await bash.execute(`python -c 'print(lookup(21))'`);
 console.log((await bash.execute(`ts -c 'await double(21)'`)).stdout); // 42
 ```
 
-The default import keeps the slim binary. Both bundles use one event loop and
+The default import keeps the slim binary. All bundles use one event loop and
 work in module workers without SharedArrayBuffer or COOP/COEP. Runtimes remain
 disabled until enabled in constructor options.
 
@@ -131,7 +151,8 @@ not enable file permission enforcement.
 ## Caveats
 
 - It's a `wasm-bindgen` module: it runs in any **JavaScript** host but **not** a
-  non-JS/WASI wasm runtime (`wasmtime`, `wasmer`).
+  non-JS/WASI wasm runtime (`wasmtime`, `wasmer`). For those, see the
+  [WASI module](start-wasi.md).
 - Reduced feature set relative to the native bindings. Prefer
   [`@everruns/bashkit`](start-node.md) when a native addon can load.
 

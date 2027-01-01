@@ -557,3 +557,77 @@ async fn exec_script_shebang_fallback_runs_bash() {
     let r = bash.exec("/a.sh; /b.sh; /c.sh; /d.sh").await.unwrap();
     assert_eq!(r.stdout, "a\nb\nc\nd\n");
 }
+
+/// A machine program on a mounted host directory is refused as bash does it,
+/// not read as a script.
+#[tokio::test]
+async fn exec_binary_file_is_refused() {
+    let mut bash = Bash::new();
+    let fs = bash.fs();
+    for path in ["/app", "/usr/bin/tool"] {
+        fs.write_file(Path::new(path), b"\x7fELF\x02\x01\x01\0\0\0echo no\n")
+            .await
+            .unwrap();
+        fs.chmod(Path::new(path), 0o755).await.unwrap();
+    }
+
+    let by_path = bash.exec("/app").await.unwrap();
+    assert_eq!(by_path.exit_code, 126);
+    assert_eq!(by_path.stdout, "");
+    assert!(
+        by_path
+            .stderr
+            .ends_with("/app: cannot execute binary file: Exec format error\n"),
+        "{}",
+        by_path.stderr
+    );
+    let by_name = bash.exec("tool").await.unwrap();
+    assert_eq!(by_name.exit_code, 126);
+
+    for script in ["bash /app", "sh /app", "sh -c 'bash /app'", "(bash /app)"] {
+        let result = bash.exec(script).await.unwrap();
+        assert_eq!(result.exit_code, 126, "{script}");
+        assert_eq!(result.stdout, "", "{script}");
+        assert_eq!(
+            result.stderr, "/app: /app: cannot execute binary file\n",
+            "{script}"
+        );
+    }
+    for script in [
+        "x=$( (/app) ); echo $?",
+        "f() { for i in 1; do /app; done | cat; echo ${PIPESTATUS[0]}; }; f",
+        "(exec /app); echo $?",
+    ] {
+        let result = bash.exec(script).await.unwrap();
+        assert_eq!(result.stdout, "126\n", "{script}");
+    }
+}
+
+/// How far bash 5.2 looks for a NUL: 80 bytes for `bash FILE`, 128 for a
+/// command, one line, or two when the first is a `#!`.
+#[tokio::test]
+async fn exec_binary_check_looks_where_bash_does() {
+    let pad = |n: usize| [vec![b'#'; n], b"\0\nexit 0\n".to_vec()].concat();
+    let cases: [(Vec<u8>, i32, i32); 9] = [
+        (pad(79), 126, 126),
+        (pad(80), 0, 126),
+        (pad(127), 0, 126),
+        (pad(128), 0, 0),
+        (pad(4 * 128), 0, 0),
+        (b"true\nexit 0\n\0\0".to_vec(), 0, 0),
+        (b"true\n: \0\nexit 0\n".to_vec(), 0, 0),
+        (b"#!/bin/bash\ntrue \0\nexit 0\n".to_vec(), 126, 126),
+        (b"#!/bin/bash\ntrue\nexit 0\n\0\0".to_vec(), 0, 0),
+    ];
+    for (content, as_script, as_command) in cases {
+        let mut bash = Bash::new();
+        let fs = bash.fs();
+        fs.write_file(Path::new("/f"), &content).await.unwrap();
+        fs.chmod(Path::new("/f"), 0o755).await.unwrap();
+        let name = String::from_utf8_lossy(&content);
+        let script = bash.exec("bash /f").await.unwrap();
+        assert_eq!(script.exit_code, as_script, "bash FILE: {name:?}");
+        let command = bash.exec("/f").await.unwrap();
+        assert_eq!(command.exit_code, as_command, "command: {name:?}");
+    }
+}

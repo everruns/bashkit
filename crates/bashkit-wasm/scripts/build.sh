@@ -11,7 +11,7 @@ set -euo pipefail
 CRATE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WORKSPACE_ROOT="$(cd "$CRATE_DIR/../.." && pwd)"
 case "${BASHKIT_WASM_VARIANT:-}" in
-  ""|runtimes) ;;
+  ""|runtimes|git) ;;
   *) echo "unsupported wasm variant" >&2; exit 1 ;;
 esac
 OUT_DIR="$CRATE_DIR/pkg${BASHKIT_WASM_VARIANT:+/$BASHKIT_WASM_VARIANT}"

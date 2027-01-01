@@ -162,8 +162,8 @@ Do you need a custom filesystem?
   perform synchronous host filesystem I/O on the runtime worker
 - `RealFs::open` is the async-safe constructor and preserves root validation
   and canonicalization semantics without blocking a current-thread runtime
-- The synchronous `RealFs::new` constructor is deprecated and retained only as
-  a migration shim
+- `RealFs::new` does the same but blocks. It is for callers that cannot await:
+  `BashBuilder::build`, the Python and Node constructors, the C ABI
 - Whole-file reads have a ceiling in both modes: `FsLimits::max_file_size` of
   the shell that the directory is mounted in, by `BashBuilder` or at runtime
   (default 10,000,000 bytes). A `RealFs` used alone takes it from
@@ -234,7 +234,7 @@ overlay and stay unchanged.
 
 ### Root Filesystem Layout (`RootFs`)
 
-Decision: on by default (user decision, 2026-10-06). Agents probe
+Decision: on by default. Agents probe
 `/etc/os-release`, `which ls`, `/proc/cpuinfo`, `head -c N /dev/zero`;
 an empty root made those fail in ways real Linux never does.
 
@@ -728,6 +728,11 @@ uses the transport of `FileSystem.lazy()` and its rules: `execute()` only, no
 calls from helper threads, no C ABI export. The WASM `fs` object replaces the
 whole filesystem and cannot be mounted. Java's `fs(Path)` takes any
 `java.nio.file` file system. The C API mounts host directories only.
+A listing over the bound (100,000 entries, `max_dir_entries` / `maxDirEntries`)
+fails with `too_many_dir_entries`. Commands report that like any failed listing,
+but a glob ends the script (#3360): bash treats a directory that it can't read as
+empty, and a directory that is too large is not empty. Custom filesystems get the
+same by returning that error, or any `ResourceLimit`.
 All three bindings turn errno names into errors with one table,
 `fs/errno.rs`.
 

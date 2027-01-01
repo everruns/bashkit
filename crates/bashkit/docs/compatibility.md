@@ -9,45 +9,6 @@
 
 **Legend:** ✅ Implemented | ⚠️ Partial | ❌ Not implemented | N/A Security exclusion
 
-## Experimental execution plans
-
-The Cargo feature `experimental_execution_plan` enables an optional compiler
-behind the existing `Bash::exec` entry point. It is off by default. Scripts use
-ordinary Bash syntax and need no annotations or agent-specific conventions.
-Enable this feature on the `bashkit` dependency in a source build; the CLI,
-ScriptedTool, C ABI, Python, JavaScript and browser crates forward the same flag.
-For example, from a checkout:
-
-```bash
-cargo run -p bashkit-cli --features experimental_execution_plan -- \
-  -c 'total=0; for ((i=0;i<1000;i++)); do ((total+=i)); done; echo "$total"'
-```
-
-Supported scalar arithmetic, numeric assignments, branches and loops can execute
-as flat instructions. Small one-shot scripts skip compilation. Unsupported
-leaves (including tools, pipelines, word expansions, regexes and arrays) use
-the ordinary executor inside prepared function bodies and loop/branch control.
-Arithmetic loop clauses recheck dynamic state before using compiled expressions;
-traps, tracing, `errexit`, `nounset` and attributed variables retain ordinary
-semantics. Redirected compound boundaries still use interpreter execution.
-The `jq` builtin already compiles and reuses filters through its execution-local
-LRU, including calls from planned loops; values and file contents stay dynamic.
-Compiled regions yield cooperatively. Browser callers running longer compiled
-scripts should use `execute()`; `executeSync()` rejects suspended executions.
-
-Plans belong to one execution or function invocation and borrow its parsed
-source. They use the shared request's work and memory budgets,
-command/iteration limits, cancellation and
-deadline checks. Compilation costs real work and memory, so tight budgets may
-reject earlier than the interpreter-only build. There is no shared compiler
-cache or persistent hotness state.
-
-This feature is experimental. Arithmetic-heavy regions improve substantially
-in the initial Linux measurements, while substitutions remain about 4% slower
-in separate production/feature builds. Measure representative scripts before
-opting in. Historical measurements and reproduction instructions are in the
-[execution-plan experiment](https://github.com/everruns/bashkit/tree/main/experiments/script-execution-plan).
-
 ## POSIX Shell Compliance
 
 Bashkit provides substantial compliance with IEEE Std 1003.1-2024 (POSIX.1-2024)
@@ -96,7 +57,7 @@ compliance spec for details.
 | `test` | `-f`, `-d`, `-e`, `-z`, `-n`, `-eq`, `-ne`, `-lt`, `-gt`, `-le`, `-ge` | Conditionals |
 | `[` | (same as test) | Alias for test |
 | `export` | `VAR=value` | Export variables |
-| `read` | `VAR`, `-r`, `-a`, `-d`, `-n`, `-p`, `-s`, `-t` | Read a record; without `-r` backslashes escape and `\<newline>` continues; status 1 at end of input |
+| `read` | `VAR`, `-r`, `-a`, `-d`, `-n`, `-N`, `-p`, `-s`, `-t`, `-u` | Read a record; without `-r` backslashes escape and `\<newline>` continues; status 1 at end of input |
 | `set` | `-e`, `+e`, positional | Set options and positional params |
 | `unset` | `VAR` | Unset variable |
 | `shift` | `[N]` | Shift positional params |
@@ -122,10 +83,10 @@ compliance spec for details.
 | `tail` | `-n N`, `-N` | Last N lines (default 10) |
 | `basename` | `NAME [SUFFIX]` | Strip directory from path |
 | `dirname` | `NAME` | Strip last path component |
-| `mkdir` | `-p` | Create directories |
-| `rm` | `-rf` | Remove files/directories |
-| `cp` | `-r` | Copy files |
-| `mv` | - | Move/rename files |
+| `mkdir` | `-p`, `-m MODE`, `-v` | Create directories |
+| `rm` | `-rf`, `-d`, `-i`, `-I`, `--interactive` | Remove files/directories |
+| `cp` | `-r`, `-a`, `-n`, `-i`, `-f`, `-u`/`--update`, `-t`, `-T` | Copy files |
+| `mv` | `-n`, `-i`, `-f`, `-u`/`--update`, `-t`, `-T`, `-v` | Move/rename files |
 | `touch` | `-c`, `-d`/`--date`, `-r`/`--reference`, `-t`, `-a`/`-m` | Create files, set modification time |
 | `chmod` | `MODE` | Change permissions (octal only) |
 | `wc` | `-l`, `-w`, `-c` | Count lines/words/bytes |
@@ -142,8 +103,8 @@ compliance spec for details.
 | `uuidgen` | `-r` | Random (v4) UUID from the OS CSPRNG |
 | `openssl` | `rand [-hex\|-base64] [-out FILE] NUM` | Only `rand`; other subcommands fail with `Invalid command` |
 | `make` | `-f`, `-C`, `-n`, `-k`, `-q`, `-s`, `-i`, `-B`, `-e`, `-j` (sequential), `VAR=value` | GNU make subset; recipes run in the sandbox shell; no built-in implicit rules, `$(eval)` or `vpath` (L-MAKE-001..003) |
-| `curl` | `-s`, `-o`, `-X`, `-d`/`--data`, `--data-raw`, `--data-binary`, `--data-urlencode`, `-G`/`--get`, `-H`, `-I`, `-f`, `-L`, `-w`, `--compressed`, `-u`, `-A`, `-e`, `-v`, `-m` | HTTP client (requires http_client feature) |
-| `wget` | `-q`, `-O`, `--spider`, `--header`, `-U`, `--post-data`, `-t` | Download files (requires http_client feature) |
+| `curl` | All options of curl 8.5 are known; `-d` and its variants, `-F`, `-T`, `-G`, `-X`, `-H`, `-L`, `-f`, `-o`, `-O`, `-J`, `-w`, `-i`, `-I`, `-D`, `-u`, `-A`, `-e`, `-b NAME=VALUE`, `-r`, `-C`, `-m`, `--retry`, `--json` work, one that cannot work here is an error (L-CURL-001) | HTTP client (requires http_client feature) |
+| `wget` | All options of wget 1.21 are known; `-q`, `-nv`, `-O`, `-P`, `-c`, `-nc`, `-i`, `-S`, `--spider`, `--header`, `-U`, `--method`, `--post-data`, `--post-file`, `-T` work, recursion is an error (L-WGET-001) | Download files (requires http_client feature) |
 | `time` | `[-p] [-f FORMAT] [-o FILE] [-a] [-v] [--] PIPELINE` | Reserved-word timing; elapsed/status/Bashkit counters are truthful, host CPU/RSS fields say `unavailable` |
 | `timeout` | `DURATION COMMAND` | Run with time limit (the execution timeout still applies; max 300s without one) |
 | `ls` | `-l`, `-a`, `-h`, `-1`, `-R`, `-t`, `-S`, `-X`, `-r`, `-F`, `-C`, `-d`, `-b`, `-N`, `-Q`, `--quoting-style` (not `locale`/`clocale`) | List directory contents |
@@ -152,10 +113,10 @@ compliance spec for details.
 | `xargs` | `-I`, `-n`, `-d` | Build commands from stdin |
 | `tee` | `-a` | Write to files and stdout |
 | `watch` | `INTERVAL COMMAND` | Execute periodically (virtual mode) |
-| `file` | (none) | Detect file type via magic bytes |
-| `less` | (none) | View file (behaves like cat in virtual mode) |
+| `file` | `-b`, `-i`, `-L`, `-F` and more | Detect file type via magic bytes |
+| `less` | Display options have no effect | View file (behaves like cat in virtual mode) |
 | `stat` | `-c FORMAT` (`%n %N %s %a %A %F`, times `%x %y %z %w` and `%X %Y %Z %W`) | Display file metadata |
-| `tar` | `-c`, `-x`, `-t`, `-v`, `-f`, `-z`/`--gzip`, `-j`/`--bzip2`, `-C`, `-O`, `-P`/`--absolute-names`, `-T`/`--files-from`, `--strip-components`, `--exclude`, `--` | Archive operations; auto-detects gzip/bzip2 while reading |
+| `tar` | `-c`, `-x`, `-t`, `-v`, `-f`, `-z`/`--gzip`, `-j`/`--bzip2`, `-C`, `-O`, `-P`/`--absolute-names`, `-T`/`--files-from`, `--strip-components`, `--exclude`, `-k`/`--keep-old-files`, `--skip-old-files`, `--` | Archive operations; auto-detects gzip/bzip2 while reading |
 | `gzip` | `-d`, `-k`, `-f` | Compress files |
 | `gunzip` | `-k`, `-f` | Decompress files |
 | `bzip2` | `-c`, `-d`, `-z`, `-k`, `-f` | Compress or decompress bzip2 streams/files |
@@ -489,8 +450,8 @@ Default limits (configurable):
 |---------|--------|-------|
 | HTTP client | ✅ | Full implementation with security mitigations |
 | URL allowlist | ✅ | Default-deny whitelist security model |
-| `curl` builtin | ✅ | Full HTTP client; ordered data variants, `@file`, and `-G` query aggregation included |
-| `wget` builtin | ✅ | Full downloader with `-q`, `-O`, `--spider`, `--header`, `-U`, `--post-data`, `-t` |
+| `curl` builtin | ✅ | Options are parsed as curl does it (`-fsSL`, `-XPOST`, `--max-time=5`); an unknown one is an error; ordered data variants, `@file`, multipart, redirects, retries |
+| `wget` builtin | ✅ | Options are parsed as wget does it; an unknown one is an error; no recursion |
 | Response limits | ✅ | 10MB max response size, 30s timeout (`HttpLimits`) |
 | Redirect security | ✅ | Redirects require explicit `-L` and allowlist check |
 | Raw sockets | ❌ | Not planned |

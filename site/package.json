@@ -11,7 +11,7 @@
   "scripts": {
     "dev": "astro dev",
     "data:performance": "node scripts/build-performance-data.mjs",
-    "prebuild": "node scripts/build-performance-data.mjs",
+    "prebuild": "node scripts/build-performance-data.mjs && node scripts/build-agent-skills.mjs",
     "build": "astro build",
     "postbuild": "node scripts/normalize-generated-html.mjs && node scripts/verify-doc-routes.mjs && node scripts/verify-doc-markdown-routes.mjs && node scripts/verify-inline-svg.mjs && node scripts/verify-public-links.mjs && node scripts/verify-sitemap.mjs && node scripts/verify-robots.mjs && node scripts/verify-agent-skills.mjs && node scripts/verify-link-headers.mjs && node scripts/verify-meta-descriptions.mjs && node scripts/verify-llms.mjs",
     "preview": "wrangler dev",
@@ -22,7 +22,8 @@
   "dependencies": {
     "@astrojs/markdown-remark": "^7.4.0",
     "@astrojs/sitemap": "^3.7.8",
-    "@everruns/bashkit-wasm": "0.17.1",
+    "@everruns/bashkit-wasm": "0.26.0",
+    "@everruns/markkit-wasm": "0.4.0",
     "@xterm/addon-fit": "0.11.0",
     "@xterm/xterm": "6.0.0",
     "asciinema-player": "3.19.0",

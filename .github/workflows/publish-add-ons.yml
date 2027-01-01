@@ -1,7 +1,7 @@
 # Publishes the add-on packages of contrib/ to PyPI and npm.
 #
-# release.yml starts this at the release tag, once the repository variable
-# PUBLISH_ADD_ONS is `true`. What to set up before that is in
+# release.yml starts this at the release tag. What a new package needs on PyPI,
+# npm and GitHub before its first release is in
 # knowledge/operations/release-process.md, "Add-on packages".
 #
 # Auth is trusted publishing (GitHub OIDC) only, for this workflow's file name.
@@ -37,7 +37,7 @@ jobs:
           VERSION: ${{ steps.source.outputs.version }}
         run: |
           test -n "$VERSION" || { echo "::error::run this at a vX.Y.Z tag"; exit 1; }
-          for name in markkit fetchkit llm; do
+          for name in markkit fetchkit git llm; do
             grep -qx "version = \"$VERSION\"" "contrib/$name/python/Cargo.toml"
             test "$(jq -r .version "contrib/$name/node/package.json")" = "$VERSION"
           done
@@ -54,7 +54,7 @@ jobs:
     needs: [build]
     strategy:
       matrix:
-        add_on: [markkit, fetchkit, llm]
+        add_on: [markkit, fetchkit, git, llm]
     uses: ./.github/workflows/sign-windows-wheel.yml
     permissions:
       contents: read
@@ -70,7 +70,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        add_on: [markkit, fetchkit, llm]
+        add_on: [markkit, fetchkit, git, llm]
     # PyPI takes no two pending publishers with the same workflow and environment,
     # so each package needs an environment of its own.
     environment:
@@ -90,6 +90,8 @@ jobs:
           test "$(ls dist/*.whl | wc -l)" -eq 7
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false # TM-INF-038
 
       - run: uvx twine check dist/*
 
@@ -103,7 +105,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        add_on: [markkit, fetchkit, llm]
+        add_on: [markkit, fetchkit, git, llm]
     permissions:
       contents: read
       id-token: write
@@ -121,6 +123,7 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
         with:
           node-version: "24.22.1"
+          package-manager-cache: false # TM-INF-038
 
       - name: Require npm with trusted publishing (>= 11.5.1)
         run: |

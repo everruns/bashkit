@@ -153,6 +153,36 @@ fn reported_bypasses_are_opaque() {
     }
 }
 
+/// The scripts of GHSA-9c69-62g2-45gm, with `canary` in place of `rm`. Each row
+/// is a run of calls on one shell. The payload must still run, and the call
+/// that runs it must be opaque or name it.
+#[test]
+fn ghsa_9c69_62g2_45gm_scripts_hide_nothing() {
+    for calls in [
+        &["echo 'PS4=$(canary)' > /tmp/e; dotenv -o /tmp/e; set -x; :"][..],
+        &["declare -n r=PS4; r='$(canary)'; set -x; :"],
+        &["v=PS4; declare -n r=\"$v\"", "set -x; r='$(canary)'; :"],
+        &["for PS4 in '$(canary)'; do :; done; set -x; :"],
+        &["v=PS4; read \"$v\" <<<'$(canary)'; set -x; :"],
+        &["awk -e'BEGIN{system(\"canary\")}'"],
+        &[r"find / -maxdepth 0 -exec flock + canary \;"],
+    ] {
+        let mut probe = Probe::new();
+        for (i, script) in calls.iter().enumerate() {
+            let (analysis, hidden) = probe.check(script);
+            assert!(hidden.is_empty(), "{script:?} ran {hidden:?} unreported");
+            let analysis = analysis.expect("parses");
+            // Only the last call of a row runs the payload.
+            let last = i + 1 == calls.len();
+            assert_eq!(probe.fired(), last, "{script:?} and its payload");
+            assert!(
+                !last || analysis.is_opaque() || analysis.command_names().contains(&"canary"),
+                "{script:?} hides its payload: {analysis:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn wrapped_reentry_is_seen_through() {
     assert_no_hidden(&[

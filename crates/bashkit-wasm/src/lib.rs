@@ -7,9 +7,9 @@
 //!   `wasm32-unknown-unknown`. There is no `SharedArrayBuffer`, no thread pool,
 //!   and therefore no COOP/COEP header requirement. The whole future chain runs
 //!   on the browser's one event loop.
-//! - **Two execution modes.** `executeSync` drives `Bash::exec` to completion in
-//!   a single poll (`now_or_never`) — correct for pure bash + jq that never
-//!   yields. `execute` returns a `Promise` via `wasm-bindgen-futures`, so async
+//! - **Two execution modes.** `executeSync` polls `Bash::exec` for as long as
+//!   the script itself makes progress (`settle`), which covers all that waits
+//!   for another part of the same script, such as a pipeline. `execute` returns a `Promise` via `wasm-bindgen-futures`, so async
 //!   JS custom builtins (e.g. a GraphQL binary that awaits a `fetch`/Relay
 //!   request) can `await` inside the interpreter.
 //! - **`Send` bridging.** `js_sys::Function` and `JsFuture` are `!Send`, but the
@@ -102,6 +102,28 @@ impl From<CoreExecResult> for ExecResult {
 // ---------------------------------------------------------------------------
 // FileSystem handle
 // ---------------------------------------------------------------------------
+
+/// Drive a future for as long as its own parts wake it. `None`: it waits for
+/// something from outside, such as a timer or a promise, which can only happen
+/// after a return to the event loop.
+fn settle<F: std::future::Future>(future: F) -> Option<F::Output> {
+    struct Woken(AtomicBool);
+    impl std::task::Wake for Woken {
+        fn wake(self: Arc<Self>) {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
+    let woken = Arc::new(Woken(AtomicBool::new(true)));
+    let waker = std::task::Waker::from(woken.clone());
+    let mut cx = std::task::Context::from_waker(&waker);
+    let mut future = std::pin::pin!(future);
+    while woken.0.swap(false, Ordering::Relaxed) {
+        if let std::task::Poll::Ready(output) = future.as_mut().poll(&mut cx) {
+            return Some(output);
+        }
+    }
+    None
+}
 
 /// Drive a `FileSystem` future to completion synchronously.
 ///
@@ -406,6 +428,8 @@ struct Config {
     python: bool,
     #[cfg_attr(not(feature = "typescript"), allow(dead_code))]
     typescript: bool,
+    #[cfg(feature = "git")]
+    git: Option<bashkit_git::Git>,
     #[cfg_attr(not(feature = "python"), allow(dead_code))]
     external_functions: Vec<String>,
     #[cfg_attr(not(feature = "typescript"), allow(dead_code))]
@@ -476,8 +500,8 @@ impl Bash {
 
     /// Execute `commands` synchronously and return the result.
     ///
-    /// Only valid for scripts that complete without yielding — i.e. plain bash
-    /// and `jq`. If the script invokes an async custom builtin (or otherwise
+    /// Only valid for scripts that wait for nothing outside of them. If the
+    /// script invokes an async custom builtin (or otherwise
     /// suspends), this throws directing you to `execute()`.
     #[wasm_bindgen(js_name = executeSync)]
     pub fn execute_sync(&self, commands: String) -> Result<ExecResult, JsError> {
@@ -486,7 +510,7 @@ impl Bash {
         })?;
 
         self.sync_flag.store(true, Ordering::SeqCst);
-        let polled = guard.exec(&commands).now_or_never();
+        let polled = settle(guard.exec(&commands));
         self.sync_flag.store(false, Ordering::SeqCst);
 
         match polled {
@@ -1012,6 +1036,10 @@ fn core_builder(config: &Config, sync_flag: &Arc<AtomicBool>) -> bashkit::BashBu
             )
         };
     }
+    #[cfg(feature = "git")]
+    if let Some(git) = &config.git {
+        builder = builder.command("git", git.clone());
+    }
     #[cfg(feature = "typescript")]
     if config.typescript {
         builder = if config.typescript_external_functions.is_empty() {
@@ -1066,6 +1094,8 @@ fn parse_options(options: &JsValue) -> Result<Config, JsError> {
             profile: bashkit::ExecutionProfileName::Standard,
             python: false,
             typescript: false,
+            #[cfg(feature = "git")]
+            git: None,
             external_functions: Vec::new(),
             typescript_external_functions: Vec::new(),
             username: None,
@@ -1091,6 +1121,10 @@ fn parse_options(options: &JsValue) -> Result<Config, JsError> {
             .ok()
             .and_then(|v| v.as_string())
     };
+    let username = get_str("username");
+    if let Some(name) = &username {
+        bashkit::validate_username(name).map_err(JsError::new)?;
+    }
     let get_usize = |key: &str| -> Option<usize> {
         js_sys::Reflect::get(options, &JsValue::from_str(key))
             .ok()
@@ -1160,6 +1194,14 @@ fn parse_options(options: &JsValue) -> Result<Config, JsError> {
             "runtime unavailable in this bundle; import @everruns/bashkit-wasm/runtimes",
         ));
     }
+    #[cfg(feature = "git")]
+    let git = read_git(options)?;
+    #[cfg(not(feature = "git"))]
+    if js_sys::Reflect::get(options, &JsValue::from_str("git")).is_ok_and(|git| git.is_truthy()) {
+        return Err(JsError::new(
+            "git is not in this bundle; import @everruns/bashkit-wasm/git",
+        ));
+    }
     let external_functions = read_function_names(options, "externalFunctions")?;
     let typescript_external_functions =
         read_function_names(options, "typescriptExternalFunctions")?;
@@ -1198,9 +1240,11 @@ fn parse_options(options: &JsValue) -> Result<Config, JsError> {
         profile,
         python,
         typescript,
+        #[cfg(feature = "git")]
+        git,
         external_functions,
         typescript_external_functions,
-        username: get_str("username"),
+        username,
         hostname: get_str("hostname"),
         cwd: get_str("cwd"),
         env,
@@ -1213,6 +1257,53 @@ fn parse_options(options: &JsValue) -> Result<Config, JsError> {
         builtins,
         host_fs,
     })
+}
+
+/// `options.git`: `true`, or an object with `author` and `maxObjectBytes`.
+#[cfg(feature = "git")]
+fn read_git(options: &JsValue) -> Result<Option<bashkit_git::Git>, JsError> {
+    let get = |of: &JsValue, key: &str| {
+        js_sys::Reflect::get(of, &JsValue::from_str(key))
+            .map_err(|_| JsError::new("cannot read git options"))
+    };
+    let value = get(options, "git")?;
+    if value.is_undefined() || value.as_bool() == Some(false) {
+        return Ok(None);
+    }
+    let mut git = bashkit_git::Git::new();
+    if value.as_bool() == Some(true) {
+        return Ok(Some(git));
+    }
+    if !value.is_object() || js_sys::Array::is_array(&value) {
+        return Err(JsError::new("git must be a boolean or an object"));
+    }
+    for key in js_sys::Object::keys(&js_sys::Object::from(value.clone())).iter() {
+        let key = key.as_string().unwrap_or_default();
+        let option = get(&value, &key)?;
+        if option.is_undefined() {
+            continue;
+        }
+        git = match key.as_str() {
+            "author" => {
+                let part = |key: &str| {
+                    get(&option, key)?.as_string().ok_or_else(|| {
+                        JsError::new("git.author needs a name and an email, both strings")
+                    })
+                };
+                git.author(part("name")?, part("email")?)
+            }
+            "maxObjectBytes" => {
+                let bytes = option
+                    .as_f64()
+                    .filter(|n| *n >= 0.0 && js_sys::Number::is_safe_integer(&option));
+                git.max_object_bytes(bytes.ok_or_else(|| {
+                    JsError::new("git.maxObjectBytes must be a non-negative integer")
+                })? as u64)
+            }
+            _ => return Err(JsError::new(&format!("unknown git option {key:?}"))),
+        };
+    }
+    Ok(Some(git))
 }
 
 /// `options.fsLimits`: the profile's quotas with the given ones changed. A

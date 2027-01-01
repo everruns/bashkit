@@ -54,18 +54,18 @@ silently failed.
    `crates/bashkit-scripted-tool/Cargo.toml`,
    `package.version` and the `bashkit` requirement in
    `contrib/markkit/Cargo.toml` and `contrib/fetchkit/Cargo.toml`,
-   `contrib/{markkit,fetchkit,llm}/{python,node}/Cargo.toml` and
-   `contrib/{markkit,fetchkit,llm}/node/package.json`,
+   `contrib/{markkit,fetchkit,git,llm}/{python,node}/Cargo.toml` and
+   `contrib/{markkit,fetchkit,git,llm}/node/package.json`,
    `crates/bashkit-js/package.json`,
    `crates/bashkit-wasm/package.json`, and `Cargo.lock`
    (`cargo update -p bashkit -p bashkit-cli -p bashkit-scripted-tool ...`).
    - Refresh the **auxiliary lockfiles** too. `crates/bashkit/fuzz`,
-     `contrib/llm`, `contrib/markkit`, `contrib/fetchkit`, `examples/hyperlight`, `examples/hyperlight/host`, `experiments/mixed-execution-plan` and the two
+     `contrib/llm`, `contrib/markkit`, `contrib/fetchkit`, `examples/hyperlight`, `examples/hyperlight/host` and the two
      `test-fixtures/random-fs` workspaces are separate
      workspaces whose lockfiles pin `bashkit` through a path dependency, so a
      workspace version bump leaves each one stale:
      `for m in contrib/llm contrib/markkit contrib/fetchkit crates/bashkit/fuzz examples/hyperlight examples/hyperlight/host
-     experiments/mixed-execution-plan crates/bashkit-js/test-fixtures/random-fs crates/bashkit-python/test-fixtures/random-fs;
+     crates/bashkit-js/test-fixtures/random-fs crates/bashkit-python/test-fixtures/random-fs;
      do cargo metadata --manifest-path "$m/Cargo.toml" --format-version 1
      >/dev/null; done`, then commit the result.
      Nothing fails when they rot. CI builds them without `--locked`
@@ -125,15 +125,18 @@ silently failed.
 7. **Create PR**: same title, changelog excerpt + publish-readiness report in description.
 8. **Monitor post-merge publishing**: watch `release.yml` create the
    Release + tag, watch `publish.yml`, `publish-python.yml`, `publish-js.yml`,
-   `publish-wasm.yml`, `cli-binaries.yml`, and `c-api-binaries.yml` to
-   completion, run the
+   `publish-wasm.yml`, `cli-binaries.yml`, `c-api-binaries.yml`, and
+   `wasi-binaries.yml` to completion, run the
    post-release verification commands, and only declare "shipped" when all
    published artifacts (all nine crates on crates.io: `bashkit-cpython-wasm`,
    `bashkit-monty-types`, `bashkit-monty`, `bashkit`, `bashkit-scripted-tool`,
    `bashkit-git`, `bashkit-cli`, `bashkit-markkit`, `bashkit-fetchkit`; `bashkit`
-   on PyPI, both npm packages, Homebrew, and the C ABI archives) report the new
+   on PyPI, both npm packages, Homebrew, the C ABI archives, and `bashkit_wasi.wasm`) report the new
    version. If one fails, open a hotfix PR rather than leaving the release
    half-shipped.
+   Three days after publishing (the `minimum-release-age` of `site/.npmrc`), raise
+   `@everruns/bashkit-wasm` in `site/package.json`: the pin is exact and
+   Dependabot skips `@everruns/*`, so the playground stayed on 0.17.1 until 0.26.0.
 
 ### Release example dependency boundary
 
@@ -210,26 +213,31 @@ OIDC publication succeeds and their other consumers have been checked.
 
 ## Add-on packages
 
-`publish-add-ons.yml` publishes `bashkit-markkit`, `bashkit-fetchkit` and
-`bashkit-llm` to PyPI, and `@everruns/bashkit-{markkit,fetchkit,llm}` with five
-platform packages each to npm. `release.yml` starts it at the release tag when the
-repository variable `PUBLISH_ADD_ONS` is `true`. Until then no add-on is published,
-and `publish-python.yml` removes the extras `markkit`, `fetchkit` and `llm`, because
-a stranger could claim the names (TM-INF-037). Before the first release with them,
-a person does this once:
+`publish-add-ons.yml` publishes `bashkit-markkit`, `bashkit-fetchkit`, `bashkit-git`
+and `bashkit-llm` to PyPI, and `@everruns/bashkit-{markkit,fetchkit,git,llm}` with five
+platform packages each to npm. `release.yml` starts it with every release.
+`publish-python.yml` uploads bashkit only when PyPI has all four in the same
+version, because its extras name them and a stranger could claim a free name
+(TM-INF-037). If an add-on failed, fix that first, then re-run the failed job.
+Before the first release of an add-on, a person does this once:
 
-1. On PyPI, add three pending publishers (account, Publishing), all with owner
+1. On PyPI, add four pending publishers (account, Publishing), all with owner
    `everruns`, repository `bashkit` and workflow `publish-add-ons.yml`:
-   `bashkit-markkit`, `bashkit-fetchkit` and `bashkit-llm`, with environment
-   `release-python-markkit`, `release-python-fetchkit` and `release-python-llm`.
+   `bashkit-markkit`, `bashkit-fetchkit`, `bashkit-git` and `bashkit-llm`, with
+   environment `release-python-markkit`, `release-python-fetchkit`,
+   `release-python-git` and `release-python-llm`.
    PyPI rejects a second pending publisher with the same settings, hence an
    environment for each. A pending publisher does not reserve the name, so do it
-   shortly before the release. In the repository settings, create the three
+   shortly before the release. In the repository settings, create the four
    environments with the protection rules of `release-python`: GitHub creates a
    missing one on first use, without rules.
+   PyPI allows an account three pending publishers at a time. `bashkit-git` has
+   none yet for that reason. In the first release with add-ons, its PyPI job fails
+   and `publish-python.yml` stops before the upload. Once one of the other three is
+   public, add the publisher of `bashkit-git`, then re-run the failed jobs of
+   `publish-add-ons.yml` and after them those of `publish-python.yml`.
 2. As a member of the npm organization:
-   `scripts/claim_npm_package.sh @everruns/bashkit-{markkit,fetchkit,llm}{,-darwin-x64,-darwin-arm64,-linux-x64-gnu,-linux-arm64-gnu,-win32-x64-msvc}`.
-3. Set the repository variable `PUBLISH_ADD_ONS` to `true`.
+   `scripts/claim_npm_package.sh @everruns/bashkit-{markkit,fetchkit,git,llm}{,-darwin-x64,-darwin-arm64,-linux-x64-gnu,-linux-arm64-gnu,-win32-x64-msvc}`.
 
 The workflow runs only at a release tag, because Windows signing requires one. If
 a job fails, use "Re-run failed jobs": the binaries are kept, so what is public
@@ -297,6 +305,7 @@ Confirm each target (workflow → check):
   `npm dist-tags ls @everruns/bashkit-wasm` ("latest" points at it)
 - Homebrew (`cli-binaries.yml`): `everruns/homebrew-tap` formula bumped
 - C ABI (`c-api-binaries.yml`): five target archives and SHA-256 files attached
+- WASI (`wasi-binaries.yml`): `bashkit_wasi.wasm` and its SHA-256 file attached
 
 If a workflow fails: `gh run view <run-id> --log-failed`, identify root
 cause, re-run (transient) or open a hotfix PR (code/packaging bug, see
@@ -525,6 +534,20 @@ the current `main` workflow with the original tag input. Validation accepts only
 the tag revision or current `main`, and still requires the tag to be reachable
 from `main`; build checkout remains pinned to the tag.
 
+### wasi-binaries.yml
+
+Dispatched by `release.yml` from the verified release tag. Builds
+`bashkit_wasi.wasm`, runs it from the Python host, and attaches it with a
+SHA-256 file. The upload is a job of its own, so that the build and the test
+have no token that can write. It has no tag input: it builds the commit that it is
+started at, which has to be a release tag. A run on `main` that builds another commit
+could write the caches of `main` (CodeQL `actions/cache-poisoning`). To repeat it, run
+`gh workflow run wasi-binaries.yml --ref vX.Y.Z`. A mistake in the workflow itself needs a
+patch release, or a manual upload of a build from the tag.
+When `INTERFACE_VERSION` in `crates/bashkit-wasi/src/lib.rs` differs from the one
+in the last release, the changelog names it under Breaking Changes: hosts have
+to change. See [WASI Module](../runtimes/wasi-module.md).
+
 ## Authentication
 
 - Add-ons: see [Add-on packages](#add-on-packages).
@@ -546,7 +569,7 @@ from `main`; build checkout remains pinned to the tag.
 ## Post-Release Verification
 
 ```bash
-for c in bashkit-cpython-wasm bashkit-monty-types bashkit-monty bashkit bashkit-cli bashkit-scripted-tool; do cargo search "$c" --limit 1; done
+for c in bashkit-cpython-wasm bashkit-monty-types bashkit-monty bashkit bashkit-git bashkit-cli bashkit-scripted-tool; do cargo search "$c" --limit 1; done
 npm view @everruns/bashkit version; npm dist-tags ls @everruns/bashkit
 npm view @everruns/bashkit-wasm version; npm dist-tags ls @everruns/bashkit-wasm
 pip index versions bashkit

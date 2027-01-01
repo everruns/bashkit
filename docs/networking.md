@@ -94,6 +94,21 @@ let allowlist = NetworkAllowlist::new()
 `NetworkAllowlist::allow_all()` disables host checks entirely. Use it only for
 fully trusted scripts.
 
+#### With an HTTP transport of your own
+
+If your program sends the requests (`Bash::builder().http_transport(...)`), Bashkit
+still decides which addresses are allowed:
+
+- Implement `HttpTransport::resolve` to report the addresses of a host name. If one
+  is private, or there are none, the request is refused before your transport gets it.
+- Connect to the addresses in `HttpTransportRequest::pinned_addrs`. A second lookup
+  could give others.
+- Without `resolve`, a native build looks names up with the system's DNS. WebAssembly
+  has none, so there a request to a host name is refused, unless the allowlist has
+  `block_private_ips(false)`.
+
+In Java, `HttpTransport.resolve` and `Request.addresses()` do the same.
+
 ## Request timeout
 
 One request may take 30 seconds (10 with the hardened profile). `curl
@@ -109,6 +124,22 @@ default:
 
 The execution timeout still ends the whole script, so raise it as well.
 
+## Response size
+
+One answer may have 10 MiB (2 MiB with the hardened profile). A larger one is an
+error. The host sets the limit, for example to clone a large repository:
+
+| Surface | Option |
+|---|---|
+| Rust | `Bash::builder().http_limits(HttpLimits::default().max_response_bytes(n))` |
+| Python | `network={"allow": [...], "max_response_bytes": 200_000_000}` |
+| Node | `network: { allow: [...], maxResponseBytes: 200_000_000 }` |
+| Java | `Limits.builder().httpMaxResponseBytes(n)` |
+| CLI | `--http-max-response-bytes 200000000` |
+
+A file in the virtual filesystem has a limit of its own, see
+[Configuration](configuration.md).
+
 ## TLS certificates
 
 HTTPS uses the system's certificates. On Linux, `SSL_CERT_FILE` and
@@ -119,6 +150,27 @@ If a Linux system has no certificates at all, as in `node:slim` and
 Install `ca-certificates` in the image to get root updates without upgrading
 Bashkit. If `SSL_CERT_FILE` or `SSL_CERT_DIR` is set but holds no usable
 certificate, requests fail with an error that names the variable.
+
+## curl and wget options
+
+`curl` and `wget` read their options as the real tools do: `-fsSL`, `-XPOST`,
+`-ofile`, `--max-time 5` and `--max-time=5` all work. An option is never
+skipped. One that the tool does not know, or that cannot work in the sandbox,
+ends the command with exit code 2 and a message on stderr, before any request:
+
+```text
+$ curl --proxy http://proxy:3128 https://api.example.com
+curl: option --proxy: the installed libcurl version doesn't support this
+curl: try 'curl --help' or 'curl --manual' for more information
+```
+
+Not supported are proxies, client certificates, cookie files, config files,
+`--next`, and recursive `wget`. Options that only tune the connection, such as
+`--http2`, `-4` or `--limit-rate`, are accepted and change nothing. `-k` is one
+of them: certificates are always checked.
+
+`-s` hides the message of a failed transfer, as in real curl; add `-S` to see
+it. A refusal by the allowlist is always printed.
 
 ## curl data options
 

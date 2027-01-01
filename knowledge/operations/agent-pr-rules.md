@@ -60,12 +60,9 @@ the maintainer approves.
 
 ## Why
 
-On 2026-11-20 an agent squash-merged external pull request #2959 after CI went
-green, without an explicit go-ahead to merge, and with an open review-bot
-finding (stale `wasm32-unknown-unknown` docs in `time_compat`) still
-unaddressed. Merging outside code is a trust decision about the contributor
-and the change, not a CI outcome, and replies to people speak for the
-maintainer, so both stay with a person.
+Merging outside code is a trust decision about the contributor and the change,
+not a CI outcome. Replies to people speak for the maintainer. So both stay with
+a person.
 
 ## See also
 

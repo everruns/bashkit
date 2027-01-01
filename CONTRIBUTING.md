@@ -84,7 +84,7 @@ just pre-pr       # just check + just vet
   `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features`)
 - Dependency policy: avoid adding new crates unless clearly justified. Changes
   to `Cargo.toml` / `Cargo.lock` must pass `cargo deny check`,
-  `cargo vet --locked` ([supply-chain/config.toml](supply-chain/config.toml)),
+  `cargo vet --locked` ([.cargo/supply-chain/config.toml](.cargo/supply-chain/config.toml)),
   and the consumer MSRV check (`python3 scripts/check-msrv-consumer.py --profile default`).
   See [Dependency Policy](knowledge/operations/dependencies.md).
 
@@ -153,6 +153,7 @@ Verify spec expectations against host `bash` with `just check-bash-compat`.
 | Python (PyO3) | `crates/bashkit-python/` | `just python-lint`, [Python Package](knowledge/runtimes/python-package.md) |
 | Node / Bun / Deno (NAPI-RS) | `crates/bashkit-js/` | [Node Package](knowledge/runtimes/node-package.md) |
 | Browser / Edge (WASM) | `crates/bashkit-wasm/` | `just build-wasm`, [Browser Package](knowledge/runtimes/browser-package.md) |
+| WASI module | `crates/bashkit-wasi/` | `just build-wasi`, [WASI Module](knowledge/runtimes/wasi-module.md) |
 | C ABI | `crates/bashkit-capi/` | `./scripts/build-c-api.sh`, [C API](knowledge/runtimes/c-api.md) |
 | Docs site | `site/` | [Documentation Architecture](knowledge/operations/documentation.md) |
 
@@ -165,8 +166,7 @@ If a CI job fails, use this map to reproduce it locally:
 |---|---|
 | `Lint` (format, clippy, rustdoc) | `cargo fmt --all -- --check && cargo clippy --all-targets --all-features -- -D warnings && RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features` |
 | `Lint` (OKF, doc links, scripts, Monty fork) | `just check-okf && just check-doc-links && python3 -m unittest discover -s scripts/tests -p 'test_*.py' && just check-monty-fork` |
-| `Test (interpreter, …)` (one job per suite) | `just test` (plus slices in [Testing Strategy](knowledge/operations/testing.md#local-test-commands)) |
-| `Test (execution-plan, …)` | `just test-execution-plan` |
+| `Test (…)` (one job per suite) | `just test` (plus slices in [Testing Strategy](knowledge/operations/testing.md#local-test-commands)) |
 | `Native jq` | `just test-jq` |
 | `Audit` | `cargo deny check licenses sources && just vet` (full lockfile scan: `./scripts/audit-lockfiles.sh`) |
 | `Rust 1.96 consumer (msrv)` | `python3 scripts/check-msrv-consumer.py --profile default` |

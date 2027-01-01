@@ -13,7 +13,7 @@ from langchain_openai import ChatOpenAI
 
 from bashkit.langchain import create_bash_tool
 
-DEFAULT_MODEL = "gpt-5.5-low"
+DEFAULT_MODEL = "gpt-6.2-sol-low"
 # Public docs chat should retrieve snippets first; this cap is a backstop, not
 # a substitute for narrow searches.
 MAX_CONTEXT_CHARS = 8000

@@ -51,7 +51,7 @@ sha1-checked = { version = "0.10", default-features = false, features = ["std"] 
 stacker = "0.1.25"
 
 [dev-dependencies]
-bashkit = { path = "../../crates/bashkit", features = ["realfs", "jq", "mcpfs", "terminal"] }
+bashkit = { path = "../../crates/bashkit", features = ["realfs", "jq", "mcpfs", "terminal", "interop"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "process"] }
 serde_json = { workspace = true }
 tempfile = "3"

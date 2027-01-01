@@ -431,8 +431,7 @@ in `crates/bashkit/benches/results/`.
   is not a safe substitute because restore stamps `modified = now` on every
   entry.
 - **Large binary files: chunking works, memory and manifest size do not
-  scale as well.** Measured with `cargo run --release -p bashkit --example
-  large_binary_probe` on incompressible content: a 16-byte edit in the middle of
+  scale as well.** Measured on incompressible content: a 16-byte edit in the middle of
   a 64 MB file costs 152 KB rather than 64 MB, and content round-trips exactly.
   But peak RSS runs ~5x file size during commit, because `VfsSnapshot` clones
   every file's content before the object encoder ever sees it; and the file

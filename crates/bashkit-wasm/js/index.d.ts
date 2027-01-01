@@ -196,11 +196,20 @@ export interface FsLimits {
   maxPathLength?: number;
 }
 
+export interface GitOptions {
+  /** Author and committer when neither git's configuration nor the environment names one. */
+  author?: { name: string; email: string };
+  /** Largest object that git reads into memory or writes. Default: 16 MiB. */
+  maxObjectBytes?: number;
+}
+
 export interface BashOptions {
   /** Requires the optional /runtimes bundle; disabled by default. */
   python?: boolean;
   /** Requires the optional /runtimes bundle; disabled by default. */
   typescript?: boolean;
+  /** Requires the optional /git bundle; disabled by default. */
+  git?: boolean | GitOptions;
   externalFunctions?: string[];
   externalHandler?: ExternalHandler;
   typescriptExternalFunctions?: string[];

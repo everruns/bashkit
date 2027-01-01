@@ -21,6 +21,7 @@ struct Server {
     /// `user:password` that every request has to bring.
     login: Option<&'static str>,
     seen: Mutex<Vec<String>>,
+    bodies: Mutex<Vec<Vec<u8>>>,
 }
 
 #[async_trait::async_trait]
@@ -82,6 +83,7 @@ impl HttpTransport for Server {
         }
         let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
         let body = request.body.clone().unwrap_or_default();
+        self.bodies.lock().unwrap().push(body.clone());
         let mut child = Command::new("git")
             .arg("http-backend")
             .env_clear()
@@ -150,6 +152,7 @@ impl World {
                 root,
                 login,
                 seen: Mutex::default(),
+                bodies: Mutex::default(),
             }),
             dir,
         };
@@ -261,6 +264,92 @@ async fn clone_commit_push_and_back() {
     world.real(
         "git -C srv/up.git fsck --strict; cd r; git pull -q; git log -1 --format=%p | grep -q ' '",
     );
+}
+
+/// Two people on one branch, ours in the shell and git itself on the host.
+/// `verifiers/git/roundtrip.py` does the same on a server in the internet.
+#[tokio::test]
+async fn merge_rebase_and_conflicts_with_a_colleague() {
+    let world = World::new(None);
+    let mut bash = world.shell();
+    ok(
+        &mut bash,
+        "cd /tmp; git clone -q https://git.test/up.git r; cd r; git checkout -q -b work; seq 40 > a; git add a; git commit -qm start; git push -q -u origin work",
+    )
+    .await;
+    world.real("git clone -q -b work srv/up.git r");
+    // What we made of two parents, git makes of them too.
+    let alike = |world: &World| {
+        world.real("cd srv/up.git; git fsck --strict; test $(git merge-tree --write-tree work^1 work^2) = $(git rev-parse work^{tree}); cd ../../r; git pull -q --ff-only")
+    };
+
+    // A merge of changes to one file.
+    world.real("cd r; sed -i 's/^5$/theirs/' a; git commit -qam theirs; git push -q");
+    let text = ok(&mut bash, "cd /tmp/r; sed -i 's/^30$/ours/' a; git commit -qam ours; git push 2>&1 | grep 'rejected]'; git pull -q --no-rebase --no-edit >/dev/null; sed -n '5p;30p' a; git push -q").await;
+    assert_eq!(
+        text,
+        " ! [rejected]        work -> work (fetch first)\ntheirs\nours\n"
+    );
+    alike(&world);
+
+    // Our commits on top of theirs.
+    world.real("cd r; echo b > b; git add b; git commit -qm b; git push -q");
+    let text = ok(&mut bash, "cd /tmp/r; echo c > c; git add c; git commit -qm c; echo d > d; git add d; git commit -qm d; git pull -q --rebase; git push -q; git log --format=%s -3").await;
+    assert_eq!(text, "d\nc\nb\n");
+    world.real("git -C srv/up.git fsck --strict; cd r; git pull -q --ff-only");
+
+    // A conflict in a merge, and one in a rebase.
+    world.real("cd r; sed -i 's/^20$/theirs/' a; git commit -qam 'their 20'; git push -q");
+    let text = ok(&mut bash, "cd /tmp/r; sed -i 's/^20$/ours/' a; git commit -qam 'our 20'; git pull --no-rebase --no-edit && exit 1; git status --short; sed -n '20,24p' a
+         sed -i '/^<<<<<<<\\|^=======\\|^>>>>>>>\\|^theirs$/d' a; git add a; git commit -q --no-edit; git push -q").await;
+    assert!(
+        text.contains("CONFLICT (content): Merge conflict in a\n")
+            && text.contains("UU a\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> "),
+        "{text}"
+    );
+    world.real("git -C srv/up.git fsck --strict; cd r; git pull -q --ff-only");
+    let text = ok(&mut bash, "cd /tmp/r; git checkout -q -b topic HEAD^1; echo t > t; git add t; git commit -qm 'topic 1'; sed -i 's/^ours$/topic/' a; git commit -qam 'topic 2'
+         git checkout -q work; sed -i 's/^ours$/again/' a; git commit -qam again; git checkout -q topic
+         git rebase -q work >/dev/null && exit 1; git status --short; git checkout --theirs a; git add a; GIT_EDITOR=true git rebase --continue >/dev/null
+         git checkout -q work; git merge -q --no-ff -m 'merge topic' topic; git push -q; git log --format=%s -4 --first-parent; git log --format=%s work^1..topic").await;
+    assert!(
+        text.starts_with("UU a\n") && text.contains("merge topic\nagain\n"),
+        "{text}"
+    );
+    assert!(text.ends_with("topic 2\ntopic 1\n"), "{text}");
+    alike(&world);
+
+    // Rewritten, but never over what a colleague pushed meanwhile.
+    let text = ok(&mut bash, "cd /tmp/r; git revert --no-edit -m 1 HEAD >/dev/null; git cherry-pick topic~1 >/dev/null; git push -q; git commit -q --amend -m picked; git push 2>&1 | grep 'rejected]'; git push -q --force-with-lease; git log --format=%s -1 origin/work").await;
+    assert_eq!(
+        text,
+        " ! [rejected]        work -> work (non-fast-forward)\npicked\n"
+    );
+    world.real("git -C srv/up.git fsck --strict; cd r; git fetch -q; git reset -q --hard origin/work; echo last > last; git add last; git commit -qm last; git push -q");
+    let text = ok(&mut bash, "cd /tmp/r; git commit -q --amend -m mine; git push --force-with-lease 2>&1 | grep 'rejected]'; git fetch -q; git reset -q --hard @{u}; git log --graph --format='%H %P %s'").await;
+    let graph = world.real("cd r; git log --graph --format='%H %P %s'");
+    assert_eq!(
+        text,
+        format!(" ! [rejected]        work -> work (stale info)\n{graph}")
+    );
+    ok(
+        &mut bash,
+        "cd /tmp/r; git checkout -q main; git push -q origin :work; git branch -r | grep -v work",
+    )
+    .await;
+    assert!(!world.real("git -C srv/up.git branch").contains("work"));
+}
+
+#[tokio::test]
+async fn push_from_a_shallow_clone() {
+    let world = World::new(None);
+    let mut bash = world.shell();
+    ok(&mut bash, "cd /tmp; git clone -q --depth 1 https://git.test/up.git s; cd s; echo s > s; git add s; git commit -qm shallow; git push -q").await;
+    world.real("cd srv/up.git; git fsck --strict; test $(git rev-list --count main) = 5");
+    // Servers differ in what they accept, so the lines are those of git itself.
+    let bodies = world.server.bodies.lock().unwrap();
+    let sent = bodies.iter().find(|b| b.starts_with(b"0035shallow "));
+    assert_eq!(sent.expect("a push with a shallow line")[52], b'\n');
 }
 
 #[tokio::test]

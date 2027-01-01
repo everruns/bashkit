@@ -58,7 +58,17 @@ def test_max_input_bytes_refuses_a_longer_script(build, cls) -> None:
     assert _run(shell, "echo \u0436\u0436\u0436")[0] != 0
 
 
-@pytest.mark.parametrize("name", ["max_total_loop_iterations", "max_input_bytes"])
+@pytest.mark.parametrize("cls", [Bash, BashTool])
+@pytest.mark.parametrize("build", BUILDS, ids=["new", "reset", "snapshot", "keyed"])
+def test_max_live_intermediate_bytes_bounds_what_a_command_holds(build, cls) -> None:
+    script = "seq 1 20000 | sort | tail -n 1"
+    assert _run(build(cls), script)[:2] == (0, "9999\n")
+    code, stdout, message = _run(build(cls, max_live_intermediate_bytes=50_000), script)
+    assert (code != 0, stdout) == (True, ""), message
+    assert "live intermediate bytes" in message
+
+
+@pytest.mark.parametrize("name", ["max_total_loop_iterations", "max_input_bytes", "max_live_intermediate_bytes"])
 @pytest.mark.parametrize("bad", [-1, 1.5, "x"])
 def test_limits_refuse_bad_values(name, bad) -> None:
     for cls in (Bash, BashTool):

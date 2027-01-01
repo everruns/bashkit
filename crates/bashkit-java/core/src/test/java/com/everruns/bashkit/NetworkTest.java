@@ -91,6 +91,29 @@ class NetworkTest {
         }
     }
 
+    /** The transport with made-up addresses, so that the tests need no DNS. */
+    private static HttpTransport at(List<String> addresses, HttpTransport transport) {
+        return new HttpTransport() {
+            @Override
+            public Response execute(Request request) throws IOException {
+                return transport.execute(request);
+            }
+
+            @Override
+            public List<InetAddress> resolve(String host) throws IOException {
+                var found = new ArrayList<InetAddress>();
+                for (String address : addresses) {
+                    found.add(InetAddress.getByName(address));
+                }
+                return found;
+            }
+        };
+    }
+
+    private static HttpTransport publicly(HttpTransport transport) {
+        return at(List.of("93.184.216.34"), transport);
+    }
+
     private static Bash bash() {
         return Bash.builder().allow(HttpAccess.full("*").withPrivateIps()).build();
     }
@@ -175,7 +198,6 @@ class NetworkTest {
         }
     }
 
-    /** Bashkit's {@code is_private_ip} decides for the guest; the JDK transport must agree. */
     private static final List<String> PRIVATE =
             List.of(
                     "0.0.0.0",
@@ -245,7 +267,7 @@ class NetworkTest {
                     "fbff::1");
 
     @Test
-    void privateIpsMatchBashkit() throws IOException {
+    void privateLiterals() {
         var addresses = new ArrayList<>(PRIVATE);
         addresses.addAll(PUBLIC);
         var script = new StringBuilder("for u in");
@@ -263,12 +285,76 @@ class NetworkTest {
             for (int i = 0; i < addresses.size(); i++) {
                 String a = addresses.get(i);
                 boolean expected = i < PRIVATE.size();
-                assertEquals(expected ? "7" : "0", exitCodes[i], "guest: " + a);
-                assertEquals(
-                        expected,
-                        JdkHttpTransport.isPrivate(InetAddress.getByName(a)),
-                        "jdk: " + a);
+                assertEquals(expected ? "7" : "0", exitCodes[i], a);
             }
+        }
+    }
+
+    /** The transport only looks names up: the guest decides, for a custom one as well. */
+    @Test
+    void namesWithPrivateAddressesAreRefused() {
+        var sent = new ArrayList<HttpTransport.Request>();
+        HttpTransport transport =
+                request -> {
+                    sent.add(request);
+                    return new HttpTransport.Response(200, List.of(), "ok\n".getBytes(UTF_8));
+                };
+        // A grant for private IPs elsewhere must not open this one.
+        for (boolean other : new boolean[] {false, true}) {
+            var addresses = new ArrayList<String>();
+            var builder =
+                    Bash.builder()
+                            .allow(HttpAccess.full("https://api.example.com"))
+                            .httpTransport(at(addresses, transport));
+            if (other) {
+                builder.allow(HttpAccess.full("http://10.0.0.1").withPrivateIps());
+            }
+            try (var bash = builder.build()) {
+                for (String address : PRIVATE) {
+                    addresses.clear();
+                    addresses.addAll(List.of("1.1.1.1", address));
+                    var got = bash.exec("curl -s https://api.example.com/x");
+                    assertEquals(7, got.exitCode(), () -> address + ": " + got);
+                    assertTrue(got.stderr().contains("resolves to private IP"), got::toString);
+                }
+                addresses.clear();
+                var none = bash.exec("curl -sS https://api.example.com/x");
+                assertTrue(none.stderr().contains("could not resolve host"), none::toString);
+                assertTrue(sent.isEmpty());
+                addresses.addAll(List.of("1.1.1.1", "2606:4700:4700::1111"));
+                expect(bash.exec("curl -s https://api.example.com/x"), 0, "ok\n");
+                assertEquals(2, sent.get(0).addresses().size());
+                sent.clear();
+            }
+        }
+    }
+
+    @Test
+    void onlyGrantedNamesAreLookedUp() {
+        var asked = new ArrayList<String>();
+        var transport =
+                new HttpTransport() {
+                    @Override
+                    public Response execute(Request request) {
+                        return new Response(200, List.of(), "ok\n".getBytes(UTF_8));
+                    }
+
+                    @Override
+                    public List<InetAddress> resolve(String host) throws IOException {
+                        asked.add(host);
+                        return List.of(InetAddress.getByName("1.1.1.1"));
+                    }
+                };
+        try (var bash =
+                Bash.builder()
+                        .allow(HttpAccess.full("https://*.example.com:8443/v1/"))
+                        .httpTransport(transport)
+                        .build()) {
+            assertEquals(7, bash.exec("curl -s https://secret.example.org/").exitCode());
+            assertEquals(7, bash.exec("curl -s https://a.example.com/v1/x").exitCode());
+            assertEquals(List.of(), asked);
+            expect(bash.exec("curl -s https://a.example.com:8443/v1/x"), 0, "ok\n");
+            assertEquals(List.of("a.example.com"), asked);
         }
     }
 
@@ -339,11 +425,12 @@ class NetworkTest {
                 Bash.builder()
                         .allow(HttpAccess.full("https://*.example.com"))
                         .httpTransport(
-                                request -> {
-                                    seen.set(request.url());
-                                    return new HttpTransport.Response(
-                                            200, List.of(), "ok\n".getBytes(UTF_8));
-                                })
+                                publicly(
+                                        request -> {
+                                            seen.set(request.url());
+                                            return new HttpTransport.Response(
+                                                    200, List.of(), "ok\n".getBytes(UTF_8));
+                                        }))
                         .build()) {
             expect(bash.exec("curl -s https://api.example.com/x"), 0, "ok\n");
             expect(bash.exec("curl -s https://a.b.example.com/x"), 0, "ok\n");
@@ -361,9 +448,10 @@ class NetworkTest {
                 Bash.builder()
                         .allow(HttpAccess.full("https://example.com"))
                         .httpTransport(
-                                request -> {
-                                    throw failure.get();
-                                })
+                                publicly(
+                                        request -> {
+                                            throw failure.get();
+                                        }))
                         .build()) {
             fails(bash, failure, new Failure(Kind.DENIED, "boom"), 7, "access denied: boom");
             fails(bash, failure, new Failure(Kind.TIMEOUT, "boom"), 28, "operation timed out");
@@ -389,6 +477,7 @@ class NetworkTest {
                         .u64(0)
                         .u64(1024)
                         .bool(false)
+                        .u32(0)
                         .toByteArray();
         var in = new Wire.Reader(HostCalls.http(null, request));
         assertEquals("denied", in.str());
@@ -401,29 +490,29 @@ class NetworkTest {
         try (var bash =
                 Bash.builder()
                         .allow(HttpAccess.full("https://example.com"))
-                        .httpTransport(request -> transport.get().execute(request))
+                        .httpTransport(publicly(request -> transport.get().execute(request)))
                         .build()) {
             transport.set(request -> null);
-            var got = bash.exec("curl -s https://example.com");
+            var got = bash.exec("curl -sS https://example.com");
             assertEquals(1, got.exitCode(), got::toString);
             assertEquals(
-                    "curl: network error: transport returned no response\n",
+                    "curl: (1) network error: transport returned no response\n",
                     got.stderr(),
                     got::toString);
             transport.set(
                     request -> {
                         throw new AssertionError("boom");
                     });
-            got = bash.exec("curl -s https://example.com");
+            got = bash.exec("curl -sS https://example.com");
             assertEquals(1, got.exitCode(), got::toString);
-            assertEquals("curl: network error: boom\n", got.stderr(), got::toString);
+            assertEquals("curl: (1) network error: boom\n", got.stderr(), got::toString);
             transport.set(request -> new HttpTransport.Response(70000, List.of(), new byte[0]));
-            got = bash.exec("curl -s https://example.com");
+            got = bash.exec("curl -sS https://example.com");
             assertEquals(1, got.exitCode(), got::toString);
             assertTrue(got.stderr().contains("status 70000"), got::toString);
             transport.set(
                     request -> new HttpTransport.Response(200, List.of(), "ok\n".getBytes(UTF_8)));
-            expect(bash.exec("curl -s https://example.com"), 0, "ok\n");
+            expect(bash.exec("curl -sS https://example.com"), 0, "ok\n");
         }
     }
 
@@ -440,7 +529,8 @@ class NetworkTest {
                             Duration.ofSeconds(30),
                             Duration.ofSeconds(seconds),
                             1 << 20,
-                            true);
+                            true,
+                            List.of());
             assertEquals(200, transport.execute(request).status());
         }
         // 1, 2, 5 and 10 seconds
@@ -454,9 +544,14 @@ class NetworkTest {
             int exitCode,
             String message) {
         failure.set(e);
-        var got = bash.exec("curl -s https://example.com");
+        var got = bash.exec("curl -sS https://example.com");
         assertEquals(exitCode, got.exitCode(), got::toString);
-        assertEquals("curl: network error: " + message + "\n", got.stderr(), got::toString);
+        // A refusal and bashkit's own limits carry no number.
+        String number = exitCode == 7 || exitCode == 63 ? "" : "(" + exitCode + ") ";
+        assertEquals(
+                "curl: " + number + "network error: " + message + "\n",
+                got.stderr(),
+                got::toString);
     }
 
     /** Bashkit never sends credentials to private IPs, so these use a public name. */
@@ -490,7 +585,7 @@ class NetworkTest {
                         .allow(
                                 HttpAccess.full("https://api.example.com/other")
                                         .withCredential(Credential.header("X-Api-Key", "KEY")))
-                        .httpTransport(ECHO_AUTH)
+                        .httpTransport(publicly(ECHO_AUTH))
                         .secrets(secrets::get)
                         .build()) {
             expect(bash.exec("curl -s https://api.example.com/auth"), 0, "Bearer s3cret null\n");
@@ -512,7 +607,7 @@ class NetworkTest {
                                                 Credential.bearer("TOKEN")
                                                         .withPlaceholder("API_TOKEN")))
                         .allow(HttpAccess.full("https://other.example.com"))
-                        .httpTransport(ECHO_AUTH)
+                        .httpTransport(publicly(ECHO_AUTH))
                         .secrets(secrets::get)
                         .build()) {
             String header = "-H \"Authorization: Bearer $API_TOKEN\" ";
@@ -548,7 +643,7 @@ class NetworkTest {
                                 HttpAccess.readOnly("https://api.example.com/repos/")
                                         .withCredential(Credential.bearer("TOKEN")))
                         .allow(HttpAccess.full("https://api.example.com"))
-                        .httpTransport(ECHO_AUTH)
+                        .httpTransport(publicly(ECHO_AUTH))
                         .secrets(Map.of("TOKEN", "s3cret")::get)
                         .build()) {
             expect(
@@ -566,13 +661,14 @@ class NetworkTest {
                 Bash.builder()
                         .allow(HttpAccess.full("*"))
                         .httpTransport(
-                                request -> {
-                                    seen.set(request);
-                                    return new HttpTransport.Response(
-                                            201,
-                                            List.of(Map.entry("x-mock", "1")),
-                                            "mocked\n".getBytes(UTF_8));
-                                })
+                                publicly(
+                                        request -> {
+                                            seen.set(request);
+                                            return new HttpTransport.Response(
+                                                    201,
+                                                    List.of(Map.entry("x-mock", "1")),
+                                                    "mocked\n".getBytes(UTF_8));
+                                        }))
                         .build()) {
             expect(
                     bash.exec("curl -s -X PUT -d body -H 'A: b' https://example.com/x"),

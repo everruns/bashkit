@@ -44,7 +44,7 @@ result = await bash.execute("echo hi | my_async_tool")
 ## Embedded Python and TypeScript
 
 [Optional commands](optional-commands.md) lists every command that you can turn on,
-also the ones in packages of their own: `pip install "bashkit[markkit,llm]"`.
+also the ones in packages of their own: `pip install "bashkit[git,markkit]"`.
 
 Native wheels can run Python and TypeScript *inside* the shell. Both runtimes
 are disabled by default; opt in with `python=True` and `typescript=True`.

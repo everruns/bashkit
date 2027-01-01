@@ -64,6 +64,14 @@ pub(crate) const BC_MAX_OUTPUT_BYTES: usize = 10_000_000;
 /// curl: max number of HTTP redirects to follow.
 #[cfg(feature = "http_client")]
 pub(crate) const CURL_MAX_REDIRECTS: u32 = 10;
+/// wget: max number of HTTP redirects to follow, which is also GNU's default.
+#[cfg(feature = "http_client")]
+pub(crate) const WGET_MAX_REDIRECTS: u32 = 20;
+/// curl: longest that all pauses of `--retry` may take together where no
+/// execution deadline ends them.
+#[cfg(feature = "http_client")]
+// THREAT[TM-NET-041]
+pub(crate) const CURL_MAX_RETRY_WAIT_SECONDS: u64 = 60;
 /// curl: max aggregate request bytes for all data variants and multipart assembly.
 #[cfg(feature = "http_client")]
 pub(crate) const CURL_MAX_REQUEST_BODY_BYTES: usize = 10_000_000;

@@ -39,86 +39,71 @@ impl Builtin for Read {
         let mut var_args = Vec::new();
         let mut args_iter = ctx.args.iter();
         let mut names_started = false;
+        let usage = |message: &str| {
+            ExecResult::err(
+                format!(
+                    "read: {message}\nread: usage: read [-ers] [-a array] [-d delim] [-i text] \
+                     [-n nchars] [-N nchars] [-p prompt] [-t timeout] [-u fd] [name ...]\n"
+                ),
+                2,
+            )
+        };
+        let invalid = |value: &str, what: &str| {
+            ExecResult::err(format!("read: {value}: invalid {what}\n"), 1)
+        };
         while let Some(arg) = args_iter.next() {
             if !names_started && arg == "--" {
                 names_started = true;
             } else if !names_started && arg.starts_with('-') && arg.len() > 1 {
-                let mut chars = arg[1..].chars();
-                while let Some(flag) = chars.next() {
+                for (at, flag) in arg.char_indices().skip(1) {
                     match flag {
                         'r' => raw_mode = true,
-                        'a' => array_mode = true,
-                        'd' => {
-                            // -d delim: use first char of next arg as delimiter
-                            let rest: String = chars.collect();
-                            let delim_str = if rest.is_empty() {
-                                args_iter.next().map(|s| s.as_str()).unwrap_or("")
-                            } else {
-                                &rest
-                            };
-                            // `-d ''` reads up to a NUL byte.
-                            delimiter = Some(delim_str.chars().next().unwrap_or('\0'));
-                            break;
-                        }
-                        'n' | 'N' => {
-                            exact_nchars = flag == 'N';
-                            let rest: String = chars.collect();
-                            let n_str = if rest.is_empty() {
-                                args_iter.next().map(|s| s.as_str()).unwrap_or("0")
-                            } else {
-                                &rest
-                            };
-                            // Bash rejects a non-numeric count rather than
-                            // reading an unbounded line.
-                            match n_str.parse() {
-                                Ok(n) => nchars = Some(n),
-                                Err(_) => {
-                                    return Ok(ExecResult::err(
-                                        format!("read: {n_str}: invalid number\n"),
-                                        1,
-                                    ));
-                                }
-                            }
-                            break;
-                        }
-                        'p' => {
-                            let rest: String = chars.collect();
-                            prompt = Some(if rest.is_empty() {
-                                args_iter.next().cloned().unwrap_or_default()
-                            } else {
-                                rest
-                            });
-                            break;
-                        }
                         's' => silent = true,
-                        't' => {
-                            let rest: String = chars.collect();
-                            let t_str = if rest.is_empty() {
-                                args_iter.next().map(|s| s.as_str()).unwrap_or("")
+                        // Line editing, which only a terminal could show.
+                        'e' => {}
+                        'a' | 'd' | 'i' | 'n' | 'N' | 'p' | 't' | 'u' => {
+                            let attached = &arg[at + 1..];
+                            let value = if !attached.is_empty() {
+                                attached
+                            } else if let Some(value) = args_iter.next() {
+                                value.as_str()
                             } else {
-                                &rest
+                                let what = format!("-{flag}: option requires an argument");
+                                return Ok(usage(&what));
                             };
-                            match t_str.parse::<f64>() {
-                                Ok(t) if t.is_finite() => timeout = Some(t),
-                                _ => {
-                                    return Ok(ExecResult::err(
-                                        format!("read: {t_str}: invalid timeout specification\n"),
-                                        1,
-                                    ));
+                            match flag {
+                                'a' => {
+                                    array_mode = true;
+                                    var_args.insert(0, value);
                                 }
+                                // `-d ''` reads up to a NUL byte.
+                                'd' => delimiter = Some(value.chars().next().unwrap_or('\0')),
+                                'p' => prompt = Some(value.to_string()),
+                                'n' | 'N' => {
+                                    exact_nchars = flag == 'N';
+                                    // Bash rejects a non-numeric count rather
+                                    // than reading an unbounded line.
+                                    let Ok(n) = value.parse() else {
+                                        return Ok(invalid(value, "number"));
+                                    };
+                                    nchars = Some(n);
+                                }
+                                't' => match value.parse::<f64>() {
+                                    Ok(t) if t.is_finite() => timeout = Some(t),
+                                    _ => {
+                                        return Ok(invalid(value, "timeout specification"));
+                                    }
+                                },
+                                // The interpreter has connected the
+                                // descriptor by now.
+                                'u' if value.parse::<u32>().is_err() => {
+                                    return Ok(invalid(value, "file descriptor specification"));
+                                }
+                                _ => {}
                             }
                             break;
                         }
-                        'u' => {
-                            // -u fd: accept and ignore
-                            let rest: String = chars.collect();
-                            if rest.is_empty() {
-                                args_iter.next();
-                            }
-                            break;
-                        }
-                        'e' | 'i' => {}
-                        _ => {}
+                        _ => return Ok(usage(&format!("-{flag}: invalid option"))),
                     }
                 }
             } else {
@@ -991,7 +976,7 @@ mod tests {
     async fn read_array_mode_default_name() {
         let (fs, mut cwd, mut variables) = setup().await;
         let env = HashMap::new();
-        let args = vec!["-a".to_string()];
+        let args = vec!["-a".to_string(), "REPLY".to_string()];
         let ctx = Context::new_for_test(
             &args,
             &env,

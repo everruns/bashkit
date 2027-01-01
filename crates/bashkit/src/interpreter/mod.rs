@@ -43,10 +43,6 @@
 // command (TM-DOS-030), while the first resource-limit trip fails the exec.
 mod arithmetic;
 pub(crate) mod arrays;
-#[macro_use]
-mod command_dispatch;
-#[macro_use]
-mod control_dispatch;
 pub(crate) mod brace_expansion;
 mod completion;
 mod coproc;
@@ -69,8 +65,6 @@ mod prompt;
 mod readline_bind;
 mod readline_defaults;
 mod redirection;
-#[cfg(feature = "experimental_execution_plan")]
-mod script_plan;
 mod state;
 mod stdin;
 mod stdin_demand;
@@ -592,6 +586,18 @@ const SHELL_ARG_INTERACTIVE: &str = "\0i";
 const SHELL_ARG_NORC: &str = "\0norc";
 const SHELL_ARG_RCFILE: &str = "\0rcfile";
 const SHELL_ARG_ARG0: &str = "\0arg0";
+
+/// Whether `file` is a program for the machine, as on a mounted host directory.
+/// There is no process to run it in, and read as a script it is only noise.
+/// The test is bash's: a NUL within `sample` bytes, in the first line or, after
+/// a `#!` line, the second.
+fn is_binary(file: &[u8], sample: usize) -> bool {
+    let lines = if file.starts_with(b"#!") { 2 } else { 1 };
+    file[..file.len().min(sample)]
+        .split(|&b| b == b'\n')
+        .take(lines)
+        .any(|line| line.contains(&0))
+}
 
 /// `bash -i`, `--norc`, `--rcfile FILE`, taken out of the shell options.
 #[derive(Default)]
@@ -4948,12 +4954,6 @@ impl Interpreter {
         run_exit_trap: bool,
         fire_exit_hook: bool,
     ) -> Result<ExecResult> {
-        #[cfg(feature = "experimental_execution_plan")]
-        let plan = if self.execution_plan_enabled() {
-            script_plan::ScriptPlan::compile(script, &self.execution_budget)?
-        } else {
-            None
-        };
         let mut stdout = crate::StreamData::new();
         let mut stderr = crate::StreamData::new();
         let mut exit_code = 0;
@@ -5025,18 +5025,6 @@ impl Interpreter {
             }
             let emit_before = self.output_emit_count;
             self.top_level_list = top_level && matches!(command, Command::List(_));
-            #[cfg(feature = "experimental_execution_plan")]
-            let result = self
-                .execute_command_with_program(
-                    command,
-                    if matches!(view, ScriptView::Parsed(_)) {
-                        plan.as_ref().and_then(|p| p.command(index))
-                    } else {
-                        None
-                    },
-                )
-                .await;
-            #[cfg(not(feature = "experimental_execution_plan"))]
             let result = self.execute_command(command).await;
             self.top_level_list = false;
             let mut result = result?;
@@ -5383,101 +5371,181 @@ impl Interpreter {
     fn execute_command<'a>(
         &'a mut self,
         command: &'a Command,
-    ) -> command_dispatch::CommandFuture<'a> {
-        command_future!(self, command, {
-            match command {
-                Command::Simple(simple) => {
-                    // One Result local (not `?` + a second ExecResult copy):
-                    // this frame repeats per `$(...)` nesting level.
-                    let mut result = self.execute_simple_command(simple, None).await;
-                    self.settle_own_output(&mut result, Self::command_name(command))
-                        .await;
-                    if let Ok(r) = &result {
-                        self.set_simple_pipestatus(r.exit_code);
-                    }
-                    result
-                }
-                Command::Pipeline(pipeline) if pipeline.negated => {
-                    // `! cmd` is an errexit-ignored context, inside too. bash
-                    // does it by clearing `set -e` for the pipeline, so a
-                    // `set -e` run inside (`f() { set -e; false; }; ! f`)
-                    // is live again.
-                    let ignore = usize::from(self.is_errexit_enabled());
-                    self.condition_sequence_depth += ignore;
-                    self.ending.errexit_failed = false;
-                    let result = self.execute_pipeline(pipeline).await;
-                    self.condition_sequence_depth -= ignore;
-                    // Still on afterwards: not a subshell's own `set -e`.
-                    let fired = std::mem::take(&mut self.ending.errexit_failed)
-                        && ignore == 0
-                        && self.is_errexit_enabled();
-                    result.map(|mut r| {
-                        r.errexit_suppressed = true;
-                        if fired {
-                            // The failure that stopped the body ends the shell.
-                            r.control_flow = ControlFlow::Exit(1 - r.exit_code.min(1));
-                            r.exit_code = 1 - r.exit_code.min(1);
-                        }
-                        r
-                    })
-                }
-                Command::Pipeline(pipeline) => self.execute_pipeline(pipeline).await,
-                Command::List(list) => {
-                    let top_level = std::mem::take(&mut self.top_level_list);
-                    self.execute_list(list, top_level).await
-                }
-                Command::Compound(compound, redirects) => {
-                    // Substitutions in its words or redirects (`for x in
-                    // <(a)`, `done < <(b)`, `[[ -e <(c) ]]`) close with it.
-                    // `{ ...; } > >(cat)` runs its `>(...)` once it is done,
-                    // as a simple command does.
-                    let proc_sub_start = self.proc_sub_mark();
-                    let outer_job_stdin = self.enter_job_stdin(compound, redirects);
-                    // Own frame: keeps this arm's temporaries off the stack
-                    // of every `$(...)`/function nesting level.
-                    let mut result = self
-                        .execute_compound_with_redirects(compound, redirects)
-                        .await;
-                    if matches!(compound, CompoundCommand::Subshell(_)) {
-                        self.job_stdin = outer_job_stdin;
-                        result = self.contain_child_error(result);
-                    }
-                    if let Err(e) =
-                        Box::pin(self.run_deferred_proc_subs_from(proc_sub_start, &mut result))
-                            .await
-                    {
-                        result = Err(e);
-                    }
-                    // `( )`, `[[ ]]` and `(( ))` set PIPESTATUS to their own
-                    // status like a simple command; other compounds leave
-                    // the last inner command's (bash).
-                    if let Ok(r) = &result
-                        && matches!(
-                            compound,
-                            CompoundCommand::Subshell(_)
-                                | CompoundCommand::Conditional(_)
-                                | CompoundCommand::Arithmetic(_)
-                        )
-                    {
-                        self.set_simple_pipestatus(r.exit_code);
-                    }
-                    result
-                }
-                Command::Function(func_def) => Ok(self.define_function(func_def)),
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<ExecResult>> + Send + 'a>> {
+        // THREAT[TM-DOS-142]: every nesting level passes through here, so
+        // each poll gets enough native stack (see grow_stack.rs).
+        Box::pin(grow_stack::GrowStack::new(async move {
+            // Whether ERR may fire after this command: bash decides before
+            // running it, so a trap the command itself sets (`f` setting
+            // ERR inside) does not fire for that same command.
+            if self.counters.commands > 0
+                && self.counters.commands.is_multiple_of(64)
+                && self.execution_output().is_some()
+            {
+                crate::execution::yield_once().await;
             }
-        })
-    }
+            let skip_stage = std::mem::take(&mut self.err_trap_skip_stage);
+            let err_armed = !skip_stage && self.err_trap_armed();
+            if err_armed {
+                self.ending.errexit_failed = false;
+            }
+            let emit_before = self.output_emit_count;
+            self.check_cancelled()?;
+            // Update current line for $LINENO
+            self.set_command_lineno(command);
+            if let Some(name) = Self::command_name(command) {
+                self.last_command_name = name.to_string();
+            }
 
-    #[cfg(feature = "experimental_execution_plan")]
-    fn execute_command_with_program<'a>(
-        &'a mut self,
-        command: &'a Command,
-        program: Option<script_plan::ProgramRef<'a, 'a>>,
-    ) -> command_dispatch::CommandFuture<'a> {
-        let Some(program) = program.filter(|p| p.eligible(self)) else {
-            return self.execute_command(command);
-        };
-        command_future!(self, command, Box::pin(self.execute_program(program)).await)
+            // `set -n`: read commands without running them for the rest of
+            // this exec (bash does the same in scripts; nothing can undo it,
+            // since `set +n` is not run either).
+            if self.flags.contains(BashFlags::NOEXEC) {
+                return Ok(ExecResult::ok(String::new()));
+            }
+
+            // Fail point: inject failures during command execution
+            #[cfg(feature = "failpoints")]
+            fail_point!("interp::execute_command", |action| {
+                match action.as_deref() {
+                    Some("panic") => {
+                        // Test panic recovery
+                        panic!("injected panic in execute_command");
+                    }
+                    Some("error") => {
+                        return Err(Error::Execution("injected execution error".to_string()));
+                    }
+                    Some("exit_nonzero") => {
+                        // Return non-zero exit code without error
+                        return Ok(ExecResult {
+                            stdout: crate::StreamData::new(),
+                            stderr: "injected failure".into(),
+                            exit_code: 127,
+                            control_flow: ControlFlow::None,
+                            ..Default::default()
+                        });
+                    }
+                    _ => {}
+                }
+                Ok(ExecResult::ok(String::new()))
+            });
+
+            self.charge_command_execution()?;
+
+            if self.pipe_out.is_some()
+                && let Some(killed) = Box::pin(self.wait_for_pipe_room()).await
+            {
+                return Ok(killed);
+            }
+
+            let mut result = {
+                match command {
+                    Command::Simple(simple) => {
+                        // One Result local (not `?` + a second ExecResult copy):
+                        // this frame repeats per `$(...)` nesting level.
+                        let mut result = self.execute_simple_command(simple, None).await;
+                        self.settle_own_output(&mut result, Self::command_name(command))
+                            .await;
+                        if let Ok(r) = &result {
+                            self.set_simple_pipestatus(r.exit_code);
+                        }
+                        result
+                    }
+                    Command::Pipeline(pipeline) if pipeline.negated => {
+                        // `! cmd` is an errexit-ignored context, inside too. bash
+                        // does it by clearing `set -e` for the pipeline, so a
+                        // `set -e` run inside (`f() { set -e; false; }; ! f`)
+                        // is live again.
+                        let ignore = usize::from(self.is_errexit_enabled());
+                        self.condition_sequence_depth += ignore;
+                        self.ending.errexit_failed = false;
+                        let result = self.execute_pipeline(pipeline).await;
+                        self.condition_sequence_depth -= ignore;
+                        // Still on afterwards: not a subshell's own `set -e`.
+                        let fired = std::mem::take(&mut self.ending.errexit_failed)
+                            && ignore == 0
+                            && self.is_errexit_enabled();
+                        result.map(|mut r| {
+                            r.errexit_suppressed = true;
+                            if fired {
+                                // The failure that stopped the body ends the shell.
+                                r.control_flow = ControlFlow::Exit(1 - r.exit_code.min(1));
+                                r.exit_code = 1 - r.exit_code.min(1);
+                            }
+                            r
+                        })
+                    }
+                    Command::Pipeline(pipeline) => self.execute_pipeline(pipeline).await,
+                    Command::List(list) => {
+                        let top_level = std::mem::take(&mut self.top_level_list);
+                        self.execute_list(list, top_level).await
+                    }
+                    Command::Compound(compound, redirects) => {
+                        // Substitutions in its words or redirects (`for x in
+                        // <(a)`, `done < <(b)`, `[[ -e <(c) ]]`) close with it.
+                        // `{ ...; } > >(cat)` runs its `>(...)` once it is done,
+                        // as a simple command does.
+                        let proc_sub_start = self.proc_sub_mark();
+                        let outer_job_stdin = self.enter_job_stdin(compound, redirects);
+                        // Own frame: keeps this arm's temporaries off the stack
+                        // of every `$(...)`/function nesting level.
+                        let mut result = self
+                            .execute_compound_with_redirects(compound, redirects)
+                            .await;
+                        if matches!(compound, CompoundCommand::Subshell(_)) {
+                            self.job_stdin = outer_job_stdin;
+                            result = self.contain_child_error(result);
+                        }
+                        if let Err(e) =
+                            Box::pin(self.run_deferred_proc_subs_from(proc_sub_start, &mut result))
+                                .await
+                        {
+                            result = Err(e);
+                        }
+                        // `( )`, `[[ ]]` and `(( ))` set PIPESTATUS to their own
+                        // status like a simple command; other compounds leave
+                        // the last inner command's (bash).
+                        if let Ok(r) = &result
+                            && matches!(
+                                compound,
+                                CompoundCommand::Subshell(_)
+                                    | CompoundCommand::Conditional(_)
+                                    | CompoundCommand::Arithmetic(_)
+                            )
+                        {
+                            self.set_simple_pipestatus(r.exit_code);
+                        }
+                        result
+                    }
+                    Command::Function(func_def) => Ok(self.define_function(func_def)),
+                }
+            };
+            self.settle_pending_subst_stderr(&mut result);
+            // A command that failed without a result has routed nothing.
+            let unrouted = result.is_err();
+            let mut result = self.abort_line_on_error(result);
+            if (unrouted || !self.own_stderr.is_empty())
+                && self.routes_own_output()
+                && let Ok(r) = &mut result
+            {
+                self.route_rest(r, unrouted).await?;
+            }
+            let redirect_failed = std::mem::take(&mut self.compound_redirect_failed);
+            if err_armed
+                && (redirect_failed || Self::fires_err_trap(command))
+                && let Ok(r) = &mut result
+                && r.exit_code != 0
+                && r.control_flow == ControlFlow::None
+                && !r.errexit_suppressed
+                && !self.ending.errexit_failed
+                && !self.is_in_condition_sequence()
+            {
+                // `$LINENO` in the handler is the failing command's line.
+                self.set_command_lineno(command);
+                Box::pin(self.run_err_trap_after(r, emit_before)).await;
+            }
+            result
+        }))
     }
 
     /// Queue stderr written inside `$(...)` for the command that expanded it
@@ -5907,12 +5975,218 @@ impl Interpreter {
 
     /// Execute an if statement
     async fn execute_if(&mut self, if_cmd: &IfCommand) -> Result<ExecResult> {
-        if_body!(plain, self, if_cmd)
+        // Accumulate stdout/stderr from all condition evaluations
+        let mut cond_stdout = crate::StreamData::new();
+        let mut cond_stderr = crate::StreamData::new();
+
+        // Execute condition (no errexit checking - conditions are expected to fail)
+        let mut condition_result = self.execute_condition_sequence(&if_cmd.condition).await?;
+        self.append_output(
+            &mut cond_stdout,
+            &mut cond_stderr,
+            &mut condition_result.stdout,
+            &mut condition_result.stderr,
+            false,
+        )?;
+        // `exit`/`return`/`break` (or a fatal expansion error) inside the
+        // condition ends the `if` with that control flow.
+        if condition_result.control_flow != ControlFlow::None {
+            return Ok(ExecResult {
+                stdout: cond_stdout,
+                stderr: cond_stderr,
+                exit_code: condition_result.exit_code,
+                control_flow: condition_result.control_flow,
+                ..Default::default()
+            });
+        }
+
+        if condition_result.exit_code == 0 {
+            // Condition succeeded, execute then branch
+            let mut result = self.execute_command_sequence(&if_cmd.then_branch).await?;
+            self.append_output(
+                &mut cond_stdout,
+                &mut cond_stderr,
+                &mut result.stdout,
+                &mut result.stderr,
+                false,
+            )?;
+            result.stdout = cond_stdout;
+            result.stderr = cond_stderr;
+            return Ok(result);
+        }
+
+        // Check elif branches
+        for (elif_condition, elif_body) in &if_cmd.elif_branches {
+            let mut elif_result = self.execute_condition_sequence(elif_condition).await?;
+            self.append_output(
+                &mut cond_stdout,
+                &mut cond_stderr,
+                &mut elif_result.stdout,
+                &mut elif_result.stderr,
+                false,
+            )?;
+            if elif_result.control_flow != ControlFlow::None {
+                return Ok(ExecResult {
+                    stdout: cond_stdout,
+                    stderr: cond_stderr,
+                    exit_code: elif_result.exit_code,
+                    control_flow: elif_result.control_flow,
+                    ..Default::default()
+                });
+            }
+
+            if elif_result.exit_code == 0 {
+                let mut result = self.execute_command_sequence(elif_body).await?;
+                self.append_output(
+                    &mut cond_stdout,
+                    &mut cond_stderr,
+                    &mut result.stdout,
+                    &mut result.stderr,
+                    false,
+                )?;
+                result.stdout = cond_stdout;
+                result.stderr = cond_stderr;
+                return Ok(result);
+            }
+        }
+
+        // Execute else branch if present
+        if let Some(else_branch) = &if_cmd.else_branch {
+            let mut result = self.execute_command_sequence(else_branch).await?;
+            self.append_output(
+                &mut cond_stdout,
+                &mut cond_stderr,
+                &mut result.stdout,
+                &mut result.stderr,
+                false,
+            )?;
+            result.stdout = cond_stdout;
+            result.stderr = cond_stderr;
+            return Ok(result);
+        }
+
+        // No branch executed, return condition output with success exit code
+        Ok(ExecResult {
+            stdout: cond_stdout,
+            stderr: cond_stderr,
+            exit_code: 0,
+            ..Default::default()
+        })
     }
 
     /// Execute a for loop
     async fn execute_for(&mut self, for_cmd: &ForCommand) -> Result<ExecResult> {
-        for_body!(plain, self, for_cmd)
+        // Validate for-loop variable name (bash rejects invalid names at runtime, exit 1)
+        if !is_valid_var_name(&for_cmd.variable) {
+            return Ok(ExecResult::err(
+                self.diag(format!("`{}': not a valid identifier\n", for_cmd.variable)),
+                1,
+            ));
+        }
+
+        let mut acc = state::LoopAccumulator::new(self.retain_streamed_output());
+
+        // Get iteration values: expand fields, then apply brace/glob expansion
+        let values: Vec<String> = if let Some(words) = &for_cmd.words {
+            let mut vals = Vec::new();
+            for w0 in words {
+                // Brace expansion runs first, on the unexpanded word.
+                let braced = self.brace_expand_word(w0);
+                for w in braced.as_deref().unwrap_or(std::slice::from_ref(w0)) {
+                    let condition = std::mem::take(&mut self.condition_sequence_depth);
+                    let fields = self.expand_word_to_glob_fields(w).await;
+                    self.condition_sequence_depth = condition;
+                    self.finish_expansion()?;
+                    let (fields, escaped) = fields?;
+
+                    // Quoted words skip brace/glob expansion — unless the
+                    // word has unquoted glob chars (e.g. `"var"*.ext`)
+                    if w.quoted && !w.has_unquoted_glob {
+                        vals.extend(fields);
+                        continue;
+                    }
+
+                    for expanded in fields {
+                        for item in [expanded] {
+                            match self.expand_glob_item(&item, escaped).await {
+                                Ok(items) => vals.extend(items),
+                                Err(pat) => {
+                                    // As for a simple command: the line ends.
+                                    return Err(crate::error::Error::LineAbort(
+                                        self.diag(format!("no match: {pat}\n")),
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            vals
+        } else {
+            // No words specified - iterate over positional parameters ($@)
+            self.call_stack
+                .last()
+                .map(|frame| frame.positional.clone())
+                .unwrap_or_default()
+        };
+
+        self.counters.enter_loop();
+        let result = async {
+            for value in values {
+                // Check loop iteration limit
+                self.counters.tick_loop(&self.limits)?;
+
+                // Set loop variable (respects nameref). `value` is moved
+                // straight into `set_variable` — previously we cloned it
+                // even though `values` already owned the String for us.
+                // A nameref control variable is re-pointed at each word
+                // (bash: `declare -n r; for r in a b` binds r to a, then b).
+                if self.scoped.namerefs.contains_key(&for_cmd.variable)
+                    && declare::valid_nameref_target(&value)
+                {
+                    self.set_nameref(&for_cmd.variable, value);
+                } else {
+                    self.set_variable(for_cmd.variable.clone(), value);
+                }
+
+                // DEBUG runs for each round, at the `for` line.
+                let mut debug = if self.has_debug_trap() {
+                    self.current_line = self.line_at(for_cmd.span.line());
+                    self.debug_trap_now().await
+                } else {
+                    None
+                };
+                if let Some(r) = DebugTrapOutput::exit_result(&mut debug) {
+                    return Ok(r);
+                }
+
+                // Execute body
+                let emit_before = self.output_emit_count;
+                let result = self.execute_command_sequence(&for_cmd.body).await;
+                let result = DebugTrapOutput::prepend_opt(debug, result)?;
+                self.maybe_emit_output(&result.stdout, &result.stderr, emit_before)
+                    .await?;
+                let should_errexit = self.errexit_active()
+                    && result.exit_code != 0
+                    && result.control_flow == ControlFlow::None
+                    && !result.errexit_suppressed;
+                match acc.accumulate(result, &self.execution_budget)? {
+                    state::LoopAction::None => {
+                        if should_errexit {
+                            return Ok(acc.finish());
+                        }
+                    }
+                    state::LoopAction::Break => break,
+                    state::LoopAction::Continue => continue,
+                    state::LoopAction::Exit(r) => return Ok(*r),
+                }
+            }
+
+            Ok(acc.finish())
+        }
+        .await;
+        self.counters.exit_loop();
+        result
     }
 
     /// Execute a select loop: select var in list; do body; done
@@ -6179,7 +6453,121 @@ impl Interpreter {
         &mut self,
         arith_for: &ArithmeticForCommand,
     ) -> Result<ExecResult> {
-        arithmetic_for_body!(plain, self, arith_for)
+        /// An error in a `for ((;;))` clause ends the loop.
+        macro_rules! end_failed_clause {
+            ($shell:ident, $acc:ident) => {
+                if let Some(mut failed) = $shell.take_failed_clause() {
+                    // The loop's output so far may have been streamed.
+                    $shell
+                        .maybe_emit_output(&failed.stdout, &failed.stderr, $shell.output_emit_count)
+                        .await?;
+                    $acc.append_output(&mut failed, &$shell.execution_budget)?;
+                    return Ok(ExecResult {
+                        exit_code: failed.exit_code,
+                        control_flow: failed.control_flow,
+                        errexit_suppressed: true,
+                        ..$acc.finish()
+                    });
+                }
+            };
+        }
+        let mut acc = state::LoopAccumulator::new(self.retain_streamed_output());
+        // DEBUG output of the clauses (bash runs it before each one), put
+        // ahead of the next body's output or the loop's result.
+        let mut debug: Option<Box<DebugTrapOutput>> = None;
+
+        // Execute initialization
+        if !arith_for.init.is_empty() {
+            if self.has_debug_trap() {
+                self.current_line = self.line_at(arith_for.span.line());
+                Self::absorb_debug(&mut debug, self.debug_trap_now().await);
+                if let Some(r) = DebugTrapOutput::exit_result(&mut debug) {
+                    return Ok(r);
+                }
+            }
+            let init = self.arith_for_expr(&arith_for.init).await?;
+            self.execute_arithmetic_with_side_effects(&init);
+            end_failed_clause!(self, acc);
+        }
+
+        self.counters.enter_loop();
+        let result = async {
+            loop {
+                // Check loop iteration limit
+                self.counters.tick_loop(&self.limits)?;
+
+                // Check condition (if empty, always true)
+                // The clauses see the `for` line, not the body's last one.
+                let for_line = self.line_at(arith_for.span.line());
+                self.current_line = for_line;
+                if self.has_debug_trap() {
+                    Self::absorb_debug(&mut debug, self.debug_trap_now().await);
+                    if let Some(r) = DebugTrapOutput::exit_result(&mut debug) {
+                        return Ok(r);
+                    }
+                }
+                if !arith_for.condition.is_empty() {
+                    let condition = self.arith_for_expr(&arith_for.condition).await?;
+                    let cond_result = self.evaluate_arithmetic(&condition);
+                    end_failed_clause!(self, acc);
+                    if cond_result == 0 {
+                        break;
+                    }
+                }
+
+                // Execute body
+                let emit_before = self.output_emit_count;
+                let result = self.execute_command_sequence(&arith_for.body).await;
+                let result = DebugTrapOutput::prepend_opt(debug.take(), result)?;
+                self.maybe_emit_output(&result.stdout, &result.stderr, emit_before)
+                    .await?;
+                let should_errexit = self.errexit_active()
+                    && result.exit_code != 0
+                    && result.control_flow == ControlFlow::None
+                    && !result.errexit_suppressed;
+                match acc.accumulate(result, &self.execution_budget)? {
+                    state::LoopAction::None | state::LoopAction::Continue => {
+                        if should_errexit {
+                            return Ok(acc.finish());
+                        }
+                    }
+                    state::LoopAction::Break => break,
+                    state::LoopAction::Exit(r) => return Ok(*r),
+                }
+
+                // Execute step
+                if !arith_for.step.is_empty() {
+                    self.current_line = for_line;
+                    if self.has_debug_trap() {
+                        Self::absorb_debug(&mut debug, self.debug_trap_now().await);
+                        if let Some(r) = DebugTrapOutput::exit_result(&mut debug) {
+                            return Ok(r);
+                        }
+                    }
+                    let step = self.arith_for_expr(&arith_for.step).await?;
+                    self.execute_arithmetic_with_side_effects(&step);
+                    end_failed_clause!(self, acc);
+                }
+            }
+
+            // The final step/false-condition traps follow every completed
+            // body. Preserve that order in buffered execution too; prepending
+            // them to the finished loop moves them ahead of its first output.
+            if let Some(debug) = debug.take() {
+                acc.append_output(
+                    &mut ExecResult {
+                        stdout: debug.stdout,
+                        stderr: debug.stderr,
+                        ..Default::default()
+                    },
+                    &self.execution_budget,
+                )?;
+            }
+            Ok(acc.finish())
+        }
+        .await;
+        self.counters.exit_loop();
+        result
     }
 
     /// Add a DEBUG run's output to the pending one.
@@ -6824,7 +7212,76 @@ impl Interpreter {
         body: &[Command],
         break_on_zero: bool,
     ) -> Result<ExecResult> {
-        condition_loop_body!(plain, self, condition, body, break_on_zero)
+        let mut acc = state::LoopAccumulator::new(self.retain_streamed_output());
+
+        self.counters.enter_loop();
+        let result = async {
+            loop {
+                // Check loop iteration limit
+                self.counters.tick_loop(&self.limits)?;
+
+                // Check condition (no errexit - conditions are expected to fail)
+                let emit_before_cond = self.output_emit_count;
+                let mut condition_result = self.execute_condition_sequence(condition).await?;
+                // Condition commands produce visible output (e.g., `while cat <<EOF; do ... done`)
+                self.maybe_emit_output(
+                    &condition_result.stdout,
+                    &condition_result.stderr,
+                    emit_before_cond,
+                )
+                .await?;
+                acc.append_output(&mut condition_result, &self.execution_budget)?;
+                // `while break; do` leaves the loop from its condition.
+                if condition_result.control_flow != ControlFlow::None {
+                    match acc.accumulate(
+                        ExecResult {
+                            exit_code: condition_result.exit_code,
+                            control_flow: condition_result.control_flow,
+                            ..Default::default()
+                        },
+                        &self.execution_budget,
+                    )? {
+                        state::LoopAction::None => {}
+                        state::LoopAction::Break => break,
+                        state::LoopAction::Continue => continue,
+                        state::LoopAction::Exit(r) => return Ok(*r),
+                    }
+                }
+                let should_break = if break_on_zero {
+                    condition_result.exit_code == 0
+                } else {
+                    condition_result.exit_code != 0
+                };
+                if should_break {
+                    break;
+                }
+
+                // Execute body
+                let emit_before = self.output_emit_count;
+                let result = self.execute_command_sequence(body).await?;
+                self.maybe_emit_output(&result.stdout, &result.stderr, emit_before)
+                    .await?;
+                let should_errexit = self.errexit_active()
+                    && result.exit_code != 0
+                    && result.control_flow == ControlFlow::None
+                    && !result.errexit_suppressed;
+                match acc.accumulate(result, &self.execution_budget)? {
+                    state::LoopAction::None => {
+                        if should_errexit {
+                            return Ok(acc.finish());
+                        }
+                    }
+                    state::LoopAction::Break => break,
+                    state::LoopAction::Continue => continue,
+                    state::LoopAction::Exit(r) => return Ok(*r),
+                }
+            }
+
+            Ok(acc.finish())
+        }
+        .await;
+        self.counters.exit_loop();
+        result
     }
 
     /// Execute a case statement
@@ -7374,6 +7831,12 @@ impl Interpreter {
         } else if let Some(ref file) = script_file {
             let path = self.resolve_path(file);
             match self.fs.read_file(&path).await {
+                Ok(content) if is_binary(&content, 80) => {
+                    return Ok(ExecResult::err(
+                        format!("{file}: {file}: cannot execute binary file\n"),
+                        126,
+                    ));
+                }
                 Ok(content) => decode_file_bytes_for_path(&path, &content),
                 Err(e) => {
                     // Only a file that is not there has status 127.
@@ -8220,7 +8683,70 @@ impl Interpreter {
         commands: &[Command],
         check_errexit: bool,
     ) -> Result<ExecResult> {
-        sequence_body!(plain, self, commands, check_errexit)
+        let mut stdout = crate::StreamData::new();
+        let mut stderr = crate::StreamData::new();
+        let mut exit_code = 0;
+        let mut last_errexit_suppressed = false;
+
+        for command in commands {
+            let emit_before = self.output_emit_count;
+            let mut result = self.execute_command(command).await?;
+            if self.merge_stderr {
+                self.merge_stderr_into_stdout(&mut result)?;
+            }
+            self.reap_coprocs();
+            self.maybe_emit_output(&result.stdout, &result.stderr, emit_before)
+                .await?;
+            if self.retain_streamed_output() {
+                self.append_output(
+                    &mut stdout,
+                    &mut stderr,
+                    &mut result.stdout,
+                    &mut result.stderr,
+                    false,
+                )?;
+            }
+            exit_code = result.exit_code;
+            self.last_exit_code = exit_code;
+
+            // Propagate control flow
+            if result.control_flow != ControlFlow::None {
+                return Ok(ExecResult {
+                    stdout,
+                    stderr,
+                    exit_code,
+                    control_flow: result.control_flow,
+                    ..Default::default()
+                });
+            }
+
+            // Check for errexit (set -e) if enabled.
+            // Suppression is decided by the callee and surfaced through
+            // result.errexit_suppressed (e.g. AND-OR lists).
+            let suppress = result.errexit_suppressed;
+            if check_errexit && self.errexit_active() && exit_code != 0 && !suppress {
+                self.ending.unwinds &= !self.ending.in_function;
+                self.ending.errexit_failed = true;
+                // A function that ends the shell does so with all redirects.
+                return Ok(ExecResult {
+                    stdout,
+                    stderr,
+                    exit_code,
+                    control_flow: ControlFlow::None,
+                    ..Default::default()
+                });
+            }
+            last_errexit_suppressed = suppress && exit_code != 0;
+        }
+
+        Ok(ExecResult {
+            stdout,
+            stderr,
+            exit_code,
+            control_flow: ControlFlow::None,
+            errexit_suppressed: last_errexit_suppressed,
+            ..Default::default()
+        })
     }
 
     /// Execute a pipeline (cmd1 | cmd2 | cmd3)
@@ -9257,18 +9783,195 @@ impl Interpreter {
     #[allow(unused_assignments)] // control_flow may be set but overwritten
     /// `route`: this list is a top-level command (see `top_level_list`).
     async fn execute_list(&mut self, list: &CommandList, route: bool) -> Result<ExecResult> {
-        list_body!(plain, self, list, route)
-    }
+        let mut stdout = crate::StreamData::new();
+        let mut stderr = crate::StreamData::new();
+        let mut exit_code;
+        let mut control_flow;
+        let mut exit_code_from_conditional_context = false;
 
-    #[cfg(feature = "experimental_execution_plan")]
-    #[allow(unused_assignments)]
-    async fn execute_prepared_list(
-        &mut self,
-        list: &CommandList,
-        route: bool,
-        commands: script_plan::PreparedCommands<'_, '_>,
-    ) -> Result<ExecResult> {
-        list_body!(prepared, self, list, route, commands)
+        // Determine if the first command should run in the background.
+        // The `&` terminator for first appears as rest[0].op == Background.
+        let first_is_bg = matches!(list.rest.first(), Some((ListOperator::Background, _)));
+
+        if first_is_bg {
+            // Boxed: the job path holds a forked Interpreter across an await,
+            // which would otherwise bloat every recursive execute_list frame.
+            Box::pin(self.spawn_in_background(&list.first, &mut stdout, &mut stderr, route))
+                .await?;
+            exit_code = 0;
+            control_flow = ControlFlow::None;
+            exit_code_from_conditional_context = false;
+        } else {
+            let emit_before = self.output_emit_count;
+            // A non-final `&&`/`||` element runs with errexit ignored.
+            let conditional = list
+                .rest
+                .first()
+                .is_some_and(|(op, _)| matches!(op, ListOperator::And | ListOperator::Or));
+            self.condition_sequence_depth += usize::from(conditional);
+            let result = self.execute_command(&list.first).await;
+            self.condition_sequence_depth -= usize::from(conditional);
+            let mut result = result?;
+            if self.merge_stderr {
+                self.merge_stderr_into_stdout(&mut result)?;
+            }
+            self.maybe_emit_output(&result.stdout, &result.stderr, emit_before)
+                .await?;
+            if self.retain_streamed_output() {
+                self.append_output(
+                    &mut stdout,
+                    &mut stderr,
+                    &mut result.stdout,
+                    &mut result.stderr,
+                    route,
+                )?;
+            }
+            exit_code = result.exit_code;
+            self.last_exit_code = exit_code;
+            control_flow = result.control_flow;
+            exit_code_from_conditional_context = result.errexit_suppressed
+                || list
+                    .rest
+                    .first()
+                    .is_some_and(|(op, _)| matches!(op, ListOperator::And | ListOperator::Or));
+
+            // If first command signaled control flow, return immediately
+            if control_flow != ControlFlow::None {
+                return Ok(ExecResult {
+                    stdout,
+                    stderr,
+                    exit_code,
+                    control_flow,
+                    ..Default::default()
+                });
+            }
+        }
+
+        for (i, (op, cmd)) in list.rest.iter().enumerate() {
+            // Skip empty sentinel commands (produced by trailing `&`)
+            if Self::is_empty_sentinel(cmd) {
+                continue;
+            }
+
+            // Check if this command is followed by another && / || operator.
+            // POSIX `errexit` suppression applies to non-final commands in an
+            // AND-OR list; the final executed command can still abort on failure.
+            let current_is_conditional = matches!(op, ListOperator::And | ListOperator::Or);
+
+            // Determine if THIS command should be backgrounded.
+            // A command is backgrounded when the NEXT separator is Background
+            // (the `&` terminates the current command).
+            let should_background =
+                matches!(list.rest.get(i + 1), Some((ListOperator::Background, _)));
+
+            // Check errexit before executing next semicolon-separated command:
+            // if previous command failed outside conditional context, exit now.
+            let should_check_errexit = matches!(op, ListOperator::Semicolon)
+                && self.errexit_active()
+                && exit_code != 0
+                && !exit_code_from_conditional_context;
+
+            if should_check_errexit {
+                return Ok(ExecResult {
+                    stdout,
+                    stderr,
+                    exit_code,
+                    control_flow: ControlFlow::None,
+                    ..Default::default()
+                });
+            }
+
+            let should_execute = match op {
+                ListOperator::And => exit_code == 0,
+                ListOperator::Or => exit_code != 0,
+                ListOperator::Semicolon | ListOperator::Background => true,
+            };
+
+            if !should_execute && current_is_conditional {
+                // Short-circuited && / ||: the carried exit code came from
+                // a conditional chain, so errexit must not fire on it.
+                exit_code_from_conditional_context = true;
+            }
+
+            if should_execute {
+                if should_background {
+                    Box::pin(self.spawn_in_background(cmd, &mut stdout, &mut stderr, route))
+                        .await?;
+                    exit_code = 0;
+                    exit_code_from_conditional_context = false;
+                } else {
+                    let emit_before = self.output_emit_count;
+                    let followed_by_conditional_op =
+                        list.rest.get(i + 1).is_some_and(|(op, cmd)| {
+                            !Self::is_empty_sentinel(cmd)
+                                && matches!(op, ListOperator::And | ListOperator::Or)
+                        });
+                    self.condition_sequence_depth += usize::from(followed_by_conditional_op);
+                    let result = self.execute_command(cmd).await;
+                    self.condition_sequence_depth -= usize::from(followed_by_conditional_op);
+                    let mut result = result?;
+                    if self.merge_stderr {
+                        self.merge_stderr_into_stdout(&mut result)?;
+                    }
+                    self.maybe_emit_output(&result.stdout, &result.stderr, emit_before)
+                        .await?;
+                    if self.retain_streamed_output() {
+                        self.append_output(
+                            &mut stdout,
+                            &mut stderr,
+                            &mut result.stdout,
+                            &mut result.stderr,
+                            route,
+                        )?;
+                    }
+                    exit_code = result.exit_code;
+                    self.last_exit_code = exit_code;
+                    control_flow = result.control_flow;
+                    // Bash suppresses errexit for AND-OR list elements except the
+                    // command following the final &&/|| operator.
+                    exit_code_from_conditional_context =
+                        followed_by_conditional_op || result.errexit_suppressed;
+
+                    // If command signaled control flow, return immediately
+                    if control_flow != ControlFlow::None {
+                        return Ok(ExecResult {
+                            stdout,
+                            stderr,
+                            exit_code,
+                            control_flow,
+                            ..Default::default()
+                        });
+                    }
+                }
+            }
+        }
+
+        // Final errexit check for the last command. A non-zero status only
+        // remains suppressed when it was carried from a short-circuited or
+        // non-final AND-OR list element; a failing final &&/|| command exits.
+        let should_final_errexit_check = self.errexit_active()
+            && exit_code != 0
+            && !exit_code_from_conditional_context
+            && !self.is_in_condition_sequence();
+
+        if should_final_errexit_check {
+            return Ok(ExecResult {
+                stdout,
+                stderr,
+                exit_code,
+                control_flow: ControlFlow::None,
+                ..Default::default()
+            });
+        }
+
+        Ok(ExecResult {
+            stdout,
+            stderr,
+            exit_code,
+            control_flow: ControlFlow::None,
+            errexit_suppressed: exit_code_from_conditional_context && exit_code != 0,
+            ..Default::default()
+        })
     }
 
     /// Process variable assignments from a command's prefix (e.g. `VAR=val cmd`).
@@ -11905,7 +12608,16 @@ impl Interpreter {
                 126,
             )));
         }
-        Ok(self.fs.read_file(path).await.map_err(|_| missing())?)
+        let raw = self.fs.read_file(path).await.map_err(|_| missing())?;
+        if is_binary(&raw, 128) {
+            return Err(Box::new(ExecResult::err(
+                self.diag(format!(
+                    "{name}: cannot execute binary file: Exec format error\n"
+                )),
+                126,
+            )));
+        }
+        Ok(raw)
     }
 
     /// Search $PATH for an executable script and run it.
@@ -12622,9 +13334,6 @@ impl Interpreter {
         let mut result = match DebugTrapOutput::exit_result(&mut entry_debug) {
             Some(stop) => Ok(stop),
             None => {
-                #[cfg(feature = "experimental_execution_plan")]
-                let body = self.execute_planned_function_body(&func_def.body);
-                #[cfg(not(feature = "experimental_execution_plan"))]
                 let body = self.execute_command(&func_def.body);
                 DebugTrapOutput::prepend_opt(entry_debug, body.await)
             }
@@ -12694,6 +13403,10 @@ impl Interpreter {
         args: &[String],
         redirects: &[Redirect],
     ) -> Result<ExecResult> {
+        let args = match args.split_first() {
+            Some((first, rest)) if first == "--" => rest,
+            _ => args,
+        };
         if args.is_empty() {
             let result = ExecResult::err(self.diag("let: expression expected\n"), 1);
             return self.redirect_result(result, redirects).await;
@@ -13043,6 +13756,17 @@ impl Interpreter {
         args: &[String],
         redirects: &[Redirect],
     ) -> Result<ExecResult> {
+        let args = match args.split_first() {
+            Some((first, rest)) if first == "--" => rest,
+            Some((first, _)) if first.len() > 1 && first.starts_with('-') => {
+                let option: String = first.chars().take(2).collect();
+                let message = self.diag(format!("getopts: {option}: invalid option\n"));
+                let usage = "getopts: usage: getopts optstring name [arg ...]\n";
+                let result = ExecResult::err(format!("{message}{usage}"), 2);
+                return self.redirect_result(result, redirects).await;
+            }
+            _ => args,
+        };
         let bad_name = args.get(1).filter(|n| !is_valid_var_name(n)).cloned();
         let mut result = Box::pin(self.execute_getopts_inner(args, redirects)).await?;
         if let Some(name) = bad_name
@@ -14574,7 +15298,83 @@ impl Interpreter {
         compound: &'a CompoundCommand,
         redirects: &'a [Redirect],
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<ExecResult>> + Send + 'a>> {
-        compound_redirect_body!(plain, self, compound, redirects)
+        Box::pin(async move {
+            let end_line = (!redirects.is_empty())
+                .then(|| Self::compound_end_line(compound))
+                .flatten();
+            if let Some(line) = end_line {
+                self.current_line = line;
+            }
+            // Process input redirections before executing compound.
+            let stdin_setup = match self
+                .process_input_redirections(
+                    None,
+                    redirects,
+                    InputUse {
+                        share: true,
+                        parts: InParts::Shared,
+                        ..InputUse::of(StdinDemand::All)
+                    },
+                )
+                .await
+            {
+                Ok(s) => s,
+                Err(crate::error::Error::CommandFailure(msg)) => {
+                    self.compound_redirect_failed = true;
+                    return Ok(ExecResult::err(msg, 1));
+                }
+                Err(e) => return Err(e),
+            };
+            let stdin = stdin_setup.stdin;
+            // An input of its own replaces the whole stdin: the body must
+            // not read on into the enclosing pipe once it is used up.
+            let stdin_scope = match stdin_setup.shared {
+                Some(fd) => Some(StdinScope::Own(std::mem::replace(
+                    &mut self.stdin,
+                    fd.source.clone(),
+                ))),
+                None => stdin.map(|stdin| self.enter_own_stdin(Some(stdin))),
+            };
+
+            let mut region = match self.enter_output_region(redirects).await {
+                Ok(Ok(region)) => region,
+                failed => {
+                    if let Some(scope) = stdin_scope {
+                        self.leave_stdin(scope);
+                    }
+                    self.output_routed = false;
+                    self.compound_redirect_failed = true;
+                    return Ok(failed?.err().unwrap_or_default());
+                }
+            };
+
+            let live = self.begin_live_region(&mut region);
+            let body = self.execute_compound(compound);
+            let mut result = match &live {
+                Some(live) => Box::pin(live.run(body)).await,
+                None => body.await,
+            };
+            let passed_on = self.end_live_region(live, &mut region, &mut result);
+            if !redirects.is_empty() {
+                let fails = !matches!(compound, CompoundCommand::Subshell(_));
+                self.run_exit_trap_in_place(&mut result, fails).await;
+            }
+            let output = self.leave_output_region(region, &mut result);
+            if let Some(scope) = stdin_scope {
+                self.leave_stdin(scope);
+            }
+            let result = result?;
+            if redirects.is_empty() {
+                Ok(result)
+            } else {
+                if let Some(line) = end_line {
+                    self.current_line = line;
+                }
+                let result = self.write_region_output(result, output).await;
+                self.output_routed = false;
+                self.end_passed_on(passed_on, result?).await
+            }
+        })
     }
 
     /// L-ARITH-001: a command, or an assignment (`${x:=v}`), in the text of an

@@ -28,8 +28,6 @@ Awesomely fast virtual sandbox with bash and file system. Written in Rust.
 - **Git** - Real repositories on the virtual filesystem: clone, commit, merge, rebase, push (`bashkit-git` crate)
 - **Experimental: Python support** - Embedded Python interpreter via [Monty](https://github.com/pydantic/monty) (`python` feature), or real CPython 3.14 in a WebAssembly sandbox (`cpython` feature)
 - **Experimental: TypeScript support** - Embedded TypeScript interpreter via [ZapCode](https://github.com/TheUncharted/zapcode) (`typescript` feature)
-- **Experimental: script execution plans** - Opt-in compilation of scalar arithmetic and control flow, with interpreter fallback (`experimental_execution_plan` feature; [details](crates/bashkit/docs/compatibility.md#experimental-execution-plans))
-- **Experimental: owned jq containers** - Checked value/resource storage shared by jq and yq (`experimental_jq`, off by default; [details](crates/bashkit/docs/jq.md#experimental-owned-containers))
 - **Experimental: SQLite support** - Embedded SQLite-compatible engine via [Turso](https://github.com/tursodatabase/turso) (`sqlite` feature)
 
 ## Install
@@ -49,7 +47,7 @@ cargo add bashkit --features sqlite           # Embedded SQLite engine (Turso)
 cargo add bashkit --features realfs           # Real filesystem backend
 ```
 
-The commands `markkit`, `fetchkit` and `llm` are add-on crates in [`contrib/`](contrib).
+The commands `git`, `markkit`, `fetchkit` and `llm` are add-on crates in [`contrib/`](contrib).
 [Optional commands](docs/optional-commands.md) shows how to turn on each command in
 Rust, Python, Node and the CLI.
 
@@ -157,7 +155,7 @@ check must consult it. Available in Rust, Node (`bash.analyze()`), and Python
 
 <div align="center">
   <a href="https://www.youtube.com/watch?v=0rIGX7mSlMg">
-    <img src="assets/overview-thumb.jpg" alt="Watch the overview video" width="600">
+    <img src="https://raw.githubusercontent.com/everruns/bashkit/main/.github/overview-thumb.jpg" alt="Watch the overview video" width="600">
     <br>
     <strong>▶ Watch the 10-minute overview</strong>
   </a>
@@ -366,7 +364,7 @@ bash.exec("git clone --depth 1 https://github.com/everruns/fetchkit").await?;
 ## Experimental: Python Support
 
 Enable the `python` feature to embed the [Monty](https://github.com/pydantic/monty) Python interpreter (pure Rust, Python 3.12).
-Bashkit uses a slightly patched Monty 1.5, published as `bashkit-monty` and `bashkit-monty-types`: the patch adds a per-run memory probe and a VM checkpoint hook, so concurrent runs in one process get separate memory limits and honour cancellation. The upstream proposal is [pydantic/monty#740](https://github.com/pydantic/monty/pull/740); the forks go away once upstream has the hooks.
+Bashkit uses a slightly patched Monty 1.7, published as `bashkit-monty` and `bashkit-monty-types`: the patch adds a per-run memory probe and a VM checkpoint hook, so concurrent runs in one process get separate memory limits and honour cancellation. The upstream proposal is [pydantic/monty#740](https://github.com/pydantic/monty/pull/740); the forks go away once upstream has the hooks.
 Python code runs in-memory with configurable resource limits and VFS bridging, files created
 by bash are readable from Python and vice versa.
 
@@ -407,7 +405,7 @@ static GLOBAL: bashkit::MeteredAllocator<mimalloc::MiMalloc> =
 ```
 
 An allocator you already wrap can call `bashkit::vm_meter::charge_current`/`refund_current` instead.
-Limitations: file I/O is VFS-scoped, no network, simple classes only (no inheritance), no third-party imports.
+Limitations: file I/O is VFS-scoped, no network, classes without `super()`, generators or `@property`, no third-party imports.
 See [crates/bashkit/docs/python.md](crates/bashkit/docs/python.md) for the full guide.
 
 For full CPython 3.14 (complete language and stdlib, CPython CLI semantics), enable the
@@ -628,6 +626,15 @@ console.log(bash.executeSync('echo "Hello, browser!" | tr a-z A-Z').stdout); // 
 Use this when a native addon can't load (browsers, edge); for a native
 Node.js / Bun / Deno addon use `@everruns/bashkit` above. See
 [crates/bashkit-wasm](crates/bashkit-wasm/README.md) for details.
+
+### WASI runtimes
+
+Experimental. JavaScript: use `@everruns/bashkit-wasm`. Anything else that runs
+WebAssembly: use `bashkit_wasi.wasm`, a file on each
+[release](https://github.com/everruns/bashkit/releases) after 0.26.0. Your program
+gives it a directory and functions for HTTP, hooks and commands. See
+[crates/bashkit-wasi](crates/bashkit-wasi/README.md) for the interface and an example
+host in Python.
 
 ### Java
 

@@ -977,6 +977,31 @@ pub enum ExecutionBudgetExceeded {
     RequestClosed,
 }
 
+impl ExecutionBudgetExceeded {
+    #[cfg(feature = "interop")]
+    fn used(&self) -> u64 {
+        match self {
+            Self::WorkUnits { used, .. }
+            | Self::InputBytes { used, .. }
+            | Self::LiveBytes { used, .. } => *used,
+            _ => 0,
+        }
+    }
+}
+
+/// Amounts of an [`ExecutionBudget`], used or left.
+#[cfg(feature = "interop")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[repr(C)]
+pub struct BudgetUsage {
+    /// Units of work, a total that only grows.
+    pub work_units: u64,
+    /// Bytes read, a total that only grows.
+    pub input_bytes: u64,
+    /// Bytes held in memory now.
+    pub live_bytes: u64,
+}
+
 #[derive(Debug)]
 struct ExecutionBudgetInner {
     max_work_units: u64,
@@ -1153,6 +1178,63 @@ impl ExecutionBudget {
         self.inner.work_units.load(Ordering::Relaxed)
     }
 
+    /// The part of another binary's budget that is left for a command here.
+    /// `None` counts without a limit.
+    #[cfg(feature = "interop")]
+    pub(crate) fn left(left: Option<BudgetUsage>, cancelled: Arc<AtomicBool>) -> Self {
+        let left = left.unwrap_or(BudgetUsage {
+            work_units: u64::MAX,
+            input_bytes: u64::MAX,
+            live_bytes: u64::MAX,
+        });
+        let limits = ExecutionLimits {
+            max_work_units: left.work_units,
+            max_aggregate_input_bytes: left.input_bytes,
+            max_live_intermediate_bytes: left.live_bytes,
+            timeout: Duration::MAX,
+            ..Default::default()
+        };
+        Self::new(&limits, cancelled)
+    }
+
+    /// What was used so far, and is held now.
+    #[cfg(feature = "interop")]
+    pub(crate) fn usage(&self) -> BudgetUsage {
+        // What broke a limit is not in the counters: say it, so that the
+        // same limit breaks where this is reported.
+        let broken = |of: fn(&ExecutionBudgetExceeded) -> Option<u64>| match self.failure() {
+            Some(LimitExceeded::ExecutionBudget(e)) => of(&e).unwrap_or(0),
+            _ => 0,
+        };
+        use ExecutionBudgetExceeded::{InputBytes, LiveBytes, WorkUnits};
+        let count = |counter: &AtomicU64, broken: u64| counter.load(Ordering::Relaxed).max(broken);
+        BudgetUsage {
+            work_units: count(
+                &self.inner.work_units,
+                broken(|e| matches!(e, WorkUnits { .. }).then(|| e.used())),
+            ),
+            input_bytes: count(
+                &self.inner.input_bytes,
+                broken(|e| matches!(e, InputBytes { .. }).then(|| e.used())),
+            ),
+            live_bytes: count(
+                &self.inner.live_bytes,
+                broken(|e| matches!(e, LiveBytes { .. }).then(|| e.used())),
+            ),
+        }
+    }
+
+    /// What is left of each limit.
+    #[cfg(feature = "interop")]
+    pub(crate) fn remaining(&self) -> BudgetUsage {
+        let used = self.usage();
+        BudgetUsage {
+            work_units: self.inner.max_work_units.saturating_sub(used.work_units),
+            input_bytes: self.inner.max_input_bytes.saturating_sub(used.input_bytes),
+            live_bytes: self.live_room(),
+        }
+    }
+
     /// Consume bytes read or materialized by a request consumer.
     pub fn consume_input(&self, bytes: usize) -> Result<(), LimitExceeded> {
         self.check()?;
@@ -1182,23 +1264,6 @@ impl ExecutionBudget {
             budget: self.clone(),
             bytes,
         })
-    }
-
-    /// Optional experiment storage may decline without poisoning the request.
-    #[cfg(feature = "experimental_execution_plan")]
-    pub(crate) fn try_lease_plan(
-        &self,
-        bytes: usize,
-    ) -> Result<Option<ExecutionBudgetLease>, LimitExceeded> {
-        self.check()?;
-        let bytes = u64::try_from(bytes).unwrap_or(u64::MAX);
-        if self.reserve_live_bytes(bytes).is_err() {
-            return Ok(None);
-        }
-        Ok(Some(ExecutionBudgetLease {
-            budget: self.clone(),
-            bytes,
-        }))
     }
 
     /// Live bytes still free under the ceiling (a snapshot; other leases
@@ -1256,7 +1321,12 @@ pub struct ExecutionBudgetLease {
 
 impl ExecutionBudgetLease {
     /// Increase this live-storage reservation before growing its buffer.
-    #[cfg(any(feature = "jq", feature = "python", feature = "typescript"))]
+    #[cfg(any(
+        feature = "jq",
+        feature = "python",
+        feature = "typescript",
+        feature = "interop"
+    ))]
     pub(crate) fn grow(&mut self, additional: usize) -> Result<(), LimitExceeded> {
         self.budget.check()?;
         let additional = u64::try_from(additional).unwrap_or(u64::MAX);
@@ -1283,22 +1353,6 @@ impl Drop for ExecutionBudgetCompletionGuard {
 }
 
 impl ExecutionBudgetLease {
-    /// Grow an optional plan reservation without poisoning the request when
-    /// compilation should decline and fall back to ordinary execution.
-    #[cfg(feature = "experimental_execution_plan")]
-    pub(crate) fn try_grow_plan_to(&mut self, bytes: usize) -> Result<bool, LimitExceeded> {
-        self.budget.check()?;
-        let bytes = u64::try_from(bytes).unwrap_or(u64::MAX);
-        if bytes <= self.bytes {
-            return Ok(true);
-        }
-        if self.budget.reserve_live_bytes(bytes - self.bytes).is_err() {
-            return Ok(false);
-        }
-        self.bytes = bytes;
-        Ok(true)
-    }
-
     fn try_grow_to(&mut self, bytes: u64) -> Result<(), LimitExceeded> {
         self.budget.check()?;
         if bytes <= self.bytes {
@@ -2420,21 +2474,6 @@ mod tests {
         budget.record_function_insert(1, false, usize::MAX);
         assert_eq!(budget.function_body_bytes, 1);
         assert_eq!(budget.function_count, 1);
-    }
-
-    #[test]
-    #[cfg(feature = "experimental_execution_plan")]
-    fn optional_plan_growth_declines_without_poisoning_or_leaking_bytes() {
-        let limits = ExecutionLimits::new().max_live_intermediate_bytes(32);
-        let budget = ExecutionBudget::new(&limits, Arc::new(AtomicBool::new(false)));
-        let mut storage = budget.try_lease_plan(8).unwrap().unwrap();
-        assert!(storage.try_grow_plan_to(16).unwrap());
-        assert_eq!(budget.live_bytes_for_test(), 16);
-        assert!(!storage.try_grow_plan_to(64).unwrap());
-        assert_eq!(budget.live_bytes_for_test(), 16);
-        assert!(budget.check().is_ok());
-        drop(storage);
-        assert_eq!(budget.live_bytes_for_test(), 0);
     }
 
     #[test]

@@ -130,6 +130,16 @@ impl<B: FsBackend> PosixFs<B> {
         }
         Ok(())
     }
+
+    /// Fail for a directory, and for a new file without a parent. A file that
+    /// exists has one, so a write to it asks the backend once and not twice.
+    async fn check_write_target(&self, path: &Path) -> Result<()> {
+        match self.backend.stat(path).await {
+            Ok(meta) if meta.file_type.is_dir() => Err(fs_errors::is_a_directory()),
+            Ok(_) => Ok(()),
+            Err(_) => self.check_parent_exists(path).await,
+        }
+    }
 }
 
 #[async_trait]
@@ -170,31 +180,13 @@ impl<B: FsBackend + 'static> FileSystem for PosixFs<B> {
 
     async fn write_file(&self, path: &Path, content: &[u8]) -> Result<()> {
         let path = Self::normalize(path)?;
-        // Check parent exists
-        self.check_parent_exists(&path).await?;
-
-        // Check if path is a directory
-        if let Ok(meta) = self.backend.stat(&path).await
-            && meta.file_type.is_dir()
-        {
-            return Err(fs_errors::is_a_directory());
-        }
-
+        self.check_write_target(&path).await?;
         self.backend.write(&path, content).await
     }
 
     async fn append_file(&self, path: &Path, content: &[u8]) -> Result<()> {
         let path = Self::normalize(path)?;
-        // Check parent exists
-        self.check_parent_exists(&path).await?;
-
-        // Check if path is a directory
-        if let Ok(meta) = self.backend.stat(&path).await
-            && meta.file_type.is_dir()
-        {
-            return Err(fs_errors::is_a_directory());
-        }
-
+        self.check_write_target(&path).await?;
         self.backend.append(&path, content).await
     }
 
@@ -555,6 +547,17 @@ mod tests {
             result.is_err(),
             "append should fail when parent doesn't exist"
         );
+    }
+
+    #[tokio::test]
+    async fn test_posix_append_to_a_file_asks_the_backend_once() {
+        let fs = PosixFs::new(AppendCreatesFileBackend::new());
+        let path = Path::new("/tmp/file.txt");
+        fs.append_file(path, b"new").await.unwrap();
+        fs.backend.stats.lock().unwrap().clear();
+
+        fs.append_file(path, b"more").await.unwrap();
+        assert_eq!(*fs.backend.stats.lock().unwrap(), ["/tmp/file.txt"]);
     }
 
     #[tokio::test]

@@ -9,5 +9,6 @@
 * [In-Process Terminal](in-process-terminal.md) - PTY-like in-memory terminal around a Bash session, with a screen model, raw-mode device, and the vi builtin.
 * [llm Command](llm-command.md) - Opt-in `llm` command in `contrib/llm`, compatible with the llm CLI, on Everruns model drivers.
 * [markkit and fetchkit Commands](markkit-fetchkit-commands.md) - Opt-in `markkit` and `fetchkit` commands in `contrib/`, with the identical interface of the CLIs, on the VFS and network allowlist.
+* [Definition of Done for contrib Commands](contrib-commands.md) - What a command in `contrib/` needs before it counts as finished, on every surface, in tests, docs and releases.
 * [Add-on Packages](add-on-packages.md) - Optional commands for Python and Node as packages with a binary each, and the native interface that puts them into a shell.
 * [MCP Filesystem](mcp-filesystem.md) - mcpfs-compatible mounting of MCP servers as read-only resources, skills and executable tools (feature `mcpfs`).

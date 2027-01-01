@@ -74,13 +74,14 @@ this when adding a step or a job:
 - **Caches share 10 GB.** One round took 18 GB, so four of five jobs found
   nothing, and pull requests pushed out what main had saved. Only main saves,
   and a job has a cache only where a cold build would be long. Nightly jobs
-  have none.
+  have none, and release workflows must have none (TM-INF-038): a release would
+  ship what any earlier job on main had put there.
 - **rust-cache keys use the job id, not the workflow.** `test` in `ci.yml` read
   the small cache of `test` in `python.yml`. Give such a job a `shared-key`.
 - The macOS and Windows jobs of `js.yml` build without LTO. Its Linux jobs and
   `publish-js.yml` build the real release profile.
 
-`test_execution_plan_ci.py` checks that every step belongs to a suite, that the
+`test_ci_gates.py` checks that every step belongs to a suite, that the
 suites run every test target, and that pull requests save no caches.
 
 ## Rust toolchain and consumer compatibility
@@ -120,60 +121,25 @@ intermediate-artifact layout; scripts must not depend on internal build/deps
 paths. The consumer's own lockfile is used after fresh resolution, so this
 check catches dependency-floor drift hidden by the workspace's locked graph.
 
-## Native jq backend coverage
+## Native jq coverage
 
-`experimental_jq` remains off by default and is forwarded by every embedding
-crate. Required CI runs jq/yq compatibility, lifecycle and shared-budget tests
-plus serialized security failpoints on Linux, macOS and Windows with independent
-storage-backend and execution-plan axes. The Windows oracle uses pinned native
-jq with binary output, preserving Bashkit's platform-independent LF streams.
-Generated-depth and exponential-traversal regressions run in supervised 2 MiB
-children on all three hosts; Unix adds CPU/RSS caps to the wall/output watchdog.
+Required CI runs jq/yq compatibility, lifecycle and shared-budget tests plus
+serialized security failpoints on Linux, macOS and Windows (`Native jq`). The
+Windows oracle uses pinned native jq with binary output, preserving Bashkit's
+platform-independent LF streams. Generated-depth and exponential-traversal
+regressions run in supervised 2 MiB children on all three hosts; Unix adds
+CPU/RSS caps to the wall/output watchdog.
 
-Binding/browser instrumented rows enable both experiments together to test the
-actual language artifacts without doubling every version/architecture matrix;
-the independent native matrix isolates each flag. Native release defaults do
-not enable either experiment. Rust coverage retains independent axes, nightly
-ASan executes jq/yq under the owned feature, and Miri exercises storage/refund
-and iterator-lifetime invariants. `scripts/tests/test_experimental_jq_ci.py`
-guards those gates and feature forwarding against silent omissions.
+`just test-jq` runs the same suites locally. `just fuzz-jq` runs the three jq/yq
+fuzz targets. `jq_lifecycle_fuzz` supplies structured construction, updates,
+copy-on-write, merge, comparison, byte conversion, formatting, resource failures
+and session recovery. See [Vendored jaq-json](../runtimes/jaq-json-vendor.md).
 
-`just test-jq` runs the four native mode combinations. `just fuzz-jq` runs all
-three jq/yq targets across both independent axes. Discovery adds owned rows
-only to jq/yq targets, preserving other runtime fuzz coverage without duplicating
-unrelated interpreters. Scheduled fuzzing consumes that same matrix.
-`jq_lifecycle_fuzz` supplies structured construction, updates, COW, merge,
-comparison, byte conversion, formatting, resource failures and session recovery;
-the two native-model property tests check container semantics and full storage
-refunds against independent `Vec`/`BTreeMap` models.
+## Fuzz smoke
 
-See [Vendored jaq-json](../runtimes/jaq-json-vendor.md) and
-[Performance Results](performance-results.md) for the owned boundary and paired
-benchmark commands.
-
-## Experimental execution-plan coverage
-
-The normal CI test job has interpreter and execution-plan matrix rows. The latter
-adds `bashkit/experimental_execution_plan` to every existing feature slice;
-required `Check` waits for both rows. Binding wheels/binaries use separate matrix
-artifacts, so a feature-on test cannot accidentally load the default build.
-Windows, browser, host-Bash oracle and nightly sanitizer/soak suites retain both
-rows as well. `scripts/tests/test_execution_plan_ci.py` guards the critical gates.
-
-Run `just test-execution-plan` for the broad workspace/doc and serialized
-fault-injection slices, or add `--features experimental_execution_plan` to
-individual commands above. `just fuzz-execution-plan` runs all fuzz smoke targets. For native failpoint proof, run:
-
-```bash
-cargo test -p bashkit --features experimental_execution_plan,failpoints --lib script_plan::tests -- --test-threads=1
-python3 scripts/fuzz-smoke.py --execution-plan
-```
-
-The smoke runner discovers targets and required runtime features from the fuzz
-manifest; it runs 256 inputs or 15 seconds per target. Scheduled fuzzing uses the
-same discovered matrix with a longer duration. The compiler/AST differential
-target additionally enables the diagnostic selector, without shared switch
-state. See [Execution Plans](../foundations/script-execution-plan.md).
+`scripts/fuzz-smoke.py` discovers targets and required runtime features from the
+fuzz manifest; it runs 256 inputs or 15 seconds per target. Scheduled fuzzing
+uses the same discovered matrix with a longer duration.
 
 ## Spec Test Framework
 
@@ -395,8 +361,7 @@ them is scoped proof, not a claim that the unchanged full/coverage suites ran.
 
 ## Coverage
 
-Rust coverage is collected in both execution-plan modes, with distinct XML
-paths and artifacts, from three sources: Rust unit/integration coverage via
+Rust coverage comes from three sources: Rust unit/integration coverage via
 `cargo tarpaulin`; Rust coverage exercised through Python and Node binding
 tests via `cargo llvm-cov`. Reports stay as `coverage.yml` run artifacts for
 30 days. They are not uploaded to Codecov (removed 2026-12: nothing read it,
@@ -464,7 +429,7 @@ Several jobs call third-party LLM APIs: the `Examples` job in `ci.yml`
 (Anthropic via `cargo run --example agent_tool`, OpenAI via
 `examples/harness-openai-joke.sh`), the `js.yml` runtime matrix, and the
 `publish-js.yml` package-verification jobs (`openai_tool.mjs`,
-`vercel_ai_tool.mjs`, `langchain_agent.mjs`). Their credentials are
+`vercel_ai_tool.mjs`, `langchain_integration.mjs`). Their credentials are
 repository secrets, so they only run on pushes to `main` and on releases.
 
 All LLM examples in CI run against OpenRouter with one capped, CI-only
@@ -486,7 +451,7 @@ there. In
 `js.yml` they run on one matrix leg (node 24.22.1, interpreter) because the
 wiring does not vary by runtime. `openai_tool.mjs` replays the conversation
 instead of using `previous_response_id`, which stateless endpoints ignore;
-`langchain_agent.mjs` uses the Responses API because GPT-6 rejects function
+`langchain_integration.mjs` uses the Responses API because GPT-6 rejects function
 tools on Chat Completions; `agent_tool` keeps thinking blocks, which newer
 Claude models return and require back with tool results.
 
@@ -627,7 +592,7 @@ pinned a 10 s budget rather than inheriting the default:
   10 s reads generous until the load is timed. The slowest python tenant
   (`ManySmall`, 20 tenants on 4 worker threads) costs 455-710 ms natively, so
   10 s was ~14x headroom against a build documented right here as ~15x slower,
-  and nightly #46806775136 lost that race on the `execution-plan` leg --
+  and nightly #46806775136 lost that race --
   `python3: execution timed out after 10.0s` where `MemoryError` was expected,
   required CI green on the same commit. Its TypeScript twin measured 420 ms
   against the same 10 s, ~1.6x margin once instrumented, and had simply not
@@ -799,7 +764,7 @@ file tarpaulin credits to the parent test binary.
 
 ## Public capability parity contract
 
-[`contracts/capability-parity.json`](../../contracts/capability-parity.json) is the
+[`scripts/capability-parity.json`](../../scripts/capability-parity.json) is the
 canonical matrix for Rust `BashBuilder`, `BashTool`, and `ScriptedTool`, plus the CLI,
 Python, NAPI JavaScript, browser WASM, and C ABI. Every capability/surface cell is
 either supported with a `path#test-selector` that the owning package test job executes,
@@ -902,6 +867,18 @@ data and the printf width limit. Check the current directives in
 Do not re-import over existing files; fix cases in place. If an intentional
 divergence is found, switch the case to `### bash_diff` with a canonical `L-*`
 row in [Known Limitations](limitations.md).
+
+## Which Suite Compares With What
+
+The names overlap, but each suite has its own source of truth:
+
+| Suite | Command | Compares with | Covers |
+|---|---|---|---|
+| Bash-oracle | `just bash-oracle` | output recorded from bash 5.2 | whole scripts: shell behavior |
+| Debian-oracle | `just debian-oracle` | output recorded on Debian, fetched from pseudo-linus | single tools: awk, jq, sed, grep, coreutils |
+| Oils spec | `just oils-spec` | bash's recorded results in the Oils suite, and bash run live | shell language, a pass rate for `/benches` |
+| Compatibility matrices | `just compat-matrix` | the host's bash and GNU tools, live | one behavior in every context |
+| Compatibility search | `just compat-search` | the host's bash and GNU tools, live | generated scripts, nightly |
 
 ## Debian-Oracle Scoreboard
 

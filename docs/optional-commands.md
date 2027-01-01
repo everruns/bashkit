@@ -23,7 +23,7 @@ There are two kinds:
 | [`sqlite`, `sqlite3`](../crates/bashkit/docs/sqlite.md) | feature `sqlite` | `sqlite=True` (`Bash`) | `sqlite: true` | on |
 | [`mcpfs`](../crates/bashkit/docs/mcpfs.md) | feature `mcpfs` | `mcp=[...]` | `mcp: [...]` | feature `mcpfs` |
 | [`vi`](terminal.md) | feature `terminal` | in a `Terminal` | in a `Terminal` | no |
-| [`git`](git.md) | crate `bashkit-git` | no | no | on |
+| [`git`](git.md) | crate `bashkit-git` | extra `git` | `@everruns/bashkit-git` | on |
 | [`markkit`](markkit-fetchkit.md) | crate `bashkit-markkit` | extra `markkit` | `@everruns/bashkit-markkit` | feature `markkit` |
 | [`fetchkit`](markkit-fetchkit.md) | crate `bashkit-fetchkit` | extra `fetchkit` | `@everruns/bashkit-fetchkit` | feature `fetchkit` |
 | [`llm`](llm-command.md) | crate `bashkit-llm` | extra `llm` | `@everruns/bashkit-llm` | no |
@@ -31,6 +31,9 @@ There are two kinds:
 `curl`, `wget` and `http` are always there, but reach nothing until you allow
 hosts. See [Networking](networking.md). In Rust they also need the feature
 `http_client`.
+
+In a browser, the package `@everruns/bashkit-wasm` has `git`, `python` and
+`typescript` behind imports of their own. See [In the browser](#in-the-browser).
 
 ## Rust
 
@@ -146,7 +149,9 @@ bash.execute_sync("markkit extract report.pdf --file | llm 'Summarize'")
 
 `BashTool` takes `commands` too, and names the commands in its `help()`.
 `bash.add_command("md", markkit())` adds one later, here under another name.
-`fetchkit()`, and `markkit()` for URLs, reach only the hosts of `Bash(network=...)`.
+[`git()`](git.md#python) takes the author of commits. With remotes it,
+`fetchkit()`, and `markkit()` for URLs, reach only the hosts of
+`Bash(network=...)`.
 There are wheels for Linux (x86_64, arm64), macOS and Windows (x86_64).
 
 ## Node
@@ -186,9 +191,22 @@ await bash.execute("markkit extract report.pdf --file | llm 'Summarize'");
 
 `BashTool` takes `commands` too, and names the commands in its `help()`.
 `bash.addCommand("md", markkit())` adds one later, here under another name.
-`fetchkit()`, and `markkit()` for URLs, reach only the hosts of the `network`
-option. Add-ons work with `executeSync()`, unlike JavaScript callbacks. The
-browser package cannot load them.
+[`git()`](git.md#node) takes the author of commits. With remotes it, `fetchkit()`,
+and `markkit()` for URLs, reach only the hosts of the `network` option. Add-ons
+work with `executeSync()`, unlike JavaScript callbacks.
+
+## In the browser
+
+`@everruns/bashkit-wasm` cannot load add-ons. It has other bundles instead, so a
+page downloads a command only when it imports it:
+
+| Import | Commands | Options of `Bash` |
+|---|---|---|
+| `@everruns/bashkit-wasm` | `jq`, `yq`, and `vi` in a `Terminal` | none |
+| `@everruns/bashkit-wasm/git` | also `git` | `git: true` |
+| `@everruns/bashkit-wasm/runtimes` | also `python` and `ts` | `python: true`, `typescript: true` |
+
+See [Start in the browser](start-browser.md).
 
 ## CLI
 

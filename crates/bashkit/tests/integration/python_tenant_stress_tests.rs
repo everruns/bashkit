@@ -45,7 +45,7 @@ fn rounds() -> usize {
 /// here at 455-710 ms natively (debug, 20 tenants on 4 worker threads), so the
 /// previous 10 s budget left only ~14x headroom against an AddressSanitizer
 /// build that `testing.md` documents as ~15x slower. Nightly #46806775136 lost
-/// that race on the `execution-plan` leg and reported
+/// that race and reported
 /// `python3: execution timed out after 10.0s` where `MemoryError` was
 /// expected, while required CI -- not instrumented -- stayed green. 600 s is
 /// ~850x the native cost, which covers ASAN and Miri and still fails an
@@ -297,7 +297,7 @@ async fn huge_single_allocations_are_refused_up_front() {
             // Both errors are the refusal this test is about, raised before
             // anything is allocated. `MemoryError` is the requested size
             // measured against the tenant's limit; `OverflowError` is a length
-            // that is not representable at all, which Monty 1.5 rejects
+            // that is not representable at all, which Monty rejects
             // earlier still (`'ab' * (2**62)` would be 2**63 bytes). CPython
             // raises `OverflowError` there too. Anything else -- a crash, a
             // different exception, or success -- is a failure.

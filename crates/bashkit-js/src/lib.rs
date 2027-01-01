@@ -419,7 +419,6 @@ fn import_external_file_system(external: Unknown<'_>) -> napi::Result<Arc<dyn Ba
 }
 
 impl NativeFileSystemState {
-    #[allow(deprecated)] // FileSystem.real is an intentionally synchronous JS factory.
     fn real(
         host_path: String,
         writable: Option<bool>,
@@ -696,12 +695,13 @@ pub fn lazy_file_system(
 /// names the methods the object has.
 #[napi(
     js_name = "__hostFileSystem",
-    ts_args_type = "dispatcher: (request: string) => Promise<string>, methods: string[], fsLimits?: JsFsLimits"
+    ts_args_type = "dispatcher: (request: string) => Promise<string>, methods: string[], fsLimits?: JsFsLimits, maxDirEntries?: number"
 )]
 pub fn host_file_system(
     dispatcher: napi::bindgen_prelude::Function<String, napi::bindgen_prelude::Promise<String>>,
     methods: Vec<String>,
     fs_limits: Option<JsFsLimits>,
+    max_dir_entries: Option<f64>,
 ) -> napi::Result<External<NativeFileSystemState>> {
     let tsfn: lazy_fs::LazyFsTsfn = dispatcher
         .build_threadsafe_function::<String>()
@@ -712,6 +712,7 @@ pub fn host_file_system(
         tsfn,
         methods,
         max_file_size,
+        max_dir_entries.map_or(host_fs::MAX_DIR_ENTRIES, |n| n as usize),
     )));
     Ok(External::new(NativeFileSystemState::lazy(fs)))
 }
@@ -1271,6 +1272,10 @@ pub struct NetworkOptions {
     /// 10000 with the hardened profile). At most 600000. `curl --max-time`
     /// overrides it for one request.
     pub timeout_ms: Option<u32>,
+    /// Most bytes one answer may bring (default: 10 MiB, or 2 MiB with the
+    /// hardened profile). A clone of a large repository needs more, and
+    /// `fsLimits` to keep it.
+    pub max_response_bytes: Option<f64>,
     /// Credentials injected transparently into matching requests.
     pub credentials: Option<Vec<NetworkCredential>>,
     /// Placeholder-mode credential injection (see type docs).
@@ -1373,6 +1378,13 @@ fn validate_network_options(net: &NetworkOptions) -> napi::Result<()> {
             "network: 'timeoutMs' must be between 1 and 600000",
         ));
     }
+    if let Some(bytes) = net.max_response_bytes
+        && !(bytes >= 1.0 && bytes.fract() == 0.0 && bytes <= 9_007_199_254_740_991.0)
+    {
+        return Err(napi::Error::from_reason(
+            "network: 'maxResponseBytes' must be a positive integer",
+        ));
+    }
     for (idx, cred) in net.credentials.iter().flatten().enumerate() {
         credential_from_parts(
             &format!("credentials[{idx}]"),
@@ -1412,6 +1424,10 @@ fn apply_network_options(
         let timeout = std::time::Duration::from_millis(u64::from(ms));
         let limits = builder.execution_profile().http_limits().clone();
         builder = builder.http_limits(limits.timeout(timeout));
+    }
+    if let Some(bytes) = net.max_response_bytes {
+        let limits = builder.execution_profile().http_limits().clone();
+        builder = builder.http_limits(limits.max_response_bytes(bytes as usize));
     }
     let allowlist = if net.allow_all.unwrap_or(false) {
         NetworkAllowlist::allow_all()
@@ -1484,6 +1500,7 @@ pub struct BashOptions {
     /// Parser timeout in milliseconds.
     pub parser_timeout_ms: Option<u32>,
     pub max_input_bytes: Option<u32>,
+    pub max_live_intermediate_bytes: Option<u32>,
     pub max_ast_depth: Option<u32>,
     pub max_parser_operations: Option<u32>,
     pub max_stdout_bytes: Option<u32>,
@@ -1706,6 +1723,7 @@ fn default_opts() -> BashOptions {
         timeout_ms: None,
         parser_timeout_ms: None,
         max_input_bytes: None,
+        max_live_intermediate_bytes: None,
         max_ast_depth: None,
         max_parser_operations: None,
         max_stdout_bytes: None,
@@ -1790,6 +1808,7 @@ struct SharedState {
     timeout_ms: Option<u32>,
     parser_timeout_ms: Option<u32>,
     max_input_bytes: Option<u32>,
+    max_live_intermediate_bytes: Option<u32>,
     max_ast_depth: Option<u32>,
     max_parser_operations: Option<u32>,
     max_stdout_bytes: Option<u32>,
@@ -4358,6 +4377,9 @@ fn build_limits(state: &SharedState) -> ExecutionLimits {
     if let Some(v) = state.max_input_bytes {
         limits = limits.max_input_bytes(v as usize);
     }
+    if let Some(v) = state.max_live_intermediate_bytes {
+        limits = limits.max_live_intermediate_bytes(u64::from(v));
+    }
     if let Some(v) = state.max_ast_depth {
         limits = limits.max_ast_depth(v as usize);
     }
@@ -4656,6 +4678,9 @@ fn shared_state_from_opts(opts: BashOptions) -> napi::Result<SharedState> {
     let ext_fns = opts.external_functions.clone().unwrap_or_default();
     let mounts = opts.mounts.clone();
     let allowed_mount_paths = opts.allowed_mount_paths.clone();
+    if let Some(ref username) = opts.username {
+        bashkit::validate_username(username).map_err(napi::Error::from_reason)?;
+    }
     if let Some(ref network) = opts.network {
         validate_network_options(network)?;
     }
@@ -4696,6 +4721,7 @@ fn shared_state_from_opts(opts: BashOptions) -> napi::Result<SharedState> {
         timeout_ms: opts.timeout_ms,
         parser_timeout_ms: opts.parser_timeout_ms,
         max_input_bytes: opts.max_input_bytes,
+        max_live_intermediate_bytes: opts.max_live_intermediate_bytes,
         max_ast_depth: opts.max_ast_depth,
         max_parser_operations: opts.max_parser_operations,
         max_stdout_bytes: opts.max_stdout_bytes,
@@ -4761,6 +4787,7 @@ fn shared_state_from_opts(opts: BashOptions) -> napi::Result<SharedState> {
         timeout_ms: opts.timeout_ms,
         parser_timeout_ms: opts.parser_timeout_ms,
         max_input_bytes: opts.max_input_bytes,
+        max_live_intermediate_bytes: opts.max_live_intermediate_bytes,
         max_ast_depth: opts.max_ast_depth,
         max_parser_operations: opts.max_parser_operations,
         max_stdout_bytes: opts.max_stdout_bytes,

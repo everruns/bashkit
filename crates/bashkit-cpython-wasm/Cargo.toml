@@ -43,4 +43,3 @@ native = []
 wasmtime = { workspace = true, features = ["cranelift", "parallel-compilation"] }
 # Decodes artifacts/python.wasm.xz (pure Rust, build time only).
 lzma-rs = "0.3"
-

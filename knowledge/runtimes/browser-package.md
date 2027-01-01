@@ -80,8 +80,15 @@ it adds ~157 KB raw / ~60 KB gzipped (about 2% of the bundle) and does nothing
 until a page constructs `Terminal`, so one package serves both plain `Bash`
 users and xterm.js terminals such as the bashkit.sh `/playground`. The JS entry
 re-exports it as `glue.Terminal`, so a build without the feature exports
-`undefined` instead of failing to import; the playground falls back to a
-line editor over `Bash.execute` in that case.
+`undefined` instead of failing to import.
+
+The [playground](https://bashkit.sh/playground/) (`site/src/playground/`) adds
+`agent`, `llm`, `markkit` and `fetchkit` as custom builtins, small stand-ins
+until this package ships the real add-ons. The visitor brings an OpenRouter key;
+it stays in the page's `sessionStorage`, and no builtin hands it to a script.
+The agent types into the visible session and finds the prompt by OSC 133 marks in
+`PS1`. Heredocs do not continue on a `PS2` prompt in 0.26, so it runs scripts
+from a file with `source`.
 
 `Terminal.runUntilIdle()` polls the core `run_until_idle` future once per wake
 and drops it, releasing the `RefCell` borrow between polls. The core call is
@@ -104,6 +111,15 @@ UTC and handing back a wrong time that looks right. `TZ=UTC`, unset, and empty
 are unaffected. Embedders who need named zones should build their own wasm
 target with the `tzdata` feature on. See
 [Dependency Policy](../operations/dependencies.md).
+
+## Git
+
+`@everruns/bashkit-wasm/git` is a third binary, the slim one with `bashkit-git`:
+`BASHKIT_WASM_VARIANT=git BASHKIT_WASM_FEATURES=terminal,git`. `new Bash({ git })`
+turns the command on, with `true` or `{ author, maxObjectBytes }`; the other bundles
+refuse the option and name the import. It is 4.9 MB compressed against 3.0 MB. There
+is no network client, so remotes are repositories of the virtual filesystem. The
+tests run every recorded script of `contrib/git/tests/corpus` on it.
 
 ## Optional embedded runtimes
 
@@ -216,9 +232,9 @@ missing entries and omitted/invalid IDs.
 `wasm32-unknown-unknown` is single-threaded; the whole future chain runs on the
 browser's one event loop. Two entry points:
 
-- **`executeSync(cmd)`** drives `Bash::exec` with `now_or_never`, a single
-  poll. Correct for scripts that never suspend (plain bash + `jq`; background
-  jobs still run inline). If a script does
+- **`executeSync(cmd)`** polls `Bash::exec` for as long as its own parts wake it.
+  Correct for scripts that wait for nothing outside of them; pipelines, background
+  jobs and `git` are fine. If a script does
   suspend (e.g. an async JS custom builtin) it throws, directing the caller to
   `execute()`. While a sync call is in flight an `AtomicBool` is set so async
   custom builtins fail fast with a clear message instead of returning `Pending`
@@ -299,39 +315,11 @@ solve transfer size; size-oriented LLVM code generation is the larger lever.
 The more aggressive `opt-level = "z"` was rejected because representative
 arithmetic slowed about 50%, despite a larger download saving.
 
-The opt-in execution-plan build keeps the same optimization passes and has a
-compiler budget profile selected from its build metadata: first 3.300 MB gzip and
-2.350 MB Brotli, after combining mixed plans with compound-output metering and
-shell stdin ownership (#3146 added 3.2 KB Brotli to the compiler bundle; the
-default package stayed under its cap). The #3157-#3159 fixes (subshell EXIT
-traps, per-operand error reporting in about 40 builtins, endless devices)
-added about 13 KB gzip to every package, so both profiles' gzip and Brotli
-caps rose by 15-20 KB. The measured compiler package is
-3,144,949 bytes gzip and 2,235,418 bytes Brotli in total.
-The #3162-#3168 fixes (single-copy UTF-8 stream buffers, running VFS totals,
-shared process-substitution input, GNU tar option table) pushed the default
-package to 3,143,160 bytes gzip and the compiler package to 8,011,242 bytes
-raw / 3,172,332 gzip / 2,252,781 Brotli, so caps rose by 10-20 KB and the raw
-cap to 8.05 MB.
-The #3190-#3192 fixes (exact `bc` decimals, byte-based line tools) added
-13.6 KB gzip and pushed the default package to 3,157,005 bytes gzip and
-2,245,103 bytes Brotli, so its caps rose by 15 KB and 10 KB.
-The compiler package then had 558 bytes of gzip room, too little for the next
-fix: #3198 measured 8,045,710 raw / 3,188,482 gzip / 2,264,675 Brotli. This
-opt-in profile now has its own raw cap (8.3 MB) and 3-4% room in all
-three, so ordinary fixes do not need a cap change; the default caps stayed then.
-The same thing then happened to the default package: #3225, #3222 and #3223
-each fitted alone, and together measured 8,051,179 raw / 3,185,927 gzip /
-2,265,271 Brotli, a few KB over all three caps. Normal packages now have
-8.25 MB raw / 3.260 MB gzip / 2.320 MB Brotli caps, about 2.4% room, so
-ordinary fixes no longer turn main red.
-The array, stdin and pattern work for #3199-#3203 measured
-8,007,892 raw / 3,169,790 gzip / 2,250,078 Brotli, 4.8 KB over the previous
-3.165 MB gzip cap. The fixes for #3213, #3242, #3243, #3246, #3251, #3253 and
-#3257 used up that room: the last five measured 8,259,505 raw / 3,279,250 gzip /
-2,330,075 Brotli (compiler profile 8,322,556 / 3,306,336 / 2,348,490), 31 KB of
-gzip more than before them. Caps are now 8.40 MB / 3.340 MB / 2.370 MB, and
-8.45 MB / 3.370 MB / 2.390 MB for the compiler profile, about 1.7% room. Both profiles keep all runtime resource limits.
+Caps leave about 2% room, so that ordinary fixes do not turn main red: twice,
+changes that each fitted alone went over a cap together. Raise them after a
+measurement, not in advance. The fixes of #3157 to #3257 took the package from
+about 3.14 to 3.28 MB gzip, and the caps to 8.40 MB raw / 3.340 MB gzip /
+2.370 MB Brotli. Raising a cap changes no runtime resource limit.
 
 Shared code and function order then took the default package to 8,049,313 raw /
 3,066,147 gzip / 2,272,798 Brotli, with the caps unchanged:
@@ -354,14 +342,11 @@ gzip / 2,188,654 Brotli.
 Compare builds with the same function order: layout alone moves gzip by tens of KB.
 A second Binaryen flatten/rereloop/convergence pass was rejected: it saved about
 10 KB but jq timings regressed in fixed-CPU probes. Execution speed takes
-precedence over that small transfer saving. Tests enforce explicit feature
-selection and every limit in both profiles.
+precedence over that small transfer saving. Tests enforce every cap.
 
 CI and publication run the same bounded GNU Bash regression sample and raw /
 gzip / Brotli size budgets under `crates/bashkit-wasm/bench/`, in addition to
-all package integration tests. The default package gzip ceiling is 3,370,000
-bytes, including compound-output memory accounting; the optional compiler
-profile uses the separately enforced allowances above.
+all package integration tests. The caps are in `size-budget.json`.
 VFS read admission callbacks compile into builds with embedded Python or
 TypeScript. The browser bundle without those runtimes omits the callbacks.
 Browser wall-clock results are recorded, not
@@ -428,12 +413,9 @@ guest), see [Non-JS WebAssembly Embedding](non-js-wasm.md): that route is
 
 Decisions and constraints:
 
-- **Check-only, no general entry point.** There is no WASI crate exporting a
-  `exec(script) -> {stdout, stderr, code}` interface (WIT component or `_start`
-  binary) yet. The CI job exists to keep the library from regressing off the
-  target, not to ship an artifact. The Java binding builds its own
-  `wasm32-wasip1` reactor, whose exports serve that binding only; see
-  [Java Package](java-package.md).
+- **The entry point is another crate.** `bashkit-wasi` is a `wasm32-wasip1` reactor
+  for any WASI runtime, see [WASI Module](wasi-module.md). For `wasm32-wasip2` the CI
+  job only keeps the library from regressing; there is no component to ship.
 - **`OsStr` bytes.** `builtins/generated/format_support.rs` uses
   `OsStrExt::as_bytes` on unix and stable `as_encoded_bytes()` on
   `target_os = "wasi"`. `std::os::wasi::ffi::OsStrExt` must not be used: it does

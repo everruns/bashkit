@@ -328,13 +328,19 @@ content = Path('/tmp/data.txt').read_text()
 **No HTTP/network.** No `socket`, `urllib`, `requests`, or `http.client` modules.
 Monty has no network primitives and no OsCall variants for network operations.
 
-**Simple classes only.** Classes with methods and attributes work; inheritance,
-metaclasses and `match` statements are not supported by Monty yet.
+**Part of the class system.** Classes with inheritance, class decorators,
+dataclasses and `match` statements work. `super()`, `@property`, `@classmethod`,
+`@staticmethod`, metaclasses and subclasses of built-in types (custom exceptions
+too) do not. Generators (`yield`) and `del` are missing as well.
+
+**No gaps in binary files.** Binary files can `seek()` and write anywhere up to
+their end. A write past the end raises `NotImplementedError`.
 
 **No third-party imports.** Only Monty's bundled modules (`json`, `math`, `re`,
 `datetime`, `pathlib`, `os`, `sys`, `typing`, `csv`, `collections`, `itertools`,
 `functools`, `dataclasses`, `hashlib`, `base64`, `random`, `decimal`,
-`unicodedata`) are available, plus your own `.py` files from the VFS when
+`unicodedata`, `statistics`, `bisect`, `copy`, `fnmatch`, `tomllib`, `asyncio`,
+`time`) are available, plus your own `.py` files from the VFS when
 [local module imports](#local-module-imports-opt-in) are on. No `pip install`,
 no `import numpy`.
 
@@ -355,6 +361,6 @@ All Python execution runs in a virtual environment:
 - **Resource limited**: time, memory (including collected output), and recursion caps
 - **Path traversal safe**: `../..` is resolved by VFS path normalization
 
-See threat IDs TM-PY-001 through TM-PY-040 in the [threat model](./threat-model.md).
+See threat IDs TM-PY-001 through TM-PY-041 in the [threat model](./threat-model.md).
 
 [spec]: https://github.com/everruns/bashkit/blob/main/knowledge/runtimes/python-builtin.md

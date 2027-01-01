@@ -107,17 +107,16 @@ capped a default script at ~95 `python3` calls even for `pass`.
 The parser enforces a nesting-depth limit (200 release / 35 debug) against
 stack overflow from deeply nested expressions.
 
-### Monty 1.5 embedding: forks, per-VM metering, checkpoint hook
+### Monty 1.7 embedding: forks, per-VM metering, checkpoint hook
 
-Bashkit embeds Monty 1.5.0 through two forks in this workspace, published to
+Bashkit embeds Monty 1.7.0 through two forks in this workspace, published to
 crates.io as `bashkit-monty` and `bashkit-monty-types` with each bashkit
 release (like `bashkit-cpython-wasm`). Their library names stay `monty` and
-`monty_types`. Source is upstream 1.5.0 with every local edit marked
+`monty_types`. Source is upstream 1.7.0 with every local edit marked
 `bashkit fork:`; rustfmt and lints are off for them, and upstream tests are not
 vendored -- except the few files a `#[cfg(test)]` module inside `src/`
 `#[path]`-includes, which must exist for the lib test target to compile
-(`tests/heap_reader/borrowed.rs`, `tests/unit/format_template.rs`,
-`tests/fixtures/builtin_type_serialization.txt`, and monty-types'
+(`tests/heap_reader/`, `tests/unit/`, `tests/fixtures/`, and monty-types'
 `tests/unit/execution_clock.rs`). `serde_json` is a fork dev-dependency for
 the same reason. Two panic/assert messages in `heap/` also drop the formatted id
 or uuid, so CodeQL's cleartext-logging rule (a false positive there) stays
@@ -206,7 +205,7 @@ pauses to bashkit: VFS, env, time, `Path.glob`/`rglob`/`walk` through
 of anything Monty does not bundle returns `ModuleNotFoundError` unless VFS
 imports are on (below).
 
-VFS module imports (decision 2026-12-10, issue #3108): Monty 1.5 already
+VFS module imports (decision 2026-12-10, issue #3108): Monty already
 resolves bundled modules first and sends one `OsFunctionCall::Import` per
 other module with the directories to search (`[cwd]` for a top-level name,
 the package `__path__` for a submodule), and runs a returned
@@ -223,7 +222,7 @@ module, 1024 searches including misses (bounds import-in-a-loop amplification
 to 1024 × 2 × 32 reads). Missing/directory/permission candidates move on as in
 CPython; other read errors raise. Non-UTF-8 source is a `SyntaxError`. Off by
 default "for a couple of releases" while the import path gets security
-testing (TM-PY-040), then planned to flip on (user, 2026-12-10). Coverage:
+testing (TM-PY-040), then planned to flip on. Coverage:
 `python_vfs_import_tests` (search order, semantics, host isolation, overlay
 whiteouts, RealFs mounts with host symlinks pointing out, caps, VM limits at
 import time, tenants, and a proptest that every probe is an absolute
@@ -250,28 +249,46 @@ of 64, so a recursive walk over many short loops never checked. `x = [x, x]`
 thirty times (or a two-field dataclass `D(d, d)`), then
 `repr`/`print`/f-string/`==`/`<`/`in`, ran for minutes past
 a 2 s limit, synchronously, so the shell timeout could not stop it either. The
-fork counts every `*_every` call on one tracker-wide tick instead, and the
-`repr` walks (sequences, dicts, dataclasses, host classes) return a
-time-limit error (exit 124) where upstream truncated to
-`...[timeout]`; a memory hit still truncates. Pinned by
-`whitebox_resource_limits::shared_graph_walks_respect_time_limit`.
+fork counts every `*_every` call on one tracker-wide tick instead. Every
+recursion step (`incr_recursion`) counts on it too, because some walks have no
+check of their own: `==` and `hash` of dataclasses, and several in 1.7. One
+place covers walks that a later release adds. The `repr` walks (sequences,
+dicts, dataclasses, host classes, `partial`) raise on any limit where upstream
+truncates to `...[timeout]`. Until 1.7.0 the fork still truncated on a memory
+hit; that hit came first in a shared graph, so the walk went on without reading
+the clock. Pinned by `whitebox_resource_limits::shared_graph_walks_respect_time_limit`,
+`shared_graph_repr_over_the_memory_limit_stops` and
+`class_hierarchies_respect_time_limit`.
 
-Known upstream gap in 1.5.0: `str.join` can overshoot `max_memory` before the
+Dataclass inheritance (fork edit): in 1.7.0 a `@dataclass` child of a
+`@dataclass` silently lost the parent's fields. The fork collects the fields,
+defaults and `__post_init__` through the base classes as CPython does.
+
+Binary writes: 1.7 sends `OsFunctionCall::WriteBytesAt` with an offset for each
+binary write. `write_bytes_at` remembers the end of the file that the last call
+wrote, so a stream of writes costs one append each and no `stat`. A write
+inside the file reads and rewrites it; a write past the end is refused
+(TM-PY-041).
+
+Known upstream gap: `str.join` can overshoot `max_memory` before the
 next check (bounded by the meter, not by Monty).
 
 ### Python Feature Support
 
-Monty implements a subset of Python 3.12. Supported: functions (incl.
+Monty implements a subset of Python 3.14. Supported: functions (incl.
 defaults, `*args`/`**kwargs`, star unpacking, PEP 448), control flow,
 exceptions, comprehensions/generator expressions, f-strings, core data
 structures (list/dict/tuple/set/frozenset/namedtuple) with their operators
-and views, `@property`, the common builtins (print, len, range, sorted,
+and views, `match`, the common builtins (print, len, range, sorted,
 isinstance, open, input, ...), `exec`/`eval`, and stdlib modules: json,
 math, re, datetime, pathlib, os, sys, typing, csv, collections, itertools,
-functools, dataclasses, hashlib, base64, random, decimal, unicodedata.
+functools, dataclasses, hashlib, base64, random, decimal, unicodedata,
+statistics, bisect, copy, fnmatch, tomllib, asyncio, time.
 
-Simple classes (methods, attributes) work. Not supported
-(Monty limitations): class inheritance and metaclasses, match statements, third-party imports, most stdlib modules, and HTTP/network I/O,
+Classes work with inheritance, class decorators and dataclasses. Not supported
+(Monty limitations): `super()`, method decorators (`@property`, `@classmethod`,
+`@staticmethod`), metaclasses, subclasses of built-in types and exceptions,
+generator functions, `del`, third-party imports, most stdlib modules, and HTTP/network I/O,
 no `socket`/`urllib`/`requests`/`http.client`; Monty has no OsCall variants
 for network operations, so there is no way to bridge these.
 

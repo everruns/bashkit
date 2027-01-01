@@ -2,71 +2,52 @@
 
 use std::time::UNIX_EPOCH;
 
-use bashkit::{
-    Bash, BuiltinContext, Command, CommandContext, CommandInput, CommandStatus, ExecResult,
-    ExecutionPlan, PlanDriver, PlanStep, Result, SubCommand, async_trait,
-};
+use bashkit::{Bash, Command, CommandContext, CommandStatus, Result, SubCommand, async_trait};
 
 /// Prints its clock and home. With arguments it runs them as a command, with
 /// its own input reversed on `$REV`.
 struct Probe;
 
-struct RunIt {
-    input: CommandInput,
-    words: Vec<String>,
-    asked: bool,
-}
-
 #[async_trait]
-impl PlanDriver for RunIt {
-    async fn next(&mut self, last: Option<ExecResult>) -> Result<PlanStep> {
-        if self.asked {
-            let last = last.expect("a result after a command");
-            let text = format!("[{}]", last.stdout.trim_end());
-            return Ok(PlanStep::Done(ExecResult::with_code(text, last.exit_code)));
-        }
-        self.asked = true;
+impl Command for Probe {
+    fn runs_commands(&self, args: &[String]) -> bool {
+        !args.is_empty()
+    }
+
+    async fn execute(&self, ctx: CommandContext<'_>) -> Result<CommandStatus> {
+        let Some(shell) = ctx.shell() else {
+            return about(&ctx).await;
+        };
         let mut text = Vec::new();
-        while let Some(chunk) = self.input.read_chunk().await? {
+        while let Some(chunk) = ctx.stdin.read_chunk().await? {
             text.extend(chunk);
         }
         text.reverse();
-        let mut args = self.words.split_off(1);
+        let mut args = ctx.args[1..].to_vec();
         args.push(String::from_utf8_lossy(&text).into_owned());
         let command = SubCommand {
-            name: self.words.remove(0),
+            name: ctx.args[0].clone(),
             args,
             stdin: None,
             assignments: Vec::new(),
         };
-        Ok(PlanStep::Capture { command, cwd: None })
+        let done = shell.capture(command, None).await?;
+        let text = format!("[{}]", done.stdout.trim_end());
+        ctx.stdout.write_all(text.as_bytes()).await?;
+        Ok(CommandStatus::with_code(done.exit_code))
     }
 }
 
-#[async_trait]
-impl Command for Probe {
-    async fn execution_plan(&self, ctx: &BuiltinContext<'_>) -> Result<Option<ExecutionPlan>> {
-        if ctx.args.is_empty() {
-            return Ok(None);
-        }
-        Ok(Some(ExecutionPlan::Driver(Box::new(RunIt {
-            input: CommandInput::of(ctx)?,
-            words: ctx.args.to_vec(),
-            asked: false,
-        }))))
-    }
-
-    async fn execute(&self, ctx: CommandContext<'_>) -> Result<CommandStatus> {
-        let time = ctx.now().duration_since(UNIX_EPOCH).unwrap_or_default();
-        let text = format!(
-            "{} {} {}\n",
-            time.as_secs(),
-            ctx.home().unwrap_or("-"),
-            ctx.env.get("HOME").map_or("-", |_| "exported")
-        );
-        ctx.stdout.write_all(text.as_bytes()).await?;
-        Ok(CommandStatus::success())
-    }
+async fn about(ctx: &CommandContext<'_>) -> Result<CommandStatus> {
+    let time = ctx.now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    let text = format!(
+        "{} {} {}\n",
+        time.as_secs(),
+        ctx.home().unwrap_or("-"),
+        ctx.env.get("HOME").map_or("-", |_| "exported")
+    );
+    ctx.stdout.write_all(text.as_bytes()).await?;
+    Ok(CommandStatus::success())
 }
 
 fn shell() -> Bash {
@@ -97,7 +78,7 @@ async fn clock_agrees_with_date() {
 }
 
 #[tokio::test]
-async fn a_plan_runs_commands_of_the_shell() {
+async fn a_command_runs_commands_of_the_shell() {
     let cases = [
         // Functions of the script, its input from a pipe and from a file.
         (
@@ -118,9 +99,9 @@ async fn a_plan_runs_commands_of_the_shell() {
     }
 }
 
-/// The driver keeps to the limits of the call that it is part of.
+/// What it starts counts for the call that it is part of.
 #[tokio::test]
-async fn a_plan_that_runs_itself_ends_at_a_limit() {
+async fn a_command_that_runs_itself_ends_at_a_limit() {
     let script = "f() { probe f < /dev/null; }; f";
     let out = shell().exec(script).await;
     assert!(out.map_or(true, |out| out.exit_code != 0));

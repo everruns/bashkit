@@ -28,9 +28,9 @@ Separate crate `bashkit-scripted-tool` (lib `bashkit_scripted_tool`), published 
 
 ## Bindings
 
-Python: `from bashkit.scripted import ScriptedTool` (`bashkit/scripted.py` re-exports the native class). `bashkit.ScriptedTool` resolves through a module `__getattr__` that emits `FutureWarning`; it is not in `bashkit.__all__`, so `from bashkit import *` stays silent.
+Python: `from bashkit.scripted import ScriptedTool` (`bashkit/scripted.py` re-exports the native class). The top-level `bashkit` namespace does not have it.
 
-JS: `import { ScriptedTool } from "@everruns/bashkit/scripted"` (`scripted.ts`, `exports["./scripted"]`). The root keeps `@deprecated` aliases (`ScriptedTool`, `ScriptedToolOptions`, `ToolCallback`) bound to the same class. Helpers shared with `Bash`/`BashTool` (native loader, input-size guard, async queue, `BashError`) live in non-exported `internal.ts`, so neither entry imports the other and there is no ESM cycle. Generated API references render `bashkit.scripted` / `@everruns/bashkit/scripted` as their own sections and skip deprecated aliases. Keep both deprecated entry points for existing callers. Use the scripted modules in new examples.
+JS: `import { ScriptedTool } from "@everruns/bashkit/scripted"` (`scripted.ts`, `exports["./scripted"]`). The root exports neither the class nor its types. Helpers shared with `Bash`/`BashTool` (native loader, input-size guard, async queue, `BashError`) live in non-exported `internal.ts`, so neither entry imports the other and there is no ESM cycle. Generated API references render `bashkit.scripted` / `@everruns/bashkit/scripted` as their own sections.
 
 The December 2026 GitHub usage check found a [Python driver](https://github.com/looksystems/playground-harness/blob/71c037e9d320805e74c19b778ac2b5dbe156126e/src/python/bashkit_python_driver.py) importing the root alias. [Agentpool](https://github.com/phil65/agentpool/blob/da4db7df7cdb1195fd42562bbba19ae709406d5d/src/agentpool/tool_impls/sandbox_bash/wrapper.py) already uses the new import. Indexed results showed no independent JS caller after excluding references and repository copies. Search coverage cannot establish zero usage.
 
@@ -70,8 +70,8 @@ Typed accessors: `param_str` / `param_i64` / `param_f64` / `param_bool`.
 ### Callbacks
 
 ```rust
-pub type ToolCallback = Arc<dyn Fn(&ToolArgs) -> Result<String, String> + Send + Sync>;
-pub type AsyncToolCallback = Arc<
+pub type SyncToolExec = Arc<dyn Fn(&ToolArgs) -> Result<String, String> + Send + Sync>;
+pub type AsyncToolExec = Arc<
     dyn Fn(ToolArgs) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>> + Send + Sync,
 >;
 ```
@@ -92,8 +92,6 @@ pub struct ToolImpl {
 Combines metadata with optional sync + async exec fns (`with_exec`, `with_exec_sync`). Implements `Builtin`, so registrable in both `Bash` (`.builtin()`) and `ScriptedTool`/`ScriptingToolSet` (`.tool()`). Async path prefers `exec`, falls back to `exec_sync`; sync path the reverse (blocking on `exec`).
 
 When used directly as a `Builtin`, callback `Err(String)` values are sanitized by default to `"<tool>: callback failed\n"` before reaching script-visible stderr, matches `ScriptedTool`'s safe default and prevents leaking host-side secrets, paths, connection strings, or stack traces. Trusted deployments opt out with `.sanitize_errors(false)`.
-
-Backward-compat aliases: `ToolCallback = SyncToolExec`, `AsyncToolCallback = AsyncToolExec`.
 
 ### ToolDefExtension, Bash extension for ToolDef-backed commands
 

@@ -1,6 +1,7 @@
 // Decision: Cloudflare Workers Builds validates the Worker name in the configured
 // root directory. Keep a repo-root config for the connected `bashkit` Worker while
-// the Astro project and generated assets live under site/.
+// the Astro project and generated assets live under site/. Keep it equal to
+// site/wrangler.jsonc, except for the paths.
 {
   "name": "bashkit",
   "main": "./site/src/worker.js",
@@ -8,7 +9,7 @@
   "assets": {
     "directory": "./site/dist",
     "binding": "ASSETS",
-    "run_worker_first": ["/docs", "/docs/*"]
+    "run_worker_first": ["/", "/docs", "/docs/*"]
   },
   "observability": {
     "enabled": true

@@ -17,6 +17,9 @@ behavior. Update the affected concepts in the same change. The
 [knowledge contract](knowledge/knowledge-contract.md) defines the OKF rules and
 `just check-okf` validates them.
 
+A command in `contrib/` follows the
+[definition of done for contrib commands](knowledge/integrations/contrib-commands.md).
+
 Use the [documentation guide](knowledge/operations/documentation.md) for public
 articles, Rustdoc, source-relative links, and agent-facing site artifacts.
 
@@ -46,31 +49,11 @@ PRs. Keep session links out of commits and PR descriptions.
 
 Attribute every commit to the real human author. Omit AI co-author trailers and
 generated-by text. Verify `git config user.name` and `git config user.email`
-before committing. If missing or bot-like, set them from `$GIT_USER_NAME` and
-`$GIT_USER_EMAIL`, or ask for the human identity.
+before committing. If missing or bot-like, ask for the human identity.
 
----
+### Maintainers
 
-## Maintainer workflows
-
-The rules and internal skills below apply only to maintainers (and
-maintainer-operated agents) with write access to `everruns/bashkit`. External
-contributors working from forks do not need these workflows.
-
-- **Pre-PR & shipping**: use the [ship skill](.agents/skills/ship/SKILL.md) for
-  test coverage, affected benchmarks, artifact updates, review, and
-  squash-merge. Resolve review findings and **never merge while CI is red**.
-- **Maintenance**: use [maintain](.agents/skills/maintain/SKILL.md) for
-  maintenance requests. The
-  [maintenance playbook](knowledge/operations/maintenance.md#invocation-contract)
-  defines the default scope and the analysis-only option.
-- **Cloud sandbox setup**: for disposable Linux cloud sandboxes without `just`
-  or `gh`, see [cloud agent setup](knowledge/operations/cloud-agent-setup.md).
-- **Agent PR rules** ([full playbook](knowledge/operations/agent-pr-rules.md)),
-  binding even with green CI and when asked to review, watch, or ship:
-  - **Never merge external contributions.** A maintainer merges PRs from
-    non-maintainers or forks by hand. Review, comment when asked, and report.
-  - **Never merge with unaddressed review comments.** Every comment, from people
-    or bots, is fixed, answered on its thread, or deferred by a maintainer.
-  - **Never auto-reply to human-written comments.** Reply on your own only to
-    bots; bring a person's comment to the maintainer with a suggested answer.
+Before an agent with write access to `everruns/bashkit` reviews, merges, ships,
+or runs maintenance, it reads
+[maintainer workflows](knowledge/operations/maintainer-workflows.md). Contributors
+who work from forks do not need them.

@@ -1009,7 +1009,7 @@ FileSystem.fromNative(nativeFs: any, owner?: object): FileSystem
 ### `host`
 
 ```typescript
-FileSystem.host(host: HostFileSystem, options?: { maxFileSize?: number }): FileSystem
+FileSystem.host(host: HostFileSystem, options?: { maxDirEntries?: number; maxFileSize?: number }): FileSystem
 ```
 
 Create a filesystem that an object of the host answers.
@@ -1041,6 +1041,9 @@ await bash.execute("cat /notes/a.txt");
 
 `options.maxFileSize` is the largest file that `read` may return, in bytes
 (default 10,000,000). `readRange` is not limited by it.
+`options.maxDirEntries` is the most entries that `readDir` may return
+(default 100,000). A glob over a larger directory ends the script with an
+error.
 
 ### `lazy`
 
@@ -1489,6 +1492,11 @@ Options for creating a Bash or BashTool instance.
 
   Async execute validates this before entering the per-instance queue so
   oversized calls cannot wait while retaining large command strings.
+- **`maxLiveIntermediateBytes?`** — `number`
+
+  Memory that the commands of one call may hold at a time for their work
+  (default 32,000,000). A download is held as a whole, so a `git clone` of a
+  large repository needs more.
 - **`maxLoopIterations?`** — `number`
 - **`maxMemory?`** — `number`
 
@@ -2112,6 +2120,11 @@ not both. `blockPrivateIps` defaults to `true`.
 - **`credentials?`** — `NetworkCredential[]`
 
   Credentials injected transparently into matching requests.
+- **`maxResponseBytes?`** — `number`
+
+  Most bytes one answer may bring (default: 10 MiB, or 2 MiB with the
+  hardened profile). A clone of a large repository needs more, and
+  `fsLimits` to keep it.
 - **`timeoutMs?`** — `number`
 
   Longest one request may take, in milliseconds (default: 30000, or
@@ -2870,6 +2883,11 @@ Options for configuring the bash tool adapter.
 
   Async execute validates this before entering the per-instance queue so
   oversized calls cannot wait while retaining large command strings.
+- **`maxLiveIntermediateBytes?`** — `number`
+
+  Memory that the commands of one call may hold at a time for their work
+  (default 32,000,000). A download is held as a whole, so a `git clone` of a
+  large repository needs more.
 - **`maxLoopIterations?`** — `number`
 - **`maxMemory?`** — `number`
 
@@ -3145,6 +3163,11 @@ Options for configuring the bash tool adapter.
 
   Async execute validates this before entering the per-instance queue so
   oversized calls cannot wait while retaining large command strings.
+- **`maxLiveIntermediateBytes?`** — `number`
+
+  Memory that the commands of one call may hold at a time for their work
+  (default 32,000,000). A download is held as a whole, so a `git clone` of a
+  large repository needs more.
 - **`maxLoopIterations?`** — `number`
 - **`maxMemory?`** — `number`
 
@@ -3401,6 +3424,11 @@ Options for configuring the bash tool adapter.
 
   Async execute validates this before entering the per-instance queue so
   oversized calls cannot wait while retaining large command strings.
+- **`maxLiveIntermediateBytes?`** — `number`
+
+  Memory that the commands of one call may hold at a time for their work
+  (default 32,000,000). A download is held as a whole, so a `git clone` of a
+  large repository needs more.
 - **`maxLoopIterations?`** — `number`
 - **`maxMemory?`** — `number`
 

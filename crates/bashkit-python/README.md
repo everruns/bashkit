@@ -91,6 +91,7 @@ bash = Bash(
     max_loop_iterations=10000,  # per loop
     max_total_loop_iterations=100_000,  # over all loops of a call
     max_input_bytes=1_000_000,  # largest script
+    max_live_intermediate_bytes=64_000_000,  # working memory of the commands
     max_memory=10 * 1024 * 1024,
     timeout_seconds=30,
     max_exec_calls=20_000,  # session-wide execute() cap (default 1,000)
@@ -304,8 +305,9 @@ print(bash.execute_sync("grep -l et /notes/*").stdout)  # /notes/b.txt
   `await bash.execute()`. An object tied to one thread, such as a `sqlite3`
   connection, needs `check_same_thread=False` for the latter.
 - **Limits.** `max_file_size` is the largest file that `read_file` may return
-  (default 10,000,000 bytes). One directory may have 100,000 entries. A running
-  method is not interrupted by the execution timeout.
+  (default 10,000,000 bytes), and `max_dir_entries` the most entries one
+  `read_dir` may return (default 100,000). A listing above that is an error, and
+  a glob over it ends the script. A running method is not interrupted by the execution timeout.
 
 ## Network Access
 
@@ -700,19 +702,24 @@ every hop is checked.
 
 ## Add-on Commands
 
-`markkit` (documents to Markdown), `fetchkit` (web pages to Markdown) and `llm`
-(language models) are packages of their own, each with its own native binary:
+`git`, `markkit` (documents to Markdown), `fetchkit` (web pages to Markdown) and
+`llm` (language models) are packages of their own, each with its own native binary:
 
 ```bash
-pip install "bashkit[markkit,llm]"
+pip install "bashkit[git,markkit]"
 ```
 
 ```python
 from bashkit import Bash
+from bashkit_git import git
 from bashkit_markkit import markkit
 
-bash = Bash(commands=[markkit()])
-bash.execute_sync("markkit extract report.pdf --file")
+bash = Bash(commands=[git(author=("Agent", "agent@example.com")), markkit()])
+bash.execute_sync("""
+git init -q repo && cd repo
+markkit extract ../report.pdf --file > report.md
+git add . && git commit -m "Add the report"
+""")
 ```
 
 A shell has a command only if you pass it in `commands`. It uses that shell's
@@ -866,7 +873,7 @@ also tee combined output to a VFS file:
 - `restore_snapshot_keyed(data: bytes, key: bytes)`
 - `from_snapshot(data: bytes, **kwargs) -> Bash`
 - `from_snapshot_keyed(data: bytes, key: bytes, **kwargs) -> Bash`
-- constructor kwarg: `network={"allow": [...], "block_private_ips": True, "timeout_seconds": 30}` or `network={"allow_all": True}`, optionally with `credentials=[...]` and `credential_placeholders=[...]`
+- constructor kwarg: `network={"allow": [...], "block_private_ips": True, "timeout_seconds": 30, "max_response_bytes": 10_485_760}` or `network={"allow_all": True}`, optionally with `credentials=[...]` and `credential_placeholders=[...]`
 - `commit(...)` / `checkout(...)` / `capabilities()`, snapshot history (see [Snapshotting](https://github.com/everruns/bashkit/blob/main/docs/snapshotting.md))
 - `add_command(name, callback)`, register a streaming command that reads and writes chunks, or a command of an add-on package
 - constructor kwarg: `commands=[markkit(), ...]`, commands of [add-on packages](#add-on-commands)
@@ -928,7 +935,7 @@ Returned by `analyze(script)`.
 - `chmod(path, mode)`
 - `read_link(path) -> str`
 - `FileSystem.real(host_path, writable=False, max_file_size=None) -> FileSystem`; `max_file_size` is the largest file a read may return (default 10,000,000 bytes)
-- `FileSystem.host(obj, *, max_file_size=None) -> FileSystem`; a filesystem that the methods of `obj` answer, see [above](#a-file-system-answered-by-python)
+- `FileSystem.host(obj, *, max_file_size=None, max_dir_entries=None) -> FileSystem`; a filesystem that the methods of `obj` answer, see [above](#a-file-system-answered-by-python)
 - `FileSystem.from_capsule(capsule) -> FileSystem`
 - `FileSystem.to_capsule() -> object`
 

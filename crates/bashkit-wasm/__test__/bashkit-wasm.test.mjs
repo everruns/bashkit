@@ -210,6 +210,11 @@ test("options: env and cwd", () => {
   assert.equal(r.stdout, "hi from /tmp\n");
 });
 
+test("options: an invalid username is refused", () => {
+  assert.throws(() => new Bash({ username: "../../x" }), /one path segment/);
+  assert.throws(() => new Bash({ username: "" }), /must not be empty/);
+});
+
 test("options: username and hostname", () => {
   const bash = new Bash({ username: "agent", hostname: "sandbox" });
   assert.equal(bash.executeSync("whoami").stdout.trim(), "agent");

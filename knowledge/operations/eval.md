@@ -480,9 +480,8 @@ Datasets: `crates/bashkit-eval/data/scripting-tool/`, `large-output.jsonl`,
 
 `bashkit-replay` (bin in `crates/bashkit-eval`, `just gaps`) turns the stored
 eval runs into a replay corpus. It loads every recorded bash tool call from
-`results/eval-*.json` (task files embedded) and `results/mira/*/cases/*/result.json`
-(task files looked up in `data/eval-tasks.jsonl`; samples no longer in the
-dataset are skipped), replays each session in order on a fresh `Bash` built
+`results/mira/*/cases/*/result.json` (task files looked up in
+`data/eval-tasks.jsonl`; samples no longer in the dataset are skipped), replays each session in order on a fresh `Bash` built
 like the eval agent's (`eval`@`bashkit-eval`, python3 + sqlite3, task files
 mounted, 10 s per call), and classifies stderr lines into gaps:
 

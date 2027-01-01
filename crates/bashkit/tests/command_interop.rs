@@ -10,9 +10,9 @@ use bashkit::interop::command::{
     BASHKIT_COMMAND_ABI_VERSION_V1, CommandInfo, ImportedCommand, export_command, import_command,
 };
 use bashkit::{
-    Bash, BashBuilder, Command, CommandContext, CommandStatus, Error, ExecutionLimits, HttpMethod,
-    HttpResponse, HttpTransport, HttpTransportError, HttpTransportRequest, NetworkAllowlist,
-    Result, async_trait,
+    Bash, BashBuilder, Command, CommandContext, CommandStatus, Error, ExecutionBudget,
+    ExecutionLimits, HttpMethod, HttpResponse, HttpTransport, HttpTransportError,
+    HttpTransportRequest, NetworkAllowlist, Result, SubCommand, async_trait,
 };
 use std::path::Path;
 
@@ -33,6 +33,10 @@ impl Drop for CountDrop {
 impl Command for Probe {
     fn llm_hint(&self) -> Option<&'static str> {
         Some("probe: test command")
+    }
+
+    fn runs_commands(&self, args: &[String]) -> bool {
+        matches!(args.first().map(String::as_str), Some("run" | "capture"))
     }
 
     async fn execute(&self, ctx: CommandContext<'_>) -> Result<CommandStatus> {
@@ -81,6 +85,60 @@ impl Command for Probe {
                 ctx.stdout
                     .write_all(format!("{left:?}\n").as_bytes())
                     .await?;
+            }
+            // `run|capture NAME ARGS`: with its own input, in /tmp.
+            how @ ("run" | "capture") => {
+                let shell = ctx.shell().expect("a shell");
+                let mut stdin = Vec::new();
+                while let Some(chunk) = ctx.stdin.read_chunk().await? {
+                    stdin.extend(chunk);
+                }
+                let command = SubCommand {
+                    name: arg(1).to_string(),
+                    args: ctx.args[2..].to_vec(),
+                    stdin: Some(stdin.into()),
+                    assignments: vec![("GIVEN".into(), "x y".into())],
+                };
+                ctx.stdout.write_all(b"<").await?;
+                let done = match how {
+                    "run" => shell.run(command, Some("/tmp".into())).await?,
+                    _ => shell.capture(command, Some("/tmp".into())).await?,
+                };
+                if how == "capture" {
+                    ctx.stderr.write_all(done.stderr.as_bytes()).await?;
+                    ctx.stdout.write_all(done.stdout.as_bytes()).await?;
+                }
+                ctx.stdout.write_all(b">").await?;
+                return Ok(CommandStatus::with_code(done.exit_code));
+            }
+            "alone" => {
+                let text = format!("{}\n", ctx.shell().is_none());
+                ctx.stdout.write_all(text.as_bytes()).await?;
+            }
+            // Counts work, memory or input as its own.
+            "use" => {
+                let budget = ctx.execution_extension::<ExecutionBudget>().unwrap();
+                let budget = budget.try_with(Clone::clone).unwrap();
+                let amount: u64 = arg(2).parse().unwrap();
+                match arg(1) {
+                    "work" => budget.consume_work(amount)?,
+                    "input" => budget.consume_input(amount as usize)?,
+                    // Held over a report.
+                    _ => {
+                        let _held = budget.lease_bytes(amount as usize)?;
+                        tokio::time::sleep(Duration::from_millis(200)).await;
+                    }
+                }
+            }
+            // Never gives way, and only asks its budget.
+            "spin" => {
+                let _count = CountDrop(self.dropped.clone());
+                let budget = ctx.execution_extension::<ExecutionBudget>().unwrap();
+                let budget = budget.try_with(Clone::clone).unwrap();
+                loop {
+                    budget.check()?;
+                    std::thread::yield_now();
+                }
             }
             "panic" => panic!("secret detail"),
             "http" => {
@@ -264,6 +322,127 @@ async fn limits_of_the_shell_apply() {
         .exec("head -c 60000 /dev/zero > /tmp/z; probe cat < /tmp/z > /tmp/y; probe cat < /tmp/z > /tmp/y")
         .await;
     assert!(matches!(result, Err(Error::ResourceLimit(_))), "{result:?}");
+}
+
+/// What the add-on counts itself adds up in the shell over several calls, and
+/// breaks the same limits.
+#[tokio::test]
+async fn the_commands_own_use_counts() {
+    let limits = || ExecutionLimits {
+        max_work_units: 100_000,
+        max_aggregate_input_bytes: 100_000,
+        max_live_intermediate_bytes: 1_000_000,
+        ..ExecutionLimits::new()
+    };
+    let cases = [
+        ("probe use work 60000; echo $?", true),
+        ("probe use work 60000; probe use work 60000", false),
+        ("probe use work 200000", false),
+        ("probe use input 60000; echo $?", true),
+        ("probe use input 60000; probe use input 60000", false),
+        (
+            "probe use live 600000; probe use live 600000; echo $?",
+            true,
+        ),
+        ("probe use live 2000000", false),
+        // Both at once.
+        ("probe use live 600000 | probe use live 600000", false),
+    ];
+    for (script, fits) in cases {
+        let mut bash = shell().limits(limits()).build();
+        match bash.exec(script).await {
+            Ok(out) => assert!(fits && out.stdout == "0\n", "{script}: {out:?}"),
+            Err(error) => assert!(
+                !fits && matches!(error, Error::ResourceLimit(_)),
+                "{script}: {error:?}"
+            ),
+        }
+    }
+}
+
+#[tokio::test]
+async fn timeout_ends_a_command_that_only_computes() {
+    let probe = Probe::default();
+    let dropped = probe.dropped.clone();
+    let mut bash = Bash::builder().command("probe", import(probe)).build();
+    let start = Instant::now();
+    let out = run(&mut bash, "timeout 0.3 probe spin; echo $?").await;
+    assert_eq!(out.stdout, "124\n");
+    while dropped.load(Ordering::SeqCst) == 0 {
+        assert!(start.elapsed() < Duration::from_secs(5), "still running");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// The same for a command that is linked in and one from another binary.
+#[tokio::test]
+async fn runs_commands_of_the_shell() {
+    let cases = [
+        ("probe run echo hi", "<hi\n>", "", 0),
+        ("probe capture echo hi", "<hi\n>", "", 0),
+        ("probe alone", "true\n", "", 0),
+        // Functions, variables, directory and input.
+        (
+            "f() { cat; echo \"$1 $GIVEN $PWD\"; v=set; return 3; }; echo in | probe run f 'a b'; echo $? $PWD",
+            "<in\na b x y /tmp\n>3 /home/user\n",
+            "",
+            0,
+        ),
+        ("f() { v=set; }; probe run f; echo $v", "<>set\n", "", 0),
+        ("probe run nosuch 2>/dev/null", "<>", "", 127),
+        (
+            "x=$(probe run echo a; probe capture echo b); echo \"$x\"",
+            "<a\n><b\n>\n",
+            "",
+            0,
+        ),
+        ("probe run echo a > /tmp/o; cat /tmp/o", "<a\n>", "", 0),
+        ("probe run echo a | tr a b", "<b\n>", "", 0),
+        (
+            "f() { echo e >&2; }; probe run f; probe capture f",
+            "<><>",
+            "e\ne\n",
+            0,
+        ),
+        // One in another.
+        ("probe run probe capture echo a", "<<a\n>>", "", 0),
+        (
+            "probe run yes | head -n 1; echo ${PIPESTATUS[0]}",
+            "<y\n141\n",
+            "",
+            0,
+        ),
+    ];
+    for (script, stdout, stderr, code) in cases {
+        let linked = Bash::builder().command("probe", Probe::default());
+        for (way, builder) in [("linked", linked), ("imported", shell())] {
+            let out = run(&mut builder.build(), script).await;
+            assert_eq!(
+                (&*out.stdout, &*out.stderr, out.exit_code),
+                (stdout, stderr, code),
+                "{way}: {script}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn commands_that_run_themselves_end_at_a_limit() {
+    let script = "f() { probe run f < /dev/null; }; f";
+    let out = shell().build().exec(script).await;
+    assert!(out.map_or(true, |out| out.exit_code != 0));
+}
+
+#[tokio::test]
+async fn timeout_ends_what_a_command_started() {
+    let start = Instant::now();
+    let out = run(
+        &mut shell().build(),
+        "timeout 0.3 probe run sleep 60; echo $?",
+    )
+    .await;
+    assert_eq!(out.stdout, "<124\n");
+    assert!(start.elapsed() < Duration::from_secs(5));
 }
 
 #[tokio::test]

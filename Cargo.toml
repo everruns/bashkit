@@ -4,9 +4,14 @@
 
 [workspace]
 resolver = "2"
-members = ["crates/*", "contrib/git"]
-# The others are workspaces of their own. bashkit-cli depends on some by path.
-exclude = ["contrib"]
+members = ["crates/*", "contrib/git", "contrib/git/python", "contrib/git/node"]
+# contrib: the others are workspaces of their own. bashkit-cli depends on some by path.
+# bashkit-java: a Maven project, whose Rust part is bashkit-wasi.
+exclude = ["contrib", "crates/bashkit-java"]
+
+# cargo-vet looks in `supply-chain/` of the root if nothing is said here.
+[workspace.metadata.vet]
+store = { path = ".cargo/supply-chain" }
 
 [workspace.package]
 version = "0.26.0"
@@ -82,8 +87,8 @@ fancy-regex = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 # Named time zones only (bashkit's `tzdata`). jiff-tzdb is the IANA database as
 # plain data and jiff reads it, so new zone rules are a jiff-tzdb update alone.
-# jiff stays on 0.2, the version of monty-types, to link it once.
-jiff = { version = "0.2", default-features = false, features = ["std"] }
+# jiff follows the major version of monty-types, to link it once.
+jiff = { version = "1.0", default-features = false, features = ["std"] }
 jiff-tzdb = "1"
 encoding_rs = "0.8"
 # In-process terminal screen model (terminal feature)
@@ -143,7 +148,6 @@ clap = { version = "4", default-features = false, features = ["derive", "std", "
 tokio-test = "0.4"
 tempfile = "3"
 pretty_assertions = "1"
-insta = "1"
 
 # Fault injection (security testing)
 fail = "0.5"

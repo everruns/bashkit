@@ -2089,3 +2089,223 @@ mod monty_regressions {
         );
     }
 }
+
+/// What the move of the Monty forks from 1.5.0 to 1.7.0 brought. Each expected
+/// output is what CPython 3.12 prints for the same script.
+mod monty_1_7 {
+    use super::*;
+    use bashkit::FileSystem;
+    use bashkit::testing::CountingFs;
+
+    async fn python(code: &str) -> bashkit::ExecResult {
+        let mut bash = bash_python();
+        bash.exec(&format!(
+            "cat > /tmp/s.py <<'EOF'\n{code}\nEOF\npython3 /tmp/s.py"
+        ))
+        .await
+        .unwrap()
+    }
+
+    async fn prints(code: &str, expected: &str) {
+        let r = python(code).await;
+        assert_eq!(r.exit_code, 0, "{code}\n{}", r.stderr);
+        assert_eq!(r.stdout, expected, "{code}");
+    }
+
+    #[tokio::test]
+    async fn class_inheritance() {
+        prints(
+            "class A:
+    def __init__(self, v): self.v = v
+    def hi(self): return 'A%d' % self.v
+class M:
+    kind = 'mixin'
+class B(A, M):
+    def hi(self): return 'B' + A.hi(self)
+b = B(3)
+print(b.hi(), b.kind, isinstance(b, A), issubclass(B, M), [c.__name__ for c in B.__mro__])",
+            "BA3 mixin True True ['B', 'A', 'M', 'object']\n",
+        )
+        .await;
+    }
+
+    /// Upstream 1.7.0 forgot the parent's fields: `Child(1)` printed
+    /// `Child(b=1)` with no error.
+    #[tokio::test]
+    async fn dataclass_inheritance_keeps_parent_fields() {
+        prints(
+            "from dataclasses import dataclass, field
+@dataclass
+class P:
+    a: int
+    b: int = 5
+    def __post_init__(self): self.a += 100
+@dataclass
+class Q(P):
+    b: int
+    c: list = field(default_factory=list)
+print(Q(1), Q(1) == Q(1), Q(1) == P(1), Q(1).c is Q(1).c)
+@dataclass
+class R(Q):
+    a: int = 9
+print(R(), R.__match_args__)",
+            "Q(a=101, b=5, c=[]) True False False\nR(a=109, b=5, c=[]) ('a', 'b', 'c')\n",
+        )
+        .await;
+        prints(
+            "from dataclasses import dataclass
+@dataclass
+class A: p: int = 0
+@dataclass
+class B: q: int = 1
+class M: z = 3
+@dataclass
+class D(A, B, M): z: int
+print(D(), D(1, 2, 3))
+@dataclass(frozen=True)
+class F: x: int
+@dataclass(frozen=True)
+class G(F): y: int
+print(G(1, 2) in {G(y=2, x=1)}, G(1, 2) == G(2, 2))
+try:
+    @dataclass
+    class Bad(A): n: int
+except TypeError as e: print(e)",
+            "D(q=1, p=0, z=3) D(q=1, p=2, z=3)\nTrue False\nnon-default argument 'n' follows default argument 'p'\n",
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn new_modules_and_star_import() {
+        prints(
+            "from math import *
+import statistics, stat, keyword, colorsys
+print(sqrt(4), statistics.mean([1, 2, 3, 4]), statistics.quantiles([1, 2, 3, 4]))
+print(stat.S_ISDIR(0o40755), keyword.iskeyword('for'), colorsys.rgb_to_hsv(1, 0, 0))",
+            "2.0 2.5 [1.25, 2.5, 3.75]\nTrue True (0.0, 1.0, 1)\n",
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn asyncio_tasks_without_the_host() {
+        prints(
+            "import asyncio
+async def f(x):
+    await asyncio.sleep(0)
+    return x
+async def main():
+    task = asyncio.create_task(f(1))
+    print(await task, await asyncio.gather(f(2), f(3)))
+asyncio.run(main())",
+            "1 [2, 3]\n",
+        )
+        .await;
+    }
+
+    /// `super()` is not there yet. With inheritance scripts will try it, so the
+    /// error has to name it.
+    #[tokio::test]
+    async fn unknown_function_is_a_name_error() {
+        let r = python("super()").await;
+        assert_eq!(r.exit_code, 1);
+        assert!(
+            r.stderr.contains("NameError: name 'super' is not defined"),
+            "{}",
+            r.stderr
+        );
+    }
+
+    #[tokio::test]
+    async fn binary_writes_at_a_position() {
+        prints(
+            "f = open('/tmp/x.bin', 'w+b')
+f.write(b'hello world'); f.seek(0); print(f.read(5))
+f.seek(6); f.write(b'W'); f.seek(0); print(f.read(), f.tell()); f.close()
+f = open('/tmp/x.bin', 'wb'); g = open('/tmp/y.bin', 'wb')
+for i in range(3): f.write(b'a%d' % i); g.write(b'b%d' % i)
+f.seek(1); f.write(b'ZZZZZZZZ'); f.seek(0, 2); f.write(b'!')
+f.close(); g.close()
+print(open('/tmp/x.bin', 'rb').read(), open('/tmp/y.bin', 'rb').read())",
+            "b'hello'\nb'hello World' 11\nb'aZZZZZZZZ!' b'b0b1b2'\n",
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn binary_writes_to_the_null_device() {
+        prints(
+            "n = open('/dev/null', 'wb'); f = open('/tmp/f', 'wb')
+n.write(b'abc'); f.write(b'q'); n.write(b'def'); f.write(b'r')
+f.close(); print(open('/tmp/f', 'rb').read())",
+            "b'qr'\n",
+        )
+        .await;
+    }
+
+    /// THREAT[TM-PY-041]: one byte far past the end must not allocate the gap.
+    #[tokio::test]
+    async fn binary_write_past_the_end_is_refused() {
+        for (name, code) in [
+            (
+                "own seek",
+                "f = open('/tmp/gap', 'wb'); f.seek(2**40); f.write(b'x')",
+            ),
+            (
+                "shrunk by another handle",
+                "f = open('/tmp/gap', 'wb'); f.write(b'x' * 100)\nopen('/tmp/gap', 'wb').close()\nf.write(b'y')",
+            ),
+        ] {
+            let mut bash = bash_python();
+            let r = bash
+                .exec(&format!(
+                    "cat > /tmp/s.py <<'EOF'\n{code}\nEOF\npython3 /tmp/s.py; wc -c < /tmp/gap"
+                ))
+                .await
+                .unwrap();
+            assert!(
+                r.stderr
+                    .contains("NotImplementedError: writing past the end of a file"),
+                "{name}: {}",
+                r.stderr
+            );
+            assert_eq!(r.stdout, "0\n", "{name}");
+        }
+    }
+
+    /// Streaming to a file costs what appending to it costs: on a remote
+    /// backend one more `stat` for each write would add up.
+    #[tokio::test]
+    async fn streaming_binary_writes_cost_an_append_each() {
+        let fs = Arc::new(CountingFs::new());
+        fs.mkdir(Path::new("/tmp"), true).await.unwrap();
+        let mut bash = Bash::builder()
+            .fs(fs.clone())
+            .python()
+            .env("BASHKIT_ALLOW_INPROCESS_PYTHON", "1")
+            .build();
+        let mut added = Vec::new();
+        for mode in ["ab", "wb"] {
+            let mut totals = Vec::new();
+            for writes in [1, 51] {
+                let _ = fs.remove(Path::new("/tmp/s.bin"), false).await;
+                fs.reset();
+                let r = bash
+                    .exec(&format!(
+                        "python3 -c \"f = open('/tmp/s.bin', '{mode}')\nfor i in range({writes}): f.write(b'ab')\""
+                    ))
+                    .await
+                    .unwrap();
+                assert_eq!(r.exit_code, 0, "{}", r.stderr);
+                totals.push(fs.counts().total());
+                assert_eq!(
+                    fs.read_file(Path::new("/tmp/s.bin")).await.unwrap(),
+                    b"ab".repeat(writes)
+                );
+            }
+            added.push(totals[1] - totals[0]);
+        }
+        assert_eq!(added[0], added[1], "calls for 50 more writes, ab and wb");
+    }
+}

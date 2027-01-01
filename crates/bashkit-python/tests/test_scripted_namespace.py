@@ -1,4 +1,4 @@
-"""ScriptedTool lives in bashkit.scripted; bashkit.ScriptedTool is a warning shim."""
+"""ScriptedTool lives in bashkit.scripted, not in the top-level namespace."""
 
 import importlib
 import warnings
@@ -18,19 +18,9 @@ def test_scripted_module_exports_scripted_tool():
     assert tool.execute_sync("greet").stdout == "hi\n"
 
 
-def test_top_level_scripted_tool_warns_and_resolves_same_class():
-    with pytest.warns(FutureWarning, match="bashkit.scripted"):
-        legacy = bashkit.ScriptedTool
-    assert legacy is ScriptedTool
-
-
-def test_top_level_from_import_warns():
-    with pytest.warns(FutureWarning):
-        exec("from bashkit import ScriptedTool as _legacy", {})
-
-
 def test_scripted_tool_not_in_top_level_all():
     assert "ScriptedTool" not in bashkit.__all__
+    assert not hasattr(bashkit, "ScriptedTool")
 
 
 def test_star_import_does_not_warn():

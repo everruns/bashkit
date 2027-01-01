@@ -12,6 +12,8 @@ description.workspace = true
 keywords.workspace = true
 categories.workspace = true
 readme = "../../README.md"
+# Saved benchmark reports are for the repository and the site, not for users.
+exclude = ["benches/results/"]
 
 [dependencies]
 # Async runtime
@@ -159,10 +161,6 @@ turso_parser = { workspace = true, optional = true }
 branches = { workspace = true, optional = true }
 
 [features]
-# Isolated experiment. No production entry point enables this by default.
-experimental_execution_plan = []
-# Diagnostic only: compare AST/plan execution in one binary using request data.
-experimental_plan_benchmark_control = ["experimental_execution_plan"]
 default = ["bash_tool", "aws-lc-rs", "tzdata", "iconv_charsets"]
 # Named IANA timezone support for the `date` builtin's `TZ=` handling, from the
 # database in jiff-tzdb. On by default.
@@ -216,9 +214,6 @@ wasm_js = [
 # See knowledge/integrations/in-process-terminal.md.
 # Usage: cargo build --features terminal
 terminal = ["dep:vt100"]
-# Experimental Bashkit-owned value/resource boundary; never implied by `jq`.
-# Reuses jaq's parser/evaluator. See knowledge/runtimes/jaq-json-vendor.md.
-experimental_jq = ["jq"]
 # Enable jq builtin via embedded jaq interpreter
 # Usage: cargo build --features jq
 jq = [
@@ -289,7 +284,7 @@ typescript = ["dep:oxc_parser", "dep:oxc_ast", "dep:oxc_allocator", "dep:oxc_spa
 # Usage: cargo build --features sqlite
 sqlite = ["dep:turso_core", "dep:turso_parser", "dep:branches", "tokio/rt-multi-thread"]
 # `mcpfs`: mount MCP servers as files with the openai/mcpfs interface (tools,
-# resources, skills, search), in process. Off by default (user, 2026-12-09).
+# resources, skills, search), in process. Off by default.
 # Streamable HTTP servers need `http_client`; host `McpClient`s work without.
 # Native only for now. See knowledge/integrations/mcp-filesystem.md.
 # Usage: cargo build --features mcpfs,http_client
@@ -310,7 +305,6 @@ rustdoc-args = ["--cfg", "docsrs"]
 anyhow = { workspace = true }
 tokio-test = { workspace = true }
 pretty_assertions = { workspace = true }
-insta = { workspace = true }
 criterion = { version = "0.8", features = ["async_tokio"] }
 proptest = { workspace = true }
 tempfile = "3"
@@ -386,10 +380,6 @@ required-features = ["http_client"]
 [[example]]
 name = "ssh_supabase"
 required-features = ["ssh"]
-
-[[example]]
-name = "show_tool_output"
-required-features = ["bash_tool"]
 
 [[example]]
 name = "python_scripts"
@@ -508,4 +498,3 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("i18n-deci
 # on the workspace Tokio feature set without changing versions or the lock.
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 tokio = { workspace = true, features = ["process"] }
-

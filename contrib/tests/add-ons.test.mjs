@@ -4,17 +4,57 @@
 //   node --test contrib/tests/add-ons.test.mjs
 
 import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { Bash, BashTool } from "../../crates/bashkit-js/wrapper.js";
 
-const picked = (process.env.ADD_ONS ?? "markkit fetchkit llm").split(" ");
+const picked = (process.env.ADD_ONS ?? "markkit fetchkit git llm").split(" ");
 const addOns = {};
 for (const name of picked)
   addOns[name] = (await import(`../${name}/node/index.js`))[name];
 
+const repositories = mkdtempSync(join(tmpdir(), "bashkit-git-"));
+
+/** Repositories below `repositories`, through git's own CGI program. */
+async function gitServer(request, response) {
+  const parts = [];
+  for await (const part of request) parts.push(part);
+  const input = Buffer.concat(parts);
+  const [path, query = ""] = request.url.slice("/git".length).split("?");
+  const { stdout } = spawnSync("git", ["http-backend"], {
+    input,
+    maxBuffer: 1 << 26,
+    env: {
+      ...process.env,
+      GIT_PROJECT_ROOT: repositories,
+      GIT_HTTP_EXPORT_ALL: "1",
+      PATH_INFO: path,
+      QUERY_STRING: query,
+      REQUEST_METHOD: request.method,
+      CONTENT_TYPE: request.headers["content-type"] ?? "",
+      CONTENT_LENGTH: String(input.length),
+      HTTP_CONTENT_ENCODING: request.headers["content-encoding"] ?? "",
+      GIT_PROTOCOL: request.headers["git-protocol"] ?? "",
+      REMOTE_USER: "tester",
+      REMOTE_ADDR: "127.0.0.1",
+    },
+  });
+  const end = stdout.indexOf("\r\n\r\n");
+  for (const line of stdout.toString("latin1", 0, end).split("\r\n")) {
+    const [name, value] = line.split(": ");
+    if (name === "Status") response.statusCode = parseInt(value);
+    else response.setHeader(name, value);
+  }
+  response.end(stdout.subarray(end + 4));
+}
+
 const asked = [];
 const server = createServer(async (request, response) => {
+  if (request.url.startsWith("/git/")) return gitServer(request, response);
   if (request.method !== "POST") {
     response.setHeader("content-type", "text/html");
     response.end("<html><body><main><h1>Title</h1><p>Some text.</p></main></body></html>");
@@ -50,6 +90,7 @@ before(async () => {
 after(() => {
   server.closeAllConnections();
   server.close();
+  rmSync(repositories, { recursive: true, force: true });
 });
 
 const network = () => ({ allow: [url], blockPrivateIps: false });
@@ -82,6 +123,59 @@ test("fetchkit", { skip: !addOns.fetchkit }, async () => {
   assert.match(page.stdout, /Some text\./);
   const denied = await bash.execute("fetchkit fetch http://not-allowed.example/");
   assert.match(denied.stderr, /access denied/);
+});
+
+/** Git itself, on the host. */
+const realGit = (folder, ...args) => {
+  const who = ["user.name=Real", "user.email=real@example.com", "core.autocrlf=false"];
+  const options = who.flatMap((option) => ["-c", option]);
+  return execFileSync("git", [...options, ...args], { cwd: folder, encoding: "utf8" });
+};
+
+test("git: what it pushes, git itself accepts and reads", { skip: !addOns.git }, async () => {
+  realGit(repositories, "init", "-q", "-b", "main", "work");
+  const work = join(repositories, "work");
+  writeFileSync(join(work, "a.txt"), Array.from({ length: 40 }, (_, n) => `${n + 1}\n`).join(""));
+  realGit(work, "add", ".");
+  realGit(work, "commit", "-qm", "one");
+  realGit(repositories, "clone", "-q", "--bare", "work", "up.git");
+  const up = join(repositories, "up.git");
+  realGit(up, "config", "http.receivepack", "true");
+
+  const author = { name: "Agent", email: "agent@example.com" };
+  const bash = new Bash({ commands: [addOns.git({ author })], network: network() });
+  const result = await bash.execute(`set -e; cd /tmp; git clone -q ${url}/git/up.git r; cd r
+    git switch -qc side; sed -i 's/^5$/five/' a.txt; git commit -qam side
+    git switch -q main; sed -i 's/^30$/thirty/' a.txt; git commit -qam two
+    git merge -q --no-edit side; git push -q; git push -q origin side`);
+  assert.equal(result.exitCode, 0, result.stderr);
+  realGit(up, "fsck", "--strict");
+  assert.equal(
+    realGit(up, "log", "-1", "--format=%an <%ae>%n%s", "main"),
+    "Agent <agent@example.com>\nMerge branch 'side'\n",
+  );
+  const merged = realGit(up, "show", "main:a.txt");
+  assert.match(merged, /five\n[^]*thirty\n/);
+  assert.equal(bash.readFile("/tmp/r/a.txt"), merged);
+  const denied = await bash.execute("git clone http://not-allowed.example/r.git /tmp/x");
+  assert.equal(denied.exitCode, 128);
+  assert.match(denied.stderr, /access denied/);
+});
+
+test("git: hooks and editors run in the shell, options and limits", { skip: !addOns.git }, () => {
+  const author = { name: "A", email: "a@example.com" };
+  const bash = new Bash({ commands: [addOns.git({ author, maxObjectBytes: 1000, cacheBytes: 0 })] });
+  const result = bash.executeSync(`cd /tmp; git init -q r; cd r; echo a > a; git add a
+    printf 'echo "from an editor" > "$1"\\n' > /tmp/edit
+    printf '#!/bin/bash\\necho "hook in $PWD"\\n' > .git/hooks/post-commit; chmod +x .git/hooks/post-commit
+    GIT_EDITOR="bash /tmp/edit" git commit -q; git log --format=%s`);
+  assert.equal(result.stdout + result.stderr, "from an editor\nhook in /tmp/r\n");
+  const large = bash.executeSync("head -c 5000 /dev/zero > b; git add b");
+  assert.equal(large.exitCode, 128);
+  assert.match(large.stderr, /1000/);
+  assert.throws(() => addOns.git({ nope: 1 }), /unknown option nope/);
+  assert.throws(() => addOns.git({ author: { name: "A" } }), /a name and an email/);
+  assert.throws(() => addOns.git({ cacheBytes: -1 }), /cacheBytes must be/);
 });
 
 test("llm", { skip: !addOns.llm }, async () => {

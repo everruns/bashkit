@@ -48,7 +48,7 @@ fn eloop() -> Error {
 fn may_be_link_error(e: &Error) -> bool {
     matches!(e, Error::Io(io) if !matches!(
         io.kind(),
-        ErrorKind::PermissionDenied | ErrorKind::Unsupported | ErrorKind::OutOfMemory | ErrorKind::FileTooLarge
+        ErrorKind::PermissionDenied | ErrorKind::Unsupported | ErrorKind::OutOfMemory | ErrorKind::FileTooLarge | ErrorKind::QuotaExceeded
     ))
 }
 

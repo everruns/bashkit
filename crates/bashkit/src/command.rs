@@ -13,6 +13,9 @@ use crate::{
 };
 use async_trait::async_trait;
 
+/// The largest write to a file, see [`CommandOutput::chunk_bytes`].
+const FILE_CHUNK_BYTES: usize = 64 * 1024;
+
 /// Completion of a host command, separate from its output destinations.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CommandStatus {
@@ -43,14 +46,12 @@ pub trait Command: Send + Sync {
         None
     }
 
-    /// A plan that runs other commands, for invocations that need one, such as
-    /// `git commit` opening `$EDITOR`. `Some` replaces [`execute`](Self::execute)
-    /// for this invocation, as [`Builtin::execution_plan`] does.
-    async fn execution_plan(
-        &self,
-        _ctx: &BuiltinContext<'_>,
-    ) -> Result<Option<crate::ExecutionPlan>> {
-        Ok(None)
+    /// Whether a call with these arguments may start other commands, such as
+    /// `git commit` opening `$EDITOR`. If so, [`CommandContext::shell`] is
+    /// there to start them with. Output then goes through the interpreter
+    /// step by step, so say so only for calls that may need it.
+    fn runs_commands(&self, _args: &[String]) -> bool {
+        false
     }
 }
 
@@ -76,12 +77,19 @@ pub struct CommandContext<'a> {
     /// without network access.
     #[cfg(feature = "http_client")]
     pub http_client: Option<Arc<crate::HttpClient>>,
-    now: crate::time_compat::SystemTime,
-    home: Option<String>,
-    extensions: Arc<crate::ExecutionExtensions>,
+    pub(crate) now: crate::time_compat::SystemTime,
+    pub(crate) home: Option<String>,
+    pub(crate) extensions: Arc<crate::ExecutionExtensions>,
+    pub(crate) shell: Option<crate::CommandShell>,
 }
 
 impl CommandContext<'_> {
+    /// The shell, to start other commands with. `None` unless
+    /// [`Command::runs_commands`] said that this call needs it.
+    pub fn shell(&self) -> Option<&crate::CommandShell> {
+        self.shell.as_ref()
+    }
+
     /// Remaining wall-clock budget of the current `exec*` call, if limited.
     pub fn remaining_deadline(&self) -> Option<std::time::Duration> {
         self.execution_extension::<crate::builtins::ExecutionDeadline>()?
@@ -129,11 +137,31 @@ struct InputState {
     _storage: crate::ExecutionBudgetLease,
 }
 
-fn budget_of(ctx: &BuiltinContext<'_>) -> Result<ExecutionBudget> {
+pub(crate) fn budget_of(ctx: &BuiltinContext<'_>) -> Result<ExecutionBudget> {
     ctx.execution_budget()
         .ok_or_else(|| Error::Internal("missing command budget".into()))?
         .try_with(Clone::clone)
         .map_err(|_| Error::Cancelled)
+}
+
+pub(crate) fn extensions_of(ctx: &BuiltinContext<'_>) -> Arc<crate::ExecutionExtensions> {
+    ctx.shell
+        .as_ref()
+        .map(|s| s.execution_extensions.clone())
+        .unwrap_or_else(|| Arc::new(crate::ExecutionExtensions::new()))
+}
+
+/// `$HOME`, exported or not.
+pub(crate) fn home_of(ctx: &BuiltinContext<'_>) -> Option<String> {
+    let home = ctx.env.get("HOME").or_else(|| ctx.variables.get("HOME"));
+    home.cloned()
+}
+
+pub(crate) fn write_error_text(name: &str, error: std::io::Error) -> String {
+    format!(
+        "{name}: write error: {}\n",
+        crate::error::io_error_reason(&Error::Io(error))
+    )
 }
 
 /// A clone shares the input cursor; every operation checks its request budget.
@@ -158,10 +186,8 @@ impl CommandInput {
         })
     }
 
-    /// The input of a builtin, for the driver of an
-    /// [`ExecutionPlan`](crate::ExecutionPlan): it outlives the context, and
-    /// the commands it runs do not share this input.
-    pub fn of(ctx: &BuiltinContext<'_>) -> Result<Self> {
+    /// The input of a builtin. It outlives the context.
+    pub(crate) fn of(ctx: &BuiltinContext<'_>) -> Result<Self> {
         let budget = budget_of(ctx)?;
         let storage = budget.lease_bytes(ctx.stdin.map_or(0, StreamData::len))?;
         Ok(Self {
@@ -277,6 +303,8 @@ enum Destination {
     Pipe(Arc<Pipe>),
     Capture(Arc<Mutex<Capture>>),
     Scope(Arc<OutputScope>, Stream),
+    /// Through the driver of a command that can start others.
+    Asks(crate::command_shell::Asks, Stream),
     #[cfg(feature = "interop")]
     Remote(Arc<dyn RemoteIo>, Stream),
 }
@@ -289,8 +317,30 @@ pub struct CommandOutput {
 }
 
 impl CommandOutput {
+    pub(crate) fn asking(
+        asks: crate::command_shell::Asks,
+        stream: Stream,
+        budget: &ExecutionBudget,
+    ) -> Self {
+        Self {
+            destination: Destination::Asks(asks, stream),
+            budget: budget.clone(),
+        }
+    }
+
     pub(crate) fn budget(&self) -> &ExecutionBudget {
         &self.budget
+    }
+
+    /// How much a tool passes on in one write. To a pipe it is one pipe's
+    /// capacity, so that a producer does not run ahead of its reader. Nobody
+    /// ends a file early, and each write to one opens it anew, which takes a
+    /// round trip or more on a filesystem that is not in memory.
+    pub(crate) fn chunk_bytes(&self) -> usize {
+        match &self.destination {
+            Destination::File(_) => FILE_CHUNK_BYTES,
+            _ => PIPE_CAPACITY,
+        }
     }
 
     /// Write all bytes, suspending while a pipe is full. A reader that exits
@@ -304,7 +354,7 @@ impl CommandOutput {
                 self.budget
                     .run(async {
                         let _lock = file.lock.lock().await;
-                        for chunk in bytes.chunks(PIPE_CAPACITY) {
+                        for chunk in bytes.chunks(FILE_CHUNK_BYTES) {
                             file.file.write(&*file.fs, chunk, &self.budget).await?;
                         }
                         Ok::<_, Error>(())
@@ -312,6 +362,9 @@ impl CommandOutput {
                     .await??;
             }
             Destination::Discard => {}
+            Destination::Asks(asks, stream) => {
+                self.budget.run(asks.write(*stream, bytes)).await??
+            }
             #[cfg(feature = "interop")]
             Destination::Remote(remote, stream) => {
                 self.budget.run(remote.write(*stream, bytes)).await??
@@ -392,24 +445,19 @@ pub(crate) struct RemoteCall<'a> {
     pub now: crate::time_compat::SystemTime,
     pub home: Option<String>,
     pub deadline: Option<std::time::Duration>,
+    /// What the command itself may use.
+    pub budget: ExecutionBudget,
+    pub shell: Option<crate::CommandShell>,
 }
 
 #[cfg(feature = "interop")]
 impl<'a> RemoteCall<'a> {
-    /// The context of a command whose shell is in another binary. Nothing is
-    /// counted here: the shell charges each read, write and request itself.
+    /// The context of a command whose shell is in another binary. The shell
+    /// charges each read, write and request itself, so nothing is counted for
+    /// them here.
     pub(crate) fn context(self) -> Result<CommandContext<'a>> {
-        let budget = ExecutionBudget::new(
-            &crate::ExecutionLimits {
-                max_work_units: u64::MAX,
-                max_aggregate_input_bytes: u64::MAX,
-                max_live_intermediate_bytes: u64::MAX,
-                timeout: std::time::Duration::MAX,
-                ..Default::default()
-            },
-            Arc::default(),
-        );
-        let mut extensions = crate::ExecutionExtensions::new().with(budget.clone());
+        let budget = ExecutionBudget::left(None, Arc::default());
+        let mut extensions = crate::ExecutionExtensions::new().with(self.budget);
         if let Some(deadline) = self.deadline {
             let _ = extensions.insert(crate::builtins::ExecutionDeadline::new(
                 crate::time_compat::RunTime::start(),
@@ -435,6 +483,7 @@ impl<'a> RemoteCall<'a> {
             now: self.now,
             home: self.home,
             extensions: Arc::new(extensions),
+            shell: self.shell,
         })
     }
 }
@@ -539,10 +588,7 @@ impl CommandIo {
         if error.kind() == std::io::ErrorKind::BrokenPipe {
             return Ok(141);
         }
-        let message = format!(
-            "{name}: write error: {}\n",
-            crate::error::io_error_reason(&Error::Io(error))
-        );
+        let message = write_error_text(name, error);
         write_diagnostic(&self.stderr, message.as_bytes()).await?;
         Ok(1)
     }
@@ -620,7 +666,10 @@ impl Builtin for CommandAdapter {
         &self,
         ctx: &BuiltinContext<'_>,
     ) -> Result<Option<crate::ExecutionPlan>> {
-        self.command.execution_plan(ctx).await
+        if !self.command.runs_commands(ctx.args) {
+            return Ok(None);
+        }
+        crate::command_shell::plan(&self.name, self.command.clone(), ctx).map(Some)
     }
 
     async fn execute(&self, ctx: BuiltinContext<'_>) -> Result<ExecResult> {
@@ -643,16 +692,9 @@ impl Builtin for CommandAdapter {
             #[cfg(feature = "http_client")]
             http_client: ctx.http_client.cloned(),
             now: ctx.now(),
-            home: ctx
-                .env
-                .get("HOME")
-                .or_else(|| ctx.variables.get("HOME"))
-                .cloned(),
-            extensions: ctx
-                .shell
-                .as_ref()
-                .map(|s| s.execution_extensions.clone())
-                .unwrap_or_else(|| Arc::new(crate::ExecutionExtensions::new())),
+            home: home_of(&ctx),
+            shell: None,
+            extensions: extensions_of(&ctx),
         });
         use futures_util::FutureExt;
         let status = match budget

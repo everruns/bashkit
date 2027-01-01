@@ -8,12 +8,12 @@
 set -euo pipefail
 
 RESULTS_DIR="crates/bashkit/benches/results"
-HOSTNAME=$(hostname 2>/dev/null || echo "unknown")
 OS=$(uname -s | tr '[:upper:]' '[:lower:]')
 ARCH=$(uname -m)
 CPUS=$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo "?")
 TIMESTAMP=$(date +%s)
-MONIKER="${HOSTNAME}-${OS}-${ARCH}"
+# No hostname: reports are committed, and it often holds its owner's name.
+MONIKER="${OS}-${ARCH}"
 
 usage() {
     echo "Usage: $0 [--dry TRUSTED_OUTPUT_FILE]" >&2
@@ -73,7 +73,6 @@ parse, engine open, VFS flush) is included in every number — these are
 ## System Information
 
 - **Moniker**: \`${MONIKER}\`
-- **Hostname**: ${HOSTNAME}
 - **OS**: ${OS}
 - **Architecture**: ${ARCH}
 - **CPUs**: ${CPUS}

@@ -23,12 +23,31 @@ impl Builtin for Caller {
             return Ok(ExecResult::err(String::new(), 1));
         };
 
-        let frame_num: usize = ctx.args.first().and_then(|s| s.parse().ok()).unwrap_or(0);
-
         let depth = shell.call_stack_depth();
         if depth == 0 {
             return Ok(ExecResult::err(String::new(), 1));
         }
+
+        let usage = |message: String| {
+            ExecResult::err(
+                format!("caller: {message}\ncaller: usage: caller [expr]\n"),
+                2,
+            )
+        };
+        let operand = match ctx.args.split_first() {
+            Some((first, rest)) if first == "--" => rest.first(),
+            Some((first, _)) if first.len() > 1 && first.starts_with('-') => {
+                let option: String = first.chars().take(2).collect();
+                return Ok(usage(format!("{option}: invalid option")));
+            }
+            Some((first, _)) => Some(first),
+            None => None,
+        };
+        let frame_num: usize = match operand.map(|operand| (operand, operand.parse())) {
+            Some((_, Ok(frame))) => frame,
+            Some((operand, Err(_))) => return Ok(usage(format!("{operand}: invalid number"))),
+            None => 0,
+        };
 
         let source = "main";
         let line = 1;

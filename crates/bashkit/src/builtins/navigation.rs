@@ -36,7 +36,7 @@ impl Builtin for Cd {
                 match ch {
                     'L' => physical = false,
                     'P' => physical = true,
-                    'e' | '@' => {}
+                    'e' => {}
                     _ => {
                         return Ok(ExecResult::err(
                             format!(
@@ -234,11 +234,21 @@ impl Builtin for Pwd {
     async fn execute(&self, ctx: Context<'_>) -> Result<ExecResult> {
         let mut physical = false;
         for arg in ctx.args {
-            match arg.as_str() {
-                "-P" => physical = true,
-                "-L" => physical = false,
-                "-LP" | "-PL" => physical = arg.ends_with('P'),
-                _ => {}
+            // bash ignores operands, and options end at the first.
+            if arg == "--" || arg.len() < 2 || !arg.starts_with('-') {
+                break;
+            }
+            for ch in arg.chars().skip(1) {
+                match ch {
+                    'L' => physical = false,
+                    'P' => physical = true,
+                    _ => {
+                        return Ok(ExecResult::err(
+                            format!("bash: pwd: -{ch}: invalid option\npwd: usage: pwd [-LP]\n"),
+                            2,
+                        ));
+                    }
+                }
             }
         }
         let cwd = if physical {

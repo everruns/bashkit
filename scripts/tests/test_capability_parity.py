@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 class CapabilityParityContractTests(unittest.TestCase):
     def test_canonical_manifest_exists(self) -> None:
-        self.assertTrue((ROOT / "contracts/capability-parity.json").is_file())
+        self.assertTrue((ROOT / "scripts/capability-parity.json").is_file())
 
     def test_every_surface_declares_every_capability_with_live_evidence(self) -> None:
         validate_manifest(load_manifest())

@@ -11,17 +11,21 @@ use chrono::{DateTime, Datelike, NaiveDate, Timelike, Utc};
 use std::io::ErrorKind;
 use std::path::Path;
 
+use super::arg_parser::{OptArg, gnu_getopt};
 use super::limits::MKTEMP_MAX_ATTEMPTS;
+use super::overwrite::{Answers, Overwrite, option_word, unsupported};
 use super::{Builtin, Context, resolve_file_operand, resolve_path};
 use crate::error::{Error, Result, io_error_reason};
-use crate::fs::vfs_join;
+use crate::fs::{FileType, Metadata, vfs_join};
 use crate::interpreter::ExecResult;
 
 /// The mkdir builtin - create directories.
 ///
-/// Usage: mkdir [-p] DIRECTORY...
+/// Usage: mkdir [-pv] [-m MODE] DIRECTORY...
 ///
 /// Options:
+///   -m   Set the mode, as in chmod
+///   -v   Print a line for each created directory
 ///   -p   Create parent directories as needed, no error if existing
 pub struct Mkdir;
 
@@ -30,7 +34,7 @@ impl Builtin for Mkdir {
     async fn execute(&self, ctx: Context<'_>) -> Result<ExecResult> {
         if let Some(r) = super::check_help_version(
             ctx.args,
-            "Usage: mkdir [OPTION]... DIRECTORY...\nCreate the DIRECTORY(ies), if they do not already exist.\n\n  -p\t\tno error if existing, make parent directories as needed\n      --help\tdisplay this help and exit\n      --version\toutput version information and exit\n",
+            "Usage: mkdir [OPTION]... DIRECTORY...\nCreate the DIRECTORY(ies), if they do not already exist.\n\n  -m, --mode=MODE\tset file mode (as in chmod)\n  -p, --parents\t\tno error if existing, make parent directories as needed\n  -v, --verbose\t\tprint a message for each created directory\n      --help\tdisplay this help and exit\n      --version\toutput version information and exit\n",
             Some("mkdir (bashkit) 0.1"),
         ) {
             return Ok(r);
@@ -40,33 +44,29 @@ impl Builtin for Mkdir {
             return Ok(ExecResult::err("mkdir: missing operand\n".to_string(), 1));
         }
 
-        // Reject unknown options like GNU mkdir. Only -p/--parents has an
-        // effect in the VFS; other real-mkdir flags are accepted and ignored.
-        // '--' ends option parsing.
+        let (opts, dirs) = match gnu_getopt("mkdir", ctx.args, "m:pvZ", MKDIR_LONG, true, 1) {
+            Ok(parsed) => parsed,
+            Err(usage) => return Ok(usage),
+        };
         let mut recursive = false;
-        let mut dirs: Vec<&String> = Vec::new();
-        let mut opts_done = false;
-        for arg in ctx.args {
-            if opts_done {
-                dirs.push(arg);
-            } else if arg == "--" {
-                opts_done = true;
-            } else if let Some(long) = arg.strip_prefix("--") {
-                match long.split('=').next().unwrap_or("") {
-                    "parents" => recursive = true,
-                    "mode" | "verbose" | "context" => {}
-                    _ => return Ok(super::invalid_option("mkdir", arg, 1)),
+        let mut verbose = false;
+        let mut mode = None;
+        for opt in opts {
+            match (opt.key, opt.value) {
+                ('p', _) => recursive = true,
+                ('v', _) => verbose = true,
+                ('m', Some(spec)) => {
+                    let umask = super::shellenv::current_umask(ctx.variables);
+                    let Some(bits) = super::chmod::apply_mode(&spec, 0o777, true, umask) else {
+                        return Ok(ExecResult::err(
+                            format!("mkdir: invalid mode '{spec}'\n"),
+                            1,
+                        ));
+                    };
+                    mode = Some(bits);
                 }
-            } else if arg.starts_with('-') && arg.len() > 1 {
-                for c in arg[1..].chars() {
-                    match c {
-                        'p' => recursive = true,
-                        'm' | 'v' | 'Z' => {}
-                        _ => return Ok(super::invalid_option("mkdir", &format!("-{c}"), 1)),
-                    }
-                }
-            } else {
-                dirs.push(arg);
+                // -Z: without SELinux GNU does nothing either.
+                _ => {}
             }
         }
 
@@ -74,8 +74,9 @@ impl Builtin for Mkdir {
             return Ok(ExecResult::err("mkdir: missing operand\n".to_string(), 1));
         }
 
+        let mut out = String::new();
         let mut errors = super::OperandErrors::default();
-        for dir in dirs {
+        for dir in &dirs {
             let Some(path) = resolve_file_operand(ctx.cwd, dir) else {
                 errors.add(ExecResult::err(
                     "mkdir: cannot create directory '': No such file or directory\n",
@@ -108,7 +109,29 @@ impl Builtin for Mkdir {
                 continue;
             }
 
-            if let Err(e) = ctx.fs.mkdir(&path, recursive).await {
+            // With -p -v every directory that gets created is named.
+            let mut created = Vec::new();
+            if verbose && recursive {
+                for (end, _) in dir.trim_end_matches('/').match_indices('/') {
+                    let parent = &dir[..end];
+                    if !parent.is_empty()
+                        && !parent.ends_with('/')
+                        && !ctx
+                            .fs
+                            .exists(&resolve_path(ctx.cwd, parent))
+                            .await
+                            .unwrap_or(false)
+                    {
+                        created.push(parent);
+                    }
+                }
+            }
+
+            let mut made = ctx.fs.mkdir(&path, recursive).await;
+            if let (Ok(()), Some(mode)) = (&made, mode) {
+                made = ctx.fs.chmod(&path, mode).await;
+            }
+            if let Err(e) = made {
                 errors.add(ExecResult::err(
                     format!(
                         "mkdir: cannot create directory '{}': {}\n",
@@ -119,11 +142,23 @@ impl Builtin for Mkdir {
                 ));
                 continue;
             }
+            for name in created.into_iter().chain([dir.as_str()]) {
+                if verbose {
+                    out.push_str(&format!("mkdir: created directory '{name}'\n"));
+                }
+            }
         }
 
-        Ok(errors.finish(ExecResult::ok(String::new())))
+        Ok(errors.finish(ExecResult::ok(out)))
     }
 }
+
+const MKDIR_LONG: &[(&str, OptArg, char)] = &[
+    ("context", OptArg::Optional, 'Z'),
+    ("mode", OptArg::Required, 'm'),
+    ("parents", OptArg::No, 'p'),
+    ("verbose", OptArg::No, 'v'),
+];
 
 /// The rm builtin - remove files or directories.
 ///
@@ -133,14 +168,24 @@ impl Builtin for Mkdir {
 ///   -r, -R   Remove directories and their contents recursively
 ///   -f       Ignore nonexistent files, never prompt
 ///   -d       Remove empty directories
+///   -i       Ask before every removal
+///   -I       Ask once before removing more than three files or recursively
 pub struct Rm;
+
+/// When `rm` asks.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Prompt {
+    Never,
+    Once,
+    Always,
+}
 
 #[async_trait]
 impl Builtin for Rm {
     async fn execute(&self, ctx: Context<'_>) -> Result<ExecResult> {
         if let Some(r) = super::check_help_version(
             ctx.args,
-            "Usage: rm [OPTION]... [FILE]...\nRemove (unlink) the FILE(s).\n\n  -f\t\tignore nonexistent files and arguments, never prompt\n  -r, -R\tremove directories and their contents recursively\n  -d, --dir\tremove empty directories\n      --no-preserve-root\tdo not treat '/' specially\n      --preserve-root\tdo not remove '/' (default)\n      --help\tdisplay this help and exit\n      --version\toutput version information and exit\n",
+            "Usage: rm [OPTION]... [FILE]...\nRemove (unlink) the FILE(s).\n\n  -f\t\tignore nonexistent files and arguments, never prompt\n  -i\t\tprompt before every removal (not for the contents of directories)\n  -I\t\tprompt once before removing more than three files, or recursively\n      --interactive[=WHEN]\tprompt never, once (-I) or always (-i)\n  -r, -R\tremove directories and their contents recursively\n  -d, --dir\tremove empty directories\n  -v, --verbose\tprint the name of each removed file\n      --no-preserve-root\tdo not treat '/' specially\n      --preserve-root\tdo not remove '/' (default)\n      --help\tdisplay this help and exit\n      --version\toutput version information and exit\n",
             Some("rm (bashkit) 0.1"),
         ) {
             return Ok(r);
@@ -155,7 +200,10 @@ impl Builtin for Rm {
         let mut recursive = false;
         let mut remove_dirs = false;
         let mut force = false;
+        // Of -f, -i, -I and --interactive the last one counts.
+        let mut prompt = Prompt::Never;
         let mut preserve_root = true;
+        let mut verbose = false;
         let mut files: Vec<&String> = Vec::new();
         let mut opts_done = false;
         for arg in ctx.args {
@@ -166,20 +214,36 @@ impl Builtin for Rm {
             } else if let Some(long) = arg.strip_prefix("--") {
                 match long.split('=').next().unwrap_or("") {
                     "recursive" => recursive = true,
-                    "force" => force = true,
+                    "force" => (force, prompt) = (true, Prompt::Never),
                     "no-preserve-root" => preserve_root = false,
                     "preserve-root" => preserve_root = true,
                     "dir" => remove_dirs = true,
-                    "interactive" | "verbose" | "one-file-system" => {}
+                    "interactive" => {
+                        let when = long.split_once('=').map_or("always", |(_, when)| when);
+                        let valid: &[&[&str]] =
+                            &[&["never", "no", "none"], &["once"], &["always", "yes"]];
+                        prompt = match option_word("rm", "--interactive", when, valid) {
+                            Ok("never") => Prompt::Never,
+                            Ok("once") => Prompt::Once,
+                            Ok(_) => Prompt::Always,
+                            Err(usage) => return Ok(usage),
+                        };
+                        force &= prompt == Prompt::Never;
+                    }
+                    "verbose" => verbose = true,
+                    // A recursive removal does not enter other mounts.
+                    "one-file-system" => {}
                     _ => return Ok(super::invalid_option("rm", arg, 1)),
                 }
             } else if arg.starts_with('-') && arg.len() > 1 {
                 for c in arg[1..].chars() {
                     match c {
                         'r' | 'R' => recursive = true,
-                        'f' => force = true,
+                        'f' => (force, prompt) = (true, Prompt::Never),
                         'd' => remove_dirs = true,
-                        'i' | 'I' | 'v' => {}
+                        'i' => (force, prompt) = (false, Prompt::Always),
+                        'I' => (force, prompt) = (false, Prompt::Once),
+                        'v' => verbose = true,
                         _ => return Ok(super::invalid_option("rm", &format!("-{c}"), 1)),
                     }
                 }
@@ -198,12 +262,27 @@ impl Builtin for Rm {
 
         // GNU rm reports each failing operand and goes on with the rest;
         // the status is 1 if any operand failed.
+        let mut out = String::new();
         let mut stderr = String::new();
+        let mut failed = false;
+        let mut answers = Answers::default();
+        if prompt == Prompt::Once && (recursive || files.len() > 3) {
+            let question = format!(
+                "rm: remove {} argument{}{}",
+                files.len(),
+                if files.len() == 1 { "" } else { "s" },
+                if recursive { " recursively" } else { "" },
+            );
+            if !answers.ask(&ctx, &mut stderr, &question) {
+                files.clear();
+            }
+        }
         for file in files {
             // THREAT[TM-FS-018]: Inspect the operand before normalization
             // erases the difference between an empty name, dot, and a path.
             if file.is_empty() {
                 stderr.push_str("rm: cannot remove '': No such file or directory\n");
+                failed = true;
                 continue;
             }
             if matches!(
@@ -215,6 +294,7 @@ impl Builtin for Rm {
                 stderr.push_str(&format!(
                     "rm: refusing to remove '.' or '..' directory: skipping '{file}'\n"
                 ));
+                failed = true;
                 continue;
             }
             let path = resolve_path(ctx.cwd, file);
@@ -229,6 +309,7 @@ impl Builtin for Rm {
                      rm: use --no-preserve-root to override this failsafe\n",
                     file
                 ));
+                failed = true;
                 continue;
             }
 
@@ -241,46 +322,118 @@ impl Builtin for Rm {
                         "rm: cannot remove '{file}': {}\n",
                         io_error_reason(&e)
                     ));
+                    failed = true;
                     continue;
                 }
                 Err(e) => return Err(e),
             };
 
+            // `link/` is what the link leads to, and that is not removed.
+            if file.ends_with('/') && !meta.file_type.is_dir() {
+                stderr.push_str(&format!("rm: cannot remove '{file}': Not a directory\n"));
+                failed = true;
+                continue;
+            }
+
             // -d allows empty directories; only -r permits their contents.
             if meta.file_type.is_dir() && !recursive && !remove_dirs {
                 stderr.push_str(&format!("rm: cannot remove '{}': Is a directory\n", file));
+                failed = true;
                 continue;
+            }
+
+            if prompt == Prompt::Always {
+                let kind = match meta.file_type {
+                    FileType::Directory => match ctx.fs.read_dir(&path).await {
+                        Ok(entries) if entries.is_empty() => "directory",
+                        // Not removed below either.
+                        _ if !recursive => "",
+                        _ => {
+                            stderr.push_str(&format!(
+                                "rm: cannot remove '{file}': -i for the contents of a directory is not supported by bashkit\n"
+                            ));
+                            failed = true;
+                            continue;
+                        }
+                    },
+                    FileType::Symlink => "symbolic link",
+                    FileType::Fifo => "fifo",
+                    FileType::File if meta.size == 0 => "regular empty file",
+                    FileType::File => "regular file",
+                };
+                let question = format!("rm: remove {kind} '{file}'");
+                if !kind.is_empty() && !answers.ask(&ctx, &mut stderr, &question) {
+                    continue;
+                }
             }
 
             // -f ignores absent operands, including a disappearance after
             // lstat. Denials and host failures must never read as success.
+            let removed = match verbose {
+                true => removed_lines(&ctx, &path, file, &meta, recursive).await?,
+                false => String::new(),
+            };
             match ctx.fs.remove(&path, recursive).await {
-                Ok(()) => {}
+                Ok(()) => out.push_str(&removed),
                 Err(Error::Io(e)) if force && e.kind() == ErrorKind::NotFound => {}
                 Err(e @ Error::Io(_)) => {
                     stderr.push_str(&format!(
                         "rm: cannot remove '{file}': {}\n",
                         io_error_reason(&e)
                     ));
+                    failed = true;
                 }
                 Err(e) => return Err(e),
             }
         }
 
-        if stderr.is_empty() {
-            Ok(ExecResult::ok(String::new()))
-        } else {
-            Ok(ExecResult::err(stderr, 1))
+        // Questions alone are no failure, whatever the answer was.
+        let mut result = ExecResult::err(stderr, i32::from(failed));
+        result.stdout = out.into();
+        Ok(result)
+    }
+}
+
+/// What `rm -v` prints for `path`, shown as `name`: the contents of a
+/// directory come before the directory.
+async fn removed_lines(
+    ctx: &Context<'_>,
+    path: &Path,
+    name: &str,
+    meta: &Metadata,
+    recursive: bool,
+) -> Result<String> {
+    // Last line first, so that each directory is met before its contents.
+    let mut lines = Vec::new();
+    let mut todo = vec![(path.to_path_buf(), name.to_string(), meta.file_type)];
+    while let Some((path, name, kind)) = todo.pop() {
+        ctx.consume_budget_work(1)?;
+        if !kind.is_dir() {
+            lines.push(format!("removed '{name}'\n"));
+            continue;
+        }
+        lines.push(format!("removed directory '{name}'\n"));
+        if !recursive {
+            continue;
+        }
+        let mut entries = ctx.fs.read_dir(&path).await.unwrap_or_default();
+        entries.sort_by(|a, b| a.name.cmp(&b.name));
+        for entry in entries {
+            todo.push((
+                vfs_join(&path, &entry.name),
+                format!("{}/{}", name.trim_end_matches('/'), entry.name),
+                entry.metadata.file_type,
+            ));
         }
     }
+    lines.reverse();
+    Ok(lines.concat())
 }
 
 /// The cp builtin - copy files and directories.
 ///
-/// Usage: cp [-r] SOURCE... DEST
-///
-/// Options:
-///   -r, -R   Copy directories recursively
+/// Usage: cp [-inrTuv] SOURCE... DEST
+///        cp [-inru] -t DIRECTORY SOURCE...
 pub struct Cp;
 
 #[async_trait]
@@ -288,116 +441,49 @@ impl Builtin for Cp {
     async fn execute(&self, ctx: Context<'_>) -> Result<ExecResult> {
         if let Some(r) = super::check_help_version(
             ctx.args,
-            "Usage: cp [OPTION]... SOURCE... DEST\nCopy SOURCE to DEST, or multiple SOURCE(s) to DIRECTORY.\n\n  -r, -R\tcopy directories recursively\n      --help\tdisplay this help and exit\n      --version\toutput version information and exit\n",
+            "Usage: cp [OPTION]... SOURCE... DEST\n  or:  cp [OPTION]... -t DIRECTORY SOURCE...\nCopy SOURCE to DEST, or multiple SOURCE(s) to DIRECTORY.\n\n  -i, --interactive\task before overwriting (overrides an earlier -n)\n  -n, --no-clobber\tdo not overwrite an existing file (overrides an earlier -i)\n  -r, -R\t\tcopy directories recursively\n  -t, --target-directory=DIR\tcopy all SOURCE arguments into DIR\n  -T, --no-target-directory\ttreat DEST as a normal file\n      --update[=WHICH]\toverwrite which existing files:\n\t\t\tall, none, none-fail or older (default)\n  -u\t\t\tlike --update=older\n  -v, --verbose\t\tprint the name of each copied file\n      --help\tdisplay this help and exit\n      --version\toutput version information and exit\n",
             Some("cp (bashkit) 0.1"),
         ) {
             return Ok(r);
         }
 
-        // Reject unknown options like GNU cp. `-r`/`-R`/`-a` (and the long
-        // forms) copy directories recursively; the remaining flags are
-        // accepted and ignored. '--' ends options. `-n` (`--no-clobber`,
-        // `--update=none`) leaves existing destinations alone, silently and
-        // with status 0 like GNU cp; it wins over `-f`.
+        let (opts, mut sources) = match gnu_getopt("cp", ctx.args, CP_SHORT, CP_LONG, true, 1) {
+            Ok(parsed) => parsed,
+            Err(usage) => return Ok(usage),
+        };
+        let mut overwrite = Overwrite::new("cp");
         let mut recursive = false;
-        let mut no_clobber = false;
-        let mut files: Vec<&String> = Vec::new();
-        let mut opts_done = false;
-        for arg in ctx.args {
-            if opts_done {
-                files.push(arg);
-            } else if arg == "--" {
-                opts_done = true;
-            } else if let Some(long) = arg.strip_prefix("--") {
-                let name = long.split('=').next().unwrap_or("");
-                if matches!(name, "archive" | "recursive") {
-                    recursive = true;
-                }
-                if name == "no-clobber" || long == "update=none" {
-                    no_clobber = true;
-                }
-                match name {
-                    "archive"
-                    | "attributes-only"
-                    | "backup"
-                    | "copy-contents"
-                    | "dereference"
-                    | "no-dereference"
-                    | "force"
-                    | "interactive"
-                    | "link"
-                    | "no-clobber"
-                    | "one-file-system"
-                    | "parents"
-                    | "preserve"
-                    | "no-preserve"
-                    | "recursive"
-                    | "reflink"
-                    | "remove-destination"
-                    | "sparse"
-                    | "strip-trailing-slashes"
-                    | "symbolic-link"
-                    | "target-directory"
-                    | "no-target-directory"
-                    | "update"
-                    | "verbose"
-                    | "context" => {}
-                    _ => return Ok(super::invalid_option("cp", arg, 1)),
-                }
-            } else if arg.starts_with('-') && arg.len() > 1 {
-                for c in arg[1..].chars() {
-                    match c {
-                        'a' | 'r' | 'R' => recursive = true,
-                        'n' => no_clobber = true,
-                        'd' | 'f' | 'H' | 'i' | 'l' | 'L' | 'P' | 'p' | 's' | 't' | 'T' | 'u'
-                        | 'v' | 'x' | 'Z' => {}
-                        _ => return Ok(super::invalid_option("cp", &format!("-{c}"), 1)),
-                    }
-                }
-            } else {
-                files.push(arg);
+        for opt in &opts {
+            match overwrite.option(opt) {
+                Ok(true) => continue,
+                Ok(false) => {}
+                Err(failed) => return Ok(failed),
+            }
+            match opt.key {
+                'a' | 'r' | 'R' => recursive = true,
+                'f' => overwrite.forced = true,
+                'l' => overwrite.makes_link = Some("hard"),
+                's' => overwrite.makes_link = Some("symbolic"),
+                'v' => overwrite.verbose = true,
+                // Ignored: they change the new copy (a link or its file,
+                // the times), never what happens to another file.
+                'd' | 'H' | 'L' | 'P' | 'p' | 'x' | 'Z' => {}
+                key => return Ok(unsupported("cp", CP_LONG, key)),
             }
         }
-
-        if files.is_empty() {
-            return Ok(ExecResult::err("cp: missing file operand\n".to_string(), 1));
-        }
-        if files.len() < 2 {
-            return Ok(ExecResult::err(
-                "cp: missing destination file operand\n".to_string(),
-                1,
-            ));
-        }
-
-        let dest = files
-            .last()
-            .expect("files.last() valid: guarded by files.len() < 2 check above");
-        let sources = &files[..files.len() - 1];
-        let Some(dest_path) = resolve_file_operand(ctx.cwd, dest) else {
-            return Ok(ExecResult::err(
-                "cp: cannot create regular file '': No such file or directory\n",
-                1,
-            ));
+        let dest = match overwrite
+            .destination(&ctx, &mut sources, |_| {
+                "cannot create regular file '': No such file or directory".to_string()
+            })
+            .await
+        {
+            Ok(dest) => dest,
+            Err(failed) => return Ok(failed),
         };
 
-        // Check if destination is a directory
-        let dest_is_dir = if let Ok(meta) = ctx.fs.stat(&dest_path).await {
-            meta.file_type.is_dir()
-        } else {
-            false
-        };
-
-        if sources.len() > 1 && !dest_is_dir {
-            return Ok(ExecResult::err(
-                format!("cp: target '{}' is not a directory\n", dest),
-                1,
-            ));
-        }
-
-        let mut stderr = String::new();
-        for source in sources {
+        for source in &sources {
             let Some(src_path) = resolve_file_operand(ctx.cwd, source) else {
-                stderr.push_str("cp: cannot stat '': No such file or directory\n");
+                overwrite.fail("cannot stat '': No such file or directory");
                 continue;
             };
             // Path::file_name normalizes away a trailing dot, but cp treats
@@ -406,77 +492,136 @@ impl Builtin for Cp {
                 .rsplit(std::path::is_separator)
                 .find(|component| !component.is_empty())
                 == Some(".");
-
-            let final_dest = if dest_is_dir {
-                // Copy into directory
-                let filename = if contents_only {
-                    ".".to_string()
-                } else {
-                    Path::new(source)
-                        .file_name()
-                        .map(|s| s.to_string_lossy().to_string())
-                        .unwrap_or_else(|| source.to_string())
-                };
-                vfs_join(&dest_path, &filename)
+            let filename = if contents_only {
+                ".".to_string()
             } else {
-                dest_path.clone()
+                last_component(source)
             };
+            let (final_dest, shown) = dest.of(&filename);
 
-            let src_is_dir = ctx
-                .fs
-                .stat(&src_path)
-                .await
-                .is_ok_and(|m| m.file_type.is_dir());
-            if src_is_dir {
+            let meta = match ctx.fs.stat(&src_path).await {
+                Ok(meta) => meta,
+                Err(e) => {
+                    overwrite.fail(format!("cannot stat '{source}': {}", io_error_reason(&e)));
+                    continue;
+                }
+            };
+            if meta.file_type.is_dir() {
                 if !recursive {
-                    stderr.push_str(&format!(
-                        "cp: -r not specified; omitting directory '{source}'\n"
-                    ));
+                    overwrite.fail(format!("-r not specified; omitting directory '{source}'"));
                     continue;
                 }
                 if final_dest.starts_with(&src_path) {
-                    let shown = if dest_is_dir {
-                        let name = if contents_only {
-                            ".".to_string()
-                        } else {
-                            Path::new(source.as_str())
-                                .file_name()
-                                .map(|s| s.to_string_lossy().into_owned())
-                                .unwrap_or_default()
-                        };
-                        format!("{}/{name}", dest.trim_end_matches('/'))
-                    } else {
-                        dest.to_string()
-                    };
-                    stderr.push_str(&format!(
-                        "cp: cannot copy a directory, '{source}', into itself, '{shown}'\n"
+                    overwrite.fail(format!(
+                        "cannot copy a directory, '{source}', into itself, '{shown}'"
                     ));
                     continue;
                 }
-                if let Err(msg) = copy_tree(&ctx, &src_path, &final_dest, no_clobber).await? {
-                    stderr.push_str(&format!("cp: {msg}\n"));
+                let (from, to) = ((source.as_str(), &*src_path), (&*shown, &*final_dest));
+                if overwrite.refuses_link(&ctx, from, to).await {
+                    continue;
+                }
+                overwrite.tree = Some((src_path.clone(), source.clone()));
+                if let Err(msg) =
+                    copy_tree(&ctx, &src_path, &final_dest, shown, &mut overwrite).await?
+                {
+                    overwrite.fail(msg);
                 }
                 continue;
             }
 
-            if no_clobber && ctx.fs.lstat(&final_dest).await.is_ok() {
+            if let Some(why) = dest.refuses_file() {
+                overwrite.fail(format!("cannot create regular file '{shown}': {why}"));
                 continue;
             }
-            if let Err(e) = ctx.fs.copy(&src_path, &final_dest).await {
-                stderr.push_str(&format!(
-                    "cp: cannot copy '{}': {}\n",
-                    source,
-                    crate::error::io_error_reason(&e)
-                ));
+            let (from, to) = ((source.as_str(), &*src_path), (&*shown, &*final_dest));
+            if overwrite.refuses_same_file(&ctx, from, to, true).await {
+                continue;
+            }
+            let there = overwrite.look_for_file(&ctx, &shown, &final_dest).await;
+            let from = (source.as_str(), &*src_path, &meta);
+            if !overwrite.allows(&ctx, from, (&shown, &final_dest), there) {
+                continue;
+            }
+            match ctx.fs.copy(&src_path, &final_dest).await {
+                Ok(()) => {
+                    overwrite.copied(source, &shown);
+                    overwrite.wrote(&src_path, final_dest);
+                }
+                Err(e) => {
+                    overwrite.fail(format!("cannot copy '{source}': {}", io_error_reason(&e)));
+                }
             }
         }
 
-        if stderr.is_empty() {
-            Ok(ExecResult::ok(String::new()))
-        } else {
-            Ok(ExecResult::err(stderr, 1))
-        }
+        let copied = std::mem::take(&mut overwrite.copied);
+        Ok(overwrite.finish(copied))
     }
+}
+
+const CP_SHORT: &str = "abdfHilLnPprRsS:t:TuvxZ";
+/// `A`, `D` and `Q` are keys only, for long options without a short one.
+const CP_LONG: &[(&str, OptArg, char)] = &[
+    ("archive", OptArg::No, 'a'),
+    ("attributes-only", OptArg::No, 'A'),
+    ("backup", OptArg::Optional, 'b'),
+    ("copy-contents", OptArg::No, 'p'),
+    ("dereference", OptArg::No, 'L'),
+    ("no-dereference", OptArg::No, 'P'),
+    ("force", OptArg::No, 'f'),
+    ("interactive", OptArg::No, 'i'),
+    ("link", OptArg::No, 'l'),
+    ("no-clobber", OptArg::No, 'n'),
+    ("one-file-system", OptArg::No, 'x'),
+    ("parents", OptArg::No, 'Q'),
+    ("preserve", OptArg::Optional, 'p'),
+    ("no-preserve", OptArg::Required, 'p'),
+    ("recursive", OptArg::No, 'r'),
+    ("reflink", OptArg::Optional, 'p'),
+    ("remove-destination", OptArg::No, 'D'),
+    ("sparse", OptArg::Required, 'p'),
+    ("strip-trailing-slashes", OptArg::No, 'p'),
+    ("suffix", OptArg::Required, 'S'),
+    ("symbolic-link", OptArg::No, 's'),
+    ("target-directory", OptArg::Required, 't'),
+    ("no-target-directory", OptArg::No, 'T'),
+    ("update", OptArg::Optional, 'u'),
+    ("verbose", OptArg::No, 'v'),
+    ("context", OptArg::Optional, 'Z'),
+];
+
+/// The name that `source` gets in a target directory.
+fn last_component(source: &str) -> String {
+    Path::new(source)
+        .file_name()
+        .map_or_else(|| source.to_string(), |s| s.to_string_lossy().into_owned())
+}
+
+/// Make a link to `target` at `dst`. A file that is there stays if the link
+/// cannot be made, as on a mount that refuses the target.
+async fn place_link(ctx: &Context<'_>, target: &Path, dst: &Path) -> Result<()> {
+    match ctx.fs.lstat(dst).await {
+        Err(_) => return ctx.fs.symlink(target, dst).await,
+        Ok(there) if there.file_type.is_symlink() => {
+            // It may be the source itself, by another path.
+            if ctx.fs.read_link(dst).await.is_ok_and(|t| t == target) {
+                return Ok(());
+            }
+        }
+        Ok(_) => {}
+    }
+    let parent = dst.parent().unwrap_or(Path::new("/"));
+    let beside = vfs_join(parent, format!(".cp-{}", mktemp_random(0, 10)));
+    ctx.fs.symlink(target, &beside).await?;
+    // A mounted directory does not rename over a link.
+    let mut placed = ctx.fs.remove(dst, false).await;
+    if placed.is_ok() {
+        placed = ctx.fs.rename(&beside, dst).await;
+    }
+    if placed.is_err() {
+        let _ = ctx.fs.remove(&beside, false).await;
+    }
+    placed
 }
 
 /// Future returned by [`copy_tree`]: outer `Err` aborts, inner `Err` is a
@@ -487,14 +632,16 @@ pub(crate) type CopyTreeFuture<'a> = std::pin::Pin<
 
 /// Recursively copy `src` to `dst` (GNU `cp -R` without `-L`: symlinks are
 /// recreated, not followed). The outer error is cancellation/budget; the
-/// inner one is a user-facing message for the first failed entry.
+/// inner one is a user-facing message for the first failed entry. `shown` is
+/// `dst` in messages; `overwrite` decides on files that are there already.
 pub(crate) fn copy_tree<'a>(
     ctx: &'a Context<'_>,
     src: &'a Path,
     dst: &'a Path,
-    no_clobber: bool,
+    shown: String,
+    overwrite: &'a mut Overwrite,
 ) -> CopyTreeFuture<'a> {
-    copy_tree_entry(ctx, src, dst, no_clobber, None)
+    copy_tree_entry(ctx, src, dst, shown, overwrite, None)
 }
 
 /// [`copy_tree`] for an entry whose `lstat` metadata may already be known
@@ -503,8 +650,9 @@ fn copy_tree_entry<'a>(
     ctx: &'a Context<'_>,
     src: &'a Path,
     dst: &'a Path,
-    no_clobber: bool,
-    known: Option<crate::fs::Metadata>,
+    shown: String,
+    overwrite: &'a mut Overwrite,
+    known: Option<Metadata>,
 ) -> CopyTreeFuture<'a> {
     Box::pin(async move {
         ctx.consume_budget_work(1)?;
@@ -516,12 +664,12 @@ fn copy_tree_entry<'a>(
             },
         };
         if meta.file_type.is_dir() {
-            match ctx.fs.stat(dst).await {
+            // Not through a link: what it leads to is another directory.
+            match Overwrite::look(ctx, &shown, dst).await {
                 Ok(m) if m.file_type.is_dir() => {}
                 Ok(_) => {
                     return Ok(Err(format!(
-                        "cannot overwrite non-directory '{}' with directory '{}'",
-                        dst.display(),
+                        "cannot overwrite non-directory '{shown}' with directory '{}'",
                         src.display()
                     )));
                 }
@@ -533,25 +681,53 @@ fn copy_tree_entry<'a>(
                         )));
                     }
                     let _ = ctx.fs.chmod(dst, meta.mode).await;
+                    overwrite.copied_in_tree(src, &shown);
                 }
             }
-            let entries = match ctx.fs.read_dir(src).await {
+            let mut entries = match ctx.fs.read_dir(src).await {
                 Ok(e) => e,
                 Err(e) => return Ok(Err(format!("cannot access '{}': {e}", src.display()))),
             };
+            if overwrite.looks_first() {
+                // A filesystem lists in any order. Each answer to `-i` must
+                // meet the same file every time.
+                entries.sort_by(|a, b| a.name.cmp(&b.name));
+            }
             for entry in entries {
                 let from = vfs_join(src, &entry.name);
                 let to = vfs_join(dst, &entry.name);
+                let shown = format!("{shown}/{}", entry.name);
                 if let Err(msg) =
-                    copy_tree_entry(ctx, &from, &to, no_clobber, Some(entry.metadata)).await?
+                    copy_tree_entry(ctx, &from, &to, shown, overwrite, Some(entry.metadata)).await?
                 {
                     return Ok(Err(msg));
                 }
             }
             return Ok(Ok(()));
         }
-        if no_clobber && ctx.fs.lstat(dst).await.is_ok() {
-            return Ok(Ok(()));
+        // A link is copied as a link, so the types always count: some
+        // filesystems put a link in the place of a whole directory.
+        let is_link = meta.file_type.is_symlink();
+        if is_link || overwrite.looks_first() {
+            let there = if is_link {
+                Overwrite::look(ctx, &shown, dst).await
+            } else {
+                overwrite.look_for_file(ctx, &shown, dst).await
+            };
+            let name = src.to_string_lossy();
+            // `cp -rT s d` with a link `s/f` to `d/f`. A second copy meets the
+            // same link, which is no loss.
+            if is_link
+                && there.as_ref().is_ok_and(|m| !m.file_type.is_symlink())
+                && overwrite
+                    .refuses_same_file(ctx, (&name, src), (&shown, dst), false)
+                    .await
+            {
+                return Ok(Ok(()));
+            }
+            if !overwrite.allows(ctx, (&name, src, &meta), (&shown, dst), there) {
+                return Ok(Ok(()));
+            }
         }
         if meta.file_type.is_symlink() {
             let target = match ctx.fs.read_link(src).await {
@@ -563,154 +739,130 @@ fn copy_tree_entry<'a>(
                     )));
                 }
             };
-            if ctx.fs.lstat(dst).await.is_ok() {
-                let _ = ctx.fs.remove(dst, false).await;
+            if let Err(e) = place_link(ctx, &target, dst).await {
+                return Ok(Err(format!("cannot create symbolic link '{shown}': {e}")));
             }
-            return Ok(ctx
-                .fs
-                .symlink(&target, dst)
-                .await
-                .map_err(|e| format!("cannot create symbolic link '{}': {e}", dst.display())));
-        }
-        Ok(ctx.fs.copy(src, dst).await.map_err(|e| {
-            format!(
+        } else if let Err(e) = ctx.fs.copy(src, dst).await {
+            return Ok(Err(format!(
                 "cannot copy '{}': {}",
                 src.display(),
-                crate::error::io_error_reason(&e)
-            )
-        }))
+                io_error_reason(&e)
+            )));
+        }
+        overwrite.copied_in_tree(src, &shown);
+        Ok(Ok(()))
     })
 }
 
 /// The mv builtin - move (rename) files.
 ///
-/// Usage: mv SOURCE... DEST
+/// Usage: mv [-finTuv] SOURCE... DEST
+///        mv [-finuv] -t DIRECTORY SOURCE...
 pub struct Mv;
+
+const MV_SHORT: &str = "bfinS:t:TuvZ";
+const MV_LONG: &[(&str, OptArg, char)] = &[
+    ("backup", OptArg::Optional, 'b'),
+    ("context", OptArg::No, 'Z'),
+    ("force", OptArg::No, 'f'),
+    ("interactive", OptArg::No, 'i'),
+    ("no-clobber", OptArg::No, 'n'),
+    ("no-target-directory", OptArg::No, 'T'),
+    ("strip-trailing-slashes", OptArg::No, 'Z'),
+    ("suffix", OptArg::Required, 'S'),
+    ("target-directory", OptArg::Required, 't'),
+    ("update", OptArg::Optional, 'u'),
+    ("verbose", OptArg::No, 'v'),
+];
 
 #[async_trait]
 impl Builtin for Mv {
     async fn execute(&self, ctx: Context<'_>) -> Result<ExecResult> {
         if let Some(r) = super::check_help_version(
             ctx.args,
-            "Usage: mv [OPTION]... SOURCE... DEST\nRename SOURCE to DEST, or move SOURCE(s) to DIRECTORY.\n\n      --help\tdisplay this help and exit\n      --version\toutput version information and exit\n",
+            "Usage: mv [OPTION]... SOURCE... DEST\n  or:  mv [OPTION]... -t DIRECTORY SOURCE...\nRename SOURCE to DEST, or move SOURCE(s) to DIRECTORY.\n\n  -f, --force\tdo not ask before overwriting\n  -i, --interactive\task before overwriting\n  -n, --no-clobber\tdo not overwrite an existing file\n\t\t\tof -f, -i and -n, the last one counts\n  -t, --target-directory=DIR\tmove all SOURCE arguments into DIR\n  -T, --no-target-directory\ttreat DEST as a normal file\n      --update[=WHICH]\toverwrite which existing files:\n\t\t\tall, none, none-fail or older (default)\n  -u\t\t\tlike --update=older\n  -v, --verbose\t\tprint the name of each moved file\n      --help\tdisplay this help and exit\n      --version\toutput version information and exit\n",
             Some("mv (bashkit) 0.1"),
         ) {
             return Ok(r);
         }
 
-        // Reject unknown options like GNU mv; accept-and-ignore the rest.
-        // '--' ends option parsing.
-        let mut files: Vec<&String> = Vec::new();
-        let mut opts_done = false;
-        for arg in ctx.args {
-            if opts_done {
-                files.push(arg);
-            } else if arg == "--" {
-                opts_done = true;
-            } else if let Some(long) = arg.strip_prefix("--") {
-                match long.split('=').next().unwrap_or("") {
-                    "backup"
-                    | "force"
-                    | "interactive"
-                    | "no-clobber"
-                    | "no-target-directory"
-                    | "strip-trailing-slashes"
-                    | "suffix"
-                    | "target-directory"
-                    | "update"
-                    | "verbose"
-                    | "context" => {}
-                    _ => return Ok(super::invalid_option("mv", arg, 1)),
-                }
-            } else if arg.starts_with('-') && arg.len() > 1 {
-                for c in arg[1..].chars() {
-                    match c {
-                        'b' | 'f' | 'i' | 'n' | 'T' | 't' | 'u' | 'v' | 'Z' => {}
-                        _ => return Ok(super::invalid_option("mv", &format!("-{c}"), 1)),
-                    }
-                }
-            } else {
-                files.push(arg);
+        let (opts, mut sources) = match gnu_getopt("mv", ctx.args, MV_SHORT, MV_LONG, true, 1) {
+            Ok(parsed) => parsed,
+            Err(usage) => return Ok(usage),
+        };
+        let mut overwrite = Overwrite::new("mv");
+        let mut verbose = false;
+        for opt in &opts {
+            match overwrite.option(opt) {
+                Ok(true) => continue,
+                Ok(false) => {}
+                Err(failed) => return Ok(failed),
+            }
+            match opt.key {
+                'f' => overwrite.force(),
+                'v' => verbose = true,
+                // GNU does nothing for -Z without SELinux either, and
+                // operands lose their trailing slashes in any case.
+                'Z' => {}
+                key => return Ok(unsupported("mv", MV_LONG, key)),
             }
         }
-
-        if files.is_empty() {
-            return Ok(ExecResult::err("mv: missing file operand\n".to_string(), 1));
-        }
-        if files.len() < 2 {
-            return Ok(ExecResult::err(
-                "mv: missing destination file operand\n".to_string(),
-                1,
-            ));
-        }
-
-        let dest = files
-            .last()
-            .expect("files.last() valid: guarded by files.len() < 2 check above");
-        let sources = &files[..files.len() - 1];
-        let Some(dest_path) = resolve_file_operand(ctx.cwd, dest) else {
-            return Ok(ExecResult::err(
-                format!(
-                    "mv: cannot move '{}' to '': No such file or directory\n",
-                    sources[0]
-                ),
-                1,
-            ));
+        let dest = match overwrite
+            .destination(&ctx, &mut sources, |source| {
+                format!("cannot move '{source}' to '': No such file or directory")
+            })
+            .await
+        {
+            Ok(dest) => dest,
+            Err(failed) => return Ok(failed),
         };
 
-        // Check if destination is a directory
-        let dest_is_dir = if let Ok(meta) = ctx.fs.stat(&dest_path).await {
-            meta.file_type.is_dir()
-        } else {
-            false
-        };
-
-        if sources.len() > 1 && !dest_is_dir {
-            return Ok(ExecResult::err(
-                format!("mv: target '{}' is not a directory\n", dest),
-                1,
-            ));
-        }
-
-        let mut errors = super::OperandErrors::default();
-        for source in sources {
+        let mut out = String::new();
+        for source in &sources {
             let Some(src_path) = resolve_file_operand(ctx.cwd, source) else {
-                errors.add(ExecResult::err(
-                    "mv: cannot stat '': No such file or directory\n",
-                    1,
-                ));
+                overwrite.fail("cannot stat '': No such file or directory");
                 continue;
             };
-
-            let final_dest = if dest_is_dir {
-                // Move into directory
-                let filename = Path::new(source)
-                    .file_name()
-                    .map(|s| s.to_string_lossy().to_string())
-                    .unwrap_or_else(|| source.to_string());
-                vfs_join(&dest_path, &filename)
-            } else {
-                dest_path.clone()
+            let meta = match ctx.fs.lstat(&src_path).await {
+                Ok(meta) => meta,
+                Err(e) => {
+                    overwrite.fail(format!("cannot stat '{source}': {}", io_error_reason(&e)));
+                    continue;
+                }
             };
-
-            if let Err(e) = ctx.fs.rename(&src_path, &final_dest).await {
-                errors.add(ExecResult::err(
-                    match &e {
-                        crate::Error::Io(io) if io.kind() == std::io::ErrorKind::NotFound => {
-                            format!("mv: cannot stat '{source}': No such file or directory\n")
-                        }
-                        _ => format!(
-                            "mv: cannot move '{source}': {}\n",
-                            crate::error::io_error_reason(&e)
-                        ),
-                    },
-                    1,
-                ));
+            let (final_dest, shown) = dest.of(&last_component(source));
+            let to = (&*shown, &*final_dest);
+            if overwrite.refuses_link(&ctx, (source, &src_path), to).await {
                 continue;
+            }
+            if let Some(why) = dest.refuses_file().filter(|_| !meta.file_type.is_dir()) {
+                overwrite.fail(format!("cannot move '{source}' to '{shown}': {why}"));
+                continue;
+            }
+            let from = (source.as_str(), &*src_path);
+            if overwrite.refuses_same_file(&ctx, from, to, false).await {
+                continue;
+            }
+            let there = Overwrite::look(&ctx, &shown, &final_dest).await;
+            let from = (source.as_str(), &*src_path, &meta);
+            if !overwrite.allows(&ctx, from, (&shown, &final_dest), there) {
+                continue;
+            }
+            match ctx.fs.rename(&src_path, &final_dest).await {
+                Ok(()) => {
+                    if verbose {
+                        out.push_str(&format!("renamed '{source}' -> '{shown}'\n"));
+                    }
+                    overwrite.wrote(&src_path, final_dest);
+                }
+                Err(e) => overwrite.fail(format!(
+                    "cannot move '{source}' to '{shown}': {}",
+                    io_error_reason(&e)
+                )),
             }
         }
 
-        Ok(errors.finish(ExecResult::ok(String::new())))
+        Ok(overwrite.finish(out))
     }
 }
 
@@ -1180,45 +1332,36 @@ impl Builtin for Chown {
             return Ok(r);
         }
 
-        // Reject unknown options like GNU chown; accept-and-ignore the rest
-        // (ownership is a no-op in the VFS). '--' ends option parsing.
-        let mut recursive = false;
-        let mut positional: Vec<&str> = Vec::new();
-        let mut opts_done = false;
-        for arg in ctx.args {
-            if opts_done {
-                positional.push(arg);
-            } else if arg == "--" {
-                opts_done = true;
-            } else if let Some(long) = arg.strip_prefix("--") {
-                match long.split('=').next().unwrap_or("") {
-                    "recursive" => recursive = true,
-                    "changes" | "dereference" | "no-dereference" | "from" | "silent" | "quiet"
-                    | "reference" | "verbose" => {}
-                    _ => return Ok(super::invalid_option("chown", arg, 1)),
-                }
-            } else if arg.starts_with('-') && arg.len() > 1 {
-                for c in arg[1..].chars() {
-                    match c {
-                        'R' => recursive = true,
-                        'c' | 'f' | 'h' | 'v' | 'H' | 'L' | 'P' => {}
-                        _ => return Ok(super::invalid_option("chown", &format!("-{c}"), 1)),
-                    }
-                }
-            } else {
-                positional.push(arg);
-            }
-        }
-        let _ = recursive; // accepted but irrelevant in VFS
+        // Ownership does not change in the VFS, so no option has an effect.
+        let (opts, positional) =
+            match gnu_getopt("chown", ctx.args, "RcfhvHLP", CHOWN_LONG, true, 1) {
+                Ok(parsed) => parsed,
+                Err(usage) => return Ok(usage),
+            };
+        let reference = opts.into_iter().rev().find(|opt| opt.key == 'r');
+        let reference = reference.and_then(|opt| opt.value);
 
-        if positional.len() < 2 {
+        if let Some(file) = &reference
+            && !ctx
+                .fs
+                .exists(&resolve_path(ctx.cwd, file))
+                .await
+                .unwrap_or(false)
+        {
+            return Ok(ExecResult::err(
+                format!("chown: failed to get attributes of '{file}': No such file or directory\n"),
+                1,
+            ));
+        }
+        // The owner is taken but not applied. `--reference` stands for it.
+        let owners = usize::from(reference.is_none());
+        if positional.len() <= owners {
             return Ok(ExecResult::err("chown: missing operand\n".to_string(), 1));
         }
 
         // Validate that target files exist
-        let _owner = positional[0]; // accepted but not applied
         let mut errors = super::OperandErrors::default();
-        for file in &positional[1..] {
+        for file in &positional[owners..] {
             let path = resolve_path(ctx.cwd, file);
             if !ctx.fs.exists(&path).await.unwrap_or(false) {
                 errors.add(ExecResult::err(
@@ -1235,6 +1378,20 @@ impl Builtin for Chown {
         Ok(errors.finish(ExecResult::ok(String::new())))
     }
 }
+
+const CHOWN_LONG: &[(&str, OptArg, char)] = &[
+    ("changes", OptArg::No, 'c'),
+    ("dereference", OptArg::No, 'd'),
+    ("from", OptArg::Required, 'F'),
+    ("no-dereference", OptArg::No, 'h'),
+    ("no-preserve-root", OptArg::No, 'n'),
+    ("preserve-root", OptArg::No, 'n'),
+    ("quiet", OptArg::No, 'f'),
+    ("recursive", OptArg::No, 'R'),
+    ("reference", OptArg::Required, 'r'),
+    ("silent", OptArg::No, 'f'),
+    ("verbose", OptArg::No, 'v'),
+];
 
 /// The mktemp builtin - create temporary files or directories.
 ///

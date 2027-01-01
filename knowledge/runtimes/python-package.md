@@ -265,6 +265,16 @@ re-attach raced `Py_FinalizeEx` and aborted the process on CPython < 3.13
 (TM-PY-030 variant 4). Joining the private-loop worker is therefore necessary
 but not sufficient: it proves the worker finished, not that the thread waiting
 on it has.
+
+Thread states (#3359): a plain callback under `await execute()` runs on a tokio
+worker, which Python did not start. `attach_worker` gives such a thread one
+Python thread state at its first callback and keeps it detached between them,
+until the thread ends or the interpreter exits. `Python::attach` alone makes and
+destroys a state per call (30 us, and `threading.local()` is empty each time).
+Because the state is shared by all shells whose callbacks land on that thread,
+host filesystem methods and lazy file providers run in an empty `Context` there,
+and builtins in a copy of the caller's. New callback paths use `attach_worker`.
+
 Without that drain, `call_soon_threadsafe` can wake Python, which exits while
 the native worker still owns attached references; CPython can destroy its thread
 state before tuple cleanup, causing a native crash. Future deliveries skip Python
@@ -330,7 +340,7 @@ Outbound HTTP (`curl`, `wget`, `http`) is gated behind `NetworkAllowlist` in
 the Rust core and exposed via the optional `network=` kwarg on `Bash(...)`
 and `BashTool(...)`: a dict with `allow` (URL patterns) **or**
 `allow_all=True`, plus optional `block_private_ips` (default `True`) and
-`timeout_seconds` (one request, at most 600).
+`timeout_seconds` (one request, at most 600) and `max_response_bytes` (one answer).
 Omitting `network=` leaves the network disabled (secure default).
 
 The `bashkit-python` crate compiles the core with `http_client`, so `reqwest`

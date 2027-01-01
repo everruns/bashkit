@@ -10,6 +10,7 @@
 #     automatic provenance)
 #
 # Derive the bindgen CLI from Cargo.lock; never duplicate its schema version.
+# THREAT[TM-INF-038]: no job here may use the Actions cache.
 
 name: Publish Web
 
@@ -67,8 +68,6 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
 
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-
       - name: Install wasm-bindgen-cli
         run: bash scripts/install-wasm-bindgen.sh
 
@@ -102,6 +101,16 @@ jobs:
           export PLAYWRIGHT_MODULE="$RUNNER_TEMP/bashkit-browser-test/node_modules/playwright/index.mjs"
           export CHROME_EXECUTABLE=$(node --input-type=module -e 'const {chromium} = await import(process.env.PLAYWRIGHT_MODULE); console.log(chromium.executablePath())')
           node crates/bashkit-wasm/scripts/test-runtime-browser.mjs
+
+      - name: Build git bundle
+        run: BASHKIT_WASM_VARIANT=git BASHKIT_WASM_FEATURES=terminal,git bash crates/bashkit-wasm/scripts/build.sh release
+
+      - name: Git scripts recorded from git itself, and Chromium
+        run: |
+          BASHKIT_WASM_VARIANT=git node --test crates/bashkit-wasm/__test__/git.test.mjs
+          export PLAYWRIGHT_MODULE="$RUNNER_TEMP/bashkit-browser-test/node_modules/playwright/index.mjs"
+          export CHROME_EXECUTABLE=$(node --input-type=module -e 'const {chromium} = await import(process.env.PLAYWRIGHT_MODULE); console.log(chromium.executablePath())')
+          node crates/bashkit-wasm/scripts/test-git-browser.mjs
 
       - name: Browser compatibility and transfer-size gates
         run: |
@@ -137,6 +146,7 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
         with:
           node-version: "24.22.1"
+          package-manager-cache: false # TM-INF-038
 
       - name: Require npm with trusted publishing (>= 11.5.1)
         # npm trusted publishing (GitHub OIDC -> short-lived publish token)

@@ -46,6 +46,7 @@ mod compgen;
 mod coreutils_extra;
 mod csv;
 mod curl;
+pub(crate) use curl::args as curl_args;
 mod cuttr;
 mod date;
 mod dd;
@@ -95,6 +96,7 @@ mod nano;
 mod navigation;
 mod nl;
 mod numfmt;
+mod overwrite;
 #[cfg(feature = "terminal")]
 mod pager;
 mod parallel;
@@ -1681,15 +1683,21 @@ impl StdoutStream {
         self
     }
 
+    /// The largest part that goes out in one write.
+    pub(crate) fn chunk_bytes(&self) -> usize {
+        self.output.chunk_bytes()
+    }
+
     /// Print `data`: what is due goes out, waiting for room in the pipe.
     /// False once nobody reads.
     pub(crate) async fn write(&self, data: &[u8]) -> Result<bool> {
         // In parts, so that a long record is not held a second time.
+        let part_bytes = self.chunk_bytes();
         let mut data = data;
         while !data.is_empty() {
             let (due, part) = {
                 let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner());
-                let room = STREAM_CHUNK_BYTES - held.len() % STREAM_CHUNK_BYTES;
+                let room = part_bytes - held.len() % part_bytes;
                 let (part, later) = data.split_at(room.min(data.len()));
                 data = later;
                 if held.is_empty() {

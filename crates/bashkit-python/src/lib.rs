@@ -245,6 +245,37 @@ fn interpreter_at_exit() -> bool {
     INTERPRETER_AT_EXIT.load(Ordering::Acquire)
 }
 
+/// `Python::attach` for a callback, which may run on a thread that Python did
+/// not start. Without a kept thread state, attaching there makes one and
+/// detaching destroys it: 30 us a call, and `threading.local()` data of the
+/// callback is gone each time (#3359).
+fn attach_worker<R>(f: impl for<'py> FnOnce(Python<'py>) -> R) -> R {
+    #[cfg(not(target_family = "wasm"))]
+    async_bridge::keep_thread_state();
+    Python::attach(f)
+}
+
+/// Call `callable`. On a worker thread it runs in an empty Context of its own:
+/// the thread and its state are shared by every interpreter of the process, so
+/// a ContextVar set in one callback must not show up in the next one.
+fn call_in_own_context<'py>(
+    callable: &Bound<'py, PyAny>,
+    args: Bound<'py, pyo3::types::PyTuple>,
+) -> PyResult<Bound<'py, PyAny>> {
+    #[cfg(not(target_family = "wasm"))]
+    if async_bridge::is_kept_thread() {
+        let py = callable.py();
+        let run = py
+            .import("contextvars")?
+            .call_method0("Context")?
+            .getattr("run")?;
+        let mut all = vec![callable.clone()];
+        all.extend(args.iter());
+        return run.call1(pyo3::types::PyTuple::new(py, all)?);
+    }
+    callable.call1(args)
+}
+
 /// Registered with `atexit` at module import; not part of the public API.
 #[pyfunction]
 fn _mark_interpreter_at_exit(_py: Python<'_>) {
@@ -362,6 +393,7 @@ struct PyNetworkConfig {
     allow_all: bool,
     block_private_ips: bool,
     timeout: Option<Duration>,
+    max_response_bytes: Option<usize>,
     credentials: Vec<PyCredentialInjection>,
     credential_placeholders: Vec<PyCredentialPlaceholder>,
 }
@@ -421,6 +453,10 @@ impl PyNetworkConfig {
             let limits = builder.execution_profile().http_limits().clone();
             builder = builder.http_limits(limits.timeout(timeout));
         }
+        if let Some(bytes) = self.max_response_bytes {
+            let limits = builder.execution_profile().http_limits().clone();
+            builder = builder.http_limits(limits.max_response_bytes(bytes));
+        }
         for inj in &self.credentials {
             builder = builder.credential(&inj.pattern, inj.spec.clone().into_credential());
         }
@@ -467,6 +503,7 @@ fn parse_network_config(network: Option<&Bound<'_, PyDict>>) -> PyResult<Option<
             "allow_all",
             "block_private_ips",
             "timeout_seconds",
+            "max_response_bytes",
             "credentials",
             "credential_placeholders",
         ];
@@ -474,7 +511,7 @@ fn parse_network_config(network: Option<&Bound<'_, PyDict>>) -> PyResult<Option<
             let key: String = key_obj.extract()?;
             if !KNOWN_KEYS.contains(&key.as_str()) {
                 return Err(PyValueError::new_err(format!(
-                    "network: unknown key '{key}' (supported: allow, allow_all, block_private_ips, timeout_seconds, credentials, credential_placeholders)"
+                    "network: unknown key '{key}' (supported: allow, allow_all, block_private_ips, timeout_seconds, max_response_bytes, credentials, credential_placeholders)"
                 )));
             }
         }
@@ -526,6 +563,18 @@ fn parse_network_config(network: Option<&Bound<'_, PyDict>>) -> PyResult<Option<
             _ => None,
         };
 
+        let max_response_bytes = match dict.get_item("max_response_bytes")? {
+            Some(value) if !value.is_none() => match value.extract::<i64>()? {
+                bytes if bytes > 0 => Some(usize::try_from(bytes).unwrap_or(usize::MAX)),
+                _ => {
+                    return Err(PyValueError::new_err(
+                        "network['max_response_bytes'] must be above 0",
+                    ));
+                }
+            },
+            _ => None,
+        };
+
         let credentials = parse_credential_injections(dict.get_item("credentials")?.as_ref())?;
         let credential_placeholders =
             parse_credential_placeholders(dict.get_item("credential_placeholders")?.as_ref())?;
@@ -535,6 +584,7 @@ fn parse_network_config(network: Option<&Bound<'_, PyDict>>) -> PyResult<Option<
             allow_all,
             block_private_ips,
             timeout,
+            max_response_bytes,
             credentials,
             credential_placeholders,
         }))
@@ -895,8 +945,9 @@ impl PythonLazyFilesFs {
         // THREAT[TM-DOS-FFI]: Lazy Python file providers are host callbacks
         // reachable from sandboxed reads; cap returned bytes before copying into
         // Rust-owned VFS data, then keep the provider retryable if VFS write fails.
-        let loaded = Python::attach(|py| -> std::result::Result<Vec<u8>, String> {
-            let value = provider.bind(py).call0().map_err(|e| e.to_string())?;
+        let loaded = attach_worker(|py| -> std::result::Result<Vec<u8>, String> {
+            let value = call_in_own_context(provider.bind(py), pyo3::types::PyTuple::empty(py))
+                .map_err(|e| e.to_string())?;
             let text = value.cast::<PyString>().map_err(|_| {
                 format!(
                     "{PY_FILE_PROVIDER_TYPE_ERROR_PREFIX}file provider for '{}' must return str",
@@ -2342,10 +2393,18 @@ impl PyFileSystem {
 
     /// A file system that `host`, a Python object, answers (#3322).
     #[staticmethod]
-    #[pyo3(signature = (host, *, max_file_size=None))]
-    fn host(host: &Bound<'_, PyAny>, max_file_size: Option<u64>) -> PyResult<Self> {
-        let limit = max_file_size.unwrap_or(FsLimits::default().max_file_size);
-        let fs = PosixFs::new(host_fs::PyHostFs::new(host, limit)?);
+    #[pyo3(signature = (host, *, max_file_size=None, max_dir_entries=None))]
+    fn host(
+        host: &Bound<'_, PyAny>,
+        max_file_size: Option<u64>,
+        max_dir_entries: Option<usize>,
+    ) -> PyResult<Self> {
+        let backend = host_fs::PyHostFs::new(
+            host,
+            max_file_size.unwrap_or(FsLimits::default().max_file_size),
+            max_dir_entries.unwrap_or(host_fs::MAX_DIR_ENTRIES),
+        )?;
+        let fs = PosixFs::new(backend);
         Ok(Self::from_static(fs.into(), make_runtime()?))
     }
 
@@ -2356,7 +2415,6 @@ impl PyFileSystem {
     #[cfg(not(target_family = "wasm"))]
     #[staticmethod]
     #[pyo3(signature = (host_path, writable=false, max_file_size=None))]
-    #[allow(deprecated)] // Python constructors cannot await RealFs::open.
     fn real(host_path: String, writable: bool, max_file_size: Option<u64>) -> PyResult<Self> {
         let rt = make_runtime()?;
         let canonical_host = std::fs::canonicalize(&host_path).map_err(|e| {
@@ -4394,14 +4452,14 @@ async fn call_python_callback_async(
     callback: &Py<PyAny>,
     args: Vec<Py<PyAny>>,
 ) -> Result<Py<PyAny>, String> {
-    let awaitable = Python::attach(|py| session.invoke(py, callback, args))
+    let awaitable = attach_worker(|py| session.invoke(py, callback, args))
         .map_err(|e| format!("{callback_name}: {e}"))?;
 
     // Caller-loop scheduling is native-only; on wasm we always use the private
     // event-loop fallback (current-thread, no cross-loop bridging).
     #[cfg(not(target_family = "wasm"))]
     let result = if session.current_caller_loop_locals().is_some() {
-        let future = Python::attach(|py| PyCancellableLoopFuture::new(py, session, awaitable))
+        let future = attach_worker(|py| PyCancellableLoopFuture::new(py, session, awaitable))
             .map_err(|e| format!("{callback_name}: {e}"))?;
         future
             .wait()
@@ -4520,7 +4578,7 @@ async fn call_python_string_callback_async(
     args: Vec<Py<PyAny>>,
 ) -> Result<String, String> {
     let result = call_python_callback_async(session, callback_name, callback, args).await?;
-    Python::attach(|py| extract_python_string_callback_result(py, callback_name, &result))
+    attach_worker(|py| extract_python_string_callback_result(py, callback_name, &result))
 }
 
 struct PyCustomBuiltinAdapter {
@@ -4549,7 +4607,7 @@ impl PyCustomBuiltinAdapter {
 impl Builtin for PyCustomBuiltinAdapter {
     async fn execute(&self, ctx: BuiltinContext<'_>) -> bashkit::Result<RustExecResult> {
         let session = ctx.execution_extension::<Arc<PyCallbackSession>>();
-        let builtin_arg = Python::attach(|py| -> Result<Py<PyAny>, String> {
+        let builtin_arg = attach_worker(|py| -> Result<Py<PyAny>, String> {
             let builtin_arg = make_py_builtin_context(py, &self.name, &ctx, &self.rt)
                 .map_err(|e| format!("{}: {}", self.name, e))?
                 .into_bound(py)
@@ -4582,7 +4640,7 @@ impl Builtin for PyCustomBuiltinAdapter {
                     let call = async {
                         session
                             .try_with(|session| {
-                                Python::attach(|py| {
+                                attach_worker(|py| {
                                     call_python_callback_sync(
                                         py,
                                         session.as_ref(),
@@ -4606,7 +4664,7 @@ impl Builtin for PyCustomBuiltinAdapter {
 
         Ok(match callback_result {
             Ok(result) => {
-                let output = Python::attach(|py| {
+                let output = attach_worker(|py| {
                     extract_custom_builtin_callback_result(py, &self.name, &result)
                 })
                 .unwrap_or_else(|msg| RustExecResult::err(msg, 1));
@@ -4823,7 +4881,7 @@ fn build_python_output_callback(
             return;
         }
 
-        let callback_result = Python::attach(|py| {
+        let callback_result = attach_worker(|py| {
             // Each chunk runs in its own copy of the caller's snapshot (see entry_context).
             let result = entry_context(on_output.context.bind(py))?.call_method1(
                 "run",
@@ -4963,14 +5021,14 @@ async fn exec_bash_with_optional_output(
 #[cfg(not(target_family = "wasm"))]
 fn make_external_handler(py_handler: Py<PyAny>) -> PythonExternalFnHandler {
     Arc::new(move |fn_name, args, kwargs| {
-        let py_handler = Python::attach(|py| py_handler.clone_ref(py));
+        let py_handler = attach_worker(|py| py_handler.clone_ref(py));
         Box::pin(async move {
             let result = async {
                 let session = bashkit::RuntimeCallContext::current()
                     .execution_extension::<Arc<PyCallbackSession>>()
                     .ok_or_else(|| "missing Python callback session".to_string())?;
                 let callback_session = session.try_with(Clone::clone).map_err(|e| e.to_string())?;
-                let py_args = Python::attach(|py| -> PyResult<Vec<Py<PyAny>>> {
+                let py_args = attach_worker(|py| -> PyResult<Vec<Py<PyAny>>> {
                     let positional = args
                         .iter()
                         .map(|o| monty_to_py(py, o))
@@ -4995,7 +5053,7 @@ fn make_external_handler(py_handler: Py<PyAny>) -> PythonExternalFnHandler {
                     ))
                     .await
                     .map_err(|e| e.to_string())??;
-                Python::attach(|py| py_to_monty(py, value.bind(py))).map_err(|e| e.to_string())
+                attach_worker(|py| py_to_monty(py, value.bind(py))).map_err(|e| e.to_string())
             }
             .await;
             match result {
@@ -5127,13 +5185,13 @@ fn make_typescript_external_handler_native(
     {
         let handler = handler.clone_ref(py);
         Arc::new(move |name, args| {
-            let handler = Python::attach(|py| handler.clone_ref(py));
+            let handler = attach_worker(|py| handler.clone_ref(py));
             Box::pin(async move {
                 let session = bashkit::RuntimeCallContext::current()
                     .execution_extension::<Arc<PyCallbackSession>>()
                     .ok_or_else(|| "missing Python callback session".to_string())?;
                 let callback_session = session.try_with(Clone::clone).map_err(|e| e.to_string())?;
-                let args = Python::attach(|py| -> PyResult<Vec<Py<PyAny>>> {
+                let args = attach_worker(|py| -> PyResult<Vec<Py<PyAny>>> {
                     Ok(vec![
                         name.into_pyobject(py)?.into_any().unbind(),
                         PyList::new(
@@ -5156,7 +5214,7 @@ fn make_typescript_external_handler_native(
                     ))
                     .await
                     .map_err(|e| e.to_string())??;
-                Python::attach(|py| py_to_zapcode(value.bind(py), 0)).map_err(|e| e.to_string())
+                attach_worker(|py| py_to_zapcode(value.bind(py), 0)).map_err(|e| e.to_string())
             })
         })
     }
@@ -5267,19 +5325,23 @@ fn parse_fs_limits(
     Ok(Some(limits))
 }
 
-/// Apply `max_total_loop_iterations` / `max_input_bytes` over the profile's
-/// limits. Shared by the constructors and the `reset()` rebuilds, so the two
+/// Apply `max_total_loop_iterations`, `max_input_bytes` and
+/// `max_live_intermediate_bytes` over the profile's limits. Shared by the constructors and the `reset()` rebuilds, so the two
 /// cannot drift apart.
 fn apply_script_limits(
     mut limits: ExecutionLimits,
     max_total_loop_iterations: Option<u64>,
     max_input_bytes: Option<u64>,
+    max_live_intermediate_bytes: Option<u64>,
 ) -> ExecutionLimits {
     if let Some(total) = max_total_loop_iterations {
         limits = limits.max_total_loop_iterations(usize::try_from(total).unwrap_or(usize::MAX));
     }
     if let Some(bytes) = max_input_bytes {
         limits = limits.max_input_bytes(usize::try_from(bytes).unwrap_or(usize::MAX));
+    }
+    if let Some(bytes) = max_live_intermediate_bytes {
+        limits = limits.max_live_intermediate_bytes(bytes);
     }
     limits
 }
@@ -5523,6 +5585,7 @@ pub struct PyBash {
     max_total_loop_iterations: Option<u64>,
     /// Cap on the script size of one call, in bytes; `None` keeps the profile default.
     max_input_bytes: Option<u64>,
+    max_live_intermediate_bytes: Option<u64>,
 }
 
 // THREAT[TM-PY-030]: see the equivalent Drop on ScriptedTool.
@@ -5574,7 +5637,12 @@ impl PyBash {
             limits = limits
                 .max_loop_iterations(usize::try_from(max_loop_iterations).unwrap_or(usize::MAX));
         }
-        limits = apply_script_limits(limits, self.max_total_loop_iterations, self.max_input_bytes);
+        limits = apply_script_limits(
+            limits,
+            self.max_total_loop_iterations,
+            self.max_input_bytes,
+            self.max_live_intermediate_bytes,
+        );
         if let Some(timeout) = timeout {
             limits = limits.timeout(timeout);
         }
@@ -5661,6 +5729,7 @@ impl PyBash {
         fs_limits=None,
         max_total_loop_iterations=None,
         max_input_bytes=None,
+        max_live_intermediate_bytes=None,
         commands=None,
     ))]
     #[allow(clippy::too_many_arguments)]
@@ -5692,12 +5761,14 @@ impl PyBash {
         fs_limits: Option<&Bound<'_, PyDict>>,
         max_total_loop_iterations: Option<u64>,
         max_input_bytes: Option<u64>,
+        max_live_intermediate_bytes: Option<u64>,
         commands: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let core_profile = profile.core();
         let mut builder = Bash::builder().profile(core_profile.clone());
 
         if let Some(ref u) = username {
+            bashkit::validate_username(u).map_err(PyValueError::new_err)?;
             builder = builder.username(u);
         }
         if let Some(ref h) = hostname {
@@ -5720,7 +5791,12 @@ impl PyBash {
         if let Some(mli) = max_loop_iterations {
             limits = limits.max_loop_iterations(usize::try_from(mli).unwrap_or(usize::MAX));
         }
-        limits = apply_script_limits(limits, max_total_loop_iterations, max_input_bytes);
+        limits = apply_script_limits(
+            limits,
+            max_total_loop_iterations,
+            max_input_bytes,
+            max_live_intermediate_bytes,
+        );
         if let Some(timeout) = timeout {
             limits = limits.timeout(timeout);
         }
@@ -5842,6 +5918,7 @@ impl PyBash {
             max_session_commands,
             max_total_loop_iterations,
             max_input_bytes,
+            max_live_intermediate_bytes,
         })
     }
 
@@ -6344,6 +6421,7 @@ impl PyBash {
         fs_limits=None,
         max_total_loop_iterations=None,
         max_input_bytes=None,
+        max_live_intermediate_bytes=None,
         commands=None,
     ))]
     #[allow(clippy::too_many_arguments)]
@@ -6375,6 +6453,7 @@ impl PyBash {
         fs_limits: Option<&Bound<'_, PyDict>>,
         max_total_loop_iterations: Option<u64>,
         max_input_bytes: Option<u64>,
+        max_live_intermediate_bytes: Option<u64>,
         commands: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let bash = Self::new(
@@ -6405,6 +6484,7 @@ impl PyBash {
             fs_limits,
             max_total_loop_iterations,
             max_input_bytes,
+            max_live_intermediate_bytes,
             commands,
         )?;
         bash.restore_snapshot(py, data)?;
@@ -6441,6 +6521,7 @@ impl PyBash {
         fs_limits=None,
         max_total_loop_iterations=None,
         max_input_bytes=None,
+        max_live_intermediate_bytes=None,
         commands=None,
     ))]
     #[allow(clippy::too_many_arguments)]
@@ -6473,6 +6554,7 @@ impl PyBash {
         fs_limits: Option<&Bound<'_, PyDict>>,
         max_total_loop_iterations: Option<u64>,
         max_input_bytes: Option<u64>,
+        max_live_intermediate_bytes: Option<u64>,
         commands: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let bash = Self::new(
@@ -6503,6 +6585,7 @@ impl PyBash {
             fs_limits,
             max_total_loop_iterations,
             max_input_bytes,
+            max_live_intermediate_bytes,
             commands,
         )?;
         bash.restore_snapshot_keyed(py, data, key)?;
@@ -6812,6 +6895,7 @@ pub struct BashTool {
     max_total_loop_iterations: Option<u64>,
     /// Cap on the script size of one call, in bytes; `None` keeps the profile default.
     max_input_bytes: Option<u64>,
+    max_live_intermediate_bytes: Option<u64>,
 }
 
 // THREAT[TM-PY-030]: see the equivalent Drop on ScriptedTool.
@@ -6902,7 +6986,12 @@ impl BashTool {
             limits = limits
                 .max_loop_iterations(usize::try_from(max_loop_iterations).unwrap_or(usize::MAX));
         }
-        limits = apply_script_limits(limits, self.max_total_loop_iterations, self.max_input_bytes);
+        limits = apply_script_limits(
+            limits,
+            self.max_total_loop_iterations,
+            self.max_input_bytes,
+            self.max_live_intermediate_bytes,
+        );
         if let Some(timeout) = timeout {
             limits = limits.timeout(timeout);
         }
@@ -6974,7 +7063,12 @@ impl BashTool {
         if let Some(mli) = self.max_loop_iterations {
             limits = limits.max_loop_iterations(usize::try_from(mli).unwrap_or(usize::MAX));
         }
-        limits = apply_script_limits(limits, self.max_total_loop_iterations, self.max_input_bytes);
+        limits = apply_script_limits(
+            limits,
+            self.max_total_loop_iterations,
+            self.max_input_bytes,
+            self.max_live_intermediate_bytes,
+        );
         if let Some(ts) = self.timeout_seconds {
             limits = limits.timeout(parse_timeout_seconds(ts)?);
         }
@@ -7035,6 +7129,7 @@ impl BashTool {
         fs_limits=None,
         max_total_loop_iterations=None,
         max_input_bytes=None,
+        max_live_intermediate_bytes=None,
         commands=None,
     ))]
     fn new(
@@ -7067,6 +7162,7 @@ impl BashTool {
         fs_limits: Option<&Bound<'_, PyDict>>,
         max_total_loop_iterations: Option<u64>,
         max_input_bytes: Option<u64>,
+        max_live_intermediate_bytes: Option<u64>,
         commands: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let core_profile = profile.core();
@@ -7125,6 +7221,7 @@ impl BashTool {
         }
 
         if let Some(ref u) = username {
+            bashkit::validate_username(u).map_err(PyValueError::new_err)?;
             builder = builder.username(u);
         }
         if let Some(ref h) = hostname {
@@ -7146,7 +7243,12 @@ impl BashTool {
         if let Some(mli) = max_loop_iterations {
             limits = limits.max_loop_iterations(usize::try_from(mli).unwrap_or(usize::MAX));
         }
-        limits = apply_script_limits(limits, max_total_loop_iterations, max_input_bytes);
+        limits = apply_script_limits(
+            limits,
+            max_total_loop_iterations,
+            max_input_bytes,
+            max_live_intermediate_bytes,
+        );
         if let Some(timeout) = timeout {
             limits = limits.timeout(timeout);
         }
@@ -7239,6 +7341,7 @@ impl BashTool {
             max_session_commands,
             max_total_loop_iterations,
             max_input_bytes,
+            max_live_intermediate_bytes,
         })
     }
 
@@ -7642,6 +7745,7 @@ impl BashTool {
         fs_limits=None,
         max_total_loop_iterations=None,
         max_input_bytes=None,
+        max_live_intermediate_bytes=None,
         commands=None,
     ))]
     #[allow(clippy::too_many_arguments)]
@@ -7675,6 +7779,7 @@ impl BashTool {
         fs_limits: Option<&Bound<'_, PyDict>>,
         max_total_loop_iterations: Option<u64>,
         max_input_bytes: Option<u64>,
+        max_live_intermediate_bytes: Option<u64>,
         commands: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let tool = Self::new(
@@ -7707,6 +7812,7 @@ impl BashTool {
             fs_limits,
             max_total_loop_iterations,
             max_input_bytes,
+            max_live_intermediate_bytes,
             commands,
         )?;
         tool.restore_snapshot(py, data)?;
@@ -7745,6 +7851,7 @@ impl BashTool {
         fs_limits=None,
         max_total_loop_iterations=None,
         max_input_bytes=None,
+        max_live_intermediate_bytes=None,
         commands=None,
     ))]
     #[allow(clippy::too_many_arguments)]
@@ -7779,6 +7886,7 @@ impl BashTool {
         fs_limits: Option<&Bound<'_, PyDict>>,
         max_total_loop_iterations: Option<u64>,
         max_input_bytes: Option<u64>,
+        max_live_intermediate_bytes: Option<u64>,
         commands: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let tool = Self::new(
@@ -7811,6 +7919,7 @@ impl BashTool {
             fs_limits,
             max_total_loop_iterations,
             max_input_bytes,
+            max_live_intermediate_bytes,
             commands,
         )?;
         tool.restore_snapshot_keyed(py, data, key)?;
@@ -8150,9 +8259,9 @@ impl ScriptedTool {
                 builder = builder.async_tool_fn(def, move |args: ToolArgs| {
                     let session = session.clone();
                     let tool_name = tool_name.clone();
-                    let py_callback = Python::attach(|py| py_callback.clone_ref(py));
+                    let py_callback = attach_worker(|py| py_callback.clone_ref(py));
                     async move {
-                        let py_args = Python::attach(|py| make_py_tool_callback_args(py, &args))?;
+                        let py_args = attach_worker(|py| make_py_tool_callback_args(py, &args))?;
                         call_python_string_callback_async(
                             session,
                             &tool_name,

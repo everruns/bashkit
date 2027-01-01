@@ -25,7 +25,7 @@ passes (2759 cases in 132 spec files; bashkit passes 2628 of all cases,
 bashkit passes, hence 2692).
 Every remaining miss is listed by cause under "Oils Spec Misses" in
 [Known Limitations](limitations.md).
-The run before this one (95.8%, `...T225033Z.md`) missed 7 in `alias`, 3 in
+The run before this one (95.8%, in the git history) missed 7 in `alias`, 3 in
 `extglob-files`, `array-assign` and `glob`, 2 in `assign-deferred`,
 `glob-bash`, `ble-idioms` and `parse-errors`; they now miss 0, 0, 1, 1, 0,
 0, 1 and 1. 19 files went to 0 in that change, 40 cases in all, with no new
