@@ -1,0 +1,25 @@
+description = "`[[:class:]]` on text that is not ASCII once the locale is C, set in every scope: a class knows ASCII only (#3389)"
+# No negated brackets: there bash works on single bytes, see Limitations.
+setup = "touch ü.x Ä.x a.x B.x 7.x €.x _.x"
+template = """
+LC_ALL=C.UTF-8
+s='üÄ a_B7€'; l=$s$s$s$s$s$s$s$s
+t() { [[ ü == {p} ]]; echo $?; [[ ü =~ {p} ]]; echo $?; echo "${s//{p}/-}"; echo "${l//{p}/-}"; echo {p}.x; }
+{option}
+{scope}; t"""
+emit_every = 4
+
+[axes]
+option = [":", "shopt -s nocasematch"]
+scope = [
+  "LC_ALL=C; t; LC_ALL=C.UTF-8",
+  "LC_ALL=POSIX; t; LC_ALL=; LC_CTYPE=C; t; LC_CTYPE=C.UTF-8",
+  "LC_ALL=; LANG=C; LC_CTYPE=C.UTF-8; t; unset LC_CTYPE",
+  "f() { local LC_ALL=C; t; }; f",
+  "(LC_ALL=C; t; (LC_ALL=C.UTF-8; t))",
+  "LC_ALL=C t",
+  "LC_ALL=C eval t",
+  "x=$(LC_ALL=C; t); echo \"$x\"",
+  "echo | { LC_ALL=C; t; }",
+]
+p = ["[[:alpha:]]", "[[:alnum:]]", "[[:lower:]]", "[[:punct:]]", "[[:lower:]_]", "[_[:upper:]]", "[a-c[:digit:]]"]

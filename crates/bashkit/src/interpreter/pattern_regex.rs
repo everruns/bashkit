@@ -11,6 +11,7 @@
 //! and the size of a compiled pattern is capped.
 
 use regex_automata::nfa::thompson::pikevm::PikeVM;
+use regex_automata::util::syntax;
 use regex_automata::{Anchored, Input, MatchKind};
 
 use super::Interpreter;
@@ -34,6 +35,11 @@ fn translate(pat: &str, wide: &Wide, opts: PatternOpts, depth: usize) -> Option<
     let mut buf = [0u8; 4];
     let mut i = 0;
     while i < chars.len() {
+        // THREAT[TM-DOS-031]: one bracket can stand for hundreds of ranges,
+        // and a regex of this length would not compile within its limit.
+        if re.len() > SIZE_LIMIT {
+            return None;
+        }
         if opts.extglob
             && matches!(chars[i], '@' | '?' | '*' | '+' | '!')
             && chars.get(i + 1) == Some(&'(')
@@ -226,23 +232,27 @@ pub(super) fn removal_cut(
 
 /// `[...]` starting at `start` as a regex class, plus the index after it.
 fn bracket(chars: &[char], start: usize, wide: &Wide, nocase: bool) -> Option<(String, usize)> {
-    let mut out = String::from("[");
     let mut i = start + 1;
-    if matches!(chars.get(i), Some('!' | '^')) {
-        out.push('^');
+    let negate = matches!(chars.get(i), Some('!' | '^'));
+    if negate {
         i += 1;
     }
     let first = i;
-    // As in bash, `nocasematch` does not change a class: `A` is not in
-    // `[[:lower:]]`. A bracket that also has other members ignores case.
-    let mut members = false;
+    let mut classes = String::new();
+    let mut members = String::new();
     while i < chars.len() {
         let c = chars[i];
         if c == ']' && i > first {
-            out.push(']');
-            if nocase && !members {
-                out = format!("(?-i:{out})");
-            }
+            let not = if negate { "^" } else { "" };
+            // As in bash, `nocasematch` does not change a class: `A` is not
+            // in `[[:lower:]_]`. The other members get their case variants
+            // here, so that the bracket as a whole can keep the case.
+            let out = if nocase && !classes.is_empty() {
+                let members = either_case(members);
+                format!("(?-i:[{not}{members}{classes}])")
+            } else {
+                format!("[{not}{members}{classes}]")
+            };
             return Some((out, i + 1));
         }
         if c == '[' && chars.get(i + 1) == Some(&':') {
@@ -266,12 +276,11 @@ fn bracket(chars: &[char], start: usize, wide: &Wide, nocase: bool) -> Option<(S
                 && end > i + 2
             {
                 let name: String = chars[i + 2..end].iter().collect();
-                wide.push_class(&mut out, &name);
+                wide.push_class(&mut classes, &name);
                 i = end + 2;
                 continue;
             }
         }
-        members = true;
         let c = if c == '\\' && i + 1 < chars.len() {
             i += 1;
             chars[i]
@@ -289,17 +298,31 @@ fn bracket(chars: &[char], start: usize, wide: &Wide, nocase: bool) -> Option<(S
                 chars[j]
             };
             if c <= end {
-                push_class_char(&mut out, c);
-                out.push('-');
-                push_class_char(&mut out, end);
+                push_class_char(&mut members, c);
+                members.push('-');
+                push_class_char(&mut members, end);
             }
             i = j + 1;
             continue;
         }
-        push_class_char(&mut out, c);
+        push_class_char(&mut members, c);
         i += 1;
     }
     None
+}
+
+/// The inside of a bracket with both cases of each member, for a regex that
+/// keeps the case.
+fn either_case(members: String) -> String {
+    if members.is_empty() {
+        return members;
+    }
+    // The parser applies `(?i)`; what it prints is a bracket or one character.
+    let config = syntax::Config::new().case_insensitive(true);
+    match syntax::parse_with(&format!("[{members}]"), &config) {
+        Ok(parsed) => parsed.to_string(),
+        Err(_) => members,
+    }
 }
 
 fn push_class_char(out: &mut String, c: char) {

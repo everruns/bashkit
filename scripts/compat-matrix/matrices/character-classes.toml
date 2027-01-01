@@ -1,0 +1,32 @@
+description = "`[[:class:]]` on text that is not ASCII, in every place that takes a pattern, with and without nocasematch, alone and next to other members (#3389)"
+setup = "touch ü.x Ä.x a.x B.x 7.x €.x _.x"
+template = """
+LC_ALL=C.UTF-8
+{option}
+s='üÄ a_B7€'; l=$s$s$s$s$s$s$s$s; a=(über Äb 9x '€')
+{form}"""
+emit_every = 4
+
+[axes]
+option = [":", "shopt -s nocasematch", "shopt -s nocaseglob"]
+form = [
+  "for c in ü Ä a B 7 € _ ' '; do [[ $c == {p} ]]; echo -n $?; [[ $c =~ ^{p}$ ]]; echo $?; done",
+  "for c in ü Ä a B 7 € _ ' '; do case $c in x|{p}) echo y ;; *) echo n ;; esac; done",
+  # A long value takes another way through the matcher.
+  "echo \"${s//{p}/-}\"; echo \"${l//{p}/-}\"",
+  "echo \"${s/#{p}/-} ${s/%{p}/-}\"; echo \"${l/#{p}/-} ${l/%{p}/-}\"",
+  "shopt -s extglob; echo \"${s##+({p})} ${s%%+({p})}\"; echo \"${l##+({p})} ${l%%+({p})}\"",
+  "shopt -s extglob; for v in \"$s\" \"$l\"; do [[ $v == *+({p})?(€) ]]; echo $?; done",
+  "echo \"${a[@]#{p}}\"; echo \"${a[@]/%{p}/-}\"; echo \"${a[*]//{p}/-}\"",
+  "set -- \"${a[@]}\"; echo \"${@#{p}}\"",
+  "echo \"${s^^{p}} ${s,,{p}}\"",
+  "echo {p}.x",
+  "GLOBIGNORE='{p}.x'; echo *.x",
+  "export LC_ALL; find . -name '{p}.x' | sort; find . -iname '{p}.x' | sort",
+  "p='{p}'; [[ ü == $p ]]; echo $?; [[ ü == \"$p\" ]]; echo $?; echo \"${s//$p/-}\"",
+  "f() { (echo \"${s//{p}/-}\" | while read -r x; do echo \"$x ${s//{p}/-}\"; done); }; echo \"$(f)\"",
+]
+p = [
+  "[[:alpha:]]", "[^[:alnum:]]", "[[:lower:]]", "[![:upper:]]", "[[:punct:]]",
+  "[[:lower:]_]", "[_[:upper:]]", "[^[:lower:]Bä]", "[a-c[:digit:]]", "[^a-c[:punct:]]",
+]

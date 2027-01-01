@@ -92,11 +92,8 @@ fn match_bracket(p: &[char], start: usize, c: char, nocase: bool) -> Option<(boo
             if let Some(end) = rest.find(":]") {
                 let name = &rest[..end];
                 if let Some(m) = char_class::contains(name, c) {
-                    matched |= m
-                        || (nocase
-                            && (char_class::contains(name, c.to_ascii_lowercase()) == Some(true)
-                                || char_class::contains(name, c.to_ascii_uppercase())
-                                    == Some(true)));
+                    // `-iname` does not change a class, as in GNU find.
+                    matched |= m;
                     i += 2 + name.chars().count() + 2;
                     continue;
                 }
