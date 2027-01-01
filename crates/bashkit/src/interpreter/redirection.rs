@@ -1001,6 +1001,10 @@ impl Interpreter {
         let resolved = self.resolve_nameref(base).to_string();
         if self.var_attrs_get(&resolved).contains(VarAttrs::READONLY) {
             self.close_fd(fd);
+            self.refuse_readonly(base);
+            if self.has_arith_unbound() {
+                return Ok(Some(ExecResult::err("", 1)));
+            }
             return Ok(Some(ExecResult::err(
                 format!(
                     "{p}{base}: readonly variable\n{p}{var}: cannot assign fd to variable\n",

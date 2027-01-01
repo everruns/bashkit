@@ -219,6 +219,10 @@ struct LValue {
     key: Option<String>,
 }
 
+/// How the report of a refused assignment ends (`v: readonly variable`). No
+/// other arithmetic message ends like this.
+pub(super) const READONLY_REPORT: &str = ": readonly variable";
+
 type ArithResult<T> = std::result::Result<T, String>;
 
 /// One budget for textual expansion, recursive expression evaluation, and
@@ -821,6 +825,8 @@ impl<'a> ArithEval<'a> {
                     self.interp.warn_bad_subscript(&name);
                     return Ok(None);
                 }
+                // `set -e` ends the shell there, as for `a[-5]=1`.
+                self.interp.bad_subscript(&format!("{name}[{sub}]"));
                 return Err(format!("{name}[{sub}]: bad array subscript"));
             }
         }
@@ -922,8 +928,14 @@ impl Interpreter {
     }
 
     /// Apply writes produced by [`arith_eval`](Self::arith_eval).
-    pub(super) fn apply_arith_writes(&mut self, writes: Vec<ArithWrite>) {
+    ///
+    /// THREAT[TM-INJ-019]: a readonly variable or array refuses its write, and
+    /// the expression ends there.
+    pub(super) fn apply_arith_writes(&mut self, writes: Vec<ArithWrite>) -> ArithResult<()> {
         for (name, key, value) in writes {
+            if let Some(name) = self.readonly_target(&name) {
+                return Err(self.refuse_readonly(&name));
+            }
             match key {
                 None => self.set_variable(name, value),
                 Some(key) => {
@@ -935,12 +947,13 @@ impl Interpreter {
                 }
             }
         }
+        Ok(())
     }
 
     /// Evaluate with side effects; errors are returned to the caller.
     pub(super) fn try_evaluate_arithmetic_with_assign(&mut self, expr: &str) -> ArithResult<i64> {
         let (r, writes) = self.arith_eval(expr);
-        self.apply_arith_writes(writes);
+        self.apply_arith_writes(writes)?;
         r.map_err(|m| format!("{}: {m}", diag_echo(expr.trim())))
     }
 
@@ -959,7 +972,12 @@ impl Interpreter {
     /// Evaluate without side effects; an error is recorded for the command
     /// boundary (line abort) and the value reads as 0.
     pub(super) fn evaluate_arithmetic(&self, expr: &str) -> i64 {
-        match self.arith_eval(expr).0 {
+        let (result, writes) = self.arith_eval(expr);
+        if let Some(name) = writes.iter().find_map(|w| self.readonly_target(&w.0)) {
+            self.record_arith_error(self.refuse_readonly(&name));
+            return 0;
+        }
+        match result {
             Ok(v) => v,
             Err(msg) => {
                 self.record_arith_error(format!("{}: {msg}", diag_echo(expr.trim())));
@@ -978,8 +996,14 @@ impl Interpreter {
 
     /// bash's arithmetic diagnostic: `bash: line N: <prefix><expr>: <what>`.
     /// `prefix` names the reporting builtin (`((: `, `let: `), empty for an
-    /// expansion.
+    /// expansion. A refused write is reported by the variable, not by the
+    /// expression: without prefix.
     pub(super) fn arith_diag(&self, prefix: &str, msg: &str) -> String {
+        let prefix = if msg.ends_with(READONLY_REPORT) {
+            ""
+        } else {
+            prefix
+        };
         self.diag(format!("{prefix}{msg}\n"))
     }
 

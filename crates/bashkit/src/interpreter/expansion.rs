@@ -527,9 +527,7 @@ impl Interpreter {
                 .await?;
             match keyed.as_deref().unwrap_or(part) {
                 WordPart::BadSubstitution(text) => {
-                    return Err(crate::error::Error::LineAbort(
-                        self.diag(format!("{text}: bad substitution\n")),
-                    ));
+                    return Err(self.report_error(&format!("{text}: bad substitution")));
                 }
                 WordPart::CompoundAssignment { .. } => {
                     // Only declaration builtins take `name=(...)`; elsewhere
@@ -717,9 +715,7 @@ impl Interpreter {
                             .assoc_arrays
                             .contains_key(self.resolve_nameref(&name[..name.len() - 3]))
                     {
-                        return Err(crate::error::Error::LineAbort(
-                            self.diag(format!("{name}: bad array subscript\n")),
-                        ));
+                        return Err(self.report_error(&format!("{name}: bad array subscript")));
                     }
                     if self.is_nounset() && !suppress_nounset && !is_set && !whole_array {
                         let shown = self.source_element_name(name);
@@ -862,9 +858,9 @@ impl Interpreter {
                 }
                 WordPart::IndirectSuffix { name, suffix } => {
                     // Rewritten by `desugar_indirect` before this loop.
-                    return Err(crate::error::Error::LineAbort(
-                        self.diag(format!("${{!{name}{suffix}}}: bad substitution\n")),
-                    ));
+                    return Err(
+                        self.report_error(&format!("${{!{name}{suffix}}}: bad substitution"))
+                    );
                 }
                 WordPart::PrefixMatch { prefix, star } => {
                     let names = self.prefix_names(prefix);
@@ -1358,7 +1354,9 @@ impl Interpreter {
         // Boxed: keeps the callers' frames small (TM-DOS-089).
         let text = Box::pin(self.expand_arith_source(expr)).await?;
         let (value, writes) = self.arith_eval_unexpanded(&text);
-        self.apply_arith_writes(writes);
+        if let Err(refused) = self.apply_arith_writes(writes) {
+            return Ok(Some(Err(refused)));
+        }
         Ok(Some(value.map_err(|m| {
             format!("{}: {m}", arithmetic::diag_echo(text.trim()))
         })))
@@ -3693,17 +3691,14 @@ impl Interpreter {
                 self.counters.subst_depth,
                 self.execution_budget.clone(),
             )?;
-            let [mut new_part] = <[WordPart; 1]>::try_from(parsed.parts).map_err(|_| {
-                crate::error::Error::LineAbort(self.diag(format!("{text}: bad substitution\n")))
-            })?;
+            let [mut new_part] = <[WordPart; 1]>::try_from(parsed.parts)
+                .map_err(|_| self.report_error(&format!("{text}: bad substitution")))?;
             if matches!(
                 new_part,
                 WordPart::IndirectSuffix { .. } | WordPart::IndirectExpansion { .. }
             ) {
                 // `${!...}` again would recurse: bash allows one level.
-                return Err(crate::error::Error::LineAbort(
-                    self.diag(format!("{text}: bad substitution\n")),
-                ));
+                return Err(self.report_error(&format!("{text}: bad substitution")));
             }
             self.expand_indirect_key(&mut new_part, &target).await?;
             out.get_or_insert_with(|| word.clone()).parts[idx] = new_part;
@@ -3945,6 +3940,11 @@ impl Interpreter {
                         return String::new();
                     }
                     let expanded = self.expand_default_operand(operand);
+                    // THREAT[TM-INJ-019]: `${readonly:=x}` ends the line.
+                    if let Some(name) = self.readonly_target(name) {
+                        self.record_arith_error(self.refuse_readonly(&name));
+                        return String::new();
+                    }
                     self.set_parameter_expansion_target(name, expanded.clone());
                     expanded
                 } else {

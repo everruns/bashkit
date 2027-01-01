@@ -47,6 +47,9 @@ pipes = false
 [contexts.errexit]
 text = "set -e\n{body}\necho after{d}"
 pipes = false
+[contexts.trap_in_loop]
+text = "seq 1 2 | while read -r r{d}; do\ntrap 'echo bye{d}' EXIT\n{body}\ndone"
+pipes = false
 [contexts.pipefail]
 text = "set -o pipefail\n{body}\necho after{d} $?"
 pipes = false
@@ -60,6 +63,13 @@ fail = "false\necho \"st $?\""
 last_status = "false"
 exit = "echo before\nexit 3\necho never"
 unbound = "set -u\necho \"$nope\"\necho never"
+bad_substitution = "echo ${x!y}\necho \"st $?\""
+bad_subscript = "a=(1)\na[-5]=2\necho \"st $? ${a[*]}\""
+failglob = "shopt -s failglob\necho /nope*\necho \"st $?\""
+readonly_assign = "( readonly r=1\nr=2\necho \"st $? $r\" )\necho \"out $?\""
+readonly_array = "( readonly -a ra=(1 2)\nread -ra ra <<< '3 4'\necho \"st $? ${ra[*]}\" )\necho \"out $?\""
+readonly_loop = "( readonly r=1\nfor r in 1 2; do echo l; done\necho \"st $? $r\" )\necho \"out $?\""
+readonly_arithmetic = "( readonly r=1\n((r++))\necho \"st $? $r\" )\necho \"out $?\""
 own_id = "p=$BASHPID\n( if [ \"$BASHPID\" = \"$p\" ]; then echo same; else echo new; fi )"
 inner_subst = "x=$(echo a)\necho \"[$x]\""
 inner_trap = "( trap 'echo inner' EXIT; echo in )\necho out"

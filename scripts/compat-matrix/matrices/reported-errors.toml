@@ -1,0 +1,53 @@
+description = "An error that bash reports with `report_error` (an unset name, a bad substitution or subscript, failglob, a refused assignment) ends a `set -e` shell at once, with its EXIT trap, also in a loop that is a pipeline stage and in a condition (#3395)"
+emit_every = 7
+template = "readonly r=1; readonly -a ra=(1 2); {mode}\n{context}\necho \"end $? $r ${ra[*]}\""
+
+[axes]
+mode = ["set -e", ":"]
+context = [
+  "trap 'echo bye $?' EXIT; {error}; echo more $?",
+  "trap 'echo bye $?' EXIT; if {error}; then echo yes; else echo no; fi",
+  "trap 'echo bye $?' EXIT; {error} || echo or $?",
+  "trap 'echo bye $?' EXIT; f() { {error}; echo more $?; }; if f; then echo yes; fi",
+  "trap 'echo bye $?' EXIT; { {error}; echo more $?; } > out; cat out",
+  "echo a | while read -r l; do trap 'echo bye $?' EXIT; {error}; echo more $?; done",
+  "echo a | while read -r l; do echo b | for i in 1; do trap 'echo bye $?' EXIT; {error}; echo more $?; done; done",
+  "if true; then trap 'echo bye $?' EXIT; {error}; echo more $?; fi | cat",
+  "case a in a) trap 'echo bye $?' EXIT; {error}; echo more $?;; esac & wait $!",
+  "( trap 'echo bye $?' EXIT; {error}; echo more $? )",
+  "x=$( trap 'echo bye $?' EXIT; {error}; echo more $? ); echo \"[$x]\"",
+  "cat > t <<'X'\n{error}\necho more $?\nX\nif . ./t; then echo yes; else echo no; fi",
+  "cat > t <<'X'\n{error}\necho more $?\nX\n( . ./t; echo out $? )",
+]
+error = [
+  "{ set -u; echo $nope; }",
+  "echo ${nope?m}",
+  "echo ${x!y}",
+  "{ a=(1); a[-5]=2; }",
+  "{ a=(1); echo ${a[-5]}; }",
+  "{ declare -A m; m=([]=1 [k]=2); }",
+  "{ shopt -s failglob; echo /nope*; }",
+  "a[1]=(1 2)",
+  "r=2",
+  "ra[0]=5",
+  "r=2 echo hi",
+  "for r in 1 2; do echo l; done",
+  "for ((r = 0; r < 1; r++)); do echo l; done",
+  "echo $((r = 3))",
+  "((r++))",
+  "((ra[0] = 5))",
+  "let r=3",
+  "[[ r=3 -eq 3 ]]",
+  "read r <<< 2",
+  "read -a ra <<< '3 4'",
+  "command read r <<< 2",
+  "mapfile -t ra <<< 3",
+  "mapfile -t -O 1 ra <<< 3",
+  "printf -v r 2",
+  "getopts x r -x",
+  "export r=2",
+  "declare r=2",
+  "unset r",
+  "echo $((1 / 0))",
+  "false",
+]

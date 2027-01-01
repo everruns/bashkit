@@ -452,7 +452,17 @@ status 1 but still assigns its compound operands as globals; prefix
 assignments (`x=v cmd`) ignore `-i/-l/-u`; assigning a readonly variable
 without a command abandons the rest of the line (`r=3 cmd` reports and still
 runs `cmd`); assigning through a circular nameref warns and abandons the
-line.
+line. A text in `eval` or `source` resumes at its next line after an abandoned
+one, as a script does; in a subshell the error ends the subshell.
+
+Errors that bash reports with `report_error` end a `set -e` shell at once,
+with its EXIT trap, also in a condition and from a builtin: an unset name
+(`set -u`), `${x?m}`, a bad substitution, a bad subscript, `failglob` without
+a match, a list assigned to an array member, a refused assignment to a
+readonly name, and a `source` file that is missing. Arithmetic errors are not
+among them, nor is a readonly name in `declare`, `local`, `unset` or `wait -p`.
+`Interpreter::report_error` is the one place that decides it, and the matrix
+`reported-errors` compares it with bash (#3395).
 
 `time` is deliberately absent from the builtin registry. Bash grammar makes it
 a reserved-word wrapper around a complete pipeline, so the interpreter measures

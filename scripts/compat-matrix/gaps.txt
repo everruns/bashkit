@@ -31,6 +31,7 @@ quoted-glob-words 0
 quoted-text 0
 redirect-errexit 0
 regex-operand 0
+reported-errors 0
 saved-output 0
 script-on-stdin 0
 shared-stdin 0
