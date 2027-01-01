@@ -32,8 +32,8 @@ the `bashkit.sh` zone. Manual deploy:
 pnpm run deploy    # astro build && wrangler deploy
 ```
 
-The worker is configured in `wrangler.jsonc`, here and in the repository root
-(Cloudflare builds validate the root one). Keep both equal except for the paths.
+The worker is configured in `wrangler.jsonc`. Cloudflare builds it on every push
+with `/site` as the root directory, so the repository root needs no config.
 
 ## Structure
 
