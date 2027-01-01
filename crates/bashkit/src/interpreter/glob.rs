@@ -119,7 +119,7 @@ impl Interpreter {
                     && value
                         .chars()
                         .zip(literal.chars())
-                        .all(|(a, b)| a.to_lowercase().eq(b.to_lowercase()))
+                        .all(|(a, b)| self.fold_case(a) == self.fold_case(b))
             } else {
                 value == literal
             }
@@ -328,7 +328,7 @@ impl Interpreter {
                     pattern_chars.next();
                     let literal = pattern_chars.next().unwrap_or('\\');
                     let matches = if nocase {
-                        literal.eq_ignore_ascii_case(&v)
+                        self.fold_case(literal) == self.fold_case(v)
                     } else {
                         literal == v
                     };
@@ -425,7 +425,7 @@ impl Interpreter {
                         pattern_chars.next(); // consume '[' as literal
                         let p = '[';
                         let match_ok = if nocase {
-                            p.eq_ignore_ascii_case(&v)
+                            self.fold_case(p) == self.fold_case(v)
                         } else {
                             p == v
                         };
@@ -482,7 +482,7 @@ impl Interpreter {
                         }
                     }
                     let matches = if nocase {
-                        p.eq_ignore_ascii_case(&v)
+                        self.fold_case(p) == self.fold_case(v)
                     } else {
                         p == v
                     };
@@ -649,6 +649,19 @@ impl Interpreter {
         }
     }
 
+    /// `c` in lower case, for `nocasematch`. Like the classes, letters outside
+    /// of ASCII have no case in the C locale.
+    fn fold_case(&self, c: char) -> char {
+        if c.is_ascii() {
+            return c.to_ascii_lowercase();
+        }
+        let mut lower = c.to_lowercase();
+        match (lower.next(), lower.next()) {
+            (Some(l), None) if l != c && !self.is_c_locale() => l,
+            _ => c,
+        }
+    }
+
     /// Match a bracket expression [abc], [a-z], [!abc], [^abc]
     /// Returns Some(true) if matched, Some(false) if not matched, None if invalid
     ///
@@ -661,7 +674,7 @@ impl Interpreter {
         nocase: bool,
     ) -> Option<bool> {
         // Security: stream range/class checks; avoid unbounded range materialization.
-        let fold = |c: char| if nocase { c.to_ascii_lowercase() } else { c };
+        let fold = |c: char| if nocase { self.fold_case(c) } else { c };
         let probe = fold(value_char);
         let mut matched = false;
         let mut first = true;

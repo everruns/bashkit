@@ -966,6 +966,9 @@ repo so the next class is found first. See `scripts/compat-matrix/README.md`.
   or extglob group, in commands and every kind of assignment: #3275),
   `transformations` (`${v@op}` and `${!ref@op}` for every operator and kind of
   parameter: #3281),
+  `character-classes` and `character-classes-c-locale` (`[[:class:]]` on text
+  that is not ASCII in every place that takes a pattern, `nocasematch`, and the
+  C locale set in every scope: #3389),
   `operand-escapes` (quotes, backslashes and `&` in every operand:
   #3246), `partial-output` (an error in the middle of the input: earlier results stay
   and the status says so), `numbered-input`, `job-stdin` and `script-on-stdin`

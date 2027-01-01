@@ -174,3 +174,35 @@ done
 0 0 0 0
 0 0 1 80
 ### end
+
+### character_class_nocasematch_next_to_other_members
+# Only the other members ignore case, in a short value and in a long one.
+LC_ALL=C.UTF-8
+shopt -s nocasematch
+for s in 'AaÜü_xX' 'AaÜü_xXAaÜü_xXAaÜü_xXAaÜü_xXAaÜü_xXAaÜü_xXAaÜü_xXAaÜü_xX'; do
+  echo "${s//[[:lower:]x]/-} ${s//[^[:lower:]x]/-}"
+  [[ $s == *[[:digit:]ü]xX ]]; echo $?
+done
+### expect
+A-Ü-_-- -a-ü-xX
+1
+A-Ü-_--A-Ü-_--A-Ü-_--A-Ü-_--A-Ü-_--A-Ü-_--A-Ü-_--A-Ü-_-- -a-ü-xX-a-ü-xX-a-ü-xX-a-ü-xX-a-ü-xX-a-ü-xX-a-ü-xX-a-ü-xX
+1
+### end
+
+### nocasematch_letters_outside_of_ascii
+LC_ALL=C.UTF-8
+shopt -s nocasematch
+[[ MÜLLER == müller ]]; echo $?
+[[ MÜLLER == m[ä-ü]* ]]; echo $?
+[[ MÜLLER == m[ö]* ]]; echo $?
+case É in é) echo same ;; esac
+LC_ALL=C
+[[ MÜLLER == müller ]]; echo $?
+### expect
+0
+0
+1
+same
+1
+### end
