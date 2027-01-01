@@ -18,8 +18,8 @@
 //!   `ExecutionBudget` (cancellation, timeout), so a busy loop cannot hold a
 //!   worker thread past its deadline.
 //! - Instances come from wasmtime's pooling allocator (512 slots per
-//!   process): slots keep their memory mapped and are reset by discarding only
-//!   the pages a call dirtied, instead of mmap/munmap per call. Calls beyond
+//!   process): slots keep their address space reserved, and `madvise` drops
+//!   every page of a finished call, instead of mmap/munmap per call. Calls beyond
 //!   512 wait for a slot within their own deadline. If the pool cannot reserve
 //!   its address space, instances are allocated on demand instead.
 //! - Memory is capped by a store limiter; `memory.grow` past the cap fails and
@@ -142,9 +142,6 @@ const POOL_SLOTS: u32 = 512;
 /// Largest guest memory a pooled slot can hold; `max_memory` above this is
 /// clamped. Must not exceed the engine's `memory_reservation` (1 GiB).
 const POOL_MAX_MEMORY: usize = 1 << 30;
-/// Snapshot pages kept mapped in a released slot. Reset cost then scales with
-/// what a call dirtied, not with the snapshot size.
-const POOL_KEEP_RESIDENT: usize = 64 << 20;
 
 /// Process-wide compiled guest, shared by every `Bash` instance.
 struct Runtime {
@@ -165,8 +162,8 @@ fn runtime() -> std::result::Result<&'static Runtime, &'static str> {
 }
 
 fn init_runtime() -> wasmtime::Result<Runtime> {
-    // Pooled slots first: instances reuse pre-mapped memory and stacks, and a
-    // released slot is reset by discarding only the pages a call dirtied. On
+    // Pooled slots first: instances reuse reserved memory and stacks, and
+    // `madvise` drops the pages of a released slot. On
     // demand allocation (mmap + munmap per call) serializes many concurrent
     // calls on the kernel's address-space lock. Fall back to it when the pool
     // cannot reserve its address space (e.g. a tight RLIMIT_AS).
@@ -185,19 +182,29 @@ fn runtime_config(pooled: bool) -> wasmtime::Config {
     config.max_wasm_stack(MAX_WASM_STACK);
     config.async_stack_size(MAX_WASM_STACK + (1 << 20));
     if pooled {
-        let mut pool = wasmtime::PoolingAllocationConfig::new();
-        pool.total_core_instances(POOL_SLOTS)
-            .total_memories(POOL_SLOTS)
-            .total_tables(POOL_SLOTS)
-            .total_stacks(POOL_SLOTS)
-            .max_memory_size(POOL_MAX_MEMORY)
-            .table_elements(1 << 16)
-            .max_core_instance_size(1 << 20)
-            .linear_memory_keep_resident(POOL_KEEP_RESIDENT)
-            .pagemap_scan(wasmtime::Enabled::Auto);
-        config.allocation_strategy(wasmtime::InstanceAllocationStrategy::Pooling(pool));
+        config.allocation_strategy(wasmtime::InstanceAllocationStrategy::Pooling(pool_config()));
     }
     config
+}
+
+fn pool_config() -> wasmtime::PoolingAllocationConfig {
+    let mut pool = wasmtime::PoolingAllocationConfig::new();
+    pool.total_core_instances(POOL_SLOTS)
+        .total_memories(POOL_SLOTS)
+        .total_tables(POOL_SLOTS)
+        .total_stacks(POOL_SLOTS)
+        .max_memory_size(POOL_MAX_MEMORY)
+        .table_elements(1 << 16)
+        .max_core_instance_size(1 << 20)
+        // THREAT[TM-PY-CPY-008]: the next call that gets a slot may belong
+        // to another tenant. No pages are kept, so `madvise` drops all that a
+        // call wrote. Do not look for the written pages with `pagemap_scan`
+        // instead: Linux 7.3 reports none, and nothing is reset
+        // (bytecodealliance/wasmtime#15395).
+        .linear_memory_keep_resident(0)
+        .table_keep_resident(0)
+        .pagemap_scan(wasmtime::Enabled::No);
+    pool
 }
 
 fn link(engine: Engine, slots: Option<tokio::sync::Semaphore>) -> wasmtime::Result<Runtime> {

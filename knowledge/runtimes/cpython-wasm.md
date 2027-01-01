@@ -268,8 +268,16 @@ the dependency on stdlib http.client/email.
   pin a worker thread. Budget work units: 4096 per call plus one per 1024
   guest instructions.
 - **Pooling allocator**: 512 slots per process, 1 GiB max memory per slot
-  (`max_memory` above that is clamped), 64 MiB kept resident, `pagemap_scan`
-  on Linux. A semaphore makes call 513 wait for a slot inside its deadline.
+  (`max_memory` above that is clamped). A released slot keeps no pages:
+  `madvise` drops what the call wrote. `pagemap_scan` stays off, because Linux
+  7.3 no longer reports written pages to it (bytecodealliance/wasmtime#15395)
+  and calls saw the memory of earlier ones (TM-PY-CPY-008). The page faults
+  this adds cost about 1 ms per call, and 29% of the throughput of 64
+  concurrent tenants: 457 to 324 calls/s with `cpython_load` (4 vCPUs, Linux
+  6.18 in a VM, 2027-01-01). `released_slots_keep_no_pages` guards the setting
+  on every kernel. Do not bring the scan back for speed before Wasmtime has a
+  fix in the pinned version and a test shows it on Linux 7.3.
+  A semaphore makes call 513 wait for a slot inside its deadline.
   If the pool cannot reserve address space, the engine falls back to on-demand
   allocation. Engine reservation is 1 GiB with a 64 KiB guard: Pulley
   bounds-checks every access, so large virtual reservations buy nothing.

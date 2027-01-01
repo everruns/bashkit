@@ -54,6 +54,17 @@ fn on_demand_fallback_links() {
     assert!(rt.slots.is_none());
 }
 
+/// TM-PY-CPY-008: the tests that run `python3` notice a slot that is not reset
+/// only on a kernel where the reset fails (Linux 7.3), which CI does not have.
+/// This one fails on every kernel.
+#[test]
+fn released_slots_keep_no_pages() {
+    let pool = pool_config();
+    assert!(matches!(pool.get_pagemap_scan(), wasmtime::Enabled::No));
+    assert_eq!(pool.get_memory_keep_resident(), 0);
+    assert_eq!(pool.get_table_keep_resident(), 0);
+}
+
 #[test]
 fn pooled_engine_links() {
     let rt = link(Engine::new(&runtime_config(true)).unwrap(), None).unwrap();
