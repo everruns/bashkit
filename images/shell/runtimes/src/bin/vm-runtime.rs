@@ -234,6 +234,11 @@ fn start_qemu(memory: &OsString, port: UnixStream) -> Result<Child> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
+    // TEMPORARY: a way in while looking for a hang.
+    if Path::new(ROOT).join("d/debug").exists() {
+        qemu.args(["-gdb", &format!("unix:{ROOT}/d/gdb,server=on,wait=off")]);
+        qemu.args(["-monitor", &format!("unix:{ROOT}/d/mon,server=on,wait=off")]);
+    }
     let fd = port.as_raw_fd();
     // SAFETY: only calls that are allowed between fork and exec.
     unsafe {

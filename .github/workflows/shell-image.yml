@@ -113,27 +113,7 @@ jobs:
 
       - name: Measure
         if: matrix.runtime == 'vm'
-        run: |
-          cat > measure.sh <<'EOF'
-          head -c 120000000 /dev/zero > z
-          watch() { # name, command; prints the size of f once a second
-            mkdir -p "$1"; chmod 777 "$1"; echo "=== $1"
-            timeout -k 2 45 docker run --rm -i --name "$1" --runtime vm -v "$PWD/$1:/d" bashkit-shell sh -c "$2" < "$3" & p=$!
-            s=$(date +%s%N)
-            for i in $(seq 90); do
-              kill -0 $p 2>/dev/null || break
-              sleep 0.5
-              echo "$(( ($(date +%s%N) - s) / 1000000 )) ms, $(stat -c %s "$1/f" 2>/dev/null) bytes, qemu cpu $(ps -C qemu -o time=,rss= | tr '\n' ' ')"
-              [ $i = 50 ] && for t in /proc/$(pgrep -o qemu)/task/*; do echo "$t $(cat $t/comm) $(cat $t/wchan) $(awk '{print $14, $15}' $t/stat)"; done
-            done
-            wait $p; echo "exit $?"; docker rm -f "$1" > /dev/null 2>&1
-          }
-          watch write 'cat > /d/f' z
-          mkdir -p read; cp z read/f
-          watch read 'wc -c < /d/f' /dev/null
-          watch pipe 'cat > /dev/null' z
-          EOF
-          sudo bash measure.sh 2>&1 || true
+        run: bash images/shell/debug/run.sh || true
 
       - name: Test
         run: time images/shell/test.sh bashkit-shell --runtime "$RUNTIME"
