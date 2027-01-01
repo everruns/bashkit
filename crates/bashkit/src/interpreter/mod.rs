@@ -587,6 +587,18 @@ const SHELL_ARG_NORC: &str = "\0norc";
 const SHELL_ARG_RCFILE: &str = "\0rcfile";
 const SHELL_ARG_ARG0: &str = "\0arg0";
 
+/// Whether `file` is a program for the machine, as on a mounted host directory.
+/// There is no process to run it in, and read as a script it is only noise.
+/// The test is bash's: a NUL within `sample` bytes, in the first line or, after
+/// a `#!` line, the second.
+fn is_binary(file: &[u8], sample: usize) -> bool {
+    let lines = if file.starts_with(b"#!") { 2 } else { 1 };
+    file[..file.len().min(sample)]
+        .split(|&b| b == b'\n')
+        .take(lines)
+        .any(|line| line.contains(&0))
+}
+
 /// `bash -i`, `--norc`, `--rcfile FILE`, taken out of the shell options.
 #[derive(Default)]
 struct ShellInvocation {
@@ -7819,6 +7831,12 @@ impl Interpreter {
         } else if let Some(ref file) = script_file {
             let path = self.resolve_path(file);
             match self.fs.read_file(&path).await {
+                Ok(content) if is_binary(&content, 80) => {
+                    return Ok(ExecResult::err(
+                        format!("{file}: {file}: cannot execute binary file\n"),
+                        126,
+                    ));
+                }
                 Ok(content) => decode_file_bytes_for_path(&path, &content),
                 Err(e) => {
                     // Only a file that is not there has status 127.
@@ -12590,7 +12608,16 @@ impl Interpreter {
                 126,
             )));
         }
-        Ok(self.fs.read_file(path).await.map_err(|_| missing())?)
+        let raw = self.fs.read_file(path).await.map_err(|_| missing())?;
+        if is_binary(&raw, 128) {
+            return Err(Box::new(ExecResult::err(
+                self.diag(format!(
+                    "{name}: cannot execute binary file: Exec format error\n"
+                )),
+                126,
+            )));
+        }
+        Ok(raw)
     }
 
     /// Search $PATH for an executable script and run it.

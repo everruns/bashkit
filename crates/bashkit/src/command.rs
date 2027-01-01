@@ -13,6 +13,9 @@ use crate::{
 };
 use async_trait::async_trait;
 
+/// The largest write to a file, see [`CommandOutput::chunk_bytes`].
+const FILE_CHUNK_BYTES: usize = 64 * 1024;
+
 /// Completion of a host command, separate from its output destinations.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CommandStatus {
@@ -329,6 +332,17 @@ impl CommandOutput {
         &self.budget
     }
 
+    /// How much a tool passes on in one write. To a pipe it is one pipe's
+    /// capacity, so that a producer does not run ahead of its reader. Nobody
+    /// ends a file early, and each write to one opens it anew, which takes a
+    /// round trip or more on a filesystem that is not in memory.
+    pub(crate) fn chunk_bytes(&self) -> usize {
+        match &self.destination {
+            Destination::File(_) => FILE_CHUNK_BYTES,
+            _ => PIPE_CAPACITY,
+        }
+    }
+
     /// Write all bytes, suspending while a pipe is full. A reader that exits
     /// causes `Error::Io` with `BrokenPipe`; handlers may handle that error.
     pub async fn write_all(&self, bytes: &[u8]) -> Result<()> {
@@ -340,7 +354,7 @@ impl CommandOutput {
                 self.budget
                     .run(async {
                         let _lock = file.lock.lock().await;
-                        for chunk in bytes.chunks(PIPE_CAPACITY) {
+                        for chunk in bytes.chunks(FILE_CHUNK_BYTES) {
                             file.file.write(&*file.fs, chunk, &self.budget).await?;
                         }
                         Ok::<_, Error>(())

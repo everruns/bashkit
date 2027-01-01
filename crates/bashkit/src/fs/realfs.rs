@@ -205,12 +205,16 @@ fn reject_leaf_symlink(dir: &Dir, rel: &Path) -> std::io::Result<()> {
         return Ok(());
     }
     match dir.symlink_metadata(rel) {
-        Ok(meta) if meta.is_symlink() => Err(IoError::new(
-            ErrorKind::PermissionDenied,
-            "refusing to create or write through a symlink (sandbox security)",
-        )),
+        Ok(meta) if meta.is_symlink() => Err(leaf_symlink_error()),
         _ => Ok(()),
     }
+}
+
+fn leaf_symlink_error() -> IoError {
+    IoError::new(
+        ErrorKind::PermissionDenied,
+        "refusing to create or write through a symlink (sandbox security)",
+    )
 }
 
 fn temporary_sibling(dir: &Dir, rel: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
@@ -278,17 +282,23 @@ fn write_atomically(dir: &Dir, rel: &Path, content: &[u8]) -> std::io::Result<()
     })
 }
 
-/// THREAT[TM-DOS-105]: Stream the existing file into sibling staging so
-/// atomic append uses bounded memory even when the host file is large.
+/// Adds to the file itself. A command's redirected output arrives in parts of a
+/// few KiB, so a copy of the file for each part took time that grew with the
+/// square of its size, and cut the name off its hard links and open readers.
+///
+/// THREAT[TM-FS-014]: a write that fails is taken back, so the file has all of
+/// `content` or none.
+/// THREAT[TM-DOS-105]: never reads what the file holds.
 /// THREAT[TM-ESC-010]: Preserves only rwx bits (`& 0o777`), never setuid/setgid/sticky.
-fn append_atomically(dir: &Dir, rel: &Path, content: &[u8]) -> std::io::Result<()> {
+fn append_or_restore(dir: &Dir, rel: &Path, content: &[u8]) -> std::io::Result<()> {
     if rel.as_os_str().is_empty() {
         return Err(IoError::new(ErrorKind::IsADirectory, "is a directory"));
     }
-    let existing = match dir.symlink_metadata(rel) {
+    let created = match dir.symlink_metadata(rel) {
         Ok(meta) => {
+            // Issue #1575: same leaf-symlink rejection as write().
             if meta.is_symlink() {
-                return Err(IoError::new(ErrorKind::NotFound, "file not found"));
+                return Err(leaf_symlink_error());
             }
             if meta.is_dir() {
                 return Err(IoError::new(ErrorKind::IsADirectory, "is a directory"));
@@ -299,37 +309,39 @@ fn append_atomically(dir: &Dir, rel: &Path, content: &[u8]) -> std::io::Result<(
                     "cannot append to non-regular host file",
                 ));
             }
-            Some(dir.open(rel)?.into_std())
+            false
         }
-        Err(error) if error.kind() == ErrorKind::NotFound => None,
+        Err(error) if error.kind() == ErrorKind::NotFound => true,
         Err(error) => return Err(error),
     };
-    let existing_permissions = match &existing {
-        Some(file) => {
-            #[allow(unused_mut)]
-            let mut perms = file.metadata()?.permissions();
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                perms.set_mode(perms.mode() & 0o777);
-            }
-            Some(perms)
+    let mut options = OpenOptions::new();
+    options.append(true).create_new(created);
+    let mut file = dir.open_with(rel, &options)?.into_std();
+    let before = file.metadata()?;
+    if !before.is_file() {
+        return Err(IoError::new(
+            ErrorKind::InvalidInput,
+            "cannot append to non-regular host file",
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut permissions = before.permissions();
+        if permissions.mode() & 0o7000 != 0 {
+            permissions.set_mode(permissions.mode() & 0o777);
+            file.set_permissions(permissions)?;
         }
-        None => None,
-    };
-    let (temporary, mut staged) = temporary_sibling(dir, rel)?;
-    commit_staged(dir, &temporary, rel, || {
-        if let Some(mut existing) = existing {
-            std::io::copy(&mut existing, &mut staged)?;
+    }
+    let written = file.write_all(content);
+    if written.is_err() {
+        if created {
+            let _ = dir.remove_file(rel);
+        } else {
+            let _ = file.set_len(before.len());
         }
-        staged.write_all(content)?;
-        staged.flush()?;
-        staged.sync_all()?;
-        if let Some(permissions) = existing_permissions {
-            staged.set_permissions(permissions)?;
-        }
-        Ok(())
-    })
+    }
+    written
 }
 
 fn copy_atomically(dir: &Dir, from: &Path, to: &Path) -> std::io::Result<()> {
@@ -646,8 +658,8 @@ fn read_cached(file: &std::fs::File, offset: u64, len: usize) -> Option<Vec<u8>>
     Some(part)
 }
 
-/// An open host file. Writes through `RealFs` replace files, so this one
-/// keeps its contents unless the host changes them in place.
+/// An open host file. Writes through `RealFs` replace files, and appends add
+/// after `size`, so this one keeps its contents unless the host changes them.
 struct RealFileReader {
     file: Arc<std::fs::File>,
     size: u64,
@@ -806,12 +818,8 @@ impl FsBackend for RealFs {
         self.check_writable()?;
         let rel = Self::relative(path)?;
         let content = content.to_vec();
-        self.with_dir(move |dir| {
-            // Issue #1575: same leaf-symlink rejection as write().
-            reject_leaf_symlink(dir, &rel)?;
-            append_atomically(dir, &rel, &content)
-        })
-        .await?;
+        self.with_dir(move |dir| append_or_restore(dir, &rel, &content))
+            .await?;
         Ok(())
     }
 
@@ -1400,6 +1408,30 @@ mod tests {
             .unwrap();
         let data = fs.read(Path::new("/hello.txt")).await.unwrap();
         assert_eq!(data, b"hello world appended");
+    }
+
+    /// Redirected output comes in small parts: each must cost its own size, not
+    /// the file's, and reach whoever has the file open.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn append_adds_to_the_file_itself() {
+        use std::os::unix::fs::MetadataExt;
+
+        let dir = setup();
+        let path = dir.path().join("hello.txt");
+        std::fs::hard_link(&path, dir.path().join("other")).unwrap();
+        let inode = std::fs::metadata(&path).unwrap().ino();
+        let fs = RealFs::new(dir.path(), RealFsMode::ReadWrite).unwrap();
+
+        for _ in 0..3 {
+            fs.append(Path::new("/hello.txt"), b"+").await.unwrap();
+        }
+        fs.append(Path::new("/new"), b"+").await.unwrap();
+
+        assert_eq!(std::fs::metadata(&path).unwrap().ino(), inode);
+        let other = std::fs::read(dir.path().join("other")).unwrap();
+        assert_eq!(other, b"hello world+++");
+        assert_eq!(std::fs::read(dir.path().join("new")).unwrap(), b"+");
     }
 
     #[tokio::test]

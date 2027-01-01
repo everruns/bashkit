@@ -51,7 +51,7 @@ through configurable limits.
 | Tar bomb (TM-DOS-008) | `tar -xf bomb.tar` | FS limits | MITIGATED |
 | Recursive copy (TM-DOS-009) | `cp -r /tmp /tmp/copy` | FS limits | MITIGATED |
 | Append flood (TM-DOS-010) | `while true; do echo x >> f; done` | FS + loop limits | MITIGATED |
-| RealFs append memory exhaustion (TM-DOS-105) | Tiny append to a large writable host file | Stream existing bytes into atomic sibling staging with bounded memory | MITIGATED |
+| RealFs append memory exhaustion (TM-DOS-105) | Tiny append to a large writable host file | Add to the file in place, and cut a write that failed off again | MITIGATED |
 | RealFs whole-file read memory exhaustion (TM-DOS-148) | Whole-file reads can allocate before command-level resource accounting | Check the opened file size before allocating and cap each whole-file read at `FsLimits::max_file_size` (default 10 MB) in both mount modes; larger files are read in 64 KiB parts, charged to `max_aggregate_input_bytes` | MITIGATED |
 | Embedded runtime VFS reads (TM-DOS-150) | File reads and directory listings can allocate while the VM is suspended | Reserve storage against runtime memory and shared request limits before reading and meter the returned values | MITIGATED |
 | Lazy filesystem fetch amplification (TM-DOS-159) | A script over a [`LazyFs`] mount walks a large remote tree, invents paths or re-reads oversized files | Only declared paths reach the provider; entry names are validated; listings (100k entries each, 1M cached) and content (`FsLimits`) are bounded with eviction; declared oversize files are refused before fetching; concurrent first reads share one call; the execution deadline drops pending calls | MITIGATED |

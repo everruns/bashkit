@@ -10,7 +10,7 @@ use async_trait::async_trait;
 use std::ffi::OsString;
 use std::path::Path;
 
-use super::{Builtin, Context, STREAM_CHUNK_BYTES};
+use super::{Builtin, Context};
 use crate::error::Result;
 use crate::fs::vfs_join;
 use crate::interpreter::ExecResult;
@@ -199,7 +199,7 @@ async fn stream_plain(
     stream: &super::StdoutStream,
 ) -> Result<ExecResult> {
     async fn send(ctx: &Context<'_>, stream: &super::StdoutStream, data: &[u8]) -> Result<bool> {
-        for chunk in data.chunks(STREAM_CHUNK_BYTES) {
+        for chunk in data.chunks(stream.chunk_bytes()) {
             ctx.consume_budget_work(1)?;
             if !stream.write(chunk).await? {
                 return Ok(false);
@@ -241,7 +241,7 @@ async fn stream_plain(
                 let mut total = 0usize;
                 let mut ok = true;
                 while ok && total < crate::fs::DEVICE_READ_MAX {
-                    let n = STREAM_CHUNK_BYTES.min(crate::fs::DEVICE_READ_MAX - total);
+                    let n = stream.chunk_bytes().min(crate::fs::DEVICE_READ_MAX - total);
                     ok = send(ctx, stream, &dev.read(n)?).await?;
                     total += n;
                 }

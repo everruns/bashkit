@@ -527,6 +527,29 @@ async fn ls_recursive_stops_at_the_stdout_limit() {
     assert!(out.len() > limit / 2, "{} bytes", out.len());
 }
 
+/// `cat` passes on what it reads. To a file that goes in large parts: each one
+/// is a write of its own.
+#[tokio::test]
+async fn cat_to_a_file_writes_large_parts() {
+    for (size, most) in [(1024 * 1024 + 1, 20), (4 * 1024 * 1024 + 1, 70)] {
+        let (fs, mut bash) = setup(CountingFs::new()).await;
+        fs.write_file(Path::new("/workspace/big"), &vec![b'x'; size])
+            .await
+            .unwrap();
+        for script in ["cat big > copy", "(cat big | cat) > copy"] {
+            fs.reset();
+            // Nothing is collected here, so the output is on its way at once.
+            let mut out = tokio::io::sink();
+            let result = bash.execute(script).stdout(&mut out).await.unwrap();
+            assert_eq!(result.exit_code, 0, "{script}: {}", result.stderr);
+            let writes = fs.counts().write;
+            assert!(writes <= most, "{script}: {writes} writes");
+            let copy = fs.read_file(Path::new("/workspace/copy")).await.unwrap();
+            assert!(copy == vec![b'x'; size], "{script}: {} bytes", copy.len());
+        }
+    }
+}
+
 /// One wide directory: `ls -l` and `ls -1` stop appending lines once the
 /// stdout limit is passed, and the capped output is still a prefix.
 #[tokio::test]
