@@ -55,6 +55,14 @@ Without capture, the result's output fields are empty. Output without a sink or
 capture is drained and discarded. Use `as_bytes()` on captured `StreamData` for
 exact bytes.
 
+If a command needs all remaining input, use
+`let bytes = ctx.stdin.read_to_end().await?;` and borrow `&bytes` as a byte
+slice. This waits for EOF and shares the cursor with `read_chunk()` and all
+clones of the reader. The returned `CommandInputBytes` holds its allocation
+against `max_live_intermediate_bytes` until dropped. Exceeding an input or
+memory budget fails execution without returning a partial result. Use
+`read_chunk()` for large or open-ended streams.
+
 Pass stdin, invocation arguments or request-scoped extensions through
 `.options(ExecOptions)`. See the [Rust API reference](https://docs.rs/bashkit/latest/bashkit/struct.Execution.html)
 for the full builder API.

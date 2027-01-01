@@ -75,6 +75,13 @@ diagnostics use those same destinations. Saved original stdout/stderr copies
 and sink failure. Top-level list elements flush saved-descriptor output before
 the next element can emit, preserving per-destination order.
 
+Rust handlers can collect remaining stdin with `CommandInput::read_to_end`.
+It reuses `read_chunk` for shared cursor, cancellation and input accounting.
+`CommandInputBytes` keeps the buffer capacity charged until drop without
+building a text view. Across command interop, the shell charges reads and
+the add-on budgets the collected buffer. `streaming_audit_tests` and
+`command_interop` cover binary reads, budget rejection and session reuse.
+
 Internal streaming readers charge each pipe read to aggregate input/work.
 `InputChunks` uses capacity-owning byte buffers for records and returned pieces;
 `cat` and `tr` whole-input paths keep capture leases while consuming data. A
@@ -105,7 +112,7 @@ limitations and host-specific edge verification. Tests live in core `streaming_c
 | Path | Today | Target |
 | --- | --- | --- |
 | Process substitution | `<(...)` runs to completion before its reader starts. `>(...)` stores its input and runs later. Only `exec > >(cmd)` runs `cmd` as a job on a pipe. | Scheduled tasks with shared descriptor endpoints in both directions, keeping subshell isolation, fd ownership, EOF, cancellation and byte fidelity. `$(...)` stays a separate, budgeted capture. |
-| Commands that read all input | Utilities and options that call `Context::stdin_to_end`. | Read on demand where the command allows it. Commands that need the whole input ask for bounded capture or spill. |
+| Commands that read all input | Utilities and options that call `Context::stdin_to_end`. Rust commands have the budgeted `CommandInput::read_to_end`; other command surfaces don't. | Read on demand where the command allows it. Commands that need the whole input ask for bounded capture or spill. |
 | Tool, job and terminal queues | LLM tool streams and the in-process terminal use their own output queues. | The same awaited sinks, or a documented bound. |
 | Memory | No test shows that retained memory stays flat end to end. | Audit list, loop and job accumulators and the queues of bindings in sink-only mode. Show a plateau with growing output, and report capture and peak memory separately. |
 
