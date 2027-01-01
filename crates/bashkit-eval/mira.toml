@@ -1,8 +1,10 @@
 # mira host config for the bashkit-eval study.
 # Saved run folders (<run_id>/ with per-case results) land here so they live
 # with the repo and can be resumed / re-reported. See knowledge/operations/eval.md.
+# mira takes the nearest mira.toml from the current folder upwards, so run it from
+# this folder (`just eval*` does). `dir` is relative to this file.
 [results]
-dir = "crates/bashkit-eval/results/mira"
+dir = "results/mira"
 
 # Hang / cost protection. The primary guard is the providers' own HTTP timeouts
 # (connect 15s, total 300s) plus fast-fail on permanent errors

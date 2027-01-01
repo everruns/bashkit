@@ -38,7 +38,7 @@ Save a new Criterion benchmark's first run as a baseline using
 `criterion-<bench>-<moniker>-<timestamp>.md` in the Criterion result directory.
 
 > `bashkit-eval` was reimplemented as a [mira](https://github.com/everruns/mira)
-> study (see [Evaluation Framework](eval.md)). `mira.toml` points mira's run
+> study (see [Evaluation Framework](eval.md)). `crates/bashkit-eval/mira.toml` points mira's run
 > folders at `crates/bashkit-eval/results/mira/`; `build-performance-data.mjs`
 > splits each run's `cases/` into one eval run per target (score = tasks
 > passed / tasks scored, categories from `data/eval-tasks.jsonl`) and merges
@@ -93,7 +93,7 @@ this additive field; historical reports remain readable. Regression tests in
 
 `bashkit-eval` runs through the `mira` host (`just eval`, `just eval-scripting`);
 mira writes its run folder under `crates/bashkit-eval/results/mira/<run_id>/`
-(via `mira.toml`); commit full-lineup runs so `/benches` and the homepage pick
+(via `crates/bashkit-eval/mira.toml`); commit full-lineup runs so `/benches` and the homepage pick
 them up.
 
 Non-saving exploratory commands may exist, but their names or comments must make
