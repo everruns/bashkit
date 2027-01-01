@@ -144,7 +144,7 @@ What the 1.4.0 -> 1.5.0 re-sync (the first one) took, beyond that list:
 - **Features and added dependencies are not markable**, so the fork has to
   take them: 1.5.0 put upstream's Linux thread-CPU clock behind `cpu-clock`,
   which `monty` enables on `monty-types`, pulling in `nix` (already exempt in
-  `supply-chain/config.toml`). Update the `monty-macros` exemption too -- it is
+  `.cargo/supply-chain/config.toml`). Update the `monty-macros` exemption too -- it is
   pinned `=<version>` by upstream and keyed per exact version.
 - **Vendor the test files `src/` includes.** `#[cfg(test)]` modules inside
   `src/` `#[path]`-include files under `tests/`, and CI's
@@ -245,7 +245,7 @@ the same name and version is also published, the two descriptions collide and
 `cargo vet` refuses to run until an entry says which to believe. The gap is
 quiet where it matters: CI runs `cargo vet --locked`, which never reaches that
 check, so the Audit job stays green while the command is broken for every
-developer and for refreshing `supply-chain/imports.lock` -- the non-locked run
+developer and for refreshing `.cargo/supply-chain/imports.lock` -- the non-locked run
 is the only way to record publisher facts, which `[[trusted.*]]` crates such as
 `tokio` need on every bump. `bashkit-scripted-tool` went public in 0.20.0 with
 no entry and nothing failed until #2792 needed that refresh.

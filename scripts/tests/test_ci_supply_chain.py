@@ -259,7 +259,7 @@ class VetFirstPartyPolicyTests(unittest.TestCase):
     The failure is quiet in the one place that matters. CI runs
     `cargo vet --locked`, which never reaches the collision check, so the
     Audit job stays green while the command is broken for every developer
-    and, worse, for `cargo vet` itself: refreshing `supply-chain/imports.lock`
+    and, worse, for `cargo vet` itself: refreshing `.cargo/supply-chain/imports.lock`
     (publisher facts for `[[trusted.*]]` crates, imported audits) needs the
     non-locked run. A dependency bump that relies on publisher trust then
     cannot be made to pass. bashkit-scripted-tool reached crates.io in
@@ -286,7 +286,7 @@ class VetFirstPartyPolicyTests(unittest.TestCase):
         return crates
 
     def test_every_published_crate_has_a_first_party_vet_policy(self):
-        config = (ROOT / 'supply-chain/config.toml').read_text()
+        config = (ROOT / '.cargo/supply-chain/config.toml').read_text()
         for crate in self.published_crates():
             with self.subTest(crate=crate):
                 entry = re.search(
