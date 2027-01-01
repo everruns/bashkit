@@ -155,7 +155,7 @@ check must consult it. Available in Rust, Node (`bash.analyze()`), and Python
 
 <div align="center">
   <a href="https://www.youtube.com/watch?v=0rIGX7mSlMg">
-    <img src="assets/overview-thumb.jpg" alt="Watch the overview video" width="600">
+    <img src="https://raw.githubusercontent.com/everruns/bashkit/main/.github/overview-thumb.jpg" alt="Watch the overview video" width="600">
     <br>
     <strong>▶ Watch the 10-minute overview</strong>
   </a>

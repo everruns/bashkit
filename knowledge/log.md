@@ -2,6 +2,10 @@
 
 Entries stay for about a month. Older ones are in the git history of this file.
 
+## 2027-01-01
+
+* **Fewer entries in the root**: `CLAUDE.md` is gone, because Claude Code reads `AGENTS.md` itself since 2.1.277; older versions need a local file. `contracts/` is now `scripts/capability-parity.json`, the picture of the README is in `.github/`, and the cargo-vet records are in `.cargo/supply-chain/`, which `Cargo.toml` tells the tool.
+
 ## 2026-12-31
 
 * **`bashkit-wasi` (#3362)**: the WASI guest of the Java binding is a crate and a release asset of its own, `bashkit_wasi.wasm`, with an interface version and a description for authors of hosts. A Python host tests it in CI. Its output is bytes now, before they were text with U+FFFD. See [WASI Module](runtimes/wasi-module.md).

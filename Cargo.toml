@@ -9,6 +9,10 @@ members = ["crates/*", "contrib/git", "contrib/git/python", "contrib/git/node"]
 # bashkit-java: a Maven project, whose Rust part is bashkit-wasi.
 exclude = ["contrib", "crates/bashkit-java"]
 
+# cargo-vet looks in `supply-chain/` of the root if nothing is said here.
+[workspace.metadata.vet]
+store = { path = ".cargo/supply-chain" }
+
 [workspace.package]
 version = "0.26.0"
 edition = "2024"

@@ -764,7 +764,7 @@ file tarpaulin credits to the parent test binary.
 
 ## Public capability parity contract
 
-[`contracts/capability-parity.json`](../../contracts/capability-parity.json) is the
+[`scripts/capability-parity.json`](../../scripts/capability-parity.json) is the
 canonical matrix for Rust `BashBuilder`, `BashTool`, and `ScriptedTool`, plus the CLI,
 Python, NAPI JavaScript, browser WASM, and C ABI. Every capability/surface cell is
 either supported with a `path#test-selector` that the owning package test job executes,

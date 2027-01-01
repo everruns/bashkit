@@ -84,7 +84,7 @@ just pre-pr       # just check + just vet
   `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features`)
 - Dependency policy: avoid adding new crates unless clearly justified. Changes
   to `Cargo.toml` / `Cargo.lock` must pass `cargo deny check`,
-  `cargo vet --locked` ([supply-chain/config.toml](supply-chain/config.toml)),
+  `cargo vet --locked` ([.cargo/supply-chain/config.toml](.cargo/supply-chain/config.toml)),
   and the consumer MSRV check (`python3 scripts/check-msrv-consumer.py --profile default`).
   See [Dependency Policy](knowledge/operations/dependencies.md).
 
