@@ -27,16 +27,24 @@ Markdown) and [fetchkit](https://github.com/everruns/fetchkit) (URL to LLM-ready
 Markdown) as commands with the **exact same CLI** as their standalone binaries.
 
 ```bash
-markkit extract report.pdf --file
-curl -s "$URL" | markkit extract - --main-content
+mk extract report.pdf --file
+curl -s "$URL" | mk extract - --main-content
 fetchkit fetch https://docs.rs/tokio --content-focus agent
 fetchkit fetch https://example.com -o json | jq .status_code
 ```
 
+### The command is `mk`, the package is markkit
+
+Upstream's command is `mk` since markkit 0.4, so `bashkit-markkit` registers as
+`mk` on every surface (user, 2027-01-01). Crate, packages, the functions
+`markkit()` and the CLI feature keep the product's name. Upstream also installs
+the program as `markkit`; bashkit has one name, and a host can register a second.
+`--version` prints `markkit X.Y.Z`, as the standalone `mk` does.
+
 ### Own crates, one for each command
 
 A host opts in by adding the crate and registering the command:
-`.command("markkit", bashkit_markkit::Markkit)`. Each is a workspace of
+`.command("mk", bashkit_markkit::Markkit)`. Each is a workspace of
 its own, like `contrib/llm`, so the document parsers stay out of bashkit's tree
 and lockfile. `bashkit` cannot have a feature for them, since they depend on it.
 They use public APIs only.
@@ -80,7 +88,7 @@ commands fail closed with `network access not configured`.
   fetchkit's resolver is blocking. fetchkit's agent-discovery probes and
   specialized-fetcher API calls are ordinary hops through the same client.
 
-Neither adds a TLS stack or a second markkit. The crypto backend is the one of
+Neither adds a TLS stack. The crypto backend is the one of
 bashkit's client, `aws-lc-rs` by default.
 
 ### Refused flags
@@ -113,12 +121,11 @@ startup cost: registration is a map insert, nothing is loaded until a call.
 - Always opt-in.
 - Both crates have bashkit's version and move with it. They keep its Rust 1.96
   floor, which CI checks.
-- Upstream versions: markkit >= 0.3, fetchkit >= 0.7 (the `CliHost` releases).
-  fetchkit must depend on the same markkit minor as `bashkit-markkit`, or a host
-  with both links two markkit copies.
-- Email (`.eml`) conversion is not built in: markkit's `email` feature pulls
-  `mail-parser ^1.0`, which requires Rust 1.98 (above Bashkit's Rust 1.96
-  consumer floor; see [Dependencies](../operations/dependencies.md)).
+- Upstream versions: markkit >= 0.5, fetchkit >= 0.7. fetchkit must depend on the
+  same markkit minor as `bashkit-markkit`, or a host with both links two markkit
+  copies. That is so now: fetchkit 0.7.3 still uses markkit 0.3, its main
+  branch 0.5, so the next fetchkit release ends it.
+- markkit has all its formats, see [Dependencies](../operations/dependencies.md).
 - Supply chain: `cargo vet` covers only the root lockfile, so it no longer sees
   the parsers. `cargo audit` and the license check cover both lockfiles.
 

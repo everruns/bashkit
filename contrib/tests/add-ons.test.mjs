@@ -95,9 +95,10 @@ after(() => {
 
 const network = () => ({ allow: [url], blockPrivateIps: false });
 
-for (const name of picked.filter((name) => name !== "llm")) {
+for (const addOn of picked.filter((name) => name !== "llm")) {
+  const name = addOn === "markkit" ? "mk" : addOn;
   test(`${name} is on where it is passed`, () => {
-    const commands = [addOns[name]()];
+    const commands = [addOns[addOn]()];
     assert.equal(commands[0].name, name);
     const script = `${name} --version`;
     assert.equal(new Bash().executeSync(script).exitCode, 127);
@@ -108,11 +109,11 @@ for (const name of picked.filter((name) => name !== "llm")) {
 
 test("markkit", { skip: !addOns.markkit }, async () => {
   const bash = new Bash({ commands: [addOns.markkit()], network: network() });
-  const result = bash.executeSync("echo '<h1>Hi</h1>' | markkit extract -");
+  const result = bash.executeSync("echo '<h1>Hi</h1>' | mk extract -");
   assert.equal(result.stdout, "# Hi\n");
-  const page = await bash.execute(`markkit extract ${url}/page`);
+  const page = await bash.execute(`mk extract ${url}/page`);
   assert.match(page.stdout, /# Title/);
-  const denied = await bash.execute("markkit extract http://not-allowed.example/");
+  const denied = await bash.execute("mk extract http://not-allowed.example/");
   assert.notEqual(denied.exitCode, 0);
   assert.match(denied.stderr, /access denied/);
 });

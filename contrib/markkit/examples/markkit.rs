@@ -1,4 +1,4 @@
-//! The `markkit` command in a shell: the standalone CLI inside the sandbox.
+//! The `mk` command in a shell: the standalone CLI inside the sandbox.
 //!
 //! ```bash
 //! cargo run --example markkit
@@ -66,7 +66,7 @@ fn step(title: &str, r: &bashkit::ExecResult) {
 async fn main() -> anyhow::Result<()> {
     const SITE: &str = "http://93.184.216.34";
     let mut bash = Bash::builder()
-        .command("markkit", Markkit)
+        .command("mk", Markkit)
         .network(NetworkAllowlist::new().allow(SITE))
         .http_transport(Arc::new(DocsSite))
         .build();
@@ -76,25 +76,25 @@ async fn main() -> anyhow::Result<()> {
         .exec(
             r#"mkdir -p /work && cd /work
                printf '<h1>Report</h1><ul><li>alpha</li><li>beta</li></ul>' > report.html
-               markkit extract report.html --file"#,
+               mk extract report.html --file"#,
         )
         .await?;
-    step("markkit extract report.html --file", &r);
+    step("mk extract report.html --file", &r);
     anyhow::ensure!(r.exit_code == 0 && r.stdout.contains("# Report"));
     anyhow::ensure!(r.stdout.contains("- alpha"));
 
     // 2. Pipeline stdin, JSON output, piped into jq.
     let r = bash
-        .exec(r#"echo '<p>Hello <b>world</b></p>' | markkit extract - --json | jq -r .markdown"#)
+        .exec(r#"echo '<p>Hello <b>world</b></p>' | mk extract - --json | jq -r .markdown"#)
         .await?;
-    step("markkit extract - --json | jq", &r);
+    step("mk extract - --json | jq", &r);
     anyhow::ensure!(r.exit_code == 0 && r.stdout.contains("Hello **world**"));
 
     // 3. markkit on a URL: the redirect hop is re-checked against the allowlist.
     let r = bash
-        .exec(&format!("markkit extract {SITE}/docs --main-content"))
+        .exec(&format!("mk extract {SITE}/docs --main-content"))
         .await?;
-    step("markkit extract URL --main-content", &r);
+    step("mk extract URL --main-content", &r);
     anyhow::ensure!(r.exit_code == 0 && r.stdout.contains("# Getting started"));
     anyhow::ensure!(!r.stdout.contains("skip me"));
 
@@ -102,11 +102,11 @@ async fn main() -> anyhow::Result<()> {
     if let Ok(url) = std::env::var("LIVE_URL") {
         let origin = url.split('/').take(3).collect::<Vec<_>>().join("/");
         let mut live = Bash::builder()
-            .command("markkit", Markkit)
+            .command("mk", Markkit)
             .network(NetworkAllowlist::new().allow(&origin))
             .build();
-        let r = live.exec(&format!("markkit extract {url}")).await?;
-        step("LIVE markkit extract", &r);
+        let r = live.exec(&format!("mk extract {url}")).await?;
+        step("LIVE mk extract", &r);
         anyhow::ensure!(r.exit_code == 0, "live markkit failed");
     }
 

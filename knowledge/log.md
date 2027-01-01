@@ -4,6 +4,7 @@ Entries stay for about a month. Older ones are in the git history of this file.
 
 ## 2027-01-01
 
+* **markkit 0.5.0, and its command is `mk`**: the name that upstream uses since 0.4, on every surface and in the playground. Packages and functions are still called markkit. All formats are in, also email, since markkit no longer needs Rust 1.98 for it. Both crates were taken before the 3 days of minimum age: they are ours, and the published source was compared with the tag. See [markkit and fetchkit Commands](integrations/markkit-fetchkit-commands.md).
 * **Fewer entries in the root**: `CLAUDE.md` moved to `.claude/`. It is still needed: Claude Code reads `AGENTS.md` by itself since 2.1.277, but not in a session where the repository is an additional folder, as in cloud threads with several repositories. `contracts/` is now `scripts/capability-parity.json`, the picture of the README is in `.github/`, and the cargo-vet records are in `.cargo/supply-chain/`, which `Cargo.toml` tells the tool. The second `wrangler.jsonc` is gone: Cloudflare builds the site with `/site` as its root directory.
 * **Old result files**: the reports on the two experiments removed in #3373, and the eight Oils spec runs of 2026-10-08 before the last one. The `/benches` page no longer lists them.
 

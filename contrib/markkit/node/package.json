@@ -1,7 +1,7 @@
 {
   "name": "@everruns/bashkit-markkit",
   "version": "0.26.0",
-  "description": "The markkit command for @everruns/bashkit: documents to Markdown",
+  "description": "The mk command (markkit) for @everruns/bashkit: documents to Markdown",
   "main": "index.js",
   "types": "index.d.ts",
   "type": "module",

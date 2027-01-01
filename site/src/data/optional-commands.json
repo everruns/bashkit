@@ -116,13 +116,13 @@
   {
     "id": "markkit",
     "commands": [
-      "markkit"
+      "mk"
     ],
     "kind": "add-on",
     "crate": "bashkit-markkit",
     "summary": "PDF, DOCX, XLSX, HTML and more to Markdown.",
     "guide": "markkit-fetchkit",
-    "rust": ".command(\"markkit\", Markkit)",
+    "rust": ".command(\"mk\", Markkit)",
     "pythonExtra": "markkit",
     "python": "Bash(commands=[markkit()])",
     "nodePackage": "@everruns/bashkit-markkit",

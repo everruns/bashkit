@@ -300,7 +300,7 @@ fn configure_bash(args: &Args, mode: CliMode) -> bashkit::BashBuilder {
     // Add-ons need no flag of their own: they are in the binary only if asked for.
     #[cfg(feature = "markkit")]
     {
-        builder = builder.command("markkit", bashkit_markkit::Markkit);
+        builder = builder.command("mk", bashkit_markkit::Markkit);
     }
     #[cfg(feature = "fetchkit")]
     {
