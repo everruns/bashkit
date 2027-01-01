@@ -60,6 +60,12 @@ impl Command for Probe {
                 let text = format!("{time} {}\n", ctx.home().unwrap_or("-"));
                 ctx.stdout.write_all(text.as_bytes()).await?;
             }
+            "collect" => {
+                let bytes = ctx.stdin.read_to_end().await?;
+                ctx.stdout
+                    .write_all(bytes.len().to_string().as_bytes())
+                    .await?;
+            }
             "cat" => {
                 while let Some(chunk) = ctx.stdin.read_chunk().await? {
                     ctx.stdout.write_all(&chunk).await?;
@@ -309,6 +315,22 @@ async fn a_panic_is_a_plain_failure() {
     };
     assert!(!text.contains("secret"), "{text}");
     assert_eq!(run(&mut bash, "probe context").await.exit_code, 0);
+}
+
+#[tokio::test]
+async fn remote_collection_charges_reads_once_and_bounds_storage() {
+    let mut bash = shell()
+        .limits(ExecutionLimits::new().max_aggregate_input_bytes(100_000))
+        .build();
+    let out = run(&mut bash, "seq 12000 | probe collect").await;
+    assert_eq!(out.stdout, "60894");
+
+    let mut bash = shell()
+        .limits(ExecutionLimits::new().max_live_intermediate_bytes(100_000))
+        .build();
+    let result = bash.exec("seq 30000 | probe collect").await;
+    assert!(matches!(result, Err(Error::ResourceLimit(_))), "{result:?}");
+    assert_eq!(run(&mut bash, "echo ok | probe collect").await.stdout, "3");
 }
 
 #[tokio::test]
