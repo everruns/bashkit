@@ -424,6 +424,7 @@ compile_error!(
 /// Static, pre-execution introspection of a script.
 pub mod analysis;
 mod builtins;
+mod char_class;
 mod command;
 mod command_shell;
 #[cfg(feature = "http_client")]

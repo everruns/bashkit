@@ -16,6 +16,7 @@ use regex_automata::{Anchored, Input, MatchKind};
 use super::Interpreter;
 use super::expansion::PatternAnchor;
 use super::glob::PatternOpts;
+use crate::char_class::Wide;
 
 /// Values up to this many bytes are cheaper to match directly than to
 /// compile a regex for.
@@ -24,7 +25,7 @@ const SIZE_LIMIT: usize = 1 << 20;
 const MAX_NESTING: usize = 32;
 
 /// `pat` as an unanchored regex. `None` when it does not translate.
-fn translate(pat: &str, extglob: bool, depth: usize) -> Option<String> {
+fn translate(pat: &str, wide: &Wide, opts: PatternOpts, depth: usize) -> Option<String> {
     if depth > MAX_NESTING {
         return None;
     }
@@ -33,7 +34,7 @@ fn translate(pat: &str, extglob: bool, depth: usize) -> Option<String> {
     let mut buf = [0u8; 4];
     let mut i = 0;
     while i < chars.len() {
-        if extglob
+        if opts.extglob
             && matches!(chars[i], '@' | '?' | '*' | '+' | '!')
             && chars.get(i + 1) == Some(&'(')
         {
@@ -51,7 +52,7 @@ fn translate(pat: &str, extglob: bool, depth: usize) -> Option<String> {
                     if n > 0 {
                         re.push('|');
                     }
-                    re.push_str(&translate(alt, extglob, depth + 1)?);
+                    re.push_str(&translate(alt, wide, opts, depth + 1)?);
                 }
                 re.push(')');
                 re.push_str(quantifier);
@@ -72,7 +73,7 @@ fn translate(pat: &str, extglob: bool, depth: usize) -> Option<String> {
                 re.push('.');
                 i += 1;
             }
-            '[' => match bracket(&chars, i) {
+            '[' => match bracket(&chars, i, wide, opts.nocase) {
                 Some((class, next)) => {
                     re.push_str(&class);
                     i = next;
@@ -110,14 +111,23 @@ fn anchored(body: &str, anchor: PatternAnchor) -> String {
 }
 
 /// A regex that matches values `pat` matches as a whole.
-pub(super) fn whole(pat: &str, opts: PatternOpts) -> Option<regex::Regex> {
-    let body = translate(pat, opts.extglob, 0)?;
+pub(super) fn whole(pat: &str, wide: &Wide, opts: PatternOpts) -> Option<regex::Regex> {
+    let body = translate(pat, wide, opts, 0)?;
     compile(&format!("\\A{body}\\z"), opts.nocase)
 }
 
 /// A regex for the matches of `pat` (without extglob), leftmost-longest.
-pub(super) fn find(pat: &str, anchor: PatternAnchor, nocase: bool) -> Option<regex::Regex> {
-    compile(&anchored(&translate(pat, false, 0)?, anchor), nocase)
+pub(super) fn find(
+    pat: &str,
+    wide: &Wide,
+    anchor: PatternAnchor,
+    nocase: bool,
+) -> Option<regex::Regex> {
+    let opts = PatternOpts {
+        nocase,
+        extglob: false,
+    };
+    compile(&anchored(&translate(pat, wide, opts, 0)?, anchor), nocase)
 }
 
 /// Finds where a match starting at a given place ends. Alternations make the
@@ -155,11 +165,12 @@ impl EndFinder {
 pub(super) fn find_longest(
     value: &str,
     pat: &str,
+    wide: &Wide,
     anchor: PatternAnchor,
     global: bool,
     opts: PatternOpts,
 ) -> Option<Vec<(usize, usize)>> {
-    let body = translate(pat, opts.extglob, 0)?;
+    let body = translate(pat, wide, opts, 0)?;
     let re = compile(&anchored(&body, anchor), opts.nocase)?;
     if anchor == PatternAnchor::End {
         return Some(
@@ -198,11 +209,12 @@ pub(super) fn find_longest(
 pub(super) fn removal_cut(
     value: &str,
     pat: &str,
+    wide: &Wide,
     prefix: bool,
     longest: bool,
     opts: PatternOpts,
 ) -> Option<Option<usize>> {
-    let body = translate(pat, opts.extglob, 0)?;
+    let body = translate(pat, wide, opts, 0)?;
     if prefix {
         return Some(EndFinder::new(&body, opts.nocase)?.end(value, 0, longest));
     }
@@ -213,7 +225,7 @@ pub(super) fn removal_cut(
 }
 
 /// `[...]` starting at `start` as a regex class, plus the index after it.
-fn bracket(chars: &[char], start: usize) -> Option<(String, usize)> {
+fn bracket(chars: &[char], start: usize, wide: &Wide, nocase: bool) -> Option<(String, usize)> {
     let mut out = String::from("[");
     let mut i = start + 1;
     if matches!(chars.get(i), Some('!' | '^')) {
@@ -221,10 +233,16 @@ fn bracket(chars: &[char], start: usize) -> Option<(String, usize)> {
         i += 1;
     }
     let first = i;
+    // As in bash, `nocasematch` does not change a class: `A` is not in
+    // `[[:lower:]]`. A bracket that also has other members ignores case.
+    let mut members = false;
     while i < chars.len() {
         let c = chars[i];
         if c == ']' && i > first {
             out.push(']');
+            if nocase && !members {
+                out = format!("(?-i:{out})");
+            }
             return Some((out, i + 1));
         }
         if c == '[' && chars.get(i + 1) == Some(&':') {
@@ -247,15 +265,13 @@ fn bracket(chars: &[char], start: usize) -> Option<(String, usize)> {
             if let Some(end) = end_idx
                 && end > i + 2
             {
-                out.push_str("[:");
-                for &ch in &chars[i + 2..end] {
-                    out.push(ch);
-                }
-                out.push_str(":]");
+                let name: String = chars[i + 2..end].iter().collect();
+                wide.push_class(&mut out, &name);
                 i = end + 2;
                 continue;
             }
         }
+        members = true;
         let c = if c == '\\' && i + 1 < chars.len() {
             i += 1;
             chars[i]
@@ -315,23 +331,25 @@ mod tests {
             ("a\\*", "a*", true),
         ] {
             // `[z-a]` has no regex; the direct matcher answers it.
-            if let Some(re) = whole(pat, EXT) {
+            if let Some(re) = whole(pat, &Wide::NONE, EXT) {
                 assert_eq!(re.is_match(value), want, "{pat} {value}");
             }
         }
-        assert!(whole("!(a)", EXT).is_none());
+        assert!(whole("!(a)", &Wide::NONE, EXT).is_none());
     }
 
     #[test]
     fn matches_are_longest_whatever_the_alternation_order() {
-        let find = |v, p| find_longest(v, p, PatternAnchor::None, true, EXT).unwrap();
+        let find = |v, p| find_longest(v, p, &Wide::NONE, PatternAnchor::None, true, EXT).unwrap();
         assert_eq!(find("xabab", "@(a|ab)"), [(1, 3), (3, 5)]);
         assert_eq!(find("aab", "*(a)"), [(0, 2), (2, 2)]);
     }
 
     #[test]
     fn removal_takes_the_asked_length() {
-        let cut = |p, prefix, longest| removal_cut("a.b.c", p, prefix, longest, EXT).unwrap();
+        let cut = |p, prefix, longest| {
+            removal_cut("a.b.c", p, &Wide::NONE, prefix, longest, EXT).unwrap()
+        };
         assert_eq!(cut("*.", true, false), Some(2));
         assert_eq!(cut("*.", true, true), Some(4));
         assert_eq!(cut(".*", false, false), Some(3));
