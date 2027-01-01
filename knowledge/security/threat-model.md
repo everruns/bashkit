@@ -507,6 +507,8 @@ write to an unknown name. A runner may rewrite the words it runs (`busybox /x/cm
 runner's own parser. Regression tests:
 `analysis_opacity_security_tests::{calls_that_may_miss_their_function_are_opaque, a_declared_value_sets_no_other_variable, rewritten_command_words_are_seen_through}`;
 `analysis_differential_tests::drawn_programs_hide_nothing` searches for more, nightly with a new seed.
+The scripts of the public advisory GHSA-9c69-62g2-45gm (fixed in 0.26.0) are
+`analysis_opacity_security_tests::ghsa_9c69_62g2_45gm_scripts_hide_nothing`.
 The interpreter also changes the quotes of an operand (`${n:-\$$(cmd)}`) before it parses it.
 `analyze()` reads operands with the same code (`Interpreter::operand_as_expanded`).
 
