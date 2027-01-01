@@ -42,7 +42,7 @@ No runtime opt-in variable is needed (unlike Monty's
 the guest never runs native code in your process.
 
 The interpreter loads on the first call of a process: the first `python3`
-takes about 19 ms on the reference machine, later calls about 4.4 ms. To move
+takes about 19 ms on the reference machine, later calls about 5 ms. To move
 that one-time cost out of the first request, call
 `bashkit::warm_up()` at startup. On hosts where the linker or loader
 cannot preserve 64 KiB module alignment, such as macOS, an aligned immutable
@@ -62,7 +62,7 @@ return a value. Scripts written by people and agents expect a Python
 | CLI | `-c`, file, `-` | `-c`, `-m`, file, directory with `__main__.py`, `-`, stdin, `-x`, `-W`, `-V`, `-h` |
 | Errors | Monty-specific text | CPython tracebacks, exit codes, `sys.exit` semantics |
 | Isolation | In-process Rust interpreter | WebAssembly sandbox (memory-safe boundary), fresh instance per call |
-| Start per call | ~15 µs | ~4.4 ms (first call in a process ~19 ms) |
+| Start per call | ~15 µs | ~5 ms (first call in a process ~19 ms) |
 | CPU-bound speed | Native | ~4-30x slower than Monty (interpreted wasm); ~4x slower with `cpython-native` |
 | Host callbacks | Yes (external functions) | Not yet |
 | HTTP | No | `urllib.request`, `http.client` through Bashkit's egress allowlist |
@@ -249,7 +249,7 @@ to machine code for your target at build time:
 bashkit = { version = "0.26.0", features = ["cpython-native"] }
 ```
 
-Calls get 4-10x faster (`print(1)` ~1 ms instead of ~4 ms; CPU-bound code
+Calls get 4-10x faster (`print(1)` ~1-2 ms instead of ~5 ms; CPU-bound code
 ~10x). In exchange the host must allow executable memory, and the first load
 in a process takes ~47 ms, so call `bashkit::warm_up()` at startup.
 Nothing is compiled at run time with either option.
