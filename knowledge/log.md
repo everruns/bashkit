@@ -4,7 +4,7 @@ Entries stay for about a month. Older ones are in the git history of this file.
 
 ## 2027-01-01
 
-* **Fewer entries in the root**: `CLAUDE.md` is gone, because Claude Code reads `AGENTS.md` itself since 2.1.277; older versions need a local file. `contracts/` is now `scripts/capability-parity.json`, the picture of the README is in `.github/`, and the cargo-vet records are in `.cargo/supply-chain/`, which `Cargo.toml` tells the tool.
+* **Fewer entries in the root**: `CLAUDE.md` moved to `.claude/`. It is still needed: Claude Code reads `AGENTS.md` by itself since 2.1.277, but not in a session where the repository is an additional folder, as in cloud threads with several repositories. `contracts/` is now `scripts/capability-parity.json`, the picture of the README is in `.github/`, and the cargo-vet records are in `.cargo/supply-chain/`, which `Cargo.toml` tells the tool.
 
 ## 2026-12-31
 
