@@ -1,3 +1,0 @@
-$(eval $(call addlib_s,libhostio,$(CONFIG_LIBHOSTIO)))
-
-LIBHOSTIO_SRCS-y += $(LIBHOSTIO_BASE)/hostio.c

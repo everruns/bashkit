@@ -10,20 +10,18 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use bashkit::{
-    DirEntry, FileReader, FsBackend, FsLimits, FsUsage, Metadata, ReadCharge, Result, async_trait,
+    DirEntry, FileReader, FsBackend, FsLimits, FsUsage, Metadata, ReadCharge, RealFs, Result,
+    async_trait,
 };
 
 pub struct Root {
-    real: Box<dyn FsBackend>,
+    real: RealFs,
     shell: PathBuf,
 }
 
 impl Root {
-    pub fn new(real: impl FsBackend + 'static, shell: PathBuf) -> Self {
-        Self {
-            real: Box::new(real),
-            shell,
-        }
+    pub fn new(real: RealFs, shell: PathBuf) -> Self {
+        Self { real, shell }
     }
 
     fn visible(&self, path: &Path) -> Result<()> {
@@ -96,14 +94,7 @@ impl FsBackend for Root {
     }
     async fn stat(&self, path: &Path) -> Result<Metadata> {
         self.visible(path)?;
-        #[allow(unused_mut)]
-        let mut stat = self.real.stat(path).await?;
-        // WASI does not tell permissions, and `./script` needs them.
-        #[cfg(target_os = "wasi")]
-        if stat.file_type.is_file() && stat.mode & 0o111 == 0 && is_script(path) {
-            stat.mode |= 0o111;
-        }
-        Ok(stat)
+        self.real.stat(path).await
     }
     async fn read_dir(&self, path: &Path) -> Result<Vec<DirEntry>> {
         Ok(self.without_shell(path, self.real.read_dir(path).await?))
@@ -151,11 +142,4 @@ impl FsBackend for Root {
     fn limits(&self) -> FsLimits {
         self.real.limits()
     }
-}
-
-#[cfg(target_os = "wasi")]
-fn is_script(path: &Path) -> bool {
-    use std::io::Read;
-    let mut start = [0; 2];
-    std::fs::File::open(path).is_ok_and(|mut f| f.read_exact(&mut start).is_ok()) && start == *b"#!"
 }

@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Checks a built image the way a container's shell is used.
 #   images/shell/test.sh IMAGE [docker run options]
-# LARGE_INPUT is how many bytes "a large input" has.
 set -uo pipefail
 image=${1:?usage: test.sh IMAGE [docker run options]}
 shift
@@ -52,8 +51,7 @@ check "volume" "FROM-HOST" "$(cat "$tmp/vol/out" 2>/dev/null)"
 check "write to a file that is a mount" "new" \
   "$(run -v "$tmp/vol/in:/in" "$image" sh -c 'echo new > /in; cat /in')"
 echo from-host >"$tmp/vol/in"
-large=${LARGE_INPUT:-120000000}
-check "a large input" "$large" "$(head -c "$large" /dev/zero | run -i "$image" sh -c 'cat > f; wc -c < f')"
+check "a large input" "120000000" "$(head -c 120000000 /dev/zero | run -i "$image" sh -c 'cat > f; wc -c < f')"
 
 cat >"$tmp/Dockerfile" <<EOF
 FROM $image
@@ -62,11 +60,8 @@ RUN wc -l < data > count
 RUN ["/bin/sh", "-ec", "printf '#!/bin/sh\\necho script \$1\\n' > s; chmod +x s"]
 CMD ./s \$(cat count)
 EOF
-# `docker build` takes no --runtime.
-if [[ " ${options[*]-} " != *" --runtime "* ]]; then
-  docker build -q -t "$image-child" "$tmp" >/dev/null
-  check "Dockerfile RUN and CMD" "script 1" "$(run "$image-child")"
-fi
+docker build -q -t "$image-child" "$tmp" >/dev/null
+check "Dockerfile RUN and CMD" "script 1" "$(run "$image-child")"
 
 id=$(docker run -d ${options[@]+"${options[@]}"} "$image" sh -c 'echo up; sleep 60'); names+=("$id"); sleep 1
 start=$SECONDS; docker stop "$id" >/dev/null

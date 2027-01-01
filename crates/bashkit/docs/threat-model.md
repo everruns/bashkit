@@ -1029,8 +1029,6 @@ an embedder-supplied JavaScript object.
 | `username` escapes the home folder (TM-FS-020) | `username("../../x")` makes a host create the home folder outside its root | Core accepts one path segment only; a shell with another name refuses every script | MITIGATED |
 | Builder files change the mode of host mounts (TM-FS-021) | With any `mount_text` file, writes into a read-only host mount succeeded in memory and writes into a writable one never reached the host | The copy-on-write layer of those files is below the host mounts; only the given files show through | MITIGATED |
 | A shell on the real root outside of a container (TM-FS-022) | `bashkit-sh`, the `/bin/sh` of a container image, gives scripts the machine's files and environment | A separate, unpublished program; the CLI cannot be turned into it. The container is the boundary | ACCEPTED (container only) |
-| Planted compiled module in the cache of `wasi-runtime` (TM-FS-023) | The Docker runtime that starts the shell image as WebAssembly runs precompiled modules without checks | Only root can write to the cache, files are named by the module's hash, and the code runs inside of a normal container | MITIGATED |
-| Guest of `vm-runtime` reaches its own host (TM-FS-024) | The Docker runtime that starts the shell image as a virtual machine shares files with it | Only the container's files are shared, not `/proc` or the virtual machine's own. It runs inside of a normal container | MITIGATED |
 
 ### Unicode Security (TM-UNI-*)
 

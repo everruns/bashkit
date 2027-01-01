@@ -272,30 +272,6 @@ updates:
     ignore:
       - dependency-name: "wasmtime"
 
-  # The Docker runtimes of images/shell, a workspace of its own. wasmtime and
-  # wasmtime-wasi are raised together by hand.
-  - package-ecosystem: "cargo"
-    directory: "/images/shell/runtimes"
-    schedule:
-      interval: "weekly"
-    cooldown:
-      default-days: 3
-    commit-message:
-      prefix: "chore(deps)"
-    allow:
-      - dependency-name: "anyhow"
-      - dependency-name: "libc"
-      - dependency-name: "rustix"
-      - dependency-name: "serde_json"
-      - dependency-name: "sha2"
-      - dependency-name: "signal-hook"
-    groups:
-      shell-runtimes:
-        patterns:
-          - "*"
-    ignore:
-      - dependency-name: "wasmtime"
-
   # The opt-in `markkit` command. markkit and markkit-cli move together.
   - package-ecosystem: "cargo"
     directory: "/contrib/markkit"

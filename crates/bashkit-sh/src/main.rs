@@ -9,9 +9,9 @@
 //! Options are not parsed here: the words go to the interpreter's own `sh`, which
 //! knows `-ec`, `-o pipefail`, `-s` and script files the way bash does.
 
-#[cfg(any(unix, target_os = "wasi"))]
+#[cfg(unix)]
 mod root;
-#[cfg(any(unix, target_os = "wasi"))]
+#[cfg(unix)]
 mod shell;
 
 /// musl's own allocator asks the kernel for a page and gives it back about once
@@ -20,13 +20,13 @@ mod shell;
 #[global_allocator]
 static ALLOCATOR: dlmalloc::GlobalDlmalloc = dlmalloc::GlobalDlmalloc;
 
-#[cfg(any(unix, target_os = "wasi"))]
+#[cfg(unix)]
 fn main() {
     shell::main();
 }
 
-#[cfg(not(any(unix, target_os = "wasi")))]
+#[cfg(not(unix))]
 fn main() {
-    eprintln!("sh: made for Linux and WASI containers");
+    eprintln!("sh: made for Linux containers");
     std::process::exit(126);
 }

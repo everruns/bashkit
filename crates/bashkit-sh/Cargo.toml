@@ -1,4 +1,4 @@
-# bashkit as `/bin/sh` of a container image (images/bashkit).
+# bashkit as `/bin/sh` of a container image (images/shell).
 
 [package]
 name = "bashkit-sh"
@@ -38,9 +38,6 @@ rustyline = { version = "19", optional = true }
 signal-hook = "0.4"
 terminal_size = { version = "0.4", optional = true }
 tokio = { workspace = true, features = ["io-std", "rt", "time"] }
-
-[target.'cfg(target_os = "wasi")'.dependencies]
-async-trait.workspace = true
 
 [dev-dependencies]
 tempfile = "3"

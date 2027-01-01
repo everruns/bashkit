@@ -7,9 +7,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use bashkit::{
-    DirEntry, DirListing, FileReader, FileSystem, FileSystemExt, FileType, FsBackend,
-    FsLimitExceeded, FsLimits, FsUsage, Metadata, PosixFs, ReadCharge, Result, SearchCapable,
-    VfsEntry, VfsEntryKind, VfsSnapshot, WalkOptions, async_trait, normalize_path,
+    DirEntry, DirListing, FileSystem, FileSystemExt, FileType, FsBackend, FsLimitExceeded,
+    FsLimits, FsUsage, Metadata, PosixFs, ReadCharge, Result, SearchCapable, VfsEntry,
+    VfsEntryKind, VfsSnapshot, WalkOptions, async_trait, normalize_path,
 };
 
 unsafe extern "C" {
@@ -237,30 +237,6 @@ impl WasiFs {
     }
 }
 
-/// An open file, read in parts so that a large one does not have to fit in memory.
-struct WasiFile {
-    file: std::fs::File,
-    size: u64,
-}
-
-#[async_trait]
-impl FileReader for WasiFile {
-    async fn read_at(&mut self, offset: u64, max_len: usize) -> Result<Vec<u8>> {
-        use std::io::{Seek, SeekFrom};
-        let max_len = max_len.min(1 << 20);
-        let mut part = Vec::with_capacity(max_len);
-        self.file.seek(SeekFrom::Start(offset))?;
-        (&mut self.file)
-            .take(max_len as u64)
-            .read_to_end(&mut part)?;
-        Ok(part)
-    }
-
-    fn size(&self) -> u64 {
-        self.size
-    }
-}
-
 #[async_trait]
 impl FsBackend for WasiFs {
     async fn read(&self, path: &Path) -> Result<Vec<u8>> {
@@ -272,16 +248,6 @@ impl FsBackend for WasiFs {
             Some(charge) => Self::read_charged(path, charge),
             None => self.read(path).await,
         }
-    }
-
-    async fn open_reader(&self, path: &Path) -> Result<Option<Box<dyn FileReader>>> {
-        if !std::fs::symlink_metadata(path)?.is_file() || self.fifos.lock().unwrap().contains(path)
-        {
-            return Ok(None);
-        }
-        let file = std::fs::File::open(path)?;
-        let size = file.metadata()?.len();
-        Ok(Some(Box::new(WasiFile { file, size })))
     }
 
     async fn write(&self, path: &Path, content: &[u8]) -> Result<()> {

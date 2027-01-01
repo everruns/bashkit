@@ -8,44 +8,19 @@ use bashkit::{
     FileReader, FileSystem, MemoryLimits, async_trait,
 };
 
-#[cfg(all(unix, feature = "interactive"))]
+#[cfg(feature = "interactive")]
 #[path = "../../bashkit-cli/src/interactive.rs"]
 mod interactive;
 #[path = "../../bashkit-cli/src/prompt.rs"]
 mod prompt;
-#[cfg(target_os = "wasi")]
-#[path = "../../bashkit-wasi/src/wasi_fs.rs"]
-#[allow(dead_code)]
-mod wasi_fs;
 
 /// Largest file that a command reads as a whole (`cat` and others read larger
 /// ones in parts). The container's memory limit is the real bound.
-#[cfg(unix)]
 const MAX_READ_BYTES: u64 = 64 * 1024 * 1024;
-
-/// The interpreter takes a new stack for a command that finds less than 512 KiB
-/// left. The first stack may be that small, as Unikraft's is, and then every
-/// command and every part of its output would map and unmap one.
-#[cfg(unix)]
-const STACK: usize = 8 * 1024 * 1024;
 
 pub fn main() {
     std::panic::set_hook(Box::new(|_| eprintln!("sh: internal error")));
-    #[cfg(unix)]
-    {
-        end_on_signals();
-        let thread = std::thread::Builder::new().stack_size(STACK);
-        // It ends the process itself, unless it panics.
-        if let Ok(thread) = thread.spawn(start) {
-            let _ = thread.join();
-        }
-        std::process::exit(126);
-    }
-    #[cfg(not(unix))]
-    start()
-}
-
-fn start() {
+    end_on_signals();
     let args: Vec<String> = std::env::args_os()
         .skip(1)
         .map(|a| a.to_string_lossy().into_owned())
@@ -72,7 +47,6 @@ fn fail(message: &str, code: i32) -> i32 {
 
 /// The kernel drops signals that process 1 has no handler for: without these,
 /// `docker stop` waits ten seconds and Ctrl-C does nothing.
-#[cfg(unix)]
 fn end_on_signals() {
     use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM};
     let always = Arc::new(std::sync::atomic::AtomicBool::new(true));
@@ -97,7 +71,6 @@ fn at_prompt() -> bool {
         && std::io::stdin().is_terminal()
 }
 
-#[cfg(unix)]
 fn root() -> std::io::Result<Arc<dyn FileSystem>> {
     let real = bashkit::RealFs::new("/", bashkit::RealFsMode::ReadWrite)?
         .with_max_read_size(MAX_READ_BYTES);
@@ -105,29 +78,6 @@ fn root() -> std::io::Result<Arc<dyn FileSystem>> {
     Ok(Arc::new(bashkit::PosixFs::new(crate::root::Root::new(
         real, shell,
     ))))
-}
-
-/// The directory that the runtime opened for the container as `/`.
-#[cfg(target_os = "wasi")]
-fn root() -> std::io::Result<Arc<dyn FileSystem>> {
-    std::fs::read_dir("/")?;
-    // A module cannot ask where it is.
-    let shell = "/bin/sh".into();
-    Ok(Arc::new(bashkit::PosixFs::new(crate::root::Root::new(
-        wasi_fs::WasiFs::default(),
-        shell,
-    ))))
-}
-
-#[cfg(unix)]
-fn working_directory() -> std::path::PathBuf {
-    std::env::current_dir().unwrap_or_else(|_| "/".into())
-}
-
-/// WASI has none; `images/shell/runtimes` says it in `PWD`.
-#[cfg(target_os = "wasi")]
-fn working_directory() -> std::path::PathBuf {
-    std::env::var_os("PWD").map_or_else(|| "/".into(), Into::into)
 }
 
 /// No limit on how much data passes through or how long it takes: what a
@@ -153,7 +103,7 @@ fn shell(root: Arc<dyn FileSystem>) -> BashBuilder {
         .limits(limits())
         .memory_limits(MemoryLimits::unlimited())
         .fs(root)
-        .cwd(working_directory())
+        .cwd(std::env::current_dir().unwrap_or_else(|_| "/".into()))
         .tty(0, prompt || std::io::stdin().is_terminal())
         .tty(1, prompt || std::io::stdout().is_terminal())
         .tty(2, prompt || std::io::stderr().is_terminal());
@@ -213,11 +163,8 @@ impl FileReader for Input {
             part.truncate(n);
             part
         };
-        // Background jobs go on while a command waits. WASI has one thread.
-        #[cfg(unix)]
-        return Ok(tokio::task::spawn_blocking(read).await.unwrap_or_default());
-        #[cfg(target_os = "wasi")]
-        return Ok(read());
+        // Background jobs go on while a command waits.
+        Ok(tokio::task::spawn_blocking(read).await.unwrap_or_default())
     }
 
     fn size(&self) -> u64 {
@@ -230,7 +177,7 @@ fn emit(mut to: impl Write, bytes: &[u8]) -> bashkit::Result<()> {
     Ok(to.flush()?)
 }
 
-#[cfg(all(unix, feature = "interactive"))]
+#[cfg(feature = "interactive")]
 async fn at_terminal(root: Arc<dyn FileSystem>) -> i32 {
     use std::sync::atomic::Ordering;
     let state = Arc::new(interactive::ExitState::new());
@@ -250,7 +197,7 @@ async fn at_terminal(root: Arc<dyn FileSystem>) -> i32 {
 
 /// A prompt without an editor of its own: the terminal lets a line be corrected
 /// and hands it over whole.
-#[cfg(not(all(unix, feature = "interactive")))]
+#[cfg(not(feature = "interactive"))]
 async fn at_terminal(root: Arc<dyn FileSystem>) -> i32 {
     let exit = Arc::new(std::sync::Mutex::new(None));
     let seen = Arc::clone(&exit);
@@ -302,7 +249,7 @@ async fn at_terminal(root: Arc<dyn FileSystem>) -> i32 {
 }
 
 /// Used by the line editor that this program shares with the CLI.
-#[cfg(all(unix, feature = "interactive"))]
+#[cfg(feature = "interactive")]
 async fn write_output_chunk<W: tokio::io::AsyncWrite + Unpin>(
     mut writer: W,
     bytes: Vec<u8>,
