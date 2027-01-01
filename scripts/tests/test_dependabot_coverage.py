@@ -354,47 +354,19 @@ class DependabotCoverageTests(unittest.TestCase):
             with self.subTest(scope=update.get('directory') or update.get('directories')):
                 self.assertIn(strategy, {'auto', 'lockfile-only'})
 
-    def test_markkit_never_enables_mail_parser(self):
-        # markkit's `email` feature pulls `mail-parser ^1.0`, and every
-        # mail-parser 1.x declares `rust-version = 1.98`, above the 1.96 floor
-        # that contrib/markkit shares with bashkit. It therefore lists markkit's formats without `email`
-        # instead of capping the version (a cap held markkit at 0.3.1, on
-        # calamine 0.38 / RUSTSEC-2026-0628, and dependabot kept widening it:
-        # #3034, #3036). `all_formats` includes `email`, so it is banned too.
-        with (ROOT / 'contrib/markkit/Cargo.toml').open('rb') as handle:
-            manifest = tomllib.load(handle)
-        declared = {}
-        for table in manifest.get('target', {}).values():
-            declared.update(table.get('dependencies') or {})
-        declared.update(manifest.get('dependencies') or {})
-
-        versions = {}
+    def test_markkit_and_its_cli_move_in_lockstep(self):
+        # markkit-cli requires the matching markkit release. Its defaults bring
+        # an HTTP client of its own, which would bypass the shell's allowlist,
+        # and OCR.
+        manifest = tomllib.loads((ROOT / 'contrib/markkit/Cargo.toml').read_text())
+        versions = set()
         for name in ('markkit', 'markkit-cli'):
-            requirement = declared.get(name)
-            self.assertIsInstance(
-                requirement, dict,
-                f'{name} is no longer declared in contrib/markkit')
+            requirement = manifest['dependencies'][name]
             with self.subTest(dependency=name):
-                self.assertIs(
-                    requirement.get('default-features'), False,
-                    f'{name} defaults include all_formats (and so email)')
-                features = set(requirement.get('features') or [])
-                self.assertFalse(
-                    features & {'email', 'all_formats'},
-                    f'{name} enables mail-parser, which needs Rust 1.98; see '
-                    'knowledge/operations/dependencies.md')
-            versions[name] = requirement['version']
-
-        # markkit-cli 0.3.x requires the matching markkit patch release.
-        self.assertEqual(
-            versions['markkit'], versions['markkit-cli'],
-            'markkit and markkit-cli must move in lockstep')
-
-        self.assertNotIn(
-            'name = "mail-parser"',
-            (ROOT / 'contrib/markkit/Cargo.lock').read_text(),
-            'mail-parser is back in the graph; something enables '
-            'markkit/email')
+                self.assertIs(requirement['default-features'], False)
+                self.assertEqual(requirement['features'], ['all_formats'])
+            versions.add(requirement['version'])
+        self.assertEqual(len(versions), 1, 'markkit and markkit-cli must move in lockstep')
 
     def test_config_is_a_well_formed_dependabot_v2_file(self):
         config = yaml.safe_load(CONFIG.read_text())

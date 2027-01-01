@@ -46,6 +46,7 @@ pub mod builtin_validation_tests;
 pub mod byte_range_panic_tests;
 pub mod byte_stream_tests;
 pub mod cancellation_tests;
+pub mod character_class_resource_tests;
 pub mod close_brace_word_tests;
 pub mod closed_fd_tests;
 pub mod cmdsub_quote_test;

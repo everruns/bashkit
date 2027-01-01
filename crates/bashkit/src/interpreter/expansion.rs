@@ -140,18 +140,23 @@ impl Interpreter {
     }
 
     /// `${#v}`: characters, or bytes when the shell's locale is C/POSIX.
+    pub(super) fn shell_length(&self, value: &str) -> usize {
+        if self.is_c_locale() {
+            value.len()
+        } else {
+            value.chars().count()
+        }
+    }
+
     /// The locale comes from `LC_ALL`, then `LC_CTYPE`, then `LANG`, the first
     /// one set and non-empty. With none set bashkit stays UTF-8 (bash would
-    /// fall back to C), so only an explicit `C`/`POSIX` switches to bytes.
-    pub(super) fn shell_length(&self, value: &str) -> usize {
-        let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
+    /// fall back to C), so only an explicit `C`/`POSIX` counts.
+    pub(super) fn is_c_locale(&self) -> bool {
+        ["LC_ALL", "LC_CTYPE", "LANG"]
             .iter()
             .map(|name| self.expand_variable(name))
-            .find(|v| !v.is_empty());
-        match locale.as_deref() {
-            Some("C" | "POSIX") => value.len(),
-            _ => value.chars().count(),
-        }
+            .find(|v| !v.is_empty())
+            .is_some_and(|v| matches!(v.as_str(), "C" | "POSIX"))
     }
 
     /// `${v@A}`: a statement that sets `v` again. A whole array is printed as
@@ -4349,7 +4354,8 @@ impl Interpreter {
             });
         }
 
-        if !extglob && let Some(re) = pattern_regex::find(pat, anchor, nocase) {
+        let wide = self.wide_classes(value, pat)?;
+        if !extglob && let Some(re) = pattern_regex::find(pat, &wide, anchor, nocase) {
             // THREAT[TM-DOS-127]: the regex crate matches in linear time and
             // the compiled program is size-capped, so a long value or pattern
             // cannot blow up the search.
@@ -4380,7 +4386,8 @@ impl Interpreter {
         // The translated pattern runs in linear time per match; bash's own scan
         // is left for `!(...)` and for values too short to pay for compiling.
         if value.len() > pattern_regex::MIN_VALUE
-            && let Some(ranges) = pattern_regex::find_longest(value, pat, anchor, global, opts)
+            && let Some(ranges) =
+                pattern_regex::find_longest(value, pat, &wide, anchor, global, opts)
         {
             return Some(ranges);
         }
@@ -4593,12 +4600,13 @@ impl Interpreter {
         longest: bool,
     ) -> String {
         let opts = self.shell_pattern_opts();
-        let cut = if value.len() > pattern_regex::MIN_VALUE {
-            pattern_regex::removal_cut(value, pattern, prefix, longest, opts)
-        } else {
-            None
-        }
-        .or_else(|| self.removal_cut_glob(value, pattern, prefix, longest, opts));
+        let cut = self.wide_classes(value, pattern).and_then(|wide| {
+            let regex = (value.len() > pattern_regex::MIN_VALUE)
+                .then(|| pattern_regex::removal_cut(value, pattern, &wide, prefix, longest, opts));
+            regex
+                .flatten()
+                .or_else(|| self.removal_cut_glob(value, pattern, prefix, longest, opts))
+        });
         match cut {
             Some(Some(at)) if prefix => value[at..].to_string(),
             Some(Some(at)) => value[..at].to_string(),

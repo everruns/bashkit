@@ -1,6 +1,6 @@
 # @everruns/bashkit-markkit
 
-The `markkit` command for
+The `mk` command of [markkit](https://github.com/everruns/markkit) for
 [@everruns/bashkit](https://www.npmjs.com/package/@everruns/bashkit): documents and web pages to Markdown.
 
 ```bash
@@ -12,7 +12,7 @@ import { Bash } from "@everruns/bashkit";
 import { markkit } from "@everruns/bashkit-markkit";
 
 const bash = new Bash({ commands: [markkit()] });
-console.log(bash.executeSync('echo "<h1>Hi</h1>" | markkit extract -').stdout);
+console.log(bash.executeSync('echo "<h1>Hi</h1>" | mk extract -').stdout);
 ```
 
 Installing the package turns nothing on: a shell has the command only if you pass

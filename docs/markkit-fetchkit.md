@@ -3,10 +3,9 @@
 Two opt-in commands turn documents and web pages into Markdown, with the **same
 command line as their standalone binaries**:
 
-- [`markkit`](https://github.com/everruns/markkit) converts HTML, PDF, DOCX,
-  PPTX, XLSX/XLS/ODS, ODT, EPUB, notebooks and more to Markdown. Email
-  (`.eml`) input is not built in: markkit's email support needs Rust 1.98,
-  above Bashkit's consumer floor.
+- `mk`, from [markkit](https://github.com/everruns/markkit), converts
+  HTML, PDF, Word, PowerPoint, Excel, OpenDocument, EPUB, RTF, email, notebooks
+  and more to Markdown.
 - [`fetchkit`](https://github.com/everruns/fetchkit) fetches a URL and returns
   LLM-ready Markdown with YAML frontmatter (or JSON), with site-aware fetchers
   and bounded crawling.
@@ -75,7 +74,7 @@ use bashkit::{Bash, NetworkAllowlist};
 # #[tokio::main]
 # async fn main() -> bashkit::Result<()> {
 let mut bash = Bash::builder()
-    .command("markkit", bashkit_markkit::Markkit)
+    .command("mk", bashkit_markkit::Markkit)
     .command("fetchkit", bashkit_fetchkit::Fetchkit)
     .network(NetworkAllowlist::new().allow("https://docs.rs"))
     .build();
@@ -88,18 +87,24 @@ assert_eq!(out.exit_code, 0);
 Up to 0.26 they were the Cargo features `markkit` and `fetchkit` of `bashkit`. To
 move, drop the features, add the crates and register the commands as above.
 
+The command was called `markkit` then. It is `mk` now, as in the standalone tool.
+To keep old scripts working, register it under both names:
+`.command("mk", Markkit).command("markkit", Markkit)`.
+
 ## Use
 
 ```bash
-markkit extract report.pdf --file
-markkit extract https://example.com/post --main-content
-cat page.html | markkit extract - --json
+mk extract report.pdf --file
+mk extract https://example.com/post --main-content
+cat page.html | mk extract - --json
+mk extract report.pdf --file --pages 2-5
+mk extract handbook.docx --file --chunks 200   # one JSON object per chunk
 
 fetchkit fetch https://docs.rs/tokio --content-focus agent
 fetchkit fetch https://example.com -o json | jq .status_code
 ```
 
-`markkit --help` and `fetchkit --help` print exactly what the standalone tools
+`mk --help` and `fetchkit --help` print exactly what the standalone tools
 print: bashkit calls the same library code, so flags never drift.
 
 ## Sandbox behavior
@@ -138,7 +143,7 @@ exit code 1 and `Error: <flag> is not available in bashkit`:
 | Command | Flag | Reason |
 |---|---|---|
 | both | `mcp` | long-running stdio server |
-| markkit | `--ocr` | needs a host Tesseract binary or model files |
+| mk | `--ocr` | needs a host Tesseract binary or model files |
 | fetchkit | `--allow-env-proxy` | host proxy settings |
 | fetchkit | `--render-rakers` | embedded JavaScript renderer |
 | fetchkit | `--bot-auth-key`, `--bot-auth-agent` | bashkit already signs requests ([Request signing](request-signing.md)) |

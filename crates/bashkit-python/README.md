@@ -702,7 +702,7 @@ every hop is checked.
 
 ## Add-on Commands
 
-`git`, `markkit` (documents to Markdown), `fetchkit` (web pages to Markdown) and
+`git`, `mk` of markkit (documents to Markdown), `fetchkit` (web pages to Markdown) and
 `llm` (language models) are packages of their own, each with its own native binary:
 
 ```bash
@@ -717,7 +717,7 @@ from bashkit_markkit import markkit
 bash = Bash(commands=[git(author=("Agent", "agent@example.com")), markkit()])
 bash.execute_sync("""
 git init -q repo && cd repo
-markkit extract ../report.pdf --file > report.md
+mk extract ../report.pdf --file > report.md
 git add . && git commit -m "Add the report"
 """)
 ```

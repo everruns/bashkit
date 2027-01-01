@@ -109,6 +109,7 @@ use futures_util::FutureExt;
 
 use crate::builtins::search_common::{RuntimeRegexCache, RuntimeRegexMatch};
 use crate::builtins::{self, Builtin};
+use crate::char_class::{self, Wide};
 #[cfg(feature = "failpoints")]
 use crate::error::Error;
 use crate::error::Result;
@@ -3560,10 +3561,21 @@ impl Interpreter {
         )));
     }
 
+    /// Whether a long search may go on. If not, its answer is not known.
+    fn may_go_on(&self) -> bool {
+        match self.execution_budget.check() {
+            Ok(()) => true,
+            Err(limit) => {
+                self.refuse(limit);
+                false
+            }
+        }
+    }
+
     /// Fail if a limit cut the expansion of the command about to run.
     fn check_refused(&self) -> Result<()> {
         match self.memory_limit_error.get() {
-            Some(error) => Err(crate::error::Error::ResourceLimit(error.clone())),
+            Some(error) => Err(error.clone().into()),
             None => Ok(()),
         }
     }
@@ -4673,7 +4685,7 @@ impl Interpreter {
             .await;
             jobs.lock().clear();
             if let Some(error) = self.memory_limit_error.get() {
-                Err(crate::error::Error::ResourceLimit(error.clone()))
+                Err(error.clone().into())
             } else {
                 emission.and(result)
             }
@@ -7067,14 +7079,16 @@ impl Interpreter {
     fn regex_match(&mut self, string: &str, pattern: &str) -> bool {
         // POSIX ERE rejects unknown `[:class:]` names; the Rust engine would
         // read them as plain bracket members.
-        let found = if ere_has_invalid_char_class(pattern) {
-            RuntimeRegexMatch::Invalid
-        } else {
+        let nocase = self.is_nocasematch();
+        let Some(wide) = self.wide_classes(string, pattern) else {
+            return false;
+        };
+        let found = if let Some(pattern) = ere_with_classes(pattern, &wide, nocase) {
             // `shopt -s nocasematch` makes `=~` case-insensitive too.
-            let pattern = if self.is_nocasematch() {
+            let pattern = if nocase {
                 std::borrow::Cow::Owned(format!("(?i){pattern}"))
             } else {
-                std::borrow::Cow::Borrowed(pattern)
+                pattern
             };
             match self
                 .regex_cache
@@ -7087,6 +7101,8 @@ impl Interpreter {
                     RuntimeRegexMatch::NoMatch
                 }
             }
+        } else {
+            RuntimeRegexMatch::Invalid
         };
         self.arrays_mut().remove("BASH_REMATCH");
         match found {
@@ -14423,7 +14439,7 @@ impl Interpreter {
             if let Some(err) = self.memory_limit_error.take() {
                 self.restore_subshell_state(snapshot);
                 self.env = saved_env;
-                return Err(crate::error::Error::ResourceLimit(err));
+                return Err(err.into());
             }
         }
         let mut result = Ok(None);
@@ -17330,14 +17346,21 @@ fn hoist_keyword_assignments(command: &SimpleCommand) -> SimpleCommand {
     hoisted
 }
 
-/// Whether an ERE uses a `[:name:]` character class POSIX does not define
+/// `pattern` with the `[:name:]` classes of its brackets written for the
+/// characters of `wide`. `None` for a class that POSIX does not define
 /// (`[[:foo:]]`), which regcomp rejects.
-fn ere_has_invalid_char_class(pattern: &str) -> bool {
-    const CLASSES: [&str; 12] = [
-        "alnum", "alpha", "blank", "cntrl", "digit", "graph", "lower", "print", "punct", "space",
-        "upper", "xdigit",
-    ];
+fn ere_with_classes<'p>(
+    pattern: &'p str,
+    wide: &Wide,
+    nocase: bool,
+) -> Option<std::borrow::Cow<'p, str>> {
+    if !pattern.contains("[:") {
+        return Some(pattern.into());
+    }
     let chars: Vec<char> = pattern.chars().collect();
+    let mut out = String::with_capacity(pattern.len());
+    // Everything in front of this index is in `out`.
+    let mut done = 0;
     let mut i = 0;
     while i < chars.len() {
         match chars[i] {
@@ -17363,15 +17386,22 @@ fn ere_has_invalid_char_class(pattern: &str) -> bool {
                             end += 1;
                         }
                         if end + 1 >= chars.len() {
-                            return false;
+                            return Some(pattern.into());
                         }
-                        let name: String = chars[start..end].iter().collect();
-                        if kind == ':' && !CLASSES.contains(&name.as_str()) {
-                            return true;
+                        if kind == ':' {
+                            let name: String = chars[start..end].iter().collect();
+                            char_class::contains(&name, ' ')?;
+                            out.extend(&chars[done..i]);
+                            // Without case, regcomp takes any letter for these two.
+                            let folded = nocase && matches!(name.as_str(), "lower" | "upper");
+                            wide.push_class(&mut out, if folded { "alpha" } else { &name });
+                            done = end + 2;
                         }
                         i = end + 2;
                     } else {
-                        i += 1;
+                        // The operand comes with `\]` for a `]` that is a
+                        // member, and the engine reads it like that.
+                        i += if chars[i] == '\\' { 2 } else { 1 };
                     }
                 }
                 i += 1;
@@ -17379,7 +17409,8 @@ fn ere_has_invalid_char_class(pattern: &str) -> bool {
             _ => i += 1,
         }
     }
-    false
+    out.extend(&chars[done..]);
+    Some(out.into())
 }
 
 /// Turn a builtin's usage error into a failed command (exit 2) instead of

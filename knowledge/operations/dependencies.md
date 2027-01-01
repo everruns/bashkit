@@ -357,27 +357,20 @@ vendored parser (or re-vendoring a newer ZapCode release) and bumping the
 pinned toolchain in one deliberate change, not inside an aggregated
 `chore(deps)` PR.
 
-## markkit builds without email for the consumer Rust floor
+## markkit has all formats and keeps the consumer Rust floor
 
-markkit's `email` feature pulls `mail-parser ^1.0` (since markkit 0.3.2), and
-every mail-parser 1.x declares `rust-version = 1.98`. `bashkit-markkit`
-keeps bashkit's 1.96 floor, checked by its CI job. So
-`contrib/markkit/Cargo.toml` lists markkit's
-formats explicitly (`html`, `pdf`, `docx`, `pptx`, `spreadsheet`, `markdown`,
-`odt`, `epub`, plus `email-body` on markkit) instead of `all_formats`, and the
-`markkit` command does not read `.eml` input.
+`contrib/markkit/Cargo.toml` asks markkit for `all_formats`. From 0.3.2 to 0.3.5
+it listed the formats without `email`, because `mail-parser` needed Rust 1.98.
+markkit 0.4 reads mail itself, and builds on bashkit's floor of 1.96, which the
+CI job of the crate checks. Default features stay off: they add an HTTP client
+that would bypass the shell's allowlist, and OCR.
 
-This replaced a version cap (`>=0.3.1, <0.3.2`) that held markkit on calamine
-0.38 after RUSTSEC-2026-0628 (crafted .xls/.xlsb/.ods panics and unbounded
-allocation) landed in calamine 0.39 via markkit 0.3.4. The cap also needed a
-Dependabot `ignore` entry because Dependabot kept widening it (#3034, #3036);
-dropping the feature instead of the version lets markkit track normal releases.
+If a format of a later release needs a newer Rust, leave out that format instead
+of capping the version. A cap held markkit on a vulnerable calamine after
+RUSTSEC-2026-0628, and Dependabot kept widening it (#3034, #3036).
 
-`markkit` and `markkit-cli` still move in lockstep: markkit-cli 0.3.x requires
-the matching markkit patch release.
-`test_dependabot_coverage.py::test_markkit_never_enables_mail_parser` fails if
-`email` or `all_formats` returns or mail-parser reappears in `contrib/markkit/Cargo.lock`.
-Add `email` back only with a deliberate floor raise to 1.98 or later. See
+`markkit` and `markkit-cli` move in lockstep, which
+`test_markkit_and_its_cli_move_in_lockstep` checks. See
 [Testing](testing.md#rust-toolchain-and-consumer-compatibility).
 
 ## Dependabot rules that keep its jobs runnable

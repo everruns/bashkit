@@ -24,7 +24,7 @@ There are two kinds:
 | [`mcpfs`](../crates/bashkit/docs/mcpfs.md) | feature `mcpfs` | `mcp=[...]` | `mcp: [...]` | feature `mcpfs` |
 | [`vi`](terminal.md) | feature `terminal` | in a `Terminal` | in a `Terminal` | no |
 | [`git`](git.md) | crate `bashkit-git` | extra `git` | `@everruns/bashkit-git` | on |
-| [`markkit`](markkit-fetchkit.md) | crate `bashkit-markkit` | extra `markkit` | `@everruns/bashkit-markkit` | feature `markkit` |
+| [`mk`](markkit-fetchkit.md) of markkit | crate `bashkit-markkit` | extra `markkit` | `@everruns/bashkit-markkit` | feature `markkit` |
 | [`fetchkit`](markkit-fetchkit.md) | crate `bashkit-fetchkit` | extra `fetchkit` | `@everruns/bashkit-fetchkit` | feature `fetchkit` |
 | [`llm`](llm-command.md) | crate `bashkit-llm` | extra `llm` | `@everruns/bashkit-llm` | no |
 
@@ -90,10 +90,10 @@ use bashkit::Bash;
 # async fn main() -> bashkit::Result<()> {
 let mut bash = Bash::builder()
     .command("git", bashkit_git::Git::new().author("Agent", "agent@example.com"))
-    .command("markkit", bashkit_markkit::Markkit)
+    .command("mk", bashkit_markkit::Markkit)
     .build();
 bash.exec("git init /repo").await?;
-bash.exec("markkit extract report.pdf --file").await?;
+bash.exec("mk extract report.pdf --file").await?;
 # Ok(())
 # }
 ```
@@ -144,7 +144,7 @@ bash = Bash(
     ],
     timeout_seconds=300,  # models can take longer than the default of 30
 )
-bash.execute_sync("markkit extract report.pdf --file | llm 'Summarize'")
+bash.execute_sync("mk extract report.pdf --file | llm 'Summarize'")
 ```
 
 `BashTool` takes `commands` too, and names the commands in its `help()`.
@@ -186,7 +186,7 @@ const bash = new Bash({
   ],
   timeoutMs: 300_000, // models can take longer than the default of 30 seconds
 });
-await bash.execute("markkit extract report.pdf --file | llm 'Summarize'");
+await bash.execute("mk extract report.pdf --file | llm 'Summarize'");
 ```
 
 `BashTool` takes `commands` too, and names the commands in its `help()`.

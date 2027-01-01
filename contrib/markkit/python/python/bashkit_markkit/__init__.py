@@ -1,4 +1,4 @@
-"""The ``markkit`` command for bashkit: documents to Markdown.
+"""The ``mk`` command for bashkit: documents to Markdown.
 
     from bashkit import Bash
     from bashkit_markkit import markkit

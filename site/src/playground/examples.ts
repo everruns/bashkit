@@ -74,7 +74,7 @@ Look around:
   cd examples/attacker && cat TASK.md   a small task, there are four
   vi notes.txt                          :wq to save, :q! to quit
   jq '.tools[].name' data.json          JSON
-  markkit extract examples/sales/sales.xlsx
+  mk extract examples/sales/sales.xlsx
   fetchkit fetch https://github.com/everruns/bashkit
 
 With your own key from https://openrouter.ai/keys:
@@ -136,7 +136,7 @@ export const FILES: Record<string, string> = {
   ...example(
     "sales",
     "sales.xlsx lists orders with units and price. Write the city with the highest total (units x price) to city.txt.",
-    "markkit extract sales.xlsx",
+    "mk extract sales.xlsx",
     check("city.txt", "9bd330ba246d9b9660c6fd2c4a5cd612566b2cfffae93807abf9cf022e3a3903"),
   ),
   ...example(

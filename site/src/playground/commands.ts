@@ -1,11 +1,11 @@
-// Commands the page adds to the sandbox: `agent`, `llm`, `markkit`, `fetchkit`.
+// Commands the page adds to the sandbox: `agent`, `llm`, `mk`, `fetchkit`.
 //
 // Decisions:
 // - Bashkit's own versions of these are native add-on packages without a
 //   browser build. These are small stand-ins with the same syntax for what they
 //   support. Anything else fails by name instead of being ignored.
 //   Replace them when `@everruns/bashkit-wasm` ships the real ones.
-// - `markkit` is the real extractor (`@everruns/markkit-wasm`), loaded on first use.
+// - `mk` is the real extractor (`@everruns/markkit-wasm`), loaded on first use.
 // - `fetchkit` uses the browser's `fetch`, so only sites that allow requests
 //   from other origins (CORS) work. There is no proxy: an open one on our
 //   domain would be abused.
@@ -138,7 +138,7 @@ async function download(target: string, signal: AbortSignal) {
 
 const MARKKIT_HELP = `Extract Markdown from HTML, PDF, DOCX, spreadsheets, CSV and notebooks
 
-Usage: markkit extract [OPTIONS] <FILE | URL | ->
+Usage: mk extract [OPTIONS] <FILE | URL | ->
 
 Options:
       --file          Treat the source as a file (the default for paths)
@@ -192,7 +192,7 @@ export interface CommandHost {
 }
 
 export function commands(host: CommandHost): Record<string, Run> {
-  const markkit: Run = async (ctx) => {
+  const mk: Run = async (ctx) => {
     if (wantsHelp(ctx.argv)) return MARKKIT_HELP;
     const [sub, ...args] = ctx.argv;
     if (sub !== "extract") throw new UsageError(`the playground version has no '${sub}' command`);
@@ -299,6 +299,6 @@ export function commands(host: CommandHost): Record<string, Run> {
     agent: command(agent),
     fetchkit: command(fetchkit),
     llm: command(llm),
-    markkit: command(markkit),
+    mk: command(mk),
   };
 }

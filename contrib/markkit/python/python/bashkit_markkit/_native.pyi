@@ -10,4 +10,4 @@ class AddOnCommand:
     def __bashkit_command__(self) -> object: ...
 
 def markkit() -> AddOnCommand:
-    """The ``markkit`` command, for ``Bash(commands=[markkit()])``."""
+    """The ``mk`` command, for ``Bash(commands=[markkit()])``."""

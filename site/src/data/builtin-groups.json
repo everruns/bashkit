@@ -120,7 +120,7 @@
       "git": "Version control on real repositories",
       "make": "Build targets from a Makefile",
       "llm": "Ask a language model",
-      "markkit": "Convert PDF, DOCX and more to Markdown",
+      "mk": "Convert PDF, DOCX and more to Markdown",
       "mcpfs": "Call MCP servers mounted as files",
       "bc": "Calculate with any precision",
       "expr": "Evaluate an expression",

@@ -37,8 +37,8 @@ importers:
         specifier: 0.26.0
         version: 0.26.0
       '@everruns/markkit-wasm':
-        specifier: 0.4.0
-        version: 0.4.0
+        specifier: 0.5.0
+        version: 0.5.0
       '@xterm/addon-fit':
         specifier: 0.11.0
         version: 0.11.0
@@ -546,8 +546,8 @@ packages:
   '@everruns/bashkit-wasm@0.26.0':
     resolution: {integrity: sha512-XoL+p4u5Ku+loMyce84J5JEBY5m7u0Nt3Tjn0vW3elrk9R11f0cFbLjCYs7gd8OHmSoyooANONNbSYxeZngDUA==}
 
-  '@everruns/markkit-wasm@0.4.0':
-    resolution: {integrity: sha512-pIUJ5BUnHvRG7Mi6de64VIV7bppA7LawS1PRO7hPOVAAK3TH2/owOLfJbDDZH/XprpT9Mr2Smcg/QtIYGm18EQ==}
+  '@everruns/markkit-wasm@0.5.0':
+    resolution: {integrity: sha512-0j0y5aQcX24S63GKC5Z1unMVV/hchc6CVDSdJqYlco2HIcLP9mLQW+AN20BB/pMvvSHEU4ghC1qpnIB3OdRGEA==}
 
   '@img/colour@1.1.0':
     resolution: {integrity: sha512-Td76q7j57o/tLVdgS746cYARfSyxk8iEfRxewL9h4OMzYhbW4TAcppl0mT4eyqXddh6L/jwoM75mo7ixa/pCeQ==}
@@ -2947,7 +2947,7 @@ snapshots:
 
   '@everruns/bashkit-wasm@0.26.0': {}
 
-  '@everruns/markkit-wasm@0.4.0': {}
+  '@everruns/markkit-wasm@0.5.0': {}
 
   '@img/colour@1.1.0': {}
 
