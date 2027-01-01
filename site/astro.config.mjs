@@ -65,6 +65,14 @@ function normalizeGuideMarkdown() {
     visit(tree, (node) => {
       if (node.type === "code" && typeof node.lang === "string") {
         node.lang = node.lang.split(",")[0];
+        // Rustdoc hides these lines of a doctest; so does the site.
+        if (node.lang === "rust") {
+          node.value = node.value
+            .split("\n")
+            .filter((line) => !/^\s*#(\s|$)/.test(line))
+            .join("\n")
+            .trim();
+        }
       }
 
       if (node.type === "link" && typeof node.url === "string") {
@@ -87,6 +95,12 @@ function normalizeGuideMarkdown() {
 }
 
 function repoUrl(url) {
+  // Rustdoc links such as `crate::Bash::analyze` have no page on the site.
+  if (url.startsWith("crate::")) {
+    const item = encodeURIComponent(url.slice("crate::".length));
+    return `https://docs.rs/bashkit/latest/bashkit/?search=${item}`;
+  }
+
   const renderedDocsUrl = renderedDocsRepoUrl(url);
   if (renderedDocsUrl) {
     return renderedDocsUrl;

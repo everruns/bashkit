@@ -2853,12 +2853,9 @@ impl Interpreter {
 
         // Custom-construction builtins that need parameters
 
-        // source/. requires filesystem access
-        builtins.insert(
-            "source".to_string(),
-            Arc::new(builtins::Source::new(fs.clone())),
-        );
-        builtins.insert(".".to_string(), Arc::new(builtins::Source::new(fs.clone())));
+        // source/. run in the interpreter; this registers the names
+        builtins.insert("source".to_string(), Arc::new(builtins::Source));
+        builtins.insert(".".to_string(), Arc::new(builtins::Source));
         builtins.insert("nohup".to_string(), Arc::new(builtins::RunAs::nohup()));
         builtins.insert("nice".to_string(), Arc::new(builtins::RunAs::nice()));
         builtins.insert("flock".to_string(), Arc::new(builtins::RunAs::flock()));
@@ -4092,12 +4089,6 @@ impl Interpreter {
     /// Set the VFS path for persisting history.
     pub fn set_history_file(&mut self, path: PathBuf) {
         self.history_file = Some(path);
-    }
-
-    /// Get a reference to the history entries.
-    #[allow(dead_code)]
-    pub fn history(&self) -> &[HistoryEntry] {
-        &self.history
     }
 
     /// Clear all history entries and reset persistence accounting.

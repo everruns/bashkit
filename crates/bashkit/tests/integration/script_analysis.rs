@@ -13,7 +13,7 @@ fn analyze(script: &str) -> ScriptAnalysis {
 }
 
 /// Minimal host gate: allow only allowlisted commands in a fully transparent
-/// script. Mirrors the pattern documented in `docs/script-analysis.md`.
+/// script. Mirrors the pattern documented in `crates/bashkit/docs/script-analysis.md`.
 fn allowed(script: &str, allowlist: &[&str]) -> bool {
     let Ok(analysis) = Bash::new().analyze(script) else {
         return false;

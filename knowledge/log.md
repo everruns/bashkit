@@ -4,6 +4,9 @@ Entries stay for about a month. Older ones are in the git history of this file.
 
 ## 2027-01-01
 
+* **One copy of the script analysis and TypeScript guides**: the pages in `docs/` and in `crates/bashkit/docs/` had drifted apart, so the site did not say that `ts` needs `MeteredAllocator`, and rustdoc did not mention `uploads`. The TypeScript page also promised syntax that ZapCode does not run (`for...in`, rest elements, `Number()`, a top-level `switch`), and its main example failed; both are corrected after a try of each feature. The crate's copy is the only one now, and the site shows it. The site also hides the hidden lines of Rust doctests and sends `crate::` links to docs.rs.
+* **Saved benchmark runs**: the tree keeps the newest run per system and bench. See [Performance Results](operations/performance-results.md).
+* **Streaming roadmap**: it keeps the design, the rules for handlers and what is left. The state before October and the local test counts are in git history.
 * **Fewer entries in the root**: `CLAUDE.md` moved to `.claude/`. It is still needed: Claude Code reads `AGENTS.md` by itself since 2.1.277, but not in a session where the repository is an additional folder, as in cloud threads with several repositories. `contracts/` is now `scripts/capability-parity.json`, the picture of the README is in `.github/`, and the cargo-vet records are in `.cargo/supply-chain/`, which `Cargo.toml` tells the tool. The second `wrangler.jsonc` is gone: Cloudflare builds the site with `/site` as its root directory.
 * **Old result files**: the reports on the two experiments removed in #3373, and the eight Oils spec runs of 2026-10-08 before the last one. The `/benches` page no longer lists them.
 

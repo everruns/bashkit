@@ -526,84 +526,8 @@ async function buildMiraEvalRuns() {
   return runs;
 }
 
-function bestBy(items, score) {
-  return items.reduce((best, item) => {
-    if (!best) return item;
-    return score(item) > score(best) ? item : best;
-  }, null);
-}
-
 function latest(items) {
   return items.toSorted((a, b) => new Date(a.timestamp) - new Date(b.timestamp)).at(-1) ?? null;
-}
-
-function buildMilestones({ benchRuns, criterionRuns, evalRuns }) {
-  const points = [];
-
-  for (const run of benchRuns) {
-    points.push({
-      date: run.date,
-      timestamp: run.timestamp,
-      kind: "Benchmark",
-      title: `${run.speedup}x faster than bash`,
-      detail: `${run.cases} parity/perf cases on ${run.label}; output match ${run.matchRate}%.`,
-      metric: run.speedup,
-      source: run.source,
-    });
-  }
-
-  for (const run of criterionRuns) {
-    const improvement = run.bestImprovement
-      ? `${Math.abs(run.bestImprovement.changePct)}% faster in ${run.bestImprovement.name}`
-      : run.fastestCase
-        ? `${run.fastestCase.name} at ${run.fastestCase.us} us median`
-        : `${run.cases} criterion cases`;
-    points.push({
-      date: run.date,
-      timestamp: run.timestamp,
-      kind: "Criterion",
-      title: run.family,
-      detail: improvement,
-      metric: run.medianChangePct ?? run.medianUs,
-      source: run.source,
-    });
-  }
-
-  for (const run of evalRuns) {
-    if (run.tasks < 10 && !run.kind.includes("scripting")) continue;
-    const weakest = run.categories[0];
-    points.push({
-      date: run.date,
-      timestamp: run.timestamp,
-      kind: "Eval",
-      title: `${run.model}: ${run.scorePct}%`,
-      detail: `${run.passed}/${run.tasks} tasks passed. Weakest category: ${weakest?.category ?? "n/a"} (${weakest?.rate ?? "n/a"}%).`,
-      metric: run.scorePct,
-      source: run.source,
-      ref: run.ref,
-    });
-  }
-
-  return points
-    .filter((point) => point.timestamp)
-    .toSorted((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
-}
-
-function buildModelTrends(evalRuns) {
-  const byModel = new Map();
-  for (const run of evalRuns.filter((item) => item.tasks >= 10)) {
-    const key = run.model;
-    const bucket = byModel.get(key) ?? [];
-    bucket.push({ date: run.date, timestamp: run.timestamp, scorePct: run.scorePct, passed: run.passed, tasks: run.tasks });
-    byModel.set(key, bucket);
-  }
-
-  return [...byModel.entries()]
-    .map(([model, points]) => ({
-      model,
-      points: points.toSorted((a, b) => new Date(a.timestamp) - new Date(b.timestamp)),
-    }))
-    .sort((a, b) => a.model.localeCompare(b.model));
 }
 
 const benchRuns = await buildBenchRuns();
@@ -626,26 +550,14 @@ const payload = {
     oilsSpec: "scripts/oils-spec/results/oils-spec-*.json",
   },
   summary: {
-    benchRuns: benchRuns.length,
-    criterionRuns: criterionRuns.length,
-    evalRuns: evalRuns.length,
     latestBench: latest(benchRuns),
     latestEval: latest(evalRuns.filter((run) => run.tasks >= 10)),
-    bestEval: bestBy(evalRuns.filter((run) => run.tasks >= 10), (run) => run.scorePct),
-    bestBenchmark: bestBy(benchRuns, (run) => run.speedup ?? 0),
-    bestCriterionImprovement: bestBy(
-      criterionRuns.filter((run) => Number.isFinite(run.bestChangePct)),
-      (run) => Math.abs(run.bestChangePct),
-    ),
   },
-  benchRuns,
   criterionRuns,
   evalRuns,
   pythonStartup,
   gapTelemetry,
   oilsSpec,
-  modelTrends: buildModelTrends(evalRuns),
-  milestones: buildMilestones({ benchRuns, criterionRuns, evalRuns }),
 };
 
 await mkdir(path.dirname(outputPath), { recursive: true });

@@ -157,7 +157,8 @@ export const DOC_META: DocMeta[] = [
     seoDescription:
       "See which commands, arguments, and file writes a script refers to before it runs — permission prompts and audit logs in Rust, Node, and Python.",
     section: "LLM tools",
-    editPath: "docs/script-analysis.md",
+    collection: "rustdocs",
+    editPath: "crates/bashkit/docs/script-analysis.md",
   },
   {
     slug: "scripted-tools",
@@ -279,6 +280,9 @@ export const DOC_META: DocMeta[] = [
     seoDescription:
       "Run TypeScript inside Bashkit with ZapCode, VFS file sharing, pipelines, resource limits, and Node.js-compatible command aliases.",
     section: "Runtimes",
+    collection: "rustdocs",
+    sourceId: "typescript",
+    editPath: "crates/bashkit/docs/typescript.md",
   },
   {
     slug: "sqlite",

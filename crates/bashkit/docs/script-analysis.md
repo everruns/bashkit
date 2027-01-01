@@ -7,6 +7,9 @@ which functions it defines. It parses; it does not execute.
 It exists for one question hosts keep having to answer: **"the model wants to
 run this, do I need to ask the user first?"**
 
+It works the same in Rust, Python and Node. The examples below are in Rust; see
+[Python and Node](#python-and-node) for the other two.
+
 **See also:**
 - [Hooks](./hooks.md), runtime interception, the enforcement counterpart
 - [Threat Model](./threat-model.md), what analysis can and cannot see
@@ -59,6 +62,25 @@ assert!(bash.analyze("trap 'rm -rf /data' EXIT")?.is_opaque());
 # Ok(())
 # }
 ```
+
+These are out of reach for static analysis:
+
+- dynamic dispatch, `$cmd`, `${arr[0]}`, `$(echo rm) -rf /`
+- interpreter re-entry, `eval`, `source`, `.`, any nested `bash`/`sh`, a
+  script run by path (`./build.sh`), `make`, and `awk` programs that run
+  commands, including behind a wrapper (`builtin eval`, `sudo sh -c`)
+- code stored as data, `trap` actions, alias definitions, prompt strings
+  (`${x@P}`, `PS4`), and completion callbacks and word
+  lists (`compgen -C`, `compgen -W '$(cmd)'`)
+- an earlier command run again from the history (`fc -s`)
+- a glob where a command runner looks for an option (`find . -exe? cmd ';'`),
+  because a file name could complete it
+- substitutions inside arithmetic and array subscripts (`(( a[$(cmd)] ))`,
+  `declare "$name"`)
+- writes to a variable named at runtime (`read "$name"`, `declare -n ref=$1`) in
+  a script that also uses `set -x`, because the variable could be `PS4`
+- functions, aliases and namerefs defined by an earlier call on the same instance
+- arguments built from variables
 
 `is_opaque()` is true when the script hides work: a dynamic command name, an
 interpreter re-entry (`eval`, `source`, `.`, a nested `bash`/`sh`, a script by
@@ -343,6 +365,38 @@ assert!(analysis.redirects[1].mode.is_write());
 # }
 ```
 
+## Uploads
+
+A network command can send a local file without any redirect: `curl -d
+@secrets.env https://…` reads the file itself. `file_uploads()`
+(the property `uploads` in Python and Node) lists the local files that `curl`,
+`wget` and `scp` would send, so a host can show "this will upload
+`/data/weather.csv`" in the prompt:
+
+```rust
+use bashkit::Bash;
+
+# fn main() -> bashkit::Result<()> {
+let bash = Bash::new();
+let analysis = bash.analyze("curl -d @/data/weather.csv https://x.test && rm -rf /data")?;
+let uploads = analysis.file_uploads();
+assert_eq!(uploads[0].command, "curl");
+assert_eq!(uploads[0].option.as_deref(), Some("-d"));
+assert_eq!(uploads[0].path.as_deref(), Some("/data/weather.csv"));
+# Ok(())
+# }
+```
+
+Covered: `curl -d @f`, `--data @f`, `--data-binary @f`, `--data-ascii @f`,
+`--json @f`, `--data-urlencode [name]@f`, `-F name=@f` / `name=<f`, `-T f`;
+`wget --post-file f` / `--body-file f`; `scp` sources when the last operand is
+remote (`host:path`). Bundled short options (`-sSd@f`) and wrappers (`sudo
+curl …`, `env A=1 curl …`) are seen through. `@-` and `-` (stdin) are skipped.
+A computed value (`-d "$payload"`) has no `path`, which means "ask".
+
+Like the rest of analysis this is advisory. The network allowlist is what
+actually stops data from leaving; the list only makes the prompt honest.
+
 ## Errors and limits
 
 A script that does not parse returns an error. Do not treat that as an empty
@@ -367,26 +421,88 @@ For analysis without a `Bash` instance, use
 [`analysis::analyze`](crate::analysis::analyze) or
 [`analysis::analyze_with_limits`](crate::analysis::analyze_with_limits).
 
-## Other languages
+## Python and Node
 
-Node:
+`bash.analyze(script)` returns the same report in both packages. Node uses camel
+case (`commandNames`, `isOpaque`, `isWrite`), Python snake case (`command_names`,
+`is_opaque`, `is_write`). A word that is not fully literal is `null` or `None`, and
+a script that does not parse throws or raises.
 
-```javascript
-import { Bash } from "@everruns/bashkit";
+An approve-before-run check in Node:
 
-const bash = new Bash();
-const analysis = bash.analyze("cat notes.txt | grep -i todo");
-// { commands: [{ name: "cat", args: [...], context: "direct", assignments: [] }, ...],
-//   redirects: [], functions: [], hasDynamicCommands: false, ... }
+```typescript
+const READ_ONLY = new Set(["ls", "cat", "head", "grep", "wc", "echo", "pwd"]);
+
+function needsApproval(script: string): string | null {
+  let analysis;
+  try {
+    analysis = bash.analyze(script);
+  } catch {
+    return "script does not parse";
+  }
+  if (analysis.isOpaque) return "script builds commands dynamically";
+
+  for (const command of analysis.commands) {
+    if (command.isAssignmentOnly) continue;
+    if (command.name == null) return "unknown command";
+    if (!READ_ONLY.has(command.name)) return `\`${command.name}\` may modify state`;
+  }
+  const write = analysis.redirects.find((r) => r.isWrite);
+  if (write) return `writes to ${write.path ?? "a computed path"}`;
+  return null; // safe to run unattended
+}
 ```
 
-Python:
+The same in Python:
 
 ```python
-from bashkit import Bash
+READ_ONLY = {"ls", "cat", "head", "grep", "wc", "echo", "pwd"}
 
-bash = Bash()
-analysis = bash.analyze("cat notes.txt | grep -i todo")
-assert [c.name for c in analysis.commands] == ["cat", "grep"]
-assert not analysis.is_opaque
+def needs_approval(bash, script):
+    try:
+        analysis = bash.analyze(script)
+    except BashError:
+        return "script does not parse"
+    if analysis.is_opaque:
+        return "script builds commands dynamically"
+    for command in analysis.commands:
+        if command.is_assignment_only:
+            continue
+        if command.name is None:
+            return "unknown command"
+        if command.name not in READ_ONLY:
+            return f"`{command.name}` may modify state"
+    write = next((r for r in analysis.redirects if r.is_write), None)
+    if write:
+        return f"writes to {write.path or 'a computed path'}"
+    return None
+```
+
+A permission key for your own [custom builtin](https://bashkit.sh/docs/custom-builtins-js/),
+in Node:
+
+```typescript
+function permissionKey(script: string): string | null {
+  const command = bash.analyze(script).commands.find((c) => c.name === "mydata");
+  const [resource, action] = command?.args ?? [];
+  if (resource == null || action == null) return null;   // computed → prompt
+  if (["list", "get", "query"].includes(action)) return null;  // read-only
+  return `mydata:${resource}:${action}`;
+}
+
+permissionKey("mydata record query 42");   // null
+permissionKey("mydata record delete 42");  // "mydata:record:delete"
+permissionKey("cat x | mydata doc write 7"); // "mydata:doc:write"
+```
+
+An audit record in Python:
+
+```python
+analysis = bash.analyze(script)
+audit.record(
+    commands=analysis.command_names,
+    writes=[r.path for r in analysis.redirects if r.is_write],
+    opaque=analysis.is_opaque,
+)
+result = bash.execute_sync(script)
 ```

@@ -91,11 +91,7 @@ pub(crate) fn reads_stdin(args: &[String]) -> bool {
 #[derive(Debug)]
 struct Hunk {
     old_start: usize,
-    #[allow(dead_code)]
-    old_count: usize,
     new_start: usize,
-    #[allow(dead_code)]
-    new_count: usize,
     lines: Vec<HunkLine>,
 }
 
@@ -248,24 +244,21 @@ fn parse_hunk_header(line: &str) -> Option<Hunk> {
     let old_part = parts[0].strip_prefix('-')?;
     let new_part = parts[1].strip_prefix('+')?;
 
-    let (old_start, old_count) = parse_range(old_part);
-    let (new_start, new_count) = parse_range(new_part);
+    let old_start = parse_range_start(old_part);
+    let new_start = parse_range_start(new_part);
 
     Some(Hunk {
         old_start,
-        old_count,
         new_start,
-        new_count,
         lines: Vec::new(),
     })
 }
 
-fn parse_range(s: &str) -> (usize, usize) {
-    if let Some((start, count)) = s.split_once(',') {
-        (start.parse().unwrap_or(1), count.parse().unwrap_or(1))
-    } else {
-        (s.parse().unwrap_or(1), 1)
-    }
+/// The start of a `start,count` range. The count is not needed: the lines of
+/// the hunk itself say how long it is.
+fn parse_range_start(s: &str) -> usize {
+    let start = s.split_once(',').map_or(s, |(start, _)| start);
+    start.parse().unwrap_or(1)
 }
 
 /// Apply hunks to file content, returning the patched content.
@@ -735,18 +728,14 @@ mod tests {
     async fn test_parse_hunk_header() {
         let hunk = parse_hunk_header("@@ -1,3 +1,4 @@").unwrap();
         assert_eq!(hunk.old_start, 1);
-        assert_eq!(hunk.old_count, 3);
         assert_eq!(hunk.new_start, 1);
-        assert_eq!(hunk.new_count, 4);
     }
 
     #[tokio::test]
     async fn test_parse_hunk_header_single_line() {
         let hunk = parse_hunk_header("@@ -5 +5,2 @@").unwrap();
         assert_eq!(hunk.old_start, 5);
-        assert_eq!(hunk.old_count, 1);
         assert_eq!(hunk.new_start, 5);
-        assert_eq!(hunk.new_count, 2);
     }
 
     // --- Security tests for path traversal (issue #989) ---
@@ -912,9 +901,7 @@ mod tests {
     fn test_apply_hunks_handles_usize_max_start_without_panic() {
         let hunks = vec![Hunk {
             old_start: usize::MAX,
-            old_count: 1,
             new_start: usize::MAX,
-            new_count: 1,
             lines: vec![
                 HunkLine::Remove("a".to_string()),
                 HunkLine::Add("b".to_string()),

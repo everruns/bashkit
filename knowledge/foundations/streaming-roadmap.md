@@ -1,7 +1,7 @@
 ---
 type: Subsystem Design
 title: Streaming Handler Roadmap
-description: Live command I/O implementation, whole-buffer boundary audit, and remaining runtime acceptance gates.
+description: How live command I/O works, what still collects whole output first, and the tests each next step needs.
 tags:
   - bashkit
   - streaming
@@ -11,38 +11,18 @@ tags:
 
 # Streaming Handler Roadmap
 
-## Status and scope
+## Status
 
-Implemented the public live command boundary and explicit execution sink/capture
-policy. This is an incremental engine change; process substitutions, buffered
-utilities and legacy tool/terminal queues remain separate work. Input process
-substitutions suppress outer output sinks while collecting their producer bytes,
-including incremental builtins and live host commands; this preserves the
-existing buffered `/dev/fd` behavior without leaking intermediate output.
-Their input captures retain budget-owned bytes with the descriptor instead of
-decoding through command-substitution text; NUL and invalid UTF-8 survive.
-Native process
-spawning, a browser process host, and jobs surviving `exec()` require separate
-designs; the default remains an in-process sandbox.
+Commands can read input and write output while a script runs, on the surfaces in the
+[matrix](#runtime-verification-matrix). Some paths still collect everything first;
+[what is left](#what-is-left) lists them. Native process spawning, a browser
+process host, and jobs surviving `exec()` are not part of this and need designs of
+their own.
 
-Design direction: prefer one coherent streaming-first API over preserving old
-signatures. Breaking API changes are allowed. Measure and document migration
-cost; do not retain parallel legacy APIs solely for compatibility. Buffered
-capture remains a useful operation in the final API, not a legacy exception.
-Request isolation, resource limits and shell semantics remain requirements.
-
-[brush-web PR #12](https://github.com/ShaulLavo/brush-web/pull/12) merged an
-owner-approved WASM-first shell plan on 2026-10-16. It retains Bashkit's parser
-and ports its bash rules into a new interpreter/engine. This is evidence of a
-consumer requirement, not evidence that the replacement engine already works.
-The plan identifies four whole-buffer boundaries and gates compatibility work
-on browser streaming acceptance tests. Its local spike report is not present in
-this repository; the audit below independently checks the named boundaries.
-
-Reviewed Bashkit: `76834b9e09e254cc857410f3ec94b58a9b0b1cee`.
-brush-web's inspected Bashkit revision is
-`491c3281f668b76d64b15210b8f5d7bf97244be0`; do not assume its findings describe
-every later revision unchanged.
+Design direction: one coherent streaming-first API. Breaking API changes are
+allowed, with the migration in the public guide. Buffered capture remains a useful
+operation in the final API, not a legacy exception. Request isolation, resource
+limits and shell semantics remain requirements.
 
 ## Implemented command boundary
 
@@ -116,52 +96,53 @@ the generated class pointer-conversion paths flagged by CodeQL.
 CLI oneshot/interactive output uses the new builder. The
 [public support matrix](../../docs/streaming.md) distinguishes verified native
 and JS/WASM APIs from the remaining tool/Terminal, Pyodide, WASI and Hyperlight
-limitations and host-specific edge verification. Process
-substitutions are still buffered; the audit below records the original baseline
-and remaining roadmap. New tests live in core `streaming_command_tests`, Python
+limitations and host-specific edge verification. Tests live in core `streaming_command_tests`, Python
 `test_streaming_commands.py`, NAPI `streaming-commands.spec.ts`, WASM
 `streaming.test.mjs`, and C ABI/compiled consumer suites.
 
-## Baseline contract before this change
+## What is left
 
-- `Builtin::execute(Context) -> Result<ExecResult>` returns output values.
-  `Context::stdin` is borrowed `StreamData`; `CommandResolver::resolve` returns
-  an `Arc<dyn Builtin>`, not a process handle.
-- `Context::stdin_stream` and `stdout_stream` are crate-private and reached
-  through `ShellRef`. A public custom builtin cannot use them. Internal
-  `yes`, `seq`, plain `cat`, selected `grep` and `tr` paths already stream over
-  bounded pipes. Compound stages can emit at command boundaries.
-- `OutputCallback` is synchronous and returns `()`. `exec_streaming` still
-  accumulates its final `ExecResult`; observing chunks does not provide an
-  awaitable, backpressured sink or eliminate capture.
-
-Sources: [builtin context and traits](../../crates/bashkit/src/builtins/mod.rs),
-[dispatch and pipeline routing](../../crates/bashkit/src/interpreter/mod.rs),
-[execution options](../../crates/bashkit/src/lib.rs), and
-[result types](../../crates/bashkit/src/interpreter/state.rs).
-
-## Four whole-buffer boundaries
-
-| Boundary | Baseline behavior at the inspected revision | Roadmap target |
+| Path | Today | Target |
 | --- | --- | --- |
-| Final pipeline stage | `execute_streaming_stages` marks only producer commands with `stream_stdout_command`. `execute_dispatched_command_inner` supplies streaming stdin only when a builtin stdout pipe is present. A final simple filter therefore generally reaches `fill_stdin_from_pipe` and waits for EOF; `absorb_stage` keeps its returned stdout. A final compound loop can already stream through the observer. | Route every stage through descriptor-backed readers/writers, including the last stage's output destination. Add a test that observes a final filter's first output while its producer is still running. |
-| Generic stdin collection | `fill_stdin_from_pipe` drains what `interpreter/stdin_demand.rs` names for the command before dispatch. Internal streaming filters bypass it selectively; `Context::stdin_to_end` explicitly collects for buffered options. Unknown/custom commands have no public incremental reader. | Give handlers a reader at dispatch and let the implementation consume on demand. Whole-input utilities explicitly request bounded capture or spill; replacing name-based exceptions must not make `read` overconsume input. |
-| Process substitution | `expand_process_substitution` runs `<(...)` to completion into a `String`, then registers `ProcSubData::Input`. `>(...)` stores bytes in a shared `Vec` and queues `deferred_proc_subs` for later execution. Neither is a live pipe. Only after `exec` (`exec > >(cmd)`) does `cmd` run as a job on a pipe. | Use concurrently scheduled substitution tasks and shared descriptor endpoints in both directions. Preserve subshell isolation, fd ownership, EOF, cancellation and byte fidelity. Keep `$(...)` as a separate, explicitly budgeted capture boundary. |
-| Accumulated result output | `set_output_callback` explicitly retains output in `ExecResult`; pipeline/list/loop accumulators and finished-job output can also retain data. Output caps limit retained output but do not turn the observer into flow control. | Separate delivery from capture at the execution API and audit every accumulator. Offer a sink-only mode with status/side effects and explicit capture metadata; retain bounded capture where the caller needs a final value. |
+| Process substitution | `<(...)` runs to completion before its reader starts. `>(...)` stores its input and runs later. Only `exec > >(cmd)` runs `cmd` as a job on a pipe. | Scheduled tasks with shared descriptor endpoints in both directions, keeping subshell isolation, fd ownership, EOF, cancellation and byte fidelity. `$(...)` stays a separate, budgeted capture. |
+| Commands that read all input | Utilities and options that call `Context::stdin_to_end`. | Read on demand where the command allows it. Commands that need the whole input ask for bounded capture or spill. |
+| Tool, job and terminal queues | LLM tool streams and the in-process terminal use their own output queues. | The same awaited sinks, or a documented bound. |
+| Memory | No test shows that retained memory stays flat end to end. | Audit list, loop and job accumulators and the queues of bindings in sink-only mode. Show a plateau with growing output, and report capture and peak memory separately. |
 
-All interpreter symbols above are in
-[interpreter/mod.rs](../../crates/bashkit/src/interpreter/mod.rs).
-Supporting sources: [pipe.rs](../../crates/bashkit/src/interpreter/pipe.rs),
-[jobs.rs](../../crates/bashkit/src/interpreter/jobs.rs),
-[builtin I/O helpers](../../crates/bashkit/src/builtins/mod.rs), and
-[process-substitution VFS](../../crates/bashkit/src/fs/proc_sub_fds.rs).
-These paths interact: exposing a streaming handler alone does not remove
-final-stage dispatch, substitution, or result-capture buffering.
+Tests for live process substitution cover descriptor duplication and last close,
+nested substitutions, early consumer exit, arbitrary bytes and cancellation cleanup.
 
-## Proposed handler contract
+Every implementation step needs tests appropriate to its boundary:
+
+- A gated long-lived ticker through a final filter delivers a matching line
+  before producer completion. Assert the producing task is still active at
+  observation; checking concatenated chunks after completion proves no latency
+  property.
+- More than 1 MiB, including NUL and invalid UTF-8, crosses builtin/handler,
+  handler/builtin, handler/handler and builtin/builtin pipelines unchanged.
+  Separate full-capture assertions from sink-only delivery assertions.
+- Slow readers and output sinks bound memory and suspend producers; an
+  always-ready background task cannot starve foreground progress. Account for
+  oversized writes/records and utilities that intrinsically accumulate data.
+- Early reader exit wakes blocked writers, releases endpoints/job slots/budget
+  leases, and gives correct statuses, including a handler that handles EPIPE.
+- Cancellation and deadline expiry during read, write, capture and host awaits
+  leave no live work or late output; a subsequent request remains usable.
+- Redirects, `2>&1`, substitutions, pipeline state isolation and `lastpipe`
+  preserve GNU bash semantics. Compare stdout bytes, stderr where applicable,
+  status and `PIPESTATUS` under identical oracle inputs.
+
+Extend the existing [pipeline integration tests](../../crates/bashkit/tests/integration/pipeline_tests.rs)
+and [byte-stream tests](../../crates/bashkit/tests/integration/byte_stream_tests.rs);
+neither alone establishes all of these gates. New command tests add gated
+native and single-threaded WASM proofs, including a real browser main thread and
+worker. Process-host tests remain separate and must assert actual children,
+interrupt delivery and bounded worker/terminal queues.
+
+## Handler contract
 
 Here, handler means a registered/resolved custom command, not `OutputCallback`,
-a trap, or an embedded-language callback. Exact Rust types remain open.
+a trap, or an embedded-language callback. New steps keep to these rules.
 
 1. **Invocation.** Expanded command name/argv, effective exported environment
    including command-prefix assignments, cwd, and the request-scoped VFS view.
@@ -202,8 +183,7 @@ a trap, or an embedded-language callback. Exact Rust types remain open.
    families. Sink-only execution must not retain a hidden full-output copy.
    Whole-input utilities use an explicit budgeted collection helper. Capturing
    execution can tee delivered bytes into bounded `StreamData` and return
-   truncation/status metadata. Migrate `exec_streaming`, bindings and tools to
-   the final model together with their published contracts; a synchronous
+   truncation/status metadata. A synchronous
    observer is not a backpressure adapter. Tool JSON text encoding and
    byte-oriented engine I/O remain distinct boundaries.
 
@@ -212,89 +192,6 @@ The [Request Execution Lifecycle](../security/request-lifecycle.md) and
 implemented behavior. An optional real-process adapter would additionally need
 spawn/wait/kill/readiness, descriptor bindings, and verified teardown; none is
 implicitly granted by adding streaming handler I/O.
-
-## Breaking-change policy and public contract
-
-The [public streaming guide](../../docs/streaming.md) is the canonical
-consumer-facing API guide, migration reference and runtime support matrix.
-The runtime verification matrix below retains test evidence and outstanding checks.
-Rust root analysis imports migrate to `CommandPlacement`; live handler
-registration is available alongside the buffered utility operation. The command
-API and the remaining roadmap have separate support boundaries; sharing the
-core does not establish runtime parity.
-
-The largest source changes are custom handlers moving from input/output values
-to readers/writers, and binding/host implementations gaining async I/O and
-cleanup. Callers that only execute scripts and collect output should have a
-small, mechanical migration to explicit capture. Existing script text normally
-needs no rewrite; timing, early close and substitution semantics need
-differential tests. C ABI changes obey its versioning rules even when Rust and
-language APIs break deliberately.
-
-The public guide records per-language signatures, byte types, async restrictions,
-capture defaults/caps, completion/errors and cancellation/reentry. Extending a
-remaining surface requires its own runnable proof and updated matrix entry.
-Do not infer runtime support from compilation.
-
-For release, every published surface must have runtime evidence for its stated
-contract. Any unavailable capability must be explicit in the matrix and public
-docs; reduced/experimental targets keep their existing qualification. An
-unimplemented row cannot silently count as supported. No promise of universal
-API parity or new process-host functionality follows from sharing the core.
-
-## Incremental roadmap and acceptance
-
-Current progress: the command boundary, explicit sinks/capture and live final
-filter/handler routing are implemented. Whole-input collection helpers, general
-fd lifecycle, process substitutions and the remaining tool/job/terminal queues
-are still roadmap work. The matrix reports current support independently of
-these future acceptance targets.
-
-0. **Contract and surface matrix.** Complete the per-language contract above,
-   record before/after migration examples and test ownership for every public
-   matrix row, and establish runnable proofs for constrained hosts. Public docs
-   and migration guidance are release deliverables, updated with each step.
-1. **Public command I/O and capture policy.** Settle reader/writer, completion,
-   close, cancellation and capture semantics. Prove a custom handler works as
-   producer, intermediate filter and final filter with deterministic readiness
-   gates. Provide budgeted whole-input helpers for commands needing them.
-2. **General stage routing.** Remove the final-stage and generic-stdin barriers
-   together; route sinks, redirects and explicit descriptor inheritance through
-   the same I/O contract. Test shell-state isolation and `lastpipe` separately.
-3. **Live process substitutions.** Replace both capture/deferred paths with
-   scheduled tasks. Test descriptor duplication/last close, nested substitutions,
-   early consumer exit, arbitrary bytes and cancellation cleanup.
-4. **End-to-end memory proof.** Audit list/loop/job accumulators and binding/tool
-   queues in sink-only mode. Demonstrate a retained-memory plateau with growing
-   output; report retained capture and peak intermediate memory separately.
-
-Every implementation step needs tests appropriate to its boundary:
-
-- A gated long-lived ticker through a final filter delivers a matching line
-  before producer completion. Assert the producing task is still active at
-  observation; checking concatenated chunks after completion proves no latency
-  property.
-- More than 1 MiB, including NUL and invalid UTF-8, crosses builtin/handler,
-  handler/builtin, handler/handler and builtin/builtin pipelines unchanged.
-  Separate full-capture assertions from sink-only delivery assertions.
-- Slow readers and output sinks bound memory and suspend producers; an
-  always-ready background task cannot starve foreground progress. Account for
-  oversized writes/records and utilities that intrinsically accumulate data.
-- Early reader exit wakes blocked writers, releases endpoints/job slots/budget
-  leases, and gives correct statuses, including a handler that handles EPIPE.
-- Cancellation and deadline expiry during read, write, capture and host awaits
-  leave no live work or late output; a subsequent request remains usable.
-- Redirects, `2>&1`, substitutions, pipeline state isolation and `lastpipe`
-  preserve GNU bash semantics. Compare stdout bytes, stderr where applicable,
-  status and `PIPESTATUS` under identical oracle inputs.
-
-Extend the existing [pipeline integration tests](../../crates/bashkit/tests/integration/pipeline_tests.rs)
-and [byte-stream tests](../../crates/bashkit/tests/integration/byte_stream_tests.rs);
-neither alone establishes all of these gates. New command tests add gated
-native and single-threaded WASM proofs, including a real browser main thread and
-worker. Process-host tests remain separate and must assert actual children,
-interrupt delivery and bounded worker/terminal queues. brush-web's sixteen tests across
-seven scenarios are a useful consumer target, not a Bashkit test result.
 
 ## Runtime verification matrix
 
@@ -318,32 +215,6 @@ and user-visible limitations without local-run or release-process language.
 | Pyodide / JupyterLite | Existing reduced synchronous API | New async commands/sinks unavailable; actual wheel remains a separate runtime gate. |
 | WASI library targets | Shared core source remains portable | Compilation prerequisite only; no published WASI streaming entry point or tested embedding. |
 | Non-JS component / Hyperlight | Existing experimental contract | No new component streaming boundary; host and micro-VM tests required before support claims. |
-
-## Local verification (2026-10-16)
-
-- Rust: 3,727 unit tests and 2,351 integration tests pass (four existing ignores).
-  Fifteen new streaming command cases cover live delivery, binary routing,
-  caps, substitutions, cancellation, sink failure, deadlines and cleanup.
-- CLI with realfs: 89 unit and 68 oneshot tests pass, including four 2 MiB
-  stack checks and gated partial-line delivery before script completion.
-- Native Python 3.12: 851 pass, six optional-dependency skips.
-- Native Node: 605 AVA tests and 167 runtime compatibility tests pass. The
-  compatibility suite also passes on Bun 1.4.3 (167 tests) and Deno 2.9.6
-  (27 tests, 163 nested steps). Deno CI uses `deno test`, not `deno run`.
-- JS/WASM: 75 package tests pass. Real Chromium main-thread and module-worker
-  tests prove gated first delivery, async sink progress, bytes, abort and reuse.
-  Optimized package remains within existing raw/gzip/Brotli transfer budgets.
-- C ABI: 20 contract tests pass; C11 and C++17 header consumers compile and the
-  new streaming C program runs. Header symbols match the Windows export list.
-- Core and binding Clippy checks pass with warnings denied; formatting, Python
-  lint, TypeScript wrapper/test type checks, docs links, OKF and workflow parity
-  pass. `wasm32-wasip2` core check passes; this is not a runtime support claim.
-- Criterion parallel execution and the 96-case Bash comparison harness ran with
-  saved reports in their established results directories. All 96 cases match
-  GNU Bash output with zero errors. Timings share this development host with
-  other checks and are exploratory; no before/after performance claim.
-- Rustdoc guide examples pass with their required features (159 tests, 56
-  existing ignores). Public site build and API-reference regeneration pass.
 
 ## See also
 

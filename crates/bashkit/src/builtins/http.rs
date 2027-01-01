@@ -51,8 +51,6 @@ struct HttpConfig {
     method: String,
     url: String,
     items: Vec<ItemType>,
-    #[allow(dead_code)]
-    json_mode: bool,
     form_mode: bool,
     #[cfg_attr(not(feature = "http_client"), allow(dead_code))]
     verbose: bool,
@@ -185,7 +183,6 @@ fn parse_http_args(args: &[String]) -> std::result::Result<HttpConfig, String> {
         method,
         url,
         items,
-        json_mode,
         form_mode,
         verbose,
         headers_only,

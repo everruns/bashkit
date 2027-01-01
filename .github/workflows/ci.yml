@@ -754,8 +754,8 @@ jobs:
       - name: Build LLM examples without credentials
         if: matrix.part == 'build'
         run: |
-          cargo build --features="$EXECUTION_PLAN_FEATURE" --example agent_tool --features http_client
-          cargo build --features="$EXECUTION_PLAN_FEATURE" -p bashkit-cli --features realfs --quiet
+          cargo build --example agent_tool --features http_client
+          cargo build -p bashkit-cli --features realfs --quiet
 
       # LLM examples call OpenRouter with a capped, CI-only key held as a
       # repository secret (no Doppler). Only on push to main: PRs, including

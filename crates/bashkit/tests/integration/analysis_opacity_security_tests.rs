@@ -118,7 +118,7 @@ fn assert_no_hidden(scripts: &[&str]) {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// The documented host gate (`docs/script-analysis.md`).
+/// The documented host gate (`crates/bashkit/docs/script-analysis.md`).
 fn gate_allows(analysis: &ScriptAnalysis, allowlist: &[&str]) -> bool {
     !analysis.is_opaque()
         && analysis.commands.iter().all(|c| {

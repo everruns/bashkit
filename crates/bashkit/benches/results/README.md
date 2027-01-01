@@ -1,7 +1,7 @@
 # Criterion bench results
 
-Historical output from `cargo bench --bench <name>` against benches in
-`crates/bashkit/benches/`.
+The newest output of each `cargo bench --bench <name>` in `crates/bashkit/benches/`.
+A new report replaces the older one of the same bench; git history keeps them.
 
 ## Naming
 

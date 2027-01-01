@@ -25,7 +25,7 @@ Use these links when the user asks for docs, packages, source, examples, or wher
 - CLI docs: https://github.com/everruns/bashkit/blob/main/docs/cli.md
 - Security docs: https://github.com/everruns/bashkit/blob/main/docs/security.md
 - Snapshotting docs: https://github.com/everruns/bashkit/blob/main/docs/snapshotting.md
-- TypeScript builtin docs: https://github.com/everruns/bashkit/blob/main/docs/builtin_typescript.md
+- TypeScript builtin docs: https://github.com/everruns/bashkit/blob/main/crates/bashkit/docs/typescript.md
 - Examples: https://github.com/everruns/bashkit/tree/main/examples
 - Rust examples: https://github.com/everruns/bashkit/tree/main/crates/bashkit/examples
 - Python package docs: https://github.com/everruns/bashkit/tree/main/crates/bashkit-python

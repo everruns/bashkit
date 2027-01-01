@@ -148,7 +148,7 @@ backend = BashkitBackend(
 ```
 
 See the [Python builtin](../crates/bashkit/docs/python.md) and
-[TypeScript builtin](builtin_typescript.md) guides for what each supports.
+[TypeScript builtin](../crates/bashkit/docs/typescript.md) guides for what each supports.
 
 ### Expose host functions to scripts
 

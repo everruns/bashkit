@@ -4192,18 +4192,6 @@ impl<'a> Parser<'a> {
     }
 
     #[allow(dead_code)]
-    /// Check if current token is a word (Word, LiteralWord, or QuotedWord)
-    fn is_current_word(&self) -> bool {
-        matches!(
-            &self.current_token,
-            Some(tokens::Token::Word(_))
-                | Some(tokens::Token::LiteralWord(_))
-                | Some(tokens::Token::QuotedWord(_))
-                | Some(tokens::Token::QuotedGlobWord(_))
-        )
-    }
-
-    #[allow(dead_code)]
     /// Get the string content if current token is a word
     fn current_word_str(&self) -> Option<String> {
         match &self.current_token {
