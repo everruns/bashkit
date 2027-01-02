@@ -1922,6 +1922,23 @@ impl<'a> Context<'a> {
             .transpose()
     }
 
+    /// Charge `bytes` that `command` is about to build from its input; held
+    /// until the guard drops. See [`WorkMemory`](crate::limits::WorkMemory).
+    pub(crate) fn work_memory(
+        &self,
+        command: &str,
+        bytes: usize,
+    ) -> Result<crate::limits::WorkMemory> {
+        let mut memory = crate::limits::WorkMemory::new(
+            self.execution_budget()
+                .and_then(|budget| budget.try_with(Clone::clone).ok()),
+        );
+        memory
+            .grow(bytes)
+            .map_err(|e| crate::Error::Execution(format!("{command}: {e}")))?;
+        Ok(memory)
+    }
+
     /// Run async boundary work under this request's cancellation/lifecycle gate.
     ///
     /// Host callbacks invoked from a builtin should run through this so a

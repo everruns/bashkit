@@ -1374,7 +1374,7 @@ mod tests {
     use std::sync::atomic::AtomicBool;
 
     fn parse_script(script: &str) -> Program {
-        match super::super::script::parse_with(script, false, false) {
+        match super::super::script::parse_with(script, false, false, &mut Default::default()) {
             Ok(prog) => prog,
             Err(_) => panic!("test script parses"),
         }

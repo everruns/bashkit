@@ -167,6 +167,7 @@ impl Builtin for Tsort {
                 }
             }
         };
+        let _memory = ctx.work_memory("tsort", crate::limits::count_words(&input) * 64)?;
         let (out, err, code) = tsort(&input, name);
         Ok(ExecResult {
             stdout: out.into(),

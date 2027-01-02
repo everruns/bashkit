@@ -59,6 +59,9 @@ impl<'a> ForkStorage<'a> {
     }
 }
 
+/// Held while a job or coproc lives.
+pub(super) type ForkedCode = (ExecutionBudgetLease, shell_memory::CodeCharge);
+
 impl Interpreter {
     fn add_call_stack(&self, storage: &mut ForkStorage) -> Result<()> {
         storage.slice::<CallFrame>(self.call_stack.len())?;
@@ -96,6 +99,12 @@ impl Interpreter {
         self.execution_budget
             .lease_bytes(storage.bytes)
             .map_err(Into::into)
+    }
+
+    /// Room for a forked shell and its own copy of the code it runs.
+    pub(super) fn fork_storage_for(&self, code: &[Command]) -> Result<ForkedCode> {
+        let code = self.code_memory.try_charge(&code, &self.memory_limits)?;
+        Ok((self.fork_storage()?, code))
     }
 
     /// Room for a forked shell. The caller holds the lease while it lives.

@@ -150,6 +150,17 @@ fails with `fork: Cannot allocate memory` and status 1, as in Bash when a fork
 fails, and a pipeline or nested subshell ends the script with a resource-limit
 error.
 
+Parsed code takes more memory than its source, so it has a cap of its own: 48
+times `max_function_body_bytes` (at least 16 MB, 48 MB by default) for all
+functions, `eval`, `source`, `bash -c` and background jobs that are alive.
+
+Commands also build data from their input: a parsed `sed` or `awk` program,
+compiled patterns, a list of lines. All running commands of a call share one pool
+for it, four times `max_live_intermediate_bytes` (128 MB by default). A command
+that does not fit fails with `memory limit (128000000 bytes) exceeded`, and the
+script goes on. Raise `max_live_intermediate_bytes` for larger inputs. Patterns of
+`grep`, `rg`, `sed`, `awk`, `expr` and `jq` may have up to 250 KB.
+
 Recursive `grep -R` skips directory symlinks that resolve to an ancestor and
 reports `warning: recursive directory loop` (suppressed by `-s`). Separate
 aliases of a non-ancestor directory remain searchable. Traversal uses the shared

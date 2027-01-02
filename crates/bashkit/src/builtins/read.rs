@@ -224,6 +224,13 @@ impl Builtin for Read {
             start: usize,
         }
 
+        // The array limit is checked after all fields are built (TM-DOS-167).
+        let _memory = if array_mode {
+            let separators = line.chars().filter(|c| ifs.contains(*c)).count();
+            Some(ctx.work_memory("read", separators.saturating_mul(160))?)
+        } else {
+            None
+        };
         let words: Vec<ReadField<'_>> = if exact_nchars {
             // -N: the characters read are one field, delimiters and IFS
             // included.

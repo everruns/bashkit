@@ -117,6 +117,7 @@ impl Builtin for Dotenv {
                 Err(e) => return Ok(*e),
             };
 
+            let _memory = ctx.work_memory("dotenv", crate::limits::count_lines(&content) * 128)?;
             let pairs = parse_dotenv(&content);
 
             for (key, value) in pairs {

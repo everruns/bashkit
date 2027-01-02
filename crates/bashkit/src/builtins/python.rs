@@ -488,6 +488,15 @@ impl Builtin for Python {
         // accounted for before any work is done on it.
         ctx.consume_budget_input(code.len())?;
         ctx.consume_budget_work(u64::try_from(code.len().div_ceil(64)).unwrap_or(u64::MAX))?;
+        // THREAT[TM-DOS-167]: the heap limit does not see parsing and compiling,
+        // measured at 200 to 250 bytes for each token.
+        let _memory = match ctx.work_memory("python3", crate::limits::count_tokens(&code) * 256) {
+            Ok(memory) => memory,
+            Err(crate::Error::Execution(message)) => {
+                return Ok(ExecResult::err(format!("{message}\n"), 1));
+            }
+            Err(e) => return Err(e),
+        };
 
         // THREAT[TM-INF]: Python environment access is intentionally scoped
         // to exported variables only (`ctx.env`). Shell-local variables in

@@ -587,7 +587,13 @@ impl Interpreter {
                     // THREAT[TM-DOS-089]: Delegate to Box::pin-ed helper to
                     // prevent stack growth proportional to nesting depth.
                     let in_here_doc = std::mem::take(&mut self.in_here_doc);
+                    // The word so far waits for the command.
+                    let mut held = self.expanded_words();
+                    if !leased {
+                        held.add_bytes(result.len())?;
+                    }
                     let trimmed = self.execute_cmd_subst(commands).await;
+                    drop(held);
                     self.in_here_doc = in_here_doc;
                     let trimmed = trimmed?;
                     let output_bytes = if leased {

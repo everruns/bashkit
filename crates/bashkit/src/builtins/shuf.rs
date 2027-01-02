@@ -84,6 +84,7 @@ impl Builtin for Shuf {
 
         let separator = if zero_terminated { b'\0' } else { b'\n' };
 
+        let _memory;
         let input = if echo {
             ShufInput::Items(positionals.into_iter().map(String::into_bytes).collect())
         } else if let Some(range) = input_range {
@@ -98,6 +99,7 @@ impl Builtin for Shuf {
                     Err(e) => return Ok(*e),
                 },
             };
+            _memory = ctx.work_memory("shuf", crate::limits::count_lines(raw.as_bytes()) * 56)?;
             ShufInput::Items(
                 records(raw.as_bytes(), separator)
                     .map(<[u8]>::to_vec)

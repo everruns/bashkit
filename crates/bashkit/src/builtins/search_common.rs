@@ -301,6 +301,97 @@ impl RuntimeRegexState {
     }
 }
 
+/// THREAT[TM-DOS-167]: longest pattern text that may be compiled. Parsing takes
+/// some 400 bytes for each character before the size limit of the program is
+/// checked. A character takes at least 50 bytes of the program, so a longer
+/// pattern would not compile either.
+pub(crate) const MAX_PATTERN_BYTES: usize = REGEX_SIZE_LIMIT / 4;
+
+/// What a compiled `pattern` may hold, from its text: counted repetition copies
+/// what it repeats, and Unicode classes are tables. Measured against `regex`
+/// 1.x; the size limit bounds the program, and its caches about double that.
+pub(crate) fn compiled_regex_bytes(pattern: &str) -> usize {
+    const BASE: usize = 3_000;
+    const CHAR: usize = 64;
+    const CLASS: usize = 4_000;
+    const UNICODE_CLASS: usize = 60_000;
+    const MOST: usize = 2 * REGEX_SIZE_LIMIT;
+    // Cost of each open group; `last` is the atom a `{n}` would repeat.
+    let mut groups = vec![0usize];
+    let mut last = 0usize;
+    let bytes = pattern.as_bytes();
+    let mut at = 0;
+    while at < bytes.len() {
+        let next = bytes.get(at + 1).copied().unwrap_or(0);
+        let mut atom = CHAR;
+        match bytes[at] {
+            // `\(`, `\)` and `\{` are the operators of a basic pattern.
+            b'\\' if !matches!(next, b'(' | b')' | b'{' | b'}') => {
+                at += 1;
+                match next {
+                    b'w' | b'W' => atom = UNICODE_CLASS,
+                    b'd' | b'D' | b's' | b'S' | b'b' | b'p' | b'P' => atom = 2 * CLASS,
+                    _ => {}
+                }
+            }
+            b'\\' => {
+                at += 1;
+                continue;
+            }
+            b'.' => atom = CLASS,
+            b'[' => {
+                let body = &bytes[at + 1..];
+                // `]` right after `[` or `[^` belongs to the brackets.
+                let skip = 1 + usize::from(body.first() == Some(&b'^'));
+                let len = body
+                    .iter()
+                    .skip(skip)
+                    .position(|b| *b == b']')
+                    .map_or(body.len(), |end| end + skip);
+                atom = CLASS + CHAR * len;
+                at += len;
+            }
+            b'(' => {
+                groups.push(0);
+                last = 0;
+                at += 1;
+                continue;
+            }
+            b')' if groups.len() > 1 => atom += groups.pop().unwrap_or(0),
+            b'{' => {
+                let counts = &bytes[at + 1..];
+                let end = counts.iter().position(|b| *b == b'}').unwrap_or(0);
+                let counts = &counts[..end];
+                let most = counts
+                    .strip_suffix(b"\\")
+                    .unwrap_or(counts)
+                    .split(|b| *b == b',')
+                    .filter_map(|n| std::str::from_utf8(n).ok()?.parse::<usize>().ok())
+                    .max();
+                // One copy is counted already.
+                atom = last.saturating_mul(most.unwrap_or(1).saturating_sub(1));
+                at += if most.is_some() { end + 1 } else { 0 };
+                last = last.saturating_add(atom);
+                if let Some(group) = groups.last_mut() {
+                    *group = group.saturating_add(atom);
+                }
+                at += 1;
+                continue;
+            }
+            _ => {}
+        }
+        last = atom;
+        if let Some(group) = groups.last_mut() {
+            *group = group.saturating_add(atom);
+        }
+        at += 1;
+    }
+    groups
+        .into_iter()
+        .fold(BASE, usize::saturating_add)
+        .min(MOST)
+}
+
 /// Build a regex over raw bytes with enforced size limits.
 pub(crate) fn build_bytes_regex(
     pattern: &str,
@@ -534,5 +625,44 @@ mod tests {
             );
         }
         assert_eq!(cache.compile_count(), 1);
+    }
+
+    #[test]
+    fn regex_estimate_follows_the_compiled_size() {
+        for pattern in [
+            "a",
+            "abcdefghij",
+            "[0-9]+",
+            r"\w+\s+\w+",
+            r"\d{4}-\d{2}-\d{2}",
+            "a{1000}",
+            "(a{1,500}7){1,20}",
+            r"\w{15}",
+            "^[^:]+:[^:]+:",
+            "((ab|cd){1,9}x){5}",
+        ] {
+            let real = meta::Regex::new(pattern).unwrap().memory_usage();
+            let estimate = compiled_regex_bytes(pattern);
+            assert!(estimate * 3 > real, "{pattern}: {estimate} for {real}");
+            assert!(
+                estimate < 12 * real + 40_000,
+                "{pattern}: {estimate} for {real}"
+            );
+        }
+        // Basic syntax, and text that is not a pattern at all.
+        assert!(compiled_regex_bytes(r"\(a\{1,500\}7\)\{1,20\}") > 500_000);
+        for odd in [
+            "",
+            "[",
+            "(",
+            ")",
+            "{",
+            "{9",
+            "\\",
+            "a{,}",
+            "a{99999999999999999999}",
+        ] {
+            assert!(compiled_regex_bytes(odd) < 20_000, "{odd}");
+        }
     }
 }

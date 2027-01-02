@@ -75,6 +75,13 @@ fn format_csv_row(fields: &[String], delim: char) -> String {
         .join(&delim.to_string())
 }
 
+/// What [`parse_csv`] builds and its callers copy: a row of its own and a
+/// string for each field (TM-DOS-167).
+fn table_bytes(content: &str, delim: char) -> usize {
+    let delimiters = content.matches(delim).count();
+    crate::limits::count_lines(content) * 200 + delimiters * 64
+}
+
 /// Parse CSV content into a table.
 fn parse_csv(content: &str, delim: char, has_header: bool) -> CsvTable {
     let lines: Vec<&str> = content.lines().filter(|l| !l.is_empty()).collect();
@@ -195,6 +202,7 @@ impl Builtin for Csv {
                     Ok(c) => c,
                     Err(e) => return Ok(*e),
                 };
+                let _memory = ctx.work_memory("csv", table_bytes(&content, delim))?;
                 let table = parse_csv(&content, delim, has_header);
                 if let Some(hdrs) = &table.headers {
                     let out = hdrs
@@ -217,6 +225,7 @@ impl Builtin for Csv {
                     Ok(c) => c,
                     Err(e) => return Ok(*e),
                 };
+                let _memory = ctx.work_memory("csv", table_bytes(&content, delim))?;
                 let table = parse_csv(&content, delim, has_header);
                 Ok(ExecResult::ok(format!("{}\n", table.rows.len())))
             }
@@ -233,6 +242,7 @@ impl Builtin for Csv {
                     Ok(c) => c,
                     Err(e) => return Ok(*e),
                 };
+                let _memory = ctx.work_memory("csv", table_bytes(&content, delim))?;
                 let table = parse_csv(&content, delim, has_header);
 
                 let col_names: Vec<&str> = col_spec.split(',').collect();
@@ -282,6 +292,7 @@ impl Builtin for Csv {
                     Ok(c) => c,
                     Err(e) => return Ok(*e),
                 };
+                let _memory = ctx.work_memory("csv", table_bytes(&content, delim))?;
                 let table = parse_csv(&content, delim, has_header);
 
                 let col_idx = match resolve_column(col_name, &table.headers) {
@@ -333,6 +344,7 @@ impl Builtin for Csv {
                     Ok(c) => c,
                     Err(e) => return Ok(*e),
                 };
+                let _memory = ctx.work_memory("csv", table_bytes(&content, delim))?;
                 let table = parse_csv(&content, delim, has_header);
 
                 let col_idx = match resolve_column(col_name, &table.headers) {

@@ -16,7 +16,8 @@
 //!
 //! Function definitions are shared between shells and never copied.
 
-use crate::limits::{LimitExceeded, MemoryBudget, MemoryLimits};
+use crate::limits::{LimitExceeded, MemoryBudget, MemoryLimits, WorkMemory};
+use crate::parser::{FunctionDef, TreeSize};
 use std::ops::Deref;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -59,6 +60,137 @@ struct Pool {
     added: [AtomicUsize; COUNTERS],
     /// Bytes of inherited state that live forks and subshells may copy.
     copies: AtomicUsize,
+}
+
+/// Parsed code that all live shells of one instance hold: functions, and the
+/// text of `eval`, `source`, `bash -c`, `$( )` and jobs while it runs.
+///
+/// Separate from [`Pool`], which starts over with every `exec()`: functions
+/// stay, and each charge is given back when its tree is dropped.
+#[derive(Debug, Clone)]
+pub(super) struct CodeMemory {
+    total: Arc<AtomicUsize>,
+    /// A tree is charged once it is parsed, and parsing leaves the task: jobs
+    /// that all start with `eval` would hold a tree each before the first one
+    /// is counted. So an instance parses one text at a time.
+    #[cfg(not(target_family = "wasm"))]
+    parsing: Arc<tokio::sync::Semaphore>,
+}
+
+impl Default for CodeMemory {
+    fn default() -> Self {
+        Self {
+            total: Arc::default(),
+            #[cfg(not(target_family = "wasm"))]
+            parsing: Arc::new(tokio::sync::Semaphore::new(1)),
+        }
+    }
+}
+
+/// How many times `max_function_body_bytes` the trees may take. Ordinary code
+/// takes 15 to 40 times its source.
+const TREE_BYTES_PER_SOURCE_BYTE: usize = 48;
+/// Strict function limits must not stop `eval` and jobs.
+const MIN_TREE_ALLOWANCE: usize = 16_000_000;
+
+#[derive(Debug)]
+pub(super) struct CodeCharge {
+    total: Arc<AtomicUsize>,
+    bytes: usize,
+}
+
+impl Drop for CodeCharge {
+    fn drop(&mut self) {
+        self.total.fetch_sub(self.bytes, Relaxed);
+    }
+}
+
+impl CodeMemory {
+    /// Wait for the turn to parse. Hold the permit in the parser thread, which
+    /// outlives a timeout.
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) async fn parser_turn(&self) -> Option<tokio::sync::OwnedSemaphorePermit> {
+        Arc::clone(&self.parsing).acquire_owned().await.ok()
+    }
+
+    /// Charge a tree that runs whatever its size: the host's own script.
+    pub(super) fn charge(&self, tree: &impl TreeSize) -> CodeCharge {
+        let bytes = tree.heap();
+        self.total.fetch_add(bytes, Relaxed);
+        CodeCharge {
+            total: Arc::clone(&self.total),
+            bytes,
+        }
+    }
+
+    /// THREAT[TM-DOS-167]: a tree takes up to 170 times its source.
+    pub(super) fn try_charge(
+        &self,
+        tree: &impl TreeSize,
+        limits: &MemoryLimits,
+    ) -> Result<CodeCharge, LimitExceeded> {
+        let allowed = limits
+            .max_function_body_bytes
+            .saturating_mul(TREE_BYTES_PER_SOURCE_BYTE)
+            .max(MIN_TREE_ALLOWANCE);
+        let charge = self.charge(tree);
+        if self.total.load(Relaxed) > allowed {
+            return Err(LimitExceeded::Memory(format!(
+                "parsed code byte limit ({allowed}) exceeded"
+            )));
+        }
+        Ok(charge)
+    }
+}
+
+/// THREAT[TM-DOS-167]: words that a command keeps while it runs: its arguments,
+/// the list of a `for`, the subject of a `case`. An expansion is limited by
+/// itself, so 60 jobs could each hold the largest one.
+#[derive(Debug)]
+pub(super) struct ExpandedWords {
+    pub(super) bytes: usize,
+    pub(super) memory: WorkMemory,
+}
+
+impl ExpandedWords {
+    pub(super) fn add(&mut self, words: &[String]) -> Result<(), LimitExceeded> {
+        // The `String`, its allocation, and room for the list to grow.
+        const WORD: usize = 64;
+        self.add_bytes(words.iter().map(|word| word.len() + WORD).sum())
+    }
+
+    pub(super) fn add_bytes(&mut self, bytes: usize) -> Result<(), LimitExceeded> {
+        self.bytes = self.bytes.saturating_add(bytes);
+        self.memory.cover(self.bytes).map_err(|e| {
+            LimitExceeded::Memory(format!(
+                "expanded words of running commands take more than {} bytes",
+                e.0
+            ))
+        })
+    }
+}
+
+/// A defined function and its charge, shared by the shells that know it.
+#[derive(Debug)]
+pub(crate) struct StoredFunction {
+    def: FunctionDef,
+    _charge: CodeCharge,
+}
+
+impl StoredFunction {
+    pub(super) fn new(def: FunctionDef, charge: CodeCharge) -> Arc<Self> {
+        Arc::new(Self {
+            def,
+            _charge: charge,
+        })
+    }
+}
+
+impl Deref for StoredFunction {
+    type Target = FunctionDef;
+    fn deref(&self) -> &FunctionDef {
+        &self.def
+    }
 }
 
 /// Inherited state held by a fork or an in-place subshell; freed on drop.

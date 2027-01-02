@@ -998,7 +998,12 @@ impl Builtin for Sort {
             };
             texts.push(text);
         }
-        let streams: Vec<Vec<&[u8]>> = texts
+        let lines: usize = texts
+            .iter()
+            .map(|text| crate::limits::count_lines(text.as_bytes()))
+            .sum();
+        let _memory = ctx.work_memory("sort", lines * 24)?;
+        let mut streams: Vec<Vec<&[u8]>> = texts
             .iter()
             .map(|text| records(text.as_bytes(), sep).collect())
             .collect();
@@ -1051,7 +1056,10 @@ impl Builtin for Sort {
             }
             merged
         } else {
-            let mut v = streams.concat();
+            let mut v = match streams.as_mut_slice() {
+                [only] => std::mem::take(only),
+                _ => streams.concat(),
+            };
             // Stable so `-u` keeps the first input line of each equal run.
             v.sort_by(|a, b| cfg.compare(a, b));
             v

@@ -231,6 +231,9 @@ where
     let pat_bytes = pat_v.try_as_utf8_bytes()?;
     let pat_str = core::str::from_utf8(pat_bytes)
         .map_err(|_| Error::str(format_args!("invalid UTF-8 in regex pattern")))?;
+    if pat_str.len() > crate::builtins::search_common::MAX_PATTERN_BYTES {
+        return Err(Error::str(format_args!("invalid regex: too big")));
+    }
     let re = flags
         .build(pat_str)
         .map_err(|e| Error::str(format_args!("invalid regex: {e}")))?;

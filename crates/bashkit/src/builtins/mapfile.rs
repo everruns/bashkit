@@ -132,6 +132,14 @@ impl Builtin for Mapfile {
         }
 
         let start = o.origin.unwrap_or(0);
+        // The array limit is checked after they are all built (TM-DOS-167).
+        let records = (input.matches(o.delim).count() + 1).saturating_sub(o.skip);
+        let kept = if o.count == 0 {
+            records
+        } else {
+            records.min(o.count)
+        };
+        let _memory = ctx.work_memory("mapfile", kept.saturating_mul(64))?;
         let entries: Vec<(usize, String)> = input
             .split_inclusive(o.delim)
             .skip(o.skip)

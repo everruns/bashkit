@@ -39,7 +39,7 @@ use super::{Builtin, Context, InputChunks, ReadSize};
 use crate::error::Result;
 use crate::fs::vfs_join;
 use crate::interpreter::ExecResult;
-use crate::limits::ExecutionBudget;
+use crate::limits::{ExecutionBudget, count_lines};
 
 const HELP: &str = "Usage: sed [OPTION]... {script} [FILE]...\n\
 Stream editor for filtering and transforming text.\n\n  \
@@ -374,7 +374,10 @@ impl Builtin for Sed {
             }
         }
 
-        let program = match script::parse_with(&script, opts.extended, opts.null_data) {
+        // Given back at the end; holds the program and the lines of files.
+        let mut memory = ctx.work_memory("sed", 0)?;
+        let program = match script::parse_with(&script, opts.extended, opts.null_data, &mut memory)
+        {
             Ok(p) => p,
             Err(e) => return Ok(ExecResult::err(format!("sed: {}\n", e.message), e.code)),
         };
@@ -520,6 +523,10 @@ impl Builtin for Sed {
             } else {
                 String::new()
             });
+            // A line of one character takes an allocation and its `InputLine`.
+            if let Err(e) = memory.grow(count_lines(&content) * 72) {
+                return Ok(ExecResult::err(format!("sed: {e}\n"), 4));
+            }
             split_lines(content, sep, index, |line| lines.push(line));
         }
 

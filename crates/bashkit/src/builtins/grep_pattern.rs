@@ -31,7 +31,9 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::awk::regex::AwkRegex;
-use super::search_common::{FANCY_BACKTRACK_LIMIT, REGEX_DFA_SIZE_LIMIT, REGEX_SIZE_LIMIT};
+use super::search_common::{
+    FANCY_BACKTRACK_LIMIT, MAX_PATTERN_BYTES, REGEX_DFA_SIZE_LIMIT, REGEX_SIZE_LIMIT,
+};
 
 /// glibc RE_DUP_MAX.
 const DUP_MAX: u32 = 0x7fff;
@@ -656,6 +658,9 @@ pub(crate) struct CompileOptions {
     pub(crate) null_data: bool,
 }
 
+/// glibc's message for a pattern over its size limit.
+pub(crate) const TOO_BIG: &str = "Regular expression too big";
+
 /// Compile grep's pattern list. Returns the matcher and dfa.c-style
 /// warnings; `Err` is the message to print after `grep: `.
 pub(crate) fn compile(
@@ -664,6 +669,9 @@ pub(crate) fn compile(
 ) -> Result<(PatternMatcher, Vec<String>), String> {
     if patterns.is_empty() {
         return Ok((PatternMatcher::Nothing, Vec::new()));
+    }
+    if patterns.iter().map(|p| p.len() + 1).sum::<usize>() > MAX_PATTERN_BYTES {
+        return Err(TOO_BIG.to_string());
     }
     let mut warnings = Vec::new();
     let mut fancy = o.syntax == Syntax::Perl;
@@ -753,7 +761,7 @@ pub(crate) fn compile(
         .map(|re| (PatternMatcher::Posix(Box::new(re)), warnings))
         .map_err(|e| {
             if e.0.contains("too big") {
-                "Regular expression too big".to_string()
+                TOO_BIG.to_string()
             } else {
                 e.0
             }

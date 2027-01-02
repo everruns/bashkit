@@ -13,6 +13,7 @@ use async_trait::async_trait;
 use super::{Builtin, Context, resolve_path};
 use crate::error::Result;
 use crate::interpreter::ExecResult;
+use crate::limits::count_lines;
 
 /// patch command - apply unified diffs
 pub struct Patch;
@@ -382,6 +383,8 @@ impl Builtin for Patch {
             }
         };
 
+        // Lines are borrowed, then copied into hunks (TM-DOS-167).
+        let mut memory = ctx.work_memory("patch", count_lines(&input) * 100)?;
         let file_diffs = parse_unified_diff(&input);
         if file_diffs.is_empty() {
             return Ok(ExecResult::err(
@@ -459,6 +462,9 @@ impl Builtin for Patch {
                 }
             };
 
+            memory
+                .grow(count_lines(&content) * 72)
+                .map_err(|e| crate::Error::Execution(format!("patch: {e}")))?;
             match apply_hunks(&content, &diff.hunks, opts.reverse) {
                 Ok(patched) => {
                     if opts.dry_run {

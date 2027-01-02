@@ -37,7 +37,7 @@
 use super::*;
 
 /// Held while a coproc lives: its job slot and the room for its shell.
-type CoprocSlot = (jobs::JobSlot, crate::limits::ExecutionBudgetLease);
+type CoprocSlot = (jobs::JobSlot, pipeline_admission::ForkedCode);
 
 /// A readable descriptor (`exec 3<file`, `cmd 3<<E`, `3<&0`, a coproc's
 /// output): an open file description. A copy (`4<&3`, a subshell, a job, a
@@ -158,7 +158,8 @@ impl Interpreter {
 
             let input = pipe::Pipe::new();
             let output = pipe::Pipe::new();
-            let Some((mut child, slot)) = self.fork_for_coproc(&mut stderr) else {
+            let code = std::slice::from_ref(&*coproc.body);
+            let Some((mut child, slot)) = self.fork_for_coproc(code, &mut stderr) else {
                 self.last_exit_code = 1;
                 return Ok(ExecResult::err(stderr, 1));
             };
@@ -339,10 +340,14 @@ impl Interpreter {
 
     /// Fork the shell for a coproc body and claim its job slot. On failure
     /// the fork error is appended to `stderr`.
-    fn fork_for_coproc(&mut self, stderr: &mut String) -> Option<(Interpreter, CoprocSlot)> {
+    fn fork_for_coproc(
+        &mut self,
+        code: &[Command],
+        stderr: &mut String,
+    ) -> Option<(Interpreter, CoprocSlot)> {
         // THREAT[TM-DOS-122]: a coproc is a background job.
         let slot = self.jobs.try_claim(self.limits.max_background_jobs);
-        let storage = self.fork_storage().ok();
+        let storage = self.fork_storage_for(code).ok();
         let no_memory = storage.is_none();
         let mut child = self.fork_for_job();
         child.live_regions = Some(Default::default());
@@ -447,7 +452,7 @@ impl Interpreter {
             return piped.refuse();
         }
         // The driver runs it another way, so nothing is reported.
-        let Some((mut child, slot)) = self.fork_for_coproc(&mut String::new()) else {
+        let Some((mut child, slot)) = self.fork_for_coproc(&[], &mut String::new()) else {
             return piped.refuse();
         };
         child
@@ -526,7 +531,7 @@ impl Interpreter {
             return Err(self.diag("exec: >(command) needs concurrent jobs, which are off\n"));
         }
         let mut stderr = String::new();
-        let Some((mut child, slot)) = self.fork_for_coproc(&mut stderr) else {
+        let Some((mut child, slot)) = self.fork_for_coproc(&commands, &mut stderr) else {
             return Err(stderr);
         };
         // bash leaves the write ends of earlier substitutions open in this

@@ -8,6 +8,7 @@ use super::streamed_files::StreamedFiles;
 use super::{Builtin, Context, ExecutionPlan, InputChunks, SubCommand, resolve_path};
 use crate::error::Result;
 use crate::interpreter::ExecResult;
+use crate::limits::WorkMemory;
 
 /// The xargs builtin - build and execute command lines from stdin.
 ///
@@ -644,11 +645,32 @@ async fn xargs_input(
     }))
 }
 
+/// THREAT[TM-DOS-167]: charge the items of `input` before they are split: each
+/// is a string of its own, and with `-n1` a command of its own.
+fn xargs_memory(
+    ctx: &Context<'_>,
+    opts: &XargsOptions,
+    input: &str,
+) -> std::result::Result<WorkMemory, String> {
+    let items = match opts.delimiter {
+        Some(delimiter) => input.matches(delimiter).count() + 1,
+        None => crate::limits::count_words(input),
+    };
+    let mut memory = WorkMemory::new(
+        ctx.execution_budget()
+            .and_then(|budget| budget.try_with(Clone::clone).ok()),
+    );
+    memory.grow(items * 72).map_err(|e| e.to_string())?;
+    Ok(memory)
+}
+
 /// Runs the planned commands in order, GNU-style: `-t` echoes each command
 /// to stderr first, exit status 123 when any command failed (1-125), and a
 /// command exiting 255 stops xargs with status 124.
 struct XargsRun {
     commands: std::collections::VecDeque<SubCommand>,
+    /// What `commands` takes.
+    _memory: WorkMemory,
     /// Input that is still to come, from a streaming stdin pipe.
     source: Option<XargsSource>,
     verbose: bool,
@@ -670,6 +692,7 @@ impl XargsRun {
     fn new(commands: Vec<SubCommand>, verbose: bool) -> Self {
         Self {
             commands: commands.into(),
+            _memory: WorkMemory::default(),
             source: None,
             verbose,
             announced: false,
@@ -866,6 +889,14 @@ impl Builtin for Xargs {
         let Ok(input) = xargs_input(ctx, &opts).await? else {
             return Ok(None); // Let execute() handle the error
         };
+        let memory = match xargs_memory(ctx, &opts, &input) {
+            Ok(memory) => memory,
+            Err(e) => {
+                let mut run = XargsRun::new(Vec::new(), opts.verbose);
+                run.error = Some(e);
+                return Ok(Some(ExecutionPlan::Driver(Box::new(run))));
+            }
+        };
         let plan = build_xargs_plan(&opts, &input);
         let commands = opts.subcommands(plan.commands);
         if !opts.verbose && plan.error.is_none() && commands.is_empty() {
@@ -876,6 +907,7 @@ impl Builtin for Xargs {
         // last-status would lose.
         let mut run = XargsRun::new(commands, opts.verbose);
         run.error = plan.error;
+        run._memory = memory;
         Ok(Some(ExecutionPlan::Driver(Box::new(run))))
     }
 }

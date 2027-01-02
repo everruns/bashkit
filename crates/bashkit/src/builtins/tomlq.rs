@@ -323,6 +323,7 @@ impl Builtin for Tomlq {
             return Ok(ExecResult::err("tomlq: no input\n".to_string(), 1));
         };
 
+        let _memory = ctx.work_memory("tomlq", crate::limits::count_tokens(&content) * 48)?;
         let root = parse_toml(&content);
 
         match root.query(&query) {

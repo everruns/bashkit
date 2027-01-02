@@ -53,7 +53,9 @@ Implemented
   with every other live shell. Data it inherits has a separate allowance for
   copies, because any builtin call copies the variable map. `$@`, the call stack
   and other owned state are leased from `max_live_intermediate_bytes`. Function
-  definitions are shared (TM-DOS-166, `interpreter/shell_memory.rs`).
+  definitions are shared (TM-DOS-166, `interpreter/shell_memory.rs`). Parsed code
+  of a job, and what its commands build from their input, count against two
+  pools that all jobs share (TM-DOS-167).
 
 ## Concurrent pipeline admission
 

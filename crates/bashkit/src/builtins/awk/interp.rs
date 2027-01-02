@@ -35,7 +35,9 @@ use super::value::{Value, compare};
 use crate::builtins::limits::{
     AWK_MAX_CALL_DEPTH, AWK_MAX_FIELD_INDEX, AWK_MAX_STRING_BYTES, AWK_VARIABLE_OVERHEAD_BYTES,
 };
+use crate::builtins::search_common::compiled_regex_bytes;
 use crate::interpreter::GrowStack;
+use crate::limits::WorkMemory;
 
 pub(super) type ArrId = usize;
 pub(super) type R<T> = Result<T, Unwind>;
@@ -186,6 +188,10 @@ pub(super) struct Limits {
 
 pub(super) struct Interp {
     pub(super) prog: Arc<Program>,
+    /// THREAT[TM-DOS-167]: the program, and the values beside it, share one
+    /// limit with every other command that runs at the same time.
+    _program_memory: WorkMemory,
+    value_memory: WorkMemory,
     lit_regex: Vec<Arc<AwkRegex>>,
     lit_regex_icase: Vec<Option<Arc<AwkRegex>>>,
     pub(super) regex_cache: RegexCache,
@@ -231,9 +237,20 @@ pub(super) struct Interp {
 
 /// Number of the current record's fields that a read can address.
 impl Interp {
-    pub(super) fn new(prog: Arc<Program>, io: Io, limits: Limits) -> Result<Interp, String> {
+    /// `program_memory` holds what `prog` takes.
+    pub(super) fn new(
+        prog: Arc<Program>,
+        io: Io,
+        limits: Limits,
+        mut program_memory: WorkMemory,
+    ) -> Result<Interp, String> {
+        let value_memory = WorkMemory::new(io.host.budget.clone());
         let mut lit_regex = Vec::with_capacity(prog.regexes.len());
         for re in &prog.regexes {
+            // Twice: leftmost-longest matching keeps a second automaton.
+            program_memory
+                .grow(2 * compiled_regex_bytes(re))
+                .map_err(|e| e.to_string())?;
             match AwkRegex::new(re, false) {
                 Ok(r) => lit_regex.push(Arc::new(r)),
                 Err(e) => return Err(format!("{}: /{}/", e.0, truncate(re, 200))),
@@ -259,6 +276,8 @@ impl Interp {
         let ranges = prog.ranges;
         let mut interp = Interp {
             prog,
+            _program_memory: program_memory,
+            value_memory,
             lit_regex,
             lit_regex_icase: vec![None; n_lit],
             regex_cache: RegexCache::default(),
@@ -822,6 +841,9 @@ impl Interp {
         if self.mem_bytes > self.limits.max_mem {
             let msg = format!("memory limit ({} bytes) exceeded", self.limits.max_mem);
             return Err(self.fatal(&msg));
+        }
+        if let Err(e) = self.value_memory.cover(self.mem_bytes) {
+            return Err(self.fatal(&e.to_string()));
         }
         Ok(())
     }
