@@ -124,6 +124,10 @@ and accepts two outcomes only: the unlimited result, or an error.
 An EXIT handler also propagates resource-limit and cancellation errors through
 the shell boundary, including subshells and command substitutions (#3398).
 Ordinary handler errors retain the shell's EXIT-trap status behavior.
+Parser fuel and nesting failures are typed resource-limit errors. Runtime
+reparses, including trap bodies, arithmetic substitutions, parameter operands,
+and PS4, pass these errors to the execution boundary. The analyzer marks a
+command dynamic if it cannot safely reparse a fragment.
 
 ### Shell stdin ownership
 

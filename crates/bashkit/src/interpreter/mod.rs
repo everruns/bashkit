@@ -1304,6 +1304,7 @@ fn nested_partial_parse(
 ) -> Result<Script> {
     match error {
         None => Ok(script),
+        Some(e) if e.is_execution_abort() => Err(e),
         Some(e) if noexec || script.commands.is_empty() => Err(e),
         Some(e) => {
             script.trailing_error = Some(nested_syntax_report(&e, who, source));
@@ -2444,7 +2445,7 @@ pub struct Interpreter {
     /// Nesting level of `run_trap_command` entries (TM-DOS-020).
     trap_nesting: usize,
     /// First trap-nesting depth error, surfaced at the `exec` boundary.
-    trap_depth_error: Option<LimitExceeded>,
+    trap_abort_error: Option<crate::Error>,
     /// The ERR trap is inherited for display only: a subshell, command
     /// substitution or pipeline stage without `set -E` keeps the parent's
     /// handler visible to `trap -p` but does not run it (bash). `trap`
@@ -3136,7 +3137,7 @@ impl Interpreter {
             hooks: Arc::new(crate::hooks::Hooks::default()),
             in_trap: false,
             trap_nesting: 0,
-            trap_depth_error: None,
+            trap_abort_error: None,
             err_trap_dormant: false,
             compound_redirect_failed: false,
             debug_trap_dormant: false,
@@ -3404,7 +3405,7 @@ impl Interpreter {
             hooks: Arc::clone(&self.hooks),
             in_trap: false,
             trap_nesting: 0,
-            trap_depth_error: None,
+            trap_abort_error: None,
             // A job or pipeline stage is a subshell: ERR stays dormant there
             // unless `set -E`.
             compound_redirect_failed: false,
@@ -3792,7 +3793,7 @@ impl Interpreter {
         // one cancelled script cannot suppress traps in the next script.
         self.in_trap = false;
         self.trap_nesting = 0;
-        self.trap_depth_error = None;
+        self.trap_abort_error = None;
         self.err_trap_dormant = false;
         self.debug_trap_dormant = false;
         self.err_trap_skip_stage = false;
@@ -5213,8 +5214,7 @@ impl Interpreter {
                 // THREAT[TM-DOS-030]: Propagate interpreter parser limits
                 let trap_script = match self.parse_shell_text(&trap_cmd) {
                     Ok(script) => Some(script),
-                    Err(e @ crate::Error::ResourceLimit(_)) => return Err(e),
-                    Err(e @ crate::Error::Cancelled) => return Err(e),
+                    Err(e) if e.is_execution_abort() => return Err(e),
                     Err(_) => None,
                 };
                 if let Some(trap_script) = trap_script {
@@ -5222,7 +5222,7 @@ impl Interpreter {
                     let trap_result = self.execute_command_sequence(&trap_script.commands).await;
                     let trap_result = match trap_result {
                         Ok(result) => Some(result),
-                        Err(e @ (crate::Error::ResourceLimit(_) | crate::Error::Cancelled)) => {
+                        Err(e) if e.is_execution_abort() => {
                             return Err(e);
                         }
                         Err(_) => None,
@@ -5577,7 +5577,7 @@ impl Interpreter {
             {
                 // `$LINENO` in the handler is the failing command's line.
                 self.set_command_lineno(command);
-                Box::pin(self.run_err_trap_after(r, emit_before)).await;
+                Box::pin(self.run_err_trap_after(r, emit_before)).await?;
             }
             result
         }))
@@ -5694,10 +5694,13 @@ impl Interpreter {
 
     /// Run the ERR trap after a failing command, its output following the
     /// command's own (streamed first, so neither is dropped).
-    async fn run_err_trap_after(&mut self, result: &mut ExecResult, emit_before: u64) {
+    async fn run_err_trap_after(
+        &mut self,
+        result: &mut ExecResult,
+        emit_before: u64,
+    ) -> Result<()> {
         self.maybe_emit_output(&result.stdout, &result.stderr, emit_before)
-            .await
-            .ok();
+            .await?;
         self.last_exit_code = result.exit_code;
         let mut stdout = crate::StreamData::new();
         let mut stderr = crate::StreamData::new();
@@ -5705,6 +5708,7 @@ impl Interpreter {
         result.stdout.append(&stdout);
         result.stderr.append(&stderr);
         self.apply_trap_flow(flow, result);
+        Ok(())
     }
 
     /// `exit`, `return`, `break` and `continue` in a trap handler act on the
@@ -7041,7 +7045,7 @@ impl Interpreter {
                 });
             }
             if self.is_xtrace_enabled() {
-                let prefix = self.xtrace_prefix().await;
+                let prefix = self.xtrace_prefix().await?;
                 self.queue_xtrace_line(&prefix, &xtrace::cond_term(invert, &expanded));
             }
             for (i, operand) in keyed {
@@ -7289,7 +7293,7 @@ impl Interpreter {
         if self.is_xtrace_enabled() {
             // bash: `(( a = 42 ))` traces as `+ ((  a = 42  ))`, the
             // source text between one space inside each paren pair.
-            let prefix = self.xtrace_prefix().await;
+            let prefix = self.xtrace_prefix().await?;
             self.queue_xtrace_line(&prefix, &format!("(( {raw} ))"));
         }
         // `$(...)` stderr belongs to this command, so `(( ... )) 2>f`
@@ -8803,7 +8807,7 @@ impl Interpreter {
         }
         if let Err(depth_error) = self.counters.push_function(&self.limits) {
             if self.in_trap {
-                self.note_trap_depth_error(depth_error);
+                self.note_trap_abort_error(depth_error.into());
             }
             return Ok(too_deep);
         }
@@ -10164,7 +10168,7 @@ impl Interpreter {
                         let value = self.expand_word(&word).await?;
                         if self.is_xtrace_enabled() {
                             // `+ v=x`, `+ a[1]='a b'`, `+ v+=y`
-                            let prefix = self.xtrace_prefix().await;
+                            let prefix = self.xtrace_prefix().await?;
                             let body = format!(
                                 "{}={}",
                                 Self::xtrace_assignment_lhs(assignment),
@@ -10240,7 +10244,7 @@ impl Interpreter {
                         if self.is_xtrace_enabled() {
                             // bash traces the list as written, before
                             // expanding it: `+ a=(x 'y z' $(cmd))`.
-                            let prefix = self.xtrace_prefix().await;
+                            let prefix = self.xtrace_prefix().await?;
                             let list: Vec<String> =
                                 words.iter().map(crate::parser::word_text).collect();
                             let body = format!(
@@ -10455,7 +10459,7 @@ impl Interpreter {
     /// `execute_simple_command`, whose frame must stay small (TM-DOS-089).
     fn xtrace_prefix<'a>(
         &'a mut self,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = String> + Send + 'a>> {
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String>> + Send + 'a>> {
         Box::pin(async move {
             // PS4 is seeded at startup; `unset PS4` means no prefix (bash).
             let ps4 = self
@@ -10465,11 +10469,12 @@ impl Interpreter {
                 .cloned()
                 .unwrap_or_default();
             let expanded = if ps4.contains(['$', '`']) {
-                let word = Parser::parse_word_string_with_limits(
+                let word = Parser::parse_word_string_checked(
                     &ps4,
                     self.limits.max_ast_depth,
                     self.limits.max_parser_operations,
-                );
+                    self.execution_budget.clone(),
+                )?;
                 let saved_exit = self.last_exit_code;
                 let saved_nounset = self.nounset_error.take();
                 let traced = self.flags.contains(BashFlags::XTRACE);
@@ -10478,11 +10483,15 @@ impl Interpreter {
                 self.flags.set(BashFlags::XTRACE, traced);
                 self.nounset_error = saved_nounset;
                 self.last_exit_code = saved_exit;
-                expanded.unwrap_or(ps4)
+                match expanded {
+                    Ok(value) => value,
+                    Err(e) if e.is_execution_abort() => return Err(e),
+                    Err(_) => ps4,
+                }
             } else {
                 ps4
             };
-            xtrace::prefix(&expanded, self.xtrace_depth + 1)
+            Ok(xtrace::prefix(&expanded, self.xtrace_depth + 1))
         })
     }
 
@@ -10520,9 +10529,9 @@ impl Interpreter {
         &'a mut self,
         name: &'a str,
         args: &'a [String],
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send + 'a>> {
         Box::pin(async move {
-            let prefix = self.xtrace_prefix().await;
+            let prefix = self.xtrace_prefix().await?;
             let mut body = String::from(xtrace::quote_word(name));
             let mut after = Vec::new();
             for arg in args {
@@ -10566,6 +10575,7 @@ impl Interpreter {
             for line in after {
                 self.queue_xtrace_line(&prefix, &line);
             }
+            Ok(())
         })
     }
 
@@ -10828,7 +10838,7 @@ impl Interpreter {
             }
 
             if self.is_xtrace_enabled() {
-                self.trace_simple_command(&name, &args).await;
+                self.trace_simple_command(&name, &args).await?;
             }
 
             self.nofork_now = self.nofork_eligible(command);
@@ -13144,7 +13154,7 @@ impl Interpreter {
             // still fail the execution instead of silently stopping the
             // recursion (the `source` status mapping below would hide it).
             if self.in_trap {
-                self.note_trap_depth_error(depth_error);
+                self.note_trap_abort_error(depth_error.into());
             }
             return Err(crate::error::Error::Execution(format!(
                 "source: {}: maximum source depth exceeded",
@@ -13287,7 +13297,7 @@ impl Interpreter {
         }
         if let Err(depth_error) = self.counters.push_function(&self.limits) {
             if self.in_trap {
-                self.note_trap_depth_error(depth_error);
+                self.note_trap_abort_error(depth_error.into());
             }
             return Err(crate::error::Error::Execution(
                 "eval: maximum nesting depth exceeded".to_string(),
@@ -15189,7 +15199,7 @@ impl Interpreter {
             // THREAT[TM-DOS-030]: Propagate interpreter parser limits
             let trap_script = match self.parse_shell_text(&trap_cmd) {
                 Ok(script) => script,
-                Err(e @ (crate::Error::ResourceLimit(_) | crate::Error::Cancelled)) => {
+                Err(e) if e.is_execution_abort() => {
                     return Err(e);
                 }
                 Err(_) => return Ok(()),
@@ -15206,7 +15216,7 @@ impl Interpreter {
             };
             let trap_result = match trap_result {
                 Ok(result) => result,
-                Err(e @ (crate::Error::ResourceLimit(_) | crate::Error::Cancelled)) => {
+                Err(e) if e.is_execution_abort() => {
                     return Err(e);
                 }
                 Err(_) => return Ok(()),
@@ -15279,7 +15289,7 @@ impl Interpreter {
             };
             let handler = match self.parse_shell_text(&handler) {
                 Ok(script) => script,
-                Err(e @ (crate::Error::ResourceLimit(_) | crate::Error::Cancelled)) => {
+                Err(e) if e.is_execution_abort() => {
                     *result = Err(e);
                     return;
                 }
@@ -15291,7 +15301,7 @@ impl Interpreter {
             };
             let mut done = match self.execute_command_sequence(&handler.commands).await {
                 Ok(done) => done,
-                Err(e @ (crate::Error::ResourceLimit(_) | crate::Error::Cancelled)) => {
+                Err(e) if e.is_execution_abort() => {
                     *result = Err(e);
                     return;
                 }
@@ -15862,9 +15872,7 @@ impl Interpreter {
                         stdout.try_push_str(&trap_result.stdout.command_substitution_text())?;
                         self.queue_subst_stderr(&trap_result.stderr);
                     }
-                    Err(e @ (crate::Error::ResourceLimit(_) | crate::Error::Cancelled)) => {
-                        trap_error = Some(e)
-                    }
+                    Err(e) if e.is_execution_abort() => trap_error = Some(e),
                     Err(_) => {}
                 }
             }
@@ -16049,20 +16057,22 @@ impl Interpreter {
 
     /// Expand an assoc key taken from the script's own text (`${m[KEY]}`).
     async fn expand_source_assoc_key(&mut self, s: &str) -> Result<String> {
-        let word = Parser::parse_assoc_key(
+        let word = Parser::parse_assoc_key_checked(
             s,
             self.limits.max_ast_depth,
             self.limits.max_parser_operations,
-        );
+            self.execution_budget.clone(),
+        )?;
         self.expand_word(&word).await
     }
 
     async fn expand_assoc_key(&mut self, s: &str) -> Result<String> {
-        let word = Parser::parse_word_string_with_limits(
+        let word = Parser::parse_word_string_checked(
             s,
             self.limits.max_ast_depth,
             self.limits.max_parser_operations,
-        );
+            self.execution_budget.clone(),
+        )?;
         self.expand_word(&word).await
     }
 
@@ -17407,21 +17417,20 @@ impl Interpreter {
 
     /// Run a trap handler's command, merging its output into the result the
     /// caller is building.
-    /// Returns the handler's control flow and status, or `None` when the
-    /// handler cannot run (unparsable command, exhausted depth budget, or a
-    /// failing handler): trap failures never disturb the interrupted command.
-    /// Record the first trap-nesting depth error for the `exec` boundary.
-    fn note_trap_depth_error(&mut self, error: LimitExceeded) {
-        if self.trap_depth_error.is_none() {
-            self.trap_depth_error = Some(error);
+    /// Record the first fatal handler error for the `exec` boundary.
+    fn note_trap_abort_error(&mut self, error: crate::Error) {
+        if self.trap_abort_error.is_none() {
+            self.trap_abort_error = Some(error);
         }
     }
 
-    /// Take the recorded trap-nesting depth error, if any.
-    pub(crate) fn take_trap_depth_error(&mut self) -> Option<LimitExceeded> {
-        self.trap_depth_error.take()
+    /// Take the recorded fatal handler error, if any.
+    pub(crate) fn take_trap_abort_error(&mut self) -> Option<crate::Error> {
+        self.trap_abort_error.take()
     }
 
+    /// Run a trap handler and merge its output. Ordinary handler errors leave
+    /// the interrupted command's behavior intact; fatal errors are recorded.
     async fn run_trap_command(
         &mut self,
         trap_cmd: &str,
@@ -17429,8 +17438,13 @@ impl Interpreter {
         stderr: &mut crate::StreamData,
     ) -> Option<(ControlFlow, i32)> {
         // THREAT[TM-DOS-030]: Propagate interpreter parser limits.
-        let Ok(trap_script) = self.parse_shell_text(trap_cmd) else {
-            return None;
+        let trap_script = match self.parse_shell_text(trap_cmd) {
+            Ok(script) => script,
+            Err(e) if e.is_execution_abort() => {
+                self.note_trap_abort_error(e);
+                return None;
+            }
+            Err(_) => return None,
         };
         // THREAT[TM-DOS-020]: Bound nested trap delivery with a dedicated
         // hard cap that trips before native frames can exhaust small host
@@ -17441,14 +17455,14 @@ impl Interpreter {
         // trip is surfaced as a resource-limit error at the `exec`
         // boundary, and never disturbs the interrupted command.
         if self.trap_nesting >= HARD_MAX_TRAP_NESTING {
-            self.note_trap_depth_error(LimitExceeded::MaxTrapDepth(HARD_MAX_TRAP_NESTING));
+            self.note_trap_abort_error(LimitExceeded::MaxTrapDepth(HARD_MAX_TRAP_NESTING).into());
             stderr.push_str("bashkit: maximum trap nesting depth exceeded\n");
             return None;
         }
         self.trap_nesting += 1;
         if let Err(depth_error) = self.counters.push_function(&self.limits) {
             self.trap_nesting -= 1;
-            self.note_trap_depth_error(depth_error);
+            self.note_trap_abort_error(depth_error.into());
             stderr.push_str("bashkit: maximum trap nesting depth exceeded\n");
             return None;
         }
@@ -17478,23 +17492,29 @@ impl Interpreter {
         // fails instead of silently stopping the recursion.
         let mut trap_result = match result {
             Ok(trap_result) => trap_result,
-            Err(crate::error::Error::ResourceLimit(limit)) => {
-                self.note_trap_depth_error(limit);
+            Err(e) if e.is_execution_abort() => {
+                self.note_trap_abort_error(e);
                 return None;
             }
             Err(_) => return None,
         };
-        self.maybe_emit_output(&trap_result.stdout, &trap_result.stderr, emit_before)
+        if let Err(e @ (crate::Error::ResourceLimit(_) | crate::Error::Cancelled)) = self
+            .maybe_emit_output(&trap_result.stdout, &trap_result.stderr, emit_before)
             .await
-            .ok();
-        if let Err(crate::error::Error::ResourceLimit(limit)) = self.append_output(
-            stdout,
-            stderr,
-            &mut trap_result.stdout,
-            &mut trap_result.stderr,
-            false,
-        ) {
-            self.note_trap_depth_error(limit);
+        {
+            self.note_trap_abort_error(e);
+            return None;
+        }
+        if let Err(e @ (crate::Error::ResourceLimit(_) | crate::Error::Cancelled)) = self
+            .append_output(
+                stdout,
+                stderr,
+                &mut trap_result.stdout,
+                &mut trap_result.stderr,
+                false,
+            )
+        {
+            self.note_trap_abort_error(e);
             return None;
         }
         // A command that fails in the handler ends the shell under `set -e`.
@@ -17545,9 +17565,14 @@ impl Interpreter {
         let Some(trap_cmd) = self.scoped.traps.get("RETURN").cloned() else {
             return;
         };
-        self.maybe_emit_output(&result.stdout, &result.stderr, emit_before)
+        if let Err(e) = self
+            .maybe_emit_output(&result.stdout, &result.stderr, emit_before)
             .await
-            .ok();
+            && e.is_execution_abort()
+        {
+            self.note_trap_abort_error(e);
+            return;
+        }
         let saved_exit = self.last_exit_code;
         let flow = self
             .run_trap_command(&trap_cmd, &mut result.stdout, &mut result.stderr)
@@ -20591,7 +20616,7 @@ echo "count=$COUNT"
     fn test_parse_marked_operand_no_quotes_is_unforced() {
         // No double quotes: nothing to preserve, no marker, not forced (and the
         // bounded candidate search is skipped via the fast path).
-        let (_, mark, forced) = Interpreter::parse_marked_operand("a*b", 128, 1_000_000);
+        let (_, mark, forced) = Interpreter::marked_operand_source("a*b");
         assert_eq!(mark, None);
         assert!(!forced);
     }
@@ -20603,7 +20628,7 @@ echo "count=$COUNT"
         // preserve: quoted handling must NOT be forced.
         let mut operand: String = OPERAND_QUOTE_MARK_CANDIDATES.iter().collect();
         operand.push_str(r#"\""#);
-        let (_, mark, forced) = Interpreter::parse_marked_operand(&operand, 128, 1_000_000);
+        let (_, mark, forced) = Interpreter::marked_operand_source(&operand);
         assert_eq!(mark, None);
         assert!(!forced, "escaped quotes must not force quoted expansion");
     }

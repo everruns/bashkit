@@ -1054,6 +1054,14 @@ The matrices compare small inputs. Five sweeps cover size, with no bash needed
   in the top-level shell, a redirected exit, nested subshells, and command
   substitution, with 20 and 80 iterations. Command limits fail at the
   top-level EXIT boundary (#3398).
+- `execution_budget_tests.rs`, parser reparses: low parser fuel fails with a
+  typed resource-limit error in EXIT, ERR, DEBUG, RETURN, and signal handlers,
+  both directly and two subshells deep,
+  arithmetic substitutions, parameter operands, associative keys, and PS4.
+  Higher limits run the trap, arithmetic, operand, and key scripts successfully.
+  AST depth errors are typed in direct and nested parses.
+  `scripts/tests/test_fatal_parser_paths.py` guards against dropping parser
+  errors in runtime reparse paths.
 - `growth_sweep_tests.rs`, time: filters and builders at one size and at four
   times that size, failing when the time grows like the square (`head -n` on a
   pipe did).

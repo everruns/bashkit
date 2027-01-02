@@ -287,25 +287,89 @@ impl<'a> Parser<'a> {
         parser.parse_word(input.to_string())
     }
 
-    /// THREAT[TM-DOS-050]: Parse a word string with caller-configured limits.
-    /// Prevents bypass of parser limits in parameter expansion contexts.
+    /// Parse a word string with caller-configured limits.
+    ///
+    /// This compatibility API cannot report deferred failures from nested
+    /// parsing. Runtime callers must use `parse_word_string_checked`.
     pub fn parse_word_string_with_limits(input: &str, max_depth: usize, max_fuel: usize) -> Word {
         let parser = Parser::with_limits(input, max_depth, max_fuel);
         parser.parse_word(input.to_string())
     }
 
+    pub(crate) fn parse_word_string_result(
+        input: &str,
+        max_depth: usize,
+        max_fuel: usize,
+    ) -> Result<Word> {
+        let parser = Parser::with_limits(input, max_depth, max_fuel);
+        let word = parser.parse_word(input.to_string());
+        if let Some(error) = parser.deferred_error.take() {
+            return Err(error);
+        }
+        Ok(word)
+    }
+
+    /// Runtime reparses must surface deferred nested-parser errors and share
+    /// the request budget with their enclosing command.
+    pub(crate) fn parse_word_string_checked(
+        input: &str,
+        max_depth: usize,
+        max_fuel: usize,
+        budget: crate::limits::ExecutionBudget,
+    ) -> Result<Word> {
+        let parser =
+            Parser::with_limits(input, max_depth, max_fuel).with_execution_budget(budget.clone());
+        let word = parser.parse_word(input.to_string());
+        budget.check()?;
+        if let Some(error) = parser.deferred_error.take() {
+            return Err(error);
+        }
+        Ok(word)
+    }
+
     /// Parse an associative array key kept as source text. Reading an element
     /// and `analyze` both use this, so they see the same substitutions.
-    pub(crate) fn parse_assoc_key(input: &str, max_depth: usize, max_fuel: usize) -> Word {
-        if input.contains(['"', '\'', '\\', '`'])
-            && let Ok(script) =
-                Parser::with_limits(&format!(": {input}"), max_depth, max_fuel).parse()
-            && let [Command::Simple(cmd)] = script.commands.as_slice()
-            && let [word] = cmd.args.as_slice()
-        {
-            return word.clone();
+    pub(crate) fn parse_assoc_key(input: &str, max_depth: usize, max_fuel: usize) -> Result<Word> {
+        if input.contains(['"', '\'', '\\', '`']) {
+            match Parser::with_limits(&format!(": {input}"), max_depth, max_fuel).parse() {
+                Ok(script) => {
+                    if let [Command::Simple(cmd)] = script.commands.as_slice()
+                        && let [word] = cmd.args.as_slice()
+                    {
+                        return Ok(word.clone());
+                    }
+                }
+                Err(e) if e.is_execution_abort() => return Err(e),
+                Err(_) => {}
+            }
         }
-        Self::parse_word_string_with_limits(input, max_depth, max_fuel)
+        Self::parse_word_string_result(input, max_depth, max_fuel)
+    }
+
+    pub(crate) fn parse_assoc_key_checked(
+        input: &str,
+        max_depth: usize,
+        max_fuel: usize,
+        budget: crate::limits::ExecutionBudget,
+    ) -> Result<Word> {
+        if input.contains(['"', '\'', '\\', '`']) {
+            let source = format!(": {input}");
+            let parsed = Parser::with_limits(&source, max_depth, max_fuel)
+                .with_execution_budget(budget.clone())
+                .parse();
+            match parsed {
+                Ok(script) => {
+                    if let [Command::Simple(cmd)] = script.commands.as_slice()
+                        && let [word] = cmd.args.as_slice()
+                    {
+                        return Ok(word.clone());
+                    }
+                }
+                Err(e) if e.is_execution_abort() => return Err(e),
+                Err(_) => {}
+            }
+        }
+        Self::parse_word_string_checked(input, max_depth, max_fuel, budget)
     }
 
     /// Indirect reparses share request work/cancellation and enclosing depth.
@@ -474,9 +538,9 @@ impl<'a> Parser<'a> {
         let remaining = self.fuel.get();
         if remaining == 0 {
             let used = self.max_fuel;
-            return Err(Error::parse(format!(
-                "parser fuel exhausted ({} operations, max {})",
-                used, self.max_fuel
+            return Err(Error::ResourceLimit(LimitExceeded::ParserExhausted(
+                used,
+                self.max_fuel,
             )));
         }
         self.fuel.set(remaining - 1);
@@ -499,9 +563,9 @@ impl<'a> Parser<'a> {
         let remaining = self.fuel.get();
         if remaining < units {
             let used = self.max_fuel;
-            return Err(Error::parse(format!(
-                "parser fuel exhausted ({} operations, max {})",
-                used, self.max_fuel
+            return Err(Error::ResourceLimit(LimitExceeded::ParserExhausted(
+                used,
+                self.max_fuel,
             )));
         }
         self.fuel.set(remaining - units);
@@ -512,9 +576,9 @@ impl<'a> Parser<'a> {
     fn push_depth(&mut self) -> Result<()> {
         self.current_depth += 1;
         if self.current_depth > self.max_depth {
-            return Err(Error::parse(format!(
-                "AST nesting too deep ({} levels, max {})",
-                self.current_depth, self.max_depth
+            return Err(Error::ResourceLimit(LimitExceeded::AstTooDeep(
+                self.current_depth,
+                self.max_depth,
             )));
         }
         Ok(())
@@ -4162,14 +4226,7 @@ impl<'a> Parser<'a> {
     }
 
     fn is_parser_budget_error(err: &Error) -> bool {
-        match err {
-            Error::ResourceLimit(_) => true,
-            Error::Parse { message, .. } => {
-                message.starts_with("AST nesting too deep")
-                    || message.starts_with("parser fuel exhausted")
-            }
-            _ => false,
-        }
+        matches!(err, Error::ResourceLimit(_))
     }
 
     // Helper methods for word handling - kept for potential future use
@@ -4212,10 +4269,9 @@ impl<'a> Parser<'a> {
     #[inline(never)]
     fn nested_parser<'b>(&self, src: &'b str, line: usize) -> Result<Box<Parser<'b>>> {
         if self.current_depth >= self.max_depth {
-            return Err(Error::parse(format!(
-                "AST nesting too deep ({} levels, max {})",
+            return Err(Error::ResourceLimit(LimitExceeded::AstTooDeep(
                 self.current_depth + 1,
-                self.max_depth
+                self.max_depth,
             )));
         }
         let mut parser = Box::new(Parser::with_limits_and_timeout(
@@ -5141,10 +5197,9 @@ impl<'a> Parser<'a> {
                 if self.current_depth.saturating_add(depth) > self.max_depth {
                     let first = self.deferred_error.take();
                     self.deferred_error.set(first.or_else(|| {
-                        Some(Error::parse(format!(
-                            "AST nesting too deep ({} levels, max {})",
+                        Some(Error::ResourceLimit(LimitExceeded::AstTooDeep(
                             self.current_depth.saturating_add(depth),
-                            self.max_depth
+                            self.max_depth,
                         )))
                     }));
                     chars.by_ref().for_each(drop);
