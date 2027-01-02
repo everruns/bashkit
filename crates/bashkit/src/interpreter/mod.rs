@@ -5211,11 +5211,23 @@ impl Interpreter {
             self.ending.expansion_failed = false;
             if let Some(trap_cmd) = self.scoped.traps.get("EXIT").cloned() {
                 // THREAT[TM-DOS-030]: Propagate interpreter parser limits
-                if let Ok(trap_script) = self.parse_shell_text(&trap_cmd) {
+                let trap_script = match self.parse_shell_text(&trap_cmd) {
+                    Ok(script) => Some(script),
+                    Err(e @ crate::Error::ResourceLimit(_)) => return Err(e),
+                    Err(e @ crate::Error::Cancelled) => return Err(e),
+                    Err(_) => None,
+                };
+                if let Some(trap_script) = trap_script {
                     let emit_before = self.output_emit_count;
-                    if let Ok(mut trap_result) =
-                        self.execute_command_sequence(&trap_script.commands).await
-                    {
+                    let trap_result = self.execute_command_sequence(&trap_script.commands).await;
+                    let trap_result = match trap_result {
+                        Ok(result) => Some(result),
+                        Err(e @ (crate::Error::ResourceLimit(_) | crate::Error::Cancelled)) => {
+                            return Err(e);
+                        }
+                        Err(_) => None,
+                    };
+                    if let Some(mut trap_result) = trap_result {
                         self.maybe_emit_output(
                             &trap_result.stdout,
                             &trap_result.stderr,
@@ -15175,8 +15187,12 @@ impl Interpreter {
             };
             self.ending.expansion_failed = false;
             // THREAT[TM-DOS-030]: Propagate interpreter parser limits
-            let Ok(trap_script) = self.parse_shell_text(&trap_cmd) else {
-                return Ok(());
+            let trap_script = match self.parse_shell_text(&trap_cmd) {
+                Ok(script) => script,
+                Err(e @ (crate::Error::ResourceLimit(_) | crate::Error::Cancelled)) => {
+                    return Err(e);
+                }
+                Err(_) => return Ok(()),
             };
             let emit_before = self.output_emit_count;
             let trap_result = if redirects.is_empty() {
@@ -15188,8 +15204,12 @@ impl Interpreter {
                 );
                 self.execute_command(&group).await
             };
-            let Ok(trap_result) = trap_result else {
-                return Ok(());
+            let trap_result = match trap_result {
+                Ok(result) => result,
+                Err(e @ (crate::Error::ResourceLimit(_) | crate::Error::Cancelled)) => {
+                    return Err(e);
+                }
+                Err(_) => return Ok(()),
             };
             if body_emit.is_some_and(|before| before != emit_before) {
                 self.maybe_emit_output(&trap_result.stdout, &trap_result.stderr, emit_before)
@@ -15257,15 +15277,25 @@ impl Interpreter {
             let Some(handler) = self.scoped.traps.get("EXIT").cloned() else {
                 return;
             };
-            let Ok(handler) = self.parse_shell_text(&handler) else {
-                return;
+            let handler = match self.parse_shell_text(&handler) {
+                Ok(script) => script,
+                Err(e @ (crate::Error::ResourceLimit(_) | crate::Error::Cancelled)) => {
+                    *result = Err(e);
+                    return;
+                }
+                Err(_) => return,
             };
             self.last_exit_code = match res.control_flow {
                 ControlFlow::Exit(code) => code,
                 _ => res.exit_code,
             };
-            let Ok(mut done) = self.execute_command_sequence(&handler.commands).await else {
-                return;
+            let mut done = match self.execute_command_sequence(&handler.commands).await {
+                Ok(done) => done,
+                Err(e @ (crate::Error::ResourceLimit(_) | crate::Error::Cancelled)) => {
+                    *result = Err(e);
+                    return;
+                }
+                Err(_) => return,
             };
             if let Some(code) = self.exit_status_of_trap(&done) {
                 res.exit_code = code;
@@ -15811,20 +15841,32 @@ impl Interpreter {
                 return Err(e);
             }
             // Fire EXIT trap set inside the command substitution
+            let mut trap_error = None;
             if !self.exit_trap_is_over()
                 && self.owns_exit_trap()
                 && let Some(trap_cmd) = self.scoped.traps.get("EXIT").cloned()
-                && let Ok(trap_script) = self.parse_shell_text(&trap_cmd)
             {
                 self.ending.expansion_failed = false;
                 let status = self.last_exit_code;
-                let trap_result = self
-                    .execute_capture_only_sequence(&trap_script.commands)
-                    .await
-                    .unwrap_or_default();
-                self.last_exit_code = self.exit_status_of_trap(&trap_result).unwrap_or(status);
-                stdout.try_push_str(&trap_result.stdout.command_substitution_text())?;
-                self.queue_subst_stderr(&trap_result.stderr);
+                let trap_result = match self.parse_shell_text(&trap_cmd) {
+                    Ok(trap_script) => {
+                        self.execute_capture_only_sequence(&trap_script.commands)
+                            .await
+                    }
+                    Err(e) => Err(e),
+                };
+                match trap_result {
+                    Ok(trap_result) => {
+                        self.last_exit_code =
+                            self.exit_status_of_trap(&trap_result).unwrap_or(status);
+                        stdout.try_push_str(&trap_result.stdout.command_substitution_text())?;
+                        self.queue_subst_stderr(&trap_result.stderr);
+                    }
+                    Err(e @ (crate::Error::ResourceLimit(_) | crate::Error::Cancelled)) => {
+                        trap_error = Some(e)
+                    }
+                    Err(_) => {}
+                }
             }
             let mut late = ExecResult::default();
             self.end_capture(&mut late).await?;
@@ -15835,6 +15877,9 @@ impl Interpreter {
             self.merge_stderr = saved_merge;
             self.counters.pop_subst();
             self.subst_generation += 1;
+            if let Some(error) = trap_error {
+                return Err(error);
+            }
             let trimmed_len = stdout.trim_end_matches('\n').len();
             let mut stdout = stdout.into_inner();
             stdout.truncate(trimmed_len);

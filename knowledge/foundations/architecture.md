@@ -121,6 +121,9 @@ error where it meets a limit (word expansion, element writes, pattern matching)
 records it with `refuse`, and the interpreter fails the execution before the
 next command runs. `limit_sweep_tests.rs` runs every construct under every limit
 and accepts two outcomes only: the unlimited result, or an error.
+An EXIT handler also propagates resource-limit and cancellation errors through
+the shell boundary, including subshells and command substitutions (#3398).
+Ordinary handler errors retain the shell's EXIT-trap status behavior.
 
 ### Shell stdin ownership
 
