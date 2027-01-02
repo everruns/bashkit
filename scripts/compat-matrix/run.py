@@ -195,9 +195,10 @@ def fatal_status_differs(script: str, locale: str) -> bool:
             )
         except subprocess.TimeoutExpired:
             return False
-    # Only the known difference is marked; any other must fail the gate.
+    # Only the known difference is marked; any other must fail the gate. An EXIT
+    # trap may print the status as well (`bye 1`).
     if recorded.returncode == 1 and inline.returncode == 127:
-        return recorded.stdout == inline.stdout
+        return inline.stdout in (recorded.stdout, recorded.stdout.replace(b"bye 1\n", b"bye 127\n"))
     return recorded.stdout.replace(b"rc 1\n", b"rc 127\n") == inline.stdout != recorded.stdout
 
 

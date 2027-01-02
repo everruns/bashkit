@@ -1953,7 +1953,6 @@ impl<'a> PipelineStageGuard<'a> {
             .as_ref()
             .is_some_and(|scope| scope.saved.is_some());
         if subshell
-            && forked_command_runs_exit_trap(command)
             && let Err(e) = self
                 .interpreter
                 .run_subshell_exit_trap(
@@ -2121,6 +2120,11 @@ struct ShellEnding {
     text_left: bool,
     /// The EXIT trap already ran, inside a redirect.
     trap_ran: bool,
+    /// A forked loop, `if`, `case` or list, which ends without its EXIT trap
+    /// (`forked_command_runs_exit_trap`) unless an error that bash reports
+    /// with `report_error` ends it: under `set -e` that exits on the spot,
+    /// trap included (#3395).
+    skips_trap: bool,
     /// In a function called by this shell: nothing unwinds there, and
     /// neither do the redirects around the call once the function ended it.
     in_function: bool,
@@ -2138,6 +2142,7 @@ impl ShellEnding {
         expansion_failed: false,
         text_left: false,
         trap_ran: false,
+        skips_trap: false,
         in_function: false,
         errexit_failed: false,
     };
@@ -5067,9 +5072,11 @@ impl Interpreter {
             self.last_exit_code = exit_code;
 
             if result.control_flow == ControlFlow::Abort {
-                // A shell's top level (script, `bash -c`) resumes at the next
-                // line; `source`/`eval` bodies pass the abort to their caller.
-                if run_exit_trap {
+                // The text resumes at the next line: a shell's top level
+                // (script, `bash -c`), and a `source`/`eval` body outside of a
+                // subshell. In a subshell the body passes the abort on, which
+                // ends the subshell (`end_abort_at_boundary`).
+                if run_exit_trap || !(self.in_subshell() || self.builtin_discard) {
                     let end_line = script
                         .command_end_lines
                         .get(index)
@@ -5699,10 +5706,15 @@ impl Interpreter {
         result.control_flow = flow;
     }
 
-    /// `eval` / `source` end an aborted body themselves (bash discards the
-    /// rest of the text and returns 1): the caller keeps running.
-    fn end_abort_at_boundary(result: &mut ExecResult) {
-        if result.control_flow == ControlFlow::Abort {
+    /// Whether this is a forked context of its shell, not the shell itself.
+    fn in_subshell(&self) -> bool {
+        self.bashpid != 0 && self.bashpid != self.shell_pid
+    }
+
+    /// `eval` / `source` end an aborted body themselves (status 1): the caller
+    /// keeps running. In a subshell the error ends the subshell instead.
+    fn end_abort_at_boundary(&self, result: &mut ExecResult) {
+        if result.control_flow == ControlFlow::Abort && !self.in_subshell() {
             result.control_flow = ControlFlow::None;
             result.exit_code = 1;
         }
@@ -5736,13 +5748,8 @@ impl Interpreter {
                 })
             }
             Ok(mut r) => {
-                if let Some(msg) = self.take_arith_unbound() {
-                    self.take_arith_error();
-                    let mut fatal = self.expansion_error_result(msg);
-                    r.stderr.append(&fatal.stderr);
-                    fatal.stdout = std::mem::take(&mut r.stdout);
-                    fatal.stderr = std::mem::take(&mut r.stderr);
-                    return Ok(fatal);
+                if self.end_on_fatal_error(&mut r) {
+                    return Ok(r);
                 }
                 if let Some(msg) = self.take_arith_error() {
                     r.stderr
@@ -5756,6 +5763,91 @@ impl Interpreter {
         }
     }
 
+    /// When a fatal error is recorded, make `result` the end of the shell, with
+    /// the output so far kept.
+    fn end_on_fatal_error(&mut self, result: &mut ExecResult) -> bool {
+        let Some(message) = self.take_arith_unbound() else {
+            return false;
+        };
+        self.take_arith_error();
+        let mut fatal = self.expansion_error_result(message);
+        result.stderr.append(&fatal.stderr);
+        fatal.stdout = std::mem::take(&mut result.stdout);
+        fatal.stderr = std::mem::take(&mut result.stderr);
+        *result = fatal;
+        true
+    }
+
+    /// Whether an error that bash reports with `report_error` exits at once.
+    /// Not in an `eval`, `source` or `command` whose status a condition tests:
+    /// bash turns `set -e` off in there.
+    fn exits_on_report(&self) -> bool {
+        self.is_errexit_enabled() && self.condition_sequence_depth < EVAL_IGNORES_ERREXIT
+    }
+
+    /// An error that bash reports with `report_error`, which ends the line.
+    ///
+    /// Important decision (#3395): that function exits at once under `set -e`,
+    /// also in a condition and from a builtin, like the expansion errors. An
+    /// unset name (`set -u`), a bad substitution or subscript, `failglob` and
+    /// a refused assignment are such errors; an arithmetic error is not. Under
+    /// `set -e` the report is recorded as a fatal error, which the next command
+    /// boundary turns into the end of the shell. A caller that would print it
+    /// itself must ask [`Self::has_arith_unbound`] first.
+    fn report_error(&self, message: &str) -> crate::error::Error {
+        let report = self.diag(format!("{message}\n"));
+        // What a refused argument text does is undone, its errors too.
+        if self.exits_on_report()
+            && !self.interactive
+            && !self.argument_text_refused()
+            && let Ok(mut fatal) = self.arith_unbound.lock()
+        {
+            fatal.get_or_insert_with(|| report.clone());
+        }
+        crate::error::Error::LineAbort(report)
+    }
+
+    /// Refuse an assignment to the readonly `name`: returns bash's report
+    /// (see [`Self::report_error`]), for [`Self::arith_diag`] or `diag`.
+    fn refuse_readonly(&self, name: &str) -> String {
+        let message = format!("{name}{}", arithmetic::READONLY_REPORT);
+        self.report_error(&message);
+        message
+    }
+
+    /// The same for an assignment that ends the line.
+    fn readonly_error(&self, name: &str) -> crate::error::Error {
+        self.report_error(&format!("{name}{}", arithmetic::READONLY_REPORT))
+    }
+
+    /// The same for a command that goes on or fails with `status`.
+    fn fail_readonly(&mut self, result: &mut ExecResult, name: &str, status: i32) {
+        let message = self.refuse_readonly(name);
+        if !self.end_on_fatal_error(result) {
+            result.stderr.push_str(&self.diag(format!("{message}\n")));
+            result.exit_code = status;
+        }
+    }
+
+    /// `source` of a file that cannot be read: bash reports it the same way.
+    fn unreadable_source(&mut self, filename: &str, reason: impl std::fmt::Display) -> ExecResult {
+        let report = self.report_error(&format!("{filename}: {reason}"));
+        let mut failed = ExecResult::default();
+        if !self.end_on_fatal_error(&mut failed) {
+            failed = ExecResult::err(report.to_string(), 1);
+        }
+        failed
+    }
+
+    /// The readonly variable that an assignment to `target` (a name, an
+    /// element or a nameref) would change.
+    fn readonly_target(&self, target: &str) -> Option<String> {
+        let base = target.split('[').next().unwrap_or(target);
+        let resolved = self.resolve_nameref(base);
+        let resolved = resolved.split('[').next().unwrap_or(resolved);
+        self.is_var_readonly(resolved).then(|| resolved.to_string())
+    }
+
     /// Result of a fatal expansion error (`set -u` unbound variable,
     /// `${x?msg}`): a non-interactive bash exits the shell (`ShellEnding`), even
     /// from inside a function, `eval` or `source` (a subshell, `$(...)` or
@@ -5767,8 +5859,7 @@ impl Interpreter {
         } else {
             self.ending.expansion_failed = true;
             self.ending.text_left = false;
-            self.ending
-                .expansion_error_status(self.is_errexit_enabled())
+            self.ending.expansion_error_status(self.exits_on_report())
         };
         self.last_exit_code = status;
         ExecResult {
@@ -5819,8 +5910,7 @@ impl Interpreter {
         let (message, status) = match self.take_arith_unbound() {
             Some(message) if !self.interactive => (
                 message,
-                self.ending
-                    .expansion_error_status(self.is_errexit_enabled()),
+                self.ending.expansion_error_status(self.exits_on_report()),
             ),
             Some(message) => (message, 1),
             None => (message, 1),
@@ -6115,9 +6205,7 @@ impl Interpreter {
                                 Ok(items) => vals.extend(items),
                                 Err(pat) => {
                                     // As for a simple command: the line ends.
-                                    return Err(crate::error::Error::LineAbort(
-                                        self.diag(format!("no match: {pat}\n")),
-                                    ));
+                                    return Err(self.report_error(&format!("no match: {pat}")));
                                 }
                             }
                         }
@@ -6138,6 +6226,22 @@ impl Interpreter {
             for value in values {
                 // Check loop iteration limit
                 self.counters.tick_loop(&self.limits)?;
+
+                // THREAT[TM-INJ-019]: a readonly control variable ends the loop.
+                if !self.scoped.namerefs.contains_key(&for_cmd.variable)
+                    && self.is_var_readonly(&for_cmd.variable)
+                {
+                    let mut failed = ExecResult::default();
+                    self.fail_readonly(&mut failed, &for_cmd.variable, 1);
+                    self.maybe_emit_output(&failed.stdout, &failed.stderr, self.output_emit_count)
+                        .await?;
+                    acc.append_output(&mut failed, &self.execution_budget)?;
+                    return Ok(ExecResult {
+                        exit_code: failed.exit_code,
+                        control_flow: failed.control_flow,
+                        ..acc.finish()
+                    });
+                }
 
                 // Set loop variable (respects nameref). `value` is moved
                 // straight into `set_variable` — previously we cloned it
@@ -6267,9 +6371,7 @@ impl Interpreter {
                             match self.expand_glob_item(&item, escaped).await {
                                 Ok(items) => values.extend(items),
                                 Err(pat) => {
-                                    return Err(crate::error::Error::LineAbort(
-                                        self.diag(format!("no match: {pat}\n")),
-                                    ));
+                                    return Err(self.report_error(&format!("no match: {pat}")));
                                 }
                             }
                         }
@@ -6344,8 +6446,27 @@ impl Interpreter {
                     }
                 };
 
-                // Set REPLY to raw input
-                self.insert_variable_checked("REPLY".to_string(), line.clone());
+                // THREAT[TM-INJ-019]: a readonly REPLY or control variable ends
+                // the loop, REPLY before the other is set.
+                let mut refused = self.readonly_target("REPLY");
+                if refused.is_none() {
+                    self.insert_variable_checked("REPLY".to_string(), line.clone());
+                    refused = self.readonly_target(&select_cmd.variable);
+                }
+                if let Some(name) = refused {
+                    let mut failed = ExecResult::default();
+                    self.fail_readonly(&mut failed, &name, 1);
+                    self.maybe_emit_output(&failed.stdout, &failed.stderr, self.output_emit_count)
+                        .await?;
+                    stderr.try_append(&failed.stderr, usize::MAX, &self.execution_budget)?;
+                    return Ok(ExecResult {
+                        stdout,
+                        stderr,
+                        exit_code: failed.exit_code,
+                        control_flow: failed.control_flow,
+                        ..Default::default()
+                    });
+                }
 
                 // Parse selection number
                 let selected = line
@@ -7061,7 +7182,13 @@ impl Interpreter {
         let mut values = [0i64; 2];
         for (slot, operand) in values.iter_mut().zip([left, right]) {
             let (r, writes) = self.arith_eval_unexpanded(operand);
-            self.apply_arith_writes(writes);
+            if let Err(refused) = self.apply_arith_writes(writes) {
+                if !self.has_arith_unbound() {
+                    let diag = self.arith_diag("", &refused);
+                    self.cond_stderr.push_str(&diag);
+                }
+                return false;
+            }
             match r {
                 Ok(v) => *slot = v,
                 Err(msg) => {
@@ -8339,7 +8466,7 @@ impl Interpreter {
     /// Where such a command ends without its EXIT trap, a redirect inside it
     /// must not run the trap either (#3316).
     fn enter_forked_command(&mut self, command: &Command) {
-        self.ending.trap_ran = !forked_command_runs_exit_trap(command);
+        self.ending.skips_trap = !forked_command_runs_exit_trap(command);
         let Command::Simple(simple) = command else {
             self.ending.expansion_status = 1;
             return;
@@ -8361,7 +8488,7 @@ impl Interpreter {
         }
     }
 
-    /// Entering `eval` or `source`: what to take off the condition depth
+    /// Entering `eval`, `source` or `command`: what to take off the condition depth
     /// after it (`EVAL_IGNORES_ERREXIT`).
     fn enter_ignoring_eval(&mut self) -> usize {
         let ignores =
@@ -9309,10 +9436,9 @@ impl Interpreter {
                 }
                 let jobs = Arc::clone(&child.jobs);
                 let mut result = jobs::with_jobs(&jobs, child.execute_command(command)).await;
-                if forked_command_runs_exit_trap(command)
-                    && let Err(e) = child
-                        .run_subshell_exit_trap(&mut result, None, command_redirects(command))
-                        .await
+                if let Err(e) = child
+                    .run_subshell_exit_trap(&mut result, None, command_redirects(command))
+                    .await
                 {
                     result = Err(e);
                 }
@@ -9706,10 +9832,9 @@ impl Interpreter {
                 child.enter_background_nofork(&cmd);
                 let jobs = Arc::clone(&child.jobs);
                 let mut result = jobs::with_jobs(&jobs, child.execute_command(&cmd)).await;
-                if forked_command_runs_exit_trap(&cmd)
-                    && let Err(e) = child
-                        .run_subshell_exit_trap(&mut result, None, command_redirects(&cmd))
-                        .await
+                if let Err(e) = child
+                    .run_subshell_exit_trap(&mut result, None, command_redirects(&cmd))
+                    .await
                 {
                     result = Err(e);
                 }
@@ -10044,14 +10169,14 @@ impl Interpreter {
                         // THREAT[TM-INJ-019]: assignments to readonly variables fail
                         // visibly, as in bash.
                         if self.is_var_readonly(&base) {
-                            let msg = self.diag(format!("{base}: readonly variable\n"));
-                            if has_command {
-                                stderr.push_str(&msg);
+                            let refused = self.readonly_error(&base);
+                            if has_command && !self.has_arith_unbound() {
+                                stderr.push_str(&refused.to_string());
                                 continue;
                             }
-                            // A failed bare assignment also counts for `set -e`.
+                            // A failed bare assignment ends a POSIX shell.
                             self.assign_error_abort = true;
-                            return Err(crate::error::Error::LineAbort(msg));
+                            return Err(refused);
                         }
                         if let Some(index_str) = &assignment.index {
                             self.assign_element(&base, index_str, value, assignment.append)
@@ -10073,10 +10198,10 @@ impl Interpreter {
                     }
                     AssignmentValue::Array(words) => {
                         if let Some(index) = &assignment.index {
-                            return Err(crate::error::Error::LineAbort(self.diag(format!(
-                                "{}[{index}]: cannot assign list to array member\n",
+                            return Err(self.report_error(&format!(
+                                "{}[{index}]: cannot assign list to array member",
                                 assignment.name
-                            ))));
+                            )));
                         }
                         if has_command && !assignment.append {
                             // `B=(b b) cmd`: bash binds the literal text as a
@@ -10124,9 +10249,13 @@ impl Interpreter {
                         };
                         // THREAT[TM-INJ-019]: arrays honour readonly like scalars.
                         if self.is_var_readonly(&arr_name) {
-                            return Err(crate::error::Error::LineAbort(
-                                self.diag(format!("{arr_name}: readonly variable\n")),
-                            ));
+                            let refused = self.readonly_error(&arr_name);
+                            if has_command && !self.has_arith_unbound() {
+                                stderr.push_str(&refused.to_string());
+                                continue;
+                            }
+                            self.assign_error_abort = true;
+                            return Err(refused);
                         }
                         let assoc = self.scoped.assoc_arrays.contains_key(&arr_name);
                         self.assign_array_words(&arr_name, words, assignment.append, assoc)
@@ -10570,7 +10699,7 @@ impl Interpreter {
                     .map(|a| (a.name.clone(), self.env.get(&a.name).cloned()))
                     .collect()
             };
-            let assign_stderr = match self
+            let mut assign_stderr = match self
                 .process_command_assignments(&command.assignments, !name.is_empty())
                 .await
             {
@@ -10662,6 +10791,9 @@ impl Interpreter {
                 self.last_exit_code = 1;
                 self.restore_variables(var_saves);
                 self.discard_deferred_proc_subs_from(deferred_proc_sub_start);
+                if self.has_arith_unbound() {
+                    return Ok(ExecResult::default());
+                }
                 let result = ExecResult::err(err_msg, 1);
                 // failglob abandons the rest of the line (bash DISCARD):
                 // `echo *.ZZ; echo next` prints nothing more.
@@ -10694,6 +10826,11 @@ impl Interpreter {
                 && !BASH_SHELL_BUILTINS.contains(&name.as_str()))
             .then(|| self.last_bg_pid.clone());
             let in_child = !command.redirects.is_empty() && self.runs_as_program(&name, &args);
+            // A function writes its output as it goes, so a report added to its
+            // result afterwards would be lost.
+            if !assign_stderr.is_empty() && self.scoped.functions.contains_key(&name) {
+                self.queue_shell_stderr(&std::mem::take(&mut assign_stderr).into());
+            }
             let mut result = self
                 .execute_dispatched_command(&name, args, command, stdin)
                 .await;
@@ -10827,8 +10964,9 @@ impl Interpreter {
                                     // THREAT[TM-INJ-027]: report out of band;
                                     // never as a prefix on an expanded word.
                                     self.last_exit_code = 1;
-                                    self.pending_failglob =
-                                        Some(format!("{}no match: {}\n", self.diag_prefix(), pat));
+                                    self.pending_failglob = Some(
+                                        self.report_error(&format!("no match: {pat}")).to_string(),
+                                    );
                                     return Ok(Vec::new());
                                 }
                             }
@@ -12090,8 +12228,10 @@ impl Interpreter {
                 self.output_routed = true;
                 result
             } else {
-                // `exit 3 > out`: the EXIT handler writes to `out` too.
-                if name == "exit" && !redirects.is_empty() {
+                // `exit 3 > out`: the EXIT handler writes to `out` too. So it
+                // does after a refused `read v > out` under `set -e`.
+                let ends = name == "exit" || self.ending.expansion_failed && self.exits_on_report();
+                if ends && Self::has_output_redirect(redirects) {
                     match self.enter_mixed_region(redirects).await? {
                         Ok(region) => {
                             let mut ended = Ok(result);
@@ -12312,7 +12452,12 @@ impl Interpreter {
                 self.condition_sequence_depth -= ignores_errexit;
                 Some(result)
             }
-            "command" => Some(Box::pin(self.execute_command_builtin(args, stdin, redirects)).await),
+            "command" => {
+                let ignores_errexit = self.enter_ignoring_eval();
+                let result = Box::pin(self.execute_command_builtin(args, stdin, redirects)).await;
+                self.condition_sequence_depth -= ignores_errexit;
+                Some(result)
+            }
             "builtin" => Some(self.execute_builtin_builtin(args, stdin, redirects).await),
             "declare" | "typeset" => Some(
                 self.execute_declaration_builtin(name, declare::DeclKind::Declare, args, redirects)
@@ -12851,8 +12996,12 @@ impl Interpreter {
                 Ok(c) => decode_file_bytes_for_path(&path, &c),
                 Err(e) => {
                     let reason = crate::error::io_error_reason(&e);
-                    let result = ExecResult::err(self.diag(format!("{filename}: {reason}\n")), 1);
-                    return Ok(result);
+                    // Bash reports a directory as an error of the builtin.
+                    if reason == "Is a directory" {
+                        let report = self.diag(format!("{filename}: {reason}\n"));
+                        return Ok(ExecResult::err(report, 1));
+                    }
+                    return Ok(self.unreadable_source(filename, reason));
                 }
             }
         } else {
@@ -12900,11 +13049,7 @@ impl Interpreter {
             match found {
                 Some(c) => c,
                 None => {
-                    let result = ExecResult::err(
-                        self.diag(format!("{filename}: No such file or directory\n")),
-                        1,
-                    );
-                    return Ok(result);
+                    return Ok(self.unreadable_source(filename, "No such file or directory"));
                 }
             }
         };
@@ -13011,7 +13156,7 @@ impl Interpreter {
         self.counters.pop_function();
 
         let mut result = exec_result?;
-        Self::end_abort_at_boundary(&mut result);
+        self.end_abort_at_boundary(&mut result);
         // `return` ends the sourced file with its status.
         if let ControlFlow::Return(code) = result.control_flow {
             result.exit_code = code;
@@ -13144,7 +13289,7 @@ impl Interpreter {
         self.line_base = saved_line_base;
         self.leave_stdin(stdin_scope);
         let mut result = result?;
-        Self::end_abort_at_boundary(&mut result);
+        self.end_abort_at_boundary(&mut result);
 
         self.output_routed = true;
         Ok(result)
@@ -13776,6 +13921,18 @@ impl Interpreter {
         };
         let bad_name = args.get(1).filter(|n| !is_valid_var_name(n)).cloned();
         let mut result = Box::pin(self.execute_getopts_inner(args, redirects)).await?;
+        if let Some(name) = args.get(1).and_then(|name| self.readonly_target(name)) {
+            let mut failed = ExecResult::default();
+            // The end of the options keeps its status 1.
+            let status = if result.exit_code == 1 { 1 } else { 2 };
+            self.fail_readonly(&mut failed, &name, status);
+            let failed = self.redirect_result(failed, redirects).await?;
+            result.stderr.append(&failed.stderr);
+            result.stdout.append(&failed.stdout);
+            result.exit_code = failed.exit_code;
+            result.control_flow = failed.control_flow;
+            return Ok(result);
+        }
         if let Some(name) = bad_name
             && result.exit_code != 2
         {
@@ -13794,6 +13951,18 @@ impl Interpreter {
     fn set_getopts_name(&mut self, name: &str, value: String) {
         if is_valid_var_name(name) {
             self.set_variable(name.to_string(), value);
+        }
+    }
+
+    /// Set OPTIND or OPTARG. A readonly one is reported, and getopts goes on.
+    fn set_getopts_variable(&mut self, name: &str, value: String) {
+        if !self.is_var_readonly(name) {
+            self.set_variable(name.to_string(), value);
+            return;
+        }
+        let refused = self.readonly_error(name);
+        if !self.has_arith_unbound() {
+            self.queue_shell_stderr(&refused.to_string().into());
         }
     }
 
@@ -13832,10 +14001,7 @@ impl Interpreter {
         let Some(current_arg) = current_arg else {
             self.unset_optarg();
             self.set_getopts_name(varname, "?".to_string());
-            self.set_variable(
-                "OPTIND".to_string(),
-                optind.clamp(1, arg_count + 1).to_string(),
-            );
+            self.set_getopts_variable("OPTIND", optind.clamp(1, arg_count + 1).to_string());
             return Ok(ExecResult {
                 stdout: crate::StreamData::new(),
                 stderr: crate::StreamData::new(),
@@ -13856,7 +14022,7 @@ impl Interpreter {
             } else {
                 optind
             };
-            self.set_variable("OPTIND".to_string(), next.to_string());
+            self.set_getopts_variable("OPTIND", next.to_string());
             return Ok(ExecResult {
                 stdout: crate::StreamData::new(),
                 stderr: crate::StreamData::new(),
@@ -13875,7 +14041,7 @@ impl Interpreter {
 
         if char_idx >= opt_chars.len() {
             // Should not happen, but advance
-            self.set_variable("OPTIND".to_string(), (optind + 1).to_string());
+            self.set_getopts_variable("OPTIND", (optind + 1).to_string());
             self.getopts_char_idx = 0;
             self.set_getopts_name(varname, "?".to_string());
             return Ok(ExecResult {
@@ -13901,22 +14067,22 @@ impl Interpreter {
                 if char_idx + 1 < opt_chars.len() {
                     // Rest of current arg is the argument
                     let arg_val: String = opt_chars[char_idx + 1..].iter().collect();
-                    self.set_variable("OPTARG".to_string(), arg_val);
-                    self.set_variable("OPTIND".to_string(), (optind + 1).to_string());
+                    self.set_getopts_variable("OPTARG", arg_val);
+                    self.set_getopts_variable("OPTIND", (optind + 1).to_string());
                     self.getopts_char_idx = 0;
                 } else if let Some(value) = next_arg {
                     // Next arg is the argument
-                    self.set_variable("OPTARG".to_string(), value);
-                    self.set_variable("OPTIND".to_string(), (optind + 2).to_string());
+                    self.set_getopts_variable("OPTARG", value);
+                    self.set_getopts_variable("OPTIND", (optind + 2).to_string());
                     self.getopts_char_idx = 0;
                 } else {
                     // Missing argument
                     self.unset_optarg();
-                    self.set_variable("OPTIND".to_string(), (optind + 1).to_string());
+                    self.set_getopts_variable("OPTIND", (optind + 1).to_string());
                     self.getopts_char_idx = 0;
                     if silent {
                         self.set_getopts_name(varname, ":".to_string());
-                        self.set_variable("OPTARG".to_string(), opt_char.to_string());
+                        self.set_getopts_variable("OPTARG", opt_char.to_string());
                     } else {
                         self.set_getopts_name(varname, "?".to_string());
                         let mut result = ExecResult::ok(String::new());
@@ -13934,11 +14100,11 @@ impl Interpreter {
                 self.unset_optarg();
                 if char_idx + 1 < opt_chars.len() {
                     // More chars in this arg: OPTIND stays on it, as in bash.
-                    self.set_variable("OPTIND".to_string(), optind.to_string());
+                    self.set_getopts_variable("OPTIND", optind.to_string());
                     self.getopts_char_idx = char_idx + 1;
                 } else {
                     // Move to next arg
-                    self.set_variable("OPTIND".to_string(), (optind + 1).to_string());
+                    self.set_getopts_variable("OPTIND", (optind + 1).to_string());
                     self.getopts_char_idx = 0;
                 }
             }
@@ -13946,16 +14112,16 @@ impl Interpreter {
             // Unknown option
             self.unset_optarg();
             if char_idx + 1 < opt_chars.len() {
-                self.set_variable("OPTIND".to_string(), optind.to_string());
+                self.set_getopts_variable("OPTIND", optind.to_string());
                 self.getopts_char_idx = char_idx + 1;
             } else {
-                self.set_variable("OPTIND".to_string(), (optind + 1).to_string());
+                self.set_getopts_variable("OPTIND", (optind + 1).to_string());
                 self.getopts_char_idx = 0;
             }
 
             if silent {
                 self.set_getopts_name(varname, "?".to_string());
-                self.set_variable("OPTARG".to_string(), opt_char.to_string());
+                self.set_getopts_variable("OPTARG", opt_char.to_string());
             } else {
                 self.set_getopts_name(varname, "?".to_string());
                 let mut result = ExecResult::ok(String::new());
@@ -14538,6 +14704,20 @@ impl Interpreter {
         let mut readonly_failed = false;
         let mut pending_self_signal = None;
         for effect in &effects {
+            // THREAT[TM-INJ-019]: `read -a` and `mapfile` fail on a readonly
+            // array and leave it as it is.
+            if let builtins::BuiltinSideEffect::SetArray { name, .. }
+            | builtins::BuiltinSideEffect::SetIndexedArray { name, .. }
+            | builtins::BuiltinSideEffect::RemoveArray(name) = effect
+            {
+                if !readonly_failed && let Some(name) = self.readonly_target(name) {
+                    self.fail_readonly(result, &name, 1);
+                    readonly_failed = true;
+                }
+                if readonly_failed {
+                    continue;
+                }
+            }
             match effect {
                 builtins::BuiltinSideEffect::SetArray { name, elements } => {
                     let mut arr = HashMap::new();
@@ -14622,10 +14802,8 @@ impl Interpreter {
                     // names are left alone.
                     let base = target.split('[').next().unwrap_or(&target);
                     if self.is_var_readonly(base) {
-                        result
-                            .stderr
-                            .push_str(&self.diag(format!("{base}: readonly variable\n")));
-                        result.exit_code = 1;
+                        let base = base.to_string();
+                        self.fail_readonly(result, &base, 1);
                         readonly_failed = true;
                         continue;
                     }
@@ -14909,6 +15087,12 @@ impl Interpreter {
         self.exit_trap_owner == self.bashpid && self.scoped.traps.contains_key("EXIT")
     }
 
+    /// Whether this shell context ends without (another) run of its EXIT trap.
+    fn exit_trap_is_over(&self) -> bool {
+        let exits_at_once = self.ending.expansion_failed && self.exits_on_report();
+        self.ending.trap_ran || (self.ending.skips_trap && !exits_at_once)
+    }
+
     /// Run the EXIT trap of a subshell that is ending: `( )`, a pipeline
     /// stage, a background job, a process substitution or a coproc body.
     ///
@@ -14937,7 +15121,7 @@ impl Interpreter {
             let Ok(res) = result else {
                 return Ok(());
             };
-            if !self.owns_exit_trap() || self.ending.trap_ran {
+            if !self.owns_exit_trap() || self.exit_trap_is_over() {
                 return Ok(());
             }
             // The handler runs once: `exit` inside it must not re-enter.
@@ -15013,7 +15197,7 @@ impl Interpreter {
                 && !res.errexit_suppressed
                 && self.errexit_active();
             // Under `set -e` a fatal expansion error undoes no redirect.
-            let in_place = ending.expansion_failed && self.is_errexit_enabled();
+            let in_place = ending.expansion_failed && self.exits_on_report();
             let unwinds = if ending.expansion_failed {
                 ending.unwinds || !ending.text_left
             } else {
@@ -15021,7 +15205,7 @@ impl Interpreter {
             };
             if !(exits || fails)
                 || (unwinds && !in_place)
-                || ending.trap_ran
+                || self.exit_trap_is_over()
                 || !self.owns_exit_trap()
                 // A host hook may still refuse the exit.
                 || !self.hooks.on_exit.is_empty()
@@ -15429,6 +15613,10 @@ impl Interpreter {
         self.argument_text.take_if(|text| !text.refused);
     }
 
+    fn argument_text_refused(&self) -> bool {
+        self.argument_text.as_ref().is_some_and(|text| text.refused)
+    }
+
     /// True when the text was refused. Whatever it did before is undone.
     fn end_argument_text(&mut self) -> bool {
         match self.argument_text.take() {
@@ -15582,7 +15770,7 @@ impl Interpreter {
                 return Err(e);
             }
             // Fire EXIT trap set inside the command substitution
-            if !self.ending.trap_ran
+            if !self.exit_trap_is_over()
                 && self.owns_exit_trap()
                 && let Some(trap_cmd) = self.scoped.traps.get("EXIT").cloned()
                 && let Ok(trap_script) = self.parse_shell_text(&trap_cmd)
@@ -16099,6 +16287,12 @@ impl Interpreter {
         }
     }
 
+    /// Bash's report for a subscript that names no element (`report_error`).
+    fn bad_subscript(&self, element: &str) -> String {
+        self.report_error(&format!("{element}: bad array subscript"))
+            .to_string()
+    }
+
     /// Subscript for a write to an indexed array: a negative index counts
     /// back from the end, and one before the start is an error
     /// (`a[-5]=x` on three elements: "bad array subscript").
@@ -16109,7 +16303,7 @@ impl Interpreter {
     ) -> std::result::Result<usize, String> {
         // `a[]=x`: no subscript at all (bash fails the assignment).
         if key.trim().is_empty() {
-            return Err(self.diag(format!("{arr_name}[{key}]: bad array subscript\n")));
+            return Err(self.bad_subscript(&format!("{arr_name}[{key}]")));
         }
         // Evaluated once, with side effects: `a[i++]=x`, `a[a[0]=1]=X`.
         // A bad subscript (`a['2']=x`) fails the assignment.
@@ -16126,7 +16320,7 @@ impl Interpreter {
             .map_or(0, |a| a.next_index() as i128);
         let idx = len + raw_idx as i128;
         if idx < 0 {
-            return Err(self.diag(format!("{arr_name}[{key}]: bad array subscript\n")));
+            return Err(self.bad_subscript(&format!("{arr_name}[{key}]")));
         }
         Ok(idx as usize)
     }
@@ -16138,6 +16332,7 @@ impl Interpreter {
     fn read_indexed_array_subscript(&self, arr_name: &str, key: &str) -> Option<usize> {
         // `${a[]}`: an expansion error that abandons the line.
         if key.trim().is_empty() {
+            self.bad_subscript(&format!("{arr_name}[{key}]"));
             self.record_arith_error(format!("{arr_name}[{key}]: bad array subscript"));
             return None;
         }
@@ -16158,9 +16353,15 @@ impl Interpreter {
         Some(idx as usize)
     }
 
-    /// Queue bash's non-fatal `name: bad array subscript` report.
+    /// Queue bash's `name: bad array subscript` report, which only `set -e`
+    /// makes fatal.
     pub(super) fn warn_bad_subscript(&self, name: &str) {
-        let msg = self.diag(format!("{name}: bad array subscript\n"));
+        let msg = self.bad_subscript(name);
+        if self.has_arith_unbound() {
+            // The command must not run any more.
+            self.record_arith_error(msg);
+            return;
+        }
         if let Ok(mut w) = self.subscript_warnings.lock()
             // THREAT[TM-DOS-130]: bounded like other queued diagnostics.
             && w.len() < 64 * 1024

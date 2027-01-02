@@ -992,9 +992,7 @@ impl Interpreter {
                 .cloned()
                 .unwrap_or_default();
             if saved.attrs.is_some_and(|a| a.contains(VarAttrs::READONLY)) {
-                return Ok(Some(
-                    self.diag(format!("{cmd}: {name}: readonly variable\n")),
-                ));
+                return self.refuse_declared(cmd, kind, name, &value);
             }
             let new_value = if append {
                 saved.value.clone().unwrap_or_default() + v
@@ -1045,9 +1043,7 @@ impl Interpreter {
         let mut new_local = false;
         if make_local && !self.is_local_in_current_frame(name) {
             if self.is_var_readonly(name) {
-                return Ok(Some(
-                    self.diag(format!("{cmd}: {name}: readonly variable\n")),
-                ));
+                return self.refuse_declared(cmd, kind, name, &value);
             }
             new_local = self.make_local(name);
         }
@@ -1057,9 +1053,7 @@ impl Interpreter {
         if self.is_var_readonly(name)
             && (value.is_some() || opts.off.readonly || opts.off.export && kind == DeclKind::Export)
         {
-            return Ok(Some(
-                self.diag(format!("{cmd}: {name}: readonly variable\n")),
-            ));
+            return self.refuse_declared(cmd, kind, name, &value);
         }
 
         let is_compound = matches!(value, Some(DeclValue::Compound(_)));
@@ -1135,6 +1129,7 @@ impl Interpreter {
                 self.assign_array_words(name, &words, append, assoc).await?;
             }
             Some(DeclValue::Str(v)) => {
+                let element = subscript.is_some();
                 let assigned = if let Some(sub) = subscript {
                     self.assign_element(name, &sub, v, append).await
                 } else if is_list(&v) {
@@ -1161,7 +1156,17 @@ impl Interpreter {
                     }
                     return Ok(Some(self.argument_text_diag(cmd, arg)));
                 }
-                assigned?;
+                match assigned {
+                    // Only this argument fails, unlike with `a[-5]=1`.
+                    Err(crate::error::Error::LineAbort(report))
+                        if element
+                            && report.ends_with(": bad array subscript\n")
+                            && !self.has_arith_unbound() =>
+                    {
+                        return Ok(Some(report));
+                    }
+                    assigned => assigned?,
+                }
             }
         }
 
@@ -1175,6 +1180,32 @@ impl Interpreter {
             self.insert_env_checked(name.to_string(), v);
         }
         Ok(None)
+    }
+
+    /// The report of a refused `declare`, `export` ... argument. `export` and
+    /// `readonly` report it as an assignment does, and `declare a=(...)` on a
+    /// readonly name ends the line (bash).
+    fn refuse_declared(
+        &self,
+        cmd: &str,
+        kind: DeclKind,
+        name: &str,
+        value: &Option<DeclValue>,
+    ) -> Result<Option<String>> {
+        let in_function = self.call_stack.iter().any(|frame| frame.is_function);
+        if matches!(value, Some(DeclValue::Compound(_))) && !in_function {
+            return Err(self.readonly_error(name));
+        }
+        if !matches!(kind, DeclKind::Export | DeclKind::Readonly) {
+            return Ok(Some(
+                self.diag(format!("{cmd}: {name}: readonly variable\n")),
+            ));
+        }
+        let refused = self.readonly_error(name);
+        if self.has_arith_unbound() {
+            return Err(refused);
+        }
+        Ok(Some(refused.to_string()))
     }
 
     /// Apply `-i -l -u -x` / `+i +l +u +x` to `name`.
@@ -1341,6 +1372,9 @@ impl Interpreter {
             // A quoted key arrives as source text (`a["k"]=v`).
             let key = self.expand_raw_assoc_key(sub).await?;
             self.accept_argument_text();
+            if key.is_empty() {
+                return Err(self.report_error(&format!("{name}[{sub}]: bad array subscript")));
+            }
             let old = if append {
                 self.scoped
                     .assoc_arrays
@@ -1487,6 +1521,14 @@ impl Interpreter {
                             .cloned()
                             .unwrap_or_default()
                     });
+                    if key.is_empty() {
+                        let (key, eq) = (
+                            crate::parser::word_text(&kw),
+                            if kappend { "+=" } else { "=" },
+                        );
+                        self.skip_bad_element(&format!("[{key}]{eq}{val}"))?;
+                        continue;
+                    }
                     let v = self.transform_element(attrs, old.as_deref(), val);
                     self.put_assoc_element(name, append, &mut fresh, key, v)?;
                     continue;
@@ -1504,6 +1546,7 @@ impl Interpreter {
                 for field in fields {
                     let field = field.into_inner();
                     match pending_key.take() {
+                        Some(k) if k.is_empty() => self.skip_bad_element("\"\"")?,
                         Some(k) => {
                             let v = self.transform_element(attrs, None, field);
                             self.put_assoc_element(name, append, &mut fresh, k, v)?;
@@ -1587,11 +1630,7 @@ impl Interpreter {
                             if i < 0 {
                                 // Reported; the other elements are stored.
                                 let eq = if kappend { "+=" } else { "=" };
-                                let msg = self.diag(format!(
-                                    "[{}]{eq}{}: bad array subscript\n",
-                                    &*key_text, &*val
-                                ));
-                                self.queue_shell_stderr(&crate::StreamData::from(msg));
+                                self.skip_bad_element(&format!("[{}]{eq}{}", &*key_text, &*val))?;
                                 continue;
                             }
                             i as usize
@@ -1624,6 +1663,20 @@ impl Interpreter {
             }
         }
         self.remove_var_attr(name, VarAttrs::NOVALUE);
+        Ok(())
+    }
+
+    /// An element of `a=(...)` with a subscript that names none: reported, and
+    /// the others are stored.
+    fn skip_bad_element(&mut self, element: &str) -> Result<()> {
+        if self.argument_text_refused() {
+            return Ok(());
+        }
+        let report = self.report_error(&format!("{element}: bad array subscript"));
+        if self.has_arith_unbound() {
+            return Err(report);
+        }
+        self.queue_shell_stderr(&report.to_string().into());
         Ok(())
     }
 
@@ -1754,7 +1807,7 @@ impl Interpreter {
     /// `no match` and abandons the rest of the line, status 1.
     fn failglob_abort(&mut self, pattern: &str) -> crate::error::Error {
         self.last_exit_code = 1;
-        crate::error::Error::LineAbort(self.diag(format!("no match: {pattern}\n")))
+        self.report_error(&format!("no match: {pattern}"))
     }
 }
 

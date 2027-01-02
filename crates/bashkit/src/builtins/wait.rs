@@ -158,6 +158,19 @@ impl Builtin for Wait {
             }
         }
 
+        // `-p` unsets its variable first, and bash reports that one refusal like
+        // any other error of the builtin.
+        let refused = pid_var.as_ref().is_some_and(|var| {
+            ctx.shell
+                .as_ref()
+                .is_some_and(|shell| shell.is_var_readonly(var))
+        });
+        if refused && let Some(var) = pid_var.take() {
+            let msg = format!("bash: wait: {var}: cannot unset: readonly variable\n");
+            stderr.try_append(&crate::StreamData::from(msg), usize::MAX, budget)?;
+            exit_code = 1;
+        }
+
         let mut result = ExecResult {
             stdout,
             stderr,

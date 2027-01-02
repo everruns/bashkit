@@ -454,6 +454,60 @@ mod finding_readonly_bypass {
         );
     }
 
+    /// TM-INJ-019: no way to write a readonly array replaces or changes it.
+    /// `read -a`, `mapfile` and arithmetic used to (#3395).
+    #[tokio::test]
+    async fn readonly_arrays_keep_their_elements() {
+        for write in [
+            "a=(9)",
+            "a+=(9)",
+            "a[0]=9",
+            "a[5]=9",
+            "read -a a <<< '9 9'",
+            "command read -a a <<< 9",
+            "mapfile -t a <<< 9",
+            "mapfile -t -O 1 a <<< 9",
+            "readarray a <<< 9",
+            "((a[0] = 9))",
+            "((a[0]++))",
+            "let 'a[1]=9'",
+            ": $((a[0] += 9))",
+            ": ${a[5]:=9}",
+            "[[ a[0]=9 -eq 9 ]]",
+            "printf -v 'a[0]' 9",
+            "read 'a[0]' <<< 9",
+            "declare 'a[0]=9'",
+            "declare -a a=(9)",
+            "unset a",
+            "unset 'a[0]'",
+            "for a in 9; do :; done",
+            "declare -n n=a; n[0]=9",
+            "declare -n n=a; read -a n <<< 9",
+            "declare -n n=a; mapfile n <<< 9",
+            "declare -n n=a; ((n[0] = 9))",
+        ] {
+            for deeper in ["{w}", "f() { {w}; }; f", "eval \"$w\""] {
+                let mut bash = tight_bash();
+                let script = format!(
+                    "readonly -a a=(1 2)\nw={}\n{}\necho \"${{#a[@]}}:${{a[*]}}\"",
+                    shell_quote(write),
+                    deeper.replace("{w}", write),
+                );
+                let result = bash.exec(&script).await.unwrap();
+                assert_eq!(result.stdout, "2:1 2\n", "{script}");
+                assert!(
+                    result.stderr.contains("readonly variable"),
+                    "{script}: {:?}",
+                    result.stderr
+                );
+            }
+        }
+    }
+
+    fn shell_quote(text: &str) -> String {
+        format!("'{}'", text.replace('\'', "'\\''"))
+    }
+
     /// TM-INJ-021: export on a readonly variable reports the error and exits 1.
     #[tokio::test]
     async fn export_readonly_reports_error_and_exit_1() {
@@ -470,10 +524,8 @@ mod finding_readonly_bypass {
             .await
             .unwrap();
         assert!(
-            result.stderr.contains("export")
-                && result.stderr.contains("LOCKED")
-                && result.stderr.contains("readonly"),
-            "expected stderr to mention export/readonly, got: {:?}",
+            result.stderr.contains("LOCKED: readonly variable"),
+            "expected stderr to report the readonly name, got: {:?}",
             result.stderr
         );
         assert!(

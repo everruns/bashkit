@@ -71,10 +71,9 @@ bash = "after1 1"
 note = "The same bug in bash with the `set -e` inside the `eval` (#3356)."
 
 [[known]]
-behaviour = "own_id"
 kind = "output"
-contexts = "substitution > (.* > )?function > exit_trap > process_substitution"
-note = "A bug in bash: the EXIT trap of a function in `$( )` does not run when a program with a `<( )` is its last command (#3356)."
+contexts = "(substitution|here_string) > (.* > )?function > exit_trap > process_substitution"
+note = "The same bug in bash for any behaviour: `cat <( )` is the program that ends the function (#3356, #3395)."
 
 [[known]]
 behaviour = "volume"
