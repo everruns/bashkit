@@ -67,6 +67,7 @@ struct Pool {
 ///
 /// Separate from [`Pool`], which starts over with every `exec()`: functions
 /// stay, and each charge is given back when its tree is dropped.
+#[cfg_attr(target_family = "wasm", derive(Default))]
 #[derive(Debug, Clone)]
 pub(super) struct CodeMemory {
     total: Arc<AtomicUsize>,
@@ -77,11 +78,11 @@ pub(super) struct CodeMemory {
     parsing: Arc<tokio::sync::Semaphore>,
 }
 
+#[cfg(not(target_family = "wasm"))]
 impl Default for CodeMemory {
     fn default() -> Self {
         Self {
             total: Arc::default(),
-            #[cfg(not(target_family = "wasm"))]
             parsing: Arc::new(tokio::sync::Semaphore::new(1)),
         }
     }
