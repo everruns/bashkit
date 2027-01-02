@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 import unittest
 import unittest.mock
@@ -26,6 +27,28 @@ Case = search.Case
 
 def space():
     return search.Space(tomllib.loads((HERE / "search.toml").read_text()))
+
+
+class HostBashTests(unittest.TestCase):
+    def run_case(self, script):
+        """Result of host bash, and whether a job of the script outlives it."""
+        with tempfile.TemporaryDirectory() as outside:
+            beat = pathlib.Path(outside) / "beat"
+            loop = f"for ((i = 0; i < 600; i++)); do : > left.$i; echo >> {beat}; sleep 0.01; done"
+            out = search.matrix.run_bash(script.replace("LOOP", loop), "C.UTF-8")
+            time.sleep(0.2)
+            size = beat.stat().st_size
+            time.sleep(0.2)
+            return out, beat.stat().st_size > size
+
+    def test_jobs_that_outlive_the_case_are_ended(self):
+        out, alive = self.run_case("{ LOOP; } >/dev/null 2>&1 & sleep 0.1; echo done; exit 3")
+        self.assertEqual((out.returncode, out.stdout, alive), (3, b"done\n", False))
+
+    def test_jobs_of_a_case_that_hangs_are_ended(self):
+        with unittest.mock.patch.object(search.matrix, "TIMEOUT", 0.5):
+            out, alive = self.run_case("{ LOOP; } >/dev/null 2>&1 & sleep 20")
+        self.assertEqual((out.returncode, alive), (-1, False))
 
 
 class ScriptTests(unittest.TestCase):

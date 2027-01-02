@@ -34,6 +34,7 @@ import os
 import pathlib
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -125,20 +126,38 @@ def run_bashkit(binary: str, script: str, *, fresh_dir: bool = True) -> subproce
         return subprocess.CompletedProcess([], -1, b"<timeout>", b"<timeout>")
 
 
-def run_bash(script: str, locale: str) -> subprocess.CompletedProcess:
-    with tempfile.TemporaryDirectory() as work:
+def host_bash(args: list[str], work: str, locale: str) -> subprocess.CompletedProcess:
+    """Run bash, and end what the case leaves in the background: a job that
+    still creates files makes the removal of `work` fail."""
+    with subprocess.Popen(
+        ["bash", *args], cwd=work, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        stdin=subprocess.DEVNULL, env=dict(BASE_ENV, LC_ALL=locale),
+        start_new_session=True,
+    ) as bash:
         try:
-            # From a file, not `bash -c`: a fatal error (`set -u`) ends
-            # `bash -c` with 127 but a script with 1, as bashkit does.
-            path = pathlib.Path(work) / ".case.sh"
-            path.write_text(script)
-            return subprocess.run(
-                ["bash", str(path)], cwd=work, capture_output=True,
-                timeout=TIMEOUT, stdin=subprocess.DEVNULL,
-                env=dict(BASE_ENV, LC_ALL=locale),
-            )
+            out, err = bash.communicate(timeout=TIMEOUT)
+            return subprocess.CompletedProcess(args, bash.returncode, out, err)
         except subprocess.TimeoutExpired:
-            return subprocess.CompletedProcess([], -1, b"<timeout>", b"<timeout>")
+            return subprocess.CompletedProcess(args, -1, b"<timeout>", b"<timeout>")
+        finally:
+            try:
+                os.killpg(bash.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+
+def case_dir() -> tempfile.TemporaryDirectory:
+    # A killed process can finish one last write, and `setsid` leaves the group.
+    return tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+
+
+def run_bash(script: str, locale: str) -> subprocess.CompletedProcess:
+    with case_dir() as work:
+        # From a file, not `bash -c`: a fatal error (`set -u`) ends
+        # `bash -c` with 127 but a script with 1, as bashkit does.
+        path = pathlib.Path(work) / ".case.sh"
+        path.write_text(script)
+        return host_bash([str(path)], work, locale)
 
 
 def same(kit, bash, compare: str = "exact") -> bool:
@@ -186,15 +205,10 @@ def fatal_status_differs(script: str, locale: str) -> bool:
     """Whether `bash -c`, which the host parity gate (`bash_comparison_tests`)
     runs, prints or returns something else than the script file recorded here."""
     recorded = run_bash(script, locale)
-    with tempfile.TemporaryDirectory() as work:
-        try:
-            inline = subprocess.run(
-                ["bash", "-c", script], cwd=work, capture_output=True,
-                timeout=TIMEOUT, stdin=subprocess.DEVNULL,
-                env=dict(BASE_ENV, LC_ALL=locale),
-            )
-        except subprocess.TimeoutExpired:
-            return False
+    with case_dir() as work:
+        inline = host_bash(["-c", script], work, locale)
+    if inline.returncode == -1:
+        return False
     # Only the known difference is marked; any other must fail the gate. An EXIT
     # trap may print the status as well (`bye 1`).
     if recorded.returncode == 1 and inline.returncode == 127:
