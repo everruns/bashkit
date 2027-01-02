@@ -167,9 +167,11 @@ Reference solutions for every non-`basic` or non-`agent` task live in
 
 ## CLI
 
-Run through the `mira` host (install via `cargo install mira-cli`):
+Run through the `mira` host (install via `cargo install mira-cli`), from
+`crates/bashkit-eval`, where `mira.toml` is:
 
 ```
+cd crates/bashkit-eval
 mira list --study-bin bashkit-eval
 mira run --study-bin bashkit-eval bashkit_bash
 mira run --study-bin bashkit-eval bashkit_bash --targets anthropic/claude-opus-5-5 --tag json_processing
@@ -179,12 +181,13 @@ mira run --study-bin bashkit-eval --resume <run_id>
 ```
 
 `just eval`, `just eval-smoke`, `just eval-repo`, `just eval-hard`, `just eval-generate`, `just eval-scripting`, and
-`just eval-list` wrap these.
+`just eval-list` wrap these and change to that folder themselves, so a relative
+`--out` path is relative to `crates/bashkit-eval`.
 
 ## Output / Metrics
 
-Mira owns output (run folder under `./results/<run_id>/`, plus
-JSON/JUnit/Markdown/HTML). The subject records operational telemetry on the
+Mira owns output (run folder under `crates/bashkit-eval/results/mira/<run_id>/`,
+set in `crates/bashkit-eval/mira.toml`, plus JSON/JUnit/Markdown/HTML). The subject records operational telemetry on the
 `Transcript` so mira surfaces it:
 
 - **Score**: weighted pass rate of the `bashkit_expectations` scorer; pass iff

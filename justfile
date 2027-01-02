@@ -371,42 +371,44 @@ bench-python:
 #   cargo install mira-cli      # provides the `mira` binary
 # Targets are gated on ANTHROPIC_API_KEY / OPENAI_API_KEY / OPENROUTER_API_KEY — set the keys for
 # the models you want to run; unkeyed targets are skipped. See knowledge/operations/eval.md.
+# The recipes run in crates/bashkit-eval, where mira.toml is, so a relative `--out`
+# path lands there too.
 
 # List advertised evals, samples, scorers, and targets
 eval-list:
-    mira list --study-bin bashkit-eval
+    cd crates/bashkit-eval && mira list --study-bin bashkit-eval
 
 # Run the bash agent eval. Pass extra mira flags through, e.g. (--targets takes
 # comma-separated label globs, e.g. 'anthropic/*'):
 #   just eval --targets anthropic/claude-opus-5-5 --tag json_processing --format html --out report.html
 eval *ARGS:
-    mira run --study-bin bashkit-eval bashkit_bash {{ARGS}}
+    cd crates/bashkit-eval && mira run --study-bin bashkit-eval bashkit_bash {{ARGS}}
 
 # Quick 3-task smoke eval
 eval-smoke *ARGS:
-    mira run --study-bin bashkit-eval bashkit_smoke {{ARGS}}
+    cd crates/bashkit-eval && mira run --study-bin bashkit-eval bashkit_smoke {{ARGS}}
 
 # Slices of bashkit_bash by tag (difficulty=repo / hard). Reference solutions
 # for these run offline in `cargo test -p bashkit-eval`.
 eval-repo *ARGS:
-    mira run --study-bin bashkit-eval bashkit_bash --tag repo {{ARGS}}
+    cd crates/bashkit-eval && mira run --study-bin bashkit-eval bashkit_bash --tag repo {{ARGS}}
 
 eval-hard *ARGS:
-    mira run --study-bin bashkit-eval bashkit_bash --tag hard {{ARGS}}
+    cd crates/bashkit-eval && mira run --study-bin bashkit-eval bashkit_bash --tag hard {{ARGS}}
 
 # One-shot generation eval: one reply, one script run, no feedback. Slice with
 # `--tag basic` / `--tag hard`; references run in `cargo test -p bashkit-eval`.
 eval-generate *ARGS:
-    mira run --study-bin bashkit-eval bashkit_generate {{ARGS}}
+    cd crates/bashkit-eval && mira run --study-bin bashkit-eval bashkit_generate {{ARGS}}
 
 # mode=runtime slice: python3 (CPython) / sqlite3 scripts, state across calls
 eval-runtime *ARGS:
-    mira run --study-bin bashkit-eval bashkit_bash --tag runtime {{ARGS}}
+    cd crates/bashkit-eval && mira run --study-bin bashkit-eval bashkit_bash --tag runtime {{ARGS}}
 
 # Scripting-tool eval. The `mode` axis compares scripted vs baseline; select one
 # with `--axis mode=scripted` (omit to run both).
 eval-scripting *ARGS:
-    mira run --study-bin bashkit-eval bashkit_scripting {{ARGS}}
+    cd crates/bashkit-eval && mira run --study-bin bashkit-eval bashkit_scripting {{ARGS}}
 
 # Gap telemetry: replay every recorded eval tool call on the current bashkit,
 # save results/gaps/gaps-<ts>.{json,md}, refresh /benches data. No model or

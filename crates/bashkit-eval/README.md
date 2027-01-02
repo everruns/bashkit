@@ -10,10 +10,13 @@ deterministic expectation checks). See [`knowledge/operations/eval.md`](../../kn
 
 ## Usage
 
-Install the host CLI once, then drive the study through it:
+Install the host CLI once, then drive the study through it. Run `mira` from this
+folder, where its config (`mira.toml`) is; the `just` recipes work from anywhere
+in the repo:
 
 ```bash
 cargo install mira-cli            # provides the `mira` binary
+cd crates/bashkit-eval
 
 # List advertised evals, samples, scorers, and targets
 mira list --study-bin bashkit-eval
@@ -38,7 +41,9 @@ just eval-scripting
 just eval-generate              # one-shot script generation
 ```
 
-Results are written by mira under `./results/<run_id>/`.
+Results are written by mira under `results/mira/<run_id>/` (set in `mira.toml`).
+Run from the repo root, `mira` does not find that config and saves to `./results/`.
+A relative `--out` path is relative to this folder, also with `just`.
 
 ## Evals & selection
 

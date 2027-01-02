@@ -1,7 +1,7 @@
 // bashkit-eval: mira eval study host.
 //
 // This binary advertises bashkit's evals to the `mira` CLI over stdio. Run it
-// through the host:
+// through the host, from crates/bashkit-eval (where mira.toml is):
 //
 //     mira list --study-bin bashkit-eval
 //     ANTHROPIC_API_KEY=... mira run --study-bin bashkit-eval --tag smoke
