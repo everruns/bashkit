@@ -1109,13 +1109,8 @@ impl Bash {
         // THREAT[TM-DOS-020]: trap-nesting exhaustion skips the nested
         // handler without disturbing the interrupted command, but resource
         // exhaustion still fails the execution, like command fuel.
-        if let Some(depth_error) = stream_guard
-            .bash
-            .interpreter
-            .take_trap_depth_error()
-            .filter(|_| result.is_ok())
-        {
-            result = Err(Error::ResourceLimit(depth_error));
+        if let Some(abort_error) = stream_guard.bash.interpreter.take_trap_abort_error() {
+            result = Err(abort_error);
         }
         result
     }

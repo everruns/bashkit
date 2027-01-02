@@ -18,6 +18,139 @@ fn assert_budget_exhausted(result: bashkit::Result<bashkit::ExecResult>) {
 }
 
 #[tokio::test]
+async fn trap_parser_fuel_fails_exec_in_every_handler_kind() {
+    for commands in [100, 400] {
+        let handler = format!("echo marker; {}", ":;".repeat(commands));
+        for kind in ["EXIT", "ERR", "DEBUG", "RETURN", "USR1"] {
+            let script = match kind {
+                "ERR" => format!("trap '{handler}' ERR; false; echo done"),
+                "RETURN" => format!("f() {{ trap '{handler}' RETURN; :; }}; f; echo done"),
+                "USR1" => format!("trap '{handler}' USR1; kill -USR1 $$; echo done"),
+                _ => format!("trap '{handler}' {kind}; echo done"),
+            };
+            for candidate in [script.clone(), format!("( ({script}) )")] {
+                let mut bash = Bash::builder()
+                    .limits(ExecutionLimits::new().max_parser_operations(50))
+                    .build();
+                let result = bash.exec(&candidate).await;
+                assert!(
+                    matches!(
+                        result,
+                        Err(Error::ResourceLimit(LimitExceeded::ParserExhausted(50, 50)))
+                    ),
+                    "{kind} with {commands} handler commands in {candidate}: {result:?}"
+                );
+                let mut unrestricted = Bash::builder()
+                    .limits(ExecutionLimits::new().max_parser_operations(10_000))
+                    .build();
+                let complete = unrestricted.exec(&candidate).await.unwrap();
+                assert!(complete.stdout.contains("marker"), "{kind}: {complete:?}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn arithmetic_backtick_parser_fuel_fails_exec() {
+    let inner = format!("{}echo 4", ":;".repeat(100));
+    for substitution in [format!("`{inner}`"), format!("$({inner})")] {
+        let script = format!("echo $(({substitution} + 1))");
+        let mut bash = Bash::builder()
+            .limits(ExecutionLimits::new().max_parser_operations(50))
+            .build();
+        let result = bash.exec(&script).await;
+        assert!(
+            matches!(
+                result,
+                Err(Error::ResourceLimit(LimitExceeded::ParserExhausted(50, 50)))
+            ),
+            "arithmetic reparse: {result:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn parser_depth_limit_is_typed_in_top_level_and_exit_handler() {
+    let nested = "if true; then if true; then if true; then :; fi; fi; fi";
+    for script in [
+        nested.to_string(),
+        format!("trap '{nested}' EXIT; echo done"),
+        format!("( (trap '{nested}' EXIT) )"),
+    ] {
+        let mut bash = Bash::builder()
+            .limits(ExecutionLimits::new().max_ast_depth(2))
+            .build();
+        let result = bash.exec(&script).await;
+        assert!(
+            matches!(
+                result,
+                Err(Error::ResourceLimit(LimitExceeded::AstTooDeep(_, 2)))
+            ),
+            "{script}: {result:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn parameter_operand_reparse_fuel_fails_exec() {
+    let inner = format!("{}echo 4", ":;".repeat(100));
+    let script = format!(r#"echo "${{x:-$({inner})}}""#);
+    let mut limited = Bash::builder()
+        .limits(ExecutionLimits::new().max_parser_operations(50))
+        .build();
+    let result = limited.exec(&script).await;
+    assert!(
+        matches!(
+            result,
+            Err(Error::ResourceLimit(LimitExceeded::ParserExhausted(50, 50)))
+        ),
+        "parameter operand reparse: {result:?}"
+    );
+    let mut complete = Bash::builder()
+        .limits(ExecutionLimits::new().max_parser_operations(10_000))
+        .build();
+    assert_eq!(complete.exec(&script).await.unwrap().stdout, "4\n");
+}
+
+#[tokio::test]
+async fn xtrace_prefix_reparse_fuel_fails_exec() {
+    let prefix = format!("$({}echo +)", ":;".repeat(100));
+    let script = format!("PS4='{prefix}'; set -x; echo done");
+    let mut limited = Bash::builder()
+        .limits(ExecutionLimits::new().max_parser_operations(50))
+        .build();
+    let result = limited.exec(&script).await;
+    assert!(
+        matches!(
+            result,
+            Err(Error::ResourceLimit(LimitExceeded::ParserExhausted(50, 50)))
+        ),
+        "PS4 reparse: {result:?}"
+    );
+}
+
+#[tokio::test]
+async fn associative_key_reparse_fuel_fails_exec() {
+    let inner = format!("{}echo key", ":;".repeat(100));
+    let script = format!("declare -A m=([key]=value); echo \"${{m[$({inner})]}}\"");
+    let mut limited = Bash::builder()
+        .limits(ExecutionLimits::new().max_parser_operations(50))
+        .build();
+    let result = limited.exec(&script).await;
+    assert!(
+        matches!(
+            result,
+            Err(Error::ResourceLimit(LimitExceeded::ParserExhausted(50, 50)))
+        ),
+        "associative key reparse: {result:?}"
+    );
+    let mut complete = Bash::builder()
+        .limits(ExecutionLimits::new().max_parser_operations(10_000))
+        .build();
+    assert_eq!(complete.exec(&script).await.unwrap().stdout, "value\n");
+}
+
+#[tokio::test]
 async fn exit_trap_loop_limit_fails_exec() {
     for iterations in [20, 80] {
         let handler = format!("trap 'for ((i = 0; i < {iterations}; i++)); do :; done' EXIT");

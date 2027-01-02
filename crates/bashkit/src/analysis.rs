@@ -861,13 +861,13 @@ impl Walker {
                     }
                 }
                 WordPart::IndirectExpansion { operand, .. } => {
-                    self.walk_reparsed(operand, Parser::parse_word_string_with_limits, ctx);
+                    self.walk_reparsed(operand, Parser::parse_word_string_result, ctx);
                     // The indirection target is a runtime name; with a
                     // subscript it is evaluated arithmetically.
                     self.out.has_dynamic_commands = true;
                 }
                 WordPart::IndirectSuffix { suffix, .. } => {
-                    self.walk_reparsed(suffix, Parser::parse_word_string_with_limits, ctx);
+                    self.walk_reparsed(suffix, Parser::parse_word_string_result, ctx);
                     self.out.has_dynamic_commands = true;
                     // `${!r@P}` runs what the value holds, as `${x@P}` does.
                     self.out.has_interpreter_reentry |= suffix.starts_with("@P");
@@ -1572,7 +1572,7 @@ impl Walker {
     fn walk_reparsed(
         &mut self,
         text: &str,
-        parse: impl Fn(&str, usize, usize) -> Word,
+        parse: impl Fn(&str, usize, usize) -> crate::Result<Word>,
         ctx: CommandPlacement,
     ) {
         if !text.contains(['$', '`', '<', '>']) {
@@ -1582,7 +1582,14 @@ impl Walker {
             self.out.has_dynamic_commands = true;
             return;
         }
-        let word = parse(text, self.max_depth, self.max_fuel);
+        let word = match parse(text, self.max_depth, self.max_fuel) {
+            Ok(word) => word,
+            Err(_) => {
+                // A failed reparse leaves potential commands unknown.
+                self.out.has_dynamic_commands = true;
+                return;
+            }
+        };
         self.operand_depth += 1;
         self.walk_word_parts(&word, ctx);
         self.operand_depth -= 1;
@@ -2179,6 +2186,21 @@ mod tests {
 
     fn a(script: &str) -> ScriptAnalysis {
         analyze(script).expect("script should parse")
+    }
+
+    #[test]
+    fn failed_operand_reparse_is_marked_dynamic() {
+        let mut walker = Walker {
+            max_depth: 128,
+            max_fuel: 1,
+            ..Walker::default()
+        };
+        walker.walk_reparsed(
+            "$(echo hidden)",
+            Parser::parse_word_string_result,
+            CommandPlacement::Direct,
+        );
+        assert!(walker.out.has_dynamic_commands);
     }
 
     fn names(script: &str) -> Vec<String> {

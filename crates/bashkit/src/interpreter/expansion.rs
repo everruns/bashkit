@@ -1270,11 +1270,7 @@ impl Interpreter {
             return Ok(String::new());
         }
         self.execution_budget.consume_work(operand.len() as u64)?;
-        let (word, quote_mark, force_quoted) = Self::parse_marked_operand(
-            operand,
-            self.limits.max_ast_depth,
-            self.limits.max_parser_operations,
-        );
+        let (word, quote_mark, force_quoted) = self.parse_marked_operand_checked(operand)?;
         let mut parts = Vec::with_capacity(word.parts.len());
         let mut leases = Vec::new();
         let mut in_marked = false;
@@ -1445,7 +1441,7 @@ impl Interpreter {
                     out.push('$');
                     continue;
                 }
-                let word = self.arith_expansion_word(source);
+                let word = self.arith_expansion_word(source)?;
                 let value = self.expand_word(&word).await?;
                 leases.push(self.execution_budget.lease_bytes(value.len())?);
                 out.push_str(&value);
@@ -1461,33 +1457,31 @@ impl Interpreter {
     }
 
     /// One `$...` or `` `...` `` inside arithmetic as a quoted word.
-    fn arith_expansion_word(&self, source: &str) -> Word {
+    fn arith_expansion_word(&self, source: &str) -> Result<Word> {
         let parts = match source.strip_prefix('`') {
             Some(body) => {
                 let mut command = String::new();
                 crate::parser::read_backtick_body(body.chars(), false, &mut command);
-                let commands = self
-                    .parse_shell_text(&command)
-                    .map(|script| script.commands)
-                    .unwrap_or_default();
+                let commands = self.parse_shell_text(&command)?.commands;
                 vec![WordPart::CommandSubstitution(commands)]
             }
             None => {
-                Parser::parse_word_string_with_limits(
+                Parser::parse_word_string_checked(
                     source,
                     self.limits.max_ast_depth,
                     self.limits.max_parser_operations,
-                )
+                    self.execution_budget.clone(),
+                )?
                 .parts
             }
         };
-        Word {
+        Ok(Word {
             parts,
             quoted: true,
             has_unquoted_glob: false,
             part_quoted: Vec::new(),
             raw: None,
-        }
+        })
     }
 
     /// `c[key]` as the script wrote it, for diagnostics: undoes the rewrite
@@ -2223,7 +2217,7 @@ impl Interpreter {
                 let WordPart::ParameterExpansion { operand, .. } = part else {
                     continue;
                 };
-                let inner = self.operand_word(operand, false);
+                let inner = self.operand_word(operand, false)?;
                 for (i, p) in inner.parts.iter().enumerate() {
                     let q = inner.part_quoted.get(i).copied().unwrap_or(false);
                     let segment = match p {
@@ -2533,7 +2527,7 @@ impl Interpreter {
             if use_when_set == unset_or_null {
                 return Ok(None);
             }
-            let inner = self.operand_word(operand, quoted);
+            let inner = self.operand_word(operand, quoted)?;
             let fields = self.expand_word_to_fields(&inner).await?;
             // bash: inside double quotes an operand whose `"$@"` is empty
             // still leaves one empty field (`"${x-"$@"}"`).
@@ -2567,13 +2561,15 @@ impl Interpreter {
     }
 
     /// A `${x-word}` operand as a word of its own.
-    fn operand_word(&self, operand: &str, outer_quoted: bool) -> Word {
-        Self::marked_word(
-            &Self::default_operand(operand, !outer_quoted),
+    fn operand_word(&self, operand: &str, outer_quoted: bool) -> Result<Word> {
+        let text = Self::default_operand(operand, !outer_quoted);
+        let (parsed, mark, forced) = self.parse_marked_operand_checked(&text)?;
+        Ok(Self::assemble_marked_word(
+            parsed,
+            mark,
+            forced,
             outer_quoted,
-            self.limits.max_ast_depth,
-            self.limits.max_parser_operations,
-        )
+        ))
     }
 
     /// An operand as it expands, for `analyze`, which must see the commands
@@ -2585,7 +2581,7 @@ impl Interpreter {
         quoted: bool,
         max_depth: usize,
         max_fuel: usize,
-    ) -> Word {
+    ) -> Result<Word> {
         match operator {
             ParameterOp::UseDefault
             | ParameterOp::AssignDefault
@@ -2602,12 +2598,31 @@ impl Interpreter {
         }
     }
 
-    /// An operand whose quotes are ready for [`Self::parse_marked_operand`]:
+    /// An operand whose quotes are ready for [`Self::marked_operand_source`]:
     /// its double-quoted spans (and all of it, inside an outer `"..."`)
     /// become quoted parts.
-    fn marked_word(operand: &str, outer_quoted: bool, max_depth: usize, max_fuel: usize) -> Word {
-        let (parsed, quote_mark, force_quoted) =
-            Self::parse_marked_operand(operand, max_depth, max_fuel);
+    fn marked_word(
+        operand: &str,
+        outer_quoted: bool,
+        max_depth: usize,
+        max_fuel: usize,
+    ) -> Result<Word> {
+        let (stripped, quote_mark, force_quoted) = Self::marked_operand_source(operand);
+        let parsed = Parser::parse_word_string_result(&stripped, max_depth, max_fuel)?;
+        Ok(Self::assemble_marked_word(
+            parsed,
+            quote_mark,
+            force_quoted,
+            outer_quoted,
+        ))
+    }
+
+    fn assemble_marked_word(
+        parsed: Word,
+        quote_mark: Option<char>,
+        force_quoted: bool,
+        outer_quoted: bool,
+    ) -> Word {
         let mut parts = Vec::new();
         let mut part_quoted = Vec::new();
         let mut in_marked = false;
@@ -3005,11 +3020,14 @@ impl Interpreter {
         // mistaken for a parsed top-level literal, then consume that marker
         // only from parsed literal parts. Expanded variable data is handled
         // out-of-band so attacker data cannot inject quote-state toggles.
-        let (word, quote_mark, force_quoted) = Self::parse_marked_operand(
-            operand,
-            self.limits.max_ast_depth,
-            self.limits.max_parser_operations,
-        );
+        let (word, quote_mark, force_quoted) = match self.parse_marked_operand_checked(operand) {
+            Ok(value) => value,
+            Err(crate::Error::ResourceLimit(limit)) => {
+                self.refuse(limit);
+                return String::new();
+            }
+            Err(_) => return String::new(),
+        };
         let parts: Vec<OperandPart> = word
             .parts
             .into_iter()
@@ -3163,35 +3181,29 @@ impl Interpreter {
     }
 
     /// Parse an operand while tracking stripped quote boundaries.
-    ///
-    /// Returns the parsed `Word`, the marker char chosen to flag quote
-    /// boundaries (when one is safe), and `force_quoted`: set only on the
-    /// fail-closed path where no safe marker exists but the operand really did
-    /// contain unescaped quotes, so expansions must be treated as quoted.
-    pub(super) fn parse_marked_operand(
-        operand: &str,
-        max_depth: usize,
-        max_fuel: usize,
-    ) -> (Word, Option<char>, bool) {
+    fn parse_marked_operand_checked(&self, operand: &str) -> Result<(Word, Option<char>, bool)> {
+        let (stripped, mark, forced) = Self::marked_operand_source(operand);
+        let word = Parser::parse_word_string_checked(
+            &stripped,
+            self.limits.max_ast_depth,
+            self.limits.max_parser_operations,
+            self.execution_budget.clone(),
+        )?;
+        Ok((word, mark, forced))
+    }
+
+    pub(super) fn marked_operand_source(operand: &str) -> (String, Option<char>, bool) {
         // Fast path: no double quotes means there is no quote-state to preserve,
         // so parse once and skip the bounded candidate search entirely. This
         // also avoids attacker-amplified repeated parsing of quote-free operands.
         if !operand.contains('"') {
             let stripped = Self::strip_operand_quotes(operand, None);
-            return (
-                Parser::parse_word_string_with_limits(&stripped, max_depth, max_fuel),
-                None,
-                false,
-            );
+            return (stripped, None, false);
         }
 
         if let Some(quote_mark) = Self::operand_quote_mark(operand) {
             let stripped = Self::strip_operand_quotes(operand, Some(quote_mark));
-            return (
-                Parser::parse_word_string_with_limits(&stripped, max_depth, max_fuel),
-                Some(quote_mark),
-                false,
-            );
+            return (stripped, Some(quote_mark), false);
         }
 
         // Important decision: marker provenance is lost after parsing. If every
@@ -3201,11 +3213,7 @@ impl Interpreter {
         // Fail-closed: no safe marker. Only force quoted handling when real
         // unescaped quotes were stripped (not escaped `\"` or NUL-marked quotes).
         let (stripped, unescaped_quotes) = Self::strip_operand_quotes_with_count(operand, None);
-        (
-            Parser::parse_word_string_with_limits(&stripped, max_depth, max_fuel),
-            None,
-            unescaped_quotes > 0,
-        )
+        (stripped, None, unescaped_quotes > 0)
     }
 
     pub(super) fn push_marked_literal(

@@ -111,6 +111,13 @@ pub enum Error {
     Internal(String),
 }
 
+impl Error {
+    /// Limits and cancellation must cross nested shell execution boundaries.
+    pub(crate) fn is_execution_abort(&self) -> bool {
+        matches!(self, Self::ResourceLimit(_) | Self::Cancelled)
+    }
+}
+
 impl From<LimitExceeded> for Error {
     fn from(limit: LimitExceeded) -> Self {
         match limit {
