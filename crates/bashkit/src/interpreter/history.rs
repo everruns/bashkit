@@ -499,6 +499,8 @@ impl Interpreter {
             return None;
         }
         let text = String::from_utf8_lossy(&bytes);
+        let mut memory = crate::limits::WorkMemory::new(Some(self.execution_budget.clone()));
+        memory.grow(crate::limits::count_lines(&*bytes) * 64).ok()?;
         Some(
             text.lines()
                 .filter(|l| {

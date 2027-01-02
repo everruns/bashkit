@@ -5,6 +5,7 @@ use async_trait::async_trait;
 use super::{Builtin, Context, read_operand};
 use crate::error::Result;
 use crate::interpreter::ExecResult;
+use crate::limits::{WorkMemory, count_lines};
 
 /// The diff builtin - compare files line by line.
 ///
@@ -320,6 +321,15 @@ fn format_unified(file1: &str, file2: &str, diff: &[DiffLine<'_>]) -> String {
     output
 }
 
+/// The lines of an input. Each takes an allocation here and edit steps later,
+/// about 100 bytes together (TM-DOS-167).
+fn own_lines(memory: &mut WorkMemory, text: &str) -> Result<Vec<String>> {
+    memory
+        .grow(count_lines(text) * 100)
+        .map_err(|e| crate::Error::Execution(format!("diff: {e}")))?;
+    Ok(text.lines().map(str::to_string).collect())
+}
+
 #[async_trait]
 impl Builtin for Diff {
     async fn execute(&self, ctx: Context<'_>) -> Result<ExecResult> {
@@ -347,14 +357,16 @@ impl Builtin for Diff {
         }
 
         let mut errors = super::OperandErrors::default();
+        let mut memory = ctx.work_memory("diff", 0)?;
         // Read file1
         let lines1: Vec<String> = if files[0] == "-" {
             ctx.stdin
-                .map(|s| s.lines().map(|l| l.to_string()).collect())
+                .map(|s| own_lines(&mut memory, s))
+                .transpose()?
                 .unwrap_or_default()
         } else {
             match read_operand(&*ctx.fs, ctx.cwd, &files[0], "diff").await {
-                Ok(text) => text.to_string().lines().map(|l| l.to_string()).collect(),
+                Ok(text) => own_lines(&mut memory, &text)?,
                 // Both operands are reported; trouble is status 2.
                 Err(e) => {
                     errors.add(ExecResult::err(e.stderr.to_string(), 2));
@@ -366,11 +378,12 @@ impl Builtin for Diff {
         // Read file2
         let lines2: Vec<String> = if files[1] == "-" {
             ctx.stdin
-                .map(|s| s.lines().map(|l| l.to_string()).collect())
+                .map(|s| own_lines(&mut memory, s))
+                .transpose()?
                 .unwrap_or_default()
         } else {
             match read_operand(&*ctx.fs, ctx.cwd, &files[1], "diff").await {
-                Ok(text) => text.to_string().lines().map(|l| l.to_string()).collect(),
+                Ok(text) => own_lines(&mut memory, &text)?,
                 // Both operands are reported; trouble is status 2.
                 Err(e) => {
                     errors.add(ExecResult::err(e.stderr.to_string(), 2));

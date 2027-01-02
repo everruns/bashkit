@@ -1512,6 +1512,11 @@ impl RgOptions {
                 "rg: the literal \"\\n\" is not allowed in a regex\n\nConsider enabling multiline mode with the --multiline flag (or -U for short).\nWhen multiline mode is enabled, new line characters can be matched.".to_string(),
             ));
         }
+        if self.patterns.iter().map(|p| p.len() + 1).sum::<usize>()
+            > super::search_common::MAX_PATTERN_BYTES
+        {
+            return Err(Error::Execution(PATTERNS_TOO_BIG.to_string()));
+        }
         let combined = self
             .patterns
             .iter()
@@ -3260,6 +3265,10 @@ pub(crate) fn reads_stdin(args: &[String]) -> bool {
     })
 }
 
+/// THREAT[TM-DOS-167]: see [`search_common::MAX_PATTERN_BYTES`](super::search_common::MAX_PATTERN_BYTES).
+const PATTERNS_TOO_BIG: &str =
+    "rg: invalid pattern: Compiled regex exceeds size limit of 1000000 bytes.";
+
 async fn load_rg_pattern_files(
     fs: &dyn crate::fs::FileSystem,
     cwd: &Path,
@@ -3278,6 +3287,13 @@ async fn load_rg_pattern_files(
             })?
         };
 
+        // Before splitting: a list of short patterns takes many times its text.
+        if content.len() > super::search_common::MAX_PATTERN_BYTES {
+            return Err(Box::new(ExecResult::err(
+                format!("{PATTERNS_TOO_BIG}\n"),
+                2,
+            )));
+        }
         opts.patterns
             .extend(content.lines().map(std::string::ToString::to_string));
     }

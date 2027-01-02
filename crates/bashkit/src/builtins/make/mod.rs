@@ -28,6 +28,7 @@ use crate::error::Result;
 use crate::fs::FileSystem;
 use crate::interpreter::ExecResult;
 use crate::limits::{BudgetedString, ExecutionBudget};
+use crate::limits::{WorkMemory, count_tokens};
 use expand::{Expander, Message, Need, Oracle, Origin, Stop, Text, Var, Vars};
 use parse::{Makefile, ParseInput, RecipeLine};
 
@@ -396,6 +397,8 @@ enum Awaiting {
 struct MakeRun {
     fs: Arc<dyn FileSystem>,
     budget: Option<ExecutionBudget>,
+    /// What the makefiles take once parsed.
+    memory: WorkMemory,
     dir: PathBuf,
     curdir: String,
     opts: Opts,
@@ -451,6 +454,7 @@ impl MakeRun {
         let curdir = dir.to_string_lossy().into_owned();
         Self {
             fs,
+            memory: WorkMemory::new(budget.clone()),
             budget,
             dir,
             curdir,
@@ -574,7 +578,10 @@ impl MakeRun {
             }
             Need::Read(name) => {
                 let text = match self.fs.read_file(&self.path(&name)).await {
-                    Ok(b) => Some(String::from_utf8_lossy(&b).into_owned()),
+                    Ok(b) => {
+                        self.charge_makefile(&b)?;
+                        Some(String::from_utf8_lossy(&b).into_owned())
+                    }
                     Err(_) => None,
                 };
                 self.oracle.files.insert(name, text);
@@ -697,18 +704,30 @@ impl MakeRun {
     }
 
     /// Locate and read the makefile (once).
+    /// THREAT[TM-DOS-167]: rules and variables take about 40 bytes for each
+    /// token, whatever the limit on the text.
+    fn charge_makefile(&mut self, text: impl AsRef<[u8]>) -> std::result::Result<(), Stop> {
+        match self.memory.grow(count_tokens(text) * 40) {
+            Ok(()) => Ok(()),
+            Err(e) => expand::fatal(None, e.to_string()),
+        }
+    }
+
     async fn load_makefile(&mut self) -> std::result::Result<(), Stop> {
         if self.makefile_name.is_some() {
             return Ok(());
         }
         if let Some(f) = self.opts.files.first().cloned() {
             if f == "-" {
-                self.makefile_text = self.stdin.clone().unwrap_or_default();
+                let text = self.stdin.clone().unwrap_or_default();
+                self.charge_makefile(&text)?;
+                self.makefile_text = text;
                 self.makefile_name = Some("-".to_string());
                 return Ok(());
             }
             match self.fs.read_file(&self.path(&f)).await {
                 Ok(b) => {
+                    self.charge_makefile(&b)?;
                     self.makefile_text = String::from_utf8_lossy(&b).into_owned();
                     self.makefile_name = Some(f);
                     return Ok(());
@@ -722,6 +741,7 @@ impl MakeRun {
         }
         for name in ["GNUmakefile", "makefile", "Makefile"] {
             if let Ok(b) = self.fs.read_file(&self.path(name)).await {
+                self.charge_makefile(&b)?;
                 self.makefile_text = String::from_utf8_lossy(&b).into_owned();
                 self.makefile_name = Some(name.to_string());
                 return Ok(());

@@ -83,11 +83,15 @@ impl Builtin for Yq {
             return Ok(usage_error("-i/--inplace requires exactly one input file"));
         }
 
+        // THREAT[TM-DOS-167]: a node takes far more than its text; the size
+        // limit of the values is checked after they are built.
+        let mut memory = Vec::new();
         let mut input_documents = Vec::new();
         if !args.null_input {
             if args.files.is_empty() {
                 let input = ctx.stdin.map(ToString::to_string).unwrap_or_default();
                 ctx.consume_budget_input(input.len())?;
+                memory.push(ctx.work_memory("yq", crate::limits::count_tokens(&input) * 128)?);
                 match parse_documents(&input, args.input, None) {
                     Ok(values) => {
                         if let Err(error) = append_documents(&mut input_documents, values) {
@@ -101,6 +105,9 @@ impl Builtin for Yq {
                     if file == "-" {
                         let input = ctx.stdin.map(ToString::to_string).unwrap_or_default();
                         ctx.consume_budget_input(input.len())?;
+                        memory.push(
+                            ctx.work_memory("yq", crate::limits::count_tokens(&input) * 128)?,
+                        );
                         match parse_documents(&input, args.input, None) {
                             Ok(values) => {
                                 if let Err(error) = append_documents(&mut input_documents, values) {
@@ -117,6 +124,7 @@ impl Builtin for Yq {
                         Err(error) => return Ok(*error),
                     };
                     ctx.consume_budget_input(input.len())?;
+                    memory.push(ctx.work_memory("yq", crate::limits::count_tokens(&input) * 128)?);
                     match parse_documents(&input, args.input, Some(file)) {
                         Ok(values) => {
                             if let Err(error) = append_documents(&mut input_documents, values) {

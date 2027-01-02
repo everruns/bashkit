@@ -19,6 +19,8 @@ use std::sync::Arc;
 
 use super::pattern::SedRegex;
 use crate::builtins::limits::SED_MAX_GROUP_NESTING_DEPTH as MAX_GROUP_NESTING_DEPTH;
+use crate::builtins::search_common::compiled_regex_bytes;
+use crate::limits::{WorkMemory, count_tokens};
 
 /// Longest diagnostic a parse error may produce (TM-INF-022 caps stderr).
 const MAX_DIAGNOSTIC: usize = 512;
@@ -147,7 +149,9 @@ impl Program {
     }
 }
 
-struct Parser {
+struct Parser<'m> {
+    /// Charged for the program and each of its regexes.
+    memory: &'m mut WorkMemory,
     chars: Vec<char>,
     pos: usize,
     extended: bool,
@@ -156,8 +160,24 @@ struct Parser {
     regex_seen: bool,
 }
 
-pub(super) fn parse_with(script: &str, extended: bool, null_data: bool) -> ParseResult<Program> {
+/// Bytes of the parsed program for each token of the script, without regexes.
+const PROGRAM_BYTES_PER_TOKEN: usize = 64;
+
+/// `memory` holds what the program takes and has to live as long.
+pub(super) fn parse_with(
+    script: &str,
+    extended: bool,
+    null_data: bool,
+    memory: &mut WorkMemory,
+) -> ParseResult<Program> {
+    memory
+        .grow(count_tokens(script) * PROGRAM_BYTES_PER_TOKEN)
+        .map_err(|e| ParseError {
+            message: e.to_string(),
+            code: 4,
+        })?;
     let mut parser = Parser {
+        memory,
         chars: script.chars().collect(),
         pos: 0,
         extended,
@@ -167,7 +187,7 @@ pub(super) fn parse_with(script: &str, extended: bool, null_data: bool) -> Parse
     parser.program()
 }
 
-impl Parser {
+impl Parser<'_> {
     /// GNU counts the characters consumed so far, so the position is
     /// `self.pos` (already one past the offending token), not `pos + 1`.
     fn err<T>(&self, msg: impl std::fmt::Display) -> ParseResult<T> {
@@ -469,6 +489,9 @@ impl Parser {
             return Ok(None);
         }
         self.regex_seen = true;
+        if let Err(e) = self.memory.grow(compiled_regex_bytes(body)) {
+            return self.err(e);
+        }
         let line_term = if self.null_data { b'\0' } else { b'\n' };
         match SedRegex::new(body, self.extended, case_insensitive, multi_line, line_term) {
             Ok(re) => Ok(Some(Arc::new(re))),

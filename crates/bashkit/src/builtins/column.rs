@@ -192,6 +192,7 @@ impl Builtin for Column {
             }
         }
 
+        let _memory = ctx.work_memory("column", crate::limits::count_tokens(&input) * 48)?;
         let output = if opts.table {
             format_table(&input, &opts)
         } else {

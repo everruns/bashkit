@@ -295,7 +295,12 @@ impl ExprParser<'_> {
 /// otherwise the number of characters matched.
 fn match_pattern(s: &str, pattern: &str) -> std::result::Result<String, String> {
     use super::grep_pattern::{Dialect, translate};
-    use super::search_common::{FANCY_BACKTRACK_LIMIT, REGEX_DFA_SIZE_LIMIT, REGEX_SIZE_LIMIT};
+    use super::search_common::{
+        FANCY_BACKTRACK_LIMIT, MAX_PATTERN_BYTES, REGEX_DFA_SIZE_LIMIT, REGEX_SIZE_LIMIT,
+    };
+    if pattern.len() > MAX_PATTERN_BYTES {
+        return Err(super::grep_pattern::TOO_BIG.to_string());
+    }
     let t = translate(pattern, Dialect::Basic, false, false, 0)?;
     let t = if t.backrefs {
         translate(pattern, Dialect::Basic, false, true, 0)?

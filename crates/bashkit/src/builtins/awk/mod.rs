@@ -454,6 +454,8 @@ impl Awk {
             program.push_str(&text);
         }
 
+        // Measured at 30 to 60 bytes for each token of dense programs.
+        let memory = ctx.work_memory("awk: fatal", crate::limits::count_tokens(&program) * 64)?;
         let prog = match on_evaluator_stack(|| Parser::new(&program, &sources).parse_program()) {
             Ok(p) => p,
             Err(e) => {
@@ -494,7 +496,8 @@ impl Awk {
             clock: self.clock,
             bridge,
         };
-        let mut interp = match Interp::new(Arc::new(prog), Io::new(host), limits_from(ctx)) {
+        let mut interp = match Interp::new(Arc::new(prog), Io::new(host), limits_from(ctx), memory)
+        {
             Ok(i) => Box::new(i),
             Err(msg) => {
                 return Ok(Setup::Done(Box::new(exec_err(

@@ -16,7 +16,7 @@
 
 use regex::{Regex, RegexBuilder};
 
-use crate::builtins::search_common::{REGEX_DFA_SIZE_LIMIT, REGEX_SIZE_LIMIT};
+use crate::builtins::search_common::{MAX_PATTERN_BYTES, REGEX_DFA_SIZE_LIMIT, REGEX_SIZE_LIMIT};
 
 /// Translate a POSIX BRE (or ERE, when `extended`) into `regex` crate syntax.
 pub(crate) fn translate(pattern: &str, extended: bool) -> String {
@@ -341,6 +341,9 @@ impl SedRegex {
         multi_line: bool,
         line_term: u8,
     ) -> std::result::Result<Self, String> {
+        if pattern.len() > MAX_PATTERN_BYTES {
+            return Err("regular expression too big".to_string());
+        }
         let translated = translate(pattern, extended);
         match RegexBuilder::new(&translated)
             .case_insensitive(case_insensitive)

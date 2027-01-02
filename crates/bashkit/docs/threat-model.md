@@ -175,6 +175,8 @@ stdout capture limit remains downstream of pipelines and redirects.
 | `bc` big-number exhaustion (TM-DOS-162) | `9^9^9` or deeply nested parentheses ask for unbounded digits, memory or stack | Caps on digits, scale, nesting, variables and output, plus work charged by operand size | MITIGATED |
 | jq evaluator threads (TM-DOS-164) | A script starts many `jq -n inputs`, or one that never ends | At most 32 threads per execution, with its memory, work and time limits; a thread ends with its command | MITIGATED |
 | Nested extglob groups (TM-DOS-165) | `@($(@($(…` with quotes makes a script of 500 bytes take seconds and gigabytes to parse | Text inside a group is copied as written at each level, so it does not grow | MITIGATED |
+| Memory limit per live shell (TM-DOS-166) | 60 background jobs, or nested subshells, each hold the whole `max_total_variable_bytes`, or copy large functions | All live shells of an instance share `MemoryLimits`; copies of inherited data have one capped allowance; function definitions are shared | MITIGATED |
+| Memory built from text (TM-DOS-167) | A dense 8 MB `sed`, `grep -f` or `python3` program takes gigabytes once parsed, and so does shell code in many jobs | Parsed shell code is measured and capped per instance; running commands share one pool of 4 x `max_live_intermediate_bytes` for programs, regexes, lines and words; long patterns are refused before they are compiled | MITIGATED |
 
 **Configuration:**
 ```rust

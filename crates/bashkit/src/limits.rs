@@ -71,6 +71,8 @@ pub struct ExecutionLimits {
 
     /// Maximum bytes held by explicitly leased buffers and command hash entries at once.
     /// Persistent hash entries count against each new execution budget.
+    /// Running commands may take four times this together for what they build
+    /// from their input: parsed programs, compiled patterns, lists of lines.
     /// Default: 32MB
     pub max_live_intermediate_bytes: u64,
 
@@ -1011,6 +1013,7 @@ struct ExecutionBudgetInner {
     work_units: AtomicU64,
     input_bytes: AtomicU64,
     live_bytes: AtomicU64,
+    work_bytes: AtomicU64,
     deadline: Option<Instant>,
     run_time: RunTime,
     cancelled: Arc<AtomicBool>,
@@ -1056,6 +1059,7 @@ impl ExecutionBudget {
                 work_units: AtomicU64::new(0),
                 input_bytes: AtomicU64::new(0),
                 live_bytes: AtomicU64::new(0),
+                work_bytes: AtomicU64::new(0),
                 deadline: Instant::now()
                     .checked_add(limits.timeout)
                     .and_then(|deadline| deadline.checked_add(Self::DEADLINE_GRACE)),
@@ -1310,6 +1314,100 @@ fn reserve_atomic(counter: &AtomicU64, amount: u64, limit: u64) -> Result<u64, u
             Err(observed) => current = observed,
         }
     }
+}
+
+/// How many times `max_live_intermediate_bytes` all [`WorkMemory`] may take.
+const WORK_MEMORY_FACTOR: u64 = 4;
+
+/// THREAT[TM-DOS-167]: what commands build from their input: parsed programs,
+/// compiled regexes, lists of lines and words. These take many times the size
+/// of the text, so a limit on the text does not bound them, and a limit per
+/// command does not bound commands that run at the same time.
+///
+/// Unlike [`ExecutionBudgetLease`], running out fails one command and leaves
+/// the request alive. Charge before building, from a count of the text
+/// ([`count_lines`], [`count_tokens`]): afterwards the memory has been used.
+#[derive(Debug, Default)]
+pub(crate) struct WorkMemory {
+    budget: Option<ExecutionBudget>,
+    bytes: u64,
+}
+
+/// [`WorkMemory`] is full; holds the limit in bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("memory limit ({0} bytes) exceeded")]
+pub(crate) struct WorkMemoryExceeded(pub(crate) u64);
+
+impl WorkMemory {
+    /// Empty. Without a budget (outside an interpreter) it has no limit.
+    pub(crate) fn new(budget: Option<ExecutionBudget>) -> Self {
+        Self { budget, bytes: 0 }
+    }
+
+    pub(crate) fn grow(&mut self, bytes: usize) -> Result<(), WorkMemoryExceeded> {
+        let bytes = u64::try_from(bytes).unwrap_or(u64::MAX);
+        if let Some(budget) = &self.budget {
+            let limit = budget
+                .inner
+                .max_live_bytes
+                .saturating_mul(WORK_MEMORY_FACTOR);
+            reserve_atomic(&budget.inner.work_bytes, bytes, limit)
+                .map_err(|_| WorkMemoryExceeded(limit))?;
+        }
+        self.bytes = self.bytes.saturating_add(bytes);
+        Ok(())
+    }
+
+    /// Hold `bytes` in all, for storage that grows in small steps. Less than
+    /// one step is not charged, which keeps ordinary commands off the counter.
+    pub(crate) fn cover(&mut self, bytes: usize) -> Result<(), WorkMemoryExceeded> {
+        const STEP: usize = 64 * 1024;
+        let held = usize::try_from(self.bytes).unwrap_or(usize::MAX);
+        if bytes <= held.max(STEP) {
+            return Ok(());
+        }
+        self.grow((bytes - held).saturating_add(STEP))
+    }
+}
+
+impl Drop for WorkMemory {
+    fn drop(&mut self) {
+        if let Some(budget) = &self.budget {
+            budget
+                .inner
+                .work_bytes
+                .fetch_sub(self.bytes, Ordering::Relaxed);
+        }
+    }
+}
+
+/// Lines of `text`, counting an unfinished last one.
+pub(crate) fn count_lines(text: impl AsRef<[u8]>) -> usize {
+    let newlines = text.as_ref().iter().filter(|b| **b == b'\n').count();
+    newlines + 1
+}
+
+/// Words of `text` between blanks and newlines, at least one.
+pub(crate) fn count_words(text: impl AsRef<[u8]>) -> usize {
+    let text = text.as_ref();
+    let starts = |at: usize| {
+        !text[at].is_ascii_whitespace() && (at == 0 || text[at - 1].is_ascii_whitespace())
+    };
+    (0..text.len()).filter(|at| starts(*at)).count().max(1)
+}
+
+/// Upper bound on the tokens a parser can find in `text`: runs of word
+/// characters, and every other character that is not a blank. Long literals
+/// therefore cost little, and dense code is charged for each of its parts.
+pub(crate) fn count_tokens(text: impl AsRef<[u8]>) -> usize {
+    let mut in_word = false;
+    let mut tokens = 1;
+    for &byte in text.as_ref() {
+        let word = byte.is_ascii_alphanumeric() || byte == b'_' || byte >= 0x80;
+        tokens += usize::from(!matches!(byte, b' ' | b'\t' | b'\r') && !(word && in_word));
+        in_word = word;
+    }
+    tokens
 }
 
 /// RAII lease for bytes held in a live/intermediate request buffer.
@@ -1778,7 +1876,12 @@ pub const DEFAULT_MAX_FUNCTION_BODY_BYTES: usize = 1_000_000; // 1MB
 /// Memory limits for a Bash instance.
 ///
 /// Controls the maximum amount of interpreter-level memory
-/// (variables, arrays, functions) a single instance can consume.
+/// (variables, arrays, functions) a single instance can consume. All shells of
+/// a script that are alive at the same time share the limits: background jobs,
+/// coprocs, pipeline stages and subshells. What a subshell inherits counts once;
+/// the copies it may make of that data are capped at eight times
+/// `max_total_variable_bytes` (at least 4 MB) for the instance. When the cap is
+/// reached, `cmd &` fails with `fork: Cannot allocate memory`.
 #[derive(Debug, Clone)]
 pub struct MemoryLimits {
     /// Maximum number of scalar variables.
@@ -2095,6 +2198,52 @@ impl MemoryBudget {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn work_memory_is_shared_and_given_back() {
+        let limits = ExecutionLimits::new().max_live_intermediate_bytes(250_000);
+        let budget = ExecutionBudget::new(&limits, Arc::new(AtomicBool::new(false)));
+        let mut first = WorkMemory::new(Some(budget.clone()));
+        let mut second = WorkMemory::new(Some(budget.clone()));
+        first.grow(600_000).unwrap();
+        assert_eq!(second.grow(400_001), Err(WorkMemoryExceeded(1_000_000)));
+        // A refused charge takes nothing, and the request goes on.
+        second.grow(400_000).unwrap();
+        budget.check().unwrap();
+        assert!(first.grow(usize::MAX).is_err());
+        drop(first);
+        second.grow(600_000).unwrap();
+        drop(second);
+        WorkMemory::new(Some(budget)).grow(1_000_000).unwrap();
+        WorkMemory::new(None).grow(usize::MAX).unwrap();
+    }
+
+    #[test]
+    fn work_memory_covers_a_growing_total() {
+        let limits = ExecutionLimits::new().max_live_intermediate_bytes(250_000);
+        let mut memory = WorkMemory::new(Some(ExecutionBudget::new(
+            &limits,
+            Arc::new(AtomicBool::new(false)),
+        )));
+        memory.cover(60_000).unwrap();
+        assert_eq!(memory.bytes, 0);
+        memory.cover(100_000).unwrap();
+        let held = memory.bytes;
+        assert!(held >= 100_000);
+        memory.cover(100_001).unwrap();
+        assert_eq!(memory.bytes, held);
+        assert!(memory.cover(1_000_001).is_err());
+    }
+
+    #[test]
+    fn counts_of_text() {
+        assert_eq!(count_lines(""), 1);
+        assert_eq!(count_lines("a\nb\n"), 3);
+        assert_eq!(count_words(""), 1);
+        assert_eq!(count_words(" a  bc\nd "), 3);
+        assert_eq!(count_tokens("long_name_1 = 'text'"), 1 + 5);
+        assert_eq!(count_tokens("x=1;".repeat(100)), 1 + 400);
+    }
 
     #[test]
     fn test_default_limits() {

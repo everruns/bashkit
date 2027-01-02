@@ -30,6 +30,7 @@ mod raw;
 mod span;
 mod subst_scan;
 mod tokens;
+mod tree_size;
 
 pub use ast::*;
 pub use budget::{BudgetError, validate as validate_budget};
@@ -38,6 +39,7 @@ pub use lexer::{Lexer, SpannedToken};
 pub use print_cmd::function_string;
 pub(crate) use print_cmd::word_text;
 pub use span::{Position, Span};
+pub(crate) use tree_size::TreeSize;
 
 use crate::error::{Error, Result};
 use crate::limits::LimitExceeded;
@@ -5189,7 +5191,7 @@ fn add_stderr_to_pipe(cmd: &mut Command) {
 #[inline(never)]
 fn finish_command_list(
     first: Option<Box<Command>>,
-    rest: Vec<(ListOperator, Command)>,
+    mut rest: Vec<(ListOperator, Command)>,
     span: Span,
 ) -> Result<Option<Box<Command>>> {
     let Some(first) = first else {
@@ -5198,6 +5200,7 @@ fn finish_command_list(
     if rest.is_empty() {
         Ok(Some(first))
     } else {
+        rest.shrink_to_fit();
         Ok(Some(Box::new(Command::List(CommandList {
             first,
             rest,
@@ -5208,10 +5211,11 @@ fn finish_command_list(
 
 #[inline(never)]
 fn finish_pipeline(
-    commands: Vec<Command>,
+    mut commands: Vec<Command>,
     negated: bool,
     span: Span,
 ) -> Result<Option<Box<Command>>> {
+    commands.shrink_to_fit();
     Ok(Some(Box::new(Command::Pipeline(Pipeline {
         negated,
         commands,
@@ -5275,6 +5279,11 @@ fn finish_word(
     // Every part quoted (`'a'"$x"`, `"$x"""`): the word is quoted, so its
     // expansions are not field-split.
     let quoted = saw_quote_marker && part_quoted.iter().all(|q| *q);
+    // A vector grows to four parts at the first push, and nearly every word
+    // has one. The tree lives as long as its function, so give that back:
+    // it is most of the size of parsed code (TM-DOS-167).
+    parts.shrink_to_fit();
+    part_quoted.shrink_to_fit();
     Word {
         parts,
         quoted,
@@ -5289,10 +5298,12 @@ fn finish_word(
 #[inline(never)]
 fn finish_simple_command(
     mut words: Vec<Word>,
-    assignments: Vec<Assignment>,
-    redirects: Vec<Redirect>,
+    mut assignments: Vec<Assignment>,
+    mut redirects: Vec<Redirect>,
     span: Span,
 ) -> Result<Option<SimpleCommand>> {
+    assignments.shrink_to_fit();
+    redirects.shrink_to_fit();
     // Handle assignment-only and redirect-only commands (`VAR=value`,
     // `< file`, `> file`): bash runs them as null commands that still
     // perform their assignments/redirections (#2448: `$(<file)`).
@@ -5311,6 +5322,7 @@ fn finish_simple_command(
     }
 
     let name = words.remove(0);
+    words.shrink_to_fit();
     let args = words;
 
     Ok(Some(SimpleCommand {

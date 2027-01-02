@@ -1056,6 +1056,13 @@ impl Builtin for Grep {
             // A final newline ends the last pattern; it does not add an
             // empty one. An empty file holds no patterns at all.
             let text = text.strip_suffix('\n').unwrap_or(&text);
+            // Before splitting: a list of short patterns takes many times its text.
+            if content.len() > super::search_common::MAX_PATTERN_BYTES {
+                return Ok(ExecResult::err(
+                    format!("grep: {}\n", super::grep_pattern::TOO_BIG),
+                    2,
+                ));
+            }
             if !content.is_empty() {
                 split_patterns(text, &mut patterns);
             }

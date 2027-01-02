@@ -25,7 +25,9 @@ use regex_automata::nfa::thompson;
 use regex_automata::{Anchored, Input, MatchKind};
 
 use crate::builtins::limits::RUNTIME_REGEX_CACHE_ENTRIES;
-use crate::builtins::search_common::{REGEX_DFA_SIZE_LIMIT, REGEX_SIZE_LIMIT};
+use crate::builtins::search_common::{
+    MAX_PATTERN_BYTES, REGEX_DFA_SIZE_LIMIT, REGEX_SIZE_LIMIT, compiled_regex_bytes,
+};
 
 pub(crate) struct AwkRegex {
     re: Regex,
@@ -46,6 +48,9 @@ pub(crate) struct RegexError(pub(crate) String);
 
 impl AwkRegex {
     pub(crate) fn new(ere: &str, icase: bool) -> Result<AwkRegex, RegexError> {
+        if ere.len() > MAX_PATTERN_BYTES {
+            return Err(RegexError("regular expression too big".to_string()));
+        }
         let t = translate(ere);
         let mut pat = String::with_capacity(t.pattern.len() + 8);
         pat.push_str(if icase { "(?si)" } else { "(?s)" });
@@ -513,29 +518,31 @@ fn class_lit(out: &mut String, c: char) {
 pub(crate) struct RegexCache {
     entries: HashMap<(Arc<str>, bool), Result<Arc<AwkRegex>, String>>,
     order: VecDeque<(Arc<str>, bool)>,
+    /// Estimated size of the compiled entries.
     bytes: usize,
 }
+
+/// Most that a run's cached regexes hold.
+const CACHED_REGEX_BYTES: usize = 4 * REGEX_SIZE_LIMIT;
 
 impl RegexCache {
     pub(crate) fn get(&mut self, pattern: &str, icase: bool) -> Result<Arc<AwkRegex>, String> {
         if let Some(r) = self.entries.get(&(Arc::from(pattern), icase)) {
             return r.clone();
         }
-        if pattern.len() > REGEX_SIZE_LIMIT {
-            return Err("regular expression too big".to_string());
-        }
+        let bytes = compiled_regex_bytes(pattern);
         let compiled = AwkRegex::new(pattern, icase).map(Arc::new).map_err(|e| e.0);
         while self.entries.len() >= RUNTIME_REGEX_CACHE_ENTRIES
-            || self.bytes + pattern.len() > REGEX_SIZE_LIMIT
+            || self.bytes + bytes > CACHED_REGEX_BYTES
         {
             let Some(old) = self.order.pop_front() else {
                 break;
             };
-            self.bytes -= old.0.len();
+            self.bytes -= compiled_regex_bytes(&old.0);
             self.entries.remove(&old);
         }
         let key: (Arc<str>, bool) = (Arc::from(pattern), icase);
-        self.bytes += pattern.len();
+        self.bytes += bytes;
         self.order.push_back(key.clone());
         self.entries.insert(key, compiled.clone());
         compiled

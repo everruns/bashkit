@@ -19,7 +19,7 @@ use super::input_pieces::InputPieces;
 use super::{Builtin, BuiltinHelper, Context, resolve_path};
 use crate::error::Result;
 use crate::interpreter::ExecResult;
-use crate::limits::{BudgetedBytes, ExecutionBudget};
+use crate::limits::{BudgetedBytes, ExecutionBudget, count_words};
 
 /// The fmt builtin.
 ///
@@ -297,12 +297,24 @@ impl Builtin for Fmt {
         let mut stderr = String::new();
         let mut exit_code = 0;
         for file in files {
+            // A paragraph can be the whole input, kept as words (TM-DOS-167).
+            let mut memory = ctx.work_memory("fmt", 0)?;
+            let mut charge = |input: &[u8]| {
+                memory
+                    .grow(count_words(input) * 150)
+                    .map_err(|e| crate::Error::Execution(format!("fmt: {e}")))
+            };
             let input: InputPieces = if file == "-" {
-                ctx.take_stdin().unwrap_or_default().into()
+                let input = ctx.take_stdin().unwrap_or_default();
+                charge(input.as_bytes())?;
+                input.into()
             } else {
                 let path = resolve_path(ctx.cwd, file);
                 match ctx.fs.read_file(&path).await {
-                    Ok(bytes) => bytes.into(),
+                    Ok(bytes) => {
+                        charge(&bytes)?;
+                        bytes.into()
+                    }
                     Err(e) => {
                         stderr.push_str(&format!(
                             "fmt: cannot open '{file}' for reading: {}\n",

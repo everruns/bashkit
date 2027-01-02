@@ -957,6 +957,15 @@ impl Builtin for TypeScript {
         let limits = self.effective_limits(remaining);
         ctx.consume_budget_input(code.len())?;
         ctx.consume_budget_work(u64::try_from(code.len().div_ceil(64)).unwrap_or(u64::MAX))?;
+        // THREAT[TM-DOS-167]: the heap limit does not see parsing and compiling,
+        // measured at 180 bytes for each token.
+        let _memory = match ctx.work_memory("ts", crate::limits::count_tokens(&code) * 192) {
+            Ok(memory) => memory,
+            Err(crate::Error::Execution(message)) => {
+                return Ok(ExecResult::err(format!("{message}\n"), 1));
+            }
+            Err(e) => return Err(e),
+        };
         // Important security decision: each entry pays a fixed admission cost
         // here plus the wall-clock time its VM steps actually run (see
         // `charge_vm_time`), so repeated entries share one budget without the
