@@ -1,0 +1,20 @@
+description = "what the substitutions in the words of a call write to stderr comes out once, also when the call streams its own output (#3395)"
+template = "readonly r=1; f() { echo out; }; q() { :; }; echo 'echo t' > t; {call}{end}\necho \"end $?\""
+
+[axes]
+call = [
+  "f $(echo e >&2)",
+  "q $(echo e >&2)",
+  "eval 'echo i' $(echo e >&2)",
+  "eval : $(echo e >&2)",
+  ". ./t $(echo e >&2)",
+  "command eval 'echo i' $(echo e >&2)",
+  "builtin eval 'echo i' $(echo e >&2)",
+  "r=2 f",
+  "r=2 q",
+  "r=2 eval 'echo i'",
+  "v=$(echo e >&2) f",
+  "set -x; f a",
+  "echo i $(echo e >&2)",
+]
+end = ["", " > o; cat o", " 2> o; cat o", " 2>&1", " | cat", " 2>&1 | cat", " > o 2>&1; cat o", " &> /dev/null", " || echo no"]

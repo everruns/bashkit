@@ -1,0 +1,38 @@
+description = "readonly functions, `cd` with a readonly PWD or OLDPWD, and a coproc with a readonly name keep what is readonly, in every context (#3395)"
+emit_every = 2
+template = "f() { echo a; }; g() { echo g; }; readonly -f f; {context}\necho \"end $?\"; f"
+
+[axes]
+context = [
+  "{use}; echo \"more $?\"",
+  "if {use}; then echo yes; else echo no; fi",
+  "{use} || echo or",
+  "( {use}; echo \"in $?\"; f ); f",
+  "x=$({use}; echo \"in $?\"; f); echo \"$x\"",
+  "{ {use}; f; } | cat",
+  "h() { {use}; echo \"in $?\"; f; }; h",
+  "eval '{use}'; f",
+  "set -e; trap 'echo bye' EXIT; {use}; echo more",
+]
+use = [
+  "f() { echo b; }",
+  "function f { echo b; }",
+  "unset -f f",
+  "unset f",
+  "unset -f f g",
+  "declare +r -f f",
+  "declare -fr g",
+  "declare -F",
+  "declare -Fr",
+  "declare -fp",
+  "declare -f f",
+  "readonly -f",
+  "readonly -f nope g",
+  "readonly -f g; g() { echo b; }",
+  "{ readonly PWD; cd /; }",
+  "{ readonly OLDPWD; cd /; }",
+  "{ readonly PWD; cd /; cd /tmp; pwd; }",
+  "{ readonly PWD; pushd / > /dev/null; pwd; }",
+  "{ cd /tmp; pushd / > /dev/null; popd > /dev/null; pwd; }",
+  "{ cd /; pushd /tmp > /dev/null; cd -; }",
+]

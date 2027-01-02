@@ -3523,6 +3523,19 @@ impl Interpreter {
         )
     }
 
+    fn is_function_readonly(&self, name: &str) -> bool {
+        self.is_var_readonly(&declare::function_attrs_key(name))
+    }
+
+    /// `unset` of a function: false when it is readonly.
+    fn unset_function(&mut self, name: &str) -> bool {
+        let refused = self.is_function_readonly(name);
+        if !refused {
+            self.remove_function(name);
+        }
+        !refused
+    }
+
     fn remove_function(&mut self, name: &str) {
         if let Some(func) = self.scoped.functions.get(name) {
             let bytes = self.function_retained_bytes(func);
@@ -8693,6 +8706,7 @@ impl Interpreter {
         self.sync_dir_stack();
         self.assoc_arrays_mut().clear();
         self.functions_mut().clear();
+        self.var_attrs_mut().retain(|name, _| !name.ends_with("()"));
         self.namerefs_mut().clear();
         // Aliases are parse-time anyway, but a fresh `bash -c` would not have
         // user-defined aliases — drop them for consistency.
@@ -10468,6 +10482,16 @@ impl Interpreter {
         self.queue_shell_stderr(&line.into());
     }
 
+    /// Whether `name` runs shell code, whose commands write their own output.
+    fn emits_as_it_goes(&self, name: &str, args: &[String]) -> bool {
+        let runs_text = |name: &str| matches!(name, "eval" | "source" | ".");
+        self.scoped.functions.contains_key(name)
+            || runs_text(name)
+            // `command eval ...`
+            || matches!(name, "command" | "builtin")
+                && args.iter().find(|arg| !arg.starts_with('-')).is_some_and(|arg| runs_text(arg))
+    }
+
     /// Queue a message of this shell itself. `queue_subst_stderr` is for text
     /// that has been through fd 2 already.
     fn queue_shell_stderr(&mut self, message: &crate::StreamData) {
@@ -10484,7 +10508,6 @@ impl Interpreter {
         &'a mut self,
         name: &'a str,
         args: &'a [String],
-        redirected: bool,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
         Box::pin(async move {
             let prefix = self.xtrace_prefix().await;
@@ -10530,21 +10553,6 @@ impl Interpreter {
             self.queue_xtrace_line(&prefix, &body);
             for line in after {
                 self.queue_xtrace_line(&prefix, &line);
-            }
-            // A function body, `eval` and `source` stream their own output as
-            // they run, which makes the enclosing list skip streaming this
-            // command's result: write the queued lines now (they stay queued
-            // for the returned result). Not when the command's own output
-            // redirects hold that streaming back (`f 2>&1`).
-            if !redirected
-                && (matches!(name, "eval" | "source" | ".")
-                    || self.scoped.functions.contains_key(name))
-            {
-                let pending = self.subst_stderr.clone();
-                let before = self.output_emit_count;
-                self.maybe_emit_output(&crate::StreamData::new(), &pending, before)
-                    .await
-                    .ok();
             }
         })
     }
@@ -10808,8 +10816,7 @@ impl Interpreter {
             }
 
             if self.is_xtrace_enabled() {
-                let redirected = Self::has_output_redirect(&command.redirects);
-                self.trace_simple_command(&name, &args, redirected).await;
+                self.trace_simple_command(&name, &args).await;
             }
 
             self.nofork_now = self.nofork_eligible(command);
@@ -10826,9 +10833,9 @@ impl Interpreter {
                 && !BASH_SHELL_BUILTINS.contains(&name.as_str()))
             .then(|| self.last_bg_pid.clone());
             let in_child = !command.redirects.is_empty() && self.runs_as_program(&name, &args);
-            // A function writes its output as it goes, so a report added to its
+            // Shell code writes its output as it goes, so a report added to its
             // result afterwards would be lost.
-            if !assign_stderr.is_empty() && self.scoped.functions.contains_key(&name) {
+            if !assign_stderr.is_empty() && self.emits_as_it_goes(&name, &args) {
                 self.queue_shell_stderr(&std::mem::take(&mut assign_stderr).into());
             }
             let mut result = self
@@ -11095,9 +11102,31 @@ impl Interpreter {
             // Stderr of this command's own `$(...)` words: claimed here so a
             // function body cannot route it through the call's redirects.
             let held = self.hold_subst_stderr();
+            // A function or `eval` streams what its commands write, and the
+            // caller then adds nothing: this goes out first.
+            let streams = self.output_callback.is_some()
+                && self.emits_as_it_goes(name, &args)
+                && !self.routes_own_output()
+                && self.subst_stderr_held.last().is_some_and(|h| !h.is_empty());
+            if streams {
+                let queued = self.subst_stderr_held.last().cloned().unwrap_or_default();
+                let nothing = crate::StreamData::new();
+                let (out, err) = if self.merge_stderr {
+                    (&queued, &nothing)
+                } else {
+                    (&nothing, &queued)
+                };
+                self.maybe_emit_output(out, err, self.output_emit_count)
+                    .await?;
+            }
+            let emitted = self.output_emit_count;
             let mut result = self
                 .execute_dispatched_command_inner(name, args, command, stdin)
                 .await;
+            if streams && let Ok(r) = &result {
+                self.maybe_emit_output(&r.stdout, &r.stderr, emitted)
+                    .await?;
+            }
             if !self.output_routed && self.routes_own_output() && result.is_ok() {
                 // The command's own output has yet to go through fd 2; this
                 // has been.
@@ -13655,7 +13684,12 @@ impl Interpreter {
 
         for arg in &var_args {
             if unset_function {
-                self.remove_function(arg.as_str());
+                if !self.unset_function(arg) {
+                    stderr.push_str(
+                        &self.diag(format!("unset: {arg}: cannot unset: readonly function\n")),
+                    );
+                    exit_code = 1;
+                }
                 continue;
             }
             // Only an explicit `-v` checks the name (bash).
@@ -13772,7 +13806,12 @@ impl Interpreter {
                     && !self.scoped.assoc_arrays.contains_key(&resolved)
                     && self.scoped.functions.contains_key(&resolved)
                 {
-                    self.remove_function(&resolved);
+                    if !self.unset_function(&resolved) {
+                        stderr.push_str(&self.diag(format!(
+                            "unset: {resolved}: cannot unset: readonly function\n"
+                        )));
+                        exit_code = 1;
+                    }
                     continue;
                 }
                 self.unset_variable(&resolved);
@@ -14804,7 +14843,9 @@ impl Interpreter {
                     if self.is_var_readonly(base) {
                         let base = base.to_string();
                         self.fail_readonly(result, &base, 1);
-                        readonly_failed = true;
+                        // `cd` reports a readonly PWD as well.
+                        readonly_failed =
+                            base != "OLDPWD" || result.control_flow != ControlFlow::None;
                         continue;
                     }
                     self.set_variable(name.clone(), value.clone());
@@ -16013,6 +16054,11 @@ impl Interpreter {
                 .collect();
             return ExecResult::err(self.diag(format!("`{shown}': not a valid identifier\n")), 1);
         }
+        // THREAT[TM-INJ-019]: a readonly function keeps its body.
+        if self.is_function_readonly(&func_def.name) {
+            let message = format!("{}: readonly function\n", func_def.name);
+            return ExecResult::err(self.diag(message), 1);
+        }
         // THREAT[TM-ISO-006]: Admit retained filename/key bytes before cloning
         // or inserting metadata. Sharing source storage prevents N deep copies;
         // conservative per-function charging bounds distinct-file retention too.
@@ -17112,7 +17158,9 @@ impl Interpreter {
             // `PWD=x` / `unset PWD` hold until the directory changes
             // (bash keeps PWD an ordinary variable that `cd` rewrites).
             "PWD" => {
-                if self.pwd_shadow.as_ref() == Some(&self.cwd) {
+                // `cd` cannot rewrite a readonly one.
+                let kept = self.is_var_readonly("PWD") && self.scoped.variables.contains_key("PWD");
+                if kept || self.pwd_shadow.as_ref() == Some(&self.cwd) {
                     return Cow::Owned(
                         self.scoped
                             .variables

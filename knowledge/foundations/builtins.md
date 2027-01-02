@@ -464,6 +464,12 @@ among them, nor is a readonly name in `declare`, `local`, `unset` or `wait -p`.
 `Interpreter::report_error` is the one place that decides it, and the matrix
 `reported-errors` compares it with bash (#3395).
 
+A readonly function (`readonly -f`, `declare -fr`) cannot be redefined or
+unset. Its attribute is in `var_attrs` under `name()`, which no variable can be
+called, so subshells and snapshots carry it. `cd`, `pushd` and `popd` with a
+readonly `PWD` or `OLDPWD` change the directory, report the name and fail.
+`export -f` still has no effect on a `bash -c` child.
+
 `time` is deliberately absent from the builtin registry. Bash grammar makes it
 a reserved-word wrapper around a complete pipeline, so the interpreter measures
 the AST directly. This preserves groups, functions, pipeline status, redirects,

@@ -163,6 +163,13 @@ pub(super) enum VarKind {
     Unset,
 }
 
+/// Where `var_attrs` holds the attributes of the function `name`. No variable
+/// has such a name, and subshells, snapshots and restores carry the entry like
+/// any other, so a readonly function stays one there.
+pub(super) fn function_attrs_key(name: &str) -> String {
+    format!("{name}()")
+}
+
 /// Is `s` usable as a nameref target: a name or `name[subscript]`.
 pub(super) fn valid_nameref_target(s: &str) -> bool {
     match s.find('[') {
@@ -544,7 +551,8 @@ impl Interpreter {
         names.extend(self.env.keys().cloned());
         names.extend(self.scoped.arrays.keys().cloned());
         names.extend(self.scoped.assoc_arrays.keys().cloned());
-        names.extend(self.scoped.var_attrs.keys().cloned());
+        let attrs = self.scoped.var_attrs.keys();
+        names.extend(attrs.filter(|n| !n.ends_with("()")).cloned());
         names.extend(self.scoped.namerefs.keys().cloned());
         names
             .into_iter()
@@ -765,7 +773,7 @@ impl Interpreter {
     }
 
     fn declaration_functions(
-        &self,
+        &mut self,
         cmd: &str,
         kind: DeclKind,
         opts: &DeclOpts,
@@ -774,33 +782,61 @@ impl Interpreter {
         // `-F` lists names (`declare -f NAME` when listing all, the bare
         // name for an operand); `-f` prints bodies as bash's print_cmd does.
         let show = |name: &str, listing_all: bool| match self.scoped.functions.get(name) {
-            Some(_) if opts.function_names && listing_all => format!("declare -f {name}\n"),
-            Some(_) if opts.function_names => format!("{name}\n"),
-            Some(f) => format!("{}\n", crate::parser::function_string(name, &f.body)),
+            Some(_) if opts.function_names && !listing_all => format!("{name}\n"),
+            Some(f) => {
+                let body = if opts.function_names {
+                    String::new()
+                } else {
+                    format!("{}\n", crate::parser::function_string(name, &f.body))
+                };
+                let readonly = self.is_function_readonly(name);
+                // The attributes are a line of their own after the body.
+                match (opts.function_names, readonly) {
+                    (_, true) if listing_all => format!("{body}declare -fr {name}\n"),
+                    (true, _) => format!("declare -f {name}\n"),
+                    _ => body,
+                }
+            }
             None => String::new(),
         };
         let mut out = String::new();
         let mut err = String::new();
         let mut status = 0;
+        let mut make_readonly = Vec::new();
         if names.is_empty() {
-            if matches!(kind, DeclKind::Declare | DeclKind::Local) {
-                let mut fnames: Vec<&String> = self.scoped.functions.keys().collect();
+            let only_readonly = kind == DeclKind::Readonly || opts.on.readonly;
+            if kind != DeclKind::Export {
+                let mut fnames: Vec<&String> = self
+                    .scoped
+                    .functions
+                    .keys()
+                    .filter(|name| !only_readonly || self.is_function_readonly(name))
+                    .collect();
                 fnames.shared_sort();
                 for f in fnames {
                     out.push_str(&show(f, true));
                 }
             }
         } else {
+            let sets = opts.on.readonly || opts.on.export || opts.off.readonly || opts.off.export;
             for name in names {
                 if !self.scoped.functions.contains_key(name.as_str()) {
                     status = 1;
                     if matches!(kind, DeclKind::Export | DeclKind::Readonly) {
                         err.push_str(&self.diag(format!("{cmd}: {name}: not a function\n")));
                     }
-                } else if matches!(kind, DeclKind::Declare | DeclKind::Local) {
-                    out.push_str(&show(name, false));
+                } else if kind == DeclKind::Readonly || opts.on.readonly {
+                    make_readonly.push(name);
+                } else if opts.off.readonly && self.is_function_readonly(name) {
+                    status = 1;
+                    err.push_str(&self.diag(format!("{cmd}: {name}: readonly function\n")));
+                } else if matches!(kind, DeclKind::Declare | DeclKind::Local) && !sets {
+                    out.push_str(&show(name, opts.print));
                 }
             }
+        }
+        for name in make_readonly {
+            self.add_var_attr(&function_attrs_key(name), VarAttrs::READONLY);
         }
         ExecResult {
             stdout: out.into(),

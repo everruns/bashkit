@@ -10,10 +10,20 @@ use async_trait::async_trait;
 use std::path::PathBuf;
 
 use super::limits::DIRSTACK_MAX_SIZE as MAX_DIRSTACK_SIZE;
-use super::{Builtin, Context};
+use super::navigation::enter_directory;
+use super::{Builtin, BuiltinSideEffect, Context};
 use crate::error::Result;
 use crate::fs::vfs_join;
 use crate::interpreter::ExecResult;
+
+/// The command fails because `$PWD` or `$OLDPWD` is readonly. The stack stays
+/// as it is, but the shell is in the new directory (bash).
+fn refused(side_effects: Vec<BuiltinSideEffect>) -> ExecResult {
+    ExecResult {
+        side_effects,
+        ..ExecResult::err("", 1)
+    }
+}
 
 fn normalize_path(base: &std::path::Path, target: &str) -> PathBuf {
     let path = if target.starts_with('/') {
@@ -165,7 +175,10 @@ impl Builtin for Pushd {
                         1,
                     ));
                 }
-                *ctx.cwd = new_path;
+                let effects = enter_directory(&mut ctx, new_path);
+                if !effects.is_empty() {
+                    return Ok(refused(effects));
+                }
             }
             if let Some(shell) = ctx.shell.as_mut() {
                 *shell.dir_stack = list.into_iter().skip(1).rev().collect();
@@ -191,11 +204,14 @@ impl Builtin for Pushd {
                 ));
             }
             let old_cwd = ctx.cwd.to_string_lossy().to_string();
+            let effects = enter_directory(&mut ctx, new_path);
+            if !effects.is_empty() {
+                return Ok(refused(effects));
+            }
             if let Some(shell) = ctx.shell.as_mut() {
                 shell.dir_stack.pop();
                 shell.dir_stack.push(old_cwd);
             }
-            *ctx.cwd = new_path;
             return Ok(ExecResult::ok(format!("{}\n", format_stack(&ctx))));
         };
         {
@@ -234,17 +250,21 @@ impl Builtin for Pushd {
             }
 
             let old_cwd = ctx.cwd.to_string_lossy().to_string();
+            // DoS guard: cap stack growth (the user can no longer forge size).
+            let depth = ctx.shell.as_ref().map_or(0, |s| s.dir_stack.len());
+            if depth >= MAX_DIRSTACK_SIZE {
+                return Ok(ExecResult::err(
+                    "pushd: directory stack full\n".to_string(),
+                    1,
+                ));
+            }
+            let effects = enter_directory(&mut ctx, new_path);
+            if !effects.is_empty() {
+                return Ok(refused(effects));
+            }
             if let Some(shell) = ctx.shell.as_mut() {
-                // DoS guard: cap stack growth (the user can no longer forge size).
-                if shell.dir_stack.len() >= MAX_DIRSTACK_SIZE {
-                    return Ok(ExecResult::err(
-                        "pushd: directory stack full\n".to_string(),
-                        1,
-                    ));
-                }
                 shell.dir_stack.push(old_cwd);
             }
-            *ctx.cwd = new_path;
             Ok(ExecResult::ok(format!("{}\n", format_stack(&ctx))))
         }
     }
@@ -284,9 +304,16 @@ impl Builtin for Popd {
         }
         // Entry 0 is the current directory: leaving it goes to the next one,
         // unless `-n` takes that one instead.
-        let removed = shell.dir_stack.remove(len - index.max(1));
+        let position = len - index.max(1);
         if index == 0 && !stay {
-            *ctx.cwd = normalize_path(ctx.cwd, &removed);
+            let directory = normalize_path(ctx.cwd, &shell.dir_stack[position]);
+            let effects = enter_directory(&mut ctx, directory);
+            if !effects.is_empty() {
+                return Ok(refused(effects));
+            }
+        }
+        if let Some(shell) = ctx.shell.as_mut() {
+            shell.dir_stack.remove(position);
         }
         Ok(ExecResult::ok(format!("{}\n", format_stack(&ctx))))
     }
