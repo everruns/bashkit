@@ -1050,6 +1050,10 @@ The matrices compare small inputs. Five sweeps cover size, with no bash needed
 - `limit_sweep_tests.rs`, commands: 80 commands print more than 1 MiB under the
   library's **default** limits; each gives all of it or fails. The CLI raises the
   limits, so a check through the CLI alone misses a library default (#3229).
+- `execution_budget_tests.rs`, EXIT traps: loop limits fail the host execution
+  in the top-level shell, a redirected exit, nested subshells, and command
+  substitution, with 20 and 80 iterations. Command limits fail at the
+  top-level EXIT boundary (#3398).
 - `growth_sweep_tests.rs`, time: filters and builders at one size and at four
   times that size, failing when the time grows like the square (`head -n` on a
   pipe did).

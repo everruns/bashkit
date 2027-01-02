@@ -18,6 +18,49 @@ fn assert_budget_exhausted(result: bashkit::Result<bashkit::ExecResult>) {
 }
 
 #[tokio::test]
+async fn exit_trap_loop_limit_fails_exec() {
+    for iterations in [20, 80] {
+        let handler = format!("trap 'for ((i = 0; i < {iterations}; i++)); do :; done' EXIT");
+        for script in [
+            format!("{handler}; :"),
+            format!("{handler}; exit 0 >out"),
+            format!("({handler})"),
+            format!("( ({handler}) )"),
+            format!("x=$({handler})"),
+        ] {
+            let mut bash = Bash::builder()
+                .limits(ExecutionLimits::new().max_loop_iterations(3))
+                .build();
+            let result = bash.exec(&script).await;
+            assert!(
+                matches!(
+                    result,
+                    Err(Error::ResourceLimit(LimitExceeded::MaxLoopIterations(3)))
+                ),
+                "{script}: {result:?}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn exit_trap_command_limit_fails_exec() {
+    let mut bash = Bash::builder()
+        .limits(ExecutionLimits::new().max_commands(10))
+        .build();
+    let result = bash
+        .exec("trap 'for ((i = 0; i < 20; i++)); do :; done' EXIT; echo last")
+        .await;
+    assert!(
+        matches!(
+            result,
+            Err(Error::ResourceLimit(LimitExceeded::MaxCommands(10)))
+        ),
+        "expected command limit exhaustion, got {result:?}"
+    );
+}
+
+#[tokio::test]
 /// TM-DOS-111: the `$(<file)` fast path is still an executed command.
 async fn command_substitution_file_read_respects_command_limit() {
     let limits = ExecutionLimits::new().max_commands(1);
