@@ -63,6 +63,10 @@ const CONSTRUCTS: &[&str] = &[
     "seq 1 3000 > big; while read -r l; do echo \"$l$l\"; done < big | wc -c",
     "coproc C { seq 1 3000; }; wc -l <&\"${C[0]}\"; wait",
     "seq 1 3000 & wait",
+    "for i in 1 2 3; do { a=({1..30}); sleep 0.01; echo ${#a[@]}; } & done; wait",
+    "for i in 1 2 3; do { f() { :; }; s=$(seq 1 300); sleep 0.01; echo ${#s}; } & done; wait",
+    "{ a=({1..30}); echo ${#a[@]}; } | { a=({1..30}); cat; echo ${#a[@]}; }",
+    "s=$(seq 1 300); (s+=$s; (s+=$s; (echo ${#s})); echo ${#s}); echo ${#s}",
     "echo {1..3000} | wc -w",
     "echo {a,b,c}{1..30}{x,y} | wc -w",
 ];

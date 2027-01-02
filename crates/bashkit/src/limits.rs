@@ -1778,7 +1778,12 @@ pub const DEFAULT_MAX_FUNCTION_BODY_BYTES: usize = 1_000_000; // 1MB
 /// Memory limits for a Bash instance.
 ///
 /// Controls the maximum amount of interpreter-level memory
-/// (variables, arrays, functions) a single instance can consume.
+/// (variables, arrays, functions) a single instance can consume. All shells of
+/// a script that are alive at the same time share the limits: background jobs,
+/// coprocs, pipeline stages and subshells. What a subshell inherits counts once;
+/// the copies it may make of that data are capped at eight times
+/// `max_total_variable_bytes` (at least 4 MB) for the instance. When the cap is
+/// reached, `cmd &` fails with `fork: Cannot allocate memory`.
 #[derive(Debug, Clone)]
 pub struct MemoryLimits {
     /// Maximum number of scalar variables.

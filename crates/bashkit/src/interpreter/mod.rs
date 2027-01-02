@@ -65,6 +65,7 @@ mod prompt;
 mod readline_bind;
 mod readline_defaults;
 mod redirection;
+mod shell_memory;
 mod state;
 mod stdin;
 mod stdin_demand;
@@ -446,7 +447,7 @@ pub(crate) struct ShellRef<'a> {
     /// alongside baked-in ones, matching `Bash::builtin_names()`.
     pub(crate) host_builtins: Option<&'a crate::builtins::BuiltinRegistry>,
     /// Defined shell functions (read-only, accessed via `has_function`).
-    pub(crate) functions: &'a HashMap<String, FunctionDef>,
+    pub(crate) functions: &'a HashMap<String, Arc<FunctionDef>>,
     /// Indexed and associative arrays (read-only; prompt variables for
     /// [`SessionCode`]).
     pub(crate) arrays: &'a HashMap<String, arrays::IndexedArray>,
@@ -687,7 +688,7 @@ fn merged_builtin_names(
 pub(crate) struct SessionCode<'a> {
     pub(crate) traps: &'a HashMap<String, String>,
     pub(crate) aliases: &'a HashMap<String, String>,
-    pub(crate) functions: &'a HashMap<String, FunctionDef>,
+    pub(crate) functions: &'a HashMap<String, Arc<FunctionDef>>,
     pub(crate) builtins: &'a HashMap<String, Arc<dyn Builtin>>,
     pub(crate) host_builtins: Option<&'a crate::builtins::BuiltinRegistry>,
     pub(crate) variables: &'a HashMap<String, String>,
@@ -1798,7 +1799,9 @@ struct ScopedState {
     /// Associative arrays (`declare -A`): name -> key -> value.
     assoc_arrays: Arc<HashMap<String, arrays::AssocArray>>,
     /// Defined shell functions.
-    functions: Arc<HashMap<String, FunctionDef>>,
+    /// The definitions are shared: a syntax tree takes many times its source,
+    /// and every shell that defines a function copies this map (TM-DOS-166).
+    functions: Arc<HashMap<String, Arc<FunctionDef>>>,
     /// Definition filenames share storage with source frames. Charge each
     /// function's filename and metadata key conservatively to the function
     /// byte budget, even when several definitions share the same allocation.
@@ -1838,7 +1841,11 @@ struct PipelineAcc {
 }
 
 /// Subshell state a pipeline stage rolls back.
-type StageSnapshot = (SubshellSnapshot, Vec<CallFrame>);
+type StageSnapshot = (
+    SubshellSnapshot,
+    Vec<CallFrame>,
+    crate::limits::ExecutionBudgetLease,
+);
 
 /// State held across one pipeline stage (see `enter_pipeline_stage`).
 struct PipelineStageScope {
@@ -2011,6 +2018,8 @@ struct SubshellSnapshot {
     stdin: stdin::ShellStdin,
     job_stdin: stdin::JobStdin,
     memory_budget: crate::limits::MemoryBudget,
+    /// What the subshell may copy of the state above.
+    _inherited: shell_memory::InheritedCopy,
     scope: Arc<output::OutputScope>,
     exec_fd_table: HashMap<i32, FdTarget>,
     input_fds: HashMap<i32, coproc::InputFd>,
@@ -2236,7 +2245,7 @@ pub struct Interpreter {
     /// Per-instance memory limits
     memory_limits: crate::limits::MemoryLimits,
     /// Memory budget tracker
-    memory_budget: crate::limits::MemoryBudget,
+    memory_budget: shell_memory::ShellMemory,
     // THREAT[TM-DOS-060]: Assignment helpers are called from many infallible
     // expansion paths. Remember the first rejected write and fail execution at
     // the next interpreter boundary; never report a dropped assignment as success.
@@ -3051,7 +3060,7 @@ impl Interpreter {
             limits: ExecutionLimits::default(),
             session_limits: SessionLimits::default(),
             memory_limits: crate::limits::MemoryLimits::default(),
-            memory_budget: crate::limits::MemoryBudget::default(),
+            memory_budget: Default::default(),
             memory_limit_error: Default::default(),
             trace: crate::trace::TraceCollector::default(),
             counters: ExecutionCounters::new(),
@@ -3323,7 +3332,7 @@ impl Interpreter {
             limits: self.limits.clone(),
             session_limits: self.session_limits.clone(),
             memory_limits: self.memory_limits.clone(),
-            memory_budget: self.memory_budget.clone(),
+            memory_budget: self.memory_budget.fork(self.uncounted_text()),
             memory_limit_error: Default::default(),
             trace: crate::trace::TraceCollector::new(self.trace.mode()),
             counters: self.counters.fork_shared(),
@@ -3510,7 +3519,7 @@ impl Interpreter {
     }
 
     #[inline]
-    fn functions_mut(&mut self) -> &mut HashMap<String, FunctionDef> {
+    fn functions_mut(&mut self) -> &mut HashMap<String, Arc<FunctionDef>> {
         Arc::make_mut(&mut self.scoped.functions)
     }
 
@@ -3570,6 +3579,29 @@ impl Interpreter {
     fn refuse(&self, limit: crate::limits::LimitExceeded) {
         // The first one recorded is the cause; later ones follow from it.
         let _ = self.memory_limit_error.set(limit);
+    }
+
+    /// Text a subshell inherits and may copy that `MemoryBudget` leaves out.
+    fn uncounted_text(&self) -> usize {
+        [&self.scoped.aliases, &self.scoped.traps]
+            .into_iter()
+            .flat_map(|map| map.iter())
+            .map(|(name, text)| name.len() + text.len())
+            .sum()
+    }
+
+    /// bash reports fork failures with the shell name only (no line).
+    fn fork_refused(&self, no_memory: bool) -> String {
+        let name = self.diag_name();
+        if no_memory {
+            return format!(
+                "{name}: fork: Cannot allocate memory (limit of shell state copied by live subshells reached)\n"
+            );
+        }
+        format!(
+            "{name}: fork: retry: Resource temporarily unavailable (max {} background jobs, {} nested)\n",
+            self.limits.max_background_jobs, self.limits.max_subshell_depth
+        )
     }
 
     /// `refuse` for a cap without a `LimitExceeded` of its own.
@@ -3781,6 +3813,7 @@ impl Interpreter {
     /// preserved — they are persistent session configuration.
     pub fn reset_transient_state(&mut self) {
         self.memory_limit_error.take();
+        self.memory_budget.forget_other_shells();
         self.nofork = Arc::default();
         self.nofork_now = false;
         self.bashpid = 0;
@@ -4277,7 +4310,7 @@ impl Interpreter {
     pub(crate) fn restored_functions<'a>(
         &'a self,
         state: &'a ShellState,
-    ) -> impl Iterator<Item = Result<(String, FunctionDef)>> + 'a {
+    ) -> impl Iterator<Item = Result<(String, Arc<FunctionDef>)>> + 'a {
         let mut budget = crate::limits::MemoryBudget::default();
         let mut functions: Vec<_> = state.functions.iter().collect();
         functions.sort_unstable_by_key(|(name, _)| *name);
@@ -4292,14 +4325,14 @@ impl Interpreter {
             let bytes = function_storage_bytes(&parsed);
             budget.check_function_insert(bytes, true, 0, &self.memory_limits)?;
             budget.record_function_insert(bytes, true, 0);
-            Ok((name.clone(), parsed))
+            Ok((name.clone(), Arc::new(parsed)))
         })
     }
 
     pub(crate) fn apply_shell_state(
         &mut self,
         state: &ShellState,
-        restored_functions: HashMap<String, FunctionDef>,
+        restored_functions: HashMap<String, Arc<FunctionDef>>,
     ) {
         self.env = Arc::new(state.env.clone());
         let mut restored_variables = state.variables.clone();
@@ -4349,9 +4382,9 @@ impl Interpreter {
             .scoped
             .functions
             .values()
-            .map(function_storage_bytes)
+            .map(|func| function_storage_bytes(func))
             .sum();
-        self.memory_budget = crate::limits::MemoryBudget::recompute_from_state(
+        let mut budget = crate::limits::MemoryBudget::recompute_from_state(
             &self.scoped.variables,
             &state.arrays,
             &state.assoc_arrays,
@@ -4362,11 +4395,9 @@ impl Interpreter {
         // Keep live budget consistent with validate_shell_state_restore_limits,
         // which counts the restored `$!` toward variable bytes.
         if let Some(last_bg_pid) = &self.last_bg_pid {
-            self.memory_budget.variable_bytes = self
-                .memory_budget
-                .variable_bytes
-                .saturating_add(last_bg_pid.len());
+            budget.variable_bytes = budget.variable_bytes.saturating_add(last_bg_pid.len());
         }
+        self.memory_budget.replace(budget);
     }
 
     fn migrate_legacy_attr_markers(
@@ -9398,7 +9429,7 @@ impl Interpreter {
                 crate::limits::ExecutionBudgetLease,
             )>::try_with_capacity(Some(&self.execution_budget), producers.len())?;
         for command in producers {
-            let fork_storage = self.pipeline_fork_storage()?;
+            let fork_storage = self.fork_storage()?;
             let pipe = pipe::Pipe::new_admitted(&self.execution_budget)?;
             let mut child = self.fork_for_job();
             child.stdin = match (&input, &stdin) {
@@ -9707,7 +9738,17 @@ impl Interpreter {
             self.execution_budget.consume_work(1)?;
             self.counters.tick_command(&self.limits)?;
         }
-        let saved = subshell.then(|| (self.snapshot_subshell_state(), self.call_stack.clone()));
+        // THREAT[TM-DOS-166]: nested pipelines each keep a copy of `$@`.
+        let saved = if subshell {
+            let storage = self.call_stack_storage()?;
+            Some((
+                self.snapshot_subshell_state(),
+                self.call_stack.clone(),
+                storage,
+            ))
+        } else {
+            None
+        };
         // bash counts compound stages, not simple commands (`echo
         // $BASH_SUBSHELL | cat` prints 0, `{ echo $BASH_SUBSHELL; } | cat` 1).
         // A `( )` stage reuses the stage fork, so it is counted once.
@@ -9752,7 +9793,7 @@ impl Interpreter {
         let PipelineStageScope {
             saved, prev_stdin, ..
         } = scope;
-        let Some((snap, call_stack)) = saved else {
+        let Some((snap, call_stack, _storage)) = saved else {
             self.leave_stdin(prev_stdin);
             return result;
         };
@@ -9809,16 +9850,12 @@ impl Interpreter {
             // The cap is session-wide (nested jobs share it) and a job is a
             // subshell for nesting depth, so `f(){ f & f & }; f` stays bounded.
             let slot = self.jobs.try_claim(self.limits.max_background_jobs);
+            let storage = self.fork_storage();
+            let no_memory = storage.is_err();
             let mut child = self.fork_for_job();
             let depth_ok = child.counters.push_subshell(&child.limits).is_ok();
-            let Some(slot) = slot.filter(|_| depth_ok) else {
-                // bash reports fork failures with the shell name only (no line).
-                let msg = format!(
-                    "{}: fork: retry: Resource temporarily unavailable (max {} background jobs, {} nested)\n",
-                    self.diag_name(),
-                    self.limits.max_background_jobs,
-                    self.limits.max_subshell_depth
-                );
+            let (Some(slot), Ok(storage)) = (slot.filter(|_| depth_ok), storage) else {
+                let msg = self.fork_refused(no_memory);
                 parent_stderr.try_append(
                     &crate::StreamData::from(msg),
                     if capture {
@@ -9841,7 +9878,7 @@ impl Interpreter {
             let cmd = cmd.clone();
             let job_diag = self.diag_prefix();
             let mut fut: jobs::JobFuture = Box::pin(async move {
-                let _slot = slot;
+                let _slot = (slot, storage);
                 let _writer = writer;
                 child.enter_background_nofork(&cmd);
                 let jobs = Arc::clone(&child.jobs);
@@ -14626,8 +14663,7 @@ impl Interpreter {
             // variables at all; internal option markers stay.
             self.vars_mut().retain(|name, _| is_internal_variable(name));
             self.env_mut().clear();
-            self.memory_budget.variable_count = 0;
-            self.memory_budget.variable_bytes = 0;
+            self.memory_budget.clear_variables();
         }
         for name in unset {
             self.env_mut().remove(&name);
@@ -15057,6 +15093,14 @@ impl Interpreter {
     /// (refcount bump); only a substitution that actually mutates state pays
     /// for a real HashMap clone, and only the maps it actually touched.
     fn snapshot_subshell_state(&self) -> SubshellSnapshot {
+        let uncounted = self.uncounted_text();
+        // THREAT[TM-DOS-166]: nested subshells each keep their parent's state.
+        if let Err(error) = self
+            .memory_budget
+            .check_copy(uncounted, &self.memory_limits)
+        {
+            self.refuse(error);
+        }
         SubshellSnapshot {
             scoped: self.scoped.clone(),
             env: self.env.clone(),
@@ -15064,7 +15108,8 @@ impl Interpreter {
             cwd: self.cwd.clone(),
             stdin: self.stdin.clone(),
             job_stdin: self.job_stdin,
-            memory_budget: self.memory_budget.clone(),
+            memory_budget: (*self.memory_budget).clone(),
+            _inherited: self.memory_budget.inherit_copy(uncounted),
             exec_fd_table: self.exec_fd_table.clone(),
             scope: Arc::clone(&self.scope),
             input_fds: self.input_fds.clone(),
@@ -15326,7 +15371,7 @@ impl Interpreter {
         self.cwd = snap.cwd;
         self.stdin = snap.stdin;
         self.job_stdin = snap.job_stdin;
-        self.memory_budget = snap.memory_budget;
+        self.memory_budget.replace(snap.memory_budget);
         self.exec_fd_table = snap.exec_fd_table;
         self.scope = snap.scope;
         self.input_fds = snap.input_fds;
@@ -16087,7 +16132,7 @@ impl Interpreter {
                 self.memory_budget
                     .record_function_insert(body_bytes, is_new, old_body_bytes);
                 self.functions_mut()
-                    .insert(func_def.name.clone(), func_def.clone());
+                    .insert(func_def.name.clone(), Arc::new(func_def.clone()));
                 Arc::make_mut(&mut self.scoped.function_files).insert(func_def.name.clone(), file);
             }
             Err(error) => self.refuse(error),
@@ -16914,8 +16959,8 @@ impl Interpreter {
             self.refuse(error);
             return false;
         }
-        self.memory_budget.array_entries =
-            self.memory_budget.array_entries.saturating_sub(old_entries) + new_entries;
+        self.memory_budget
+            .replace_array_entries(old_entries, new_entries);
         self.memory_budget.record_array_bytes(new_bytes, old_bytes);
         self.arrays_mut().insert(name, arr);
         true
@@ -16952,8 +16997,8 @@ impl Interpreter {
             self.refuse(error);
             return false;
         }
-        self.memory_budget.array_entries =
-            self.memory_budget.array_entries.saturating_sub(old_entries) + new_entries;
+        self.memory_budget
+            .replace_array_entries(old_entries, new_entries);
         self.memory_budget.record_array_bytes(new_bytes, old_bytes);
         self.assoc_arrays_mut().insert(name, arr);
         true

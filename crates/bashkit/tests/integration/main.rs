@@ -195,6 +195,7 @@ mod sed_resource_tests;
 pub mod self_reference_tests;
 pub mod set_e_and_or_tests;
 mod shared_shell_state_tests;
+mod shell_memory_security_tests;
 pub mod shlvl_tests;
 pub mod shuf_resource_tests;
 pub mod signal_trap_depth_tests;

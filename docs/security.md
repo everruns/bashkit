@@ -141,6 +141,15 @@ their own metadata on return. Functions and their admitted metadata
 persist across executions; shell-state restore discards previous filenames because
 the serialized state carries function source without definition filenames.
 
+`MemoryLimits` cover the whole script. Background jobs, coprocesses, pipeline
+stages and subshells that are alive at the same time share the limits on
+variables, arrays and functions, and a shell gives its share back when it ends.
+A subshell may copy the data it inherits. These copies are capped at eight times
+`max_total_variable_bytes` (at least 4 MB) for the instance. Past that, `cmd &`
+fails with `fork: Cannot allocate memory` and status 1, as in Bash when a fork
+fails, and a pipeline or nested subshell ends the script with a resource-limit
+error.
+
 Recursive `grep -R` skips directory symlinks that resolve to an ancestor and
 reports `warning: recursive directory loop` (suppressed by `-s`). Separate
 aliases of a non-ancestor directory remain searchable. Traversal uses the shared

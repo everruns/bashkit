@@ -49,6 +49,11 @@ Implemented
   and `jobs` read the same table. `kill` aborts the job's future; its status
   becomes 128+signal.
 - Limit: `max_background_jobs` (TM-DOS-122).
+- Memory: what a job adds counts against the instance's `MemoryLimits`, together
+  with every other live shell. Data it inherits has a separate allowance for
+  copies, because any builtin call copies the variable map. `$@`, the call stack
+  and other owned state are leased from `max_live_intermediate_bytes`. Function
+  definitions are shared (TM-DOS-166, `interpreter/shell_memory.rs`).
 
 ## Concurrent pipeline admission
 

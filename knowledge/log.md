@@ -2,6 +2,10 @@
 
 Entries stay for about a month. Older ones are in the git history of this file.
 
+## 2027-01-02
+
+* **Memory limits cover all shells of a script**: every background job, coproc, pipeline stage and nested subshell had `MemoryLimits` of its own, so 60 jobs held 30 times the limit, and jobs that inherited large functions copied them up to 4 GB. All live shells share the limits now (TM-DOS-166). Missed because the counters for commands and loops were made shared in TM-DOS-153 without a look at the other limits, and because the limit sweep had no construct with two live shells; it has four now. Reported from outside. See [Parallel Execution](foundations/parallel-execution.md).
+
 ## 2027-01-01
 
 * **One copy of the script analysis and TypeScript guides**: the pages in `docs/` and in `crates/bashkit/docs/` had drifted apart, so the site did not say that `ts` needs `MeteredAllocator`, and rustdoc did not mention `uploads`. The TypeScript page also promised syntax that ZapCode does not run (`for...in`, rest elements, `Number()`, a top-level `switch`), and its main example failed; both are corrected after a try of each feature. The crate's copy is the only one now, and the site shows it. The site also hides the hidden lines of Rust doctests and sends `crate::` links to docs.rs.

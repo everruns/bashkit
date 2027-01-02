@@ -36,6 +36,9 @@
 
 use super::*;
 
+/// Held while a coproc lives: its job slot and the room for its shell.
+type CoprocSlot = (jobs::JobSlot, crate::limits::ExecutionBudgetLease);
+
 /// A readable descriptor (`exec 3<file`, `cmd 3<<E`, `3<&0`, a coproc's
 /// output): an open file description. A copy (`4<&3`, a subshell, a job, a
 /// pipeline stage) shares the source, so a line read through one is gone for
@@ -336,22 +339,19 @@ impl Interpreter {
 
     /// Fork the shell for a coproc body and claim its job slot. On failure
     /// the fork error is appended to `stderr`.
-    fn fork_for_coproc(&mut self, stderr: &mut String) -> Option<(Interpreter, jobs::JobSlot)> {
+    fn fork_for_coproc(&mut self, stderr: &mut String) -> Option<(Interpreter, CoprocSlot)> {
         // THREAT[TM-DOS-122]: a coproc is a background job.
         let slot = self.jobs.try_claim(self.limits.max_background_jobs);
+        let storage = self.fork_storage().ok();
+        let no_memory = storage.is_none();
         let mut child = self.fork_for_job();
         child.live_regions = Some(Default::default());
         child.ending.expansion_status = 1;
         let depth_ok = child.counters.push_subshell(&child.limits).is_ok();
-        match slot.filter(|_| depth_ok) {
+        match slot.filter(|_| depth_ok).zip(storage) {
             Some(slot) => Some((child, slot)),
             None => {
-                stderr.push_str(&format!(
-                    "{}: fork: retry: Resource temporarily unavailable (max {} background jobs, {} nested)\n",
-                    self.diag_name(),
-                    self.limits.max_background_jobs,
-                    self.limits.max_subshell_depth
-                ));
+                stderr.push_str(&self.fork_refused(no_memory));
                 None
             }
         }
