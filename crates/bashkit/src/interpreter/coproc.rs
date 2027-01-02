@@ -271,9 +271,21 @@ impl Interpreter {
             let mut arr = HashMap::new();
             arr.insert(0, read_fd.to_string());
             arr.insert(1, write_fd.to_string());
-            self.arrays_mut().insert(name.clone(), arr.into());
-            self.vars_mut()
-                .insert(format!("{name}_PID"), pid.to_string());
+            // THREAT[TM-INJ-019]: a readonly name keeps its value. The coproc
+            // runs all the same.
+            let pid_name = format!("{name}_PID");
+            let mut refused = ExecResult::default();
+            if self.is_var_readonly(&name) {
+                self.fail_readonly(&mut refused, &name, 0);
+            } else {
+                self.arrays_mut().insert(name.clone(), arr.into());
+                if self.is_var_readonly(&pid_name) {
+                    self.fail_readonly(&mut refused, &pid_name, 0);
+                } else {
+                    self.vars_mut().insert(pid_name, pid.to_string());
+                }
+            }
+            stderr.append(&refused.stderr);
             self.last_bg_pid = Some(pid.to_string());
             self.coprocs.push(CoprocEntry {
                 name,
@@ -284,11 +296,8 @@ impl Interpreter {
                 output,
                 input,
             });
-            self.last_exit_code = 0;
-            Ok(ExecResult {
-                stderr,
-                ..Default::default()
-            })
+            self.last_exit_code = refused.exit_code;
+            Ok(ExecResult { stderr, ..refused })
         })
     }
 
@@ -387,8 +396,16 @@ impl Interpreter {
         {
             self.exec_fd_table.remove(&c.write_fd);
         }
+        if self.is_var_readonly(&c.name) {
+            let message = format!("{}: cannot unset: readonly variable\n", c.name);
+            self.queue_shell_stderr(&self.diag(message).into());
+            return;
+        }
         self.arrays_mut().remove(&c.name);
-        self.vars_mut().remove(&format!("{}_PID", c.name));
+        let pid_name = format!("{}_PID", c.name);
+        if !self.is_var_readonly(&pid_name) {
+            self.vars_mut().remove(&pid_name);
+        }
     }
 
     /// The `>(cmd)` that `/dev/fd/N` names in the redirects of `exec`.

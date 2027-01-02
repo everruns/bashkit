@@ -984,7 +984,8 @@ repo so the next class is found first. See `scripts/compat-matrix/README.md`.
   `exec-output`, `saved-output`, `late-jobs` and `exec-substitution` (where
   output goes once fd 1 or 2 is changed or copied: #3250), `reported-errors`
   (errors that end a `set -e` shell on the spot, and readonly names in every
-  command that writes one: #3395). An axis of *nesting* belongs in every
+  command that writes one: #3395), `readonly-functions` and `call-words` (stderr
+  of the `$( )` in the words of a call). An axis of *nesting* belongs in every
   matrix about shell state: #3199 and #3200 both hid one level below a context
   that was already covered.
 - **Compared:** status, stdout, and whether stderr is empty. stderr text is

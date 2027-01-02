@@ -504,6 +504,35 @@ mod finding_readonly_bypass {
         }
     }
 
+    /// TM-INJ-019: a readonly function keeps its body, in a subshell and after a
+    /// snapshot too, and its marker never shows up as a variable.
+    #[tokio::test]
+    async fn readonly_functions_keep_their_body() {
+        let mut bash = tight_bash();
+        bash.exec("f() { echo a; }; readonly -f f").await.unwrap();
+        let bytes = bash.snapshot().unwrap();
+        let mut restored = tight_bash();
+        restored.restore_snapshot(&bytes).unwrap();
+        for shell in [&mut bash, &mut restored] {
+            for change in [
+                "f() { echo b; }",
+                "unset -f f",
+                "unset f",
+                "declare +r -f f",
+                "eval 'f() { echo b; }'",
+                "declare +r 'f()'",
+                "unset 'f()'",
+            ] {
+                let result = shell.exec(&format!("{change}; f; (f)")).await.unwrap();
+                assert_eq!(result.stdout, "a\na\n", "{change}");
+                assert!(!result.stderr.is_empty(), "{change}");
+            }
+            let listed = shell.exec("declare -p; set; compgen -v").await.unwrap();
+            assert!(!listed.stdout.contains("declare -r f"), "{listed:?}");
+            assert!(!listed.stdout.contains("f()\n"), "{listed:?}");
+        }
+    }
+
     fn shell_quote(text: &str) -> String {
         format!("'{}'", text.replace('\'', "'\\''"))
     }

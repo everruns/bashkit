@@ -6,7 +6,7 @@
 use async_trait::async_trait;
 use std::path::PathBuf;
 
-use super::{Builtin, Context};
+use super::{Builtin, BuiltinSideEffect, Context};
 use crate::error::Result;
 use crate::interpreter::ExecResult;
 
@@ -21,7 +21,7 @@ pub struct Cd;
 
 #[async_trait]
 impl Builtin for Cd {
-    async fn execute(&self, ctx: Context<'_>) -> Result<ExecResult> {
+    async fn execute(&self, mut ctx: Context<'_>) -> Result<ExecResult> {
         let mut physical = false;
         let mut operands: &[String] = ctx.args;
         while let Some(arg) = operands.first() {
@@ -140,18 +140,16 @@ impl Builtin for Cd {
         }
 
         if let Some((resolved, from_cdpath, _workspace)) = found {
-            let old_cwd = ctx.cwd.to_string_lossy().to_string();
-            ctx.variables.insert("OLDPWD".to_string(), old_cwd);
-            *ctx.cwd = resolved;
-            // `cd` rewrites `$PWD` even after `PWD=x` (same directory too).
-            ctx.variables
-                .insert("PWD".to_string(), ctx.cwd.to_string_lossy().into_owned());
+            let side_effects = enter_directory(&mut ctx, resolved);
             let out = if print_dir || from_cdpath {
                 format!("{}\n", ctx.cwd.to_string_lossy())
             } else {
                 String::new()
             };
-            return Ok(ExecResult::ok(out));
+            return Ok(ExecResult {
+                side_effects,
+                ..ExecResult::ok(out)
+            });
         }
 
         // Report why the direct path failed.
@@ -168,6 +166,35 @@ impl Builtin for Cd {
         };
         Ok(ExecResult::err(format!("cd: {target}: {reason}\n"), 1))
     }
+}
+
+/// Move to `directory` and rewrite `$OLDPWD` and `$PWD`, `$PWD` even after
+/// `PWD=x` (same directory too).
+///
+/// THREAT[TM-INJ-019]: a readonly one keeps its value. Its write is returned
+/// as an effect, which the interpreter refuses: the command fails with a report
+/// but the shell is in the new directory (bash).
+pub(super) fn enter_directory(ctx: &mut Context<'_>, directory: PathBuf) -> Vec<BuiltinSideEffect> {
+    let old = std::mem::replace(ctx.cwd, directory);
+    let mut refused = Vec::new();
+    for (name, path) in [("OLDPWD", &old), ("PWD", &*ctx.cwd)] {
+        let value = path.to_string_lossy().into_owned();
+        let readonly = ctx.shell.as_ref().is_some_and(|s| s.is_var_readonly(name));
+        if readonly {
+            if name == "PWD" && !ctx.variables.contains_key(name) {
+                // It was computed until now.
+                let before = old.to_string_lossy().into_owned();
+                ctx.variables.insert(name.to_string(), before);
+            }
+            refused.push(BuiltinSideEffect::SetVariable {
+                name: name.to_string(),
+                value,
+            });
+        } else {
+            ctx.variables.insert(name.to_string(), value);
+        }
+    }
+    refused
 }
 
 /// Reserve an upper bound for the simultaneous path buffers and normalization
